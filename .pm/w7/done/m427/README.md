@@ -1,6 +1,6 @@
 # w7 · m427 — Service metrics reach back as far as the workspace plan keeps them: 7, 14 or 30 days, as on Render
 
-**Worker:** worker7 **Goal:** every metrics read (services and datastores, on REST, GraphQL, MCP and the dashboard) reaches back exactly as far as the workspace's plan keeps metrics on Render: Hobby 7 days, Pro 14, Scale and Enterprise 30, with the store really holding 30 days. **Status:** blocked — date gate, no user action (t001–t004, t007 and t008 done and shipped: `e63162236` the volume, `d1df2ee3a` the 30-day retention with its alert and guard, `ee88c6a4a` the read floor and `metricsRetention`, `781c66f31` the dashboard picker; t005, t006 and t009 wait for 2026-11-24T15:13Z, eight days after the retention rolled out)
+**Worker:** worker7 **Goal:** every metrics read (services and datastores, on REST, GraphQL, MCP and the dashboard) reaches back exactly as far as the workspace's plan keeps metrics on Render: Hobby 7 days, Pro 14, Scale and Enterprise 30, with the store really holding 30 days. **Status:** done — production windows, dashboard limits, and metrics-store configuration verified on 2026-12-08.
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | t002 | GitOps: metrics are kept 30 days on a volume sized from the measurement, with a fill alert — **DONE** | 90m | t001 |
 | t003 | Per-plan read floor on every metrics read path — **DONE** | 90m | t001 |
 | t004 | `metricsRetention` and dashboard ranges bounded by the plan — **DONE** | 60m | t003 |
-| t005 | Live check on production, date-gated: eight days after t002 rolls out | 45m | t002, t004 |
-| t006 | Render parity | 20m | t005 |
+| t005 | Live check on production, date-gated: eight days after t002 rolls out — **DONE** | 45m | t002, t004 |
+| t006 | Render parity — **DONE** | 20m | t005 |
 | t007 | Simplify — **DONE** | 15m | t006 |
 | t008 | Test coverage — **DONE** | 45m | t006 |
-| t009 | Closeout | 10m | t007, t008 |
+| t009 | Closeout — **DONE** | 10m | t007, t008 |
 
 ## Definition of done
 
@@ -29,6 +29,14 @@ On production, as the QA user:
 The full 30-day horizon can only be observed 30 days after the rollout. The closeout files a dated inbox note for that check instead of holding the milestone open.
 
 ## Record
+
+**2026-12-08, production acceptance on pin `4d19ff048d`.** Prometheus reports 2,592,000 seconds of retention, 25.2 days of stored history, a 40Gi claim, and a healthy, inactive `MetricsStoreVolumeFillingUp` alert.
+
+- On the two first-party fixture services from w9/m389 t006, an hourly API read from November 24 09:00 UTC through December 8 09:00 UTC returned 167 Hobby points starting December 1 11:00 UTC and 337 Scale points covering all 14 days. REST, GraphQL and MCP agreed on each first timestamp, last timestamp and count. The Hobby Postgres fixture's connections series also agreed on the 167 points across REST, GraphQL and `get_datastore_metrics`.
+- In a signed-in browser, Hobby disabled the 14-day and 30-day presets and named the Pro and Scale windows. Scale enabled all presets, and its 14-day selection fetched a CPU series spanning 14 days. Both pickers refused a custom start before the workspace floor.
+- [Render's documentation](https://render.com/docs/service-metrics#metrics-retention-period) still lists the same 7-, 14- and 30-day windows. Tests cover Pro's 14-day floor. Verification of the complete stored horizon, volume and restart is scheduled for December 16 under w7/097.
+
+**2026-12-08, reopened for production verification.** The 2026-11-24T15:13Z date has passed, and production pin `4d19ff048d` references `9ec74c2746af`, which contains `781c66f31` and its backend dependency. The remaining acceptance is the live Hobby and Scale comparison, Render parity, and closeout with the dated 30-day follow-up.
 
 **2026-11-16, implementation (t001–t004, with t007 and t008 run ahead of the production check).** What shipped is in each task file under `done/`. In short:
 
