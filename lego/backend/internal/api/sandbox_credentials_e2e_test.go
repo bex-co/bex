@@ -141,6 +141,11 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 			&sandbox.WorkspacePurger{Credentials: st, CredentialVault: vault},
 		},
 	})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatalf("graphql schema: %v", err)
+	}
+	srv.schema = schema
 	mux := srv.restHandler()
 	validated, err := newRenderRequestValidator(mux)
 	if err != nil {
