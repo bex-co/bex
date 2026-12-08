@@ -111,8 +111,8 @@ describe("toChartEventMarkers", () => {
           type: "autoscaling_started",
           timestamp: "2026-07-17T10:15:00Z",
           details: {
-            fromCount: 1,
-            toCount: 3,
+            fromInstances: 1,
+            toInstances: 3,
           } as ServiceEventView["details"],
         }),
         event({

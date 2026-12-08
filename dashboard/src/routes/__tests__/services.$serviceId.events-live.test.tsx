@@ -89,6 +89,8 @@ function event(id: string, type: string, offset: number, status = "") {
       mountPath: null,
       usagePercent: null,
       thresholdPercent: null,
+      fromInstances: null,
+      toInstances: null,
       fromCount: null,
       toCount: null,
       branchFrom: "",

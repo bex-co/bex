@@ -5082,6 +5082,7 @@ export type Project = {
   __typename: 'Project';
   createdAt: Maybe<Scalars['String']['output']>;
   databaseIds: Maybe<Array<Maybe<Scalars['String']['output']>>>;
+  environmentIds: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   id: Maybe<Scalars['String']['output']>;
   keyValueIds: Maybe<Array<Maybe<Scalars['String']['output']>>>;
   name: Maybe<Scalars['String']['output']>;
@@ -7286,6 +7287,8 @@ export type ServiceEventDetails = {
   commitMessage: Maybe<Scalars['String']['output']>;
   commitUrl: Maybe<Scalars['String']['output']>;
   cronJobRunId: Maybe<Scalars['String']['output']>;
+  currentCPU: Maybe<Scalars['Int']['output']>;
+  currentMemory: Maybe<Scalars['Int']['output']>;
   deployCommandExecutionId: Maybe<Scalars['String']['output']>;
   deployId: Maybe<Scalars['String']['output']>;
   deployStatus: Maybe<Scalars['String']['output']>;
@@ -7308,6 +7311,7 @@ export type ServiceEventDetails = {
   fromBuildSourceId: Maybe<Scalars['String']['output']>;
   fromCount: Maybe<Scalars['Int']['output']>;
   fromDiskSize: Maybe<Scalars['Int']['output']>;
+  fromInstances: Maybe<Scalars['Int']['output']>;
   fromReplicas: Maybe<Scalars['Int']['output']>;
   fromSizeGB: Maybe<Scalars['Int']['output']>;
   fromStatus: Maybe<Scalars['String']['output']>;
@@ -7340,10 +7344,13 @@ export type ServiceEventDetails = {
   startedAt: Maybe<Scalars['String']['output']>;
   status: Maybe<Scalars['String']['output']>;
   suspendedByUser: Maybe<EventUser>;
+  targetCPU: Maybe<Scalars['Int']['output']>;
+  targetMemory: Maybe<Scalars['Int']['output']>;
   thresholdPercent: Maybe<Scalars['Float']['output']>;
   toBuildSourceId: Maybe<Scalars['String']['output']>;
   toCount: Maybe<Scalars['Int']['output']>;
   toDiskSize: Maybe<Scalars['Int']['output']>;
+  toInstances: Maybe<Scalars['Int']['output']>;
   toReplicas: Maybe<Scalars['Int']['output']>;
   toStatus: Maybe<Scalars['String']['output']>;
   toURI: Maybe<Scalars['String']['output']>;

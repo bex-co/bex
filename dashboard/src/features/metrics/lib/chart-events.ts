@@ -107,8 +107,10 @@ function lifecycleKind(status: string): ChartEventKind {
 function replicaTransitionParams(
   details: ServiceEventView["details"],
 ): { from: string; to: string } | undefined {
-  const from = details?.fromCount ?? details?.instanceCountFrom;
-  const to = details?.toCount ?? details?.instanceCountTo;
+  const from =
+    details?.fromInstances ?? details?.fromCount ?? details?.instanceCountFrom;
+  const to =
+    details?.toInstances ?? details?.toCount ?? details?.instanceCountTo;
   if (from == null || to == null) return undefined;
   return { from: String(from), to: String(to) };
 }

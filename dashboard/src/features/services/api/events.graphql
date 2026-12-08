@@ -147,6 +147,8 @@ query ServiceEvents(
       mountPath
       usagePercent
       thresholdPercent
+      fromInstances
+      toInstances
       fromCount
       toCount
       branchFrom

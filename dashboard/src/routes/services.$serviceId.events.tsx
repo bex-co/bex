@@ -626,10 +626,19 @@ function EventRow({
   // restart; 137 reads as Render explains it.
   const restartExit = restartExitKey(type, reasonCode, exitCode);
   const instanceId = details?.instanceId || null;
-  // An autoscaling start/end's replica pair, or an instance-count change's
-  // (w3/m16): the audit-sourced type carries its values in its own fields.
-  const fromCount = details?.fromCount ?? details?.instanceCountFrom ?? null;
-  const toCount = details?.toCount ?? details?.instanceCountTo ?? null;
+  // Render's REST/MCP field names (fromInstances/toInstances) unify
+  // autoscaling_* and instance_count_changed; fall back to legacy fields
+  // during rolling deploys or older fixtures.
+  const fromCount =
+    details?.fromInstances ??
+    details?.fromCount ??
+    details?.instanceCountFrom ??
+    null;
+  const toCount =
+    details?.toInstances ??
+    details?.toCount ??
+    details?.instanceCountTo ??
+    null;
   const planTo = details?.planTo || null;
   const branchFrom = details?.branchFrom || null;
   const branchTo = details?.branchTo || null;
