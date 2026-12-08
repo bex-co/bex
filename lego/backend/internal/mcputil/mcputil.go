@@ -205,6 +205,9 @@ func NumberOrString(param string, v any) (string, error) {
 		}
 		return strconv.FormatInt(int64(x), 10), nil
 	case string:
+		if x == "" {
+			return "", fmt.Errorf("%w: %s cannot be empty", core.ErrBadRequest, param)
+		}
 		return x, nil
 	default:
 		return "", fmt.Errorf("%w: %s must be a number", core.ErrBadRequest, param)

@@ -359,10 +359,10 @@ type CreatePostgresRequest struct {
 	Name          string `json:"name"`
 	// DatabaseName and DatabaseUser are optional create-time physical PostgreSQL
 	// identifiers. Empty preserves the stable resource-id-derived defaults.
-	DatabaseName string `json:"databaseName,omitempty"`
-	DatabaseUser string `json:"databaseUser,omitempty"`
-	Plan         string `json:"plan,omitempty"`
-	Version      string `json:"version,omitempty"`
+	DatabaseName string  `json:"databaseName,omitempty"`
+	DatabaseUser string  `json:"databaseUser,omitempty"`
+	Plan         string  `json:"plan,omitempty"`
+	Version      *string `json:"version,omitempty"`
 	// Region is accepted from Render clients. bex runs one configured region
 	// per control plane, so the database is placed in BEX_REGION; a Render region
 	// is recorded (resourcemeta.StampRegion) and read back, as on Render, and
@@ -388,8 +388,10 @@ type CreatePostgresRequest struct {
 	// is also sent (a contradiction is a named 400 — see resolvePooler).
 	Pooler *bool `json:"pooler,omitempty"`
 	// ConnectionPool is Render's enum alias for Pooler (w2/024, changelog
-	// 2026-07-01): "pgbouncer" maps to true, "none" to false.
-	ConnectionPool string `json:"connectionPool,omitempty"`
+	// 2026-07-01): "pgbouncer" maps to true, "none" to false. Pointer-backed so
+	// an explicit empty string "" is rejected as POSTGRES_CONNECTION_POOL_UNKNOWN
+	// rather than conflated with omission (w36/m843 t003).
+	ConnectionPool *string `json:"connectionPool,omitempty"`
 	// EnableHighAvailability provisions a replicated CNPG cluster (primary +
 	// standby with pod anti-affinity). Render's enableHighAvailability create field.
 	// Independent of ReadReplicas.
@@ -440,11 +442,11 @@ func parameterOverridesRetiredError() error {
 }
 
 // reservedIdentifierError refuses a name PostgreSQL owns (w4/m170), naming the
-// field so every surface can point at it.
-func reservedIdentifierError(field, name string) error {
+// field so every surface can point at it without echoing arbitrary caller input.
+func reservedIdentifierError(field string) error {
 	return core.NewBadRequestError(
 		"POSTGRES_IDENTIFIER_RESERVED",
-		fmt.Sprintf("%s %q is reserved by PostgreSQL; choose another name", field, name),
+		fmt.Sprintf("%s is reserved by PostgreSQL; choose another name", field),
 		map[string]any{"field": field},
 	)
 }
@@ -466,7 +468,7 @@ func ValidateRoleIdentifier(field, name string) error {
 
 func validatePhysicalIdentifier(field, name string, reserved func(string) bool) error {
 	if reserved(name) {
-		return reservedIdentifierError(field, name)
+		return reservedIdentifierError(field)
 	}
 	if !appv1alpha1.ValidPostgresIdentifier(name) {
 		return core.NewBadRequestError(
@@ -502,53 +504,40 @@ func connectionPoolEnum(pooler bool) string {
 }
 
 // resolvePooler folds the connectionPool enum alias onto the pooler bool
-// (either field optional; an empty enum string means absent). Identical
-// intent passes; contradictory values are a named 400 — the codebase's
-// "sets both X and Y" rule (secrets' resolveValue) — and an unknown enum
-// value is a named 400. A nil result means neither field was supplied
+// (either field optional; a nil connectionPool means absent, while an explicit
+// "" or any other unknown string is a named 400). Identical intent passes;
+// contradictory values are a named 400 — the codebase's "sets both X and Y"
+// rule (secrets' resolveValue). A nil result means neither field was supplied
 // (create: no pooler; PATCH: leave unchanged).
-func resolvePooler(pooler *bool, connectionPool string) (*bool, error) {
-	var enumPooler *bool
-	switch connectionPool {
-	case "":
-	case ConnectionPoolPGBouncer, ConnectionPoolNone:
-		v := connectionPool == ConnectionPoolPGBouncer
-		enumPooler = &v
-	default:
-		return nil, unknownConnectionPoolError(connectionPool)
-	}
-	if enumPooler == nil {
+func resolvePooler(pooler *bool, connectionPool *string) (*bool, error) {
+	if connectionPool == nil {
 		return pooler, nil
 	}
-	if pooler != nil && *pooler != *enumPooler {
+	var enumPooler bool
+	switch *connectionPool {
+	case ConnectionPoolPGBouncer:
+		enumPooler = true
+	case ConnectionPoolNone:
+		enumPooler = false
+	default:
+		return nil, unknownConnectionPoolError()
+	}
+	if pooler != nil && *pooler != enumPooler {
 		return nil, core.NewBadRequestError(
 			"POSTGRES_CONNECTION_POOL_CONFLICT",
 			"pooler and connectionPool disagree — set only one, or send matching values",
-			map[string]any{"pooler": *pooler, "connectionPool": connectionPool},
+			map[string]any{"pooler": *pooler, "connectionPool": *connectionPool},
 		)
 	}
-	return enumPooler, nil
+	return &enumPooler, nil
 }
 
-func unknownConnectionPoolError(connectionPool string) error {
+func unknownConnectionPoolError() error {
 	return core.NewBadRequestError(
 		"POSTGRES_CONNECTION_POOL_UNKNOWN",
-		fmt.Sprintf("connectionPool must be one of %s|%s, got %q", ConnectionPoolPGBouncer, ConnectionPoolNone, connectionPool),
-		map[string]any{"connectionPool": connectionPool},
+		fmt.Sprintf("connectionPool must be one of %s|%s", ConnectionPoolPGBouncer, ConnectionPoolNone),
+		nil,
 	)
-}
-
-// connectionPoolPatch is the patch for one explicit connectionPool value (the
-// GraphQL setter, w2/m307). Unlike REST's optional field, an empty value is
-// refused rather than read as "leave unchanged".
-func connectionPoolPatch(connectionPool string) (PostgresPatch, error) {
-	switch connectionPool {
-	case ConnectionPoolPGBouncer, ConnectionPoolNone:
-		pooler := connectionPool == ConnectionPoolPGBouncer
-		return PostgresPatch{Pooler: &pooler}, nil
-	default:
-		return PostgresPatch{}, unknownConnectionPoolError(connectionPool)
-	}
 }
 
 func (req CreatePostgresRequest) validatePhysicalIdentifiers() error {
@@ -1097,8 +1086,12 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	if err := s.ensureDatabaseNameAvailable(ctx, tenantID, req.Name, ""); err != nil {
 		return PostgresView{}, err
 	}
-	if req.Version != "" && !postgresVersionKnown(req.Version) {
-		return PostgresView{}, UnknownVersionError(req.Version)
+	var requestedVersion string
+	if req.Version != nil {
+		if !postgresVersionKnown(*req.Version) {
+			return PostgresView{}, UnknownVersionError(*req.Version)
+		}
+		requestedVersion = *req.Version
 	}
 	if err := core.ValidateAllowList(req.IPAllowList); err != nil {
 		return PostgresView{}, err
@@ -1114,7 +1107,7 @@ func (s *Service) CreatePostgres(ctx context.Context, req CreatePostgresRequest)
 	}
 	// Render's postgres object requires version, so an unversioned create
 	// stores (and answers) the major the operator will run.
-	version := cmp.Or(req.Version, appv1alpha1.DefaultPostgresVersion)
+	version := cmp.Or(requestedVersion, appv1alpha1.DefaultPostgresVersion)
 	d := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: id.New(id.Postgres), Namespace: s.TenantNamespace(tenantID)},
 		Spec: appv1alpha1.DatabaseSpec{
@@ -1227,10 +1220,21 @@ func CreateResource(ctx context.Context, b *core.Base, tenantID string, d *appv1
 	return nil
 }
 
+// recordDatabaseAllowedWrite records one deferred allowed-write audit row for
+// a Database verb once its guards and write have succeeded. Respects callers
+// that already deferred allowed-write auditing on ctx.
+func (s *Service) recordDatabaseAllowedWrite(ctx context.Context, verb, relation string, d *appv1alpha1.Database) {
+	if core.DefersAllowedWriteAudit(ctx) {
+		return
+	}
+	s.RecordAllowedWrite(ctx, verb, relation,
+		cmp.Or(d.Labels[core.LabelTenant], core.DefaultTenant), core.DatabaseTarget(d.Name), d.Spec.Name)
+}
+
 // DeletePostgres removes a managed Postgres (cascades the CNPG Cluster, PVC,
 // Secret and any external route via owner refs).
 func (s *Service) DeletePostgres(ctx context.Context, name string) error {
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanCreate, name)
+	d, err := s.fetchLiveDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return err
 	}
@@ -1243,7 +1247,11 @@ func (s *Service) DeletePostgres(ctx context.Context, name string) error {
 	if err := s.AuthorizeDatabaseFresh(ctx, core.RelCanCreate, d); err != nil {
 		return err
 	}
-	return s.deleteDatabase(ctx, d)
+	if err := s.deleteDatabase(ctx, d); err != nil {
+		return err
+	}
+	s.recordDatabaseAllowedWrite(ctx, "postgres.DeletePostgres", core.RelCanCreate, d)
+	return nil
 }
 
 // deleteDatabase is every Postgres delete after its authorization: the user's
@@ -1670,13 +1678,18 @@ type PostgresPatch struct {
 	EnableDiskAutoscaling  *bool
 	EnableHighAvailability *bool
 	// Pooler toggles the PgBouncer pooler (the CNPG Pooler mechanism reconciles
-	// both directions). REST's PATCH accepts it directly and via Render's
-	// connectionPool enum alias, already folded by resolvePooler (w2/024).
-	Pooler *bool
+	// both directions). ConnectionPool is Render's enum alias ("pgbouncer" |
+	// "none"), resolved against Pooler inside updatePostgres after authorization
+	// so unauthorized callers get 403/404 before validation and explicit "" is
+	// rejected (w2/024, w36/m843 t003/t005).
+	Pooler         *bool
+	ConnectionPool *string
 	// IPAllowList controls external access: nil preserves intent, a nonempty
 	// list publishes for those sources, and an empty list withdraws the public
 	// endpoint (Render's --clear-ip-allow-list). Internal access is unaffected.
-	IPAllowList *[]core.IPAllowListEntry
+	// IPAllowListCidrs is MCP's plain-CIDR alias, resolved after authorization.
+	IPAllowList      *[]core.IPAllowListEntry
+	IPAllowListCidrs *[]string
 	// ParameterOverrides is carried only so validate() can refuse it by name
 	// (w2/066): any non-nil value, an empty map included, is a 400.
 	ParameterOverrides *map[string]string
@@ -2052,6 +2065,22 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 	if err != nil {
 		return PostgresView{}, err
 	}
+	if patch.IPAllowListCidrs != nil {
+		allowList, err := core.ResolveAllowListPatch(patch.IPAllowList, patch.IPAllowListCidrs)
+		if err != nil {
+			return PostgresView{}, err
+		}
+		patch.IPAllowList = allowList
+		patch.IPAllowListCidrs = nil
+	}
+	if patch.ConnectionPool != nil {
+		pooler, err := resolvePooler(patch.Pooler, patch.ConnectionPool)
+		if err != nil {
+			return PostgresView{}, err
+		}
+		patch.Pooler = pooler
+		patch.ConnectionPool = nil
+	}
 	notice, err := s.checkUpdate(ctx, d, patch)
 	if err != nil {
 		return PostgresView{}, err
@@ -2259,19 +2288,20 @@ func (s *Service) recordUpdateEffects(ctx context.Context, d *appv1alpha1.Databa
 
 // UnsupportedVersionMessage is the one wording for a PostgreSQL version bex
 // cannot provision — the create/update API's POSTGRES_VERSION_UNKNOWN and the
-// Blueprint postgresMajorVersion refusal (w8/054) share it, list included.
-func UnsupportedVersionMessage(version string) string {
-	return fmt.Sprintf("PostgreSQL version %q is not supported; choose one of %s", version, supportedPostgresVersionText())
+// Blueprint postgresMajorVersion refusal (w8/054) share it, list included,
+// without echoing arbitrary untrusted caller input (w36/m843 t004).
+func UnsupportedVersionMessage(_ string) string {
+	return fmt.Sprintf("PostgreSQL version is not supported; choose one of %s", supportedPostgresVersionText())
 }
 
 // UnknownVersionError refuses a PostgreSQL version bex cannot provision,
 // naming the ones it can. REST's request gate answers it too, in place of its
 // own schema message, so the three surfaces refuse in the same words.
-func UnknownVersionError(version string) error {
+func UnknownVersionError(_ string) error {
 	return core.NewBadRequestError(
 		"POSTGRES_VERSION_UNKNOWN",
-		UnsupportedVersionMessage(version),
-		map[string]any{"version": version, "supportedVersions": supportedPostgresVersions},
+		UnsupportedVersionMessage(""),
+		map[string]any{"supportedVersions": supportedPostgresVersions},
 	)
 }
 

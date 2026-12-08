@@ -171,15 +171,15 @@ func upgradeRunState(d *appv1alpha1.Database, to string) string {
 // can be acknowledged, and only once it has finished; acknowledging it again
 // changes nothing.
 func (s *Service) AcknowledgeUpgrade(ctx context.Context, name, runID string) (PostgresView, error) {
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanCreate, name)
+	d, err := s.fetchLiveDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return PostgresView{}, err
 	}
 	run := upgradeRunOf(d)
 	if run == nil || run.RunID != runID {
 		return PostgresView{}, core.NewNotFoundError(PostgresUpgradeRunNotFoundCode,
-			fmt.Sprintf("upgrade run %q is not this database's last major-version upgrade", runID),
-			map[string]any{"runId": runID})
+			"upgrade run is not this database's last major-version upgrade",
+			nil)
 	}
 	if !run.Finished() {
 		return PostgresView{}, core.NewConflictError(PostgresUpgradeRunInProgressCode,
@@ -197,6 +197,7 @@ func (s *Service) AcknowledgeUpgrade(ctx context.Context, name, runID string) (P
 	if err := s.PatchObject(ctx, d, patch, false); err != nil {
 		return PostgresView{}, err
 	}
+	s.recordDatabaseAllowedWrite(ctx, "postgres.AcknowledgeUpgrade", core.RelCanCreate, d)
 	return s.view(d), nil
 }
 

@@ -52,6 +52,9 @@ func (s *Service) QueryDatabaseLogs(ctx context.Context, name string, q Database
 	if err != nil {
 		return nil, err
 	}
+	if err := q.Resolve(); err != nil {
+		return nil, err
+	}
 	if s.PodLogs == nil {
 		return nil, core.ErrLogsUnavailable
 	}

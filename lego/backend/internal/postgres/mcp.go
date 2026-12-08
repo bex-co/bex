@@ -23,7 +23,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 
@@ -89,7 +88,7 @@ type createPostgresArgs struct {
 	DiskSizeGB            *int32             `json:"diskSizeGB,omitempty" jsonschema:"legacy bex alias of diskSizeGb; ignored when diskSizeGb is also set"`
 	EnableDiskAutoscaling bool               `json:"enableDiskAutoscaling,omitempty" jsonschema:"automatically grow storage at 90 percent full; requires a paid plan"`
 	ReadReplicas          []ReadReplicaInput `json:"readReplicas,omitempty" jsonschema:"named read replicas; at most five, requiring at least 0.5 CPU and 10 GB storage"`
-	ConnectionPool        string             `json:"connectionPool,omitempty" jsonschema:"pgbouncer enables connection pooling on paid plans; none disables it"`
+	ConnectionPool        *string            `json:"connectionPool,omitempty" jsonschema:"pgbouncer enables connection pooling on paid plans; none disables it"`
 	Public                *bool              `json:"public,omitempty" jsonschema:"expose an external TLS endpoint; omitted, it is exposed as on Render unless the allowlist is explicitly empty; false keeps the database private"`
 	IPAllowList           []string           `json:"ipAllowList,omitempty" jsonschema:"CIDR restriction for the external endpoint; when the database is exposed and neither this nor ipAllowListEntries is sent, every address may connect (0.0.0.0/0 and ::/0) as on Render; an explicitly empty list with public omitted keeps it private"`
 	// IPAllowListEntries is the description-carrying form (w4/m24); when
@@ -157,12 +156,21 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropEnum("plan", mcpPostgresPlans...),
 			mcputil.PropEnum("region", resourcemeta.RenderRegions...),
 			mcputil.PropTypes("version", "number", "string"),
-			mcputil.NonNullProps("diskSizeGb"),
+			mcputil.NonNullProps("diskSizeGb", "connectionPool"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createPostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
-		version, err := mcputil.NumberOrString("version", in.Version)
-		if err != nil {
-			return nil, renderPostgres{}, err
+		var versionPtr *string
+		if in.Version != nil {
+			if raw, ok := in.Version.(string); ok && raw == "" {
+				empty := ""
+				versionPtr = &empty
+			} else {
+				version, err := mcputil.NumberOrString("version", in.Version)
+				if err != nil {
+					return nil, renderPostgres{}, err
+				}
+				versionPtr = &version
+			}
 		}
 		public, allowList := CreateExposure(in.Public, core.ProvidedAllowListOrCIDRs(in.IPAllowListEntries, in.IPAllowList))
 		v, err := s.CreatePostgres(ctx, CreatePostgresRequest{
@@ -173,7 +181,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			DatabaseUser:           in.DatabaseUser,
 			Plan:                   in.Plan,
 			Region:                 in.Region,
-			Version:                version,
+			Version:                versionPtr,
 			DiskSizeGB:             in.diskSizeGBValue(),
 			EnableDiskAutoscaling:  in.EnableDiskAutoscaling,
 			Public:                 public,
@@ -245,24 +253,13 @@ func (s *Service) registerLogsMCP(srv *mcp.Server) {
 		Title:       "Get Postgres logs",
 		Description: "Return recent log lines from a managed Postgres database, oldest-first and capped at limit (default 20, max 100). With BEX_LOKI_URL configured, lines survive pod restarts (standard Loki history). Without Loki, falls back to a live CNPG pod-log read: only currently running pods contribute and restarted-pod history is gone. bex extension — Render has no equivalent REST endpoint.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresLogsArgs) (*mcp.CallToolResult, postgresLogsResult, error) {
-		since, end, err := core.ParseTimeWindow(in.StartTime, in.EndTime)
-		if err != nil {
-			return nil, postgresLogsResult{}, err
-		}
-		var limit int64
-		if in.Limit != nil {
-			if err := core.CheckLimitRange(int64(*in.Limit), datastorelogs.MaxLimit); err != nil {
-				return nil, postgresLogsResult{}, err
-			}
-			limit = int64(*in.Limit)
-		}
 		entries, err := s.QueryDatabaseLogs(ctx, in.PostgresID, DatabaseLogQuery{
-			Search:    in.Text,
-			Since:     since,
-			End:       end,
-			Limit:     limit,
-			Direction: in.Direction,
-			Instance:  in.Instance,
+			Search:       in.Text,
+			StartTimeRaw: in.StartTime,
+			EndTimeRaw:   in.EndTime,
+			LimitPtr:     in.Limit,
+			Direction:    in.Direction,
+			Instance:     in.Instance,
 		})
 		if err != nil {
 			return nil, postgresLogsResult{}, err
@@ -291,25 +288,34 @@ func (s *Service) registerLifecycleMCP(srv *mcp.Server) {
 		Name:        "suspend_postgres",
 		Title:       "Suspend Postgres instance",
 		Description: "Suspend a managed Postgres database (hibernate: stop compute, keep the data volume). bex extension over Render's MCP.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in suspendPostgresArgs) (*mcp.CallToolResult, PostgresView, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in suspendPostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		v, err := s.Suspend(core.WithConfirm(ctx, in.Confirm), in.PostgresID)
-		return nil, v, err
+		if err != nil {
+			return nil, renderPostgres{}, err
+		}
+		return nil, s.renderOnePostgres(ctx, v), nil
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "resume_postgres",
 		Title:       "Resume Postgres instance",
 		Description: "Resume a suspended managed Postgres database (un-hibernate). bex extension over Render's MCP.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, PostgresView, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		v, err := s.Resume(ctx, in.PostgresID)
-		return nil, v, err
+		if err != nil {
+			return nil, renderPostgres{}, err
+		}
+		return nil, s.renderOnePostgres(ctx, v), nil
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "restart_postgres",
 		Title:       "Restart Postgres instance",
 		Description: "Restart a managed Postgres database (rolling restart of the primary). bex extension over Render's MCP.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, PostgresView, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		v, err := s.Restart(ctx, in.PostgresID)
-		return nil, v, err
+		if err != nil {
+			return nil, renderPostgres{}, err
+		}
+		return nil, s.renderOnePostgres(ctx, v), nil
 	})
 }
 
@@ -345,7 +351,7 @@ func (s *Service) registerRecoveryMCP(srv *mcp.Server) {
 		Title:       "Recover Postgres instance",
 		Description: "Recover a managed Postgres database to a NEW instance restored to a point in time (the source is never modified).",
 		Annotations: mcputil.NonDestructiveAnnotations(false, true),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in recoverPostgresArgs) (*mcp.CallToolResult, PostgresView, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in recoverPostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		v, err := s.Recover(ctx, in.PostgresID, RecoverRequest{
 			Name:          in.Name,
 			TargetTime:    in.TargetTime,
@@ -353,7 +359,10 @@ func (s *Service) registerRecoveryMCP(srv *mcp.Server) {
 			Version:       in.Version,
 			EnvironmentID: in.EnvironmentID,
 		})
-		return nil, v, err
+		if err != nil {
+			return nil, renderPostgres{}, err
+		}
+		return nil, s.renderOnePostgres(ctx, v), nil
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_exports",
@@ -398,7 +407,7 @@ type updatePostgresArgs struct {
 	Plan                  *string `json:"plan,omitempty" jsonschema:"the target instance plan (free, basic-256mb, basic-1gb, 1c-2g, pro-4gb, basic-4gb). A rolling update, not a data-loss operation — and it CHANGES WHAT THE WORKSPACE IS BILLED"`
 	Version               *string `json:"version,omitempty" jsonschema:"the target PostgreSQL major version; must be a supported major newer than the running version, from 16 through 18 (upgrades to 14 or 15 are refused, and PostgreSQL 19 is for new databases only: move an existing database there by migrating to a new instance). The database is OFFLINE during CNPG's pg_upgrade, and durable plans require a completed physical backup first"`
 	DiskSizeGB            *int32  `json:"diskSizeGB,omitempty" jsonschema:"requested logical storage in GB: a multiple of 5 GB above the current size, at most one increase every 6 hours (as on Render); grow-only, and fixed at 1 GB on free"`
-	ConnectionPool        string  `json:"connectionPool,omitempty" jsonschema:"pgbouncer enables connection pooling on paid plans; none disables it; omission leaves it unchanged"`
+	ConnectionPool        *string `json:"connectionPool,omitempty" jsonschema:"pgbouncer enables connection pooling on paid plans; none disables it; omission leaves it unchanged"`
 	EnableDiskAutoscaling *bool   `json:"enableDiskAutoscaling,omitempty" jsonschema:"paid plans only; automatic grow-only storage scaling: at 90% full, storage grows by 50% rounded up to 5 GB, capped, at most once every 6 hours"`
 	// EnableHighAvailability is REST's PATCH enableHighAvailability (w2/m171).
 	EnableHighAvailability *bool                    `json:"enableHighAvailability,omitempty" jsonschema:"true adds a standby on another node (billed like the primary) and requires a plan with at least 1 CPU; false removes it; omission leaves it unchanged. A plan change below 1 CPU while it stays on is refused"`
@@ -454,25 +463,19 @@ func (s *Service) registerAccessMCP(srv *mcp.Server) {
 		// rather than written out, so the number an agent reads cannot drift from
 		// the number the operator enforces (pinned by the adapter-parity test).
 		Description: fmt.Sprintf("Update a managed Postgres database's settings in one call: name, plan, major version, disk size, disk autoscaling, high availability (a standby, on plans with at least 1 CPU), connection pooling, external access, IP allowlist, and read replicas. Omitted fields stay unchanged; supplied lists replace the declared set (empty clears it). An empty ipAllowList disables external connections; a nonempty list enables access for its source CIDRs. An explicit public value overrides that inferred publication state. Internal access is unchanged. Pass dryRun:true to validate and preview without writes. A plan change is billable, and a version upgrade takes the database offline during pg_upgrade. Free storage is fixed at 1 GB; autoscaling and connection pooling require a paid plan. With enableDiskAutoscaling on, storage grows by 50%% rounded up to 5 GB at 90%% full, capped at %d TB, at most once every 6 hours. readReplicas replaces the named replica set: at most %d, on plans with at least %s CPU and %d GB of storage; a new name is a lowercase DNS label of at most %d characters, and each replica is a billed instance.", tiers.Postgres.DiskAutoscalingCapGB()/1024, tiers.PostgresMaxReadReplicas, tiers.PostgresReadReplicaMinCPU, tiers.PostgresReadReplicaMinStorageGB, readReplicaNameMaxLength),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updatePostgresArgs) (*mcp.CallToolResult, PostgresView, error) {
-		allowList, err := core.ResolveAllowListPatch(in.IPAllowList, in.IPAllowListCidrs)
-		if err != nil {
-			return nil, PostgresView{}, err
-		}
-		pooler, err := resolvePooler(nil, in.ConnectionPool)
-		if err != nil {
-			return nil, PostgresView{}, err
-		}
+		InputSchema: mcputil.InputSchema[updatePostgresArgs](mcputil.NonNullProps("connectionPool")),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updatePostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		patch := PostgresPatch{
 			Name:                   in.Name,
 			Plan:                   in.Plan,
 			DiskSizeGB:             in.DiskSizeGB,
-			Pooler:                 pooler,
+			ConnectionPool:         in.ConnectionPool,
 			Version:                in.Version,
 			EnableDiskAutoscaling:  in.EnableDiskAutoscaling,
 			EnableHighAvailability: in.EnableHighAvailability,
 			ParameterOverrides:     in.ParameterOverrides,
-			IPAllowList:            allowList,
+			IPAllowList:            in.IPAllowList,
+			IPAllowListCidrs:       in.IPAllowListCidrs,
 			Public:                 in.Public,
 			ReadReplicas:           in.ReadReplicas,
 		}
@@ -485,11 +488,12 @@ func (s *Service) registerAccessMCP(srv *mcp.Server) {
 		}
 		v, err := update(ctx, in.PostgresID, patch)
 		if err != nil {
-			return nil, PostgresView{}, err
+			return nil, renderPostgres{}, err
 		}
+		rendered := s.renderOnePostgres(ctx, v)
 		// An upgrade that drops a publisher's logical slots says so beside
 		// the result, as on REST and GraphQL (w34/m543).
-		return mcputil.WithWarning(v, v.UpgradeNotice), v, nil
+		return mcputil.WithWarning(rendered, v.UpgradeNotice), rendered, nil
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_users",

@@ -28,7 +28,6 @@ import (
 	"github.com/graphql-go/graphql"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 )
 
@@ -638,24 +637,17 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"instance":  gqlutil.Arg(graphql.NewList(graphql.String)),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				since, end, err := core.ParseTimeWindow(gqlutil.Str(p.Args, "startTime"), gqlutil.Str(p.Args, "endTime"))
-				if err != nil {
-					return nil, err
-				}
-				var limit int64
+				var limitPtr *int
 				if v, ok := p.Args["limit"].(int); ok {
-					if err := core.CheckLimitRange(int64(v), datastorelogs.MaxLimit); err != nil {
-						return nil, err
-					}
-					limit = int64(v)
+					limitPtr = &v
 				}
 				return s.QueryDatabaseLogs(p.Context, p.Args["id"].(string), DatabaseLogQuery{
-					Search:    gqlutil.Str(p.Args, "text"),
-					Since:     since,
-					End:       end,
-					Limit:     limit,
-					Direction: gqlutil.Str(p.Args, "direction"),
-					Instance:  gqlutil.StringList(p.Args["instance"]),
+					Search:       gqlutil.Str(p.Args, "text"),
+					StartTimeRaw: gqlutil.Str(p.Args, "startTime"),
+					EndTimeRaw:   gqlutil.Str(p.Args, "endTime"),
+					LimitPtr:     limitPtr,
+					Direction:    gqlutil.Str(p.Args, "direction"),
+					Instance:     gqlutil.StringList(p.Args["instance"]),
 				})
 			},
 		},
@@ -704,14 +696,14 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					DatabaseUser:           gqlutil.Str(p.Args, "databaseUser"),
 					Plan:                   gqlutil.Str(p.Args, "plan"),
 					Region:                 gqlutil.Str(p.Args, "region"),
-					Version:                gqlutil.Str(p.Args, "version"),
+					Version:                gqlutil.StrPtr(p.Args, "version"),
 					DiskSizeGB:             int32(gqlutil.Int(p.Args, "diskSizeGB")),
 					EnableDiskAutoscaling:  gqlutil.Bool(p.Args, "enableDiskAutoscaling"),
 					Public:                 public,
 					IPAllowList:            allowList,
 					EnableHighAvailability: gqlutil.Bool(p.Args, "enableHighAvailability"),
 					ReadReplicas:           replicas,
-					ConnectionPool:         gqlutil.Str(p.Args, "connectionPool"),
+					ConnectionPool:         gqlutil.StrPtr(p.Args, "connectionPool"),
 					DryRun:                 gqlutil.Bool(p.Args, "dryRun"),
 				})
 			},
@@ -759,8 +751,9 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		// PATCH connectionPool and diskSizeGB (w2/m307), which Render's
 		// dashboard sets from the database's Info and Plan pages. The same
 		// admission applies: free plans cannot pool and storage only grows.
-		"updateDatabaseConnectionPool": gqlutil.PatchMutationE(postgresGQLType, "connectionPool",
-			connectionPoolPatch, s.UpdatePostgres, s.UpdatePostgresDryRun),
+		"updateDatabaseConnectionPool": gqlutil.PatchMutation(postgresGQLType, "connectionPool",
+			func(v string) PostgresPatch { return PostgresPatch{ConnectionPool: &v} },
+			s.UpdatePostgres, s.UpdatePostgresDryRun),
 		"updateDatabaseDiskSize": gqlutil.PatchMutation(postgresGQLType, "diskSizeGB",
 			func(gb int) PostgresPatch { size := int32(gb); return PostgresPatch{DiskSizeGB: &size} },
 			s.UpdatePostgres, s.UpdatePostgresDryRun),

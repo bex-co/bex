@@ -239,3 +239,24 @@ func TestAnnotationConstructors(t *testing.T) {
 		t.Errorf("DestructiveAnnotations(true) = %+v", d)
 	}
 }
+
+func TestNumberOrString(t *testing.T) {
+	if got, err := mcputil.NumberOrString("version", nil); err != nil || got != "" {
+		t.Fatalf("nil => (%q, %v), want (\"\", nil)", got, err)
+	}
+	if got, err := mcputil.NumberOrString("version", float64(16)); err != nil || got != "16" {
+		t.Fatalf("float64(16) => (%q, %v), want (\"16\", nil)", got, err)
+	}
+	if got, err := mcputil.NumberOrString("version", "16"); err != nil || got != "16" {
+		t.Fatalf("\"16\" => (%q, %v), want (\"16\", nil)", got, err)
+	}
+	if _, err := mcputil.NumberOrString("version", ""); !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("\"\" => %v, want core.ErrBadRequest", err)
+	}
+	if _, err := mcputil.NumberOrString("version", 16.5); !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("16.5 => %v, want core.ErrBadRequest", err)
+	}
+	if _, err := mcputil.NumberOrString("version", true); !errors.Is(err, core.ErrBadRequest) {
+		t.Fatalf("true => %v, want core.ErrBadRequest", err)
+	}
+}

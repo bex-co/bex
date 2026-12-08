@@ -153,8 +153,8 @@ func checkReadReplicaNames(current *appv1alpha1.Database, desired []appv1alpha1.
 	for _, r := range desired {
 		if seen[r.Name] {
 			return core.NewBadRequestError("POSTGRES_READ_REPLICA_NAME_DUPLICATE",
-				fmt.Sprintf("read replica names must be unique; %q appears more than once", r.Name),
-				map[string]any{"field": "readReplicas", "name": r.Name})
+				"read replica names must be unique",
+				map[string]any{"field": "readReplicas"})
 		}
 		seen[r.Name] = true
 		if kept[r.Name] {
@@ -162,8 +162,8 @@ func checkReadReplicaNames(current *appv1alpha1.Database, desired []appv1alpha1.
 		}
 		if len(r.Name) > readReplicaNameMaxLength || len(validation.IsDNS1123Label(r.Name)) != 0 {
 			return core.NewBadRequestError("POSTGRES_READ_REPLICA_NAME_INVALID",
-				fmt.Sprintf("read replica name %q must be 1-%d lowercase letters, digits or hyphens, starting and ending with a letter or digit; it becomes part of the replica's hostname", r.Name, readReplicaNameMaxLength),
-				map[string]any{"field": "readReplicas", "name": r.Name, "maxLength": readReplicaNameMaxLength})
+				fmt.Sprintf("read replica name must be 1-%d lowercase letters, digits or hyphens, starting and ending with a letter or digit; it becomes part of the replica's hostname", readReplicaNameMaxLength),
+				map[string]any{"field": "readReplicas", "maxLength": readReplicaNameMaxLength})
 		}
 	}
 	return nil

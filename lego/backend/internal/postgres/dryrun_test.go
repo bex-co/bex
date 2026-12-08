@@ -281,8 +281,8 @@ func TestMCPDryRunUpdatePostgresPlan(t *testing.T) {
 		"plan":       "basic-1gb",
 		"dryRun":     true,
 	})
-	if got["plan"] != "basic-1gb" {
-		t.Fatalf("preview plan = %v, want basic-1gb", got["plan"])
+	if got["plan"] != "basic_1gb" { // REST's plan spelling (w4/m378, w36/m843 t002)
+		t.Fatalf("preview plan = %v, want basic_1gb", got["plan"])
 	}
 	// CR must be unchanged.
 	cr := getDatabase(t, cl, "mcp-update")

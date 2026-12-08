@@ -89,7 +89,7 @@ func refuseRecoveryFailed(d *appv1alpha1.Database) error {
 // wake). A no-op write is skipped so an idempotent suspend/resume doesn't bump
 // the generation needlessly.
 func (s *Service) setSuspended(ctx context.Context, name string, suspended bool) (PostgresView, error) {
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanOperate, name)
+	d, err := s.fetchLiveDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanOperate, name)
 	if err != nil {
 		return PostgresView{}, err
 	}
@@ -115,9 +115,18 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 		return s.view(d), nil
 	}
 	// Reuse the object already in hand — no second fetch.
-	return s.patchDatabaseObj(ctx, d, func(d *appv1alpha1.Database) {
+	view, err := s.patchDatabaseObj(ctx, d, func(d *appv1alpha1.Database) {
 		d.Spec.Suspended = suspended
 	}, false)
+	if err != nil {
+		return PostgresView{}, err
+	}
+	auditVerb := "postgres.Resume"
+	if suspended {
+		auditVerb = "postgres.Suspend"
+	}
+	s.recordDatabaseAllowedWrite(ctx, auditVerb, core.RelCanOperate, d)
+	return view, nil
 }
 
 // Restart requests a rolling restart of the primary (spec.restartedAt = now);
@@ -160,7 +169,7 @@ func (s *Service) Failover(ctx context.Context, name string) error {
 	// — an availability interruption on a member the tenant marked protected
 	// (w4/m127). Fetched before the patch so the guard runs on the real
 	// environment label rather than on the mutate closure's copy.
-	d, err := s.fetchLiveDatabase(ctx, core.RelCanOperate, name)
+	d, err := s.fetchLiveDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanOperate, name)
 	if err != nil {
 		return err
 	}
@@ -183,8 +192,11 @@ func (s *Service) Failover(ctx context.Context, name string) error {
 	if err := s.RequireBillingMutation(ctx, d.Labels[core.LabelTenant]); err != nil {
 		return err
 	}
-	_, err = s.patchDatabaseObj(ctx, d, func(d *appv1alpha1.Database) {
+	if _, err := s.patchDatabaseObj(ctx, d, func(d *appv1alpha1.Database) {
 		d.Spec.FailoverAt = s.Now().UTC().Format(time.RFC3339)
-	}, false)
-	return err
+	}, false); err != nil {
+		return err
+	}
+	s.recordDatabaseAllowedWrite(ctx, "postgres.Failover", core.RelCanOperate, d)
+	return nil
 }

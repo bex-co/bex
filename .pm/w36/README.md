@@ -13,6 +13,7 @@
 - [x] **m840** — [Managed Postgres PITR recovery, `recovery_failed` & storage-full state machine, backup-generation, and upgrade-safety parity](done/m840/README.md) (9 tasks) ← from `/pm-brainstorm` (Managed Postgres Render parity) 2026-12-07; absorbs `w34-routine/283`, `298`, `313`, `363`, `365`, `369`, `375`, `381`, `492`
 - [x] **m841** — [Managed Postgres SQL query engine type fidelity, parameter overrides, and introspection hygiene parity](done/m841/README.md) (8 tasks) ← from `/pm-brainstorm` (Managed Postgres Render parity) 2026-12-07; absorbs `w34-routine/147`, `156`, `166`, `205`
 - [x] **m842** — [Managed Postgres CRUD idempotency, default-disk & stale pooler/replica projection, dry-run fidelity, and billing-enforcement parity](done/m842/README.md) (9 tasks) ← from `/pm-brainstorm` (Managed Postgres Render parity) 2026-12-07; absorbs `w34-routine/200`, `325`, `352`, `355`, `384`, `413`, `474` and the Postgres slices of `w34-routine/102`, `326`, `329`
+- [x] **m843** — [Managed Postgres wire-contract, MCP response shape, deferred write-audit integrity, and input-validation parity](done/m843/README.md) (9 tasks) ← from `/pm-brainstorm` (Managed Postgres Render parity) 2026-12-07; absorbs `w34-routine/176`, `457`, `531` and the Postgres slices of `w34-routine/114`, `128`, `145`, `182`, `204`, `208`, `224`, `424`, `530`
 - [x] **m844** — [Audit and archive already-shipped, superseded, and duplicate open notes in `.pm/w34-routine/`](done/m844/README.md) (6 tasks) ← from `w36` Build Sources retrospective 2026-12-07
 
 ## Inbox

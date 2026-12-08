@@ -230,8 +230,8 @@ func TestDatabaseAdmissionCreateAndDryRunAcrossSurfaces(t *testing.T) {
 		{"replica storage", CreatePostgresRequest{Plan: "basic-1gb", ReadReplicas: []ReadReplicaInput{{Name: "reader"}}}, "POSTGRES_READ_REPLICA_STORAGE_UNSUPPORTED"},
 		{"free disk", CreatePostgresRequest{DiskSizeGB: 5}, "POSTGRES_STORAGE_PLAN_UNSUPPORTED"},
 		{"free autoscaling", CreatePostgresRequest{EnableDiskAutoscaling: true}, "POSTGRES_DISK_AUTOSCALING_PLAN_UNSUPPORTED"},
-		{"free pooler", CreatePostgresRequest{ConnectionPool: "pgbouncer"}, "POSTGRES_CONNECTION_POOL_PLAN_UNSUPPORTED"},
-		{"eligible paid", CreatePostgresRequest{Plan: "0.5c-1g", DiskSizeGB: 10, ReadReplicas: []ReadReplicaInput{{Name: "reader"}}, EnableDiskAutoscaling: true, ConnectionPool: "pgbouncer"}, ""},
+		{"free pooler", CreatePostgresRequest{ConnectionPool: ptrTo("pgbouncer")}, "POSTGRES_CONNECTION_POOL_PLAN_UNSUPPORTED"},
+		{"eligible paid", CreatePostgresRequest{Plan: "0.5c-1g", DiskSizeGB: 10, ReadReplicas: []ReadReplicaInput{{Name: "reader"}}, EnableDiskAutoscaling: true, ConnectionPool: ptrTo("pgbouncer")}, ""},
 	} {
 		for _, surface := range []string{"REST", "GraphQL", "MCP"} {
 			for _, dryRun := range []bool{false, true} {

@@ -172,14 +172,23 @@ func (s *Service) ExecuteQuery(ctx context.Context, dbID, sql string, allowWrite
 		}
 	}
 	relation := core.RelCanViewSensitive
+	authCtx := ctx
 	if allowWrites {
 		relation = core.RelCanCreate
+		authCtx = core.WithDeferredAllowedWriteAudit(ctx)
 	}
-	db, err := s.fetchLiveDatabase(ctx, relation, dbID)
+	db, err := s.fetchLiveDatabase(authCtx, relation, dbID)
 	if err != nil {
 		return QueryResult{}, err
 	}
-	return s.executeAuthorizedQuery(ctx, db, sql, !allowWrites, consoleQueryLimits)
+	res, err := s.executeAuthorizedQuery(ctx, db, sql, !allowWrites, consoleQueryLimits)
+	if err != nil {
+		return QueryResult{}, err
+	}
+	if allowWrites {
+		s.recordDatabaseAllowedWrite(ctx, "postgres.ExecuteQuery", core.RelCanCreate, db)
+	}
+	return res, nil
 }
 
 // executeAuthorizedQuery resolves the connection credential and runs one

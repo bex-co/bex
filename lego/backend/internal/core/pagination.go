@@ -492,26 +492,42 @@ func StablePage[T any](items []T, after string, limit int, requested bool, curso
 	return Page(ordered, after, limit, cursorOf)
 }
 
-// QueryLimit64 parses an optional `limit` query param for the log endpoints,
-// whose downstream takes an int64 and applies its own default. Absent ⇒ 0 (the
-// downstream default); present but unparseable ⇒ a named 400.
-//
-// The named 400 is the whole point. The generic logs route already rejected a
-// mistyped limit while the managed Postgres and Key Value log routes — the same
-// param, the same shape of endpoint — discarded the error with `limit, _ :=`
-// and answered with the default page, so `?limit=abc` was a 400 on one and a
-// silent 20 rows on the others. The message is byte-identical to the one the
-// generic route already returned, so unifying them changed nothing on the wire.
-func QueryLimit64(q url.Values, key string) (int64, error) {
-	raw := q.Get(key)
+// ParseLimit64 parses an optional integer query param value without echoing
+// raw caller input or Go's strconv.ParseInt internals (w36/m843 t005,
+// w34-routine/224). Empty raw => 0 (downstream default).
+func ParseLimit64(key, raw string) (int64, error) {
 	if raw == "" {
 		return 0, nil
 	}
 	n, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %s: %s", ErrBadRequest, key, err)
+		return 0, fmt.Errorf("%w: %s must be an integer", ErrBadRequest, key)
 	}
 	return n, nil
+}
+
+// ParseLimitRange64 parses an optional integer query param value and enforces
+// 1 <= limit <= max when non-empty.
+func ParseLimitRange64(key, raw string, max int64) (int64, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := ParseLimit64(key, raw)
+	if err != nil {
+		return 0, err
+	}
+	if err := CheckLimitRange(n, max); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// QueryLimit64 parses an optional `limit` query param for the log endpoints,
+// whose downstream takes an int64 and applies its own default. Absent ⇒ 0 (the
+// downstream default); present but unparseable ⇒ a named 400 without echoing
+// raw caller input.
+func QueryLimit64(q url.Values, key string) (int64, error) {
+	return ParseLimit64(key, q.Get(key))
 }
 
 // CheckLimitRange validates an explicit log-query limit against [1, max].
@@ -554,15 +570,5 @@ func ValidatePageLimitOrDefault(limit *int) (int, error) {
 // QueryLimitRange64 parses an optional `limit` query param and, when present,
 // enforces 1 <= limit <= max.
 func QueryLimitRange64(q url.Values, key string, max int64) (int64, error) {
-	if q.Get(key) == "" {
-		return 0, nil
-	}
-	n, err := QueryLimit64(q, key)
-	if err != nil {
-		return 0, err
-	}
-	if err := CheckLimitRange(n, max); err != nil {
-		return 0, err
-	}
-	return n, nil
+	return ParseLimitRange64(key, q.Get(key), max)
 }

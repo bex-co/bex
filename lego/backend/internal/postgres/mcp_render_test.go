@@ -28,8 +28,13 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // pgMCPCall connects an in-memory MCP client to svc as user-a and returns a
@@ -288,5 +293,144 @@ func TestMCPQueryIntegrationUnderRendersLimits(t *testing.T) {
 	short.statementTimeout = 500 * time.Millisecond
 	if _, err := runReadOnlyQuery(context.Background(), uri, "select pg_sleep(3)", short); !errors.Is(err, errQueryTimeout) {
 		t.Errorf("pg_sleep under Render's limits => %v, want errQueryTimeout", err)
+	}
+}
+
+// TestMCPPostgresMutationToolsReturnRenderPostgres pins w36/m843 t002 (w34-routine/145):
+// update_postgres, suspend_postgres, resume_postgres, restart_postgres, and
+// recover_postgres return the same renderPostgres shape (nested owner + REST
+// plan spelling) as get_postgres, create_postgres, and REST, while update_postgres
+// preserves UpgradeNotice warnings.
+func TestMCPPostgresMutationToolsReturnRenderPostgres(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	svc, cl := newService()
+	svc.Workspace = fakeWorkspace{"user-a": "tea-a"}
+	svc.Owners = fixedOwnerResolver{"tea-a": resourcemeta.Owner{ID: "tea-a", Name: "Acme", Email: "a@acme.test", Type: "team"}}
+	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
+	svc.Clock = func() time.Time { return now }
+
+	src := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "dpg-mut-shape",
+			Namespace: "default",
+			Labels:    map[string]string{core.LabelTenant: "tea-a", core.LabelWorkspace: "tea-a"},
+		},
+		Spec: appv1alpha1.DatabaseSpec{
+			Name:    "mut-shape",
+			Plan:    "basic-256mb",
+			Version: "16",
+		},
+		Status: appv1alpha1.DatabaseStatus{
+			Phase:          appv1alpha1.DBPhaseReady,
+			CurrentVersion: "16",
+			BackupsEnabled: true,
+		},
+	}
+	if err := cl.Create(context.Background(), src); err != nil {
+		t.Fatal(err)
+	}
+	// Seed a Barman ObjectStore window so recover_postgres and major-version upgrades can succeed.
+	objStore := &unstructured.Unstructured{
+		Object: map[string]any{
+			"apiVersion": "barmancloud.cnpg.io/v1",
+			"kind":       "ObjectStore",
+			"metadata": map[string]any{
+				"name":      tenantBackupObjectStoreName,
+				"namespace": "default",
+			},
+			"status": map[string]any{
+				"serverRecoveryWindow": map[string]any{
+					"dpg-mut-shape": map[string]any{
+						"firstRecoverabilityPoint": now.Add(-2 * time.Hour).Format(time.RFC3339),
+						"lastSuccessfulBackupTime": now.Add(-time.Hour).Format(time.RFC3339),
+					},
+				},
+			},
+		},
+	}
+	if err := cl.Create(context.Background(), objStore); err != nil {
+		t.Fatal(err)
+	}
+
+	call := pgMCPCall(t, svc)
+	decodeObj := func(t *testing.T, res *mcp.CallToolResult) map[string]any {
+		t.Helper()
+		var out map[string]any
+		rendertest.DecodeMCPText(t, res, &out)
+		return out
+	}
+	assertOwnerAndPlan := func(t *testing.T, tool string, body map[string]any, wantPlan string) {
+		t.Helper()
+		owner, _ := body["owner"].(map[string]any)
+		if owner["id"] != "tea-a" || owner["name"] != "Acme" || owner["email"] != "a@acme.test" || owner["type"] != "team" {
+			t.Errorf("%s owner = %v, want nested Render owner object", tool, body["owner"])
+		}
+		if body["plan"] != wantPlan {
+			t.Errorf("%s plan = %v, want %q", tool, body["plan"], wantPlan)
+		}
+	}
+
+	// update_postgres (regular + dryRun) matches get_postgres shape and owner.
+	upd := decodeObj(t, call("update_postgres", map[string]any{"postgresId": "dpg-mut-shape", "name": "mut-shape-2"}))
+	getAfterUpd := decodeObj(t, call("get_postgres", map[string]any{"postgresId": "dpg-mut-shape"}))
+	assertOwnerAndPlan(t, "update_postgres", upd, "basic_256mb")
+	if !reflect.DeepEqual(upd, getAfterUpd) {
+		t.Errorf("update_postgres = %v,\nwant get_postgres %v", upd, getAfterUpd)
+	}
+
+	// update_postgres dry-run also returns renderPostgres with nested owner and REST plan spelling.
+	updDry := decodeObj(t, call("update_postgres", map[string]any{"postgresId": "dpg-mut-shape", "version": "18", "dryRun": true}))
+	assertOwnerAndPlan(t, "update_postgres(dryRun)", updDry, "basic_256mb")
+	// Verify mcputil.WithWarning(renderOnePostgres(...), UpgradeNotice) preserves both nested owner and warning text.
+	sampleView := svc.view(src)
+	sampleView.UpgradeNotice = droppedSlotsNotice("16", []string{"slot_orders"})
+	warned := mcputil.WithWarning(svc.renderOnePostgres(ctxAs("user-a"), sampleView), sampleView.UpgradeNotice)
+	if warned == nil || len(warned.Content) != 2 {
+		t.Fatalf("WithWarning(renderOnePostgres, notice) = %+v, want 2 text items", warned)
+	}
+	var warnedBody map[string]any
+	if err := json.Unmarshal([]byte(warned.Content[0].(*mcp.TextContent).Text), &warnedBody); err != nil {
+		t.Fatalf("decode warned body: %v", err)
+	}
+	assertOwnerAndPlan(t, "update_postgres(WithWarning)", warnedBody, "basic_256mb")
+	if notice := warned.Content[1].(*mcp.TextContent).Text; !strings.Contains(notice, "slot_orders") {
+		t.Errorf("update_postgres notice = %q, want dropped slot warning naming slot_orders", notice)
+	}
+
+	// suspend_postgres matches get_postgres.
+	susp := decodeObj(t, call("suspend_postgres", map[string]any{"postgresId": "dpg-mut-shape"}))
+	getAfterSusp := decodeObj(t, call("get_postgres", map[string]any{"postgresId": "dpg-mut-shape"}))
+	assertOwnerAndPlan(t, "suspend_postgres", susp, "basic_256mb")
+	if !reflect.DeepEqual(susp, getAfterSusp) {
+		t.Errorf("suspend_postgres = %v,\nwant get_postgres %v", susp, getAfterSusp)
+	}
+
+	// resume_postgres matches get_postgres.
+	resumed := decodeObj(t, call("resume_postgres", map[string]any{"postgresId": "dpg-mut-shape"}))
+	getAfterResumed := decodeObj(t, call("get_postgres", map[string]any{"postgresId": "dpg-mut-shape"}))
+	assertOwnerAndPlan(t, "resume_postgres", resumed, "basic_256mb")
+	if !reflect.DeepEqual(resumed, getAfterResumed) {
+		t.Errorf("resume_postgres = %v,\nwant get_postgres %v", resumed, getAfterResumed)
+	}
+
+	// restart_postgres matches get_postgres.
+	restarted := decodeObj(t, call("restart_postgres", map[string]any{"postgresId": "dpg-mut-shape"}))
+	getAfterRestart := decodeObj(t, call("get_postgres", map[string]any{"postgresId": "dpg-mut-shape"}))
+	assertOwnerAndPlan(t, "restart_postgres", restarted, "basic_256mb")
+	if !reflect.DeepEqual(restarted, getAfterRestart) {
+		t.Errorf("restart_postgres = %v,\nwant get_postgres %v", restarted, getAfterRestart)
+	}
+
+	// recover_postgres matches get_postgres for the recovered copy.
+	recovered := decodeObj(t, call("recover_postgres", map[string]any{
+		"postgresId": "dpg-mut-shape",
+		"name":       "mut-shape-recovered",
+		"targetTime": now.Add(-30 * time.Minute).Format(time.RFC3339),
+	}))
+	recoveredID, _ := recovered["id"].(string)
+	getRecovered := decodeObj(t, call("get_postgres", map[string]any{"postgresId": recoveredID}))
+	assertOwnerAndPlan(t, "recover_postgres", recovered, "basic_256mb")
+	if !reflect.DeepEqual(recovered, getRecovered) {
+		t.Errorf("recover_postgres = %v,\nwant get_postgres %v", recovered, getRecovered)
 	}
 }

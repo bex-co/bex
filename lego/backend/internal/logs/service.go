@@ -349,6 +349,10 @@ type LogQuery struct {
 	// Direction picks which end of the window Limit keeps: DirectionBackward
 	// (default, newest) or DirectionForward (oldest).
 	Direction string
+	// Resolve, when set by an adapter (e.g. datastoreLogsAdapter), parses raw
+	// transport query params AFTER resource authorization and before validate()
+	// so unauthorized/nonexistent-ID callers receive 403/404 before 400.
+	Resolve func(*LogQuery) error
 
 	// Structured filters. Each is a value set (OR within a filter, AND across
 	// filters — Render's semantics); a `*` wildcard is supported per value.
@@ -1428,6 +1432,11 @@ func (s *Service) datastoreTarget(ctx context.Context, q *LogQuery, fromStore bo
 	// CNPG and Valkey pods change rarely, and a slower re-list only delays
 	// re-attaching to a restarted container; each is an uncached pod LIST.
 	target.relist = 5 * s.tailRelistInterval()
+	if q.Resolve != nil {
+		if err := q.Resolve(q); err != nil {
+			return tailTarget{}, err
+		}
+	}
 	if err := q.validate(); err != nil {
 		return tailTarget{}, err
 	}

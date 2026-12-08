@@ -67,6 +67,45 @@ type Query struct {
 	Limit     int64
 	Direction string
 	Instance  []string // restrict to these pod names (empty = all pods)
+
+	// Optional raw transport inputs resolved AFTER resource authorization via
+	// Resolve() so unauthorized or nonexistent-ID callers receive 403/404 before
+	// input validation runs (w36/m843 t005, w34-routine/224).
+	StartTimeRaw string
+	EndTimeRaw   string
+	LimitRaw     string
+	LimitPtr     *int
+}
+
+// Resolve parses any deferred raw transport inputs (StartTimeRaw, EndTimeRaw,
+// LimitRaw, LimitPtr) into Since, End, and Limit. Callers run this AFTER
+// authorizing the target datastore so unauthorized callers receive 403/404
+// before parameter validation.
+func (q *Query) Resolve() error {
+	if q.LimitRaw != "" {
+		n, err := core.ParseLimitRange64("limit", q.LimitRaw, MaxLimit)
+		if err != nil {
+			return err
+		}
+		q.Limit = n
+		q.LimitRaw = ""
+	}
+	if q.LimitPtr != nil {
+		if err := core.CheckLimitRange(int64(*q.LimitPtr), MaxLimit); err != nil {
+			return err
+		}
+		q.Limit = int64(*q.LimitPtr)
+		q.LimitPtr = nil
+	}
+	if q.StartTimeRaw != "" || q.EndTimeRaw != "" {
+		since, end, err := core.ParseTimeWindow(q.StartTimeRaw, q.EndTimeRaw)
+		if err != nil {
+			return err
+		}
+		q.Since, q.End = since, end
+		q.StartTimeRaw, q.EndTimeRaw = "", ""
+	}
+	return nil
 }
 
 // Entry is one datastore log line in Render's log shape.

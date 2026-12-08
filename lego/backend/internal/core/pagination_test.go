@@ -473,3 +473,25 @@ func TestTimestampLessIsChronological(t *testing.T) {
 		t.Error("unparseable stamps must fall back to string order")
 	}
 }
+
+func TestQueryLimit64NeverEchoesCallerInput(t *testing.T) {
+	const sentinel = "SECRET_LIMIT_INPUT_999"
+	q := url.Values{"limit": {sentinel}}
+	_, err := QueryLimit64(q, "limit")
+	if !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("QueryLimit64(%q) = %v, want ErrBadRequest", sentinel, err)
+	}
+	if strings.Contains(err.Error(), sentinel) || strings.Contains(err.Error(), "strconv.ParseInt") {
+		t.Fatalf("QueryLimit64 leaked caller input or strconv internals: %v", err)
+	}
+	if _, err := ParseLimitRange64("limit", sentinel, 100); !errors.Is(err, ErrBadRequest) ||
+		strings.Contains(err.Error(), sentinel) || strings.Contains(err.Error(), "strconv.ParseInt") {
+		t.Fatalf("ParseLimitRange64(%q) = %v, want value-free ErrBadRequest", sentinel, err)
+	}
+	if got, err := ParseLimitRange64("limit", "", 100); err != nil || got != 0 {
+		t.Fatalf("ParseLimitRange64 empty = (%d, %v), want (0, nil)", got, err)
+	}
+	if got, err := ParseLimitRange64("limit", "42", 100); err != nil || got != 42 {
+		t.Fatalf("ParseLimitRange64(42) = (%d, %v), want (42, nil)", got, err)
+	}
+}

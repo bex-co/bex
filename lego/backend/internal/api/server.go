@@ -996,6 +996,13 @@ func datastoreLogsAdapter(logSvc *logs.Service) func(context.Context, string, da
 			Limit:     q.Limit,
 			Direction: q.Direction,
 			Instance:  q.Instance,
+			Resolve: func(dst *logs.LogQuery) error {
+				if err := q.Resolve(); err != nil {
+					return err
+				}
+				dst.Since, dst.End, dst.Limit = q.Since, q.End, q.Limit
+				return nil
+			},
 		})
 		if err != nil {
 			return nil, err

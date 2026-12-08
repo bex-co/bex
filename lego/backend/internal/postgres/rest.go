@@ -18,7 +18,6 @@ package postgres
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -26,7 +25,6 @@ import (
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
-	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 )
@@ -312,17 +310,13 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		if !decodeOr400(w, r, &req) {
 			return
 		}
-		for field, present := range map[string]bool{"datadogApiKey": req.DatadogAPIKey != nil, "datadogSite": req.DatadogSite != nil} {
-			if present {
-				core.WriteErr(w, fmt.Errorf("%w: recovery field %s is unsupported", core.ErrBadRequest, field))
-				return
-			}
-		}
 		pg, err := s.Recover(r.Context(), r.PathValue("id"), RecoverRequest{
 			Name:          req.RestoreName,
 			TargetTime:    req.RestoreTime,
 			Plan:          req.Plan,
 			EnvironmentID: req.EnvironmentID,
+			DatadogAPIKey: req.DatadogAPIKey,
+			DatadogSite:   req.DatadogSite,
 		})
 		s.respondPostgres(w, r, http.StatusOK, pg, err)
 	})
@@ -408,21 +402,13 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	// --- logs (w3/m28) ---
 	mux.HandleFunc("GET "+base+"/{id}/logs", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
-		limit, err := core.QueryLimitRange64(q, "limit", datastorelogs.MaxLimit)
-		if err != nil {
-			return nil, err
-		}
-		since, end, err := core.ParseTimeWindow(q.Get("startTime"), q.Get("endTime"))
-		if err != nil {
-			return nil, err
-		}
 		return s.QueryDatabaseLogs(r.Context(), r.PathValue("id"), DatabaseLogQuery{
-			Search:    q.Get("text"),
-			Since:     since,
-			End:       end,
-			Limit:     limit,
-			Direction: q.Get("direction"),
-			Instance:  q["instance"],
+			Search:       q.Get("text"),
+			StartTimeRaw: q.Get("startTime"),
+			EndTimeRaw:   q.Get("endTime"),
+			LimitRaw:     q.Get("limit"),
+			Direction:    q.Get("direction"),
+			Instance:     q["instance"],
 		})
 	}))
 
@@ -491,21 +477,13 @@ func (s *Service) handleUpdatePostgres(w http.ResponseWriter, r *http.Request) {
 	if !decodeOr400(w, r, &req) {
 		return
 	}
-	connectionPool := ""
-	if req.ConnectionPool != nil {
-		connectionPool = *req.ConnectionPool
-	}
-	pooler, err := resolvePooler(req.Pooler, connectionPool)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
-	}
 	id := r.PathValue("id")
 	patch := PostgresPatch{
 		Name: req.Name, DatadogAPIKey: req.DatadogAPIKey, DatadogSite: req.DatadogSite,
 		Plan: req.Plan, Version: req.Version, DiskSizeGB: req.DiskSizeGB,
 		EnableDiskAutoscaling: req.EnableDiskAutoscaling, EnableHighAvailability: req.EnableHighAvailability,
-		Pooler:             pooler,
+		Pooler:             req.Pooler,
+		ConnectionPool:     req.ConnectionPool,
 		IPAllowList:        req.IPAllowList,
 		ParameterOverrides: req.ParameterOverrides,
 		Public:             req.Public,

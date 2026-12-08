@@ -388,10 +388,11 @@ func TestPostgresReadReplicasPatchThroughComposedStack(t *testing.T) {
 		t.Fatalf("per-replica parameterOverrides = %d %s, want the strict decoder's named 400", w.Code, w.Body.String())
 	}
 	w = do(t, h, http.MethodPatch, path, testToken, `{"readReplicas":[{"name":"Reader_2"}]}`)
-	// Render's error body carries no bex code (w8/411); the message names it.
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `read replica name \"Reader_2\" must be`) ||
-		strings.Contains(w.Body.String(), `"code"`) {
-		t.Fatalf("invalid replica name = %d %s, want a named 400 without a code", w.Code, w.Body.String())
+	// Render's error body carries no bex code (w8/411), and validator errors
+	// never echo untrusted caller values (w36/m843 t004).
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `read replica name must be`) ||
+		strings.Contains(w.Body.String(), `Reader_2`) || strings.Contains(w.Body.String(), `"code"`) {
+		t.Fatalf("invalid replica name = %d %s, want a value-free 400 without a code", w.Code, w.Body.String())
 	}
 }
 
@@ -494,5 +495,52 @@ func TestRecoverPostgresEnvironmentIDThroughComposedStack(t *testing.T) {
 		`{"restoreName":"orders-dd","datadogApiKey":"k"}`)
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "recovery field datadogApiKey is unsupported") {
 		t.Fatalf("datadogApiKey = %d %s, want named 400", w.Code, w.Body.String())
+	}
+}
+
+// TestPostgresLogsAuthzBeforeValidationThroughComposedStack exercises the
+// production datastoreLogsAdapter(logSvc) wiring for canonical dpg- IDs across
+// REST, GraphQL, and MCP: nonexistent IDs return 404/NOT_FOUND before
+// startTime/limit validation runs, while an existing DB rejects invalid
+// params with 400 without echoing raw limit input or strconv internals.
+func TestPostgresLogsAuthzBeforeValidationThroughComposedStack(t *testing.T) {
+	const (
+		existingID    = "dpg-logsauthz0000000000"
+		nonexistentID = "dpg-00000000000000000000"
+	)
+	cl := fakeClient(&appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: existingID, Namespace: "default"},
+		Spec:       appv1alpha1.DatabaseSpec{Name: "logs-db", Plan: "free"},
+	})
+	h, srv := serverWith(t, &core.Base{Client: cl, Namespace: "default"}, Deps{})
+
+	// Nonexistent dpg- ID with invalid startTime/limit returns 404 on REST.
+	for _, qs := range []string{"?startTime=bogus", "?limit=bogus", "?limit=999"} {
+		w := do(t, h, http.MethodGet, "/v1/postgres/"+nonexistentID+"/logs"+qs, testToken, "")
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("GET /v1/postgres/%s/logs%s = %d %s, want 404", nonexistentID, qs, w.Code, w.Body.String())
+		}
+	}
+	// Nonexistent dpg- ID with invalid startTime/limit returns NOT_FOUND on GraphQL.
+	w := do(t, h, http.MethodPost, "/graphql", testToken,
+		`{"query":"query { databaseLogs(id: \"`+nonexistentID+`\", startTime: \"bogus\", limit: 999) { message } }"}`)
+	if !strings.Contains(w.Body.String(), "NOT_FOUND") {
+		t.Fatalf("GQL databaseLogs nonexistent = %d %s, want NOT_FOUND", w.Code, w.Body.String())
+	}
+	// Nonexistent dpg- ID with invalid startTime/limit returns NOT_FOUND on MCP.
+	res := mcpCall(t, srv, core.Identity{Subject: "test-user", Method: "session"}, "get_postgres_logs",
+		map[string]any{"postgresId": nonexistentID, "startTime": "bogus", "limit": 999})
+	if !res.IsError || !strings.Contains(mcpText(res), "NOT_FOUND") {
+		t.Fatalf("MCP get_postgres_logs nonexistent = isError:%v text:%q, want NOT_FOUND", res.IsError, mcpText(res))
+	}
+
+	// Existing dpg- ID returns 400 on bad limit without echoing caller input or strconv.ParseInt.
+	const sentinel = "SECRET_COMPOSED_LIMIT_999"
+	w = do(t, h, http.MethodGet, "/v1/postgres/"+existingID+"/logs?limit="+sentinel, testToken, "")
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("GET /v1/postgres/%s/logs?limit=%s = %d %s, want 400", existingID, sentinel, w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), sentinel) || strings.Contains(w.Body.String(), "strconv.ParseInt") {
+		t.Fatalf("REST limit error leaked caller input or strconv internals: %s", w.Body.String())
 	}
 }

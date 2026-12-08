@@ -148,6 +148,10 @@ type RecoverRequest struct {
 	Plan          string `json:"plan,omitempty"`
 	Version       string `json:"version,omitempty"`
 	EnvironmentID string `json:"environmentId,omitempty"`
+	// DatadogAPIKey and DatadogSite are decoded on Render's POST /recovery route
+	// and refused by name AFTER source-database authorization (w36/m843 t005).
+	DatadogAPIKey *string `json:"datadogApiKey,omitempty"`
+	DatadogSite   *string `json:"datadogSite,omitempty"`
 }
 
 type recoveryWindowBounds struct {
@@ -471,9 +475,15 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 			return PostgresView{}, err
 		}
 	}
-	src, err := s.fetchLiveDatabase(ctx, core.RelCanCreate, name)
+	src, err := s.fetchLiveDatabase(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
 	if err != nil {
 		return PostgresView{}, err
+	}
+	if req.DatadogAPIKey != nil {
+		return PostgresView{}, fmt.Errorf("%w: recovery field datadogApiKey is unsupported", core.ErrBadRequest)
+	}
+	if req.DatadogSite != nil {
+		return PostgresView{}, fmt.Errorf("%w: recovery field datadogSite is unsupported", core.ErrBadRequest)
 	}
 	if req.Name == "" {
 		return PostgresView{}, fmt.Errorf("%w: name (the new instance) is required", core.ErrBadRequest)
