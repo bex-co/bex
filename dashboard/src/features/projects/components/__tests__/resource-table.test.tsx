@@ -515,4 +515,50 @@ describe("ResourceTable", () => {
       screen.getByRole("columnheader", { name: "Secret Files" }),
     ).toBeInTheDocument();
   });
+
+  // w3-routine/214: sibling EnvGroupTableRow shares Render's Env Groups row
+  // layout and must not clip the 24-char evg- ID + linked-services count at max-w-64.
+  it("renders the env group ID and linked-services subtitle untruncated on one line in envGroupColumns mode", () => {
+    const groupRow: ResourceRow = {
+      kind: "envgroup",
+      id: "evg-dbeqqeho11ns7394187g",
+      name: "shared-config",
+      createdAt,
+      updatedAt,
+      runtime: null,
+      region: null,
+      envGroup: {
+        id: "evg-dbeqqeho11ns7394187g",
+        name: "shared-config",
+        ownerId: "tea-1",
+        environmentId: "evm-1",
+        createdAt,
+        updatedAt,
+        revision: "1",
+        availability: null,
+        serviceLinks: [],
+        envVarKeys: [],
+        secretFileNames: [],
+      },
+    };
+    const { container } = render(
+      <ResourceTable rows={[groupRow]} envGroupColumns {...commonProps} />,
+    );
+
+    expect(
+      container.querySelector('[data-slot="table-container"]'),
+    ).toHaveClass("overflow-x-auto");
+    const subtitle = screen.getByText(
+      "evg-dbeqqeho11ns7394187g · 0 linked services",
+    );
+    expect(subtitle.tagName).toBe("P");
+    expect(subtitle).toHaveClass(
+      "whitespace-nowrap",
+      "font-mono",
+      "text-xs",
+      "text-muted-foreground",
+    );
+    expect(subtitle).not.toHaveClass("max-w-64");
+    expect(subtitle).not.toHaveClass("truncate");
+  });
 });

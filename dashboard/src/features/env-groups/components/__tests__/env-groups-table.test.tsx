@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { EnvGroupsContentSkeleton } from "@/common/components/route-skeletons";
 import { EnvGroupsTable } from "@/features/env-groups/components/env-groups-table";
 import type { EnvGroupView } from "@/features/env-groups/types";
 import {
@@ -218,5 +219,65 @@ describe("EnvGroupsTable", () => {
       screen.getByRole("columnheader", { name: "Updated" }),
     ).toHaveAttribute("aria-sort", "descending");
     expect(rowNames()).toEqual(["beta-prod", "alpha-stage", "gamma-workspace"]);
+  });
+
+  // w3-routine/214: every 24-char evg- ID + " · N linked services" is ~318px in
+  // monospace, so capping the subtitle at max-w-64 (256px) clipped every row.
+  it("renders the full ID and linked-services subtitle on one line without max-w-64 truncation and matches the skeleton row geometry", () => {
+    const { container } = render(
+      <EnvGroupsTable
+        groups={[
+          makeGroup({
+            id: "evg-dbeqqeho11ns7394187g",
+            name: "qa-20261025-b5p1-grp",
+            serviceLinks: [],
+          }),
+          makeGroup({
+            id: "evg-dcbkl54qgklc73fjb0og",
+            name: "api-shared",
+            serviceLinks: ["srv-1", "srv-2"],
+          }),
+        ]}
+        scope={SCOPE}
+      />,
+    );
+
+    const tableContainer = container.querySelector(
+      '[data-slot="table-container"]',
+    );
+    expect(tableContainer).toHaveClass("overflow-x-auto");
+
+    const zeroSubtitle = screen.getByText(
+      "evg-dbeqqeho11ns7394187g · 0 linked services",
+    );
+    expect(zeroSubtitle.tagName).toBe("P");
+    expect(zeroSubtitle).toHaveClass(
+      "whitespace-nowrap",
+      "font-mono",
+      "text-xs",
+      "text-muted-foreground",
+    );
+    expect(zeroSubtitle).not.toHaveClass("max-w-64");
+    expect(zeroSubtitle).not.toHaveClass("truncate");
+
+    const twoSubtitle = screen.getByText(
+      "evg-dcbkl54qgklc73fjb0og · 2 linked services",
+    );
+    expect(twoSubtitle).toHaveClass("whitespace-nowrap", "font-mono", "text-xs");
+    expect(twoSubtitle).not.toHaveClass("max-w-64");
+    expect(twoSubtitle).not.toHaveClass("truncate");
+
+    // EnvGroupsTableRowsSkeleton stays matched to the single-line 20px name +
+    // 16px subtitle row height.
+    const { container: skeletonContainer } = render(
+      <EnvGroupsContentSkeleton />,
+    );
+    const firstSkeletonCell = skeletonContainer.querySelector("tbody tr td");
+    const skeletonLines = firstSkeletonCell?.querySelectorAll(
+      '[data-slot="skeleton"]',
+    );
+    expect(skeletonLines).toHaveLength(2);
+    expect(skeletonLines?.[0]).toHaveClass("h-5");
+    expect(skeletonLines?.[1]).toHaveClass("h-4");
   });
 });

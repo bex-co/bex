@@ -297,7 +297,7 @@ function EnvGroupTableRow({
     <TableRow>
       <TableCell className="min-w-0 font-medium">
         <ResourceLink row={row} className={NAME_LINK} />
-        <p className="max-w-64 truncate font-mono text-xs font-normal text-muted-foreground">
+        <p className="whitespace-nowrap font-mono text-xs font-normal text-muted-foreground">
           {row.id}
           {group
             ? ` · ${t("envGroups.serviceCount", { count: group.serviceLinks.length })}`

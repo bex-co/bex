@@ -91,7 +91,7 @@ export function EnvGroupsTable({
               >
                 {group.name}
               </Link>
-              <p className="max-w-64 truncate font-mono text-xs text-muted-foreground">
+              <p className="whitespace-nowrap font-mono text-xs text-muted-foreground">
                 {group.id} ·{" "}
                 {t("envGroups.serviceCount", {
                   count: group.serviceLinks.length,
