@@ -19,8 +19,12 @@ package agentsessions
 import (
 	"context"
 	"log"
+	"slices"
+
+	"github.com/google/uuid"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // actingSubject resolves the subject that owns or filters an agent session,
@@ -113,4 +117,107 @@ func resolveBackgroundIdentity(ctx context.Context, sessions any, subject string
 		return r.backgroundIdentity(ctx, subject)
 	}
 	return core.Identity{Subject: subject, Method: core.MethodSession}, nil
+}
+
+func isInternalUUID(s string) bool {
+	return len(s) == 36 && uuid.Validate(s) == nil
+}
+
+// publicActors maps stored actor subjects (such as agent_skills.updated_by and
+// agent_skill_versions.created_by) to their client-facing usr-… Render aliases
+// (ADR020, w34-routine/096).
+//
+//   - Human subjects (and anonymized deleted:own-… rows whose owner_ids entry
+//     was retained by CleanupAccountSubject) resolve through core.PublicUserIDs
+//     to usr-….
+//   - Legacy rows storing a live bex API key's Hydra client UUID resolve
+//     through s.KeyCreators to the human creator and then through
+//     core.PublicUserIDs.
+//   - Unattributed or revoked legacy key UUIDs and unmapped internal UUIDs
+//     resolve to "" when UserIDs is configured so raw Kratos/Hydra UUIDs never
+//     leave the server.
+//   - Anonymized deleted: markers without an owner_ids row (and non-UUID test
+//     subjects when UserIDs is nil or unmapped) are preserved.
+func (s *Service) publicActors(ctx context.Context, raw []string) (map[string]string, error) {
+	subjects := make([]string, 0, len(raw))
+	for _, subj := range raw {
+		if subj != "" {
+			subjects = append(subjects, subj)
+		}
+	}
+	if len(subjects) == 0 {
+		return nil, nil
+	}
+	slices.Sort(subjects)
+	subjects = slices.Compact(subjects)
+
+	users, err := core.PublicUserIDs(ctx, s.UserIDs, subjects)
+	if err != nil {
+		return nil, err
+	}
+
+	var keyCreators map[string]string
+	var unattributedKeys map[string]bool
+	var creatorUsers map[string]string
+	if s.Base != nil && s.KeyCreators != nil {
+		var creatorSubjects []string
+		for _, subj := range subjects {
+			if users[subj] != "" || store.DeletedSubject(subj) {
+				continue
+			}
+			creator, isKey, keyErr := s.KeyCreators.APIKeyCreator(ctx, subj)
+			if keyErr != nil {
+				log.Printf("agent-sessions: legacy key creator lookup unavailable: %v", keyErr)
+				continue
+			}
+			if !isKey {
+				continue
+			}
+			if creator != "" {
+				if keyCreators == nil {
+					keyCreators = make(map[string]string)
+				}
+				keyCreators[subj] = creator
+				creatorSubjects = append(creatorSubjects, creator)
+			} else {
+				if unattributedKeys == nil {
+					unattributedKeys = make(map[string]bool)
+				}
+				unattributedKeys[subj] = true
+			}
+		}
+		if len(creatorSubjects) > 0 {
+			slices.Sort(creatorSubjects)
+			creatorUsers, err = core.PublicUserIDs(ctx, s.UserIDs, slices.Compact(creatorSubjects))
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	out := make(map[string]string, len(subjects))
+	for _, subj := range subjects {
+		switch {
+		case users[subj] != "":
+			out[subj] = users[subj]
+		case keyCreators[subj] != "":
+			creator := keyCreators[subj]
+			if pub := creatorUsers[creator]; pub != "" {
+				out[subj] = pub
+			} else if s.UserIDs == nil {
+				out[subj] = creator
+			} else if isInternalUUID(creator) {
+				out[subj] = ""
+			} else {
+				out[subj] = creator
+			}
+		case unattributedKeys[subj]:
+			out[subj] = ""
+		case s.UserIDs != nil && isInternalUUID(subj):
+			out[subj] = ""
+		default:
+			out[subj] = subj
+		}
+	}
+	return out, nil
 }

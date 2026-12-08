@@ -166,17 +166,43 @@ func isSkillID(ref string) bool {
 }
 
 // skillView projects a row; full adds the body and the rendered SKILL.md.
-func skillView(row store.AgentSkill, full bool) AgentSkill {
+func skillView(row store.AgentSkill, updatedBy string, full bool) AgentSkill {
 	out := AgentSkill{
 		ID: row.ID, OwnerID: row.WorkspaceID, Name: row.Name, Description: row.Description,
 		Triggers: slices.Clone(row.Triggers), Enabled: row.Enabled, Version: row.Version,
-		UpdatedBy: row.UpdatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+		UpdatedBy: updatedBy, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 	if full {
 		out.Body = row.Body
 		out.Content = renderSkill(row, "")
 	}
 	return out
+}
+
+func (s *Service) skillViews(ctx context.Context, rows []store.AgentSkill, full bool) ([]AgentSkill, error) {
+	subjects := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.UpdatedBy != "" {
+			subjects = append(subjects, row.UpdatedBy)
+		}
+	}
+	actors, err := s.publicActors(ctx, subjects)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AgentSkill, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, skillView(row, actors[row.UpdatedBy], full))
+	}
+	return out, nil
+}
+
+func (s *Service) skillView(ctx context.Context, row store.AgentSkill, full bool) (AgentSkill, error) {
+	views, err := s.skillViews(ctx, []store.AgentSkill{row}, full)
+	if err != nil {
+		return AgentSkill{}, err
+	}
+	return views[0], nil
 }
 
 // AgentSkills lists the workspace's skills. Developers may list: they choose
@@ -193,11 +219,11 @@ func (s *Service) AgentSkills(ctx context.Context, ownerID string) (AgentSkillLi
 	if err != nil {
 		return AgentSkillList{}, err
 	}
-	out := AgentSkillList{OwnerID: workspaceID, Skills: make([]AgentSkill, 0, len(rows))}
-	for _, row := range rows {
-		out.Skills = append(out.Skills, skillView(row, false))
+	skills, err := s.skillViews(ctx, rows, false)
+	if err != nil {
+		return AgentSkillList{}, err
 	}
-	return out, nil
+	return AgentSkillList{OwnerID: workspaceID, Skills: skills}, nil
 }
 
 // AgentSkill reads one skill by id or name, with its body and SKILL.md.
@@ -206,7 +232,7 @@ func (s *Service) AgentSkill(ctx context.Context, ownerID, ref string) (AgentSki
 	if err != nil {
 		return AgentSkill{}, err
 	}
-	return skillView(row, true), nil
+	return s.skillView(ctx, row, true)
 }
 
 // CreateAgentSkill adds a workspace skill (admins only).
@@ -225,7 +251,11 @@ func (s *Service) CreateAgentSkill(ctx context.Context, ownerID string, in Agent
 	if err := applySkillInput(&row, in, true); err != nil {
 		return AgentSkill{}, err
 	}
-	row.ID, row.UpdatedBy = ids.New(ids.AgentSkill), core.SubjectFrom(ctx)
+	actor, err := s.actingSubject(ctx, false)
+	if err != nil {
+		return AgentSkill{}, err
+	}
+	row.ID, row.UpdatedBy = ids.New(ids.AgentSkill), actor
 	stampSkillVersion(&row, true)
 	created, err := s.Skills.CreateAgentSkill(ctx, row, skillLimits)
 	switch {
@@ -238,7 +268,7 @@ func (s *Service) CreateAgentSkill(ctx context.Context, ownerID string, in Agent
 	case err != nil:
 		return AgentSkill{}, err
 	}
-	return skillView(created, true), nil
+	return s.skillView(ctx, created, true)
 }
 
 // UpdateAgentSkill patches a workspace skill (admins only). Sessions apply
@@ -265,9 +295,13 @@ func (s *Service) UpdateAgentSkill(ctx context.Context, ownerID, ref string, in 
 		if in.IfVersion != nil && *in.IfVersion != before.Version {
 			return AgentSkill{}, errSkillConflict("the skill changed since that version; read it again")
 		}
-		return skillView(before, true), nil
+		return s.skillView(ctx, before, true)
 	}
-	row.UpdatedBy = core.SubjectFrom(ctx)
+	actor, err := s.actingSubject(ctx, false)
+	if err != nil {
+		return AgentSkill{}, err
+	}
+	row.UpdatedBy = actor
 	stampSkillVersion(&row, false)
 	updated, err := s.Skills.UpdateAgentSkill(ctx, row, version, skillLimits)
 	switch {
@@ -282,7 +316,7 @@ func (s *Service) UpdateAgentSkill(ctx context.Context, ownerID, ref string, in 
 	case err != nil:
 		return AgentSkill{}, err
 	}
-	return skillView(updated, true), nil
+	return s.skillView(ctx, updated, true)
 }
 
 func skillUnchanged(before, after store.AgentSkill) bool {

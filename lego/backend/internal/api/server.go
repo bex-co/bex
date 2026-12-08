@@ -1488,6 +1488,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		AttachmentRows:   d.AgentAttachmentStore,
 		AttachmentCopier: agentCopier,
 		Skills:           d.AgentSkillStore,
+		UserIDs:          cmp.Or(userIDLookup(d.AgentSkillStore), userIDLookup(d.AgentSessionStore), userIDLookup(d.EventStore)),
 		SecretScopes:     d.AgentSecretScopeStore,
 		RepoEnvs:         d.AgentRepoEnvironmentStore,
 		RepoBuilds:       d.AgentRepoEnvironmentBuildStore,

@@ -339,6 +339,10 @@ type Service struct {
 	// Skills is the ADR099 workspace skills table. nil ⇒ every skill verb
 	// answers AGENT_SKILLS_UNAVAILABLE and dispatches deliver none.
 	Skills SkillStore
+	// UserIDs maps stored human subjects (skill UpdatedBy / version CreatedBy)
+	// to their public usr-… Render aliases (ADR020, w34-routine/096). Optional;
+	// nil leaves stored subjects unmapped in unit tests.
+	UserIDs core.UserIDLookup
 	// Automations is the ADR101 agent automations table. nil => every
 	// automation verb answers AGENT_AUTOMATIONS_UNAVAILABLE.
 	Automations AutomationStore

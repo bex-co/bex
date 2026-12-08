@@ -91,11 +91,29 @@ func stampSkillVersion(row *store.AgentSkill, create bool) {
 	row.VersionMessage = skillSaveMessage(create, row.Name)
 }
 
-func skillVersionView(v store.AgentSkillVersion, ownerID string, current int) AgentSkillVersion {
+func skillVersionView(v store.AgentSkillVersion, ownerID, createdBy string, current int) AgentSkillVersion {
 	return AgentSkillVersion{
 		SkillID: v.SkillID, OwnerID: ownerID, Version: v.Version, ShortID: v.ShortID, Message: v.Message,
-		CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, Current: v.Version == current,
+		CreatedBy: createdBy, CreatedAt: v.CreatedAt, Current: v.Version == current,
 	}
+}
+
+func (s *Service) skillVersionViews(ctx context.Context, rows []store.AgentSkillVersion, ownerID string, current int) ([]AgentSkillVersion, error) {
+	subjects := make([]string, 0, len(rows))
+	for _, v := range rows {
+		if v.CreatedBy != "" {
+			subjects = append(subjects, v.CreatedBy)
+		}
+	}
+	actors, err := s.publicActors(ctx, subjects)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AgentSkillVersion, 0, len(rows))
+	for _, v := range rows {
+		out = append(out, skillVersionView(v, ownerID, actors[v.CreatedBy], current))
+	}
+	return out, nil
 }
 
 // AgentSkillVersions lists a skill's saved versions, newest first, without
@@ -119,14 +137,16 @@ func (s *Service) AgentSkillVersions(ctx context.Context, ownerID, ref, cursor s
 	if err != nil {
 		return AgentSkillVersionList{}, err
 	}
-	out := AgentSkillVersionList{SkillID: row.ID, OwnerID: row.WorkspaceID, Versions: make([]AgentSkillVersion, 0, len(rows))}
+	out := AgentSkillVersionList{SkillID: row.ID, OwnerID: row.WorkspaceID}
 	if len(rows) > limit {
 		rows = rows[:limit]
 		out.NextCursor = strconv.Itoa(rows[limit-1].Version)
 	}
-	for _, v := range rows {
-		out.Versions = append(out.Versions, skillVersionView(v, row.WorkspaceID, row.Version))
+	views, err := s.skillVersionViews(ctx, rows, row.WorkspaceID, row.Version)
+	if err != nil {
+		return AgentSkillVersionList{}, err
 	}
+	out.Versions = views
 	return out, nil
 }
 
@@ -149,7 +169,11 @@ func (s *Service) AgentSkillVersion(ctx context.Context, ownerID, ref string, ve
 	if stored.Version == row.Version {
 		stored.Content = renderSkill(row, "")
 	}
-	out := skillVersionView(stored, row.WorkspaceID, row.Version)
+	views, err := s.skillVersionViews(ctx, []store.AgentSkillVersion{stored}, row.WorkspaceID, row.Version)
+	if err != nil {
+		return AgentSkillVersion{}, err
+	}
+	out := views[0]
 	out.Content = stored.Content
 	previous := ""
 	if stored.Version > 1 {
