@@ -9,3 +9,11 @@
 - [x] **m836** — [Build-source CRUD, multi-workspace tenancy, billing enforcement, and wire-contract parity](done/m836/README.md) (8 tasks) ← from `/pm-brainstorm` (Build Sources Render parity) 2026-12-07; absorbs `w33/018`, `w34-routine/072`, `077`, `131`, `237`, `242`, `350`, `361`, `371`, `372`, `440`, `546` and the build-source slices of `w34-routine/167`, `171`, `172`, `203`, `534`
 - [x] **m837** — [Blueprint `buildSources` full-lifecycle parity (`render.yaml` validate, plan, sync, detach, suffix, and export)](done/m837/README.md) (8 tasks) ← from `/pm-brainstorm` (Build Sources Render parity) 2026-12-07; absorbs `w34-routine/065`, `284`, `295`, `311`, `314`, `315` and the build-source slice of `w34-routine/312`
 - [x] **m838** — [Dashboard Build Source Services tab: multi-select `Link services` modal with eligibility reasons, Protected Environment warning, 150-service cap, and auto-deploy on link](done/m838/README.md) (8 tasks) ← promotes `w3-routine/200` (from `/pm-brainstorm`, Build Sources Render parity, 2026-12-07)
+- [ ] **m844** — [Audit and archive already-shipped, superseded, and duplicate open notes in `.pm/w34-routine/`](m844/README.md) (6 tasks) ← from `w36` Build Sources retrospective 2026-12-07
+
+## Inbox
+
+- [ ] **001** — [Auto-detect local Node toolchain (`~/.local/toolchains/node-*/bin`) in `scripts/ship-gates.sh`](001.md) (~30m) ← from `w36` Build Sources retrospective 2026-12-07
+- [ ] **002** — [Pin `LC_ALL=C` in `lego/operator/internal/build` shell tests and `lego/operator/Makefile`](002.md) (~35m) ← from `w36` Build Sources retrospective 2026-12-07
+- [ ] **003** — [Eliminate ephemeral-port reuse flake in `sniproxytest.RequireNothingOpensWhileTheListFails`](003.md) (~45m) ← from `w36` Build Sources retrospective 2026-12-07
+- [ ] **004** — [Accept `--session` after subcommands in `scripts/loopx-guard.py` and document non-Claude harness usage in `/loopx`](004.md) (~35m) ← from `w36` Build Sources retrospective 2026-12-07
