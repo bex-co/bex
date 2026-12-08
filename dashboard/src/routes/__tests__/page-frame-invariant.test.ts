@@ -37,7 +37,7 @@ describe("page frame invariant", () => {
       "routes/webhooks.tsx",
       "routes/notifications.tsx",
       "routes/env-groups.tsx",
-      "routes/blueprints.tsx",
+      "features/blueprints/pages/blueprints-page.tsx",
       "routes/workspace.settings.tsx",
       "features/workspaces/pages/new-workspace-page.tsx",
       // The service create page's heading, shared with its skeleton.
@@ -45,7 +45,7 @@ describe("page frame invariant", () => {
       "features/blueprints/pages/new-blueprint-page.tsx",
       "features/keyvalue/pages/new-key-value-page.tsx",
       "routes/webhooks_.new.tsx",
-      "routes/project.$projectId.settings.tsx",
+      "features/projects/pages/project-settings-page.tsx",
       "features/usage/components/usage-page.tsx",
       "features/auth/pages/settings-page/index.tsx",
       "features/agent-automations/pages/automations-page.tsx",

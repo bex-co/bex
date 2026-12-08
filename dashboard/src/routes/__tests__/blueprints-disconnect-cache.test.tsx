@@ -16,7 +16,8 @@ import { Observable } from "rxjs";
 import { apolloCacheConfig } from "@/common/apollo/cache";
 import { apolloDefaultOptions } from "@/common/apollo/default-options";
 import { resetOwnDeletesForTests } from "@/common/lib/own-delete";
-import { BlueprintsPage, Route as BlueprintsRoute } from "../blueprints";
+import { BlueprintsPage } from "@/features/blueprints/pages/blueprints-page";
+import { Route as BlueprintsRoute } from "../blueprints";
 import { Route as LayoutRoute } from "../blueprints.$blueprintId";
 import { Route as SettingsRoute } from "../blueprints.$blueprintId.settings";
 

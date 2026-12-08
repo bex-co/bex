@@ -1,15 +1,5 @@
-import { Plus } from "lucide-react";
-import {
-  Link,
-  Outlet,
-  createFileRoute,
-  useNavigate,
-  useRouterState,
-} from "@tanstack/react-router";
-import {
-  BlueprintsListPageSkeleton,
-  BlueprintsTableSkeleton,
-} from "@/common/components/route-skeletons";
+import { createFileRoute } from "@tanstack/react-router";
+import { BlueprintsListPageSkeleton } from "@/common/components/route-skeletons";
 import { requireAuth } from "@/common/lib/auth/auth";
 import {
   translatedTitleHead,
@@ -17,28 +7,7 @@ import {
 } from "@/common/lib/document-head";
 import { prefetchInParallel } from "@/common/lib/prefetch";
 import { BlueprintsDocument } from "@/graphql/definitions";
-import { DashboardLayout } from "@/common/components/dashboard-layout";
-import { PageFrame, PageHeader } from "@/common/components/page-frame";
-import { useTranslations } from "@/common/hooks/use-translations";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/common/components/ui/card";
-import { Button } from "@/common/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/common/components/ui/table";
-import { BlueprintStatusBadge } from "@/features/blueprints/components/blueprint-status-badge";
-import { BlueprintResourceSuffix } from "@/features/blueprints/components/blueprint-resource-suffix";
-import { useBlueprints } from "@/features/blueprints/hooks/use-blueprints";
-import { RelativeAge } from "@/common/components/relative-time";
+import { BlueprintsPage } from "@/features/blueprints/pages/blueprints-page";
 
 export const Route = createFileRoute("/blueprints")({
   staticData: { chrome: true },
@@ -64,128 +33,3 @@ export const Route = createFileRoute("/blueprints")({
   },
   head: ({ match }) => translatedTitleHead("blueprints.pageTitle", match),
 });
-
-export function BlueprintsPage() {
-  const pathname = useRouterState({
-    select: (state) => state.location.pathname,
-  });
-
-  if (pathname !== "/blueprints") return <Outlet />;
-
-  return <BlueprintsListPage />;
-}
-
-function BlueprintsListPage() {
-  const { t } = useTranslations();
-  const navigate = useNavigate();
-  const { blueprints, loading, error } = useBlueprints();
-
-  const showSkeleton = loading && blueprints.length === 0;
-
-  return (
-    <DashboardLayout>
-      <PageFrame
-        header={
-          <PageHeader
-            title={t("blueprints.pageTitle")}
-            // Render's list offers only New Blueprint Instance: Generate
-            // Blueprint starts from selected resources (w3/m681).
-            actions={
-              <Button
-                size="sm"
-                onClick={() => void navigate({ to: "/blueprint/new" })}
-              >
-                <Plus className="size-4" />
-                {t("blueprints.createButton")}
-              </Button>
-            }
-          />
-        }
-      >
-        {error && blueprints.length === 0 ? (
-          <div className="py-8 text-center">
-            <p className="font-medium">{t("blueprints.errorTitle")}</p>
-          </div>
-        ) : showSkeleton ? (
-          <BlueprintsTableSkeleton />
-        ) : blueprints.length === 0 ? (
-          <div className="py-8 text-center">
-            <p className="font-medium">{t("blueprints.emptyTitle")}</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {t("blueprints.emptyBody")}
-            </p>
-            <Button
-              size="sm"
-              className="mt-4"
-              onClick={() => void navigate({ to: "/blueprint/new" })}
-            >
-              <Plus className="size-4" />
-              {t("blueprints.createButton")}
-            </Button>
-          </div>
-        ) : (
-          <Card>
-            <CardHeader>
-              <CardTitle>{t("blueprints.cardTitle")}</CardTitle>
-            </CardHeader>
-            <CardContent className="p-0">
-              <Table>
-                {/* Short labels never wrap: in the scrolling mobile table,
-                      wrapping stacked them vertically in a 180–220px header
-                      (w4/m220). */}
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="whitespace-nowrap">
-                      {t("blueprints.colName")}
-                    </TableHead>
-                    <TableHead className="whitespace-nowrap">
-                      {t("blueprints.colRepo")}
-                    </TableHead>
-                    <TableHead className="whitespace-nowrap">
-                      {t("blueprints.colBranch")}
-                    </TableHead>
-                    <TableHead className="whitespace-nowrap">
-                      {t("blueprints.colStatus")}
-                    </TableHead>
-                    <TableHead className="whitespace-nowrap">
-                      {t("blueprints.colUpdated")}
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {blueprints.map((bp) => (
-                    <TableRow key={bp.id}>
-                      <TableCell className="font-medium">
-                        <Link
-                          to="/blueprints/$blueprintId"
-                          params={{ blueprintId: bp.id }}
-                          className="hover:underline"
-                        >
-                          {bp.name}
-                        </Link>
-                        <BlueprintResourceSuffix
-                          suffix={bp.resourceSuffix}
-                          className="ml-2"
-                        />
-                      </TableCell>
-                      <TableCell className="max-w-[200px] truncate text-sm text-muted-foreground">
-                        {bp.repo}
-                      </TableCell>
-                      <TableCell className="text-sm">{bp.branch}</TableCell>
-                      <TableCell>
-                        <BlueprintStatusBadge status={bp.status} />
-                      </TableCell>
-                      <TableCell className="text-sm text-muted-foreground">
-                        <RelativeAge value={bp.updatedAt} />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        )}
-      </PageFrame>
-    </DashboardLayout>
-  );
-}

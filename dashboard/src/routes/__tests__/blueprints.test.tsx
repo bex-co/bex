@@ -11,7 +11,7 @@ import {
   createMemoryHistory,
   type RouteComponent,
 } from "@tanstack/react-router";
-import { BlueprintsPage } from "../blueprints";
+import { BlueprintsPage } from "@/features/blueprints/pages/blueprints-page";
 import { Route as LayoutRoute } from "../blueprints.$blueprintId";
 import { Route as IndexRoute } from "../blueprints.$blueprintId.index";
 import { Route as ResourcesRoute } from "../blueprints.$blueprintId.resources";

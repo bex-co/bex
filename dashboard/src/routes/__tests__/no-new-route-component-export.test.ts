@@ -27,10 +27,8 @@ const ROUTES_DIR = join(import.meta.dirname, "..");
 // `${routeFile} ${ExportedComponentName}` for every route-file component export
 // that predates this guard. Do not extend it — new entries mean a regression.
 const ALLOWLIST = new Set<string>([
-  "blueprints.tsx BlueprintsPage",
   "env-groups_.$groupId.tsx EnvGroupDetailPage",
   "env-groups.tsx EnvGroupsPage",
-  "project.$projectId.settings.tsx ProjectSettingsPage",
   "services.$serviceId.env.tsx ServiceEnvPage",
   "services.$serviceId.events.tsx ServiceEventsPage",
   "services.$serviceId.headers.tsx ServiceHeadersPage",

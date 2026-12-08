@@ -22,10 +22,8 @@ import {
 import { ProjectsDocument } from "@/graphql/definitions";
 import { useProjects } from "@/features/projects/hooks/use-projects";
 import { Route as ProjectRoute } from "@/routes/project.$projectId";
-import {
-  ProjectSettingsPage,
-  Route as SettingsRoute,
-} from "@/routes/project.$projectId.settings";
+import { ProjectSettingsPage } from "@/features/projects/pages/project-settings-page";
+import { Route as SettingsRoute } from "@/routes/project.$projectId.settings";
 
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },

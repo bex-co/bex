@@ -239,8 +239,18 @@ export function useLiveLogs({
   // The request filters join the identity in the hook (not only via the
   // caller's readerKey): they parameterize the stream itself, so a change
   // must reopen it even for a caller that passes no readerKey (w4/m237).
+  // Destructure requestFilters into its 5 scalar fields so the subscribe effect
+  // below satisfies exhaustive-deps without reopening the stream when callers
+  // pass a fresh inline object with unchanged values.
+  const {
+    level: filterLevel,
+    method: filterMethod,
+    statusCode: filterStatusCode,
+    path: filterPath,
+    host: filterHost,
+  } = requestFilters;
   const scopeKey = project ? JSON.stringify(project) : resource;
-  const subKey = `${scopeKey}|${build ?? ""}|${sandbox ?? ""}|${type}|${text}|${textMode}|${instance}|${readerKey}|${requestFilters.level}|${requestFilters.method}|${requestFilters.statusCode}|${requestFilters.path}|${requestFilters.host}`;
+  const subKey = `${scopeKey}|${build ?? ""}|${sandbox ?? ""}|${type}|${text}|${textMode}|${instance}|${readerKey}|${filterLevel}|${filterMethod}|${filterStatusCode}|${filterPath}|${filterHost}`;
   const [buffer, setBuffer] = useState<{ key: string; lines: LogLine[] }>({
     key: subKey,
     lines: [],
@@ -303,7 +313,13 @@ export function useLiveLogs({
         textMode,
         instance,
         startTime: startTimeRef.current,
-        requestFilters,
+        requestFilters: {
+          level: filterLevel,
+          method: filterMethod,
+          statusCode: filterStatusCode,
+          path: filterPath,
+          host: filterHost,
+        },
       }),
     );
 
@@ -392,6 +408,11 @@ export function useLiveLogs({
     text,
     textMode,
     instance,
+    filterLevel,
+    filterMethod,
+    filterStatusCode,
+    filterPath,
+    filterHost,
     // Derived from the filters above plus readerKey — a readerKey change
     // reopens the stream from the current window edge like a filter change.
     subKey,

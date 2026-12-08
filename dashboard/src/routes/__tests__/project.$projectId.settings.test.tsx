@@ -8,10 +8,8 @@ import {
   createRoute,
   createMemoryHistory,
 } from "@tanstack/react-router";
-import {
-  ProjectSettingsPage,
-  Route as SettingsRoute,
-} from "../project.$projectId.settings";
+import { ProjectSettingsPage } from "@/features/projects/pages/project-settings-page";
+import { Route as SettingsRoute } from "../project.$projectId.settings";
 import type { ProjectView } from "@/features/projects/hooks/use-projects";
 import { ProjectSettingsPageSkeleton } from "@/common/components/route-skeletons";
 import i18n from "@/i18n/init";
