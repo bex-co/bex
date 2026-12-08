@@ -281,6 +281,16 @@ const zhMetrics: Record<string, TranslationEntry> = {
     description:
       "Badge on a Free service's Application Metrics banner: the metrics need a paid compute plan (Render's PAID badge, w4/m728)",
   },
+  "metrics.freeKeyValueNoDisk": {
+    message: "免费 Key Value 实例不会将数据持久化到磁盘",
+    description:
+      "Empty-chart message in place of Disk Activity for an in-memory Free Key Value instance (Render's words, w5/m855)",
+  },
+  "metrics.freeKeyValueDiskUpgradeNotice": {
+    message: "升级到付费计算套餐以解锁此功能。",
+    description:
+      "Paywall footer message beneath an in-memory Free Key Value's Disk Activity section, beside the Paid badge and Upgrade button (Render's words, w5/m855)",
+  },
   "metrics.limitLink": {
     message: "限额",
     description:

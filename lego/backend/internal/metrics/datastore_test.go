@@ -60,6 +60,15 @@ func sampleKeyValue(name string) *appv1alpha1.KeyValue {
 	}
 }
 
+// samplePaidKeyValue is a disk-backed Key Value (starter plan), for tests that
+// exercise PVC/disk or container-sourced memory_limit paths. Free stores are
+// in memory since w4/m726 (storageGB 0, 25 MiB plan RAM).
+func samplePaidKeyValue(name string) *appv1alpha1.KeyValue {
+	kv := sampleKeyValue(name)
+	kv.Spec.Plan = "starter"
+	return kv
+}
+
 // --- t001: autoscale-target ---
 
 func TestAutoscaleTargetPresentAndOmitted(t *testing.T) {
@@ -371,7 +380,7 @@ func TestReplicationLagServedForNonHAWithReadReplicasAcrossSurfaces(t *testing.T
 // matchers, and a display-name input fails closed (an explicit error, not the
 // silent empty series the dashboard's empty charts hid — w5/044).
 func TestDatastoreMatchersUseResolvedCRName(t *testing.T) {
-	kv := sampleKeyValue("red-cache")
+	kv := samplePaidKeyValue("red-cache")
 	kv.Spec.Name = "sessions-cache" // display name must never reach a matcher
 	var gotDisk DiskUsageRequest
 	var gotStats KeyValueStatsRequest

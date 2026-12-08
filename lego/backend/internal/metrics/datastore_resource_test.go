@@ -46,7 +46,7 @@ func recordingResourceSource(asked *[]DatastoreResourceRequest) DatastoreResourc
 }
 
 func TestDatastoreResourceMetricsReadTheDatastoreContainer(t *testing.T) {
-	svc := newService(nil, nil, sampleDatabase("dpg-pg", false), sampleKeyValue("red-kv"))
+	svc := newService(nil, nil, sampleDatabase("dpg-pg", false), samplePaidKeyValue("red-kv"))
 	var asked []DatastoreResourceRequest
 	svc.DatastoreResource = recordingResourceSource(&asked)
 	kvMemoryAsked := false
@@ -113,7 +113,7 @@ func TestPromDatastoreResourceQueryScopesToTheInstanceContainer(t *testing.T) {
 }
 
 func TestGraphQLDatastoreResourceNames(t *testing.T) {
-	svc := newService(nil, nil, sampleDatabase("dpg-pg", false), sampleKeyValue("red-kv"))
+	svc := newService(nil, nil, sampleDatabase("dpg-pg", false), samplePaidKeyValue("red-kv"))
 	var asked []DatastoreResourceRequest
 	svc.DatastoreResource = recordingResourceSource(&asked)
 	svc.KeyValueStats = func(context.Context, KeyValueStatsRequest) ([]MetricSeries, error) {
@@ -154,7 +154,7 @@ func TestDatastoreAppMetricShapingOptions(t *testing.T) {
 		ts1  = "2026-10-17T00:00:00Z"
 		ts2  = "2026-10-17T00:01:00Z"
 	)
-	svc := newService(nil, nil, sampleDatabase(pgID, true), sampleKeyValue(kvID))
+	svc := newService(nil, nil, sampleDatabase(pgID, true), samplePaidKeyValue(kvID))
 	svc.DatastoreResource = func(_ context.Context, req DatastoreResourceRequest) ([]MetricSeries, error) {
 		switch req.Metric {
 		case MetricCPU:
@@ -345,7 +345,7 @@ func TestDatastorePercentageEndToEndOverHTTP(t *testing.T) {
 	}))
 	defer stub.Close()
 
-	svc := newService(nil, nil, sampleDatabase(pgID, true), sampleKeyValue(kvID))
+	svc := newService(nil, nil, sampleDatabase(pgID, true), samplePaidKeyValue(kvID))
 	svc.DatastoreResource = NewPrometheusDatastoreResourceSource(stub.URL, stub.Client())
 	svc.KeyValueStats = NewPrometheusKeyValueStatsSource(stub.URL, stub.Client())
 	start := time.Unix(base, 0).UTC()

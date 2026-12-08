@@ -302,6 +302,16 @@ const enMetrics: Record<string, TranslationEntry> = {
     description:
       "Badge on a Free service's Application Metrics banner: the metrics need a paid compute plan (Render's PAID badge, w4/m728)",
   },
+  "metrics.freeKeyValueNoDisk": {
+    message: "Free Key Value instances do not persist data to disk",
+    description:
+      "Empty-chart message in place of Disk Activity for an in-memory Free Key Value instance (Render's words, w5/m855)",
+  },
+  "metrics.freeKeyValueDiskUpgradeNotice": {
+    message: "Upgrade to a paid compute plan to unlock this feature.",
+    description:
+      "Paywall footer message beneath an in-memory Free Key Value's Disk Activity section, beside the Paid badge and Upgrade button (Render's words, w5/m855)",
+  },
   "metrics.limitLink": {
     message: "Limit",
     description:

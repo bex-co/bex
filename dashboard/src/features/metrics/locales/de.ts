@@ -305,6 +305,18 @@ const deMetrics: Record<string, TranslationEntry> = {
     description:
       "Badge on a Free service's Application Metrics banner: the metrics need a paid compute plan (Render's PAID badge, w4/m728)",
   },
+  "metrics.freeKeyValueNoDisk": {
+    message:
+      "Kostenlose Key-Value-Instanzen speichern keine Daten dauerhaft auf der Festplatte",
+    description:
+      "Empty-chart message in place of Disk Activity for an in-memory Free Key Value instance (Render's words, w5/m855)",
+  },
+  "metrics.freeKeyValueDiskUpgradeNotice": {
+    message:
+      "Wechsle zu einem kostenpflichtigen Compute-Plan, um diese Funktion freizuschalten.",
+    description:
+      "Paywall footer message beneath an in-memory Free Key Value's Disk Activity section, beside the Paid badge and Upgrade button (Render's words, w5/m855)",
+  },
   "metrics.limitLink": {
     message: "Limit",
     description:

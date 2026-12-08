@@ -282,6 +282,17 @@ const koMetrics: Record<string, TranslationEntry> = {
     description:
       "Badge on a Free service's Application Metrics banner: the metrics need a paid compute plan (Render's PAID badge, w4/m728)",
   },
+  "metrics.freeKeyValueNoDisk": {
+    message: "무료 Key Value 인스턴스는 데이터를 디스크에 영구 저장하지 않습니다",
+    description:
+      "Empty-chart message in place of Disk Activity for an in-memory Free Key Value instance (Render's words, w5/m855)",
+  },
+  "metrics.freeKeyValueDiskUpgradeNotice": {
+    message:
+      "이 기능을 사용하려면 유료 컴퓨팅 플랜으로 업그레이드하세요.",
+    description:
+      "Paywall footer message beneath an in-memory Free Key Value's Disk Activity section, beside the Paid badge and Upgrade button (Render's words, w5/m855)",
+  },
   "metrics.limitLink": {
     message: "한도",
     description:

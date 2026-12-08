@@ -27,6 +27,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+	k8sresource "k8s.io/apimachinery/pkg/api/resource"
 )
 
 // datastore.go is the managed-datastore (Database/KeyValue) sibling of the
@@ -315,6 +316,84 @@ func logicalDiskCapacitySeries(resource string, storageGB int32, now time.Time) 
 	}}
 }
 
+// logicalMemoryLimitSeries builds the config-shaped memory_limit series for an
+// in-memory Key Value (w5/m855): its plan RAM (25 MiB, the --maxmemory budget
+// Valkey enforces), not the 64 MiB container limit kube-state-metrics reports.
+// Labels carry the StatefulSet pod name (<resource>-0) so projectInstanceLabels
+// and instance selection behave identically to a container-sourced series.
+func logicalMemoryLimitSeries(resource string, memoryBytes int64, now time.Time) []MetricSeries {
+	if memoryBytes <= 0 {
+		return nil
+	}
+	return []MetricSeries{{
+		Labels: map[string]string{LabelResource: resource, "instance": resource + "-0"},
+		Unit:   unitBytes,
+		Points: []MetricPoint{{Timestamp: now.UTC().Format(time.RFC3339), Value: float64(memoryBytes)}},
+	}}
+}
+
+// keyValuePlanMemoryBytes and keyValueContainerToPlanMemory are built once from
+// tiers.Valkey so DatastoreMetrics never parses quantities per request.
+// keyValueContainerToPlanMemory maps any Valkey tier's intentionally oversized
+// container memory (Free's 64Mi) back to its logical plan RAM (25Mi), so a
+// paid store upgraded from an in-memory Free plan within the query window
+// reports accurate pre-upgrade limits and percentages.
+var (
+	keyValuePlanMemoryBytes       map[string]int64
+	keyValueContainerToPlanMemory map[float64]float64
+)
+
+func init() {
+	keyValuePlanMemoryBytes = make(map[string]int64, len(tiers.Valkey.IDs()))
+	keyValueContainerToPlanMemory = make(map[float64]float64)
+	for _, id := range tiers.Valkey.IDs() {
+		t := tiers.Valkey.Resolve(id)
+		pq := k8sresource.MustParse(t.Memory)
+		keyValuePlanMemoryBytes[t.ID] = pq.Value()
+		if t.ContainerMemory == "" || t.ContainerMemory == t.Memory {
+			continue
+		}
+		cq := k8sresource.MustParse(t.ContainerMemory)
+		keyValueContainerToPlanMemory[float64(cq.Value())] = float64(pq.Value())
+	}
+}
+
+func (s *Service) readDatastoreResource(ctx context.Context, req DatastoreResourceRequest) ([]MetricSeries, error) {
+	if s.DatastoreResource == nil {
+		return nil, core.ErrMetricsUnavailable
+	}
+	series, err := s.DatastoreResource(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if req.Kind == DatastoreKeyValue && req.Metric == MetricMemoryLimit {
+		normalizeKeyValueMemoryLimits(series)
+	}
+	return series, nil
+}
+
+func normalizeKeyValueMemoryLimits(series []MetricSeries) {
+	if len(keyValueContainerToPlanMemory) == 0 {
+		return
+	}
+	for i := range series {
+		pts := series[i].Points
+		var copied bool
+		for j, p := range pts {
+			planBytes, ok := keyValueContainerToPlanMemory[p.Value]
+			if !ok {
+				continue
+			}
+			if !copied {
+				pts = append([]MetricPoint(nil), pts...)
+				series[i].Points = pts
+				copied = true
+			}
+			pts[j].Value = planBytes
+		}
+	}
+}
+
 // AuditVerbDatastoreMetrics is the verb datastore reads record. It is spelled
 // exactly as callerVerb derives it from the exported DatastoreMetrics verb:
 // the App-metric helper below reaches its authorization through handler
@@ -403,6 +482,11 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 	// from the CR the same way Details "Storage" is, so disk_capacity matches it
 	// instead of the physical PVC floor. Set per kind alongside namespace/resource.
 	var logicalDiskGB int32
+	// kvInMemory is true for an in-memory Key Value (Free since w4/m726): it
+	// has no PVC (disk reads answer empty without querying Prometheus) and its
+	// memory limit is its 25 MiB plan RAM, not the 64 MiB container (w5/m855).
+	var kvInMemory bool
+	var kvInMemoryLimitBytes int64
 	// container is the datastore's own container, for its resource series.
 	var container string
 	// workspaceID is the resource's own workspace, whose plan floors the read
@@ -444,6 +528,10 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 		workspaceID = kv.Labels[core.LabelTenant]
 		container = keyValueContainer
 		logicalDiskGB = tiers.Valkey.EffectiveStorageGB(kv.Spec.Plan, kv.Spec.StorageGB, kv.Status.AllocatedStorageGB)
+		if logicalDiskGB == 0 {
+			kvInMemory = true
+			kvInMemoryLimitBytes = keyValuePlanMemoryBytes[tiers.Valkey.Resolve(kv.Spec.Plan).ID]
+		}
 		// A Key Value's memory is its dataset's used memory (redis_exporter),
 		// the series its Memory chart has always shown (w8/061).
 		if q.Metric == MetricMemory {
@@ -534,6 +622,11 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 		// PersistentVolumeFillingUp alert keeps evaluating the physical series.
 		return logicalDiskCapacitySeries(resourceID, logicalDiskGB, s.Now()), nil
 	case MetricDisk:
+		// An in-memory Key Value has no PVC; answer empty without querying
+		// Prometheus, matching a diskless service (w5/m855).
+		if kvInMemory {
+			return nil, nil
+		}
 		// Disk USED stays kubelet-backed — it was always accurate; only the
 		// capacity denominator was wrong.
 		if s.DiskUsage == nil {
@@ -573,7 +666,7 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 		if s.KeyValueStats == nil {
 			return nil, core.ErrMetricsUnavailable
 		}
-		if q.Percentage && s.DatastoreResource == nil {
+		if q.Percentage && !kvInMemory && s.DatastoreResource == nil {
 			return nil, core.ErrMetricsUnavailable
 		}
 		dimension := "memory"
@@ -585,6 +678,9 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 			Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
 	case MetricNetworkActivity, MetricTransactionVolume, MetricDiskActivity, MetricDiskOperations:
+		if kvInMemory && q.Metric == MetricDiskActivity {
+			return nil, nil
+		}
 		if s.DatastoreActivity == nil {
 			return nil, core.ErrMetricsUnavailable
 		}
@@ -602,29 +698,37 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 			Namespace: namespace, Database: resource, Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
 	case MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit:
-		if s.DatastoreResource == nil {
-			return nil, core.ErrMetricsUnavailable
+		if kvInMemory && q.Metric == MetricMemoryLimit {
+			series = logicalMemoryLimitSeries(resource, kvInMemoryLimitBytes, s.Now())
+		} else {
+			series, err = s.readDatastoreResource(ctx, DatastoreResourceRequest{
+				Kind: q.Kind, Namespace: namespace, Resource: resource, Container: container, Metric: q.Metric,
+				Start: q.Start, End: q.End, Resolution: q.Resolution,
+				CPUAggregation: cpuAggregationFor(q.Metric, q.CPUAggregation),
+			})
 		}
-		series, err = s.DatastoreResource(ctx, DatastoreResourceRequest{
-			Kind: q.Kind, Namespace: namespace, Resource: resource, Container: container, Metric: q.Metric,
-			Start: q.Start, End: q.End, Resolution: q.Resolution,
-			CPUAggregation: cpuAggregationFor(q.Metric, q.CPUAggregation),
-		})
 	}
 	if err != nil {
 		return nil, err
 	}
 	if q.Percentage && len(series) > 0 {
-		limits, limitErr := s.DatastoreResource(ctx, DatastoreResourceRequest{
-			Kind: q.Kind, Namespace: namespace, Resource: resource, Container: container, Metric: limitMetric,
-			Start: q.Start, End: q.End, Resolution: q.Resolution,
-		})
-		if limitErr != nil {
-			return nil, limitErr
+		var limitLookup func(pod, ts string) (float64, bool)
+		if kvInMemory && limitMetric == MetricMemoryLimit {
+			limit := float64(kvInMemoryLimitBytes)
+			limitLookup = func(_, _ string) (float64, bool) { return limit, limit > 0 }
+		} else {
+			limits, limitErr := s.readDatastoreResource(ctx, DatastoreResourceRequest{
+				Kind: q.Kind, Namespace: namespace, Resource: resource, Container: container, Metric: limitMetric,
+				Start: q.Start, End: q.End, Resolution: q.Resolution,
+			})
+			if limitErr != nil {
+				return nil, limitErr
+			}
+			limitLookup = steppedLimitLookup(limits)
 		}
 		// Normalize while labels still carry the raw pod name (the limit
 		// timelines' key); projection to public instance ids happens after.
-		series = normalizeUsageToPercentage(series, steppedLimitLookup(limits))
+		series = normalizeUsageToPercentage(series, limitLookup)
 	}
 	setLabelOnEach(series, LabelResource, resourceID)
 	projectInstanceLabels(resourceID, series)

@@ -302,7 +302,7 @@ func TestDatastoreMetricsTakeThePlanFloor(t *testing.T) {
 	const pgID, kvID = "dpg-d0000000000000000001", "red-d0000000000000000001"
 	db := sampleDatabase(pgID, false)
 	db.Labels = map[string]string{core.LabelTenant: retentionTea}
-	kv := sampleKeyValue(kvID)
+	kv := samplePaidKeyValue(kvID)
 	kv.Labels = map[string]string{core.LabelTenant: retentionTea}
 
 	start := retentionNow.Add(-14 * retentionDay)

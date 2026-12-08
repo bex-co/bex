@@ -578,7 +578,7 @@ func TestRenderAppMetricPathsAnswerForDatastores(t *testing.T) {
 
 func TestMCPGetMetricsAnswersForDatastores(t *testing.T) {
 	const kvID = "red-c185th5c2rvvnhbfiltg"
-	svc := newService(nil, nil, sampleKeyValue(kvID))
+	svc := newService(nil, nil, samplePaidKeyValue(kvID))
 	svc.KeyValueStats = func(context.Context, KeyValueStatsRequest) ([]MetricSeries, error) {
 		return []MetricSeries{{Labels: map[string]string{}, Unit: unitBytes, Points: []MetricPoint{{Value: 4096}}}}, nil
 	}
@@ -672,7 +672,7 @@ func TestDatastoreInstanceAndPercentageCrossSurfaceParity(t *testing.T) {
 	)
 	svc := newService(staticResourceMetrics(map[string]PodResourceUsage{
 		webInst: {CPUCores: 0.5, MemoryBytes: 512 << 20},
-	}), nil, sampleApp("web"), podWithLimits(webInst), sampleDatabase(pgID, true), sampleKeyValue(kvID))
+	}), nil, sampleApp("web"), podWithLimits(webInst), sampleDatabase(pgID, true), samplePaidKeyValue(kvID))
 	svc.DatastoreResource = func(_ context.Context, req DatastoreResourceRequest) ([]MetricSeries, error) {
 		switch req.Metric {
 		case MetricCPU:

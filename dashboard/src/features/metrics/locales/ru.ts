@@ -344,6 +344,17 @@ const ruMetrics: Record<string, TranslationEntry> = {
     description:
       "Badge on a Free service's Application Metrics banner: the metrics need a paid compute plan (Render's PAID badge, w4/m728)",
   },
+  "metrics.freeKeyValueNoDisk": {
+    message: "Бесплатные инстансы Key Value не сохраняют данные на диск",
+    description:
+      "Empty-chart message in place of Disk Activity for an in-memory Free Key Value instance (Render's words, w5/m855)",
+  },
+  "metrics.freeKeyValueDiskUpgradeNotice": {
+    message:
+      "Перейдите на платный тариф вычислений, чтобы разблокировать эту функцию.",
+    description:
+      "Paywall footer message beneath an in-memory Free Key Value's Disk Activity section, beside the Paid badge and Upgrade button (Render's words, w5/m855)",
+  },
   "metrics.limitLink": {
     message: "Лимит",
     description:

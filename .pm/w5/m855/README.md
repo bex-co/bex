@@ -1,17 +1,17 @@
 # w5 · m855 — A Free Key Value's Metrics page reads its 25 MB memory and Render's upgrade link where a disk would be, as on Render
 
-**Worker:** worker5 **Goal:** an in-memory Free Key Value (w4/m726) reports its memory against Render's 25 MB plan RAM on REST, GraphQL, MCP and the dashboard, and its Metrics page shows Render's upgrade link to the plan page in place of the disk chart it has no data for. **Status:** todo
+**Worker:** worker5 **Goal:** an in-memory Free Key Value (w4/m726) reports its memory against Render's 25 MB plan RAM on REST, GraphQL, MCP and the dashboard, and its Metrics page shows Render's upgrade link to the plan page in place of the disk chart it has no data for. **Status:** todo (t001–t006 done; t007 waits for production check in `bex-canary`)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A Free Key Value's `memory_limit` and memory `percentage` use its 25 MB plan RAM, not the 64 MiB container | 1h | — |
-| [t002](t002.md) | An in-memory Key Value's disk reads answer empty without a Prometheus query | 45m | — |
-| [t003](t003.md) | The dashboard's Free Key Value Metrics page shows Render's upgrade link where the disk chart has no data | 1h15m | t001, t002 |
-| [t004](t004.md) | Render parity | 20m | t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 30m | t004, t005 |
+| [t001](done/t001.md) | A Free Key Value's `memory_limit` and memory `percentage` use its 25 MB plan RAM, not the 64 MiB container — **DONE** | 1h | — |
+| [t002](done/t002.md) | An in-memory Key Value's disk reads answer empty without a Prometheus query — **DONE** | 45m | — |
+| [t003](done/t003.md) | The dashboard's Free Key Value Metrics page shows Render's upgrade link where the disk chart has no data — **DONE** | 1h15m | t001, t002 |
+| [t004](done/t004.md) | Render parity — **DONE** | 20m | t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004, t005 |
 | [t007](t007.md) | Closeout | 10m | t006 |
 
 Total: **7 tasks, about 4h15m**.
@@ -32,3 +32,10 @@ Total: **7 tasks, about 4h15m**.
 - **Expected outcome:** every new Free Key Value (all in memory since w4/m726) shows true memory headroom and Render's upgrade path instead of an overstated limit and empty disk charts.
 - **Why now:** w4/m726 made every new Free Key Value in-memory; every such store reads a limit 2.56× too high today.
 - **Render parity:** included (t004): REST, GraphQL, MCP and the dashboard.
+
+## Progress
+
+- **Triage 2026-12-08 (/loopx w5): work.** `lego/backend/internal/metrics/datastore.go` read kube-state-metrics' 64 MiB container limit for an in-memory Free Key Value's `memory_limit` and memory `percentage` and queried `DiskUsage`/`DatastoreActivity` even when `logicalDiskGB == 0`; `dashboard/src/routes/keyvalue.$keyValueId.metrics.tsx` passed no `inMemory`, and `DatastoreMetricsPanel` skipped `memory_limit` for Key Value and drew empty disk charts.
+- **t001 & t002 (bex-api).** In `lego/backend/internal/metrics/datastore.go`, an in-memory Key Value (`logicalDiskGB == 0`) serves `memory_limit` as a config-shaped `26214400`-byte (25 MiB) series carrying `<resource>-0`, uses `26214400` as the `memory` `percentage` denominator, and returns `(nil, nil)` for `disk`, `disk_capacity` and `disk_activity` without calling `DiskUsage` or `DatastoreActivity`. Container-sourced Key Value `memory_limit` series also normalize `ContainerMemory` (`64Mi`) to plan `Memory` (`25Mi`) via `tiers.Valkey`, so a paid store upgraded from Free mid-window stays accurate while legacy pre-w4/m726 disk-backed Free (`128Mi`) and paid (`256Mi`+) stores are unchanged.
+- **t003 (dashboard).** Read Render's public dashboard bundle `assets/index-oEQgs4-r.js` (sha256 `292d10ba1e58…`, with `metrics-C0iUpoGv.js`, `BillingPaywallFooter-BNf7rhf6.js`, `Badge-DIK3WYmW.js`) and recorded it in [key-value.md § Metrics](../../../docs/render-artifacts/key-value.md#metrics-w5m855-2026-12-08). Threaded `inMemory={keyValue.inMemory}` from `keyvalue.$keyValueId.metrics.tsx` into `DatastoreMetricsPanel`, enabled `memory_limit` for Key Value (`Limit 25 MiB` on Free), and for `inMemory === true` skipped `disk`/`disk_capacity`/`disk_activity` queries, omitted the empty Disk Usage chart, and rendered Render's dimmed Disk Activity header, `"Free Key Value instances do not persist data to disk"` empty state, and `Paid` / `"Upgrade to a paid compute plan to unlock this feature."` / `Upgrade` footer linking `/keyvalue/<id>/plan` in all eight locales. 390 px and 1440 px browser verification rides t007's production check (jsdom has no layout).
+- **t004–t006.** Updated [ADR018 other-datastores-storage](../../../docs/ADR018/other-datastores-storage.md) and [ADR018 metrics](../../../docs/ADR018/metrics.md). `/simplify` precomputed `keyValuePlanMemoryBytes` at init, unified `readDatastoreResource`, and extracted `InMemoryKeyValueDiskSection`. Tests in `keyvalue_in_memory_test.go`, `datastore-metrics-panel.test.tsx` and `datastore-metrics-range.test.tsx` cover every DoD item across REST, GraphQL, MCP and the dashboard.

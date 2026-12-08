@@ -1,6 +1,17 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeAll,
+  beforeEach,
+  afterEach,
+} from "vitest";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "@/i18n/init";
+import { PlainLink } from "@/test/mocks/router-link";
+import { a11yViolations } from "@/test/axe";
 import { DatastoreMetricsPanel } from "../datastore-metrics-panel";
 import { DatastoreMetricsSkeleton } from "@/common/components/route-skeletons";
 import { useDatastoreMetrics } from "@/features/metrics/hooks/use-datastore-metrics";
@@ -16,6 +27,11 @@ import {
   billingCapabilities,
   viewerCapabilities,
 } from "@/test/mocks/capabilities";
+
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  Link: PlainLink,
+}));
 
 vi.mock("@/features/metrics/hooks/use-datastore-metrics", () => ({
   useDatastoreMetrics: vi.fn(),
@@ -93,7 +109,7 @@ function directionResult(
 }
 
 function headings(container: HTMLElement) {
-  return Array.from(container.querySelectorAll(".text-sm.font-medium")).map(
+  return Array.from(container.querySelectorAll("div.text-sm.font-medium")).map(
     (el) => el.textContent,
   );
 }
@@ -191,9 +207,9 @@ describe("DatastoreMetricsPanel", () => {
     // skipped above), titled as Render titles both (w6/m459).
     expect(screen.getAllByText("Active Connections")).toHaveLength(1);
     expect(screen.queryByText("Replication Lag")).not.toBeInTheDocument();
-    // But Memory (its used memory, w5/011) and the keyvalue-only connections
-    // sections DO render, and their queries are not skipped. Its container
-    // memory limit is no line for that chart (Valkey evicts below it).
+    // But Memory (its used memory, w5/011), its memory_limit (Render's Key
+    // Value Memory chart shows the plan limit, w5/m855) and the keyvalue-only
+    // connections sections DO render, and their queries are not skipped.
     expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
       "keyvalue",
       "sessions-cache",
@@ -204,7 +220,7 @@ describe("DatastoreMetricsPanel", () => {
       "keyvalue",
       "sessions-cache",
       "memory_limit",
-      expect.objectContaining({ skip: true }),
+      expect.objectContaining({ skip: false }),
     );
     expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
       "keyvalue",
@@ -899,4 +915,124 @@ describe("DatastoreMetricsPanel connection limit", () => {
       );
     },
   );
+});
+
+// w5/m855: an in-memory Free Key Value skips disk/disk_capacity/disk_activity
+// queries, shows Render's upgrade link to /keyvalue/<id>/plan where Disk
+// Activity has no data, and shows its 25 MiB memory limit. Paid and legacy
+// disk-backed Free stores (inMemory=false) keep their disk charts unchanged.
+describe("DatastoreMetricsPanel in-memory Free Key Value (w5/m855)", () => {
+  beforeEach(() => {
+    mockUseDatastoreMetrics.mockReset();
+    mockUseMetricsRetentionBound.mockReset();
+  });
+
+  afterEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  it("skips disk queries, shows Render's upgrade footer to /plan, and renders the 25 MiB memory limit", () => {
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) => {
+      if (metric === "memory") return seriesResult("bytes", [5 * 1024 * 1024]);
+      if (metric === "memory_limit")
+        return seriesResult("bytes", [25 * 1024 * 1024]);
+      return emptyResult();
+    });
+
+    const { container } = render(
+      <DatastoreMetricsPanel
+        kind="keyvalue"
+        resource="red-free123"
+        inMemory
+        connectionLimit={50}
+      />,
+    );
+
+    // No disk metrics are requested for an in-memory Free Key Value.
+    for (const metric of ["disk", "disk_capacity", "disk_activity"]) {
+      expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
+        "keyvalue",
+        "red-free123",
+        metric,
+        expect.objectContaining({ skip: true }),
+      );
+    }
+    // Memory and its 25 MiB limit are queried and displayed.
+    expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
+      "keyvalue",
+      "red-free123",
+      "memory_limit",
+      expect.objectContaining({ skip: false }),
+    );
+    expect(screen.getByText("Limit 25 MiB")).toBeInTheDocument();
+    expect(screen.getByText("Limit 50")).toBeInTheDocument();
+
+    // Disk Usage is omitted; Disk Activity shows Render's empty state and upgrade footer.
+    expect(headings(container)).toEqual([
+      "Disk Activity",
+      "CPU",
+      "Memory",
+      "Active Connections",
+    ]);
+    expect(
+      screen.getByText("Free Key Value instances do not persist data to disk"),
+    ).toBeInTheDocument();
+    const note = screen.getByRole("note");
+    expect(note).toHaveTextContent(
+      "PaidUpgrade to a paid compute plan to unlock this feature.Upgrade",
+    );
+    expect(within(note).getByRole("link", { name: "Upgrade" })).toHaveAttribute(
+      "href",
+      "/keyvalue/red-free123/plan",
+    );
+  });
+
+  it("keeps disk charts and queries for a disk-backed Key Value (inMemory=false)", () => {
+    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+
+    const { container } = render(
+      <DatastoreMetricsPanel
+        kind="keyvalue"
+        resource="red-legacy"
+        inMemory={false}
+      />,
+    );
+
+    for (const metric of ["disk", "disk_capacity", "disk_activity"]) {
+      expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
+        "keyvalue",
+        "red-legacy",
+        metric,
+        expect.objectContaining({ skip: false }),
+      );
+    }
+    expect(headings(container)).toEqual([
+      "Disk",
+      "Disk Activity",
+      "CPU",
+      "Memory",
+      "Active Connections",
+    ]);
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("passes accessibility checks and localizes the upgrade notice", async () => {
+    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+    const { container } = render(
+      <DatastoreMetricsPanel kind="keyvalue" resource="red-free123" inMemory />,
+    );
+    expect(await a11yViolations(container)).toEqual([]);
+
+    await i18n.changeLanguage("zh");
+    expect(
+      screen.getByText("免费 Key Value 实例不会将数据持久化到磁盘"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("升级到付费计算套餐以解锁此功能。"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "升级" })).toHaveAttribute(
+      "href",
+      "/keyvalue/red-free123/plan",
+    );
+  });
 });

@@ -173,3 +173,22 @@ Read from the same bundle and chunks as [postgres-dashboard.md § Header](postgr
 ### Still apart
 
 - An external endpoint whose certificate is still issuing: Info's Connections card says so under the external URL, and Connect, like Render's, does not.
+
+## Metrics (w5/m855, 2026-12-08)
+
+Read 2026-12-08 from Render's public dashboard bundle without sign-in: entry `assets/index-oEQgs4-r.js` (sha256 `292d10ba1e58…`), with `assets/metrics-C0iUpoGv.js`, `assets/BillingPaywallFooter-BNf7rhf6.js` and `assets/Badge-DIK3WYmW.js`.
+
+- **Free condition:** `redis.planSpec.diskGiB === 0` (bex's `keyValue.inMemory`, which excludes pre-w4/m726 disk-backed Free stores).
+- **Instance Metrics charts, in order:**
+  1. **Memory**: subtitle `Limit` (links to `/r/<id>/plan`) followed by the plan's RAM (`25 MB` on Free, `256 MB` on Starter, etc.); queries `MEMORY_LIMIT` (falling back to `planSpec.ramMiB * MB`) and plots the limit reference line.
+  2. **CPU**: subtitle `Limit` (links to `/r/<id>/plan`) followed by `<cpus> CPU`; queries `CPU_LIMIT`.
+  3. **Disk Activity** (Render's Key Value Metrics page has Disk Activity only, no separate Disk Usage chart): when `diskGiB === 0`, the section header is dimmed (`disabled: true`), the empty-chart frame shows an upgrade icon with **`Free Key Value instances do not persist data to disk`**, and `BillingPaywallFooter` (`role="note"`) sits beneath it with the **`Paid`** badge, **`Upgrade to a paid compute plan to unlock this feature.`**, and an **`Upgrade`** button linking to `/r/<id>/plan`.
+  4. **Active Connections**: subtitle `Limit` (links to `/r/<id>/plan`) followed by `planSpec.maxConnections`.
+- **Network Metrics** follows Instance Metrics.
+
+### What bex does (w5/m855)
+
+- `keyvalue.$keyValueId.metrics.tsx` threads `inMemory={keyValue.inMemory}` into `DatastoreMetricsPanel`.
+- `DatastoreMetricsPanel` queries `memory_limit` for Key Value as well as Postgres (`skip: !isDatastore`), so the Memory chart shows `Limit 25 MiB` (for an in-memory Free store, and each paid or legacy disk-backed store's memory limit) and draws the limit reference line.
+- For an in-memory Free Key Value (`kind === "keyvalue"` and `inMemory === true`), `DatastoreMetricsPanel` skips `disk`, `disk_capacity` and `disk_activity`, omits the separate Disk Usage chart (as Render has none on Key Value), and renders Render's dimmed **Disk Activity** header, **`Free Key Value instances do not persist data to disk`** empty state, and the **`Paid`** / **`Upgrade to a paid compute plan to unlock this feature.`** / **`Upgrade`** footer linking to `/keyvalue/<id>/plan`, localized in all eight languages.
+- Paid and pre-w4/m726 disk-backed Free stores (`inMemory` false) keep their Disk Usage and Disk Activity charts unchanged.

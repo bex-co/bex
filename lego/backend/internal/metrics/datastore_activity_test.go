@@ -93,7 +93,7 @@ func TestActivityMetricsServedPerKind(t *testing.T) {
 	for kind, resource := range resources {
 		for _, metric := range activityMetrics {
 			t.Run(kind+"/"+metric, func(t *testing.T) {
-				svc, activity, locks := activityService(t, sampleDatabase("pg", false), sampleKeyValue("cache"), app)
+				svc, activity, locks := activityService(t, sampleDatabase("pg", false), samplePaidKeyValue("cache"), app)
 				series, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: kind, Resource: resource, Metric: metric})
 				if !slices.Contains(served[kind], metric) {
 					if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), metric) {
@@ -294,7 +294,7 @@ func TestActivityMetricsAgreeAcrossSurfaces(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.metric, func(t *testing.T) {
-			svc := newService(nil, nil, sampleDatabase("pg", false), sampleKeyValue("cache"), diskService("web"))
+			svc := newService(nil, nil, sampleDatabase("pg", false), samplePaidKeyValue("cache"), diskService("web"))
 			answer := func() []MetricSeries {
 				out := make([]MetricSeries, 0, len(tc.answer))
 				for _, s := range tc.answer {

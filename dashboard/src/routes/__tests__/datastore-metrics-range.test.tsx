@@ -41,12 +41,14 @@ vi.mock("@/features/metrics/components/datastore-metrics-panel", async () => {
       onRangeChange,
       connectionLimit,
       hasReadReplicas,
+      inMemory,
     }: {
       kind: string;
       range?: RangeSelection;
       onRangeChange?: (range: RangeSelection) => void;
       connectionLimit?: number;
       hasReadReplicas?: boolean;
+      inMemory?: boolean;
     }) => (
       <div>
         <p data-testid="metrics-connection-limit">
@@ -55,6 +57,7 @@ vi.mock("@/features/metrics/components/datastore-metrics-panel", async () => {
         <p data-testid="metrics-has-read-replicas">
           {String(Boolean(hasReadReplicas))}
         </p>
+        <p data-testid="metrics-in-memory">{String(Boolean(inMemory))}</p>
         <p data-testid="metrics-range">
           {kind}:
           {range == null
@@ -147,20 +150,35 @@ vi.mock("@/features/databases/components/connection-info-panel", () => ({
   ConnectionInfoPanel: stub,
 }));
 
+const mockKeyValue: {
+  id: string;
+  name: string;
+  status: string;
+  plan: string;
+  version: string;
+  createdAt: null;
+  externalHost: null;
+  public: boolean;
+  suspended: boolean;
+  region: null;
+  inMemory?: boolean;
+} = {
+  id: "red-cache",
+  name: "session-cache",
+  status: "available",
+  plan: "free",
+  version: "8",
+  createdAt: null,
+  externalHost: null,
+  public: false,
+  suspended: false,
+  region: null,
+  inMemory: true,
+};
+
 vi.mock("@/features/keyvalue/hooks/use-key-value", () => ({
   useKeyValue: () => ({
-    keyValue: {
-      id: "red-cache",
-      name: "session-cache",
-      status: "available",
-      plan: "free",
-      version: "8",
-      createdAt: null,
-      externalHost: null,
-      public: false,
-      suspended: false,
-      region: null,
-    },
+    keyValue: mockKeyValue,
     loading: false,
     error: undefined,
     refetch: vi.fn(),
@@ -380,4 +398,22 @@ it("forwards hasReadReplicas to the Postgres metrics panel", async () => {
     await screen.findByTestId("metrics-has-read-replicas"),
   ).toHaveTextContent("true");
   mockDatabase.readReplicas = [];
+});
+
+// w5/m855: the Key Value Metrics page forwards inMemory so an in-memory Free
+// store skips disk reads and renders Render's upgrade footer to /plan.
+it("forwards inMemory to the Key Value metrics panel", async () => {
+  mockKeyValue.inMemory = true;
+  await renderAt(MOUNTS[0], MOUNTS[0].base);
+  expect(await screen.findByTestId("metrics-in-memory")).toHaveTextContent(
+    "true",
+  );
+
+  cleanup();
+  mockKeyValue.inMemory = false;
+  await renderAt(MOUNTS[0], MOUNTS[0].base);
+  expect(await screen.findByTestId("metrics-in-memory")).toHaveTextContent(
+    "false",
+  );
+  mockKeyValue.inMemory = true;
 });

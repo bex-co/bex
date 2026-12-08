@@ -38,6 +38,7 @@ function RouteComponent() {
     <DatastoreMetricsPanel
       kind="keyvalue"
       resource={keyValue.id}
+      inMemory={keyValue.inMemory}
       range={rangeFromSearch(search, DEFAULT_RANGE_PRESET)}
       onRangeChange={(range) =>
         // Functional form, deliberately: its return is committed verbatim, so

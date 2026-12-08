@@ -1,4 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
+import { ArrowUpCircle, Zap } from "lucide-react";
+import { Badge } from "@/common/components/ui/badge";
+import { Button } from "@/common/components/ui/button";
 import {
   Card,
   CardContent,
@@ -18,7 +22,10 @@ import { MetricSection } from "@/features/metrics/components/metric-section";
 import { MetricUnavailable } from "@/features/metrics/components/metric-unavailable";
 import { MetricError } from "@/features/metrics/components/metric-error";
 import { RangeSelect } from "@/features/metrics/components/range-select";
-import { seriesColor } from "@/features/metrics/components/chart-layout";
+import {
+  CHART_FRAME_STYLE,
+  seriesColor,
+} from "@/features/metrics/components/chart-layout";
 import { useDatastoreMetrics } from "@/features/metrics/hooks/use-datastore-metrics";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
@@ -115,6 +122,13 @@ interface DatastoreMetricsPanelProps {
    */
   connectionLimit?: number;
   /**
+   * Whether a Key Value instance is an in-memory Free store (w4/m726, no
+   * persistent disk). Skips disk queries and shows Render's upgrade link to
+   * `/keyvalue/<id>/plan` where the disk chart has no data (w5/m855). Ignored
+   * for database and service kinds.
+   */
+  inMemory?: boolean;
+  /**
    * Optional card heading. Omit on datastore Metrics tabs where the parent
    * layout already renders the page's `<h2>Metrics</h2>` (w3-routine/207), or
    * pass an explicit title (such as `"Recent Metrics"` on a service's attached
@@ -176,6 +190,7 @@ function DatastoreMetrics({
   hasReadReplicas,
   diskCapacityLabel,
   connectionLimit,
+  inMemory,
   title,
   description,
   defaultRange = DEFAULT_RANGE_PRESET,
@@ -185,6 +200,7 @@ function DatastoreMetrics({
   const { t, i18n } = useTranslations();
   const isDatabase = kind === "database";
   const isKeyValue = kind === "keyvalue";
+  const isInMemoryKeyValue = isKeyValue && Boolean(inMemory);
   // A service's disk has no datastore process, so no CPU or memory.
   const isDatastore = isDatabase || isKeyValue;
   const replicationLagEnabled = Boolean(
@@ -201,13 +217,14 @@ function DatastoreMetrics({
   // limit that applied then.
   const live = { ...useLiveRange(range), pollIntervalMs: 0 };
 
-  const disk = useDatastoreMetrics(kind, resource, "disk", live);
-  const diskCapacity = useDatastoreMetrics(
-    kind,
-    resource,
-    "disk_capacity",
-    live,
-  );
+  const disk = useDatastoreMetrics(kind, resource, "disk", {
+    ...live,
+    skip: isInMemoryKeyValue,
+  });
+  const diskCapacity = useDatastoreMetrics(kind, resource, "disk_capacity", {
+    ...live,
+    skip: isInMemoryKeyValue,
+  });
   const connections = useDatastoreMetrics(kind, resource, "db_connections", {
     ...live,
     skip: !isDatabase,
@@ -224,8 +241,8 @@ function DatastoreMetrics({
     skip: !isKeyValue,
   });
   // CPU and memory (w1/m180): Postgres's own container; a Key Value's memory
-  // is its used memory (w5/011). Its container limit is no line for that
-  // chart: under a maxmemory policy Valkey evicts at 80% of it.
+  // is its used memory (w5/011). Both show their memory limit and reference
+  // line, matching Render's Key Value Metrics page (w5/m855; 25 MiB on Free).
   const cpu = useDatastoreMetrics(kind, resource, "cpu", {
     ...live,
     skip: !isDatastore,
@@ -240,16 +257,15 @@ function DatastoreMetrics({
   });
   const memoryLimit = useDatastoreMetrics(kind, resource, "memory_limit", {
     ...live,
-    skip: !isDatabase,
+    skip: !isDatastore,
   });
   // Render's disk and database-activity graphs (w7/m430). A Key Value has
-  // Disk Activity only; the database-activity graphs are Postgres's.
-  const diskActivity = useDatastoreMetrics(
-    kind,
-    resource,
-    "disk_activity",
-    live,
-  );
+  // Disk Activity only (skipped when in-memory Free, w5/m855); the
+  // database-activity graphs are Postgres's.
+  const diskActivity = useDatastoreMetrics(kind, resource, "disk_activity", {
+    ...live,
+    skip: isInMemoryKeyValue,
+  });
   const diskOperations = useDatastoreMetrics(
     kind,
     resource,
@@ -357,52 +373,58 @@ function DatastoreMetrics({
           />
         </div>
 
-        <MetricSection
-          title={t("metrics.diskTitle")}
-          result={disk}
-          headerExtra={
-            diskCapacityLabel !== undefined ? (
-              diskCapacityLabel
-            ) : (
-              <div className="flex flex-wrap items-center justify-end gap-3">
-                {diskCapacityValue != null ? (
-                  <span className="text-xs text-muted-foreground">
-                    {t("metrics.diskCapacityLabel", {
-                      value: formatDiskCapacity(diskCapacityValue),
-                    })}
-                  </span>
-                ) : diskCapacity.loading ? (
-                  // Hold the label's slot while it loads: beside the Postgres
-                  // autoscaling box at phone width it takes a row of its own,
-                  // so arriving late would push the chart down.
-                  <Skeleton
-                    aria-hidden="true"
-                    data-testid="disk-capacity-pending"
-                    className="h-4 w-24"
-                  />
-                ) : null}
-              </div>
-            )
-          }
-        >
-          <SvgLineChart
-            unit={disk.series[0]?.unit ?? "bytes"}
-            series={diskSeries}
-            referenceValue={diskCapacityValue ?? undefined}
-          />
-          <ChartLegend entries={diskSeries} />
-        </MetricSection>
+        {isInMemoryKeyValue ? (
+          <InMemoryKeyValueDiskSection resource={resource} />
+        ) : (
+          <>
+            <MetricSection
+              title={t("metrics.diskTitle")}
+              result={disk}
+              headerExtra={
+                diskCapacityLabel !== undefined ? (
+                  diskCapacityLabel
+                ) : (
+                  <div className="flex flex-wrap items-center justify-end gap-3">
+                    {diskCapacityValue != null ? (
+                      <span className="text-xs text-muted-foreground">
+                        {t("metrics.diskCapacityLabel", {
+                          value: formatDiskCapacity(diskCapacityValue),
+                        })}
+                      </span>
+                    ) : diskCapacity.loading ? (
+                      // Hold the label's slot while it loads: beside the Postgres
+                      // autoscaling box at phone width it takes a row of its own,
+                      // so arriving late would push the chart down.
+                      <Skeleton
+                        aria-hidden="true"
+                        data-testid="disk-capacity-pending"
+                        className="h-4 w-24"
+                      />
+                    ) : null}
+                  </div>
+                )
+              }
+            >
+              <SvgLineChart
+                unit={disk.series[0]?.unit ?? "bytes"}
+                series={diskSeries}
+                referenceValue={diskCapacityValue ?? undefined}
+              />
+              <ChartLegend entries={diskSeries} />
+            </MetricSection>
 
-        <MetricSection
-          title={t("metrics.diskActivityTitle")}
-          result={diskActivity}
-        >
-          <SvgLineChart
-            unit={diskActivity.series[0]?.unit ?? "bytes"}
-            series={diskActivitySeries}
-          />
-          <ChartLegend entries={diskActivitySeries} />
-        </MetricSection>
+            <MetricSection
+              title={t("metrics.diskActivityTitle")}
+              result={diskActivity}
+            >
+              <SvgLineChart
+                unit={diskActivity.series[0]?.unit ?? "bytes"}
+                series={diskActivitySeries}
+              />
+              <ChartLegend entries={diskActivitySeries} />
+            </MetricSection>
+          </>
+        )}
 
         {!isKeyValue && (
           <MetricSection
@@ -536,5 +558,47 @@ function DatastoreMetrics({
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * Render's Disk Activity section for an in-memory Free Key Value (w5/m855):
+ * dimmed title, empty-chart notice and paywall footer linking to `/plan`.
+ */
+function InMemoryKeyValueDiskSection({ resource }: { resource: string }) {
+  const { t } = useTranslations();
+  return (
+    <div data-free-metrics="keyvalue-disk" className="space-y-3">
+      <div className="text-sm font-medium text-foreground opacity-50">
+        {t("metrics.diskActivityTitle")}
+      </div>
+      <div
+        className="flex w-full flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 text-center text-sm text-muted-foreground"
+        style={CHART_FRAME_STYLE}
+      >
+        <ArrowUpCircle className="size-5 shrink-0" aria-hidden="true" />
+        <span>{t("metrics.freeKeyValueNoDisk")}</span>
+      </div>
+      <div
+        role="note"
+        className="bg-muted/40 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-md border p-3 text-sm"
+      >
+        <Badge variant="secondary" className="uppercase">
+          <Zap aria-hidden="true" />
+          {t("metrics.freeUpgradeBadge")}
+        </Badge>
+        <p className="min-w-0 flex-1 basis-64">
+          {t("metrics.freeKeyValueDiskUpgradeNotice")}
+        </p>
+        <Button asChild size="sm" className="max-lg:h-11 pointer-coarse:h-11">
+          <Link
+            to="/keyvalue/$keyValueId/plan"
+            params={{ keyValueId: resource }}
+          >
+            {t("metrics.freeUpgradeAction")}
+          </Link>
+        </Button>
+      </div>
+    </div>
   );
 }
