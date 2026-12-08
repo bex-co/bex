@@ -2454,7 +2454,7 @@ func (s *Server) executeGraphQL(parent context.Context, body graphqlRequestBody,
 	ctx, cancel := context.WithTimeout(ctx, s.execBudget())
 	defer cancel()
 	result = s.runGraphQL(ctx, body, doc, parseErr)
-	if ctx.Err() != nil {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		noteGraphQLOutOfTime(parent, opType, operation, body.OperationName)
 	}
 	result.Errors = sanitizeGraphQLErrors(result.Errors, opType == gqlTypeMutation)

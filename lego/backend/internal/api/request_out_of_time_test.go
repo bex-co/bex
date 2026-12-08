@@ -362,3 +362,53 @@ func TestAResolverBlockedOnADependencyIsCancelledAndAnsweredInTime(t *testing.T)
 		})
 	}
 }
+
+// A GraphQL client that disconnects mid-request cancels the request context
+// (context.Canceled, edge 499) without running out of time. Before the fix,
+// serveGraphQL's ctx.Err() != nil check recorded it as an execution-budget
+// timeout, flooding production logs with sub-second "out of time" lines
+// (w3-routine/176).
+func TestACancelledGraphQLClientDoesNotLogOutOfTime(t *testing.T) {
+	logged := captureLog(t)
+	started := make(chan struct{})
+	cl := fake.NewClientBuilder().WithScheme(testScheme()).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, apps := list.(*appv1alpha1.AppList); !apps {
+				return c.List(ctx, list, opts...)
+			}
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}).Build()
+	h, srv := serverWith(t, &core.Base{Client: cl, Namespace: "default"}, Deps{})
+	srv.requestBudget, srv.gqlBudget = time.Minute, time.Minute
+	h = buildHandler(t, srv)
+
+	reqCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(`{"query":"query CancelledServices { services { name } }","operationName":"CancelledServices"}`)).WithContext(reqCtx)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Rndr-Id", "client-cancelled")
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	select {
+	case <-started:
+		cancel()
+	case <-time.After(5 * time.Second):
+		t.Fatal("resolver never reached the List call")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler did not return after client cancel")
+	}
+	if line := logged.String(); strings.Contains(line, "out of time:") {
+		t.Errorf("client cancel logged out-of-time line: %q", line)
+	}
+}
