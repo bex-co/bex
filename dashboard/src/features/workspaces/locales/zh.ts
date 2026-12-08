@@ -542,42 +542,6 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Refusal for code WORKSPACE_2FA_UNAVAILABLE: the deployment has no identity lookup",
   },
-  "workspaces.twoFactorEnrollLink": {
-    message: "设置两步验证",
-    description:
-      "Link to account security, in the admin-not-enrolled refusal and on the blocked page",
-  },
-  "workspaces.twoFactorBlockedTitle": {
-    message: "{workspace} 要求使用两步验证",
-    description: "Heading of the page a blocked member sees (w22/m402)",
-  },
-  "workspaces.twoFactorBlockedBody": {
-    message:
-      "此工作区的管理员要求每位成员使用两步验证（2FA）。在你启用之前，你无法访问此工作区的资源或设置，你的 API 密钥和 SSH 密钥也无法在其中使用。",
-    description: "Why the blocked page is shown",
-  },
-  "workspaces.twoFactorBlockedRecheck": {
-    message: "我已启用，重新检查",
-    description:
-      "Button on the blocked page that retries the workspace after enrolling",
-  },
-  "workspaces.twoFactorBlockedRecheckHint": {
-    message: "启用两步验证后，最多需要一分钟才能恢复访问。",
-    description: "Hint under the blocked page's check-again button",
-  },
-  "workspaces.loginBlockedSwitchLabel": {
-    message: "切换到其他工作区",
-    description: "Label of the workspace picker on the blocked page",
-  },
-  "workspaces.loginBlockedSwitchPlaceholder": {
-    message: "选择工作区",
-    description: "Placeholder of the workspace picker on the blocked page",
-  },
-  "workspaces.loginBlockedNoOtherWorkspaces": {
-    message: "没有其他工作区",
-    description:
-      "Placeholder of the blocked page's workspace picker when the member belongs to no other workspace",
-  },
   "workspaces.googleLoginTitle": {
     message: "Google 登录",
     description:
@@ -1011,17 +975,6 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Link for an org Owner after the required-by-organization note, to the organization's Settings page (w7/m466)",
   },
-  "workspaces.twoFactorBlockedOrganizationTitle": {
-    message: "{organization} 要求在其所有工作区中使用两步验证",
-    description:
-      "Heading of the 2FA blocked page when the organization's setting refuses the member, on a workspace or on the org's own pages (w7/m466)",
-  },
-  "workspaces.twoFactorBlockedOrganizationBody": {
-    message:
-      "此组织的所有者要求每位成员在组织及其所有工作区中使用两步验证（2FA）。在你启用之前，你无法访问它们，你的 API 密钥和 SSH 密钥也无法在其中使用。",
-    description:
-      "Why the 2FA blocked page is shown when the organization's setting refuses the member (w7/m466)",
-  },
   "workspaces.loginMethodRequiredByOrganization": {
     message: "{organization} 要求在其所有工作区中以{methods}作为登录方式。",
     description:
@@ -1038,15 +991,42 @@ const zhWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the dialog is shown; {methods} as in the heading (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodRequiredSettings": {
+  "workspaces.requiredDialogSettings": {
     message: "前往设置",
     description:
-      "The dialog's button that opens account security (Render's wording, w1/219)",
+      "The button that opens account security on Render's login-requirement and 2FA dialogs (Render's wording, w1/219, w1/259)",
   },
   "workspaces.loginMethodRequiredSignOut": {
     message: "退出登录并重新登录",
     description:
       "The dialog's button that signs out at once, so the member can sign in with an allowed method (Render's wording, w1/219)",
+  },
+  "workspaces.twoFactorRequiredTitle": {
+    message: "启用两步验证以访问此团队",
+    description:
+      "Heading of Render's dialog for a member without 2FA whom the workspace's or organization's 2FA requirement refuses (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorRequiredBody": {
+    message:
+      "此团队要求启用两步验证。在你的个人账户启用之前，你将无法访问此团队。",
+    description: "Why that dialog is shown (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupTitle": {
+    message: "是时候为你的账户设置两步验证了",
+    description:
+      "Heading of Render's reminder dialog when another of the user's workspaces requires 2FA and they have none (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupBodyOne": {
+    message:
+      "你的团队现在要求启用两步验证。在启用 2FA 之前，你将无法访问该团队及其资源。",
+    description:
+      "The reminder's body when it lists one workspace (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupBodyMany": {
+    message:
+      "你的多个团队现在要求启用两步验证。在启用 2FA 之前，你将无法访问这些团队及其资源。",
+    description:
+      "The reminder's body when it lists more than one workspace (Render's wording, w1/259)",
   },
   "workspaces.loginMethodNamePassword": {
     message: "邮箱和密码",

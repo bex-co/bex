@@ -558,43 +558,6 @@ const deWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Refusal for code WORKSPACE_2FA_UNAVAILABLE: the deployment has no identity lookup",
   },
-  "workspaces.twoFactorEnrollLink": {
-    message: "Zwei-Faktor-Authentifizierung einrichten",
-    description:
-      "Link to account security, in the admin-not-enrolled refusal and on the blocked page",
-  },
-  "workspaces.twoFactorBlockedTitle": {
-    message: "{workspace} erfordert Zwei-Faktor-Authentifizierung",
-    description: "Heading of the page a blocked member sees (w22/m402)",
-  },
-  "workspaces.twoFactorBlockedBody": {
-    message:
-      "Ein Admin dieses Workspace verlangt von jedem Mitglied die Zwei-Faktor-Authentifizierung (2FA). Bis du sie aktivierst, kannst du nicht auf die Ressourcen oder Einstellungen dieses Workspace zugreifen, und deine API-Schlüssel und SSH-Schlüssel können dafür nicht verwendet werden.",
-    description: "Why the blocked page is shown",
-  },
-  "workspaces.twoFactorBlockedRecheck": {
-    message: "Ich habe sie aktiviert, erneut prüfen",
-    description:
-      "Button on the blocked page that retries the workspace after enrolling",
-  },
-  "workspaces.twoFactorBlockedRecheckHint": {
-    message:
-      "Nach dem Aktivieren von 2FA kann es bis zu eine Minute dauern, bis der Zugriff zurückkehrt.",
-    description: "Hint under the blocked page's check-again button",
-  },
-  "workspaces.loginBlockedSwitchLabel": {
-    message: "Zu einem anderen Workspace wechseln",
-    description: "Label of the workspace picker on the blocked page",
-  },
-  "workspaces.loginBlockedSwitchPlaceholder": {
-    message: "Workspace auswählen",
-    description: "Placeholder of the workspace picker on the blocked page",
-  },
-  "workspaces.loginBlockedNoOtherWorkspaces": {
-    message: "Keine anderen Workspaces",
-    description:
-      "Placeholder of the blocked page's workspace picker when the member belongs to no other workspace",
-  },
   "workspaces.googleLoginTitle": {
     message: "Google-Anmeldung",
     description:
@@ -1113,18 +1076,6 @@ const deWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Link for an org Owner after the required-by-organization note, to the organization's Settings page (w7/m466)",
   },
-  "workspaces.twoFactorBlockedOrganizationTitle": {
-    message:
-      "{organization} erfordert Zwei-Faktor-Authentifizierung in allen Workspaces",
-    description:
-      "Heading of the 2FA blocked page when the organization's setting refuses the member, on a workspace or on the org's own pages (w7/m466)",
-  },
-  "workspaces.twoFactorBlockedOrganizationBody": {
-    message:
-      "Ein Inhaber dieser Organisation verlangt von jedem Mitglied die Zwei-Faktor-Authentifizierung (2FA) in der Organisation und allen ihren Workspaces. Bis du sie aktivierst, kannst du nicht darauf zugreifen, und deine API-Schlüssel und SSH-Schlüssel können dafür nicht verwendet werden.",
-    description:
-      "Why the 2FA blocked page is shown when the organization's setting refuses the member (w7/m466)",
-  },
   "workspaces.loginMethodRequiredByOrganization": {
     message:
       "{organization} erfordert die Anmeldung mit {methods} in allen Workspaces.",
@@ -1142,15 +1093,44 @@ const deWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the dialog is shown; {methods} as in the heading (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodRequiredSettings": {
+  "workspaces.requiredDialogSettings": {
     message: "Zu den Einstellungen",
     description:
-      "The dialog's button that opens account security (Render's wording, w1/219)",
+      "The button that opens account security on Render's login-requirement and 2FA dialogs (Render's wording, w1/219, w1/259)",
   },
   "workspaces.loginMethodRequiredSignOut": {
     message: "Abmelden und erneut anmelden",
     description:
       "The dialog's button that signs out at once, so the member can sign in with an allowed method (Render's wording, w1/219)",
+  },
+  "workspaces.twoFactorRequiredTitle": {
+    message:
+      "Aktiviere die Zwei-Faktor-Authentifizierung, um auf dieses Team zuzugreifen",
+    description:
+      "Heading of Render's dialog for a member without 2FA whom the workspace's or organization's 2FA requirement refuses (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorRequiredBody": {
+    message:
+      "Für dieses Team ist die Zwei-Faktor-Authentifizierung erforderlich. Bis du sie für dein persönliches Konto aktivierst, kannst du nicht auf dieses Team zugreifen.",
+    description: "Why that dialog is shown (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupTitle": {
+    message:
+      "Zeit, die Zwei-Faktor-Authentifizierung für dein Konto einzurichten",
+    description:
+      "Heading of Render's reminder dialog when another of the user's workspaces requires 2FA and they have none (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupBodyOne": {
+    message:
+      "Dein Team erfordert jetzt die Zwei-Faktor-Authentifizierung. Bis du 2FA aktivierst, kannst du nicht auf das Team und seine Ressourcen zugreifen.",
+    description:
+      "The reminder's body when it lists one workspace (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupBodyMany": {
+    message:
+      "Deine Teams erfordern jetzt die Zwei-Faktor-Authentifizierung. Bis du 2FA aktivierst, kannst du nicht auf diese Teams und ihre Ressourcen zugreifen.",
+    description:
+      "The reminder's body when it lists more than one workspace (Render's wording, w1/259)",
   },
   "workspaces.loginMethodNamePassword": {
     message: "deiner E-Mail und deinem Passwort",

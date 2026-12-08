@@ -68,7 +68,7 @@ function createApolloCsrClientImpl() {
       // The same link reports the login requirement refusals
       // (WORKSPACE_2FA_REQUIRED, WORKSPACE_GOOGLE_LOGIN_REQUIRED) of a
       // workspace or an org, which WorkspaceLoginGate and the org pages'
-      // shell turn into one blocked page.
+      // shell turn into one dialog.
       createAuthErrorLink(
         () => void handleUnauthenticated(),
         handleEmailVerificationRequired,

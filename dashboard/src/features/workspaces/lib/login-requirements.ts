@@ -1,8 +1,4 @@
-import type {
-  LoginRefusalOrganization,
-  WorkspaceLoginRequirement,
-} from "@/common/apollo/auth-error-link";
-import type { Translate } from "@/common/hooks/use-translations";
+import type { WorkspaceLoginRequirement } from "@/common/apollo/auth-error-link";
 import type {
   WorkspaceOrganizationRef,
   WorkspaceView,
@@ -38,12 +34,11 @@ type LoginRequirementField = "requireTwoFactor" | "requireGoogleLogin";
 
 /**
  * Workspace Settings' two login requirements, Render's "Enforce 2FA & Google
- * login" (https://render.com/docs/login-settings): what the card, its
- * skeleton, the mutation hook and the blocked pages need to know about each.
- * Both are admin-only, Pro plan or higher (w7/070), readable by every member,
- * and enforced server-side; the card only writes the setting. An org can
- * require either in every one of its workspaces (w7/m466), which locks the
- * workspace's own switch on.
+ * login" (https://render.com/docs/login-settings): what the card, its skeleton
+ * and the mutation hook need to know about each. Both are admin-only, Pro plan
+ * or higher (w7/070), readable by every member, and enforced server-side; the
+ * card only writes the setting. An org can require either in every one of its
+ * workspaces (w7/m466), which locks the workspace's own switch on.
  */
 interface LoginRequirementSetting extends LoginRequirementOutcomeCopy {
   /** Render's error toast when turning it off fails (w1/216); turning it on
@@ -183,29 +178,4 @@ export function workspaceRequires(
     requiringOrganization(requirement, workspace.organization) !== null ||
     workspace[LOGIN_REQUIREMENT_SETTINGS[requirement].field]
   );
-}
-
-/**
- * The 2FA blocked page's heading and explanation: naming the workspace when
- * its own setting refused, or the org when the org's did (w7/m466), which
- * also holds the org's own pages, where there is no workspace to name. A
- * sign-in refusal is Render's dialog instead (`LoginMethodRequiredDialog`,
- * w1/219).
- */
-export function twoFactorBlockedCopy(
-  t: Translate,
-  organization: Pick<LoginRefusalOrganization, "name"> | null,
-  workspace = "",
-): { title: string; description: string } {
-  return organization
-    ? {
-        title: t("workspaces.twoFactorBlockedOrganizationTitle", {
-          organization: organization.name,
-        }),
-        description: t("workspaces.twoFactorBlockedOrganizationBody"),
-      }
-    : {
-        title: t("workspaces.twoFactorBlockedTitle", { workspace }),
-        description: t("workspaces.twoFactorBlockedBody"),
-      };
 }

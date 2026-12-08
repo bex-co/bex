@@ -19,8 +19,9 @@ import type { Organization } from "@/features/organizations/types";
  * decides it. The Members page reads the same list, so there it costs
  * nothing more, and an org that requires nothing is not asked.
  *
- * While blocked it does not ask again. Clearing the block ("check again")
- * lets it ask: a refusal leaves nothing in the cache (the list is non-null,
+ * While blocked it does not ask again. Clearing the block (leaving account
+ * settings, where the dialog sends them) lets it ask: a refusal leaves nothing
+ * in the cache (the list is non-null,
  * so the refused answer's data is null), so the read goes to the network.
  */
 export function useOrganizationLoginCheck(

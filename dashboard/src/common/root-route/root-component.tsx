@@ -5,6 +5,7 @@ import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PaymentSetupGate } from "@/features/onboarding/components/payment-setup-gate";
 import { EmailVerificationGate } from "@/features/onboarding/components/email-verification-gate";
 import { WorkspaceLoginGate } from "@/features/workspaces/components/workspace-login-gate";
+import { TwoFactorSetupDialog } from "@/features/workspaces/components/two-factor-setup-dialog";
 import { AccountThemeSync } from "@/features/appearance/components/account-theme-sync";
 import { TanStackDevtools } from "@tanstack/react-devtools";
 import { Outlet, useRouter, useMatches } from "@tanstack/react-router";
@@ -33,8 +34,9 @@ export const RootComponent = () => {
   // the same chrome-only mount, so the bare routes stay ungated.
   // `WorkspaceLoginGate` is the outermost gate around the routed content,
   // inside the shell: a workspace whose login requirement the member does
-  // not meet is replaced there by one explanatory page (two-factor
-  // authentication) or Render's sign-in dialog (a login method, w1/219).
+  // not meet is replaced there by Render's dialog for it (a login method,
+  // w1/219; two-factor authentication, w1/259). `TwoFactorSetupDialog` is
+  // Render's reminder that another of their workspaces requires 2FA.
   // `AccountThemeSync` binds the signed-in account's theme to the theme
   // provider (w3/m531), so the account's stored theme wins over the
   // browser's copy and every change is written to the account.
@@ -66,6 +68,7 @@ export const RootComponent = () => {
         {chrome ? (
           <EmailVerificationGate>
             <AccountThemeSync />
+            <TwoFactorSetupDialog />
             <DashboardLayout>
               <WorkspaceLoginGate>
                 <PaymentSetupGate>

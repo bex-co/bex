@@ -9,21 +9,20 @@ import type {
  * `WORKSPACE_GOOGLE_LOGIN_REQUIRED` (w7/m465, 9b), per workspace and per
  * organization. The Apollo auth error link reports every such refusal here,
  * once however many queries failed, and `WorkspaceLoginGate` (or an org page's
- * shell) shows ONE wall (a blocked page, or Render's sign-in dialog) instead
- * of a toast or error card per query.
+ * shell) shows ONE wall (Render's dialog for the requirement) instead of a
+ * toast or error card per query.
  *
  * A refusal an org's own setting decided names the org (w7/m466, 9c). It is
- * recorded against its workspace, when it has one, with the org kept so the
- * blocked page can say which org requires it; and against the org, since the
- * same setting holds the org's own pages. A refusal on the org's own objects
- * (its members, invites, settings) names no workspace, so it is recorded
- * against the org alone.
+ * recorded against its workspace, when it has one; and against the org, since
+ * the same setting holds the org's own pages. A refusal on the org's own
+ * objects (its members, invites, settings) names no workspace, so it is
+ * recorded against the org alone.
  *
  * Client memory only: it is a hint about what the server last said, never the
  * decision. A block is dropped when the user may have fixed it (leaving the
- * account pages where they enroll, pressing "check again", or the full-page
- * round trip of signing in with Google), and the next query re-reports it if
- * the server still refuses. The latest report wins: once the member meets one
+ * account pages where they enroll, signing out, or the full-page round trip of
+ * signing in with Google), and the next query re-reports it if the server
+ * still refuses. The latest report wins: once the member meets one
  * requirement, the server names the other. The state is written only from the
  * browser's Apollo client, so SSR renders see it empty.
  */
@@ -115,18 +114,26 @@ export function organizationLoginBlock(
   return (block as OrganizationLoginBlock | undefined) ?? null;
 }
 
-/**
- * Routes a blocked member must still reach, so the page that says "enroll" can
- * lead somewhere and the block cannot loop: account settings (Kratos's
- * enrollment and connected-accounts flows, ADR012 9) and creating another
- * workspace, at `/new/workspace` or Render's older `/new/team`. Signing in
- * with Google needs no route here: it leaves the app for Kratos and Google
- * and comes back with a fresh page.
- */
-const EXEMPT_PATHS = ["/settings", "/new/workspace", "/new/team"];
+/** Account settings: no requirement dialog ever shows there (Render's). */
+export function isAccountSettingsPath(pathname: string): boolean {
+  return pathname === "/settings" || pathname.startsWith("/settings/");
+}
 
+const CREATE_WORKSPACE_PATHS = ["/new/workspace", "/new/team"];
+
+/**
+ * Routes a blocked member must still reach, so the dialog that says "Go to
+ * settings" can lead somewhere and the block cannot loop: account settings
+ * (Kratos's enrollment and connected-accounts flows, ADR012 9) and creating
+ * another workspace, at `/new/workspace` or Render's older `/new/team`.
+ * Signing in with Google needs no route here: it leaves the app for Kratos and
+ * Google and comes back with a fresh page.
+ */
 export function isLoginRequirementExemptPath(pathname: string): boolean {
-  return EXEMPT_PATHS.some(
-    (path) => pathname === path || pathname.startsWith(`${path}/`),
+  return (
+    isAccountSettingsPath(pathname) ||
+    CREATE_WORKSPACE_PATHS.some(
+      (path) => pathname === path || pathname.startsWith(`${path}/`),
+    )
   );
 }

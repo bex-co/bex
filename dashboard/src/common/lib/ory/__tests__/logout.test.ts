@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { endBrowserSession } from "../logout";
+import { memoryStorage } from "@/test/mocks/storage";
+import { dismissTwoFactorSetup } from "@/features/workspaces/lib/two-factor-setup-dismissal";
 import {
   reportLoginRefusal,
   workspaceLoginBlock,
@@ -77,6 +79,23 @@ describe("endBrowserSession", () => {
     await endBrowserSession();
 
     expect(workspaceLoginBlock("tea-acme")).toBeNull();
+  });
+
+  // w1/259: Render's sign-out forgets that the 2FA setup reminder was
+  // dismissed, so the next account here is reminded afresh.
+  it("forgets the dismissed 2FA setup reminder", async () => {
+    vi.stubGlobal("localStorage", memoryStorage());
+    createBrowserLogoutFlow.mockResolvedValue({
+      logout_url: "https://auth.example/logout?token=abc",
+    });
+    vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 204 }));
+    clearStore.mockResolvedValue(undefined);
+    dismissTwoFactorSetup();
+    expect(localStorage.getItem("bex-required-2fa-dismissed")).toBe("1");
+
+    await endBrowserSession();
+
+    expect(localStorage.getItem("bex-required-2fa-dismissed")).toBe("");
   });
 
   it("fetches the Kratos logout URL then drops cached session data", async () => {

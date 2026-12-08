@@ -3,7 +3,10 @@ import type { ReactNode } from "react";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApolloProvider } from "@apollo/client/react";
-import { createAuthErrorLink } from "@/common/apollo/auth-error-link";
+import {
+  createAuthErrorLink,
+  type WorkspaceLoginRequirement,
+} from "@/common/apollo/auth-error-link";
 import {
   clearLoginBlocks,
   reportLoginRefusal,
@@ -96,39 +99,28 @@ async function renderOrgPage(
   return { ...script, user: userEvent.setup() };
 }
 
-const TWO_FACTOR_HEADING =
-  "Acme requires two-factor authentication in all of its workspaces";
+const TWO_FACTOR_TITLE = "Enable two-factor authentication to access this team";
 
 describe("an org page the org's login setting refuses (w7/m466)", () => {
   // Settings reads only the org, which the server exempts so a blocked
   // person can see why; the page asks with the member list, which it holds
   // to the requirement.
-  it("walls Settings behind one card naming the org, under the org's header", async () => {
+  it("opens Render's 2FA dialog over Settings, its row naming the org (w1/259)", async () => {
     const { sent } = await renderOrgPage("settings", {
       settings: { is2FARequired: true },
       members: () => orgRefusal("WORKSPACE_2FA_REQUIRED"),
     });
 
-    const card = await screen.findByTestId("organization-login-blocked");
+    const dialog = await screen.findByRole("dialog", {
+      name: TWO_FACTOR_TITLE,
+    });
+    expect(within(dialog).getByRole("listitem")).toHaveTextContent("Acme");
     expect(
-      within(card).getByRole("heading", { level: 2, name: TWO_FACTOR_HEADING }),
-    ).toBeInTheDocument();
-    expect(card).toHaveTextContent(
-      "An Owner of this organization requires every member to use two-factor authentication (2FA) in the organization and all of its workspaces.",
-    );
-    expect(
-      within(card).getByRole("link", {
-        name: "Set up two-factor authentication",
-      }),
-    ).toHaveAttribute("href", "/settings#security");
-    // The org's own settings are not offered, and its navigation stays.
+      within(dialog).getByRole("link", { name: "Go to settings" }),
+    ).toHaveAttribute("href", "/settings#account-security");
+    // The org's own settings are not offered under it.
     expect(screen.queryByText("Organization name")).toBeNull();
-    expect(screen.queryByRole("switch")).toBeNull();
-    expect(screen.getByRole("link", { name: "Members" })).toBeInTheDocument();
-    // No workspace to leave here.
-    expect(
-      screen.queryByRole("button", { name: "Leave workspace" }),
-    ).toBeNull();
+    expect(screen.queryByRole("switch", { hidden: true })).toBeNull();
     // An Owner's page also asked for the org's audit-log keys (w1/m657)
     // before the wall went up; the server refuses that read the same way.
     expect(sent.map((op) => op.name).sort()).toEqual([
@@ -138,24 +130,26 @@ describe("an org page the org's login setting refuses (w7/m466)", () => {
     ]);
   });
 
-  it("asks again after enrolling, and gives the page back once the server lets the person in", async () => {
+  // The dialog sends the person to account settings; leaving it drops the
+  // recorded block (WorkspaceLoginGate).
+  it("asks again once the block is dropped, and gives the page back when the server lets the person in", async () => {
     let enrolled = false;
-    const { user, sent } = await renderOrgPage("settings", {
+    const { sent } = await renderOrgPage("settings", {
       settings: { is2FARequired: true },
       members: () =>
         enrolled
           ? { organizationMembers: [member] }
           : orgRefusal("WORKSPACE_2FA_REQUIRED"),
     });
-    await screen.findByTestId("organization-login-blocked");
+    await screen.findByTestId("two-factor-required");
 
     enrolled = true;
-    await user.click(
-      screen.getByRole("button", { name: "I've turned it on, check again" }),
-    );
+    act(() => clearLoginBlocks());
 
     expect(await screen.findByText("Organization name")).toBeInTheDocument();
-    expect(screen.queryByTestId("organization-login-blocked")).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByTestId("two-factor-required")).toBeNull(),
+    );
     expect(sent.filter((op) => op.name === "OrganizationMembers")).toHaveLength(
       2,
     );
@@ -203,7 +197,7 @@ describe("an org page the org's login setting refuses (w7/m466)", () => {
           name: "Sign out and sign in again",
         }),
       ).toBeInTheDocument();
-      expect(screen.queryByTestId("organization-login-blocked")).toBeNull();
+      expect(screen.queryByTestId("two-factor-required")).toBeNull();
       expect(screen.queryByText("Organization name")).toBeNull();
     },
   );
@@ -216,16 +210,13 @@ describe("an org page the org's login setting refuses (w7/m466)", () => {
     });
 
     expect(
-      await screen.findByRole("heading", {
-        level: 2,
-        name: TWO_FACTOR_HEADING,
-      }),
+      await screen.findByRole("dialog", { name: TWO_FACTOR_TITLE }),
     ).toBeInTheDocument();
     expect(screen.queryByText("ada@example.com")).toBeNull();
   });
 
   // A person already known to be refused is not asked again on every org
-  // page they open; "check again" is what asks.
+  // page they open; dropping the block is what asks.
   it("does not ask again while the block is recorded", async () => {
     act(() =>
       reportLoginRefusal({
@@ -240,7 +231,7 @@ describe("an org page the org's login setting refuses (w7/m466)", () => {
     });
 
     expect(
-      await screen.findByTestId("organization-login-blocked"),
+      await screen.findByTestId("two-factor-required"),
     ).toBeInTheDocument();
     expect(sent.map((op) => op.name)).toEqual(["Organization"]);
   });
@@ -256,7 +247,7 @@ describe("an org page the org's login setting refuses (w7/m466)", () => {
       "Organization",
       "organizationAPITokens",
     ]);
-    expect(screen.queryByTestId("organization-login-blocked")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("lets a person the org's setting does not refuse use the page", async () => {
@@ -269,91 +260,66 @@ describe("an org page the org's login setting refuses (w7/m466)", () => {
       expect(sent.map((op) => op.name)).toContain("OrganizationMembers"),
     );
     expect(screen.getByText("Organization name")).toBeInTheDocument();
-    expect(screen.queryByTestId("organization-login-blocked")).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 
-// Shape parity: a navigation to an org page the org
-// is already known to refuse previews the blocked card the page will show.
+// A navigation to an org page the org is already known to refuse previews
+// the header and nothing under it: the dialog opens once, on the page. Drawn
+// in the pending frame too, it would close and open again (its fade and zoom)
+// when the page replaced the frame (w1/219, w1/259).
 describe("the org pages' pending frame for a refused person (w7/m466)", () => {
-  it("draws the same blocked card the page settles to", async () => {
-    act(() =>
-      reportLoginRefusal({
-        workspaceId: null,
-        organization: { id: "org-1", name: "Acme" },
-        requirement: "twoFactor",
-      }),
-    );
-    const pending = renderAtOrgRoute(
-      "settings",
-      <OrganizationSettingsRouteSkeleton />,
-    );
-    const frame = await waitFor(() => {
-      const node = pending.container.querySelector(
-        '[data-route-skeleton="organization-settings"]',
+  const refused: [
+    WorkspaceLoginRequirement,
+    { loginMethods?: string[] },
+    Partial<Organization>,
+    string,
+  ][] = [
+    ["twoFactor", {}, { is2FARequired: true }, TWO_FACTOR_TITLE],
+    [
+      "googleLogin",
+      { loginMethods: ["pwd"] },
+      { allowedLoginMethods: ["pwd"] },
+      "Sign in with your email and password to access this team",
+    ],
+  ];
+
+  it.each(refused)(
+    "leaves the %s dialog to the page, under the same header",
+    async (requirement, block, settings, title) => {
+      act(() =>
+        reportLoginRefusal({
+          workspaceId: null,
+          organization: { id: "org-1", name: "Acme" },
+          requirement,
+          ...block,
+        }),
       );
-      expect(node).not.toBeNull();
-      return node!;
-    });
-    const pendingCard = within(frame as HTMLElement).getByTestId(
-      "organization-login-blocked",
-    );
-    expect(pendingCard).toHaveTextContent(TWO_FACTOR_HEADING);
-    expect(
-      frame.querySelector('[data-testid="organization-name-skeleton"]'),
-    ).toBeNull();
-    const pendingShape = pendingCard.innerHTML;
-    pending.unmount();
-
-    await renderOrgPage("settings", {
-      settings: { is2FARequired: true },
-      members: () => orgRefusal("WORKSPACE_2FA_REQUIRED"),
-    });
-    const readyCard = await screen.findByTestId("organization-login-blocked");
-    expect(readyCard.innerHTML).toBe(pendingShape);
-  });
-
-  // w1/219: the dialog opens once, on the page. Drawn in the pending frame
-  // too, it would close and open again (its fade and zoom) when the page
-  // replaced the frame.
-  it("leaves the login-method dialog to the page, under the same header", async () => {
-    act(() =>
-      reportLoginRefusal({
-        workspaceId: null,
-        organization: { id: "org-1", name: "Acme" },
-        requirement: "googleLogin",
-        loginMethods: ["pwd"],
-      }),
-    );
-    const pending = renderAtOrgRoute(
-      "settings",
-      <OrganizationSettingsRouteSkeleton />,
-    );
-    const frame = await waitFor(() => {
-      const node = pending.container.querySelector(
-        '[data-route-skeleton="organization-settings"]',
+      const pending = renderAtOrgRoute(
+        "settings",
+        <OrganizationSettingsRouteSkeleton />,
       );
-      expect(node).not.toBeNull();
-      return node!;
-    });
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(
-      within(frame as HTMLElement).queryByTestId("organization-login-blocked"),
-    ).toBeNull();
-    expect(
-      frame.querySelector('[data-testid="organization-name-skeleton"]'),
-    ).toBeNull();
-    pending.unmount();
+      const frame = await waitFor(() => {
+        const node = pending.container.querySelector(
+          '[data-route-skeleton="organization-settings"]',
+        );
+        expect(node).not.toBeNull();
+        return node!;
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(
+        frame.querySelector('[data-testid="organization-name-skeleton"]'),
+      ).toBeNull();
+      pending.unmount();
 
-    await renderOrgPage("settings", {
-      role: "MEMBER",
-      settings: { allowedLoginMethods: ["pwd"] },
-      members: () => ({ organizationMembers: [member] }),
-    });
-    expect(
-      await screen.findByRole("dialog", {
-        name: "Sign in with your email and password to access this team",
-      }),
-    ).toBeInTheDocument();
-  });
+      await renderOrgPage("settings", {
+        role: "MEMBER",
+        settings,
+        members: () => ({ organizationMembers: [member] }),
+      });
+      expect(
+        await screen.findByRole("dialog", { name: title }),
+      ).toBeInTheDocument();
+    },
+  );
 });

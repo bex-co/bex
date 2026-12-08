@@ -559,43 +559,6 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Refusal for code WORKSPACE_2FA_UNAVAILABLE: the deployment has no identity lookup",
   },
-  "workspaces.twoFactorEnrollLink": {
-    message: "Configurar a autenticação em duas etapas",
-    description:
-      "Link to account security, in the admin-not-enrolled refusal and on the blocked page",
-  },
-  "workspaces.twoFactorBlockedTitle": {
-    message: "{workspace} exige autenticação em duas etapas",
-    description: "Heading of the page a blocked member sees (w22/m402)",
-  },
-  "workspaces.twoFactorBlockedBody": {
-    message:
-      "Um administrador deste workspace exige que todos os membros usem a autenticação em duas etapas (2FA). Até você ativá-la, não é possível acessar os recursos nem as configurações deste workspace, e suas chaves de API e chaves SSH não podem ser usadas com ele.",
-    description: "Why the blocked page is shown",
-  },
-  "workspaces.twoFactorBlockedRecheck": {
-    message: "Já ativei, verificar novamente",
-    description:
-      "Button on the blocked page that retries the workspace after enrolling",
-  },
-  "workspaces.twoFactorBlockedRecheckHint": {
-    message:
-      "Depois de ativar a 2FA, pode levar até um minuto para o acesso voltar.",
-    description: "Hint under the blocked page's check-again button",
-  },
-  "workspaces.loginBlockedSwitchLabel": {
-    message: "Mudar para outro workspace",
-    description: "Label of the workspace picker on the blocked page",
-  },
-  "workspaces.loginBlockedSwitchPlaceholder": {
-    message: "Escolha um workspace",
-    description: "Placeholder of the workspace picker on the blocked page",
-  },
-  "workspaces.loginBlockedNoOtherWorkspaces": {
-    message: "Nenhum outro workspace",
-    description:
-      "Placeholder of the blocked page's workspace picker when the member belongs to no other workspace",
-  },
   "workspaces.googleLoginTitle": {
     message: "Login com Google",
     description:
@@ -1160,18 +1123,6 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Link for an org Owner after the required-by-organization note, to the organization's Settings page (w7/m466)",
   },
-  "workspaces.twoFactorBlockedOrganizationTitle": {
-    message:
-      "{organization} exige autenticação em duas etapas em todos os seus workspaces",
-    description:
-      "Heading of the 2FA blocked page when the organization's setting refuses the member, on a workspace or on the org's own pages (w7/m466)",
-  },
-  "workspaces.twoFactorBlockedOrganizationBody": {
-    message:
-      "Um proprietário desta organização exige que todos os membros usem a autenticação em duas etapas (2FA) na organização e em todos os seus workspaces. Até você ativá-la, não é possível acessá-los, e suas chaves de API e chaves SSH não podem ser usadas com eles.",
-    description:
-      "Why the 2FA blocked page is shown when the organization's setting refuses the member (w7/m466)",
-  },
   "workspaces.loginMethodRequiredByOrganization": {
     message:
       "{organization} exige login com {methods} em todos os seus workspaces.",
@@ -1189,15 +1140,42 @@ const ptWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the dialog is shown; {methods} as in the heading (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodRequiredSettings": {
+  "workspaces.requiredDialogSettings": {
     message: "Ir para as configurações",
     description:
-      "The dialog's button that opens account security (Render's wording, w1/219)",
+      "The button that opens account security on Render's login-requirement and 2FA dialogs (Render's wording, w1/219, w1/259)",
   },
   "workspaces.loginMethodRequiredSignOut": {
     message: "Sair e fazer login novamente",
     description:
       "The dialog's button that signs out at once, so the member can sign in with an allowed method (Render's wording, w1/219)",
+  },
+  "workspaces.twoFactorRequiredTitle": {
+    message: "Ative a autenticação em duas etapas para acessar esta equipe",
+    description:
+      "Heading of Render's dialog for a member without 2FA whom the workspace's or organization's 2FA requirement refuses (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorRequiredBody": {
+    message:
+      "Esta equipe exige a autenticação em duas etapas. Até que você a ative na sua conta pessoal, não poderá acessar esta equipe.",
+    description: "Why that dialog is shown (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupTitle": {
+    message: "É hora de configurar a autenticação em duas etapas na sua conta",
+    description:
+      "Heading of Render's reminder dialog when another of the user's workspaces requires 2FA and they have none (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupBodyOne": {
+    message:
+      "Sua equipe agora exige a autenticação em duas etapas. Até que você ative o 2FA, não poderá acessar a equipe e os recursos dela.",
+    description:
+      "The reminder's body when it lists one workspace (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupBodyMany": {
+    message:
+      "Suas equipes agora exigem a autenticação em duas etapas. Até que você ative o 2FA, não poderá acessar essas equipes e os recursos delas.",
+    description:
+      "The reminder's body when it lists more than one workspace (Render's wording, w1/259)",
   },
   "workspaces.loginMethodNamePassword": {
     message: "seu e-mail e senha",

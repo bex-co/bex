@@ -555,43 +555,6 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Refusal for code WORKSPACE_2FA_UNAVAILABLE: the deployment has no identity lookup",
   },
-  "workspaces.twoFactorEnrollLink": {
-    message: "二要素認証を設定",
-    description:
-      "Link to account security, in the admin-not-enrolled refusal and on the blocked page",
-  },
-  "workspaces.twoFactorBlockedTitle": {
-    message: "{workspace} では二要素認証が必須です",
-    description: "Heading of the page a blocked member sees (w22/m402)",
-  },
-  "workspaces.twoFactorBlockedBody": {
-    message:
-      "このワークスペースの管理者が、すべてのメンバーに二要素認証（2FA）の使用を求めています。有効にするまで、このワークスペースのリソースや設定にはアクセスできず、API キーと SSH キーも使用できません。",
-    description: "Why the blocked page is shown",
-  },
-  "workspaces.twoFactorBlockedRecheck": {
-    message: "有効にしました。もう一度確認",
-    description:
-      "Button on the blocked page that retries the workspace after enrolling",
-  },
-  "workspaces.twoFactorBlockedRecheckHint": {
-    message:
-      "2FA を有効にしてから、アクセスが回復するまで最大 1 分かかることがあります。",
-    description: "Hint under the blocked page's check-again button",
-  },
-  "workspaces.loginBlockedSwitchLabel": {
-    message: "別のワークスペースに切り替え",
-    description: "Label of the workspace picker on the blocked page",
-  },
-  "workspaces.loginBlockedSwitchPlaceholder": {
-    message: "ワークスペースを選択",
-    description: "Placeholder of the workspace picker on the blocked page",
-  },
-  "workspaces.loginBlockedNoOtherWorkspaces": {
-    message: "他のワークスペースはありません",
-    description:
-      "Placeholder of the blocked page's workspace picker when the member belongs to no other workspace",
-  },
   "workspaces.googleLoginTitle": {
     message: "Google ログイン",
     description:
@@ -1052,17 +1015,6 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Link for an org Owner after the required-by-organization note, to the organization's Settings page (w7/m466)",
   },
-  "workspaces.twoFactorBlockedOrganizationTitle": {
-    message: "{organization} ではすべてのワークスペースで二要素認証が必須です",
-    description:
-      "Heading of the 2FA blocked page when the organization's setting refuses the member, on a workspace or on the org's own pages (w7/m466)",
-  },
-  "workspaces.twoFactorBlockedOrganizationBody": {
-    message:
-      "この組織のオーナーが、組織とそのすべてのワークスペースで、すべてのメンバーに二要素認証（2FA）の使用を求めています。有効にするまで、これらにはアクセスできず、API キーと SSH キーも使用できません。",
-    description:
-      "Why the 2FA blocked page is shown when the organization's setting refuses the member (w7/m466)",
-  },
   "workspaces.loginMethodRequiredByOrganization": {
     message:
       "{organization} ではすべてのワークスペースで、ログイン方法として{methods}が必須です。",
@@ -1080,15 +1032,42 @@ const jaWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the dialog is shown; {methods} as in the heading (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodRequiredSettings": {
+  "workspaces.requiredDialogSettings": {
     message: "設定に移動",
     description:
-      "The dialog's button that opens account security (Render's wording, w1/219)",
+      "The button that opens account security on Render's login-requirement and 2FA dialogs (Render's wording, w1/219, w1/259)",
   },
   "workspaces.loginMethodRequiredSignOut": {
     message: "ログアウトして再度ログイン",
     description:
       "The dialog's button that signs out at once, so the member can sign in with an allowed method (Render's wording, w1/219)",
+  },
+  "workspaces.twoFactorRequiredTitle": {
+    message: "このチームにアクセスするには二要素認証を有効にしてください",
+    description:
+      "Heading of Render's dialog for a member without 2FA whom the workspace's or organization's 2FA requirement refuses (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorRequiredBody": {
+    message:
+      "このチームでは二要素認証が必要です。個人アカウントで有効にするまで、このチームにはアクセスできません。",
+    description: "Why that dialog is shown (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupTitle": {
+    message: "アカウントの二要素認証を設定しましょう",
+    description:
+      "Heading of Render's reminder dialog when another of the user's workspaces requires 2FA and they have none (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupBodyOne": {
+    message:
+      "所属するチームで二要素認証が必須になりました。2FAを有効にするまで、このチームとそのリソースにはアクセスできません。",
+    description:
+      "The reminder's body when it lists one workspace (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupBodyMany": {
+    message:
+      "所属する複数のチームで二要素認証が必須になりました。2FAを有効にするまで、これらのチームとそのリソースにはアクセスできません。",
+    description:
+      "The reminder's body when it lists more than one workspace (Render's wording, w1/259)",
   },
   "workspaces.loginMethodNamePassword": {
     message: "メールアドレスとパスワード",

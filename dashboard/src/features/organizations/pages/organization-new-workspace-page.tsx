@@ -3,7 +3,11 @@ import { useNavigate } from "@tanstack/react-router";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { LabelError } from "@/common/components/label-error";
-import { Alert, AlertDescription, AlertTitle } from "@/common/components/ui/alert";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+} from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
@@ -26,7 +30,7 @@ import { WorkspacePrivacyOption } from "@/features/workspaces/components/workspa
 import { useOrganization } from "@/features/organizations/hooks/use-organization";
 import { useOrganizationLoginCheck } from "@/features/organizations/hooks/use-organization-login-check";
 import { useCreateOrganizationWorkspace } from "@/features/organizations/hooks/use-organization-workspace-actions";
-import { OrganizationLoginBlocked } from "@/features/organizations/components/organization-login-blocked";
+import { LoginRefusalDialog } from "@/features/workspaces/components/login-refusal-dialog";
 import {
   OrganizationCreateWorkspaceForbidden,
   OrganizationNewWorkspaceFormSkeleton,
@@ -61,7 +65,7 @@ export function OrganizationNewWorkspacePage({
         }
       >
         {block ? (
-          <OrganizationLoginBlocked block={block} />
+          <LoginRefusalDialog block={block} owner={block.organization} />
         ) : loading ? (
           <OrganizationNewWorkspaceFormSkeleton
             organizationId={organizationId}

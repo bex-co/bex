@@ -547,42 +547,6 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Refusal for code WORKSPACE_2FA_UNAVAILABLE: the deployment has no identity lookup",
   },
-  "workspaces.twoFactorEnrollLink": {
-    message: "2단계 인증 설정",
-    description:
-      "Link to account security, in the admin-not-enrolled refusal and on the blocked page",
-  },
-  "workspaces.twoFactorBlockedTitle": {
-    message: "{workspace}에서 2단계 인증을 요구합니다",
-    description: "Heading of the page a blocked member sees (w22/m402)",
-  },
-  "workspaces.twoFactorBlockedBody": {
-    message:
-      "이 워크스페이스의 관리자가 모든 멤버에게 2단계 인증(2FA) 사용을 요구합니다. 2단계 인증을 켜기 전에는 이 워크스페이스의 리소스나 설정에 접근할 수 없으며, 본인의 API 키와 SSH 키도 이 워크스페이스에서 사용할 수 없습니다.",
-    description: "Why the blocked page is shown",
-  },
-  "workspaces.twoFactorBlockedRecheck": {
-    message: "켰습니다, 다시 확인",
-    description:
-      "Button on the blocked page that retries the workspace after enrolling",
-  },
-  "workspaces.twoFactorBlockedRecheckHint": {
-    message: "2FA를 켠 후 접근이 복구되기까지 최대 1분이 걸릴 수 있습니다.",
-    description: "Hint under the blocked page's check-again button",
-  },
-  "workspaces.loginBlockedSwitchLabel": {
-    message: "다른 워크스페이스로 전환",
-    description: "Label of the workspace picker on the blocked page",
-  },
-  "workspaces.loginBlockedSwitchPlaceholder": {
-    message: "워크스페이스 선택",
-    description: "Placeholder of the workspace picker on the blocked page",
-  },
-  "workspaces.loginBlockedNoOtherWorkspaces": {
-    message: "다른 워크스페이스 없음",
-    description:
-      "Placeholder of the blocked page's workspace picker when the member belongs to no other workspace",
-  },
   "workspaces.googleLoginTitle": {
     message: "Google 로그인",
     description:
@@ -1035,17 +999,6 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Link for an org Owner after the required-by-organization note, to the organization's Settings page (w7/m466)",
   },
-  "workspaces.twoFactorBlockedOrganizationTitle": {
-    message: "{organization}에서 모든 워크스페이스에 2단계 인증을 요구합니다",
-    description:
-      "Heading of the 2FA blocked page when the organization's setting refuses the member, on a workspace or on the org's own pages (w7/m466)",
-  },
-  "workspaces.twoFactorBlockedOrganizationBody": {
-    message:
-      "이 조직의 소유자가 조직과 모든 워크스페이스에서 모든 멤버에게 2단계 인증(2FA) 사용을 요구합니다. 2단계 인증을 켜기 전에는 여기에 접근할 수 없으며, 본인의 API 키와 SSH 키도 사용할 수 없습니다.",
-    description:
-      "Why the 2FA blocked page is shown when the organization's setting refuses the member (w7/m466)",
-  },
   "workspaces.loginMethodRequiredByOrganization": {
     message:
       "{organization}에서 모든 워크스페이스에 {methods} 로그인을 요구합니다.",
@@ -1063,15 +1016,42 @@ const koWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the dialog is shown; {methods} as in the heading (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodRequiredSettings": {
+  "workspaces.requiredDialogSettings": {
     message: "설정으로 이동",
     description:
-      "The dialog's button that opens account security (Render's wording, w1/219)",
+      "The button that opens account security on Render's login-requirement and 2FA dialogs (Render's wording, w1/219, w1/259)",
   },
   "workspaces.loginMethodRequiredSignOut": {
     message: "로그아웃 후 다시 로그인",
     description:
       "The dialog's button that signs out at once, so the member can sign in with an allowed method (Render's wording, w1/219)",
+  },
+  "workspaces.twoFactorRequiredTitle": {
+    message: "이 팀에 접근하려면 2단계 인증을 켜세요",
+    description:
+      "Heading of Render's dialog for a member without 2FA whom the workspace's or organization's 2FA requirement refuses (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorRequiredBody": {
+    message:
+      "이 팀은 2단계 인증이 필요합니다. 개인 계정에서 2단계 인증을 켜기 전까지는 이 팀에 접근할 수 없습니다.",
+    description: "Why that dialog is shown (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupTitle": {
+    message: "이제 계정에 2단계 인증을 설정할 때입니다",
+    description:
+      "Heading of Render's reminder dialog when another of the user's workspaces requires 2FA and they have none (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupBodyOne": {
+    message:
+      "이제 소속 팀에서 2단계 인증을 요구합니다. 2FA를 켜기 전까지는 해당 팀과 팀의 리소스에 접근할 수 없습니다.",
+    description:
+      "The reminder's body when it lists one workspace (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupBodyMany": {
+    message:
+      "이제 소속 팀들에서 2단계 인증을 요구합니다. 2FA를 켜기 전까지는 이 팀들과 팀의 리소스에 접근할 수 없습니다.",
+    description:
+      "The reminder's body when it lists more than one workspace (Render's wording, w1/259)",
   },
   "workspaces.loginMethodNamePassword": {
     message: "이메일과 비밀번호",

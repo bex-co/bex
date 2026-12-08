@@ -187,7 +187,7 @@ export function loginRefusals(result: {
  * `onLoginRequired`, with its
  * requirement and the workspace or org it scopes to: the one place those
  * errors are read, so a page whose queries all fail the same way raises one
- * blocked page, not a toast per query. The error still surfaces, and other
+ * dialog, not a toast per query. The error still surfaces, and other
  * 403s are not touched.
  */
 export function createAuthErrorLink(

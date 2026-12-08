@@ -558,43 +558,6 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Refusal for code WORKSPACE_2FA_UNAVAILABLE: the deployment has no identity lookup",
   },
-  "workspaces.twoFactorEnrollLink": {
-    message: "Настроить двухфакторную аутентификацию",
-    description:
-      "Link to account security, in the admin-not-enrolled refusal and on the blocked page",
-  },
-  "workspaces.twoFactorBlockedTitle": {
-    message: "{workspace} требует двухфакторную аутентификацию",
-    description: "Heading of the page a blocked member sees (w22/m402)",
-  },
-  "workspaces.twoFactorBlockedBody": {
-    message:
-      "Администратор этого рабочего пространства требует, чтобы все участники использовали двухфакторную аутентификацию (2FA). Пока вы её не включите, вы не сможете получить доступ к ресурсам и настройкам этого рабочего пространства, а ваши API-ключи и SSH-ключи нельзя будет с ним использовать.",
-    description: "Why the blocked page is shown",
-  },
-  "workspaces.twoFactorBlockedRecheck": {
-    message: "Я включил(а) её, проверить снова",
-    description:
-      "Button on the blocked page that retries the workspace after enrolling",
-  },
-  "workspaces.twoFactorBlockedRecheckHint": {
-    message:
-      "После включения 2FA восстановление доступа может занять до минуты.",
-    description: "Hint under the blocked page's check-again button",
-  },
-  "workspaces.loginBlockedSwitchLabel": {
-    message: "Перейти в другое рабочее пространство",
-    description: "Label of the workspace picker on the blocked page",
-  },
-  "workspaces.loginBlockedSwitchPlaceholder": {
-    message: "Выберите рабочее пространство",
-    description: "Placeholder of the workspace picker on the blocked page",
-  },
-  "workspaces.loginBlockedNoOtherWorkspaces": {
-    message: "Других рабочих пространств нет",
-    description:
-      "Placeholder of the blocked page's workspace picker when the member belongs to no other workspace",
-  },
   "workspaces.googleLoginTitle": {
     message: "Вход через Google",
     description:
@@ -1212,18 +1175,6 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Link for an org Owner after the required-by-organization note, to the organization's Settings page (w7/m466)",
   },
-  "workspaces.twoFactorBlockedOrganizationTitle": {
-    message:
-      "{organization} требует двухфакторную аутентификацию во всех своих рабочих пространствах",
-    description:
-      "Heading of the 2FA blocked page when the organization's setting refuses the member, on a workspace or on the org's own pages (w7/m466)",
-  },
-  "workspaces.twoFactorBlockedOrganizationBody": {
-    message:
-      "Владелец этой организации требует, чтобы все участники использовали двухфакторную аутентификацию (2FA) в организации и во всех её рабочих пространствах. Пока вы её не включите, вы не сможете получить к ним доступ, а ваши API-ключи и SSH-ключи нельзя будет с ними использовать.",
-    description:
-      "Why the 2FA blocked page is shown when the organization's setting refuses the member (w7/m466)",
-  },
   "workspaces.loginMethodRequiredByOrganization": {
     message:
       "{organization} требует использовать для входа «{methods}» во всех своих рабочих пространствах.",
@@ -1242,15 +1193,43 @@ const ruWorkspaces: Record<string, TranslationEntry> = {
     description:
       "Why the dialog is shown; {methods} as in the heading (Render's wording, w1/219)",
   },
-  "workspaces.loginMethodRequiredSettings": {
+  "workspaces.requiredDialogSettings": {
     message: "Перейти в настройки",
     description:
-      "The dialog's button that opens account security (Render's wording, w1/219)",
+      "The button that opens account security on Render's login-requirement and 2FA dialogs (Render's wording, w1/219, w1/259)",
   },
   "workspaces.loginMethodRequiredSignOut": {
     message: "Выйти и войти снова",
     description:
       "The dialog's button that signs out at once, so the member can sign in with an allowed method (Render's wording, w1/219)",
+  },
+  "workspaces.twoFactorRequiredTitle": {
+    message:
+      "Включите двухфакторную аутентификацию, чтобы получить доступ к этой команде",
+    description:
+      "Heading of Render's dialog for a member without 2FA whom the workspace's or organization's 2FA requirement refuses (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorRequiredBody": {
+    message:
+      "Эта команда требует двухфакторной аутентификации. Пока вы не включите её в своём личном аккаунте, у вас не будет доступа к этой команде.",
+    description: "Why that dialog is shown (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupTitle": {
+    message: "Пора настроить двухфакторную аутентификацию для вашего аккаунта",
+    description:
+      "Heading of Render's reminder dialog when another of the user's workspaces requires 2FA and they have none (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupBodyOne": {
+    message:
+      "Ваша команда теперь требует двухфакторной аутентификации. Пока вы не включите 2FA, у вас не будет доступа к этой команде и её ресурсам.",
+    description:
+      "The reminder's body when it lists one workspace (Render's wording, w1/259)",
+  },
+  "workspaces.twoFactorSetupBodyMany": {
+    message:
+      "Ваши команды теперь требуют двухфакторной аутентификации. Пока вы не включите 2FA, у вас не будет доступа к этим командам и их ресурсам.",
+    description:
+      "The reminder's body when it lists more than one workspace (Render's wording, w1/259)",
   },
   "workspaces.loginMethodNamePassword": {
     message: "электронной почты и пароля",

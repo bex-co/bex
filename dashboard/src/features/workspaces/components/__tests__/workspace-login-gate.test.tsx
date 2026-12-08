@@ -10,11 +10,9 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { codedGraphQLError } from "@/test/mocks/apollo";
+import { memoryStorage } from "@/test/mocks/storage";
 import { WorkspaceContext } from "@/features/workspaces/context/context";
 import { WorkspaceLoginGate } from "@/features/workspaces/components/workspace-login-gate";
-import { WorkspaceTwoFactorBlockedSkeleton } from "@/features/workspaces/components/workspace-two-factor-blocked-skeleton";
-import { shape } from "@/test/card-shape";
 import type {
   LoginRefusalOrganization,
   WorkspaceLoginRequirement,
@@ -35,11 +33,6 @@ function reportWorkspaceLoginRequired(
 ) {
   reportLoginRefusal({ workspaceId, organization, requirement });
 }
-
-const leaveMutate = vi.hoisted(() => vi.fn());
-vi.mock("@apollo/client/react", () => ({
-  useMutation: () => [leaveMutate],
-}));
 
 const endBrowserSession = vi.hoisted(() => vi.fn());
 vi.mock("@/common/lib/ory/logout", () => ({ endBrowserSession }));
@@ -66,8 +59,6 @@ function workspace(id: string, name: string): WorkspaceView {
 const ACME = workspace("tea-acme", "Acme");
 const BETA = workspace("tea-beta", "Beta");
 
-const refetch = vi.fn();
-const selections: string[] = [];
 /** Answers the workspace list after the first render, as the network does. */
 let setWorkspaceList: ((list: WorkspaceView[]) => void) | null = null;
 
@@ -81,7 +72,7 @@ function Workspaces({
   list: WorkspaceView[];
   children: ReactNode;
 }) {
-  const [selected, setSelected] = useState(initial);
+  const [selected] = useState(initial);
   const [items, setItems] = useState(list);
   useEffect(() => {
     setWorkspaceList = setItems;
@@ -95,13 +86,10 @@ function Workspaces({
         workspaces: items,
         currentWorkspaceId: selected,
         currentWorkspace: items.find((w) => w.id === selected) ?? null,
-        setCurrentWorkspaceId: (id) => {
-          selections.push(id);
-          setSelected(id);
-        },
+        setCurrentWorkspaceId: vi.fn(),
         loading: false,
         error: undefined,
-        refetch,
+        refetch: vi.fn(),
       }}
     >
       {children}
@@ -151,85 +139,110 @@ beforeEach(() => {
   endBrowserSession.mockReset();
   endBrowserSession.mockResolvedValue(undefined);
   toastError.mockReset();
-  leaveMutate.mockReset();
-  leaveMutate.mockResolvedValue({ data: { leaveWorkspace: true } });
-  refetch.mockReset();
-  selections.length = 0;
+  // The dismissed 2FA setup reminder is kept in localStorage.
+  vi.stubGlobal("localStorage", memoryStorage());
 });
 
 afterEach(() => {
   clearLoginBlocks();
+  vi.unstubAllGlobals();
 });
 
-describe("WorkspaceLoginGate — two-factor (w22/m402)", () => {
+const DISMISSED_KEY = "bex-required-2fa-dismissed";
+const TITLE = "Enable two-factor authentication to access this team";
+
+describe("WorkspaceLoginGate — two-factor (w22/m402, w1/259)", () => {
   it("renders the routed content while nothing is blocked", async () => {
     await renderApp();
 
     expect(await screen.findByText("Services page")).toBeInTheDocument();
-    expect(
-      screen.queryByTestId("workspace-two-factor-blocked"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("replaces the routed content with ONE blocked page, naming the workspace and why", async () => {
+  it("opens ONE of Render's dialogs in place of the routed content, naming the workspace", async () => {
     await renderApp();
     await screen.findByText("Services page");
 
-    // Many queries fail for the same reason; the page appears once.
+    // Many queries fail for the same reason; the dialog opens once.
     act(() => {
       reportWorkspaceLoginRequired("tea-acme", "twoFactor");
       reportWorkspaceLoginRequired("tea-acme", "twoFactor");
       reportWorkspaceLoginRequired("tea-acme", "twoFactor");
     });
 
-    expect(
-      await screen.findByRole("heading", {
-        level: 1,
-        name: "Acme requires two-factor authentication",
-      }),
-    ).toBeInTheDocument();
-    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(screen.getAllByTestId("workspace-two-factor-blocked")).toHaveLength(
-      1,
+    const dialog = await screen.findByRole("dialog", { name: TITLE });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(dialog).toHaveAccessibleDescription(
+      "This team requires two-factor authentication. Until you enable this on your personal account, you won’t be able to access this team.",
     );
-    expect(
-      screen.getByText(
-        /you can't access this workspace's resources or settings/,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/API keys and SSH keys/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("listitem")).toHaveTextContent("Acme");
+    // Render's one action, which takes the focus.
+    expect(within(dialog).queryByRole("button")).not.toBeInTheDocument();
+    const settings = within(dialog).getByRole("link", {
+      name: "Go to settings",
+    });
+    expect(within(dialog).getAllByRole("link")).toHaveLength(1);
+    expect(settings).toHaveAttribute("href", "/settings#account-security");
+    await waitFor(() => expect(settings).toHaveFocus());
     // Unmounted, so nothing under it keeps querying a workspace that refuses.
     expect(screen.queryByText("Services page")).not.toBeInTheDocument();
-    // A link to account security, where Kratos's settings flow enrolls.
-    expect(
-      screen.getByRole("link", { name: "Set up two-factor authentication" }),
-    ).toHaveAttribute("href", "/settings#security");
   });
 
-  it("walls nothing for a refusal from a workspace that is not selected, until it is", async () => {
+  it("walls nothing for a refusal from a workspace that is not selected", async () => {
     await renderApp();
     await screen.findByText("Services page");
 
     act(() => reportWorkspaceLoginRequired("tea-beta", "twoFactor"));
     expect(screen.getByText("Services page")).toBeInTheDocument();
-    expect(
-      screen.queryByTestId("workspace-two-factor-blocked"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it.each([
+    [
+      "Go to settings",
+      async (user: ReturnType<typeof userEvent.setup>) =>
+        user.click(screen.getByRole("link", { name: "Go to settings" })),
+    ],
+    [
+      "Escape",
+      async (user: ReturnType<typeof userEvent.setup>) =>
+        user.keyboard("{Escape}"),
+    ],
+  ])(
+    "goes to account security from %s, and counts the setup reminder as dismissed",
+    async (_, leave) => {
+      const user = userEvent.setup();
+      const router = await renderApp({ path: "/services/srv-1" });
+      await screen.findByText("Service detail page");
+      act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor"));
+      await screen.findByRole("dialog");
+
+      await leave(user);
+
+      expect(
+        await screen.findByText("Account settings page"),
+      ).toBeInTheDocument();
+      expect(router.state.location.hash).toBe("account-security");
+      expect(localStorage.getItem(DISMISSED_KEY)).toBe("1");
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+    },
+  );
 
   it("leaves the account pages open so a blocked member can enroll, and re-probes on leaving them", async () => {
     const router = await renderApp();
     await screen.findByText("Services page");
     act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor"));
-    await screen.findByTestId("workspace-two-factor-blocked");
+    await screen.findByRole("dialog");
 
     await act(() => router.navigate({ to: "/settings" }));
     expect(
       await screen.findByText("Account settings page"),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByTestId("workspace-two-factor-blocked"),
-    ).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
 
     // Creating another workspace is not a workspace query either.
     await act(() =>
@@ -238,222 +251,99 @@ describe("WorkspaceLoginGate — two-factor (w22/m402)", () => {
     expect(await screen.findByText("New workspace page")).toBeInTheDocument();
 
     // Back in the workspace the recorded block is dropped (the member may have
-    // enrolled), so its own queries decide: no report, no page...
+    // enrolled), so its own queries decide: no report, no dialog...
     await act(() => router.navigate({ to: "/" }));
     expect(await screen.findByText("Services page")).toBeInTheDocument();
     expect(workspaceLoginBlock("tea-acme")).toBeNull();
 
-    // ...and one more refusal brings the page back. Not a loop: each return
-    // needs a fresh answer from the server.
+    // ...and one more refusal brings it back. Not a loop: each return needs a
+    // fresh answer from the server. A dismissed reminder does not hide it.
     act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor"));
     expect(
-      await screen.findByTestId("workspace-two-factor-blocked"),
+      await screen.findByRole("dialog", { name: TITLE }),
     ).toBeInTheDocument();
   });
 
-  it("'check again' hands the workspace back to its own queries", async () => {
-    const user = userEvent.setup();
+  // As on Render, the row is the workspace in use, even when its org is what
+  // requires it (w7/m466).
+  it("names the workspace when its org requires 2FA", async () => {
     await renderApp();
     await screen.findByText("Services page");
-    act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor"));
-    await screen.findByTestId("workspace-two-factor-blocked");
 
-    await user.click(
-      screen.getByRole("button", { name: "I've turned it on, check again" }),
+    act(() =>
+      reportWorkspaceLoginRequired("tea-acme", "twoFactor", {
+        id: "org-1",
+        name: "Acme Corp",
+      }),
     );
 
-    expect(await screen.findByText("Services page")).toBeInTheDocument();
-    expect(workspaceLoginBlock("tea-acme")).toBeNull();
+    const dialog = await screen.findByRole("dialog", { name: TITLE });
+    expect(within(dialog).getByRole("listitem")).toHaveTextContent("Acme");
+    expect(within(dialog).queryByText("Acme Corp")).not.toBeInTheDocument();
   });
 
-  describe("leaving the block", () => {
-    it("switches to another workspace, off the resource page that belonged to the blocked one", async () => {
-      const user = userEvent.setup();
-      const router = await renderApp({ path: "/services/srv-1" });
-      await screen.findByText("Service detail page");
-      act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor"));
-      await screen.findByTestId("workspace-two-factor-blocked");
-
-      await user.click(
-        screen.getByRole("combobox", { name: "Switch to another workspace" }),
-      );
-      const options = await screen.findAllByRole("option");
-      expect(options.map((option) => option.textContent)).toEqual(["Beta"]);
-      await user.click(options[0]);
-
-      expect(selections).toEqual(["tea-beta"]);
-      expect(await screen.findByText("Services page")).toBeInTheDocument();
-      expect(router.state.location.pathname).toBe("/");
-      expect(
-        screen.queryByTestId("workspace-two-factor-blocked"),
-      ).not.toBeInTheDocument();
-    });
-
-    it("says so when there is no other workspace to switch to", async () => {
-      await renderApp({ list: [ACME] });
-      await screen.findByText("Services page");
-      act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor"));
-      await screen.findByTestId("workspace-two-factor-blocked");
-
-      const picker = screen.getByRole("combobox", {
-        name: "Switch to another workspace",
-      });
-      expect(picker).toBeDisabled();
-      expect(picker).toHaveTextContent("No other workspaces");
-    });
-
-    it("leaves the workspace after a confirmation, and lands in one the member still has", async () => {
-      const user = userEvent.setup();
-      const router = await renderApp();
-      await screen.findByText("Services page");
-      act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor"));
-      await screen.findByTestId("workspace-two-factor-blocked");
-
-      await user.click(screen.getByRole("button", { name: "Leave workspace" }));
-      const dialog = await screen.findByRole("alertdialog");
-      expect(dialog).toHaveTextContent("Leave this workspace?");
-      expect(leaveMutate).not.toHaveBeenCalled();
-      await user.click(
-        within(dialog).getByRole("button", { name: "Leave workspace" }),
-      );
-
-      await waitFor(() =>
-        expect(leaveMutate).toHaveBeenCalledWith({
-          variables: { workspaceId: "tea-acme" },
-        }),
-      );
-      await waitFor(() => expect(selections).toEqual(["tea-beta"]));
-      expect(refetch).toHaveBeenCalled();
-      expect(await screen.findByText("Services page")).toBeInTheDocument();
-      expect(router.state.location.pathname).toBe("/");
-    });
-
-    it("keeps the member here and says why when the server refuses the leave", async () => {
-      leaveMutate.mockRejectedValue(
-        codedGraphQLError(
-          "CONFLICT",
-          {},
-          "you are the last admin of this workspace",
-        ),
-      );
-      const user = userEvent.setup();
-      await renderApp();
-      await screen.findByText("Services page");
-      act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor"));
-      await screen.findByTestId("workspace-two-factor-blocked");
-
-      await user.click(screen.getByRole("button", { name: "Leave workspace" }));
-      await user.click(
-        within(await screen.findByRole("alertdialog")).getByRole("button", {
-          name: "Leave workspace",
-        }),
-      );
-
-      const alert = await screen.findByRole("alert");
-      expect(alert).toHaveTextContent("Could not leave the workspace");
-      expect(alert).toHaveTextContent("last admin");
-      expect(selections).toEqual([]);
-      expect(
-        screen.getByTestId("workspace-two-factor-blocked"),
-      ).toBeInTheDocument();
-    });
-  });
-
-  it("holds the page's skeleton until the workspace list names the workspace", async () => {
+  it("holds the row's place until the workspace list names the workspace", async () => {
     await renderApp({ initial: "tea-acme", list: [] });
     await screen.findByText("Services page");
     act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor"));
 
-    expect(
-      await screen.findByTestId("workspace-two-factor-blocked-skeleton"),
-    ).toBeInTheDocument();
-    // No name, no action before its data exists.
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
-  });
-});
+    const pending = await screen.findByRole("dialog", { name: TITLE });
+    const row = within(pending).getByRole("listitem");
+    expect(row.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(2);
+    const rowClass = row.className;
 
-// Shape parity: the preview has the page's own frame,
-// card, heading row, explanation and action regions, at the same responsive
-// classes, so the swap shifts nothing at desktop or narrow-mobile widths.
-describe("WorkspaceTwoFactorBlockedSkeleton matches the blocked page (w22/m402)", () => {
-  async function renderReadyPage() {
-    await renderApp();
-    await screen.findByText("Services page");
-    act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor"));
-    return screen.findByTestId("workspace-two-factor-blocked");
-  }
+    act(() => setWorkspaceList!([ACME, BETA]));
 
-  it("has the same frame, card, heading row and explanation", async () => {
-    const ready = await renderReadyPage();
-    const { getByTestId } = render(<WorkspaceTwoFactorBlockedSkeleton />);
-    const pending = getByTestId("workspace-two-factor-blocked-skeleton");
-
-    // The outer bounds, padding and max-width.
-    expect(pending.className).toBe(ready.className);
-    expect(pending.firstElementChild!.className).toBe(
-      ready.firstElementChild!.className,
-    );
-    const pendingCard = pending.querySelector('[data-slot="card"]')!;
-    const readyCard = ready.querySelector('[data-slot="card"]')!;
-    expect(pendingCard.className).toBe(readyCard.className);
-    // The explanation is static copy: the same element and text.
-    expect(
-      shape(pendingCard.querySelector('[data-slot="card-description"]')!),
-    ).toBe(shape(readyCard.querySelector('[data-slot="card-description"]')!));
-    // The heading row keeps its icon and the heading's element and classes;
-    // only the workspace's name is a placeholder.
-    const pendingTitle = pendingCard.querySelector('[data-slot="card-title"]')!;
-    const readyTitle = readyCard.querySelector('[data-slot="card-title"]')!;
-    expect(pendingTitle.tagName).toBe("H1");
-    expect(pendingTitle.className).toBe(readyTitle.className);
-    expect(pendingTitle.querySelector("svg")!.getAttribute("class")).toBe(
-      readyTitle.querySelector("svg")!.getAttribute("class"),
-    );
+    await within(pending).findByText("Acme");
+    expect(screen.getByRole("dialog")).toBe(pending);
+    expect(within(pending).getByRole("listitem").className).toBe(rowClass);
   });
 
-  it("has the same three action regions in the same order and spacing", async () => {
-    const ready = await renderReadyPage();
-    const { getByTestId } = render(<WorkspaceTwoFactorBlockedSkeleton />);
-    const pending = getByTestId("workspace-two-factor-blocked-skeleton");
+  describe("in every dashboard language", () => {
+    afterEach(async () => {
+      await act(() => switchLanguage("en"));
+    });
 
-    const regions = (root: Element, attribute: string) =>
-      [...root.querySelectorAll(`[${attribute}]`)].map((region) => ({
-        name: region.getAttribute(attribute),
-        className: region.className,
-      }));
-    expect(regions(pending, "data-skeleton-region")).toEqual(
-      regions(ready, "data-region"),
-    );
-    expect(regions(ready, "data-region").map((r) => r.name)).toEqual([
-      "enroll",
-      "switch",
-      "leave",
-    ]);
-    // The picker keeps its responsive width (full on narrow, 18rem from sm).
-    const pendingPicker = pending.querySelector(
-      '[data-skeleton-region="switch"] [data-slot="skeleton"]',
-    )!;
-    const readyPicker = ready.querySelector('[data-slot="select-trigger"]')!;
-    for (const width of ["w-full", "sm:w-72"]) {
-      expect(pendingPicker).toHaveClass(width);
-      expect(readyPicker).toHaveClass(width);
-    }
-    // h-9 is the default select trigger's height (data-size="default").
-    expect(pendingPicker).toHaveClass("h-9");
-    expect(readyPicker).toHaveAttribute("data-size", "default");
-    // The enroll and re-check buttons are one h-9 row that wraps like the page's.
-    const pendingRow = pending.querySelector(
-      '[data-skeleton-region="enroll"] > div',
-    )!;
-    const readyRow = ready.querySelector('[data-region="enroll"] > div')!;
-    expect(pendingRow.className).toBe(readyRow.className);
-    expect(pendingRow.children).toHaveLength(readyRow.children.length);
-    for (const box of pendingRow.children) expect(box).toHaveClass("h-9");
-    // The static hint is the same text in the same classes.
-    expect(
-      shape(pending.querySelector('[data-skeleton-region="enroll"] > p')!),
-    ).toBe(shape(ready.querySelector('[data-region="enroll"] > p')!));
+    it.each([
+      [
+        "de",
+        "Aktiviere die Zwei-Faktor-Authentifizierung, um auf dieses Team zuzugreifen",
+        "Zu den Einstellungen",
+      ],
+      [
+        "es",
+        "Activa la autenticación de dos factores para acceder a este equipo",
+        "Ir a la configuración",
+      ],
+      [
+        "ja",
+        "このチームにアクセスするには二要素認証を有効にしてください",
+        "設定に移動",
+      ],
+      ["ko", "이 팀에 접근하려면 2단계 인증을 켜세요", "설정으로 이동"],
+      [
+        "pt",
+        "Ative a autenticação em duas etapas para acessar esta equipe",
+        "Ir para as configurações",
+      ],
+      [
+        "ru",
+        "Включите двухфакторную аутентификацию, чтобы получить доступ к этой команде",
+        "Перейти в настройки",
+      ],
+      ["zh", "启用两步验证以访问此团队", "前往设置"],
+    ] as const)("%s", async (language, title, settings) => {
+      await act(() => switchLanguage(language));
+      await renderApp();
+      await screen.findByText("Services page");
+
+      act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor"));
+
+      const dialog = await screen.findByRole("dialog", { name: title });
+      expect(
+        within(dialog).getByRole("link", { name: settings }),
+      ).toBeInTheDocument();
+    });
   });
 });
 
@@ -501,9 +391,7 @@ describe("WorkspaceLoginGate — a sign-in the requirement does not allow (w1/21
     expect(within(dialog).getAllByRole("button")).toHaveLength(1);
     expect(within(dialog).getAllByRole("link")).toHaveLength(1);
     expect(screen.queryByText("Services page")).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId("workspace-two-factor-blocked"),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("two-factor-required")).not.toBeInTheDocument();
   });
 
   it.each([
@@ -590,7 +478,7 @@ describe("WorkspaceLoginGate — a sign-in the requirement does not allow (w1/21
     const icon = () =>
       screen
         .getByRole("dialog")
-        .querySelector('[data-slot="login-method-icon"] > svg')!;
+        .querySelector('[data-slot="requirement-icon"] > svg')!;
 
     act(() => reportLoginMethods());
     await screen.findByRole("dialog");
@@ -701,20 +589,20 @@ describe("WorkspaceLoginGate — a sign-in the requirement does not allow (w1/21
 
   // A member who fails both requirements is refused for the sign-in first;
   // once signed in the right way, the server names the second factor.
-  it("shows the wall of the requirement the server named last", async () => {
+  it("shows the dialog of the requirement the server named last", async () => {
     await renderApp();
     await screen.findByText("Services page");
 
     act(() => reportWorkspaceLoginRequired("tea-acme", "googleLogin"));
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(
+      await screen.findByTestId("login-method-required"),
+    ).toBeInTheDocument();
 
     act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor"));
     expect(
-      await screen.findByTestId("workspace-two-factor-blocked"),
+      await screen.findByTestId("two-factor-required"),
     ).toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
   });
 
   // The loading frame: the dialog's words and actions do not wait for the
@@ -749,53 +637,5 @@ describe("WorkspaceLoginGate — a sign-in the requirement does not allow (w1/21
     expect(
       name.parentElement!.querySelector('[data-slot="monogram"]'),
     ).toHaveClass("size-6", "rounded-full");
-  });
-});
-
-// w7/m466: when the workspace's org is what requires 2FA, the refusal names
-// the org and the blocked page says so, keeping the workspace's own exits.
-describe("WorkspaceLoginGate — an organization's requirement (w7/m466)", () => {
-  const ORG = { id: "org-1", name: "Acme Corp" };
-
-  it("names the org on the 2FA page, not the workspace", async () => {
-    await renderApp();
-    await screen.findByText("Services page");
-
-    act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor", ORG));
-
-    const page = await screen.findByTestId("workspace-two-factor-blocked");
-    expect(
-      within(page).getByRole("heading", {
-        level: 1,
-        name: "Acme Corp requires two-factor authentication in all of its workspaces",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      within(page).getByText(
-        /every member to use two-factor authentication \(2FA\) in the organization and all of its workspaces/,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(page).queryByText(/An admin of this workspace/),
-    ).not.toBeInTheDocument();
-    // The workspace's own exits stay: the org's setting holds this one too.
-    expect(
-      within(page).getByRole("button", { name: "Leave workspace" }),
-    ).toBeInTheDocument();
-  });
-
-  it("previews the org's explanation while the workspace list loads", async () => {
-    await renderApp({ initial: "tea-acme", list: [] });
-    await screen.findByText("Services page");
-    act(() => reportWorkspaceLoginRequired("tea-acme", "twoFactor", ORG));
-
-    const pending = await screen.findByTestId(
-      "workspace-two-factor-blocked-skeleton",
-    );
-    expect(
-      pending.querySelector('[data-slot="card-description"]'),
-    ).toHaveTextContent(
-      "An Owner of this organization requires every member to use two-factor authentication",
-    );
   });
 });

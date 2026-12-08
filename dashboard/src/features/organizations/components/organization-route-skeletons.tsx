@@ -63,7 +63,6 @@ import {
   OrganizationSecurityCardHeader,
   OrganizationSecurityOwnerOnly,
 } from "@/features/organizations/components/organization-settings-frame";
-import { OrganizationLoginBlocked } from "@/features/organizations/components/organization-login-blocked";
 import { useOrganizationLoginBlock } from "@/features/workspaces/hooks/use-workspace-login-block";
 import {
   selectionOf,
@@ -379,8 +378,8 @@ export function OrganizationSettingsSkeleton({
 /**
  * An org route's pending frame: the page's header, then `children`; or, when
  * the org's login requirement is already known to refuse the caller
- * (w7/m466), the blocked card the page will show instead (and for a sign-in
- * the org's login methods refuse, nothing: the page opens their dialog).
+ * (w7/m466), nothing. The page that follows opens the requirement's dialog
+ * once, rather than this frame opening it and the page opening it again.
  */
 function OrganizationRouteSkeleton({
   section,
@@ -403,11 +402,7 @@ function OrganizationRouteSkeleton({
         />
       }
     >
-      {block ? (
-        <OrganizationLoginBlocked block={block} pending />
-      ) : (
-        children(organizationId)
-      )}
+      {block ? null : children(organizationId)}
     </PageFrame>
   );
 }
@@ -596,9 +591,7 @@ export function OrganizationNewWorkspaceRouteSkeleton() {
         />
       }
     >
-      {block ? (
-        <OrganizationLoginBlocked block={block} pending />
-      ) : (
+      {block ? null : (
         <OrganizationNewWorkspaceFormSkeleton organizationId={organizationId} />
       )}
     </PageFrame>

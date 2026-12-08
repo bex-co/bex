@@ -4,6 +4,7 @@ import { invalidateSessionCache } from "@/common/server-fn/session";
 import { getClient } from "@/common/apollo/client";
 import { reportSignOut } from "@/common/lib/ory/report-sign-out";
 import { clearLoginBlocks } from "@/features/workspaces/lib/workspace-login-block";
+import { forgetTwoFactorSetupDismissal } from "@/features/workspaces/lib/two-factor-setup-dismissal";
 
 /**
  * True when Kratos refuses the logout flow because there is already no
@@ -28,6 +29,9 @@ export async function clearBrowserAccountState(): Promise<void> {
   // "Sign in with … to access this team" dialog asked for (w1/219), must not
   // find the workspace still walled. Its own queries decide again.
   clearLoginBlocks();
+  // And the dismissed 2FA setup reminder, as Render's sign-out forgets it
+  // (w1/259): the next account is reminded afresh.
+  forgetTwoFactorSetupDismissal();
   await getClient().clearStore();
 }
 

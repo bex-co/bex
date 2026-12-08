@@ -96,12 +96,25 @@ Read 2026-12-06 for `w1/219` from Render's dashboard bundle, through the entry p
   Escape and the backdrop close it by going to `/u/settings#account-security`. Its modal focuses its first control.
 
 - **The methods' names.** `{methods}` lists the team's allowed methods in Render's order (`pwd`, `google`, `saml-sso`, `github`, `gitlab`, `bitbucket`). Each reads "your email and password", "Google", "your SSO provider", "GitHub", "GitLab" or "Bitbucket", and they are joined by `Intl.ListFormat("en-US", {type: "disjunction"})`: "your email and password or Google".
-- **2FA, its sibling.** The same chunk has two 2FA dialogs:
+- **2FA, its sibling.** The same chunk has two 2FA dialogs, read for [w1/259](#a-member-the-2fa-requirement-refuses-w1259) below.
 
-  - for the active team, "Enable two-factor authentication to access this team", the team, "This team requires two-factor authentication. Until you enable this on your personal account, you won’t be able to access this team." and "Go to settings";
-  - for other teams, a dismissible "It’s time to set up two-factor authentication for your account".
+## A member the 2FA requirement refuses (w1/259)
 
-  bex's 2FA wall is still its own page ([w1/259](../../.pm/w1/259.md)).
+Read 2026-12-07 for `w1/259` from the same entry chunk, beside the login-method dialog. bex's design is [ADR012 §9a](../ADR012-auth.md#9a-workspace-enforced-two-factor-authentication-w22m402).
+
+- **When.** The dashboard decides on its own, from `user { otpEnabled }` and `teamsForUserWithRequirements` (`teamsForUser { id name email is2FARequired … avatarDownload { url } }`), both `network-only`. Nothing shows until both have answered, or unless `otpEnabled` is `false`. Of the teams with `is2FARequired`:
+
+  - the active team is one: the active-team dialog (`required-2fa-active-team`);
+  - otherwise, with any at all: the reminder listing all of them (`required-2fa`).
+
+  Neither shows when the path contains `/u/settings` or `/u/{userId}`.
+
+- **Order.** One dialog at a time: the login-method dialog, then the active-team 2FA dialog, then an org invite, then a team invite, then the 2FA reminder.
+- **Shape.** The login-method dialog's modal, with Render's TwoFactor icon.
+- **The active-team dialog.** "Enable two-factor authentication to access this team", the team (avatar and name), "This team requires two-factor authentication. Until you enable this on your personal account, you won’t be able to access this team." and one primary "Go to settings" (`/u/settings#account-security`). Escape and the backdrop go there too.
+- **The reminder.** "It’s time to set up two-factor authentication for your account", then the sentence, then the teams (the sentence sits above the list, unlike the other two dialogs). For one team: "Your team now requires two-factor authentication. Until you enable 2FA, you won’t be able to access the team and its resources." For more: "Your teams now require two-factor authentication. Until you enable 2FA, you won’t be able to access these teams and their resources." Footer: "Close" (secondary) and "Go to settings" (primary, `/u/settings#security`). None of Render's account settings sections is named Security (they are Profile, Appearance, Account Security, …, Delete Account).
+- **Dismissal.** `localStorage` `render-required-2fa-dismissed`. Close, Escape and "Go to settings" on the reminder write it, and so do "Go to settings" and closing on the active-team dialog. Only the reminder reads it. It is not among the keys Render's storage clear keeps, so ending the session forgets it.
+- **Two more 2FA surfaces on account settings, not in bex yet.** A warning "2FA required", "Enable two-factor authentication to access your teams: {names}" (three, then "+N more…") with "Enable Two-Factor Authentication"; and, on turning 2FA off while a team requires it, "Your teams require two-factor authentication": "Two-factor authentication can’t be disabled because you’re a member of {one team that requires it | N teams that require it}." (`UserSettings-*.js`).
 
 ## Account providers (w7/m468)
 
