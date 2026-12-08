@@ -378,6 +378,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/services` | `/services` → bex's home page | matched | `routes/services.index.tsx` draws the overview (`HomePage`) with the URL kept, as Render's `/services` route does (w3-routine/146) |
 | `/settings` | `/settings` | matched | w1/m45 |
 | `/settings/spend-limit` | `settings_.spend-limit` → `/workspace/settings#build-pipeline` | matched | w3-routine/m705: Render's `AccountSpendLimitRedirect` sends a team's owner to its workspace settings' `#build-pipeline` |
+| `/shared-filesystem/new` | — | flagged | Render's New shared filesystem page (Alpha; CLI and SDK commands only), `shared_filesystems` |
 | `/signup-survey` | — | flagged | Render's sign-up survey, `signup_survey_oct_2026` |
 | `/sso` | — | non-goal | DO_NOT_DO: SSO / SAML (ADR018 § Identity, workspaces & account: SSO / SAML · SCIM (—)) |
 | `/start` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
