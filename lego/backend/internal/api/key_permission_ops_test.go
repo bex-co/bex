@@ -17,11 +17,13 @@ limitations under the License.
 package api
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
 // keyPermissionDrift is the guard's comparison: live operations with no entry
@@ -252,6 +254,89 @@ func TestKeyPermissionMintOpsMatchCredentialClass(t *testing.T) {
 	for op := range exportClassMintOps {
 		if classifiedOps[op] != core.OpClassMint {
 			t.Errorf("exportClassMintOps[%q] has class %q, want %q (remove stale entry)", op, classifiedOps[op], core.OpClassMint)
+		}
+	}
+}
+
+// Sandbox-group image import and delete belong to KeySandboxesGroups across
+// REST, GraphQL, and MCP so all three surfaces enforce and report the same
+// required permission (w34-routine/062).
+func TestKeyPermissionSandboxImageSurfaceParity(t *testing.T) {
+	want := []core.KeyAction{core.KeySandboxesGroups}
+	for _, op := range []string{
+		"REST POST /v1/sandbox-groups/{sandboxGroupId}/builds",
+		"GQL Mutation.importSandboxImage",
+		"MCP import_sandbox_image",
+		"REST DELETE /v1/sandbox-groups/{sandboxGroupId}/builds/{buildId}",
+		"GQL Mutation.deleteSandboxImage",
+		"MCP delete_sandbox_image",
+	} {
+		if got := keyPermissionOps[op]; !slices.Equal(got, want) {
+			t.Errorf("keyPermissionOps[%q] = %v, want %v", op, got, want)
+		}
+	}
+
+	grants := &grantStore{grants: map[string]core.KeyGrant{}}
+	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", KeyGrants: grants}
+	srv := NewServer(base, Deps{SandboxClient: sandbox.NewClient("http://127.0.0.1:1")})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+	key := keyOf("key-services-read-only")
+	grants.set(key.Subject, grantOf("services:read"))
+	wantRequired := []string{string(core.KeySandboxesGroups)}
+	const wantLabel = "Create, update, and delete sandbox groups"
+
+	for _, call := range []struct{ method, path, body string }{
+		{http.MethodPost, "/v1/sandbox-groups/sbg-00000000000000000000/builds", `{"name":"img","sourceImage":"alpine:3"}`},
+		{http.MethodDelete, "/v1/sandbox-groups/sbg-00000000000000000000/builds/sbb-00000000000000000000", ""},
+	} {
+		status, body := restAs(t, srv, key, call.method, call.path, call.body)
+		if !grantRefused(status, body) {
+			t.Fatalf("REST %s %s = %d %v, want 403 %s", call.method, call.path, status, body, core.KeyPermissionDeniedCode)
+		}
+		if got := restRequiredGrants(body); !slices.Equal(got, wantRequired) {
+			t.Errorf("REST %s %s required = %v, want %v", call.method, call.path, got, wantRequired)
+		}
+		if msg, _ := body["message"].(string); !strings.Contains(msg, wantLabel) {
+			t.Errorf("REST %s %s message = %q, want %q", call.method, call.path, msg, wantLabel)
+		}
+	}
+
+	for _, doc := range []string{
+		`mutation { importSandboxImage(sandboxGroupId: "sbg-00000000000000000000", name: "img", sourceImage: "alpine:3") { id } }`,
+		`mutation { deleteSandboxImage(sandboxGroupId: "sbg-00000000000000000000", id: "sbb-00000000000000000000") }`,
+	} {
+		out := graphqlDo(t, srv, key, doc)
+		if code := graphqlCode(out); code != core.KeyPermissionDeniedCode {
+			t.Fatalf("GraphQL %s code = %q, want %q (%v)", doc, code, core.KeyPermissionDeniedCode, out)
+		}
+		if got := graphqlRequiredGrants(out); !slices.Equal(got, wantRequired) {
+			t.Errorf("GraphQL %s required = %v, want %v", doc, got, wantRequired)
+		}
+		errs, _ := out["errors"].([]any)
+		msg, _ := errs[0].(map[string]any)["message"].(string)
+		if !strings.Contains(msg, wantLabel) {
+			t.Errorf("GraphQL %s message = %q, want %q", doc, msg, wantLabel)
+		}
+	}
+
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"import_sandbox_image", map[string]any{"sandboxGroupId": "sbg-00000000000000000000", "name": "img", "sourceImage": "alpine:3"}},
+		{"delete_sandbox_image", map[string]any{"sandboxGroupId": "sbg-00000000000000000000", "id": "sbb-00000000000000000000"}},
+	} {
+		res := mcpCall(t, srv, key, tc.tool, tc.args)
+		text := mcpText(res)
+		if !res.IsError || !strings.Contains(text, core.KeyPermissionDeniedCode) {
+			t.Fatalf("MCP %s = isError=%v text=%q, want %s", tc.tool, res.IsError, text, core.KeyPermissionDeniedCode)
+		}
+		if !strings.Contains(text, wantLabel) {
+			t.Errorf("MCP %s text = %q, want %q", tc.tool, text, wantLabel)
 		}
 	}
 }
