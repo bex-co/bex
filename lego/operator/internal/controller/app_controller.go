@@ -564,6 +564,8 @@ type AppReconciler struct {
 	ImageCheckInterval time.Duration
 	// imageCheckNow is the check's clock (tests); nil reads time.Now.
 	imageCheckNow func() time.Time
+	// cronNow is the cron missed-slot/resume clock (tests); nil reads time.Now.
+	cronNow func() time.Time
 	// imageCheckPace spaces the checks; imageCheckReadGate is their own
 	// registry read gate, built on first use.
 	imageCheckPace      imageCheckPacer
@@ -6204,12 +6206,12 @@ const annotationCronUserSuspended = "app.bex.co/user-suspended"
 // or a pending cancel is no user suspension: its slot still runs when that run
 // ends, Render's delay. A resume during such a run moves the time all the same,
 // so only the slots after the resume wait for the run.
-func (r *AppReconciler) skipSlotsMissedWhileSuspended(ctx context.Context, cj *batchv1.CronJob) error {
+func (r *AppReconciler) skipSlotsMissedWhileSuspended(ctx context.Context, cj *batchv1.CronJob, now time.Time) error {
 	if cj.Annotations[annotationCronUserSuspended] != "true" || cj.Spec.Suspend == nil || !*cj.Spec.Suspend {
 		return nil
 	}
 	before := cj.DeepCopy()
-	resumed := metav1.Now()
+	resumed := metav1.NewTime(now)
 	cj.Status.LastScheduleTime = &resumed
 	return r.buildPlaneClient().Status().Patch(ctx, cj, client.MergeFrom(before))
 }
@@ -6242,12 +6244,16 @@ func (r *AppReconciler) convergeCronRuntime(ctx context.Context, app *appv1alpha
 	}
 	scheduleSuspended := suspended || manualRunActive || cancelPending
 
+	now := r.nowCron()
 	cj := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.CronJobName(app.Name), Namespace: app.Namespace}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.buildPlaneClient(), cj, func() error {
 		if suspended {
 			metav1.SetMetaDataAnnotation(&cj.ObjectMeta, annotationCronUserSuspended, "true")
 		} else {
-			if err := r.skipSlotsMissedWhileSuspended(ctx, cj); err != nil {
+			if err := r.skipSlotsMissedWhileSuspended(ctx, cj, now); err != nil {
+				return err
+			}
+			if err := r.boundMissedCronSlots(ctx, cj, app.Spec.Schedule, now); err != nil {
 				return err
 			}
 			delete(cj.Annotations, annotationCronUserSuspended)
@@ -6323,8 +6329,13 @@ func (r *AppReconciler) convergeCronRuntime(ctx context.Context, app *appv1alpha
 		// The schedule is paused for this run's duration, so converge back
 		// faster than the 1-minute history poll — otherwise a finished manual
 		// run could keep a once-a-minute schedule suspended past its next tick.
+		// This cadence also keeps boundMissedCronSlots well ahead of the
+		// 100-missed-slot TooManyMissedTimes cliff during multi-hour runs.
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 	}
+	// The 1-minute poll refreshes run history and keeps boundMissedCronSlots
+	// advancing LastScheduleTime well before 100 missed ticks accumulate during
+	// a long-running scheduled Job (up to Render's 12-hour limit).
 	return ctrl.Result{RequeueAfter: time.Minute}, nil
 }
 
