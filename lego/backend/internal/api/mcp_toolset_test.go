@@ -2,12 +2,18 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -71,21 +77,118 @@ func TestCloudAgentsToolsetListsExactlyItsTools(t *testing.T) {
 
 func TestCloudAgentsToolsetRefusesToolsOutsideIt(t *testing.T) {
 	srv := fullyWiredServer()
-	res, err := toolsetSession(t, srv, ToolsetCloudAgents).CallTool(context.Background(), &mcp.CallToolParams{Name: "archive_agent_session", Arguments: map[string]any{"id": "ags-x"}})
-	if err != nil {
-		t.Fatal(err)
+	reg := prometheus.NewRegistry()
+	srv.OriginMetrics = NewOriginMetrics(reg)
+	cs := toolsetSession(t, srv, ToolsetCloudAgents)
+
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{name: "archive_agent_session", args: map[string]any{"id": "ags-x"}},
+		{name: "list_services", args: map[string]any{}},
+		{name: "does_not_exist_r4x9b2", args: map[string]any{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.name, Arguments: tc.args})
+			if err == nil {
+				t.Fatalf("%s on /mcp/cloud-agents succeeded with result %+v, want JSON-RPC -32602 error", tc.name, res)
+			}
+			var rpcErr *jsonrpc.Error
+			if !errors.As(err, &rpcErr) {
+				t.Fatalf("%s error type = %T (%v), want *jsonrpc.Error", tc.name, err, err)
+			}
+			if rpcErr.Code != jsonrpc.CodeInvalidParams {
+				t.Fatalf("%s error code = %d, want %d (Invalid params)", tc.name, rpcErr.Code, jsonrpc.CodeInvalidParams)
+			}
+			// The refusal must name the toolset, not merely be "some tool error": a
+			// nonexistent session would fail inside the handler too, so a test that
+			// only checks an error would pass even with the toolset filter gone.
+			if want := fmt.Sprintf("unknown tool %q on this endpoint", tc.name); rpcErr.Message != want {
+				t.Fatalf("%s error message = %q, want %q", tc.name, rpcErr.Message, want)
+			}
+		})
 	}
-	// The refusal must name the toolset, not merely be "some tool error": a
-	// nonexistent session would fail inside the handler too, so a test that
-	// only checks IsError would pass even with the toolset filter gone.
-	var text strings.Builder
-	for _, c := range res.Content {
-		if tc, ok := c.(*mcp.TextContent); ok {
-			text.WriteString(tc.Text)
-		}
+
+	// Out-of-toolset calls are rejected before mcpMetricsMiddleware and never
+	// count as tool calls or mint metric labels.
+	samples := gatherSamples(t, reg)
+	if tools := labelValues(samples, "bex_api_mcp_tool_duration_seconds", "tool"); len(tools) != 0 {
+		t.Fatalf("unexpected MCP tool metric series for rejected calls: %v", tools)
 	}
-	if want := `unknown tool "archive_agent_session" on this endpoint`; !res.IsError || !strings.Contains(text.String(), want) {
-		t.Fatalf("archive_agent_session on /mcp/cloud-agents = %+v, want the toolset refusal %q", res, want)
+}
+
+func TestCloudAgentsToolsetWireUnknownToolReturnsInvalidParams(t *testing.T) {
+	srv := fullyWiredServer()
+	mcpHandler := mcpStreamableHandler(srv.MCPServer())
+	cloudAgentsHandler := mcpStreamableHandler(srv.MCPToolsetServer(ToolsetCloudAgents))
+
+	cases := []struct {
+		name        string
+		path        string
+		handler     http.Handler
+		tool        string
+		wantMessage string
+	}{
+		{
+			name:        "control_mcp_nonexistent",
+			path:        "/mcp",
+			handler:     mcpHandler,
+			tool:        "does_not_exist_r4x9b2",
+			wantMessage: `unknown tool "does_not_exist_r4x9b2"`,
+		},
+		{
+			name:        "cloud_agents_nonexistent",
+			path:        cloudAgentsMountPath,
+			handler:     cloudAgentsHandler,
+			tool:        "does_not_exist_r4x9b2",
+			wantMessage: `unknown tool "does_not_exist_r4x9b2" on this endpoint`,
+		},
+		{
+			name:        "cloud_agents_disallowed_mcp_tool",
+			path:        cloudAgentsMountPath,
+			handler:     cloudAgentsHandler,
+			tool:        "list_services",
+			wantMessage: `unknown tool "list_services" on this endpoint`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":{}}}`, tc.tool)
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+			rec := httptest.NewRecorder()
+			tc.handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s => HTTP %d %s, want 200", tc.path, rec.Code, rec.Body.String())
+			}
+			var env struct {
+				Result json.RawMessage `json:"result"`
+				Error  *struct {
+					Code    int64  `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+				t.Fatalf("decode JSON-RPC response %q: %v", rec.Body.String(), err)
+			}
+			if len(env.Result) != 0 {
+				t.Fatalf("%s returned result %s, want JSON-RPC error without result", tc.path, string(env.Result))
+			}
+			if env.Error == nil {
+				t.Fatalf("%s returned no error object: %s", tc.path, rec.Body.String())
+			}
+			if env.Error.Code != jsonrpc.CodeInvalidParams {
+				t.Fatalf("%s error.code = %d, want %d (body: %s)", tc.path, env.Error.Code, jsonrpc.CodeInvalidParams, rec.Body.String())
+			}
+			if env.Error.Message != tc.wantMessage {
+				t.Fatalf("%s error.message = %q, want %q", tc.path, env.Error.Message, tc.wantMessage)
+			}
+		})
 	}
 }
 

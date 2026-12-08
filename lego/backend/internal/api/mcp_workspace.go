@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
@@ -386,7 +387,10 @@ func mcpToolsetMiddleware(allowed map[string]struct{}) mcp.Middleware {
 			case "tools/call":
 				if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil {
 					if _, in := allowed[call.Params.Name]; !in {
-						return mcpCallError(ctx, fmt.Errorf("unknown tool %q on this endpoint", call.Params.Name)), nil
+						return nil, &jsonrpc.Error{
+							Code:    jsonrpc.CodeInvalidParams,
+							Message: fmt.Sprintf("unknown tool %q on this endpoint", call.Params.Name),
+						}
 					}
 				}
 			}
