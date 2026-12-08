@@ -305,6 +305,9 @@ func (f *fakeGitHubAPIClient) LookupRepo(context.Context, string, string, string
 func (f *fakeGitHubAPIClient) GetCommit(context.Context, string, string, string, string) (github.Commit, error) {
 	return github.Commit{}, nil
 }
+func (f *fakeGitHubAPIClient) ListCommits(context.Context, string, string, string, string, int) ([]github.Commit, error) {
+	return nil, nil
+}
 
 func (f *fakeGitHubAPIClient) GetFileContents(context.Context, string, string, string, string, string) (github.FileContents, error) {
 	return github.FileContents{}, nil

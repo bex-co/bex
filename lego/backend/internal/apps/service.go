@@ -212,6 +212,10 @@ type Service struct {
 	// same seam deploys.Service.Commits wires. nil => the deploy rows this
 	// package opens carry no commit metadata.
 	Commits CommitResolver
+	// CommitList lists a branch's newest commits for Render's Deploy a
+	// specific commit picker (w2/m861), the same github seam as Commits. nil
+	// => RepoCommits answers core.ErrRepoCommitsUnlistable.
+	CommitList CommitLister
 	// Checks reads a commit's GitHub check runs for autoDeployTrigger
 	// checksPass (w1/m181). nil => checksPass is refused and never deploys.
 	Checks ChecksSource

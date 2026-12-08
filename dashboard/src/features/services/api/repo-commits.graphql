@@ -1,0 +1,28 @@
+# Render's Deploy a specific commit picker (w2/m861): the branch's latest
+# commits, and a lookup of one the list does not hold. Render reads them as
+# server.repo.commits and server.repo.commit; bex's `repo` is the repository
+# URL, so they nest on the service.
+fragment CommitFields on GitCommit {
+  id
+  message
+  shortId
+  url
+}
+
+query queryServerRepoCommits($id: String!, $branch: String!, $num: Int) {
+  server(id: $id) {
+    id
+    repoCommits(branch: $branch, num: $num) {
+      ...CommitFields
+    }
+  }
+}
+
+query queryServerRepoCommit($id: String!, $ref: String!) {
+  server(id: $id) {
+    id
+    repoCommit(ref: $ref) {
+      ...CommitFields
+    }
+  }
+}

@@ -1890,6 +1890,13 @@ type GitClaimSelection {
   id: String
 }
 
+type GitCommit {
+  id: String!
+  message: String!
+  shortId: String!
+  url: String!
+}
+
 type GitConnection {
   accountLogin: String
   connected: Boolean
@@ -3554,6 +3561,8 @@ type Service {
   replicas: Int
   repo: String
   repoAccessLost: Boolean
+  repoCommit(ref: String!): GitCommit
+  repoCommits(branch: String!, num: Int): [GitCommit!]
   revision: String
   rootDir: String
   routes: [StaticRoute]

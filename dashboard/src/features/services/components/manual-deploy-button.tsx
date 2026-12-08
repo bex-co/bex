@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Check, ChevronDown, GitCommitHorizontal, Package, TriangleAlert } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  GitCommitHorizontal,
+  Package,
+  TriangleAlert,
+} from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -11,7 +17,6 @@ import {
 } from "@/common/components/ui/dropdown-menu";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
-import { TextField } from "@/common/components/text-field";
 import { useNow } from "@/common/hooks/use-now";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatTimeAgo } from "@/common/lib/format";
@@ -21,6 +26,7 @@ import {
   type BuildSourceBuildView,
 } from "@/features/services/hooks/use-build-sources";
 import { useTriggerDeploy } from "@/features/services/hooks/use-trigger-deploy";
+import { DeployCommitDialog } from "@/features/services/components/deploy-commit-picker";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
 import { isCron } from "@/features/services/lib/service-type";
 import type { ServiceView } from "@/features/services/types";
@@ -44,9 +50,6 @@ import {
   projectionReason,
   resourceDecision,
 } from "@/features/capabilities/lib/resource-actions";
-
-/** A full or abbreviated Git commit SHA — the refs the dialog accepts. */
-const COMMIT_SHA = /^[0-9a-f]{7,40}$/i;
 
 export interface ManualDeployButtonProps {
   service: ServiceView;
@@ -93,13 +96,11 @@ export function ManualDeployButton({
   const [storedDialog, setDialog] = useState<{
     kind: "restart" | "commit" | "build";
     binding: ActionConfirmBinding;
-    commitId: string;
     buildId: string;
   } | null>(null);
   const [checking, setChecking] = useState(false);
   const dialog =
     storedDialog?.binding === actionConfirm.pending ? storedDialog : null;
-  const commitId = dialog?.kind === "commit" ? dialog.commitId : "";
   const selectedBuildId = dialog?.kind === "build" ? dialog.buildId : "";
   const base = serviceBaseForType(service.type);
   const busy = checking || deploying || pending;
@@ -107,9 +108,6 @@ export function ManualDeployButton({
   const repoBacked = !buildSourceBacked && !!service.repo;
   // Render: a specific commit is "Not supported for cron jobs".
   const canDeployCommit = repoBacked && !cron;
-  const sha = commitId.trim();
-  const shaValid = COMMIT_SHA.test(sha);
-  const shaError = sha !== "" && !shaValid;
 
   const deployLabel = buildSourceBacked
     ? t("services.deployMenuLatestBuild")
@@ -147,8 +145,7 @@ export function ManualDeployButton({
       "restart",
       t,
     ) ?? permissionReason;
-  const restartDialogBlocked =
-    actionConfirm.blockedReason ?? restartBlocked;
+  const restartDialogBlocked = actionConfirm.blockedReason ?? restartBlocked;
 
   function openDeploy(deployId: string | null) {
     if (!deployId) return;
@@ -164,7 +161,7 @@ export function ManualDeployButton({
     const binding = actionConfirm.openConfirm(
       kind === "restart" ? "restart" : "deploy",
     );
-    if (binding) setDialog({ kind, binding, commitId: "", buildId: "" });
+    if (binding) setDialog({ kind, binding, buildId: "" });
   }
 
   function closeDialog() {
@@ -210,8 +207,8 @@ export function ManualDeployButton({
     await runDeploy(dialog.binding, () => restart(service.id));
   }
 
-  async function handleDeployCommit() {
-    if (dialogBlocked || !shaValid || dialog?.kind !== "commit") return;
+  async function handleDeployCommit(sha: string) {
+    if (dialogBlocked || !sha || dialog?.kind !== "commit") return;
     const { binding } = dialog;
     // Pinning also turns auto-deploy off, in the same write, so no push can
     // land between the pin and the switch-off (w4/m431).
@@ -319,30 +316,19 @@ export function ManualDeployButton({
         <ConfirmGateStatus reason={restartDialogBlocked} />
       </ConfirmDialog>
 
-      <ConfirmDialog
-        open={dialog?.kind === "commit"}
-        onOpenChange={(open) => !open && closeDialog()}
-        title={t("services.deployCommitTitle")}
-        description={t("services.deployCommitBody")}
-        cancelLabel={t("services.confirmCancel")}
-        confirmLabel={t("services.deployCommitConfirm")}
-        destructive={false}
-        pending={busy}
-        closeOnConfirm={false}
-        confirmDisabled={!shaValid || !!dialogBlocked}
-        onConfirm={() => void handleDeployCommit()}
-      >
-        <TextField
-          id="deploy-commit-sha"
-          label={t("services.deployCommitLabel")}
-          value={commitId}
-          onChange={(value) => {
-            if (dialog) setDialog({ ...dialog, commitId: value });
-          }}
-          error={shaError ? t("services.deployCommitInvalid") : undefined}
+      {/* Mounted only while open: its reads run, and its search and choice
+          live, only as long as the dialog does. */}
+      {dialog?.kind === "commit" ? (
+        <DeployCommitDialog
+          serviceId={service.id}
+          branch={service.branch || "main"}
+          autoDeploy={service.autoDeploy === true}
+          pending={busy}
+          blockedReason={dialogBlocked}
+          onClose={closeDialog}
+          onDeploy={(sha) => void handleDeployCommit(sha)}
         />
-        <ConfirmGateStatus reason={dialogBlocked} />
-      </ConfirmDialog>
+      ) : null}
 
       <ConfirmDialog
         open={dialog?.kind === "build"}
@@ -415,7 +401,11 @@ function SpecificBuildPicker({
 
   if (loading) {
     return (
-      <div className="space-y-2" aria-busy="true" data-testid="build-picker-loading">
+      <div
+        className="space-y-2"
+        aria-busy="true"
+        data-testid="build-picker-loading"
+      >
         <Skeleton className="h-14 w-full rounded-md" />
         <Skeleton className="h-14 w-full rounded-md" />
         <Skeleton className="h-14 w-full rounded-md" />
@@ -496,7 +486,7 @@ function BuildPickerRow({
     BUILD_STATUS_KEY[build.status] ?? "services.buildStatusCreated";
   const refText = build.commitId
     ? build.commitId.slice(0, 7)
-    : build.imageRef ?? null;
+    : (build.imageRef ?? null);
 
   return (
     <button
@@ -518,7 +508,10 @@ function BuildPickerRow({
           <span className="font-mono text-xs font-medium break-all">
             {build.id}
           </span>
-          <Badge variant={buildStatusVariant(build.status)} className="text-[11px]">
+          <Badge
+            variant={buildStatusVariant(build.status)}
+            className="text-[11px]"
+          >
             {t(statusKey as Parameters<typeof t>[0])}
           </Badge>
         </div>
@@ -526,7 +519,10 @@ function BuildPickerRow({
           {refText ? (
             <span className="inline-flex min-w-0 items-center gap-1 font-mono">
               {build.commitId ? (
-                <GitCommitHorizontal className="size-3 shrink-0" aria-hidden="true" />
+                <GitCommitHorizontal
+                  className="size-3 shrink-0"
+                  aria-hidden="true"
+                />
               ) : (
                 <Package className="size-3 shrink-0" aria-hidden="true" />
               )}
@@ -537,7 +533,10 @@ function BuildPickerRow({
         </div>
       </div>
       {selected ? (
-        <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+        <Check
+          className="mt-0.5 size-4 shrink-0 text-primary"
+          aria-hidden="true"
+        />
       ) : null}
     </button>
   );

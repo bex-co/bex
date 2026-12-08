@@ -1282,7 +1282,8 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.secretFileLoadError": {
     message: "이 시크릿 파일의 내용을 불러오지 못했습니다.",
-    description: "Toast when one secret file's contents cannot be read outside its dialog",
+    description:
+      "Toast when one secret file's contents cannot be read outside its dialog",
   },
   "services.secretFileRevealError": {
     message:
@@ -5936,11 +5937,13 @@ const koServices: Record<string, TranslationEntry> = {
   },
   "services.eventsReason.build.oom_killed": {
     message: "빌드의 메모리가 부족했습니다({memory} 한도).",
-    description: "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
+    description:
+      "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
   },
   "services.eventsReason.build.oom_killed_no_limit": {
     message: "빌드의 메모리가 부족했습니다.",
-    description: "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
+    description:
+      "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
   },
   "services.eventsReason.instance.evicted": {
     message: "인스턴스가 축출되어 교체되었습니다.",
@@ -6229,8 +6232,7 @@ const koServices: Record<string, TranslationEntry> = {
     description: "Title of the dialog that deploys a commit by SHA",
   },
   "services.deployCommitBody": {
-    message:
-      "입력한 커밋을 배포하고 자동 배포를 끕니다. 이후 푸시가 이 배포를 대체하지 않습니다. 설정에서 자동 배포를 다시 켤 수 있습니다.",
+    message: "어느 브랜치든 지정한 커밋으로 서비스를 배포합니다.",
     description:
       "Body of the deploy-a-specific-commit dialog. Render's dashboard disables automatic deploys when a specific commit is deployed",
   },
@@ -6246,6 +6248,81 @@ const koServices: Record<string, TranslationEntry> = {
   "services.deployCommitConfirm": {
     message: "커밋 배포",
     description: "Confirm button of the deploy-a-specific-commit dialog",
+  },
+  "services.deployCommitAutoDeployWarning": {
+    message:
+      "실수로 배포되지 않도록 이 서비스의 {autoDeploy}가 비활성화됩니다.",
+    description:
+      "The dialog's warning while auto-deploy is on (Render's copy); {autoDeploy} is the bolded services.deployCommitAutoDeploy",
+  },
+  "services.deployCommitAutoDeploy": {
+    message: "자동 배포",
+    description:
+      "The setting's name, bolded inside services.deployCommitAutoDeployWarning",
+  },
+  "services.deployCommitSearchPlaceholder": {
+    message: "커밋 SHA 입력...",
+    description:
+      "Placeholder of the deploy-a-specific-commit picker's search field (Render's copy)",
+  },
+  "services.deployCommitListLabel": {
+    message: "커밋 선택",
+    description: "Accessible name of the picker's list of commits",
+  },
+  "services.deployCommitColumnCommit": {
+    message: "커밋",
+    description: "Column header of the picker's short commit SHA",
+  },
+  "services.deployCommitColumnMessage": {
+    message: "메시지",
+    description: "Column header of the picker's commit message",
+  },
+  "services.deployCommitLoadError": {
+    message: "최신 커밋을 불러오지 못했습니다.",
+    description:
+      "The picker could not read the branch's latest commits; a Retry button follows",
+  },
+  "services.deployCommitEmpty": {
+    message: "{branch}에 아직 커밋이 없습니다.",
+    description:
+      "The branch has no commits; {branch} is the branch name, set as code",
+  },
+  "services.deployCommitLookupError": {
+    message: "{ref}을(를) 조회하지 못했습니다.",
+    description:
+      "Looking up a typed SHA or ref failed; {ref} is the typed text, set as code; a Retry button follows",
+  },
+  "services.deployCommitNoMatch": {
+    message: "{ref}과(와) 일치하는 커밋이 없습니다.",
+    description:
+      "The repository has no commit for the typed SHA or ref; {ref} is set as code",
+  },
+  "services.deployCommitNotACommit": {
+    message: "이 링크는 커밋이 아닙니다. 커밋 URL을 붙여 넣으세요.",
+    description: "The pasted link is not a commit URL",
+  },
+  "services.deployCommitNoRecentMatch": {
+    message:
+      "{branch}의 최근 커밋 중 “{text}”과(와) 일치하는 커밋이 없습니다. 이전 커밋을 찾으려면 SHA로 검색하세요.",
+    description:
+      "No listed commit matches the typed words; {branch} is set as code, {text} is the typed text",
+  },
+  "services.deployCommitLookingUp": {
+    message: "{ref} 조회 중",
+    description: "Screen-reader status while a typed SHA or ref is looked up",
+  },
+  "services.deployCommitMatches_other": {
+    message: "일치하는 커밋 {count}개",
+    description:
+      "Screen-reader status: how many listed commits match the search (other)",
+  },
+  "services.deployCommitRetry": {
+    message: "다시 시도",
+    description: "Button that reads the commits again after a failure",
+  },
+  "services.deployCommitResetSearch": {
+    message: "검색 초기화",
+    description: "Button that clears the picker's search",
   },
   "services.restartServiceSuccess": {
     message: "실행 중인 릴리스에서 다시 시작을 시작했습니다.",

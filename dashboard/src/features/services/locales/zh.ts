@@ -1255,7 +1255,8 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.secretFileLoadError": {
     message: "无法加载此机密文件的内容。",
-    description: "Toast when one secret file's contents cannot be read outside its dialog",
+    description:
+      "Toast when one secret file's contents cannot be read outside its dialog",
   },
   "services.secretFileRevealError": {
     message: "无法加载此机密文件的内容。请关闭对话框后重试。",
@@ -3224,7 +3225,8 @@ const zhServices: Record<string, TranslationEntry> = {
       "Build & Deploy: static-site build-command change confirmation body (atomic publish, no instances)",
   },
   "services.buildCommandConfirmBodyCron": {
-    message: "这将使用新的构建命令重新构建。新构建成功后，后续定时运行将使用该构建。",
+    message:
+      "这将使用新的构建命令重新构建。新构建成功后，后续定时运行将使用该构建。",
     description:
       "Build & Deploy: cron-job build-command change confirmation body (no long-running instances to drain)",
   },
@@ -5804,11 +5806,13 @@ const zhServices: Record<string, TranslationEntry> = {
   },
   "services.eventsReason.build.oom_killed": {
     message: "构建内存不足（上限 {memory}）。",
-    description: "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
+    description:
+      "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
   },
   "services.eventsReason.build.oom_killed_no_limit": {
     message: "构建内存不足。",
-    description: "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
+    description:
+      "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
   },
   "services.eventsReason.instance.evicted": {
     message: "实例已被驱逐并替换。",
@@ -6094,8 +6098,7 @@ const zhServices: Record<string, TranslationEntry> = {
     description: "Title of the dialog that deploys a commit by SHA",
   },
   "services.deployCommitBody": {
-    message:
-      "部署你输入的提交并关闭自动部署，之后的推送不会覆盖它。你可以在设置中重新开启自动部署。",
+    message: "将服务部署到任意分支上的指定提交。",
     description:
       "Body of the deploy-a-specific-commit dialog. Render's dashboard disables automatic deploys when a specific commit is deployed",
   },
@@ -6111,6 +6114,80 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.deployCommitConfirm": {
     message: "部署提交",
     description: "Confirm button of the deploy-a-specific-commit dialog",
+  },
+  "services.deployCommitAutoDeployWarning": {
+    message: "将为此服务关闭{autoDeploy}，以防意外部署。",
+    description:
+      "The dialog's warning while auto-deploy is on (Render's copy); {autoDeploy} is the bolded services.deployCommitAutoDeploy",
+  },
+  "services.deployCommitAutoDeploy": {
+    message: "自动部署",
+    description:
+      "The setting's name, bolded inside services.deployCommitAutoDeployWarning",
+  },
+  "services.deployCommitSearchPlaceholder": {
+    message: "输入提交 SHA...",
+    description:
+      "Placeholder of the deploy-a-specific-commit picker's search field (Render's copy)",
+  },
+  "services.deployCommitListLabel": {
+    message: "选择提交",
+    description: "Accessible name of the picker's list of commits",
+  },
+  "services.deployCommitColumnCommit": {
+    message: "提交",
+    description: "Column header of the picker's short commit SHA",
+  },
+  "services.deployCommitColumnMessage": {
+    message: "提交信息",
+    description: "Column header of the picker's commit message",
+  },
+  "services.deployCommitLoadError": {
+    message: "无法加载最新提交。",
+    description:
+      "The picker could not read the branch's latest commits; a Retry button follows",
+  },
+  "services.deployCommitEmpty": {
+    message: "{branch} 上还没有提交。",
+    description:
+      "The branch has no commits; {branch} is the branch name, set as code",
+  },
+  "services.deployCommitLookupError": {
+    message: "无法查找 {ref}。",
+    description:
+      "Looking up a typed SHA or ref failed; {ref} is the typed text, set as code; a Retry button follows",
+  },
+  "services.deployCommitNoMatch": {
+    message: "没有与 {ref} 匹配的提交。",
+    description:
+      "The repository has no commit for the typed SHA or ref; {ref} is set as code",
+  },
+  "services.deployCommitNotACommit": {
+    message: "该链接不是提交。请粘贴提交 URL。",
+    description: "The pasted link is not a commit URL",
+  },
+  "services.deployCommitNoRecentMatch": {
+    message:
+      "{branch} 上没有与“{text}”匹配的最近提交。搜索 SHA 以查找更早的提交。",
+    description:
+      "No listed commit matches the typed words; {branch} is set as code, {text} is the typed text",
+  },
+  "services.deployCommitLookingUp": {
+    message: "正在查找 {ref}",
+    description: "Screen-reader status while a typed SHA or ref is looked up",
+  },
+  "services.deployCommitMatches_other": {
+    message: "{count} 个匹配的提交",
+    description:
+      "Screen-reader status: how many listed commits match the search (other)",
+  },
+  "services.deployCommitRetry": {
+    message: "重试",
+    description: "Button that reads the commits again after a failure",
+  },
+  "services.deployCommitResetSearch": {
+    message: "重置搜索",
+    description: "Button that clears the picker's search",
   },
   "services.restartServiceSuccess": {
     message: "已在当前运行的版本上开始重启。",

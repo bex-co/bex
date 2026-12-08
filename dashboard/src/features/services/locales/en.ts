@@ -1289,7 +1289,8 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.secretFileLoadError": {
     message: "Couldn't load this secret file's contents.",
-    description: "Toast when one secret file's contents cannot be read outside its dialog",
+    description:
+      "Toast when one secret file's contents cannot be read outside its dialog",
   },
   "services.secretFileRevealError": {
     message:
@@ -5963,11 +5964,13 @@ const enServices: Record<string, TranslationEntry> = {
   },
   "services.eventsReason.build.oom_killed": {
     message: "The build ran out of memory ({memory} limit).",
-    description: "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
+    description:
+      "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
   },
   "services.eventsReason.build.oom_killed_no_limit": {
     message: "The build ran out of memory.",
-    description: "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
+    description:
+      "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
   },
   "services.eventsReason.instance.evicted": {
     message: "The instance was evicted and replaced.",
@@ -6256,8 +6259,7 @@ const enServices: Record<string, TranslationEntry> = {
     description: "Title of the dialog that deploys a commit by SHA",
   },
   "services.deployCommitBody": {
-    message:
-      "Deploys the commit you enter and turns off auto-deploy, so later pushes don't replace it. You can turn auto-deploy back on in Settings.",
+    message: "Deploy your service at a specified commit from any branch.",
     description:
       "Body of the deploy-a-specific-commit dialog. Render's dashboard disables automatic deploys when a specific commit is deployed",
   },
@@ -6273,6 +6275,86 @@ const enServices: Record<string, TranslationEntry> = {
   "services.deployCommitConfirm": {
     message: "Deploy commit",
     description: "Confirm button of the deploy-a-specific-commit dialog",
+  },
+  "services.deployCommitAutoDeployWarning": {
+    message:
+      "{autoDeploy} will be disabled for this service to prevent accidental deploys.",
+    description:
+      "The dialog's warning while auto-deploy is on (Render's copy); {autoDeploy} is the bolded services.deployCommitAutoDeploy",
+  },
+  "services.deployCommitAutoDeploy": {
+    message: "Auto-Deploy",
+    description:
+      "The setting's name, bolded inside services.deployCommitAutoDeployWarning",
+  },
+  "services.deployCommitSearchPlaceholder": {
+    message: "Input Commit SHA...",
+    description:
+      "Placeholder of the deploy-a-specific-commit picker's search field (Render's copy)",
+  },
+  "services.deployCommitListLabel": {
+    message: "Select a commit",
+    description: "Accessible name of the picker's list of commits",
+  },
+  "services.deployCommitColumnCommit": {
+    message: "Commit",
+    description: "Column header of the picker's short commit SHA",
+  },
+  "services.deployCommitColumnMessage": {
+    message: "Message",
+    description: "Column header of the picker's commit message",
+  },
+  "services.deployCommitLoadError": {
+    message: "Couldn't load the latest commits.",
+    description:
+      "The picker could not read the branch's latest commits; a Retry button follows",
+  },
+  "services.deployCommitEmpty": {
+    message: "No commits on {branch} yet.",
+    description:
+      "The branch has no commits; {branch} is the branch name, set as code",
+  },
+  "services.deployCommitLookupError": {
+    message: "Couldn't look up {ref}.",
+    description:
+      "Looking up a typed SHA or ref failed; {ref} is the typed text, set as code; a Retry button follows",
+  },
+  "services.deployCommitNoMatch": {
+    message: "No commit matches {ref}.",
+    description:
+      "The repository has no commit for the typed SHA or ref; {ref} is set as code",
+  },
+  "services.deployCommitNotACommit": {
+    message: "That link isn't a commit. Paste a commit URL.",
+    description: "The pasted link is not a commit URL",
+  },
+  "services.deployCommitNoRecentMatch": {
+    message:
+      "No recent commit on {branch} matches “{text}”. Search a SHA to find an older commit.",
+    description:
+      "No listed commit matches the typed words; {branch} is set as code, {text} is the typed text",
+  },
+  "services.deployCommitLookingUp": {
+    message: "Looking up {ref}",
+    description: "Screen-reader status while a typed SHA or ref is looked up",
+  },
+  "services.deployCommitMatches_one": {
+    message: "{count} matching commit",
+    description:
+      "Screen-reader status: how many listed commits match the search (one)",
+  },
+  "services.deployCommitMatches_other": {
+    message: "{count} matching commits",
+    description:
+      "Screen-reader status: how many listed commits match the search (other)",
+  },
+  "services.deployCommitRetry": {
+    message: "Retry",
+    description: "Button that reads the commits again after a failure",
+  },
+  "services.deployCommitResetSearch": {
+    message: "Reset search",
+    description: "Button that clears the picker's search",
   },
   "services.restartServiceSuccess": {
     message: "Restart started on the running release.",

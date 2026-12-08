@@ -86,14 +86,30 @@ func TestGraphQLIntrospectionIsBounded(t *testing.T) {
 	if len(result.Errors) != 1 || result.Errors[0].Message != want || result.Data != nil {
 		t.Fatalf("errors = %.300v, data returned %v, want only %q", result.Errors, result.Data != nil, want)
 	}
-	// A batch's documents share the budget: one document of these fits in
-	// it, the second is refused.
-	one := introspectionCopies(1, 1, typeFields(3))
+	// A batch's documents share the budget: as many of these as it holds
+	// are answered, and the next is refused. How many is the schema's to
+	// say, so it is counted rather than pinned, and a type added to the
+	// schema does not move it.
+	one := introspectionCopies(1, 1, typeFields(2))
+	parsed, err := parseGraphQL(one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fragments, ops, err := graphqlDefinitions(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cost := &gqlBudget{}
+	if err := countGraphQLIntrospection(&srv.schema, fragments, ops, nil, cost); err != nil {
+		t.Fatalf("one document is over the budget alone: %v", err)
+	}
+	fits := gqlMaxRequestIntrospectionCalls / cost.introspectionCalls
 	budget := &gqlBudget{}
-	for i, wantRefused := range []bool{false, true} {
+	for i := range fits + 1 {
 		_, _, _, r := srv.executeGraphQL(context.Background(), graphqlRequestBody{Query: one}, budget)
+		wantRefused := i == fits
 		if refused := len(r.Errors) == 1 && r.Errors[0].Message == want; refused != wantRefused {
-			t.Errorf("document %d of a batch: errors = %.200v, want refused %v", i+1, r.Errors, wantRefused)
+			t.Errorf("document %d of a batch of %d: errors = %.200v, want refused %v", i+1, fits+1, r.Errors, wantRefused)
 		}
 	}
 }

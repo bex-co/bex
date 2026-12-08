@@ -67,6 +67,68 @@ vi.mock("@/features/services/hooks/use-build-sources", () => ({
   useBuildSourceBuilds: () => buildSourceBuildsState,
 }));
 
+// The commit picker's reads (w2/m861): the branch's latest commits, and a
+// lookup per ref the list does not hold, recorded in lookedUp.
+interface PickerCommitFixture {
+  id: string;
+  shortId: string;
+  message: string;
+  url: string;
+}
+function commitFixture(id: string, message: string): PickerCommitFixture {
+  return {
+    id,
+    shortId: id.slice(0, 7),
+    message,
+    url: `https://github.com/bex-co/bex/commit/${id}`,
+  };
+}
+const LISTED = commitFixture(
+  "abcdef1234567890abcdef1234567890abcdef12",
+  "Fix the header\n\nA longer body",
+);
+const latestCommits: {
+  commits: PickerCommitFixture[] | undefined;
+  loading: boolean;
+  error: unknown;
+  unlistable: boolean;
+  refetch: ReturnType<typeof vi.fn>;
+} = {
+  commits: [LISTED],
+  loading: false,
+  error: undefined,
+  unlistable: false,
+  refetch: vi.fn(),
+};
+let lookupAnswers: Record<
+  string,
+  { commit: PickerCommitFixture | null; error?: unknown }
+> = {};
+const lookupRefetch = vi.fn();
+const lookedUp: string[] = [];
+vi.mock("@/features/services/hooks/use-repo-commits", () => ({
+  LATEST_COMMITS: 10,
+  useLatestCommits: () => latestCommits,
+  useCommitLookup: (_serviceId: string, ref: string) => {
+    if (ref === "") {
+      return {
+        commit: undefined,
+        loading: false,
+        error: undefined,
+        refetch: lookupRefetch,
+      };
+    }
+    if (!lookedUp.includes(ref)) lookedUp.push(ref);
+    const answer = lookupAnswers[ref] ?? { commit: null };
+    return {
+      commit: answer.error ? undefined : answer.commit,
+      loading: false,
+      error: answer.error,
+      refetch: lookupRefetch,
+    };
+  },
+}));
+
 const refresh = vi.fn();
 const allowedDeploy: ResourceActionInput[] = [
   { action: "deploy", outcome: "allowed", reason: null, precondition: null },
@@ -175,6 +237,14 @@ beforeEach(() => {
   buildSourceBuildsState.loading = false;
   buildSourceBuildsState.error = undefined;
   buildSourceBuildsState.refetch.mockReset();
+  latestCommits.commits = [LISTED];
+  latestCommits.loading = false;
+  latestCommits.error = undefined;
+  latestCommits.unlistable = false;
+  latestCommits.refetch.mockReset();
+  lookupAnswers = {};
+  lookupRefetch.mockReset();
+  lookedUp.length = 0;
 });
 
 describe("ManualDeployButton permission freshness", () => {
@@ -210,7 +280,7 @@ describe("ManualDeployButton permission freshness", () => {
         await user.click(screen.getByRole("button", { name: "Manual Deploy" }));
         await user.click(screen.getByRole("menuitem", { name: menuItem }));
         if (confirm === "Deploy commit") {
-          await user.type(screen.getByLabelText("Commit SHA"), "abcdef1");
+          await user.click(screen.getByRole("radio", { name: /abcdef1/ }));
         }
         if (confirm) {
           await user.click(screen.getByRole("button", { name: confirm }));
@@ -262,7 +332,8 @@ describe("ManualDeployButton permission freshness", () => {
     await user.click(
       screen.getByRole("menuitem", { name: "Deploy a specific commit" }),
     );
-    await user.type(screen.getByLabelText("Commit SHA"), "abcdef1");
+    await user.type(screen.getByLabelText("Commit SHA"), "header");
+    await user.click(screen.getByRole("radio", { name: /abcdef1/ }));
     vi.mocked(useCapabilities).mockReturnValue(
       mockCapabilities({ generation: 2 }),
     );
@@ -273,6 +344,10 @@ describe("ManualDeployButton permission freshness", () => {
       screen.getByRole("menuitem", { name: "Deploy a specific commit" }),
     );
     expect(screen.getByLabelText("Commit SHA")).toHaveValue("");
+    expect(screen.getByRole("radio", { name: /abcdef1/ })).not.toBeChecked();
+    expect(
+      screen.getByRole("button", { name: "Deploy commit" }),
+    ).toBeDisabled();
     expect(trigger).not.toHaveBeenCalled();
   });
 
@@ -319,11 +394,11 @@ describe("ManualDeployButton permission freshness", () => {
     await user.click(
       screen.getByRole("menuitem", { name: "Deploy a specific commit" }),
     );
-    await user.type(screen.getByLabelText("Commit SHA"), "abcdef1");
+    await user.click(screen.getByRole("radio", { name: /abcdef1/ }));
     await user.click(screen.getByRole("button", { name: "Deploy commit" }));
     await waitFor(() =>
       expect(trigger).toHaveBeenCalledExactlyOnceWith("web", {
-        commitId: "abcdef1",
+        commitId: LISTED.id,
         disableAutoDeploy: true,
       }),
     );
@@ -594,15 +669,31 @@ describe("ManualDeployButton — Deploy a specific commit (w1/m148, Render parit
     ).not.toBeInTheDocument();
   });
 
-  it("deploys the entered SHA and turns auto-deploy off in one mutation, then opens the deploy", async () => {
+  it("deploys a commit picked from the branch's latest and turns auto-deploy off in one mutation, then opens the deploy", async () => {
     trigger.mockResolvedValue("dep-pin-1");
+    const older = commitFixture(SHA, "Older work");
+    latestCommits.commits = [LISTED, older];
     const user = await openCommitDialog(svc(repo));
 
-    expect(screen.getByRole("alertdialog")).toHaveTextContent(
-      "turns off auto-deploy, so later pushes don't replace it",
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Deploy your service at a specified commit from any branch.",
     );
-    await user.type(screen.getByLabelText("Commit SHA"), ` ${SHA} `);
-    await user.click(screen.getByRole("button", { name: "Deploy commit" }));
+    expect(dialog).toHaveTextContent(
+      "Auto-Deploy will be disabled for this service to prevent accidental deploys.",
+    );
+    // Render's columns: the short SHA linking to the commit, and the
+    // message's first line with the whole message on hover.
+    const link = within(dialog).getByRole("link", { name: "abcdef1" });
+    expect(link).toHaveAttribute("href", LISTED.url);
+    expect(within(dialog).getByText("Fix the header")).toHaveAttribute(
+      "title",
+      "Fix the header\n\nA longer body",
+    );
+    const confirm = screen.getByRole("button", { name: "Deploy commit" });
+    expect(confirm).toBeDisabled();
+    await user.click(screen.getByRole("radio", { name: /f3284af/ }));
+    await user.click(confirm);
 
     // One write pins the commit and turns auto-deploy off (w4/m431): no
     // follow-up setAutoDeploy a push could land in front of.
@@ -616,40 +707,176 @@ describe("ManualDeployButton — Deploy a specific commit (w1/m148, Render parit
         params: { serviceId: "web", deployId: "dep-pin-1" },
       }),
     );
+    expect(lookedUp).toEqual([]);
   });
 
-  it("forgets the typed SHA when the dialog is cancelled", async () => {
+  it("shows no auto-deploy warning when auto-deploy is already off", async () => {
+    await openCommitDialog(svc({ ...repo, autoDeploy: false }));
+    expect(screen.getByRole("alertdialog")).not.toHaveTextContent(
+      "will be disabled",
+    );
+  });
+
+  it("filters the list as the user types, and Enter takes a lone match", async () => {
+    latestCommits.commits = [LISTED, commitFixture(SHA, "Older work")];
     const user = await openCommitDialog(svc(repo));
-    await user.type(screen.getByLabelText("Commit SHA"), SHA);
+    await user.type(screen.getByLabelText("Commit SHA"), "older{Enter}");
+    expect(screen.queryByRole("radio", { name: /abcdef1/ })).toBeNull();
+    expect(screen.getByRole("radio", { name: /f3284af/ })).toBeChecked();
+    expect(screen.getByTestId("commit-picker-status")).toHaveTextContent(
+      "1 matching commit",
+    );
+    expect(lookedUp).toEqual([]);
+  });
+
+  it.each([
+    ["a short SHA", "f3284af", "f3284af"],
+    ["a full SHA", SHA, SHA],
+    [
+      "a commit URL",
+      `https://github.com/bex-co/bex/commit/${SHA}?diff=split`,
+      SHA,
+    ],
+  ])(
+    "looks %s up when no listed commit has it, and deploys what it finds",
+    async (_kind, typed, ref) => {
+      trigger.mockResolvedValue("dep-pin-2");
+      lookupAnswers = { [ref]: { commit: commitFixture(SHA, "Found it") } };
+      const user = await openCommitDialog(svc(repo));
+      await user.type(screen.getByLabelText("Commit SHA"), typed);
+      const found = await screen.findByRole("radio", { name: /Found it/ });
+      expect(lookedUp).toEqual([ref]);
+      await user.click(found);
+      await user.click(screen.getByRole("button", { name: "Deploy commit" }));
+      expect(trigger).toHaveBeenCalledExactlyOnceWith("web", {
+        commitId: SHA,
+        disableAutoDeploy: true,
+      });
+    },
+  );
+
+  it("shows Render's sentence for each search that finds nothing", async () => {
+    const user = await openCommitDialog(svc(repo));
+    const search = screen.getByLabelText("Commit SHA");
+
+    await user.type(search, "no such words");
+    expect(await screen.findByTestId("commit-picker-status")).toHaveTextContent(
+      "No recent commit on main matches “no such words”. Search a SHA to find an older commit.",
+    );
+    await user.click(screen.getByRole("button", { name: "Reset search" }));
+    expect(search).toHaveValue("");
+    expect(search).toHaveFocus();
+
+    await user.type(search, "deadbee");
+    expect(
+      await screen.findByText(/No commit matches/, undefined, {
+        timeout: 2000,
+      }),
+    ).toHaveTextContent("No commit matches deadbee.");
+    await user.clear(search);
+
+    await user.type(search, "https://github.com/bex-co/bex/pull/12");
+    expect(screen.getByTestId("commit-picker-status")).toHaveTextContent(
+      "That link isn't a commit. Paste a commit URL.",
+    );
+    await user.clear(search);
+
+    lookupAnswers = { cafe123: { commit: null, error: new Error("down") } };
+    await user.type(search, "cafe123");
+    expect(
+      await screen.findByText(/Couldn't look up/, undefined, { timeout: 2000 }),
+    ).toHaveTextContent("Couldn't look up cafe123.");
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(lookupRefetch).toHaveBeenCalledOnce();
+    expect(
+      screen.getByRole("button", { name: "Deploy commit" }),
+    ).toBeDisabled();
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
+  it("offers Retry when the latest commits cannot load, and says when the branch has none", async () => {
+    latestCommits.commits = undefined;
+    latestCommits.error = new Error("down");
+    const user = await openCommitDialog(svc(repo));
+    expect(screen.getByTestId("commit-picker-status")).toHaveTextContent(
+      "Couldn't load the latest commits.",
+    );
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(latestCommits.refetch).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    latestCommits.error = undefined;
+    latestCommits.commits = [];
+    await user.click(screen.getByRole("button", { name: /Manual Deploy/i }));
+    await user.click(screen.getByText("Deploy a specific commit"));
+    expect(await screen.findByTestId("commit-picker-status")).toHaveTextContent(
+      "No commits on main yet.",
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("forgets the search and the choice when the dialog is cancelled", async () => {
+    const user = await openCommitDialog(svc(repo));
+    await user.type(screen.getByLabelText("Commit SHA"), "header");
+    await user.click(screen.getByRole("radio", { name: /abcdef1/ }));
     await user.click(screen.getByRole("button", { name: "Cancel" }));
 
     await user.click(screen.getByRole("button", { name: /Manual Deploy/i }));
     await user.click(screen.getByText("Deploy a specific commit"));
     expect(await screen.findByLabelText("Commit SHA")).toHaveValue("");
+    expect(screen.getByRole("radio", { name: /abcdef1/ })).not.toBeChecked();
     expect(trigger).not.toHaveBeenCalled();
   });
 
-  it("keeps confirm disabled and explains a malformed SHA", async () => {
+  it("drops a choice the search hides, as Render's picker does", async () => {
     const user = await openCommitDialog(svc(repo));
+    await user.click(screen.getByRole("radio", { name: /abcdef1/ }));
     const confirm = screen.getByRole("button", { name: "Deploy commit" });
+    expect(confirm).toBeEnabled();
+    await user.type(screen.getByLabelText("Commit SHA"), "no such words");
     expect(confirm).toBeDisabled();
+  });
 
-    await user.type(screen.getByLabelText("Commit SHA"), "main");
-    expect(
-      screen.getByText("Enter a commit SHA: 7 to 40 hexadecimal characters."),
-    ).toBeInTheDocument();
-    expect(confirm).toBeDisabled();
-    expect(trigger).not.toHaveBeenCalled();
+  describe("a repository whose commits bex cannot list", () => {
+    beforeEach(() => {
+      latestCommits.commits = undefined;
+      latestCommits.unlistable = true;
+    });
+
+    it("keeps the typed-SHA field and deploys the entered SHA", async () => {
+      trigger.mockResolvedValue("dep-pin-3");
+      const user = await openCommitDialog(svc(repo));
+      expect(screen.queryByRole("radiogroup")).toBeNull();
+      await user.type(screen.getByLabelText("Commit SHA"), ` ${SHA} `);
+      await user.click(screen.getByRole("button", { name: "Deploy commit" }));
+      expect(trigger).toHaveBeenCalledExactlyOnceWith("web", {
+        commitId: SHA,
+        disableAutoDeploy: true,
+      });
+    });
+
+    it("keeps confirm disabled and explains a malformed SHA", async () => {
+      const user = await openCommitDialog(svc(repo));
+      const confirm = screen.getByRole("button", { name: "Deploy commit" });
+      expect(confirm).toBeDisabled();
+
+      await user.type(screen.getByLabelText("Commit SHA"), "main");
+      expect(
+        screen.getByText("Enter a commit SHA: 7 to 40 hexadecimal characters."),
+      ).toBeInTheDocument();
+      expect(confirm).toBeDisabled();
+      expect(trigger).not.toHaveBeenCalled();
+    });
   });
 
   it("does not open a deploy the server refused", async () => {
     trigger.mockResolvedValue(null);
     const user = await openCommitDialog(svc(repo));
-    await user.type(screen.getByLabelText("Commit SHA"), SHA);
+    await user.click(screen.getByRole("radio", { name: /abcdef1/ }));
     await user.click(screen.getByRole("button", { name: "Deploy commit" }));
     await waitFor(() =>
       expect(trigger).toHaveBeenCalledExactlyOnceWith("web", {
-        commitId: SHA,
+        commitId: LISTED.id,
         disableAutoDeploy: true,
       }),
     );

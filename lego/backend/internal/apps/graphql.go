@@ -686,8 +686,70 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 			Type:    outboundIPsGQLType,
 			Resolve: outboundIPsResolve,
 		},
+		// Render's Deploy a specific commit picker reads
+		// `server.repo.commits(branch, num)` and `server.repo.commit(ref)`
+		// (queryServerRepoCommits, queryServerRepoCommit). bex's `repo` is
+		// the repository URL, so the two nest here instead, each through the
+		// core.RepoCommitReader the root injects (w2/m861).
+		"repoCommits": &graphql.Field{
+			Type: graphql.NewList(graphql.NewNonNull(gitCommitGQLType)),
+			Args: graphql.FieldConfigArgument{
+				"branch": gqlutil.ReqArg(graphql.String),
+				"num":    gqlutil.Arg(graphql.Int),
+			},
+			Resolve: repoCommitsResolve,
+		},
+		"repoCommit": &graphql.Field{
+			Type:    gitCommitGQLType,
+			Args:    graphql.FieldConfigArgument{"ref": gqlutil.ReqArg(graphql.String)},
+			Resolve: repoCommitResolve,
+		},
 	},
 })
+
+// gitCommitGQLType is Render's `GitCommit` as its `commitFields` fragment
+// reads it.
+var gitCommitGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "GitCommit",
+	Fields: graphql.Fields{
+		"id":      gqlutil.ReqStrField(func(c core.GitCommit) any { return c.ID }),
+		"shortId": gqlutil.ReqStrField(func(c core.GitCommit) any { return c.ShortID }),
+		"message": gqlutil.ReqStrField(func(c core.GitCommit) any { return c.Message }),
+		"url":     gqlutil.ReqStrField(func(c core.GitCommit) any { return c.URL }),
+	},
+})
+
+func repoCommitsResolve(p graphql.ResolveParams) (any, error) {
+	a, ok := p.Source.(AppView)
+	if !ok {
+		return nil, nil
+	}
+	r, ok := core.RepoCommitsFrom(p.Context)
+	if !ok {
+		return nil, core.ErrUnavailable
+	}
+	num := defaultRepoCommits
+	if n, ok := p.Args["num"].(int); ok {
+		num = n
+	}
+	return r.RepoCommits(p.Context, a.ID, gqlutil.Str(p.Args, "branch"), num)
+}
+
+func repoCommitResolve(p graphql.ResolveParams) (any, error) {
+	a, ok := p.Source.(AppView)
+	if !ok {
+		return nil, nil
+	}
+	r, ok := core.RepoCommitsFrom(p.Context)
+	if !ok {
+		return nil, core.ErrUnavailable
+	}
+	commit, err := r.RepoCommit(p.Context, a.ID, gqlutil.Str(p.Args, "ref"))
+	if err != nil || commit == nil {
+		return nil, err
+	}
+	return *commit, nil
+}
 
 // cronRunGQLType renders one CronRunView — a cron_job's execution history entry.
 var cronRunGQLType = graphql.NewObject(graphql.ObjectConfig{

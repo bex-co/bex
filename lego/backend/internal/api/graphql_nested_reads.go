@@ -25,8 +25,9 @@ import (
 )
 
 // gqlMaxNestedReads caps how many times one document reads a service's env
-// vars, secret files or outbound IPs through the fields the Service type
-// nests (envVarKeys, envVar, secretFileNames, secretFile, outboundIps).
+// vars, secret files, outbound IPs or commits through the fields the Service
+// type nests (envVarKeys, envVar, secretFileNames, secretFile, outboundIps,
+// repoCommits, repoCommit).
 //
 // Each such read goes to the Kubernetes API (and the secret store) once per
 // service it is selected on, so a services list multiplies it by its page:
@@ -40,16 +41,17 @@ const gqlMaxNestedReads = 20
 
 // errNestedReads answers each nested read past gqlMaxNestedReads.
 var errNestedReads = core.NewBadRequestError("NESTED_READ_LIMIT",
-	fmt.Sprintf("query rejected: reads services' env vars, secret files or outbound IPs more than %d times; read them for one service at a time", gqlMaxNestedReads),
+	fmt.Sprintf("query rejected: reads services' env vars, secret files, outbound IPs or commits more than %d times; read them for one service at a time", gqlMaxNestedReads),
 	map[string]any{"limit": gqlMaxNestedReads})
 
-// nestedReads is the env-var, secret-file and outbound-IP reader one document
+// nestedReads is the env-var, secret-file, outbound-IP and commit reader one document
 // executes with: each read draws on the document's gqlMaxNestedReads, and a
 // read past it is refused without reaching the reader.
 type nestedReads struct {
 	envVars     core.EnvVarReader
 	secretFiles core.SecretFileReader
 	outboundIPs core.OutboundIPReader
+	repoCommits core.RepoCommitReader
 	// spent counts the reads, refused ones included; atomic, so resolvers
 	// that read in parallel share it safely.
 	spent atomic.Int32
@@ -95,4 +97,18 @@ func (r *nestedReads) OutboundIPs(ctx context.Context, service string) (core.Out
 		return core.OutboundIPs{}, err
 	}
 	return r.outboundIPs.OutboundIPs(ctx, service)
+}
+
+func (r *nestedReads) RepoCommits(ctx context.Context, service, branch string, num int) ([]core.GitCommit, error) {
+	if err := r.spend(); err != nil {
+		return nil, err
+	}
+	return r.repoCommits.RepoCommits(ctx, service, branch, num)
+}
+
+func (r *nestedReads) RepoCommit(ctx context.Context, service, ref string) (*core.GitCommit, error) {
+	if err := r.spend(); err != nil {
+		return nil, err
+	}
+	return r.repoCommits.RepoCommit(ctx, service, ref)
 }

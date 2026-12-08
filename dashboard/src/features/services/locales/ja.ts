@@ -1287,7 +1287,8 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.secretFileLoadError": {
     message: "このシークレットファイルの内容を読み込めませんでした。",
-    description: "Toast when one secret file's contents cannot be read outside its dialog",
+    description:
+      "Toast when one secret file's contents cannot be read outside its dialog",
   },
   "services.secretFileRevealError": {
     message:
@@ -5972,11 +5973,13 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.eventsReason.build.oom_killed": {
     message: "ビルドのメモリが不足しました（上限 {memory}）。",
-    description: "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
+    description:
+      "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
   },
   "services.eventsReason.build.oom_killed_no_limit": {
     message: "ビルドのメモリが不足しました。",
-    description: "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
+    description:
+      "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
   },
   "services.eventsReason.instance.evicted": {
     message: "インスタンスが退避され、置き換えられました。",
@@ -6265,8 +6268,7 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Title of the dialog that deploys a commit by SHA",
   },
   "services.deployCommitBody": {
-    message:
-      "入力したコミットをデプロイし、自動デプロイをオフにします。以降のプッシュでこのデプロイが置き換えられることはありません。自動デプロイは設定でオンに戻せます。",
+    message: "任意のブランチの指定したコミットでサービスをデプロイします。",
     description:
       "Body of the deploy-a-specific-commit dialog. Render's dashboard disables automatic deploys when a specific commit is deployed",
   },
@@ -6282,6 +6284,82 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.deployCommitConfirm": {
     message: "コミットをデプロイ",
     description: "Confirm button of the deploy-a-specific-commit dialog",
+  },
+  "services.deployCommitAutoDeployWarning": {
+    message:
+      "誤ったデプロイを防ぐため、このサービスの{autoDeploy}は無効になります。",
+    description:
+      "The dialog's warning while auto-deploy is on (Render's copy); {autoDeploy} is the bolded services.deployCommitAutoDeploy",
+  },
+  "services.deployCommitAutoDeploy": {
+    message: "自動デプロイ",
+    description:
+      "The setting's name, bolded inside services.deployCommitAutoDeployWarning",
+  },
+  "services.deployCommitSearchPlaceholder": {
+    message: "コミット SHA を入力...",
+    description:
+      "Placeholder of the deploy-a-specific-commit picker's search field (Render's copy)",
+  },
+  "services.deployCommitListLabel": {
+    message: "コミットを選択",
+    description: "Accessible name of the picker's list of commits",
+  },
+  "services.deployCommitColumnCommit": {
+    message: "コミット",
+    description: "Column header of the picker's short commit SHA",
+  },
+  "services.deployCommitColumnMessage": {
+    message: "メッセージ",
+    description: "Column header of the picker's commit message",
+  },
+  "services.deployCommitLoadError": {
+    message: "最新のコミットを読み込めませんでした。",
+    description:
+      "The picker could not read the branch's latest commits; a Retry button follows",
+  },
+  "services.deployCommitEmpty": {
+    message: "{branch} にはまだコミットがありません。",
+    description:
+      "The branch has no commits; {branch} is the branch name, set as code",
+  },
+  "services.deployCommitLookupError": {
+    message: "{ref} を検索できませんでした。",
+    description:
+      "Looking up a typed SHA or ref failed; {ref} is the typed text, set as code; a Retry button follows",
+  },
+  "services.deployCommitNoMatch": {
+    message: "{ref} に一致するコミットはありません。",
+    description:
+      "The repository has no commit for the typed SHA or ref; {ref} is set as code",
+  },
+  "services.deployCommitNotACommit": {
+    message:
+      "そのリンクはコミットではありません。コミットの URL を貼り付けてください。",
+    description: "The pasted link is not a commit URL",
+  },
+  "services.deployCommitNoRecentMatch": {
+    message:
+      "{branch} の最近のコミットに「{text}」と一致するものはありません。古いコミットを探すには SHA で検索してください。",
+    description:
+      "No listed commit matches the typed words; {branch} is set as code, {text} is the typed text",
+  },
+  "services.deployCommitLookingUp": {
+    message: "{ref} を検索中",
+    description: "Screen-reader status while a typed SHA or ref is looked up",
+  },
+  "services.deployCommitMatches_other": {
+    message: "一致するコミット {count} 件",
+    description:
+      "Screen-reader status: how many listed commits match the search (other)",
+  },
+  "services.deployCommitRetry": {
+    message: "再試行",
+    description: "Button that reads the commits again after a failure",
+  },
+  "services.deployCommitResetSearch": {
+    message: "検索をリセット",
+    description: "Button that clears the picker's search",
   },
   "services.restartServiceSuccess": {
     message: "実行中のリリースで再起動を開始しました。",

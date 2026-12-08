@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -327,6 +328,12 @@ type fakeClient struct {
 	tokenByInst  map[int64]string
 	gotMintInst  int64
 	listReposErr map[int64]error // per-installation ListRepos error (ADR078 degrade test)
+	// Commit list seams (w2/m861): branchCommits answers ListCommits, or
+	// listCommitsErr fails it; gotListCommits records each (token, owner,
+	// repo, branch, n) read.
+	branchCommits  []Commit
+	listCommitsErr error
+	gotListCommits [][5]string
 }
 
 func (c *fakeClient) InstallURL() string { return "https://github.com/apps/bex/installations/new" }
@@ -400,6 +407,14 @@ func (c *fakeClient) GetCommit(_ context.Context, token, owner, repo, ref string
 		return Commit{}, c.commitErr
 	}
 	return c.commit, nil
+}
+
+func (c *fakeClient) ListCommits(_ context.Context, token, owner, repo, branch string, n int) ([]Commit, error) {
+	c.gotListCommits = append(c.gotListCommits, [5]string{token, owner, repo, branch, strconv.Itoa(n)})
+	if c.listCommitsErr != nil {
+		return nil, c.listCommitsErr
+	}
+	return c.branchCommits, nil
 }
 
 func (c *fakeClient) AdvertisedCommit(_ context.Context, token, _, _, ref string) (string, error) {

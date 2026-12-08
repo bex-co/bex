@@ -2259,6 +2259,14 @@ export type GitClaimSelection = {
   id: Maybe<Scalars['String']['output']>;
 };
 
+export type GitCommit = {
+  __typename: 'GitCommit';
+  id: Scalars['String']['output'];
+  message: Scalars['String']['output'];
+  shortId: Scalars['String']['output'];
+  url: Scalars['String']['output'];
+};
+
 export type GitConnection = {
   __typename: 'GitConnection';
   accountLogin: Maybe<Scalars['String']['output']>;
@@ -7199,6 +7207,8 @@ export type Service = {
   replicas: Maybe<Scalars['Int']['output']>;
   repo: Maybe<Scalars['String']['output']>;
   repoAccessLost: Maybe<Scalars['Boolean']['output']>;
+  repoCommit: Maybe<GitCommit>;
+  repoCommits: Maybe<Array<GitCommit>>;
   revision: Maybe<Scalars['String']['output']>;
   rootDir: Maybe<Scalars['String']['output']>;
   routes: Maybe<Array<Maybe<StaticRoute>>>;
@@ -7227,6 +7237,17 @@ export type Service = {
 
 export type ServiceEnvVarArgs = {
   key: Scalars['String']['input'];
+};
+
+
+export type ServiceRepoCommitArgs = {
+  ref: Scalars['String']['input'];
+};
+
+
+export type ServiceRepoCommitsArgs = {
+  branch: Scalars['String']['input'];
+  num?: InputMaybe<Scalars['Int']['input']>;
 };
 
 

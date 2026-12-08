@@ -1301,7 +1301,8 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.secretFileLoadError": {
     message: "Não foi possível carregar o conteúdo deste arquivo secreto.",
-    description: "Toast when one secret file's contents cannot be read outside its dialog",
+    description:
+      "Toast when one secret file's contents cannot be read outside its dialog",
   },
   "services.secretFileRevealError": {
     message:
@@ -6051,11 +6052,13 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.eventsReason.build.oom_killed": {
     message: "O build ficou sem memória (limite de {memory}).",
-    description: "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
+    description:
+      "Build ended reason: the build ran out of its memory limit, {memory} (w33/m590)",
   },
   "services.eventsReason.build.oom_killed_no_limit": {
     message: "O build ficou sem memória.",
-    description: "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
+    description:
+      "Build ended reason: the build ran out of memory, limit unknown (w33/m590)",
   },
   "services.eventsReason.instance.evicted": {
     message: "A instância foi removida e substituída.",
@@ -6346,7 +6349,7 @@ const ptServices: Record<string, TranslationEntry> = {
   },
   "services.deployCommitBody": {
     message:
-      "Faz o deploy do commit informado e desativa o deploy automático, para que pushes posteriores não o substituam. Você pode reativar o deploy automático em Configurações.",
+      "Faça deploy do seu serviço em um commit específico de qualquer branch.",
     description:
       "Body of the deploy-a-specific-commit dialog. Render's dashboard disables automatic deploys when a specific commit is deployed",
   },
@@ -6362,6 +6365,91 @@ const ptServices: Record<string, TranslationEntry> = {
   "services.deployCommitConfirm": {
     message: "Fazer deploy do commit",
     description: "Confirm button of the deploy-a-specific-commit dialog",
+  },
+  "services.deployCommitAutoDeployWarning": {
+    message:
+      "O {autoDeploy} será desativado neste serviço para evitar deploys acidentais.",
+    description:
+      "The dialog's warning while auto-deploy is on (Render's copy); {autoDeploy} is the bolded services.deployCommitAutoDeploy",
+  },
+  "services.deployCommitAutoDeploy": {
+    message: "Deploy automático",
+    description:
+      "The setting's name, bolded inside services.deployCommitAutoDeployWarning",
+  },
+  "services.deployCommitSearchPlaceholder": {
+    message: "Informe o SHA do commit...",
+    description:
+      "Placeholder of the deploy-a-specific-commit picker's search field (Render's copy)",
+  },
+  "services.deployCommitListLabel": {
+    message: "Selecione um commit",
+    description: "Accessible name of the picker's list of commits",
+  },
+  "services.deployCommitColumnCommit": {
+    message: "Commit",
+    description: "Column header of the picker's short commit SHA",
+  },
+  "services.deployCommitColumnMessage": {
+    message: "Mensagem",
+    description: "Column header of the picker's commit message",
+  },
+  "services.deployCommitLoadError": {
+    message: "Não foi possível carregar os commits mais recentes.",
+    description:
+      "The picker could not read the branch's latest commits; a Retry button follows",
+  },
+  "services.deployCommitEmpty": {
+    message: "Ainda não há commits em {branch}.",
+    description:
+      "The branch has no commits; {branch} is the branch name, set as code",
+  },
+  "services.deployCommitLookupError": {
+    message: "Não foi possível consultar {ref}.",
+    description:
+      "Looking up a typed SHA or ref failed; {ref} is the typed text, set as code; a Retry button follows",
+  },
+  "services.deployCommitNoMatch": {
+    message: "Nenhum commit corresponde a {ref}.",
+    description:
+      "The repository has no commit for the typed SHA or ref; {ref} is set as code",
+  },
+  "services.deployCommitNotACommit": {
+    message: "Esse link não é de um commit. Cole a URL de um commit.",
+    description: "The pasted link is not a commit URL",
+  },
+  "services.deployCommitNoRecentMatch": {
+    message:
+      "Nenhum commit recente em {branch} corresponde a “{text}”. Pesquise um SHA para encontrar um commit mais antigo.",
+    description:
+      "No listed commit matches the typed words; {branch} is set as code, {text} is the typed text",
+  },
+  "services.deployCommitLookingUp": {
+    message: "Consultando {ref}",
+    description: "Screen-reader status while a typed SHA or ref is looked up",
+  },
+  "services.deployCommitMatches_one": {
+    message: "{count} commit correspondente",
+    description:
+      "Screen-reader status: how many listed commits match the search (one)",
+  },
+  "services.deployCommitMatches_many": {
+    message: "{count} commits correspondentes",
+    description:
+      "Screen-reader status: how many listed commits match the search (many)",
+  },
+  "services.deployCommitMatches_other": {
+    message: "{count} commits correspondentes",
+    description:
+      "Screen-reader status: how many listed commits match the search (other)",
+  },
+  "services.deployCommitRetry": {
+    message: "Tentar novamente",
+    description: "Button that reads the commits again after a failure",
+  },
+  "services.deployCommitResetSearch": {
+    message: "Limpar pesquisa",
+    description: "Button that clears the picker's search",
   },
   "services.restartServiceSuccess": {
     message: "Reinicialização iniciada na versão em execução.",

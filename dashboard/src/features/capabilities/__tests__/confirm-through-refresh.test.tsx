@@ -61,6 +61,31 @@ vi.mock("@/features/services/hooks/use-auto-deploy", () => ({
 vi.mock("@/features/projects/components/move-resource-menu", () => ({
   MoveResourceMenu: () => null,
 }));
+// The Deploy a specific commit picker's list (w2/m861): one commit to choose.
+const PICKED_SHA = "abc1234def5678abc1234def5678abc1234def56";
+vi.mock("@/features/services/hooks/use-repo-commits", () => ({
+  LATEST_COMMITS: 10,
+  useLatestCommits: () => ({
+    commits: [
+      {
+        id: PICKED_SHA,
+        shortId: "abc1234",
+        message: "Pin me",
+        url: `https://github.com/bex-co/bex/commit/${PICKED_SHA}`,
+      },
+    ],
+    loading: false,
+    error: undefined,
+    unlistable: false,
+    refetch: vi.fn(),
+  }),
+  useCommitLookup: () => ({
+    commit: undefined,
+    loading: false,
+    error: undefined,
+    refetch: vi.fn(),
+  }),
+}));
 
 import {
   DeployActionsDocument,
@@ -494,7 +519,7 @@ describe.each(consumers)("$name", (consumer) => {
 });
 
 describe("drafts survive a routine refresh", () => {
-  it("keeps a typed specific-commit SHA and still runs the fresh deploy check", async () => {
+  it("keeps a chosen specific commit and still runs the fresh deploy check", async () => {
     renderWithProvider(
       <ManualDeployButton
         service={svc({
@@ -507,23 +532,21 @@ describe("drafts survive a routine refresh", () => {
     );
     await flush();
     await pickMenuItem(/Manual Deploy/, "Deploy a specific commit");
-    fireEvent.change(screen.getByLabelText("Commit SHA"), {
-      target: { value: "abc1234" },
-    });
+    fireEvent.click(screen.getByRole("radio", { name: /abc1234/ }));
     expect(confirmButton("Deploy commit")).toBeEnabled();
 
     await expireWithPollHeld();
-    expect(screen.getByLabelText("Commit SHA")).toHaveValue("abc1234");
+    expect(screen.getByRole("radio", { name: /abc1234/ })).toBeChecked();
     expect(confirmButton("Deploy commit")).toBeDisabled();
 
     await settleHeld("resolve");
-    expect(screen.getByLabelText("Commit SHA")).toHaveValue("abc1234");
+    expect(screen.getByRole("radio", { name: /abc1234/ })).toBeChecked();
     expect(trigger).not.toHaveBeenCalled();
     const before = apolloQuery.mock.calls.length;
     fireEvent.click(confirmButton("Deploy commit"));
     await flush();
     expect(trigger).toHaveBeenCalledWith("srv-first", {
-      commitId: "abc1234",
+      commitId: PICKED_SHA,
       disableAutoDeploy: true,
     });
     // A specific commit is a deploy (w9/m622): the fresh recheck is the

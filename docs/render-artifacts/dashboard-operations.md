@@ -104,8 +104,8 @@ Grouped by product area, then sorted by name.
 | `performServerMaintenance` | mutation | non-goal | ADR018 § Platform events & integrations: Maintenance runs (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `purgeServerCache` | mutation | matched | ADR018 § Services & lifecycle: Edge caching (`serviceDetails.cache.profile`); Cache purge |
 | `queryServerNameUrl` | query | matched | ADR018 § Services & lifecycle: Get service; List services |
-| `queryServerRepoCommit` | query | partial | ADR018 § Deploys: Trigger a deploy. bex's **Deploy a specific commit** takes a typed SHA; Render's picker also lists the branch's recent commits and looks a SHA up (`w2/m861`) |
-| `queryServerRepoCommits` | query | partial | ADR018 § Deploys: Trigger a deploy. bex's **Deploy a specific commit** takes a typed SHA; Render's picker also lists the branch's recent commits and looks a SHA up (`w2/m861`) |
+| `queryServerRepoCommit` | query | matched | ADR018 § Deploys: Trigger a deploy (commit picker, w2/m861): GraphQL `Service.repoCommit(ref)` |
+| `queryServerRepoCommits` | query | matched | ADR018 § Deploys: Trigger a deploy (commit picker, w2/m861): GraphQL `Service.repoCommits(branch, num)` |
 | `redirectRules` | query | matched | ADR018 § Deployment sources & IaC: Header rules · redirects / rewrites |
 | `regenerateDeployKey` | mutation | matched | ADR018 § Deploys: Secret deploy hook (`regenerateDeployHook`) |
 | `rescheduleMaintenance` | mutation | non-goal | ADR018 § Platform events & integrations: Maintenance runs (—); DO_NOT_DO: Enterprise/managed-infra surfaces |

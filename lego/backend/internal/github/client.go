@@ -829,6 +829,42 @@ func (c *Client) GetCommit(ctx context.Context, token, owner, repo, ref string) 
 	return Commit{SHA: out.SHA, Message: out.Commit.Message, AuthorAt: out.Commit.Author.Date}, nil
 }
 
+// ErrNoBranchCommits is ListCommits' answer when GitHub has no history for
+// the branch: a 404 (which a missing repository answers too, so the caller
+// tells them apart) or a 409 for an empty repository.
+var ErrNoBranchCommits = errors.New("github: the branch has no commits")
+
+// ListCommits reads branch's newest n commits, newest first (GET
+// /repos/{owner}/{repo}/commits?sha=<branch>&per_page=n), with an
+// installation token or anonymously when token is "". n is GitHub's page
+// size, 1 to 100.
+func (c *Client) ListCommits(ctx context.Context, token, owner, repo, branch string, n int) ([]Commit, error) {
+	var out []struct {
+		SHA    string `json:"sha"`
+		Commit struct {
+			Message string `json:"message"`
+			Author  struct {
+				Date *time.Time `json:"date"`
+			} `json:"author"`
+		} `json:"commit"`
+	}
+	err := c.tokenJSON(ctx, token, http.MethodGet,
+		c.repoURL(owner, repo)+"/commits?sha="+neturl.QueryEscape(branch)+"&per_page="+strconv.Itoa(n),
+		nil, http.StatusOK, &out)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusConflict) {
+		return nil, ErrNoBranchCommits
+	}
+	if err != nil {
+		return nil, err
+	}
+	commits := make([]Commit, 0, len(out))
+	for _, entry := range out {
+		commits = append(commits, Commit{SHA: entry.SHA, Message: entry.Commit.Message, AuthorAt: entry.Commit.Author.Date})
+	}
+	return commits, nil
+}
+
 // AdvertisedCommit is the commit ref names in the repository's Git
 // smart-HTTP advertisement on github.com: the commit `git fetch origin <ref>`
 // gets at that moment (see Service.advertisedTip for why). token is an

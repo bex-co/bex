@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -82,6 +83,7 @@ type APIClient interface {
 	MintInstallationToken(ctx context.Context, installationID int64) (InstallationToken, error)
 	LookupRepo(ctx context.Context, token, owner, repo string) (Repo, bool, error)
 	GetCommit(ctx context.Context, token, owner, repo, ref string) (Commit, error)
+	ListCommits(ctx context.Context, token, owner, repo, branch string, n int) ([]Commit, error)
 	AdvertisedCommit(ctx context.Context, token, owner, repo, ref string) (string, error)
 	GetFileContents(ctx context.Context, token, owner, repo, path, ref string) (FileContents, error)
 	GetRepoCommitSHA(ctx context.Context, token, owner, repo, branch string) (string, error)
@@ -142,6 +144,9 @@ type Service struct {
 	publicCommitOnce   sync.Once
 	publicCommitCache  *core.TTLCache[cachedPublicCommit]
 	publicCommitFlight singleflight.Group
+	// recentCommitsCache holds a branch's commit list for the commit picker
+	// (w2/m861) for recentCommitsTTL.
+	recentCommitsCache core.TTLCache[[]store.CommitInfo]
 	// Test-only transport seam; production always uses the anonymous SSRF-guarded client.
 	publicGitHTTPClient *http.Client
 }
@@ -181,6 +186,9 @@ const (
 	// within half a minute (w8/280).
 	publicCommitNotFoundTTL    = 30 * time.Second
 	publicCommitResolveTimeout = 5 * time.Second
+	// recentCommitsTTL lets a commit picker reopened at once skip the read,
+	// while a push shows in the list seconds later (w2/m861).
+	recentCommitsTTL = 10 * time.Second
 )
 
 // Connection is the neutral connection view every adapter renders. InstallURL is
@@ -1450,9 +1458,72 @@ func (t commitSource) ResolveCommit(ctx context.Context, workspaceID, repoURL, r
 	return t.s.resolveCommit(ctx, workspaceID, repoURL, ref)
 }
 
+// RecentCommits satisfies apps.CommitLister: apps authorizes the service the
+// list is read for.
+func (t commitSource) RecentCommits(ctx context.Context, workspaceID, repoURL, branch string, n int) ([]store.CommitInfo, error) {
+	return t.s.recentCommits(ctx, workspaceID, repoURL, branch, n)
+}
+
 // DeployCommitSource returns the deploy path's commit-resolution seam (wired
 // onto deploys.Service and apps.Service in the composition root).
 func (s *Service) DeployCommitSource() commitSource { return commitSource{s} }
+
+// recentCommits lists branch's newest n commits, newest first, for Render's
+// Deploy a specific commit picker (w2/m861): through the workspace's
+// connection for the repository's account, else anonymously, which reads a
+// public GitHub repository. A repository on another host answers
+// core.ErrRepoCommitsUnlistable, and a branch with no history an empty list.
+// A list is kept recentCommitsTTL, so a picker reopened at once reads nothing
+// and a push shows seconds later; a failure is not kept.
+func (s *Service) recentCommits(ctx context.Context, workspaceID, repoURL, branch string, n int) ([]store.CommitInfo, error) {
+	owner, repo, ok := githubOwnerRepo(repoURL)
+	if !ok || !s.configured() {
+		return nil, core.ErrRepoCommitsUnlistable
+	}
+	key := strings.Join([]string{workspaceID, strings.ToLower(owner + "/" + repo), branch, strconv.Itoa(n)}, "\x00")
+	return s.recentCommitsCache.Load(ctx, key, recentCommitsTTL, func(ctx context.Context) ([]store.CommitInfo, error) {
+		token, err := s.connectionToken(ctx, workspaceID, owner)
+		if err != nil {
+			return nil, err
+		}
+		commits, err := s.GitHub.ListCommits(ctx, token, owner, repo, branch, n)
+		if errors.Is(err, ErrNoBranchCommits) {
+			// GitHub answers 404 for a branch it lacks and for a repository it
+			// does not show: only the first is an empty list.
+			_, visible, err := s.GitHub.LookupRepo(ctx, token, owner, repo)
+			if err != nil {
+				return nil, err
+			}
+			if !visible {
+				return nil, fmt.Errorf("%w: GitHub does not show %s/%s to bex", core.ErrBadRequest, owner, repo)
+			}
+			return []store.CommitInfo{}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		out := make([]store.CommitInfo, 0, len(commits))
+		for _, c := range commits {
+			out = append(out, store.CommitInfo{Hash: c.SHA, Message: c.Message, AuthorAt: c.AuthorAt})
+		}
+		return out, nil
+	})
+}
+
+// connectionToken mints an installation token from workspaceID's connection
+// for owner's account (ADR078 §4), or answers "" when it has none: the
+// anonymous API then reads a public repository.
+func (s *Service) connectionToken(ctx context.Context, workspaceID, owner string) (string, error) {
+	row, err := s.Store.GetGitConnectionByOwner(ctx, workspaceID, owner)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	tok, err := s.GitHub.MintInstallationToken(ctx, row.InstallationID)
+	return tok.Token, err
+}
 
 // resolveCommit resolves ref (a branch, tag, or SHA) to the exact commit it
 // points at — the provenance a deploy row is stamped with at open time
@@ -1673,16 +1744,9 @@ func (s *Service) BlueprintFileFetcher() blueprintFetcher { return blueprintFetc
 func (s *Service) blueprintToken(ctx context.Context, workspaceID, owner, repoURL string) (string, error) {
 	var token string
 	if s.configured() {
-		row, err := s.Store.GetGitConnectionByOwner(ctx, workspaceID, owner)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
+		var err error
+		if token, err = s.connectionToken(ctx, workspaceID, owner); err != nil {
 			return "", err
-		}
-		if err == nil {
-			tok, err := s.GitHub.MintInstallationToken(ctx, row.InstallationID)
-			if err != nil {
-				return "", err
-			}
-			token = tok.Token
 		}
 	}
 	if token == "" {

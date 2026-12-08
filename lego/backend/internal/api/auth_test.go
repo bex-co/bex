@@ -206,6 +206,10 @@ func (callbackGitHubClient) GetCommit(context.Context, string, string, string, s
 	return github.Commit{}, nil
 }
 
+func (callbackGitHubClient) ListCommits(context.Context, string, string, string, string, int) ([]github.Commit, error) {
+	return nil, nil
+}
+
 func (callbackGitHubClient) GetFileContents(context.Context, string, string, string, string, string) (github.FileContents, error) {
 	return github.FileContents{}, nil
 }
