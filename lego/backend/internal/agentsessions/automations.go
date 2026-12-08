@@ -386,6 +386,11 @@ func (s *Service) AgentAutomation(ctx context.Context, ownerID, ref string) (Age
 
 // CreateAgentAutomation adds an automation owned by the caller (can_create).
 func (s *Service) CreateAgentAutomation(ctx context.Context, ownerID string, in AgentAutomationInput) (AgentAutomation, error) {
+	if in.Template != nil && in.Template.AgentConfig.GitHubCLI != nil {
+		if err := s.RequireMissingKeyGrants(ctx, core.KeyWorkspaceSettingsManage); err != nil {
+			return AgentAutomation{}, err
+		}
+	}
 	workspaceID, err := s.AuthorizeWorkspaceTarget(ctx, core.RelCanCreate, ownerID, AgentAutomationAuditTarget)
 	if err != nil {
 		return AgentAutomation{}, err
@@ -501,6 +506,11 @@ func (s *Service) UpdateAgentAutomation(ctx context.Context, ownerID, ref string
 		if template == nil {
 			template = &cur.Template
 		}
+		if !sameBinding(cur.Template.AgentConfig.GitHubCLI, template.AgentConfig.GitHubCLI) {
+			if err := s.RequireMissingKeyGrants(ctx, core.KeyWorkspaceSettingsManage); err != nil {
+				return AgentAutomation{}, err
+			}
+		}
 		if err := s.applyAutomationDefinition(ctx, workspaceID, &row, triggers, template); err != nil {
 			return AgentAutomation{}, err
 		}
@@ -569,6 +579,9 @@ func (s *Service) ResumeAgentAutomation(ctx context.Context, ownerID, ref string
 // take-over and changes nothing. Any other pause or a manual pause stays: use
 // resume.
 func (s *Service) TakeOverAgentAutomation(ctx context.Context, ownerID, ref string) (AgentAutomation, error) {
+	if err := s.RequireMissingKeyGrants(ctx, core.KeyAgentsManage, core.KeyWorkspaceSettingsManage); err != nil {
+		return AgentAutomation{}, err
+	}
 	row, workspaceID, err := s.scopeAutomation(ctx, ownerID, ref, core.RelCanManage, AgentAutomationAuditTarget)
 	if err != nil {
 		return AgentAutomation{}, err
@@ -684,6 +697,9 @@ func (s *Service) scopeAutomationManaged(ctx context.Context, ownerID, ref strin
 		return store.AgentAutomation{}, "", err
 	}
 	if !owned {
+		if err := s.RequireMissingKeyGrants(ctx, core.KeyWorkspaceSettingsManage); err != nil {
+			return store.AgentAutomation{}, "", err
+		}
 		if _, err := s.AuthorizeWorkspaceTarget(ctx, core.RelCanManage, workspaceID, AgentAutomationAuditTarget); err != nil {
 			return store.AgentAutomation{}, "", err
 		}

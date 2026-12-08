@@ -154,6 +154,20 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // OpenBao, agentsessions.Service.UpdateEnvironment additionally enforces
 // core.KeyAgentsSecretsSet ahead of authorization audits, validation, and writes.
 //
+// Admin-only agent-session security-profile updates (REST PATCH
+// /v1/agent-sessions/{id}, GQL Mutation.updateAgentSession, and MCP
+// update_agent_session) and admin automation take-overs (REST POST
+// /v1/agent-automations/{id}/take-over, GQL Mutation.takeOverAgentAutomation,
+// and MCP take_over_agent_automation, w34-routine/069) require both
+// core.KeyAgentsManage and core.KeyWorkspaceSettingsManage so neither an
+// agents:read_write-only key nor a workspaces:read_write-only key can invoke
+// them. Creating or updating an agent session or automation keeps
+// core.KeyAgentsManage here for ordinary Developer workflows; setting or
+// changing an explicit githubCli security-profile binding enforces
+// core.KeyWorkspaceSettingsManage inside agentsessions.Service (as does
+// managing another member's automation via admin override in
+// scopeAutomationManaged).
+//
 // Blueprint generation (REST POST /v1/blueprints/generate, GQL
 // Query.generateBlueprint, and MCP generate_blueprint, w34-routine/064) keeps
 // {core.KeyBlueprintsView, core.KeyServicesEnv} here so scoped keys exporting a
@@ -334,7 +348,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.setAgentRepoEnvironment":                                  {core.KeyAgentsManage},
 	"GQL Mutation.setAgentSecret":                                           {core.KeyAgentsSecretsSet},
 	"GQL Mutation.setAgentSessionTags":                                      {core.KeyAgentsManage},
-	"GQL Mutation.updateAgentSession":                                       {core.KeyAgentsManage},
+	"GQL Mutation.updateAgentSession":                                       {core.KeyAgentsManage, core.KeyWorkspaceSettingsManage},
 	"GQL Mutation.setAutoDeploy":                                            {core.KeyServicesManage},
 	"GQL Mutation.setAutoDeployTrigger":                                     {core.KeyServicesManage},
 	"GQL Mutation.setAutoscaling":                                           {core.KeyServicesManage},
@@ -408,7 +422,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.stopSandboxExecution":                                     {core.KeySandboxesExec},
 	"GQL Mutation.suspendService":                                           {core.KeyServicesManage},
 	"GQL Mutation.syncBlueprint":                                            {core.KeyBlueprintsManage, core.KeyServicesManage, core.KeyServicesEnvSet, core.KeyPostgresManage, core.KeyKeyValueManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValuesSet, core.KeyProjectsManage},
-	"GQL Mutation.takeOverAgentAutomation":                                  {core.KeyAgentsManage},
+	"GQL Mutation.takeOverAgentAutomation":                                  {core.KeyAgentsManage, core.KeyWorkspaceSettingsManage},
 	"GQL Mutation.terminateSandbox":                                         {core.KeySandboxesManage},
 	"GQL Mutation.triggerBuild":                                             {core.KeyBuildSourcesBuild},
 	"GQL Mutation.triggerDeploy":                                            {core.KeyDeploysRun},
@@ -884,7 +898,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP set_agent_repo_environment":                                        {core.KeyAgentsManage},
 	"MCP set_agent_secret":                                                  {core.KeyAgentsSecretsSet},
 	"MCP set_agent_session_tags":                                            {core.KeyAgentsManage},
-	"MCP update_agent_session":                                              {core.KeyAgentsManage},
+	"MCP update_agent_session":                                              {core.KeyAgentsManage, core.KeyWorkspaceSettingsManage},
 	"MCP set_default_sandbox_group":                                         {core.KeySandboxesGroups},
 	"MCP set_env_group_secret_file":                                         {core.KeyEnvGroupsValuesSet},
 	"MCP set_env_group_var":                                                 {core.KeyEnvGroupsValuesSet},
@@ -901,7 +915,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP suspend_sandbox":                                                   {core.KeySandboxesManage},
 	"MCP suspend_service":                                                   {core.KeyServicesManage},
 	"MCP sync_blueprint":                                                    {core.KeyBlueprintsManage, core.KeyServicesManage, core.KeyServicesEnvSet, core.KeyPostgresManage, core.KeyKeyValueManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValuesSet, core.KeyProjectsManage},
-	"MCP take_over_agent_automation":                                        {core.KeyAgentsManage},
+	"MCP take_over_agent_automation":                                        {core.KeyAgentsManage, core.KeyWorkspaceSettingsManage},
 	"MCP trigger_build_source_build":                                        {core.KeyBuildSourcesBuild},
 	"MCP trigger_deploy":                                                    {core.KeyDeploysRun},
 	"MCP unarchive_agent_session":                                           {core.KeyAgentsManage},
@@ -1208,7 +1222,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST POST /v1/agent-automations/{id}/pause":                                       {core.KeyAgentsManage},
 	"REST POST /v1/agent-automations/{id}/resume":                                      {core.KeyAgentsManage},
 	"REST POST /v1/agent-automations/{id}/run":                                         {core.KeyAgentsManage},
-	"REST POST /v1/agent-automations/{id}/take-over":                                   {core.KeyAgentsManage},
+	"REST POST /v1/agent-automations/{id}/take-over":                                   {core.KeyAgentsManage, core.KeyWorkspaceSettingsManage},
 	"REST POST /v1/agent-repo-environments/{owner}/{repo}/builds":                      {core.KeyAgentsManage},
 	"REST POST /v1/agent-sessions":                                                     {core.KeyAgentsManage},
 	"REST POST /v1/agent-sessions/{id}/archive":                                        {core.KeyAgentsManage},
@@ -1321,7 +1335,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST PUT /v1/agent-repo-environments/{owner}/{repo}":                              {core.KeyAgentsManage},
 	"REST PUT /v1/agent-secrets/{name}":                                                {core.KeyAgentsSecretsSet},
 	"REST PUT /v1/agent-sessions/{id}/tags":                                            {core.KeyAgentsManage},
-	"REST PATCH /v1/agent-sessions/{id}":                                               {core.KeyAgentsManage},
+	"REST PATCH /v1/agent-sessions/{id}":                                               {core.KeyAgentsManage, core.KeyWorkspaceSettingsManage},
 	"REST PUT /v1/build-sources/{buildSourceId}/env-vars":                              {core.KeyBuildSourcesEnvSet},
 	"REST PUT /v1/build-sources/{buildSourceId}/env-vars/{envVarKey}":                  {core.KeyBuildSourcesEnvSet},
 	"REST PUT /v1/build-sources/{buildSourceId}/secret-files":                          {core.KeyBuildSourcesEnvSet},

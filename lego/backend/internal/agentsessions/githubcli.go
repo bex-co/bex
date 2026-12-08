@@ -74,14 +74,18 @@ func githubCLILocked(code, field string) error {
 // not: only a workspace admin (can_manage, bex's "Manage security profiles")
 // chooses or changes one, in either direction, as Devin's "Members without
 // the permission can't enumerate, select, or change profiles" (w10/044), and
-// nobody turns `gh` on under the workspace's mandatory off. Leaving it
-// unchanged is never refused, so a create naming none inherits and a save
-// that keeps the stored binding keeps it. The verb's own Authorize already
-// admitted the caller to workspaceID and recorded it, so the admin probe
-// records nothing.
+// nobody turns `gh` on under the workspace's mandatory off. A scoped API key
+// must additionally hold workspace.settings.manage (w34-routine/069), checked
+// ahead of workspace environment and OpenFGA reads. Leaving it unchanged is
+// never refused, so a create naming none inherits and a save that keeps the
+// stored binding keeps it. The verb's own Authorize already admitted the
+// caller to workspaceID and recorded it, so the admin probe records nothing.
 func (s *Service) refuseGitHubCLIBinding(ctx context.Context, workspaceID string, stored, binding *bool, code, field string) error {
 	if sameBinding(stored, binding) {
 		return nil
+	}
+	if err := s.RequireMissingKeyGrants(ctx, core.KeyWorkspaceSettingsManage); err != nil {
+		return err
 	}
 	if isTrue(binding) {
 		env, err := s.workspaceEnvironment(ctx, workspaceID)
@@ -163,6 +167,9 @@ func (in SessionUpdate) gitHubCLI() (named bool, binding *bool, err error) {
 // next turn. A save that keeps the stored binding is never refused and
 // writes nothing, so it cannot overwrite a concurrent change.
 func (s *Service) UpdateSession(ctx context.Context, sessionID string, in SessionUpdate) (View, error) {
+	if err := s.RequireMissingKeyGrants(ctx, core.KeyAgentsManage, core.KeyWorkspaceSettingsManage); err != nil {
+		return View{}, err
+	}
 	if err := s.AuthorizeOn(ctx, core.RelCanOperate, sessionObject(sessionID)); err != nil {
 		return View{}, err
 	}

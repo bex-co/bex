@@ -665,6 +665,11 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (View, error) {
 	if req.ResumeSessionID != "" {
 		return s.Resume(ctx, req.ResumeSessionID)
 	}
+	if req.AgentConfig.GitHubCLI != nil {
+		if err := s.RequireMissingKeyGrants(ctx, core.KeyWorkspaceSettingsManage); err != nil {
+			return View{}, err
+		}
+	}
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	// SECURITY: a new session provisions a sandbox that runs attacker-chosen tasks
 	// against repo content and may use the workspace's provider credential through
