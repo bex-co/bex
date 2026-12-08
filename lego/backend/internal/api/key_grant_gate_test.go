@@ -603,3 +603,134 @@ func TestInvitePreviewAndAcceptRefuseAPIKeysAcrossSurfaces(t *testing.T) {
 		}
 	})
 }
+
+// TestScopedKeyBlueprintPlanOnlyVsApplyPermissions pins w34-routine/052 across
+// MCP, REST, and GraphQL:
+//   - Plan-only operations (MCP create_blueprint, MCP plan_blueprint, REST
+//     POST /v1/blueprints/{id}/syncs, GQL Mutation.createPlannedBlueprint, and
+//     GQL Mutation.planBlueprintSync) require only blueprints:read_write
+//     (blueprints.manage), never the cross-resource apply actions.
+//   - Apply operations (MCP approve_blueprint/sync_blueprint/deploy, REST POST
+//     /v1/blueprints/{id}/approve, /v1/blueprints/{id}/sync, /v1/blueprints/deploy,
+//     /v1/blueprints, and GQL Mutation.approveBlueprint/syncBlueprint/createBlueprint)
+//     continue refusing a blueprints:read_write-only key with the full 8-action
+//     apply set.
+//   - A blueprints:read-only key is still refused on all plan-only operations
+//     with api_key_permission_denied requiring blueprints.manage.
+func TestScopedKeyBlueprintPlanOnlyVsApplyPermissions(t *testing.T) {
+	srv, grants := scopedKeyServer(t)
+
+	rwKey := keyOf("key-blueprints-rw")
+	grants.set(rwKey.Subject, grantOf("blueprints:read_write"))
+	readKey := keyOf("key-blueprints-read")
+	grants.set(readKey.Subject, grantOf("blueprints:read"))
+
+	const bpID = "exs-00000000000000000000"
+	const repoURL = "https://github.com/bex-co/bex"
+	wantPlanOnly := []string{string(core.KeyBlueprintsManage)}
+	wantApply := []string{
+		string(core.KeyBlueprintsManage),
+		string(core.KeyEnvGroupsManage),
+		string(core.KeyEnvGroupsValuesSet),
+		string(core.KeyKeyValueManage),
+		string(core.KeyPostgresManage),
+		string(core.KeyProjectsManage),
+		string(core.KeyServicesEnvSet),
+		string(core.KeyServicesManage),
+	}
+	slices.Sort(wantApply)
+
+	t.Run("MCP plan-only passes blueprints:read_write and refuses blueprints:read", func(t *testing.T) {
+		for _, tc := range []struct {
+			tool string
+			args map[string]any
+		}{
+			{"create_blueprint", map[string]any{"repoUrl": repoURL, "path": "render.yaml"}},
+			{"plan_blueprint", map[string]any{"blueprintId": bpID}},
+		} {
+			res := mcpCall(t, srv, rwKey, tc.tool, tc.args)
+			if txt := mcpText(res); strings.Contains(txt, core.KeyPermissionDeniedCode) {
+				t.Errorf("blueprints:read_write key refused on MCP %s: %s", tc.tool, txt)
+			}
+			resRead := mcpCall(t, srv, readKey, tc.tool, tc.args)
+			if txt := mcpText(resRead); !resRead.IsError || !strings.Contains(txt, core.KeyPermissionDeniedCode) ||
+				!strings.Contains(txt, core.KeyActionName(core.KeyBlueprintsManage)) ||
+				strings.Contains(txt, core.KeyActionName(core.KeyServicesManage)) {
+				t.Errorf("blueprints:read key on MCP %s = isError=%v %q, want %s naming only %q",
+					tc.tool, resRead.IsError, txt, core.KeyPermissionDeniedCode, core.KeyActionName(core.KeyBlueprintsManage))
+			}
+		}
+	})
+
+	t.Run("MCP apply ops refuse blueprints:read_write", func(t *testing.T) {
+		for _, tc := range []struct {
+			tool string
+			args map[string]any
+		}{
+			{"approve_blueprint", map[string]any{"blueprintId": bpID}},
+			{"sync_blueprint", map[string]any{"id": bpID}},
+			{"deploy", map[string]any{"repo": repoURL, "bexYaml": "services: []"}},
+		} {
+			res := mcpCall(t, srv, rwKey, tc.tool, tc.args)
+			if txt := mcpText(res); !res.IsError || !strings.Contains(txt, core.KeyPermissionDeniedCode) ||
+				!strings.Contains(txt, core.KeyActionName(core.KeyServicesManage)) {
+				t.Errorf("blueprints:read_write key on MCP %s = isError=%v %q, want %s naming %q",
+					tc.tool, res.IsError, txt, core.KeyPermissionDeniedCode, core.KeyActionName(core.KeyServicesManage))
+			}
+		}
+	})
+
+	t.Run("REST plan-only passes blueprints:read_write and refuses blueprints:read", func(t *testing.T) {
+		status, body := restAs(t, srv, rwKey, http.MethodPost, "/v1/blueprints/"+bpID+"/syncs", `{}`)
+		if grantRefused(status, body) {
+			t.Errorf("blueprints:read_write key refused on REST POST /v1/blueprints/{id}/syncs: %d %v", status, body)
+		}
+		statusRead, bodyRead := restAs(t, srv, readKey, http.MethodPost, "/v1/blueprints/"+bpID+"/syncs", `{}`)
+		if !grantRefused(statusRead, bodyRead) || !slices.Equal(restRequiredGrants(bodyRead), wantPlanOnly) {
+			t.Errorf("blueprints:read key on REST POST /v1/blueprints/{id}/syncs = %d %v (required=%v), want 403 %s %v",
+				statusRead, bodyRead, restRequiredGrants(bodyRead), core.KeyPermissionDeniedCode, wantPlanOnly)
+		}
+	})
+
+	t.Run("REST apply ops refuse blueprints:read_write", func(t *testing.T) {
+		for _, tc := range []struct{ path, body string }{
+			{"/v1/blueprints/" + bpID + "/approve", `{}`},
+			{"/v1/blueprints/" + bpID + "/sync", `{}`},
+			{"/v1/blueprints/deploy", `{"repo":"` + repoURL + `","bexYaml":"services: []"}`},
+			{"/v1/blueprints", `{"repo":"` + repoURL + `"}`},
+		} {
+			status, body := restAs(t, srv, rwKey, http.MethodPost, tc.path, tc.body)
+			if !grantRefused(status, body) || !slices.Equal(restRequiredGrants(body), wantApply) {
+				t.Errorf("blueprints:read_write key on REST POST %s = %d %v (required=%v), want 403 %s %v",
+					tc.path, status, body, restRequiredGrants(body), core.KeyPermissionDeniedCode, wantApply)
+			}
+		}
+	})
+
+	t.Run("GraphQL plan-only vs apply parity", func(t *testing.T) {
+		for _, tc := range []struct{ name, doc string }{
+			{"createPlannedBlueprint", `mutation { createPlannedBlueprint(name: "demo", repo: "` + repoURL + `") { planningOutcome } }`},
+			{"planBlueprintSync", `mutation { planBlueprintSync(id: "` + bpID + `") { planningOutcome } }`},
+		} {
+			if out := graphqlDo(t, srv, rwKey, tc.doc); graphqlCode(out) == core.KeyPermissionDeniedCode {
+				t.Errorf("blueprints:read_write key refused on GQL %s: %v", tc.name, out)
+			}
+			outRead := graphqlDo(t, srv, readKey, tc.doc)
+			if graphqlCode(outRead) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(outRead), wantPlanOnly) {
+				t.Errorf("blueprints:read key on GQL %s = %v (required=%v), want %s %v",
+					tc.name, outRead, graphqlRequiredGrants(outRead), core.KeyPermissionDeniedCode, wantPlanOnly)
+			}
+		}
+		for _, tc := range []struct{ name, doc string }{
+			{"approveBlueprint", `mutation { approveBlueprint(id: "` + bpID + `") { id } }`},
+			{"syncBlueprint", `mutation { syncBlueprint(id: "` + bpID + `") { blueprint { id } } }`},
+			{"createBlueprint", `mutation { createBlueprint(repo: "` + repoURL + `") { id } }`},
+		} {
+			out := graphqlDo(t, srv, rwKey, tc.doc)
+			if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), wantApply) {
+				t.Errorf("blueprints:read_write key on GQL %s = %v (required=%v), want %s %v",
+					tc.name, out, graphqlRequiredGrants(out), core.KeyPermissionDeniedCode, wantApply)
+			}
+		}
+	})
+}

@@ -95,12 +95,16 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 //
 // Blueprint apply operations (REST POST /v1/blueprints{,/deploy,/{id}/sync,/{id}/approve},
 // GQL Mutation.createBlueprint/syncBlueprint/approveBlueprint, and MCP
-// deploy/create_blueprint/sync_blueprint/approve_blueprint) keep the eight
+// deploy/sync_blueprint/approve_blueprint) keep the eight
 // non-build-source grants here so existing scoped keys applying service-only
 // Blueprints keep working; when a manifest declares or links buildSources,
 // apps.Service.requireBlueprintBuildSourceKeyGrants enforces
 // core.KeyBuildSourcesManage and (when build-source env vars or secret files
 // are declared) core.KeyBuildSourcesEnvSet before the first write (w36/m837).
+// Plan-only operations (MCP create_blueprint/plan_blueprint, REST POST
+// /v1/blueprints/{id}/syncs, and GQL Mutation.createPlannedBlueprint/planBlueprintSync)
+// mutate no managed resources and require only core.KeyBlueprintsManage
+// (w34-routine/052).
 //
 // A key whose grant is All skips this table entirely; for any other key an
 // operation missing from it is refused (I7).
@@ -595,7 +599,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP create_api_key":                                                    {core.KeyNoGrant},
 	"MCP create_billing_checkout_session":                                   {core.KeyWorkspaceSettingsManage},
 	"MCP create_billing_portal_session":                                     {core.KeyWorkspaceSettingsManage},
-	"MCP create_blueprint":                                                  {core.KeyBlueprintsManage, core.KeyServicesManage, core.KeyServicesEnvSet, core.KeyPostgresManage, core.KeyKeyValueManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValuesSet, core.KeyProjectsManage},
+	"MCP create_blueprint":                                                  {core.KeyBlueprintsManage},
 	"MCP create_build_source":                                               {core.KeyBuildSourcesManage},
 	"MCP create_cron_job":                                                   {core.KeyServicesManage},
 	"MCP create_env_group":                                                  {core.KeyEnvGroupsManage},
@@ -1164,7 +1168,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST POST /v1/blueprints/validate":                                                {core.KeyBlueprintsView},
 	"REST POST /v1/blueprints/{id}/approve":                                            {core.KeyBlueprintsManage, core.KeyServicesManage, core.KeyServicesEnvSet, core.KeyPostgresManage, core.KeyKeyValueManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValuesSet, core.KeyProjectsManage},
 	"REST POST /v1/blueprints/{id}/sync":                                               {core.KeyBlueprintsManage, core.KeyServicesManage, core.KeyServicesEnvSet, core.KeyPostgresManage, core.KeyKeyValueManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValuesSet, core.KeyProjectsManage},
-	"REST POST /v1/blueprints/{id}/syncs":                                              {core.KeyBlueprintsManage, core.KeyServicesManage, core.KeyServicesEnvSet, core.KeyPostgresManage, core.KeyKeyValueManage, core.KeyEnvGroupsManage, core.KeyEnvGroupsValuesSet, core.KeyProjectsManage},
+	"REST POST /v1/blueprints/{id}/syncs":                                              {core.KeyBlueprintsManage},
 	"REST POST /v1/build-sources":                                                      {core.KeyBuildSourcesManage},
 	"REST POST /v1/build-sources/{buildSourceId}/builds":                               {core.KeyBuildSourcesBuild},
 	"REST POST /v1/build-sources/{buildSourceId}/env-groups/{envGroupId}":              {core.KeyBuildSourcesManage, core.KeyEnvGroupsManage},
