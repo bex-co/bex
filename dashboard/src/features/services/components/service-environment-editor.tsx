@@ -102,7 +102,7 @@ import {
 } from "@/features/services/hooks/use-compact-env-lists";
 import { classifySecretStoreError } from "@/features/services/lib/secret-store";
 import {
-  MAX_SECRET_FILE_BYTES,
+  MAX_SECRET_FILE_READ_BYTES,
   NO_ENVIRONMENT_EDIT,
   admitUploadedFiles,
   type SkippedUpload,
@@ -1042,11 +1042,12 @@ export function EnvironmentEditor({
     const decoded: SecretFileDraftRow[] = [];
     const skipped: SkippedUpload[] = [];
     for (const file of Array.from(selected)) {
-      // Render's Upload files takes the file's name as it is: a name that
-      // breaks the rule becomes a row the rule marks, renamed in place before
-      // Save (w4/792; w4/628 skipped it).
+      // Render's Upload files takes the file as it is: a name that breaks the
+      // rule, or contents past the 1 MiB limit, become a row the rules mark,
+      // fixed before Save (w4/792, w4/800; w4/628 skipped both). Only a file
+      // too large to read into memory is left out.
       const name = file.name;
-      if (file.size > MAX_SECRET_FILE_BYTES) {
+      if (file.size > MAX_SECRET_FILE_READ_BYTES) {
         skipped.push({ fileName: name, reason: "size" });
         continue;
       }

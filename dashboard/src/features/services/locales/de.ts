@@ -7036,7 +7036,7 @@ const deServices: Record<string, TranslationEntry> = {
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
   "services.secretFileSkippedSize": {
-    message: "sie ist größer als 1 MiB.",
+    message: "sie ist größer als 10 MiB.",
     description: "Secret-file upload: why a file was skipped — its size",
   },
   "services.secretFileSkippedEncoding": {

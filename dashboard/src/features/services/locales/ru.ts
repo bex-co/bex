@@ -7065,7 +7065,7 @@ const ruServices: Record<string, TranslationEntry> = {
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
   "services.secretFileSkippedSize": {
-    message: "размер превышает 1 МиБ.",
+    message: "размер превышает 10 МиБ.",
     description: "Secret-file upload: why a file was skipped — its size",
   },
   "services.secretFileSkippedEncoding": {

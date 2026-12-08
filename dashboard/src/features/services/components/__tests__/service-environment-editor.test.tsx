@@ -1871,7 +1871,7 @@ describe("ServiceEnvironmentEditor skipped uploads (w4/628)", () => {
         files: [
           file("plain.txt", text("ok")),
           file("my key.pem", text("key")),
-          file("big.txt", text("x"), 1_100_000),
+          file("big.txt", text("x"), 10 * 1024 * 1024 + 1),
           file("bin.p12", [0x30, 0x82, 0xff, 0xfe]),
           file("plain.txt", text("again")),
         ],
@@ -1886,7 +1886,7 @@ describe("ServiceEnvironmentEditor skipped uploads (w4/628)", () => {
     expect(screen.getByDisplayValue("my key.pem")).toBeInTheDocument();
     const notice = screen.getByText(/files were skipped/).parentElement!;
     expect(notice).toHaveTextContent("2 files were skipped:");
-    expect(notice).toHaveTextContent("big.txt: it is larger than 1 MiB.");
+    expect(notice).toHaveTextContent("big.txt: it is larger than 10 MiB.");
     expect(notice).toHaveTextContent("bin.p12: it is not UTF-8 text.");
     expect(notice).not.toHaveTextContent("plain.txt");
     expect(notice).not.toHaveTextContent("my key.pem");
@@ -1896,18 +1896,63 @@ describe("ServiceEnvironmentEditor skipped uploads (w4/628)", () => {
   });
 });
 
+// A text file whose read resolves at once with its UTF-8 bytes.
+function textFile(name: string, text: string) {
+  const file = new File([text], name, { type: "text/plain" });
+  Object.defineProperty(file, "arrayBuffer", {
+    value: () =>
+      Promise.resolve(new TextEncoder().encode(text).buffer as ArrayBuffer),
+  });
+  return file;
+}
+
+// w4/800: Render's Upload files adds a file of any size and leaves the limit to
+// the save, so a file over 1 MiB becomes a row the limit rule marks; the
+// upload used to skip it with the notice.
+describe("ServiceEnvironmentEditor upload of a file over the 1 MiB limit (w4/800)", () => {
+  it("adds it beside a small file, marks it with the limit message and saves once it is removed", async () => {
+    const user = userEvent.setup();
+    const { container } = renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const large = textFile("large.txt", "x".repeat(1_100_000));
+    expect(large.size).toBe(1_100_000);
+    fireEvent.change(
+      container.querySelector<HTMLInputElement>(
+        'input[type="file"][multiple]',
+      )!,
+      { target: { files: [large, textFile("small.txt", "small")] } },
+    );
+
+    const big = await screen.findByDisplayValue("large.txt");
+    expect(big).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByDisplayValue("small.txt")).toBeInTheDocument();
+    // The limit rule marks every file the save would write while the set is
+    // over 1 MiB, as it does for typed contents.
+    const limit =
+      "Secret files are limited to 500 per service or group, and their combined size to 1 MiB.";
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([limit, limit]);
+    expect(screen.queryByText(/skipped/)).not.toBeInTheDocument();
+    const saveButton = screen.getByRole("button", { name: "Save and deploy" });
+    expect(saveButton).toBeDisabled();
+
+    await user.click(
+      screen.getByRole("button", { name: "Delete secret file large.txt" }),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(saveButton).toBeEnabled();
+    await user.click(saveButton);
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][1].secretFiles).toEqual([
+      { name: "small.txt", content: "small" },
+    ]);
+  });
+});
+
 // w4/792: Render's Upload files adds a file whose name breaks the file-name
 // rule and lets the rule mark it, so it is renamed in place; w4/628 skipped it.
 describe("ServiceEnvironmentEditor upload of a name the rule refuses (w4/792)", () => {
-  const textFile = (name: string, text: string) => {
-    const file = new File([text], name, { type: "text/plain" });
-    Object.defineProperty(file, "arrayBuffer", {
-      value: () =>
-        Promise.resolve(new TextEncoder().encode(text).buffer as ArrayBuffer),
-    });
-    return file;
-  };
-
   it("adds it beside a valid file, marks it with Render's message and saves once renamed", async () => {
     const user = userEvent.setup();
     const { container } = renderEditor();

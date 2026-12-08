@@ -6942,7 +6942,7 @@ const jaServices: Record<string, TranslationEntry> = {
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
   "services.secretFileSkippedSize": {
-    message: "1 MiB を超えています。",
+    message: "10 MiB を超えています。",
     description: "Secret-file upload: why a file was skipped — its size",
   },
   "services.secretFileSkippedEncoding": {

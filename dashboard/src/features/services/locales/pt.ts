@@ -7051,7 +7051,7 @@ const ptServices: Record<string, TranslationEntry> = {
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
   "services.secretFileSkippedSize": {
-    message: "ele é maior que 1 MiB.",
+    message: "ele é maior que 10 MiB.",
     description: "Secret-file upload: why a file was skipped — its size",
   },
   "services.secretFileSkippedEncoding": {

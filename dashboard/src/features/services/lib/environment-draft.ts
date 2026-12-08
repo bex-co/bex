@@ -67,10 +67,12 @@ export const MAX_ENVIRONMENT_MAP_BYTES = 512 * 1024;
 export const MAX_SECRET_FILES_TOTAL_BYTES = 1024 * 1024;
 
 /**
- * The upload path's read guard: a file this large is never read into memory.
- * One file can be no larger than the whole set's limit.
+ * The upload path's read guard: a file larger than this is never read into
+ * memory and is left out with the skipped-files notice. A smaller one over the
+ * 1 MiB limit is added as a row the limit rule marks, as Render's Upload files
+ * adds a file of any size and leaves it to the save (w4/800).
  */
-export const MAX_SECRET_FILE_BYTES = MAX_SECRET_FILES_TOTAL_BYTES;
+export const MAX_SECRET_FILE_READ_BYTES = 10 * 1024 * 1024;
 
 export interface EnvDraftRow {
   id: string;
@@ -636,10 +638,10 @@ export function environmentDraftPatch(
  * ends, so work begun in an earlier edit can tell it no longer applies.
  */
 /**
- * Why an upload left a selected file out (w4/628): a file over the 1 MiB
- * limit, or content that is not UTF-8 text (a NUL byte included). A name the
- * rules refuse is no reason: as on Render, the file is added and its row
- * marked (w4/792).
+ * Why an upload left a selected file out (w4/628): a file over the read guard
+ * (MAX_SECRET_FILE_READ_BYTES), or content that is not UTF-8 text (a NUL byte
+ * included). A name the rules refuse, or a file over the 1 MiB limit, is no
+ * reason: as on Render, the file is added and its row marked (w4/792, w4/800).
  */
 export type UploadSkipReason = "size" | "encoding";
 
