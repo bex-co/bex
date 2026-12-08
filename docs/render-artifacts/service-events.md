@@ -85,6 +85,8 @@ The 2026-07-18 capture above covered the 31 labels of one supplied dashboard fil
 | Build ended | `build_ended` | same, once the deploy leaves the build phase | `details.status` = `succeeded`\|`failed`\|`canceled` |
 | Pre-deploy started | `pre_deploy_started` | reconciler observing `App.status.preDeploy` (w1/m33), start stamp | deploy id |
 | Pre-deploy ended | `pre_deploy_ended` | same, terminal state | `details.status` = `succeeded`\|`failed` (in addition to `preDeployStatus` still on `deploy_ended`) |
+| Initial deploy hook started | `initial_deploy_hook_started` | reconciler observing `App.status.initialDeployHook` (w33/m435, w33/m750), start stamp | `details.deployId` |
+| Initial deploy hook ended | `initial_deploy_hook_ended` | same, terminal state | `details.deployId` (REST/MCP); GraphQL `details.status` = `succeeded`\|`failed` |
 | Job run ended | `job_run_ended` | `internal/jobs` syncing a one-off job to a finished state | `details.status` = `succeeded`\|`failed` (alongside the existing `job_started`/`job_canceled`) |
 | Branch deleted | `branch_deleted` | the GitHub webhook's branch-delete signal (`push` with `deleted:true`, or the `delete` event) — auto-deploy is disabled | deleted branch in `branchFrom` |
 
@@ -151,7 +153,7 @@ Render "periodically checks image availability for active services. If an image 
 
 ### Still non-goals (honest, not faked)
 
-No durable bex source exists for these, so they are omitted rather than invented: provider `maintenance_started`/`maintenance_ended`, `initial_deploy_hook_started`/`_ended` (preview-only), and every preview-environment/workflow event (rejected product anti-goals). The tenant-facing `maintenance_mode_*` toggle remains the one maintenance concept bex does record. (`artifact_source_changed` and `artifact_fetch_failed` moved to the Build-source events section above in `w4/m510` once Build Sources shipped in `w2/m254`.)
+No durable bex source exists for these, so they are omitted rather than invented: provider `maintenance_started`/`maintenance_ended` and every preview-environment/workflow event (rejected product anti-goals). The tenant-facing `maintenance_mode_*` toggle remains the one maintenance concept bex does record. (`artifact_source_changed` and `artifact_fetch_failed` moved to the Build-source events section above in `w4/m510` once Build Sources shipped in `w2/m254`; `initial_deploy_hook_started` and `initial_deploy_hook_ended` moved to Deploy-lifecycle events in `w33/m750` once `w33/m435` wired `App.status.initialDeployHook`.)
 
 ## Verification
 

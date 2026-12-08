@@ -5891,6 +5891,14 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Команда перед деплоем завершена",
     description: "Service activity type: pre-deploy command finished",
   },
+  "services.eventsTypeInitialDeployHookStarted": {
+    message: "Хук первого деплоя запущен",
+    description: "Service activity type: initial deploy hook started",
+  },
+  "services.eventsTypeInitialDeployHookEnded": {
+    message: "Хук первого деплоя завершён",
+    description: "Service activity type: initial deploy hook finished",
+  },
   "services.eventsTypeBranchDeleted": {
     message: "Ветка удалена",
     description: "Service activity type: tracked Git branch deleted",

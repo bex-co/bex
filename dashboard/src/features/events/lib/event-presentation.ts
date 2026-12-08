@@ -31,7 +31,8 @@ export function eventIconClass(
     type === "deploy_started" ||
     type === "zero_downtime_redeploy_started" ||
     type === "build_started" ||
-    type === "pre_deploy_started"
+    type === "pre_deploy_started" ||
+    type === "initial_deploy_hook_started"
   ) {
     // Under way, not yet a success: the foreground, not green.
     return "bg-muted text-foreground";

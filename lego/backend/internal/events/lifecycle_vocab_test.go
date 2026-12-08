@@ -87,6 +87,7 @@ func TestLifecycleTypesInVocabulary(t *testing.T) {
 	for _, ft := range []string{
 		TypeBuildStarted, TypeBuildEnded,
 		TypePreDeployStarted, TypePreDeployEnded,
+		TypeInitialDeployHookStarted, TypeInitialDeployHookEnded,
 		TypeJobRunEnded, TypeBranchDeleted,
 	} {
 		if !slices.Contains(allFactTypes, ft) {

@@ -1908,7 +1908,7 @@ describe("ServiceEventsPage — Render's ?et= syncs with the filter (w3/m707, w3
   it("shows everything for a link naming no type bex has", async () => {
     mockUseQuery.mockReturnValue(feed);
     renderAt(
-      "/services/app/events?et=MaintenanceStarted,InitialDeployHookEnded",
+      "/services/app/events?et=MaintenanceStarted,MaintenanceEnded",
     );
 
     expect(await screen.findByText("3 events")).toBeInTheDocument();

@@ -252,7 +252,7 @@ func TestResyncClosesADeployWhileTheStatusWatchIsDown(t *testing.T) {
 // to it alone records nothing.
 func TestStatusFingerprintNamesEveryStatusField(t *testing.T) {
 	fingerprinted := map[string]bool{
-		"Phase": true, "Conditions": true, "BuildRun": true, "BuildHold": true, "PreDeploy": true,
+		"Phase": true, "Conditions": true, "BuildRun": true, "BuildHold": true, "PreDeploy": true, "InitialDeployHook": true,
 		"ReleaseStart": true, "ReleaseGeneration": true, "ActiveRevision": true, "RolloutFailure": true, "ReleaseRollout": true, "CloneLines": true,
 		"InstanceExits": true, "Runs": true, "Autoscaling": true, "PlatformRedeploy": true, "ManualRunHandledAt": true, "CancelRunRecorded": true, "CancelRunsRecorded": true,
 	}
@@ -275,7 +275,6 @@ func TestStatusFingerprintNamesEveryStatusField(t *testing.T) {
 		"URLs":                       "read by service views, not recorded",
 		"Disk":                       "disk facts come from the disk verbs and the usage sampler",
 		"InitialDeployHookCompleted": "operator bookkeeping",
-		"InitialDeployHook":          "the hook runs after a deploy is live and changes no deploy row; read by deploy views and the log's progress lines",
 		"ProtectedImageTag":          "operator bookkeeping",
 		"StoredImages":               "operator bookkeeping",
 		"ArtifactFingerprint":        "operator bookkeeping",
@@ -358,6 +357,9 @@ func TestStatusFingerprintIgnoresWhatRecordsNothing(t *testing.T) {
 		"a condition reason": func(s *appv1alpha1.AppStatus) { s.Conditions[0].Reason = "BuildFailed" },
 		"a build record": func(s *appv1alpha1.AppStatus) {
 			s.BuildRun = &appv1alpha1.BuildRunStatus{Generation: 4, StartedAt: "2026-11-13T01:48:30Z"}
+		},
+		"an initial deploy hook": func(s *appv1alpha1.AppStatus) {
+			s.InitialDeployHook = &appv1alpha1.PreDeployStatus{Generation: 4, Status: appv1alpha1.PreDeployRunning, StartedAt: "2026-11-13T01:49:00Z"}
 		},
 		"a release start": func(s *appv1alpha1.AppStatus) {
 			s.ReleaseStart = &appv1alpha1.ReleaseStart{Generation: 4, StartedAt: "2026-11-13T01:48:30Z"}

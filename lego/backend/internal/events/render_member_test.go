@@ -62,6 +62,11 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeBuildEnded, DeployID: "dep-1", FactStatus: store.EventStatusSucceeded}, missing: []string{"status"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypePreDeployStarted, DeployID: "dep-1"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypePreDeployEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed}, missing: []string{"status"}},
+		// w33/m750: Initial Deploy Hook Started/Ended carry Render's required
+		// details.deployId with zero missing or extra fields.
+		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeInitialDeployHookStarted, DeployID: "dep-1"}},
+		{row: store.ServiceEventRow{Key: "hook:ok", Source: store.EventSourceFact, FactType: TypeInitialDeployHookEnded, DeployID: "dep-1", FactStatus: store.EventStatusSucceeded}},
+		{row: store.ServiceEventRow{Key: "hook:fail", Source: store.EventSourceFact, FactType: TypeInitialDeployHookEnded, DeployID: "dep-1", FactStatus: store.EventStatusFailed}},
 		{row: store.ServiceEventRow{Key: "job:job-0123456789abcdefghij:run_ended", Source: store.EventSourceFact, FactType: TypeJobRunEnded, FactStatus: store.EventStatusSucceeded}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeCronJobRunStarted, FactRunID: "crn-0123456789abcdefghij"}},
 		{row: store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeCronJobRunEnded, FactRunID: "crn-0123456789abcdefghij", FactStatus: store.EventStatusFailed, ReasonCode: store.EventReasonEvicted}},

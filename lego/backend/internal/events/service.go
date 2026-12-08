@@ -124,6 +124,11 @@ limitations under the License.
 //	                                       (w1/m33); the ended details.status is
 //	                                       succeeded|failed (in addition to the
 //	                                       preDeployStatus still on deploy_ended)
+//	initial_deploy_hook_started /          reconciler observing
+//	initial_deploy_hook_ended              status.initialDeployHook (w33/m435,
+//	                                       w33/m750); details.deployId names the
+//	                                       deploy and GraphQL details.status is
+//	                                       succeeded|failed on ended
 //	cron_job_run_started /                 the reconciler observing status.runs
 //	cron_job_run_ended                     (w4/m118) — every run, scheduled or
 //	                                       manually triggered, from the same
@@ -237,6 +242,8 @@ const (
 	TypeBuildEnded                 = "build_ended"
 	TypePreDeployStarted           = "pre_deploy_started"
 	TypePreDeployEnded             = "pre_deploy_ended"
+	TypeInitialDeployHookStarted   = "initial_deploy_hook_started"
+	TypeInitialDeployHookEnded     = "initial_deploy_hook_ended"
 	TypeJobRunEnded                = "job_run_ended"
 	TypePostgresCreated            = eventvocab.TypePostgresCreated
 	TypePostgresRestarted          = eventvocab.TypePostgresRestarted
@@ -546,6 +553,8 @@ var (
 		TypeBuildEnded,
 		TypePreDeployStarted,
 		TypePreDeployEnded,
+		TypeInitialDeployHookStarted,
+		TypeInitialDeployHookEnded,
 		TypeJobRunEnded,
 		// The reconciler records a fact for EVERY cron run, scheduled or
 		// manual (recordCronRunFacts, store/reconciler.go). Without these two

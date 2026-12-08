@@ -158,8 +158,8 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"failureReasonTemplate": gqlutil.DeployReasonField(func(d Details) string { return d.FailureReason }),
 		"stallReasonTemplate":   gqlutil.DeployReasonField(func(d Details) string { return d.StallReason }),
 		"cancelReasonTemplate":  gqlutil.DeployReasonField(func(d Details) string { return d.CancelReason }),
-		// status is a lifecycle-step event's terminal outcome (w7/m66):
-		// build_ended / pre_deploy_ended / job_run_ended → succeeded|failed|canceled.
+		// status is a lifecycle-step event's terminal outcome (w7/m66, w33/m750):
+		// build_ended / pre_deploy_ended / initial_deploy_hook_ended / job_run_ended → succeeded|failed|canceled.
 		"status": gqlutil.StrField(func(d Details) any { return d.Status }),
 		// Deploy enrichment for dashboard Events view (w1/m47): image, commit info, timing
 		"image":           gqlutil.StrField(func(d Details) any { return d.Image }),

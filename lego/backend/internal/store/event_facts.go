@@ -64,13 +64,15 @@ const (
 	// beats Render shows as distinct timeline entries. The *_ended kinds carry a
 	// closed Status (succeeded|failed|canceled); the operator observes them
 	// through the same control-plane reconciler path image_pull_failed rides.
-	EventFactBuildStarted     ServiceEventFactType = "build_started"
-	EventFactBuildEnded       ServiceEventFactType = "build_ended"
-	EventFactPreDeployStarted ServiceEventFactType = "pre_deploy_started"
-	EventFactPreDeployEnded   ServiceEventFactType = "pre_deploy_ended"
-	EventFactJobRunEnded      ServiceEventFactType = "job_run_ended"
-	EventFactCronRunStarted   ServiceEventFactType = "cron_job_run_started"
-	EventFactCronRunEnded     ServiceEventFactType = "cron_job_run_ended"
+	EventFactBuildStarted             ServiceEventFactType = "build_started"
+	EventFactBuildEnded               ServiceEventFactType = "build_ended"
+	EventFactPreDeployStarted         ServiceEventFactType = "pre_deploy_started"
+	EventFactPreDeployEnded           ServiceEventFactType = "pre_deploy_ended"
+	EventFactInitialDeployHookStarted ServiceEventFactType = "initial_deploy_hook_started"
+	EventFactInitialDeployHookEnded   ServiceEventFactType = "initial_deploy_hook_ended"
+	EventFactJobRunEnded              ServiceEventFactType = "job_run_ended"
+	EventFactCronRunStarted           ServiceEventFactType = "cron_job_run_started"
+	EventFactCronRunEnded             ServiceEventFactType = "cron_job_run_ended"
 	// EventFactPipelineMinutesExhausted is a deploy whose build the operator
 	// refused because the workspace has used its plan's pipeline minutes and
 	// cannot buy more (w9/m345): Render's pipeline_minutes_exhausted, one per
@@ -111,6 +113,8 @@ var serviceEventFactTypes = map[ServiceEventFactType]bool{
 	EventFactBuildEnded:                  true,
 	EventFactPreDeployStarted:            true,
 	EventFactPreDeployEnded:              true,
+	EventFactInitialDeployHookStarted:    true,
+	EventFactInitialDeployHookEnded:      true,
 	EventFactJobRunEnded:                 true,
 	EventFactCronRunStarted:              true,
 	EventFactCronRunEnded:                true,
@@ -265,8 +269,9 @@ type ServiceEventFact struct {
 	CommitID   string
 	CommitURL  string
 	// Status is the terminal outcome of a lifecycle-step fact (build_ended,
-	// pre_deploy_ended, job_run_ended): one of EventStatus* or "" for the
-	// started/observed kinds that have no outcome. Closed set (w7/m66).
+	// pre_deploy_ended, initial_deploy_hook_ended, job_run_ended): one of
+	// EventStatus* or "" for the started/observed kinds that have no outcome.
+	// Closed set (w7/m66, w33/m750).
 	Status string
 	// ExitCode is a cron_job_run_ended detail (w4/m114): a failed run's
 	// container exit status (with ReasonCode non_zero_exit or oom_killed).
@@ -309,6 +314,7 @@ func validateServiceEventFact(f ServiceEventFact) error {
 		return fmt.Errorf("invalid service event status %q", f.Status)
 	}
 	terminal := f.Type == EventFactBuildEnded || f.Type == EventFactPreDeployEnded ||
+		f.Type == EventFactInitialDeployHookEnded ||
 		f.Type == EventFactJobRunEnded || f.Type == EventFactCronRunEnded
 	if terminal && f.Status == "" {
 		return fmt.Errorf("terminal service event fact %q requires status", f.Type)

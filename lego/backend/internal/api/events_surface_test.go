@@ -32,6 +32,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/events"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/backend/internal/webhooks"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -1228,5 +1229,116 @@ func TestImageUnavailableSurfaceParity(t *testing.T) {
 	}
 	if one := callGetServiceEvent(t, srv, rest[0].Event.ID); fmt.Sprint(one.Details) != fmt.Sprint(details) {
 		t.Errorf("MCP get_service_event = %+v, want %+v", one.Details, details)
+	}
+}
+
+// TestInitialDeployHookEventsSurfaceParity pins w33/m750: REST list-events and
+// retrieve-event, GraphQL serviceEvents and serviceEvent, and MCP list_events
+// and get_service_event all project initial_deploy_hook_started and
+// initial_deploy_hook_ended with Render's required details.deployId (and zero
+// extra REST/MCP keys), while webhooks.EventTypes continues to exclude both.
+func TestInitialDeployHookEventsSurfaceParity(t *testing.T) {
+	startedAt := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	endedAt := startedAt.Add(15 * time.Second)
+	const deployID = "dep-0123456789abcdefghij"
+
+	fake := &fakeEventStore{rows: []store.ServiceEventRow{
+		{
+			Key: "fact:deploy:" + deployID + ":initial_deploy_hook_ended", At: endedAt,
+			Source: store.EventSourceFact, FactType: string(store.EventFactInitialDeployHookEnded),
+			DeployID: deployID, FactStatus: store.EventStatusSucceeded,
+		},
+		{
+			Key: "fact:deploy:" + deployID + ":initial_deploy_hook_started", At: startedAt,
+			Source: store.EventSourceFact, FactType: string(store.EventFactInitialDeployHookStarted),
+			DeployID: deployID,
+		},
+	}}
+	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
+	h, srv := serverWith(t, base, Deps{EventStore: fake})
+
+	// --- REST list-events & retrieve-event ------------------------------------
+	res := do(t, h, "GET", "/v1/services/web/events?type=initial_deploy_hook_started,initial_deploy_hook_ended&startTime=2026-12-01T00:00:00Z", testToken, "")
+	var rest []restEvent
+	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &rest) != nil || len(rest) != 2 {
+		t.Fatalf("REST list: %d %s", res.Code, res.Body.String())
+	}
+	wantTypes := []string{events.TypeInitialDeployHookEnded, events.TypeInitialDeployHookStarted}
+	wantTimes := []string{endedAt.Format(time.RFC3339), startedAt.Format(time.RFC3339)}
+	for i, wantType := range wantTypes {
+		ev := rest[i].Event
+		if ev.Type != wantType || ev.Timestamp != wantTimes[i] || ev.ServiceID != "srv-1" {
+			t.Errorf("REST[%d] = %+v, want type=%s ts=%s serviceId=srv-1", i, ev, wantType, wantTimes[i])
+		}
+		if len(ev.Details) != 1 || ev.Details["deployId"] != deployID {
+			t.Errorf("REST[%d] details = %+v, want strictly {deployId:%q}", i, ev.Details, deployID)
+		}
+		got := do(t, h, "GET", "/v1/events/"+ev.ID, testToken, "")
+		var one wireEvent
+		if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &one) != nil {
+			t.Fatalf("REST retrieve[%d]: %d %s", i, got.Code, got.Body.String())
+		}
+		if one.ID != ev.ID || one.Type != ev.Type || one.Timestamp != ev.Timestamp || one.ServiceID != ev.ServiceID || len(one.Details) != 1 || one.Details["deployId"] != deployID {
+			t.Errorf("REST retrieve[%d] = %+v, want %+v", i, one, ev)
+		}
+	}
+
+	// --- GraphQL serviceEvents & serviceEvent ---------------------------------
+	gqlList := gql(t, h, `{ serviceEvents(serviceId: "web", type: "initial_deploy_hook_started,initial_deploy_hook_ended", startTime: "2026-12-01T00:00:00Z") { id type timestamp serviceId details { deployId status } } }`)["serviceEvents"].([]any)
+	if len(gqlList) != 2 {
+		t.Fatalf("GraphQL list = %d, want 2", len(gqlList))
+	}
+	wantStatuses := []any{store.EventStatusSucceeded, ""}
+	for i, raw := range gqlList {
+		item := raw.(map[string]any)
+		det := item["details"].(map[string]any)
+		if item["id"] != rest[i].Event.ID || item["type"] != rest[i].Event.Type || item["timestamp"] != rest[i].Event.Timestamp || item["serviceId"] != rest[i].Event.ServiceID {
+			t.Errorf("GraphQL list[%d] = %+v, want match REST %+v", i, item, rest[i].Event)
+		}
+		if det["deployId"] != deployID || (det["status"] != wantStatuses[i] && !(wantStatuses[i] == "" && det["status"] == nil)) {
+			t.Errorf("GraphQL list[%d] details = %+v, want deployId=%q status=%v", i, det, deployID, wantStatuses[i])
+		}
+		gqlOne := gql(t, h, fmt.Sprintf(`{ serviceEvent(id: %q) { id type timestamp serviceId details { deployId status } } }`, rest[i].Event.ID))["serviceEvent"].(map[string]any)
+		gqlOneDet := gqlOne["details"].(map[string]any)
+		if gqlOne["id"] != rest[i].Event.ID || gqlOne["type"] != rest[i].Event.Type || gqlOneDet["deployId"] != deployID {
+			t.Errorf("GraphQL serviceEvent[%d] = %+v, want match REST %+v", i, gqlOne, rest[i].Event)
+		}
+	}
+
+	// --- MCP list_events & get_service_event ----------------------------------
+	mcpRes, err := mcpSessionAs(t, srv, "user-x").CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "list_events",
+		Arguments: map[string]any{
+			"serviceId":  "web",
+			"eventTypes": []string{events.TypeInitialDeployHookStarted, events.TypeInitialDeployHookEnded},
+			"startTime":  "2026-12-01T00:00:00Z",
+		},
+	})
+	if err != nil || mcpRes.IsError || len(mcpRes.Content) == 0 {
+		t.Fatalf("MCP list_events: res=%+v err=%v", mcpRes, err)
+	}
+	arrayPart, _, _ := strings.Cut(mcpRes.Content[0].(*mcp.TextContent).Text, "\n\n")
+	var mcpList []wireEvent
+	if err := json.Unmarshal([]byte(arrayPart), &mcpList); err != nil || len(mcpList) != 2 {
+		t.Fatalf("decode MCP list_events %q: %v", arrayPart, err)
+	}
+	for i := range rest {
+		if mcpList[i].ID != rest[i].Event.ID || mcpList[i].Type != rest[i].Event.Type || mcpList[i].Timestamp != rest[i].Event.Timestamp ||
+			mcpList[i].ServiceID != rest[i].Event.ServiceID || len(mcpList[i].Details) != 1 || mcpList[i].Details["deployId"] != deployID {
+			t.Errorf("MCP list_events[%d] = %+v, want match REST %+v", i, mcpList[i], rest[i].Event)
+		}
+		one := callGetServiceEvent(t, srv, rest[i].Event.ID)
+		if one.ID != rest[i].Event.ID || one.Type != rest[i].Event.Type || len(one.Details) != 1 || one.Details["deployId"] != deployID {
+			t.Errorf("MCP get_service_event[%d] = %+v, want match REST %+v", i, one, rest[i].Event)
+		}
+	}
+
+	// Render's 68-value webhook eventFilter enum excludes both hook event types.
+	for _, excluded := range []string{events.TypeInitialDeployHookStarted, events.TypeInitialDeployHookEnded} {
+		for _, wt := range webhooks.EventTypes {
+			if wt == excluded {
+				t.Errorf("webhooks.EventTypes must exclude %q (matches Render's webhook enum)", excluded)
+			}
+		}
 	}
 }

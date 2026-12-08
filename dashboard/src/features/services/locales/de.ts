@@ -5882,6 +5882,14 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Pre-Deploy beendet",
     description: "Service activity type: pre-deploy command finished",
   },
+  "services.eventsTypeInitialDeployHookStarted": {
+    message: "Initial-Deploy-Hook gestartet",
+    description: "Service activity type: initial deploy hook started",
+  },
+  "services.eventsTypeInitialDeployHookEnded": {
+    message: "Initial-Deploy-Hook beendet",
+    description: "Service activity type: initial deploy hook finished",
+  },
   "services.eventsTypeBranchDeleted": {
     message: "Branch gelöscht",
     description: "Service activity type: tracked Git branch deleted",

@@ -5895,6 +5895,14 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Predespliegue finalizado",
     description: "Service activity type: pre-deploy command finished",
   },
+  "services.eventsTypeInitialDeployHookStarted": {
+    message: "Hook de despliegue inicial iniciado",
+    description: "Service activity type: initial deploy hook started",
+  },
+  "services.eventsTypeInitialDeployHookEnded": {
+    message: "Hook de despliegue inicial finalizado",
+    description: "Service activity type: initial deploy hook finished",
+  },
   "services.eventsTypeBranchDeleted": {
     message: "Rama eliminada",
     description: "Service activity type: tracked Git branch deleted",

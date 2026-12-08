@@ -37,6 +37,7 @@ const EVENT_ICONS: Record<string, LucideIcon> = {
   zero_downtime_redeploy_ended: CheckCircle2,
   build_started: Hammer,
   pre_deploy_started: Terminal,
+  initial_deploy_hook_started: Terminal,
   branch_deleted: GitBranch,
   image_pull_failed: XCircle,
   artifact_fetch_failed: XCircle,
@@ -86,6 +87,7 @@ export function EventIcon({
   if (
     type === "build_ended" ||
     type === "pre_deploy_ended" ||
+    type === "initial_deploy_hook_ended" ||
     type === "job_run_ended"
   ) {
     if (factStatus === "failed") return <XCircle {...iconProps} />;

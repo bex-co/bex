@@ -5779,6 +5779,14 @@ const koServices: Record<string, TranslationEntry> = {
     message: "사전 배포 종료됨",
     description: "Service activity type: pre-deploy command finished",
   },
+  "services.eventsTypeInitialDeployHookStarted": {
+    message: "초기 배포 훅 시작됨",
+    description: "Service activity type: initial deploy hook started",
+  },
+  "services.eventsTypeInitialDeployHookEnded": {
+    message: "초기 배포 훅 종료됨",
+    description: "Service activity type: initial deploy hook finished",
+  },
   "services.eventsTypeBranchDeleted": {
     message: "브랜치 삭제됨",
     description: "Service activity type: tracked Git branch deleted",

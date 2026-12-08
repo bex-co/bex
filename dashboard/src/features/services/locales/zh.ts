@@ -5651,6 +5651,14 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "预部署已结束",
     description: "Service activity type: pre-deploy command finished",
   },
+  "services.eventsTypeInitialDeployHookStarted": {
+    message: "首次部署钩子已开始",
+    description: "Service activity type: initial deploy hook started",
+  },
+  "services.eventsTypeInitialDeployHookEnded": {
+    message: "首次部署钩子已结束",
+    description: "Service activity type: initial deploy hook finished",
+  },
   "services.eventsTypeBranchDeleted": {
     message: "分支已删除",
     description: "Service activity type: tracked Git branch deleted",

@@ -54,8 +54,13 @@ import (
 // since 2026-12-02 while its public OpenAPI's postgresVersion enum still ends
 // at 18 (ADR018's "PostgreSQL 19 outside the pinned version enum" row). The
 // three entries match nothing once the pin lists 19, and the suite then fails
-// them as unexercised.
-const allowlistSize = 21
+// them as unexercised. w33/m750 raised it to 23 for retrieve-event's
+// initial_deploy_hook_started and initial_deploy_hook_ended: not a divergence
+// from Render, whose pinned spec lists both in eventTypeParam, list-events and
+// retrieve-event's details.oneOf while retrieve-event's properties.type.enum
+// reuses the 68-value webhook enum (ADR018's "Service event types and details"
+// row). Both entries fail as unexercised once a re-pin lists them there.
+const allowlistSize = 23
 
 func TestAllowlistOnlyShrinks(t *testing.T) {
 	n := 0

@@ -56,6 +56,8 @@ describe("eventTypesQueryFor (writing Render's ?et=, w3/160)", () => {
     ["maintenance_mode_uri_updated", "MaintenanceModeURIUpdated"],
     ["edge_cache_purged", "EdgeCachePurged"],
     ["pre_deploy_started", "PreDeployStarted"],
+    ["initial_deploy_hook_started", "InitialDeployHookStarted"],
+    ["initial_deploy_hook_ended", "InitialDeployHookEnded"],
     ["server_hardware_failure", "ServerHardwareFailure"],
     ["disk_snapshot_restored", "DiskSnapshotRestored"],
     // Types absent from Render's GraphQL ServiceEvent union keep snake_case.

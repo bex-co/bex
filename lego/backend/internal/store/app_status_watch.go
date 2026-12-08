@@ -185,7 +185,7 @@ func (w *AppStatusWatch) failed(err error) error {
 
 // statusFingerprint is the part of an App's status the projector turns into
 // deploy rows and service events: the phase and condition verdicts, the build,
-// pre-deploy and release records, rollout failures, the release's rollout
+// pre-deploy, initial-deploy hook and release records, rollout failures, the release's rollout
 // record (w32/m560), instance exits, cron runs and autoscaling transitions. A change to any of them is something
 // recordObservations may record; nothing else in the status is.
 //
@@ -214,6 +214,7 @@ func statusFingerprint(s *appv1alpha1.AppStatus) uint64 {
 		BuildRun           *appv1alpha1.BuildRunStatus
 		BuildHold          *appv1alpha1.BuildHoldStatus
 		PreDeploy          *appv1alpha1.PreDeployStatus
+		InitialDeployHook  *appv1alpha1.PreDeployStatus
 		ReleaseStart       *appv1alpha1.ReleaseStart
 		ReleaseGeneration  int64
 		ActiveRevision     string
@@ -228,7 +229,7 @@ func statusFingerprint(s *appv1alpha1.AppStatus) uint64 {
 		CancelRunRecorded  string
 		CancelRunsRecorded []string
 	}{
-		s.Phase, conditions, s.BuildRun, s.BuildHold, s.PreDeploy, s.ReleaseStart, s.ReleaseGeneration,
+		s.Phase, conditions, s.BuildRun, s.BuildHold, s.PreDeploy, s.InitialDeployHook, s.ReleaseStart, s.ReleaseGeneration,
 		s.ActiveRevision, s.RolloutFailure, s.ReleaseRollout, s.CloneLines, s.InstanceExits, s.Runs, s.Autoscaling, s.PlatformRedeploy,
 		s.ManualRunHandledAt, s.CancelRunRecorded, s.CancelRunsRecorded,
 	})

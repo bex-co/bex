@@ -644,6 +644,7 @@ func (r *Reconciler) recordObservations(ctx context.Context, d DesiredApp, cur *
 	r.recordAutoscalingFacts(ctx, d.ID, cur.Status.Autoscaling)
 	r.recordPlatformRedeployFacts(ctx, d.ID, cur.Status.PlatformRedeploy)
 	r.recordCronRunFacts(ctx, d.ID, cur.Status.Runs)
+	r.recordInitialDeployHookFacts(ctx, d.ID, cur.Status.InitialDeployHook)
 }
 
 // settleResume finishes a Resume once its deploy has closed (w5/m773). Live,
@@ -1864,16 +1865,59 @@ func preDeployLifecycleFacts(open Deploy, cur *appv1alpha1.App) []ServiceEventFa
 	if pds == "" {
 		return nil
 	}
-	started, finished := preDeployTimes(cur)
+	return stepLifecycleFacts(open.AppID, open.ID, cur.Status.PreDeploy, pds, EventFactPreDeployStarted, EventFactPreDeployEnded)
+}
+
+// recordInitialDeployHookFacts projects status.initialDeployHook (w33/m435,
+// w33/m750) into idempotent initial_deploy_hook_started and
+// initial_deploy_hook_ended service_event_facts rows. The hook runs after the
+// release is already live, so this runs from recordObservations and resolves
+// the deploy row matching (appID, hook.Generation). A missing or unresolvable
+// generation writes nothing; observing a terminal state directly still emits
+// the started fact so a fast hook produces both events.
+func (r *Reconciler) recordInitialDeployHookFacts(ctx context.Context, appID string, hook *appv1alpha1.PreDeployStatus) {
+	if hook == nil || hook.Generation <= 0 {
+		return
+	}
+	step := PreDeployRowStatus(hook.Status)
+	if step == "" {
+		return
+	}
+	deployID, err := r.Store.DeployIDByGeneration(ctx, appID, hook.Generation)
+	if err != nil {
+		log.Printf("controlplane: resolve deploy for initial deploy hook %s generation %d: %v", appID, hook.Generation, err)
+		return
+	}
+	if deployID == "" {
+		return
+	}
+	facts := stepLifecycleFacts(appID, deployID, hook, step, EventFactInitialDeployHookStarted, EventFactInitialDeployHookEnded)
+	if err := r.Store.InsertServiceEventFacts(ctx, facts); err != nil {
+		log.Printf("controlplane: record initial deploy hook facts %s: %v", appID, err)
+	}
+}
+
+// stepLifecycleFacts builds the started (and, when terminal, ended) lifecycle
+// facts shared by pre-deploy steps and initial deploy hooks. Both use
+// appv1alpha1.PreDeployStatus and key facts by deploy:<deployID>:<fact_type>.
+func stepLifecycleFacts(appID, deployID string, pd *appv1alpha1.PreDeployStatus, step string, startedType, endedType ServiceEventFactType) []ServiceEventFact {
+	started, finished := stepTimes(pd)
 	facts := []ServiceEventFact{{
-		SourceKey: "deploy:" + open.ID + ":pre_deploy_started",
-		AppID:     open.AppID,
-		Type:      EventFactPreDeployStarted,
+		SourceKey: "deploy:" + deployID + ":" + string(startedType),
+		AppID:     appID,
+		Type:      startedType,
 		At:        started,
-		DeployID:  open.ID,
+		DeployID:  deployID,
 	}}
-	if ended, ok := preDeployEndedStatus(pds); ok {
-		facts = append(facts, preDeployEndedFact(open, finished, ended))
+	if ended, ok := preDeployEndedStatus(step); ok {
+		facts = append(facts, ServiceEventFact{
+			SourceKey: "deploy:" + deployID + ":" + string(endedType),
+			AppID:     appID,
+			Type:      endedType,
+			At:        finished,
+			DeployID:  deployID,
+			Status:    ended,
+		})
 	}
 	return facts
 }
@@ -1905,9 +1949,15 @@ func preDeployEndedFact(open Deploy, at time.Time, status string) ServiceEventFa
 // the pre-deploy facts, falling back to now for an absent/unparseable value so a
 // fact always carries a sortable timestamp.
 func preDeployTimes(app *appv1alpha1.App) (started, finished time.Time) {
+	return stepTimes(app.Status.PreDeploy)
+}
+
+// stepTimes lifts a PreDeployStatus's RFC3339 start/finish stamps, falling back
+// to now for an absent/unparseable value so a fact always carries a sortable
+// timestamp.
+func stepTimes(pd *appv1alpha1.PreDeployStatus) (started, finished time.Time) {
 	now := time.Now().UTC()
 	started, finished = now, now
-	pd := app.Status.PreDeploy
 	if pd == nil {
 		return started, finished
 	}

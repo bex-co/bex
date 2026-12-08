@@ -5809,6 +5809,14 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "プレデプロイ終了",
     description: "Service activity type: pre-deploy command finished",
   },
+  "services.eventsTypeInitialDeployHookStarted": {
+    message: "初回デプロイフック開始",
+    description: "Service activity type: initial deploy hook started",
+  },
+  "services.eventsTypeInitialDeployHookEnded": {
+    message: "初回デプロイフック終了",
+    description: "Service activity type: initial deploy hook finished",
+  },
   "services.eventsTypeBranchDeleted": {
     message: "ブランチを削除",
     description: "Service activity type: tracked Git branch deleted",

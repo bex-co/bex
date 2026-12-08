@@ -9,6 +9,7 @@ describe("EventIcon", () => {
     ["zero_downtime_redeploy_ended", "circle-check"],
     ["build_started", "hammer"],
     ["pre_deploy_started", "terminal"],
+    ["initial_deploy_hook_started", "terminal"],
     ["branch_deleted", "git-branch"],
     ["image_pull_failed", "circle-x"],
     ["artifact_fetch_failed", "circle-x"],
@@ -52,7 +53,12 @@ describe("EventIcon", () => {
     );
   });
 
-  it.each(["build_ended", "pre_deploy_ended", "job_run_ended"])(
+  it.each([
+    "build_ended",
+    "pre_deploy_ended",
+    "initial_deploy_hook_ended",
+    "job_run_ended",
+  ])(
     "uses the lifecycle outcome for %s",
     (type) => {
       const { container, rerender } = render(

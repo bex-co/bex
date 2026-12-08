@@ -5804,6 +5804,14 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Pre-deploy ended",
     description: "Service activity type: pre-deploy command finished",
   },
+  "services.eventsTypeInitialDeployHookStarted": {
+    message: "Initial deploy hook started",
+    description: "Service activity type: initial deploy hook started",
+  },
+  "services.eventsTypeInitialDeployHookEnded": {
+    message: "Initial deploy hook ended",
+    description: "Service activity type: initial deploy hook finished",
+  },
   "services.eventsTypeBranchDeleted": {
     message: "Branch deleted",
     description: "Service activity type: tracked Git branch deleted",
