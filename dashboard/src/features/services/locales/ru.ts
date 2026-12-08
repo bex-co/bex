@@ -289,8 +289,10 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Web shell status bar line when the service's image has no /bin/sh; the session ends for good (Render's words)",
   },
+  // "New shell", without the verb: the button shares one line with the end
+  // line, and "Запустить новую оболочку" left it no room on a phone (w1/252).
   "services.shellStartNew": {
-    message: "Запустить новую оболочку",
+    message: "Новая оболочка",
     description:
       "Button beside a web shell end line that opens a new session in the same terminal (Render's words)",
   },
