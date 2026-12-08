@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -82,6 +83,8 @@ func TestTheGenerationsBackupAuthorizesUpgradeAndRecovery(t *testing.T) {
 		backups    []*unstructured.Unstructured
 		// The recovery window; "" is none, BACKUP_NOT_READY and a refused upgrade.
 		wantEarliest, wantLatest string
+		// If non-nil, asserted against the backup IDs returned by RecoveryInfo.
+		wantBackupIDs []string
 	}{
 		{
 			name: "the plugin's window for this generation", generation: base, window: base,
@@ -130,7 +133,8 @@ func TestTheGenerationsBackupAuthorizesUpgradeAndRecovery(t *testing.T) {
 		},
 		{
 			name: "only the generation before the last upgrade", generation: base + "-pg17", window: base,
-			backups: []*unstructured.Unstructured{pluginBackup("upgrade-db", "b1", "completed", earlier, 16)},
+			backups:       []*unstructured.Unstructured{pluginBackup("upgrade-db", "b1", "completed", earlier, 16)},
+			wantBackupIDs: []string{},
 		},
 		{
 			name: "the post-upgrade backup's window write dropped", generation: base + "-pg17", window: base,
@@ -139,6 +143,29 @@ func TestTheGenerationsBackupAuthorizesUpgradeAndRecovery(t *testing.T) {
 				pluginBackup("upgrade-db", "post-upgrade-pg17", "completed", backedUp, 17),
 			},
 			wantEarliest: backedUp, wantLatest: backedUp,
+			wantBackupIDs: []string{"post-upgrade-pg17"},
+		},
+		{
+			name: "post-upgrade in-progress untyped backup shown while retired backups hidden", generation: base + "-pg17", window: base,
+			backups: []*unstructured.Unstructured{
+				pluginBackup("upgrade-db", "retired-pg16", "completed", earlier, 16),
+				pluginBackup("upgrade-db", "retired-untyped", "completed", earlier, 0),
+				pluginBackup("upgrade-db", "active-running", "running", "", 0),
+			},
+			wantBackupIDs: []string{"active-running"},
+		},
+		{
+			name: "explicit serverName excludes retired generation backups", generation: base + "-pg17", window: base,
+			backups: []*unstructured.Unstructured{
+				completedVersionBackup("upgrade-db", base),
+				func() *unstructured.Unstructured {
+					b := pluginBackup("upgrade-db", "active-named", "completed", backedUp, 17)
+					_ = unstructured.SetNestedField(b.Object, base+"-pg17", "status", "serverName")
+					return b
+				}(),
+			},
+			wantEarliest: backedUp, wantLatest: backedUp,
+			wantBackupIDs: []string{"active-named"},
 		},
 	}
 	for _, tt := range tests {
@@ -156,6 +183,15 @@ func TestTheGenerationsBackupAuthorizesUpgradeAndRecovery(t *testing.T) {
 			info, err := svc.RecoveryInfo(context.Background(), "upgrade-db")
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tt.wantBackupIDs != nil {
+				gotIDs := make([]string, 0, len(info.Backups))
+				for _, b := range info.Backups {
+					gotIDs = append(gotIDs, b.ID)
+				}
+				if !slices.Equal(gotIDs, tt.wantBackupIDs) {
+					t.Errorf("RecoveryInfo backups = %v, want %v", gotIDs, tt.wantBackupIDs)
+				}
 			}
 			code, errCode := upgradeDryRunREST(t, svc, "upgrade-db")
 			if tt.wantEarliest == "" {

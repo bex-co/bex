@@ -19,15 +19,19 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -315,4 +319,175 @@ func recoveredPlans(t *testing.T, cl client.Client) []string {
 
 func clientKey(name string) client.ObjectKey {
 	return client.ObjectKey{Name: name, Namespace: "default"}
+}
+
+// TestRecoveryRefusesMismatchedMajorVersionOnEverySurface (w36/m840): physical
+// PITR can only restore onto the source database's PostgreSQL major version.
+// Supplying a different version is refused with 400 POSTGRES_RECOVERY_VERSION_MISMATCH
+// across MCP, native REST /recover, and GraphQL without creating a CR or
+// consulting billing gates, while omitting version or passing the matching
+// major succeeds.
+func TestRecoveryRefusesMismatchedMajorVersionOnEverySurface(t *testing.T) {
+	setup := func(t *testing.T, srcVer string) *Service {
+		t.Helper()
+		svc, src := backedUpSource(t, "basic-256mb")
+		src.Spec.Version = srcVer
+		src.Status.CurrentVersion = srcVer
+		if err := svc.Client.Update(context.Background(), src); err != nil {
+			t.Fatal(err)
+		}
+		svc.Payment = &switchablePaymentGate{bound: true}
+		return svc
+	}
+
+	t.Run("direct service rejects mismatch before billing and accepts match or omitted", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			srcVer  string
+			reqVer  string
+			wantErr bool
+		}{
+			{"18 to 16 refused", "18", "16", true},
+			{"16 to 18 refused", "16", "18", true},
+			{"18 to 18 accepted", "18", "18", false},
+			{"18 omitted accepted", "18", "", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				svc := setup(t, tc.srcVer)
+				if tc.wantErr {
+					// Payment gate would fail if reached; mismatch must refuse first.
+					svc.Payment = &switchablePaymentGate{bound: false}
+				}
+				got, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored", Version: tc.reqVer})
+				if tc.wantErr {
+					if !errors.Is(err, core.ErrBadRequest) || errorCode(err) != PostgresRecoveryVersionMismatchCode {
+						t.Fatalf("Recover(src=%s, req=%s) = %v, want 400 %s", tc.srcVer, tc.reqVer, err, PostgresRecoveryVersionMismatchCode)
+					}
+					if n := len(recoveredPlans(t, svc.Client)); n != 0 {
+						t.Fatalf("refused recovery created %d CRs", n)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("Recover(src=%s, req=%s) = %v, want success", tc.srcVer, tc.reqVer, err)
+				}
+				if got.Version != tc.srcVer {
+					t.Fatalf("recovered version = %q, want %q", got.Version, tc.srcVer)
+				}
+			})
+		}
+	})
+
+	t.Run("MCP, REST /recover, and GraphQL all refuse mismatched version", func(t *testing.T) {
+		// REST /recover
+		svc := setup(t, "18")
+		res := serveREST(svc, http.MethodPost, "/v1/postgres/dpg-src/recover", `{"name":"restored","version":"16"}`)
+		if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), PostgresRecoveryVersionMismatchCode) {
+			t.Fatalf("REST /recover mismatch => %d %s, want 400 %s", res.Code, res.Body, PostgresRecoveryVersionMismatchCode)
+		}
+		if n := len(recoveredPlans(t, svc.Client)); n != 0 {
+			t.Fatalf("REST /recover mismatch created %d CRs", n)
+		}
+
+		// GraphQL recoverDatabase
+		schema, err := pgGQLSchema(svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gqlRes := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctxAs("user-a"),
+			RequestString: `mutation { recoverDatabase(id:"dpg-src", name:"restored", version:"16") { id } }`,
+		})
+		if len(gqlRes.Errors) == 0 || !strings.Contains(gqlRes.Errors[0].Message, "PostgreSQL version (18)") {
+			t.Fatalf("GraphQL recoverDatabase mismatch errors = %v, want version mismatch error", gqlRes.Errors)
+		}
+		if n := len(recoveredPlans(t, svc.Client)); n != 0 {
+			t.Fatalf("GraphQL mismatch created %d CRs", n)
+		}
+
+		// MCP recover_postgres
+		session, cleanup := pgMCPSession(t, svc)
+		defer cleanup()
+		mcpRes, err := session.CallTool(ctxAs("user-a"), &mcp.CallToolParams{
+			Name:      "recover_postgres",
+			Arguments: map[string]any{"postgresId": "dpg-src", "name": "restored", "version": "16"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !mcpRes.IsError {
+			t.Fatalf("MCP recover_postgres mismatch succeeded, want error")
+		}
+		if n := len(recoveredPlans(t, svc.Client)); n != 0 {
+			t.Fatalf("MCP mismatch created %d CRs", n)
+		}
+	})
+}
+
+type quotaCreateErrorClient struct {
+	client.Client
+	err error
+}
+
+func (c quotaCreateErrorClient) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
+	if _, ok := obj.(*appv1alpha1.Database); ok {
+		return c.err
+	}
+	return c.Client.Create(ctx, obj, opts...)
+}
+
+// TestRecoveryMapsResourceQuotaAndEmitsPostgresCreated (w36/m840): Recover
+// delegates CR creation to CreateResource so ResourceQuota rejections become
+// 400 WORKSPACE_RESOURCE_LIMIT, and successful recoveries emit Render's
+// postgres_created event/webhook.
+func TestRecoveryMapsResourceQuotaAndEmitsPostgresCreated(t *testing.T) {
+	t.Run("ResourceQuota error maps to 400 WORKSPACE_RESOURCE_LIMIT", func(t *testing.T) {
+		svc, _ := backedUpSource(t, "basic-256mb")
+		svc.Payment = &switchablePaymentGate{bound: true}
+		sink := &webhookAuditSink{}
+		svc.Audit = sink
+		quotaErr := apierrors.NewForbidden(
+			schema.GroupResource{Group: "app.bex.co", Resource: "databases"},
+			"dpg-over-cap",
+			fmt.Errorf("exceeded quota: tenant-quota, requested: %s=1, used: %s=10, limited: %s=10",
+				store.DatabasesQuotaCountKey, store.DatabasesQuotaCountKey, store.DatabasesQuotaCountKey),
+		)
+		svc.Client = quotaCreateErrorClient{Client: svc.Client, err: quotaErr}
+
+		_, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored"})
+		if !errors.Is(err, core.ErrBadRequest) || errorCode(err) != core.WorkspaceResourceLimitCode {
+			t.Fatalf("Recover over quota = %v, want 400 %s", err, core.WorkspaceResourceLimitCode)
+		}
+		for _, ev := range sink.events {
+			if ev.Verb == core.AuditVerbPostgresCreated {
+				t.Fatalf("failed Recover emitted %s event: %+v", core.AuditVerbPostgresCreated, ev)
+			}
+		}
+	})
+
+	t.Run("successful recovery emits postgres_created event", func(t *testing.T) {
+		svc, _ := backedUpSource(t, "basic-256mb")
+		svc.Payment = &switchablePaymentGate{bound: true}
+		sink := &webhookAuditSink{}
+		svc.Audit = sink
+
+		view, err := svc.Recover(ctxAs("user-a"), "dpg-src", RecoverRequest{Name: "restored"})
+		if err != nil {
+			t.Fatalf("Recover = %v", err)
+		}
+		var created []core.AuditEvent
+		for _, ev := range sink.events {
+			if ev.Verb == core.AuditVerbPostgresCreated {
+				created = append(created, ev)
+			}
+		}
+		if len(created) != 1 {
+			t.Fatalf("postgres_created events = %d (%+v), want 1", len(created), sink.events)
+		}
+		ev := created[0]
+		if ev.Target != core.DatabaseTarget(view.ID) || ev.TargetName != "restored" {
+			t.Fatalf("event = %+v, want target=%s targetName=restored", ev, core.DatabaseTarget(view.ID))
+		}
+	})
 }

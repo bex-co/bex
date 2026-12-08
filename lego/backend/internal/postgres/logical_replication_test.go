@@ -103,6 +103,24 @@ func TestLogicalReplicationRefusesBeforeWriting(t *testing.T) {
 		}, req: func(r LogicalReplicationRequest) LogicalReplicationRequest {
 			return LogicalReplicationRequest{Database: r.Database}
 		}, code: LogicalReplicationUnavailableCode, status: 503},
+		{name: "a storage-full unavailable database", plan: "pro", mutate: func(d *appv1alpha1.Database) {
+			d.Status.Phase = appv1alpha1.DBPhaseProvisioning
+			d.Status.Provisioned = true
+			d.Annotations = map[string]string{
+				appv1alpha1.AnnotationStorageFullSince: "2026-12-01T15:10:30Z",
+				appv1alpha1.AnnotationStorageFullGB:    "10",
+			}
+		}, code: LogicalReplicationUnavailableCode, status: 503},
+		{name: "a recovery_failed database", plan: "pro", mutate: func(d *appv1alpha1.Database) {
+			d.Status.Phase = appv1alpha1.DBPhaseFailed
+			d.Status.Provisioned = false
+			d.Spec.Recovery = &appv1alpha1.DatabaseRecovery{SourceDatabase: "dpg-src"}
+			d.Status.Conditions = []metav1.Condition{{
+				Type:   appv1alpha1.ConditionReady,
+				Status: metav1.ConditionFalse,
+				Reason: appv1alpha1.ReasonRecoveryFailed,
+			}}
+		}, code: LogicalReplicationUnavailableCode, status: 503},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := publisherDatabase("dpg-lr")
@@ -225,5 +243,36 @@ func TestParseRequestSchemasAreNormalized(t *testing.T) {
 	if _, err := svc.checkLogicalReplicationRequest(context.Background(), d,
 		LogicalReplicationRequest{Database: d.Name, Enable: true, PublisherRole: "cdc_reader", Schemas: []string{strings.Repeat("s", 64)}}); codeOf(err) != logicalReplicationInvalidRequestCode {
 		t.Errorf("a 64-byte schema name = %v, want %s", err, logicalReplicationInvalidRequestCode)
+	}
+}
+
+func TestRequirePublishableReportsStorageFullUnavailable(t *testing.T) {
+	full := publisherDatabase("dpg-full")
+	full.Status.Phase = appv1alpha1.DBPhaseProvisioning
+	full.Status.Provisioned = true
+	full.Annotations = map[string]string{
+		appv1alpha1.AnnotationStorageFullSince: "2026-12-01T15:10:30Z",
+		appv1alpha1.AnnotationStorageFullGB:    "10",
+	}
+	err := requirePublishable(full)
+	var coded *core.CodedError
+	if !errors.As(err, &coded) || coded.Code != LogicalReplicationUnavailableCode {
+		t.Fatalf("storage-full requirePublishable = %v, want %s", err, LogicalReplicationUnavailableCode)
+	}
+	if got := coded.Params["status"]; got != "unavailable" {
+		t.Fatalf("storage-full status param = %v, want unavailable", got)
+	}
+	if !strings.Contains(coded.Error(), "storage is full") || strings.Contains(coded.Error(), core.DatastoreConfigRestart) {
+		t.Fatalf("storage-full message = %q, want storage-full explanation without config_restart", coded.Error())
+	}
+
+	// Control: a plain restarting database without storage-full annotations still reports config_restart.
+	restarting := publisherDatabase("dpg-restart")
+	restarting.Status.Phase = appv1alpha1.DBPhaseProvisioning
+	restarting.Status.Provisioned = true
+	err = requirePublishable(restarting)
+	coded = nil
+	if !errors.As(err, &coded) || coded.Params["status"] != core.DatastoreConfigRestart {
+		t.Fatalf("restarting requirePublishable = %v, want status %s", err, core.DatastoreConfigRestart)
 	}
 }

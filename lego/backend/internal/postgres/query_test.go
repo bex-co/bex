@@ -642,6 +642,7 @@ func TestExecuteQueryOnANotReadyDatabaseIsUnavailable(t *testing.T) {
 		phase       appv1alpha1.DatabasePhase
 		provisioned bool
 		recovery    bool
+		suspended   bool
 		condReason  string
 		annotations map[string]string
 		reason      string
@@ -654,6 +655,12 @@ func TestExecuteQueryOnANotReadyDatabaseIsUnavailable(t *testing.T) {
 		// w6/m731: a recovery whose restore failed never serves: its SQL
 		// refusal must name the failure, not fall through to a dial 500.
 		{name: "recovery_failed", phase: appv1alpha1.DBPhaseFailed, recovery: true, condReason: appv1alpha1.ReasonRecoveryFailed, reason: "database recovery failed"},
+		// w36/m840: a legacy suspended recovery_failed DB still reports the
+		// failed recovery, not "database is suspended; resume it".
+		{name: "recovery_failed_suspended", phase: appv1alpha1.DBPhaseFailed, recovery: true, suspended: true, condReason: appv1alpha1.ReasonRecoveryFailed, reason: "database recovery failed"},
+		// w36/m840: a never-provisioned DBPhaseFailed DB never had a running
+		// instance and must return 503 unavailable instead of falling through.
+		{name: "never_provisioned_failed", phase: appv1alpha1.DBPhaseFailed, condReason: appv1alpha1.ReasonClusterFailed, reason: "database failed to provision"},
 		// w6/m730 t005: a running database the operator found full that is
 		// down serves unavailable with the storage-full reason; its SQL
 		// refusal must name storage, not a restart that never completes.
@@ -671,6 +678,7 @@ func TestExecuteQueryOnANotReadyDatabaseIsUnavailable(t *testing.T) {
 				t.Fatal(err)
 			}
 			db.Status.Phase, db.Status.Provisioned = tc.phase, tc.provisioned
+			db.Spec.Suspended = tc.suspended
 			if tc.recovery {
 				db.Spec.Recovery = &appv1alpha1.DatabaseRecovery{SourceDatabase: "dpg-source"}
 			}
@@ -706,6 +714,9 @@ func TestExecuteQueryOnANotReadyDatabaseIsUnavailable(t *testing.T) {
 			if _, err := svc.TopQueries(ctx, "busy-db"); !errors.Is(err, core.ErrUnavailable) || !strings.Contains(err.Error(), tc.reason) {
 				t.Fatalf("TopQueries = %v, want unavailable: %s", err, tc.reason)
 			}
+			if _, err := svc.DatabaseExtensions(ctx, "busy-db"); !errors.Is(err, core.ErrUnavailable) || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("DatabaseExtensions = %v, want unavailable: %s", err, tc.reason)
+			}
 
 			mux := http.NewServeMux()
 			svc.RegisterREST(mux)
@@ -725,6 +736,35 @@ func TestExecuteQueryOnANotReadyDatabaseIsUnavailable(t *testing.T) {
 			}
 		})
 	}
+
+	// Positive control (w36/m840): an already-provisioned database in
+	// DBPhaseFailed due to a secondary failure (e.g. scheduled backup failed)
+	// remains queryable so callers can inspect or fix the live primary.
+	t.Run("provisioned_secondary_failure_remains_queryable", func(t *testing.T) {
+		svc, _ := newService()
+		seedDatabaseAt(t, svc, "degraded-db", "postgres://resolved/uri")
+		ctx := context.Background()
+		var db appv1alpha1.Database
+		if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: "degraded-db"}, &db); err != nil {
+			t.Fatal(err)
+		}
+		db.Status.Phase = appv1alpha1.DBPhaseFailed
+		db.Status.Provisioned = true
+		db.Status.Conditions = []metav1.Condition{{
+			Type:   appv1alpha1.ConditionReady,
+			Status: metav1.ConditionFalse,
+			Reason: appv1alpha1.ReasonScheduledBackupFailed,
+		}}
+		if err := svc.Client.Update(ctx, &db); err != nil {
+			t.Fatal(err)
+		}
+		svc.queryExecutor = func(_ context.Context, _, _ string, _ queryLimits, _ bool) (QueryResult, error) {
+			return QueryResult{Columns: []string{"ok"}, Rows: [][]any{{1}}, RowCount: 1}, nil
+		}
+		if _, err := svc.ExecuteQuery(ctx, "degraded-db", "SELECT 1", false); err != nil {
+			t.Fatalf("provisioned DB with secondary failure should remain queryable, got %v", err)
+		}
+	})
 }
 
 // w34-routine/098: postgres_credentials:read allows read-only SQL console

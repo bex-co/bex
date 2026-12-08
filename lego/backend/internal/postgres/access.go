@@ -192,6 +192,9 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 	if err := s.requireUnprotected(ctx, d, verb); err != nil {
 		return CreateUserResult{}, nil, err
 	}
+	if err := refuseRecoveryFailed(d); err != nil {
+		return CreateUserResult{}, nil, err
+	}
 	if err := ValidateRoleIdentifier(field, role); err != nil {
 		return CreateUserResult{}, nil, err
 	}

@@ -322,6 +322,74 @@ func TestARecoveryDeletedWhileRecoveringIsDeleted(t *testing.T) {
 	}
 }
 
+// TestAFailedRecoveryShortCircuitsSuspendAndBillableSubresources (w36/m840):
+// once a recovery fails, Reconcile short-circuits before settleSuspended and
+// before creating Poolers, read replicas, or export Jobs, so spec mutations
+// cannot erase ReasonRecoveryFailed or provision billable resources.
+func TestAFailedRecoveryShortCircuitsSuspendAndBillableSubresources(t *testing.T) {
+	ctx := context.Background()
+	now := recoveryStart
+	r, cl, req := recoveringDatabase(t, &now)
+	reconcileDB(t, r, cl, req)
+	createAll(t, cl, restoreJob(recoveryStart))
+	updateJobStatus(t, cl, failedJobCondition)
+	got := reconcileDB(t, r, cl, req)
+	if got.Status.Phase != appv1alpha1.DBPhaseFailed || readyReason(got) != "False/"+appv1alpha1.ReasonRecoveryFailed {
+		t.Fatalf("initial failure: phase %q Ready %s, want Failed False/RecoveryFailed", got.Status.Phase, readyReason(got))
+	}
+
+	// Mutate the failed recovery with suspend + billable sub-resources.
+	got.Spec.Suspended = true
+	got.Spec.Pooler = true
+	got.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "rr-1"}}
+	got.Spec.Exports = []appv1alpha1.DatabaseExportRequest{{ID: "exp-1", RequestedAt: now.Format(time.RFC3339)}}
+	if err := cl.Update(ctx, &got); err != nil {
+		t.Fatal(err)
+	}
+
+	got = reconcileDB(t, r, cl, req)
+	if got.Status.Phase != appv1alpha1.DBPhaseFailed || readyReason(got) != "False/"+appv1alpha1.ReasonRecoveryFailed || got.Status.Provisioned {
+		t.Fatalf("suspended failed recovery: phase %q Ready %s provisioned %v, want Failed False/RecoveryFailed",
+			got.Status.Phase, readyReason(got), got.Status.Provisioned)
+	}
+
+	// Verify no Pooler, no read-replica Cluster, and no export Job were created.
+	poolers := &unstructured.UnstructuredList{}
+	poolers.SetGroupVersionKind(cnpgPoolerGVK)
+	if err := cl.List(ctx, poolers, client.InNamespace(got.Namespace)); err != nil {
+		t.Fatal(err)
+	}
+	if len(poolers.Items) != 0 {
+		t.Fatalf("expected 0 Poolers on failed recovery, got %d", len(poolers.Items))
+	}
+	clusters := &unstructured.UnstructuredList{}
+	clusters.SetGroupVersionKind(cnpgClusterGVK)
+	if err := cl.List(ctx, clusters, client.InNamespace(got.Namespace)); err != nil {
+		t.Fatal(err)
+	}
+	if len(clusters.Items) != 1 || clusters.Items[0].GetName() != got.Name {
+		t.Fatalf("expected only primary Cluster %q (no read-replica clusters), got %d", got.Name, len(clusters.Items))
+	}
+	var exportJobs batchv1.JobList
+	if err := cl.List(ctx, &exportJobs, client.InNamespace(got.Namespace), client.MatchingLabels{logicalExportDBLabel: got.Name}); err != nil {
+		t.Fatal(err)
+	}
+	if len(exportJobs.Items) != 0 {
+		t.Fatalf("expected 0 export Jobs on failed recovery, got %d", len(exportJobs.Items))
+	}
+
+	// Flipping spec.suspended back to false still keeps ReasonRecoveryFailed.
+	got.Spec.Suspended = false
+	if err := cl.Update(ctx, &got); err != nil {
+		t.Fatal(err)
+	}
+	got = reconcileDB(t, r, cl, req)
+	if got.Status.Phase != appv1alpha1.DBPhaseFailed || readyReason(got) != "False/"+appv1alpha1.ReasonRecoveryFailed {
+		t.Fatalf("unsuspended failed recovery: phase %q Ready %s, want Failed False/RecoveryFailed",
+			got.Status.Phase, readyReason(got))
+	}
+}
+
 func readyMessage(db appv1alpha1.Database) string {
 	for _, c := range db.Status.Conditions {
 		if c.Type == appv1alpha1.ConditionReady {

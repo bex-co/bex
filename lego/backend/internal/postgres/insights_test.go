@@ -649,8 +649,9 @@ func TestOperatorManagedParameters(t *testing.T) {
 		"max_connections",
 		// The WAL sized to the storage (w6/m735).
 		"wal_keep_size", "max_wal_size", "min_wal_size",
-		// Logical replication's settings (w34/m541, w34/m543).
+		// Logical replication's settings (w34/m541, w34/m543, w8-routine/m781, w36/m840).
 		"max_slot_wal_keep_size", "hot_standby_feedback", "sync_replication_slots", "max_logical_replication_workers",
+		"pg_failover_slots.synchronize_slot_names", "pg_failover_slots.standby_slot_names",
 	}
 	for _, name := range managed {
 		if !operatorManagedParameter(name) {
@@ -660,7 +661,13 @@ func TestOperatorManagedParameters(t *testing.T) {
 	// Case and whitespace fold to the canonical name, and a recovery drops
 	// the setting in the spelling the source declared it in (before
 	// w34/m543 only the canonical key was deleted, so this survived).
-	carried := tenantParameters(map[string]string{"  ARCHIVE_COMMAND  ": "x", "Hot_Standby_Feedback": "off", "Max_WAL_Size": "4GB", "work_mem": "8MB"})
+	carried := tenantParameters(map[string]string{
+		"  ARCHIVE_COMMAND  ":                      "x",
+		"Hot_Standby_Feedback":                     "off",
+		"Max_WAL_Size":                             "4GB",
+		"PG_FAILOVER_SLOTS.Synchronize_Slot_Names": "name_like:%",
+		"work_mem":                                 "8MB",
+	})
 	if !maps.Equal(carried, map[string]string{"work_mem": "8MB"}) {
 		t.Errorf("tenantParameters carries %v, want only work_mem", carried)
 	}

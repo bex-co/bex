@@ -350,21 +350,28 @@ func (s *Service) findDatabaseByID(ctx context.Context, id string) (*appv1alpha1
 }
 
 // requirePublishable refuses a database whose instance cannot run the SQL
-// the verb needs: deleting, suspended, or not available right now.
+// the verb needs: deleting, suspended, failed recovery, storage-full down, or
+// not available right now.
 func requirePublishable(d *appv1alpha1.Database) error {
+	status := dbStatus(d)
 	state := ""
 	switch {
 	case d.DeletionTimestamp != nil:
 		state = "being deleted"
+	case status == core.DatastoreRecoveryFailed:
+		state = "recovery_failed; delete it and start a new recovery"
 	case d.Spec.Suspended:
 		state = "suspended; resume it first"
-	case d.Status.Phase != appv1alpha1.DBPhaseReady || dbStatus(d) != core.DatastoreAvailable:
-		state = dbStatus(d) + "; try again once it is available"
+	case storageFullDownStatus(d, status):
+		status = "unavailable"
+		state = "unavailable because its storage is full; increase its storage first"
+	case d.Status.Phase != appv1alpha1.DBPhaseReady || status != core.DatastoreAvailable:
+		state = status + "; try again once it is available"
 	default:
 		return nil
 	}
 	return core.NewUnavailableError(LogicalReplicationUnavailableCode, "the database is "+state,
-		map[string]any{"database": d.Name, "status": dbStatus(d)})
+		map[string]any{"database": d.Name, "status": status})
 }
 
 // checkLogicalReplicationRequest applies Render's prerequisites and the

@@ -605,17 +605,24 @@ func (s *Service) insightDatabase(ctx context.Context, relation, dbID string) (*
 // instead of falling through to a dial that cannot succeed. Without it the
 // dial fails and the caller reads a redacted 500 "internal error" (w3/060).
 func requireQueryable(db *appv1alpha1.Database) error {
-	if db.Spec.Suspended {
-		return fmt.Errorf("%w: database is suspended; resume it to run SQL", core.ErrUnavailable)
-	}
 	status := dbStatus(db)
 	// A failed recovery stays failed until it is deleted: it never becomes
-	// available, so "run SQL once it is available" would be a lie.
+	// available, so "run SQL once it is available" (or "resume it") would be
+	// a lie.
 	if status == core.DatastoreRecoveryFailed {
 		return fmt.Errorf("%w: database recovery failed; delete it and start a new recovery", core.ErrUnavailable)
 	}
+	if db.Spec.Suspended {
+		return fmt.Errorf("%w: database is suspended; resume it to run SQL", core.ErrUnavailable)
+	}
 	if storageFullDownStatus(db, status) {
 		return fmt.Errorf("%w: database ran out of storage and cannot start; increase its storage to run SQL", core.ErrUnavailable)
+	}
+	// A database that failed initial provisioning never had a running instance
+	// (unlike a provisioned database carrying a secondary failure such as a
+	// failed backup schedule or pooler, whose primary still serves SQL — w36/m840).
+	if db.Status.Phase == appv1alpha1.DBPhaseFailed && !db.Status.Provisioned {
+		return fmt.Errorf("%w: database failed to provision and is unavailable to run SQL", core.ErrUnavailable)
 	}
 	state := map[string]string{
 		core.DatastoreCreating:           "still being created",

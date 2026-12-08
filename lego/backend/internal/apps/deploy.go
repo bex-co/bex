@@ -18,6 +18,7 @@ package apps
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -5630,13 +5631,15 @@ func (s *Service) withStackWorkspaceIPLayer(ctx context.Context) (context.Contex
 // Blueprint preview dry-runs it through admission (w5/m126), so the CRD's
 // rules and the plan's count cap refuse both alike.
 func (s *Service) planStackDatabase(ctx context.Context, db parsedDatabase, assignment core.EnvironmentAssignment) (*appv1alpha1.Database, error) {
-	if err := postgres.CheckNewDatabase(db.spec); err != nil {
+	spec := db.spec
+	spec.Version = cmp.Or(spec.Version, appv1alpha1.DefaultPostgresVersion)
+	if err := postgres.CheckNewDatabase(spec); err != nil {
 		return nil, fmt.Errorf("%w: database %q %s", core.ErrBadRequest, db.name, blueprintDatabaseAdmissionConflict(err, db.fields))
 	}
 	tenantID, scoped := s.Tenant(ctx)
 	d := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: id.New(id.Postgres), Namespace: s.TenantNamespace(tenantID)},
-		Spec:       db.spec,
+		Spec:       spec,
 	}
 	if scoped {
 		d.Labels = core.TenantLabels(tenantID)

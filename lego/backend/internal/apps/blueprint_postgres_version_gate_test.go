@@ -279,3 +279,41 @@ func TestBlueprintPostgresMajorVersionSyncWritesNothing(t *testing.T) {
 		})
 	}
 }
+
+// TestBlueprintUnversionedPostgresCreatePinsDefaultAndExportsCurrentVersion
+// (w36/m840): Blueprint creation without postgresMajorVersion records
+// DefaultPostgresVersion on Spec.Version (matching CreatePostgres), and
+// GenerateBlueprint falls back to Status.CurrentVersion for legacy unversioned
+// Database CRs.
+func TestBlueprintUnversionedPostgresCreatePinsDefaultAndExportsCurrentVersion(t *testing.T) {
+	t.Run("create without postgresMajorVersion pins DefaultPostgresVersion", func(t *testing.T) {
+		svc, cl := versionedBlueprintService()
+		manifest := "databases:\n  - name: unversioned-db\n    plan: free\n"
+		if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatalf("DeployStack: %v", err)
+		}
+		var list appv1alpha1.DatabaseList
+		if err := cl.List(context.Background(), &list); err != nil || len(list.Items) != 1 {
+			t.Fatalf("databases = %d (%v), want 1", len(list.Items), err)
+		}
+		if got := list.Items[0].Spec.Version; got != appv1alpha1.DefaultPostgresVersion {
+			t.Fatalf("Spec.Version = %q, want %q", got, appv1alpha1.DefaultPostgresVersion)
+		}
+	})
+
+	t.Run("GenerateBlueprint exports Status.CurrentVersion for legacy unversioned CR", func(t *testing.T) {
+		legacy := versionedLiveDB("", "16", string(appv1alpha1.DBPhaseReady))
+		legacy.Name = "dpg-legacy-unver"
+		legacy.Spec.Name = "legacy-db"
+		svc, _ := versionedBlueprintService(legacy)
+		out, err := svc.GenerateBlueprint(context.Background(), GenerateBlueprintRequest{
+			PostgresIDs: []string{legacy.Name},
+		})
+		if err != nil {
+			t.Fatalf("GenerateBlueprint: %v", err)
+		}
+		if !strings.Contains(out.Manifest, `postgresMajorVersion: "16"`) {
+			t.Fatalf("generated manifest missing postgresMajorVersion \"16\":\n%s", out.Manifest)
+		}
+	})
+}

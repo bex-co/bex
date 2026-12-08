@@ -33,7 +33,6 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -55,6 +54,10 @@ var (
 )
 
 const (
+	// PostgresRecoveryVersionMismatchCode is returned when Recover is given a
+	// PostgreSQL major version that differs from the source database's version
+	// (w36/m840): physical PITR can only restore onto the source's major.
+	PostgresRecoveryVersionMismatchCode = "POSTGRES_RECOVERY_VERSION_MISMATCH"
 	// labelCNPGCluster is CNPG's intrinsic label on every Backup it manages
 	// (scheduled and on-demand) — the reliable Backup→Database link, so
 	// recovery info can list the automatic base backups too, not just exports.
@@ -257,7 +260,7 @@ func (s *Service) RecoveryInfo(ctx context.Context, name string) (RecoveryInfoVi
 	})
 	group.Go(func() error {
 		var backupErr error
-		backups, completed, backupErr = s.listBackups(readCtx, d.Namespace, d.Name)
+		backups, completed, backupErr = s.listBackups(readCtx, d)
 		return backupErr
 	})
 	group.Go(func() error {
@@ -352,21 +355,27 @@ func (s *Service) generationBackupWindowFor(ctx context.Context, namespace, clus
 	return recoveryWindowBounds{earliest: first.UTC().Format(time.RFC3339), latest: last.UTC().Format(time.RFC3339)}, nil
 }
 
-// inBackupGeneration reports whether a CNPG Backup belongs to the named
-// archive generation of clusterName. A Backup that names its server is judged
-// by that name. The Barman Cloud plugin never records one (v0.13.0 on
-// production, 2026-11-21), but CloudNativePG records the PostgreSQL major each
-// Backup ran on (status.majorVersion, since 1.26), and each generation is one
-// major: an upgrade, upward only, moves the database to <base>-pg<major>. So a
-// backup from before the last upgrade never counts. A Backup carrying neither
-// field predates both, and only a database's first generation under its bare
-// name, in the legacy apps namespace, can hold one.
-func inBackupGeneration(backup map[string]any, clusterName, generation, major string) bool {
+// matchBackupGeneration checks a CNPG Backup's explicit archive identity:
+// status.serverName when present, otherwise status.majorVersion (CNPG 1.26+,
+// since each major upgrade advances backupServerName to <base>-pg<major>).
+// known is false when the Backup carries neither field.
+func matchBackupGeneration(backup map[string]any, generation, major string) (matched, known bool) {
 	if serverName, _, _ := unstructured.NestedString(backup, "status", "serverName"); serverName != "" {
-		return serverName == generation
+		return serverName == generation, true
 	}
 	if backupMajor, _, _ := unstructured.NestedInt64(backup, "status", "majorVersion"); backupMajor != 0 {
-		return strconv.FormatInt(backupMajor, 10) == major
+		return strconv.FormatInt(backupMajor, 10) == major, true
+	}
+	return false, false
+}
+
+// inBackupGeneration reports whether a CNPG Backup belongs to the named
+// archive generation of clusterName. A Backup carrying neither serverName nor
+// majorVersion predates both, and only a database's first generation under its
+// bare name, in the legacy apps namespace, can hold one.
+func inBackupGeneration(backup map[string]any, clusterName, generation, major string) bool {
+	if matched, known := matchBackupGeneration(backup, generation, major); known {
+		return matched
 	}
 	return generation == clusterName
 }
@@ -381,23 +390,45 @@ func (s *Service) clusterBackups(ctx context.Context, namespace, name string) (*
 	return list, nil
 }
 
-// listBackups lists the CNPG Backup objects for a database, mapping each to a
-// BackupView, plus the completion instants (status.stoppedAt) of the completed
-// ones, which start a plan's window (flooredAt). A failed List is returned as an
-// ERROR, never a silent empty list: an empty result must mean "this database has
-// no backups", not "I could not read them" (w6/m117). With CNPG installed and the
-// read RBAC granted, a database that genuinely has none simply lists zero items.
-func (s *Service) listBackups(ctx context.Context, namespace, name string) ([]BackupView, []time.Time, error) {
-	list, err := s.clusterBackups(ctx, namespace, name)
+// backupInListedGeneration reports whether a CNPG Backup belongs to d's active
+// archive generation for RecoveryInfo's backup list (w36/m840). Any Backup
+// naming a retired serverName or majorVersion is excluded; an untyped Backup
+// carrying neither field is still shown while pending/running (before CNPG
+// stamps majorVersion) and on a database's first archive generation, but
+// excluded once the database has upgraded to a -pg<major> generation.
+func backupInListedGeneration(backup map[string]any, clusterName, generation, major, status string) bool {
+	if matched, known := matchBackupGeneration(backup, generation, major); known {
+		return matched
+	}
+	if generation == clusterName || status == "pending" || status == "running" {
+		return true
+	}
+	return major == "" || !strings.HasSuffix(generation, "-pg"+major)
+}
+
+// listBackups lists the CNPG Backup objects belonging to d's active archive
+// generation, mapping each to a BackupView, plus the completion instants
+// (status.stoppedAt) of the completed ones, which start a plan's window
+// (flooredAt). A failed List is returned as an ERROR, never a silent empty
+// list: an empty result must mean "this database has no backups", not "I could
+// not read them" (w6/m117). With CNPG installed and the read RBAC granted, a
+// database that genuinely has none simply lists zero items.
+func (s *Service) listBackups(ctx context.Context, d *appv1alpha1.Database) ([]BackupView, []time.Time, error) {
+	list, err := s.clusterBackups(ctx, d.Namespace, d.Name)
 	if err != nil {
 		return nil, nil, err
 	}
+	generation := effectiveBackupServerName(d)
+	major := currentPostgresVersion(d)
 	out := make([]BackupView, 0, len(list.Items))
 	var completed []time.Time
 	for i := range list.Items {
 		b := &list.Items[i]
 		phase, _, _ := unstructured.NestedString(b.Object, "status", "phase")
 		status := backupStatus(phase)
+		if !backupInListedGeneration(b.Object, d.Name, generation, major, status) {
+			continue
+		}
 		out = append(out, BackupView{
 			ID:        b.GetName(),
 			Status:    status,
@@ -484,7 +515,7 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 		return PostgresView{}, err
 	}
 	if window.cutBy(pitr.floor) {
-		_, completed, err := s.listBackups(ctx, src.Namespace, src.Name)
+		_, completed, err := s.listBackups(ctx, src)
 		if err != nil {
 			return PostgresView{}, err
 		}
@@ -543,8 +574,18 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 			return PostgresView{}, recoveryPlanBelowSourceError(req.Plan, src.Spec.Plan, allowed)
 		}
 	}
-	if req.Version != "" && !postgresVersionKnown(req.Version) {
-		return PostgresView{}, fmt.Errorf("%w: version must be one of %s", core.ErrBadRequest, supportedPostgresVersionText())
+	srcVersion := currentPostgresVersion(src)
+	if req.Version != "" {
+		if !postgresVersionKnown(req.Version) {
+			return PostgresView{}, fmt.Errorf("%w: version must be one of %s", core.ErrBadRequest, supportedPostgresVersionText())
+		}
+		if srcVersion != "" && req.Version != srcVersion {
+			return PostgresView{}, core.NewBadRequestError(
+				PostgresRecoveryVersionMismatchCode,
+				fmt.Sprintf("recovery must use the source database's PostgreSQL version (%s); recover at version %s first and then upgrade the recovered database", srcVersion, srcVersion),
+				map[string]any{"version": req.Version, "sourceVersion": srcVersion},
+			)
+		}
 	}
 	plan := req.Plan
 	if plan == "" {
@@ -552,7 +593,7 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	}
 	version := req.Version
 	if version == "" {
-		version = currentPostgresVersion(src)
+		version = srcVersion
 	}
 	sourceBackupServerName := effectiveBackupServerName(src)
 	newDB := &appv1alpha1.Database{
@@ -611,24 +652,11 @@ func (s *Service) Recover(ctx context.Context, name string, req RecoverRequest) 
 	// it.
 	free := plan == core.FreePlanID
 	if err := core.WithFreeSlotLock(ctx, s.Workspace, tenantID, free, func() error {
-		if free {
-			if err := s.refuseSecondFreeDatabase(ctx, tenantID, ""); err != nil {
-				return err
-			}
-		}
-		if err := s.Client.Create(ctx, newDB); err != nil {
-			if apierrors.IsAlreadyExists(err) {
-				return fmt.Errorf("%w: generated Postgres id collision; retry the request", core.ErrConflict)
-			}
-			return err
-		}
-		if free {
-			return rollbackSecondFreeDatabaseFor(ctx, s.Base, tenantID, newDB)
-		}
-		return nil
+		return CreateResource(ctx, s.Base, tenantID, newDB)
 	}); err != nil {
 		return PostgresView{}, err
 	}
+	s.RecordDatabaseEffect(ctx, newDB, core.DatabaseCreated)
 	return s.view(newDB), nil
 }
 
@@ -901,6 +929,9 @@ func (s *Service) CreateExport(ctx context.Context, name string) (ExportView, er
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	d, err := s.fetchLiveDatabase(ctx, core.RelCanOperate, name)
 	if err != nil {
+		return ExportView{}, err
+	}
+	if err := refuseRecoveryFailed(d); err != nil {
 		return ExportView{}, err
 	}
 	if !d.Status.BackupsEnabled {

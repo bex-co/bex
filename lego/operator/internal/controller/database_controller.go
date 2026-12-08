@@ -1133,6 +1133,13 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if res, done, err := stampFinalizer(ctx, r.Client, &db, dbFinalizer); done {
 		return res, err
 	}
+	// A recovery whose restore failed is terminal until deleted (ADR009
+	// § Recovery statuses, w36/m840): short-circuit before provisioning PVCs,
+	// Poolers, read replicas, exports, or settleSuspended so mutations cannot
+	// erase ReasonRecoveryFailed or create billable sub-resources.
+	if restore, failed := recordedRecoveryFailure(&db); failed {
+		return r.settleRecoveryRestore(ctx, &db, restore, 0)
+	}
 
 	diskRequeue, err := r.applyDiskUsage(ctx, &db)
 	if err != nil {

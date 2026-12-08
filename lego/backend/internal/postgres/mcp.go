@@ -320,7 +320,7 @@ type recoverPostgresArgs struct {
 	Name          string `json:"name" jsonschema:"the name of the NEW database to restore into (must differ from the source)"`
 	TargetTime    string `json:"targetTime,omitempty" jsonschema:"an RFC3339 point in time to recover to; omit to restore the latest available point"`
 	Plan          string `json:"plan,omitempty" jsonschema:"the new instance's plan, no lower a tier than the source's (get_postgres_recovery_info lists them as recoveryPlans); omit to match the source"`
-	Version       string `json:"version,omitempty" jsonschema:"the new instance's PostgreSQL version (omit to match the source)"`
+	Version       string `json:"version,omitempty" jsonschema:"must match the source database's PostgreSQL major version if supplied (omit to inherit; major-version upgrades are performed on the recovered copy afterward)"`
 	EnvironmentID string `json:"environmentId,omitempty" jsonschema:"an environment id (evm-...; legacy env-... accepted) in the target workspace; omit to default to the source database's environment"`
 }
 

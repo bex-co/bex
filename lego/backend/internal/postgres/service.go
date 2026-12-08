@@ -719,8 +719,8 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 	status := dbStatus(d)
 	// Suspension outranks readiness so status matches Render's databaseStatus
 	// enum (the pinned CLI prints Status and omits Suspended in text mode —
-	// w5/061). Deleting still wins.
-	if d.Spec.Suspended {
+	// w5/061). A terminal recovery failure and deleting still win.
+	if d.Spec.Suspended && status != core.DatastoreRecoveryFailed {
 		status = "suspended"
 	}
 	if !d.DeletionTimestamp.IsZero() {
@@ -1580,6 +1580,9 @@ func (s *Service) setPlan(ctx context.Context, name, plan string, dryRun bool) (
 	if err != nil {
 		return PostgresView{}, err
 	}
+	if err := refuseRecoveryFailed(d); err != nil {
+		return PostgresView{}, err
+	}
 	plan = tiers.Postgres.CanonicalID(plan)
 	if _, ok := tiers.Postgres.ByID(plan); !ok {
 		return PostgresView{}, UnknownPlanError()
@@ -1984,6 +1987,10 @@ var operatorManagedParameterPrefixes = []string{
 	"extwlist.",
 	"timescaledb.",
 	"duckdb.",
+	// w8-routine/m781 (failoverSlotsParameter): CNPG preloads pg_failover_slots
+	// when any key in this namespace is set and rejects Clusters without a
+	// standby and hot_standby_feedback, so the operator owns the whole family.
+	"pg_failover_slots.",
 }
 
 // operatorManagedParameter reports whether the postgresql.conf setting name,
@@ -2099,6 +2106,9 @@ func (s *Service) checkUpdate(ctx context.Context, d *appv1alpha1.Database, patc
 }
 
 func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database, patch PostgresPatch) error {
+	if err := refuseRecoveryFailed(d); err != nil {
+		return err
+	}
 	if err := patch.validate(); err != nil {
 		return err
 	}
@@ -2226,7 +2236,7 @@ func currentPostgresVersion(d *appv1alpha1.Database) string {
 }
 
 func planRequiresUpgradeBackup(plan string) bool {
-	tier, ok := tiers.Postgres.ByID(plan)
+	tier, ok := tiers.Postgres.ByID(tiers.Postgres.CanonicalID(plan))
 	return ok && tier.Backup
 }
 
@@ -2390,15 +2400,20 @@ func (s *Service) checkVersionUpgrade(ctx context.Context, d *appv1alpha1.Databa
 	if err := checkVersionUpgradeTarget(d, target); err != nil {
 		return err
 	}
-	requiresBackup := planRequiresUpgradeBackup(d.Spec.Plan)
+	plan := tiers.Postgres.CanonicalID(d.Spec.Plan)
+	requiresBackup := planRequiresUpgradeBackup(plan)
 	if patchedPlan != nil {
-		requiresBackup = requiresBackup || planRequiresUpgradeBackup(*patchedPlan)
+		canonical := tiers.Postgres.CanonicalID(*patchedPlan)
+		if planRequiresUpgradeBackup(canonical) {
+			requiresBackup = true
+			plan = canonical
+		}
 	}
 	if requiresBackup && (!d.Status.BackupsEnabled || !s.hasUpgradeBackup(ctx, d)) {
 		return core.NewConflictError(
 			"POSTGRES_UPGRADE_BACKUP_REQUIRED",
 			"a completed physical backup is required before upgrading this durable Postgres instance",
-			map[string]any{"currentVersion": d.Status.CurrentVersion, "targetVersion": target, "plan": d.Spec.Plan},
+			map[string]any{"currentVersion": d.Status.CurrentVersion, "targetVersion": target, "plan": plan},
 		)
 	}
 	return nil

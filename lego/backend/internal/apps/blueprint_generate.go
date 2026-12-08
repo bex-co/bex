@@ -27,6 +27,7 @@ package apps
 // returned.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -839,8 +840,8 @@ func generateDatabaseEntry(d *appv1alpha1.Database) map[string]any {
 			entry["diskSizeGB"] = d.Spec.StorageGB
 		}
 	}
-	if d.Spec.Version != "" {
-		entry["postgresMajorVersion"] = d.Spec.Version
+	if version := cmp.Or(d.Spec.Version, d.Status.CurrentVersion); version != "" {
+		entry["postgresMajorVersion"] = version
 	}
 	// HA on a plan that cannot offer it (a database enabled before w8/m43) is
 	// left out rather than exported as a field validate refuses; an omitted

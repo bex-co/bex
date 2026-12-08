@@ -73,6 +73,22 @@ type restoreProgress struct {
 	requeue time.Duration
 }
 
+// recordedRecoveryFailure reports a sticky terminal recovery failure already
+// recorded on db.Status. Once a recovery that never provisioned has failed,
+// Reconcile short-circuits before provisioning PVCs, Poolers, read replicas,
+// exports, or settleSuspended so mutations cannot erase ReasonRecoveryFailed
+// or spin up billable sub-resources on a dead restore (w36/m840).
+func recordedRecoveryFailure(db *appv1alpha1.Database) (restoreProgress, bool) {
+	if db.Spec.Recovery == nil || db.Status.Provisioned {
+		return restoreProgress{}, false
+	}
+	ready := meta.FindStatusCondition(db.Status.Conditions, appv1alpha1.ConditionReady)
+	if ready == nil || ready.Reason != appv1alpha1.ReasonRecoveryFailed {
+		return restoreProgress{}, false
+	}
+	return restoreProgress{state: restoreFailed, message: ready.Message}, true
+}
+
 // recoveryRestore reads a recovery's restore from CloudNativePG's Job and its
 // pods. It fails when the Job does (the default backoff limit, six retries
 // over about ten minutes) or CNPG calls the cluster unrecoverable, and when
@@ -86,9 +102,8 @@ func (r *DatabaseReconciler) recoveryRestore(ctx context.Context, db *appv1alpha
 	// A recorded failure is kept until the database is deleted (ADR009
 	// § Recovery statuses): it outranks even a cluster that later reports
 	// ready instances, so a failed recovery never turns available by itself.
-	if ready := meta.FindStatusCondition(db.Status.Conditions, appv1alpha1.ConditionReady); ready != nil &&
-		ready.Reason == appv1alpha1.ReasonRecoveryFailed {
-		return restoreProgress{state: restoreFailed, message: ready.Message}
+	if restore, failed := recordedRecoveryFailure(db); failed {
+		return restore
 	}
 	if state.ready > 0 {
 		return restoreProgress{}

@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -590,4 +591,77 @@ func TestFreshRecoveryUpgradeUsesSourceBackup(t *testing.T) {
 			t.Errorf("spec.version = %q, want 18", got.Spec.Version)
 		}
 	})
+}
+
+// TestSimultaneousPlanAndVersionUpgradeCanonicalizesRenderAliases (w36/m840):
+// Render plan aliases (basic_256mb, 0.1c-256mb, basic_1gb, 0.5c-1g, pro_4gb,
+// 1c-4g) must trigger 409 POSTGRES_UPGRADE_BACKUP_REQUIRED identically to
+// canonical plan IDs on simultaneous plan + major-version upgrades across
+// UpdatePostgres, UpdatePostgresDryRun, REST PATCH, and MCP update_postgres.
+func TestSimultaneousPlanAndVersionUpgradeCanonicalizesRenderAliases(t *testing.T) {
+	cases := []struct {
+		alias     string
+		canonical string
+	}{
+		{"basic-256mb", "basic-256mb"},
+		{"basic_256mb", "basic-256mb"},
+		{"0.1c-256mb", "basic-256mb"},
+		{"basic_1gb", "basic-1gb"},
+		{"0.5c-1g", "basic-1gb"},
+		{"pro_4gb", "pro-4gb"},
+		{"1c-4g", "pro-4gb"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.alias, func(t *testing.T) {
+			db := versionDatabase("dpg-free-up", "free", "16", false)
+			svc, _ := newService(db)
+			svc.Payment = &switchablePaymentGate{bound: true}
+			ctx := context.Background()
+
+			targetVer := "17"
+			plan := tc.alias
+
+			for _, dryRun := range []bool{false, true} {
+				var err error
+				if dryRun {
+					_, err = svc.UpdatePostgresDryRun(ctx, db.Name, PostgresPatch{Plan: &plan, Version: &targetVer})
+				} else {
+					_, err = svc.UpdatePostgres(ctx, db.Name, PostgresPatch{Plan: &plan, Version: &targetVer})
+				}
+				var coded *core.CodedError
+				if !errors.As(err, &coded) || coded.Code != "POSTGRES_UPGRADE_BACKUP_REQUIRED" {
+					t.Fatalf("dryRun=%v: err = %v, want 409 POSTGRES_UPGRADE_BACKUP_REQUIRED", dryRun, err)
+				}
+				if gotPlan := coded.Params["plan"]; gotPlan != tc.canonical {
+					t.Fatalf("dryRun=%v: coded plan param = %v, want canonical %q", dryRun, gotPlan, tc.canonical)
+				}
+			}
+
+			// REST PATCH ?dryRun=true
+			res := serveREST(svc, http.MethodPatch, "/v1/postgres/"+db.Name+"?dryRun=true",
+				fmt.Sprintf(`{"plan":%q,"version":"17"}`, tc.alias))
+			if res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "POSTGRES_UPGRADE_BACKUP_REQUIRED") {
+				t.Fatalf("REST PATCH alias=%s => %d %s, want 409 POSTGRES_UPGRADE_BACKUP_REQUIRED", tc.alias, res.Code, res.Body)
+			}
+
+			// MCP update_postgres
+			session, cleanup := pgMCPSession(t, svc)
+			defer cleanup()
+			mcpRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name: "update_postgres",
+				Arguments: map[string]any{
+					"postgresId": db.Name,
+					"plan":       tc.alias,
+					"version":    "17",
+					"dryRun":     true,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !mcpRes.IsError {
+				t.Fatalf("MCP update_postgres alias=%s succeeded, want POSTGRES_UPGRADE_BACKUP_REQUIRED error", tc.alias)
+			}
+		})
+	}
 }

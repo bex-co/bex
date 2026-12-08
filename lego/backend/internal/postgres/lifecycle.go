@@ -67,6 +67,24 @@ func (s *Service) Resume(ctx context.Context, name string) (PostgresView, error)
 	return s.setSuspended(ctx, name, false)
 }
 
+// PostgresRecoveryFailedCode is the conflict code returned when a caller tries
+// to mutate a recovery database whose restore terminally failed (w36/m840).
+const PostgresRecoveryFailedCode = "POSTGRES_RECOVERY_FAILED"
+
+// refuseRecoveryFailed refuses lifecycle, config, export, and credential
+// mutations on a recovery whose restore failed (ADR009 § Recovery statuses):
+// only read-only inspection and deletion remain allowed.
+func refuseRecoveryFailed(d *appv1alpha1.Database) error {
+	if dbStatus(d) != core.DatastoreRecoveryFailed {
+		return nil
+	}
+	return core.NewConflictError(
+		PostgresRecoveryFailedCode,
+		"database recovery failed; delete it and start a new recovery",
+		map[string]any{"postgresId": d.Name},
+	)
+}
+
 // setSuspended flips spec.suspended and lets the operator converge (hibernate /
 // wake). A no-op write is skipped so an idempotent suspend/resume doesn't bump
 // the generation needlessly.
@@ -75,16 +93,23 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 	if err != nil {
 		return PostgresView{}, err
 	}
+	verb := "resume"
 	if suspended {
-		if err := s.requireUnprotected(ctx, d, "suspend"); err != nil {
+		verb = "suspend"
+	}
+	if err := s.requireUnprotected(ctx, d, verb); err != nil {
+		return PostgresView{}, err
+	}
+	if err := refuseRecoveryFailed(d); err != nil {
+		return PostgresView{}, err
+	}
+	if !suspended {
+		if err := s.RequireBillingMutation(ctx, d.Labels[core.LabelTenant]); err != nil {
 			return PostgresView{}, err
 		}
-	} else if err := s.requireUnprotected(ctx, d, "resume"); err != nil {
-		return PostgresView{}, err
-	} else if err := s.RequireBillingMutation(ctx, d.Labels[core.LabelTenant]); err != nil {
-		return PostgresView{}, err
-	} else if freeExpired(d) {
-		return PostgresView{}, expiredResumeError(d)
+		if freeExpired(d) {
+			return PostgresView{}, expiredResumeError(d)
+		}
 	}
 	if d.Spec.Suspended == suspended {
 		return s.view(d), nil
@@ -101,6 +126,9 @@ func (s *Service) Restart(ctx context.Context, name string) (PostgresView, error
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	d, err := s.fetchLiveDatabase(ctx, core.RelCanOperate, name)
 	if err != nil {
+		return PostgresView{}, err
+	}
+	if err := refuseRecoveryFailed(d); err != nil {
 		return PostgresView{}, err
 	}
 	if d.Spec.Suspended {
@@ -137,6 +165,9 @@ func (s *Service) Failover(ctx context.Context, name string) error {
 		return err
 	}
 	if err := s.requireUnprotected(ctx, d, "fail over"); err != nil {
+		return err
+	}
+	if err := refuseRecoveryFailed(d); err != nil {
 		return err
 	}
 	if !d.Spec.HighAvailability {

@@ -53,10 +53,9 @@ func TestBlueprintPostgres19CreatesADatabase(t *testing.T) {
 	}
 }
 
-// A file that names no version still writes none, so the database runs the
-// operator's default major, which stays 18 (appv1alpha1.DefaultPostgresVersion;
-// the operator's "still runs 18 when no version is named" envtest): 19 is
-// offered, never defaulted to (Render: "defaults to 18").
+// A file that names no version pins appv1alpha1.DefaultPostgresVersion ("18"),
+// matching postgres.Service.CreatePostgres (w36/m840): 19 is offered, never
+// defaulted to (Render: "defaults to 18").
 func TestBlueprintWithoutAVersionStillLeavesTheDefault(t *testing.T) {
 	svc, cl := versionedBlueprintService()
 	if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: "databases:\n  - name: db\n    plan: basic-1gb\n"}); err != nil {
@@ -69,8 +68,8 @@ func TestBlueprintWithoutAVersionStillLeavesTheDefault(t *testing.T) {
 	if len(created.Items) != 1 {
 		t.Fatalf("the sync created %d database(s), want one", len(created.Items))
 	}
-	if got := created.Items[0].Spec.Version; got != "" {
-		t.Fatalf("an unversioned file wrote version %q, want none (the operator's default)", got)
+	if got := created.Items[0].Spec.Version; got != appv1alpha1.DefaultPostgresVersion {
+		t.Fatalf("an unversioned file wrote version %q, want default %q", got, appv1alpha1.DefaultPostgresVersion)
 	}
 }
 
