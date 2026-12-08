@@ -99,8 +99,8 @@ func TestDiskInvariantAllowedTransitions(t *testing.T) {
 		if _, err := svc.Scale(context.Background(), "disk-web", 1); err != nil {
 			t.Fatal(err)
 		}
-		if len(rec.replicasCalls) != 1 || rec.replicasCalls[0].replicas != 1 || getApp(t, svc.Client, "disk-web").Spec.Replicas != 1 {
-			t.Fatalf("scale1 writes=%+v", rec.replicasCalls)
+		if len(rec.replicasCalls) != 0 || getApp(t, svc.Client, "disk-web").Spec.Replicas != 1 {
+			t.Fatalf("repeating the single instance count wrote intent: %+v", rec.replicasCalls)
 		}
 	})
 	t.Run("disable stale autoscaling", func(t *testing.T) {

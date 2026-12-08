@@ -19,14 +19,149 @@ package apps
 import (
 	"context"
 	"errors"
+	"os"
+	"reflect"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/backend/internal/testenv"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
+
+func TestScaleDownUnderBillingEnforcement(t *testing.T) {
+	app := tenantApp("web", "tea-a")
+	app.Spec.Tier, app.Spec.Replicas = "starter", 5
+	app.Labels[store.LabelManagedBy], app.Labels[store.LabelAppID] = store.ManagedByValue, "srv-test"
+	svc, cl := newTenantService(fakeWorkspace{"identity-a": "tea-a"}, app)
+	recorder := &recordingStore{}
+	svc.Store = recorder
+	gate := &enforcingBillingGate{enforced: "tea-a"}
+	svc.Billing = gate
+	ctx := paidGateContext()
+	if v, err := svc.Scale(ctx, "web", 2); err != nil || v.Replicas != 2 {
+		t.Fatalf("Scale 5 → 2: replicas=%d, err=%v", v.Replicas, err)
+	}
+	key := client.ObjectKeyFromObject(app)
+	var before, after appv1alpha1.App
+	if err := cl.Get(ctx, key, &before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Scale(ctx, "web", 2); err != nil {
+		t.Fatalf("Scale 2 → 2: %v", err)
+	}
+	if _, err := svc.Scale(ctx, "web", 3); !errors.Is(err, core.ErrBillingEnforced) {
+		t.Fatalf("Scale 2 → 3: %v, want billing refusal", err)
+	}
+	if err := cl.Get(ctx, key, &after); err != nil {
+		t.Fatal(err)
+	}
+	if len(gate.calls) != 1 || len(recorder.replicasCalls) != 1 || !reflect.DeepEqual(before, after) {
+		t.Fatalf("repeat or refused growth mutated state: billing calls=%v, replica writes=%v, CR changed=%v",
+			gate.calls, recorder.replicasCalls, !reflect.DeepEqual(before, after))
+	}
+}
+
+func TestScaleUsesSavedCountWhenTheAppProjectionLags(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	if err := store.Migrate(uri); err != nil {
+		t.Fatal(err)
+	}
+	ctx := paidGateContext()
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	st := store.NewPGStore(pool)
+	ws, err := st.CreateWorkspace(ctx, "dunning-scale-"+id.New(id.Owner), store.PlanPro, "identity-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.DeleteTenant(context.Background(), ws.ID) })
+	row, err := st.CreateApp(ctx, store.App{TenantID: ws.ID, Name: "web", Image: "nginx:1", Tier: "starter", Port: 80, Replicas: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rowUpdatedAt := func() time.Time {
+		t.Helper()
+		var stamp time.Time
+		if err := pool.QueryRow(ctx, `SELECT updated_at FROM apps WHERE id = $1`, row.ID).Scan(&stamp); err != nil {
+			t.Fatal(err)
+		}
+		return stamp
+	}
+	before := rowUpdatedAt()
+	app := tenantApp("web", ws.ID)
+	app.Spec.Tier, app.Spec.Replicas = "starter", 5
+	app.Labels[store.LabelManagedBy], app.Labels[store.LabelAppID] = store.ManagedByValue, row.ID
+	svc, _ := newTenantService(fakeWorkspace{"identity-a": ws.ID}, app)
+	svc.Store = st
+	svc.Billing = &enforcingBillingGate{enforced: ws.ID}
+	sink := &captureAuditSink{}
+	svc.Audit = sink
+
+	if _, err := svc.Scale(ctx, "web", 3); !errors.Is(err, core.ErrBillingEnforced) {
+		t.Fatalf("saved 2 → 3 with a stale CR at 5: %v, want billing refusal", err)
+	}
+	if v, err := svc.Scale(ctx, "web", 2); err != nil || v.Replicas != 2 {
+		t.Fatalf("retry of the saved count: %d, %v", v.Replicas, err)
+	}
+	got, err := st.GetApp(ctx, row.ID)
+	stamp := rowUpdatedAt()
+	if err != nil || got.Replicas != 2 || !stamp.Equal(before) || sink.countVerb(core.AuditVerbScale) != 0 {
+		t.Fatalf("repair changed saved intent or emitted a resize: replicas=%d, updatedAt=%v, events=%d, err=%v",
+			got.Replicas, stamp, sink.countVerb(core.AuditVerbScale), err)
+	}
+	if _, err := svc.Scale(ctx, "web", 1); err != nil {
+		t.Fatal(err)
+	}
+	got, err = st.GetApp(ctx, row.ID)
+	if err != nil || got.Replicas != 1 || sink.countVerb(core.AuditVerbScale) != 1 {
+		t.Fatalf("reduction: replicas=%d, events=%d, err=%v", got.Replicas, sink.countVerb(core.AuditVerbScale), err)
+	}
+}
+
+func TestIdenticalAutoscalingLeavesAppUntouched(t *testing.T) {
+	app := paidWebApp("web")
+	app.Spec.Autoscaling = &appv1alpha1.AutoscalingSpec{
+		Enabled: true, MinReplicas: 1, MaxReplicas: 3, TargetCPUPercent: new(int32(60)), DisabledMemoryPercent: new(int32(70)),
+	}
+	resourcemeta.Touch(app, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	svc, cl := newService(nil, app)
+	sink := &captureAuditSink{}
+	svc.Audit = sink
+	before := getApp(t, cl, "web")
+	req := SetAutoscalingRequest{MinInstances: 1, MaxInstances: 3, TargetCPUPercent: new(int32(60))}
+	if _, err := svc.SetAutoscaling(t.Context(), "web", req); err != nil {
+		t.Fatal(err)
+	}
+	if got := getApp(t, cl, "web"); !reflect.DeepEqual(got, before) {
+		t.Fatalf("equal autoscaling patched the App: rv %s → %s, update time %s → %s", before.ResourceVersion,
+			got.ResourceVersion, resourcemeta.UpdatedAt(before), resourcemeta.UpdatedAt(got))
+	}
+	req.DisabledMemoryPercent = new(int32(75))
+	if _, err := svc.SetAutoscaling(t.Context(), "web", req); err != nil {
+		t.Fatal(err)
+	}
+	got := getApp(t, cl, "web")
+	if p := got.Spec.Autoscaling.DisabledMemoryPercent; p == nil || *p != 75 || resourcemeta.UpdatedAt(got) == resourcemeta.UpdatedAt(before) {
+		t.Fatalf("a changed kept percentage was not saved: %+v", got.Spec.Autoscaling)
+	}
+	if len(sink.events) != 0 {
+		t.Fatalf("exact repeat and kept-only edit emitted %d audit events", len(sink.events))
+	}
+}
 
 // Enabling or changing autoscaling grows billable replicas, so it goes through
 // the same dunning gate as Scale: a workspace under enforcement cannot grow

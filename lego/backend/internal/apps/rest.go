@@ -658,6 +658,7 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 	var disk *ServiceDiskView
 	rawRoutes, headers := r.Routes, r.Headers
 	var autoscaling *SetAutoscalingRequest
+	var autoscalingDisabled bool
 	imagePath := ""
 	if r.Image != nil {
 		imagePath = r.Image.ImagePath
@@ -737,6 +738,7 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 			if enable {
 				autoscaling = &req
 			}
+			autoscalingDisabled = !enable
 		}
 		if d := r.ServiceDetails.Disk; d != nil {
 			// specFromCreate runs this through the same validateCreateDisk the
@@ -830,6 +832,7 @@ func (r createServiceRequest) toCreateRequest(ctx context.Context, defaultOwnerI
 		Routes:                  routes,
 		Headers:                 headers,
 		Autoscaling:             autoscaling,
+		autoscalingDisabled:     autoscalingDisabled,
 		IPAllowList:             ipAllowList,
 		DryRun:                  r.DryRun,
 		startIsDockerCommand:    startIsDockerCommand,
@@ -1543,7 +1546,7 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		if !enable {
-			if err := s.DeleteAutoscaling(r.Context(), r.PathValue("id")); err != nil {
+			if err := s.deleteAutoscaling(r.Context(), r.PathValue("id"), true); err != nil {
 				return nil, err
 			}
 			// The settings the disable kept, turned off (w4/597).

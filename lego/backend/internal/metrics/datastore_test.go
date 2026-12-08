@@ -41,6 +41,7 @@ import (
 
 func sampleAppWithAutoscaling(name string, as *appv1alpha1.AutoscalingSpec) *appv1alpha1.App {
 	a := sampleApp(name)
+	a.Spec.Tier = "starter"
 	a.Spec.Autoscaling = as
 	return a
 }
@@ -106,6 +107,36 @@ func TestAutoscaleTargetPresentAndOmitted(t *testing.T) {
 	cpuOnlyMem, err := svc.Metrics(context.Background(), MetricQuery{App: "cpu-only", Metric: MetricMemoryTarget})
 	if err != nil || len(cpuOnlyMem) != 0 {
 		t.Errorf("unset memory target should be omitted, not faked: %v %+v", err, cpuOnlyMem)
+	}
+}
+
+func TestAutoscaleTargetsRequireAnEligibleRunningService(t *testing.T) {
+	for _, tc := range []struct {
+		name, serviceType, tier, servedTier string
+		want                                int
+	}{
+		{name: "paid web", serviceType: appv1alpha1.TypeWebService, tier: "starter", want: 1},
+		{name: "paid private", serviceType: appv1alpha1.TypePrivateService, tier: "starter", want: 1},
+		{name: "paid worker", serviceType: appv1alpha1.TypeBackgroundWorker, tier: "starter", want: 1},
+		{name: "free", serviceType: appv1alpha1.TypeWebService, tier: "free"},
+		{name: "untiered legacy App", want: 1},
+		{name: "pending paid upgrade", tier: "starter", servedTier: "free"},
+		{name: "cron", serviceType: appv1alpha1.TypeCronJob, tier: "starter"},
+		{name: "static", serviceType: appv1alpha1.TypeStaticSite, tier: "starter"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := sampleAppWithAutoscaling("app", &appv1alpha1.AutoscalingSpec{
+				Enabled: true, TargetCPUPercent: int32p(70), TargetMemoryPercent: int32p(80),
+			})
+			app.Spec.Type, app.Spec.Tier, app.Status.ServedTier = tc.serviceType, tc.tier, tc.servedTier
+			svc := newService(nil, nil, app)
+			for _, metric := range []string{MetricCPUTarget, MetricMemoryTarget} {
+				series, err := svc.Metrics(t.Context(), MetricQuery{App: app.Name, Metric: metric})
+				if err != nil || len(series) != tc.want {
+					t.Fatalf("%s: got %d series, want %d: %v", metric, len(series), tc.want, err)
+				}
+			}
+		})
 	}
 }
 

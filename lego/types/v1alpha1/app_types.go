@@ -1423,6 +1423,17 @@ func (s AppSpec) InternallyAddressable() bool {
 	return s.Type == "" || s.Type == TypeWebService || s.Type == TypePrivateService
 }
 
+// TypeSupportsScaling reports whether the service type has a scalable replica
+// set. An empty type defaults to a web service.
+func TypeSupportsScaling(serviceType string) bool {
+	switch serviceType {
+	case "", TypeWebService, TypePrivateService, TypeBackgroundWorker:
+		return true
+	default:
+		return false
+	}
+}
+
 // TypeHasHTTPHealthCheck reports whether a Health Check Path applies to the
 // service type: a web service only (including the empty-type default). On
 // Render "Private services only support default TCP checks", and a worker, a

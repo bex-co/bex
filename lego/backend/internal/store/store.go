@@ -2636,6 +2636,30 @@ func (s *PGStore) SetAppReplicas(ctx context.Context, id string, replicas int32)
 	return s.updateAppRow(ctx, "", `replicas = $2`, `a.replicas IS DISTINCT FROM $2`, fmt.Errorf("app: %w", ErrNotFound), id, replicas)
 }
 
+// ErrAppReplicaIncrease means the requested count is above the saved count.
+var ErrAppReplicaIncrease = errors.New("requested replicas exceed saved replicas")
+
+// ReduceAppReplicas updates the count only if it reduces or preserves the
+// saved count. It returns the previous count, even when another writer
+// committed while the App projection was stale.
+func (s *PGStore) ReduceAppReplicas(ctx context.Context, id string, replicas int32) (int32, error) {
+	var before int32
+	err := s.Pool.QueryRow(ctx, `
+		WITH target AS (SELECT replicas FROM apps WHERE id = $1 FOR UPDATE),
+		     updated AS (
+		         UPDATE apps a SET replicas = $2, updated_at = now()
+		         FROM target t WHERE a.id = $1 AND t.replicas > $2
+		     )
+		SELECT replicas FROM target`, id, replicas).Scan(&before)
+	if err != nil {
+		return 0, classify("app", err)
+	}
+	if replicas > before {
+		return before, ErrAppReplicaIncrease
+	}
+	return before, nil
+}
+
 // SetAppIdleTTL updates the row's idle-TTL seconds (the apps feature's
 // idle-timeout verb validates the bound before calling this). The projector
 // carries it onto spec.idleTTLSeconds the same way it carries replicas.

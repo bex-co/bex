@@ -2627,11 +2627,12 @@ type CreateRequest struct {
 	// (applyCreateToSpec deliberately leaves it alone — it's a runtime state,
 	// not desired build config; see that function's doc comment).
 	MaintenanceMode *MaintenanceModeView
-	// Autoscaling is Render's scaling block at create time (w2/m49): only the
-	// Blueprint path sets this field (render.yaml `scaling:`); direct create
-	// callers leave it nil and configure autoscaling later via SetAutoscaling.
-	// Non-nil enables autoscaling immediately — same validation as SetAutoscaling.
+	// Autoscaling enables autoscaling at creation with the same validation as
+	// SetAutoscaling. REST and Blueprint callers can supply it.
 	Autoscaling *SetAutoscalingRequest
+	// autoscalingDisabled remembers an explicit disabled config from REST so
+	// the create validator can still check whether the service type supports it.
+	autoscalingDisabled bool
 	// EnvGroupIDs are the environment groups (`evg-` ids) the new service
 	// links before its first deploy, so that deploy already carries their
 	// values: Render's create form's Linked Environment Groups (w4/731). Only
@@ -4348,8 +4349,10 @@ func validateTypeSpecificCreate(svcType string, req CreateRequest) error {
 	switch {
 	case req.Replicas != 0 && req.buildSource != nil:
 		return refuseScaleType(appv1alpha1.TypeBuildSource)
-	case req.Replicas != 0 && !autoscalingEligible(svcType):
+	case req.Replicas != 0 && !appv1alpha1.TypeSupportsScaling(svcType):
 		return refuseScaleType(svcType)
+	case (req.Autoscaling != nil || req.autoscalingDisabled) && !appv1alpha1.TypeSupportsScaling(svcType):
+		return refuseAutoscalingType(svcType)
 	case strings.TrimSpace(req.HealthCheckPath) != "" && !appv1alpha1.TypeHasHTTPHealthCheck(svcType):
 		return errHealthCheckPathNotApplicable(svcType)
 	case strings.TrimSpace(req.PreDeployCommand) != "" && !preDeployCommandApplies(svcType):
@@ -5772,14 +5775,43 @@ func (s *Service) Scale(ctx context.Context, name string, replicas int32) (AppVi
 	if err != nil {
 		return AppView{}, err
 	}
-	if !autoscalingEligible(a.Spec.Type) {
+	tenantID := a.Labels[core.LabelTenant]
+	if tenantID == "" || tenantID == core.DefaultTenant {
+		return s.scale(ctx, a, replicas)
+	}
+	// Serialize direct Scale calls through both the saved intent and its CR
+	// patch. The row independently guards reductions against a stale CR.
+	var result AppView
+	err = core.WithTenantAdvisoryLock(ctx, s.Workspace, tenantID, func() error {
+		if err := core.RereadApp(ctx, s.Client, a); err != nil {
+			return err
+		}
+		if a.Labels[core.LabelTenant] != tenantID {
+			return core.ErrServiceReplaced
+		}
+		if err := core.NotFoundIfDeleting(a); err != nil {
+			return err
+		}
+		var err error
+		result, err = s.scale(ctx, a, replicas)
+		return err
+	})
+	return result, err
+}
+
+func (s *Service) scale(ctx context.Context, a *appv1alpha1.App, replicas int32) (AppView, error) {
+	if !appv1alpha1.TypeSupportsScaling(a.Spec.Type) {
 		return AppView{}, refuseScaleType(a.Spec.Type)
 	}
 	if a.Spec.Disk != nil && replicas > 1 {
 		return AppView{}, fmt.Errorf("%w: a service with a disk cannot run more than one instance; detach the disk first", core.ErrBadRequest)
 	}
-	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
-		return AppView{}, err
+	fromReplicas := a.Spec.Replicas
+	increasing := replicas > fromReplicas
+	if increasing {
+		if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
+			return AppView{}, err
+		}
 	}
 	if err := validateInstanceCount("numInstances", replicas); err != nil {
 		return AppView{}, err
@@ -5787,9 +5819,26 @@ func (s *Service) Scale(ctx context.Context, name string, replicas int32) (AppVi
 	if err := checkAppInstanceCap(a, replicas); err != nil {
 		return AppView{}, err
 	}
-	fromReplicas := a.Spec.Replicas
+	if replicas == fromReplicas && a.ActiveReleaseConfig() == nil {
+		return s.view(a), nil
+	}
 	result, err := s.writeThroughStoreFetched(ctx, a,
 		func(ctx context.Context, id string) error {
+			if reducer, ok := s.Store.(interface {
+				ReduceAppReplicas(context.Context, string, int32) (int32, error)
+			}); ok && !increasing {
+				before, err := reducer.ReduceAppReplicas(ctx, id, replicas)
+				if !errors.Is(err, store.ErrAppReplicaIncrease) {
+					fromReplicas = before
+					return err
+				}
+				// The saved row was already lower than the CR. Only the
+				// billing-authorized write may increase it again.
+				if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
+					return err
+				}
+				fromReplicas = before
+			}
 			_, err := s.Store.SetAppReplicas(ctx, id, replicas)
 			return err
 		},
@@ -7871,22 +7920,6 @@ type SetAutoscalingRequest struct {
 	DisabledMemoryPercent *int32 `json:"disabledMemoryPercent,omitempty"`
 }
 
-// autoscalingEligible reports whether the runtime can honor autoscaling for
-// this service type (w4/m101). Cron jobs and static sites have no long-running
-// replica set; web, private, and background workers do. Empty type defaults to
-// web_service (the CRD default).
-func autoscalingEligible(serviceType string) bool {
-	if serviceType == "" {
-		serviceType = appv1alpha1.TypeWebService
-	}
-	switch serviceType {
-	case appv1alpha1.TypeWebService, appv1alpha1.TypePrivateService, appv1alpha1.TypeBackgroundWorker:
-		return true
-	default:
-		return false
-	}
-}
-
 // runningInstances projects the live running instance count for GraphQL
 // Service.runningInstances (w10/m802). Non-instance service types return nil;
 // deleting, suspended, hibernated, or never-served services return 0; live
@@ -7894,7 +7927,7 @@ func autoscalingEligible(serviceType string) bool {
 // pre-rollout CRs to the positive autoscale-replicas annotation (when
 // autoscaling is enabled) or spec.replicas.
 func runningInstances(a *appv1alpha1.App, svcType string) *int32 {
-	if !autoscalingEligible(svcType) {
+	if !appv1alpha1.TypeSupportsScaling(svcType) {
 		return nil
 	}
 	if !a.DeletionTimestamp.IsZero() || a.Spec.Suspended ||
@@ -7942,7 +7975,7 @@ func refuseScaleType(serviceType string) error {
 // serviceType is checked first so ineligible types never store a config the
 // reconciler cannot honor (w4/m101).
 func autoscalingSpec(req SetAutoscalingRequest, serviceType, tier string) (appv1alpha1.AutoscalingSpec, error) {
-	if !autoscalingEligible(serviceType) {
+	if !appv1alpha1.TypeSupportsScaling(serviceType) {
 		return appv1alpha1.AutoscalingSpec{}, refuseAutoscalingType(serviceType)
 	}
 	// Autoscaling is paid-only (Render offers none on free instance types,
@@ -8038,7 +8071,7 @@ func keptPercent(named, target, before *int32) *int32 {
 // stored before the type gate existed (w4/m101) — echoing enabled:true made
 // the accept-then-discard invisible.
 func autoscalingView(a *appv1alpha1.App) AutoscalingView {
-	if !autoscalingEligible(a.Spec.Type) {
+	if !appv1alpha1.TypeSupportsScaling(a.Spec.Type) {
 		return AutoscalingView{}
 	}
 	as := a.Spec.Autoscaling
@@ -8098,9 +8131,15 @@ func (s *Service) SetAutoscaling(ctx context.Context, name string, req SetAutosc
 }
 
 func (s *Service) setAutoscaling(ctx context.Context, a *appv1alpha1.App, req SetAutoscalingRequest) (AutoscalingView, error) {
+	if err := core.NotFoundIfDeleting(a); err != nil {
+		return AutoscalingView{}, err
+	}
 	as, err := s.checkAutoscaling(ctx, a, req)
 	if err != nil {
 		return AutoscalingView{}, err
+	}
+	if current := a.Spec.Autoscaling; current != nil && reflect.DeepEqual(*current, as) {
+		return autoscalingView(a), nil
 	}
 	from := a.Spec.Autoscaling.DeepCopy() // nil, running, or kept by a disable
 	_, err = s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
@@ -8142,11 +8181,18 @@ func autoscalingOn(as *appv1alpha1.AutoscalingSpec) bool {
 // them for the next enable (w4/597). A type autoscaling never applies to has
 // its stale settings cleared instead. Idempotent — already-disabled is a no-op.
 func (s *Service) DeleteAutoscaling(ctx context.Context, name string) error {
-	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
+	return s.deleteAutoscaling(ctx, name, false)
+}
+
+func (s *Service) deleteAutoscaling(ctx context.Context, name string, requireEligible bool) error {
+	a, err := s.AuthorizeAppAs(core.WithDeferredAllowedWriteAudit(ctx), core.AuditVerbDeleteAutoscaling, core.RelCanCreate, name)
 	if err != nil {
 		return err
 	}
-	err = s.disableAutoscaling(ctx, a)
+	if requireEligible && !appv1alpha1.TypeSupportsScaling(a.Spec.Type) {
+		return refuseAutoscalingType(a.Spec.Type)
+	}
+	err = s.disableAutoscaling(ctx, a, !requireEligible)
 	if mapped, ok := core.InvalidFieldsError(err); ok {
 		return mapped
 	}
@@ -8161,7 +8207,7 @@ func turnOffAutoscaling(spec *appv1alpha1.AppSpec) {
 	if spec.Autoscaling == nil {
 		return
 	}
-	if !autoscalingEligible(spec.Type) {
+	if !appv1alpha1.TypeSupportsScaling(spec.Type) {
 		spec.Autoscaling = nil
 		return
 	}

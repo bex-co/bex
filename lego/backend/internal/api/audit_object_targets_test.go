@@ -47,7 +47,13 @@ func newObjectAuditFixture(t *testing.T, allow bool) *objectAuditFixture {
 	t.Helper()
 	svc, ws := newObjectService(t)
 	sink := &lockedAuditSink{}
-	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", Authz: &fakeChecker{allow: allow}, Audit: sink}
+	var authz core.Checker = &fakeChecker{}
+	if allow {
+		// This fixture sends concurrent authorized requests. It doesn't need
+		// the last subject and relation captured by fakeChecker.
+		authz = allowAllChecker{}
+	}
+	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", Authz: authz, Audit: sink}
 	srv := NewServer(base, Deps{ObjectStorage: svc, BaseDomain: objectsTestBaseDomain})
 	srv.HydraAdminURL = fakeHydraURL(t)
 	return &objectAuditFixture{

@@ -44,6 +44,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/podmetrics"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -1247,12 +1248,15 @@ func (s *Service) resourceLimitMetric(ctx context.Context, q MetricQuery, app *a
 // autoscaleTargetMetric returns the App's configured autoscale target
 // utilization (w1/m20, App.spec.autoscaling) as a single current-value point —
 // a static config value, like cpu_limit/memory_limit, not a usage sample.
-// Omitted (empty, not a fake zero) when autoscaling is disabled or the specific
-// target isn't configured, exactly like resourceLimitMetric's no-limit case.
+// Omitted when autoscaling is inactive on the running plan or service type,
+// when it is disabled, or when the specific target isn't configured.
 // Takes the App Metrics already fetched (not a second s.GetApp round-trip).
 func autoscaleTargetMetric(app *appv1alpha1.App, q MetricQuery, now time.Time) []MetricSeries {
 	as := app.Spec.Autoscaling
-	if as == nil || !as.Enabled {
+	if as == nil || !as.Enabled || !appv1alpha1.TypeSupportsScaling(app.Spec.Type) {
+		return nil
+	}
+	if cap, _ := tiers.Compute.InstanceCap(app.RunningTier()); cap == 1 {
 		return nil
 	}
 	target := as.TargetCPUPercent

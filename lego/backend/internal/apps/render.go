@@ -494,7 +494,7 @@ func renderServiceDetails(a AppView, svcType, region string) map[string]any {
 	// the instance-bearing types autoscaling applies to, and absent from the
 	// cron and static ones: a cron job runs nothing between runs and a static
 	// site has no instances (w4/606).
-	if autoscalingEligible(svcType) {
+	if appv1alpha1.TypeSupportsScaling(svcType) {
 		details["numInstances"] = int(a.Replicas)
 	}
 	// The port is published for the types that have one, beside the
@@ -578,7 +578,7 @@ func renderServiceDetails(a AppView, svcType, region string) map[string]any {
 	// reads any key as a configured policy (w9/123). The settings a disable
 	// keeps (w4/597) still read on GET …/autoscaling, GraphQL and MCP
 	// get_autoscaling.
-	if a.Autoscaling != nil && a.Autoscaling.Enabled && autoscalingEligible(svcType) {
+	if a.Autoscaling != nil && a.Autoscaling.Enabled && appv1alpha1.TypeSupportsScaling(svcType) {
 		details["autoscaling"] = renderAutoscalingConfigFromView(*a.Autoscaling)
 	}
 	// Render's web, private, worker and static serviceDetails always carry

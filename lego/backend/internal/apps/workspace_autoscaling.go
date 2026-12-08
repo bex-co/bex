@@ -62,7 +62,7 @@ func (s *Service) disableWorkspaceAutoscaling(ctx context.Context, workspaceID s
 	}
 	var failures []error
 	for _, a := range core.ServiceApps(list.Items) {
-		if err := s.disableAutoscaling(ctx, &a); err != nil {
+		if err := s.disableAutoscaling(ctx, &a, false); err != nil {
 			failures = append(failures, fmt.Errorf("service %q: %w", core.DisplayedAppName(&a), err))
 		}
 	}
@@ -71,18 +71,22 @@ func (s *Service) disableWorkspaceAutoscaling(ctx context.Context, workspaceID s
 
 var errAutoscalingAlreadyOff = errors.New("no active autoscaling to disable")
 
+func autoscalingNeedsDisable(spec appv1alpha1.AppSpec, clearIneligible bool) bool {
+	return spec.Autoscaling != nil && (spec.Autoscaling.Enabled || (clearIneligible && !appv1alpha1.TypeSupportsScaling(spec.Type)))
+}
+
 // disableAutoscaling changes only the policy and its update timestamp. An
 // optimistic patch and a fresh read on conflict let concurrent deletes and
 // repeated downgrades converge without duplicate disable events.
-func (s *Service) disableAutoscaling(ctx context.Context, listed *appv1alpha1.App) error {
-	if !autoscalingOn(listed.Spec.Autoscaling) || !listed.DeletionTimestamp.IsZero() {
+func (s *Service) disableAutoscaling(ctx context.Context, listed *appv1alpha1.App, clearIneligible bool) error {
+	if !autoscalingNeedsDisable(listed.Spec, clearIneligible) || !listed.DeletionTimestamp.IsZero() {
 		return nil
 	}
 	a := listed.DeepCopy()
 	var from *appv1alpha1.AutoscalingSpec
 	err := rollout.PatchAppLocked(ctx, s.Client, a, func(current *appv1alpha1.App) error {
 		if current.Labels[core.LabelTenant] != listed.Labels[core.LabelTenant] ||
-			!autoscalingOn(current.Spec.Autoscaling) || !current.DeletionTimestamp.IsZero() {
+			!autoscalingNeedsDisable(current.Spec, clearIneligible) || !current.DeletionTimestamp.IsZero() {
 			return errAutoscalingAlreadyOff
 		}
 		from = current.Spec.Autoscaling
@@ -96,6 +100,8 @@ func (s *Service) disableAutoscaling(ctx context.Context, listed *appv1alpha1.Ap
 	if err != nil {
 		return err
 	}
-	s.RecordAutoscalingChanged(ctx, a, from, nil)
+	if autoscalingOn(from) {
+		s.RecordAutoscalingChanged(ctx, a, from, nil)
+	}
 	return nil
 }
