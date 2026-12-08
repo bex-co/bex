@@ -238,5 +238,5 @@ func billingInfoField(field, value string, maxLength int) (string, error) {
 }
 
 func isCountryCode(s string) bool {
-	return len(s) == 2 && 'A' <= s[0] && s[0] <= 'Z' && 'A' <= s[1] && s[1] <= 'Z'
+	return iso3166Alpha2[s]
 }

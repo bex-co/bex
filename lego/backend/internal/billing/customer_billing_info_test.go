@@ -18,15 +18,21 @@ package billing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	stripe "github.com/stripe/stripe-go/v86"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -410,6 +416,13 @@ func TestNormalizeBillingInfoNamesTheRefusedField(t *testing.T) {
 		},
 		"an address needs a country":   {in: BillingInfoInput{Address: &BillingAddress{Line1: "1 Main"}}, wantField: "address.country"},
 		"a country is two letters":     {in: BillingInfoInput{Address: &BillingAddress{Country: "Germany"}}, wantField: "address.country"},
+		"an unassigned country XX":     {in: BillingInfoInput{Address: &BillingAddress{Country: "XX"}}, wantField: "address.country"},
+		"an unassigned country ZZ":     {in: BillingInfoInput{Address: &BillingAddress{Country: "ZZ"}}, wantField: "address.country"},
+		"an unassigned country QQ":     {in: BillingInfoInput{Address: &BillingAddress{Country: "QQ"}}, wantField: "address.country"},
+		"a numeric country 00":         {in: BillingInfoInput{Address: &BillingAddress{Country: "00"}}, wantField: "address.country"},
+		"valid country US":             {in: BillingInfoInput{Address: &BillingAddress{Country: "US"}}, want: BillingInfoInput{Address: &BillingAddress{Country: "US"}}},
+		"valid country GB":             {in: BillingInfoInput{Address: &BillingAddress{Country: "GB"}}, want: BillingInfoInput{Address: &BillingAddress{Country: "GB"}}},
+		"valid country JP":             {in: BillingInfoInput{Address: &BillingAddress{Country: "JP"}}, want: BillingInfoInput{Address: &BillingAddress{Country: "JP"}}},
 		"a type Stripe does not know":  {in: BillingInfoInput{TaxID: &BillingTaxID{Type: "xx_vat", Value: "1"}}, wantField: "taxId.type"},
 		"a tax ID needs its value":     {in: BillingInfoInput{TaxID: &BillingTaxID{Type: "eu_vat"}}, wantField: "taxId.value"},
 		"a company name over 256":      {in: BillingInfoInput{CompanyName: long}, wantField: "companyName"},
@@ -435,6 +448,147 @@ func TestNormalizeBillingInfoNamesTheRefusedField(t *testing.T) {
 				t.Fatalf("got %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestISO3166Alpha2Table(t *testing.T) {
+	if got := len(iso3166Alpha2); got != 249 {
+		t.Fatalf("len(iso3166Alpha2) = %d, want 249 officially assigned ISO 3166-1 alpha-2 codes", got)
+	}
+	for code, ok := range iso3166Alpha2 {
+		if !ok || len(code) != 2 || code[0] < 'A' || code[0] > 'Z' || code[1] < 'A' || code[1] > 'Z' {
+			t.Fatalf("malformed entry %q: %v", code, ok)
+		}
+	}
+	for _, valid := range []string{"US", "DE", "GB", "JP", "AD", "ZW"} {
+		if !isCountryCode(valid) {
+			t.Errorf("isCountryCode(%q) = false, want true", valid)
+		}
+	}
+	for _, invalid := range []string{"", "U", "USA", "XX", "ZZ", "QQ", "AA", "XK", "00", "us", "de"} {
+		if isCountryCode(invalid) {
+			t.Errorf("isCountryCode(%q) = true, want false", invalid)
+		}
+	}
+}
+
+type billingInfoProviderSpy struct {
+	writes []BillingInfoInput
+}
+
+func (s *billingInfoProviderSpy) CustomerBillingInfo(_ context.Context, workspaceID string) (BillingInfo, error) {
+	return BillingInfo{WorkspaceID: workspaceID, CustomerReady: true}, nil
+}
+
+func (s *billingInfoProviderSpy) SetCustomerBillingInfo(_ context.Context, workspaceID string, in BillingInfoInput) (BillingInfo, error) {
+	s.writes = append(s.writes, in)
+	return BillingInfo{
+		WorkspaceID:   workspaceID,
+		CustomerReady: true,
+		BillTo:        in.CompanyName,
+		CompanyName:   in.CompanyName,
+		Address:       in.Address,
+		TaxID:         in.TaxID,
+	}, nil
+}
+
+// w34-routine/092: unassigned two-letter country codes like "XX" must be
+// refused with BILLING_INFO_INVALID (field: address.country) before calling
+// Stripe across REST, GraphQL, and MCP.
+func TestSetBillingInfoCountryValidationAcrossSurfaces(t *testing.T) {
+	spy := &billingInfoProviderSpy{}
+	svc := billingTestService(&billingProviderFake{})
+	svc.Info = spy
+	ctx := billingIdentity(context.Background())
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "billing-test", Version: "0"}, nil)
+	svc.RegisterMCP(mcpServer)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	mcpCtx := core.WithWorkspace(ctx, "tea-a")
+	if _, err := mcpServer.Connect(mcpCtx, serverTransport, nil); err != nil {
+		t.Fatal(err)
+	}
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "billing-client", Version: "0"}, nil).Connect(mcpCtx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	for _, bad := range []string{"XX", "xx", "ZZ", "QQ", "00", "USA"} {
+		// REST
+		body := fmt.Sprintf(`{"address":{"country":%q}}`, bad)
+		req := httptest.NewRequest(http.MethodPut, "/v1/workspaces/tea-a/billing/info", strings.NewReader(body)).WithContext(ctx)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		var refusal struct {
+			Code   string         `json:"code"`
+			Params map[string]any `json:"params"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &refusal); w.Code != http.StatusBadRequest || err != nil || refusal.Code != BillingInfoInvalidCode || refusal.Params["field"] != "address.country" {
+			t.Errorf("REST country=%q: status=%d body=%s", bad, w.Code, w.Body.String())
+		}
+
+		// GraphQL
+		gql := graphql.Do(graphql.Params{
+			Schema:        schema,
+			RequestString: fmt.Sprintf(`mutation { setWorkspaceBillingInfo(workspaceId: "tea-a", address: {country: %q}) { address { country } } }`, bad),
+			Context:       ctx,
+		})
+		if len(gql.Errors) == 0 {
+			t.Errorf("GraphQL country=%q: succeeded unexpectedly: %+v", bad, gql.Data)
+		} else if ext := gql.Errors[0].Extensions; ext["code"] != BillingInfoInvalidCode || ext["field"] != "address.country" {
+			t.Errorf("GraphQL country=%q: err=%v ext=%v, want %s field address.country", bad, gql.Errors[0], ext, BillingInfoInvalidCode)
+		}
+
+		// MCP
+		res, err := client.CallTool(mcpCtx, &mcp.CallToolParams{
+			Name:      "update_billing_info",
+			Arguments: map[string]any{"address": map[string]any{"country": bad}},
+		})
+		if err != nil {
+			t.Fatalf("MCP country=%q transport err: %v", bad, err)
+		}
+		if !res.IsError {
+			t.Errorf("MCP country=%q: succeeded unexpectedly: %+v", bad, res.StructuredContent)
+		} else if text, ok := res.Content[0].(*mcp.TextContent); !ok || !strings.Contains(text.Text, BillingInfoInvalidCode) || !strings.Contains(text.Text, "address.country") {
+			t.Errorf("MCP country=%q: content=%+v", bad, res.Content)
+		}
+	}
+	if len(spy.writes) != 0 {
+		t.Fatalf("invalid countries triggered %d Stripe writes, want 0", len(spy.writes))
+	}
+
+	// Valid ISO 3166-1 alpha-2 codes succeed on every surface and normalize to uppercase.
+	for _, tc := range []struct {
+		in, want string
+	}{
+		{"US", "US"},
+		{"de", "DE"},
+		{"GB", "GB"},
+		{"JP", "JP"},
+	} {
+		res, err := client.CallTool(mcpCtx, &mcp.CallToolParams{
+			Name:      "update_billing_info",
+			Arguments: map[string]any{"address": map[string]any{"country": tc.in}},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("MCP valid country=%q: res=%+v err=%v", tc.in, res, err)
+		}
+		last := spy.writes[len(spy.writes)-1]
+		if last.Address == nil || last.Address.Country != tc.want {
+			t.Fatalf("MCP valid country=%q stored %+v, want %q", tc.in, last.Address, tc.want)
+		}
 	}
 }
 

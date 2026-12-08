@@ -373,8 +373,9 @@ func TestBillingInfoOnEverySurfaceE2E(t *testing.T) {
 		t.Errorf("the Developer's MCP write = %s, want forbidden", mcpText(res))
 	}
 
-	// A tax ID Stripe refuses, and a type Stripe does not have, name their
-	// field with the same coded refusal on every surface, and change nothing.
+	// A tax ID Stripe refuses, a type Stripe does not have, and a non-ISO
+	// two-letter country code name their field with the same coded refusal on
+	// every surface, and change nothing.
 	billingMember := session(members["billing"])
 	for field, taxID := range map[string]map[string]any{
 		"taxId.value": {"type": "eu_vat", "value": "INVALID"},
@@ -399,6 +400,30 @@ func TestBillingInfoOnEverySurfaceE2E(t *testing.T) {
 			t.Errorf("GraphQL %s refusal = %v", field, out)
 		}
 		if res := mcpCall(t, srv, billingMember, "update_billing_info", map[string]any{"companyName": "Acme SAS", "taxId": taxID}); !res.IsError || !strings.HasPrefix(mcpText(res), billing.BillingInfoInvalidCode) || !strings.Contains(mcpText(res), field) {
+			t.Errorf("MCP %s refusal = %s", field, mcpText(res))
+		}
+	}
+	{
+		const field = "address.country"
+		body, _ := json.Marshal(map[string]any{"companyName": "Acme SAS", "address": map[string]any{"country": "XX"}})
+		rec := rest(billingMember, http.MethodPut, path(ws), string(body))
+		var refusal struct {
+			Code   string         `json:"code"`
+			Params map[string]any `json:"params"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &refusal); rec.Code != http.StatusBadRequest || err != nil || refusal.Code != billing.BillingInfoInvalidCode || refusal.Params["field"] != field || refusal.Params["reason"] == nil {
+			t.Errorf("REST %s refusal = %d %s, want 400 %s field %s", field, rec.Code, rec.Body, billing.BillingInfoInvalidCode, field)
+		}
+		out := graphqlDo(t, srv, billingMember, fmt.Sprintf(`mutation { setWorkspaceBillingInfo(workspaceId: %q, companyName: "Acme SAS", address: {country: "XX"}) { billTo } }`, ws.ID))
+		errs, _ := out["errors"].([]any)
+		ext := map[string]any{}
+		if len(errs) > 0 {
+			ext, _ = errs[0].(map[string]any)["extensions"].(map[string]any)
+		}
+		if graphqlCode(out) != billing.BillingInfoInvalidCode || ext["field"] != field {
+			t.Errorf("GraphQL %s refusal = %v", field, out)
+		}
+		if res := mcpCall(t, srv, billingMember, "update_billing_info", map[string]any{"companyName": "Acme SAS", "address": map[string]any{"country": "XX"}}); !res.IsError || !strings.HasPrefix(mcpText(res), billing.BillingInfoInvalidCode) || !strings.Contains(mcpText(res), field) {
 			t.Errorf("MCP %s refusal = %s", field, mcpText(res))
 		}
 	}
