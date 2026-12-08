@@ -587,12 +587,9 @@ func (s *PGStore) SetOrganizationRequireTwoFactor(ctx context.Context, orgID str
 
 // SetOrganizationLoginMethods sets the org's allowed login methods (w1/m792),
 // with SetOrganizationRequireTwoFactor's no-op: changed is false when the org
-// already allowed exactly these. It keeps require_google_login, which
-// replicas that predate the set still read for one rolling deploy, equal to
-// "Google alone" (migration 0373).
+// already allowed exactly these.
 func (s *PGStore) SetOrganizationLoginMethods(ctx context.Context, orgID string, methods core.LoginMethods) (changed bool, err error) {
-	return s.setOrganizationLoginRequirement(ctx, `UPDATE organizations
-		 SET allowed_login_methods = $2::text[], require_google_login = ($2::text[] = '{google}'::text[])
+	return s.setOrganizationLoginRequirement(ctx, `UPDATE organizations SET allowed_login_methods = $2::text[]
 		 WHERE id = $1 AND allowed_login_methods <> $2::text[]`, orgID, methods.Strings())
 }
 

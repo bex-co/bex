@@ -161,8 +161,10 @@ func TestOrganizationAllowedLoginMethodsMigrationKeepsEveryOrgsRequirement(t *te
 
 // w1/m792: each valid set is written and read back through every read the
 // gate and the org pages use; writing the set the org already allows changes
-// nothing; the flag replicas that predate the set read stays "Google alone";
-// and only Google alone counts for the email and Google-unlink guard.
+// nothing; no write touches the old require_google_login column, so the
+// migration that drops it cannot fail a save on a replica still serving
+// (w1/258); and only Google alone counts for the email and Google-unlink
+// guard.
 func TestPGOrganizationLoginMethods(t *testing.T) {
 	ctx := context.Background()
 	st, pool := webhookPGStore(t, ctx)
@@ -180,14 +182,6 @@ func TestPGOrganizationLoginMethods(t *testing.T) {
 	}
 	if org.LoginMethods != 0 || org.RequireGoogleLogin() {
 		t.Fatalf("a new org allows %v", org.LoginMethods.Strings())
-	}
-	flag := func() bool {
-		t.Helper()
-		var on bool
-		if err := pool.QueryRow(ctx, `SELECT require_google_login FROM organizations WHERE id = $1`, org.ID).Scan(&on); err != nil {
-			t.Fatal(err)
-		}
-		return on
 	}
 	for _, methods := range []core.LoginMethods{
 		core.LoginMethodPassword, core.LoginMethodGoogle, core.LoginMethodPassword | core.LoginMethodGoogle, 0,
@@ -212,8 +206,9 @@ func TestPGOrganizationLoginMethods(t *testing.T) {
 		if r, err := st.OrganizationLoginRequirements(ctx, org.ID); err != nil || r.Organization.LoginMethods != methods {
 			t.Fatalf("OrganizationLoginRequirements after %v = (%+v, %v)", methods.Strings(), r, err)
 		}
-		if flag() != methods.GoogleOnly() {
-			t.Fatalf("require_google_login after %v = %v, want %v", methods.Strings(), flag(), methods.GoogleOnly())
+		var oldFlag bool
+		if err := pool.QueryRow(ctx, `SELECT require_google_login FROM organizations WHERE id = $1`, org.ID).Scan(&oldFlag); err != nil || oldFlag {
+			t.Fatalf("require_google_login after %v = (%v, %v), want it never written", methods.Strings(), oldFlag, err)
 		}
 		names, err := st.GoogleLoginWorkspaces(ctx, owner)
 		if err != nil || (len(names) == 1) != methods.GoogleOnly() {
