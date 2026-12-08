@@ -28,7 +28,7 @@ import (
 
 func TestMalformedMetricsQueryInputsArePublicErrors(t *testing.T) {
 	for _, input := range []any{nil, "invalid", []any{}} {
-		_, _, err := metricsQueryInputFromArgs(input)
+		_, err := metricsQueryInputFromArgs(input)
 		if !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("metrics(%#v) = %v", input, err)
 		}

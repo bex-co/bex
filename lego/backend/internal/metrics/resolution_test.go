@@ -236,7 +236,7 @@ func TestMCPAndGraphQLMetricsResolutionBounds(t *testing.T) {
 	end := time.Now().UTC().Truncate(time.Second)
 	start := end.Add(-5 * time.Minute)
 	for _, bad := range []int{0, -1} {
-		q := fmt.Sprintf(`{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_REQUESTS", start: %q, end: %q, resolution: %d}) { unit } }`,
+		q := fmt.Sprintf(`{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_REQUESTS", start: %q, end: %q, resolution: %d}) { series { unit } } }`,
 			start.Format(time.RFC3339), end.Format(time.RFC3339), bad)
 		res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: ctx})
 		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "resolution must be a number of at least 1") {
@@ -245,7 +245,7 @@ func TestMCPAndGraphQLMetricsResolutionBounds(t *testing.T) {
 	}
 	for _, secs := range []int{1, 5, 15, 30} {
 		gotReqStep = 0
-		q := fmt.Sprintf(`{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_REQUESTS", start: %q, end: %q, resolution: %d}) { unit } }`,
+		q := fmt.Sprintf(`{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_REQUESTS", start: %q, end: %q, resolution: %d}) { series { unit } } }`,
 			start.Format(time.RFC3339), end.Format(time.RFC3339), secs)
 		res := graphql.Do(graphql.Params{Schema: schema, RequestString: q, Context: ctx})
 		if len(res.Errors) > 0 {

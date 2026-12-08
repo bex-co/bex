@@ -134,8 +134,12 @@ func gqlStamps(t *testing.T, svc *Service, field, query string) []string {
 	if len(res.Errors) > 0 {
 		t.Fatalf("gql: %v", res.Errors)
 	}
+	answer := res.Data.(map[string]any)[field]
+	if result, ok := answer.(map[string]any); ok { // metrics' MetricsResult (w2/m852)
+		answer = result["series"]
+	}
 	var out []string
-	for _, series := range res.Data.(map[string]any)[field].([]any) {
+	for _, series := range answer.([]any) {
 		for _, v := range series.(map[string]any)["values"].([]any) {
 			out = append(out, v.(map[string]any)["time"].(string))
 		}
@@ -159,7 +163,7 @@ func TestMetricsReachBackOnlyAsFarAsThePlan(t *testing.T) {
 			return restStamps(t, svc, "/v1/metrics/cpu?"+window)
 		},
 		"GraphQL": func(t *testing.T, svc *Service) []string {
-			return gqlStamps(t, svc, "metrics", `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU", `+gqlWindow+`}) { values { time } } }`)
+			return gqlStamps(t, svc, "metrics", `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU", `+gqlWindow+`}) { series { values { time } } } }`)
 		},
 		"MCP": func(t *testing.T, svc *Service) []string {
 			res, err := mcpSession(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{

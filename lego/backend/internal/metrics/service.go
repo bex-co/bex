@@ -92,11 +92,13 @@ const (
 	filterFieldProject     = "PROJECT"
 	filterFieldEnvironment = "ENVIRONMENT"
 	filterFieldRegion      = "REGION"
-	filterFieldStatusCode  = "STATUS_CODE"
-	filterFieldMethod      = "METHOD"
-	filterFieldHost        = "HOST"
-	filterFieldPath        = "PATH"
-	filterFieldInstance    = "INSTANCE"
+	// RESOURCE_TYPE narrows a PROJECT or ENVIRONMENT read (w2/m852).
+	filterFieldResourceType = "RESOURCE_TYPE"
+	filterFieldStatusCode   = "STATUS_CODE"
+	filterFieldMethod       = "METHOD"
+	filterFieldHost         = "HOST"
+	filterFieldPath         = "PATH"
+	filterFieldInstance     = "INSTANCE"
 )
 
 // MetricPoint is one (timestamp, value) sample of a series.
@@ -194,15 +196,17 @@ type MetricQuery struct {
 	// limit series. Empty means all instances. Oversized/blank values error;
 	// unresolved selectors yield an empty result rather than broadening (w5/m89).
 	Instances []string
-	// ReplicaAggregate is MIN|MAX|AVG across selected replicas at each
-	// timestamp. Empty keeps raw per-instance series. Distinct from
+	// ReplicaAggregate is MIN|MAX|AVG (or SUM, GraphQL's aggregationMethod
+	// only) across selected replicas at each timestamp. Empty keeps raw
+	// per-instance series. Distinct from
 	// AggregateMax (legacy latest-point collapse used by limit callers).
 	ReplicaAggregate string
 	// CPUAggregation is Render's interval aggregation for CPU usage (REST
-	// aggregationMethod, MCP cpuUsageAggregationMethod, GraphQL
-	// aggregationMethod): "" (AVG, the default) or MAX/MIN of the per-instance
-	// usage within each resolution step. Only cpu honors it; any other metric
-	// refuses it (checkCPUAggregation).
+	// aggregationMethod, MCP cpuUsageAggregationMethod): "" (AVG, the
+	// default) or MAX/MIN of the per-instance usage within each resolution
+	// step. Only cpu honors it; any other metric refuses it
+	// (checkCPUAggregation). GraphQL's aggregationMethod is Render's
+	// dashboard's instead, a ReplicaAggregate (w2/m852).
 	CPUAggregation string
 	// AggregateMax collapses a per-instance series (cpu_limit/memory_limit) down
 	// to one series holding the max value across instances — Render's dashboard

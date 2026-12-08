@@ -108,8 +108,12 @@ func TestBandwidthRefusesStepsAndWindowsBelowOneMinute(t *testing.T) {
 	}
 }
 
+// Render's project Service Metrics page asks GraphQL for bandwidth at its CPU
+// step, 30 seconds up to a 12-hour window (w2/m852): GraphQL reads a step
+// below the minimum at the minimum instead of failing the chart, and still
+// refuses a window shorter than one bucket. MCP keeps the refusal.
 func TestBandwidthMinimumOnGraphQLAndMCP(t *testing.T) {
-	svc, _ := bandwidthGranularityService(t)
+	svc, got := bandwidthGranularityService(t)
 	end := time.Now().UTC().Truncate(time.Second)
 	start := end.Add(-5 * time.Minute)
 	schema, err := gqlSchema(svc)
@@ -119,20 +123,25 @@ func TestBandwidthMinimumOnGraphQLAndMCP(t *testing.T) {
 	for _, name := range []string{"BANDWIDTH", "ENRICHED_BANDWIDTH"} {
 		for _, tc := range []struct {
 			resolution string
-			wantErr    bool
-		}{{"resolution: 3", true}, {"resolution: 60", false}, {"resolution: 300", false}, {"", false}} {
+			want       time.Duration
+		}{{"resolution: 3", time.Minute}, {"resolution: 30", time.Minute}, {"resolution: 60", time.Minute}, {"resolution: 300", 5 * time.Minute}, {"", time.Minute}} {
+			*got = nil
 			res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(
-				`{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: %q, start: %q, end: %q, %s}) { unit values { value } } }`,
+				`{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: %q, start: %q, end: %q, %s}) { series { unit values { value } } } }`,
 				name, start.Format(time.RFC3339), end.Format(time.RFC3339), tc.resolution)})
-			if tc.wantErr {
-				if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "bandwidth resolution must be at least 60 seconds") {
-					t.Errorf("%s %q: errors=%v, want the named minimum", name, tc.resolution, res.Errors)
-				}
-				continue
-			}
 			if len(res.Errors) > 0 {
 				t.Errorf("%s %q: unexpected errors %v", name, tc.resolution, res.Errors)
+				continue
 			}
+			if len(*got) != 1 || (*got)[0].Resolution != tc.want {
+				t.Errorf("%s %q: source requests = %+v, want one at step %v", name, tc.resolution, *got, tc.want)
+			}
+		}
+		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(
+			`{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: %q, start: %q, end: %q, resolution: 30}) { series { unit } } }`,
+			name, end.Add(-30*time.Second).Format(time.RFC3339), end.Format(time.RFC3339))})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "window must span at least 60 seconds") {
+			t.Errorf("%s over 30 seconds: errors=%v, want the named minimum window", name, res.Errors)
 		}
 	}
 

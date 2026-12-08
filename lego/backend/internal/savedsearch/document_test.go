@@ -19,6 +19,7 @@ package savedsearch
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -246,6 +247,12 @@ func TestScopeSelectsWhatAViewReads(t *testing.T) {
 			"srv-web,srv-legacy,srv-private,srv-worker,srv-docs"},
 		{"a metrics view narrows to an environment", TypeMetrics, filter(FieldEnvironment, OpIs, env),
 			"srv-web,srv-private,srv-cron,srv-docs,dpg-db"},
+		// Render's dashboard spells the four types its own way (w2/m852).
+		{"Render's resource types read as bex's", TypeApplicationLogs, filter(FieldResourceType, OpIs, "postgres", "redis"), "dpg-db,red-kv"},
+		{"Render's server is every service, a metrics view's static sites too", TypeMetrics, filter(FieldResourceType, OpIs, "server"),
+			"srv-web,srv-legacy,srv-private,srv-worker,srv-docs"},
+		{"Render's spellings negate alike", TypeApplicationLogs, filter(FieldResourceType, OpIsNot, "server", "cron_job"), "dpg-db,red-kv"},
+		{"an unknown type keeps nothing", TypeApplicationLogs, filter(FieldResourceType, OpIs, "worker"), ""},
 	} {
 		if got := scopeIDs(tc.doc.Scope(tc.viewType, projectResources)); got != tc.want {
 			t.Errorf("%s: scope = %s, want %s", tc.name, got, tc.want)
@@ -253,5 +260,29 @@ func TestScopeSelectsWhatAViewReads(t *testing.T) {
 	}
 	if got := Default().Scope(TypeApplicationLogs, nil); got == nil || len(got) != 0 {
 		t.Errorf("an empty project's scope = %#v, want an empty list", got)
+	}
+}
+
+// A view's document keeps Render's Resource Type spelling as written, and an
+// unknown one is refused by name (w2/m852).
+func TestResourceTypeSpellings(t *testing.T) {
+	doc, err := Parse([]byte(`{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["server", "cron_job", "POSTGRES", "redis"]}]}`), TypeMetrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values, _ := doc.Values(FieldResourceType); !slices.Equal(values, []string{"server", "cron_job", "POSTGRES", "redis"}) {
+		t.Errorf("values = %v, want them as written", values)
+	}
+	_, err = Parse([]byte(`{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["Server"]}]}`), TypeMetrics)
+	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), `invalid value "Server"`) {
+		t.Errorf("a miscased type = %v, want refused by name", err)
+	}
+	for v, want := range map[string]string{"server": ResourceTypeService, "SERVICE": ResourceTypeService, "cron_job": ResourceTypeCronJob, "postgres": ResourceTypePostgres, "redis": ResourceTypeKeyValue, "KEY_VALUE": ResourceTypeKeyValue} {
+		if got, ok := CanonicalResourceType(v); !ok || got != want {
+			t.Errorf("CanonicalResourceType(%q) = %q, %v; want %q", v, got, ok, want)
+		}
+	}
+	if _, ok := CanonicalResourceType("key_value"); ok {
+		t.Error("key_value is neither Render's spelling nor bex's")
 	}
 }

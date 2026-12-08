@@ -162,11 +162,11 @@ func TestGraphQLMultiQuantileLatency(t *testing.T) {
 		t.Fatalf("schema: %v", err)
 	}
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_LATENCY", parameters: [{quantile: 0.5}, {quantile: 0.9}, {quantile: 0.99}]}) { parameters { quantile } values { value } } }`})
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_LATENCY", parameters: [{quantile: 0.5}, {quantile: 0.9}, {quantile: 0.99}]}) { series { parameters { quantile } values { value } } } }`})
 	if len(res.Errors) > 0 {
 		t.Fatalf("gql: %v", res.Errors)
 	}
-	list := res.Data.(map[string]any)["metrics"].([]any)
+	list := res.Data.(map[string]any)["metrics"].(map[string]any)["series"].([]any)
 	if len(list) != 3 {
 		t.Fatalf("percentile All should overlay 3 series, got %d", len(list))
 	}

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -444,5 +445,38 @@ func TestRegionlessStaticSiteScopeAndRegions(t *testing.T) {
 	}
 	if err := CheckResourceRegions(context.Background(), []string{"srv-site", "srv-forbidden"}, lookup); !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("CheckResourceRegions(site, forbidden) = %v, want ErrForbidden", err)
+	}
+}
+
+// Narrow keeps only what it accepts of a project or environment, before named
+// resources must belong to the scope, leaves the lister's listing alone, and
+// needs a project or environment (w2/m852).
+func TestResolveScopeNarrow(t *testing.T) {
+	resources := []Resource{
+		{ID: "srv-web", Type: "web_service", EnvironmentID: "evm-prod"},
+		{ID: "dpg-db", Type: KindPostgres, EnvironmentID: "evm-prod"},
+		{ID: "dpg-other", Type: KindPostgres, EnvironmentID: "evm-prod", Region: "frankfurt"},
+	}
+	lister := stubScopeLister{workspace: "tea-1", resources: resources}
+	postgres := func(r Resource) bool { return r.Type == KindPostgres }
+	policy := ScopePolicy{MaxResources: 50}
+
+	got, err := ResolveScope(context.Background(), lister, ScopeRequest{Project: "prj-1", Region: "oregon", Narrow: postgres}, policy)
+	if err != nil || !slices.Equal(got.IDs, []string{"dpg-db"}) {
+		t.Fatalf("narrowed scope = %+v, %v; want the oregon Postgres", got, err)
+	}
+	if len(lister.resources) != 3 || lister.resources[0].ID != "srv-web" {
+		t.Errorf("narrowing changed the lister's listing: %+v", lister.resources)
+	}
+	// Narrowed to one region's Postgres, the scope is in one region.
+	narrow := func(r Resource) bool { return r.ID == "srv-web" || r.ID == "dpg-db" }
+	if _, err := ResolveScope(context.Background(), lister, ScopeRequest{Project: "prj-1", Narrow: narrow}, policy); err != nil {
+		t.Errorf("a narrowed scope in one region = %v", err)
+	}
+	if _, err := ResolveScope(context.Background(), lister, ScopeRequest{Project: "prj-1", Resources: []string{"srv-web"}, Narrow: postgres}, policy); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "does not belong") {
+		t.Errorf("a named resource the narrowing leaves out = %v, want 400", err)
+	}
+	if _, err := ResolveScope(context.Background(), lister, ScopeRequest{Resources: []string{"dpg-db"}, Narrow: postgres}, policy); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "needs a project or environment") {
+		t.Errorf("narrowing named resources alone = %v, want 400", err)
 	}
 }

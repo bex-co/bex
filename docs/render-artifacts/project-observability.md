@@ -154,6 +154,61 @@ The `project_metrics` gate has left Render's bundle: the route has no loader, an
 - **View:** a `METRICS` saved search keeps the time range, the Environment and Resource Type filters and the display choices (`display.aggregationMethod`, `display.requestGroupBy`). Edit view offers those five fields.
 - **bex's page differs** (`w2/m852`–`w2/m854`, from `w1/275`): it charts CPU, Memory and Total Instances with datastores mixed into the first two; it has no Disk Usage, Active Connections, Aggregation, Environment or Resource type control; it offers "All requests" and a percentile picker that Render's page lacks; and its views keep no display choices. The group-by's place matches.
 
+### Queries (read 2026-12-08, w2/m852)
+
+Read as text with no sign-in from Render's public dashboard bundle, entry `index-oEQgs4-r.js`: `ProjectMetrics-Bb5ZL441.js` builds each chart's input, `project-metrics-config-B9dSc5PE.js` holds the sections and resource types, `metrics-nvF-N9iM.js` the GraphQL document and the time ranges, and `git-CJzHfYPX.js` the generated enums. The hashes change with every Render deploy, so find the chunks by name. Nothing here comes from a running page or a signed-in session.
+
+- **The document.** Every chart sends the query Render's service Metrics page sends too, and reads its series under `series`. `metrics` answers a `MetricsResult`, not a list (the bundle's `__typename`s are `MetricsResult`, `MetricSeries`, `MetricResultLabel`, `MetricResultParameters` and `MetricValue`):
+
+  ```graphql
+  query metrics($query: MetricsQueryInput!) {
+    metrics(query: $query) {
+      series {
+        unit
+        labels {
+          field
+          value
+        }
+        parameters {
+          quantile
+        }
+        values {
+          time
+          value
+        }
+      }
+    }
+  }
+  ```
+
+- **Filters.** Every chart's `filters` are, in order: `{field: PROJECT, values: [prj]}`; `{field: REGION, values: [region]}` when the Region picker holds one; `{field: ENVIRONMENT, values: [evm]}` when an environment is picked; and `{field: RESOURCE_TYPE, values: [...]}`, the section's types.
+- **Resource types** are spelled `server` (every service, a static site included), `cron_job`, `postgres` and `redis`, labelled Services, Cron jobs, Postgres and Key Value. A section's types are Application `server`, `cron_job`; Network `server`; Postgres `postgres`; Key Value `redis`, narrowed to those the Resource type control picks. A section left with none is not read. The same values go into a view's saved document, a log view's too: `ProjectLogs` takes its Resource Type options from the same map.
+- **`filterDocument`** is sent beside `filters` on every preset range (a custom range sends none). It is the document the page would save from its current controls: `{version: 1, timeRange: {relative: "12h"}, filters: [{field: ENVIRONMENT, operator: IS, values: [evm]}, {field: RESOURCE_TYPE, operator: IS, values: [...picked]}], display: {aggregationMethod: "NONE", requestGroupBy: "RESOURCE"}}`. Each filter row is there only when its control is set. Its `display` holds the defaults, not the current choices, so the document scopes the read and the query's own fields aggregate it. Its `RESOURCE_TYPE` is what the control picked, while `filters` names the section's share of it.
+- **Window.** `start` and `end` are ISO times: the preset back from the end of the current minute (`30m`, `1h`, `4h`, `12h` by default, `24h`, `2d`, `7d`, `14d`, `30d`), or the custom range. The app resolution is 30 s up to 12 hours, 60 s up to 2 days, 600 s up to 7 days and 3600 s beyond. The request resolution is 240 s up to 12 hours, 1800 s up to 2 days and 86400 s beyond.
+- **The 13 charts.** "app" and "request" are the two resolutions above.
+
+  | section | chart | `name` | `aggregationMethod` | `aggregateBy` | `parameters` | resolution |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | Application | Memory | `MEMORY` | the Aggregation control: `NONE` (default), `MIN`, `AVG` or `MAX` | `[RESOURCE]`, except under `NONE` | — | app |
+  | Application | CPU | `CPU` | as Memory | as Memory | — | app |
+  | Application | Disk Usage | `DISK_USAGE` | as Memory | as Memory | — | app |
+  | Network | Total Requests | `HTTP_REQUESTS` | `SUM` | Group by: `[RESOURCE]` (default) or `[STATUS_CODE]` | — | request |
+  | Network | Response Times (p90) | `HTTP_LATENCY` | `QUANTILE` | `[RESOURCE]` | `[{quantile: 0.9}]` | request |
+  | Network | Outbound Bandwidth | `BANDWIDTH` | `NONE` | — | — | app |
+  | Postgres | Active Connections | `ACTIVE_CONNECTIONS` | `NONE` | — | — | app |
+  | Postgres | Memory | `MEMORY` | `NONE` | — | — | app |
+  | Postgres | CPU | `CPU` | `NONE` | — | — | app |
+  | Postgres | Disk Usage | `DISK_USAGE` | `NONE` | — | — | app |
+  | Key Value | Active Connections | `ACTIVE_CONNECTIONS` | `NONE` | — | — | app |
+  | Key Value | Memory | `MEMORY` | `NONE` | — | — | app |
+  | Key Value | CPU | `CPU` | `NONE` | — | — | app |
+
+  Response Times is not read at all on a plan without response times; the chart shows the upgrade prompt instead. Outbound Bandwidth is asked at the app resolution, 30 s on the default range, where the service page asks 3600 s.
+
+- **Labels the page reads.** Every chart but Total Requests keys a series by `RESOURCE`. `RESOURCE` alone names the resource. `RESOURCE` with `INSTANCE` is `<resource>-<the instance's last "-" segment>`, drawn as `<resource name> · <segment>`. A resource whose name another environment or kind shares is drawn `<name> (<environment>, <kind>)`. Total Requests keys by its group, `RESOURCE` or `STATUS_CODE`, and draws a status code as it is. The aggregation enum is `AVG | MAX | MIN | NONE | QUANTILE | SUM`. The filter field enum is `BUILD | CUSTOM | DEFINITION_TYPE | ENVIRONMENT | HOST | INSTANCE | IS_ROOT_TASK | LEVEL | METHOD | PATH | PROJECT | REGION | RESOURCE | RESOURCE_TYPE | RUN_ID | SANDBOX_STATE | SERVICE | STATUS_CODE | TASK_NAME | TASK_STATE | TRAFFIC_DIRECTION | TRAFFIC_SOURCE | WORKFLOW_VERSION_NAME`.
+- **Refusals the page reads** come from `graphQLErrors[].extensions.errorCode`: `multiple_regions`, `unsupported_region` and `too_many_resources`, each an empty state with its own reason. `multiple_regions` reads as `unsupported_region` once a region is picked.
+- **bex** answers each of these queries since w2/m852, as recorded in [ADR010 § Project views: Service Metrics](../ADR010-observability.md#project-views-service-metrics-w3-routinem508-2026-11-19). Its GraphQL errors carry the code as `extensions.code`, not `extensions.errorCode` ([w2/087](../../.pm/w2/087.md)).
+
 ## Levels (re-read 2026-11-20, w3-routine/086)
 
 Read-only, from the same signed-in workspace's private GraphQL and dashboard bundle (`Logs-*.js`, `log-filters-*.js`), for w3-routine/086.

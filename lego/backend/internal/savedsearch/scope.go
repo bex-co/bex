@@ -54,6 +54,11 @@ type ScopeRequest struct {
 	Environment string
 	Region      string
 	Resources   []string
+	// Narrow, when set, keeps only the project's or environment's resources it
+	// accepts, before Resources must belong to the scope: GraphQL metrics'
+	// RESOURCE_TYPE filter and filterDocument, as Render's project Service
+	// Metrics page sends them (w2/m852). It needs a project or environment.
+	Narrow func(Resource) bool
 }
 
 // ScopePolicy parametrizes ResolveScope for logs vs metrics vs bandwidth-sources.
@@ -118,6 +123,9 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 	}
 
 	if req.Project == "" && req.Environment == "" {
+		if req.Narrow != nil {
+			return ResolvedScope{}, fmt.Errorf("%w: narrowing a read by resource type or filter document needs a project or environment", core.ErrBadRequest)
+		}
 		if len(req.Resources) == 0 {
 			if policy.RequireProjectForEnvironment {
 				return ResolvedScope{}, fmt.Errorf("%w: resource is required unless project is provided", core.ErrBadRequest)
@@ -142,6 +150,9 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 		return ResolvedScope{}, err
 	}
 	all = inRegion(all, req.Region)
+	if req.Narrow != nil {
+		all = slices.DeleteFunc(slices.Clone(all), func(r Resource) bool { return !req.Narrow(r) })
+	}
 
 	var selected []Resource
 	if len(req.Resources) > 0 {

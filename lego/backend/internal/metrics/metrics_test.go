@@ -468,12 +468,12 @@ func TestManagedServiceIDMetricsAcrossRESTGraphQLAndMCP(t *testing.T) {
 	}
 	gql := graphql.Do(graphql.Params{
 		Schema: schema, Context: context.Background(),
-		RequestString: fmt.Sprintf(`{ metrics(query: {filters: [{field: "RESOURCE", values: [%q]}], name: "CPU"}) { unit labels { field value } values { value } } }`, managedAppID),
+		RequestString: fmt.Sprintf(`{ metrics(query: {filters: [{field: "RESOURCE", values: [%q]}], name: "CPU"}) { series { unit labels { field value } values { value } } } }`, managedAppID),
 	})
 	if len(gql.Errors) > 0 {
 		t.Fatalf("GraphQL errors: %v", gql.Errors)
 	}
-	gqlSeries := gql.Data.(map[string]any)["metrics"].([]any)
+	gqlSeries := gql.Data.(map[string]any)["metrics"].(map[string]any)["series"].([]any)
 	if len(gqlSeries) != 1 || gqlSeries[0].(map[string]any)["unit"] != unitCores {
 		t.Fatalf("GraphQL series = %+v", gqlSeries)
 	}
@@ -991,25 +991,25 @@ func TestGraphQLMetrics(t *testing.T) {
 	}
 
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU"}) { unit values { value } } }`})
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU"}) { series { unit values { value } } } }`})
 	if len(res.Errors) > 0 {
 		t.Fatalf("gql: %v", res.Errors)
 	}
-	first := res.Data.(map[string]any)["metrics"].([]any)[0].(map[string]any)
+	first := res.Data.(map[string]any)["metrics"].(map[string]any)["series"].([]any)[0].(map[string]any)
 	if first["unit"] != unitCores || first["values"].([]any)[0].(map[string]any)["value"].(float64) != 0.5 {
 		t.Errorf("cpu value should be 0.5: %+v", first)
 	}
 
 	// aggregateAllMethod:MAX collapses CPU_LIMIT to one label-less series.
 	res = graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU_LIMIT", aggregateAllMethod: "MAX"}) { values { value } } }`})
-	if len(res.Errors) > 0 || len(res.Data.(map[string]any)["metrics"].([]any)) != 1 {
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU_LIMIT", aggregateAllMethod: "MAX"}) { series { values { value } } } }`})
+	if len(res.Errors) > 0 || len(res.Data.(map[string]any)["metrics"].(map[string]any)["series"].([]any)) != 1 {
 		t.Errorf("cpu_limit MAX should collapse to 1 series: %v %+v", res.Errors, res.Data)
 	}
 
 	// filters without a RESOURCE entry errors.
 	res = graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [], name: "CPU"}) { unit } }`})
+		RequestString: `{ metrics(query: {filters: [], name: "CPU"}) { series { unit } } }`})
 	if len(res.Errors) == 0 {
 		t.Error("filters without RESOURCE should error")
 	}
@@ -1019,7 +1019,7 @@ func TestGraphQLMetrics(t *testing.T) {
 	// result (w5/m58). This svc has no RequestLogMetrics wired.
 	for _, field := range []string{"HOST", "PATH"} {
 		res = graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-			RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}, {field: "` + field + `", values: ["x"]}], name: "HTTP_REQUESTS"}) { unit } }`})
+			RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}, {field: "` + field + `", values: ["x"]}], name: "HTTP_REQUESTS"}) { series { unit } } }`})
 		if len(res.Errors) == 0 {
 			t.Errorf("%s filter with no log store should error", field)
 		}
@@ -1032,10 +1032,10 @@ func TestGraphQLMetrics(t *testing.T) {
 	}
 	lokiSchema, _ := gqlSchema(lokiSvc)
 	res = graphql.Do(graphql.Params{Schema: lokiSchema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}, {field: "HOST", values: ["web.example.com"]}], name: "HTTP_REQUESTS"}) { unit values { value } } }`})
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}, {field: "HOST", values: ["web.example.com"]}], name: "HTTP_REQUESTS"}) { series { unit values { value } } } }`})
 	if len(res.Errors) > 0 {
 		t.Errorf("HOST filter with a log store should succeed, got %v", res.Errors)
-	} else if got := res.Data.(map[string]any)["metrics"].([]any)[0].(map[string]any)["values"].([]any)[0].(map[string]any)["value"].(float64); got != 9 {
+	} else if got := res.Data.(map[string]any)["metrics"].(map[string]any)["series"].([]any)[0].(map[string]any)["values"].([]any)[0].(map[string]any)["value"].(float64); got != 9 {
 		t.Errorf("HOST-filtered value should be the Loki series' 9, got %v", got)
 	}
 }
@@ -1059,7 +1059,7 @@ func TestGraphQLAggregateByMapsToGroupBy(t *testing.T) {
 	ask := func(aggregateBy string) {
 		t.Helper()
 		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-			RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}, {field: "STATUS_CODE", values: ["5xx"]}], name: "HTTP_REQUESTS", aggregateBy: [` + aggregateBy + `]}) { unit } }`})
+			RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}, {field: "STATUS_CODE", values: ["5xx"]}], name: "HTTP_REQUESTS", aggregateBy: [` + aggregateBy + `]}) { series { unit } } }`})
 		if len(res.Errors) > 0 {
 			t.Fatalf("gql: %v", res.Errors)
 		}
@@ -1757,7 +1757,7 @@ func TestHostPathFilterCrossSurfaceParity(t *testing.T) {
 	gqlSvc, gqlGot := newSurfaceSvc()
 	schema, _ := gqlSchema(gqlSvc)
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]},{field:"HOST",values:["` + host + `"]},{field:"PATH",values:["` + path + `"]}], name:"HTTP_REQUESTS"}) { unit } }`})
+		RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]},{field:"HOST",values:["` + host + `"]},{field:"PATH",values:["` + path + `"]}], name:"HTTP_REQUESTS"}) { series { unit } } }`})
 	if len(res.Errors) > 0 {
 		t.Fatalf("GraphQL: %v", res.Errors)
 	}

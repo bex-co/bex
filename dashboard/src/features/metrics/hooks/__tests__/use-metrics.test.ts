@@ -188,21 +188,23 @@ describe("useMetrics", () => {
       loading: false,
       error: undefined,
       data: {
-        metrics: [
-          {
-            unit: "bytes",
-            labels: [
-              { field: "RESOURCE", value: "beancount-cms-v2" },
-              { field: "INSTANCE", value: "web-1" },
-              null, // a malformed label must not crash the mapping
-            ],
-            values: [
-              { time: "2026-07-06T09:00:00Z", value: 1024 },
-              { time: null, value: 2048 }, // dropped: no time
-            ],
-          },
-          null, // a malformed series must not crash the mapping
-        ],
+        metrics: {
+          series: [
+            {
+              unit: "bytes",
+              labels: [
+                { field: "RESOURCE", value: "beancount-cms-v2" },
+                { field: "INSTANCE", value: "web-1" },
+                null, // a malformed label must not crash the mapping
+              ],
+              values: [
+                { time: "2026-07-06T09:00:00Z", value: 1024 },
+                { time: null, value: 2048 }, // dropped: no time
+              ],
+            },
+            null, // a malformed series must not crash the mapping
+          ],
+        },
       },
     });
 

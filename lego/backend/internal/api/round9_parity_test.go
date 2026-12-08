@@ -362,7 +362,7 @@ func TestRound9ProjectScopedLogsAndMetricsConformance(t *testing.T) {
 	}
 
 	// GraphQL metrics with PROJECT filter entry.
-	gqlBody := `{"query":"query($p:String!){ metrics(query:{name:\"CPU\", filters:[{field:\"PROJECT\", values:[$p]}]}){ unit } }","variables":{"p":"` + prjID + `"}}`
+	gqlBody := `{"query":"query($p:String!){ metrics(query:{name:\"CPU\", filters:[{field:\"PROJECT\", values:[$p]}]}){ series { unit } } }","variables":{"p":"` + prjID + `"}}`
 	rec := do(t, h, http.MethodPost, "/graphql", testToken, gqlBody)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"errors"`) {
 		t.Fatalf("GraphQL project metrics = %d %s", rec.Code, rec.Body.String())

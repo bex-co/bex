@@ -1,21 +1,24 @@
 # bex-api's Metrics verb (operator/internal/api/graphql.go), Render-shaped:
 # a single MetricsQueryInput carries the filters array (RESOURCE/STATUS_CODE/
-# HOST/PATH), the uppercase metric `name` enum, and aggregation options.
+# HOST/PATH), the uppercase metric `name` enum, and aggregation options, and
+# the answer is Render's MetricsResult, its series under `series` (w2/m852).
 # Values are oldest-first {time, value} — note `time`, not `timestamp` (REST's
 # name for the same data; each adapter mirrors its own Render counterpart).
 query Metrics($query: MetricsQueryInput!) {
   metrics(query: $query) {
-    unit
-    labels {
-      field
-      value
-    }
-    values {
-      time
-      value
-    }
-    parameters {
-      quantile
+    series {
+      unit
+      labels {
+        field
+        value
+      }
+      values {
+        time
+        value
+      }
+      parameters {
+        quantile
+      }
     }
   }
 }

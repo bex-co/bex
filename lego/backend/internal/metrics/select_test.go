@@ -235,7 +235,7 @@ func TestInstanceFilterEmptyCrossSurfaceParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]},{field:"INSTANCE",values:["` + sel + `"]}], name:"CPU"}) { unit } }`})
+		RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]},{field:"INSTANCE",values:["` + sel + `"]}], name:"CPU"}) { series { unit } } }`})
 	if len(res.Errors) > 0 {
 		t.Fatalf("GraphQL empty filtered cpu = %v", res.Errors)
 	}
@@ -251,7 +251,7 @@ func TestInstanceFilterEmptyCrossSurfaceParity(t *testing.T) {
 		t.Fatalf("REST instance on http_requests = %d, want 400", rec.Code)
 	}
 	res = graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]},{field:"INSTANCE",values:["` + sel + `"]}], name:"HTTP_REQUESTS"}) { unit } }`})
+		RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]},{field:"INSTANCE",values:["` + sel + `"]}], name:"HTTP_REQUESTS"}) { series { unit } } }`})
 	if len(res.Errors) == 0 {
 		t.Fatal("GraphQL instance on http_requests should error")
 	}

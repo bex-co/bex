@@ -152,7 +152,7 @@ func TestTheDashboardsRefusalsAreCodedOnEverySurface(t *testing.T) {
 	}, {
 		name: "metrics source missing", method: http.MethodGet, path: "/v1/metrics/memory?resource=web",
 		want:  unavailable("METRICS_UNAVAILABLE", "metrics source not configured"),
-		query: `{ metrics(query: {name: "MEMORY", filters: [{field: "RESOURCE", values: ["web"]}]}) { unit } }`,
+		query: `{ metrics(query: {name: "MEMORY", filters: [{field: "RESOURCE", values: ["web"]}]}) { series { unit } } }`,
 		tool:  "get_metrics", args: map[string]any{"resourceId": "web", "metricTypes": []string{"memory_usage"}},
 	}, {
 		name: "secret store missing", method: http.MethodGet, path: "/v1/services/web/env-vars",

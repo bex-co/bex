@@ -2191,12 +2191,17 @@ input MetricsQueryInput {
   aggregateBy: [String]
   aggregationMethod: String
   end: String
+  filterDocument: JSONObject
   filters: [MetricsFilterInput!]!
   name: String!
   parameters: [MetricsParameterInput]
   percentage: Boolean
   resolution: Int
   start: String
+}
+
+type MetricsResult {
+  series: [MetricSeries!]!
 }
 
 type MetricsRetention {
@@ -2936,7 +2941,7 @@ type Query {
   logRetention(resource: String!): LogRetention
   logs(build: [String!], deployId: String, direction: String, endTime: String, environment: String, filterDocument: JSONObject, host: [String!], instance: [String!], level: [String!], limit: Int, method: [String!], path: [String!], project: String, region: String, resource: String, sandbox: [String!], startTime: String, statusCode: [String!], text: String, textMode: String, type: String): LogList
   managedOidcRecommendedProviders: [String!]!
-  metrics(query: MetricsQueryInput!): [MetricSeries]
+  metrics(query: MetricsQueryInput!): MetricsResult
   metricsFilters(query: MetricsFiltersQueryInput!): MetricsFiltersResult
   metricsPathFilterSuggestions(query: MetricsPathFilterSuggestionsInput!): MetricsPathFilterSuggestions
   metricsRetention(resource: String!): MetricsRetention

@@ -200,7 +200,7 @@ func TestActivityPerRoleE2E(t *testing.T) {
 			"serviceEvents":    graphqlDo(t, srv, id, fmt.Sprintf(`{ serviceEvents(serviceId: %q) { id } }`, web)),
 			"deploys":          graphqlDo(t, srv, id, fmt.Sprintf(`{ deploys(serviceId: %q) { id } }`, web)),
 			"deploy":           graphqlDo(t, srv, id, fmt.Sprintf(`{ deploy(serviceId: %q, deployId: %q) { id } }`, web, deployID)),
-			"metrics":          graphqlDo(t, srv, id, fmt.Sprintf(`{ metrics(query: {filters: [{field: "RESOURCE", values: [%q]}], name: "CPU"}) { unit } }`, web)),
+			"metrics":          graphqlDo(t, srv, id, fmt.Sprintf(`{ metrics(query: {filters: [{field: "RESOURCE", values: [%q]}], name: "CPU"}) { series { unit } } }`, web)),
 			"datastoreMetrics": graphqlDo(t, srv, id, fmt.Sprintf(`{ datastoreMetrics(query: {kind: "database", resource: %q, name: "DB_CONNECTIONS"}) { unit } }`, dbID)),
 			"projectMetrics":   graphqlDo(t, srv, id, fmt.Sprintf(`{ projectMetrics(query: {project: %q, name: "CPU"}) { series { unit } } }`, project.ID)),
 			"metricsRetention": graphqlDo(t, srv, id, fmt.Sprintf(`{ metricsRetention(resource: %q) { days } }`, web)),

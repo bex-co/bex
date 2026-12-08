@@ -197,7 +197,7 @@ export function useMetrics(
   // Memoized on data identity: a stable series identity is what lets the
   // charts' geometry useMemos actually cache across poll-tick re-renders.
   const series: ChartSeries[] = useMemo(
-    () => toChartSeries(data?.metrics),
+    () => toChartSeries(data?.metrics?.series),
     [data],
   );
 

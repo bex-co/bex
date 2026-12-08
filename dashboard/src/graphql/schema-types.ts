@@ -2592,16 +2592,25 @@ export type MetricsPathFilterSuggestionsInput = {
 
 export type MetricsQueryInput = {
   aggregateAllMethod?: InputMaybe<Scalars['String']['input']>;
+  /** RESOURCE, STATUS_CODE, METHOD or HOST. Without RESOURCE, a PROJECT or ENVIRONMENT read adds each status code, method or host up across its resources. */
   aggregateBy?: InputMaybe<Array<InputMaybe<Scalars['String']['input']>>>;
+  /** How a resource's instances combine: NONE (one series per instance), MIN, AVG, MAX or SUM; QUANTILE for HTTP_LATENCY. */
   aggregationMethod?: InputMaybe<Scalars['String']['input']>;
   end?: InputMaybe<Scalars['String']['input']>;
+  filterDocument?: InputMaybe<Scalars['JSONObject']['input']>;
+  /** RESOURCE, or PROJECT or ENVIRONMENT with REGION and RESOURCE_TYPE (server, cron_job, postgres, redis) narrowing them; STATUS_CODE, HOST, PATH and INSTANCE narrow the series. */
   filters: Array<MetricsFilterInput>;
   name: Scalars['String']['input'];
   parameters?: InputMaybe<Array<InputMaybe<MetricsParameterInput>>>;
   percentage?: InputMaybe<Scalars['Boolean']['input']>;
-  /** Step in seconds; default 60. BANDWIDTH (bex) refuses a step below 60 or a window shorter than 60 seconds. */
+  /** Step in seconds; default 60. BANDWIDTH (bex) reads a step below 60 at 60, its finest bucket, and refuses a window shorter than 60 seconds. */
   resolution?: InputMaybe<Scalars['Int']['input']>;
   start?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type MetricsResult = {
+  __typename: 'MetricsResult';
+  series: Array<MetricSeries>;
 };
 
 export type MetricsRetention = {
@@ -5363,7 +5372,7 @@ export type Query = {
   logRetention: Maybe<LogRetention>;
   logs: Maybe<LogList>;
   managedOidcRecommendedProviders: Array<Scalars['String']['output']>;
-  metrics: Maybe<Array<Maybe<MetricSeries>>>;
+  metrics: Maybe<MetricsResult>;
   metricsFilters: Maybe<MetricsFiltersResult>;
   metricsPathFilterSuggestions: Maybe<MetricsPathFilterSuggestions>;
   metricsRetention: Maybe<MetricsRetention>;

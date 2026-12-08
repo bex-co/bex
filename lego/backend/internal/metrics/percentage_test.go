@@ -317,7 +317,7 @@ func TestPercentageCrossSurfaceParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]}], name:"CPU", percentage:true, aggregateAllMethod:"AVG"}) { values { value } } }`})
+		RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]}], name:"CPU", percentage:true, aggregateAllMethod:"AVG"}) { series { values { value } } } }`})
 	if len(res.Errors) > 0 {
 		t.Fatalf("GraphQL: %v", res.Errors)
 	}
@@ -459,17 +459,19 @@ func gqlValueList(t *testing.T, data any) []float64 {
 		t.Fatal(err)
 	}
 	var parsed struct {
-		Metrics []struct {
-			Values []struct {
-				Value float64 `json:"value"`
-			} `json:"values"`
+		Metrics struct {
+			Series []struct {
+				Values []struct {
+					Value float64 `json:"value"`
+				} `json:"values"`
+			} `json:"series"`
 		} `json:"metrics"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		t.Fatalf("decode GraphQL data: %v", err)
 	}
 	var out []float64
-	for _, s := range parsed.Metrics {
+	for _, s := range parsed.Metrics.Series {
 		for _, v := range s.Values {
 			out = append(out, v.Value)
 		}

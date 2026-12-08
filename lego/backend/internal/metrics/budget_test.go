@@ -124,7 +124,7 @@ func TestQueryWindowEnforcedAcrossAllAdapters(t *testing.T) {
 		t.Fatalf("schema: %v", err)
 	}
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU", start: "` + budgetWindowStart + `", end: "` + budgetWindowEnd + `"}) { unit } }`})
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU", start: "` + budgetWindowStart + `", end: "` + budgetWindowEnd + `"}) { series { unit } } }`})
 	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "query range exceeds") {
 		t.Errorf("GraphQL over-window errors = %v, want a range refusal", res.Errors)
 	}
@@ -174,13 +174,13 @@ func TestMetricsFanOutBudget(t *testing.T) {
 	}
 	overCapValues := strings.Repeat(`"web",`, maxMetricResources) + `"web"`
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: [` + overCapValues + `]}], name: "CPU"}) { unit } }`})
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: [` + overCapValues + `]}], name: "CPU"}) { series { unit } } }`})
 	if len(res.Errors) == 0 || res.Errors[0].Extensions["code"] != TooManyResourcesCode {
 		t.Errorf("GraphQL >50 resources errors = %v (ext %v), want %s", res.Errors, res.Errors[0].Extensions, TooManyResourcesCode)
 	}
 	elevenValues := strings.Repeat(`"web",`, 10) + `"web"`
 	res = graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: [` + elevenValues + `]}], name: "HTTP_LATENCY", parameters: [{quantile:0.1},{quantile:0.2},{quantile:0.3},{quantile:0.4},{quantile:0.5},{quantile:0.6},{quantile:0.7},{quantile:0.8},{quantile:0.9},{quantile:0.99}]}) { unit } }`})
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: [` + elevenValues + `]}], name: "HTTP_LATENCY", parameters: [{quantile:0.1},{quantile:0.2},{quantile:0.3},{quantile:0.4},{quantile:0.5},{quantile:0.6},{quantile:0.7},{quantile:0.8},{quantile:0.9},{quantile:0.99}]}) { series { unit } } }`})
 	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "limit") {
 		t.Errorf("GraphQL latency-quantile fan-out errors = %v, want a budget refusal", res.Errors)
 	}
@@ -234,7 +234,7 @@ func TestMalformedWindowTimestampRejected(t *testing.T) {
 		t.Fatalf("schema: %v", err)
 	}
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU", start: "yesterday-ish"}) { unit } }`})
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU", start: "yesterday-ish"}) { series { unit } } }`})
 	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "RFC3339") {
 		t.Errorf("GraphQL malformed start errors = %v, want an RFC3339 refusal", res.Errors)
 	}

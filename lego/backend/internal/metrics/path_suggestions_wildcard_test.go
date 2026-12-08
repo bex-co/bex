@@ -586,7 +586,7 @@ func TestWildcardPathCrossSurfaceParity(t *testing.T) {
 		res := graphql.Do(graphql.Params{
 			Schema:        schema,
 			Context:       context.Background(),
-			RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]},{field:"PATH",values:["` + pattern + `"]}], name:"` + name + `"}) { unit } }`,
+			RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]},{field:"PATH",values:["` + pattern + `"]}], name:"` + name + `"}) { series { unit } } }`,
 		})
 		if len(res.Errors) > 0 {
 			t.Fatalf("GraphQL %s: %v", name, res.Errors)
@@ -629,7 +629,7 @@ func TestWildcardPathCrossSurfaceParity(t *testing.T) {
 	if res := graphql.Do(graphql.Params{
 		Schema:        badSchema,
 		Context:       context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]},{field:"PATH",values:["` + tooManyWildcards + `"]}], name:"HTTP_REQUESTS"}) { unit } }`,
+		RequestString: `{ metrics(query: {filters: [{field:"RESOURCE",values:["web"]},{field:"PATH",values:["` + tooManyWildcards + `"]}], name:"HTTP_REQUESTS"}) { series { unit } } }`,
 	}); len(res.Errors) == 0 {
 		t.Error("GraphQL over-limit wildcards must fail")
 	}

@@ -178,7 +178,7 @@ func TestProjectRegionScopeKeepsOnlyThatRegionsResources(t *testing.T) {
 		t.Fatalf("GraphQL logs of an oregon resource with region=frankfurt = %s, want a refusal", body)
 	}
 	metricsQuery := func(filters string) string {
-		return `{"query":"{ metrics(query:{name:\"CPU\", filters:[{field:\"PROJECT\", values:[\"` + prjID + `\"]}` + filters + `]}){ unit } }"}`
+		return `{"query":"{ metrics(query:{name:\"CPU\", filters:[{field:\"PROJECT\", values:[\"` + prjID + `\"]}` + filters + `]}){ series { unit } } }"}`
 	}
 	if body := gql(metricsQuery(`, {field:\"REGION\", values:[\"frankfurt\"]}`)); strings.Contains(body, `"errors"`) {
 		t.Fatalf("GraphQL metrics REGION frankfurt = %s", body)
@@ -496,7 +496,7 @@ func TestNamedResourcesInTwoRegionsAnswerMultipleRegions(t *testing.T) {
 		return `{field:\"RESOURCE\", values:[\"` + a + `\", \"` + b + `\"]}`
 	}
 	metricsQuery := func(a, b string) string {
-		return `{"query":"{ metrics(query:{name:\"CPU\", start:\"` + start + `\", end:\"` + end + `\", filters:[` + gqlResources(a, b) + `]}){ unit } }"}`
+		return `{"query":"{ metrics(query:{name:\"CPU\", start:\"` + start + `\", end:\"` + end + `\", filters:[` + gqlResources(a, b) + `]}){ series { unit } } }"}`
 	}
 	filtersQuery := func(a, b string) string {
 		return `{"query":"{ metricsFilters(query:{start:\"` + start + `\", end:\"` + end + `\", filters:[` + gqlResources(a, b) + `], outputFilters:[\"INSTANCE\"]}){ values { field } } }"}`
@@ -688,8 +688,8 @@ func TestRegionlessStaticSiteAndImageBuildSourceNeverTriggerMultipleRegions(t *t
 	}
 	for _, query := range []string{
 		`{"query":"{ logs(project:\"` + prjID + `\", startTime:\"` + start + `\", endTime:\"` + end + `\"){ logs { resource } } }"}`,
-		`{"query":"{ metrics(query:{name:\"HTTP_REQUESTS\", start:\"` + start + `\", end:\"` + end + `\", filters:[{field:\"PROJECT\", values:[\"` + prjID + `\"]}]}) { unit } }"}`,
-		`{"query":"{ metrics(query:{name:\"HTTP_REQUESTS\", start:\"` + start + `\", end:\"` + end + `\", filters:[{field:\"RESOURCE\", values:[\"` + staticID + `\", \"` + frankfurtID + `\"]}]}) { unit } }"}`,
+		`{"query":"{ metrics(query:{name:\"HTTP_REQUESTS\", start:\"` + start + `\", end:\"` + end + `\", filters:[{field:\"PROJECT\", values:[\"` + prjID + `\"]}]}) { series { unit } } }"}`,
+		`{"query":"{ metrics(query:{name:\"HTTP_REQUESTS\", start:\"` + start + `\", end:\"` + end + `\", filters:[{field:\"RESOURCE\", values:[\"` + staticID + `\", \"` + frankfurtID + `\"]}]}) { series { unit } } }"}`,
 		`{"query":"{ metricsFilters(query:{start:\"` + start + `\", end:\"` + end + `\", filters:[{field:\"RESOURCE\", values:[\"` + staticID + `\", \"` + frankfurtID + `\"]}], outputFilters:[\"INSTANCE\"]}) { values { field } } }"}`,
 		`{"query":"{ metricsPathFilterSuggestions(query:{serviceIDs:[\"` + staticID + `\", \"` + frankfurtID + `\"]}) { paths } }"}`,
 	} {

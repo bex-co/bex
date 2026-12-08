@@ -65,8 +65,8 @@ func TestAFailedRouterLookupAnswersWithoutItsText(t *testing.T) {
 		internalError.onREST(t, h, http.MethodGet, path, "")
 	}
 	for _, query := range []string{
-		`{ metrics(query: {name: "BANDWIDTH", filters: [{field: "RESOURCE", values: ["web"]}]}) { unit } }`,
-		`{ metrics(query: {name: "HTTP_REQUESTS", filters: [{field: "RESOURCE", values: ["site"]}]}) { unit } }`,
+		`{ metrics(query: {name: "BANDWIDTH", filters: [{field: "RESOURCE", values: ["web"]}]}) { series { unit } } }`,
+		`{ metrics(query: {name: "HTTP_REQUESTS", filters: [{field: "RESOURCE", values: ["site"]}]}) { series { unit } } }`,
 		`{ monthToDateBandwidth(resourceId: "web") { egressBandwidthMB } }`,
 		`{ metricsFilters(query: {filters: [{field: "RESOURCE", values: ["site"]}], outputFilters: ["STATUS_CODE"]}) { values { field } } }`,
 	} {

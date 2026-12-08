@@ -105,19 +105,18 @@ func TestCPUAggregationReachesTheSourceOnEverySurface(t *testing.T) {
 				t.Errorf("REST cpu read = %q, want %q", got, method)
 			}
 		})
+		// GraphQL's aggregationMethod is Render's dashboard's, its
+		// Aggregation control (w2/m852): it reduces a resource's instances,
+		// and never reaches the cpu read as an interval aggregation.
 		t.Run("GraphQL "+method, func(t *testing.T) {
 			svc, asked := rangeRecorder(t)
-			schema, err := gqlSchema(svc)
-			if err != nil {
-				t.Fatal(err)
+			var series []renderMetricSeries
+			decodeGraphQLSeries(t, svc, `metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU", aggregationMethod: "`+method+`"})`, "labels { field value }", &series)
+			if got := lastCPUAggregation(t, *asked, MetricCPU); got != "" {
+				t.Errorf("GraphQL cpu read = %q, want no interval aggregation", got)
 			}
-			res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-				RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU", aggregationMethod: "` + method + `"}) { unit } }`})
-			if len(res.Errors) > 0 {
-				t.Fatalf("GraphQL: %v", res.Errors)
-			}
-			if got := lastCPUAggregation(t, *asked, MetricCPU); got != method {
-				t.Errorf("GraphQL cpu read = %q, want %q", got, method)
+			if len(series) != 1 || labelValue(series[0].Labels, "aggregate") != method {
+				t.Errorf("GraphQL %s series = %+v, want the instances reduced to one", method, series)
 			}
 		})
 		t.Run("MCP "+method, func(t *testing.T) {
@@ -150,13 +149,15 @@ func TestCPUAggregationOnAnotherMetricIsRefusedAlike(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// GraphQL's aggregationMethod is Render's dashboard's instance reduction,
+	// which applies to memory as to cpu (w2/m852).
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "MEMORY", aggregationMethod: "MAX"}) { unit } }`})
-	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "applies only to cpu") {
-		t.Errorf("GraphQL memory MAX errors = %v, want the same refusal", res.Errors)
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "MEMORY", aggregationMethod: "MAX"}) { series { unit } } }`})
+	if len(res.Errors) > 0 {
+		t.Errorf("GraphQL memory MAX errors = %v, want Render's Aggregation answered", res.Errors)
 	}
 	res = graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU", aggregationMethod: "P99"}) { unit } }`})
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU", aggregationMethod: "P99"}) { series { unit } } }`})
 	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "aggregationMethod") {
 		t.Errorf("GraphQL unknown method errors = %v, want a refusal naming aggregationMethod", res.Errors)
 	}
@@ -249,7 +250,7 @@ func TestGraphQLHostBreakdownIsNotDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_REQUESTS", aggregateBy: ["HOST"]}) { unit } }`})
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_REQUESTS", aggregateBy: ["HOST"]}) { series { unit } } }`})
 	if len(res.Errors) > 0 {
 		t.Fatalf("GraphQL: %v", res.Errors)
 	}
@@ -396,7 +397,7 @@ func TestRepeatedHostPathValuesAreKept(t *testing.T) {
 	gql := func(filters ...any) map[string]any {
 		return map[string]any{"name": "HTTP_REQUESTS", "filters": filters}
 	}
-	_, q, err := metricsQueryInputFromArgs(gql(
+	in, err := metricsQueryInputFromArgs(gql(
 		map[string]any{"field": "RESOURCE", "values": []any{"web"}},
 		map[string]any{"field": "PATH", "values": []any{"/nf", "/err"}},
 		map[string]any{"field": "HOST", "values": []any{"a.example.com", "b.example.com"}},
@@ -405,6 +406,7 @@ func TestRepeatedHostPathValuesAreKept(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GraphQL multi host/path/statusCode: %v", err)
 	}
+	q := in.query
 	if len(q.Paths) != 2 || len(q.Hosts) != 2 || !reflect.DeepEqual(q.StatusCodes, []string{"4xx", "500", "502"}) {
 		t.Errorf("GraphQL paths=%v hosts=%v statusCodes=%v, want all values kept", q.Paths, q.Hosts, q.StatusCodes)
 	}
@@ -423,6 +425,7 @@ func TestNoMetricsArgumentIsAcceptedWithoutEffect(t *testing.T) {
 			"aggregationMethod":  "MAX",
 			"aggregateAllMethod": "MAX",
 			"percentage":         true,
+			"filterDocument":     map[string]any{"version": 1, "filters": []any{}},
 			"filters":            []any{map[string]any{"field": "RESOURCE", "values": []any{"other"}}},
 		}
 		baseline := func() map[string]any {
@@ -431,7 +434,7 @@ func TestNoMetricsArgumentIsAcceptedWithoutEffect(t *testing.T) {
 				"filters": []any{map[string]any{"field": "RESOURCE", "values": []any{"web"}}},
 			}
 		}
-		baseRes, baseQ, err := metricsQueryInputFromArgs(baseline())
+		base, err := metricsQueryInputFromArgs(baseline())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -443,8 +446,8 @@ func TestNoMetricsArgumentIsAcceptedWithoutEffect(t *testing.T) {
 			}
 			in := baseline()
 			in[field] = probe
-			res, q, err := metricsQueryInputFromArgs(in)
-			if err == nil && reflect.DeepEqual(res, baseRes) && reflect.DeepEqual(q, baseQ) {
+			got, err := metricsQueryInputFromArgs(in)
+			if err == nil && reflect.DeepEqual(got, base) {
 				t.Errorf("MetricsQueryInput.%s=%v is accepted and changes nothing", field, probe)
 			}
 		}

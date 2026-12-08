@@ -17,8 +17,10 @@ limitations under the License.
 package metrics
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +28,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 )
 
@@ -47,6 +50,13 @@ var renderMetricNames = map[string]string{
 	"HTTP_LATENCY":       MetricHTTPLatency,
 	"ENRICHED_BANDWIDTH": MetricBandwidth,
 	"BANDWIDTH":          MetricBandwidth,
+	// Render's project Service Metrics page reads these per resource kind
+	// (w2/m852): a Postgres's backends or a Key Value's clients, as REST's
+	// /metrics/active-connections and MCP's active_connections read them, and
+	// the disk of a service, a Postgres or a Key Value, as REST's
+	// /metrics/disk-usage does.
+	"ACTIVE_CONNECTIONS": renderActiveConnections,
+	"DISK_USAGE":         MetricDisk,
 	// bex extensions (w3/m10): App-scoped autoscale-target values.
 	"CPU_TARGET":    MetricCPUTarget,
 	"MEMORY_TARGET": MetricMemoryTarget,
@@ -111,17 +121,31 @@ var metricsParameterInputType = graphql.NewInputObject(graphql.InputObjectConfig
 var metricsQueryInputType = graphql.NewInputObject(graphql.InputObjectConfig{
 	Name: "MetricsQueryInput",
 	Fields: graphql.InputObjectConfigFieldMap{
-		"filters": &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(metricsFilterInputType)))},
-		"start":   &graphql.InputObjectFieldConfig{Type: graphql.String},
-		"end":     &graphql.InputObjectFieldConfig{Type: graphql.String},
-		"name":    &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
+		"filters": &graphql.InputObjectFieldConfig{
+			Type:        graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(metricsFilterInputType))),
+			Description: "RESOURCE, or PROJECT or ENVIRONMENT with REGION and RESOURCE_TYPE (server, cron_job, postgres, redis) narrowing them; STATUS_CODE, HOST, PATH and INSTANCE narrow the series.",
+		},
+		// filterDocument is a project view's saved filter document, which
+		// Render's project Service Metrics page sends beside PROJECT (w2/m852):
+		// it narrows the scope as the view does, and its timeRange and display
+		// leave the read alone.
+		"filterDocument": &graphql.InputObjectFieldConfig{Type: gqlutil.JSONObject},
+		"start":          &graphql.InputObjectFieldConfig{Type: graphql.String},
+		"end":            &graphql.InputObjectFieldConfig{Type: graphql.String},
+		"name":           &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
 		"resolution": &graphql.InputObjectFieldConfig{
 			Type:        graphql.Int,
-			Description: "Step in seconds; default 60. BANDWIDTH (bex) refuses a step below 60 or a window shorter than 60 seconds.",
+			Description: "Step in seconds; default 60. BANDWIDTH (bex) reads a step below 60 at 60, its finest bucket, and refuses a window shorter than 60 seconds.",
 		},
-		"parameters":         &graphql.InputObjectFieldConfig{Type: graphql.NewList(metricsParameterInputType)},
-		"aggregateBy":        &graphql.InputObjectFieldConfig{Type: graphql.NewList(graphql.String)},
-		"aggregationMethod":  &graphql.InputObjectFieldConfig{Type: graphql.String},
+		"parameters": &graphql.InputObjectFieldConfig{Type: graphql.NewList(metricsParameterInputType)},
+		"aggregateBy": &graphql.InputObjectFieldConfig{
+			Type:        graphql.NewList(graphql.String),
+			Description: "RESOURCE, STATUS_CODE, METHOD or HOST. Without RESOURCE, a PROJECT or ENVIRONMENT read adds each status code, method or host up across its resources.",
+		},
+		"aggregationMethod": &graphql.InputObjectFieldConfig{
+			Type:        graphql.String,
+			Description: "How a resource's instances combine: NONE (one series per instance), MIN, AVG, MAX or SUM; QUANTILE for HTTP_LATENCY.",
+		},
 		"aggregateAllMethod": &graphql.InputObjectFieldConfig{Type: graphql.String},
 		// percentage is a bex extension (w5/m90, no Render equivalent — Render's
 		// dashboard divides client-side): report cpu/memory as 0..100 per
@@ -191,6 +215,23 @@ var metricSeriesGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"parameters": &graphql.Field{Type: metricResultParametersGQLType, Resolve: func(p graphql.ResolveParams) (any, error) {
 			return p.Source, nil
 		}},
+	},
+})
+
+// metricsResult is Render's MetricsResult: `metrics` answers its series under
+// `series`, as every metrics query in Render's dashboard reads them
+// (`metrics(query:) { series { … } }`, its bundle read 2026-12-08, w2/m852).
+type metricsResult struct {
+	Series []QuantileSeries
+}
+
+var metricsResultGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "MetricsResult",
+	Fields: graphql.Fields{
+		"series": gqlutil.Typed(
+			graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(metricSeriesGQLType))),
+			func(r metricsResult) any { return r.Series },
+		),
 	},
 })
 
@@ -388,66 +429,20 @@ var projectMetricsGQLType = graphql.NewObject(graphql.ObjectConfig{
 func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
 		"metrics": &graphql.Field{
-			Type: graphql.NewList(metricSeriesGQLType),
+			Type: metricsResultGQLType,
 			Args: graphql.FieldConfigArgument{
 				"query": gqlutil.ReqArg(metricsQueryInputType),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				scopeReq, q, err := metricsQueryInputFromArgs(p.Args["query"])
+				in, err := metricsQueryInputFromArgs(p.Args["query"])
 				if err != nil {
 					return nil, err
 				}
-				resolved, err := s.resolveMetricScope(p.Context, scopeReq, maxMetricResources, keepMetricResource(q.Metric))
+				series, err := s.graphQLMetrics(p.Context, in)
 				if err != nil {
 					return nil, err
 				}
-				if err := checkFanOut(max(len(scopeReq.Resources), len(resolved.IDs)), 1, latencyFan(q.Metric, q.Quantiles)); err != nil {
-					return nil, err
-				}
-				if len(resolved.IDs) == 0 {
-					if err := s.checkWindow(q.Start, q.End); err != nil {
-						return nil, err
-					}
-					if q.Metric == MetricHTTPLatency && resolved.WorkspaceID != "" {
-						if err := s.RequirePlanFeature(p.Context, resolved.WorkspaceID, core.FeatureLatencyMetrics); err != nil {
-							return nil, err
-						}
-					}
-					return []QuantileSeries{}, nil
-				}
-				if err := s.checkNamedRegions(p.Context, resolved, q.Start, q.End); err != nil {
-					return nil, err
-				}
-				skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
-				var out []QuantileSeries
-				for _, res := range resolved.IDs {
-					if core.IsDatastoreResource(res) {
-						series, err := s.datastoreAppMetric(p.Context, q, res)
-						if err != nil {
-							if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
-								continue
-							}
-							return nil, err
-						}
-						for _, ser := range series {
-							out = append(out, QuantileSeries{MetricSeries: ser})
-						}
-						continue
-					}
-					q.App = res
-					// MetricsWithQuantiles echoes the (single or per-quantile)
-					// percentile per series, driving the "parameters" field for
-					// HTTP_LATENCY's percentile "All" overlay (w5/m56).
-					qs, err := s.MetricsWithQuantiles(p.Context, q)
-					if err != nil {
-						if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
-							continue
-						}
-						return nil, err
-					}
-					out = append(out, qs...)
-				}
-				return out, nil
+				return metricsResult{Series: series}, nil
 			},
 		},
 		// One chart of a project's Service Metrics view (w3/m508).
@@ -559,9 +554,124 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 	}
 }
 
+// graphQLMetrics answers GraphQL `metrics`: every resource of the scope the
+// metric applies to, each read through the verb its own page reads, and, for
+// a PROJECT or ENVIRONMENT read grouped by status code, method or host without
+// RESOURCE, each group added up across the resources, as Render's project
+// Service Metrics page charts Total Requests by status code (w2/m852).
+func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery) ([]QuantileSeries, error) {
+	q := in.query
+	resolved, err := s.resolveMetricScope(ctx, in.scope, maxMetricResources, metricResourcePredicate(q.Metric))
+	if err != nil {
+		return nil, err
+	}
+	if err := checkFanOut(max(len(in.scope.Resources), len(resolved.IDs)), 1, latencyFan(q.Metric, q.Quantiles)); err != nil {
+		return nil, err
+	}
+	out := []QuantileSeries{}
+	if len(resolved.IDs) == 0 {
+		if err := s.checkWindow(q.Start, q.End); err != nil {
+			return nil, err
+		}
+		if q.Metric == MetricHTTPLatency && resolved.WorkspaceID != "" {
+			if err := s.RequirePlanFeature(ctx, resolved.WorkspaceID, core.FeatureLatencyMetrics); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	}
+	if err := s.checkNamedRegions(ctx, resolved, q.Start, q.End); err != nil {
+		return nil, err
+	}
+	skipUnreadable := resolved.Scoped && len(in.scope.Resources) == 0
+	for _, res := range resolved.IDs {
+		series, err := s.readGraphQLResource(ctx, q, res)
+		if err != nil {
+			if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
+				continue
+			}
+			return nil, err
+		}
+		out = append(out, series...)
+	}
+	if resolved.Scoped && !in.byResource && q.GroupBy != "" && q.Metric != MetricHTTPLatency {
+		out = sumByLabel(seriesGroupLabel(q.GroupBy), out)
+	}
+	return out, nil
+}
+
+// readGraphQLResource reads one resource of a GraphQL `metrics` read: active
+// connections and disk usage by the resource's kind, a datastore's App
+// metrics, or a service's through MetricsWithQuantiles, which echoes the
+// percentile of each latency series in its `parameters` (w5/m56).
+func (s *Service) readGraphQLResource(ctx context.Context, q MetricQuery, res string) ([]QuantileSeries, error) {
+	var series []MetricSeries
+	var err error
+	switch {
+	case q.Metric == renderActiveConnections:
+		series, err = s.activeConnections(ctx, q, res)
+	case q.Metric == MetricDisk:
+		series, err = s.diskUsage(ctx, q, res)
+	case core.IsDatastoreResource(res):
+		series, err = s.datastoreAppMetric(ctx, q, res)
+	default:
+		q.App = res
+		return s.MetricsWithQuantiles(ctx, q)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]QuantileSeries, 0, len(series))
+	for _, ser := range series {
+		out = append(out, QuantileSeries{MetricSeries: ser})
+	}
+	return out, nil
+}
+
+// diskUsage is Render's DISK_USAGE for one resource, the series REST's
+// /metrics/disk-usage reads: a Postgres's or Key Value's disk, or a service's
+// own, none when it has no disk. Window first, then authorization, then the
+// refusals, as activeConnections; instance selection and replica aggregation
+// apply to its per-instance series as to a service's CPU.
+func (s *Service) diskUsage(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
+	kind := DatastoreService
+	if core.IsDatastoreResource(resource) {
+		kind = datastoreKindFor(resource)
+	}
+	if err := s.checkWindow(q.Start, q.End); err != nil {
+		return nil, err
+	}
+	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
+		return nil, err
+	}
+	if q.Percentage {
+		return nil, fmt.Errorf("%w: percentage applies only to cpu and memory metrics", core.ErrBadRequest)
+	}
+	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{
+		Kind: kind, Resource: resource, Metric: MetricDisk,
+		Start: q.Start, End: q.End, Resolution: q.Resolution,
+	})
+	if err != nil {
+		return nil, err
+	}
+	q.App = resource
+	return applyInstanceSelection(q, series, nil)
+}
+
+// seriesGroupLabel is the series label a request group-by breaks a read out
+// by: the sources' code for a status code, else the group-by's own name.
+func seriesGroupLabel(groupBy string) string {
+	if groupBy == groupByStatus {
+		return sourceStatusCodeLabel
+	}
+	return groupBy
+}
+
 // scopeFromGQLFilters extracts RESOURCE, PROJECT, ENVIRONMENT and REGION
-// entries from a GraphQL MetricsFilterInput list.
-func scopeFromGQLFilters(filters map[string][]string) (savedsearch.ScopeRequest, error) {
+// entries from a GraphQL MetricsFilterInput list, and the narrowing its
+// RESOURCE_TYPE entry and a filterDocument (rawDoc, nil for none) make of a
+// PROJECT or ENVIRONMENT scope (w2/m852).
+func scopeFromGQLFilters(filters map[string][]string, rawDoc any) (savedsearch.ScopeRequest, error) {
 	single := func(field string) (string, error) {
 		vals := nonBlankStrings(filters[field])
 		if len(vals) > 1 {
@@ -588,26 +698,106 @@ func scopeFromGQLFilters(filters map[string][]string) (savedsearch.ScopeRequest,
 	if len(resources) == 0 && project == "" && env == "" {
 		return savedsearch.ScopeRequest{}, fmt.Errorf("%w: filters must include a RESOURCE, PROJECT, or ENVIRONMENT entry", core.ErrBadRequest)
 	}
+	narrow, err := gqlScopeNarrowing(env, nonBlankStrings(filters[filterFieldResourceType]), rawDoc)
+	if err != nil {
+		return savedsearch.ScopeRequest{}, err
+	}
+	if narrow != nil && project == "" && env == "" {
+		return savedsearch.ScopeRequest{}, fmt.Errorf("%w: filters.%s and filterDocument narrow a PROJECT or ENVIRONMENT read; add one", core.ErrBadRequest, filterFieldResourceType)
+	}
 	return savedsearch.ScopeRequest{
 		Project:     project,
 		Environment: env,
 		Region:      region,
 		Resources:   resources,
+		Narrow:      narrow,
 	}, nil
 }
 
+// gqlScopeNarrowing is what a RESOURCE_TYPE filter (types, Render's spelling
+// or bex's) and a filterDocument keep of a scope: a resource both keep, each
+// by the rule a project's Service Metrics view narrows its resources with
+// (savedsearch.Document.Scope, so a static site is a Service). nil when
+// neither is given. The two must agree: a filterDocument naming another
+// environment than filters.ENVIRONMENT, or keeping none of filters'
+// resource types, is refused by field.
+func gqlScopeNarrowing(env string, types []string, rawDoc any) (func(savedsearch.Resource) bool, error) {
+	var docs []savedsearch.Document
+	if len(types) > 0 {
+		for _, v := range types {
+			if _, ok := savedsearch.CanonicalResourceType(v); !ok {
+				return nil, fmt.Errorf("%w: filters.%s has an unknown value %q (want %s)", core.ErrBadRequest, filterFieldResourceType, v, strings.Join(savedsearch.RenderResourceTypes, ", "))
+			}
+		}
+		docs = append(docs, savedsearch.Document{Version: savedsearch.Version, Filters: []savedsearch.Filter{
+			{Field: savedsearch.FieldResourceType, Operator: savedsearch.OpIs, Values: types},
+		}})
+	}
+	if rawDoc != nil {
+		doc, err := savedsearch.ParseValue(rawDoc, savedsearch.TypeMetrics)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkDocumentAgrees(doc, env, types); err != nil {
+			return nil, err
+		}
+		docs = append(docs, doc)
+	}
+	if len(docs) == 0 {
+		return nil, nil
+	}
+	return func(r savedsearch.Resource) bool {
+		for _, d := range docs {
+			if len(d.Scope(savedsearch.TypeMetrics, []savedsearch.Resource{r})) == 0 {
+				return false
+			}
+		}
+		return true
+	}, nil
+}
+
+// checkDocumentAgrees refuses a filterDocument that contradicts the query's
+// own filters: Render's page sends the two alike, so a document whose
+// environment or resource types leave nothing of the filters' is a client
+// error, named, rather than an empty chart.
+func checkDocumentAgrees(doc savedsearch.Document, env string, types []string) error {
+	if docEnv, _ := doc.Values(savedsearch.FieldEnvironment); env != "" && len(docEnv) > 0 &&
+		ids.EnvironmentPublicID(docEnv[0]) != ids.EnvironmentPublicID(env) {
+		return fmt.Errorf("%w: filters.%s %q and filterDocument's %s %q name different environments", core.ErrBadRequest, filterFieldEnvironment, env, savedsearch.FieldEnvironment, docEnv[0])
+	}
+	docTypes, negated := doc.Values(savedsearch.FieldResourceType)
+	if len(types) == 0 || len(docTypes) == 0 {
+		return nil
+	}
+	kept := savedsearch.CanonicalResourceTypes(docTypes)
+	for _, t := range savedsearch.CanonicalResourceTypes(types) {
+		if slices.Contains(kept, t) != negated {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: filters.%s %v and filterDocument's %s keep no resource type in common", core.ErrBadRequest, filterFieldResourceType, types, savedsearch.FieldResourceType)
+}
+
+// gqlMetricsQuery is one GraphQL `metrics` read: its scope, the read each
+// resource gets, and whether aggregateBy keeps RESOURCE.
+type gqlMetricsQuery struct {
+	scope      savedsearch.ScopeRequest
+	query      MetricQuery
+	byResource bool
+}
+
 // metricsQueryInputFromArgs maps Render's dashboard `metrics(query:
-// MetricsQueryInput!)` shape onto a ScopeRequest + MetricQuery.
-func metricsQueryInputFromArgs(raw any) (savedsearch.ScopeRequest, MetricQuery, error) {
+// MetricsQueryInput!)` shape onto a scope and a MetricQuery.
+func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 	input, ok := raw.(map[string]any)
 	if !ok {
-		return savedsearch.ScopeRequest{}, MetricQuery{}, fmt.Errorf("%w: query is required", core.ErrBadRequest)
+		return gqlMetricsQuery{}, fmt.Errorf("%w: query is required", core.ErrBadRequest)
 	}
 
 	name, _ := input["name"].(string)
 	metric, ok := renderMetricNames[name]
 	if !ok {
-		return savedsearch.ScopeRequest{}, MetricQuery{}, fmt.Errorf("%w: unknown metrics name %q", core.ErrBadRequest, name)
+		return gqlMetricsQuery{}, fmt.Errorf("%w: unknown metrics name %q", core.ErrBadRequest, name)
 	}
 	q := MetricQuery{Metric: metric}
 	if pct, ok := input["percentage"].(bool); ok {
@@ -621,28 +811,38 @@ func metricsQueryInputFromArgs(raw any) (savedsearch.ScopeRequest, MetricQuery, 
 	q.Paths = nonEmptyValues(filters[filterFieldPath])
 	q.Instances = filters[filterFieldInstance]
 
-	scopeReq, err := scopeFromGQLFilters(filters)
+	scopeReq, err := scopeFromGQLFilters(filters, input["filterDocument"])
 	if err != nil {
-		return savedsearch.ScopeRequest{}, MetricQuery{}, err
+		return gqlMetricsQuery{}, err
 	}
 
 	if q.Start, q.End, q.Resolution, err = windowFromInput(input); err != nil {
-		return savedsearch.ScopeRequest{}, MetricQuery{}, err
+		return gqlMetricsQuery{}, err
+	}
+	// Render's project Service Metrics page asks bandwidth at its CPU step,
+	// 30 seconds up to a 12-hour window; bex's finest bandwidth bucket is
+	// minBandwidthStep, so a finer step reads at it rather than failing the
+	// chart (w2/m852). REST and MCP keep refusing one.
+	if q.Metric == MetricBandwidth && q.Resolution > 0 && q.Resolution < minBandwidthStep {
+		q.Resolution = minBandwidthStep
 	}
 	q.Quantiles = parameterQuantiles(input)
 	if method, _ := input["aggregateAllMethod"].(string); method != "" {
 		replica, aggMax, parseErr := parseReplicaAggregate(method)
 		if parseErr != nil {
-			return savedsearch.ScopeRequest{}, MetricQuery{}, parseErr
+			return gqlMetricsQuery{}, parseErr
 		}
 		q.ReplicaAggregate, q.AggregateMax = replica, aggMax
 	}
 	method, _ := input["aggregationMethod"].(string)
-	if q.CPUAggregation, err = parseCPUAggregation("aggregationMethod", method); err != nil {
-		return savedsearch.ScopeRequest{}, MetricQuery{}, err
+	if err := gqlAggregation(method, &q); err != nil {
+		return gqlMetricsQuery{}, err
 	}
+	in := gqlMetricsQuery{scope: scopeReq}
 	for _, v := range gqlutil.StringList(input["aggregateBy"]) {
 		switch strings.ToUpper(v) {
+		case filterFieldResource:
+			in.byResource = true
 		case filterFieldStatusCode:
 			q.GroupBy = groupByStatus
 		case filterFieldMethod:
@@ -651,8 +851,39 @@ func metricsQueryInputFromArgs(raw any) (savedsearch.ScopeRequest, MetricQuery, 
 			q.GroupBy = groupByHost
 		}
 	}
+	in.query = q
+	return in, nil
+}
 
-	return scopeReq, q, nil
+// Render's dashboard aggregationMethod values beside the replica reductions
+// (MIN, AVG, MAX, SUM): NONE keeps a series per instance, and QUANTILE is
+// HTTP_LATENCY's percentile read (its bundle's enum, read 2026-12-08, w2/m852).
+const (
+	aggregationNone     = "NONE"
+	aggregationQuantile = "QUANTILE"
+)
+
+// gqlAggregation applies Render's dashboard aggregationMethod to q: how a
+// resource's instances combine (its Aggregation control's None, Min, Average
+// and Max, and SUM for request counts), not REST's CPU interval aggregation,
+// which REST's aggregationMethod and MCP's cpuUsageAggregationMethod keep.
+// A method aggregateAllMethod contradicts is refused by both names.
+func gqlAggregation(method string, q *MetricQuery) error {
+	switch m := strings.ToUpper(strings.TrimSpace(method)); m {
+	case "", aggregationNone:
+	case replicaAggregateMin, replicaAggregateAvg, replicaAggregateMax, replicaAggregateSum:
+		if q.ReplicaAggregate != "" && q.ReplicaAggregate != m {
+			return fmt.Errorf("%w: aggregationMethod %s and aggregateAllMethod %s disagree", core.ErrBadRequest, m, q.ReplicaAggregate)
+		}
+		q.ReplicaAggregate = m
+	case aggregationQuantile:
+		if q.Metric != MetricHTTPLatency {
+			return fmt.Errorf("%w: aggregationMethod %s applies only to HTTP_LATENCY", core.ErrBadRequest, aggregationQuantile)
+		}
+	default:
+		return fmt.Errorf("%w: unknown aggregationMethod %q (want NONE, MIN, AVG, MAX, SUM or QUANTILE)", core.ErrBadRequest, method)
+	}
+	return nil
 }
 
 // projectMetricsQueryFromArgs maps projectMetrics' input onto a
@@ -773,7 +1004,7 @@ func metricsFiltersQueryFromArgs(raw any) (savedsearch.ScopeRequest, MetricsFilt
 		return savedsearch.ScopeRequest{}, MetricsFiltersQuery{}, false, fmt.Errorf("%w: query is required", core.ErrBadRequest)
 	}
 	filters := metricsFilterValues(input)
-	scopeReq, err := scopeFromGQLFilters(filters)
+	scopeReq, err := scopeFromGQLFilters(filters, nil)
 	if err != nil {
 		return savedsearch.ScopeRequest{}, MetricsFiltersQuery{}, false, err
 	}

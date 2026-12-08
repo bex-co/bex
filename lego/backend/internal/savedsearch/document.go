@@ -82,7 +82,8 @@ const (
 	legacyFieldTimeRange = "TIME_RANGE"
 )
 
-// Render's Resource Type values: Services, Cron jobs, Postgres, Key Value.
+// The Resource Types a view narrows to: Services, Cron jobs, Postgres, Key
+// Value. These are bex's spellings, the ones its dashboard writes.
 const (
 	ResourceTypeService  = "SERVICE"
 	ResourceTypeCronJob  = "CRON_JOB"
@@ -90,7 +91,46 @@ const (
 	ResourceTypeKeyValue = "KEY_VALUE"
 )
 
-var resourceTypes = []string{ResourceTypeService, ResourceTypeCronJob, ResourceTypePostgres, ResourceTypeKeyValue}
+// renderResourceTypes are Render's own spellings of the same four, which its
+// dashboard writes into a view's document and sends as a metrics query's
+// RESOURCE_TYPE filter (its project-metrics-config chunk's `server`,
+// `cron_job`, `postgres` and `redis`, read 2026-12-08, w2/m852). A document
+// keeps the spelling it was written in; both read alike.
+var renderResourceTypes = map[string]string{
+	"server":   ResourceTypeService,
+	"cron_job": ResourceTypeCronJob,
+	"postgres": ResourceTypePostgres,
+	"redis":    ResourceTypeKeyValue,
+}
+
+// RenderResourceTypes lists Render's Resource Type spellings in its order, for
+// a refusal that names what a value may be.
+var RenderResourceTypes = []string{"server", "cron_job", "postgres", "redis"}
+
+// CanonicalResourceType is a Resource Type value in either spelling, Render's
+// or bex's, as bex's ResourceType* constant; false for any other value.
+func CanonicalResourceType(v string) (string, bool) {
+	if t, ok := renderResourceTypes[v]; ok {
+		return t, true
+	}
+	switch v {
+	case ResourceTypeService, ResourceTypeCronJob, ResourceTypePostgres, ResourceTypeKeyValue:
+		return v, true
+	}
+	return "", false
+}
+
+// CanonicalResourceTypes is each value CanonicalResourceType knows, as bex's
+// constant, dropping the rest.
+func CanonicalResourceTypes(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if t, ok := CanonicalResourceType(v); ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
 
 // timeRanges are the presets a view's timeRange.relative names: the
 // dashboard's Metrics ladder, Render's log ranges (Last hour … Last 30 days)
@@ -299,7 +339,7 @@ func (f Filter) validateValue(v string) error {
 		kind, known := ids.KindOf(v)
 		ok = known && (kind == ids.Service || kind == ids.Postgres || kind == ids.KeyValue)
 	case FieldResourceType:
-		ok = slices.Contains(resourceTypes, v)
+		_, ok = CanonicalResourceType(v)
 	}
 	if !ok {
 		return fmt.Errorf("%w: filter field %q has an invalid value %q", core.ErrBadRequest, f.Field, v)
@@ -405,7 +445,8 @@ func (r Resource) servesRequests() bool {
 func (d Document) Scope(viewType string, resources []Resource) []Resource {
 	env, _ := d.Values(FieldEnvironment)
 	named, notNamed := d.Values(FieldResource)
-	types, notTypes := d.Values(FieldResourceType)
+	written, notTypes := d.Values(FieldResourceType)
+	types := CanonicalResourceTypes(written)
 	out := []Resource{}
 	for _, r := range resources {
 		kind := r.ResourceType()
@@ -417,7 +458,7 @@ func (d Document) Scope(viewType string, resources []Resource) []Resource {
 		case viewType == TypeRequestLogs && !r.servesRequests():
 		case len(env) > 0 && ids.EnvironmentPublicID(env[0]) != r.EnvironmentID:
 		case len(named) > 0 && slices.Contains(named, r.ID) == notNamed:
-		case len(types) > 0 && slices.Contains(types, kind) == notTypes:
+		case len(written) > 0 && slices.Contains(types, kind) == notTypes:
 		default:
 			out = append(out, r)
 		}

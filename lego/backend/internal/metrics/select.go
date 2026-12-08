@@ -34,6 +34,10 @@ const (
 	replicaAggregateMin = "MIN"
 	replicaAggregateMax = "MAX"
 	replicaAggregateAvg = "AVG"
+	// replicaAggregateSum adds the replicas up: GraphQL's aggregationMethod
+	// SUM (Render's dashboard vocabulary, w2/m852); aggregateAllMethod does
+	// not take it.
+	replicaAggregateSum = "SUM"
 )
 
 // instanceFilterSupported reports whether an INSTANCE filter is meaningful for
@@ -142,7 +146,7 @@ func seriesHaveInstanceLabels(series []MetricSeries) bool {
 }
 
 // aggregateReplicasAtTimestamps combines selected per-instance series into one
-// series holding MIN/MAX/AVG at each shared timestamp. Missing samples stay
+// series holding MIN/MAX/AVG/SUM at each shared timestamp. Missing samples stay
 // absent — no zero fill and no borrow from another timestamp (w5/m89).
 func aggregateReplicasAtTimestamps(app, method string, series []MetricSeries) []MetricSeries {
 	if len(series) == 0 {
@@ -188,6 +192,8 @@ func aggregateReplicasAtTimestamps(app, method string, series []MetricSeries) []
 			v = a.max
 		case replicaAggregateAvg:
 			v = a.sum / float64(a.n)
+		case replicaAggregateSum:
+			v = a.sum
 		default:
 			v = a.max
 		}

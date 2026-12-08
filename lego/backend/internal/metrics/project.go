@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -560,23 +561,11 @@ func groupProjectSeries(groupBy string, reads []projectRead) []QuantileSeries {
 			out = append(out, QuantileSeries{MetricSeries: sum})
 		}
 	case ProjectGroupByStatusCode:
-		byCode := map[string][]MetricSeries{}
+		var all []QuantileSeries
 		for _, rd := range reads {
-			for _, ser := range rd.series {
-				code := ser.Labels[sourceStatusCodeLabel]
-				byCode[code] = append(byCode[code], ser.MetricSeries)
-			}
+			all = append(all, rd.series...)
 		}
-		codes := make([]string, 0, len(byCode))
-		for code := range byCode {
-			codes = append(codes, code)
-		}
-		sort.Strings(codes)
-		for _, code := range codes {
-			if sum, ok := sumSeries(map[string]string{sourceStatusCodeLabel: code}, byCode[code]); ok {
-				out = append(out, QuantileSeries{MetricSeries: sum})
-			}
-		}
+		out = append(out, sumByLabel(sourceStatusCodeLabel, all)...)
 	default: // RESOURCE
 		for _, rd := range reads {
 			if len(rd.series) > 0 && rd.series[0].HasQuantile {
@@ -598,6 +587,24 @@ func groupProjectSeries(groupBy string, reads []projectRead) []QuantileSeries {
 			if sum, ok := sumSeries(map[string]string{LabelResource: rd.id}, series); ok {
 				out = append(out, QuantileSeries{MetricSeries: sum})
 			}
+		}
+	}
+	return out
+}
+
+// sumByLabel adds series up point by point per value of label, one series per
+// value labelled with it alone, in the values' order.
+func sumByLabel(label string, series []QuantileSeries) []QuantileSeries {
+	byValue := map[string][]MetricSeries{}
+	for _, ser := range series {
+		v := ser.Labels[label]
+		byValue[v] = append(byValue[v], ser.MetricSeries)
+	}
+	values := slices.Sorted(maps.Keys(byValue))
+	out := make([]QuantileSeries, 0, len(values))
+	for _, v := range values {
+		if sum, ok := sumSeries(map[string]string{label: v}, byValue[v]); ok {
+			out = append(out, QuantileSeries{MetricSeries: sum})
 		}
 	}
 	return out

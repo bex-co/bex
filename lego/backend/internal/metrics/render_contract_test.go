@@ -135,20 +135,20 @@ func TestStatusCodeBreakdownLabelOnEverySurface(t *testing.T) {
 		t.Fatal(err)
 	}
 	gql := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: `{
-		metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_REQUESTS", aggregateBy: ["STATUS_CODE"]}) { labels { field value } }
+		metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_REQUESTS", aggregateBy: ["STATUS_CODE"]}) { series { labels { field value } } }
 		projectMetrics(query: {project: "prj-x", name: "HTTP_REQUESTS", groupBy: "STATUS_CODE"}) { series { labels { field value } } }
 	}`})
 	if len(gql.Errors) > 0 {
 		t.Fatalf("gql: %v", gql.Errors)
 	}
 	var data struct {
-		Metrics        []renderMetricSeries
+		Metrics        struct{ Series []renderMetricSeries }
 		ProjectMetrics struct{ Series []renderMetricSeries }
 	}
 	if raw, err := json.Marshal(gql.Data); err != nil || json.Unmarshal(raw, &data) != nil {
 		t.Fatalf("decode %+v: %v", gql.Data, err)
 	}
-	if got := codesUnder("GraphQL metrics", "STATUS_CODE", "statusCode", data.Metrics); got != "200,500" {
+	if got := codesUnder("GraphQL metrics", "STATUS_CODE", "statusCode", data.Metrics.Series); got != "200,500" {
 		t.Errorf("GraphQL metrics aggregateBy STATUS_CODE codes = %q, want 200,500", got)
 	}
 	if got := codesUnder("GraphQL projectMetrics", "STATUS_CODE", "statusCode", data.ProjectMetrics.Series); got != "200,500" {
@@ -322,6 +322,10 @@ func decodeGraphQLSeries(t *testing.T, svc *Service, field, selection string, ou
 	schema, err := gqlSchema(svc)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// metrics answers Render's MetricsResult, its series under series (w2/m852).
+	if strings.HasPrefix(field, "metrics(") {
+		field += " { series"
 	}
 	project := strings.HasSuffix(field, "{ series")
 	query := "{ " + field + " { " + selection + " } }"
@@ -822,7 +826,7 @@ func TestDatastoreInstanceAndPercentageCrossSurfaceParity(t *testing.T) {
 	}
 	gqlErr := graphql.Do(graphql.Params{
 		Schema: schema, Context: context.Background(),
-		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["` + pgID + `"]}], name: "CPU_LIMIT", percentage: true}) { unit } }`,
+		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["` + pgID + `"]}], name: "CPU_LIMIT", percentage: true}) { series { unit } } }`,
 	})
 	if len(gqlErr.Errors) == 0 {
 		t.Error("GraphQL CPU_LIMIT percentage:true on pg: want error, got none")
@@ -937,7 +941,7 @@ func TestMultiValueStatusCodeFilteringAcrossSurfaces(t *testing.T) {
 			}
 			res := graphql.Do(graphql.Params{
 				Schema: schema, Context: context.Background(),
-				RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}, {field: "STATUS_CODE", values: ["200", "bogus"]}], name: "HTTP_REQUESTS"}) { unit } }`,
+				RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}, {field: "STATUS_CODE", values: ["200", "bogus"]}], name: "HTTP_REQUESTS"}) { series { unit } } }`,
 			})
 			if len(res.Errors) == 0 {
 				t.Error("GraphQL invalid second STATUS_CODE: want error, got none")

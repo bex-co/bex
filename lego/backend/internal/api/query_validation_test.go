@@ -65,7 +65,11 @@ func TestMetricsValidationMessagesSurviveGraphQLSanitization(t *testing.T) {
 		{`datastoreMetrics(query: {resource: "web", name: "DB_CONNECTIONS", kind: "service"})`, `metric "db_connections" is not valid for a service resource`},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
-			assertQueryError(t, h, "{ "+tc.input+" { unit } }", "bad request: "+tc.message)
+			selection := "{ unit }"
+			if strings.HasPrefix(tc.input, "metrics(") {
+				selection = "{ series { unit } }" // Render's MetricsResult (w2/m852)
+			}
+			assertQueryError(t, h, "{ "+tc.input+" "+selection+" }", "bad request: "+tc.message)
 		})
 	}
 }
@@ -97,7 +101,7 @@ func TestInvalidQueryRangesAcrossSurfaces(t *testing.T) {
 		t.Run(end, func(t *testing.T) {
 			const message = "must be before"
 			window := `start: "` + start + `", end: "` + end + `"`
-			assertQueryError(t, h, `{ metrics(query: {name: "MEMORY", filters: [{field: "RESOURCE", values: ["web"]}], `+window+`}) { unit } }`, message)
+			assertQueryError(t, h, `{ metrics(query: {name: "MEMORY", filters: [{field: "RESOURCE", values: ["web"]}], `+window+`}) { series { unit } } }`, message)
 			assertQueryError(t, h, `{ datastoreMetrics(query: {resource: "pg", name: "DISK", `+window+`}) { unit } }`, message)
 			// Log windows are inclusive (w8/043): only the inverted range is
 			// refused there; [t, t] is TestEqualLogRangeIsAcceptedAcrossSurfaces.
@@ -209,7 +213,7 @@ func TestQueryUpstreamFailuresRemainRedacted(t *testing.T) {
 		DiskUsage: func(context.Context, metrics.DiskUsageRequest) ([]metrics.MetricSeries, error) { return nil, upstream },
 	})
 	for _, query := range []string{
-		`{ metrics(query: {name: "MEMORY", filters: [{field: "RESOURCE", values: ["web"]}]}) { unit } }`,
+		`{ metrics(query: {name: "MEMORY", filters: [{field: "RESOURCE", values: ["web"]}]}) { series { unit } } }`,
 		`{ datastoreMetrics(query: {resource: "pg", name: "DISK"}) { unit } }`,
 		`{ logs(resource: "web") { logs { timestamp } } }`,
 	} {
