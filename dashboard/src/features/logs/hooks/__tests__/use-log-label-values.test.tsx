@@ -152,6 +152,47 @@ describe("useLogLabelDiscovery freshness", () => {
   });
 });
 
+// w4/m883: the explorer's search, path and host narrow a picker's values to
+// the lines they match, as Render's logValues does. The text is matched as the
+// rows show it, and a narrowed read scans lines, so it is not polled.
+describe("useLogLabelDiscovery line filters", () => {
+  function NarrowedProbe() {
+    const { values, resolved } = useLogLabelDiscovery("srv-1", "statusCode", {
+      lineFilters: { text: "boom", path: "/api/*", host: "" },
+    });
+    return (
+      <p data-testid="probe">
+        {resolved ? "resolved" : "unresolved"}:{values.join(",")}
+      </p>
+    );
+  }
+
+  it("sends the search, path and host, and reads once per search", async () => {
+    vi.setSystemTime(new Date("2026-11-19T12:34:56Z"));
+    const { client, calls, variables } = transport([
+      { values: ["500"] },
+      { values: ["500", "503"] },
+    ]);
+    render(
+      <ApolloProvider client={client}>
+        <NarrowedProbe />
+      </ApolloProvider>,
+    );
+    await tick(0);
+    expect(probe()).toBe("resolved:500");
+    expect(variables[0]).toEqual({
+      resource: "srv-1",
+      label: "statusCode",
+      startTime: "2026-11-12T13:00:00.000Z",
+      text: "boom",
+      textMode: "display",
+      path: ["/api/*"],
+    });
+    await tick(RESOURCE_POLL_INTERVAL_MS * 3);
+    expect(calls()).toBe(1);
+  });
+});
+
 // w5/197: a logLabelValues read without a startTime covers only the last hour,
 // as Render's does, so discovery names its own window: the shortest plan's
 // seven days, rounded up to the hour so polls within an hour share one query.

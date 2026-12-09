@@ -12,6 +12,7 @@ import {
   type LogFilters,
   withoutRequestFilters,
 } from "../../types";
+import type { LogLineFilters } from "../../hooks/use-log-label-values";
 
 // Radix Select uses the Pointer Capture API jsdom doesn't implement — same
 // polyfill the registry-credential and create-wizard select tests carry.
@@ -26,7 +27,10 @@ beforeAll(() => {
 
 // The dropdowns discover values over Apollo — stub the hook.
 const discovered = vi.fn(
-  (_label: string, _options?: { skip?: boolean }) => [] as string[],
+  (
+    _label: string,
+    _options?: { skip?: boolean; lineFilters?: LogLineFilters },
+  ) => [] as string[],
 );
 // Whether discovery ANSWERED. Default false = the store is unavailable, which
 // is the state the pre-existing cases were written against (fallbacks shown).
@@ -36,7 +40,7 @@ vi.mock("../../hooks/use-log-label-values", () => ({
   useLogLabelDiscovery: (
     _resource: string,
     label: string,
-    options?: { skip?: boolean },
+    options?: { skip?: boolean; lineFilters?: LogLineFilters },
   ) => ({
     values: options?.skip ? [] : discovered(label, options),
     resolved: resolvedDiscovery(),
@@ -64,6 +68,7 @@ vi.mock("../../hooks/use-log-retention", () => ({
 function renderBar(
   over: {
     filters?: Partial<LogFilters>;
+    lineFilters?: LogLineFilters;
     liveTailDisabled?: boolean;
     servesRequests?: boolean;
     requestLogsLocked?: boolean;
@@ -77,6 +82,7 @@ function renderBar(
       <LogFilterBar
         resource="web"
         filters={filters}
+        lineFilters={over.lineFilters}
         onChange={onChange}
         onRangeChange={onRangeChange}
         liveTailDisabled={over.liveTailDisabled}
@@ -162,6 +168,52 @@ describe("LogFilterBar (w5/008, simplified w7/m42)", () => {
     expect(screen.getByRole("option", { name: "POST" })).toBeInTheDocument();
     // Still merged on top of the fallback list, which GET/POST already cover.
     expect(screen.queryByRole("option", { name: "PATCH" })).toBeInTheDocument();
+  });
+
+  // w4/m883: as Render's pickers do, they list the values of the lines the
+  // search matches — here only the 500 line says boom.
+  it("lists only the status codes of the request lines a search matches", async () => {
+    const user = userEvent.setup();
+    discoveryResolved = true;
+    discovered.mockImplementation((label, options) => {
+      if (label !== "statusCode") return [];
+      return options?.lineFilters?.text === "boom"
+        ? ["500"]
+        : ["200", "404", "500"];
+    });
+    renderBar({ lineFilters: { text: "boom", path: "", host: "" } });
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    await user.click(screen.getByLabelText("Status code"));
+    expect(screen.getByRole("option", { name: "500" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "200" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "404" })).toBeNull();
+    // Every picker narrows by the same search; the host hint does not.
+    for (const label of ["level", "method", "statusCode", "instance"]) {
+      expect(discovered).toHaveBeenCalledWith(
+        label,
+        expect.objectContaining({
+          lineFilters: { text: "boom", path: "", host: "" },
+        }),
+      );
+    }
+    expect(discovered).not.toHaveBeenCalledWith(
+      "host",
+      expect.objectContaining({ lineFilters: expect.anything() }),
+    );
+  });
+
+  it("keeps a picked value the search's lines no longer carry", async () => {
+    const user = userEvent.setup();
+    discoveryResolved = true;
+    discovered.mockImplementation((label) =>
+      label === "method" ? ["POST"] : [],
+    );
+    renderBar({
+      filters: { method: "OPTIONS" },
+      lineFilters: { text: "boom", path: "", host: "" },
+    });
+    await user.click(screen.getByRole("button", { name: /Filters/ }));
+    expect(screen.getByLabelText("Method")).toHaveTextContent("OPTIONS");
   });
 
   it("reveals the structured filter controls inside the Filters popover", async () => {

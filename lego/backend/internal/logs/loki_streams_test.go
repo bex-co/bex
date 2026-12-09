@@ -189,7 +189,7 @@ func (f *frontendLoki) handle(w http.ResponseWriter, r *http.Request) {
 			slices.Sort(take[i])
 			res := result{Stream: s.labels}
 			for _, ns := range take[i] {
-				res.Values = append(res.Values, [2]string{strconv.FormatInt(ns, 10), s.message(ns)})
+				res.Values = append(res.Values, [2]string{strconv.FormatInt(ns, 10), lineFormatted(v.Get("query"), s.message(ns))})
 			}
 			results = append(results, res)
 		}
@@ -256,6 +256,27 @@ func splitLogQL(query string) (selector, pipeline string) {
 	return query, ""
 }
 
+// jsonFields are the access record's fields a pipeline's `json` stage
+// extracts (lokiRequestFieldStages), by the label it extracts each to.
+var jsonFields = map[string]string{"request_path": "RequestPath", "request_host": "RequestHost"}
+
+// lineFormatStage is a pipeline's last stage when it projects each line to
+// one extracted field, as path and host discovery do (lokiRequestFieldQuery).
+var lineFormatStage = regexp.MustCompile(`\| line_format "\{\{\.([a-z_]+)\}\}"$`)
+
+// lineFormatted is line as a query's line_format stage writes it: the
+// extracted field's value, or the line itself when the query has none.
+func lineFormatted(query, line string) string {
+	m := lineFormatStage.FindStringSubmatch(query)
+	if m == nil {
+		return line
+	}
+	var record map[string]any
+	_ = json.Unmarshal([]byte(line), &record)
+	value, _ := record[jsonFields[m[1]]].(string)
+	return value
+}
+
 // jsonFiltersKeep applies the label filters after a pipeline's `json` stage,
 // lokiPipelineFor's request_path and request_host, to line as Loki does: a
 // field the line lacks, or a line that is not JSON, reads "".
@@ -276,7 +297,7 @@ func jsonFiltersKeep(pipeline, line string) bool {
 			if err != nil {
 				return false
 			}
-			have, _ := record[map[string]string{"request_path": "RequestPath", "request_host": "RequestHost"}[m[1]]].(string)
+			have, _ := record[jsonFields[m[1]]].(string)
 			if !lokiMatcherKeeps(m[2], value, have) {
 				return false
 			}

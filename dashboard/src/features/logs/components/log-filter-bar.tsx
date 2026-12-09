@@ -49,6 +49,7 @@ import {
   useLogLabelDiscovery,
   useLogLabelValues,
   type LogLabelDiscovery,
+  type LogLineFilters,
 } from "../hooks/use-log-label-values";
 import { useLogRetentionBound } from "../hooks/use-log-retention";
 import {
@@ -126,9 +127,11 @@ function mergeOptions(
 }
 
 // Render's `ServerVerifiedDomains` / `formatLabelValue` hint (w3-routine/201):
-// show the web service's verified domains in the Request host placeholder —
-// first domain, first two joined by ", ", or first two plus ", ..." when more
-// than two — falling back to the generic placeholder when none are available.
+// show the web service's domains in the Request host placeholder — first
+// domain, first two joined by ", ", or first two plus ", ..." when more than
+// two — falling back to the generic placeholder when none are available. Since
+// w4/m883 the domains are the hosts its request lines used over the discovery
+// window, not Render's verified domains (w4/817).
 function formatHostPlaceholder(
   hosts: readonly string[],
   fallback: string,
@@ -149,6 +152,12 @@ interface LogFilterBarProps {
   /** App name — scopes the `logLabelValues` discovery queries. */
   resource: string;
   filters: LogFilters;
+  /**
+   * The committed search, path and host the log read sends. The Level,
+   * Method, Status code and Instance pickers list only the values of the
+   * lines they match, as Render's do (w4/m883).
+   */
+  lineFilters?: LogLineFilters;
   onChange: (patch: Partial<LogFilters>) => void;
   /**
    * True where bex's tail cannot run: a filter it cannot follow, or a plan
@@ -184,6 +193,7 @@ interface LogFilterBarProps {
 export function LogFilterBar({
   resource,
   filters,
+  lineFilters,
   onChange,
   liveTailDisabled,
   liveTailReasonId,
@@ -197,25 +207,30 @@ export function LogFilterBar({
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
 
-  // Discover real observed values for each dropdown; degrades to [] without the
-  // store, where the static fallbacks carry the UI.
+  // Discover real observed values for each dropdown, in the lines the search
+  // matches; degrades to [] without the store, where the static fallbacks
+  // carry the UI.
   const levels = mergeOptions(
     APP_LOG_LEVELS,
-    useLogLabelDiscovery(resource, LOG_LABEL_LEVEL),
+    useLogLabelDiscovery(resource, LOG_LABEL_LEVEL, { lineFilters }),
   );
   const methods = mergeOptions(
     LOG_METHODS,
-    useLogLabelDiscovery(resource, LOG_LABEL_METHOD, { skip: !servesRequests }),
+    useLogLabelDiscovery(resource, LOG_LABEL_METHOD, {
+      skip: !servesRequests,
+      lineFilters,
+    }),
   );
   const statuses = mergeOptions(
     STATUS_CLASSES,
     useLogLabelDiscovery(resource, LOG_LABEL_STATUS_CODE, {
       skip: !servesRequests,
+      lineFilters,
     }),
   );
   const instances = mergeOptions(
     [],
-    useLogLabelDiscovery(resource, LOG_LABEL_INSTANCE),
+    useLogLabelDiscovery(resource, LOG_LABEL_INSTANCE, { lineFilters }),
   );
   const hosts = useLogLabelValues(resource, LOG_LABEL_HOST, {
     skip: !servesRequests,
@@ -574,7 +589,12 @@ function SelectFilterRow({
         </SelectTrigger>
         <SelectContent>
           <SelectItem value={ALL}>{allLabel}</SelectItem>
-          {options.map((o) => (
+          {/* A picked value the search's lines no longer carry stays listed,
+              so the trigger still names it (w4/m883). */}
+          {(value === "" || options.includes(value)
+            ? options
+            : [...options, value]
+          ).map((o) => (
             <SelectItem key={o} value={o}>
               {o}
             </SelectItem>

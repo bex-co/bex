@@ -96,9 +96,9 @@ export const LOG_TYPE_FILTERS = [
 ] as const satisfies LogTypeFilter[];
 
 // The discoverable log labels the filter dropdowns query values for
-// (`logLabelValues`) — Render's filter vocabulary. `host` is answered from the
-// App's own URLs even without the store; the rest are stream labels the shipper
-// attaches (docs/ADR010-observability.md § Log filters).
+// (`logLabelValues`) — Render's filter vocabulary. `host` is read from request
+// lines; the rest are stream labels the shipper attaches
+// (docs/ADR010-observability.md § Log filters).
 export const LOG_LABEL_LEVEL = "level";
 export const LOG_LABEL_INSTANCE = "instance";
 export const LOG_LABEL_METHOD = "method";

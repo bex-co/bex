@@ -73,15 +73,9 @@ type listLogsArgs struct {
 }
 
 // listLogLabelValuesArgs mirrors Render's list_log_label_values: the shared
-// filters plus the label to enumerate.
-//
-// The filters that are stream LABELS (type/level/instance/statusCode/method) narrow
-// which streams are searched, exactly as they do for list_logs. The three that are
-// LINE filters (text/path/host) cannot: a label-values lookup reads the store's
-// stream index, which holds no line content. They are still accepted — the args
-// mirror Render's tool — but they do not narrow the values returned, which the
-// tool's description says out loud rather than leaving a caller to discover it
-// (docs/ADR010-observability.md § Render compatibility).
+// filters plus the label to enumerate. Every filter narrows the values as it
+// narrows list_logs' lines, the line filters (text/path/host) included
+// (w4/m883, docs/ADR010-observability.md § REST surface).
 type listLogLabelValuesArgs struct {
 	logFilters
 	Label string `json:"label" jsonschema:"the label to list values for: host|instance|level|method|statusCode|type"`
@@ -218,7 +212,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title: "List log label values",
 		Description: "List all values a given log label (host | instance | level | method | statusCode | type) takes in the logs matching the provided filters. " +
 			"Use it to discover what values are available for filtering with list_logs, instead of guessing. " +
-			"The label filters (type/level/instance/statusCode/method) and the time range narrow the search; the line filters (text/path/host) do not affect which values are returned.",
+			"Every filter narrows the values as it narrows list_logs, text, path and host included: a value is listed when a line list_logs returns for the same filters carries it.",
 		InputSchema: mcputil.InputSchema[listLogLabelValuesArgs](
 			mcputil.PropEnum("direction", mcpLogDirections...),
 			mcputil.PropEnum("label", DiscoverableLabels...),

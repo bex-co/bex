@@ -523,6 +523,11 @@ export function LogViewer({
       <LogFilterBar
         resource={resource}
         filters={filters}
+        lineFilters={{
+          text: committedText,
+          path: committedPath,
+          host: committedHost,
+        }}
         onChange={patchFilters}
         liveTailDisabled={!liveSupported || planRefused}
         liveTailReasonId={liveSupported ? undefined : liveOffReasonId}

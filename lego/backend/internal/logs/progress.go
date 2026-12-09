@@ -1900,9 +1900,9 @@ func (s *Service) progressInstanceValues(ctx context.Context, q LogQuery, resour
 	if err != nil {
 		return nil
 	}
-	// Label-values discovery uses the stream window [start, end], matching
-	// Loki's /label/pod/values API (which ignores line filters like Search).
-	window := LogQuery{Since: start, End: end}
+	// Label-values discovery keeps a row whose platform line a read of the
+	// window [start, end] with the query's text keeps, as /logs does (w4/m883).
+	window := LogQuery{Since: start, End: end, Search: q.Search, TextMode: q.TextMode, textMatchers: q.textMatchers}
 	isBS := pc.isBuildSource()
 	var out []string
 	for i, d := range rows {

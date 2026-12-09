@@ -2749,23 +2749,6 @@ func (b *Base) KeyValuePods(ctx context.Context, namespace, name string) ([]core
 	return pods.Items, nil
 }
 
-// HostsFromURLs strips the scheme (and any trailing slash) from an App's status
-// URLs — the bare-hostname vocabulary Render's `host` filter speaks. It lives here
-// because logs and metrics both answer that filter's values, and features never
-// import each other: one derivation, so the two surfaces can't disagree about what
-// a host is.
-func HostsFromURLs(urls []string) []string {
-	out := make([]string, 0, len(urls))
-	for _, u := range urls {
-		host := u
-		if _, after, ok := strings.Cut(u, "://"); ok {
-			host = after
-		}
-		out = append(out, strings.TrimSuffix(host, "/"))
-	}
-	return out
-}
-
 // validWorkspaceName reports whether a caller-named workspace id is a string
 // the membership store can bind: PostgreSQL text holds neither NUL nor invalid
 // UTF-8, and refusing it there surfaced as a 503 (w4/481). It looks only at

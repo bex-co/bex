@@ -97,8 +97,13 @@ vi.mock("../../hooks/use-log-retention", () => ({
     return resource !== "" && retention.locked;
   },
 }));
+// What each picker's discovery was asked (w4/m883): label and options.
+const discoverySpy = vi.fn();
 vi.mock("../../hooks/use-log-label-values", () => ({
-  useLogLabelDiscovery: () => ({ values: [], resolved: false }),
+  useLogLabelDiscovery: (...args: unknown[]) => {
+    discoverySpy(...args);
+    return { values: [], resolved: false };
+  },
   useLogLabelValues: () => [],
 }));
 
@@ -507,6 +512,32 @@ describe("LogViewer URL-backed filter state (w7/m42)", () => {
         ...WEB_OPENING,
         text: "boom",
       }),
+    );
+  });
+
+  // w4/m883: the pickers narrow by the search the log read sends, once it
+  // has committed, not by every keystroke.
+  it("narrows the filter pickers by the committed search", async () => {
+    render(<LogViewer resource="web" />);
+    discoverySpy.mockClear();
+    fireEvent.change(screen.getByLabelText("Search logs"), {
+      target: { value: "boom" },
+    });
+    expect(discoverySpy).not.toHaveBeenCalledWith(
+      "web",
+      "statusCode",
+      expect.objectContaining({
+        lineFilters: expect.objectContaining({ text: "boom" }),
+      }),
+    );
+    await waitFor(() =>
+      expect(discoverySpy).toHaveBeenCalledWith(
+        "web",
+        "statusCode",
+        expect.objectContaining({
+          lineFilters: { text: "boom", path: "", host: "" },
+        }),
+      ),
     );
   });
 

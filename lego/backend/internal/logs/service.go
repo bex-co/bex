@@ -118,7 +118,7 @@ type SubscriptionSlotStore interface {
 // The log labels Render's clients filter and discover by (`list_log_label_values`'s
 // enum). Each maps onto a stream label the shipper attaches — except LabelHost,
 // which is deliberately NOT a label (unbounded per request; it lives in the access
-// line) and is answered from the App's own hostnames.
+// line) and is read from request lines, as LabelPath is.
 const (
 	LabelType       = "type"
 	LabelLevel      = "level"
@@ -233,8 +233,8 @@ type Service struct {
 	// nothing.
 	Metrics *Metrics
 	// LabelValues, when wired (BEX_LOKI_URL), backs LogLabelValues — filter-value
-	// discovery over the store's labels; nil => only the `host` label (answered
-	// from the App itself) resolves, the rest report ErrLogStoreUnavailable.
+	// discovery over the store's labels and lines; nil => an App's discovery
+	// reports ErrLogStoreUnavailable.
 	LabelValues LogLabelValuesSource
 	// MaxQueryHours, when positive, caps the startTime–endTime window accepted by
 	// REST log queries. 0 = unlimited.
@@ -1527,11 +1527,13 @@ func (q LogQuery) filter(entries []LogEntry) []LogEntry {
 
 // LogLabelValues lists the values a log label takes for one App — Render's
 // `list_log_label_values` / `GET /v1/logs/values`, so a client discovers which
-// levels, statuses, methods, instances or types actually occur instead of guessing.
-// Values are always scoped to the requested App's streams: no caller can enumerate
-// another tenant's pods. `host` is answered from the App's own URLs (it is not a
-// stream label — the cardinality budget keeps it in the line), so it resolves even
-// without the store.
+// levels, statuses, methods, instances, hosts or types actually occur instead of
+// guessing. Values are always scoped to the requested App's streams: no caller can
+// enumerate another tenant's pods. As on Render, they are the values "in the logs
+// matching the provided filters": every filter the query carries, the line filters
+// (text, path, host) included, narrows them (w4/m883). `host` is read from the
+// matching request lines, as `path` is: it is not a stream label (the cardinality
+// budget keeps it in the line).
 func (s *Service) LogLabelValues(ctx context.Context, label string, q LogQuery) ([]string, error) {
 	return s.labelValues(ctx, label, q, DiscoverableLabels)
 }
@@ -1561,12 +1563,6 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 	if err := checkLabel(label, admitted); err != nil {
 		return nil, err
 	}
-	if label == LabelHost {
-		// `host` is not a stream label (the cardinality budget keeps it in the line),
-		// so its values come from the App itself — which is why it resolves even with
-		// no store wired.
-		return core.HostsFromURLs(app.Status.URLs), nil
-	}
 	if err := s.applyWorkspacePlan(ctx, app, &q, true); err != nil {
 		return nil, err
 	}
@@ -1593,10 +1589,15 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 		// discover (w8/m138 t012).
 		return []string{}, nil
 	}
-	if label == LabelPath && !q.wants(LogTypeRequest) {
-		// Only a request line has a path: an app or build read, or a plan
-		// without request logs, has none.
-		return []string{}, nil
+	if label == LabelPath || label == LabelHost {
+		// Only a request line has a path or a host: an app or build read, a
+		// static site, or a plan without request logs, has none. The read
+		// asks for request lines alone, so no app line that happens to carry
+		// the same JSON field names a value (w4/m883).
+		if !q.wants(LogTypeRequest) {
+			return []string{}, nil
+		}
+		q.Types = []string{LogTypeRequest}
 	}
 	// app.Namespace is the App's `<ws>` namespace under ADR043 (see QueryLogs);
 	// the discoverable stream labels live there, not in the shared s.Namespace.

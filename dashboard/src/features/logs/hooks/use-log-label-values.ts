@@ -10,6 +10,7 @@ import {
   ProjectLogLabelValuesDocument,
 } from "@/graphql/definitions";
 import { useProjectRegions } from "@/features/projects/hooks/use-project-regions";
+import { LOG_TEXT_MODE_DISPLAY } from "../types";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -53,11 +54,26 @@ export interface LogLabelDiscovery {
 }
 
 /**
+ * The explorer's line filters, as committed: its search, request path and
+ * request host ("" = none). A discovery given them lists only the values of
+ * the lines they match, as Render's `logValues` does (w4/m883).
+ */
+export interface LogLineFilters {
+  text: string;
+  path: string;
+  host: string;
+}
+
+/**
  * Discovered values for one log label (level/instance/method/statusCode) of an
  * App — bex-api's `logLabelValues` query, backed by the durable store's
- * label-value discovery (docs/ADR010-observability.md § Log filters). Populates the
+ * label-value discovery (docs/ADR010-observability.md § REST surface). Populates the
  * Logs-tab filter dropdowns with values the App has actually produced, not a
  * hardcoded guess. The logs sibling of `useMetricsFilterValues`.
+ *
+ * `lineFilters` narrows the values to the lines the explorer's search shows:
+ * the text is matched as its rows are (display text). Such a read scans those
+ * lines, so it is made once per search rather than polled.
  *
  * Errors degrade to an empty list with `resolved: false`: without the store
  * (local dev, `BEX_LOKI_URL` unset) discovery 503s, so the dropdown offers no
@@ -68,18 +84,33 @@ export interface LogLabelDiscovery {
 export function useLogLabelDiscovery(
   resource: string,
   label: string,
-  { skip = false }: { skip?: boolean } = {},
+  {
+    skip = false,
+    lineFilters,
+  }: { skip?: boolean; lineFilters?: LogLineFilters } = {},
 ): LogLabelDiscovery {
+  const text = lineFilters?.text || undefined;
+  const path = lineFilters?.path ? [lineFilters.path] : undefined;
+  const host = lineFilters?.host ? [lineFilters.host] : undefined;
+  const narrowed = text !== undefined || path !== undefined || host !== undefined;
   // Discovery keeps up with traffic while the page stays open: a method or
   // status first seen after load becomes selectable on the next visible poll
   // instead of after a reload (w4/178). Apollo's cache-first default would
   // otherwise answer every re-render from the first result forever.
   const startTime = discoveryStartTime(useNow(HOUR_MS));
   const { data, loading, error } = useQuery(LogLabelValuesDocument, {
-    variables: { resource, label, startTime },
+    variables: {
+      resource,
+      label,
+      startTime,
+      text,
+      textMode: text ? LOG_TEXT_MODE_DISPLAY : undefined,
+      path,
+      host,
+    },
     errorPolicy: "all",
     skip,
-    pollInterval: RESOURCE_POLL_INTERVAL_MS,
+    pollInterval: narrowed ? 0 : RESOURCE_POLL_INTERVAL_MS,
     skipPollAttempt: skipPollWhenHidden,
   });
 

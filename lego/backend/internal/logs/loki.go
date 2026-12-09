@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -306,23 +307,28 @@ func sortedEntries(entries []LogEntry) []LogEntry {
 // Loki's /label/<name>/values API scoped to the query's stream selector — so the
 // values a caller discovers are only ever those of the App they asked about
 // (tenancy: an unscoped label-values call would enumerate every tenant's pods).
-// `path`, a line field, is read from a sample of the same streams' request
-// lines instead (lokiPathValues).
+// That API takes a stream selector and no line pipeline, so a query with a
+// line filter (text, path or host) is answered from the lines matching it
+// instead, as Render's "in the logs matching the provided filters" says
+// (lokiLineValues, w4/m883). `path` and `host`, a request line's fields, are
+// read from a sample of the request lines (lokiRequestFieldValues).
 func NewLokiLabelValuesSource(base string, hc *http.Client) LogLabelValuesSource {
 	if hc == nil {
 		hc = core.UpstreamClient
 	}
 	base = strings.TrimRight(base, "/")
+	history := NewLokiSource(base, hc)
 	return func(ctx context.Context, namespace, label string, q LogQuery) ([]string, error) {
 		start, end := lokiRange(q, time.Now())
 		if start.After(end) {
 			return nil, nil
 		}
-		if label == LabelPath {
-			return lokiPathValues(ctx, hc, base, namespace, q, start, end)
+		if field, ok := requestFields[label]; ok && len(q.Search) == 0 {
+			return lokiRequestFieldValues(ctx, hc, base, namespace, field, q, start, end)
 		}
-		// Selector only: Loki's label-values API takes a stream selector, not a
-		// line pipeline, so the line filters (text/path/host) don't apply here.
+		if lokiScansLines(q) {
+			return lokiLineValues(ctx, history, namespace, label, q)
+		}
 		u := fmt.Sprintf("%s/loki/api/v1/label/%s/values?%s", base, url.PathEscape(lokiLabelFor(label)), url.Values{
 			"query": {lokiSelectorFor(namespace, q)},
 			"start": {strconv.FormatInt(start.UnixNano(), 10)},
@@ -365,9 +371,10 @@ func lokiGet(ctx context.Context, hc *http.Client, u string, out any) error {
 // lokiLabelFor translates a domain label name (DiscoverableLabels — Render's
 // vocabulary) into the stream label this store actually carries. Only the two that
 // differ need a case; the rest are the same word. Validation is the service's
-// (LogLabelValues rejects an unknown label), and `host` never reaches here — it is
-// answered from the App's own URLs, not from a stream label. Keeping the mapping
-// here is what lets a different store back the same domain verb.
+// (LogLabelValues rejects an unknown label), and `host` and `path` never reach
+// here: they are read from request lines (requestFields), not stream labels.
+// Keeping the mapping here is what lets a different store back the same
+// domain verb.
 func lokiLabelFor(label string) string {
 	switch label {
 	case LabelStatusCode:
@@ -618,33 +625,40 @@ func lokiRequestFieldStages(q LogQuery) string {
 	return pipeline
 }
 
-// Path discovery (w3/084) reads a sample: a path is not a stream label (the
-// cardinality budget keeps it in the access line), so Loki's label-values API
-// cannot list it. lokiPathSample is how many of the newest request lines in
-// the window are read, each projected to its path alone, so the read costs
-// about a path's bytes a line and stays under Loki's default
-// max_entries_limit_per_query (5000). maxPathValues bounds the answer to the
-// sample's most frequent paths, so a service whose paths carry ids
-// (`/users/123`) lists its common routes rather than a thousand one-off ids.
+// Discovery from lines reads a sample: a path or a host is not a stream label
+// (the cardinality budget keeps it in the access line), so Loki's label-values
+// API cannot list it (w3/084), and no stream index holds the lines a text,
+// path or host filter matches (w4/m883). lokiValuesSample is how many of the
+// newest matching lines in the window are read, which stays under Loki's
+// default max_entries_limit_per_query (5000). maxSampledValues bounds the
+// answer to the sample's most frequent values, so a service whose paths carry
+// ids (`/users/123`) lists its common routes rather than a thousand one-off
+// ids.
 const (
-	lokiPathSample = 1000
-	maxPathValues  = 100
+	lokiValuesSample = 1000
+	maxSampledValues = 100
 )
 
-// lokiPathValuesQuery is path discovery's LogQL: the query's streams and its
-// path and host filters, then the path of every line that has one.
-func lokiPathValuesQuery(namespace string, q LogQuery) string {
-	return lokiSelectorFor(namespace, q) + lokiRequestFieldStages(q) + ` | request_path!="" | line_format "{{.request_path}}"`
+// requestFields are the labels a request line carries in its access record
+// rather than as stream labels, by the field lokiRequestFieldStages extracts.
+var requestFields = map[string]string{LabelPath: "request_path", LabelHost: "request_host"}
+
+// lokiRequestFieldQuery is path or host discovery's LogQL: the query's streams
+// and its path and host filters, then the field of every line that has one,
+// so the read costs about the field's bytes a line.
+func lokiRequestFieldQuery(namespace, field string, q LogQuery) string {
+	return lokiSelectorFor(namespace, q) + lokiRequestFieldStages(q) + fmt.Sprintf(` | %s!="" | line_format "{{.%s}}"`, field, field)
 }
 
-// lokiPathValues lists the paths of the newest lokiPathSample request lines
-// in [start, end]: the maxPathValues seen most often, sorted.
-func lokiPathValues(ctx context.Context, hc *http.Client, base, namespace string, q LogQuery, start, end time.Time) ([]string, error) {
+// lokiRequestFieldValues lists the field's values of the newest
+// lokiValuesSample request lines in [start, end] that have one: the
+// maxSampledValues seen most often, sorted.
+func lokiRequestFieldValues(ctx context.Context, hc *http.Client, base, namespace, field string, q LogQuery, start, end time.Time) ([]string, error) {
 	u := fmt.Sprintf("%s/loki/api/v1/query_range?%s", base, url.Values{
-		"query":     {lokiPathValuesQuery(namespace, q)},
+		"query":     {lokiRequestFieldQuery(namespace, field, q)},
 		"start":     {strconv.FormatInt(start.UnixNano(), 10)},
 		"end":       {lokiEndParam(q, end)},
-		"limit":     {strconv.Itoa(lokiPathSample)},
+		"limit":     {strconv.Itoa(lokiValuesSample)},
 		"direction": {DirectionBackward},
 	}.Encode())
 	var lr lokiRangeResponse
@@ -662,7 +676,32 @@ func lokiPathValues(ctx context.Context, hc *http.Client, base, namespace string
 			}
 		}
 	}
-	return mostFrequent(counts, maxPathValues), nil
+	return mostFrequent(counts, maxSampledValues), nil
+}
+
+// lokiLineValues answers a line-filtered discovery from the lines a /logs read
+// of the same query returns (w4/m883): the newest lokiValuesSample of them,
+// read by the same history source, so the text, path and host filters match
+// here exactly as they do there (Go's text matcher on the rendered message).
+// A value is offered when one of those lines carries it under label. A scan
+// cut short by its time budget answers from the part it covered.
+func lokiLineValues(ctx context.Context, history LogHistorySource, namespace, label string, q LogQuery) ([]string, error) {
+	q.Limit, q.Direction = lokiValuesSample, DirectionBackward
+	entries, err := history(ctx, namespace, q)
+	var partial *ScanIncompleteError
+	if errors.As(err, &partial) {
+		entries, err = partial.Entries, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	counts := map[string]int{}
+	for _, e := range entries {
+		if v := e.Labels[label]; v != "" {
+			counts[v]++
+		}
+	}
+	return mostFrequent(counts, maxSampledValues), nil
 }
 
 // mostFrequent is the n values counted most often, sorted; of values counted

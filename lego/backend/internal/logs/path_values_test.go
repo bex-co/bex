@@ -36,13 +36,13 @@ import (
 // label, so the store answers it from a sample of the newest request lines,
 // each projected to its path.
 
-// The read asks Loki for the newest lokiPathSample lines of the query's own
+// The read asks Loki for the newest lokiValuesSample lines of the query's own
 // streams, projected to the path, and answers the paths most often seen,
 // sorted: a service whose paths carry ids lists its common routes.
 func TestLokiPathValuesSampleTheNewestRequestLines(t *testing.T) {
 	// /zz sorts last but is seen most; / is seen twice; the rest once.
 	values := []string{`["3","/"]`, `["2","/"]`, `["1","/zz"]`, `["4","/zz"]`, `["5","/zz"]`}
-	for i := range 2 * maxPathValues {
+	for i := range 2 * maxSampledValues {
 		values = append(values, fmt.Sprintf(`["%d","/users/%03d"]`, 10+i, i))
 	}
 	f := newFakeLoki(lokiResp(
@@ -65,19 +65,19 @@ func TestLokiPathValuesSampleTheNewestRequestLines(t *testing.T) {
 	if q := f.lastValues.Get("query"); q != want {
 		t.Errorf("query = %s\nwant      %s", q, want)
 	}
-	if f.lastValues.Get("limit") != strconv.Itoa(lokiPathSample) || f.lastValues.Get("direction") != DirectionBackward {
-		t.Errorf("sample = limit %s, direction %s; want the newest %d lines", f.lastValues.Get("limit"), f.lastValues.Get("direction"), lokiPathSample)
+	if f.lastValues.Get("limit") != strconv.Itoa(lokiValuesSample) || f.lastValues.Get("direction") != DirectionBackward {
+		t.Errorf("sample = limit %s, direction %s; want the newest %d lines", f.lastValues.Get("limit"), f.lastValues.Get("direction"), lokiValuesSample)
 	}
 	if f.lastValues.Get("start") != strconv.FormatInt(since.UnixNano(), 10) {
 		t.Errorf("start = %s, want the query's", f.lastValues.Get("start"))
 	}
 
-	if len(got) != maxPathValues || !slices.IsSorted(got) {
-		t.Fatalf("paths = %d values (sorted %v), want the %d most frequent, sorted", len(got), slices.IsSorted(got), maxPathValues)
+	if len(got) != maxSampledValues || !slices.IsSorted(got) {
+		t.Fatalf("paths = %d values (sorted %v), want the %d most frequent, sorted", len(got), slices.IsSorted(got), maxSampledValues)
 	}
 	// The two seen more than once are kept, and the first one-offs in order
 	// fill the bound.
-	if got[0] != "/" || got[1] != "/users/000" || got[len(got)-2] != fmt.Sprintf("/users/%03d", maxPathValues-3) || got[len(got)-1] != "/zz" {
+	if got[0] != "/" || got[1] != "/users/000" || got[len(got)-2] != fmt.Sprintf("/users/%03d", maxSampledValues-3) || got[len(got)-1] != "/zz" {
 		t.Errorf("paths = %v…%v", got[:2], got[len(got)-2:])
 	}
 }
@@ -85,7 +85,9 @@ func TestLokiPathValuesSampleTheNewestRequestLines(t *testing.T) {
 // On the pinned Loki (BEX_TEST_LOKI_URL), path discovery lists the paths of
 // the service's own request lines in the window: not another service's, not
 // an app line that happens to carry a RequestPath, not a request line with
-// none, and not one a negated path filter excludes.
+// none, and not one a negated path filter excludes. Host discovery reads the
+// same lines, and a line filter narrows a stream label's values to the
+// lines it matches (w4/m883).
 func TestPathValuesOnThePinnedLoki(t *testing.T) {
 	base := os.Getenv("BEX_TEST_LOKI_URL")
 	if base == "" {
@@ -126,30 +128,44 @@ func TestPathValuesOnThePinnedLoki(t *testing.T) {
 	request("web", "200", "") // an access record with no path
 	request("other", "200", "/admin")
 	push("web", map[string]string{"container": "app", "type": LogTypeApp, "pod": "web-1", "level": "info"},
-		map[string]any{"RequestPath": "/from-an-app-line"})
+		map[string]any{"RequestPath": "/from-an-app-line", "RequestHost": "app-line.example.org"})
 
-	discover := func(q LogQuery) []string {
+	discoverLabel := func(label string, q LogQuery) []string {
 		t.Helper()
 		q.App, q.Types, q.Since, q.End = "web", []string{LogTypeRequest}, since, now
 		var got []string
 		// The store indexes pushed lines within a moment; ask until they are in.
 		for range 50 {
-			paths, err := NewLokiLabelValuesSource(base, nil)(context.Background(), ns, LabelPath, q)
+			values, err := NewLokiLabelValuesSource(base, nil)(context.Background(), ns, label, q)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got = paths; len(got) > 0 {
+			if got = values; len(got) > 0 {
 				return got
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
 		return got
 	}
+	discover := func(q LogQuery) []string { t.Helper(); return discoverLabel(LabelPath, q) }
 	if got, want := discover(LogQuery{}), []string{"/api/orders", "/api/users?id=7", "/healthz"}; !slices.Equal(got, want) {
 		t.Errorf("paths = %v, want %v", got, want)
 	}
 	q := LogQuery{Path: []string{"/healthz"}, negated: []string{LabelPath}}
 	if got, want := discover(q), []string{"/api/orders", "/api/users?id=7"}; !slices.Equal(got, want) {
 		t.Errorf("paths not /healthz = %v, want %v", got, want)
+	}
+
+	if got, want := discoverLabel(LabelHost, LogQuery{}), []string{"web.onbex.co"}; !slices.Equal(got, want) {
+		t.Errorf("hosts = %v, want %v", got, want)
+	}
+	if got, want := discoverLabel(LabelStatusCode, LogQuery{Path: []string{"/api/*"}}), []string{"404", "500"}; !slices.Equal(got, want) {
+		t.Errorf("statuses of /api/* = %v, want %v", got, want)
+	}
+	if got, want := discoverLabel(LabelStatusCode, LogQuery{Search: []string{"USERS"}}), []string{"404"}; !slices.Equal(got, want) {
+		t.Errorf("statuses of text USERS = %v, want %v", got, want)
+	}
+	if got, want := discoverLabel(LabelPath, LogQuery{Search: []string{"/ord[e]rs/"}, Host: []string{"*.onbex.co"}}), []string{"/api/orders"}; !slices.Equal(got, want) {
+		t.Errorf("paths of text /ord[e]rs/ on *.onbex.co = %v, want %v", got, want)
 	}
 }

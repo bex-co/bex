@@ -106,12 +106,30 @@ query Logs(
 # (level/instance/method/statusCode/host/type), scoped server-side to the App's
 # streams so a caller can never enumerate another tenant's pods. The logs sibling
 # of `metricsFilters` — populates the Logs-tab filter dropdowns with real observed
-# values, not a hardcoded guess. `host` resolves even without the store (answered
-# from the App's own URLs); the rest report 503 when the store is unwired.
-# Without a startTime the read covers only the last hour, Render's default
-# (w5/197), so the dropdowns name the window they discover over.
-query LogLabelValues($label: String!, $resource: String!, $startTime: String) {
-  logLabelValues(label: $label, resource: $resource, startTime: $startTime)
+# values, not a hardcoded guess. As Render's are, they are the values in the logs
+# matching the filters sent: `text`, `path` and `host` narrow them to the lines
+# the explorer's search would show (w4/m883). `host` is read from request lines,
+# like every label; all report 503 when the store is unwired. Without a startTime
+# the read covers only the last hour, Render's default (w5/197), so the dropdowns
+# name the window they discover over.
+query LogLabelValues(
+  $label: String!
+  $resource: String!
+  $startTime: String
+  $text: String
+  $textMode: String
+  $path: [String!]
+  $host: [String!]
+) {
+  logLabelValues(
+    label: $label
+    resource: $resource
+    startTime: $startTime
+    text: $text
+    textMode: $textMode
+    path: $path
+    host: $host
+  )
 }
 
 # The same discovery across a project's view (w3/079), as Render's

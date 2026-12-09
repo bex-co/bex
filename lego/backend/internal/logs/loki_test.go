@@ -1123,20 +1123,17 @@ func TestLogLabelValuesScopedToTheService(t *testing.T) {
 	}
 }
 
-func TestLogLabelValuesHostComesFromTheApp(t *testing.T) {
+// With no store wired, every label of an App is refused honestly rather than
+// answered with an empty list or a guess: `host` too, which is read from the
+// request lines (w4/m883), not made up from the App's own URLs.
+func TestLogLabelValuesNeedTheStore(t *testing.T) {
 	app := sampleApp("web")
 	app.Status.URLs = []string{"https://web.onbex.co/"}
-	// No LabelValues source wired (no store): `host` still resolves — it is not a
-	// stream label, it comes from the App itself — while a store-backed label is
-	// refused honestly rather than answered with an empty list.
 	svc := &Service{Base: &core.Base{Client: fakeClientWith(app), Namespace: "default"}}
-
-	hosts, err := svc.LogLabelValues(context.Background(), LabelHost, LogQuery{App: "web"})
-	if err != nil || !slices.Equal(hosts, []string{"web.onbex.co"}) {
-		t.Errorf("host values = %v (err %v)", hosts, err)
-	}
-	if _, err := svc.LogLabelValues(context.Background(), LabelLevel, LogQuery{App: "web"}); !errors.Is(err, core.ErrLogStoreUnavailable) {
-		t.Errorf("level discovery without the store => ErrLogStoreUnavailable, got %v", err)
+	for _, label := range []string{LabelHost, LabelLevel} {
+		if got, err := svc.LogLabelValues(context.Background(), label, LogQuery{App: "web"}); !errors.Is(err, core.ErrLogStoreUnavailable) {
+			t.Errorf("%s discovery without the store = %v, %v; want ErrLogStoreUnavailable", label, got, err)
+		}
 	}
 }
 

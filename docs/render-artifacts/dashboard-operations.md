@@ -543,7 +543,7 @@ Render's External URL warning in the same editor ("This variable references an E
 | `ownerLogStreamEligability` | query | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
 | `savedSearch` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3-routine/m505`) |
 | `savedSearches` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3-routine/m505`) |
-| `ServerVerifiedDomains` | query | matched | ADR018 § Logs: Request / HTTP logs + structured filters (`w4/538`, `w3-routine/201`: `logLabelValues(label: "host")` feeds the Log Explorer's Request host placeholder) |
+| `ServerVerifiedDomains` | query | partial | [w4/817](../../.pm/w4/817.md) (`w3-routine/201`: `logLabelValues(label: "host")` feeds the Log Explorer's Request host placeholder, which since w4/m883 names the hosts request lines used rather than the service's verified domains) |
 | `updateLogStream` | mutation | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
 | `updateOtelIntegration` | mutation | non-goal | ADR018 § Metrics: Metric streams (external) (—) |
 | `updateSavedSearch` | mutation | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3-routine/m505`) |
