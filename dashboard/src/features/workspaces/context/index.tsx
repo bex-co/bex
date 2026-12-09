@@ -7,6 +7,7 @@ import {
   persistWorkspaceId,
   persistWorkspaceShape,
   workspaceShape,
+  type WorkspaceShape,
 } from "@/features/workspaces/lib/selection";
 import { bumpAccessGeneration } from "@/features/capabilities/lib/access-generation";
 
@@ -22,10 +23,12 @@ import { bumpAccessGeneration } from "@/features/capabilities/lib/access-generat
 export function WorkspaceProvider({
   children,
   initialWorkspaceId = null,
+  initialWorkspaceShape = null,
   onWorkspaceChange,
 }: {
   children: React.ReactNode;
   initialWorkspaceId?: string | null;
+  initialWorkspaceShape?: WorkspaceShape | null;
   onWorkspaceChange?: () => void;
 }) {
   const { workspaces, loading, error, ready, verified, refetch } =
@@ -125,11 +128,17 @@ export function WorkspaceProvider({
     );
   }, [ready, currentWorkspace, workspaces]);
 
+  const persistedWorkspaceShape =
+    selectedId !== null && selectedId === initialWorkspaceId
+      ? initialWorkspaceShape
+      : null;
+
   const value = useMemo(
     () => ({
       workspaces,
       currentWorkspace,
       currentWorkspaceId: selectedId,
+      persistedWorkspaceShape,
       setCurrentWorkspaceId,
       loading,
       error,
@@ -139,6 +148,7 @@ export function WorkspaceProvider({
       workspaces,
       currentWorkspace,
       selectedId,
+      persistedWorkspaceShape,
       setCurrentWorkspaceId,
       loading,
       error,

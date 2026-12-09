@@ -17,8 +17,10 @@ import { NetworkAccessPageSkeleton } from "@/features/workspaces/components/netw
 import { INBOUND_IP_RULES_DOCS_URL } from "@/features/workspaces/hooks/use-network-access-skeleton-state";
 import {
   WORKSPACE_SHAPE_KEY,
+  getPersistedWorkspaceShape,
   persistWorkspaceShape,
   workspaceShape,
+  type WorkspaceShape,
 } from "@/features/workspaces/lib/selection";
 import type { WorkspaceView } from "@/features/workspaces/types";
 import { WorkspaceIpAllowListDocument } from "@/graphql/definitions";
@@ -27,11 +29,13 @@ import { Route } from "../network-access";
 const workspaceState: {
   currentWorkspace: WorkspaceView | null;
   currentWorkspaceId: string | null;
+  persistedWorkspaceShape: WorkspaceShape | null;
   workspaces: WorkspaceView[];
   loading: boolean;
 } = {
   currentWorkspace: null,
   currentWorkspaceId: null,
+  persistedWorkspaceShape: null,
   workspaces: [],
   loading: false,
 };
@@ -107,6 +111,7 @@ async function renderAt(component: RouteComponent = Route.options.component!) {
 beforeEach(() => {
   workspaceState.currentWorkspace = scaleWorkspace;
   workspaceState.currentWorkspaceId = scaleWorkspace.id;
+  workspaceState.persistedWorkspaceShape = null;
   workspaceState.workspaces = [scaleWorkspace];
   workspaceState.loading = false;
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
@@ -253,7 +258,43 @@ describe("NetworkAccessPageSkeleton (w3/155)", () => {
     );
     workspaceState.currentWorkspace = null;
     workspaceState.currentWorkspaceId = hobbyWorkspace.id;
+    workspaceState.persistedWorkspaceShape = getPersistedWorkspaceShape(
+      hobbyWorkspace.id,
+    );
     workspaceState.workspaces = [];
+
+    const { container } = await renderAt(NetworkAccessPageSkeleton);
+    expect(
+      container.querySelector('[data-testid="workspace-ip-rules-skeleton"]'),
+    ).toHaveAttribute("data-variant", "read-only");
+  });
+
+  // w3-routine/229: mutating bex.selectedWorkspaceShape in document.cookie
+  // between SSR and client hydration must not alter the initial client render.
+  it("ignores a bex.selectedWorkspaceShape cookie written after SSR (w3-routine/229)", async () => {
+    workspaceState.currentWorkspace = null;
+    workspaceState.currentWorkspaceId = hobbyWorkspace.id;
+    workspaceState.persistedWorkspaceShape = null;
+    workspaceState.workspaces = [];
+    persistWorkspaceShape(
+      hobbyWorkspace.id,
+      workspaceShape(hobbyWorkspace, [hobbyWorkspace]),
+    );
+
+    const { container } = await renderAt(NetworkAccessPageSkeleton);
+    expect(
+      container.querySelector('[data-testid="workspace-ip-rules-skeleton"]'),
+    ).toHaveAttribute("data-variant", "editor");
+  });
+
+  it("keeps the SSR-captured shape even if document.cookie is cleared before hydration (w3-routine/229)", async () => {
+    workspaceState.currentWorkspace = null;
+    workspaceState.currentWorkspaceId = hobbyWorkspace.id;
+    workspaceState.persistedWorkspaceShape = workspaceShape(hobbyWorkspace, [
+      hobbyWorkspace,
+    ]);
+    workspaceState.workspaces = [];
+    Cookies.remove(WORKSPACE_SHAPE_KEY, { path: "/" });
 
     const { container } = await renderAt(NetworkAccessPageSkeleton);
     expect(

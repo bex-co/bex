@@ -3,6 +3,7 @@ import { I18nextProvider } from "react-i18next";
 import { ThemeProvider } from "@/common/providers/theme-provider";
 import { VisualViewportHeight } from "@/common/providers/visual-viewport-height";
 import { WorkspaceProvider } from "@/features/workspaces/context";
+import type { WorkspaceShape } from "@/features/workspaces/lib/selection";
 import { CapabilitiesProvider } from "@/features/capabilities/context/capabilities-provider";
 import { PaymentRequiredProvider } from "@/features/usage/context/payment-required";
 import { ProtectedRetryProvider } from "@/common/providers/protected-retry-provider";
@@ -24,10 +25,12 @@ const OryToaster = lazy(() => import("./ory-toaster"));
 export const RootProvider = ({
   children,
   initialWorkspaceId = null,
+  initialWorkspaceShape = null,
   onWorkspaceChange,
 }: {
   children: React.ReactNode;
   initialWorkspaceId?: string | null;
+  initialWorkspaceShape?: WorkspaceShape | null;
   onWorkspaceChange?: () => void;
 }) => {
   // Per-request instance on the server, shared singleton on the client
@@ -38,6 +41,7 @@ export const RootProvider = ({
       <ThemeProvider>
         <WorkspaceProvider
           initialWorkspaceId={initialWorkspaceId}
+          initialWorkspaceShape={initialWorkspaceShape}
           onWorkspaceChange={onWorkspaceChange}
         >
           <CapabilitiesProvider>

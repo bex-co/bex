@@ -16,7 +16,7 @@ import i18n from "@/i18n/init";
 
 export const RootComponent = () => {
   useLanguageHydrationSync();
-  const { workspaceId } = useRootContext();
+  const { workspaceId, workspaceShape } = useRootContext();
   const router = useRouter();
   // The ONE persistent dashboard shell. Mounting `DashboardLayout` here — above
   // the `<Outlet/>`, once — means the sidebar + header survive every
@@ -62,6 +62,7 @@ export const RootComponent = () => {
   return (
     <RootProvider
       initialWorkspaceId={workspaceId}
+      initialWorkspaceShape={workspaceShape}
       onWorkspaceChange={invalidate}
     >
       <UnsavedChangesProvider>

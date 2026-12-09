@@ -10,10 +10,7 @@ import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities"
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { LOGIN_REQUIREMENT_ENUM } from "@/features/workspaces/hooks/use-login-requirement-impact";
 import { workspaceRequires } from "@/features/workspaces/lib/login-requirements";
-import {
-  getPersistedWorkspaceShape,
-  workspaceShape,
-} from "@/features/workspaces/lib/selection";
+import { workspaceShape } from "@/features/workspaces/lib/selection";
 import {
   proFeaturesPlan,
   type OrganizationPlanOwner,
@@ -95,11 +92,16 @@ function cachedNonCompliantCount(
  *  kept until the admin grant loads, as Build Pipeline is.
  *
  *  Before the list arrives (a direct load), the workspace is what the last
- *  visit stored beside the selection cookie (w3/073), so an org admin's frame
- *  draws privacy and the Delete card too. A first visit has nothing stored
- *  and keeps the standalone default. */
+ *  visit stored beside the selection cookie (w3/073), captured once in the
+ *  root route so SSR and client hydration render the same pending frame even
+ *  if a background effect writes the cookie in flight (w3-routine/229). A
+ *  first visit has nothing stored and keeps the standalone default. */
 export function useWorkspaceSettingsSkeletonSections(): WorkspaceSettingsPendingSections {
-  const { currentWorkspace, currentWorkspaceId, workspaces } = useWorkspace();
+  const {
+    currentWorkspace,
+    persistedWorkspaceShape = null,
+    workspaces,
+  } = useWorkspace();
   const capabilities = useCapabilities();
   // The cache, read without throwing: a frame drawn outside the client's
   // provider takes the all-compliant shape.
@@ -107,7 +109,7 @@ export function useWorkspaceSettingsSkeletonSections(): WorkspaceSettingsPending
   const shape = currentWorkspace
     ? workspaceShape(currentWorkspace, workspaces)
     : workspaces.length === 0
-      ? getPersistedWorkspaceShape(currentWorkspaceId)
+      ? persistedWorkspaceShape
       : null;
   const canManage = capabilities.loading ? null : capabilities.canManage;
   const notice = (requirement: WorkspaceLoginRequirement) =>

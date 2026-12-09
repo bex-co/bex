@@ -12,6 +12,7 @@ export function mockWorkspaceContext(workspaceId = "tea-test") {
       currentWorkspaceId: workspaceId,
       workspaces: [workspace],
       currentWorkspace: workspace,
+      persistedWorkspaceShape: null,
       setCurrentWorkspaceId: () => undefined,
       loading: false,
       error: undefined,

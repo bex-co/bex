@@ -10,7 +10,10 @@ import { ensureLanguageOn } from "@/i18n/init";
 import { getActiveI18n } from "@/i18n/request-scope";
 import { getDashboardOrigin, globalMetadata } from "@/common/lib/document-head";
 import { pendingInvitationDestination } from "@/features/invites/redirect-pending-invitation";
-import { getPersistedWorkspaceId } from "@/features/workspaces/lib/selection";
+import {
+  getPersistedWorkspaceId,
+  getPersistedWorkspaceShape,
+} from "@/features/workspaces/lib/selection";
 import { hasVerifiedSession } from "@/features/onboarding/lib/email-verification";
 import { preloadContextualRailForMatches } from "@/common/components/dashboard-layout/contextual-rails";
 
@@ -66,6 +69,10 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       preload,
     });
     if (invitation) throw redirect({ to: invitation, replace: true });
+    const workspaceId = verified ? getPersistedWorkspaceId() : null;
+    const workspaceShape = verified
+      ? getPersistedWorkspaceShape(workspaceId)
+      : null;
     return {
       session,
       aal2Required,
@@ -74,7 +81,12 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       // Route loaders scope their reads to this workspace. bex-api refuses an
       // unverified session's every request, so there is no workspace until
       // verification; its success navigation re-runs this (w6/079).
-      workspaceId: verified ? getPersistedWorkspaceId() : null,
+      workspaceId,
+      // Capture the persisted workspace shape alongside the selection id once
+      // per load so SSR and client hydration render the exact same pending
+      // frame even if a background effect writes or updates the shape cookie in
+      // flight (w3-routine/229).
+      workspaceShape,
     };
   },
   loader: ({ context }) => {
@@ -83,6 +95,7 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       language: context.language,
       dashboardOrigin: context.dashboardOrigin,
       workspaceId: context.workspaceId,
+      workspaceShape: context.workspaceShape,
     };
   },
   head: ({ loaderData }) => ({

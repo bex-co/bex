@@ -12,9 +12,11 @@ import { Route } from "../workspace.settings";
 import Cookies from "js-cookie";
 import { WorkspaceSettingsPageSkeleton } from "@/common/components/route-skeletons";
 import {
+  getPersistedWorkspaceShape,
   persistWorkspaceShape,
   workspaceShape,
   WORKSPACE_SHAPE_KEY,
+  type WorkspaceShape,
 } from "@/features/workspaces/lib/selection";
 import { useWorkspaceSettingsSkeletonSections } from "@/features/workspaces/hooks/use-workspace-settings-skeleton-sections";
 import type { WorkspaceView } from "@/features/workspaces/types";
@@ -22,11 +24,13 @@ import type { WorkspaceView } from "@/features/workspaces/types";
 const workspaceState: {
   currentWorkspace: WorkspaceView | null;
   currentWorkspaceId: string | null;
+  persistedWorkspaceShape: WorkspaceShape | null;
   workspaces: WorkspaceView[];
   loading: boolean;
 } = {
   currentWorkspace: null,
   currentWorkspaceId: null,
+  persistedWorkspaceShape: null,
   workspaces: [],
   loading: false,
 };
@@ -279,6 +283,7 @@ beforeEach(() => {
   auditState.forbidden = false;
   workspaceState.currentWorkspace = primaryWorkspace;
   workspaceState.currentWorkspaceId = primaryWorkspace.id;
+  workspaceState.persistedWorkspaceShape = null;
   workspaceState.workspaces = [primaryWorkspace];
   workspaceState.loading = false;
   Cookies.remove(WORKSPACE_SHAPE_KEY, { path: "/" });
@@ -762,10 +767,14 @@ describe("a direct load's pending frame (w3/073)", () => {
     return { ...result.current, workspaceName: undefined };
   }
 
-  /** The shell before the list arrives: the selection cookie's id only. */
-  function coldLoad(selectedId: string) {
+  /** The shell before the list arrives: the SSR-captured selection id and shape. */
+  function coldLoad(
+    selectedId: string,
+    persistedShape: WorkspaceShape | null = null,
+  ) {
     workspaceState.currentWorkspace = null;
     workspaceState.currentWorkspaceId = selectedId;
+    workspaceState.persistedWorkspaceShape = persistedShape;
     workspaceState.workspaces = [];
     workspaceState.loading = true;
   }
@@ -774,9 +783,10 @@ describe("a direct load's pending frame (w3/073)", () => {
     const list = [orgWorkspace, other];
     const warm = await warmFrame(orgWorkspace, list);
     expect(warm.sections).toContain("privacy");
-    // What the provider stored on that visit, beside the selection.
+    // What the provider stored on that visit, captured by __root.tsx on the
+    // next direct load.
     persistWorkspaceShape(orgWorkspace.id, workspaceShape(orgWorkspace, list));
-    coldLoad(orgWorkspace.id);
+    coldLoad(orgWorkspace.id, getPersistedWorkspaceShape(orgWorkspace.id));
 
     expect(drawnSections()).toEqual(warm.drawn);
     const route = await renderPage(WorkspaceSettingsPageSkeleton);
@@ -854,7 +864,7 @@ describe("a direct load's pending frame (w3/073)", () => {
       other.id,
       workspaceShape({ ...orgWorkspace, id: other.id }, [orgWorkspace, other]),
     );
-    coldLoad(orgWorkspace.id);
+    coldLoad(orgWorkspace.id, getPersistedWorkspaceShape(orgWorkspace.id));
     const { container } = await renderPage();
 
     expect(frameSections(container)).not.toContain("privacy");
@@ -870,7 +880,10 @@ describe("a direct load's pending frame (w3/073)", () => {
       primaryWorkspace.id,
       workspaceShape(primaryWorkspace, list),
     );
-    coldLoad(primaryWorkspace.id);
+    coldLoad(
+      primaryWorkspace.id,
+      getPersistedWorkspaceShape(primaryWorkspace.id),
+    );
 
     // Hobby: the 2FA and Google login cards carry their plan notice.
     expect(warm.drawn).toMatchObject({ belowPro: true, deleteWorkspace: true });
@@ -878,6 +891,44 @@ describe("a direct load's pending frame (w3/073)", () => {
     const route = await renderPage(WorkspaceSettingsPageSkeleton);
     expect(allRegions(route.container)).toEqual(warm.regions);
     expect(railSections(route.container)).toEqual(warm.rail);
+    expect(screen.getByTestId("delete-workspace-skeleton")).toBeInTheDocument();
+  });
+
+  // w3-routine/229: a background persistWorkspaceShape write between SSR and
+  // client hydration must not alter the initial client pending frame.
+  it("ignores a bex.selectedWorkspaceShape cookie written after SSR (w3-routine/229)", async () => {
+    coldLoad(orgWorkspace.id, null);
+    persistWorkspaceShape(
+      orgWorkspace.id,
+      workspaceShape(orgWorkspace, [orgWorkspace, other]),
+    );
+
+    expect(drawnSections()).toMatchObject({
+      privacy: false,
+      deleteWorkspace: false,
+      organization: null,
+    });
+    const { container } = await renderPage(WorkspaceSettingsPageSkeleton);
+    expect(frameSections(container)).not.toContain("privacy");
+    expect(railSections(container)).not.toContain("privacy");
+    expect(
+      screen.queryByTestId("delete-workspace-skeleton"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the SSR-captured shape even if document.cookie is cleared before hydration (w3-routine/229)", async () => {
+    const shape = workspaceShape(orgWorkspace, [orgWorkspace, other]);
+    coldLoad(orgWorkspace.id, shape);
+    Cookies.remove(WORKSPACE_SHAPE_KEY, { path: "/" });
+
+    expect(drawnSections()).toMatchObject({
+      privacy: true,
+      deleteWorkspace: true,
+      organization: orgWorkspace.organization,
+    });
+    const { container } = await renderPage(WorkspaceSettingsPageSkeleton);
+    expect(frameSections(container)).toContain("privacy");
+    expect(railSections(container)).toContain("privacy");
     expect(screen.getByTestId("delete-workspace-skeleton")).toBeInTheDocument();
   });
 });

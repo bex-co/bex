@@ -388,4 +388,92 @@ describe("WorkspaceProvider", () => {
 
     expect(cookies.has(WORKSPACE_SHAPE_KEY)).toBe(false);
   });
+
+  // w3-routine/229: pending-frame hooks read persistedWorkspaceShape from the
+  // provider's SSR-captured initial prop instead of calling document.cookie
+  // live during render, so a cookie written in flight cannot trigger React #418.
+  it("exposes initialWorkspaceShape only for initialWorkspaceId and ignores live cookie writes (w3-routine/229)", () => {
+    const shape = {
+      role: "admin",
+      plan: "scale",
+      organization: {
+        id: "org-1",
+        name: "Acme",
+        primaryWorkspaceId: "tea-1",
+        requireTwoFactor: false,
+        requireGoogleLogin: false,
+      },
+      planOwner: null,
+      otherWorkspaces: true,
+    };
+    mockUseWorkspaces.mockReturnValue({
+      workspaces: [],
+      loading: true,
+      error: undefined,
+      ready: false,
+      verified: true,
+      refetch: vi.fn(),
+    });
+
+    // Cookie written after SSR while initialWorkspaceShape is null must not
+    // alter the rendered persistedWorkspaceShape.
+    cookies.set(
+      WORKSPACE_SHAPE_KEY,
+      JSON.stringify({ v: 1, id: "tea-1", ...shape }),
+    );
+    const noSsrShape = renderHook(() => useWorkspace(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <WorkspaceProvider
+          initialWorkspaceId="tea-1"
+          initialWorkspaceShape={null}
+        >
+          {children}
+        </WorkspaceProvider>
+      ),
+    });
+    expect(noSsrShape.result.current.persistedWorkspaceShape).toBeNull();
+    noSsrShape.unmount();
+
+    // When SSR captured the shape, it is exposed for initialWorkspaceId and
+    // dropped immediately if selection moves to another workspace.
+    cookies.clear();
+    const withSsrShape = renderHook(() => useWorkspace(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <WorkspaceProvider
+          initialWorkspaceId="tea-1"
+          initialWorkspaceShape={shape}
+        >
+          {children}
+        </WorkspaceProvider>
+      ),
+    });
+    expect(withSsrShape.result.current.persistedWorkspaceShape).toEqual(shape);
+
+    act(() => withSsrShape.result.current.setCurrentWorkspaceId("tea-2"));
+    expect(withSsrShape.result.current.currentWorkspaceId).toBe("tea-2");
+    expect(withSsrShape.result.current.persistedWorkspaceShape).toBeNull();
+    withSsrShape.unmount();
+
+    // Without a verified session, neither workspaceId nor shape is exposed.
+    mockUseWorkspaces.mockReturnValue({
+      workspaces: [],
+      loading: false,
+      error: undefined,
+      ready: false,
+      verified: false,
+      refetch: vi.fn(),
+    });
+    const unverified = renderHook(() => useWorkspace(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <WorkspaceProvider
+          initialWorkspaceId="tea-1"
+          initialWorkspaceShape={shape}
+        >
+          {children}
+        </WorkspaceProvider>
+      ),
+    });
+    expect(unverified.result.current.currentWorkspaceId).toBeNull();
+    expect(unverified.result.current.persistedWorkspaceShape).toBeNull();
+  });
 });
