@@ -2421,7 +2421,7 @@ func (s *Server) executeGraphQL(parent context.Context, body graphqlRequestBody,
 		if err := s.requireGraphQLScopeFrom(parent, fragments, ops, body.OperationName, body.Variables); err != nil {
 			return operation, opType, graphqlOutcome(err), graphqlErrorResult(err)
 		}
-		if name, bad := invalidGraphQLText(fragments, ops, body.Variables); bad {
+		if name, bad := invalidGraphQLText(&s.schema, fragments, ops, body.Variables); bad {
 			err := core.NewInvalidTextError("argument", name)
 			return operation, opType, graphqlOutcome(err), graphqlErrorResult(err)
 		}

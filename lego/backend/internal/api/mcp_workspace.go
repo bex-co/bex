@@ -123,7 +123,7 @@ func mcpBindCallWorkspace(ctx context.Context, base *core.Base, method string, r
 	if !ok || call.Params == nil {
 		return next(ctx, method, req)
 	}
-	if name, bad := invalidMCPText(call.Params.Arguments); bad {
+	if name, bad := invalidMCPText(call.Params.Name, call.Params.Arguments); bad {
 		return mcpCallError(ctx, core.NewInvalidTextError("argument", name)), nil
 	}
 	if err := mcpRequireScope(ctx, checkScope, call.Params.Name, call.Params.Arguments); err != nil {
