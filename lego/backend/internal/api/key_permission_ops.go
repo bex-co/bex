@@ -211,7 +211,10 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // deploy or passes deploy: true), secrets.Service.PatchEnvironment and
 // envgroups.Service.PatchEnvironment enforce core.KeyDeploysRun before any
 // write (with deploys.Service.Rebuild also enforcing core.KeyDeploysRun as
-// defense-in-depth). Non-staged MCP/GraphQL single-item service env-var and
+// defense-in-depth). The env-group single-item writes (replace-all vars and
+// per-var/per-file set/delete across REST, GraphQL, and MCP) always roll
+// linked services, so they enforce core.KeyDeploysRun in-service too and keep
+// only env_group_values here. Non-staged MCP/GraphQL single-item service env-var and
 // secret-file writes roll pods immediately (unlike REST's WithStagedWrite and
 // buildSourceKeyPermissionOps's staged bds-… writes), so their service entries
 // require {core.KeyServicesEnvSet, core.KeyDeploysRun}. Env-group link
