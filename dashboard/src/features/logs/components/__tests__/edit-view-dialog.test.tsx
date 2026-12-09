@@ -800,7 +800,7 @@ describe("EditViewDialog", () => {
       "Service Metrics 2",
       {
         filters: [
-          { field: "RESOURCE_TYPE", operator: "IS", values: ["POSTGRES"] },
+          { field: "RESOURCE_TYPE", operator: "IS", values: ["postgres"] },
         ],
         version: 1,
         display: { requestGroupBy: "STATUS_CODE", aggregationMethod: "MAX" },
@@ -842,7 +842,7 @@ describe("EditViewDialog", () => {
     ]);
     expect(
       within(dialog).getByRole("button", { name: "Values for Resource Type" }),
-    ).toHaveTextContent("postgres");
+    ).toHaveTextContent("Postgres");
     for (const [field, value] of [
       ["Environment", "staging"],
       ["Time Range", "Last 7 days"],
@@ -872,6 +872,65 @@ describe("EditViewDialog", () => {
           requestGroupBy: "STATUS_CODE",
           rootTasksOnly: false,
         },
+      },
+    );
+  });
+
+  it("opens a view stored in bex's earlier Resource Types with them picked, and saves Render's (w2/088)", async () => {
+    const user = userEvent.setup();
+    mutations.update.mockResolvedValue(view());
+    const { dialog } = open({
+      kind: "edit",
+      view: view({
+        version: 1,
+        filters: [
+          {
+            field: "RESOURCE_TYPE",
+            operator: "IS_NOT",
+            values: ["POSTGRES", "KEY_VALUE"],
+          },
+        ],
+      }),
+    });
+    const values = within(dialog).getByRole("button", {
+      name: "Values for Resource Type",
+    });
+    expect(values).toHaveTextContent("Postgres, Key Value");
+    await user.click(values);
+    // Render's four, and no fifth for a stored value the menu does not list.
+    expect(
+      within(screen.getByRole("menu"))
+        .getAllByRole("menuitemcheckbox")
+        .map((item) => [
+          item.textContent,
+          item.getAttribute("aria-checked") === "true",
+        ]),
+    ).toEqual([
+      ["Services", false],
+      ["Cron jobs", false],
+      ["Postgres", true],
+      ["Key Value", true],
+    ]);
+    await user.click(
+      within(screen.getByRole("menu")).getByRole("menuitemcheckbox", {
+        name: "Cron jobs",
+      }),
+    );
+    await user.keyboard("{Escape}");
+
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(mutations.update).toHaveBeenCalledWith(
+      "svs-app",
+      "Application Logs",
+      {
+        version: 1,
+        filters: [
+          {
+            field: "RESOURCE_TYPE",
+            operator: "IS_NOT",
+            values: ["postgres", "redis", "cron_job"],
+          },
+        ],
       },
     );
   });

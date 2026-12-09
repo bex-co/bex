@@ -82,46 +82,46 @@ const (
 	legacyFieldTimeRange = "TIME_RANGE"
 )
 
-// The Resource Types a view narrows to: Services, Cron jobs, Postgres, Key
-// Value. These are bex's spellings, the ones its dashboard writes.
+// The Resource Types a view narrows to, Services (every service, a static site
+// included), Cron jobs, Postgres and Key Value, in Render's spellings: its
+// dashboard writes them into a view's document and sends them as a metrics
+// query's RESOURCE_TYPE filter (its project-metrics-config chunk, read
+// 2026-12-08, w2/m852).
 const (
-	ResourceTypeService  = "SERVICE"
-	ResourceTypeCronJob  = "CRON_JOB"
-	ResourceTypePostgres = "POSTGRES"
-	ResourceTypeKeyValue = "KEY_VALUE"
+	ResourceTypeService  = "server"
+	ResourceTypeCronJob  = "cron_job"
+	ResourceTypePostgres = "postgres"
+	ResourceTypeKeyValue = "redis"
 )
 
-// renderResourceTypes are Render's own spellings of the same four, which its
-// dashboard writes into a view's document and sends as a metrics query's
-// RESOURCE_TYPE filter (its project-metrics-config chunk's `server`,
-// `cron_job`, `postgres` and `redis`, read 2026-12-08, w2/m852). A document
-// keeps the spelling it was written in; both read alike.
-var renderResourceTypes = map[string]string{
-	"server":   ResourceTypeService,
-	"cron_job": ResourceTypeCronJob,
-	"postgres": ResourceTypePostgres,
-	"redis":    ResourceTypeKeyValue,
+// RenderResourceTypes lists Render's Resource Types in its order, for a
+// refusal that names what a value may be.
+var RenderResourceTypes = []string{ResourceTypeService, ResourceTypeCronJob, ResourceTypePostgres, ResourceTypeKeyValue}
+
+// legacyResourceTypes are bex's own spellings of the same four, which its
+// dashboard wrote until w2/088 and migration 0385 rewrote. Parse reads them
+// as Render's, so a client or a link that kept one goes on working.
+var legacyResourceTypes = map[string]string{
+	"SERVICE":   ResourceTypeService,
+	"CRON_JOB":  ResourceTypeCronJob,
+	"POSTGRES":  ResourceTypePostgres,
+	"KEY_VALUE": ResourceTypeKeyValue,
 }
 
-// RenderResourceTypes lists Render's Resource Type spellings in its order, for
-// a refusal that names what a value may be.
-var RenderResourceTypes = []string{"server", "cron_job", "postgres", "redis"}
-
 // CanonicalResourceType is a Resource Type value in either spelling, Render's
-// or bex's, as bex's ResourceType* constant; false for any other value.
+// or bex's earlier one, as Render's; false for any other value.
 func CanonicalResourceType(v string) (string, bool) {
-	if t, ok := renderResourceTypes[v]; ok {
+	if t, ok := legacyResourceTypes[v]; ok {
 		return t, true
 	}
-	switch v {
-	case ResourceTypeService, ResourceTypeCronJob, ResourceTypePostgres, ResourceTypeKeyValue:
+	if slices.Contains(RenderResourceTypes, v) {
 		return v, true
 	}
 	return "", false
 }
 
-// CanonicalResourceTypes is each value CanonicalResourceType knows, as bex's
-// constant, dropping the rest.
+// CanonicalResourceTypes is each value CanonicalResourceType knows, in
+// Render's spelling, dropping the rest.
 func CanonicalResourceTypes(values []string) []string {
 	out := make([]string, 0, len(values))
 	for _, v := range values {
@@ -203,7 +203,8 @@ func Default() Document { return Document{Filters: []Filter{}, Version: Version}
 func ValidType(t string) bool { return slices.Contains(Types, t) }
 
 // Parse decodes and validates a filter document for a view of type viewType,
-// in Render's shape or bex's pre-w3/083 one, and returns it in Render's.
+// in Render's shape and spellings or bex's earlier ones, and returns it in
+// Render's.
 // Every refusal is core.ErrBadRequest naming what it objects to.
 func Parse(raw []byte, viewType string) (Document, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -231,13 +232,23 @@ func Parse(raw []byte, viewType string) (Document, error) {
 	return doc, doc.Validate(viewType)
 }
 
-// upgrade rewrites bex's pre-w3/083 spellings into Render's: a TEXT row is
-// TEXT_SEARCH (its IS, CONTAINS), and a TIME_RANGE row, `is` one preset, is
-// the top-level timeRange.
+// upgrade rewrites bex's earlier spellings into Render's: a TEXT row is
+// TEXT_SEARCH (its IS, CONTAINS), a TIME_RANGE row, `is` one preset, is the
+// top-level timeRange (both before w3/083), and a Resource Type of bex's
+// (SERVICE, CRON_JOB, POSTGRES, KEY_VALUE; before w2/088) is Render's.
 func (d *Document) upgrade() error {
 	filters := d.Filters[:0:0]
 	for _, f := range d.Filters {
 		switch f.Field {
+		case FieldResourceType:
+			values := make([]string, len(f.Values))
+			for i, v := range f.Values {
+				if t, ok := legacyResourceTypes[v]; ok {
+					v = t
+				}
+				values[i] = v
+			}
+			f.Values = values
 		case legacyFieldText:
 			f.Field = FieldTextSearch
 			if f.Operator == OpIs {

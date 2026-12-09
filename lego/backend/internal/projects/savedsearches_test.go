@@ -312,11 +312,12 @@ func TestProjectEditorManagesViews(t *testing.T) {
 		t.Fatalf("created without filters: %+v (%s), %v", plain, plain.Filters, err)
 	}
 
+	// A Resource Type in bex's earlier spelling is stored as Render's (w2/088).
 	renamed := "Checkout errors"
 	edited, err := svc.UpdateSavedSearch(ctx, created.ID, SavedSearchEdit{Name: &renamed, Filters: map[string]any{
-		"version": 1, "filters": []any{map[string]any{"field": "RESOURCE_TYPE", "operator": "IS_NOT", "values": []any{"POSTGRES"}}},
+		"version": 1, "filters": []any{map[string]any{"field": "RESOURCE_TYPE", "operator": "IS_NOT", "values": []any{"POSTGRES", "redis"}}},
 	}})
-	if err != nil || edited.Name != renamed || string(edited.Filters) != `{"filters":[{"field":"RESOURCE_TYPE","operator":"IS_NOT","values":["POSTGRES"]}],"version":1}` {
+	if err != nil || edited.Name != renamed || string(edited.Filters) != `{"filters":[{"field":"RESOURCE_TYPE","operator":"IS_NOT","values":["postgres","redis"]}],"version":1}` {
 		t.Fatalf("edited %+v (%s), %v", edited, edited.Filters, err)
 	}
 	// An edit naming only the name keeps the filters, and the same type is no change.
@@ -363,10 +364,11 @@ func TestProjectEditorManagesViews(t *testing.T) {
 	}
 }
 
-// A view's document is stored and served in Render's shape (w3/083): a write
-// in bex's earlier spellings is stored as Render's, a row still holding them
-// (one an older replica wrote while migration 0316 rolled out) reads as
-// Render's, and Render's display options survive an edit and a duplicate.
+// A view's document is stored and served in Render's shape (w3/083) and
+// Resource Types (w2/088): a write in bex's earlier spellings is stored as
+// Render's, a row still holding them (one an older replica wrote while
+// migration 0316 or 0385 rolled out) reads as Render's, and Render's display
+// options survive an edit and a duplicate.
 func TestViewDocumentsAreRendersShape(t *testing.T) {
 	st := newViewStore(ownProject)
 	svc := &Service{Base: &core.Base{Authz: allowChecker{}}, Store: st}
@@ -392,6 +394,13 @@ func TestViewDocumentsAreRendersShape(t *testing.T) {
 	}
 	if list, err := svc.SavedSearches(ctx, ownProject.ID, savedsearch.TypeApplicationLogs); err != nil || string(list[0].Filters) != rendered {
 		t.Fatalf("the list serves %+v (%v), want %s", list, err, rendered)
+	}
+	// A row holding bex's earlier Resource Types (one an older replica wrote
+	// while migration 0385 rolled out) reads in Render's (w2/088).
+	st.views[0].Filters = json.RawMessage(`{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["SERVICE", "CRON_JOB", "POSTGRES", "KEY_VALUE"]}]}`)
+	const renderTypes = `{"filters":[{"field":"RESOURCE_TYPE","operator":"IS","values":["server","cron_job","postgres","redis"]}],"version":1}`
+	if got, err := svc.SavedSearch(ctx, st.views[0].ID); err != nil || string(got.Filters) != renderTypes {
+		t.Fatalf("a row in bex's earlier Resource Types reads %s (%v), want %s", got.Filters, err, renderTypes)
 	}
 
 	metrics := "svs-prj-own-" + savedsearch.TypeMetrics

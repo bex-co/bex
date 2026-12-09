@@ -3,11 +3,14 @@ import {
   VIEW_AGGREGATION_OPTIONS,
   VIEW_FILTER_VERSION,
   VIEW_REQUEST_GROUPING_OPTIONS,
+  VIEW_RESOURCE_TYPE_OPTIONS,
   documentTimeRange,
   isObject,
+  renderResourceType,
   stringValues,
   type AppAggregation,
   type RequestGroupBy,
+  type ViewResourceType,
 } from "@/features/logs/lib/view-filters";
 import type { ChartSeries } from "@/features/metrics/types";
 import type { LineSeriesInput } from "@/features/metrics/components/svg-line-chart";
@@ -35,22 +38,11 @@ export interface ProjectMetricsScope {
 }
 
 /** Render's Resource Type values, in its order: Services (every service, a
- *  static site included), Cron jobs, Postgres and Key Value. */
-export const PROJECT_RESOURCE_TYPES = [
-  "server",
-  "cron_job",
-  "postgres",
-  "redis",
-] as const;
-export type ProjectResourceType = (typeof PROJECT_RESOURCE_TYPES)[number];
-
-/** bex's spelling of the same four, which its Edit view writes (w2/088). */
-const BEX_RESOURCE_TYPES: Readonly<Record<string, ProjectResourceType>> = {
-  SERVICE: "server",
-  CRON_JOB: "cron_job",
-  POSTGRES: "postgres",
-  KEY_VALUE: "redis",
-};
+ *  static site included), Cron jobs, Postgres and Key Value, the values
+ *  Edit view writes. */
+export type ProjectResourceType = ViewResourceType;
+export const PROJECT_RESOURCE_TYPES: readonly ProjectResourceType[] =
+  VIEW_RESOURCE_TYPE_OPTIONS.map((option) => option.value);
 
 /** The page's sections, in Render's order. */
 export const PROJECT_METRICS_SECTIONS = [
@@ -156,7 +148,7 @@ const optionOf = <T extends string>(
  * Environment filter, its Resource Type filter and its display options, each
  * the page's default where the view sets none or one the page cannot show.
  * Resource Type reads Render's spelling and bex's, which bex's Edit view
- * writes (w2/088); a bex view's `is not one of` keeps the other types.
+ * wrote until w2/088; a bex view's `is not one of` keeps the other types.
  */
 export function viewChoices(
   filterDocument: Record<string, unknown>,
@@ -173,7 +165,7 @@ export function viewChoices(
       : [];
   const types = row("RESOURCE_TYPE");
   const named = new Set(
-    stringValues(types?.["values"]).map((v) => BEX_RESOURCE_TYPES[v] ?? v),
+    stringValues(types?.["values"]).map(renderResourceType),
   );
   const negated = types?.["operator"] === "IS_NOT";
   const resourceTypes = types

@@ -12,6 +12,7 @@ import {
   viewFieldIsSingle,
   viewFieldLogLabel,
   viewFieldOperators,
+  viewFieldOptions,
   viewLogType,
   viewValueKind,
   withField,
@@ -26,7 +27,7 @@ describe("the view filter document", () => {
     const doc = {
       filters: [
         { field: "ENVIRONMENT", operator: "IS", values: ["evm-1"] },
-        { field: "RESOURCE_TYPE", operator: "IS_NOT", values: ["POSTGRES"] },
+        { field: "RESOURCE_TYPE", operator: "IS_NOT", values: ["postgres"] },
         { field: "LEVEL", operator: "IS_NOT", values: ["info", "debug"] },
       ],
       version: 1,
@@ -42,6 +43,55 @@ describe("the view filter document", () => {
     expect(documentFromRows(rows, SavedSearchType.ApplicationLogs)).toEqual(
       doc,
     );
+  });
+
+  it("offers Render's Resource Types and reads bex's earlier ones as Render's (w2/088)", () => {
+    expect(viewFieldOptions("RESOURCE_TYPE").map((o) => o.value)).toEqual([
+      "server",
+      "cron_job",
+      "postgres",
+      "redis",
+    ]);
+    for (const type of [
+      SavedSearchType.ApplicationLogs,
+      SavedSearchType.Metrics,
+    ]) {
+      const stored = {
+        filters: [
+          {
+            field: "RESOURCE_TYPE",
+            operator: "IS",
+            values: ["SERVICE", "CRON_JOB", "postgres", "KEY_VALUE", "worker"],
+          },
+        ],
+        version: 1,
+      };
+      const rows = rowsFromDocument(stored, type);
+      expect(rows[0].values).toEqual([
+        "server",
+        "cron_job",
+        "postgres",
+        "redis",
+        "worker",
+      ]);
+      expect(documentFromRows(rows, type).filters).toEqual([
+        {
+          field: "RESOURCE_TYPE",
+          operator: "IS",
+          values: ["server", "cron_job", "postgres", "redis", "worker"],
+        },
+      ]);
+    }
+    // Only Resource Type's values are types.
+    expect(
+      rowsFromDocument(
+        {
+          filters: [{ field: "LEVEL", operator: "IS", values: ["SERVICE"] }],
+          version: 1,
+        },
+        SavedSearchType.ApplicationLogs,
+      )[0].values,
+    ).toEqual(["SERVICE"]);
   });
 
   it("reads and saves Render's document, its range and display (w3/083)", () => {
@@ -143,11 +193,11 @@ describe("the view filter document", () => {
       version: 1,
       filters: [
         { field: "ENVIRONMENT", operator: "IS", values: ["evm-1"] },
-        { field: "RESOURCE_TYPE", operator: "IS", values: ["POSTGRES"] },
+        { field: "RESOURCE_TYPE", operator: "IS", values: ["postgres"] },
         // bex's Edit view offered these until w2/m854; Render's offers
         // neither, so the editor drops them.
         { field: "RESOURCE", operator: "IS", values: ["srv-1"] },
-        { field: "RESOURCE_TYPE", operator: "IS_NOT", values: ["SERVICE"] },
+        { field: "RESOURCE_TYPE", operator: "IS_NOT", values: ["server"] },
       ],
       timeRange: { relative: "7d" },
       display: {
@@ -161,7 +211,7 @@ describe("the view filter document", () => {
     expect(
       rows.map(({ field, operator, values }) => [field, operator, values]),
     ).toEqual([
-      ["RESOURCE_TYPE", "IS", ["POSTGRES"]],
+      ["RESOURCE_TYPE", "IS", ["postgres"]],
       ["ENVIRONMENT", "IS", ["evm-1"]],
       ["TIME_RANGE", "IS", ["7d"]],
       ["AGGREGATION_METHOD", "IS", ["MAX"]],
@@ -171,7 +221,7 @@ describe("the view filter document", () => {
     expect(documentFromRows(rows, type, doc)).toEqual({
       version: 1,
       filters: [
-        { field: "RESOURCE_TYPE", operator: "IS", values: ["POSTGRES"] },
+        { field: "RESOURCE_TYPE", operator: "IS", values: ["postgres"] },
         { field: "ENVIRONMENT", operator: "IS", values: ["evm-1"] },
       ],
       timeRange: { relative: "7d" },

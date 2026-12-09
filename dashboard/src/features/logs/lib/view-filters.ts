@@ -105,13 +105,34 @@ export const VIEW_FIELD_LABEL_KEYS: Record<ViewField, keyof typeof en> = {
   REQUEST_GROUP_BY: "logs.viewFieldRequestGrouping",
 };
 
-/** Render's Resource Type values, each with its label. */
-const VIEW_RESOURCE_TYPE_OPTIONS: ViewOption[] = [
-  { value: "SERVICE", labelKey: "logs.viewResourceTypeService" },
-  { value: "CRON_JOB", labelKey: "logs.viewResourceTypeCronJob" },
-  { value: "POSTGRES", labelKey: "logs.viewResourceTypePostgres" },
-  { value: "KEY_VALUE", labelKey: "logs.viewResourceTypeKeyValue" },
-];
+/** Render's Resource Type values, in its order, each with its label: Services
+ *  (every service, a static site included), Cron jobs, Postgres and Key
+ *  Value (its project-metrics-config chunk, read 2026-12-08, w2/m852). */
+export const VIEW_RESOURCE_TYPE_OPTIONS = [
+  { value: "server", labelKey: "logs.viewResourceTypeService" },
+  { value: "cron_job", labelKey: "logs.viewResourceTypeCronJob" },
+  { value: "postgres", labelKey: "logs.viewResourceTypePostgres" },
+  { value: "redis", labelKey: "logs.viewResourceTypeKeyValue" },
+] as const satisfies readonly ViewOption[];
+export type ViewResourceType =
+  (typeof VIEW_RESOURCE_TYPE_OPTIONS)[number]["value"];
+
+/** bex's own spelling of the same four, which its Edit view wrote until
+ *  w2/088 and bex-api's migration 0385 rewrote. */
+const BEX_RESOURCE_TYPES: Readonly<Record<string, ViewResourceType>> = {
+  SERVICE: "server",
+  CRON_JOB: "cron_job",
+  POSTGRES: "postgres",
+  KEY_VALUE: "redis",
+};
+
+/** A stored Resource Type in Render's spelling: bex's earlier one read as
+ *  Render's, any other value as it is. */
+export function renderResourceType(value: string): string {
+  return Object.hasOwn(BEX_RESOURCE_TYPES, value)
+    ? BEX_RESOURCE_TYPES[value]
+    : value;
+}
 
 /** One fixed value of a field: shown as itself, or by its label. */
 export interface ViewOption {
@@ -335,7 +356,9 @@ export function documentTimeRange(
  * type's fields, as Render's editor lists them. bex-api validated the
  * document when it stored it, so nothing is normally dropped. A view bex
  * stored before w3/083 may still spell Text Search `TEXT` with `IS`, and its
- * range as a `TIME_RANGE` row; bex-api reads both, and so does the editor.
+ * range as a `TIME_RANGE` row, and one stored before w2/088 its Resource
+ * Types `SERVICE`, `CRON_JOB`, `POSTGRES` and `KEY_VALUE`; bex-api reads
+ * each as Render's, and so does the editor, which saves Render's.
  */
 export function rowsFromDocument(
   doc: Record<string, unknown> | undefined,
@@ -354,11 +377,13 @@ export function rowsFromDocument(
     if (!viewFieldOperators(field, type).some((op) => op === operator)) {
       continue;
     }
+    const values = stringValues(raw.values);
     rows.push({
       key: rowKey(),
       field,
       operator: operator as ViewOperator,
-      values: stringValues(raw.values),
+      values:
+        field === "RESOURCE_TYPE" ? values.map(renderResourceType) : values,
     });
   }
   const single = (field: ViewField, value: string) => ({

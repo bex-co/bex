@@ -1,0 +1,4 @@
+-- 0385 down: nothing to undo. The bex-api before w2/088 reads a Resource Type
+-- in Render's spelling as well as its own (since w2/m852), so every view keeps
+-- Render's. Rewriting them back would also turn a view a Render-shaped client
+-- wrote into bex's spelling.

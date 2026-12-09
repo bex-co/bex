@@ -155,3 +155,107 @@ func TestSavedSearchDocumentMigrationMovesViewsToRenderShape(t *testing.T) {
 	want("re-up", got, rangeOnly, `{"version": 1, "filters": [], "timeRange": {"relative": "7d"}}`)
 	want("re-up", got, renderShaped, `{"version": 1, "filters": [], "timeRange": {"relative": "24h"}}`)
 }
+
+// w2/088: migration 0385 moves every stored view's Resource Types to Render's
+// spellings, server, cron_job, postgres and redis, keeping their order and
+// every other row; its rollback leaves them, as the earlier bex-api reads
+// both.
+func TestSavedSearchResourceTypeMigrationWritesRendersSpelling(t *testing.T) {
+	uri := os.Getenv("BEX_TEST_DB_URI")
+	if uri == "" {
+		testenv.Skip(t, "BEX_TEST_DB_URI not set")
+	}
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	migration := func(path string) {
+		t.Helper()
+		sql, err := migrationsFS.ReadFile("migrations/" + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(string(sql))
+	}
+	exec(`CREATE SCHEMA migration_0385_saved_search_resource_types;
+ SET LOCAL search_path TO migration_0385_saved_search_resource_types;
+ CREATE TABLE projects (id text PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now());`)
+	migration("0308_saved_searches.up.sql")
+	exec(`INSERT INTO projects (id) VALUES ('prj-observed')`)
+
+	views := map[string][2]string{
+		// id: {stored document, the document after 0385}
+		"svs-0000000000000000000a": {
+			`{"version": 1, "filters": [
+				{"field": "LEVEL", "operator": "IS", "values": ["error"]},
+				{"field": "RESOURCE_TYPE", "operator": "IS_NOT", "values": ["KEY_VALUE", "SERVICE", "CRON_JOB", "POSTGRES"]}],
+				"timeRange": {"relative": "4h"}}`,
+			`{"version": 1, "filters": [
+				{"field": "LEVEL", "operator": "IS", "values": ["error"]},
+				{"field": "RESOURCE_TYPE", "operator": "IS_NOT", "values": ["redis", "server", "cron_job", "postgres"]}],
+				"timeRange": {"relative": "4h"}}`,
+		},
+		// A view that mixes the spellings keeps Render's as written.
+		"svs-0000000000000000000b": {
+			`{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["server", "POSTGRES"]}], "display": {"aggregationMethod": "MAX"}}`,
+			`{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["server", "postgres"]}], "display": {"aggregationMethod": "MAX"}}`,
+		},
+		// Already Render's, or with no Resource Type: untouched. A value
+		// spelled like a type in another field is not one.
+		"svs-0000000000000000000c": {
+			`{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["redis"]}]}`,
+			`{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["redis"]}]}`,
+		},
+		"svs-0000000000000000000d": {
+			`{"version": 1, "filters": [{"field": "TEXT_SEARCH", "operator": "CONTAINS", "values": ["SERVICE"]}]}`,
+			`{"version": 1, "filters": [{"field": "TEXT_SEARCH", "operator": "CONTAINS", "values": ["SERVICE"]}]}`,
+		},
+	}
+	for id, doc := range views {
+		exec(`INSERT INTO saved_searches (id, project_id, name, type, filters) VALUES ($1, 'prj-observed', $1, 'APPLICATION_LOGS', $2::jsonb)`,
+			id, doc[0])
+	}
+	check := func(stage string, after int) {
+		t.Helper()
+		for id, doc := range views {
+			var stored, want any
+			var raw []byte
+			if err := tx.QueryRow(ctx, `SELECT filters FROM saved_searches WHERE id = $1`, id).Scan(&raw); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(raw, &stored); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(doc[after]), &want); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(stored, want) {
+				t.Errorf("%s: %s = %s, want %s", stage, id, raw, doc[after])
+			}
+		}
+	}
+
+	migration("0385_saved_search_render_resource_types.up.sql")
+	check("up", 1)
+	var defaults int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM saved_searches WHERE filters = '{"filters": [], "version": 1}'::jsonb`).Scan(&defaults); err != nil || defaults != 3 {
+		t.Fatalf("the project's three default views read %d empty documents (%v), want 3 untouched", defaults, err)
+	}
+	migration("0385_saved_search_render_resource_types.down.sql")
+	check("down", 1)
+	migration("0385_saved_search_render_resource_types.up.sql")
+	check("re-up", 1)
+}

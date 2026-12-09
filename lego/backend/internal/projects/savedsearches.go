@@ -129,9 +129,9 @@ func checkViewType(searchType string) error {
 }
 
 // savedSearchView is a stored view as the API serves it, its document in
-// Render's shape (w3/083): one an older replica wrote in bex's earlier
-// spellings while migration 0316 rolled out reads as Render's too. A
-// document that no longer parses is served as stored.
+// Render's shape and spellings (w3/083, w2/088): one an older replica wrote in
+// bex's earlier spellings while migration 0316 or 0385 rolled out reads as
+// Render's too. A document that no longer parses is served as stored.
 func savedSearchView(r store.SavedSearch) SavedSearchView {
 	filters := r.Filters
 	if len(filters) == 0 {

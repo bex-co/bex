@@ -175,9 +175,14 @@ func TestParseReturnsRenderShape(t *testing.T) {
 			`{"filters":[{"field":"LEVEL","operator":"IS_NOT","values":["info"]},{"field":"TEXT_SEARCH","operator":"CONTAINS","values":["timeout","refused"]}],"version":1,"timeRange":{"relative":"4h"}}`},
 		{"a metrics view's earlier range", TypeMetrics, `{"filters": [{"field": "TIME_RANGE", "operator": "IS", "values": ["7d"]}], "version": 1}`,
 			`{"filters":[],"version":1,"timeRange":{"relative":"7d"}}`},
-		{"Render's document", TypeMetrics, `{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["SERVICE"]}],
+		{"Render's document", TypeMetrics, `{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["server", "redis"]}],
 			"timeRange": {"relative": "24h"}, "display": {"requestGroupBy": "STATUS_CODE", "rootTasksOnly": false, "zoom": 1.5}}`,
-			`{"filters":[{"field":"RESOURCE_TYPE","operator":"IS","values":["SERVICE"]}],"version":1,"timeRange":{"relative":"24h"},"display":{"requestGroupBy":"STATUS_CODE","rootTasksOnly":false,"zoom":1.5}}`},
+			`{"filters":[{"field":"RESOURCE_TYPE","operator":"IS","values":["server","redis"]}],"version":1,"timeRange":{"relative":"24h"},"display":{"requestGroupBy":"STATUS_CODE","rootTasksOnly":false,"zoom":1.5}}`},
+		// bex's Edit view wrote its own Resource Type spelling until w2/088.
+		{"bex's earlier Resource Types", TypeApplicationLogs, `{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS_NOT", "values": ["SERVICE", "CRON_JOB", "postgres", "KEY_VALUE"]}]}`,
+			`{"filters":[{"field":"RESOURCE_TYPE","operator":"IS_NOT","values":["server","cron_job","postgres","redis"]}],"version":1}`},
+		{"a metrics view's earlier Resource Type", TypeMetrics, `{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["POSTGRES"]}]}`,
+			`{"filters":[{"field":"RESOURCE_TYPE","operator":"IS","values":["postgres"]}],"version":1}`},
 		{"an unset range and display", TypeApplicationLogs, `{"version": 1, "filters": [], "timeRange": {}, "display": null}`,
 			`{"filters":[],"version":1}`},
 		{"Render's empty default", TypeRequestLogs, `{"filters": [], "version": 1}`, `{"filters":[],"version":1}`},
@@ -263,11 +268,14 @@ func TestScopeSelectsWhatAViewReads(t *testing.T) {
 			"srv-web,srv-legacy,srv-private,srv-worker,srv-docs"},
 		{"a metrics view narrows to an environment", TypeMetrics, filter(FieldEnvironment, OpIs, env),
 			"srv-web,srv-private,srv-cron,srv-docs,dpg-db"},
-		// Render's dashboard spells the four types its own way (w2/m852).
-		{"Render's resource types read as bex's", TypeApplicationLogs, filter(FieldResourceType, OpIs, "postgres", "redis"), "dpg-db,red-kv"},
+		// Render's spellings, and bex's earlier ones (before w2/088), which a
+		// document built without Parse may still carry.
+		{"Render's resource types", TypeApplicationLogs, filter(FieldResourceType, OpIs, "postgres", "redis"), "dpg-db,red-kv"},
 		{"Render's server is every service, a metrics view's static sites too", TypeMetrics, filter(FieldResourceType, OpIs, "server"),
 			"srv-web,srv-legacy,srv-private,srv-worker,srv-docs"},
-		{"Render's spellings negate alike", TypeApplicationLogs, filter(FieldResourceType, OpIsNot, "server", "cron_job"), "dpg-db,red-kv"},
+		{"Render's spellings negate", TypeApplicationLogs, filter(FieldResourceType, OpIsNot, "server", "cron_job"), "dpg-db,red-kv"},
+		{"bex's earlier spellings read as Render's", TypeApplicationLogs, filter(FieldResourceType, OpIs, "POSTGRES", "KEY_VALUE"), "dpg-db,red-kv"},
+		{"bex's earlier spellings negate alike", TypeMetrics, filter(FieldResourceType, OpIsNot, "SERVICE", "CRON_JOB"), "dpg-db,red-kv"},
 		{"an unknown type keeps nothing", TypeApplicationLogs, filter(FieldResourceType, OpIs, "worker"), ""},
 	} {
 		if got := scopeIDs(tc.doc.Scope(tc.viewType, projectResources)); got != tc.want {
@@ -279,21 +287,21 @@ func TestScopeSelectsWhatAViewReads(t *testing.T) {
 	}
 }
 
-// A view's document keeps Render's Resource Type spelling as written, and an
-// unknown one is refused by name (w2/m852).
+// A view's document holds Render's Resource Type spelling, bex's earlier one
+// read as Render's (w2/088), and an unknown one is refused by name (w2/m852).
 func TestResourceTypeSpellings(t *testing.T) {
-	doc, err := Parse([]byte(`{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["server", "cron_job", "POSTGRES", "redis"]}]}`), TypeMetrics)
+	doc, err := Parse([]byte(`{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["server", "CRON_JOB", "POSTGRES", "redis"]}]}`), TypeMetrics)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if values, _ := doc.Values(FieldResourceType); !slices.Equal(values, []string{"server", "cron_job", "POSTGRES", "redis"}) {
-		t.Errorf("values = %v, want them as written", values)
+	if values, _ := doc.Values(FieldResourceType); !slices.Equal(values, []string{"server", "cron_job", "postgres", "redis"}) {
+		t.Errorf("values = %v, want Render's spelling", values)
 	}
 	_, err = Parse([]byte(`{"version": 1, "filters": [{"field": "RESOURCE_TYPE", "operator": "IS", "values": ["Server"]}]}`), TypeMetrics)
 	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), `invalid value "Server"`) {
 		t.Errorf("a miscased type = %v, want refused by name", err)
 	}
-	for v, want := range map[string]string{"server": ResourceTypeService, "SERVICE": ResourceTypeService, "cron_job": ResourceTypeCronJob, "postgres": ResourceTypePostgres, "redis": ResourceTypeKeyValue, "KEY_VALUE": ResourceTypeKeyValue} {
+	for v, want := range map[string]string{"server": "server", "SERVICE": "server", "cron_job": "cron_job", "CRON_JOB": "cron_job", "postgres": "postgres", "POSTGRES": "postgres", "redis": "redis", "KEY_VALUE": "redis"} {
 		if got, ok := CanonicalResourceType(v); !ok || got != want {
 			t.Errorf("CanonicalResourceType(%q) = %q, %v; want %q", v, got, ok, want)
 		}
