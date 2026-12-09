@@ -431,18 +431,18 @@ const jaLogs: Record<string, TranslationEntry> = {
   "logs.deleteView": {
     message: "ビューを削除",
     description:
-      "Accessible name and confirm label of the observability view's trash button (w3/m507)",
-  },
-  "logs.deleteViewTitle": {
-    message: "{name} を削除しますか？",
-    description:
-      "Title of the confirmation before deleting an observability view; name is the view's name",
+      "Accessible name of the observability view's trash button (w3/m507) and title of its confirmation, Render's `Delete view` (w2/093)",
   },
   "logs.deleteViewBody": {
     message:
-      "このビューはプロジェクトの全員に対して削除されます。プロジェクトのリソースとそのログには影響しません。",
+      "ビュー「{name}」はプロジェクトの全員から削除されます。この操作は元に戻せません。",
     description:
-      "Body of the delete-view confirmation: views are shared by the whole project (w3/m507)",
+      "Body of the delete-view confirmation, Render's sentence: views are shared by the whole project (w3/m507, w2/093); name is the view's name",
+  },
+  "logs.deleteViewConfirm": {
+    message: "削除",
+    description:
+      "Confirm button of the delete-view confirmation, Render's plain `Delete` (w2/093)",
   },
   "logs.viewDeleted": {
     message: "{name} を削除しました",

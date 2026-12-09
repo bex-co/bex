@@ -477,18 +477,18 @@ const ruLogs: Record<string, TranslationEntry> = {
   "logs.deleteView": {
     message: "Удалить представление",
     description:
-      "Accessible name and confirm label of the observability view's trash button (w3/m507)",
-  },
-  "logs.deleteViewTitle": {
-    message: "Удалить {name}?",
-    description:
-      "Title of the confirmation before deleting an observability view; name is the view's name",
+      "Accessible name of the observability view's trash button (w3/m507) and title of its confirmation, Render's `Delete view` (w2/093)",
   },
   "logs.deleteViewBody": {
     message:
-      "Представление будет удалено для всех участников проекта. Ресурсы проекта и их логи не затрагиваются.",
+      "Представление «{name}» будет удалено для всех участников проекта. Это действие нельзя отменить.",
     description:
-      "Body of the delete-view confirmation: views are shared by the whole project (w3/m507)",
+      "Body of the delete-view confirmation, Render's sentence: views are shared by the whole project (w3/m507, w2/093); name is the view's name",
+  },
+  "logs.deleteViewConfirm": {
+    message: "Удалить",
+    description:
+      "Confirm button of the delete-view confirmation, Render's plain `Delete` (w2/093)",
   },
   "logs.viewDeleted": {
     message: "{name} удалено",

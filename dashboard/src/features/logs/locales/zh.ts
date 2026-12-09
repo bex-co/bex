@@ -421,17 +421,17 @@ const zhLogs: Record<string, TranslationEntry> = {
   "logs.deleteView": {
     message: "删除视图",
     description:
-      "Accessible name and confirm label of the observability view's trash button (w3/m507)",
-  },
-  "logs.deleteViewTitle": {
-    message: "删除 {name}？",
-    description:
-      "Title of the confirmation before deleting an observability view; name is the view's name",
+      "Accessible name of the observability view's trash button (w3/m507) and title of its confirmation, Render's `Delete view` (w2/093)",
   },
   "logs.deleteViewBody": {
-    message: "该视图会对项目中的所有人删除。项目的资源及其日志不受影响。",
+    message: "视图“{name}”将对项目中的所有人移除。此操作无法撤销。",
     description:
-      "Body of the delete-view confirmation: views are shared by the whole project (w3/m507)",
+      "Body of the delete-view confirmation, Render's sentence: views are shared by the whole project (w3/m507, w2/093); name is the view's name",
+  },
+  "logs.deleteViewConfirm": {
+    message: "删除",
+    description:
+      "Confirm button of the delete-view confirmation, Render's plain `Delete` (w2/093)",
   },
   "logs.viewDeleted": {
     message: "已删除 {name}",

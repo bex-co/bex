@@ -430,18 +430,18 @@ const koLogs: Record<string, TranslationEntry> = {
   "logs.deleteView": {
     message: "보기 삭제",
     description:
-      "Accessible name and confirm label of the observability view's trash button (w3/m507)",
-  },
-  "logs.deleteViewTitle": {
-    message: "{name}을(를) 삭제할까요?",
-    description:
-      "Title of the confirmation before deleting an observability view; name is the view's name",
+      "Accessible name of the observability view's trash button (w3/m507) and title of its confirmation, Render's `Delete view` (w2/093)",
   },
   "logs.deleteViewBody": {
     message:
-      "프로젝트의 모든 사용자에게서 이 보기가 삭제됩니다. 프로젝트의 리소스와 로그는 영향을 받지 않습니다.",
+      "“{name}” 보기가 프로젝트의 모든 사용자에게서 삭제됩니다. 이 작업은 되돌릴 수 없습니다.",
     description:
-      "Body of the delete-view confirmation: views are shared by the whole project (w3/m507)",
+      "Body of the delete-view confirmation, Render's sentence: views are shared by the whole project (w3/m507, w2/093); name is the view's name",
+  },
+  "logs.deleteViewConfirm": {
+    message: "삭제",
+    description:
+      "Confirm button of the delete-view confirmation, Render's plain `Delete` (w2/093)",
   },
   "logs.viewDeleted": {
     message: "{name}을(를) 삭제했습니다",

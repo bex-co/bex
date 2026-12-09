@@ -463,18 +463,18 @@ const ptLogs: Record<string, TranslationEntry> = {
   "logs.deleteView": {
     message: "Excluir visualização",
     description:
-      "Accessible name and confirm label of the observability view's trash button (w3/m507)",
-  },
-  "logs.deleteViewTitle": {
-    message: "Excluir {name}?",
-    description:
-      "Title of the confirmation before deleting an observability view; name is the view's name",
+      "Accessible name of the observability view's trash button (w3/m507) and title of its confirmation, Render's `Delete view` (w2/093)",
   },
   "logs.deleteViewBody": {
     message:
-      "A visualização é excluída para todos no projeto. Os recursos do projeto e seus logs não são afetados.",
+      "A visualização “{name}” será removida para todos no projeto. Esta ação não pode ser desfeita.",
     description:
-      "Body of the delete-view confirmation: views are shared by the whole project (w3/m507)",
+      "Body of the delete-view confirmation, Render's sentence: views are shared by the whole project (w3/m507, w2/093); name is the view's name",
+  },
+  "logs.deleteViewConfirm": {
+    message: "Excluir",
+    description:
+      "Confirm button of the delete-view confirmation, Render's plain `Delete` (w2/093)",
   },
   "logs.viewDeleted": {
     message: "{name} foi excluída",

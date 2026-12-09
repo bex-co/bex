@@ -14,13 +14,13 @@ import { ViewActionButtons } from "./observability-view-header";
 /**
  * A view's header buttons (w3/m507), Render's three, which every view has,
  * the defaults too: **Edit view** opens the modal, **Duplicate** copies the
- * view and opens the copy, and the trash button deletes the view after a
- * typed confirmation and lands on the project's first remaining view, or its
- * overview when none is left. A delete that fails says why inside the
- * confirmation, which stays open, as Render's does (w2/086). A member who
- * may not edit the project sees them disabled with the reason
- * (docs/ADR018/surface-pins-and-corrections.md, Role-aware dashboard
- * controls); bex-api refuses them too.
+ * view and opens the copy, and the trash button deletes the view after
+ * Render's plain "Delete view" confirmation, with no typed phrase (w2/093),
+ * and lands on the project's first remaining view, or its overview when none
+ * is left. A delete that fails says why inside the confirmation, which stays
+ * open, as Render's does (w2/086). A member who may not edit the project sees
+ * them disabled with the reason (docs/ADR018/surface-pins-and-corrections.md,
+ * Role-aware dashboard controls); bex-api refuses them too.
  */
 export function ObservabilityViewActions({
   projectId,
@@ -94,18 +94,13 @@ export function ObservabilityViewActions({
           setConfirming(open);
           if (!open) setDeleteError(null);
         }}
-        title={t("logs.deleteViewTitle", { name: view.name })}
-        description={t("logs.deleteViewBody")}
-        phrase={`sudo delete view ${view.name}`}
+        title={t("logs.deleteView")}
+        description={t("logs.deleteViewBody", { name: view.name })}
         confirmLabel={
-          busy === "delete" ? (
-            <>
-              <Loader2 className="animate-spin" />
-              {t("logs.deleteView")}
-            </>
-          ) : (
-            t("logs.deleteView")
-          )
+          <>
+            {busy === "delete" ? <Loader2 className="animate-spin" /> : null}
+            {t("logs.deleteViewConfirm")}
+          </>
         }
         pending={busy === "delete"}
         closeOnConfirm={false}

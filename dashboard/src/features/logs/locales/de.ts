@@ -448,18 +448,18 @@ const deLogs: Record<string, TranslationEntry> = {
   "logs.deleteView": {
     message: "Ansicht löschen",
     description:
-      "Accessible name and confirm label of the observability view's trash button (w3/m507)",
-  },
-  "logs.deleteViewTitle": {
-    message: "{name} löschen?",
-    description:
-      "Title of the confirmation before deleting an observability view; name is the view's name",
+      "Accessible name of the observability view's trash button (w3/m507) and title of its confirmation, Render's `Delete view` (w2/093)",
   },
   "logs.deleteViewBody": {
     message:
-      "Die Ansicht wird für alle im Projekt gelöscht. Die Ressourcen des Projekts und ihre Logs bleiben unberührt.",
+      "Die Ansicht „{name}“ wird für alle im Projekt entfernt. Das lässt sich nicht rückgängig machen.",
     description:
-      "Body of the delete-view confirmation: views are shared by the whole project (w3/m507)",
+      "Body of the delete-view confirmation, Render's sentence: views are shared by the whole project (w3/m507, w2/093); name is the view's name",
+  },
+  "logs.deleteViewConfirm": {
+    message: "Löschen",
+    description:
+      "Confirm button of the delete-view confirmation, Render's plain `Delete` (w2/093)",
   },
   "logs.viewDeleted": {
     message: "{name} gelöscht",

@@ -10,8 +10,9 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 
 // A view's header buttons (w3/m507): Edit view, Duplicate and the trash
 // button, on every view, the defaults too. Duplicate opens the copy; Delete
-// confirms with Render's sudo phrase and lands on the first remaining
-// view, or the overview; a failed delete says why inside the confirmation, in
+// confirms with Render's plain "Delete view" dialog, no typed phrase (w2/093),
+// and lands on the first remaining view, or the overview; a failed delete
+// says why inside the confirmation, in
 // Render's words when the server gave none (w2/086). A member who may not
 // edit sees them disabled.
 
@@ -96,7 +97,7 @@ describe("ObservabilityViewActions", () => {
     await waitFor(() => expect(opened).toEqual([copy]));
   });
 
-  it("deletes the view behind Render's typed confirmation, then opens the first view left", async () => {
+  it("deletes the view behind Render's plain confirmation, then opens the first view left", async () => {
     const user = userEvent.setup();
     const metrics = view("svs-met", "Service Metrics", SavedSearchType.Metrics);
     const requests = view(
@@ -113,14 +114,15 @@ describe("ObservabilityViewActions", () => {
     const { onLeaving } = renderActions();
 
     await user.click(screen.getByRole("button", { name: "Delete view" }));
-    const confirm = screen.getByRole("alertdialog");
-    expect(confirm).toHaveTextContent("Delete Application Logs?");
-    const go = within(confirm).getByRole("button", { name: "Delete view" });
-    expect(go).toBeDisabled();
-    await user.type(
-      within(confirm).getByRole("textbox"),
-      "sudo delete view Application Logs",
+    // Render's dialog: "Delete view", its one sentence naming the view, and
+    // a plain Delete beside Cancel, with no phrase to type.
+    const confirm = screen.getByRole("alertdialog", { name: "Delete view" });
+    expect(confirm).toHaveAccessibleDescription(
+      "“Application Logs” will be removed for everyone on the project. This can’t be undone.",
     );
+    expect(within(confirm).queryByRole("textbox")).not.toBeInTheDocument();
+    const go = within(confirm).getByRole("button", { name: "Delete" });
+    expect(go).toBeEnabled();
     await user.click(go);
 
     expect(mutations.remove.mock.calls[0][0]).toBe("svs-app");
@@ -138,13 +140,7 @@ describe("ObservabilityViewActions", () => {
     renderActions();
     await user.click(screen.getByRole("button", { name: "Delete view" }));
     const confirm = screen.getByRole("alertdialog");
-    await user.type(
-      within(confirm).getByRole("textbox"),
-      "sudo delete view Application Logs",
-    );
-    await user.click(
-      within(confirm).getByRole("button", { name: "Delete view" }),
-    );
+    await user.click(within(confirm).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(opened).toEqual([null]));
   });
 
@@ -169,13 +165,7 @@ describe("ObservabilityViewActions", () => {
       const { onLeaving } = renderActions();
       await user.click(screen.getByRole("button", { name: "Delete view" }));
       const confirm = screen.getByRole("alertdialog");
-      await user.type(
-        within(confirm).getByRole("textbox"),
-        "sudo delete view Application Logs",
-      );
-      await user.click(
-        within(confirm).getByRole("button", { name: "Delete view" }),
-      );
+      await user.click(within(confirm).getByRole("button", { name: "Delete" }));
 
       expect(await within(confirm).findByRole("alert")).toHaveTextContent(said);
       expect(screen.getByRole("alertdialog")).toBeInTheDocument();
