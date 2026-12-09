@@ -613,10 +613,15 @@ func (s *Service) chosenBuild(ctx context.Context, carrier *appv1alpha1.App, bui
 	if err != nil {
 		return nil, err
 	}
-	// A succeeded build is one a rollback could restore: it went live with
-	// a resolved image.
+	// A succeeded build is one a rollback could restore: it went live with a
+	// resolved image the registry still holds. A pruned build is refused at
+	// once, like the rollback verb refuses it (w8/m156): the deploy would
+	// otherwise be accepted and fail at the pull minutes later, mid-rollout.
 	if !RollbackEligible(carrier, d) {
 		return nil, core.NewConflictError(buildNotSucceededCode, fmt.Sprintf("build %s has not succeeded", buildID), map[string]any{"buildId": buildID})
+	}
+	if !BuildStored(carrier, d) {
+		return nil, core.NewConflictError(buildNotSucceededCode, fmt.Sprintf("build %s is no longer stored — only the build source's recent builds are kept; trigger a new build first", buildID), map[string]any{"buildId": buildID})
 	}
 	return &sourceBuild{link: &appv1alpha1.BuildSourceLink{Name: carrier.Name, Image: d.ResolvedImage}, id: buildID, commit: d.CommitInfo()}, nil
 }

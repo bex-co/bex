@@ -342,6 +342,58 @@ func TestLinkedDeploysCarryAndAcceptABuildID(t *testing.T) {
 	}
 }
 
+// A buildId that names a succeeded build whose image the registry no longer
+// holds is refused at once, like a rollback to an unstored build (w8/m156):
+// the deploy would otherwise be accepted and fail at the pull minutes later,
+// mid-rollout. A succeeded build that is still stored still deploys.
+func TestTriggerBuildIDRefusesABuildThatIsNoLongerStored(t *testing.T) {
+	ds := newFakeStore()
+	ds.mintIDs = true
+	ctx := context.Background()
+	old, _ := ds.CreateDeploy(ctx, "bds-1", store.TriggerAPI, "", 1, store.CommitInfo{}, "")
+	prev, _ := ds.CreateDeploy(ctx, "bds-1", store.TriggerAPI, "", 2, store.CommitInfo{}, "")
+	live, _ := ds.CreateDeploy(ctx, "bds-1", store.TriggerAPI, "", 3, store.CommitInfo{}, "")
+	for i, row := range ds.byApp["bds-1"] {
+		switch row.ID {
+		case old.ID:
+			row.Status, row.ResolvedImage = store.DeployDeactivated, clusterRepo+":gen-1@"+digestOld
+		case prev.ID:
+			row.Status, row.ResolvedImage = store.DeployDeactivated, clusterRepo+":gen-2@"+digestPrev
+		case live.ID:
+			row.Status, row.ResolvedImage = store.DeployLive, clusterRepo+":gen-3@"+digestLive
+		}
+		ds.byApp["bds-1"][i] = row
+	}
+	carrier := builtCarrier("bds-1", clusterRepo+":gen-3@"+digestLive)
+	carrier.Status.ImageDigest = &appv1alpha1.ImageDigestStatus{Generation: 3, Digest: digestLive}
+	carrier.Status.StoredImages = &appv1alpha1.StoredImagesStatus{Generation: 3, Digests: []string{digestPrev, digestLive}}
+	svc, _ := newService(ds, carrier, linkedService("web", "srv-1", "bds-1", "", false))
+
+	// A succeeded build the registry still holds still deploys.
+	if _, err := svc.Trigger(ctx, "web", TriggerParams{BuildID: BuildID(prev.ID)}); err != nil {
+		t.Fatalf("deploy of a stored build: %v", err)
+	}
+
+	before, _ := ds.ListDeploys(ctx, "srv-1", store.DeployFilter{Limit: 50})
+	_, err := svc.Trigger(ctx, "web", TriggerParams{BuildID: BuildID(old.ID)})
+	if !errors.Is(err, core.ErrConflict) || codeOf(err) != buildNotSucceededCode {
+		t.Fatalf("deploy of a pruned build = %v (code %q), want a build_not_succeeded conflict", err, codeOf(err))
+	}
+	// It names the build and what to do, without the registry's
+	// cluster-internal host.
+	for _, want := range []string{BuildID(old.ID), "no longer stored", "trigger a new build"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q does not say %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "zot.bex-registry.svc") {
+		t.Errorf("refusal prints the registry's cluster-internal host: %q", err)
+	}
+	if after, _ := ds.ListDeploys(ctx, "srv-1", store.DeployFilter{Limit: 50}); len(after) != len(before) {
+		t.Fatalf("the refused deploy added a deploy row: %d, was %d", len(after), len(before))
+	}
+}
+
 // A rollback to a deploy that shipped a build reports that build too.
 func TestRollbackCarriesTheRestoredBuildID(t *testing.T) {
 	ds := newFakeStore()
