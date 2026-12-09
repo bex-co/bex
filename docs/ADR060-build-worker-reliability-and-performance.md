@@ -459,6 +459,8 @@ Gen-132's build command printed its last line at 03:30:24 and `==> Build success
 
 Applied to `block-eden-mono`'s split, this makes the image's part about 50 s and the archive's about 87 s. The stretch to `==> Build successful 🎉` drops from 4m19s to about 3m10s. The archive is then the largest part left. A zstd archive would halve it (84 s to 42 s, and the next build's extraction from 43 s to 26 s), but the common native image has to carry `zstd` first, and that image rebuild needs its own qualification run ([w33/017](../.pm/w33/done/017.md)). The production split after the cut is recorded in [w33/m571](../.pm/w33/done/m571/README.md#measurements).
 
+**Archive format update (w33/m867).** Native builds prefer `zstd -T2 -1` when available, with the existing pigz or gzip fallback on older bases. Restore reads the header to select the decoder. The existing S3 object key, `xdg-cache.tar.gz`, can hold either format, so the new base restores old gzip caches directly. The cache size bound and oversize skip marker are unchanged.
+
 ### D4 — Registry hardening for the build path
 
 - Skopeo pushes (image and, per D3, cache) run with `--retry-times 3`. Whole-blob retry, not chunked-upload resume — resume is unreliable across the registry ecosystem and nobody ships it.

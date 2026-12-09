@@ -928,28 +928,31 @@ func TestXDGSaveParsesTarTotalsUnderNonEnglishLocale(t *testing.T) {
 	}
 }
 
-// w33/m571: the save compresses with pigz where the base has it, as bex's
-// common native image does, on one thread per CPU the phase has, and with gzip
-// where it does not. Either way the archive is a gzip stream at level 1 that
-// the seed, which reads it with gzip, restores. The step sees only the tools
-// in bin, so a pigz on the host cannot stand in for the base's.
-func TestXDGSaveCompressesWithPigzWhereTheBaseHasIt(t *testing.T) {
+// Exercise the archive scripts with tools restricted to each base's PATH.
+func TestXDGArchiveRoundTripsWithAvailableCompressors(t *testing.T) {
 	gnuUserland(t)
-	cases := map[string]string{
-		"pigz":      "#!/bin/sh\necho \"$@\" >> \"$PIGZ_CALLS\"\n[ \"$1\" != -p ] || shift 2\nexec gzip \"$@\"\n",
-		"gzip only": "",
+	const fakePigz = "#!/bin/sh\necho \"$@\" >> \"$PIGZ_CALLS\"\n[ \"$1\" != -p ] || shift 2\nexec gzip \"$@\"\n"
+	type toolSet struct{ name, pigz, zstd string }
+	cases := []toolSet{
+		{name: "pigz", pigz: fakePigz},
+		{name: "gzip only"},
 	}
 	if real, err := exec.LookPath("pigz"); err == nil {
-		cases["the real pigz"] = "#!/bin/sh\necho \"$@\" >> \"$PIGZ_CALLS\"\nexec " + real + " \"$@\"\n"
+		cases = append(cases, toolSet{name: "real pigz", pigz: "#!/bin/sh\necho \"$@\" >> \"$PIGZ_CALLS\"\nexec " + real + " \"$@\"\n"})
 	}
-	for name, pigz := range cases {
-		t.Run(name, func(t *testing.T) {
+	if real, err := exec.LookPath("zstd"); err == nil {
+		cases = append(cases, toolSet{name: "prefer zstd over pigz", pigz: fakePigz, zstd: real})
+	} else {
+		t.Log("zstd CLI unavailable; running gzip compatibility cases")
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "bin")
 			if err := os.MkdirAll(bin, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			for _, tool := range []string{"mkdir", "ls", "find", "du", "tail", "cut", "tar", "gzip", "sed", "cat", "wc", "rm", "head", "date"} {
+			for _, tool := range []string{"mkdir", "ls", "find", "du", "tail", "cut", "tar", "gzip", "sed", "cat", "wc", "rm", "head", "date", "od", "tr"} {
 				path, err := exec.LookPath(tool)
 				if err != nil {
 					t.Skipf("%s unavailable", tool)
@@ -959,18 +962,26 @@ func TestXDGSaveCompressesWithPigzWhereTheBaseHasIt(t *testing.T) {
 				}
 			}
 			want := ""
-			if pigz != "" {
-				writeFile(t, filepath.Join(bin, "pigz"), pigz)
+			if tc.pigz != "" {
+				writeFile(t, filepath.Join(bin, "pigz"), tc.pigz)
 				if err := os.Chmod(filepath.Join(bin, "pigz"), 0o755); err != nil {
 					t.Fatal(err)
 				}
 				want = "-p " + buildCPULimit + " -1\n"
 			}
+			if tc.zstd != "" {
+				writeFile(t, filepath.Join(bin, "zstd"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$ZSTD_CALLS\"\nexec "+tc.zstd+" \"$@\"\n")
+				if err := os.Chmod(filepath.Join(bin, "zstd"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				want = ""
+			}
 			cache := archiveMounts(t, dir)
 			body := strings.Repeat("a yarn cache entry\n", 4096)
 			writeFile(t, filepath.Join(cache, "yarn", "v6", "pkg", "index.js"), body)
 			calls := filepath.Join(dir, "pigz-calls")
-			env := []string{"PATH=" + bin, "PIGZ_CALLS=" + calls}
+			zstdCalls := filepath.Join(dir, "zstd-calls")
+			env := []string{"PATH=" + bin, "PIGZ_CALLS=" + calls, "ZSTD_CALLS=" + zstdCalls}
 			runStep(t, xdgStep(t, "BEX_XDG_SAVE", dir, xdgCacheMaxBytes), env...)
 			if got, _ := os.ReadFile(calls); string(got) != want {
 				t.Errorf("pigz ran with %q, want %q", got, want)
@@ -979,8 +990,15 @@ func TestXDGSaveCompressesWithPigzWhereTheBaseHasIt(t *testing.T) {
 			if err != nil {
 				t.Fatalf("no archive: %v", err)
 			}
-			// gzip's header records its level 1 as the fastest (XFL 4).
-			if len(archive) < 10 || archive[0] != 0x1f || archive[1] != 0x8b || archive[8] != 4 {
+			if tc.zstd != "" {
+				if want := []byte{0x28, 0xb5, 0x2f, 0xfd}; !bytes.HasPrefix(archive, want) {
+					t.Errorf("archive header = % x, want zstd", archive[:min(len(archive), 4)])
+				}
+				if got, _ := os.ReadFile(zstdCalls); string(got) != "-q -T"+buildCPULimit+" -1\n" {
+					t.Errorf("zstd compression args = %q", got)
+				}
+			} else if len(archive) < 10 || archive[0] != 0x1f || archive[1] != 0x8b || archive[8] != 4 {
+				// The gzip header's XFL 4 records level 1.
 				t.Errorf("archive is not a level-1 gzip stream: % x", archive[:min(len(archive), 10)])
 			}
 			if err := os.Rename(filepath.Join(dir, "out"), filepath.Join(dir, "in")); err != nil {
@@ -991,6 +1009,21 @@ func TestXDGSaveCompressesWithPigzWhereTheBaseHasIt(t *testing.T) {
 			}
 			if restored, _ := os.ReadFile(filepath.Join(cache, "yarn", "v6", "pkg", "index.js")); string(restored) != body {
 				t.Errorf("the seed restored %d bytes, want %d", len(restored), len(body))
+			}
+			if tc.zstd != "" {
+				// The qualified base can still seed an old gzip cache at the
+				// same object key, even with its zstd decoder also on PATH.
+				legacy := tarGz(t, []tar.Header{{Name: "xdg/legacy", Typeflag: tar.TypeReg}}, map[string]string{"xdg/legacy": "from gzip"})
+				writeFile(t, filepath.Join(dir, "in", xdgCacheObject), string(legacy))
+				if out := runStep(t, xdgStep(t, "BEX_XDG_SEED", dir, xdgCacheMaxBytes), env...); !strings.Contains(out, "restored in") {
+					t.Fatalf("seed legacy gzip: %s", out)
+				}
+				if got, err := os.ReadFile(filepath.Join(cache, "legacy")); err != nil || string(got) != "from gzip" {
+					t.Errorf("legacy cache = %q, %v", got, err)
+				}
+				if got, _ := os.ReadFile(zstdCalls); string(got) != "-q -T"+buildCPULimit+" -1\n-q -dc\n" {
+					t.Errorf("zstd calls after legacy seed = %q", got)
+				}
 			}
 		})
 	}

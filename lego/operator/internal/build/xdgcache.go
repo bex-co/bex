@@ -54,7 +54,8 @@ import (
 // which the tenant's own build command writes anyway.
 const (
 	// xdgCacheObject is the archive's object, beside the layer cache in the
-	// App's BuildCacheRoot, so App deletion removes it with the rest.
+	// App's BuildCacheRoot, so App deletion removes it with the rest. Its
+	// historical name stays stable while the payload can be gzip or zstd.
 	xdgCacheObject = "xdg-cache.tar.gz"
 	// xdgInMount holds the archive cache-restore fetched, and xdgOutMount the
 	// one BuildKit made for cache-save: separate volumes for the reason
@@ -262,7 +263,7 @@ const xdgArchiveMounts = " --mount=type=cache,id=" + nativeXDGCacheID + ",target
 // neither solve imports one.
 //
 // The seed unpacks no more than the bound and keeps nothing of an archive
-// that does not unpack cleanly, gzip's own check included. It keeps the
+// that does not unpack cleanly, the decompressor's check included. It keeps the
 // dependency directories only when the archive names this build's toolchain
 // (BEX_DEPS_KEY): a gem's extension, a NIF or a target directory built
 // against another Ruby, OTP, Rust or system library is never restored. A
@@ -273,17 +274,24 @@ const xdgArchiveMounts = " --mount=type=cache,id=" + nativeXDGCacheID + ",target
 // sits on BuildKit's disk twice. It names each cache's entries rather than
 // the cache, which is a mountpoint and so cannot be removed. Two empty caches,
 // or a total over the bound, leave the "skipped" marker instead. Its export
-// holds just that one file. It compresses with pigz where the base has it, as
-// bex's common native image does, on as many threads as the phase has CPUs,
-// and with gzip where it does not: gzip's format and level 1 either way, so
-// the seed reads both (w33/m571).
+// holds just that one file. It prefers zstd at level 1 with one thread per
+// phase CPU, falling back to pigz or gzip on older bases. The seed selects
+// the decoder from the header so existing gzip objects still restore.
 var xdgDockerfile = `ARG BEX_XDG_BASE
 FROM $BEX_XDG_BASE AS bex-xdg-seed
 ARG BEX_DEPS_KEY
 RUN --mount=type=bind,target=/run/bex-xdg-in` + xdgArchiveMounts + ` <<'BEX_XDG_SEED'
 bex_t0=$(date +%s)
-if { { gzip -dc /run/bex-xdg-in/` + xdgCacheObject + `; echo $? > /tmp/bex-gzip; } | head -c ` + strconv.FormatInt(xdgCacheMaxBytes+1, 10) + ` | tar -xf - -C ` + xdgArchiveRoot + ` --no-same-owner; } 2>/dev/null &&
-  [ "$(cat /tmp/bex-gzip)" = 0 ]; then
+bex_archive=/run/bex-xdg-in/` + xdgCacheObject + `
+bex_decompress() {
+  case "$(od -An -tx1 -N4 "$bex_archive" | tr -d ' \n')" in
+    28b52ffd) zstd -q -dc < "$bex_archive" ;;
+    1f8b*) gzip -dc "$bex_archive" ;;
+    *) return 1 ;;
+  esac
+}
+if { { bex_decompress; echo $? > /tmp/bex-decompress; } | head -c ` + strconv.FormatInt(xdgCacheMaxBytes+1, 10) + ` | tar -xf - -C ` + xdgArchiveRoot + ` --no-same-owner; } 2>/dev/null &&
+  [ "$(cat /tmp/bex-decompress)" = 0 ]; then
   [ -n "$BEX_DEPS_KEY" ] && [ "$(cat ` + xdgArchiveRoot + `/` + xdgArchiveDepsKey + ` 2>/dev/null)" = "$BEX_DEPS_KEY" ] ||
     find ` + xdgArchiveRoot + `/` + xdgArchiveDeps + ` -mindepth 1 -delete
   echo "bex-xdg-seed: restored in $(( $(date +%s) - bex_t0 ))s"
@@ -309,11 +317,18 @@ if [ "$bex_bytes" -gt ` + xdgMaxBytes + ` ]; then
   echo "$bex_bytes" > /bex-xdg-out/skipped
   exit 0
 fi
-bex_gzip=gzip
-if command -v pigz >/dev/null; then bex_gzip="pigz -p ` + buildCPULimit + `"; fi
+bex_compress() {
+  if command -v zstd >/dev/null; then
+    zstd -q -T` + buildCPULimit + ` -1
+  elif command -v pigz >/dev/null; then
+    pigz -p ` + buildCPULimit + ` -1
+  else
+    gzip -1
+  fi
+}
 { { find ` + xdgArchiveXDG + ` ` + xdgArchiveDeps + ` -mindepth 1 -maxdepth 1 -print0; [ ! -f ` + xdgArchiveDepsKey + ` ] || printf '` + xdgArchiveDepsKey + `\0'; } |
   LC_ALL=C tar --sparse --numeric-owner --totals --remove-files --null -T - -cf - 2> /tmp/bex-tar.log; echo $? > /tmp/bex-tar; } |
-  $bex_gzip -1 > /bex-xdg-out/` + xdgCacheObject + ` || exit 1
+  bex_compress > /bex-xdg-out/` + xdgCacheObject + ` || exit 1
 bex_stream=$(sed -n 's/^Total bytes written: \([0-9]*\).*/\1/p' /tmp/bex-tar.log)
 [ "$(cat /tmp/bex-tar)" = 0 ] && [ -n "$bex_stream" ] || exit 1
 if [ "$bex_stream" -gt ` + xdgMaxBytes + ` ] || [ "$(wc -c < /bex-xdg-out/` + xdgCacheObject + `)" -gt ` + xdgMaxBytes + ` ]; then

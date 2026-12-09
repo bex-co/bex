@@ -18,10 +18,8 @@ package build
 
 import (
 	"archive/tar"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
-	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -755,26 +753,11 @@ func TestDependencyCacheCarriesThePythonVirtualenvAcrossBuilds(t *testing.T) {
 // archiveMembers is the names an exported archive holds.
 func archiveMembers(t *testing.T, path string) []string {
 	t.Helper()
-	f, err := os.Open(path)
+	output, err := exec.Command("tar", "-tf", path).CombinedOutput()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("list archive members: %v\n%s", err, output)
 	}
-	defer func() { _ = f.Close() }()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for tr := tar.NewReader(gz); ; {
-		h, err := tr.Next()
-		if err == io.EOF {
-			return names
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		names = append(names, h.Name)
-	}
+	return strings.Fields(string(output))
 }
 
 func TestDependencyCacheKeepsNothingOverTheSharedBound(t *testing.T) {

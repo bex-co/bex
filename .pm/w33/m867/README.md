@@ -1,15 +1,15 @@
 # w33 · m867 — Compress native build caches with zstd
 
-**Worker:** worker33 **Goal:** shorten cache export and warm restores for native builds **Status:** todo
+**Worker:** worker33 **Goal:** shorten cache export and warm restores for native builds **Status:** todo (t001 and t004 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Write zstd native cache archives and restore both formats](t001.md) | 45m | — |
+| t001 | [Write zstd native cache archives and restore both formats](done/t001.md) — **DONE** | 45m | — |
 | t002 | [Publish, qualify and pin the common native image with zstd](t002.md) | 45m | t001 |
 | t003 | [Replay production cold and warm native Node builds](t003.md) | 45m | t002 |
-| t004 | [Simplify archive save and restore](t004.md) | 15m | t001 |
+| t004 | [Simplify archive save and restore](done/t004.md) — **DONE** | 15m | t001 |
 | t005 | [Verify archive round-trip coverage](t005.md) | 15m | t001 |
 | t006 | [Close the milestone](t006.md) | 5m | t003, t004, t005 |
 
