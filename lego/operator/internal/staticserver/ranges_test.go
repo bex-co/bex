@@ -359,3 +359,35 @@ func FuzzEdgeRanges(f *testing.F) {
 		}
 	})
 }
+
+// TestARangeOnAnEmptyFileIsRefused: a Range on a body of no bytes parses yet
+// satisfies nothing — byterange.Parse answers ([], true), which the edge reads
+// as its empty 416 (w6/213, w6/215; the edgecache sibling pins Content-Range
+// bytes */0) — but Format's "bytes=0-" is the one Range ServeContent answers
+// 200 for, so serveObject answers the 416 itself. Ignored forms still answer
+// as the plain GET. By GET and HEAD alike.
+func TestARangeOnAnEmptyFileIsRefused(t *testing.T) {
+	h, _ := newTestHandler(t, Site{}, map[string]Object{
+		key("empty.txt"): {Body: []byte{}, ContentType: "text/plain"},
+	})
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		plain := doWith(h, method, "/empty.txt", nil)
+		if plain.Code != http.StatusOK || plain.Header().Get("Content-Range") != "" {
+			t.Fatalf("%s /empty.txt => %d Content-Range %q, want the plain 200", method, plain.Code, plain.Header().Get("Content-Range"))
+		}
+		for _, header := range []string{"bytes=0-", "bytes=0-0", "bytes=-3", "bytes=5-", "bytes="} {
+			rec := doWith(h, method, "/empty.txt", http.Header{"Range": []string{header}})
+			checkRangeAnswer(t, fmt.Sprintf("%s /empty.txt Range %q", method, header), rec, method, []byte{}, refusedRange(header))
+		}
+		for _, header := range []string{"items=0-9", "bytes=0-9,", "bytes=0 - 9"} {
+			rec := doWith(h, method, "/empty.txt", http.Header{"Range": []string{header}})
+			label := fmt.Sprintf("%s /empty.txt Range %q", method, header)
+			if rec.Code != plain.Code || rec.Header().Get("Content-Range") != "" ||
+				rec.Header().Get("Content-Type") != plain.Header().Get("Content-Type") ||
+				!bytes.Equal(rec.Body.Bytes(), plain.Body.Bytes()) {
+				t.Errorf("%s => %d Content-Range %q Content-Type %q and %d body bytes, want the plain GET's answer",
+					label, rec.Code, rec.Header().Get("Content-Range"), rec.Header().Get("Content-Type"), rec.Body.Len())
+			}
+		}
+	}
+}

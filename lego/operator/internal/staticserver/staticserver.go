@@ -674,6 +674,21 @@ func (h *Handler) serveObject(w http.ResponseWriter, r *http.Request, site Site,
 		maxRanges = byterange.MaxEdgeRangeSpecs
 	}
 	edge := edgeRequest(r, body.size(), maxRanges, lastModified)
+	// A Range on a body of no bytes parses yet satisfies nothing:
+	// byterange.Parse answers ([], true), the edge's empty 416 (w6/213,
+	// w6/215), but Format's "bytes=0-" is the one Range ServeContent answers
+	// 200 for. Answer the 416 here, framed as fileResponseWriter frames one,
+	// so the origin and a cached HIT (the edgecache sibling pins
+	// Content-Range bytes */0) agree. An ignored Range still falls through
+	// to the plain 200 below. (rangeRead, not ranged: on an empty body the
+	// encoding choice may leave ranged false, and there are no bytes to
+	// negotiate in any coding.)
+	if body.size() == 0 && rangeRead(r, body.size()) {
+		hdr.Set("Content-Range", "bytes */"+strconv.FormatInt(body.size(), 10))
+		empty := &fileResponseWriter{ResponseWriter: w, size: 0, etag: tag, lastModified: lastModified, cacheControl: hdr.Values("Cache-Control"), ranged: ranged}
+		empty.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
 	var content io.ReadSeeker
 	var stream *streamWriter
 	if body.Open != nil {
