@@ -342,6 +342,14 @@ func (s *Service) resolveBuildDeployTargets(origCtx context.Context, carrier *ap
 				}
 				return nil, nil, err
 			}
+			// The link row alone does not make a target: the service's CR
+			// must still link this carrier, or the build would open a deploy
+			// row for a service that moved on, which the fan-out then cancels
+			// as unlinked. The custom branch refuses such a service; the
+			// discovery branch silently skips it, like every other non-target.
+			if a.Spec.BuildSource == nil || a.Spec.BuildSource.Name != carrier.Name {
+				continue
+			}
 			if !a.Spec.AutoDeploy || a.Spec.Suspended || a.DeletionTimestamp != nil {
 				continue
 			}
