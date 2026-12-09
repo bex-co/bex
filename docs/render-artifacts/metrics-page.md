@@ -25,7 +25,7 @@ Authenticated side-by-side capture, 2026-07-17: Render `dashboard.render.com/web
 | Toolbar | Six inline range buttons (default 1 h) + Percentage/Total tabs + quantile combobox (p95) + Status Code — all page-level | `[event filter] [range ▾] … [timeline toggle]`; Render's eight presets, default **Last 12 hours** |
 | Event timeline | Always-open card with its own filter combobox | Hidden by default; toolbar toggle reveals it; filter lives in the toolbar |
 | Application card | Subtitle; no plan/scaling links; tabs on the page | Tabs in the card header; `Limit <value>` → Instance Type tab on Memory/CPU; `Manage scaling` → Scaling tab |
-| Network card | Status Code + quantile page-level; "Response Times (0.95)" | Status Code in the card header; `Percentile` (All / p50/p75/p90/p99, default p90) on Response Times, "All" overlaying p50/p90/p99 (w5/m56); aggregate request count |
+| Network card | Status Code + quantile page-level; "Response Times (0.95)" | Status Code in the card header; `Percentile` (All / p50/p75/p90/p99, default p90) on Response Times, "All" overlaying p50/p75/p90/p99 (w5/m56, p75 since w2/101); aggregate request count |
 | Logs tab (shared) | Same six preset buttons | Same shared dropdown component; Logs keeps its own 1 h default (bex-api's default span) |
 
 ## Accepted drift (recorded, not built)
@@ -43,7 +43,7 @@ The three recorded drifts on the percentile + range controls were closed after a
 
 | Was drift | Now |
 | --- | --- |
-| Percentile "All" overlay | ✅ The metrics read returns several quantiles in one call — REST repeats `?quantile=`, GraphQL sends several `parameters[].quantile`, MCP takes `quantiles[]`; each series is tagged with its `quantile` label (GraphQL also echoes `parameters { quantile }`). The card's "All" option overlays p50/p90/p99, named in the chart's tooltip (a legend until w2/089). Single-quantile reads are byte-identical. |
+| Percentile "All" overlay | ✅ The metrics read returns several quantiles in one call — REST repeats `?quantile=`, GraphQL sends several `parameters[].quantile`, MCP takes `quantiles[]`; each series is tagged with its `quantile` label (GraphQL also echoes `parameters { quantile }`). The card's "All" option overlays p50/p75/p90/p99 (p75 since w2/101), named in the chart's tooltip (a legend until w2/089). Single-quantile reads are byte-identical. |
 | "Last 30 days" range | ✅ Added as a relative preset on the shared range dropdown, **ungated** (Render plan-gates it). 30 days = `BEX_MAX_QUERY_HOURS`' default, the effective ceiling. |
 | "Custom" range | ✅ A "Custom…" dropdown option opens an absolute start/end picker (Metrics + Logs, via the shared control), bounded client-side by `MAX_CUSTOM_RANGE_HOURS` (30 days) and honestly by the backend's over-window 400 beyond it. Custom windows are URL-backed on the Logs tab. |
 
@@ -328,7 +328,7 @@ Read without sign-in from Render's public dashboard bundle on 2026-12-09, the bu
 - **Database page.** Its line charts (`Gr`) draw no legend, and its bar charts (`ri`: Transaction Volume, Lock-Delayed Queries and Disk Operations) draw one. Active Connections, Replication Lag, Table Scans, Transaction Exhaustion and Transaction Volume pass `BASE[0]`. Disk Activity, Disk Operations and Network Activity pass `BLUE[3]` for a `CUSTOM` value holding `READ` and `YELLOW[3]` otherwise. CPU and Disk Usage pass nothing and name nothing, so their key is `series-<index>`. Memory's working set is keyed "Working set" and Lock-Delayed Queries' count "Queries delayed", the names the page gives them.
 - **Key Value page.** It passes no hue, and every chart is a line chart. Memory's working set is keyed "Working set", CPU's line by its place, Active Connections' by its `INSTANCE`, and Disk Activity's "Read throughput" and "Write throughput", which hash to the same hue, so its read and write lines are one color. A service's Disk tab keys its Disk Usage by `INSTANCE`.
 - **bex.** `chart-layout.ts` holds the fixed hues as theme tokens in `style.css`: `--series-base-1` to `-4` (`BASE[0]` to `[3]`), the shades of each status class that `cn` can pick (`--series-1xx-1` … `--series-5xx-5`), and `--series-read` and `--series-write` (`BLUE[3]`, `YELLOW[3]`). `percentileHue` and `statusCodeHue` are the service page's two `getSeriesColor`s, applied by `NetworkMetricsCard` to Response Times and Total Requests. On a Postgres's, a Key Value's and a service disk's panel (`DatastoreMetricsPanel`), each chart takes the hue Render's page for that resource gives it, or `seriesHue` of Render's key where the page gives none. bex draws a line per instance where Render draws one series, so an HA database's or a replica's lines share their chart's fixed hue, and the tooltip names each. Line charts draw no legend there. Transaction Volume and Disk Operations are now stacked bars, as Render's are, and keep their legend with Lock-Delayed Queries.
-- **Where bex still differs.** Render's "All" percentiles read p75 as well as p50, p90 and p99; bex reads three ([w2/101](../../.pm/w2/101.md)). Until w2/100 a bar chart with one series drew no legend in bex ([§ Bar chart legends](#bar-chart-legends-w2100-2026-12-09)).
+- **Where bex still differs.** Until w2/101 bex's "All" percentiles read p50, p90 and p99 where Render's read p75 too ([§ All percentiles](#all-percentiles-w2101-2026-12-09)). Until w2/100 a bar chart with one series drew no legend in bex ([§ Bar chart legends](#bar-chart-legends-w2100-2026-12-09)).
 
 Tests: `components/__tests__/series-hue.test.ts` pins each fixed hue in both themes against Render's palettes and hash. `network-metrics-card.test.tsx` pins p99's hue alone and among All, and a 2xx, 4xx and 5xx bar's class and its legend. `datastore-metrics-panel.test.tsx` pins, for a database, a Key Value and a service disk, which charts are lines with no legend and which are bars with one, and each chart's hues.
 
@@ -341,6 +341,15 @@ Read without sign-in from Render's public dashboard bundle on 2026-12-09 (`src-v
 - **Where bex still differs.** Render's legend lists the top of the stack first (`[...data].reverse()`) and shows 25 entries before a "+N more" link; bex lists the bottom first and every entry. On a service's Total Requests grouped by status code, Render's legend names the bare code ("503") while its tooltip reads "503 Service Unavailable"; bex reads the reason phrase in both. Render names Disk Operations' series "Read operations" and "Write operations", and Disk Activity's and Network Activity's "Read throughput" and "Write throughput"; bex names all three "Read" and "Write". Render's Lock-Delayed Queries stacks a second series, "Total time delayed (s)" (`DATABASE_SLOW_LOCK_TOTAL_SECONDS`), which bex does not read.
 
 Tests: `components/__tests__/svg-line-chart.test.tsx` pins the legend's dots and names for one series, several, and an unnamed one. `network-metrics-card.test.tsx` pins "Total requests" in the legend, in the bar's hue, and in the tooltip. `datastore-metrics-panel.test.tsx` pins Transaction Volume's and Lock-Delayed Queries' names for one instance, in English and Chinese, and by instance for several, with no legend under the line charts. `project-metrics-view.test.tsx` pins one resource's legend and no legend under its line chart. All four fail with the two-series gate restored.
+
+## All percentiles (w2/101, 2026-12-09)
+
+Read without sign-in from Render's public dashboard bundle on 2026-12-09: `metrics-B-TfDuZk.js` (its import map's stand-in for `metrics-nvF-N9iM.js`; `metrics-BA0vEV3n.js`, which w2/096 cited, reads the same quantiles) and `ServiceMetrics-Zs_jeyzi.js`.
+
+- **Render.** For `HTTP_LATENCY` with a percentile picked, the query's `parameters` are that one quantile; with All, `[{quantile: .99}, {quantile: .9}, {quantile: .75}, {quantile: .5}]`. The service page names a series `p` and its quantile's two decimals (p99, p90, p75, p50) and colors them `BASE[0]` to `BASE[3]`. w5/m56's live walk (2026-07) drew three lines, so Render has read p75 in All since.
+- **bex.** `NetworkMetricsCard`'s All reads every option its Percentile menu offers, p50, p75, p90 and p99, in one query, and draws each in Render's hue (`percentileHue`). bex-api answers the quantiles in ascending order. The mobile app has no latency chart.
+
+Tests: `network-metrics-card.test.tsx` pins the four quantiles All reads, the four names in the tooltip, and the four hues. The read and the hues fail with three quantiles.
 
 ## Outbound Bandwidth by traffic type (w6/m868, 2026-12-09)
 

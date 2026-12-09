@@ -285,7 +285,8 @@ describe("NetworkMetricsCard", () => {
     );
   });
 
-  it("reads all quantiles at once when the Percentile 'All' option is picked (w5/m56)", async () => {
+  // w2/101: Render's All reads p99, p90, p75 and p50 (`metrics-*.js`).
+  it("reads all four quantiles at once when the Percentile 'All' option is picked (w5/m56)", async () => {
     const user = userEvent.setup();
     mockUseMetrics.mockReturnValue(emptyResult());
 
@@ -296,7 +297,7 @@ describe("NetworkMetricsCard", () => {
     expect(mockUseMetrics).toHaveBeenCalledWith(
       "beancount-cms",
       "http_latency",
-      expect.objectContaining({ quantiles: [0.5, 0.9, 0.99] }),
+      expect.objectContaining({ quantiles: [0.5, 0.75, 0.9, 0.99] }),
     );
     // In All mode the single-quantile arg is not sent (the overlay path).
     expect(latestOptions("http_latency")).not.toHaveProperty("quantile");
@@ -304,12 +305,12 @@ describe("NetworkMetricsCard", () => {
 
   // w2/089: named in the tooltip, as Render's line charts name a series; no
   // legend under the chart.
-  it("names each overlaid latency line p50/p90/p99 in 'All' mode (w5/m56)", async () => {
+  it("names each overlaid latency line p50/p75/p90/p99 in 'All' mode (w5/m56)", async () => {
     const user = userEvent.setup();
     mockUseMetrics.mockImplementation((_resource, metric) => {
       if (metric === "http_latency") {
         return {
-          series: [0.5, 0.9, 0.99].map((q) => ({
+          series: [0.5, 0.75, 0.9, 0.99].map((q) => ({
             unit: "seconds",
             labels: { quantile: String(q) },
             points: [{ timestamp: "2026-07-06T09:00:00Z", value: q }],
@@ -332,7 +333,7 @@ describe("NetworkMetricsCard", () => {
     expect(screen.queryByText("p50")).toBeNull();
     const latency = screen.getByRole("img", { name: /^Line chart/ });
     fireEvent.keyDown(latency, { key: "ArrowRight" });
-    for (const label of ["p50", "p90", "p99"]) {
+    for (const label of ["p50", "p75", "p90", "p99"]) {
       expect(screen.getByText(label)).toBeVisible();
     }
   });
@@ -380,6 +381,7 @@ describe("NetworkMetricsCard", () => {
     await user.click(screen.getByRole("option", { name: "All" }));
     expect(strokes()).toEqual([
       "var(--series-base-4)", // p50
+      "var(--series-base-3)", // p75
       "var(--series-base-2)", // p90
       ...p99,
     ]);

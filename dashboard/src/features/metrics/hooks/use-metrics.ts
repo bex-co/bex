@@ -26,7 +26,7 @@ export interface UseMetricsOptions {
    * Several http_latency percentiles to read together — the percentile "All"
    * overlay (w5/m56). When non-empty, takes precedence over `quantile`: bex-api
    * returns one series per quantile, each tagged with a `quantile` label so the
-   * chart can name the overlaid p50/p90/p99 lines.
+   * chart can name the overlaid p50/p75/p90/p99 lines.
    */
   quantiles?: number[];
   /**

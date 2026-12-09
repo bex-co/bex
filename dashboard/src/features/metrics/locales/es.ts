@@ -236,7 +236,7 @@ const esMetrics: Record<string, TranslationEntry> = {
   "metrics.percentileAll": {
     message: "Todos",
     description:
-      "Percentile dropdown option that overlays p50/p90/p99 on one chart",
+      "Percentile dropdown option that overlays p50/p75/p90/p99 on one chart",
   },
   "metrics.requestsCount_one": {
     message: "{formatted} solicitud",

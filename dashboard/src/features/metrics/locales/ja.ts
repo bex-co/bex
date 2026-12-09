@@ -206,7 +206,7 @@ const jaMetrics: Record<string, TranslationEntry> = {
   "metrics.percentileAll": {
     message: "すべて",
     description:
-      "Percentile dropdown option that overlays p50/p90/p99 on one chart",
+      "Percentile dropdown option that overlays p50/p75/p90/p99 on one chart",
   },
   "metrics.requestsCount_other": {
     message: "{formatted} 件のリクエスト",

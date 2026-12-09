@@ -80,9 +80,9 @@ interface NetworkMetricsCardProps {
 const GROUP_BY_ALL = "all";
 
 // Render's Percentile options on Response Times (captured live 2026-07-17,
-// w5/m42), plus its "All" overlay (w5/m56): bex-api now serves multi-quantile
-// reads, so "All" fetches p50/p90/p99 in one query and overlays them. p50/p90/
-// p99 are quantile notation, not English words — no translation needed.
+// w5/m42), plus its "All" overlay (w5/m56): bex-api serves multi-quantile
+// reads, so "All" fetches every option in one query and overlays them. p50/
+// p75/p90/p99 are quantile notation, not English words — no translation needed.
 const PERCENTILES = [
   { value: "0.5", label: "p50" },
   { value: "0.75", label: "p75" },
@@ -94,9 +94,10 @@ const DEFAULT_QUANTILE = 0.9; // Render defaults to p90
 // buttons share the row.
 const FILTER_CLASS =
   "max-w-72 min-w-32 max-sm:min-w-0 max-sm:flex-1 max-[24rem]:basis-full";
-// The percentile "All" overlay reads these three at once (Render's p50/p90/p99).
+// The percentile "All" overlay reads every option at once, as Render's reads
+// p99, p90, p75 and p50 (`metrics-*.js`, re-read 2026-12-09, w2/101).
 const PERCENTILE_ALL = "all";
-const ALL_QUANTILES = [0.5, 0.9, 0.99];
+const ALL_QUANTILES = PERCENTILES.map((p) => Number(p.value));
 
 // The Status Code filter offers the class presets plus the codes the App has
 // actually returned (discovered via metricsFilters).
@@ -253,7 +254,7 @@ export function NetworkMetricsCard({
     [requests.series],
   );
   const latencySeries = useMemo<LineSeriesInput[]>(() => {
-    // "All": one line per quantile, named by its `quantile` label (p50/p90/p99).
+    // "All": one line per quantile, named by its `quantile` label (p50 … p99).
     // A percentile takes Render's hue for it in either mode (w2/096).
     const hue = (quantile: string | undefined) =>
       percentileHue(Number(quantile)) ?? seriesHue(percentileLabel(quantile));
