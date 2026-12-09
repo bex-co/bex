@@ -587,6 +587,18 @@ func TestEnvGroupLinkAndUnlinkDeployModesRequireDeploysRun(t *testing.T) {
 					mcpArgs["deployMode"] = mode
 					gqlMode = ", deployMode: " + mode
 				}
+				if srvID == h.imgSrvID && mode == "BUILD_AND_DEPLOY" {
+					const invalid = "ENV_GROUP_DEPLOY_MODE_INVALID"
+					res := mcpCall(t, h.srv, linkWithDeploy, "link_env_group", mcpArgs)
+					if !res.IsError || !strings.Contains(mcpText(res), invalid) {
+						t.Errorf("MCP accepted an image rebuild: %q", mcpText(res))
+					}
+					out := graphqlDo(t, h.srv, linkWithDeploy, `mutation { linkEnvGroup(id: "`+gid+`", serviceId: "`+srvID+`"`+gqlMode+`) { deployId } }`)
+					if graphqlCode(out) != invalid {
+						t.Errorf("GraphQL accepted an image rebuild: %v", out)
+					}
+					continue
+				}
 				res := mcpCall(t, h.srv, linkNoDeploy, "link_env_group", mcpArgs)
 				if !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) || !strings.Contains(mcpText(res), "Trigger and cancel deploys") {
 					t.Errorf("MCP link_env_group(%s, %q) = isError=%v %q, want %s", srvID, mode, res.IsError, mcpText(res), core.KeyPermissionDeniedCode)
