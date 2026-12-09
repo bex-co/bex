@@ -166,6 +166,15 @@ type CloneSecreter interface {
 	EnsureCloneSecret(ctx context.Context, namespace, appName, workspaceID, repo string, repoID int64) (string, error)
 }
 
+// CloneTokenMintedAtAnnotation marks when the current clone credential was minted.
+const CloneTokenMintedAtAnnotation = "app.bex.co/clone-token-minted-at"
+
+const cloneTokenRefreshAge = 45 * time.Minute
+
+type cloneSecretRefresher interface {
+	RefreshCloneSecret(ctx context.Context, secret *corev1.Secret, workspaceID, repo string) error
+}
+
 // DeployNotification is what DeployNotifier fans out — the closed deploy's
 // identity and outcome, plus the App's per-service notification override
 // (NotifyOnFail: w4/m21, docs/render-artifacts/notify-on-fail.md —
@@ -604,6 +613,54 @@ func indexManagedApps(items []appv1alpha1.App) map[string]*appv1alpha1.App {
 	return byID
 }
 
+// refreshOpenDeployCloneSecret refreshes only a credential already serving
+// this App's current repository. An old deploy of a different source cannot
+// repoint the shared per-App Secret.
+func (r *Reconciler) refreshOpenDeployCloneSecret(ctx context.Context, d DesiredApp, app *appv1alpha1.App, open []Deploy, now time.Time) {
+	refresher, ok := r.CloneSecrets.(cloneSecretRefresher)
+	if !ok || d.Repo == "" || d.Repo != app.Spec.Repo || d.TenantID != app.Labels[LabelTenant] || app.Spec.BuildSource != nil ||
+		app.Spec.CloneSecret != appv1alpha1.CloneSecretName(app.Name) {
+		return
+	}
+	var oldest time.Time
+	for _, deploy := range open {
+		if deploy.Deferred || deploy.AwaitingBuild || deploy.Repo != d.Repo {
+			continue
+		}
+		switch deploy.Status {
+		case DeployCreated, DeployQueued, DeployBuildInProgress:
+			if oldest.IsZero() || deploy.CreatedAt.Before(oldest) {
+				oldest = deploy.CreatedAt
+			}
+		}
+	}
+	if oldest.IsZero() {
+		return
+	}
+	var secret corev1.Secret
+	if err := r.Client.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: app.Spec.CloneSecret}, &secret); err != nil {
+		if !apierrors.IsNotFound(err) {
+			log.Printf("controlplane: read clone credential for App %s: %v", app.Name, err)
+		}
+		return
+	}
+	if len(secret.Data["token"]) == 0 || secret.Labels[appv1alpha1.LabelApp] != app.Name ||
+		secret.Labels["app.kubernetes.io/managed-by"] != "bex-api" ||
+		secret.Labels[appv1alpha1.LabelProtectedFromTenantMount] != appv1alpha1.ProtectedFromTenantMount {
+		return
+	}
+	minted, err := time.Parse(time.RFC3339, secret.Annotations[CloneTokenMintedAtAnnotation])
+	if err != nil {
+		minted = oldest
+	}
+	if now.Sub(minted) < cloneTokenRefreshAge {
+		return
+	}
+	if err := refresher.RefreshCloneSecret(ctx, &secret, d.TenantID, d.Repo); err != nil && !apierrors.IsConflict(err) && !apierrors.IsNotFound(err) {
+		log.Printf("controlplane: refresh clone credential for App %s: %v", app.Name, err)
+	}
+}
+
 // recordObservations writes back what this pass observed about one app: its
 // open deploy's completion, its debounced service state, and its autoscaling
 // facts.
@@ -1001,6 +1058,7 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 				continue
 			}
 		}
+		r.refreshOpenDeployCloneSecret(ctx, d, cur, open, specReadAt)
 		r.recordObservations(ctx, d, cur, open)
 	}
 	// Rows deleted from Postgres → delete their projected CR. The List above is

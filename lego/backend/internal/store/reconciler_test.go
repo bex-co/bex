@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -2576,6 +2577,94 @@ type cloneSecretCall struct {
 func (f *fakeCloneSecreter) EnsureCloneSecret(_ context.Context, namespace, appName, workspaceID, repo string, repoID int64) (string, error) {
 	f.calls = append(f.calls, cloneSecretCall{namespace, appName, workspaceID, repo, repoID})
 	return appName + "-clone", nil
+}
+
+type fakeCloneRefresher struct {
+	fakeCloneSecreter
+	client.Client
+	now       time.Time
+	refreshes int
+	err       error
+}
+
+func (f *fakeCloneRefresher) RefreshCloneSecret(ctx context.Context, secret *corev1.Secret, _, _ string) error {
+	f.refreshes++
+	if f.err != nil {
+		return f.err
+	}
+	secret.Data["token"] = []byte("refreshed")
+	metav1.SetMetaDataAnnotation(&secret.ObjectMeta, CloneTokenMintedAtAnnotation, f.now.Format(time.RFC3339))
+	return f.Update(ctx, secret)
+}
+
+func TestReconcilerRefreshesOnlyAgedCloneCredentialsForOpenRepoDeploys(t *testing.T) {
+	now := time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)
+	const repo = "https://github.com/bex-co/private-build-fixture"
+	for _, tc := range []struct {
+		name, status                                 string
+		age                                          time.Duration
+		legacy, public, otherRepo, fail, wantRefresh bool
+	}{
+		{name: "fresh", status: DeployQueued, age: 30 * time.Minute},
+		{name: "created", status: DeployCreated, age: 45 * time.Minute, wantRefresh: true},
+		{name: "queued legacy", status: DeployQueued, age: 50 * time.Minute, legacy: true, wantRefresh: true},
+		{name: "building", status: DeployBuildInProgress, age: time.Hour, wantRefresh: true},
+		{name: "finished", status: DeployLive, age: time.Hour},
+		{name: "image", status: DeployCreated, age: time.Hour, otherRepo: true},
+		{name: "anonymous", status: DeployQueued, age: time.Hour, public: true},
+		{name: "provider error", status: DeployQueued, age: time.Hour, fail: true, wantRefresh: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			rec, _, cl := newTestReconciler(t)
+			refresher := &fakeCloneRefresher{Client: cl, now: now}
+			if tc.fail {
+				refresher.err = errors.New("provider temporarily unavailable")
+			}
+			rec.CloneSecrets = refresher
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "web", Labels: map[string]string{LabelTenant: "tea-fixture"}},
+				Spec:       appv1alpha1.AppSpec{Repo: repo, CloneSecret: "web-clone"},
+			}
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Namespace: app.Namespace, Name: app.Spec.CloneSecret, Labels: map[string]string{
+					"app.kubernetes.io/managed-by": "bex-api", appv1alpha1.LabelApp: app.Name,
+					appv1alpha1.LabelProtectedFromTenantMount: appv1alpha1.ProtectedFromTenantMount,
+				}},
+				Data: map[string][]byte{"token": []byte("old")},
+			}
+			if tc.public {
+				delete(secret.Data, "token")
+			}
+			if !tc.legacy {
+				metav1.SetMetaDataAnnotation(&secret.ObjectMeta, CloneTokenMintedAtAnnotation, now.Add(-tc.age).Format(time.RFC3339))
+			}
+			if err := cl.Create(ctx, secret); err != nil {
+				t.Fatal(err)
+			}
+			d := DesiredApp{App: App{TenantID: "tea-fixture", Repo: repo}}
+			deploy := Deploy{Repo: repo, Status: tc.status, CreatedAt: now.Add(-tc.age)}
+			if tc.otherRepo {
+				deploy.Repo = ""
+			}
+			rec.refreshOpenDeployCloneSecret(ctx, d, app, []Deploy{deploy}, now)
+			if (refresher.refreshes == 1) != tc.wantRefresh {
+				t.Fatalf("refresh calls = %d, expected refresh %v", refresher.refreshes, tc.wantRefresh)
+			}
+			if tc.wantRefresh && !tc.fail {
+				if err := cl.Get(ctx, client.ObjectKeyFromObject(secret), secret); err != nil {
+					t.Fatal(err)
+				}
+				if secret.Annotations[CloneTokenMintedAtAnnotation] != now.Format(time.RFC3339) {
+					t.Fatal("successful rotation left the old timestamp")
+				}
+				rec.refreshOpenDeployCloneSecret(ctx, d, app, []Deploy{deploy}, now.Add(time.Minute))
+				if refresher.refreshes != 1 {
+					t.Fatal("a subsequent pass rotated the fresh credential again")
+				}
+			}
+		})
+	}
 }
 
 func TestProjectAppCallsCloneSecreterForRepoApp(t *testing.T) {

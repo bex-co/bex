@@ -20,7 +20,7 @@
 
 ## Inbox
 
-- [ ] [013](013.md) — Refresh a private-repo build's GitHub clone token before its 1-hour expiry while a deploy stays open (~1h) ← from diagnosing a failed Vite SSR build in the first-party `bex` workspace (2026-11-23), filed by `/pmx them to w33`, item 2
+- [x] [013](done/013.md) — Refresh a private-repo build's GitHub clone token before its 1-hour expiry while a deploy stays open (~1h) ← from diagnosing a failed Vite SSR build in the first-party `bex` workspace (2026-11-23), filed by `/pmx them to w33`, item 2
 - [ ] [014](014.md) — Prefer the 16 GB build node (`bex-tenant-lg`) for build pods and bound memory-pressure eviction retries (~1h) ← from diagnosing a failed Vite SSR build in the first-party `bex` workspace (2026-11-23), filed by `/pmx them to w33`, item 3a (pure code; burst node-type swap deferred per ADR053 `cx43` stock)
 - [ ] [015](015.md) — Env-group link and unlink take only the deploy modes Render's dashboard offers each service, and a group save never rebuilds a service that can't build (~45m) ← promotes w31/394 via `/pm-brainstorm one aspect of render parity to w33` (2026-12-06, item 2), filed by `/pmx` 2026-12-06; refusing an unoffered mode is the proposal's recommendation, not a user decision
 - [ ] [016](016.md) — Saving a Blueprint-declared variable with the value it already has changes nothing stored, so the next plan stays `no_changes` (~35m) ← promotes w31/408 via `/pm-brainstorm one aspect of render parity to w33` (2026-12-06, item 3), filed by `/pmx` 2026-12-06

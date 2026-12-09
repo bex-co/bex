@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -92,6 +93,39 @@ func ghService(gh CloneTokenSource, apps ...*appv1alpha1.App) (*Service, client.
 	}
 	cl := fakeClient(objs...)
 	return &Service{Base: &core.Base{Client: cl, Namespace: "default"}, GitHub: gh}, cl
+}
+
+func TestCloneSecretRefreshDoesNotReplaceANewerCredential(t *testing.T) {
+	ctx := context.Background()
+	source := &fakeCloneTokens{token: "first", ok: true}
+	svc, cl := ghService(source)
+	at := time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)
+	svc.Clock = func() time.Time { return at }
+	repo := "https://github.com/bex-co/private-build-fixture"
+	bridge := svc.ReconcilerCloneSecreter()
+	name, err := bridge.EnsureCloneSecret(ctx, "default", "web", "tea-fixture", repo, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var observed corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: name}, &observed); err != nil {
+		t.Fatal(err)
+	}
+	if observed.Annotations[store.CloneTokenMintedAtAnnotation] != at.Format(time.RFC3339) {
+		t.Fatal("the new token has no mint timestamp")
+	}
+	at = at.Add(time.Hour)
+	source.token = "newer"
+	if _, err := bridge.EnsureCloneSecret(ctx, "default", "web", "tea-fixture", repo, 0); err != nil {
+		t.Fatal(err)
+	}
+	source.token = "stale-refresh"
+	if err := bridge.RefreshCloneSecret(ctx, &observed, "tea-fixture", repo); !apierrors.IsConflict(err) {
+		t.Fatalf("stale refresh = %v, want conflict", err)
+	}
+	if got, _ := cloneSecretValue(t, cl, name); got != "newer" {
+		t.Fatal("stale refresh replaced the newer clone credential")
+	}
 }
 
 func cloneSecretValue(t *testing.T, cl client.Client, name string) (string, bool) {

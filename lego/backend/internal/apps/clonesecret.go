@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"fmt"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/github"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -116,15 +118,24 @@ func (s *Service) writeCloneSecret(ctx context.Context, namespace, name, app, to
 		// wired by the operator and never through the validated spec fields.
 		sec.Labels[appv1alpha1.LabelProtectedFromTenantMount] = appv1alpha1.ProtectedFromTenantMount
 		sec.Type = corev1.SecretTypeOpaque
-		// A grant that came back drops the earlier verdict with the token.
-		delete(sec.Data, appv1alpha1.CloneSecretAccessKey)
-		sec.StringData = map[string]string{"token": token}
-		if access != "" {
-			sec.StringData[appv1alpha1.CloneSecretAccessKey] = access
-		}
+		s.setCloneCredential(sec, token, access)
 		return nil
 	})
 	return err
+}
+
+func (s *Service) setCloneCredential(sec *corev1.Secret, token, access string) {
+	// Clearing Data also handles clients that keep StringData separate.
+	delete(sec.Data, appv1alpha1.CloneSecretAccessKey)
+	sec.StringData = map[string]string{"token": token}
+	if access != "" {
+		sec.StringData[appv1alpha1.CloneSecretAccessKey] = access
+	}
+	if token == "" {
+		delete(sec.Annotations, store.CloneTokenMintedAtAnnotation)
+	} else {
+		metav1.SetMetaDataAnnotation(&sec.ObjectMeta, store.CloneTokenMintedAtAnnotation, s.Now().UTC().Format(time.RFC3339))
+	}
 }
 
 // deleteCloneSecret removes an App's clone Secret on service delete. Best-effort:
@@ -211,6 +222,25 @@ type reconcilerBridge struct{ svc *Service }
 
 func (b reconcilerBridge) EnsureCloneSecret(ctx context.Context, namespace, appName, workspaceID, repo string, repoID int64) (string, error) {
 	return b.svc.mintCloneSecret(ctx, namespace, appName, workspaceID, repo, repoID)
+}
+
+// RefreshCloneSecret rotates an existing clone credential in place. Update
+// uses the observed resourceVersion, so a newer deploy's write or deletion
+// wins over a refresh that was waiting for GitHub.
+func (b reconcilerBridge) RefreshCloneSecret(ctx context.Context, secret *corev1.Secret, workspaceID, repo string) error {
+	if b.svc.GitHub == nil {
+		return nil
+	}
+	grant, err := b.svc.GitHub.CloneToken(ctx, workspaceID, repo)
+	if err != nil {
+		return err
+	}
+	token, access := grant.Token, ""
+	if !grant.Granted {
+		token, access = "", appv1alpha1.CloneAccessLost
+	}
+	b.svc.setCloneCredential(secret, token, access)
+	return b.svc.Client.Update(ctx, secret)
 }
 
 // EnsureAppCloneSecret is the rollout.CloneCredential side: the mint a write
