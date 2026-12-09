@@ -97,7 +97,7 @@ func (s *Service) listAccountAPIKeys(ctx context.Context) ([]accountAPIKey, erro
 			continue
 		}
 		if !workspace.checked {
-			_, err := s.AuthorizeWorkspace(ctx, relOwnKeys, owner)
+			_, err := s.AuthorizeWorkspaceAs(ctx, "apikeys.ListAccountAPIKeys", relOwnKeys, owner)
 			if err != nil && !errors.Is(err, core.ErrForbidden) && !errors.Is(err, core.ErrNotFound) {
 				return nil, err
 			}
