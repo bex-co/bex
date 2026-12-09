@@ -1,12 +1,12 @@
 # w1 · m878 — Use tooltip feedback for Render-equivalent copy controls
 
-**Worker:** worker1 **Goal:** Give members consistent clipboard feedback on hosting dashboard surfaces with a verified Render counterpart. **Status:** todo
+**Worker:** worker1 **Goal:** Give members consistent clipboard feedback on hosting dashboard surfaces with a verified Render counterpart. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [`t001`](t001.md) | Map every copy control to its reference | 1h | — |
+| [`t001`](done/t001.md) | Map every copy control to its reference — **DONE** | 1h | — |
 | [`t002`](t002.md) | Prepare the shared copy tooltip for multiple surfaces | 45m | `t001` |
 | [`t003`](t003.md) | Migrate verified service, deploy, and log controls | 1h | `t002` |
 | [`t004`](t004.md) | Migrate verified connection, webhook, and workspace controls | 1h | `t002` |
@@ -19,6 +19,8 @@
 ## Definition of done
 
 Every current bex copy control has a documented counterpart or a reason why there is no equivalent. Each verified counterpart copies the expected value and shows confirmation in the tooltip with the reference timing. The tests cover interaction, clipboard failure, permissions where applicable, and compact layouts.
+
+The [copy inventory](copy-inventory.md) records the reference and implementation scope for each surface.
 
 ## Source + Goal linkage
 
