@@ -23,7 +23,7 @@ This skill explains **worker** services on bex: processes that **consume jobs fr
 ## When to Use
 
 - Designing or debugging **queue-backed workers** (Celery, Sidekiq, BullMQ, Asynq, etc.)
-- Choosing between a **worker**, **Cron Job**, or **Workflow** for background work
+- Choosing between a **worker** and a **Cron Job** for background work
 - Configuring **bex Key Value** as a **broker** (not a cache) with correct **eviction policy**
 - Implementing **graceful shutdown** so in-flight jobs are not lost on deploy
 
@@ -31,7 +31,7 @@ Per-framework setup and signal-handling detail: `references/queue-framework-setu
 
 Before deploying, restarting, or changing shutdown behavior, read `references/deployments.md`.
 Before configuring or troubleshooting a worker's outbound private-network connection, read `references/private-networking.md`.
-When choosing between a worker, cron job, and Workflow, read `references/service-types.md`.
+When choosing between a worker and a cron job, read `references/service-types.md`.
 
 ## How Workers Work
 
@@ -58,14 +58,14 @@ When choosing between a worker, cron job, and Workflow, read `references/service
 
 See `references/queue-framework-setup.md` for minimal app + YAML examples.
 
-## Worker vs Cron vs Workflow
+## Worker vs Cron
 
 | Need | Use | Why |
 |------|-----|-----|
 | Always-on queue consumer | **Background Worker** | Polls continuously; long-lived process |
 | Periodic scheduled task | **Cron Job** | Runs on a schedule, **exits**; **12h max** per run |
-| Distributed parallel compute | **Workflow** | Each run gets its own instance; fan-out patterns |
-| High-volume or bursty jobs | **Workflow** | Scales per run without a continuously running worker instance |
+| Distributed parallel compute | **Background Worker** | Several instances consume one queue in parallel; fan-out patterns |
+| High-volume or bursty jobs | **Background Worker** | Autoscale the instances on CPU or memory (Pro workspace or higher); bex does not offer Render Workflows |
 
 ## Graceful Shutdown
 

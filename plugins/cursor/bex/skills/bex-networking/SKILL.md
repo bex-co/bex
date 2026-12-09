@@ -34,7 +34,7 @@ Before designing, configuring, or troubleshooting private connectivity, read `re
 - If the service types or traffic direction are unclear, establish which service initiates the connection and which service receives it before proposing an address.
 - Private-network peers must be in the same workspace and region. Use the destination's address from **Connect > Internal** in the Dashboard.
 - Construct a complete URL when the client expects one, such as `http://[internal-hostname]:[port]/path`; a bare hostname does not supply the protocol.
-- Web services and private services can receive private traffic. Background workers, cron jobs, and workflow runs can initiate outbound private connections but have no internal hostname and cannot receive them.
+- Web services and private services can receive private traffic. Background workers and cron jobs can initiate outbound private connections but have no internal hostname and cannot receive them.
 - In a gateway pattern, a public web service calls a private service over the private network; the private service does not need a public endpoint.
 
 ## Service Discovery

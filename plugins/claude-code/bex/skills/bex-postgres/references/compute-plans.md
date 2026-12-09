@@ -8,7 +8,6 @@ Compute plans differ by service type:
 - Web services, private services, background workers, and cron jobs use CPU-and-memory plan IDs such as `0.5c-512mb` and `1c-2g`.
 - bex Postgres has its own plan catalog and connection limits.
 - bex Key Value uses memory-based plan IDs such as `256mb` and `1g`.
-- Workflow tasks select a compute plan in application code; a Workflow service does not set a Blueprint `plan`.
 - Static sites do not have compute plans.
 
 Legacy plan names such as `starter`, `standard`, and `pro` remain valid in bex tooling, including Blueprints and API requests. For new configuration, prefer the current plan ID when the selected configuration surface accepts it. Before passing a plan to an API, MCP tool, or CLI command, inspect that operation's current schema or help and use one of its accepted values; the compute-plan reference describes the product catalog, not every tool version's input contract. Do not rename an existing legacy plan merely for consistency unless the user asks for that change.

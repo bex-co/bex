@@ -25,7 +25,7 @@ When a service has or might need an attached disk, read `references/persistent-d
 - Setting or changing **instance count** (Dashboard, CLI, API, or Blueprint)
 - Configuring **autoscaling** (min/max, CPU and memory targets)
 - Choosing **vertical** (plan) vs **horizontal** (more instances) scaling
-- Understanding **constraints** (disks, static sites, cron/workflows, 100-instance cap)
+- Understanding **constraints** (disks, static sites, cron jobs, 100-instance cap)
 - **Cost** implications of running more or larger instances
 - **Blueprint** fields: `numInstances`, `scaling`, `plan`
 
@@ -59,7 +59,7 @@ bex computes a candidate instance count from utilization vs target:
 | **Per service** | **Maximum 100** instances |
 | **Persistent disk** | **Cannot** scale to multiple instances—disk-attached services stay **single-instance** |
 | **Static sites** | **Not** scalable (served by CDN) |
-| **Cron jobs & Workflows** | Scaling model **does not apply** (different execution model) |
+| **Cron jobs** | Scaling model **does not apply** (different execution model) |
 
 ## Scale-Down Behavior
 

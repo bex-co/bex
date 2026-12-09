@@ -53,6 +53,15 @@ var sessionWorkspace = regexp.MustCompile(`\b(get_)?select(ed)?_workspace\b`)
 // BEX_API_KEY, as RENDER_API_KEY is for Render (w7/m426).
 var tokenExchange = regexp.MustCompile(`oauth2/token|client_credentials|grant_type|access_token|BEX_KEY_(ID|SECRET)|BEX_ACCESS_TOKEN`)
 
+// renderWorkflow matches text that offers a Render Workflow: the type bolded
+// as a choice, its skill or documentation, its own nouns (a Workflow service,
+// task, run, deploy or invocation), or a workflow named beside cron jobs and
+// workers as another way to run code. A workflow that is a procedure ("the
+// documentation-retrieval workflow", "## Debugging Workflow") is not one.
+var renderWorkflow = regexp.MustCompile(`(?i)\*\*workflows?:?\*\*|bex-workflows|render\.com/docs/workflows|` +
+	`\bworkflows?[ -](services?|tasks?|runs?|deploy(ment)?s?|invocations?)\b|` +
+	`\b(cron|workers?)\b[^.\n]{0,40}\bworkflows?\b|\bworkflows?\b[^.\n]{0,40}\b(cron|workers?)\b|\bin a workflow\b`)
+
 // skillWord matches a bex-* word. It names a skill unless it is part of a
 // longer word, path or file name (install-bex-cli.sh, bex-co/bex,
 // references/bex-access.md, a "bex-sandbox-" prefix).
@@ -136,6 +145,11 @@ func TestPackOperatesBexOnly(t *testing.T) {
 			if m := tokenExchange.FindString(line); m != "" {
 				t.Errorf("%s:%d: token-exchange step %q; an API key is sent as the bearer", rel, n+1, m)
 			}
+			// Render Workflows are a bex non-goal: the pack names them only
+			// to say bex does not offer them (w4/799, w4/803).
+			if m := renderWorkflow.FindString(strings.ReplaceAll(line, "bex does not offer Render Workflows", "")); m != "" {
+				t.Errorf("%s:%d: %q offers a Render Workflow", rel, n+1, m)
+			}
 			// packgen renames every render-* skill a skill names, including
 			// the skills it drops (w4/799).
 			for _, name := range namedSkills(line) {
@@ -178,22 +192,31 @@ func TestPackOperatesBexOnly(t *testing.T) {
 	}
 }
 
-// w4/799: Render Workflows are a bex non-goal. These skills, whose upstream
-// text sent an agent to them, name them only to say bex does not offer them;
-// the shared blocks' "workflow" is the documentation-retrieval steps.
-func TestSkillsOfferNoWorkflows(t *testing.T) {
-	shared := regexp.MustCompile(`(?s)<!-- shared:[a-z-]+ -->.*?<!-- /shared:[a-z-]+ -->`)
-	workflow := regexp.MustCompile(`(?i)\bworkflows?\b`)
-	for _, skill := range []string{"bex-cron-jobs", "bex-sandboxes"} {
-		data, err := pack.ReadFile("pack/skills/" + skill + "/SKILL.md")
-		if err != nil {
-			t.Fatal(err)
+func TestRenderWorkflow(t *testing.T) {
+	for _, line := range []string{
+		"- **Workflow:** A collection of on-demand tasks",
+		"Choosing between a **worker**, **Cron Job**, or **Workflow** for",
+		"Cron jobs and Workflows use invocation-based execution models.",
+		"Workflow tasks select a compute plan in application code",
+		"Background workers, cron jobs, and workflow runs can initiate",
+		"confirm a cron job or workflow invocation completes",
+		"On-demand or distributed tasks belong in a workflow.",
+	} {
+		if !renderWorkflow.MatchString(line) {
+			t.Errorf("%q offers a Workflow, but renderWorkflow does not match it", line)
 		}
-		text := shared.ReplaceAllString(string(data), "")
-		for n, line := range strings.Split(strings.ReplaceAll(text, "bex does not offer Render Workflows", ""), "\n") {
-			if workflow.MatchString(line) {
-				t.Errorf("%s/SKILL.md: line %d of the text outside shared blocks offers a Workflow: %s", skill, n+1, line)
-			}
+	}
+	for _, line := range []string{
+		"Using the documentation-retrieval workflow in the root `SKILL.md`",
+		"## Debugging Workflow",
+		"| Scenario | Workflow |",
+		"Consult **bex-blueprints** for the complete Blueprint workflow.",
+		"curl https://github.com/bex-co/bex/actions/workflows/deploy.yml",
+		"A background worker consumes the queue. Choose the narrow workflow.",
+		"Action skills (bex-deploy, bex-debug) use MCP tools for their workflows",
+	} {
+		if renderWorkflow.MatchString(line) {
+			t.Errorf("%q is a procedure, but renderWorkflow matches it", line)
 		}
 	}
 }

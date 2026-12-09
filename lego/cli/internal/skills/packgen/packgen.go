@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -108,6 +109,24 @@ var filePatches = map[string][]rule{
 			"| **Cron Job + Background Worker** | Cron enqueues the work on a schedule; worker instances consume the queue in parallel (bex does not offer Render Workflows) |"),
 		r(`- \*\*bex-workflows\*\* — [^\n]*\n`, ""),
 	},
+	// Distributed and bursty work that upstream sends to a Workflow runs on
+	// background workers, scaled out or autoscaled (w4/803).
+	"render-background-workers/SKILL.md": {
+		r(`Choosing between a \*\*worker\*\*, \*\*Cron Job\*\*, or \*\*Workflow\*\* for`, "Choosing between a **worker** and a **Cron Job** for"),
+		r(`When choosing between a worker, cron job, and Workflow,`, "When choosing between a worker and a cron job,"),
+		r(`(?m)^## Worker vs Cron vs Workflow$`, "## Worker vs Cron"),
+		r(`\| Distributed parallel compute \| \*\*Workflow\*\* \|[^\n]*`,
+			"| Distributed parallel compute | **Background Worker** | Several instances consume one queue in parallel; fan-out patterns |"),
+		r(`\| High-volume or bursty jobs \| \*\*Workflow\*\* \|[^\n]*`,
+			"| High-volume or bursty jobs | **Background Worker** | Autoscale the instances on CPU or memory (Pro workspace or higher); bex does not offer Render Workflows |"),
+	},
+	"render-scaling/SKILL.md": {
+		r(`\(disks, static sites, cron/workflows, 100-instance cap\)`, "(disks, static sites, cron jobs, 100-instance cap)"),
+		r(`\| \*\*Cron jobs & Workflows\*\* \|`, "| **Cron jobs** |"),
+	},
+	"render-networking/SKILL.md": {
+		r(`Background workers, cron jobs, and workflow runs can initiate`, "Background workers and cron jobs can initiate"),
+	},
 	"render-sandboxes/SKILL.md":                             sandboxesSkill,
 	"render-sandboxes/references/sdk-patterns.md":           sandboxesSDKPatterns,
 	"render-sandboxes/references/cli.md":                    sandboxesCLI,
@@ -120,6 +139,31 @@ var filePatches = map[string][]rule{
 	"render-migrate-from-heroku/references/service-mapping.md": {
 		r(`- \*\*Heroku Pipelines\*\* → [^\n]*`, "- **Heroku Pipelines** → separate bex services or projects per stage, promoted manually (bex has no preview environments)"),
 		r(`- \*\*Review Apps\*\* → [^\n]*`, "- **Review Apps** → no bex equivalent (bex has no pull request previews)"),
+	},
+}
+
+// referencePatches correct a reference that upstream copies into several
+// skills, keyed by its path inside the skill: every copy gets the same rules.
+// Render Workflows are a bex non-goal (.pm/DO_NOT_DO.md), so the references
+// name no Workflow and send distributed or bursty work to background workers
+// (w4/803).
+var referencePatches = map[string][]rule{
+	"references/service-types.md": {
+		r(`(?s)bex provides six public service types(.*?\n)- \*\*Workflow:\*\* [^\n]*\n`, "bex provides five public service types$1"),
+		r(` On-demand or distributed tasks for which bex should manage queuing and per-run compute belong in a workflow\.`,
+			" On-demand, distributed or bursty tasks belong on background workers too: enqueue them, and scale the worker out or autoscale it. "+
+				"bex does not offer Render Workflows, which the fetched reference lists as a sixth type."),
+		r(`Cron jobs and Workflows use invocation-based execution models\.`, "Cron jobs use an invocation-based execution model."),
+	},
+	"references/compute-plans.md": {
+		r(`(?m)^- Workflow tasks select a compute plan [^\n]*\n`, ""),
+	},
+	"references/private-networking.md": {
+		r(`Workflows, background workers, and cron jobs can initiate`, "Background workers and cron jobs can initiate"),
+	},
+	"references/deployments.md": {
+		r(`(?s)A workflow deployment has a different completion model\..*?\(https://render\.com/docs/workflows\)\.\n\n`, ""),
+		r(`confirm a cron job or workflow invocation completes`, "confirm a cron job run completes"),
 	},
 }
 
@@ -219,7 +263,7 @@ var keepAsIs = []string{"render-oss/", "render.yaml", "render.com/docs", "render
 // Rewrite maps one upstream file (path relative to the upstream skills/
 // directory) to its pack path and content. keep is false for a dropped skill.
 func Rewrite(path string, content []byte) (newPath string, out []byte, keep bool, err error) {
-	skill, _, _ := strings.Cut(path, "/")
+	skill, inSkill, _ := strings.Cut(path, "/")
 	if droppedSkills[skill] {
 		return "", nil, false, nil
 	}
@@ -234,7 +278,7 @@ func Rewrite(path string, content []byte) (newPath string, out []byte, keep bool
 	if !overridden {
 		text = rewriteText(text)
 	}
-	for _, rl := range filePatches[path] {
+	for _, rl := range slices.Concat(filePatches[path], referencePatches[inSkill]) {
 		if !rl.re.MatchString(text) {
 			return "", nil, false, fmt.Errorf("%s: patch %q no longer matches upstream", path, rl.re)
 		}
