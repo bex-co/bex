@@ -82,8 +82,9 @@ type TwoFactorGate struct {
 
 	once sync.Once
 	// off holds workspaces that require nothing: one answer for every member
-	// and method. member holds a principal's verdict (the refusal, the zero
-	// value = allowed) on a workspace that does require something, keyed by
+	// and method. member holds a principal's verdict on a workspace that
+	// does require something, except 2FA refusals which are checked again.
+	// Its zero value means allowed. It is keyed by
 	// workspace, subject, method and sign-in: a member's SSH keys can differ
 	// in how they were created, and a ticket in what it asks. session holds a
 	// session's workspace.
@@ -126,10 +127,10 @@ func (g *TwoFactorGate) Check(ctx context.Context, workspaceID string, id core.I
 			return twoFactorAnswer{}, err
 		}
 		expires := g.now().Add(TwoFactorCacheTTL)
-		if required {
-			g.member.Put(memberKey, refusal, expires)
-		} else {
+		if !required {
 			g.off.Put(workspaceID, struct{}{}, expires)
+		} else if refusal.Code != core.CodeWorkspaceTwoFactorRequired {
+			g.member.Put(memberKey, refusal, expires)
 		}
 		return twoFactorAnswer{required: required, refusal: refusal}, nil
 	})

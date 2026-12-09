@@ -111,38 +111,30 @@ func TestTwoFactorGateAdmitsEnrolledAndRefusesUnenrolledMembers(t *testing.T) {
 	}
 }
 
-// Both answers are cached for the TTL on a requiring workspace, so the hot path
-// of every channel open and revalidation tick costs no round trip, and a change
-// in either direction is seen once the TTL passes: that TTL is the gateway's
-// share of the documented bound.
-func TestTwoFactorGateCachesPositiveAndNegativeAnswersForTheTTL(t *testing.T) {
+func TestTwoFactorGateRefreshesEnrollmentDenialsAndCachesAllows(t *testing.T) {
 	f := newTwoFactorFixture()
 	ctx := context.Background()
+	requireRefusedWith(t, f.gate.Check(ctx, "tea-on", sshIdentity("unenrolled")), "tea-on")
+	f.asker.Enroll("unenrolled", true)
 	for range 5 {
-		if err := f.gate.Check(ctx, "tea-on", sshIdentity("enrolled")); err != nil {
-			t.Fatal(err)
+		for _, subject := range []string{"enrolled", "unenrolled"} {
+			if err := f.gate.Check(ctx, "tea-on", sshIdentity(subject)); err != nil {
+				t.Fatalf("check for %s after enrollment = %v, want access without advancing the clock", subject, err)
+			}
 		}
-		requireRefusedWith(t, f.gate.Check(ctx, "tea-on", sshIdentity("unenrolled")), "tea-on")
 	}
-	if got := f.asker.Questions(); got != 2 {
-		t.Fatalf("questions = %d, want one per member", got)
+	if got := f.asker.Questions(); got != 3 {
+		t.Fatalf("questions = %d, want one denial and an admission for each member", got)
 	}
 
-	// The unenrolled member enrolls and the enrolled one removes their last factor.
-	f.asker.Enroll("unenrolled", true)
 	f.asker.Enroll("enrolled", false)
 
 	f.clock.Advance(TwoFactorCacheTTL - time.Second)
 	if err := f.gate.Check(ctx, "tea-on", sshIdentity("enrolled")); err != nil {
 		t.Fatalf("inside the TTL the cached positive must hold: %v", err)
 	}
-	requireRefusedWith(t, f.gate.Check(ctx, "tea-on", sshIdentity("unenrolled")), "tea-on")
-
 	f.clock.Advance(2 * time.Second)
 	requireRefusedWith(t, f.gate.Check(ctx, "tea-on", sshIdentity("enrolled")), "tea-on")
-	if err := f.gate.Check(ctx, "tea-on", sshIdentity("unenrolled")); err != nil {
-		t.Fatalf("after the TTL an enrolled-since member must be admitted: %v", err)
-	}
 }
 
 func TestTwoFactorGateFailsClosedAndNeverCachesAFailure(t *testing.T) {
@@ -352,9 +344,7 @@ func TestTwoFactorGateAnswersGoogleLoginPerKeySignIn(t *testing.T) {
 	}
 }
 
-// w7/090: a refusal the workspace's org decided comes back as bex-api's coded
-// 403 naming the org, from the question and from the cache alike, and a
-// workspace's own refusal still names no org.
+// An org's refusal names the org on both the first check and a retry.
 func TestTwoFactorGateNamesTheOrganizationThatDecided(t *testing.T) {
 	f := newTwoFactorFixture()
 	f.asker.RequireByOrganization("tea-org-2fa", core.LoginOrganization{ID: "org-1", Name: "Acme", TwoFactor: true})
@@ -372,7 +362,8 @@ func TestTwoFactorGateNamesTheOrganizationThatDecided(t *testing.T) {
 		{workspace: "tea-org-password", code: core.CodeWorkspaceLoginMethodRequired, id: core.Identity{Subject: "enrolled", Method: "ssh", SignIn: core.SignInGoogle}, wantOrg: true},
 		{workspace: "tea-on", code: core.CodeWorkspaceTwoFactorRequired, id: sshIdentity("unenrolled")},
 	} {
-		for _, pass := range []string{"asked", "cached"} {
+		before := f.asker.Questions()
+		for _, pass := range []string{"first", "retry"} {
 			err := f.gate.Check(ctx, tc.workspace, tc.id)
 			var coded *core.CodedError
 			if !errors.Is(err, core.ErrForbidden) || !errors.As(err, &coded) || coded.Code != tc.code || coded.Params["workspaceId"] != tc.workspace {
@@ -385,11 +376,15 @@ func TestTwoFactorGateNamesTheOrganizationThatDecided(t *testing.T) {
 				t.Fatalf("%s %s: params = %v, want allowedLoginMethods [pwd]", tc.workspace, pass, coded.Params)
 			}
 		}
+		wantQuestions := 1
+		if tc.code == core.CodeWorkspaceTwoFactorRequired {
+			wantQuestions = 2
+		}
+		if got := f.asker.Questions() - before; got != wantQuestions {
+			t.Fatalf("%s: questions = %d, want %d", tc.workspace, got, wantQuestions)
+		}
 	}
 	if got := gatewaytest.MetricValue(t, f.reg, "bex_ssh_gateway_two_factor_refusals_total", map[string]string{"result": "not_login_method"}); got != 2 {
 		t.Fatalf("not_login_method refusals = %v, want 2 (the fresh one and the cached one)", got)
-	}
-	if got := f.asker.Questions(); got != 4 {
-		t.Fatalf("questions = %d, want one per workspace, then the cache", got)
 	}
 }

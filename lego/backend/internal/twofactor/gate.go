@@ -37,12 +37,9 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// TTL bounds how stale an answer may be: the enrollment fact and the Google
-// account per identity, the settings per workspace and a key's creator are
-// each cached this long. It is the documented bound on "access returns after
-// enrolling" and on "blocked after enabling, or after removing the last
-// factor" (another replica can lag by up to the TTL; a local change
-// invalidates this replica at once).
+// TTL bounds the cached enrollment, account, workspace settings and creator
+// results. A refusal for an unenrolled human is checked again on the next
+// fresh lookup. A local settings change invalidates this replica at once.
 const TTL = 60 * time.Second
 
 // Settings reads a workspace's login requirements (its own ORed with its
@@ -160,6 +157,8 @@ type Gate struct {
 	passwords  core.TTLCache[password]
 	keys       core.TTLCache[keyCreator]
 	sessions   core.TTLCache[string]
+	// Unenrolled humans share concurrent lookups without caching the refusal.
+	enrollmentFlight singleflight.Group
 	// sessionFlight collapses concurrent session lookups. Sessions has its own
 	// flight, not Load, because a session that does not exist ("") is not cached.
 	sessionFlight singleflight.Group
@@ -612,12 +611,22 @@ func (g *Gate) keyCreatorOf(ctx context.Context, clientID string) (keyCreator, e
 }
 
 func (g *Gate) enrollmentOf(ctx context.Context, subject string) (enrollment, error) {
-	return g.enrollment.Load(ctx, subject, TTL, func(ctx context.Context) (enrollment, error) {
+	if e, ok := g.enrollment.Get(subject); ok {
+		return e, nil
+	}
+	return core.SingleFlight(ctx, &g.enrollmentFlight, subject, func(ctx context.Context) (enrollment, error) {
+		if e, ok := g.enrollment.Get(subject); ok {
+			return e, nil
+		}
 		if g.cfg.Enrollment == nil {
 			return enrollment{}, errNoLookup
 		}
 		enrolled, human, err := g.cfg.Enrollment.MFAEnrolled(ctx, subject)
-		return enrollment{enrolled: enrolled, human: human}, err
+		e := enrollment{enrolled: enrolled, human: human}
+		if err == nil && (e.enrolled || !e.human) {
+			g.enrollment.Put(subject, e, g.now().Add(TTL))
+		}
+		return e, err
 	})
 }
 

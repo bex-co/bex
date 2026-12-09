@@ -358,26 +358,19 @@ func TestLookupFailuresFailClosedOnlyWhenTheSettingIsOn(t *testing.T) {
 	}
 }
 
-func TestTheEnrollmentAnswerIsCachedForSixtySecondsPerIdentity(t *testing.T) {
+func TestNewlyEnrolledMemberIsAdmittedOnTheNextCheck(t *testing.T) {
 	f := newFixture()
 	ctx := context.Background()
-	for range 3 {
-		requireRefused(t, f.gate.Check(ctx, "tea-on", session("human-unenrolled")), "tea-on")
-	}
-	if got := f.enrollment.calls["human-unenrolled"]; got != 1 {
-		t.Fatalf("lookups within the TTL = %d, want 1", got)
-	}
-	// Enrolling does not lift the block until the TTL elapses: the documented
-	// bound on "access returns after enrolling".
+	member := session("human-unenrolled")
+	requireRefused(t, f.gate.Check(ctx, "tea-on", member), "tea-on")
 	f.enrollment.enroll("human-unenrolled")
-	f.clock.advance(TTL - time.Second)
-	requireRefused(t, f.gate.Check(ctx, "tea-on", session("human-unenrolled")), "tea-on")
-	f.clock.advance(2 * time.Second)
-	if err := f.gate.Check(ctx, "tea-on", session("human-unenrolled")); err != nil {
-		t.Fatalf("after the TTL = %v, want the new enrollment seen", err)
+	for range 3 {
+		if err := f.gate.Check(ctx, "tea-on", member); err != nil {
+			t.Fatalf("check after enrolling = %v, want access without advancing the clock", err)
+		}
 	}
 	if got := f.enrollment.calls["human-unenrolled"]; got != 2 {
-		t.Fatalf("lookups across the TTL = %d, want 2", got)
+		t.Fatalf("Kratos lookups = %d, want one denial and one cached enrollment", got)
 	}
 	// Other identities have their own entries.
 	if err := f.gate.Check(ctx, "tea-on", session("human-enrolled")); err != nil {
