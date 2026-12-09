@@ -54,20 +54,28 @@ const TTL = 24 * time.Hour
 // bucket: the restore Job already knows the store it reads from, and naming it
 // here would put infrastructure detail in a value clients hold.
 type Claims struct {
-	DiskID    string `json:"dsk"` // the disk this snapshot belongs to
-	Object    string `json:"obj"` // object key, relative to the store prefix
-	IssuedAt  int64  `json:"iat"` // unix seconds
-	ExpiresAt int64  `json:"exp"` // unix seconds
+	DiskID            string `json:"dsk"`           // the disk this snapshot belongs to
+	Object            string `json:"obj"`           // object key, relative to the store prefix
+	SnapshotCreatedAt int64  `json:"sat,omitempty"` // unix seconds when the snapshot was taken (0 on pre-w33/m753 tickets)
+	IssuedAt          int64  `json:"iat"`           // unix seconds
+	ExpiresAt         int64  `json:"exp"`           // unix seconds
 }
 
 // Mint signs a key for one snapshot of one disk, expiring TTL after now.
-func Mint(secret []byte, diskID, object string, now time.Time) (string, error) {
-	return codec.Sign(secret, Claims{
+// When createdAt is non-zero, its UTC unix seconds are embedded in the signed
+// claims so RestoreDiskSnapshot can persist the snapshot's creation timestamp
+// without re-listing S3 (w33/m753); a zero createdAt omits the claim.
+func Mint(secret []byte, diskID, object string, createdAt, now time.Time) (string, error) {
+	claims := Claims{
 		DiskID:    diskID,
 		Object:    object,
 		IssuedAt:  now.UTC().Unix(),
 		ExpiresAt: now.UTC().Add(TTL).Unix(),
-	})
+	}
+	if !createdAt.IsZero() {
+		claims.SnapshotCreatedAt = createdAt.UTC().Unix()
+	}
+	return codec.Sign(secret, claims)
 }
 
 // Verify checks the signature and time bounds and returns the claims. The

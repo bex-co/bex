@@ -176,8 +176,14 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"triggeredByUser": &graphql.Field{
 			Type: graphql.String, Resolve: gqlutil.Field(func(d Details) any { return d.TriggeredByUser }),
 		},
-		"reasonCode":    gqlutil.StrField(func(d Details) any { return d.ReasonCode }),
-		"instanceId":    gqlutil.StrField(func(d Details) any { return d.InstanceID }),
+		"reasonCode": gqlutil.StrField(func(d Details) any { return d.ReasonCode }),
+		"instanceId": gqlutil.StrField(func(d Details) any { return d.InstanceID }),
+		"snapshotCreatedAt": gqlutil.StrField(func(d Details) any {
+			if d.SnapshotCreatedAt == nil {
+				return nil
+			}
+			return formatTime(d.SnapshotCreatedAt)
+		}),
 		"commitUrl":     gqlutil.StrField(func(d Details) any { return d.CommitURL }),
 		"fromInstances": gqlutil.IntField(func(d Details) any { return d.render.FromInstances }),
 		"toInstances":   gqlutil.IntField(func(d Details) any { return d.render.ToInstances }),

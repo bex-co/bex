@@ -132,6 +132,10 @@ type AuditEvent struct {
 	// fromSizeGB, and postgres_disk_size_changed's fromDiskSize, w4/m379);
 	// DiskSizeGB is the size it was created with or resized to.
 	DiskSizeFromGB *int32
+	// DiskSnapshotCreatedAt is when the restored snapshot was taken (Render's
+	// disk_snapshot_restored details.snapshotCreatedAt, w33/m753). Nil for
+	// every other verb and for pre-migration rows.
+	DiskSnapshotCreatedAt *time.Time
 	// ReadReplicasFrom/ReadReplicasTo are a managed-Postgres replica change's
 	// counts before and after it (Render's postgres_read_replicas_changed,
 	// w4/m379). Nil for every other verb.
@@ -1257,6 +1261,17 @@ func (b *Base) recordRepoMoved(ctx context.Context, verb, workspaceID, target, f
 // deploy that adds or changes a disk records AddDisk or UpdateDisk once its
 // row lands (w9/092).
 func (b *Base) RecordDiskChanged(ctx context.Context, app *appv1alpha1.App, verb, diskID string, fromGB, toGB *int32) {
+	b.recordDiskAudit(ctx, app, verb, diskID, fromGB, toGB, nil)
+}
+
+// RecordDiskSnapshotRestored records an accepted disk snapshot restore with
+// the restored disk's id and the snapshot's UTC creation timestamp (Render's
+// disk_snapshot_restored details.snapshotCreatedAt, w33/m753).
+func (b *Base) RecordDiskSnapshotRestored(ctx context.Context, app *appv1alpha1.App, diskID string, snapshotCreatedAt *time.Time) {
+	b.recordDiskAudit(ctx, app, AuditVerbRestoreDiskSnapshot, diskID, nil, nil, snapshotCreatedAt)
+}
+
+func (b *Base) recordDiskAudit(ctx context.Context, app *appv1alpha1.App, verb, diskID string, fromGB, toGB *int32, snapshotCreatedAt *time.Time) {
 	switch verb {
 	case AuditVerbAddDisk, AuditVerbUpdateDisk, AuditVerbDeleteDisk, AuditVerbRestoreDiskSnapshot:
 	default:
@@ -1270,6 +1285,7 @@ func (b *Base) RecordDiskChanged(ctx context.Context, app *appv1alpha1.App, verb
 	}
 	ev := b.verbAuditEvent(ctx, verb, resource, canonicalAppTarget(app))
 	ev.DiskID, ev.DiskSizeFromGB, ev.DiskSizeGB = diskID, fromGB, toGB
+	ev.DiskSnapshotCreatedAt = snapshotCreatedAt
 	b.recordAudit(ctx, ev)
 }
 

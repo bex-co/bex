@@ -130,7 +130,7 @@ func TestRenderEventDetailsMatchTheirMember(t *testing.T) {
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.AddDisk", Caller: "usr-1", DiskID: &disk, DiskSizeGB: &two}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.UpdateDisk", Caller: "usr-1", DiskID: &disk, DiskSizeGB: &three, AuditChanges: store.AuditChanges{DiskSizeFromGB: &two}}},
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.DeleteDisk", Caller: "usr-1", DiskID: &disk}},
-		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.RestoreDiskSnapshot", Caller: "usr-1", DiskID: &disk}},
+		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: "apps.RestoreDiskSnapshot", Caller: "usr-1", DiskID: &disk, AuditChanges: store.AuditChanges{DiskSnapshotCreatedAt: &at}}},
 		// w4/m379: the Postgres and Key Value members. The user's email is
 		// resolved at read time, which this projection-only test does not do.
 		{row: store.ServiceEventRow{Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresCreated, Caller: "usr-1"}, missing: []string{"user/email"}},

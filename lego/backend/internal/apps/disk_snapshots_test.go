@@ -125,6 +125,9 @@ func TestRestoreRequestsTheSnapshotOnTheSpec(t *testing.T) {
 	if len(sink.events) != 1 || sink.events[0].Verb != core.AuditVerbRestoreDiskSnapshot || sink.events[0].DiskID != diskID {
 		t.Fatalf("audit events = %+v, want one %s naming %s", sink.events, core.AuditVerbRestoreDiskSnapshot, diskID)
 	}
+	if got := sink.events[0].DiskSnapshotCreatedAt; got == nil || !got.Equal(views[0].CreatedAt) {
+		t.Fatalf("snapshot creation timestamp = %v, want %s", got, views[0].CreatedAt)
+	}
 	stored := &appv1alpha1.App{}
 	if err := svc.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "web"}, stored); err != nil {
 		t.Fatalf("get app: %v", err)
@@ -139,11 +142,18 @@ func TestRestoreRequestsTheSnapshotOnTheSpec(t *testing.T) {
 		t.Fatal("restore request carries no requested-at stamp")
 	}
 	svc.Base.Clock = func() time.Time { return time.Now().Add(time.Minute) }
-	if _, err := svc.RestoreDiskSnapshot(context.Background(), diskID, views[0].SnapshotKey); err != nil {
+	legacy, err := snapshotticket.Mint(snapshotSecret, diskID, snapshotObject(1).Key, time.Time{}, svc.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RestoreDiskSnapshot(context.Background(), diskID, legacy); err != nil {
 		t.Fatalf("second RestoreDiskSnapshot: %v", err)
 	}
 	if err := svc.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "web"}, stored); err != nil {
 		t.Fatalf("get app: %v", err)
+	}
+	if got := sink.events[1].DiskSnapshotCreatedAt; got == nil || !got.Equal(views[0].CreatedAt) {
+		t.Fatalf("legacy snapshot creation timestamp = %v, want %s", got, views[0].CreatedAt)
 	}
 	if again := stored.Annotations[appv1alpha1.DiskRestoreRequestedAtAnnotation]; again == first {
 		t.Fatalf("a second request kept the first stamp %q", first)
@@ -154,15 +164,15 @@ func TestRestoreRequestsTheSnapshotOnTheSpec(t *testing.T) {
 // stop the service, because stopping it is the first step of a restore.
 func TestRestoreRefusesBadKeysWithoutTouchingTheService(t *testing.T) {
 	now := time.Now().UTC()
-	expired, err := snapshotticket.Mint(snapshotSecret, "dsk-whatever", "tea-snap/web/old.tar.gz.age", now.Add(-48*time.Hour))
+	expired, err := snapshotticket.Mint(snapshotSecret, "dsk-whatever", "tea-snap/web/old.tar.gz.age", time.Time{}, now.Add(-48*time.Hour))
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	foreign, err := snapshotticket.Mint(snapshotSecret, "dsk-someone-else", "tea-other/app/x.tar.gz.age", now)
+	foreign, err := snapshotticket.Mint(snapshotSecret, "dsk-someone-else", "tea-other/app/x.tar.gz.age", time.Time{}, now)
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	forged, err := snapshotticket.Mint([]byte("not-our-secret"), "dsk-1", "tea-snap/web/x.tar.gz.age", now)
+	forged, err := snapshotticket.Mint([]byte("not-our-secret"), "dsk-1", "tea-snap/web/x.tar.gz.age", time.Time{}, now)
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}

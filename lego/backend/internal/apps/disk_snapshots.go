@@ -115,12 +115,13 @@ func (s *Service) ListDiskSnapshots(ctx context.Context, diskID string) ([]DiskS
 	}
 	views := make([]DiskSnapshotView, 0, len(objects))
 	for _, obj := range objects {
-		key, err := snapshotticket.Mint(s.SnapshotSecret, disk.ID, obj.Key, s.Now())
+		createdAt := snapshotCreatedAt(obj)
+		key, err := snapshotticket.Mint(s.SnapshotSecret, disk.ID, obj.Key, createdAt, s.Now())
 		if err != nil {
 			return nil, err
 		}
 		views = append(views, DiskSnapshotView{
-			CreatedAt:   snapshotCreatedAt(obj),
+			CreatedAt:   createdAt,
 			SnapshotKey: key,
 			InstanceID:  disk.AppID,
 		})
@@ -253,8 +254,23 @@ func (s *Service) RestoreDiskSnapshot(ctx context.Context, diskID, snapshotKey s
 	}); err != nil {
 		return DiskView{}, fmt.Errorf("request restore: %w", err)
 	}
-	s.RecordDiskChanged(ctx, a, core.AuditVerbRestoreDiskSnapshot, disk.ID, nil, nil)
+	s.RecordDiskSnapshotRestored(ctx, a, disk.ID, restoredSnapshotCreatedAt(claims))
 	return diskView(disk), nil
+}
+
+// restoredSnapshotCreatedAt recovers when the restored snapshot was taken:
+// from the signed ticket's SnapshotCreatedAt claim when present, else from the
+// RFC3339 timestamp encoded in claims.Object for in-flight tickets minted
+// before w33/m753. Returns nil when neither carries a timestamp.
+func restoredSnapshotCreatedAt(claims snapshotticket.Claims) *time.Time {
+	if claims.SnapshotCreatedAt > 0 {
+		t := time.Unix(claims.SnapshotCreatedAt, 0).UTC()
+		return &t
+	}
+	if t := snapshotCreatedAt(DiskSnapshotObject{Key: claims.Object}); !t.IsZero() {
+		return &t
+	}
+	return nil
 }
 
 // --- REST ---

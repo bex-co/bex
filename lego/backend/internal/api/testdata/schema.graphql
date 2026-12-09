@@ -3704,6 +3704,7 @@ type ServiceEventDetails {
   restartReason: String
   resumedByUser: EventUser
   sizeGB: Int
+  snapshotCreatedAt: String
   stallReason: String
   stallReasonTemplate: DeployReason
   startedAt: String

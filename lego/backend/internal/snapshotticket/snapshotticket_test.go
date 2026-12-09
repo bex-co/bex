@@ -26,7 +26,8 @@ var secret = []byte("disk-snapshot-secret")
 
 func TestMintedKeyRoundTrips(t *testing.T) {
 	now := time.Now().UTC()
-	key, err := Mint(secret, "dsk-1", "tea-1/dsk-1/2026-08-23T02:00:00Z.tar.gz.age", now)
+	createdAt := time.Date(2026, 8, 23, 2, 0, 0, 0, time.UTC)
+	key, err := Mint(secret, "dsk-1", "tea-1/dsk-1/2026-08-23T02:00:00Z.tar.gz.age", createdAt, now)
 	if err != nil {
 		t.Fatalf("Mint: %v", err)
 	}
@@ -34,8 +35,8 @@ func TestMintedKeyRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
-	if claims.DiskID != "dsk-1" || claims.Object != "tea-1/dsk-1/2026-08-23T02:00:00Z.tar.gz.age" {
-		t.Fatalf("claims = %+v, want the disk and object it was minted for", claims)
+	if claims.DiskID != "dsk-1" || claims.Object != "tea-1/dsk-1/2026-08-23T02:00:00Z.tar.gz.age" || claims.SnapshotCreatedAt != createdAt.Unix() {
+		t.Fatalf("claims = %+v, want the disk, object, and snapshotCreatedAt %d it was minted for", claims, createdAt.Unix())
 	}
 }
 
@@ -43,7 +44,7 @@ func TestMintedKeyRoundTrips(t *testing.T) {
 // standing capability to run an irreversible restore, so the boundary matters.
 func TestKeyExpiresAfterTwentyFourHours(t *testing.T) {
 	now := time.Now().UTC()
-	key, err := Mint(secret, "dsk-1", "obj", now)
+	key, err := Mint(secret, "dsk-1", "obj", time.Time{}, now)
 	if err != nil {
 		t.Fatalf("Mint: %v", err)
 	}
@@ -59,7 +60,7 @@ func TestKeyExpiresAfterTwentyFourHours(t *testing.T) {
 // name any object in the bucket, including another tenant's.
 func TestTamperedOrForeignKeysAreRefused(t *testing.T) {
 	now := time.Now().UTC()
-	key, err := Mint(secret, "dsk-1", "tea-1/dsk-1/snap.tar.gz.age", now)
+	key, err := Mint(secret, "dsk-1", "tea-1/dsk-1/snap.tar.gz.age", time.Time{}, now)
 	if err != nil {
 		t.Fatalf("Mint: %v", err)
 	}
@@ -83,7 +84,7 @@ func TestTamperedOrForeignKeysAreRefused(t *testing.T) {
 // can be compared.
 func TestClaimsCarryTheDiskSoACrossDiskKeyIsDetectable(t *testing.T) {
 	now := time.Now().UTC()
-	key, err := Mint(secret, "dsk-other", "tea-2/dsk-other/snap.tar.gz.age", now)
+	key, err := Mint(secret, "dsk-other", "tea-2/dsk-other/snap.tar.gz.age", time.Time{}, now)
 	if err != nil {
 		t.Fatalf("Mint: %v", err)
 	}

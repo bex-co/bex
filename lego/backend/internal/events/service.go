@@ -996,10 +996,11 @@ type Details struct {
 	VersionTo               string
 	// Durable fact details. ReasonCode is a closed public code, never a raw
 	// Kubernetes or Git message.
-	ReasonCode string
-	InstanceID string
-	FromCount  *int32
-	ToCount    *int32
+	SnapshotCreatedAt *time.Time
+	ReasonCode        string
+	InstanceID        string
+	FromCount         *int32
+	ToCount           *int32
 	// autoscaling_started (w33/m752): observed CPU and memory utilization
 	// percentages and configured targets when the transition began.
 	CurrentCPU    *int32
@@ -1490,8 +1491,12 @@ func view(r store.ServiceEventRow, service string) Event {
 					ev.Details.ResumedByUser = &core.UserRef{ID: r.Caller}
 				}
 			}
-		case TypeServerRestarted, TypeDiskSnapshotRestored:
+		case TypeServerRestarted:
 			ev.Details.TriggeredByUser = r.Caller
+		case TypeDiskSnapshotRestored:
+			ev.Details.TriggeredByUser = r.Caller
+			ev.Details.InstanceID = ev.ServiceID
+			ev.Details.SnapshotCreatedAt = r.DiskSnapshotCreatedAt
 		case TypePlanChanged:
 			ev.Details.PlanFrom = r.PlanFrom
 			ev.Details.PlanTo = r.PlanTo

@@ -48,27 +48,41 @@ func TestPGDiskSnapshotRestoreCarriesDiskID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Record(ctx, core.AuditEvent{
-		Caller: "fixture-owner", Verb: core.AuditVerbRestoreDiskSnapshot,
-		Resource: core.WorkspaceObject(tenant.ID), Target: core.ServiceTarget(app.ID),
-		Outcome: core.AuditAllowed, At: time.Now().UTC(), DiskID: "dsk-restored",
-	}); err != nil {
-		t.Fatal(err)
+	at := time.Now().UTC().Truncate(time.Second)
+	snapshotAt := at.Add(-time.Hour)
+	for i, createdAt := range []*time.Time{nil, &snapshotAt} {
+		if err := st.Record(ctx, core.AuditEvent{
+			Caller: "fixture-owner", Verb: core.AuditVerbRestoreDiskSnapshot,
+			Resource: core.WorkspaceObject(tenant.ID), Target: core.ServiceTarget(app.ID),
+			Outcome: core.AuditAllowed, At: at.Add(time.Duration(i) * time.Minute), DiskID: "dsk-restored",
+			DiskSnapshotCreatedAt: createdAt,
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	page, err := st.ListServiceEvents(ctx, app.ID, tenant.ID, ServiceEventFilter{Verbs: []string{core.AuditVerbRestoreDiskSnapshot}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page) != 1 || page[0].DiskID == nil || *page[0].DiskID != "dsk-restored" {
-		t.Fatalf("feed rows = %+v, want one restore naming dsk-restored", page)
+	if len(page) != 2 {
+		t.Fatalf("feed rows = %+v, want two restores", page)
 	}
-	lookup, err := st.GetServiceEvent(ctx, tenant.ID, ids.Derive(ids.Event, page[0].Key))
-	if err != nil {
-		t.Fatal(err)
+	check := func(surface string, row ServiceEventRow, want *time.Time) {
+		t.Helper()
+		got := row.DiskSnapshotCreatedAt
+		if deref(row.DiskID) != "dsk-restored" || (want == nil && got != nil) ||
+			(want != nil && (got == nil || !got.Equal(*want))) {
+			t.Errorf("%s disk ID %v and timestamp %v, want dsk-restored and %v", surface, row.DiskID, got, want)
+		}
 	}
-	if got := lookup.Event.DiskID; got == nil || *got != "dsk-restored" {
-		t.Fatalf("by-id DiskID = %v, want dsk-restored", got)
+	for i, want := range []*time.Time{&snapshotAt, nil} {
+		check("feed", page[i], want)
+		lookup, err := st.GetServiceEvent(ctx, tenant.ID, ids.Derive(ids.Event, page[i].Key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		check("by ID", lookup.Event, want)
 	}
 }
 

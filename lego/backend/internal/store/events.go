@@ -723,6 +723,8 @@ type AuditChanges struct {
 	// A build-source link change's previous and new build source ids (w4/m510).
 	BuildSourceFrom *string
 	BuildSourceTo   *string
+	// When a restored disk snapshot was taken (w33/m753).
+	DiskSnapshotCreatedAt *time.Time
 }
 
 // auditChangesColumns are AuditChanges' columns of audit_events aliased a, in
@@ -731,14 +733,14 @@ const auditChangesColumns = `a.maintenance_mode_to, a.disk_size_from_gb, a.maint
        a.auto_deploy_reason, a.auto_deploy_trigger, a.env_group_id, a.env_group_name,
        a.autoscaling_cpu_from, a.autoscaling_cpu_to, a.autoscaling_memory_from, a.autoscaling_memory_to,
        a.display_name_from, a.display_name_to, a.domain, a.autoscaling_enabled_from, a.edge_cache_enabled_to,
-       a.read_replicas_from, a.read_replicas_to, a.build_source_from, a.build_source_to`
+       a.read_replicas_from, a.read_replicas_to, a.build_source_from, a.build_source_to, a.disk_snapshot_created_at`
 
 func (c *AuditChanges) scanDestinations() []any {
 	return []any{&c.MaintenanceModeTo, &c.DiskSizeFromGB, &c.MaintenanceURIFrom, &c.MaintenanceURITo,
 		&c.AutoDeployReason, &c.AutoDeployTrigger, &c.EnvGroupID, &c.EnvGroupName,
 		&c.AutoscalingCPUFrom, &c.AutoscalingCPUTo, &c.AutoscalingMemoryFrom, &c.AutoscalingMemoryTo,
 		&c.DisplayNameFrom, &c.DisplayNameTo, &c.Domain, &c.AutoscalingEnabledFrom, &c.EdgeCacheEnabledTo,
-		&c.ReadReplicasFrom, &c.ReadReplicasTo, &c.BuildSourceFrom, &c.BuildSourceTo}
+		&c.ReadReplicasFrom, &c.ReadReplicasTo, &c.BuildSourceFrom, &c.BuildSourceTo, &c.DiskSnapshotCreatedAt}
 }
 
 // auditRowID is an audit row's id from its feed key ("<audit row id>:").
@@ -747,7 +749,7 @@ func auditRowID(feedKey string) string { return strings.TrimSuffix(feedKey, ":")
 // auditChangeVerbs are the verbs whose rows carry attachAuditChanges' facts.
 var auditChangeVerbs = map[string]bool{
 	core.AuditVerbMaintenanceModeEnabled: true, core.AuditVerbMaintenanceModeURIUpdated: true,
-	core.AuditVerbUpdateDisk: true, core.AuditVerbSetAutoDeploy: true,
+	core.AuditVerbUpdateDisk: true, core.AuditVerbRestoreDiskSnapshot: true, core.AuditVerbSetAutoDeploy: true,
 	core.AuditVerbLinkService: true, core.AuditVerbUnlinkService: true, core.AuditVerbLinkEnvGroup: true,
 	core.AuditVerbSetAutoscaling: true, core.AuditVerbDeleteAutoscaling: true,
 	core.AuditVerbSetDisplayName: true, core.AuditVerbAddDomain: true, core.AuditVerbDeleteDomain: true, core.AuditVerbVerifyDomain: true,

@@ -657,13 +657,14 @@ func callGetServiceEvent(t *testing.T, srv *Server, eventID string) wireEvent {
 // (w8/m34) while still refusing genuine bex-named extensions.
 func TestServiceEventSurfaceCarriesDiskAndBexNamedTypes(t *testing.T) {
 	at := time.Date(2026, 8, 27, 11, 54, 7, 0, time.UTC)
+	snapshotAt := at.Add(-time.Hour)
 	fake := &fakeEventStore{rows: []store.ServiceEventRow{
 		{Key: "aud-domain-verified:", At: at, Source: store.EventSourceAudit, Verb: "apps.VerifyDomain", Caller: "user-x"},
 		{Key: "aud-disk-created:", At: at.Add(-time.Minute), Source: store.EventSourceAudit, Verb: "apps.AddDisk", Caller: "user-x", DiskID: new("dsk-0123456789abcdefghij"), DiskSizeGB: new(int32(10))},
 		{Key: "aud-disk-deleted:", At: at.Add(-2 * time.Minute), Source: store.EventSourceAudit, Verb: "apps.DeleteDisk", Caller: "user-x", DiskID: new("dsk-0123456789abcdefghij")},
-		{Key: "aud-disk-restored:", At: at.Add(-3 * time.Minute), Source: store.EventSourceAudit, Verb: "apps.RestoreDiskSnapshot", Caller: "user-x", DiskID: new("dsk-0123456789abcdefghij")},
-		// A restore recorded before audit rows carried disk_id (w2/064).
-		{Key: "aud-disk-restored-old:", At: at.Add(-4 * time.Minute), Source: store.EventSourceAudit, Verb: "apps.RestoreDiskSnapshot", Caller: "user-x"},
+		{Key: "aud-disk-restored:", At: at.Add(-3 * time.Minute), Source: store.EventSourceAudit, Verb: "apps.RestoreDiskSnapshot", Caller: "user-x", DiskID: new("dsk-0123456789abcdefghij"), AuditChanges: store.AuditChanges{DiskSnapshotCreatedAt: &snapshotAt}},
+		// A restore recorded before audit rows carried disk_snapshot_created_at (w33/m753).
+		{Key: "aud-disk-restored-old:", At: at.Add(-4 * time.Minute), Source: store.EventSourceAudit, Verb: "apps.RestoreDiskSnapshot", Caller: "user-x", DiskID: new("dsk-0123456789abcdefghij")},
 	}}
 	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	h, srv := serverWith(t, base, Deps{EventStore: fake})
@@ -693,7 +694,7 @@ func TestServiceEventSurfaceCarriesDiskAndBexNamedTypes(t *testing.T) {
 		}
 	}
 
-	gqlData := gql(t, h, `{ serviceEvents(serviceId: "web", startTime: "2026-08-01T00:00:00Z") { id type serviceId timestamp cursor details { diskId sizeGB } } }`)
+	gqlData := gql(t, h, `{ serviceEvents(serviceId: "web", startTime: "2026-08-01T00:00:00Z") { id type serviceId timestamp cursor details { diskId sizeGB triggeredByUser instanceId snapshotCreatedAt } } }`)
 	gqlList, ok := gqlData["serviceEvents"].([]any)
 	if !ok || len(gqlList) != len(wantTypes) {
 		t.Fatalf("GraphQL serviceEvents = %v, want %d events", gqlData["serviceEvents"], len(wantTypes))
@@ -726,12 +727,46 @@ func TestServiceEventSurfaceCarriesDiskAndBexNamedTypes(t *testing.T) {
 	if d := mcpEvents[1].Event.Details; d["diskId"] != "dsk-0123456789abcdefghij" || d["sizeGB"] != float64(10) {
 		t.Errorf("MCP disk_created details = %+v, want the REST diskId and sizeGB", d)
 	}
-	// Render's Disk Snapshot Restored details: diskId and triggeredByUser.
-	if d := rest[3].Event.Details; d["diskId"] != "dsk-0123456789abcdefghij" || d["triggeredByUser"] != "user-x" {
-		t.Errorf("disk_snapshot_restored details = %+v, want diskId dsk-0123456789abcdefghij triggeredByUser user-x", d)
+	checkRestore := func(surface string, details map[string]any, serviceID string, legacy bool) {
+		t.Helper()
+		const diskID = "dsk-0123456789abcdefghij"
+		var createdAt any
+		if !legacy {
+			createdAt = snapshotAt.Format(time.RFC3339)
+		}
+		if details["diskId"] != diskID || details["triggeredByUser"] != "user-x" ||
+			details["instanceId"] != serviceID || details["snapshotCreatedAt"] != createdAt {
+			t.Errorf("%s restore details = %+v, want disk %v and timestamp %v for %s", surface, details, diskID, createdAt, serviceID)
+		}
+		if _, ok := details["instanceID"]; ok {
+			t.Errorf("%s used server_failed's instanceID spelling", surface)
+		}
+		if legacy && surface != "GraphQL list" && surface != "GraphQL get" {
+			if _, ok := details["snapshotCreatedAt"]; ok {
+				t.Errorf("%s included snapshotCreatedAt on a legacy restore", surface)
+			}
+		}
 	}
-	if d := rest[4].Event.Details; d["diskId"] != nil || d["triggeredByUser"] != "user-x" {
-		t.Errorf("pre-064 restore details = %+v, want no diskId and triggeredByUser user-x", d)
+	for _, i := range []int{3, 4} {
+		listed := rest[i].Event
+		legacy := i == 4
+		checkRestore("REST list", listed.Details, listed.ServiceID, legacy)
+		checkRestore("MCP list", mcpEvents[i].Event.Details, listed.ServiceID, legacy)
+		checkRestore("GraphQL list", gqlList[i].(map[string]any)["details"].(map[string]any), listed.ServiceID, legacy)
+
+		res := do(t, h, "GET", "/v1/events/"+listed.ID, testToken, "")
+		if res.Code != http.StatusOK {
+			t.Fatalf("REST retrieve: %d %s", res.Code, res.Body.String())
+		}
+		var event wireEvent
+		if err := json.Unmarshal(res.Body.Bytes(), &event); err != nil {
+			t.Fatal(err)
+		}
+		checkRestore("REST get", event.Details, "srv-1", legacy)
+		checkRestore("MCP get", callGetServiceEvent(t, srv, listed.ID).Details, "srv-1", legacy)
+		query := fmt.Sprintf(`{ serviceEvent(id: %q) { details { diskId triggeredByUser instanceId snapshotCreatedAt } } }`, listed.ID)
+		one := gql(t, h, query)["serviceEvent"].(map[string]any)
+		checkRestore("GraphQL get", one["details"].(map[string]any), "srv-1", legacy)
 	}
 
 	// Render's pinned enum accepts disk_created/disk_deleted/disk_updated; the

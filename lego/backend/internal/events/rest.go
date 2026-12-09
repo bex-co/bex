@@ -127,9 +127,11 @@ type renderDetails struct {
 	ResumedByUser   *renderUser `json:"resumedByUser,omitempty"`
 	TriggeredByUser string      `json:"triggeredByUser,omitempty"`
 	// User is cron_job_run_ended's Render {id, email} user (w4/631).
-	User       *renderUser `json:"user,omitempty"`
-	ReasonCode string      `json:"reasonCode,omitempty"`
-	InstanceID string      `json:"instanceID,omitempty"`
+	User              *renderUser `json:"user,omitempty"`
+	ReasonCode        string      `json:"reasonCode,omitempty"`
+	InstanceID        string      `json:"instanceID,omitempty"`
+	DiskInstanceID    string      `json:"instanceId,omitempty"`
+	SnapshotCreatedAt string      `json:"snapshotCreatedAt,omitempty"`
 	// FromInstances / ToInstances are the instance counts of
 	// instance_count_changed and the autoscaling pair. CurrentCPU / TargetCPU /
 	// CurrentMemory / TargetMemory are autoscaling_started's rounded utilization
@@ -535,7 +537,11 @@ func toRenderEvent(e Event) renderEvent {
 		d.FromVersion, d.ToVersion = e.Details.VersionFrom, e.Details.VersionTo
 	case TypeKeyValueConfigRestart:
 		d.Reason, d.Message = keyValueConfigRestartReason, keyValueConfigRestartMessage(e.Details.PersistenceMode)
-	case TypeDiskSnapshotRestored, TypeDiskDeleted:
+	case TypeDiskSnapshotRestored:
+		d.DiskID = e.Details.DiskID
+		d.DiskInstanceID, d.InstanceID = d.InstanceID, ""
+		d.SnapshotCreatedAt = formatTime(e.Details.SnapshotCreatedAt)
+	case TypeDiskDeleted:
 		d.DiskID = e.Details.DiskID
 	case TypeDiskCreated:
 		d.DiskID, d.SizeGB = e.Details.DiskID, e.Details.DiskSizeGB
