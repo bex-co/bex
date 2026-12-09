@@ -566,15 +566,6 @@ const koLogs: Record<string, TranslationEntry> = {
     description:
       "Resource picker of a project with no resource the view can read",
   },
-  "logs.viewValueTypeHint": {
-    message: "값을 입력한 뒤 Enter를 누르세요",
-    description: "Placeholder of a typed filter value (Text Search's terms)",
-  },
-  "logs.viewValueRemove": {
-    message: "{value} 제거",
-    description:
-      "Accessible name of a typed filter value's remove button; value is the value",
-  },
   "logs.viewValueSearch": {
     message: "검색하거나 값을 입력하세요",
     description:

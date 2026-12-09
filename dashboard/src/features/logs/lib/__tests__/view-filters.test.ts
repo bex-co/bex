@@ -14,6 +14,7 @@ import {
   viewFieldOperators,
   viewFieldOptions,
   viewLogType,
+  viewRangePresets,
   viewValueKind,
   withField,
 } from "../view-filters";
@@ -184,23 +185,51 @@ describe("the view filter document", () => {
     ]);
   });
 
-  it("leaves out a range the view type's Time Range does not list (w2/090)", () => {
+  // Render's ProjectLogs chunk gives a log view the log ranges with no plan
+  // gate (`!e.ownerTiers`), so not Last 14 days or Last 30 days (w2/097).
+  it("gives a log view's Time Range Render's five ranges and a metrics view Metrics' ladder", () => {
+    for (const type of [
+      SavedSearchType.ApplicationLogs,
+      SavedSearchType.RequestLogs,
+    ]) {
+      expect(viewRangePresets(type).map((preset) => preset.id)).toEqual([
+        "1h",
+        "4h",
+        "24h",
+        "2d",
+        "7d",
+      ]);
+    }
+    expect(
+      viewRangePresets(SavedSearchType.Metrics).map((preset) => preset.id),
+    ).toEqual(["30m", "1h", "4h", "12h", "24h", "2d", "7d", "14d", "30d"]);
+  });
+
+  it("leaves out a range the view type's Time Range does not list (w2/090, w2/097)", () => {
     const doc = (relative: string) => ({
       version: 1,
       filters: [],
       timeRange: { relative },
     });
-    // Render's log ranges have no 30m or 12h; Metrics' ladder has both.
-    for (const range of ["30m", "12h", "90d"]) {
+    // A log view's five have no 30m, 12h, 14d or 30d; Metrics' ladder has
+    // them all.
+    for (const range of ["30m", "12h", "14d", "30d", "90d"]) {
       expect(rowsFromDocument(doc(range), SavedSearchType.RequestLogs)).toEqual(
         [],
       );
     }
     expect(
-      rowsFromDocument(doc("12h"), SavedSearchType.Metrics).map(
+      rowsFromDocument(doc("7d"), SavedSearchType.ApplicationLogs).map(
         (row) => row.values,
       ),
-    ).toEqual([["12h"]]);
+    ).toEqual([["7d"]]);
+    for (const range of ["12h", "14d"]) {
+      expect(
+        rowsFromDocument(doc(range), SavedSearchType.Metrics).map(
+          (row) => row.values,
+        ),
+      ).toEqual([[range]]);
+    }
   });
 
   it("reads bex's earlier document and saves it in Render's shape", () => {

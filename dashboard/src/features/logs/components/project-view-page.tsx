@@ -30,11 +30,11 @@ const NO_VIEW_FILTERS: ViewFilterDocument = {
 };
 
 /** What a view page's body reads: the view's scope (its region included), the
- *  time range the view saves (the range when the URL names none), the range's
- *  writer, the Region picker for its toolbar (null for a project in one
- *  region), whether the project's regions could not be read, and whether the
- *  URL named a view the page could not load (`missingView`, its scope then
- *  the whole project's). */
+ *  time range the view saves when its Time Range lists it (the range when the
+ *  URL names none), the range's writer, the Region picker for its toolbar
+ *  (null for a project in one region), whether the project's regions could
+ *  not be read, and whether the URL named a view the page could not load
+ *  (`missingView`, its scope then the whole project's). */
 export interface ProjectViewBody {
   viewId: string;
   missingView: boolean;
@@ -132,7 +132,7 @@ export function ProjectViewPage({
         viewId: view?.id ?? "",
         missingView: !view && !!search.savedSearchId,
         scope,
-        viewRange: viewTimeRange(filterDocument),
+        viewRange: viewTimeRange(filterDocument, viewType),
         onRangeChange: (next) =>
           onSearchChange({ ...search, ...projectLogRangeSearch(next) }),
         // Render draws its picker only while there is a region to switch to.

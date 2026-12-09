@@ -277,6 +277,42 @@ describe("ProjectLogViewPage", () => {
     expect(viewerProps.at(-1)!.range.id).toBe("7d");
   });
 
+  // Render's page opens on a stored range only when it is one of a log
+  // view's five (`V(P)`), else on its explorer's Last hour; a link's own
+  // range still counts (w2/097).
+  it.each([
+    ["14d", "1h"],
+    ["30d", "1h"],
+    ["12h", "1h"],
+    ["7d", "7d"],
+  ])("opens a view stored with %s on %s", (stored, opened) => {
+    savedSearches.views = [
+      view("svs-app", "Application Logs", SavedSearchType.ApplicationLogs, {
+        filters: [],
+        version: 1,
+        timeRange: { relative: stored },
+      }),
+    ];
+    const { rerender } = render(
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={{ savedSearchId: "svs-app" }}
+        onSearchChange={() => undefined}
+      />,
+    );
+    expect(viewerProps.at(-1)!.range.id).toBe(opened);
+    rerender(
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={{ savedSearchId: "svs-app", r: "14d" }}
+        onSearchChange={() => undefined}
+      />,
+    );
+    expect(viewerProps.at(-1)!.range.id).toBe("14d");
+  });
+
   it("reads Request Logs as request lines", () => {
     render(
       <ProjectLogViewPage

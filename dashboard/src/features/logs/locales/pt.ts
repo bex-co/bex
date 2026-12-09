@@ -600,15 +600,6 @@ const ptLogs: Record<string, TranslationEntry> = {
     description:
       "Resource picker of a project with no resource the view can read",
   },
-  "logs.viewValueTypeHint": {
-    message: "Digite um valor e pressione Enter",
-    description: "Placeholder of a typed filter value (Text Search's terms)",
-  },
-  "logs.viewValueRemove": {
-    message: "Remover {value}",
-    description:
-      "Accessible name of a typed filter value's remove button; value is the value",
-  },
   "logs.viewValueSearch": {
     message: "Pesquise ou digite um valor",
     description:

@@ -586,15 +586,6 @@ const deLogs: Record<string, TranslationEntry> = {
     description:
       "Resource picker of a project with no resource the view can read",
   },
-  "logs.viewValueTypeHint": {
-    message: "Wert eingeben, dann Enter drücken",
-    description: "Placeholder of a typed filter value (Text Search's terms)",
-  },
-  "logs.viewValueRemove": {
-    message: "{value} entfernen",
-    description:
-      "Accessible name of a typed filter value's remove button; value is the value",
-  },
   "logs.viewValueSearch": {
     message: "Suchen oder einen Wert eingeben",
     description:

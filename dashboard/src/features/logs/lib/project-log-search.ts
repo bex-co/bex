@@ -6,7 +6,7 @@ import {
 } from "@/features/metrics/lib/range";
 import { SavedSearchType } from "@/graphql/definitions";
 import type { LogLine } from "../types";
-import { documentTimeRange } from "./view-filters";
+import { documentTimeRange, viewRangePresets } from "./view-filters";
 import {
   LIVE_TAIL,
   isCustomLogRange,
@@ -93,10 +93,10 @@ export function projectMetricsRange(
   return parseRangePreset(search.r) ?? fallback;
 }
 
-/** The range the URL names, Live tail among them, else the view's own
- *  default (its saved time range, else Last hour), as a log explorer reads
- *  it: a 30m or 12h, which Metrics' views keep, opens on its nearest log
- *  range (`toLogRange`). */
+/** The range the URL names, Live tail among them, else `fallback` (the
+ *  view's own range, `viewTimeRange`, else Last hour), as a log explorer
+ *  reads it: a linked 30m or 12h, which Metrics' views keep, opens on its
+ *  nearest log range (`toLogRange`). */
 export function projectLogRange(
   search: ProjectLogSearch,
   fallback: RangeSelection,
@@ -147,11 +147,15 @@ export function projectLogContextHref(
 /**
  * A saved search's own default range when the URL names none: its
  * `timeRange.relative` (Render's shape, w3/083), or the `TIME_RANGE` row a
- * view bex stored before then holds. null when the view sets none, or one
- * bex has no preset for.
+ * view bex stored before then holds, when the type's Time Range lists it.
+ * null otherwise, so a log view stored with 14d, 30d or Metrics' 12h opens
+ * on Last hour, as Render's page writes a stored range into its URL only
+ * when it is one of the five (`V(P)`, w2/097).
  */
 export function viewTimeRange(
   filterDocument: Record<string, unknown> | undefined,
+  type: SavedSearchType,
 ): RangePreset | null {
-  return parseRangePreset(documentTimeRange(filterDocument));
+  const range = documentTimeRange(filterDocument);
+  return viewRangePresets(type).find((preset) => preset.id === range) ?? null;
 }

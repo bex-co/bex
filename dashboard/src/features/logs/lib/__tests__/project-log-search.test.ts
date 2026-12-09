@@ -8,6 +8,7 @@ import {
   viewTimeRange,
 } from "../project-log-search";
 import { DEFAULT_LOG_RANGE, LIVE_TAIL } from "../log-range";
+import { SavedSearchType } from "@/graphql/definitions";
 import {
   makeCustomRange,
   parseRangePreset,
@@ -72,37 +73,68 @@ describe("project log view search", () => {
   });
 
   it("reads a view's timeRange, or its earlier TIME_RANGE row, as its default range", () => {
+    const app = SavedSearchType.ApplicationLogs;
     expect(
-      viewTimeRange({
-        filters: [
-          { field: "LEVEL", operator: "IS", values: ["error"] },
-          { field: "TIME_RANGE", operator: "IS", values: ["7d"] },
-        ],
-        version: 1,
-      })?.id,
+      viewTimeRange(
+        {
+          filters: [
+            { field: "LEVEL", operator: "IS", values: ["error"] },
+            { field: "TIME_RANGE", operator: "IS", values: ["7d"] },
+          ],
+          version: 1,
+        },
+        app,
+      )?.id,
     ).toBe("7d");
     // Render's shape (w3/083).
     expect(
-      viewTimeRange({ filters: [], version: 1, timeRange: { relative: "24h" } })
-        ?.id,
+      viewTimeRange(
+        { filters: [], version: 1, timeRange: { relative: "24h" } },
+        app,
+      )?.id,
     ).toBe("24h");
     expect(
-      viewTimeRange({
-        filters: [],
-        version: 1,
-        timeRange: { relative: "90d" },
-      }),
+      viewTimeRange(
+        { filters: [], version: 1, timeRange: { relative: "90d" } },
+        app,
+      ),
     ).toBeNull();
     expect(
-      viewTimeRange({ filters: [], version: 1, timeRange: {} }),
+      viewTimeRange({ filters: [], version: 1, timeRange: {} }, app),
     ).toBeNull();
-    expect(viewTimeRange({ filters: [], version: 1 })).toBeNull();
+    expect(viewTimeRange({ filters: [], version: 1 }, app)).toBeNull();
     expect(
-      viewTimeRange({
-        filters: [{ field: "TIME_RANGE", operator: "IS", values: ["90d"] }],
-      }),
+      viewTimeRange(
+        {
+          filters: [{ field: "TIME_RANGE", operator: "IS", values: ["90d"] }],
+        },
+        app,
+      ),
     ).toBeNull();
-    expect(viewTimeRange(undefined)).toBeNull();
+    expect(viewTimeRange(undefined, app)).toBeNull();
+  });
+
+  // Render's page writes a stored range into its URL only when it is one of
+  // a log view's five (`V(P)` in its ProjectLogs chunk), and its explorer
+  // opens runtime logs on 1h when the URL names none (w2/097).
+  it("reads a log view's stored range only when it is one of Render's five", () => {
+    const doc = (relative: string) => ({
+      filters: [],
+      version: 1,
+      timeRange: { relative },
+    });
+    for (const type of [
+      SavedSearchType.ApplicationLogs,
+      SavedSearchType.RequestLogs,
+    ]) {
+      for (const range of ["14d", "30d", "12h", "30m"]) {
+        expect(viewTimeRange(doc(range), type)).toBeNull();
+      }
+      expect(viewTimeRange(doc("2d"), type)?.id).toBe("2d");
+    }
+    // A Service Metrics view keeps Metrics' ladder.
+    expect(viewTimeRange(doc("14d"), SavedSearchType.Metrics)?.id).toBe("14d");
+    expect(viewTimeRange(doc("12h"), SavedSearchType.Metrics)?.id).toBe("12h");
   });
 });
 
@@ -127,11 +159,9 @@ describe("a project view's Live tail", () => {
   });
 
   // Render's Logs never list Metrics' 30m and 12h (w3/100); a Service
-  // Metrics view keeps them.
-  it("opens a 30m or 12h, from the URL or the view, on the nearest log range", () => {
-    const none = parseProjectLogSearch({ savedSearchId: "svs-1" });
-    expect(projectLogRange(none, parseRangePreset("12h")!).id).toBe("24h");
-    expect(projectLogRange(none, parseRangePreset("30m")!).id).toBe("1h");
+  // Metrics view keeps them. A log view stored with one opens on Last hour
+  // (`viewTimeRange`, w2/097).
+  it("opens a linked 30m or 12h on the nearest log range", () => {
     const old = parseProjectLogSearch({ savedSearchId: "svs-1", r: "12h" });
     expect(projectLogRange(old, DEFAULT_LOG_RANGE).id).toBe("24h");
     const render15m = parseProjectLogSearch({ r: "15m" });

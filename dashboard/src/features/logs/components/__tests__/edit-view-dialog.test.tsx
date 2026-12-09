@@ -301,8 +301,8 @@ describe("EditViewDialog", () => {
     expect(textOperator).toBeDisabled();
     expect(rangeOperator).toHaveTextContent("is");
     expect(
-      within(dialog).getByRole("button", { name: "Remove timeout" }),
-    ).toBeInTheDocument();
+      within(dialog).getByRole("textbox", { name: "Values for Text Search" }),
+    ).toHaveValue("timeout");
 
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
     expect(mutations.update).toHaveBeenCalledWith(
@@ -341,48 +341,54 @@ describe("EditViewDialog", () => {
     );
   });
 
-  // Render's Edit view lists the log ranges after Live tail (w3/100); a
-  // Service Metrics view keeps Metrics' ladder. A stored range the list does
-  // not hold is left out, as Render's editor leaves out a one-value row whose
-  // value its field does not list (w2/090).
-  it("offers a log view Render's log ranges, and leaves out a stored 12h they do not list", async () => {
-    const user = userEvent.setup();
-    mutations.update.mockResolvedValue(view());
-    const { dialog } = open({
-      kind: "edit",
-      view: view({ version: 1, filters: [], timeRange: { relative: "12h" } }),
-    });
-    // No row is left, so the view opens on its first field's empty row.
-    expect(
-      within(dialog)
-        .getAllByRole("combobox", { name: "Field" })
-        .map((field) => field.textContent),
-    ).toEqual(["Environment"]);
-    await user.click(within(dialog).getByRole("combobox", { name: "Field" }));
-    await user.click(screen.getByRole("option", { name: "Time Range" }));
-    await user.click(
-      within(dialog).getByRole("combobox", { name: "Values for Time Range" }),
-    );
-    expect(
-      screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual([
-      "Last hour",
-      "Last 4 hours",
-      "Last 24 hours",
-      "Last 2 days",
-      "Last 7 days",
-      "Last 14 days",
-      "Last 30 days",
-    ]);
-    await user.keyboard("{Escape}");
-    // Done with the row left empty saves the view with no range.
-    await user.click(within(dialog).getByRole("button", { name: "Done" }));
-    expect(mutations.update).toHaveBeenCalledWith(
-      "svs-app",
-      "Application Logs",
-      { filters: [], version: 1 },
-    );
-  });
+  // Render's Edit view lists a log view the log ranges with no plan gate,
+  // Last hour to Last 7 days (w2/097); a Service Metrics view keeps Metrics'
+  // ladder. A stored range the list does not hold is left out, as Render's
+  // editor leaves out a one-value row whose value its field does not list
+  // (w2/090).
+  it.each(["14d", "30d", "12h"])(
+    "offers a log view Render's five ranges, and leaves out a stored %s they do not list",
+    async (stored) => {
+      const user = userEvent.setup();
+      mutations.update.mockResolvedValue(view());
+      const { dialog } = open({
+        kind: "edit",
+        view: view({
+          version: 1,
+          filters: [],
+          timeRange: { relative: stored },
+        }),
+      });
+      // No row is left, so the view opens on its first field's empty row.
+      expect(
+        within(dialog)
+          .getAllByRole("combobox", { name: "Field" })
+          .map((field) => field.textContent),
+      ).toEqual(["Environment"]);
+      await user.click(within(dialog).getByRole("combobox", { name: "Field" }));
+      await user.click(screen.getByRole("option", { name: "Time Range" }));
+      await user.click(
+        within(dialog).getByRole("combobox", { name: "Values for Time Range" }),
+      );
+      expect(
+        screen.getAllByRole("option").map((option) => option.textContent),
+      ).toEqual([
+        "Last hour",
+        "Last 4 hours",
+        "Last 24 hours",
+        "Last 2 days",
+        "Last 7 days",
+      ]);
+      await user.keyboard("{Escape}");
+      // Done with the row left empty saves the view with no range.
+      await user.click(within(dialog).getByRole("button", { name: "Done" }));
+      expect(mutations.update).toHaveBeenCalledWith(
+        "svs-app",
+        "Application Logs",
+        { filters: [], version: 1 },
+      );
+    },
+  );
 
   it("gives a Service Metrics view's Time Range Metrics' ladder", async () => {
     const user = userEvent.setup();
@@ -661,21 +667,13 @@ describe("EditViewDialog", () => {
       );
     }
 
-    // A typed value (an instance, a search term, …) is added with Enter and
-    // removed with its own button.
+    // Text Search is one text box, as Render's: its value is the text as
+    // typed, spaces and all (w2/097).
     const text = within(dialog).getByRole("textbox", {
       name: "Values for Text Search",
     });
-    await user.type(text, "timeout{Enter}refused,");
-    expect(
-      within(dialog).getByRole("button", { name: "Remove timeout" }),
-    ).toBeInTheDocument();
-    await user.click(
-      within(dialog).getByRole("button", { name: "Remove refused" }),
-    );
-    expect(
-      within(dialog).queryByRole("button", { name: "Remove refused" }),
-    ).toBeNull();
+    await user.type(text, "connection refused ");
+    expect(text).toHaveValue("connection refused ");
 
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
     expect(mutations.update).toHaveBeenCalledWith(
@@ -683,8 +681,91 @@ describe("EditViewDialog", () => {
       "Application Logs",
       {
         filters: [
-          { field: "TEXT_SEARCH", operator: "CONTAINS", values: ["timeout"] },
+          {
+            field: "TEXT_SEARCH",
+            operator: "CONTAINS",
+            values: ["connection refused "],
+          },
         ],
+        version: 1,
+      },
+    );
+  });
+
+  // Render's editor keeps every stored value of its text field (`Z`), shows
+  // the first in the box (`values[0]`), and an edit writes the one text
+  // typed, none while it is blank (w2/097).
+  it("opens a Text Search row stored with several terms on its first, and keeps them all on Done while the box is untouched", async () => {
+    const user = userEvent.setup();
+    mutations.update.mockResolvedValue(view());
+    const stored = {
+      version: 1,
+      filters: [
+        {
+          field: "TEXT_SEARCH",
+          operator: "CONTAINS",
+          values: ["timeout", "refused"],
+        },
+      ],
+    };
+    const { dialog } = open({ kind: "edit", view: view(stored) });
+    const text = within(dialog).getByRole("textbox", {
+      name: "Values for Text Search",
+    });
+    expect(text).toHaveValue("timeout");
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(mutations.update).toHaveBeenLastCalledWith(
+      "svs-app",
+      "Application Logs",
+      stored,
+    );
+  });
+
+  it("saves one edited Text Search term in place of the stored ones, and none for a blank box", async () => {
+    const user = userEvent.setup();
+    mutations.update.mockResolvedValue(view());
+    const { dialog } = open({
+      kind: "edit",
+      view: view({
+        version: 1,
+        filters: [
+          {
+            field: "TEXT_SEARCH",
+            operator: "CONTAINS",
+            values: ["timeout", "refused"],
+          },
+          { field: "LEVEL", operator: "IS", values: ["error"] },
+        ],
+      }),
+    });
+    const text = within(dialog).getByRole("textbox", {
+      name: "Values for Text Search",
+    });
+    await user.type(text, "s");
+    expect(text).toHaveValue("timeouts");
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(mutations.update).toHaveBeenLastCalledWith(
+      "svs-app",
+      "Application Logs",
+      {
+        filters: [
+          { field: "LEVEL", operator: "IS", values: ["error"] },
+          { field: "TEXT_SEARCH", operator: "CONTAINS", values: ["timeouts"] },
+        ],
+        version: 1,
+      },
+    );
+
+    // Spaces alone are blank: the row holds no value and Done drops it.
+    await user.clear(text);
+    await user.type(text, "  ");
+    expect(text).toHaveValue("");
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(mutations.update).toHaveBeenLastCalledWith(
+      "svs-app",
+      "Application Logs",
+      {
+        filters: [{ field: "LEVEL", operator: "IS", values: ["error"] }],
         version: 1,
       },
     );

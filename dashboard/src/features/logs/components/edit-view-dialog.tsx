@@ -5,7 +5,6 @@ import {
   useMemo,
   useState,
   type ComponentProps,
-  type KeyboardEvent,
 } from "react";
 import { Check, ChevronDown, Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
@@ -45,7 +44,6 @@ import {
   SelectValue,
 } from "@/common/components/ui/select";
 import { LabelError } from "@/common/components/label-error";
-import { RemovableChip } from "@/common/components/removable-chip";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
 import { isValidLabel } from "@/common/lib/utils/resource-label";
@@ -600,8 +598,8 @@ function ValuesPicker({
   );
 
   if (kind === "environment" || kind === "timeRange" || kind === "choice") {
-    // A log view's Time Range lists Render's log ranges (w3/100); a metrics
-    // view keeps Metrics' ladder.
+    // A log view's Time Range lists Render's five, Last hour to Last 7 days
+    // (w2/097); a metrics view keeps Metrics' ladder.
     const options: ValueChoice[] =
       kind === "environment"
         ? choices.environments
@@ -691,7 +689,7 @@ function ValuesPicker({
     );
   }
 
-  return <TypedValues values={row.values} label={label} onValues={onValues} />;
+  return <TextValue values={row.values} label={label} onValues={onValues} />;
 }
 
 /**
@@ -863,11 +861,12 @@ function DiscoveredValues({
 }
 
 /**
- * Values that are typed rather than picked (Text Search's terms): Enter or a
- * comma adds the text as a value, each value a chip with its own remove
- * button.
+ * Text Search's one text box, as Render's (`values: {pick: "text"}`): its
+ * value is the text as typed, and none while it is blank. A row stored with
+ * several terms shows its first and keeps them all until the box is edited,
+ * as Render's keeps a text field's stored values (w2/097).
  */
-function TypedValues({
+function TextValue({
   values,
   label,
   onValues,
@@ -876,46 +875,15 @@ function TypedValues({
   label: string;
   onValues: (values: string[]) => void;
 }) {
-  const { t } = useTranslations();
-  const [draft, setDraft] = useState("");
-  const commit = () => {
-    const value = draft.trim();
-    if (value !== "" && !values.includes(value)) onValues([...values, value]);
-    setDraft("");
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" || event.key === ",") {
-      event.preventDefault();
-      commit();
-    } else if (event.key === "Backspace" && draft === "" && values.length > 0) {
-      onValues(values.slice(0, -1));
-    }
-  };
   return (
-    <div className="space-y-2">
-      <Input
-        value={draft}
-        aria-label={label}
-        placeholder={t("logs.viewValueTypeHint")}
-        autoComplete="off"
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={onKeyDown}
-        onBlur={commit}
-      />
-      {values.length > 0 ? (
-        <div className="flex flex-wrap gap-1.5">
-          {values.map((value) => (
-            <RemovableChip
-              key={value}
-              className="font-mono"
-              removeLabel={t("logs.viewValueRemove", { value })}
-              onRemove={() => onValues(values.filter((v) => v !== value))}
-            >
-              {value}
-            </RemovableChip>
-          ))}
-        </div>
-      ) : null}
-    </div>
+    <Input
+      value={values[0] ?? ""}
+      aria-label={label}
+      autoComplete="off"
+      onChange={(event) => {
+        const text = event.target.value;
+        onValues(text.trim() === "" ? [] : [text]);
+      }}
+    />
   );
 }

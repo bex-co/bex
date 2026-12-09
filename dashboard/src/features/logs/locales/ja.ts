@@ -568,15 +568,6 @@ const jaLogs: Record<string, TranslationEntry> = {
     description:
       "Resource picker of a project with no resource the view can read",
   },
-  "logs.viewValueTypeHint": {
-    message: "値を入力して Enter を押してください",
-    description: "Placeholder of a typed filter value (Text Search's terms)",
-  },
-  "logs.viewValueRemove": {
-    message: "{value} を削除",
-    description:
-      "Accessible name of a typed filter value's remove button; value is the value",
-  },
   "logs.viewValueSearch": {
     message: "検索するか値を入力",
     description:

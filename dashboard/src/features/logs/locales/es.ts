@@ -600,15 +600,6 @@ const esLogs: Record<string, TranslationEntry> = {
     description:
       "Resource picker of a project with no resource the view can read",
   },
-  "logs.viewValueTypeHint": {
-    message: "Escribe un valor y pulsa Enter",
-    description: "Placeholder of a typed filter value (Text Search's terms)",
-  },
-  "logs.viewValueRemove": {
-    message: "Quitar {value}",
-    description:
-      "Accessible name of a typed filter value's remove button; value is the value",
-  },
   "logs.viewValueSearch": {
     message: "Busca o escribe un valor",
     description:

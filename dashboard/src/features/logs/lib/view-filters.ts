@@ -259,12 +259,22 @@ export function viewFieldOptions(field: ViewField): readonly ViewOption[] {
   }
 }
 
-/** The ranges a view's Time Range row offers: Metrics' ladder for a metrics
- *  view, Render's log ranges for a log view (w3/100). */
+/** A log view's ranges, Last hour to Last 7 days: Render's log ranges less
+ *  Last 14 days and Last 30 days, which carry a plan gate (`ownerTiers`) its
+ *  ProjectLogs chunk leaves out (`!e.ownerTiers`, w2/097). */
+const LOG_VIEW_RANGE_PRESETS = LOG_RANGE_PRESETS.filter(
+  (preset) => preset.id !== "14d" && preset.id !== "30d",
+);
+
+/** The ranges a view's Time Range row offers, and the stored ranges its page
+ *  opens on: Metrics' ladder for a metrics view, Render's five for a log
+ *  view (w2/097). */
 export function viewRangePresets(
   type: SavedSearchType,
 ): readonly RangePreset[] {
-  return type === SavedSearchType.Metrics ? RANGE_PRESETS : LOG_RANGE_PRESETS;
+  return type === SavedSearchType.Metrics
+    ? RANGE_PRESETS
+    : LOG_VIEW_RANGE_PRESETS;
 }
 
 /** A field that takes exactly one value: an environment, a time range, a
