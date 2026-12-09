@@ -727,6 +727,9 @@ export function NewServicePage({
                       : t("services.createFieldPlanDescription")
                   }
                 >
+                  {freeChosen ? (
+                    <FreePlanNote note={t("services.planPickerFreeLimits")} />
+                  ) : null}
                   {instanceTypes.length === 0 && !catalog.loading ? (
                     <PlanCatalogUnavailable
                       onRetry={() => void catalog.retry()}
@@ -747,9 +750,6 @@ export function NewServicePage({
                       collapsedCount={CREATE_PLAN_ROWS}
                     />
                   )}
-                  {freeChosen ? (
-                    <FreePlanNote note={t("services.planPickerFreeLimits")} />
-                  ) : null}
                 </CreateField>
               ) : null}
 

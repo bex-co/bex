@@ -1997,7 +1997,7 @@ const koServices: Record<string, TranslationEntry> = {
     message:
       "무료 인스턴스는 일정 시간 비활성 상태가 지속되면 절전 상태가 됩니다. SSH 접속, 스케일링, 영구 디스크를 지원하지 않습니다.",
     description:
-      "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, under the plan list on the create page with Free chosen (w4/m727)",
+      "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, above the plan list on the create page with Free chosen (w4/m727)",
   },
   "services.freeSpinDownNotice": {
     message:

@@ -2294,7 +2294,7 @@ const zhDatabases: Record<string, TranslationEntry> = {
   "databases.planPickerFree": {
     message: "免费数据库会在 30 天后过期，仅适用于测试和原型开发。",
     description:
-      "Render's Free note on the Postgres plan pickers (its `freePlanNotice` for Postgres), under the plan list where Free is the selected plan: the create page and a database's Plan page (w4/m727)",
+      "Render's Free note on the Postgres plan pickers (its `freePlanNotice` for Postgres), above the create page plan list and below an existing database's Plan list when Free is selected (w4/m727)",
   },
   "databases.fieldDiskDescription": {
     message: "数据库容量（GB）。之后可以扩容，但不能缩小。",

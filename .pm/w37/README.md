@@ -4,7 +4,7 @@
 
 ## Milestones
 
-- [ ] **m889** — [Publish Free limits and link them from service settings](m889/README.md) (6 tasks) ← /pm-brainstorm for w37
+- [ ] **m889** — **BLOCKED (user: authorize a push of the Free limits guide and its sidebar entry to the private `bex-co/eden-cms-v2` docs repository, or publish the guide there directly)** — [Publish Free limits and link them from service settings](blocked/m889/README.md) (7 tasks; Create picker placement done)
 - [ ] **m890** — [Match Render’s terminal deploy-event payloads](m890/README.md) (7 tasks) ← /pm-brainstorm for w37
 
 ## Inbox

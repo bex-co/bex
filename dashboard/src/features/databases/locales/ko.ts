@@ -2348,7 +2348,7 @@ const koDatabases: Record<string, TranslationEntry> = {
     message:
       "무료 데이터베이스는 30일 후 만료되며 테스트와 프로토타이핑 용도로 제공됩니다.",
     description:
-      "Render's Free note on the Postgres plan pickers (its `freePlanNotice` for Postgres), under the plan list where Free is the selected plan: the create page and a database's Plan page (w4/m727)",
+      "Render's Free note on the Postgres plan pickers (its `freePlanNotice` for Postgres), above the create page plan list and below an existing database's Plan list when Free is selected (w4/m727)",
   },
   "databases.fieldDiskDescription": {
     message:

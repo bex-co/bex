@@ -2032,7 +2032,7 @@ const deServices: Record<string, TranslationEntry> = {
     message:
       "Kostenlose Instanzen gehen nach Inaktivität in den Ruhezustand. Sie unterstützen weder SSH-Zugriff noch Skalierung oder persistente Disks.",
     description:
-      "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, under the plan list on the create page with Free chosen (w4/m727)",
+      "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, above the plan list on the create page with Free chosen (w4/m727)",
   },
   "services.freeSpinDownNotice": {
     message:

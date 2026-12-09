@@ -299,6 +299,9 @@ export function NewDatabasePage({
             label={t("databases.fieldPlan")}
             description={t("databases.fieldPlanDescription")}
           >
+            {freeChosen ? (
+              <FreePlanNote note={t("databases.planPickerFree")} />
+            ) : null}
             {/* The ready list's inert rows while the catalog first loads, so
                 nothing below jumps; a settled failed or empty catalog says so
                 and re-reads in place rather than leaving an empty picker
@@ -322,9 +325,6 @@ export function NewDatabasePage({
                 collapsedCount={CREATE_PLAN_ROWS}
               />
             )}
-            {freeChosen ? (
-              <FreePlanNote note={t("databases.planPickerFree")} />
-            ) : null}
           </CreateField>
 
           <CreateField

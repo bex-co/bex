@@ -639,11 +639,14 @@ describe("NewDatabasePage's Free note (w4/m727)", () => {
   const NOTE =
     "Free databases expire after 30 days and are intended for testing and prototyping.";
 
-  it("shows under the list while Free is the plan", async () => {
+  it("shows before the plan rows while Free is selected", async () => {
     const user = userEvent.setup();
     renderPage();
-    await screen.findByRole("radiogroup");
-    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    const note = await screen.findByText(NOTE);
+    const free = await screen.findByRole("radio", { name: /^Free/i });
+    expect(
+      note.compareDocumentPosition(free) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 
     await pickPlan(user, /Basic 1GB/);
     expect(screen.queryByText(NOTE)).toBeNull();

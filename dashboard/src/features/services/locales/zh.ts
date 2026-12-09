@@ -1958,7 +1958,7 @@ const zhServices: Record<string, TranslationEntry> = {
     message:
       "免费实例在闲置一段时间后会休眠，不支持 SSH 访问、扩缩容或持久磁盘。",
     description:
-      "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, under the plan list on the create page with Free chosen (w4/m727)",
+      "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, above the plan list on the create page with Free chosen (w4/m727)",
   },
   "services.freeSpinDownNotice": {
     message: "你的免费实例会在闲置时休眠，这可能使请求延迟 50 秒或更久。",

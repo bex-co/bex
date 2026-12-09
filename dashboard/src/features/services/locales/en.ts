@@ -2004,7 +2004,7 @@ const enServices: Record<string, TranslationEntry> = {
     message:
       "Free instances spin down after periods of inactivity. They do not support SSH access, scaling, or persistent disks.",
     description:
-      "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, under the plan list on the create page with Free chosen (w4/m727)",
+      "Render's Free note on the web service plan pickers (its `freePlanNotice` for servers, without Render's \"one-off jobs\", which bex does not offer): beside the Free group's SMTP note on the Compute page, above the plan list on the create page with Free chosen (w4/m727)",
   },
   "services.freeSpinDownNotice": {
     message:

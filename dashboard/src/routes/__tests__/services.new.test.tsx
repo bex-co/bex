@@ -3283,11 +3283,15 @@ describe("NewServicePage's Free note (w4/m727)", () => {
   const NOTE =
     "Free instances spin down after periods of inactivity. They do not support SSH access, scaling, or persistent disks.";
 
-  it("shows under the list while Free is the plan", async () => {
+  it("shows before the plan rows while Free is selected", async () => {
     const user = userEvent.setup();
     renderPage();
     await pickRepo(user);
-    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+    const note = await screen.findByText(NOTE);
+    const free = await screen.findByRole("radio", { name: /^Free/i });
+    expect(
+      note.compareDocumentPosition(free) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.queryByText(/one-off jobs/)).toBeNull();
 
     await user.click(screen.getByRole("radio", { name: /Starter/i }));

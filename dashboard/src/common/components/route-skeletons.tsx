@@ -2510,16 +2510,14 @@ export function DatabaseCreatePageSkeleton({
             label={t("databases.fieldPlan")}
             description={t("databases.fieldPlanDescription")}
           >
+            {preselectsFree(plans) ? (
+              <FreePlanNote note={t("databases.planPickerFree")} />
+            ) : null}
             <PlanTierSlots
               count={POSTGRES_PLAN_SLOTS}
               collapsedCount={CREATE_PLAN_ROWS}
               tiers={plans}
             />
-            {/* Free, the preselected plan, carries Render's note under the
-                list (w4/m727). */}
-            {preselectsFree(plans) ? (
-              <FreePlanNote note={t("databases.planPickerFree")} />
-            ) : null}
           </CreateFieldSkeleton>
         </Region>
         <Region name="storage">
