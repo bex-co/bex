@@ -189,7 +189,8 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				includeMembership := gqlutil.Selects(p, "serviceIds") || gqlutil.Selects(p, "databaseIds") ||
 					gqlutil.Selects(p, "keyValueIds") || gqlutil.Selects(p, "envGroupIds") || gqlutil.Selects(p, "ipAllowListProxiedDomains")
-				return s.changeResources(p.Context, p.Args["environmentId"].(string), gqlutil.StringList(p.Args["resourceIds"]), true, includeMembership)
+				ctx := core.WithAuditVerb(p.Context, "environments.ChangeResources")
+				return s.changeResources(ctx, p.Args["environmentId"].(string), gqlutil.StringList(p.Args["resourceIds"]), true, includeMembership)
 			},
 		},
 		"setEnvironmentServices": &graphql.Field{
