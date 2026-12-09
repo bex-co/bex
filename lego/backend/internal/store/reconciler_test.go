@@ -2601,9 +2601,9 @@ func TestReconcilerRefreshesOnlyAgedCloneCredentialsForOpenRepoDeploys(t *testin
 	now := time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)
 	const repo = "https://github.com/bex-co/private-build-fixture"
 	for _, tc := range []struct {
-		name, status                                 string
-		age                                          time.Duration
-		legacy, public, otherRepo, fail, wantRefresh bool
+		name, status                                            string
+		age                                                     time.Duration
+		legacy, public, anonymous, otherRepo, fail, wantRefresh bool
 	}{
 		{name: "fresh", status: DeployQueued, age: 30 * time.Minute},
 		{name: "created", status: DeployCreated, age: 45 * time.Minute, wantRefresh: true},
@@ -2611,7 +2611,8 @@ func TestReconcilerRefreshesOnlyAgedCloneCredentialsForOpenRepoDeploys(t *testin
 		{name: "building", status: DeployBuildInProgress, age: time.Hour, wantRefresh: true},
 		{name: "finished", status: DeployLive, age: time.Hour},
 		{name: "image", status: DeployCreated, age: time.Hour, otherRepo: true},
-		{name: "anonymous", status: DeployQueued, age: time.Hour, public: true},
+		{name: "anonymous", status: DeployQueued, age: time.Hour, anonymous: true},
+		{name: "authenticated public", status: DeployQueued, age: time.Hour, public: true},
 		{name: "provider error", status: DeployQueued, age: time.Hour, fail: true, wantRefresh: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2633,8 +2634,11 @@ func TestReconcilerRefreshesOnlyAgedCloneCredentialsForOpenRepoDeploys(t *testin
 				}},
 				Data: map[string][]byte{"token": []byte("old")},
 			}
-			if tc.public {
+			if tc.anonymous {
 				delete(secret.Data, "token")
+			}
+			if tc.public {
+				metav1.SetMetaDataAnnotation(&secret.ObjectMeta, ClonePublicRepoAnnotation, "true")
 			}
 			if !tc.legacy {
 				metav1.SetMetaDataAnnotation(&secret.ObjectMeta, CloneTokenMintedAtAnnotation, now.Add(-tc.age).Format(time.RFC3339))

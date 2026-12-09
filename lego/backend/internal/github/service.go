@@ -1186,6 +1186,7 @@ func splitOwnerRepo(path string) (owner, repo string, ok bool) {
 //   - Both false: GitHub is off, the repository is not on github.com, or the
 //     workspace has no GitHub connection (plain public clone).
 type CloneGrant struct {
+	Public   bool
 	Token    string
 	Granted  bool
 	NoAccess bool
@@ -1305,12 +1306,12 @@ func (s *Service) cloneToken(ctx context.Context, workspaceID, repoURL string) (
 // connection. Reuses grantedRepo's owner-connection lookup so a connected owner
 // whose installation omits the repository makes no second store read.
 func (s *Service) cloneGrant(ctx context.Context, workspaceID, repoURL string) (CloneGrant, error) {
-	token, _, granted, ownerConnected, err := s.grantedRepo(ctx, workspaceID, repoURL)
+	token, repo, granted, ownerConnected, err := s.grantedRepo(ctx, workspaceID, repoURL)
 	if err != nil {
 		return CloneGrant{}, err
 	}
 	if granted {
-		return CloneGrant{Token: token, Granted: true}, nil
+		return CloneGrant{Token: token, Granted: true, Public: !repo.Private}, nil
 	}
 	if ownerConnected {
 		return CloneGrant{NoAccess: true}, nil

@@ -404,12 +404,23 @@ func TestDeployTokenSourceCloneToken(t *testing.T) {
 		wantCountCalls int
 	}{
 		{
-			name:      "granted repository",
+			name:      "granted public repository",
 			workspace: "ws-connected",
 			repo:      "https://github.com/octo/app",
 			setup: func() (*Service, *fakeStore) {
 				st := connStore()
 				return &Service{Base: &core.Base{Namespace: "default"}, GitHub: &fakeClient{token: "ghs_fresh", repoOK: true}, Store: st}, st
+			},
+			want: CloneGrant{Token: "ghs_fresh", Granted: true, Public: true},
+		},
+		{
+			name:      "granted private repository",
+			workspace: "ws-connected",
+			repo:      "https://github.com/octo/app",
+			setup: func() (*Service, *fakeStore) {
+				st := connStore()
+				gh := &fakeClient{token: "ghs_fresh", repoOK: true, lookedUp: Repo{Private: true}}
+				return &Service{Base: &core.Base{Namespace: "default"}, GitHub: gh, Store: st}, st
 			},
 			want: CloneGrant{Token: "ghs_fresh", Granted: true},
 		},

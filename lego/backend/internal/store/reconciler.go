@@ -169,6 +169,9 @@ type CloneSecreter interface {
 // CloneTokenMintedAtAnnotation marks when the current clone credential was minted.
 const CloneTokenMintedAtAnnotation = "app.bex.co/clone-token-minted-at"
 
+// ClonePublicRepoAnnotation marks an authenticated clone of a public repository.
+const ClonePublicRepoAnnotation = "app.bex.co/clone-public-repo"
+
 const cloneTokenRefreshAge = 45 * time.Minute
 
 type cloneSecretRefresher interface {
@@ -644,7 +647,8 @@ func (r *Reconciler) refreshOpenDeployCloneSecret(ctx context.Context, d Desired
 		}
 		return
 	}
-	if len(secret.Data["token"]) == 0 || secret.Labels[appv1alpha1.LabelApp] != app.Name ||
+	if len(secret.Data["token"]) == 0 || secret.Annotations[ClonePublicRepoAnnotation] == "true" ||
+		secret.Labels[appv1alpha1.LabelApp] != app.Name ||
 		secret.Labels["app.kubernetes.io/managed-by"] != "bex-api" ||
 		secret.Labels[appv1alpha1.LabelProtectedFromTenantMount] != appv1alpha1.ProtectedFromTenantMount {
 		return

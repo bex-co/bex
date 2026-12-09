@@ -224,7 +224,7 @@ func TestSourceValidationFailurePreservesAppAndCredentials(t *testing.T) {
 			svc, cl := newService(st, app)
 			gh := &fakeCloneTokens{validateErr: errors.Join(core.ErrBadRequest, errors.New("repository is not accessible through this workspace's GitHub connections or as public Git"))}
 			svc.GitHub = gh
-			if err := svc.writeCloneSecret(context.Background(), "default", "web-clone", "web", "old-token", ""); err != nil {
+			if err := svc.writeCloneSecret(context.Background(), "default", "web-clone", "web", "old-token", "", false); err != nil {
 				t.Fatal(err)
 			}
 			before := getApp(t, cl, "web")

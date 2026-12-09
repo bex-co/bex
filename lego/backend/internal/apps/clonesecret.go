@@ -99,7 +99,7 @@ func (s *Service) ensureCloneSecret(ctx context.Context, a *appv1alpha1.App) (st
 // under key "token", and under appv1alpha1.CloneSecretAccessKey the access
 // verdict when there is one (w6/m771). Labeled managed-by bex-api + the owning
 // app for cleanup.
-func (s *Service) writeCloneSecret(ctx context.Context, namespace, name, app, token, access string) error {
+func (s *Service) writeCloneSecret(ctx context.Context, namespace, name, app, token, access string, public bool) error {
 	// CreateOrUpdate is the module's Secret-upsert idiom (see secrets/envgroups):
 	// one idempotent round-trip that both creates the Secret and refreshes the
 	// token on every deploy trigger. No ownerRef — the clone Secret is deleted
@@ -118,18 +118,23 @@ func (s *Service) writeCloneSecret(ctx context.Context, namespace, name, app, to
 		// wired by the operator and never through the validated spec fields.
 		sec.Labels[appv1alpha1.LabelProtectedFromTenantMount] = appv1alpha1.ProtectedFromTenantMount
 		sec.Type = corev1.SecretTypeOpaque
-		s.setCloneCredential(sec, token, access)
+		s.setCloneCredential(sec, token, access, public)
 		return nil
 	})
 	return err
 }
 
-func (s *Service) setCloneCredential(sec *corev1.Secret, token, access string) {
+func (s *Service) setCloneCredential(sec *corev1.Secret, token, access string, public bool) {
 	// Clearing Data also handles clients that keep StringData separate.
 	delete(sec.Data, appv1alpha1.CloneSecretAccessKey)
 	sec.StringData = map[string]string{"token": token}
 	if access != "" {
 		sec.StringData[appv1alpha1.CloneSecretAccessKey] = access
+	}
+	if public {
+		metav1.SetMetaDataAnnotation(&sec.ObjectMeta, store.ClonePublicRepoAnnotation, "true")
+	} else {
+		delete(sec.Annotations, store.ClonePublicRepoAnnotation)
 	}
 	if token == "" {
 		delete(sec.Annotations, store.CloneTokenMintedAtAnnotation)
@@ -181,7 +186,7 @@ func (s *Service) mintCloneSecret(ctx context.Context, namespace, appName, works
 		token, access = "", appv1alpha1.CloneAccessLost
 	}
 	name := appv1alpha1.CloneSecretName(appName)
-	if err := s.writeCloneSecret(ctx, namespace, name, appName, token, access); err != nil {
+	if err := s.writeCloneSecret(ctx, namespace, name, appName, token, access, grant.Public); err != nil {
 		return "", fmt.Errorf("writing clone secret %s/%s: %w", namespace, name, err)
 	}
 	return name, nil
@@ -239,7 +244,7 @@ func (b reconcilerBridge) RefreshCloneSecret(ctx context.Context, secret *corev1
 	if !grant.Granted {
 		token, access = "", appv1alpha1.CloneAccessLost
 	}
-	b.svc.setCloneCredential(secret, token, access)
+	b.svc.setCloneCredential(secret, token, access, grant.Public)
 	return b.svc.Client.Update(ctx, secret)
 }
 
