@@ -22,7 +22,7 @@ RUN --network=none test "$(uname -m)" = aarch64 \
   && gcc --version && tsc --version && webpack --version && wormhole --version \
   && test "$(command -v redis-cli)" = /usr/bin/redis-cli \
   && ! command -v redis-server >/dev/null 2>&1 \
-  && redis-cli --version
+  && redis-cli --version && zstd --version
 COPY native-base/check-wormhole.py /tmp/check-wormhole.py
 RUN --network=none --mount=type=bind,from=wormhole-servers,source=/opt/bex-wormhole-servers,target=/opt/bex-wormhole-servers,readonly \
   /usr/bin/python3 /tmp/check-wormhole.py /opt/bex-wormhole-servers
