@@ -15,6 +15,7 @@ Develop against `.pm/w7/dev-7/`, this worker's own isolated stack on the shared 
 
 ## Milestones
 
+- [ ] **m873** — [Replace in-use registry credentials from Workspace Settings](m873/README.md) (8 tasks) ← promoted from [w1/264](../w1/done/264.md) on 2026-12-09.
 - [x] **m857** — **DONE 2026-12-08** — [Disable active autoscaling when a workspace downgrades below Pro, as Render does](done/m857/README.md) (7 tasks) ← `/pm-brainstorm one aspect of render parity for w7` (2026-12-07, item 1; verified against `origin/main@2133f907b6`)
 - [x] **m858** — **DONE 2026-12-08** — [Fix operator autoscaling transition and scale-down stabilization bugs](done/m858/README.md) (8 tasks) ← `/pm-brainstorm one aspect of render parity for w7` (2026-12-07, item 2; verified against `origin/main@2133f907b6`)
 - [x] **m859** — **DONE 2026-12-08** — [Close backend scaling, autoscaling eligibility, no-op, and target-metric contract gaps](done/m859/README.md) (8 tasks) ← `/pm-brainstorm one aspect of render parity for w7` (2026-12-07, item 3; verified against `origin/main@2133f907b6`)
