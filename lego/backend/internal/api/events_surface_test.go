@@ -665,6 +665,8 @@ func TestServiceEventSurfaceCarriesDiskAndBexNamedTypes(t *testing.T) {
 		{Key: "aud-disk-restored:", At: at.Add(-3 * time.Minute), Source: store.EventSourceAudit, Verb: "apps.RestoreDiskSnapshot", Caller: "user-x", DiskID: new("dsk-0123456789abcdefghij"), AuditChanges: store.AuditChanges{DiskSnapshotCreatedAt: &snapshotAt}},
 		// A restore recorded before audit rows carried disk_snapshot_created_at (w33/m753).
 		{Key: "aud-disk-restored-old:", At: at.Add(-4 * time.Minute), Source: store.EventSourceAudit, Verb: "apps.RestoreDiskSnapshot", Caller: "user-x", DiskID: new("dsk-0123456789abcdefghij")},
+		// A restore recorded before audit rows carried disk_id (w2/064).
+		{Key: "aud-disk-restored-before-disk-id:", At: at.Add(-5 * time.Minute), Source: store.EventSourceAudit, Verb: "apps.RestoreDiskSnapshot", Caller: "user-x"},
 	}}
 	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	h, srv := serverWith(t, base, Deps{EventStore: fake})
@@ -673,6 +675,7 @@ func TestServiceEventSurfaceCarriesDiskAndBexNamedTypes(t *testing.T) {
 		events.TypeCustomDomainVerified,
 		events.TypeDiskCreated,
 		events.TypeDiskDeleted,
+		events.TypeDiskSnapshotRestored,
 		events.TypeDiskSnapshotRestored,
 		events.TypeDiskSnapshotRestored,
 	}
