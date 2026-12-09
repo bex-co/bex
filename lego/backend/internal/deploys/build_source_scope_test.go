@@ -27,10 +27,12 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func buildSourceScopeFixture(t *testing.T) (*Service, *fakeStore, string, string, string, string, string) {
@@ -253,4 +255,58 @@ func TestTriggerBuildCustomScopeRefusesUnauthorizedService(t *testing.T) {
 	if !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("unauthorized custom target = %v, want ErrForbidden", err)
 	}
+}
+
+// A service counts as linked while its CR still links the carrier: the store
+// link row alone must never open a deploy for a service that was re-linked (or
+// unlinked) since. autodeploy_only silently skips the stale row, the way it
+// skips suspended and opted-out services; custom scope refuses a named stale
+// service, the way it refuses one never linked. Otherwise the 201 names a
+// deploy the fan-out cancels as unlinked.
+func TestTriggerBuildSkipsServiceRelinkedElsewhere(t *testing.T) {
+	svc, ds, bdsID, autoID, manualID, _, _ := buildSourceScopeFixture(t)
+	relink := func(name, carrier string) {
+		t.Helper()
+		var cur appv1alpha1.App
+		if err := svc.Client.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: store.CRName("tea-scope", name)}, &cur); err != nil {
+			t.Fatal(err)
+		}
+		if carrier == "" {
+			cur.Spec.BuildSource = nil
+		} else {
+			cur.Spec.BuildSource.Name = carrier
+		}
+		if err := svc.Client.Update(context.Background(), &cur); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("autodeploy_only skips the stale row", func(t *testing.T) {
+		relink("auto", "bds-other")
+		res, err := svc.TriggerBuild(context.Background(), bdsID, BuildRequest{})
+		if err != nil {
+			t.Fatalf("TriggerBuild: %v", err)
+		}
+		if len(res.Deploys) != 0 {
+			t.Fatalf("autodeploy_only deploys = %+v, want none for the re-linked service", res.Deploys)
+		}
+		if n := len(ds.byApp[autoID]); n != 0 {
+			t.Fatalf("re-linked service has %d deploy rows, want 0", n)
+		}
+		if n := len(ds.byApp[bdsID]); n != 1 {
+			t.Fatalf("carrier has %d deploy rows, want the build itself", n)
+		}
+	})
+
+	t.Run("custom scope refuses the stale service", func(t *testing.T) {
+		relink("manual", "bds-other")
+		ids := []string{manualID}
+		_, err := svc.TriggerBuild(context.Background(), bdsID, BuildRequest{Deploy: &BuildDeployScope{
+			ServiceScope: store.BuildDeployScopeCustom,
+			ServiceIDs:   &ids,
+		}})
+		if !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("custom scope over a re-linked service = %v, want ErrBadRequest", err)
+		}
+	})
 }
