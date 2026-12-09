@@ -531,7 +531,7 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credTemplate": {
     message: "Шаблон значения",
-    description: "Label of the value template (and its row in version history)",
+    description: "Label of the value template in the rule dialog",
   },
   "sandboxGroups.credTemplateHelp": {
     message: "Используйте {token} для значения. Например, Bearer {token}.",
@@ -635,6 +635,10 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credInjection": {
     message: "Подстановка",
     description: "Version history row: how a credential is injected",
+  },
+  "sandboxGroups.credHistoryTemplate": {
+    message: "Шаблон",
+    description: "Version history row: the credential's value template",
   },
   "sandboxGroups.credHistoryError": {
     message: "Не удалось загрузить историю версий.",

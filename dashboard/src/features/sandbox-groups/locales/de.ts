@@ -528,7 +528,7 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credTemplate": {
     message: "Wertvorlage",
-    description: "Label of the value template (and its row in version history)",
+    description: "Label of the value template in the rule dialog",
   },
   "sandboxGroups.credTemplateHelp": {
     message: "Verwenden Sie {token} für den Wert. Zum Beispiel Bearer {token}.",
@@ -633,6 +633,10 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credInjection": {
     message: "Einfügen",
     description: "Version history row: how a credential is injected",
+  },
+  "sandboxGroups.credHistoryTemplate": {
+    message: "Vorlage",
+    description: "Version history row: the credential's value template",
   },
   "sandboxGroups.credHistoryError": {
     message: "Der Versionsverlauf konnte nicht geladen werden.",

@@ -494,7 +494,7 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credTemplate": {
     message: "值模板",
-    description: "Label of the value template (and its row in version history)",
+    description: "Label of the value template in the rule dialog",
   },
   "sandboxGroups.credTemplateHelp": {
     message: "使用 {token} 表示值。例如 Bearer {token}。",
@@ -596,6 +596,10 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credInjection": {
     message: "注入",
     description: "Version history row: how a credential is injected",
+  },
+  "sandboxGroups.credHistoryTemplate": {
+    message: "模板",
+    description: "Version history row: the credential's value template",
   },
   "sandboxGroups.credHistoryError": {
     message: "无法加载版本历史。",

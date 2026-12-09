@@ -511,7 +511,7 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credTemplate": {
     message: "値テンプレート",
-    description: "Label of the value template (and its row in version history)",
+    description: "Label of the value template in the rule dialog",
   },
   "sandboxGroups.credTemplateHelp": {
     message: "値には {token} を使用します。例: Bearer {token}",
@@ -614,6 +614,10 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credInjection": {
     message: "挿入",
     description: "Version history row: how a credential is injected",
+  },
+  "sandboxGroups.credHistoryTemplate": {
+    message: "テンプレート",
+    description: "Version history row: the credential's value template",
   },
   "sandboxGroups.credHistoryError": {
     message: "バージョン履歴を読み込めませんでした。",

@@ -684,6 +684,13 @@ describe("SandboxGroupCredentialsPage: version history and restore (t005)", () =
     expect(sheet).toHaveTextContent(
       "Credential configuration and version history. Secret values are never displayed.",
     );
+    // Render's sheet names its rows Domain, Request rules, Injection and
+    // Template, where the rule dialog's field is "Value template".
+    expect(
+      within(sheet)
+        .getAllByRole("term")
+        .map((term) => term.textContent),
+    ).toEqual(["Domain", "Request rules", "Injection", "Template"]);
     expect(sheet).toHaveTextContent("POST · /v1/messages");
     expect(sheet).toHaveTextContent("Version 2 (current)");
     expect(sheet).toHaveTextContent("Restored from version 1");

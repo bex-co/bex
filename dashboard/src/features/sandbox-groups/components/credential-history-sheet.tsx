@@ -114,7 +114,7 @@ export function CredentialHistorySheet({
                   .join(" ")}
               </dd>
               <dt className="text-foreground">
-                {t("sandboxGroups.credTemplate")}
+                {t("sandboxGroups.credHistoryTemplate")}
               </dt>
               <dd className="font-mono">
                 {credential.injection.template ??

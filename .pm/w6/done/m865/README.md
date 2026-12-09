@@ -1,6 +1,6 @@
 # w6 · m865 — A sandbox group's brokered credentials have Render's own Credentials page: its URL and sidebar link, the New Traffic Rule steps with provider presets, version history and restore
 
-**Worker:** worker6 **Goal:** a sandbox group's brokered credentials live on their own Credentials page, as on Render: Render's `/sandbox-group/<id>/credentials` link opens it, the group's sidebar lists it where Render's does, and adding, editing, disabling, versioning and restoring a rule read and behave as Render's page does, for every workspace. **Status:** blocked (t001–t009 done, shipped in `96bf58e66c`; t010 waits for a production pin that carries it)
+**Worker:** worker6 **Goal:** a sandbox group's brokered credentials live on their own Credentials page, as on Render: Render's `/sandbox-group/<id>/credentials` link opens it, the group's sidebar lists it where Render's does, and adding, editing, disabling, versioning and restoring a rule read and behave as Render's page does, for every workspace. **Status:** done (2026-12-09; walked on production pin `64966eb927d6`, see Production walk)
 
 ## Tasks (in order)
 
@@ -15,7 +15,7 @@
 | [t007](done/t007.md) | Render parity — **DONE** | 30m | t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007, t008 |
-| [t010](t010.md) | Closeout: walk the page on production | 45m | t009 |
+| [t010](done/t010.md) | Closeout: walk the page on production — **DONE** | 45m | t009 |
 
 ## Definition of done
 
@@ -44,3 +44,24 @@
 - **t009:** `credentials-page.test.tsx` (26 cases), the hook, alias, sidebar and Settings tests; each listed behavior's test failed when the behavior was reverted (alias case, sidebar order, the 25 cap, a preset value, Developer gating of the domain, restore gating and refresh, the paths check, the skeleton's row count).
 
 **Parked 2026-12-09:** t010 walks the page on production, which needs a platform pin carrying `96bf58e66c` (the newest pin on `origin/main` predates it). `/loopx` resumes the milestone when `python3 scripts/loopx-guard.py board w6` lists it under `blocked.ready`.
+
+## Unblocked 2026-12-09 (`/loopx w6`, verified evidence, no user decision)
+
+The gate, pin must carry `96bf58e66c`, holds: the newest pin on `origin/main` is `4d0e491208` `chore(deploy): pin platform images to 64966eb927d6`, `git merge-base --is-ancestor 96bf58e66c 64966eb927d6` exits 0, and that commit's `deploy.yml` run (48320347218) succeeded. Next: t010, the production walk as the QA user in a disposable sandbox group of a bex fixture workspace, then delete the group and close the milestone. No gate remains.
+
+## Production walk (2026-12-09, pin `64966eb927d6`)
+
+Pin `64966eb927d6` (`4d0e491208`, carries `96bf58e66c`; its `deploy.yml` run 48320347218 succeeded). Walked 16:01–16:08 UTC as the QA user (`scripts/qa-login.sh`), an Admin of `bex-canary`, with a run-minted key (`scripts/qa-mcp.py`) in group `qa-20261209-w6-m865-creds` (`sbg-dccnml5hltsc73842rqg`, disposable), created for it over REST.
+
+| Definition of done | Observed | Verdict |
+| --- | --- | --- |
+| Render's URL and the sidebar link | `/sandbox-group/<id>/credentials?x=1#h` landed on `/sandbox-groups/<id>/credentials?x=1#h` (title "Credentials ・ qa-20261209-w6-m865-creds ・ Sandbox Group", heading "Credential Brokering"). From the group's Sandboxes page, the sidebar read Sandboxes and Settings, then Manage: Credentials, Snapshots, Custom images, and its Credentials link opened the same page. | holds |
+| An Admin adds from Anthropic and Custom | New Traffic Rule listed ChatGPT, Google, Anthropic and Custom. Anthropic prefilled `anthropic`, `api.anthropic.com`, Header `x-api-key` and `${SECRET}` through Basics, Traffic Matching, Credential Injection and Summary; Create Rule said "Credential saved.". Custom started empty (Header, `Authorization`), refused the path `/v1/*` with "Use exact paths starting with /, without patterns or query strings." and created `qa-custom` (POST, `/v1/messages`, Query parameter `api_key`). REST `GET …/credentials` returned both rules with those fields. | holds |
+| A Developer edits configuration only | Simulated: the browser's `ViewerCapabilities` answer was rewritten to `DEVELOPER` with `can_manage` denied, the grants `model.fga` gives a Developer. The page then had no Add rule; the row menu held Version history and Edit credential only; Edit showed no Replace secret value and a read-only Host Name; Save sent `UpdateSandboxGroupCredential` with only `enabled`, `methods`, `paths` and `injection`; version history offered no Restore. Production has no Developer member fixture, so bex-api's refusal of a Developer's domain, secret, create, delete and restore was not walked; ADR122 D4's tests and w2/m536 cover it. | holds (UI simulated) |
+| Version history, restore, the 25 cap | After an Admin edit of `anthropic`, Version history listed Version 2 (current) and Version 1, each with its time, updater and fingerprint. Restore version 1 asked "Restore version 1?" with Render's body; Restore version said "Credential version restored." and the row went back to All paths. REST listed versions 3 (`restoredFromVersionId` 1, version 1's fingerprint), 2 and 1. With 23 more rules seeded over REST (25), a 26th answered 400 "sandbox group is at its limit of 25 credentials", and the page disabled Add rule under "This group has reached the limit of 25 credentials." Deleting `qa-seed-25` (Delete credential, its id typed) said "Credential deleted." and left 24 rows with Add rule enabled. | holds |
+| 1440 and 390 px, eight languages, skeleton, Settings | At 390 px in all eight languages the page did not scroll sideways (`scrollWidth` 390), and each rule's domain sat under its id; the Edit dialog was 358 px wide and the history sheet full width. At 1440 px the domain column sat beside the id. In each language the title, Manage secrets, Add rule and New Traffic Rule's first step were translated, with no raw keys. Holding the credentials read drew the Rules row and one skeleton row per rule. Settings held General and Delete only. | holds |
+| The ledgers | [sandbox-groups.md § Credentials](../../../../docs/render-artifacts/sandbox-groups.md#credentials-bundle-read-2026-12-09-w6m865) records Render's page. `dashboard-routes.md`'s `/sandbox-group/:param/credentials` row is `matched`, w6/m865. `dashboard-operations.md`'s `sandbox_brokered_credentials` row names w6/m865 and says bex shows the page to every workspace. Its disposition is `flagged`, the one disposition every flag row carries (34 of 34, `sandboxes` and `sandbox_builds` included), not `matched` as the Definition of done words it. | holds |
+
+**Drift fixed at closeout.** Version history labelled the template row "Value template". Render's sheet says "Template" (its `dt` list is Domain, Request rules, Injection, Template, read on 2026-12-09 from entry `index-KIjTdifT.js`), while its rule dialog's field is "Value template". The sheet now reads `sandboxGroups.credHistoryTemplate` in all eight languages, and `credentials-page.test.tsx` checks the four terms (it fails with the old key). This ships with the closeout, so production shows it from the next pin.
+
+**Cleanup.** The group was deleted by id (`DELETE` 204 at 16:08 UTC; by-id `GET` and its credentials `GET` both 404). The run's key was revoked, the QA session was logged out, and its jar was deleted.
