@@ -1,6 +1,6 @@
 # w2 · m861 — Deploy a specific commit picks from the branch's recent commits, as on Render
 
-**Worker:** worker2 **Goal:** a service's Manual Deploy → **Deploy a specific commit** lists the linked branch's recent commits and finds an older one by SHA or commit URL, as Render's picker does, instead of taking a typed SHA alone. **Status:** todo (t001–t004 and t006–t008 done; t005 waits for production to carry the picker, then t009)
+**Worker:** worker2 **Goal:** a service's Manual Deploy → **Deploy a specific commit** lists the linked branch's recent commits and finds an older one by SHA or commit URL, as Render's picker does, instead of taking a typed SHA alone. **Status:** blocked (t001–t004 and t006–t008 done; t005 waits for production to carry `515b7e696e`, then t009)
 
 ## Tasks (in order)
 
@@ -31,8 +31,8 @@
   - Render's docs ([deploys § Deploying a specific commit](https://render.com/docs/deploys#deploying-a-specific-commit), read 2026-12-07): "select a commit from the list. You can also paste a commit SHA into the text field."
   - Render's dashboard bundle (entry `index-oEQgs4-r.js`, read 2026-12-07 by w1/257 with no sign-in): one picker serves a service's Deploy a specific commit and a Build Source's Build a specific commit. It lists the branch's latest 10 commits, filters them as you type and looks up a SHA or commit URL that is not among them.
   - bex: the dialog is a SHA field alone (`dashboard/src/features/services/components/manual-deploy-button.tsx`). bex-api has no commit list (`lego/backend/internal/github/`), though `BranchCheckHistory` (`feedback.go`) already pages `/commits?sha=<branch>` and `commitSource.ResolveCommit` (`service.go`) resolves a ref.
-  - Absorbs the service half of [w1/273](../../w1/done/273.md). Its Build Source half is [w2/m862](../m862/README.md).
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); [ADR018 § Deploys](../../../docs/ADR018/deploys.md), Trigger a deploy row.
+  - Absorbs the service half of [w1/273](../../../w1/done/273.md). Its Build Source half is [w2/m862](../../m862/README.md).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR018 § Deploys](../../../../docs/ADR018/deploys.md), Trigger a deploy row.
 - **Expected outcome:** an owner rolls a service to an earlier commit from the dashboard without copying its SHA from GitHub, as on Render.
 - **Why now:** w2/m862 builds on t001's list and t002's lookup. Every open w2 item before this filing was BLOCKED, so w2 has the capacity, and w1 has 20 queued notes ahead of w1/273.
 - **Decision state:** no divergence is proposed. Render has no REST or MCP operation that lists commits, so REST and MCP stay unchanged; adding one would be a bex extension and is out of scope.
@@ -47,5 +47,7 @@
 - **t006, Render parity.** Render has no REST or MCP read of a service's commits, so REST and MCP are unchanged; REST `commitId`, MCP `trigger_deploy` and the deploy hook keep their tests. Render's names nest under `server.repo`; bex's are `Service.repoCommits` and `Service.repoCommit` (ADR018 § Deploys: Trigger a deploy). The ledger rows read `matched`.
 - **t007.** `/simplify`: `blueprintToken` reuses the new `connectionToken`; nothing else to change.
 - **t008.** `internal/github/recent_commits_test.go`, `internal/apps/repocommits_test.go`, `commit-query.test.ts`, `use-repo-commits.test.ts` and the commit cases of `manual-deploy-button.test.tsx`.
-- **Left:** t005's production walk on a disposable `bex-canary` service once production carries the picker, then t009.
+- **Unlistable host, dev-2:** a web service on `gitlab.com/render-examples/flask-hello-world` answered `repoCommits` with `REPO_COMMITS_UNLISTABLE` (the dashboard keeps the typed-SHA field) and `repoCommit(ref: "d832d0d")` its full SHA, message and GitLab commit URL; the service was deleted afterwards.
+- **Shipped** in `515b7e696e` (2026-12-08).
+- **Left (parked 2026-12-08):** t005's production walk once production carries `515b7e696e`: on a disposable `bex-canary` service, deploy a commit chosen from the list, record the pin and the deploy id here, delete the service, then t009.
 
