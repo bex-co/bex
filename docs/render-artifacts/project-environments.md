@@ -200,7 +200,7 @@ Since w2/m814 (2026-12-07), the previous w1/m764 differences are closed:
 Remaining differences:
 
 - **Who may move.** Move is disabled with the role's reason for a role without `can_create`, which bex-api checks. A non-Admin can neither move a resource out of a protected environment nor into one (w3-routine/m281): Move, or that environment, is disabled with the reason. Render reads each environment's `moveEnvironmentResources` permission.
-- **Per-resource bulk outcomes.** Bulk moves run through `useMoveServices` (grouping by source environment and retrying around linked-env-group refusals), deselecting moved rows and leaving refused rows selected for a one-click retry, whereas Render's single mutation is all-or-none.
+- **Per-resource bulk outcomes.** Bulk moves run through `useMoveServices` (grouping by source environment and retrying around linked-env-group refusals), deselecting moved rows and leaving refused rows selected for a one-click retry, whereas Render's dashboard sends one mutation and handles one result. [w7/m876](../../.pm/w7/m876/README.md) owns the dashboard batch path for an existing destination.
 
 ## What bex does (w1/191)
 
