@@ -101,6 +101,40 @@ func TestCheckSendsPathQueryAndHost(t *testing.T) {
 	}
 }
 
+// w34-routine/100: a malformed or scheme-relative path fails closed without
+// issuing any HTTP request (never silently falling back to GET / or stripping
+// a leading //host).
+func TestCheckRejectsMalformedHealthCheckPathWithoutProbing(t *testing.T) {
+	var hits atomic.Int32
+	addr, port := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	for _, bad := range []string{
+		"/health%ZZ",
+		"/health\r\nBad: 1",
+		"/health with space",
+		"//evil.com/health",
+		"//",
+		"/health#frag",
+		"/health?q=%ZZ",
+		"healthz",
+		"http://evil.com/health",
+	} {
+		err := Check(t.Context(), addr, port, bad, "", 2*time.Second)
+		if err == nil {
+			t.Errorf("Check(%q) = nil, want error", bad)
+			continue
+		}
+		if err.Error() != HTTPFailed+": invalid health check path" {
+			t.Errorf("Check(%q) = %q, want %q", bad, err.Error(), HTTPFailed+": invalid health check path")
+		}
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("malformed paths sent %d HTTP requests, want 0", n)
+	}
+}
+
 // A response slower than the timeout fails the check, and a closed port too.
 func TestCheckTimeoutAndRefused(t *testing.T) {
 	addr, port := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

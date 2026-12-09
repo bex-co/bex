@@ -33,7 +33,9 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // Healthy reports whether an HTTP status is a passing health check: 2xx or 3xx.
@@ -84,12 +86,38 @@ func requestFailure(err error, timeout time.Duration) error {
 	return fmt.Errorf("%s: %w", HTTPFailed, err)
 }
 
+// parseCheckPath validates an authored HTTP health-check path as an origin-form
+// request target rooted at "/" (empty keeps the root "/"). Rejecting malformed
+// or scheme-relative inputs fails closed instead of silently probing "/".
+func parseCheckPath(path string) (*url.URL, error) {
+	if path == "" {
+		return nil, nil
+	}
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") ||
+		strings.Contains(path, "#") ||
+		strings.ContainsFunc(path, func(r rune) bool { return r <= 0x20 || r == 0x7f || unicode.IsSpace(r) }) {
+		return nil, fmt.Errorf("%s: invalid health check path", HTTPFailed)
+	}
+	rel, err := url.ParseRequestURI(path)
+	if err != nil || rel.Scheme != "" || rel.Host != "" || rel.User != nil || rel.Opaque != "" {
+		return nil, fmt.Errorf("%s: invalid health check path", HTTPFailed)
+	}
+	if _, err := url.QueryUnescape(rel.RawQuery); err != nil {
+		return nil, fmt.Errorf("%s: invalid health check path", HTTPFailed)
+	}
+	return rel, nil
+}
+
 // Check makes one GET to http://addr:port<path> with Host header host (empty:
 // the URL's own), never following a redirect, and returns nil when the status
 // is healthy. The request is bounded by timeout, or by ctx when it ends
 // sooner; a failure is one line in Render's words, its timeout named as
 // timeout.
 func Check(ctx context.Context, addr string, port int, path, host string, timeout time.Duration) error {
+	rel, err := parseCheckPath(path)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	target := url.URL{Scheme: "http", Host: net.JoinHostPort(addr, strconv.Itoa(port))}
@@ -98,7 +126,7 @@ func Check(ctx context.Context, addr string, port int, path, host string, timeou
 		return err
 	}
 	// The path is passed through as authored, query string included.
-	if rel, err := url.Parse(path); err == nil {
+	if rel != nil {
 		req.URL.Path, req.URL.RawPath, req.URL.RawQuery = rel.Path, rel.RawPath, rel.RawQuery
 	}
 	if host != "" {

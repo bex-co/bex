@@ -20,8 +20,10 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/url"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -194,12 +196,40 @@ func checkHealthCheckPath(a *appv1alpha1.App, path string) (string, error) {
 	return normalizeHealthCheckPath(path)
 }
 
+const maxHealthCheckPathLen = 2048
+
 // normalizeHealthCheckPath is the one path rule create and update share
-// (w2/041): trimmed, and either empty (TCP probe) or rooted at "/".
+// (w2/041, w34-routine/100): trimmed, and either empty (TCP probe) or a valid
+// HTTP origin-form request target rooted at "/".
 func normalizeHealthCheckPath(path string) (string, error) {
+	if strings.ContainsFunc(path, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return "", fmt.Errorf("%w: health check path must not contain control characters", core.ErrBadRequest)
+	}
 	trimmed := strings.TrimSpace(path)
-	if trimmed != "" && !strings.HasPrefix(trimmed, "/") {
+	if trimmed == "" {
+		return "", nil
+	}
+	if !strings.HasPrefix(trimmed, "/") {
 		return "", fmt.Errorf("%w: health check path must start with /", core.ErrBadRequest)
+	}
+	if strings.HasPrefix(trimmed, "//") {
+		return "", fmt.Errorf("%w: health check path must be a relative path, not a scheme-relative URL", core.ErrBadRequest)
+	}
+	if len(trimmed) > maxHealthCheckPathLen {
+		return "", fmt.Errorf("%w: health check path must not exceed %d bytes", core.ErrBadRequest, maxHealthCheckPathLen)
+	}
+	if strings.ContainsFunc(trimmed, func(r rune) bool { return r <= 0x20 || r == 0x7f || unicode.IsSpace(r) }) {
+		return "", fmt.Errorf("%w: health check path must not contain whitespace or control characters", core.ErrBadRequest)
+	}
+	if strings.Contains(trimmed, "#") {
+		return "", fmt.Errorf("%w: health check path must not contain a # fragment", core.ErrBadRequest)
+	}
+	u, err := url.ParseRequestURI(trimmed)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || u.Opaque != "" {
+		return "", fmt.Errorf("%w: health check path must be a valid URL path", core.ErrBadRequest)
+	}
+	if _, err := url.QueryUnescape(u.RawQuery); err != nil {
+		return "", fmt.Errorf("%w: health check path must have a valid query string", core.ErrBadRequest)
 	}
 	return trimmed, nil
 }
