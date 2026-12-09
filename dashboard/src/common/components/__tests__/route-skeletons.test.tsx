@@ -869,13 +869,13 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
   );
 
   it.each([
-    [false, "Choose a repository to continue."],
-    [true, "Reviewing the Blueprint file…"],
+    [undefined, "Choose a repository to continue."],
+    ["https://github.com/example/web", "Reviewing the Blueprint file…"],
   ])(
-    "reserves the reason the Blueprint form opens with (deploy link: %s)",
-    (linked, reason) => {
+    "reserves the reason the Blueprint form opens with (linked repo: %s)",
+    (linkedRepo, reason) => {
       const { container } = render(
-        <BlueprintCreatePageSkeleton linked={linked} />,
+        <BlueprintCreatePageSkeleton linkedRepo={linkedRepo} />,
       );
       const actions = container.querySelector(
         '[data-skeleton-region="actions"]',
@@ -903,23 +903,47 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     ]);
   });
 
+  it("reserves the Blueprint review's prompt before a source is chosen", () => {
+    const { container } = render(<BlueprintCreatePageSkeleton />);
+    const preview = container.querySelector(
+      '[data-skeleton-region="preview"]',
+    )!;
+    expect(reserved(preview)).toEqual([
+      en["blueprints.previewTitle"],
+      en["blueprints.previewSelectSource"],
+    ]);
+  });
+
   it.each([
-    [
-      false,
-      [en["blueprints.previewTitle"], en["blueprints.previewSelectSource"]],
-    ],
-    // A deploy link's form opens on the file's one-line review.
-    [true, [en["blueprints.previewTitle"]]],
+    [undefined, "render.yaml"],
+    ["infra/production.yaml", "infra/production.yaml"],
   ])(
-    "reserves the Blueprint review's opening words (deploy link: %s)",
-    (linked, words) => {
+    "opens a linked Blueprint on Public Git while reviewing %s",
+    (path, file) => {
+      const repo = "https://github.com/example/web";
       const { container } = render(
-        <BlueprintCreatePageSkeleton linked={linked} />,
+        <BlueprintCreatePageSkeleton linkedRepo={repo} path={path} />,
+      );
+      const source = container.querySelector<HTMLElement>(
+        '[data-skeleton-region="source-picker"]',
+      )!;
+      const publicGit = within(source).getByText(
+        en["services.createTabPublicGit"],
+      );
+      expect(publicGit.closest("[role=tab]")).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(within(source).getByDisplayValue(repo)).toHaveAttribute(
+        "readonly",
       );
       const preview = container.querySelector(
         '[data-skeleton-region="preview"]',
       )!;
-      expect(reserved(preview)).toEqual(words);
+      expect(preview).toHaveTextContent(
+        `Fetching ${file} from your repository…`,
+      );
+      expect(preview.querySelector("svg.animate-spin")).toBeInTheDocument();
     },
   );
 

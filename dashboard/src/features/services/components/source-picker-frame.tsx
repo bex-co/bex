@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { GithubIcon } from "@/common/components/github-icon";
 import { CREATE_INPUT_CLASS } from "@/common/components/create-form";
 import {
@@ -5,7 +6,14 @@ import {
   ReservedText,
 } from "@/common/components/reserved-skeleton";
 import { Skeleton } from "@/common/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs";
+import { Input } from "@/common/components/ui/input";
+import { Label } from "@/common/components/ui/label";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/common/components/ui/tabs";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCachedGitConnected } from "@/features/git/hooks/use-cached-git-connected";
 import { RepoListSkeleton } from "@/features/services/components/repo-list-skeleton";
@@ -62,20 +70,23 @@ export function GitConnectPromptPreview() {
 
 /**
  * The source picker's frame (`titleKey={null}`, in a create row) on the
- * picker's own boxes: its tabs, each label laid out invisibly under a bar,
- * then the GitHub tab the page opens on.
+ * picker's own boxes. A deploy link opens on Public Git with its URL filled.
  *
- * That tab draws what the loader's cached connections say: the search, the
- * accounts button and the repository list for a connected workspace, the
- * Connect GitHub prompt for one without. Until they are read the frame draws
- * the prompt, as the picker itself does while its own read is out.
+ * The GitHub tab draws the repository list for a workspace with a cached
+ * connection and the Connect GitHub prompt while the connection is absent or
+ * still loading.
  */
-export function SourcePickerFrame({ tabs }: { tabs: readonly SourceTab[] }) {
+export function SourcePickerFrame({
+  tabs,
+  gitUrl,
+}: {
+  tabs: readonly SourceTab[];
+  gitUrl?: string;
+}) {
   const { t } = useTranslations();
-  const connected = useCachedGitConnected();
+  const gitUrlId = useId();
   return (
-    // No tab is selected: the frame draws no brand-coloured rule.
-    <Tabs value="">
+    <Tabs value={gitUrl ? "git" : ""}>
       <TabsList variant="underline" className={SOURCE_TAB_LIST_CLASS}>
         {tabs.map((tab) => {
           const { icon: Icon, labelKey } = SOURCE_TABS[tab];
@@ -85,34 +96,64 @@ export function SourcePickerFrame({ tabs }: { tabs: readonly SourceTab[] }) {
               value={tab}
               className={SOURCE_TAB_TRIGGER_CLASS}
             >
-              <span className="relative inline-flex min-w-0 items-center gap-1.5 max-sm:gap-1">
-                <Icon className="invisible size-4" />
-                <ReservedText>{t(labelKey)}</ReservedText>
-              </span>
+              {gitUrl ? (
+                <>
+                  <Icon className="size-4" />
+                  {t(labelKey)}
+                </>
+              ) : (
+                <span className="relative inline-flex min-w-0 items-center gap-1.5 max-sm:gap-1">
+                  <Icon className="invisible size-4" />
+                  <ReservedText>{t(labelKey)}</ReservedText>
+                </span>
+              )}
             </TabsTrigger>
           );
         })}
       </TabsList>
-      <div className="mt-3 flex flex-col gap-2">
-        {connected === true ? (
-          <>
-            <div
-              className="flex flex-wrap gap-2"
-              data-skeleton-region="source-toolbar"
-            >
-              <Skeleton className="h-11 min-w-26 flex-[999_1_6.5rem] sm:h-9" />
-              <Skeleton className="h-11 w-36 sm:h-9 sm:w-42" />
-            </div>
-            <div data-skeleton-region="source-repositories">
-              <RepoListSkeleton />
-            </div>
-          </>
-        ) : (
-          <div data-skeleton-region="source-connect">
-            <GitConnectPromptPreview />
+      {gitUrl ? (
+        <TabsContent value="git" className="mt-3" tabIndex={-1}>
+          <div className="space-y-2">
+            <Label htmlFor={gitUrlId}>
+              {t("services.createPublicUrlLabel")}
+            </Label>
+            <Input
+              id={gitUrlId}
+              className={CREATE_INPUT_CLASS}
+              value={gitUrl}
+              readOnly
+            />
           </div>
-        )}
-      </div>
+        </TabsContent>
+      ) : (
+        <GitHubSourceFrame />
+      )}
     </Tabs>
+  );
+}
+
+function GitHubSourceFrame() {
+  const connected = useCachedGitConnected();
+  return (
+    <div className="mt-3 flex flex-col gap-2">
+      {connected === true ? (
+        <>
+          <div
+            className="flex flex-wrap gap-2"
+            data-skeleton-region="source-toolbar"
+          >
+            <Skeleton className="h-11 min-w-26 flex-[999_1_6.5rem] sm:h-9" />
+            <Skeleton className="h-11 w-36 sm:h-9 sm:w-42" />
+          </div>
+          <div data-skeleton-region="source-repositories">
+            <RepoListSkeleton />
+          </div>
+        </>
+      ) : (
+        <div data-skeleton-region="source-connect">
+          <GitConnectPromptPreview />
+        </div>
+      )}
+    </div>
   );
 }

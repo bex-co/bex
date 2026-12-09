@@ -3,6 +3,7 @@ import { InvitationFrame } from "@/features/invites/invitation-frame";
 import { EnvGroupsTableHeader } from "@/features/env-groups/components/env-groups-table-header";
 import { LinkedServiceRowsSkeleton } from "@/features/env-groups/components/linked-service-rows-skeleton";
 import { ResourceColumnHeads } from "@/features/projects/components/resource-column-heads";
+import { BlueprintPreviewLoading } from "@/features/blueprints/components/blueprint-preview-loading";
 import { useOptionalBlueprintDetail } from "@/features/blueprints/lib/blueprint-detail";
 import {
   GenerateBlueprintSteps,
@@ -1506,11 +1507,12 @@ export function BlueprintSettingsSkeleton() {
 }
 
 export function BlueprintCreatePageSkeleton({
-  linked = false,
+  linkedRepo,
+  path,
 }: {
-  /** The URL is a deploy link, which opens the form on its repository, its
-   *  file under review. */
-  linked?: boolean;
+  /** A deploy link opens the form on this public repo, its file under review. */
+  linkedRepo?: string;
+  path?: string;
 }) {
   const { t } = useTranslations();
   return (
@@ -1529,7 +1531,7 @@ export function BlueprintCreatePageSkeleton({
             submitLabel={t("blueprints.createAction")}
             cancelLabel={t("blueprints.createCancel")}
             blocked={t(
-              linked
+              linkedRepo
                 ? "blueprints.createBlockedReviewing"
                 : "blueprints.createBlockedSource",
             )}
@@ -1539,8 +1541,11 @@ export function BlueprintCreatePageSkeleton({
     >
       <Region name="blueprint-form" className="space-y-8">
         <Region name="source-picker">
-          <CreateFieldSkeleton descriptionLines={0}>
-            <SourcePickerFrame tabs={BLUEPRINT_SOURCE_TABS} />
+          <CreateFieldSkeleton label={t("blueprints.createSourceTitle")}>
+            <SourcePickerFrame
+              tabs={BLUEPRINT_SOURCE_TABS}
+              gitUrl={linkedRepo}
+            />
           </CreateFieldSkeleton>
         </Region>
         <Region name="settings" className="space-y-8">
@@ -1564,10 +1569,8 @@ export function BlueprintCreatePageSkeleton({
           <p className="relative w-fit text-base font-semibold">
             <ReservedText>{t("blueprints.previewTitle")}</ReservedText>
           </p>
-          {/* The form opens asking for a source, a sentence that wraps at
-              390 px, or, from a deploy link, on the file's one-line review. */}
-          {linked ? (
-            <Skeleton className="h-5 w-full" />
+          {linkedRepo ? (
+            <BlueprintPreviewLoading path={path} />
           ) : (
             <p className="relative text-sm">
               <ReservedText>{t("blueprints.previewSelectSource")}</ReservedText>

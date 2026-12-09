@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { Loader2, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import { LabelError } from "@/common/components/label-error";
@@ -37,6 +37,7 @@ import {
 import { useCreateBlueprint } from "@/features/blueprints/hooks/use-create-blueprint";
 import { useBlueprintPreview } from "@/features/blueprints/hooks/use-blueprint-preview";
 import { BlueprintPlanSummary } from "@/features/blueprints/components/blueprint-plan-summary";
+import { BlueprintPreviewLoading } from "@/features/blueprints/components/blueprint-preview-loading";
 import { BlueprintSecretInput } from "@/features/blueprints/components/blueprint-secret-input";
 import { BlueprintErrorList } from "@/features/blueprints/components/blueprint-error-list";
 import { BlueprintConfirmationDialog } from "@/features/blueprints/components/blueprint-confirmation-dialog";
@@ -662,12 +663,7 @@ export function NewBlueprintPage() {
                 {t("blueprints.previewSelectSource")}
               </p>
             ) : previewLoading ? (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" />
-                {t("blueprints.previewLoading", {
-                  path: path || "render.yaml",
-                })}
-              </div>
+              <BlueprintPreviewLoading path={path} />
             ) : preview && !preview.found && invalidPathMessage === null ? (
               <Alert variant="destructive">
                 <AlertTitle>{failureCopy.title}</AlertTitle>

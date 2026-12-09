@@ -30,6 +30,11 @@ export const Route = createFileRoute("/blueprint/new")({
 /** The frame of the form a deploy link opens, with the link's repository
  *  under review, as the form reads it (w1/190). */
 function BlueprintCreatePending() {
-  const { repo } = Route.useSearch();
-  return <BlueprintCreatePageSkeleton linked={parseDeployRepo(repo) != null} />;
+  const { repo, path } = Route.useSearch();
+  return (
+    <BlueprintCreatePageSkeleton
+      linkedRepo={parseDeployRepo(repo)?.repo}
+      path={path}
+    />
+  );
 }
