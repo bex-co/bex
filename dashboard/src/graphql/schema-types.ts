@@ -48,6 +48,12 @@ export type AccountDeletionPreview = {
   leave: Array<AccountWorkspaceDisposition>;
 };
 
+export type AccountTwoFactorRequirements = {
+  __typename: 'AccountTwoFactorRequirements';
+  enrolled: Scalars['Boolean']['output'];
+  requiredBy: Array<Scalars['String']['output']>;
+};
+
 export type AccountWorkspaceDisposition = {
   __typename: 'AccountWorkspaceDisposition';
   action: Scalars['String']['output'];
@@ -5293,6 +5299,8 @@ export enum PushNotificationWeekday {
 export type Query = {
   __typename: 'Query';
   accountDeletionPreview: Maybe<AccountDeletionPreview>;
+  /** Two-factor enrollment and the names of workspaces or organizations that require it for the signed-in account. */
+  accountTwoFactorRequirements: AccountTwoFactorRequirements;
   /** One agent attachment with a fresh 15-minute downloadUrl (ADR095). */
   agentAttachment: Maybe<AgentAttachment>;
   /** One automation by aut- id or name. */

@@ -261,7 +261,7 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(
       within(dialog).getByRole("link", { name: "Go to settings" }),
-    ).toHaveAttribute("href", "/settings#security");
+    ).toHaveAttribute("href", "/settings#two-factor-authentication");
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(mutate).not.toHaveBeenCalled();
@@ -339,7 +339,7 @@ describe("WorkspaceTwoFactorCard — admin (w22/m402)", () => {
     expect(dialog).not.toHaveTextContent("reworded by the server");
     expect(
       within(dialog).getByRole("link", { name: "Go to settings" }),
-    ).toHaveAttribute("href", "/settings#security");
+    ).toHaveAttribute("href", "/settings#two-factor-authentication");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     // The card no longer shows its inline lock-out alert.

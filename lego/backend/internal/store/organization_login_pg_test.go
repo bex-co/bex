@@ -104,6 +104,12 @@ func TestPGOrganizationLoginRequirements(t *testing.T) {
 	if ms, err := st.ListOrganizationsForSubject(ctx, owner); err != nil || len(ms) != 1 || !ms[0].RequireTwoFactor {
 		t.Fatalf("ListOrganizationsForSubject = (%+v, %v)", ms, err)
 	}
+	if names, err := st.TwoFactorRequirementNames(ctx, owner); err != nil || !slices.Equal(names, []string{orgName}) {
+		t.Fatalf("account requirements with inheritance = (%v, %v), want [%s]", names, err, orgName)
+	}
+	if names, err := st.TwoFactorRequirementNames(ctx, "unrelated-"+stamp); err != nil || len(names) != 0 {
+		t.Fatalf("an unrelated account's requirements = (%v, %v), want none", names, err)
+	}
 
 	// A workspace's own Google login ORs with the org's 2FA.
 	if _, _, err := st.SetTenantRequireGoogleLogin(ctx, secondary.ID, true); err != nil {
@@ -150,6 +156,9 @@ func TestPGOrganizationLoginRequirements(t *testing.T) {
 	}
 	if r, err := st.LoginRequirements(ctx, primary.ID); err != nil || r != (core.LoginRequirements{}) {
 		t.Fatalf("primary after the org turned off = (%+v, %v), want nothing", r, err)
+	}
+	if names, err := st.TwoFactorRequirementNames(ctx, owner); err != nil || !slices.Equal(names, []string{secondary.Label()}) {
+		t.Fatalf("account requirements with only a workspace rule = (%v, %v), want [%s]", names, err, secondary.Label())
 	}
 	if names, err := st.GoogleLoginWorkspaces(ctx, owner); err != nil || len(names) != 0 {
 		t.Fatalf("GoogleLoginWorkspaces after = (%v, %v), want none", names, err)

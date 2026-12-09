@@ -586,7 +586,7 @@ describe("OrganizationSecurityCard: Enforce Two-Factor Authentication (w1/m792)"
     ).toBeEnabled();
     expect(
       within(dialog).getByRole("link", { name: "Go to settings" }),
-    ).toHaveAttribute("href", "/settings#security");
+    ).toHaveAttribute("href", "/settings#two-factor-authentication");
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(sentVariables(sent, "UpdateIs2FARequiredForOrg")).toEqual([]);

@@ -667,6 +667,20 @@ const deAuth: Record<string, TranslationEntry> = {
     description:
       "Account settings refusal of disconnecting the Google account, or an unlink that does not name its provider (Kratos message 4100002), while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465, w7/085)",
   },
+  "auth.accountTwoFactorRequiredTitle": {
+    message: "Zwei-Faktor-Authentifizierung ist erforderlich",
+    description: "Account settings heading for a two-factor requirement",
+  },
+  "auth.accountTwoFactorRequiredBody": {
+    message:
+      "Aktiviere die Zwei-Faktor-Authentifizierung, um auf die Teams zuzugreifen, die sie verlangen: {teams}.",
+    description:
+      "Account settings warning for an unenrolled member. {teams} lists requiring teams.",
+  },
+  "auth.accountTwoFactorSetup": {
+    message: "Zwei-Faktor-Authentifizierung einrichten",
+    description: "Account settings action that jumps to two-factor enrollment",
+  },
 };
 
 export default deAuth;

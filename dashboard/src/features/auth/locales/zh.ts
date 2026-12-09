@@ -639,6 +639,19 @@ const zhAuth: Record<string, TranslationEntry> = {
     description:
       "Account settings refusal of disconnecting the Google account, or an unlink that does not name its provider (Kratos message 4100002), while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465, w7/085)",
   },
+  "auth.accountTwoFactorRequiredTitle": {
+    message: "必须启用双重身份验证",
+    description: "Account settings heading for a two-factor requirement",
+  },
+  "auth.accountTwoFactorRequiredBody": {
+    message: "启用双重身份验证后，才能访问要求此验证的团队：{teams}。",
+    description:
+      "Account settings warning for an unenrolled member. {teams} lists requiring teams.",
+  },
+  "auth.accountTwoFactorSetup": {
+    message: "设置双重身份验证",
+    description: "Account settings action that jumps to two-factor enrollment",
+  },
 };
 
 export default zhAuth;

@@ -1,5 +1,20 @@
 import { useLayoutEffect } from "react";
-import { getRouteApi, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  getRouteApi,
+  Link,
+  useLocation,
+  useNavigate,
+} from "@tanstack/react-router";
+import { useQuery } from "@apollo/client/react";
+import { ShieldAlert } from "lucide-react";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+} from "@/common/components/ui/alert";
+import { conjunctionList } from "@/common/lib/format/language";
+import { ACCOUNT_TWO_FACTOR_HASH } from "@/features/auth/lib/account-security";
+import { AccountTwoFactorRequirementsDocument } from "@/graphql/definitions";
 import { useOryFlow } from "@/common/hooks/use-ory-flow";
 import { useScrollToHashedCard } from "@/common/hooks/use-scroll-to-hashed-card";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
@@ -37,13 +52,18 @@ const ACCOUNT_HASH_ALIASES: Readonly<Record<string, string>> = {
 export default function SettingsPage() {
   const search = settingsRoute.useSearch();
   const flow = useOryFlow("settings", search.flow);
-  const { t } = useTranslations();
+  const { t, i18n } = useTranslations();
   const navigate = useNavigate();
   const hash = useLocation({ select: (location) => location.hash });
   // Render links `/u/settings#build-pipeline` and `/u/<id>/settings#build-pipeline`;
   // on a full load the fragment never reaches SSR, so `u.$` redirects to
   // `/settings` and the browser re-attaches `#build-pipeline` here (w3/147).
   const movedToBuildPipeline = hash === "build-pipeline";
+  const { data, refetch } = useQuery(AccountTwoFactorRequirementsDocument, {
+    fetchPolicy: "cache-and-network",
+    skip: movedToBuildPipeline,
+  });
+  const twoFactor = data?.accountTwoFactorRequirements;
   useLayoutEffect(() => {
     if (!movedToBuildPipeline) return;
     void navigate({
@@ -75,8 +95,45 @@ export default function SettingsPage() {
             title={t("auth.accountSection")}
             description={t("auth.accountSectionSubtitle")}
           >
+            {twoFactor &&
+            !twoFactor.enrolled &&
+            twoFactor.requiredBy.length > 0 ? (
+              <Alert className="border-amber-500/40 bg-amber-500/10">
+                <ShieldAlert />
+                <AlertTitle>
+                  {t("auth.accountTwoFactorRequiredTitle")}
+                </AlertTitle>
+                <AlertDescription>
+                  <p>
+                    {t("auth.accountTwoFactorRequiredBody", {
+                      teams: conjunctionList(i18n.language).format(
+                        twoFactor.requiredBy,
+                      ),
+                    })}
+                  </p>
+                  <Link
+                    to="/settings"
+                    search={search}
+                    hash={ACCOUNT_TWO_FACTOR_HASH}
+                    className="font-medium text-foreground underline underline-offset-4"
+                  >
+                    {t("auth.accountTwoFactorSetup")}
+                  </Link>
+                </AlertDescription>
+              </Alert>
+            ) : null}
             {flow ? (
-              <AccountSettingsFlow flow={flow} />
+              <AccountSettingsFlow
+                flow={flow}
+                onSuccess={(event) => {
+                  if (
+                    "method" in event &&
+                    (event.method === "totp" || event.method === "webauthn")
+                  ) {
+                    void refetch().catch(() => undefined);
+                  }
+                }}
+              />
             ) : (
               <AccountSettingsFlowSkeleton />
             )}

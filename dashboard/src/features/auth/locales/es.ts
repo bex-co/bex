@@ -667,6 +667,20 @@ const esAuth: Record<string, TranslationEntry> = {
     description:
       "Account settings refusal of disconnecting the Google account, or an unlink that does not name its provider (Kratos message 4100002), while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465, w7/085)",
   },
+  "auth.accountTwoFactorRequiredTitle": {
+    message: "Se requiere la autenticación de dos factores",
+    description: "Account settings heading for a two-factor requirement",
+  },
+  "auth.accountTwoFactorRequiredBody": {
+    message:
+      "Activa la autenticación de dos factores para acceder a los equipos que la requieren: {teams}.",
+    description:
+      "Account settings warning for an unenrolled member. {teams} lists requiring teams.",
+  },
+  "auth.accountTwoFactorSetup": {
+    message: "Configurar la autenticación de dos factores",
+    description: "Account settings action that jumps to two-factor enrollment",
+  },
 };
 
 export default esAuth;

@@ -1,0 +1,6 @@
+query AccountTwoFactorRequirements {
+  accountTwoFactorRequirements {
+    enrolled
+    requiredBy
+  }
+}

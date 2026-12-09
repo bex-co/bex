@@ -251,6 +251,33 @@ func (s *PGStore) GoogleLoginWorkspaces(ctx context.Context, subject string) ([]
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// TwoFactorRequirementNames lists the workspaces and organizations requiring
+// 2FA for this human account, even when the account cannot pass their gate.
+func (s *PGStore) TwoFactorRequirementNames(ctx context.Context, subject string) ([]string, error) {
+	rows, err := s.Pool.Query(ctx, `
+		WITH memberships AS (
+			SELECT t.organization_id, t.require_two_factor,
+			       COALESCE(NULLIF(t.display_name, ''), t.name) AS name
+			FROM tenants t JOIN tenant_members m ON m.tenant_id = t.id
+			WHERE m.subject = $1 AND m.kind = 'user'
+		)
+		SELECT name FROM memberships WHERE require_two_factor
+		UNION ALL
+		SELECT o.name
+		FROM (
+			SELECT organization_id FROM memberships WHERE organization_id IS NOT NULL
+			UNION
+			SELECT organization_id FROM organization_members WHERE subject = $1
+		) joined
+		JOIN organizations o ON o.id = joined.organization_id
+		WHERE o.require_two_factor
+		ORDER BY 1`, subject)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // SetTenantDisplayNameIfUnset gives a workspace its first display name and
 // leaves one already set alone, so a signup workspace is named once (w3/m246)
 // and a user's later rename is never overwritten.

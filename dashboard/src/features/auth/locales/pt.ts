@@ -657,6 +657,20 @@ const ptAuth: Record<string, TranslationEntry> = {
     description:
       "Account settings refusal of disconnecting the Google account, or an unlink that does not name its provider (Kratos message 4100002), while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465, w7/085)",
   },
+  "auth.accountTwoFactorRequiredTitle": {
+    message: "A autenticação de dois fatores é obrigatória",
+    description: "Account settings heading for a two-factor requirement",
+  },
+  "auth.accountTwoFactorRequiredBody": {
+    message:
+      "Ative a autenticação de dois fatores para acessar as equipes que a exigem: {teams}.",
+    description:
+      "Account settings warning for an unenrolled member. {teams} lists requiring teams.",
+  },
+  "auth.accountTwoFactorSetup": {
+    message: "Configurar a autenticação de dois fatores",
+    description: "Account settings action that jumps to two-factor enrollment",
+  },
 };
 
 export default ptAuth;

@@ -662,6 +662,20 @@ const jaAuth: Record<string, TranslationEntry> = {
     description:
       "Account settings refusal of disconnecting the Google account, or an unlink that does not name its provider (Kratos message 4100002), while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465, w7/085)",
   },
+  "auth.accountTwoFactorRequiredTitle": {
+    message: "二要素認証が必要です",
+    description: "Account settings heading for a two-factor requirement",
+  },
+  "auth.accountTwoFactorRequiredBody": {
+    message:
+      "二要素認証を有効にすると、認証を必須としているチームにアクセスできます: {teams}。",
+    description:
+      "Account settings warning for an unenrolled member. {teams} lists requiring teams.",
+  },
+  "auth.accountTwoFactorSetup": {
+    message: "二要素認証を設定",
+    description: "Account settings action that jumps to two-factor enrollment",
+  },
 };
 
 export default jaAuth;

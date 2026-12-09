@@ -159,6 +159,9 @@ describe("the Authenticator App footer keeps its Save button whole (w1/161)", ()
       'form[data-testid="ory/screen/settings/group/totp"]',
     ) as HTMLElement;
     const save = await within(card).findByRole("button", { name: "Save" });
+    expect(
+      container.querySelector("#two-factor-authentication"),
+    ).toContainElement(save);
     const hint = save.parentElement!.firstElementChild!;
     expect(hint).toHaveTextContent(
       "To enable scan the QR code with your authenticator and enter the code.",

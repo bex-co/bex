@@ -312,6 +312,13 @@ func (s *Service) withSelectedSettings(p graphql.ResolveParams, views []Workspac
 
 func (s *Service) workspaceGraphQLQuery() graphql.Fields {
 	return graphql.Fields{
+		"accountTwoFactorRequirements": &graphql.Field{
+			Type:        graphql.NewNonNull(accountTwoFactorRequirementsType),
+			Description: "Two-factor enrollment and the names of workspaces or organizations that require it for the signed-in account.",
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.accountTwoFactorRequirements(p.Context)
+			},
+		},
 		"workspaces": &graphql.Field{
 			Type: graphql.NewList(s.workspaceType()),
 			Resolve: func(p graphql.ResolveParams) (any, error) {

@@ -36,6 +36,11 @@ type AccountDeletionPreview {
   leave: [AccountWorkspaceDisposition!]!
 }
 
+type AccountTwoFactorRequirements {
+  enrolled: Boolean!
+  requiredBy: [String!]!
+}
+
 type AccountWorkspaceDisposition {
   action: String!
   id: String!
@@ -2862,6 +2867,7 @@ enum PushNotificationWeekday {
 
 type Query {
   accountDeletionPreview: AccountDeletionPreview
+  accountTwoFactorRequirements: AccountTwoFactorRequirements!
   agentAttachment(id: String!): AgentAttachment
   agentAutomation(id: String!, ownerId: String): AgentAutomation!
   agentAutomationRuns(cursor: String, id: String!, limit: Int, ownerId: String): AgentAutomationRunList!

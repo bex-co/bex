@@ -282,10 +282,10 @@ func twoFactorReminder(t store.Tenant, dashboardURL string) (string, email.Messa
 		m.CTA = &email.CTA{
 			Lead:  "Enable two-factor authentication in your account settings",
 			Label: "Enable two-factor authentication",
-			URL:   base + "/settings#security",
+			URL:   base + "/settings#two-factor-authentication",
 		}
 	} else {
-		m.Paragraphs = append(m.Paragraphs, "Enable it under Security in your bex account settings.")
+		m.Paragraphs = append(m.Paragraphs, "Enable it under Authenticator App in your bex account settings.")
 	}
 	return subject, m
 }

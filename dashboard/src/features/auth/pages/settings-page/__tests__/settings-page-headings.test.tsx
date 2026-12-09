@@ -8,11 +8,16 @@ const panelState = vi.hoisted(() => ({
   userId: "usr-ada" as string | null,
   themeReady: true,
   previewError: undefined as Error | undefined,
+  twoFactor: undefined as
+    { enrolled: boolean; requiredBy: string[] } | undefined,
   delete: [{ id: "tea-personal", name: "personal", action: "delete" }],
   leave: [{ id: "tea-shared", name: "shared", action: "leave" }],
 }));
 
 vi.mock("@tanstack/react-router", () => ({
+  Link: ({ hash, children }: { hash: string; children: ReactNode }) => (
+    <a href={`#${hash}`}>{children}</a>
+  ),
   getRouteApi: () => ({ useSearch: () => ({}) }),
   useNavigate: () => vi.fn(),
   useLocation: ({ select }: { select?: (loc: { hash: string }) => unknown }) =>
@@ -153,6 +158,7 @@ vi.mock("@apollo/client/react", () => ({
             leave: panelState.leave,
             blocked: [],
           },
+          accountTwoFactorRequirements: panelState.twoFactor,
         },
     loading: panelState.loading,
     error: panelState.previewError,
@@ -180,6 +186,25 @@ beforeEach(() => {
   panelState.userId = "usr-ada";
   panelState.themeReady = true;
   panelState.previewError = undefined;
+  panelState.twoFactor = undefined;
+});
+
+it("names the teams requiring 2FA and links an unenrolled member to enrollment", () => {
+  panelState.twoFactor = {
+    enrolled: false,
+    requiredBy: ["Infrastructure", "Operations"],
+  };
+  const { rerender } = render(<SettingsPage />);
+  expect(screen.getByText(/Infrastructure and Operations/)).toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "Set up two-factor authentication" }),
+  ).toHaveAttribute("href", "#two-factor-authentication");
+
+  panelState.twoFactor = { ...panelState.twoFactor, enrolled: true };
+  rerender(<SettingsPage />);
+  expect(
+    screen.queryByRole("link", { name: "Set up two-factor authentication" }),
+  ).not.toBeInTheDocument();
 });
 
 // w3-routine/230: every <SettingsSection> on Account Settings is <h2>, every
@@ -265,7 +290,10 @@ describe("Account Settings heading outline (w3-routine/230)", () => {
 
     const dangerZone = screen.getByRole("region", { name: "Danger zone" });
     expect(
-      within(dangerZone).getByRole("heading", { level: 2, name: "Danger zone" }),
+      within(dangerZone).getByRole("heading", {
+        level: 2,
+        name: "Danger zone",
+      }),
     ).toBeInTheDocument();
     expect(
       within(dangerZone).getByRole("heading", {

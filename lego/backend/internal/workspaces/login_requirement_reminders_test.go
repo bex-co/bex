@@ -427,17 +427,17 @@ func TestTwoFactorReminder_NamesTheWorkspaceAndLinksToAccountSecurity(t *testing
 	for _, want := range []string{
 		`The "Acme Corp" workspace on bex requires two-factor authentication (2FA).`,
 		"You can't access the workspace or its resources until you enable it",
-		"https://dashboard.bex.test/settings#security",
+		"https://dashboard.bex.test/settings#two-factor-authentication",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)
 		}
 	}
-	if html := msg.HTML(); !strings.Contains(html, `href="https://dashboard.bex.test/settings#security"`) {
+	if html := msg.HTML(); !strings.Contains(html, `href="https://dashboard.bex.test/settings#two-factor-authentication"`) {
 		t.Errorf("html lacks the account security link:\n%s", html)
 	}
 	if _, bare := twoFactorReminder(store.Tenant{ID: "tea-1", Name: "acme"}, ""); bare.CTA != nil ||
-		!strings.Contains(bare.Text(), "Enable it under Security in your bex account settings.") {
+		!strings.Contains(bare.Text(), "Enable it under Authenticator App in your bex account settings.") {
 		t.Errorf("without a dashboard URL = %+v, want the way in words", bare)
 	}
 }

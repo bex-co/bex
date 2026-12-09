@@ -650,6 +650,20 @@ const koAuth: Record<string, TranslationEntry> = {
     description:
       "Account settings refusal of disconnecting the Google account, or an unlink that does not name its provider (Kratos message 4100002), while the member belongs to a workspace that requires Google login; {workspaces} is the list of those workspaces (w7/m465, w7/085)",
   },
+  "auth.accountTwoFactorRequiredTitle": {
+    message: "2단계 인증이 필요합니다",
+    description: "Account settings heading for a two-factor requirement",
+  },
+  "auth.accountTwoFactorRequiredBody": {
+    message:
+      "2단계 인증을 요구하는 팀에 액세스하려면 인증을 사용 설정하세요: {teams}.",
+    description:
+      "Account settings warning for an unenrolled member. {teams} lists requiring teams.",
+  },
+  "auth.accountTwoFactorSetup": {
+    message: "2단계 인증 설정",
+    description: "Account settings action that jumps to two-factor enrollment",
+  },
 };
 
 export default koAuth;

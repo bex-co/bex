@@ -291,6 +291,7 @@ var classifiedOps = map[string]string{
 	"GQL Mutation.upgradeDatabase":                                          core.OpClassWrite,
 	"GQL Mutation.verifyCustomDomain":                                       core.OpClassWrite,
 	"GQL Query.accountDeletionPreview":                                      core.OpClassRead,
+	"GQL Query.accountTwoFactorRequirements":                                core.OpClassRead,
 	"GQL Query.agentAttachment":                                             core.OpClassRead,
 	"GQL Query.agentAutomation":                                             core.OpClassRead,
 	"GQL Query.agentAutomationRuns":                                         core.OpClassRead,

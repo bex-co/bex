@@ -1,18 +1,36 @@
 import type { SettingsFlow } from "@ory/client-fetch";
-import { Settings } from "@ory/elements-react/theme";
+import { Settings, getOryComponents } from "@ory/elements-react/theme";
 import { SessionProvider } from "@ory/elements-react/client";
-import type { OryFlowComponentOverrides } from "@ory/elements-react";
+import type {
+  OryCardSettingsSectionProps,
+  OryFlowComponentOverrides,
+  OrySuccessHandler,
+} from "@ory/elements-react";
 import {
   KRATOS_PUBLIC_URL,
   useOryConfig,
   oryHideSettingsPageHeader,
 } from "@/common/lib/ory/config";
 import { orySettingsFormOverrides } from "@/common/lib/ory/auth-form-overrides";
+import { ACCOUNT_TWO_FACTOR_HASH } from "@/features/auth/lib/account-security";
 import { settingsTransientPayload } from "@/features/auth/lib/settings-transient-payload";
+
+const SettingsSection = getOryComponents().Card.SettingsSection;
+
+function AccountSettingsSection(
+  props: OryCardSettingsSectionProps & { "data-testid"?: string },
+) {
+  const anchor =
+    props["data-testid"] === "ory/screen/settings/group/totp"
+      ? { id: ACCOUNT_TWO_FACTOR_HASH }
+      : {};
+  return <SettingsSection {...props} {...anchor} />;
+}
 
 const settingsComponents: OryFlowComponentOverrides = {
   ...oryHideSettingsPageHeader,
   ...orySettingsFormOverrides,
+  Card: { SettingsSection: AccountSettingsSection },
 };
 
 /**
@@ -21,7 +39,13 @@ const settingsComponents: OryFlowComponentOverrides = {
  * flow's transient payload, so bex-api's settings guard refuses only
  * disconnecting Google (w7/085).
  */
-export function AccountSettingsFlow({ flow }: { flow: SettingsFlow }) {
+export function AccountSettingsFlow({
+  flow,
+  onSuccess,
+}: {
+  flow: SettingsFlow;
+  onSuccess?: OrySuccessHandler;
+}) {
   const oryConfig = useOryConfig();
   return (
     // Without baseUrl, SessionProvider guesses the Ory SDK URL as this app's
@@ -34,6 +58,7 @@ export function AccountSettingsFlow({ flow }: { flow: SettingsFlow }) {
         config={oryConfig}
         components={settingsComponents}
         transientPayload={settingsTransientPayload}
+        onSuccess={onSuccess}
       />
     </SessionProvider>
   );

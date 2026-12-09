@@ -4,6 +4,7 @@ import { Button } from "@/common/components/ui/button";
 import type { WorkspaceLoginRequirement } from "@/common/apollo/auth-error-link";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useGoogleSignIn } from "@/features/auth/hooks/use-google-sign-in";
+import { ACCOUNT_TWO_FACTOR_HASH } from "@/features/auth/lib/account-security";
 import { WarningNoticeDialog } from "@/features/workspaces/components/warning-notice-dialog";
 import { LOGIN_REQUIREMENT_SETTINGS } from "@/features/workspaces/lib/login-requirements";
 
@@ -63,7 +64,7 @@ export function LoginRequirementPreconditionDialog({
             </Button>
           ) : (
             <Button asChild>
-              <Link to="/settings" hash="security">
+              <Link to="/settings" hash={ACCOUNT_TWO_FACTOR_HASH}>
                 {t("workspaces.loginPreconditionActionTwoFactor")}
               </Link>
             </Button>
