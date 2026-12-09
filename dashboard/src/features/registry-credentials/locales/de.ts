@@ -74,6 +74,72 @@ const deRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Shown in the Remove Credential dialog when the removal fails for no stated reason; {name} is the credential's name",
   },
+  "registryCredentials.replaceTitle": {
+    message: "Zugangsdaten ersetzen und entfernen",
+    description: "Replacement and removal dialog title",
+  },
+  "registryCredentials.replaceBody_one": {
+    message:
+      "{count} Dienst verwendet diese Zugangsdaten. Weise ihm vor dem Entfernen einen Ersatz zu.",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceBody_other": {
+    message:
+      "{count} Dienste verwenden diese Zugangsdaten. Weise ihnen vor dem Entfernen einen Ersatz zu.",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceChoice": {
+    message: "Ersatz-Zugangsdaten",
+    description: "Replacement credential field label",
+  },
+  "registryCredentials.replaceSelect": {
+    message: "Zugangsdaten auswählen",
+    description: "Replacement credential picker placeholder",
+  },
+  "registryCredentials.replaceNew": {
+    message: "Neue Zugangsdaten hinzufügen",
+    description: "Select the new credential form",
+  },
+  "registryCredentials.replaceValidate": {
+    message: "Ersatz prüfen",
+    description: "Button to validate the selected replacement",
+  },
+  "registryCredentials.replaceConfirm": {
+    message: "Ersetzen und entfernen",
+    description: "Button to move bindings and remove the old credential",
+  },
+  "registryCredentials.replaceInvalidServices": {
+    message:
+      "Mit dem Ersatz können keine Images für {services} abgerufen werden.",
+    description: "Names of services the replacement cannot pull images for",
+  },
+  "registryCredentials.replaceError": {
+    message: "Die Registry-Zugangsdaten konnten nicht ersetzt werden.",
+    description: "Fallback replacement error",
+  },
+  "registryCredentials.replaceLoadError": {
+    message:
+      "Die Dienste, die diese Zugangsdaten verwenden, konnten nicht ermittelt werden.",
+    description: "Could not load the credential's service bindings",
+  },
+  "registryCredentials.replaceRetry": {
+    message: "Erneut versuchen",
+    description: "Retry the binding lookup",
+  },
+  "registryCredentials.replaceChange": {
+    message: "Ersatz ändern",
+    description: "Return to choosing a replacement",
+  },
+  "registryCredentials.replaceSuccess_one": {
+    message: "{name} entfernt und {count} Dienst aktualisiert.",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
+  "registryCredentials.replaceSuccess_other": {
+    message: "{name} entfernt und {count} Dienste aktualisiert.",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
   "registryCredentials.emptyTitle": {
     message: "Keine Registry-Zugangsdaten",
     description: "Registry Credentials empty-state title",

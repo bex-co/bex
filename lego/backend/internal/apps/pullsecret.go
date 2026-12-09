@@ -149,7 +149,16 @@ func (b deployPullSecretBridge) EnsureCredentialPullSecret(ctx context.Context, 
 	}
 	// No image: the release's own reference may be a digest in bex's registry,
 	// and the credential's stored host is the one it pulled from.
-	name, _, err := b.svc.RegistryCreds.MaterializePullSecret(ctx, b.svc.AppWorkspace(ctx, a), a, "", &credentialID)
+	workspaceID := b.svc.AppWorkspace(ctx, a)
+	var name string
+	var err error
+	if source, ok := b.svc.RegistryCreds.(interface {
+		RefreshHistoricalPullSecret(context.Context, string, *appv1alpha1.App, string) (string, error)
+	}); ok {
+		name, err = source.RefreshHistoricalPullSecret(ctx, workspaceID, a, credentialID)
+	} else {
+		name, _, err = b.svc.RegistryCreds.MaterializePullSecret(ctx, workspaceID, a, "", &credentialID)
+	}
 	if errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden) {
 		return "", nil
 	}

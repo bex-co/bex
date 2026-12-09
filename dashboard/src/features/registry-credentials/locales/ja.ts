@@ -73,6 +73,60 @@ const jaRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Shown in the Remove Credential dialog when the removal fails for no stated reason; {name} is the credential's name",
   },
+  "registryCredentials.replaceTitle": {
+    message: "認証情報の置き換えと削除",
+    description: "Replacement and removal dialog title",
+  },
+  "registryCredentials.replaceBody_other": {
+    message:
+      "{count} 件のサービスがこの認証情報を使用しています。削除する前に、新しい認証情報に切り替えてください。",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceChoice": {
+    message: "置き換え先の認証情報",
+    description: "Replacement credential field label",
+  },
+  "registryCredentials.replaceSelect": {
+    message: "認証情報を選択",
+    description: "Replacement credential picker placeholder",
+  },
+  "registryCredentials.replaceNew": {
+    message: "新しい認証情報を追加",
+    description: "Select the new credential form",
+  },
+  "registryCredentials.replaceValidate": {
+    message: "置き換え先を検証",
+    description: "Button to validate the selected replacement",
+  },
+  "registryCredentials.replaceConfirm": {
+    message: "置き換えて削除",
+    description: "Button to move bindings and remove the old credential",
+  },
+  "registryCredentials.replaceInvalidServices": {
+    message: "置き換え先の認証情報では {services} のイメージを取得できません。",
+    description: "Names of services the replacement cannot pull images for",
+  },
+  "registryCredentials.replaceError": {
+    message: "レジストリ認証情報を置き換えられませんでした。",
+    description: "Fallback replacement error",
+  },
+  "registryCredentials.replaceLoadError": {
+    message: "この認証情報を使用するサービスを確認できませんでした。",
+    description: "Could not load the credential's service bindings",
+  },
+  "registryCredentials.replaceRetry": {
+    message: "再試行",
+    description: "Retry the binding lookup",
+  },
+  "registryCredentials.replaceChange": {
+    message: "置き換え先を変更",
+    description: "Return to choosing a replacement",
+  },
+  "registryCredentials.replaceSuccess_other": {
+    message: "{name} を削除し、{count} 件のサービスを更新しました。",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
   "registryCredentials.emptyTitle": {
     message: "レジストリ認証情報はありません",
     description: "Registry Credentials empty-state title",

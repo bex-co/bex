@@ -20,6 +20,22 @@ vi.mock(
 );
 
 const remove = vi.fn();
+const validate = vi.fn();
+const createReplacement = vi.fn();
+const moveBindings = vi.fn();
+let boundServices: { id: string; name: string }[] = [];
+vi.mock(
+  "@/features/registry-credentials/hooks/use-registry-credential-replacement",
+  () => ({
+    useRegistryCredentialReplacement: () => ({
+      services: boundServices,
+      loading: false,
+      validate,
+      createReplacement,
+      moveBindings,
+    }),
+  }),
+);
 const deleting: { id: string | null } = { id: null };
 vi.mock(
   "@/features/registry-credentials/hooks/use-delete-registry-credential",
@@ -92,6 +108,10 @@ beforeEach(() => {
   state.error = undefined;
   refetch.mockReset();
   remove.mockReset();
+  validate.mockReset();
+  createReplacement.mockReset();
+  moveBindings.mockReset();
+  boundServices = [];
   deleting.id = null;
   for (const email of Object.keys(uploads)) delete uploads[email];
 });
@@ -406,6 +426,77 @@ describe("RegistryCredentialsPanel — overflow menu (w1/222)", () => {
     );
     expect(screen.getByRole("alertdialog")).toBe(dialog);
     expect(refetch).not.toHaveBeenCalled();
+  });
+
+  it("validates and moves existing bindings before removing the credential", async () => {
+    state.credentials = [cred(), cred({ id: "rgc-2", name: "Replacement" })];
+    boundServices = [
+      { id: "srv-1", name: "web" },
+      { id: "srv-2", name: "worker" },
+    ];
+    validate.mockResolvedValue({ valid: true });
+    moveBindings.mockResolvedValue(true);
+    remove.mockResolvedValue(null);
+    const user = await openMenu();
+    await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    await user.selectOptions(
+      dialog.getByLabelText("Replacement credential"),
+      "rgc-2",
+    );
+    await user.click(
+      dialog.getByRole("button", { name: "Validate replacement" }),
+    );
+    expect(validate).toHaveBeenCalledWith("rgc-2");
+    expect(remove).not.toHaveBeenCalled();
+    await user.click(
+      dialog.getByRole("button", { name: "Replace and remove" }),
+    );
+    expect(moveBindings).toHaveBeenCalledWith("rgc-2");
+    expect(moveBindings.mock.invocationCallOrder[0]).toBeLessThan(
+      remove.mock.invocationCallOrder[0],
+    );
+    expect(remove).toHaveBeenCalledWith("rgc-1", "GHCR prod", 2);
+  });
+
+  it("reuses a newly saved replacement when moving the bindings must be retried", async () => {
+    state.credentials = [cred()];
+    boundServices = [{ id: "srv-1", name: "web" }];
+    validate.mockResolvedValueOnce({
+      valid: false,
+      invalidServices: boundServices,
+    });
+    validate.mockResolvedValueOnce({ valid: true });
+    createReplacement.mockResolvedValue("rgc-2");
+    moveBindings.mockRejectedValueOnce(new Error("Interrupted"));
+    moveBindings.mockResolvedValueOnce(true);
+    remove.mockResolvedValue(null);
+    const user = await openMenu();
+    await user.click(screen.getByRole("menuitem", { name: "Remove" }));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    await user.type(dialog.getByLabelText("Username"), "replacement");
+    await user.type(
+      dialog.getByLabelText("Personal Access Token"),
+      "test-token",
+    );
+    await user.click(
+      dialog.getByRole("button", { name: "Validate replacement" }),
+    );
+    expect(await dialog.findByRole("alert")).toHaveTextContent("web");
+    expect(createReplacement).not.toHaveBeenCalled();
+    await user.click(
+      dialog.getByRole("button", { name: "Validate replacement" }),
+    );
+    await user.click(
+      dialog.getByRole("button", { name: "Replace and remove" }),
+    );
+    expect(remove).not.toHaveBeenCalled();
+    await user.click(
+      dialog.getByRole("button", { name: "Replace and remove" }),
+    );
+    expect(createReplacement).toHaveBeenCalledTimes(1);
+    expect(moveBindings.mock.calls).toEqual([["rgc-2"], ["rgc-2"]]);
+    expect(remove).toHaveBeenCalledWith("rgc-1", "GHCR prod", 1);
   });
 });
 

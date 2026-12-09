@@ -6100,6 +6100,8 @@ type sourcePatch struct {
 	Branch               *string
 	RegistryCredentialID *string
 	ImageOwnerID         *string
+
+	expectedRegistryCredentialID *string
 }
 
 // SetRegistryCredential sets, changes, or clears an image-backed service's or
@@ -6109,6 +6111,17 @@ type sourcePatch struct {
 // materialization, and error classification cannot drift.
 func (s *Service) SetRegistryCredential(ctx context.Context, name, credentialID string) (AppView, error) {
 	return s.SetSourceAndRegistryCredential(ctx, name, sourcePatch{RegistryCredentialID: &credentialID})
+}
+
+// RegistryCredentialRebinder is the workspace credential rotation flow's
+// conditional use of the normal source-setting path.
+func (s *Service) RegistryCredentialRebinder() func(context.Context, string, string, string) error {
+	return func(ctx context.Context, id, oldID, newID string) error {
+		_, err := s.SetSourceAndRegistryCredential(ctx, id, sourcePatch{
+			RegistryCredentialID: &newID, expectedRegistryCredentialID: &oldID,
+		})
+		return err
+	}
 }
 
 // SetSourceAndRegistryCredential applies Render's PATCH source object and its
@@ -6132,6 +6145,15 @@ func (s *Service) SetSourceAndRegistryCredential(ctx context.Context, name strin
 	if err != nil {
 		return AppView{}, err
 	}
+	if patch.expectedRegistryCredentialID != nil {
+		binding := a.Spec.RegistryCredentialID
+		if !sameStringPtr(binding, patch.expectedRegistryCredentialID) {
+			if sameStringPtr(binding, patch.RegistryCredentialID) {
+				return s.view(a), nil
+			}
+			return AppView{}, registryBindingChanged()
+		}
+	}
 	next, changed, err := s.checkSourcePatch(ctx, a, patch)
 	if err != nil {
 		return AppView{}, err
@@ -6149,15 +6171,33 @@ func (s *Service) SetSourceAndRegistryCredential(ctx context.Context, name strin
 	// Stamp the pending generation before writing the projector-owned source
 	// row. If the following CR patch loses a race or the API becomes unavailable,
 	// a later projector resync still cannot deploy the new source accidentally.
-	if err := s.markSourcePending(ctx, a); err != nil {
+	conditional := patch.expectedRegistryCredentialID != nil
+	if err := s.markSourcePendingWithLock(ctx, a, conditional); err != nil {
 		return AppView{}, err
 	}
 	if s.Store != nil {
 		if id := managedAppID(a); id != "" {
-			if _, err := s.Store.SetAppSource(ctx, id, next.repo, next.image, next.branch, clonePtr(next.registryCredentialID)); err != nil {
-				return AppView{}, fmt.Errorf("update source of truth: %w", err)
+			if conditional {
+				conditionalStore, ok := s.Store.(interface {
+					ReplaceAppRegistryCredential(context.Context, string, string, string, string, string, string) (bool, error)
+				})
+				if !ok {
+					return AppView{}, core.ErrRegistryCredentialsUnavailable
+				}
+				matched, err := conditionalStore.ReplaceAppRegistryCredential(ctx, id, a.Spec.Repo, a.Spec.Image, a.Spec.Branch,
+					*patch.expectedRegistryCredentialID, *next.registryCredentialID)
+				if err != nil {
+					return AppView{}, fmt.Errorf("update registry credential binding: %w", err)
+				}
+				if !matched {
+					return AppView{}, registryBindingChanged()
+				}
+			} else {
+				if _, err := s.Store.SetAppSource(ctx, id, next.repo, next.image, next.branch, clonePtr(next.registryCredentialID)); err != nil {
+					return AppView{}, fmt.Errorf("update source of truth: %w", err)
+				}
+				s.recordGitHubRepoID(ctx, id, next)
 			}
-			s.recordGitHubRepoID(ctx, id, next)
 		}
 	}
 	previousRepo := a.Spec.Repo
@@ -6174,7 +6214,7 @@ func (s *Service) SetSourceAndRegistryCredential(ctx context.Context, name strin
 	// patchFetched's rollout tracker; the pending marker above tells the operator
 	// to keep the active artifact until a later deploy verb stamps
 	// AnnotationReleaseGeneration at this generation or newer.
-	updated, err := s.patchUntracked(ctx, a, next.applySourceChange)
+	updated, err := s.patchUntrackedWithLock(ctx, a, next.applySourceChange, conditional)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -6193,6 +6233,11 @@ func (s *Service) SetSourceAndRegistryCredential(ctx context.Context, name strin
 		s.recordSourceChanged(ctx, a, previousRepo, next.repo, previousBranch, next.branch, updated.UpdatedAt)
 	}
 	return updated, nil
+}
+
+func registryBindingChanged() error {
+	return core.NewConflictError("REGISTRY_CREDENTIAL_BINDING_CHANGED",
+		"the service's registry credential changed during replacement; retry to pick up its current binding", nil)
 }
 
 // triggerSourceDeploy starts one deploy after a dashboard Update Source save
@@ -6236,6 +6281,10 @@ func (s *Service) recordSourceChanged(ctx context.Context, a *appv1alpha1.App, f
 // it on that spec rather than holding it with the marker
 // (rollout.RecordRequestedRelease, w22/m787). It never waits.
 func (s *Service) markSourcePending(ctx context.Context, a *appv1alpha1.App) error {
+	return s.markSourcePendingWithLock(ctx, a, false)
+}
+
+func (s *Service) markSourcePendingWithLock(ctx context.Context, a *appv1alpha1.App, conditional bool) error {
 	before := a.DeepCopy()
 	metav1.SetMetaDataAnnotation(&a.ObjectMeta, appv1alpha1.AnnotationPendingSourceGeneration,
 		strconv.FormatInt(a.Generation+1, 10))
@@ -6248,7 +6297,14 @@ func (s *Service) markSourcePending(ctx context.Context, a *appv1alpha1.App) err
 	if _, recorded := a.Annotations[appv1alpha1.AnnotationRequestedRelease]; recorded {
 		delete(before.Annotations, appv1alpha1.AnnotationRequestedRelease)
 	}
-	return s.Client.Patch(ctx, a, client.MergeFrom(before))
+	return s.Client.Patch(ctx, a, sourceMergePatch(before, conditional))
+}
+
+func sourceMergePatch(before *appv1alpha1.App, conditional bool) client.Patch {
+	if conditional {
+		return client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
+	}
+	return client.MergeFrom(before)
 }
 
 func sameStringPtr(a, b *string) bool {
@@ -7419,7 +7475,11 @@ func (s *Service) recordedPatch(ctx context.Context, verb string, a *appv1alpha1
 // deferred until the next deploy; redeployFetched uses it because that caller
 // records a richer deploy row itself.
 func (s *Service) patchUntracked(ctx context.Context, a *appv1alpha1.App, mutate func(*appv1alpha1.App)) (AppView, error) {
-	base := client.MergeFrom(a.DeepCopy())
+	return s.patchUntrackedWithLock(ctx, a, mutate, false)
+}
+
+func (s *Service) patchUntrackedWithLock(ctx context.Context, a *appv1alpha1.App, mutate func(*appv1alpha1.App), conditional bool) (AppView, error) {
+	base := sourceMergePatch(a.DeepCopy(), conditional)
 	before := a.Spec
 	mutate(a)
 	if a.Spec.Repo != before.Repo || a.Spec.Branch != before.Branch {

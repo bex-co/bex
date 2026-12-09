@@ -1046,6 +1046,7 @@ export type AuditLog = {
 
 export type AuditLogMetadata = {
   __typename: 'AuditLogMetadata';
+  overlappingDeployPolicy: Maybe<Scalars['String']['output']>;
   to: Maybe<Scalars['Boolean']['output']>;
 };
 
@@ -2958,6 +2959,7 @@ export type Mutation = {
   updateOwnerNotificationSettings: OwnerNotificationSettings;
   updatePushNotificationSettings: Maybe<PushNotificationSettings>;
   updateRegistryCredential: Maybe<RegistryCredential>;
+  updateRegistryCredentialOnServices: Maybe<Scalars['Boolean']['output']>;
   updateRouterKey: Maybe<Scalars['Boolean']['output']>;
   updateSandboxGroup: Maybe<SandboxGroup>;
   updateSandboxGroupCredential: Maybe<SandboxGroupCredential>;
@@ -4808,6 +4810,12 @@ export type MutationUpdateRegistryCredentialArgs = {
 };
 
 
+export type MutationUpdateRegistryCredentialOnServicesArgs = {
+  existingRegistryCredentialId: Scalars['String']['input'];
+  newRegistryCredentialId: Scalars['String']['input'];
+};
+
+
 export type MutationUpdateRouterKeyArgs = {
   allowCredentials: Scalars['Boolean']['input'];
   allowHeaders: Scalars['String']['input'];
@@ -5468,12 +5476,14 @@ export type Query = {
   serviceInstances: Maybe<Array<Maybe<ServiceInstance>>>;
   serviceNameAvailable: Maybe<NameAvailability>;
   services: Maybe<Array<Maybe<Service>>>;
+  servicesForRegistryCredential: Maybe<Array<Maybe<RegistryCredentialService>>>;
   session: Session;
   sshKeys: Maybe<Array<Maybe<SshKey>>>;
   unreadPushNotificationCount: Scalars['Int']['output'];
   usage: Maybe<UsageSummary>;
   user: Maybe<User>;
   validateBlueprint: Maybe<BlueprintValidation>;
+  validateRegistryCredentialUpdate: Maybe<RegistryCredentialUpdateValidation>;
   viewerCapabilities: Maybe<ViewerCapabilities>;
   webPushAvailable: Scalars['Boolean']['output'];
   webPushVapidPublicKey: Maybe<Scalars['String']['output']>;
@@ -6526,6 +6536,11 @@ export type QueryServicesArgs = {
 };
 
 
+export type QueryServicesForRegistryCredentialArgs = {
+  registryCredentialId: Scalars['String']['input'];
+};
+
+
 export type QueryUnreadPushNotificationCountArgs = {
   ownerId?: InputMaybe<Scalars['String']['input']>;
 };
@@ -6541,6 +6556,13 @@ export type QueryValidateBlueprintArgs = {
   bexYaml: Scalars['String']['input'];
   blueprintId?: InputMaybe<Scalars['String']['input']>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryValidateRegistryCredentialUpdateArgs = {
+  id: Scalars['String']['input'];
+  replaceWithExistingId?: InputMaybe<Scalars['String']['input']>;
+  replaceWithNew?: InputMaybe<RegistryCredentialInput>;
 };
 
 
@@ -6695,6 +6717,28 @@ export type RegistryCredential = {
   status: Maybe<Scalars['String']['output']>;
   updatedAt: Maybe<Scalars['String']['output']>;
   username: Maybe<Scalars['String']['output']>;
+};
+
+export type RegistryCredentialInput = {
+  authToken: Scalars['String']['input'];
+  host?: InputMaybe<Scalars['String']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+  registryType?: InputMaybe<Scalars['String']['input']>;
+  username: Scalars['String']['input'];
+};
+
+export type RegistryCredentialService = {
+  __typename: 'RegistryCredentialService';
+  id: Maybe<Scalars['String']['output']>;
+  name: Maybe<Scalars['String']['output']>;
+  userFacingTypeSlug: Maybe<Scalars['String']['output']>;
+};
+
+export type RegistryCredentialUpdateValidation = {
+  __typename: 'RegistryCredentialUpdateValidation';
+  invalidServices: Maybe<Array<Maybe<RegistryCredentialService>>>;
+  valid: Scalars['Boolean']['output'];
 };
 
 export type ReplicaConnectionStrings = {
@@ -7397,6 +7441,7 @@ export type ServiceEventDetails = {
   restartReason: Maybe<Scalars['String']['output']>;
   resumedByUser: Maybe<EventUser>;
   sizeGB: Maybe<Scalars['Int']['output']>;
+  snapshotCreatedAt: Maybe<Scalars['String']['output']>;
   stallReason: Maybe<Scalars['String']['output']>;
   stallReasonTemplate: Maybe<DeployReason>;
   startedAt: Maybe<Scalars['String']['output']>;

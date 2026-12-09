@@ -74,6 +74,70 @@ const enRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Shown in the Remove Credential dialog when the removal fails for no stated reason; {name} is the credential's name",
   },
+  "registryCredentials.replaceTitle": {
+    message: "Replace and remove credential",
+    description: "Replacement and removal dialog title",
+  },
+  "registryCredentials.replaceBody_one": {
+    message:
+      "This credential is used by {count} service. Move it to a replacement before removing the credential.",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceBody_other": {
+    message:
+      "This credential is used by {count} services. Move them to a replacement before removing the credential.",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceChoice": {
+    message: "Replacement credential",
+    description: "Replacement credential field label",
+  },
+  "registryCredentials.replaceSelect": {
+    message: "Select a credential",
+    description: "Replacement credential picker placeholder",
+  },
+  "registryCredentials.replaceNew": {
+    message: "Add a new credential",
+    description: "Select the new credential form",
+  },
+  "registryCredentials.replaceValidate": {
+    message: "Validate replacement",
+    description: "Button to validate the selected replacement",
+  },
+  "registryCredentials.replaceConfirm": {
+    message: "Replace and remove",
+    description: "Button to move bindings and remove the old credential",
+  },
+  "registryCredentials.replaceInvalidServices": {
+    message: "The replacement cannot pull images for {services}.",
+    description: "Names of services the replacement cannot pull images for",
+  },
+  "registryCredentials.replaceError": {
+    message: "Couldn't replace the registry credential.",
+    description: "Fallback replacement error",
+  },
+  "registryCredentials.replaceLoadError": {
+    message: "Couldn't check which services use this credential.",
+    description: "Could not load the credential's service bindings",
+  },
+  "registryCredentials.replaceRetry": {
+    message: "Retry",
+    description: "Retry the binding lookup",
+  },
+  "registryCredentials.replaceChange": {
+    message: "Change replacement",
+    description: "Return to choosing a replacement",
+  },
+  "registryCredentials.replaceSuccess_one": {
+    message: "Removed {name} and updated {count} service.",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
+  "registryCredentials.replaceSuccess_other": {
+    message: "Removed {name} and updated {count} services.",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
   "registryCredentials.emptyTitle": {
     message: "No registry credentials",
     description: "Registry Credentials empty-state title",

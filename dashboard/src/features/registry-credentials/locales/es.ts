@@ -74,6 +74,80 @@ const esRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Shown in the Remove Credential dialog when the removal fails for no stated reason; {name} is the credential's name",
   },
+  "registryCredentials.replaceTitle": {
+    message: "Reemplazar y eliminar credencial",
+    description: "Replacement and removal dialog title",
+  },
+  "registryCredentials.replaceBody_one": {
+    message:
+      "Esta credencial se usa en {count} servicio. Asígnale otra credencial antes de eliminarla.",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceBody_many": {
+    message:
+      "Esta credencial se usa en {count} servicios. Asígnales otra credencial antes de eliminarla.",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceBody_other": {
+    message:
+      "Esta credencial se usa en {count} servicios. Asígnales otra credencial antes de eliminarla.",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceChoice": {
+    message: "Credencial de reemplazo",
+    description: "Replacement credential field label",
+  },
+  "registryCredentials.replaceSelect": {
+    message: "Selecciona una credencial",
+    description: "Replacement credential picker placeholder",
+  },
+  "registryCredentials.replaceNew": {
+    message: "Añadir una nueva credencial",
+    description: "Select the new credential form",
+  },
+  "registryCredentials.replaceValidate": {
+    message: "Validar reemplazo",
+    description: "Button to validate the selected replacement",
+  },
+  "registryCredentials.replaceConfirm": {
+    message: "Reemplazar y eliminar",
+    description: "Button to move bindings and remove the old credential",
+  },
+  "registryCredentials.replaceInvalidServices": {
+    message: "El reemplazo no puede descargar imágenes para {services}.",
+    description: "Names of services the replacement cannot pull images for",
+  },
+  "registryCredentials.replaceError": {
+    message: "No se pudo reemplazar la credencial del registro.",
+    description: "Fallback replacement error",
+  },
+  "registryCredentials.replaceLoadError": {
+    message: "No se pudo comprobar qué servicios usan esta credencial.",
+    description: "Could not load the credential's service bindings",
+  },
+  "registryCredentials.replaceRetry": {
+    message: "Reintentar",
+    description: "Retry the binding lookup",
+  },
+  "registryCredentials.replaceChange": {
+    message: "Cambiar reemplazo",
+    description: "Return to choosing a replacement",
+  },
+  "registryCredentials.replaceSuccess_one": {
+    message: "Se eliminó {name} y se actualizó {count} servicio.",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
+  "registryCredentials.replaceSuccess_many": {
+    message: "Se eliminó {name} y se actualizaron {count} servicios.",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
+  "registryCredentials.replaceSuccess_other": {
+    message: "Se eliminó {name} y se actualizaron {count} servicios.",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
   "registryCredentials.emptyTitle": {
     message: "Sin credenciales de registro",
     description: "Registry Credentials empty-state title",

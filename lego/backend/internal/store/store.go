@@ -2853,6 +2853,21 @@ func (s *PGStore) SetAppSource(ctx context.Context, id, repo, image, branch stri
 		fmt.Errorf("app: %w", ErrNotFound), id, repo, image, branch, registryCredentialID)
 }
 
+// ReplaceAppRegistryCredential changes only the credential of the same saved
+// source. A retry after the row changed but before its projection landed is
+// accepted as long as the source and the intended replacement still match.
+func (s *PGStore) ReplaceAppRegistryCredential(ctx context.Context, id, repo, image, branch, oldID, newID string) (bool, error) {
+	const where = ` AND repo IS NOT DISTINCT FROM NULLIF($2, '')
+		AND image IS NOT DISTINCT FROM NULLIF($3, '')
+		AND branch = $4 AND registry_credential_id IN ($5, $6)`
+	_, err := s.updateAppRow(ctx, where, `registry_credential_id = $6`,
+		`a.registry_credential_id = $5`, ErrNotFound, id, repo, image, branch, oldID, newID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // BackfillAppType heals a pre-w6/m46 row that predates the type column. Only
 // matching an empty type is the whole safety story: it makes the write
 // idempotent, race-free between concurrent projector passes, and incapable of

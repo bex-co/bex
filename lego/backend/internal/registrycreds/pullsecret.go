@@ -22,14 +22,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/registryread"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -133,7 +136,18 @@ func (s *Service) materializePullSecret(ctx context.Context, workspaceID string,
 	// One Secret per credential: materializing B never rewrites the A that a
 	// serving release, its Restart or a rollback to it pulls with (w8/m529).
 	name := appv1alpha1.ExternalRegistryPullSecretName(app.Name, cred.ID)
-	auths := dockerConfigJSON(host, cred.Username, password)
+	if err := s.writePullSecret(ctx, app, name, host, cred.ID, cred.Username, password); err != nil {
+		return "", false, err
+	}
+	return name, true, nil
+}
+
+func (s *Service) writePullSecret(ctx context.Context, app *appv1alpha1.App, name, host, credentialID, username, password string) error {
+	_, err := s.ensurePullSecret(ctx, app, name, host, credentialID, registryread.Credential{Username: username, Password: password}, "")
+	return err
+}
+
+func (s *Service) ensurePullSecret(ctx context.Context, app *appv1alpha1.App, name, host, credentialID string, credentials registryread.Credential, rotationFrom string) (*corev1.Secret, error) {
 	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace}}
 	// No owner reference, deliberately: this can run as part of a brand-new
 	// App's own Create call, before the App has a UID an owner reference could
@@ -142,25 +156,56 @@ func (s *Service) materializePullSecret(ctx context.Context, workspaceID string,
 	// constraint and the identical fix: apps.Service.Delete deletes an App's
 	// pull Secrets by LabelRegistryPullApp, and this package's Delete reaps a
 	// credential's by LabelRegistryPullCredential.
-	if _, err := controllerutil.CreateOrUpdate(ctx, s.Client, sec, func() error {
-		// Round-11 #1: the workspace's external-registry credential is
-		// operational — an App naming this Secret in envFrom would dump the
-		// dockerconfig into its environment. The operator's App reconcile
-		// refuses references to Secrets carrying this label; imagePullSecret
-		// resolution ignores labels.
-		if sec.Labels == nil {
-			sec.Labels = map[string]string{}
+	_, err := controllerutil.CreateOrUpdate(ctx, s.Client, sec, func() error {
+		if current := sec.Labels[appv1alpha1.LabelRegistryPullCredential]; current != "" && current != credentialID {
+			return core.NewConflictError("REGISTRY_CREDENTIAL_BINDING_CHANGED", "the pull credential changed; retry the operation", nil)
 		}
-		sec.Labels[appv1alpha1.LabelProtectedFromTenantMount] = appv1alpha1.ProtectedFromTenantMount
-		sec.Labels[appv1alpha1.LabelRegistryPullApp] = app.Name
-		sec.Labels[appv1alpha1.LabelRegistryPullCredential] = cred.ID
-		sec.Type = corev1.SecretTypeDockerConfigJson
-		sec.Data = map[string][]byte{corev1.DockerConfigJsonKey: auths}
+		setPullSecret(sec, app.Name, host, credentialID, credentials)
+		if rotationFrom != "" {
+			if pending := sec.Labels[rotationFromLabel]; pending != "" && pending != rotationFrom {
+				return core.NewConflictError("REGISTRY_CREDENTIAL_REPLACEMENT_PENDING", "finish the previous registry credential replacement first", nil)
+			}
+			sec.Labels[rotationFromLabel] = rotationFrom
+		}
 		return nil
-	}); err != nil {
-		return "", false, err
+	})
+	return sec, err
+}
+
+func setPullSecret(sec *corev1.Secret, appName, host, credentialID string, credentials registryread.Credential) {
+	if sec.Labels == nil {
+		sec.Labels = map[string]string{}
 	}
-	return name, true, nil
+	// A tenant App must not be able to read the dockerconfig as an env or
+	// volume Secret. The label protects that mount without affecting kubelet.
+	sec.Labels[appv1alpha1.LabelProtectedFromTenantMount] = appv1alpha1.ProtectedFromTenantMount
+	sec.Labels[appv1alpha1.LabelRegistryPullApp] = appName
+	sec.Labels[appv1alpha1.LabelRegistryPullCredential] = credentialID
+	sec.Type = corev1.SecretTypeDockerConfigJson
+	sec.Data = map[string][]byte{corev1.DockerConfigJsonKey: dockerConfigJSON(host, credentials.Username, credentials.Password)}
+}
+
+// The marker covers the gap between saving a service binding and transferring
+// the pull Secrets used by its already-deployed pod templates.
+const rotationFromLabel = "app.bex.co/registry-rotation-from"
+
+func (s *Service) finishReplacementPulls(ctx context.Context, app *appv1alpha1.App, marker *corev1.Secret, oldID, newID, host string, candidate registryread.Credential) error {
+	var secrets corev1.SecretList
+	if err := s.Client.List(ctx, &secrets, client.InNamespace(app.Namespace), client.MatchingLabels{
+		appv1alpha1.LabelRegistryPullApp:        app.Name,
+		appv1alpha1.LabelRegistryPullCredential: oldID,
+	}); err != nil {
+		return err
+	}
+	for i := range secrets.Items {
+		alias := &secrets.Items[i]
+		setPullSecret(alias, app.Name, host, newID, candidate)
+		if err := s.Client.Update(ctx, alias); err != nil {
+			return err
+		}
+	}
+	delete(marker.Labels, rotationFromLabel)
+	return s.Client.Update(ctx, marker)
 }
 
 // dockerConfigJSON builds the .dockerconfigjson payload kubelet/containerd
@@ -264,13 +309,39 @@ func (p pullSecretSource) FindCredentialIDByName(ctx context.Context, workspaceI
 // onto apps.Service in the composition root).
 func (s *Service) DeployPullSecretSource() pullSecretSource { return pullSecretSource{s} }
 
-// appBoundToCredential reports whether any App in workspaceID's namespace
-// selects cred explicitly (spec.registryCredentialId), the only way an App
+// RefreshHistoricalPullSecret refreshes the credential behind a historical
+// template. Only an operational Secret already belonging to the App can
+// redirect an old binding to its explicit replacement.
+func (p pullSecretSource) RefreshHistoricalPullSecret(ctx context.Context, workspaceID string, app *appv1alpha1.App, id string) (string, error) {
+	name := appv1alpha1.ExternalRegistryPullSecretName(app.Name, id)
+	var secret corev1.Secret
+	err := p.s.Client.Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, &secret)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return "", err
+	}
+	if err == nil && secret.Type == corev1.SecretTypeDockerConfigJson &&
+		secret.Labels[appv1alpha1.LabelProtectedFromTenantMount] == appv1alpha1.ProtectedFromTenantMount &&
+		secret.Labels[appv1alpha1.LabelRegistryPullApp] == app.Name {
+		if current := secret.Labels[appv1alpha1.LabelRegistryPullCredential]; current != "" && current != id {
+			host, cred, password, _, err := p.s.resolvePullCredential(ctx, workspaceID, "", &current)
+			if err != nil {
+				return "", err
+			}
+			setPullSecret(&secret, app.Name, host, cred.ID, registryread.Credential{Username: cred.Username, Password: password})
+			return name, p.s.Client.Update(ctx, &secret)
+		}
+	}
+	name, _, err = p.s.materializePullSecret(ctx, workspaceID, app, "", &id)
+	return name, err
+}
+
+// appsBoundToCredential lists Apps in workspaceID's namespace that select
+// the credential explicitly (spec.registryCredentialId), the only way an App
 // uses a credential (w4/m301). A credential still bound is refused delete: the
 // service would lose the credential its next deploy pulls with (w4/029.md
 // #12). An App whose deletion has begun no longer counts: the service is gone
 // on every read, and its Secrets are reaped with it (w4/599).
-func (s *Service) appBoundToCredential(ctx context.Context, workspaceID string, cred store.RegistryCredential) (*appv1alpha1.App, error) {
+func (s *Service) appsBoundToCredential(ctx context.Context, workspaceID, id string) ([]appv1alpha1.App, error) {
 	var list appv1alpha1.AppList
 	opts := []client.ListOption{client.InNamespace(s.AppNamespace(workspaceID))}
 	// DefaultTenant is the legacy store-off/shared-namespace mode (mirrors
@@ -282,13 +353,19 @@ func (s *Service) appBoundToCredential(ctx context.Context, workspaceID string, 
 	if err := s.Client.List(ctx, &list, opts...); err != nil {
 		return nil, err
 	}
-	for i := range list.Items {
-		a := &list.Items[i]
-		if a.DeletionTimestamp == nil && a.Spec.RegistryCredentialID != nil && strings.TrimSpace(*a.Spec.RegistryCredentialID) == cred.ID {
-			return a, nil
-		}
-	}
-	return nil, nil
+	return slices.DeleteFunc(list.Items, func(a appv1alpha1.App) bool {
+		return a.DeletionTimestamp != nil || !usesRegistryCredential(&a, id)
+	}), nil
+}
+
+func usesRegistryCredential(app *appv1alpha1.App, id string) bool {
+	return app.Spec.RegistryCredentialID != nil && strings.TrimSpace(*app.Spec.RegistryCredentialID) == id
+}
+
+func (s *Service) pendingRotationSecrets(ctx context.Context, workspaceID, id string) ([]corev1.Secret, error) {
+	var list corev1.SecretList
+	err := s.Client.List(ctx, &list, client.InNamespace(s.AppNamespace(workspaceID)), client.MatchingLabels{rotationFromLabel: id})
+	return list.Items, err
 }
 
 // reapCredentialPullSecrets deletes every per-App copy of credential id in

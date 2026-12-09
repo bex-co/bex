@@ -1778,6 +1778,8 @@ var writeRelations = map[string]bool{
 // Verbs that also write (apps.PlanBlueprint persists its plan, a turn ticket
 // is a live credential) are not here.
 var readVerbs = map[string]bool{
+	"registrycreds.ServicesForRegistryCredential":    true,
+	"registrycreds.ValidateRegistryCredentialUpdate": true,
 	"audit.List":                         true,
 	"audit.ListOrganization":             true,
 	"members.ListOrganizationInvites":    true,

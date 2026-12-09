@@ -101,4 +101,27 @@ func TestPGAppRowSettersReportWhetherTheyChanged(t *testing.T) {
 		got.RegistryCredentialID == nil || *got.RegistryCredentialID != "" {
 		t.Fatalf("row = %+v err=%v, want every first write kept", got, err)
 	}
+
+	t.Run("registry replacement compares the current source and binding", func(t *testing.T) {
+		const oldID, replacementID = "rgc-old", "rgc-replacement"
+		if _, err := st.SetAppSource(ctx, app.ID, got.Repo, got.Image, got.Branch, new(oldID)); err != nil {
+			t.Fatal(err)
+		}
+		if matched, err := st.ReplaceAppRegistryCredential(ctx, app.ID, got.Repo, got.Image, "stale-branch", oldID, replacementID); err != nil || matched {
+			t.Fatalf("stale source matched=%v, err=%v", matched, err)
+		}
+		if matched, err := st.ReplaceAppRegistryCredential(ctx, app.ID, got.Repo, got.Image, got.Branch, oldID, replacementID); err != nil || !matched {
+			t.Fatalf("replacement matched=%v, err=%v", matched, err)
+		}
+		updated, revision := stateOf()
+		if matched, err := st.ReplaceAppRegistryCredential(ctx, app.ID, got.Repo, got.Image, got.Branch, oldID, replacementID); err != nil || !matched {
+			t.Fatalf("repeated replacement matched=%v, err=%v", matched, err)
+		}
+		if gotAt, gotRevision := stateOf(); !gotAt.Equal(updated) || gotRevision != revision {
+			t.Fatal("retry rewrote a completed replacement")
+		}
+		if matched, err := st.ReplaceAppRegistryCredential(ctx, app.ID, got.Repo, got.Image, got.Branch, oldID, "rgc-unrelated"); err != nil || matched {
+			t.Fatalf("a stale binding can overwrite its replacement: matched=%v, err=%v", matched, err)
+		}
+	})
 }

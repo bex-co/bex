@@ -41,7 +41,7 @@ var appEnumerationsThatMayIncludeBuildSources = map[string]string{
 	"deploys/deployhook.go:BackfillDeployHookTokenDigests":      "a carrier has no deploy hook",
 	"deploys/deployhook.go:appForDeployHookToken":               "a carrier has no deploy hook token",
 	"deploys/restart_wait.go:runDeferredDeploy":                 "resolves the one App a deferred deploy row names",
-	"registrycreds/pullsecret.go:appBoundToCredential":          "an image-backed build source binds a credential too",
+	"registrycreds/pullsecret.go:appsBoundToCredential":         "credential removal is refused while any App, including a build source, binds it",
 	"diskusage/diskusage.go:SweepOnce":                          "a carrier has no disk",
 	"environments/service.go:proxiedDomainsByEnvironment":       "a carrier is never in an environment",
 	"usage/service.go:resolveAppCR":                             "resolves the App a usage row names, carrier builds included",

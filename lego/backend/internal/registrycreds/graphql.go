@@ -137,8 +137,38 @@ func idOwnerArgs() graphql.FieldConfigArgument {
 	}
 }
 
+var boundServiceGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "RegistryCredentialService",
+	Fields: graphql.Fields{
+		"id":                 gqlutil.StrField(func(v boundService) any { return v.ID }),
+		"name":               gqlutil.StrField(func(v boundService) any { return v.Name }),
+		"userFacingTypeSlug": gqlutil.StrField(func(v boundService) any { return v.Slug }),
+	},
+})
+
+var replacementResultGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "RegistryCredentialUpdateValidation",
+	Fields: graphql.Fields{
+		"valid": gqlutil.Typed(graphql.NewNonNull(graphql.Boolean), func(v replacementValidation) any { return v.Valid }),
+		"invalidServices": gqlutil.Typed(graphql.NewList(boundServiceGQLType),
+			func(v replacementValidation) any { return v.InvalidServices }),
+	},
+})
+
+var replacementCredentialGQLInput = graphql.NewInputObject(graphql.InputObjectConfig{
+	Name: "RegistryCredentialInput",
+	Fields: graphql.InputObjectConfigFieldMap{
+		"name":         &graphql.InputObjectFieldConfig{Type: graphql.String},
+		"registryType": &graphql.InputObjectFieldConfig{Type: graphql.String},
+		"host":         &graphql.InputObjectFieldConfig{Type: graphql.String},
+		"ownerId":      &graphql.InputObjectFieldConfig{Type: graphql.String},
+		"username":     &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
+		"authToken":    &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
+	},
+})
+
 // GraphQLQuery returns registryCredentials(ownerId), registryCredential(id,
-// ownerId) and Render's isDeployableImage(externalImageReference).
+// ownerId), credential replacement preflights and isDeployableImage.
 func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
 		"registryCredentials": &graphql.Field{
@@ -160,6 +190,36 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				v, err := s.Get(gqlutil.OwnerScoped(p), p.Args["id"].(string))
 				return s.gqlCredential(p, v, err)
+			},
+		},
+		"servicesForRegistryCredential": &graphql.Field{
+			Type: graphql.NewList(boundServiceGQLType),
+			Args: graphql.FieldConfigArgument{"registryCredentialId": gqlutil.ReqArg(graphql.String)},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.ServicesForRegistryCredential(p.Context, gqlutil.Str(p.Args, "registryCredentialId"))
+			},
+		},
+		"validateRegistryCredentialUpdate": &graphql.Field{
+			Type: replacementResultGQLType,
+			Args: graphql.FieldConfigArgument{
+				"id":                    gqlutil.ReqArg(graphql.String),
+				"replaceWithExistingId": gqlutil.Arg(graphql.String),
+				"replaceWithNew":        gqlutil.Arg(replacementCredentialGQLInput),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				var candidate *CreateRequest
+				if input, ok := p.Args["replaceWithNew"].(map[string]any); ok {
+					host, err := createHost(gqlutil.Str(input, "registryType"), gqlutil.Str(input, "host"))
+					if err != nil {
+						return nil, err
+					}
+					candidate = &CreateRequest{
+						Name: gqlutil.Str(input, "name"), Host: host, OwnerID: gqlutil.Str(input, "ownerId"),
+						Username: gqlutil.Str(input, "username"), Secret: gqlutil.Str(input, "authToken"),
+					}
+				}
+				return s.ValidateRegistryCredentialUpdate(p.Context, gqlutil.Str(p.Args, "id"),
+					gqlutil.Str(p.Args, "replaceWithExistingId"), candidate)
 			},
 		},
 		"isDeployableImage": &graphql.Field{
@@ -243,6 +303,18 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			Args: idOwnerArgs(),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				err := s.Delete(gqlutil.OwnerScoped(p), p.Args["id"].(string))
+				return err == nil, err
+			},
+		},
+		"updateRegistryCredentialOnServices": &graphql.Field{
+			Type: graphql.Boolean,
+			Args: graphql.FieldConfigArgument{
+				"existingRegistryCredentialId": gqlutil.ReqArg(graphql.String),
+				"newRegistryCredentialId":      gqlutil.ReqArg(graphql.String),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				err := s.UpdateRegistryCredentialOnServices(p.Context, gqlutil.Str(p.Args, "existingRegistryCredentialId"),
+					gqlutil.Str(p.Args, "newRegistryCredentialId"))
 				return err == nil, err
 			},
 		},

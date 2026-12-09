@@ -79,8 +79,13 @@ export function RegistryCredentialsPanel() {
   const forbidden = isForbiddenError(error);
   const initialLoading = loading && credentials.length === 0;
 
-  async function handleRemove(entry: RegistryCredentialView) {
-    const reason = await remove(entry.id, entry.name);
+  async function handleRemove(
+    entry: RegistryCredentialView,
+    movedCount?: number,
+  ) {
+    const reason = await (movedCount
+      ? remove(entry.id, entry.name, movedCount)
+      : remove(entry.id, entry.name));
     if (reason === null) void refetch();
     return reason;
   }
@@ -212,6 +217,7 @@ export function RegistryCredentialsPanel() {
         {removing ? (
           <RemoveRegistryCredentialDialog
             entry={removing}
+            credentials={credentials}
             removing={deleting === removing.id}
             returnFocusRef={returnFocusRef}
             onRemove={handleRemove}

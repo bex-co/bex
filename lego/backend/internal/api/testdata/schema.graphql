@@ -2496,6 +2496,7 @@ type Mutation {
   updateOwnerNotificationSettings(input: OwnerNotificationSettingsInput!, ownerId: String): OwnerNotificationSettings!
   updatePushNotificationSettings(settings: PushNotificationSettingsInput!): PushNotificationSettings
   updateRegistryCredential(authToken: String, expiresAt: String, id: String!, name: String, ownerId: String, username: String): RegistryCredential
+  updateRegistryCredentialOnServices(existingRegistryCredentialId: String!, newRegistryCredentialId: String!): Boolean
   updateRouterKey(allowCredentials: Boolean!, allowHeaders: String!, allowMethods: String!, allowOrigin: String!, id: String!, name: String!, ownerId: String!): Boolean
   updateSandboxGroup(concurrencyLimit: Int, id: String!, ownerId: String, patch: SandboxGroupPatchInput): SandboxGroup
   updateSandboxGroupCredential(id: String!, input: UpdateSandboxGroupCredentialInput!, ownerId: String, sandboxGroupId: String!): SandboxGroupCredential
@@ -3021,12 +3022,14 @@ type Query {
   serviceInstances(id: String!): [ServiceInstance]
   serviceNameAvailable(name: String!): NameAvailability
   services(cursor: String, limit: Int, ownerId: String): [Service]
+  servicesForRegistryCredential(registryCredentialId: String!): [RegistryCredentialService]
   session: Session!
   sshKeys: [SSHKey]
   unreadPushNotificationCount(ownerId: String): Int!
   usage(ownerId: String, period: String): UsageSummary
   user: User
   validateBlueprint(bexYaml: String!, blueprintId: String, ownerId: String): BlueprintValidation
+  validateRegistryCredentialUpdate(id: String!, replaceWithExistingId: String, replaceWithNew: RegistryCredentialInput): RegistryCredentialUpdateValidation
   viewerCapabilities(fresh: Boolean, ownerId: String): ViewerCapabilities
   webPushAvailable(ownerId: String): Boolean!
   webPushVapidPublicKey(ownerId: String): String
@@ -3078,6 +3081,26 @@ type RegistryCredential {
   status: String
   updatedAt: String
   username: String
+}
+
+input RegistryCredentialInput {
+  authToken: String!
+  host: String
+  name: String
+  ownerId: String
+  registryType: String
+  username: String!
+}
+
+type RegistryCredentialService {
+  id: String
+  name: String
+  userFacingTypeSlug: String
+}
+
+type RegistryCredentialUpdateValidation {
+  invalidServices: [RegistryCredentialService]
+  valid: Boolean!
 }
 
 type ReplicaConnectionStrings {

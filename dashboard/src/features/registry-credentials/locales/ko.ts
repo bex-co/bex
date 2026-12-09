@@ -73,6 +73,60 @@ const koRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Shown in the Remove Credential dialog when the removal fails for no stated reason; {name} is the credential's name",
   },
+  "registryCredentials.replaceTitle": {
+    message: "자격 증명 교체 및 제거",
+    description: "Replacement and removal dialog title",
+  },
+  "registryCredentials.replaceBody_other": {
+    message:
+      "서비스 {count}개가 이 자격 증명을 사용합니다. 제거하기 전에 다른 자격 증명으로 전환하세요.",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceChoice": {
+    message: "교체할 자격 증명",
+    description: "Replacement credential field label",
+  },
+  "registryCredentials.replaceSelect": {
+    message: "자격 증명 선택",
+    description: "Replacement credential picker placeholder",
+  },
+  "registryCredentials.replaceNew": {
+    message: "새 자격 증명 추가",
+    description: "Select the new credential form",
+  },
+  "registryCredentials.replaceValidate": {
+    message: "교체 자격 증명 확인",
+    description: "Button to validate the selected replacement",
+  },
+  "registryCredentials.replaceConfirm": {
+    message: "교체 및 제거",
+    description: "Button to move bindings and remove the old credential",
+  },
+  "registryCredentials.replaceInvalidServices": {
+    message: "교체할 자격 증명으로 {services}의 이미지를 가져올 수 없습니다.",
+    description: "Names of services the replacement cannot pull images for",
+  },
+  "registryCredentials.replaceError": {
+    message: "레지스트리 자격 증명을 교체하지 못했습니다.",
+    description: "Fallback replacement error",
+  },
+  "registryCredentials.replaceLoadError": {
+    message: "이 자격 증명을 사용하는 서비스를 확인하지 못했습니다.",
+    description: "Could not load the credential's service bindings",
+  },
+  "registryCredentials.replaceRetry": {
+    message: "다시 시도",
+    description: "Retry the binding lookup",
+  },
+  "registryCredentials.replaceChange": {
+    message: "교체 자격 증명 변경",
+    description: "Return to choosing a replacement",
+  },
+  "registryCredentials.replaceSuccess_other": {
+    message: "{name}을(를) 제거하고 서비스 {count}개를 업데이트했습니다.",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
   "registryCredentials.emptyTitle": {
     message: "레지스트리 자격 증명 없음",
     description: "Registry Credentials empty-state title",

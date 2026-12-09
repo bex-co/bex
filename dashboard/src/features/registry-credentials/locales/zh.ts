@@ -72,6 +72,59 @@ const zhRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Shown in the Remove Credential dialog when the removal fails for no stated reason; {name} is the credential's name",
   },
+  "registryCredentials.replaceTitle": {
+    message: "替换并移除凭据",
+    description: "Replacement and removal dialog title",
+  },
+  "registryCredentials.replaceBody_other": {
+    message: "有 {count} 个服务正在使用此凭据。请先将这些服务切换到替换凭据。",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceChoice": {
+    message: "替换凭据",
+    description: "Replacement credential field label",
+  },
+  "registryCredentials.replaceSelect": {
+    message: "选择凭据",
+    description: "Replacement credential picker placeholder",
+  },
+  "registryCredentials.replaceNew": {
+    message: "添加新凭据",
+    description: "Select the new credential form",
+  },
+  "registryCredentials.replaceValidate": {
+    message: "验证替换凭据",
+    description: "Button to validate the selected replacement",
+  },
+  "registryCredentials.replaceConfirm": {
+    message: "替换并移除",
+    description: "Button to move bindings and remove the old credential",
+  },
+  "registryCredentials.replaceInvalidServices": {
+    message: "替换凭据无法拉取以下服务的镜像：{services}。",
+    description: "Names of services the replacement cannot pull images for",
+  },
+  "registryCredentials.replaceError": {
+    message: "无法替换镜像仓库凭据。",
+    description: "Fallback replacement error",
+  },
+  "registryCredentials.replaceLoadError": {
+    message: "无法查询使用此凭据的服务。",
+    description: "Could not load the credential's service bindings",
+  },
+  "registryCredentials.replaceRetry": {
+    message: "重试",
+    description: "Retry the binding lookup",
+  },
+  "registryCredentials.replaceChange": {
+    message: "更改替换凭据",
+    description: "Return to choosing a replacement",
+  },
+  "registryCredentials.replaceSuccess_other": {
+    message: "已移除 {name} 并更新 {count} 个服务。",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
   "registryCredentials.emptyTitle": {
     message: "暂无镜像仓库凭据",
     description: "Registry Credentials empty-state title",

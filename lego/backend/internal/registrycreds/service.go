@@ -75,6 +75,8 @@ type Service struct {
 	// Emails resolves who created each credential (GraphQL's createdByEmail,
 	// w1/m756); nil leaves it null.
 	Emails core.EmailLookup
+	// RebindService moves one App's saved binding through the source setter.
+	RebindService func(ctx context.Context, serviceID, oldID, newID string) error
 }
 
 const (
@@ -246,24 +248,8 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (CredentialView
 	if !s.configured() {
 		return CredentialView{}, core.ErrRegistryCredentialsUnavailable
 	}
-	host := strings.TrimSpace(req.Host)
-	username := strings.TrimSpace(req.Username)
-	name := strings.TrimSpace(req.Name)
-	if host == "" || username == "" || req.Secret == "" {
-		return CredentialView{}, fmt.Errorf("%w: host, username, and secret are required", core.ErrBadRequest)
-	}
-	// Store the host images are matched against, not what was pasted: the
-	// host is immutable after creation, so this is the only place to fix it.
-	host, err := canonicalRegistryHost(host)
+	req, err := normalizeCreateCredential(req)
 	if err != nil {
-		return CredentialView{}, err
-	}
-	if name == "" {
-		name = host
-	} else if name, err = core.CheckLabel(name); err != nil { // a supplied name only; the host fallback is not capped (w4/483)
-		return CredentialView{}, err
-	}
-	if err := validateCredentialFields(host, username, req.Secret); err != nil {
 		return CredentialView{}, err
 	}
 	createdBy := ""
@@ -284,7 +270,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (CredentialView
 			)
 		}
 	}
-	c, err := s.Store.CreateRegistryCredential(ctx, workspaceID, name, host, username, createdBy, req.ExpiresAt)
+	c, err := s.Store.CreateRegistryCredential(ctx, workspaceID, req.Name, req.Host, req.Username, createdBy, req.ExpiresAt)
 	if err != nil {
 		return CredentialView{}, err
 	}
@@ -296,6 +282,29 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (CredentialView
 		return CredentialView{}, fmt.Errorf("store registry credential secret: %w", err)
 	}
 	return toView(c, s.Now()), nil
+}
+
+func normalizeCreateCredential(req CreateRequest) (CreateRequest, error) {
+	req.Host = strings.TrimSpace(req.Host)
+	req.Username = strings.TrimSpace(req.Username)
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Host == "" || req.Username == "" || req.Secret == "" {
+		return CreateRequest{}, fmt.Errorf("%w: host, username, and secret are required", core.ErrBadRequest)
+	}
+	host, err := canonicalRegistryHost(req.Host)
+	if err != nil {
+		return CreateRequest{}, err
+	}
+	req.Host = host
+	if req.Name == "" {
+		req.Name = host
+	} else if req.Name, err = core.CheckLabel(req.Name); err != nil { // a supplied name only; the host fallback is not capped (w4/483)
+		return CreateRequest{}, err
+	}
+	if err := validateCredentialFields(req.Host, req.Username, req.Secret); err != nil {
+		return CreateRequest{}, err
+	}
+	return req, nil
 }
 
 // UpdateRequest is Update's input. Name/Username/ExpiresAt follow the
@@ -411,13 +420,25 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 		return core.ErrRegistryCredentialsUnavailable
 	}
 	workspaceID := s.WorkspaceOrDefault(ctx)
-	cred, err := s.Store.GetRegistryCredential(ctx, workspaceID, id)
+	return core.WithTenantAdvisoryLock(ctx, s.Workspace, workspaceID, func() error {
+		return s.deleteCredential(ctx, workspaceID, id)
+	})
+}
+
+func (s *Service) deleteCredential(ctx context.Context, workspaceID, id string) error {
+	row, err := s.Store.GetRegistryCredential(ctx, workspaceID, id)
 	if err != nil {
 		return mapStoreErr(err)
 	}
-	if app, err := s.appBoundToCredential(ctx, workspaceID, cred); err != nil {
+	bindings, err := s.replacementBindings(ctx, row)
+	if err != nil {
 		return fmt.Errorf("checking registry credential %q for App bindings: %w", id, err)
-	} else if app != nil {
+	}
+	if len(bindings) > 0 {
+		app := &bindings[0].app
+		if !usesRegistryCredential(app, id) {
+			return core.NewConflictError("REGISTRY_CREDENTIAL_REPLACEMENT_PENDING", "finish moving the services before removing this credential", nil)
+		}
 		// Named as the dashboard shows the service, not by its object name.
 		name, serviceID := core.DisplayedAppName(app), core.AppPublicID(app)
 		return core.NewConflictError("REGISTRY_CREDENTIAL_IN_USE",

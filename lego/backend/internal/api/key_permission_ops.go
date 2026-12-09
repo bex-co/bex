@@ -1410,6 +1410,11 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST PUT /v1/services/{id}/routes":                                                {core.KeyServicesManage},
 	"REST PUT /v1/services/{id}/secret-files":                                          {core.KeyServicesEnvSet},
 	"REST PUT /v1/services/{id}/secret-files/{name}":                                   {core.KeyServicesEnvSet},
+
+	// Workspace credential replacement also reads or changes service bindings.
+	"GQL Mutation.updateRegistryCredentialOnServices": {core.KeyWorkspaceRegistryManage, core.KeyServicesManage},
+	"GQL Query.servicesForRegistryCredential":         {core.KeyWorkspaceRegistryManage, core.KeyServicesView},
+	"GQL Query.validateRegistryCredentialUpdate":      {core.KeyWorkspaceRegistryManage, core.KeyServicesView},
 }
 
 // buildSourceKeyPermissionOps maps the MCP and GraphQL operations whose

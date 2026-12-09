@@ -12,7 +12,11 @@ export interface UseDeleteRegistryCredentialResult {
    * as Render's "Successfully removed"), else the reason, which Render's
    * Remove Credential dialog shows in itself.
    */
-  remove: (id: string, name: string) => Promise<string | null>;
+  remove: (
+    id: string,
+    name: string,
+    movedCount?: number,
+  ) => Promise<string | null>;
   /** The id currently being deleted, or null (disables that row's control). */
   deleting: string | null;
 }
@@ -29,11 +33,18 @@ export function useDeleteRegistryCredential(): UseDeleteRegistryCredentialResult
   const [deleting, setDeleting] = useState<string | null>(null);
 
   const remove = useCallback(
-    async (id: string, name: string) => {
+    async (id: string, name: string, movedCount?: number) => {
       setDeleting(id);
       try {
         await mutate({ variables: { id, ownerId: currentWorkspaceId } });
-        toast.success(t("registryCredentials.removeSuccess", { name }));
+        toast.success(
+          movedCount
+            ? t("registryCredentials.replaceSuccess", {
+                name,
+                count: movedCount,
+              })
+            : t("registryCredentials.removeSuccess", { name }),
+        );
         return null;
       } catch (err) {
         return mutationErrorMessage(

@@ -73,6 +73,90 @@ const ruRegistryCredentials: Record<string, TranslationEntry> = {
     description:
       "Shown in the Remove Credential dialog when the removal fails for no stated reason; {name} is the credential's name",
   },
+  "registryCredentials.replaceTitle": {
+    message: "Заменить и удалить учётные данные",
+    description: "Replacement and removal dialog title",
+  },
+  "registryCredentials.replaceBody_one": {
+    message:
+      "Эти данные использует {count} сервис. Перед удалением назначьте ему другие данные.",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceBody_few": {
+    message:
+      "Эти данные используют {count} сервиса. Перед удалением назначьте им другие данные.",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceBody_many": {
+    message:
+      "Эти данные используют {count} сервисов. Перед удалением назначьте им другие данные.",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceBody_other": {
+    message:
+      "Эти данные используют {count} сервиса. Перед удалением назначьте им другие данные.",
+    description: "Number of services using the credential",
+  },
+  "registryCredentials.replaceChoice": {
+    message: "Учётные данные для замены",
+    description: "Replacement credential field label",
+  },
+  "registryCredentials.replaceSelect": {
+    message: "Выберите учётные данные",
+    description: "Replacement credential picker placeholder",
+  },
+  "registryCredentials.replaceNew": {
+    message: "Добавить учётные данные",
+    description: "Select the new credential form",
+  },
+  "registryCredentials.replaceValidate": {
+    message: "Проверить замену",
+    description: "Button to validate the selected replacement",
+  },
+  "registryCredentials.replaceConfirm": {
+    message: "Заменить и удалить",
+    description: "Button to move bindings and remove the old credential",
+  },
+  "registryCredentials.replaceInvalidServices": {
+    message: "С новыми данными не удаётся загрузить образы для {services}.",
+    description: "Names of services the replacement cannot pull images for",
+  },
+  "registryCredentials.replaceError": {
+    message: "Не удалось заменить данные доступа к реестру.",
+    description: "Fallback replacement error",
+  },
+  "registryCredentials.replaceLoadError": {
+    message: "Не удалось проверить, какие сервисы используют эти данные.",
+    description: "Could not load the credential's service bindings",
+  },
+  "registryCredentials.replaceRetry": {
+    message: "Повторить",
+    description: "Retry the binding lookup",
+  },
+  "registryCredentials.replaceChange": {
+    message: "Изменить замену",
+    description: "Return to choosing a replacement",
+  },
+  "registryCredentials.replaceSuccess_one": {
+    message: "Данные {name} удалены. Обновлён {count} сервис.",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
+  "registryCredentials.replaceSuccess_few": {
+    message: "Данные {name} удалены. Обновлено {count} сервиса.",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
+  "registryCredentials.replaceSuccess_many": {
+    message: "Данные {name} удалены. Обновлено {count} сервисов.",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
+  "registryCredentials.replaceSuccess_other": {
+    message: "Данные {name} удалены. Обновлено {count} сервиса.",
+    description:
+      "Success toast after moving bindings and removing the old credential",
+  },
   "registryCredentials.emptyTitle": {
     message: "Нет учётных данных реестра",
     description: "Registry Credentials empty-state title",
