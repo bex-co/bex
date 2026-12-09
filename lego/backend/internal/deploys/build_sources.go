@@ -17,6 +17,7 @@ limitations under the License.
 package deploys
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -84,6 +85,9 @@ type BuildView struct {
 	SkippedServices []SkippedBuildService `json:"-"`
 
 	deployID string
+	// tenantID is the build source's workspace, whose services' deploys
+	// withBuildDeploys reads.
+	tenantID string
 }
 
 // Render's trigger-build-source-build deploy.serviceScope values (round 9,
@@ -109,10 +113,16 @@ type BuildDeployScope struct {
 }
 
 // BuildDeployRef is one entry of Render's trigger-build-source-build 201
-// deploys array.
+// deploys array. On GraphQL it is also a row of Render's Linked Services tab
+// in a build's drawer (w2/091, its artifact(id).deploys): the service's name
+// and type, and when and how the deploy was triggered. REST and MCP keep
+// Render's {serviceId, deployId}.
 type BuildDeployRef struct {
-	ServiceID string `json:"serviceId"`
-	DeployID  string `json:"deployId"`
+	ServiceID   string     `json:"serviceId"`
+	DeployID    string     `json:"deployId"`
+	ServiceName string     `json:"-"`
+	ServiceType string     `json:"-"`
+	Deploy      DeployView `json:"-"`
 }
 
 // SkippedBuildService is one entry of Render's trigger-build-source-build 201
@@ -274,8 +284,11 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 			}
 			created = append(created, planned.ID)
 			refs = append(refs, BuildDeployRef{
-				ServiceID: core.AppPublicID(target),
-				DeployID:  planned.ID,
+				ServiceID:   core.AppPublicID(target),
+				DeployID:    planned.ID,
+				ServiceName: core.DisplayedAppName(target),
+				ServiceType: cmp.Or(target.Spec.Type, appv1alpha1.TypeWebService),
+				Deploy:      view(target, planned),
 			})
 		}
 	}
@@ -428,9 +441,93 @@ func (s *Service) GetBuild(ctx context.Context, id, buildID string) (BuildView, 
 	return buildView(carrier, core.AppPublicID(carrier), d), nil
 }
 
+// buildReads is what a GraphQL build read adds to Render's build object, when
+// its selection asks: the deploys each build ships, and who triggered them.
+// REST and MCP keep Render's object.
+type buildReads struct {
+	deploys bool
+	people  bool
+}
+
+// gqlBuildReads is what a GraphQL build selection reads.
+func gqlBuildReads(p graphql.ResolveParams) buildReads {
+	return buildReads{
+		deploys: gqlutil.Selects(p, "deploys"),
+		people:  gqlutil.Selects(p, "triggerDetails"),
+	}
+}
+
+// withBuildDeployPeople names who triggered each of refs' deploys.
+func (s *Service) withBuildDeployPeople(ctx context.Context, refs []BuildDeployRef) {
+	views := make([]DeployView, len(refs))
+	for i, r := range refs {
+		views[i] = r.Deploy
+	}
+	s.withPeople(ctx, views)
+	for i := range refs {
+		refs[i].Deploy = views[i]
+	}
+}
+
+// buildDeployLister reads the deploys that ship given builds (w2/091).
+// *store.PGStore satisfies it.
+type buildDeployLister interface {
+	ListBuildDeploys(ctx context.Context, tenantID string, buildIDs []string) ([]store.BuildDeploy, error)
+}
+
+// withBuildDeploys sets each build's Deploys, newest first, from one read of
+// the deploys that ship them: Render's artifact(id).deploys, its Linked
+// Services tab (w2/091). A build no deploy ships has none. builds come from
+// one authorized read of one build source (ListBuilds or GetBuild).
+func (s *Service) withBuildDeploys(ctx context.Context, builds []BuildView, reads buildReads) error {
+	if !reads.deploys || len(builds) == 0 {
+		return nil
+	}
+	lister, ok := s.Store.(buildDeployLister)
+	if !ok {
+		return nil
+	}
+	buildIDs := make([]string, len(builds))
+	for i, b := range builds {
+		buildIDs[i] = b.ID
+	}
+	rows, err := lister.ListBuildDeploys(ctx, builds[0].tenantID, buildIDs)
+	if err != nil {
+		return err
+	}
+	refs := make([]BuildDeployRef, len(rows))
+	for i, row := range rows {
+		refs[i] = BuildDeployRef{
+			ServiceID:   row.AppID,
+			DeployID:    row.ID,
+			ServiceName: row.ServiceName,
+			ServiceType: cmp.Or(row.ServiceType, appv1alpha1.TypeWebService),
+			Deploy:      view(nil, row.Deploy),
+		}
+	}
+	if reads.people {
+		s.withBuildDeployPeople(ctx, refs)
+	}
+	byBuild := make(map[string][]BuildDeployRef, len(builds))
+	for i, row := range rows {
+		byBuild[row.BuildID] = append(byBuild[row.BuildID], refs[i])
+	}
+	for i := range builds {
+		if refs := byBuild[builds[i].ID]; refs != nil {
+			builds[i].Deploys = refs
+		} else {
+			builds[i].Deploys = []BuildDeployRef{}
+		}
+	}
+	return nil
+}
+
 func buildView(carrier *appv1alpha1.App, sourceID string, d DeployView) BuildView {
 	v := BuildView{ID: BuildID(d.ID), BuildSourceID: sourceID, deployID: d.ID,
 		CreatedAt: formatTime(d.CreatedAt), UpdatedAt: formatTime(d.UpdatedAt)}
+	if carrier != nil {
+		v.tenantID = carrier.Labels[core.LabelTenant]
+	}
 	if !store.DeployGitBacked(d.Repo, d.CommitID, d.Runtime, d.Image, carrier != nil && carrier.Spec.Repo != "") {
 		var credID *string
 		if carrier != nil {
@@ -796,11 +893,18 @@ var buildImageGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+// buildDeployRefGQLType is a deploy that ships the build. Its service's name
+// and type, its createdAt and its triggerDetails are a row of Render's Linked
+// Services tab (w2/091: Service, Trigger, Deployed).
 var buildDeployRefGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "BuildDeployRef",
 	Fields: graphql.Fields{
-		"serviceId": gqlutil.StrField(func(r BuildDeployRef) any { return r.ServiceID }),
-		"deployId":  gqlutil.StrField(func(r BuildDeployRef) any { return r.DeployID }),
+		"serviceId":      gqlutil.StrField(func(r BuildDeployRef) any { return r.ServiceID }),
+		"deployId":       gqlutil.StrField(func(r BuildDeployRef) any { return r.DeployID }),
+		"serviceName":    gqlutil.OptionalStrField(func(r BuildDeployRef) any { return r.ServiceName }),
+		"serviceType":    gqlutil.OptionalStrField(func(r BuildDeployRef) any { return r.ServiceType }),
+		"createdAt":      gqlutil.TimeField(func(r BuildDeployRef) any { return r.Deploy.CreatedAt }),
+		"triggerDetails": gqlutil.Typed(graphql.NewNonNull(deployTriggerDetailsGQLType), func(r BuildDeployRef) any { return r.Deploy }),
 	},
 })
 
@@ -845,7 +949,14 @@ func (s *Service) buildGQLQueryFields() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.ListBuilds(p.Context, p.Args["buildSourceId"].(string), gqlutil.Str(p.Args, "cursor"), limit)
+				builds, err := s.ListBuilds(p.Context, p.Args["buildSourceId"].(string), gqlutil.Str(p.Args, "cursor"), limit)
+				if err != nil {
+					return nil, err
+				}
+				if err := s.withBuildDeploys(p.Context, builds, gqlBuildReads(p)); err != nil {
+					return nil, err
+				}
+				return builds, nil
 			},
 		},
 		"build": &graphql.Field{
@@ -855,7 +966,15 @@ func (s *Service) buildGQLQueryFields() graphql.Fields {
 				"id":            gqlutil.ReqArg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.GetBuild(p.Context, p.Args["buildSourceId"].(string), p.Args["id"].(string))
+				build, err := s.GetBuild(p.Context, p.Args["buildSourceId"].(string), p.Args["id"].(string))
+				if err != nil {
+					return nil, err
+				}
+				builds := []BuildView{build}
+				if err := s.withBuildDeploys(p.Context, builds, gqlBuildReads(p)); err != nil {
+					return nil, err
+				}
+				return builds[0], nil
 			},
 		},
 	}
@@ -897,6 +1016,9 @@ func (s *Service) buildGQLMutationFields() graphql.Fields {
 				})
 				if err != nil {
 					return nil, err
+				}
+				if gqlBuildReads(p).people {
+					s.withBuildDeployPeople(p.Context, res.Deploys)
 				}
 				return res.BuildView, nil
 			},

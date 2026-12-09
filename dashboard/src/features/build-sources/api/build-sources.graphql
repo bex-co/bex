@@ -60,9 +60,18 @@ fragment BuildSourceBuildFields on Build {
     imageUrl
     registryCredentialId
   }
+  # Each deploy that ships the build, a row of Render's Linked Services tab in
+  # a build's drawer (w2/091): Service, Trigger, Deployed.
   deploys {
     serviceId
     deployId
+    serviceName
+    serviceType
+    createdAt
+    triggerDetails {
+      type
+      userAgent
+    }
   }
   skippedServices {
     serviceId

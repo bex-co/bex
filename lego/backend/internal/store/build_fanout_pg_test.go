@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -357,5 +358,91 @@ func TestPGStoreDeployRuntimeDeployRepoAndBuildSourceClearsGitHubRepoID(t *testi
 	}
 	if reloaded.GitHubRepoID != 0 || reloaded.Repo != "" || reloaded.BuildSourceID != carrier.ID {
 		t.Fatalf("reloaded app after SetAppBuildSource = %+v, want github_repo_id=0 repo=\"\" build_source_id=%s", reloaded, carrier.ID)
+	}
+}
+
+// w2/091: a build's deploys are the deploys of the workspace's services that
+// ship it, newest first, each with the name its service is shown by and its
+// type. The carrier's own build row, another build's deploys and another
+// workspace's rows naming the build are not.
+func TestPGListBuildDeploys(t *testing.T) {
+	s, pool, tenant := agentSessionPGStore(t, "build-deploys")
+	ctx := context.Background()
+	other, err := s.CreateTenant(ctx, "build-deploys-other-"+time.Now().Format("150405.000000000"), PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM tenants WHERE id=$1`, other.ID) })
+	app := func(a App) App {
+		t.Helper()
+		a.Image, a.Branch, a.Port, a.Replicas, a.Tier = "img:1", "main", 80, 1, "free"
+		a, err := s.CreateApp(ctx, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	carrierID := ids.New(ids.BuildSource)
+	carrier := app(App{ID: carrierID, TenantID: tenant.ID, Name: carrierID, DisplayName: "src", Type: TypeBuildSource})
+	web := app(App{TenantID: tenant.ID, Name: "web-build-deploys", Type: "web_service"})
+	if err := s.SetAppDisplayName(ctx, web.ID, "Storefront"); err != nil {
+		t.Fatal(err)
+	}
+	worker := app(App{TenantID: tenant.ID, Name: "worker-build-deploys", Type: "background_worker"})
+	stranger := app(App{TenantID: other.ID, Name: "stranger-build-deploys", Type: "web_service"})
+
+	b1, err := s.CreateDeploy(ctx, carrier.ID, TriggerAPI, "", 2, CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := "bld-" + b1.ID[len("dep-"):]
+	b2, err := s.CreateDeploy(ctx, carrier.ID, TriggerAPI, "", 3, CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherBuild := "bld-" + b2.ID[len("dep-"):]
+	deploy := func(appID, buildID string) Deploy {
+		t.Helper()
+		d, err := s.CreateDeploy(ctx, appID, TriggerNewCommit, "", 2, CommitInfo{Hash: "abc1234", BuildID: buildID}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	fanout := deploy(web.ID, build)
+	deploy(web.ID, otherBuild)
+	deploy(web.ID, "")
+	deploy(stranger.ID, build)
+	planned, err := s.CreateAwaitingBuildDeploy(ctx, worker.ID, TriggerAPI, build, CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.ListBuildDeploys(ctx, tenant.ID, []string{build})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct{ id, app, build, name, typ string }
+	var rows []row
+	for _, d := range got {
+		rows = append(rows, row{d.ID, d.AppID, d.BuildID, d.ServiceName, d.ServiceType})
+	}
+	want := []row{
+		{planned.ID, worker.ID, build, "worker-build-deploys", "background_worker"},
+		{fanout.ID, web.ID, build, "Storefront", "web_service"},
+	}
+	if !slices.Equal(rows, want) {
+		t.Fatalf("build deploys = %+v, want %+v", rows, want)
+	}
+	if got[0].Trigger != TriggerAPI || !got[0].AwaitingBuild || got[1].Trigger != TriggerNewCommit || got[1].Commit != "abc1234" {
+		t.Errorf("build deploys carry their rows: %+v", got)
+	}
+
+	both, err := s.ListBuildDeploys(ctx, tenant.ID, []string{build, otherBuild})
+	if err != nil || len(both) != 3 {
+		t.Fatalf("both builds' deploys = %d, %v; want 3", len(both), err)
+	}
+	if none, err := s.ListBuildDeploys(ctx, tenant.ID, nil); err != nil || none != nil {
+		t.Fatalf("no builds' deploys = %+v, %v; want none", none, err)
 	}
 }

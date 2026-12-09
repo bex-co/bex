@@ -134,7 +134,17 @@ const BUILD_ROW: BuildSourceBuildView = {
   imageRef: "registry.bex.internal/tea-1/bds-git-1:bld-1",
   imageSha: "sha256:1234567890abcdef1234567890abcdef",
   registryCredentialId: null,
-  deploys: [{ serviceId: "srv-1", deployId: "dep-10" }],
+  deploys: [
+    {
+      serviceId: "srv-1",
+      deployId: "dep-10",
+      serviceName: "api-web",
+      serviceType: "web_service",
+      createdAt: "2026-11-24T02:02:00Z",
+      triggerType: "new_commit",
+      triggerUserAgent: null,
+    },
+  ],
   skippedServices: [{ serviceId: "srv-2", reason: "suspended" }],
   createdAt: "2026-11-24T02:00:00Z",
   updatedAt: "2026-11-24T02:01:30Z",
@@ -259,7 +269,7 @@ describe("BuildSourceBuildsTab & BuildDetailPage (w2/m614/t003-t004)", () => {
     },
   );
 
-  it("renders Build Detail with fan-out deploys, skippedServices, and build-scoped logs", async () => {
+  it("renders Build Detail with Linked Services, skippedServices, and build-scoped logs", async () => {
     singleBuildState.build = BUILD_ROW;
     renderWithContext(
       <BuildDetailPage buildSourceId="bds-git-1" buildId="bld-1" />,
@@ -268,10 +278,16 @@ describe("BuildSourceBuildsTab & BuildDetailPage (w2/m614/t003-t004)", () => {
     expect(
       await screen.findByRole("heading", { name: "bld-1" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /dep-10/ })).toHaveAttribute(
+    // w2/091: Render's Linked Services row, its service linking to the
+    // service and its trigger in Render's words.
+    expect(
+      screen.getByRole("heading", { name: "Linked Services" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "api-web" })).toHaveAttribute(
       "href",
-      "/services/srv-1/deploys/dep-10",
+      "/services/srv-1",
     );
+    expect(screen.getByText("Auto-Deploy")).toBeInTheDocument();
     expect(screen.getByTestId("build-skipped-services")).toHaveTextContent(
       "jobs-worker",
     );

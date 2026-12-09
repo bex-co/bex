@@ -470,14 +470,6 @@ const esBuildSources: Record<string, TranslationEntry> = {
     message: "Artefacto",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.fanoutTitle": {
-    message: "Despliegues de servicios vinculados",
-    description: "Card heading listing fan-out deploys on Build Detail",
-  },
-  "buildSources.fanoutEmpty": {
-    message: "Todavía no se ha desplegado ningún servicio desde esta compilación.",
-    description: "Empty message inside fan-out deploys card",
-  },
   "buildSources.buildLogsSearchLabel": {
     message: "Filtrar registros de compilación",
     description: "Accessible label for search input in BuildLogPanel",
@@ -1097,6 +1089,78 @@ const esBuildSources: Record<string, TranslationEntry> = {
   "buildSources.commitsEmptyBody": {
     message: "Los commits recientes de {branch} aparecerán aquí.",
     description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the branch has no commits; {branch} is the source's branch",
+  },
+  "buildSources.linkedTitle": {
+    message: "Servicios vinculados",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): the section's heading",
+  },
+  "buildSources.linkedSearchPlaceholder": {
+    message: "Buscar servicios…",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): the search box's placeholder and accessible name; it searches the services' names and triggers",
+  },
+  "buildSources.linkedColService": {
+    message: "Servicio",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: the service the build deployed to",
+  },
+  "buildSources.linkedColTrigger": {
+    message: "Disparador",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: what triggered the deploy",
+  },
+  "buildSources.linkedColDeployed": {
+    message: "Desplegado",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: when the deploy was triggered",
+  },
+  "buildSources.linkedEmptyTitle": {
+    message: "Sin servicios vinculados",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): title when no service has deployed the build",
+  },
+  "buildSources.linkedEmptyBody": {
+    message: "Los servicios que desplieguen esta compilación aparecerán aquí.",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): body when no service has deployed the build",
+  },
+  "buildSources.linkedTriggerManual": {
+    message: "Manual",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a person started from the dashboard",
+  },
+  "buildSources.linkedTriggerAutoDeploy": {
+    message: "Despliegue automático",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a new commit started (the Auto-Deploy setting's name)",
+  },
+  "buildSources.linkedTriggerApi": {
+    message: "API",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy started through the API when its client is unknown (keep API as is)",
+  },
+  "buildSources.linkedTriggerDeployHook": {
+    message: "Deploy Hook",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy the service's deploy hook started",
+  },
+  "buildSources.linkedTriggerFirstDeploy": {
+    message: "Primer despliegue",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a service's first deploy",
+  },
+  "buildSources.linkedTriggerRollback": {
+    message: "Reversión",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a rollback",
+  },
+  "buildSources.linkedTriggerEnvUpdated": {
+    message: "Entorno actualizado",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy an environment change started",
+  },
+  "buildSources.linkedTriggerConfigUpdated": {
+    message: "Configuración actualizada",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a settings change started",
+  },
+  "buildSources.linkedTriggerMaintenance": {
+    message: "Mantenimiento",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy the platform started for maintenance",
+  },
+  "buildSources.linkedTriggerBlueprint": {
+    message: "Blueprint",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a Blueprint sync started",
+  },
+  "buildSources.linkedTriggerResumed": {
+    message: "Reanudado",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy resuming a suspended service started",
   },
 };
 

@@ -414,6 +414,7 @@ const SAME_AS_EN = new Set<string>([
   "environments.chooserCard.keyvalue.type",
   // Feature names.
   "deploys.triggerDeployHook",
+  "buildSources.linkedTriggerDeployHook",
   "services.deployHookTitle",
   "services.deployHookURLLabel",
   "services.eventsTriggerDeployHook",

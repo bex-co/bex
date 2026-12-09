@@ -427,14 +427,6 @@ const zhBuildSources: Record<string, TranslationEntry> = {
     message: "产物",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.fanoutTitle": {
-    message: "关联服务部署",
-    description: "Card heading listing fan-out deploys on Build Detail",
-  },
-  "buildSources.fanoutEmpty": {
-    message: "此构建尚未触发任何服务部署。",
-    description: "Empty message inside fan-out deploys card",
-  },
   "buildSources.buildLogsSearchLabel": {
     message: "筛选构建日志",
     description: "Accessible label for search input in BuildLogPanel",
@@ -950,6 +942,78 @@ const zhBuildSources: Record<string, TranslationEntry> = {
   "buildSources.commitsEmptyBody": {
     message: "{branch} 上的最近提交将显示在这里。",
     description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the branch has no commits; {branch} is the source's branch",
+  },
+  "buildSources.linkedTitle": {
+    message: "关联服务",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): the section's heading",
+  },
+  "buildSources.linkedSearchPlaceholder": {
+    message: "搜索服务…",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): the search box's placeholder and accessible name; it searches the services' names and triggers",
+  },
+  "buildSources.linkedColService": {
+    message: "服务",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: the service the build deployed to",
+  },
+  "buildSources.linkedColTrigger": {
+    message: "触发方式",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: what triggered the deploy",
+  },
+  "buildSources.linkedColDeployed": {
+    message: "部署时间",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: when the deploy was triggered",
+  },
+  "buildSources.linkedEmptyTitle": {
+    message: "暂无关联服务",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): title when no service has deployed the build",
+  },
+  "buildSources.linkedEmptyBody": {
+    message: "部署此构建的服务将显示在这里。",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): body when no service has deployed the build",
+  },
+  "buildSources.linkedTriggerManual": {
+    message: "手动",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a person started from the dashboard",
+  },
+  "buildSources.linkedTriggerAutoDeploy": {
+    message: "自动部署",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a new commit started (the Auto-Deploy setting's name)",
+  },
+  "buildSources.linkedTriggerApi": {
+    message: "API",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy started through the API when its client is unknown (keep API as is)",
+  },
+  "buildSources.linkedTriggerDeployHook": {
+    message: "部署钩子",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy the service's deploy hook started",
+  },
+  "buildSources.linkedTriggerFirstDeploy": {
+    message: "首次部署",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a service's first deploy",
+  },
+  "buildSources.linkedTriggerRollback": {
+    message: "回滚",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a rollback",
+  },
+  "buildSources.linkedTriggerEnvUpdated": {
+    message: "环境已更新",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy an environment change started",
+  },
+  "buildSources.linkedTriggerConfigUpdated": {
+    message: "配置已更新",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a settings change started",
+  },
+  "buildSources.linkedTriggerMaintenance": {
+    message: "维护",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy the platform started for maintenance",
+  },
+  "buildSources.linkedTriggerBlueprint": {
+    message: "Blueprint",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a Blueprint sync started",
+  },
+  "buildSources.linkedTriggerResumed": {
+    message: "已恢复",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy resuming a suspended service started",
   },
 };
 

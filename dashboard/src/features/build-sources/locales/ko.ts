@@ -433,14 +433,6 @@ const koBuildSources: Record<string, TranslationEntry> = {
     message: "아티팩트",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.fanoutTitle": {
-    message: "연결된 서비스 배포",
-    description: "Card heading listing fan-out deploys on Build Detail",
-  },
-  "buildSources.fanoutEmpty": {
-    message: "이 빌드에서 배포된 서비스가 아직 없습니다.",
-    description: "Empty message inside fan-out deploys card",
-  },
   "buildSources.buildLogsSearchLabel": {
     message: "빌드 로그 필터링",
     description: "Accessible label for search input in BuildLogPanel",
@@ -956,6 +948,78 @@ const koBuildSources: Record<string, TranslationEntry> = {
   "buildSources.commitsEmptyBody": {
     message: "{branch}의 최근 커밋이 여기에 표시됩니다.",
     description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the branch has no commits; {branch} is the source's branch",
+  },
+  "buildSources.linkedTitle": {
+    message: "연결된 서비스",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): the section's heading",
+  },
+  "buildSources.linkedSearchPlaceholder": {
+    message: "서비스 검색…",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): the search box's placeholder and accessible name; it searches the services' names and triggers",
+  },
+  "buildSources.linkedColService": {
+    message: "서비스",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: the service the build deployed to",
+  },
+  "buildSources.linkedColTrigger": {
+    message: "트리거",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: what triggered the deploy",
+  },
+  "buildSources.linkedColDeployed": {
+    message: "배포 시각",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): column heading: when the deploy was triggered",
+  },
+  "buildSources.linkedEmptyTitle": {
+    message: "연결된 서비스 없음",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): title when no service has deployed the build",
+  },
+  "buildSources.linkedEmptyBody": {
+    message: "이 빌드를 배포하는 서비스가 여기에 표시됩니다.",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): body when no service has deployed the build",
+  },
+  "buildSources.linkedTriggerManual": {
+    message: "수동",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a person started from the dashboard",
+  },
+  "buildSources.linkedTriggerAutoDeploy": {
+    message: "자동 배포",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a new commit started (the Auto-Deploy setting's name)",
+  },
+  "buildSources.linkedTriggerApi": {
+    message: "API",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy started through the API when its client is unknown (keep API as is)",
+  },
+  "buildSources.linkedTriggerDeployHook": {
+    message: "Deploy Hook",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy the service's deploy hook started",
+  },
+  "buildSources.linkedTriggerFirstDeploy": {
+    message: "첫 배포",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a service's first deploy",
+  },
+  "buildSources.linkedTriggerRollback": {
+    message: "롤백",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a rollback",
+  },
+  "buildSources.linkedTriggerEnvUpdated": {
+    message: "환경 업데이트됨",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy an environment change started",
+  },
+  "buildSources.linkedTriggerConfigUpdated": {
+    message: "구성 업데이트됨",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a settings change started",
+  },
+  "buildSources.linkedTriggerMaintenance": {
+    message: "유지 관리",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy the platform started for maintenance",
+  },
+  "buildSources.linkedTriggerBlueprint": {
+    message: "Blueprint",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy a Blueprint sync started",
+  },
+  "buildSources.linkedTriggerResumed": {
+    message: "재개됨",
+    description: "Build page's Linked Services section (w2/091, Render's Linked Services tab in a build's drawer): Trigger of a deploy resuming a suspended service started",
   },
 };
 

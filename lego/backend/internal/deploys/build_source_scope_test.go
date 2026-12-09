@@ -391,3 +391,100 @@ func TestTriggerBuildSkipsServiceRelinkedElsewhere(t *testing.T) {
 		}
 	})
 }
+
+// w2/091: a build's GraphQL read lists the deploys that ship it, as Render's
+// Linked Services tab in a build's drawer does (artifact(id).deploys): the
+// service a build chose and the deploy its fan-out opened, each with the
+// service's name and type, its time and its trigger. The trigger's own answer
+// carries them too, and REST's and MCP's build keep Render's object.
+func TestBuildReadsListTheDeploysThatShipIt(t *testing.T) {
+	svc, ds, bdsID, autoID, manualID, _, _ := buildSourceScopeFixture(t)
+	ctx := context.Background()
+	// manual is a background worker named on its row and its App alike.
+	ds.links[1].Type = appv1alpha1.TypeBackgroundWorker
+	worker := getApp(t, svc.Client, store.CRName("tea-scope", "manual"))
+	worker.Labels[core.LabelServiceName], worker.Spec.Type = "manual", appv1alpha1.TypeBackgroundWorker
+	if err := svc.Client.Update(ctx, worker); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(q string) map[string]any {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: q})
+		if res.HasErrors() {
+			t.Fatal(res.Errors)
+		}
+		return res.Data.(map[string]any)
+	}
+	const refFields = `deploys { serviceId deployId serviceName serviceType createdAt triggerDetails { type userAgent } }`
+	only := func(build any) map[string]any {
+		t.Helper()
+		deploys, _ := build.(map[string]any)["deploys"].([]any)
+		if len(deploys) != 1 {
+			t.Fatalf("deploys = %+v, want one", build)
+		}
+		return deploys[0].(map[string]any)
+	}
+
+	// The build a dashboard starts for one chosen service answers with it.
+	triggered := do(`mutation { triggerBuild(buildSourceId:"` + bdsID + `", deploy:{serviceScope:"custom", serviceIds:["` + manualID + `"]}) { id ` + refFields + ` } }`)["triggerBuild"].(map[string]any)
+	chosenID := triggered["id"].(string)
+	planned := only(triggered)
+	if planned["serviceId"] != manualID || planned["serviceName"] != "manual" || planned["serviceType"] != appv1alpha1.TypeBackgroundWorker ||
+		planned["createdAt"] == nil || planned["triggerDetails"].(map[string]any)["type"] != renderTriggerAPI {
+		t.Fatalf("triggerBuild deploy = %+v", planned)
+	}
+
+	// A pushed commit's build deploys every auto-deploy service once it goes live.
+	pushed, err := ds.CreateDeploy(ctx, bdsID, store.TriggerNewCommit, "", 2, store.CommitInfo{Hash: "abc1234"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.BuildSucceeded(ctx, store.BuiltSource{TenantID: "tea-scope", CarrierID: bdsID, DeployID: pushed.ID, Commit: pushed.CommitInfo(),
+		Namespace: "default", Carrier: bdsID, Image: "registry.local/mono:new"}); err != nil {
+		t.Fatal(err)
+	}
+	pushedID := BuildID(pushed.ID)
+
+	data := do(`{ chosen: build(buildSourceId:"` + bdsID + `", id:"` + chosenID + `") { ` + refFields + ` }
+		pushed: build(buildSourceId:"` + bdsID + `", id:"` + pushedID + `") { ` + refFields + ` }
+		builds(buildSourceId:"` + bdsID + `") { id deploys { serviceId } } }`)
+	if got := only(data["chosen"]); got["deployId"] != planned["deployId"] || got["serviceName"] != "manual" || got["serviceType"] != appv1alpha1.TypeBackgroundWorker {
+		t.Errorf("the chosen service's deploy = %+v, want %+v", got, planned)
+	}
+	fanout := only(data["pushed"])
+	if fanout["serviceId"] != autoID || fanout["serviceName"] != "auto" || fanout["serviceType"] != appv1alpha1.TypeWebService ||
+		fanout["deployId"] != ds.byApp[autoID][0].ID || fanout["triggerDetails"].(map[string]any)["type"] != store.TriggerNewCommit {
+		t.Errorf("the fan-out deploy = %+v, want %s's new_commit deploy %s", fanout, autoID, ds.byApp[autoID][0].ID)
+	}
+	counts := map[string]int{}
+	for _, b := range data["builds"].([]any) {
+		build := b.(map[string]any)
+		counts[build["id"].(string)] = len(build["deploys"].([]any))
+	}
+	if counts[chosenID] != 1 || counts[pushedID] != 1 {
+		t.Errorf("builds' deploys = %v, want one for %s and %s", counts, chosenID, pushedID)
+	}
+
+	// REST's and MCP's build object stays Render's.
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/build-sources/"+bdsID+"/builds/"+pushedID, nil))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "deploys") {
+		t.Errorf("REST build = %d %s, want Render's build object", rec.Code, rec.Body.String())
+	}
+	got, err := newMCPSession(t, svc).CallTool(ctx, &mcp.CallToolParams{Name: "get_build_source_build", Arguments: map[string]any{"buildSourceId": bdsID, "buildId": pushedID}})
+	if err != nil || got.IsError {
+		t.Fatalf("get_build_source_build = %+v, %v", got, err)
+	}
+	if encoded, _ := json.Marshal(got.StructuredContent); strings.Contains(string(encoded), "deploys") {
+		t.Errorf("MCP build = %s, want Render's build object", encoded)
+	}
+}

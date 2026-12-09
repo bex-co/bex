@@ -277,6 +277,30 @@ func (f *fakeStore) ListBuildAwaitingDeploys(_ context.Context, buildID string) 
 	return out, nil
 }
 
+// ListBuildDeploys follows PGStore: the deploys naming one of buildIDs,
+// newest first, each with its service's shown name and type from f.links.
+func (f *fakeStore) ListBuildDeploys(_ context.Context, _ string, buildIDs []string) ([]store.BuildDeploy, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []store.BuildDeploy
+	for appID, list := range f.byApp {
+		for _, d := range list {
+			if d.BuildID == "" || !slices.Contains(buildIDs, d.BuildID) {
+				continue
+			}
+			row := store.BuildDeploy{Deploy: d, ServiceName: appID}
+			for _, a := range f.links {
+				if a.ID == appID {
+					row.ServiceName, row.ServiceType = store.ShownServiceName(a.DisplayName, a.Name), a.Type
+				}
+			}
+			out = append(out, row)
+		}
+	}
+	slices.SortFunc(out, func(a, b store.BuildDeploy) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	return out, nil
+}
+
 func (f *fakeStore) CancelAwaitingBuildDeploy(_ context.Context, id, reason string, by store.DeployCanceler) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

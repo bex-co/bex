@@ -60,9 +60,20 @@ export interface BuildSourceView {
   cursor: string;
 }
 
+/** A deploy that ships a build: a row of Render's Linked Services tab in a
+ *  build's drawer (w2/091). */
 export interface BuildDeployRefView {
   serviceId: string;
   deployId: string;
+  /** The service's shown name; null from a server older than w2/091. */
+  serviceName: string | null;
+  /** Render's serviceType (web_service, background_worker, …), or null. */
+  serviceType: string | null;
+  /** When the deploy was triggered: the row's Deployed. */
+  createdAt: string | null;
+  /** Render's triggerDetails.type and userAgent: the row's Trigger. */
+  triggerType: string | null;
+  triggerUserAgent: string | null;
 }
 
 export interface SkippedBuildServiceView {
@@ -106,7 +117,10 @@ export interface BuildSourcePartiallyLinked {
 }
 
 export function mapBuildSource(
-  raw: (BuildSourceFieldsFragment & { cursor?: string | null }) | null | undefined,
+  raw:
+    | (BuildSourceFieldsFragment & { cursor?: string | null })
+    | null
+    | undefined,
 ): BuildSourceView | null {
   if (!raw?.id) return null;
   const git = raw.git
@@ -186,7 +200,17 @@ export function mapBuildSourceBuild(
     registryCredentialId: raw.image?.registryCredentialId || null,
     deploys: (raw.deploys ?? []).flatMap((d) =>
       d?.serviceId && d?.deployId
-        ? [{ serviceId: d.serviceId, deployId: d.deployId }]
+        ? [
+            {
+              serviceId: d.serviceId,
+              deployId: d.deployId,
+              serviceName: d.serviceName ?? null,
+              serviceType: d.serviceType ?? null,
+              createdAt: d.createdAt ?? null,
+              triggerType: d.triggerDetails?.type ?? null,
+              triggerUserAgent: d.triggerDetails?.userAgent ?? null,
+            },
+          ]
         : [],
     ),
     skippedServices: (raw.skippedServices ?? []).flatMap((s) =>

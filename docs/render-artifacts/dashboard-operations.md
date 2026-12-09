@@ -241,7 +241,7 @@ Grouped by product area, then sorted by name.
 | --- | --- | --- | --- |
 | `addEnvGroupToArtifactSource` | mutation | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
 | `artifactBuildEnvVarValues` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
-| `artifactDeploys` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
+| `artifactDeploys` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services), `w2/091`: GraphQL `build(…).deploys` and a build's Linked Services section; [ADR097](../ADR097-build-sources.md) |
 | `artifactDetails` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
 | `artifactSource` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |
 | `artifactSourceDeployableBuilds` | query | matched | ADR018 § Services & lifecycle: Build Sources (shared build for several services); [ADR097](../ADR097-build-sources.md) |

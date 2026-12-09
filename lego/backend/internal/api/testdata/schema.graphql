@@ -1151,8 +1151,12 @@ type BuildDeployEndReasonId {
 }
 
 type BuildDeployRef {
+  createdAt: String
   deployId: String
   serviceId: String
+  serviceName: String
+  serviceType: String
+  triggerDetails: DeployTriggerDetails!
 }
 
 input BuildDeployScopeInput {

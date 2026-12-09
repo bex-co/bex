@@ -5,7 +5,6 @@ import {
   CalendarDays,
   ChevronLeft,
   Cpu,
-  ExternalLink,
   GitCommitHorizontal,
   Package,
   Timer,
@@ -26,12 +25,7 @@ import {
 } from "@/common/components/ui/alert";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/common/components/ui/card";
+import { Card, CardContent } from "@/common/components/ui/card";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { RouteResource } from "@/common/lib/document-head";
 import {
@@ -44,6 +38,7 @@ import { useServices } from "@/features/services/hooks/use-services";
 import { repoCommitUrl } from "@/features/services/lib/repo";
 import { BuildLogPanel } from "@/features/build-sources/components/build-log-panel";
 import { BuildCommits } from "@/features/build-sources/components/build-commits";
+import { BuildLinkedServices } from "@/features/build-sources/components/build-linked-services";
 import { BuildStatusBadge } from "@/features/build-sources/components/build-source-builds-tab";
 import { LogsGate } from "@/features/capabilities/components/logs-gate";
 import { useBuildSourceDetailContext } from "@/features/build-sources/components/build-source-detail-context";
@@ -70,7 +65,8 @@ export interface BuildDetailPageProps {
 
 /**
  * Build Detail & Live Build Logs page (`/build-sources/$buildSourceId/builds/$buildId`,
- * `w2/m614/t004`): renders build metadata, fan-out deploys / skippedServices,
+ * `w2/m614/t004`): renders build metadata, Render's Linked Services (the
+ * deploys that ship the build, w2/091) with any skippedServices,
  * and historical + live-streaming SSE build logs (`resource=bds-…`, `build=[bld-…]`).
  */
 export function BuildDetailPage({
@@ -152,7 +148,9 @@ export function BuildDetailPage({
       <div className="space-y-4">
         {backLink}
         <ResourceLoadError
-          variant={readState === "unauthenticated" ? "unauthenticated" : "error"}
+          variant={
+            readState === "unauthenticated" ? "unauthenticated" : "error"
+          }
           onRetry={() => void refetch()}
         />
       </div>
@@ -283,81 +281,44 @@ export function BuildDetailPage({
         </dl>
       </div>
 
-      {/* Fan-out deploys & skipped services */}
-      <Card data-region="build-fanout" className="gap-3 py-4">
-        <CardHeader className="px-4 py-0">
-          <CardTitle as="h3" className="text-sm font-medium">
-            {t("buildSources.fanoutTitle")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3 px-4">
-          {build.deploys.length > 0 ? (
-            <ul className="divide-y rounded-md border">
-              {build.deploys.map((dep) => (
-                <li
-                  key={`${dep.serviceId}:${dep.deployId}`}
-                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
-                >
-                  <Link
-                    to="/services/$serviceId"
-                    params={{ serviceId: dep.serviceId }}
-                    className="font-medium hover:underline"
+      {/* Render's Linked Services: the deploys that ship this build (w2/091),
+          then the services a trigger skipped. */}
+      <BuildLinkedServices
+        deploys={build.deploys}
+        serviceNames={serviceNameById}
+      >
+        {build.skippedServices.length > 0 ? (
+          <Alert variant="destructive" data-testid="build-skipped-services">
+            <AlertTriangle className="size-4" aria-hidden="true" />
+            <AlertTitle>
+              {t("buildSources.triggerResultSkippedTitle", {
+                count: build.skippedServices.length,
+              })}
+            </AlertTitle>
+            <AlertDescription>
+              <ul className="mt-1 space-y-1 text-xs">
+                {build.skippedServices.map((item) => (
+                  <li
+                    key={item.serviceId}
+                    className="flex flex-wrap items-center justify-between gap-2"
                   >
-                    {serviceNameById.get(dep.serviceId) ?? dep.serviceId}
-                  </Link>
-                  <Link
-                    to="/services/$serviceId/deploys/$deployId"
-                    params={{
-                      serviceId: dep.serviceId,
-                      deployId: dep.deployId,
-                    }}
-                    className="text-primary inline-flex items-center gap-1 font-mono text-xs hover:underline"
-                  >
-                    {dep.deployId}
-                    <ExternalLink className="size-3" aria-hidden="true" />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-muted-foreground text-sm">
-              {t("buildSources.fanoutEmpty")}
-            </p>
-          )}
-
-          {build.skippedServices.length > 0 ? (
-            <Alert variant="destructive" data-testid="build-skipped-services">
-              <AlertTriangle className="size-4" aria-hidden="true" />
-              <AlertTitle>
-                {t("buildSources.triggerResultSkippedTitle", {
-                  count: build.skippedServices.length,
-                })}
-              </AlertTitle>
-              <AlertDescription>
-                <ul className="mt-1 space-y-1 text-xs">
-                  {build.skippedServices.map((item) => (
-                    <li
-                      key={item.serviceId}
-                      className="flex flex-wrap items-center justify-between gap-2"
+                    <Link
+                      to="/services/$serviceId"
+                      params={{ serviceId: item.serviceId }}
+                      className="font-medium hover:underline"
                     >
-                      <Link
-                        to="/services/$serviceId"
-                        params={{ serviceId: item.serviceId }}
-                        className="font-medium hover:underline"
-                      >
-                        {serviceNameById.get(item.serviceId) ?? item.serviceId}
-                      </Link>
-                      <Badge variant="outline" className="text-xs">
-                        {skippedReasonLabel(item.reason, t)}
-                      </Badge>
-                    </li>
-                  ))}
-                </ul>
-              </AlertDescription>
-            </Alert>
-          ) : null}
-        </CardContent>
-      </Card>
+                      {serviceNameById.get(item.serviceId) ?? item.serviceId}
+                    </Link>
+                    <Badge variant="outline" className="text-xs">
+                      {skippedReasonLabel(item.reason, t)}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : null}
+      </BuildLinkedServices>
 
       {/* Historical + live SSE build logs. A Viewer reads the build but not
           its logs (w9/145): the role's reason stands in for the panel, and

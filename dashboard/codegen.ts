@@ -50,6 +50,7 @@ const operationsConfig = {
 
 const ORGANIZATIONS_DOCUMENTS = "src/features/organizations/**/*.graphql";
 const SANDBOX_GROUPS_DOCUMENTS = "src/features/sandbox-groups/**/*.graphql";
+const AGENT_SESSIONS_DOCUMENTS = "src/features/agent-sessions/**/*.graphql";
 
 const config: CodegenConfig = {
   overwrite: true,
@@ -86,12 +87,14 @@ const config: CodegenConfig = {
     // definitions.ts re-exports, so that no generated file reaches the 1 MiB
     // blob limit (scripts/repo-artifact-guard.sh, w1/m657): the organizations
     // documents (and their OrganizationFields fragment) are the first, the
-    // sandbox groups' (w1/m658) the second.
+    // sandbox groups' (w1/m658) the second, the agent sessions' (w2/091) the
+    // third. Split only documents whose fragments no other feature spreads.
     "./src/graphql/definitions.ts": {
       documents: [
         "src/**/*.graphql",
         `!${ORGANIZATIONS_DOCUMENTS}`,
         `!${SANDBOX_GROUPS_DOCUMENTS}`,
+        `!${AGENT_SESSIONS_DOCUMENTS}`,
       ],
       plugins: [
         {
@@ -100,6 +103,7 @@ const config: CodegenConfig = {
               'export * from "./schema-types";',
               'export * from "./definitions-organizations";',
               'export * from "./definitions-sandbox-groups";',
+              'export * from "./definitions-agent-sessions";',
             ].join("\n"),
           },
         },
@@ -115,6 +119,11 @@ const config: CodegenConfig = {
     },
     "./src/graphql/definitions-sandbox-groups.ts": {
       documents: [SANDBOX_GROUPS_DOCUMENTS],
+      plugins: ["typescript-operations", "typed-document-node"],
+      config: operationsConfig,
+    },
+    "./src/graphql/definitions-agent-sessions.ts": {
+      documents: [AGENT_SESSIONS_DOCUMENTS],
       plugins: ["typescript-operations", "typed-document-node"],
       config: operationsConfig,
     },

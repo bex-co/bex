@@ -125,6 +125,46 @@ func (s *PGStore) ListBuildAwaitingDeploys(ctx context.Context, buildID string) 
 	return out, rows.Err()
 }
 
+// BuildDeploy is a deploy that ships a build source build, with the service
+// it deploys: an entry of Render's artifact(id).deploys (w2/091).
+type BuildDeploy struct {
+	Deploy
+	// ServiceName is the service's shown name: its display name, else its
+	// name.
+	ServiceName string
+	ServiceType string
+}
+
+// ListBuildDeploys lists the deploys of tenantID's services that ship one of
+// buildIDs, newest first: those the build started (its fan-out, the services
+// a trigger chose, each awaiting deploy while it builds), and any later
+// deploy of the same build, such as a rollback to it.
+func (s *PGStore) ListBuildDeploys(ctx context.Context, tenantID string, buildIDs []string) ([]BuildDeploy, error) {
+	if len(buildIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.Pool.Query(ctx,
+		`SELECT `+deployColumns+`, svc.svc_name, svc.svc_type
+		 FROM deploys
+		 JOIN (SELECT a.id AS svc_id, COALESCE(NULLIF(a.display_name, ''), a.name) AS svc_name, a.type AS svc_type
+		       FROM apps a WHERE a.tenant_id = $1 AND `+serviceAppsOnly+`) svc ON svc.svc_id = deploys.app_id
+		 WHERE deploys.build_id = ANY($2)
+		 ORDER BY deploys.created_at DESC, deploys.id DESC`, tenantID, buildIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []BuildDeploy
+	for rows.Next() {
+		var d BuildDeploy
+		if d.Deploy, err = scanDeploy(rows, &d.ServiceName, &d.ServiceType); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
 // CancelAwaitingBuildDeploy closes a single awaiting-build deploy row as
 // canceled, recording who asked for the cancel. Returns false if it was
 // already promoted or closed.

@@ -1433,8 +1433,12 @@ export type BuildDeployEndReasonId = {
 
 export type BuildDeployRef = {
   __typename: 'BuildDeployRef';
+  createdAt: Maybe<Scalars['String']['output']>;
   deployId: Maybe<Scalars['String']['output']>;
   serviceId: Maybe<Scalars['String']['output']>;
+  serviceName: Maybe<Scalars['String']['output']>;
+  serviceType: Maybe<Scalars['String']['output']>;
+  triggerDetails: DeployTriggerDetails;
 };
 
 export type BuildDeployScopeInput = {
