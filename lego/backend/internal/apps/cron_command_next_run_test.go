@@ -147,3 +147,64 @@ func TestDockerCronCommandSaveStillDeploys(t *testing.T) {
 		assertHeldForNextDeploy(t, a, "5")
 	})
 }
+
+// A build-source-linked native cron reads its source's runtime for display,
+// but its own spec carries no repo, so its command is release identity
+// (CronCommandOperational is false), not operational: a command save through
+// the GraphQL verbs rolls a settings_change deploy, exactly as a Docker
+// cron's does. The dashboard must offer it the container path (updateCronJob),
+// whose toast says a deploy applies it — not the native path, which saves
+// silently (w9/149) while the deploy opens and refuses a clear the server
+// honors.
+func TestLinkedCronCommandEditStillDeploys(t *testing.T) {
+	ctx := context.Background()
+	const edited = "./report --since=yesterday"
+	linked := func() *appv1alpha1.App {
+		a := managedCron("go")
+		a.Spec.Command = "./report"
+		linkBuildSourceSpec(&a.Spec, appv1alpha1.BuildSourceLink{Name: "carrier", Image: "img:1"})
+		return a
+	}
+	if appv1alpha1.CronCommandOperational(linked().Spec) {
+		t.Fatal("linked cron reads as command-operational, want release identity")
+	}
+	saves := map[string]func(t *testing.T, svc *Service){
+		"GraphQL setStartCommand (the dashboard's native Command row)": func(t *testing.T, svc *Service) {
+			cronGraphQL(t, svc, fmt.Sprintf(`mutation { setStartCommand(id: "nightly", command: %q) { id } }`, edited))
+		},
+		"GraphQL updateCronJob": func(t *testing.T, svc *Service) {
+			cronGraphQL(t, svc, fmt.Sprintf(`mutation { updateCronJob(id: "nightly", schedule: "0 3 * * *", command: %q) { id } }`, edited))
+		},
+		"ServicePatch command": func(t *testing.T, svc *Service) {
+			command := edited
+			if _, err := svc.ApplyServicePatch(ctx, "nightly", ServicePatch{Command: &command}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, save := range saves {
+		t.Run(name, func(t *testing.T) {
+			st := &recordingStore{}
+			svc, cl := newService(st, linked())
+			save(t, svc)
+			a := getApp(t, cl, "nightly")
+			if a.Spec.Command != edited {
+				t.Fatalf("command = %q, want %q", a.Spec.Command, edited)
+			}
+		})
+	}
+	t.Run("GraphQL verbs open a deploy", func(t *testing.T) {
+		st := &recordingStore{}
+		svc, _ := newService(st, linked())
+		cronGraphQL(t, svc, fmt.Sprintf(`mutation { setStartCommand(id: "nightly", command: %q) { id } }`, edited))
+		if len(st.deployCalls) != 1 || st.deployCalls[0].Trigger != store.TriggerSettingsChange {
+			t.Fatalf("deploy rows %+v, want one settings_change: the native path's no-deploy toast would lie", st.deployCalls)
+		}
+		st = &recordingStore{}
+		svc, _ = newService(st, linked())
+		cronGraphQL(t, svc, fmt.Sprintf(`mutation { updateCronJob(id: "nightly", schedule: "0 3 * * *", command: %q) { id } }`, edited))
+		if len(st.deployCalls) != 1 || st.deployCalls[0].Trigger != store.TriggerSettingsChange {
+			t.Fatalf("deploy rows %+v, want one settings_change", st.deployCalls)
+		}
+	})
+}

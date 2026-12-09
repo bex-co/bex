@@ -263,6 +263,10 @@ func TestCronCommandIdentityFollowsTheBuild(t *testing.T) {
 			func(s *appv1alpha1.AppSpec) { s.Command = m866Edited }, true},
 		{"prebuilt image command", w350Cron(func(s *appv1alpha1.AppSpec) { s.Repo, s.Image, s.Runtime = "", w350Docker, "image" }).Spec,
 			func(s *appv1alpha1.AppSpec) { s.Command = m866Edited }, true},
+		{"linked native command", w350Cron(func(s *appv1alpha1.AppSpec) {
+			s.Repo, s.Runtime, s.Builder, s.BuildCommand = "", "", "", ""
+			s.BuildSource = &appv1alpha1.BuildSourceLink{Name: "carrier", Image: "img:1"}
+		}).Spec, func(s *appv1alpha1.AppSpec) { s.Command = m866Edited }, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
