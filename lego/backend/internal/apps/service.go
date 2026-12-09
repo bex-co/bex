@@ -3095,6 +3095,9 @@ func (s *Service) planNewApp(ctx context.Context, req CreateRequest, a *appv1alp
 	if err := s.previewHostsClaimable(ctx, a, req.Name); err != nil {
 		return err
 	}
+	if err := s.checkNewServingDomain(ctx, a, tenantID); err != nil {
+		return err
+	}
 	if managed {
 		declarations := s.claimDeclarations(a)
 		hosts := make([]string, 0, len(declarations))
@@ -3699,6 +3702,9 @@ func (s *Service) materializeNewAppLocked(ctx context.Context, req CreateRequest
 			return AppView{}, rollbackStoreRow(errClaimServiceDomains(err))
 		}
 	}
+	if err := s.checkServingDomain(ctx, a); err != nil {
+		return AppView{}, rollbackStoreRow(err)
+	}
 	// A private-connection repo gets a fresh clone token + spec.cloneSecret so
 	// its first build authenticates. create-owned only: never set on a spec
 	// that already hand-pointed cloneSecret elsewhere.
@@ -4249,7 +4255,7 @@ func specFromCreate(req CreateRequest) (appv1alpha1.AppSpec, error) {
 	if err != nil {
 		return appv1alpha1.AppSpec{}, err
 	}
-	subdomainPolicy, err := resolveCreateSubdomainPolicy(req)
+	subdomainPolicy, err := normalizeSubdomainPolicy(req.SubdomainPolicy)
 	if err != nil {
 		return appv1alpha1.AppSpec{}, err
 	}
@@ -4562,20 +4568,6 @@ func resolveBuildStrategy(svcType string, req CreateRequest) (string, string, er
 		builder = "native"
 	}
 	return runtime, builder, nil
-}
-
-// resolveCreateSubdomainPolicy normalizes the create's renderSubdomainPolicy
-// and refuses to disable the platform subdomain when no custom domain would
-// remain to serve the app from.
-func resolveCreateSubdomainPolicy(req CreateRequest) (string, error) {
-	subdomainPolicy, err := normalizeSubdomainPolicy(req.SubdomainPolicy)
-	if err != nil {
-		return "", err
-	}
-	if subdomainPolicy == appv1alpha1.SubdomainPolicyDisabled && len(req.Hosts) == 0 {
-		return "", fmt.Errorf("%w: %s", core.ErrBadRequest, subdomainNeedsVerifiedDomain)
-	}
-	return subdomainPolicy, nil
 }
 
 // applyOptionalCreateSpec projects the create's type-specific and optional
@@ -6894,16 +6886,32 @@ func (s *Service) SetSubdomainPolicy(ctx context.Context, name, policy string) (
 	if err != nil {
 		return AppView{}, err
 	}
-	normalized, err := s.checkSubdomainPolicy(ctx, a, policy)
-	if err != nil {
-		return AppView{}, err
-	}
-	if normalized == appv1alpha1.SubdomainPolicyDisabled {
-		s.recordRoutersBeforeHostChange(ctx, a)
-	}
-	return s.recordedPatch(ctx, core.AuditVerbSetSubdomainPolicy, a, func(a *appv1alpha1.App) {
-		a.Spec.SubdomainPolicy = normalized
+	var view AppView
+	err = s.withServingDomainLock(ctx, a, func(fresh *appv1alpha1.App) error {
+		normalized, err := s.checkSubdomainPolicy(ctx, fresh, policy)
+		if err != nil {
+			return err
+		}
+		if normalized == appv1alpha1.SubdomainPolicyDisabled {
+			if claims, id, ok := s.managedDomainClaims(fresh); ok {
+				rows, err := claims.ListDomainClaims(ctx, id)
+				if err != nil {
+					return err
+				}
+				probe := fresh.DeepCopy()
+				applyVerifiedDomainClaims(&probe.Spec, rows)
+				if _, err := s.checkSubdomainPolicy(ctx, probe, normalized); err != nil {
+					return err
+				}
+			}
+			s.recordRoutersBeforeHostChange(ctx, fresh)
+		}
+		view, err = s.recordedPatch(ctx, core.AuditVerbSetSubdomainPolicy, fresh, func(a *appv1alpha1.App) {
+			a.Spec.SubdomainPolicy = normalized
+		})
+		return err
 	})
+	return view, err
 }
 
 // SetIPAllowList replaces the App's inbound rule set. CIDRs are validated;

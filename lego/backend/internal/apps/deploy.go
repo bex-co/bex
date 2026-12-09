@@ -2401,7 +2401,7 @@ func (s *Service) validateBlueprintService(ctx context.Context, svc parsedServic
 	if err := s.checkBlueprintServicePlanGates(ctx, desired, appsByName[svc.req.Name], svc.fields); err != nil {
 		return fmt.Errorf("service %q: %w", svc.req.Name, err)
 	}
-	if err := s.previewBlueprintHosts(ctx, svc.req.Name, desired, appsByName[svc.req.Name]); err != nil {
+	if err := s.previewBlueprintHosts(ctx, svc.req.Name, desired, appsByName[svc.req.Name], svc.fields); err != nil {
 		return fmt.Errorf("service %q: %w", svc.req.Name, err)
 	}
 	return nil
@@ -2415,10 +2415,7 @@ func (s *Service) validateBlueprintService(ctx context.Context, svc parsedServic
 // `<slug>.<base>`, is not self-refused; a new one exempts nothing under the
 // base domain, as a create dry run does (w8/045). current is the existing
 // service the apply will update, nil for a new one (w5/m133).
-func (s *Service) previewBlueprintHosts(ctx context.Context, name string, desired appv1alpha1.AppSpec, current *appv1alpha1.App) error {
-	if desired.Host == "" && len(desired.Hosts) == 0 {
-		return nil
-	}
+func (s *Service) previewBlueprintHosts(ctx context.Context, name string, desired appv1alpha1.AppSpec, current *appv1alpha1.App, fields map[string]BlueprintField) error {
 	probe := &appv1alpha1.App{Spec: desired}
 	probe.Name = name
 	existing := false
@@ -2433,7 +2430,35 @@ func (s *Service) previewBlueprintHosts(ctx context.Context, name string, desire
 		probe.Namespace = s.AppNamespace(tenantID)
 		probe.Labels = map[string]string{core.LabelTenant: tenantID}
 	}
-	return s.checkHostsClaimable(ctx, probe, true, existing)
+	if desired.Host != "" || len(desired.Hosts) != 0 {
+		if err := s.checkHostsClaimable(ctx, probe, true, existing); err != nil {
+			return err
+		}
+	}
+	if !existing {
+		return s.checkNewServingDomain(ctx, probe, probe.Labels[core.LabelTenant])
+	}
+	if !changesBlueprintDomains(fields) {
+		return nil
+	}
+	probe.Spec = *current.Spec.DeepCopy()
+	if _, err := applyBlueprintServiceSpec(&probe.Spec, desired, fields); err != nil {
+		return fmt.Errorf("%w: %w", core.ErrBadRequest, err)
+	}
+	s.pruneUnpairableSiblings(&probe.Spec, s.ownPlatformHost(current))
+	if probe.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled {
+		if claims, appID, managed := s.managedDomainClaims(current); managed {
+			rows, err := claims.ListDomainClaims(ctx, appID)
+			if err != nil {
+				return err
+			}
+			if declaresBlueprintDomains(fields) {
+				return s.checkBlueprintServingDomain(ctx, probe, rows)
+			}
+			applyVerifiedDomainClaims(&probe.Spec, rows)
+		}
+	}
+	return s.checkServingDomain(ctx, probe)
 }
 
 // blueprintResourceError ties a semantic-stage refusal to the declaration that
@@ -4605,8 +4630,32 @@ func (s *Service) resolveBlueprintSwitchBranch(ctx context.Context, req CreateRe
 	return s.resolveBlueprintBranch(ctx, s.AppWorkspace(ctx, current), req, want)
 }
 
+func changesBlueprintDomains(fields map[string]BlueprintField) bool {
+	_, setsPolicy := fields["renderSubdomainPolicy"]
+	return setsPolicy || declaresBlueprintDomains(fields)
+}
+
+func declaresBlueprintDomains(fields map[string]BlueprintField) bool {
+	_, setsDomains := fields["domains"]
+	_, setsDomain := fields["domain"]
+	return fields == nil || setsDomains || setsDomain
+}
+
 // updateStackService re-applies a stack service to its existing App.
 func (s *Service) updateStackService(ctx context.Context, req CreateRequest, fields map[string]BlueprintField, desired appv1alpha1.AppSpec, existing *appv1alpha1.App) (AppView, error) {
+	if !changesBlueprintDomains(fields) {
+		return s.updateStackServiceIntent(ctx, req, fields, desired, existing, false)
+	}
+	var view AppView
+	err := s.withServingDomainLock(ctx, existing, func(fresh *appv1alpha1.App) error {
+		var err error
+		view, err = s.updateStackServiceIntent(ctx, req, fields, desired, fresh, true)
+		return err
+	})
+	return view, err
+}
+
+func (s *Service) updateStackServiceIntent(ctx context.Context, req CreateRequest, fields map[string]BlueprintField, desired appv1alpha1.AppSpec, existing *appv1alpha1.App, checkDomains bool) (AppView, error) {
 	// Per update, not per stack: a protection answer must not outlive a move
 	// this apply makes. The host index is the apply's (withHostClaimScope).
 	ctx = core.WithRequestMemo(ctx)
@@ -4637,23 +4686,21 @@ func (s *Service) updateStackService(ctx context.Context, req CreateRequest, fie
 		specChanged = !reflect.DeepEqual(existing.Spec, final.Spec)
 	}
 	domainsChanged := !sameSpecDomains(existing.Spec, final.Spec)
-	_, hasDomains := fields["domains"]
-	_, hasDomain := fields["domain"]
-	domainsDeclared := fields == nil || hasDomains || hasDomain
+	domainsDeclared := declaresBlueprintDomains(fields)
 	// A pending declaration is intentionally absent from serving spec. Compare
 	// the Blueprint's declaration set to durable claims before deciding a repeat
 	// sync changed anything; otherwise every re-apply would spuriously require a
 	// protected-environment confirmation and open a deploy. Also reconcile when
 	// domains is explicitly declared (e.g. clearing pending claims with domains: []).
 	var domainClaims []store.Domain
-	if domainsChanged || domainsDeclared {
+	if domainsChanged || domainsDeclared || (checkDomains && final.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled) {
 		if claims, appID, ok := s.managedDomainClaims(existing); ok {
 			rows, claimErr := claims.ListDomainClaims(ctx, appID)
 			if claimErr != nil {
 				return AppView{}, claimErr
 			}
 			declarations := s.claimDeclarations(final)
-			if sameDomainDeclarations(rows, declarations) {
+			if (!domainsChanged && !domainsDeclared) || sameDomainDeclarations(rows, declarations) {
 				applyVerifiedDomainClaims(&final.Spec, rows)
 				domainsChanged = false
 				specChanged = !reflect.DeepEqual(existing.Spec, final.Spec)
@@ -4661,6 +4708,17 @@ func (s *Service) updateStackService(ctx context.Context, req CreateRequest, fie
 				domainsChanged = true
 			}
 			domainClaims = rows
+		}
+	}
+	if checkDomains {
+		var err error
+		if domainsChanged {
+			err = s.checkBlueprintServingDomain(ctx, final, domainClaims)
+		} else {
+			err = s.checkServingDomain(ctx, final)
+		}
+		if err != nil {
+			return AppView{}, err
 		}
 	}
 	if final.Spec.MaintenanceMode != nil {

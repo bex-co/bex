@@ -1239,6 +1239,32 @@ func applyVerifiedDomainClaims(spec *appv1alpha1.AppSpec, claims []store.Domain)
 	spec.HostRedirects = redirects
 }
 
+// checkBlueprintServingDomain predicts the domains that remain verified after a
+// declaration replacement. The store retains verification for unchanged host
+// names and applies the new primary and redirect roles.
+func (s *Service) checkBlueprintServingDomain(ctx context.Context, a *appv1alpha1.App, before []store.Domain) error {
+	if a.Spec.SubdomainPolicy != appv1alpha1.SubdomainPolicyDisabled {
+		return nil
+	}
+	if _, _, managed := s.managedDomainClaims(a); !managed {
+		return s.checkServingDomain(ctx, a)
+	}
+	states := make(map[string]string, len(before))
+	for _, row := range before {
+		states[row.Host] = row.ClaimState
+	}
+	declarations := s.claimDeclarations(a)
+	rows := make([]store.Domain, 0, len(declarations))
+	for _, d := range declarations {
+		rows = append(rows, store.Domain{
+			Host: d.Host, Primary: d.Primary, RedirectForName: d.RedirectForName, ClaimState: states[d.Host],
+		})
+	}
+	probe := a.DeepCopy()
+	applyVerifiedDomainClaims(&probe.Spec, rows)
+	return s.checkServingDomain(ctx, probe)
+}
+
 // projectDomainClaims is the only managed-claim bridge into serving intent.
 // Pending rows are absent from Host/Hosts/HostRedirects; a verified redirecting
 // sibling emits its redirect as long as its canonical target claim exists on
@@ -2379,6 +2405,38 @@ func (s *Service) DeleteDomain(ctx context.Context, appName, hostname string) (e
 	if err != nil {
 		return err
 	}
+	return s.withServingDomainLock(ctx, app, func(fresh *appv1alpha1.App) error {
+		return s.deleteDomain(ctx, fresh, hostname)
+	})
+}
+
+// Domain removal, policy changes, and Blueprint replacement all consume the
+// same verified host set. Read fresh intent while holding the per-service lock
+// so two replicas cannot independently remove the last usable address.
+func (s *Service) withServingDomainLock(ctx context.Context, app *appv1alpha1.App, fn func(*appv1alpha1.App) error) error {
+	locker, ok := s.Store.(interface {
+		WithAppAdvisoryLock(context.Context, string, func() error) error
+	})
+	id := managedAppID(app)
+	if !ok || id == "" {
+		return fn(app)
+	}
+	return locker.WithAppAdvisoryLock(ctx, "serving-domain:"+id, func() error {
+		var fresh appv1alpha1.App
+		if err := s.Client.Get(ctx, client.ObjectKeyFromObject(app), &fresh); err != nil {
+			if apierrors.IsNotFound(err) {
+				return core.NotFound("service")
+			}
+			return err
+		}
+		if managedAppID(&fresh) != id || !fresh.DeletionTimestamp.IsZero() {
+			return core.NotFound("service")
+		}
+		return fn(&fresh)
+	})
+}
+
+func (s *Service) deleteDomain(ctx context.Context, app *appv1alpha1.App, hostname string) (err error) {
 	// removedHosts are the hosts that actually went away, one row each: an add
 	// can attach a `www.` sibling with its own row, and deleting the primary
 	// takes the sibling with it, so the feed names both (w4/m337).
@@ -2422,6 +2480,16 @@ func (s *Service) DeleteDomain(ctx context.Context, appName, hostname string) (e
 				goes = append(goes, c.Host)
 			}
 		}
+		if app.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled {
+			probe := app.DeepCopy()
+			remaining := slices.DeleteFunc(slices.Clone(before), func(domain store.Domain) bool {
+				return slices.Contains(goes, domain.Host)
+			})
+			applyVerifiedDomainClaims(&probe.Spec, remaining)
+			if err := s.checkDomainRemoval(probe); err != nil {
+				return err
+			}
+		}
 		if err := s.Store.RemoveDomain(ctx, appID, hostname); err != nil {
 			return fmt.Errorf("delete domain claim: %w", err)
 		}
@@ -2450,13 +2518,26 @@ func (s *Service) DeleteDomain(ctx context.Context, appName, hostname string) (e
 			updated = append(updated, h)
 		}
 	}
-	if len(updated) == len(app.Spec.Hosts) {
+	_, removesPrimary := removed[app.Spec.Host]
+	if !removesPrimary && len(updated) == len(app.Spec.Hosts) {
 		return core.NotFound("custom domain") // not present, and no event
 	}
 	for _, h := range app.Spec.Hosts {
 		if _, ok := removed[h]; ok {
 			removedHosts = append(removedHosts, h)
 		}
+	}
+	base := client.MergeFrom(app.DeepCopy())
+	app.Spec.Hosts = updated
+	if removesPrimary {
+		removedHosts = append(removedHosts, app.Spec.Host)
+		app.Spec.Host = ""
+	}
+	for host := range removed {
+		setHostRedirect(app, host, "")
+	}
+	if err := s.checkDomainRemoval(app); err != nil {
+		return err
 	}
 	if s.Store != nil {
 		if id := managedAppID(app); id != "" {
@@ -2465,13 +2546,15 @@ func (s *Service) DeleteDomain(ctx context.Context, appName, hostname string) (e
 			}
 		}
 	}
-	base := client.MergeFrom(app.DeepCopy())
-	app.Spec.Hosts = updated
-	for host := range removed {
-		setHostRedirect(app, host, "")
-	}
 	resourcemeta.Touch(app, s.Now())
 	return s.Client.Patch(ctx, app, base)
+}
+
+func (s *Service) checkDomainRemoval(app *appv1alpha1.App) error {
+	if app.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled && !s.hasServingCustomDomain(app) {
+		return fmt.Errorf("%w: enable the platform subdomain or verify another custom domain before removing the last verified custom domain", core.ErrBadRequest)
+	}
+	return nil
 }
 
 // --- Render wire types ---

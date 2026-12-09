@@ -522,11 +522,13 @@ func configuredPortMode(spec appv1alpha1.AppSpec) string {
 	}
 }
 
-// hasDirectCustomHost reports whether spec has at least one custom domain that
+// hasServingCustomDomain reports whether spec has at least one custom domain that
 // serves the app directly (not solely a www<->apex redirect source).
-func hasDirectCustomHost(spec appv1alpha1.AppSpec) bool {
+func (s *Service) hasServingCustomDomain(a *appv1alpha1.App) bool {
+	spec := a.Spec
+	platformHost := s.ownPlatformHost(a)
 	isDirect := func(h string) bool {
-		if h == "" {
+		if h == "" || h == platformHost {
 			return false
 		}
 		target := spec.HostRedirects[h]
@@ -549,12 +551,28 @@ func (s *Service) checkSubdomainPolicy(ctx context.Context, a *appv1alpha1.App, 
 	if !a.Spec.PubliclyRoutable() {
 		return "", errSubdomainPolicyNotApplicable(effectiveType(a.Spec.Type))
 	}
-	if normalized == appv1alpha1.SubdomainPolicyDisabled {
-		if !hasDirectCustomHost(a.Spec) {
-			return "", s.noVerifiedDomainError(ctx, a)
-		}
+	if normalized == appv1alpha1.SubdomainPolicyDisabled && !s.hasServingCustomDomain(a) {
+		return "", s.noVerifiedDomainError(ctx, a)
 	}
 	return normalized, nil
+}
+
+func (s *Service) checkServingDomain(ctx context.Context, a *appv1alpha1.App) error {
+	if a.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled {
+		_, err := s.checkSubdomainPolicy(ctx, a, a.Spec.SubdomainPolicy)
+		return err
+	}
+	return nil
+}
+
+func (s *Service) checkNewServingDomain(ctx context.Context, a *appv1alpha1.App, tenantID string) error {
+	// The first claims on a managed service start pending, so none will
+	// serve traffic when the service is created.
+	if _, tracksClaims := s.Store.(domainClaimStore); tracksClaims && tenantID != "" &&
+		a.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled {
+		return s.noVerifiedDomainError(ctx, a)
+	}
+	return s.checkServingDomain(ctx, a)
 }
 
 func (s *Service) checkCronJob(ctx context.Context, a *appv1alpha1.App, name string, schedule, command *string) error {

@@ -418,12 +418,6 @@ func TestSpecFromCreateNormalizationErrors(t *testing.T) {
 			wantErr: "bad request: renderSubdomainPolicy must be enabled or disabled",
 		},
 		{
-			name:    "subdomain disabled without custom hosts",
-			svcType: appv1alpha1.TypeWebService,
-			req:     CreateRequest{SubdomainPolicy: appv1alpha1.SubdomainPolicyDisabled},
-			wantErr: "bad request: the platform subdomain can't be disabled until a custom domain is verified, since the service would have no address left",
-		},
-		{
 			name:    "invalid ip allowlist entry",
 			svcType: appv1alpha1.TypeWebService,
 			req:     CreateRequest{IPAllowList: []core.IPAllowListEntry{{CIDRBlock: "not-a-cidr"}}},

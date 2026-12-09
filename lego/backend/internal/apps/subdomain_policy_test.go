@@ -548,3 +548,93 @@ func TestHalfVerifiedPairRefusesDisablingSubdomainPolicyAcrossSurfaces(t *testin
 		}
 	})
 }
+
+func TestManagedCreateRequiresVerifiedDomainToDisablePlatformSubdomain(t *testing.T) {
+	claims := newMemoryDomainClaimStore()
+	svc, _ := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, claims)
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "session"})
+
+	for _, dryRun := range []bool{true, false} {
+		_, err := svc.create(ctx, CreateRequest{
+			Name: "web", Image: "nginx:1", Hosts: []string{"web.example.com"},
+			SubdomainPolicy: appv1alpha1.SubdomainPolicyDisabled, DryRun: dryRun,
+		})
+		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "verified") {
+			t.Fatalf("managed create dryRun=%t: %v, want verified-domain refusal", dryRun, err)
+		}
+	}
+	if len(claims.appCreates) != 0 || len(claims.claims) != 0 {
+		t.Fatal("refused create wrote app or domain rows")
+	}
+}
+
+func TestBlueprintSubdomainPolicyUsesFinalVerifiedDomains(t *testing.T) {
+	ctx := context.Background()
+	claims := newMemoryDomainClaimStore()
+	svc, cl := newService(claims, managedApp("web", "srv-1"))
+	for _, domain := range []string{"verified.example.com", "pending.example.com"} {
+		if _, err := svc.AddDomain(ctx, "web", domain); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.VerifyDomain(ctx, "web", "verified.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	const blueprint = "services:\n  - type: web\n    name: web\n    runtime: image\n    image: {url: nginx:1}\n    renderSubdomainPolicy: disabled\n"
+	replacement := blueprint + "    domains: [pending.example.com]\n"
+	validation, err := svc.ValidateBlueprint(ctx, "", replacement, "")
+	if err != nil || validation.Valid || len(validation.Errors) == 0 || !strings.Contains(validation.Errors[0].Error, "verified") {
+		t.Fatalf("validation = %+v, %v, want verified-domain refusal", validation, err)
+	}
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: replacement}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "verified") {
+		t.Fatalf("apply = %v, want verified-domain refusal", err)
+	}
+	if current := getApp(t, cl, "web"); current.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled || !svc.hasServingCustomDomain(current) {
+		t.Fatalf("refused apply changed effective hosts: %+v", current.Spec)
+	}
+	validation, err = svc.ValidateBlueprint(ctx, "", blueprint, "")
+	if err != nil || !validation.Valid {
+		t.Fatalf("validation omitting domains = %+v, %v", validation, err)
+	}
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: blueprint}); err != nil {
+		t.Fatalf("apply preserving verified domain: %v", err)
+	}
+	if got := getApp(t, cl, "web").Spec.SubdomainPolicy; got != appv1alpha1.SubdomainPolicyDisabled {
+		t.Fatalf("policy = %q, want disabled", got)
+	}
+}
+
+func TestDeletingDomainWithDisabledPlatformSubdomainLeavesAUsableHost(t *testing.T) {
+	ctx := context.Background()
+	claims := newMemoryDomainClaimStore()
+	svc, cl := newService(claims, managedApp("web", "srv-1"))
+	for _, domain := range []string{"verified.example.com", "other.example.com", "pending.example.com"} {
+		if _, err := svc.AddDomain(ctx, "web", domain); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, domain := range []string{"verified.example.com", "other.example.com"} {
+		if _, err := svc.VerifyDomain(ctx, "web", domain); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.SetSubdomainPolicy(ctx, "web", appv1alpha1.SubdomainPolicyDisabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteDomain(ctx, "web", "other.example.com"); err != nil {
+		t.Fatalf("removing one of two verified domains: %v", err)
+	}
+	if err := svc.DeleteDomain(ctx, "web", "verified.example.com"); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "enable the platform subdomain") {
+		t.Fatalf("removing last verified domain: %v, want actionable refusal", err)
+	}
+	if claims.claims["verified.example.com"].ClaimState != "verified" ||
+		!svc.hasServingCustomDomain(getApp(t, cl, "web")) {
+		t.Fatal("refused delete lost the claim or its serving projection")
+	}
+	if _, err := svc.SetSubdomainPolicy(ctx, "web", appv1alpha1.SubdomainPolicyEnabled); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteDomain(ctx, "web", "verified.example.com"); err != nil {
+		t.Fatalf("last custom domain can be removed once the platform host is enabled: %v", err)
+	}
+}
