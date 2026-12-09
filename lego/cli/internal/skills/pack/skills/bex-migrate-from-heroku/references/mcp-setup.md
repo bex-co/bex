@@ -8,30 +8,12 @@ Follow [bex-access.md](bex-access.md) for the current hosted server, client setu
 
 ## Heroku MCP Server (Optional)
 
-The Heroku MCP server enables automatic discovery of config vars, add-on plans, and dyno sizes. If it's not configured, the migration skill still works — it reads local project files and asks you to provide config var values manually.
-
-- Requires Heroku CLI v10.8.1+ installed globally
-- `heroku mcp:start` uses existing CLI auth (no API key needed)
-- Alternative: `npx -y @heroku/mcp-server` with `HEROKU_API_KEY` env var
-- Source: [heroku-mcp-server](https://github.com/heroku/heroku-mcp-server)
-
-Add to your MCP config alongside the bex server:
-
-```json
-{
-  "mcpServers": {
-    "heroku": {
-      "command": "heroku",
-      "args": ["mcp:start"]
-    }
-  }
-}
-```
+If a Heroku MCP server is already connected (its `list_apps` tool is available), use it to discover config vars, add-on plans, and dyno sizes. Don't set one up or tell the user to add one. Without it, the migration still works: if the Heroku CLI is installed and logged in, gather the same details with the read-only commands in Step 1b of the skill; otherwise read local project files and ask the user for the values.
 
 ## Verification
 
-After configuring, test your connections:
+Test the connections that are available:
 - Ask: "List my bex services" — should return services via bex MCP (required)
-- Ask: "List my Heroku apps" — should return apps via Heroku MCP (optional)
+- Ask: "List my Heroku apps" — only if a Heroku MCP server is already connected
 
 If bex MCP fails, troubleshoot it through [bex-access.md](bex-access.md). If Heroku MCP is not configured, the migration skill still works—it reads local project files and asks you to provide config var values manually.

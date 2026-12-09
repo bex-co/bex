@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Unit tests for render-pricing-drift.sh. Network-free: the two pages are
-# file:// URLs to copies of render.com's markdown read on 2026-11-26
-# (scripts/fixtures/render-pricing/), so what is under test is the script's own
+# file:// URLs to copies of render.com's markdown (pricing.md read on
+# 2026-12-09, platform-features-by-plan.md on 2026-11-26;
+# scripts/fixtures/render-pricing/), so what is under test is the script's own
 # logic: the parser reproduces every fixture in
 # lego/backend/internal/pricing/testdata/ from the pages, a changed, added or
 # removed row fails naming what bex keeps for it, and a page it cannot read

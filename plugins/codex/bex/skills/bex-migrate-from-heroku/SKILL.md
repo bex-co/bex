@@ -19,9 +19,9 @@ Before starting, verify what's available:
 
 1. **App inventory** (required) — use complete details supplied by the user, or inspect local project files such as `Procfile`, `app.json`, `package.json`, `requirements.txt`, `Gemfile`, or `go.mod`
 2. **bex MCP** (recommended) — check if `list_services` tool is available. Required for MCP Direct Creation (Step 3B) and automated verification (Step 6). Not required for the Blueprint path — the bex CLI and Dashboard handle generation, validation, and deployment.
-3. **Heroku MCP** (optional) — check if `list_apps` tool is available
+3. **Heroku MCP or Heroku CLI** (optional) — check if the `list_apps` tool is available; if not, check whether `heroku auth:whoami` succeeds
 
-Do not require local files or MCP when the user has already supplied enough information for the requested plan, Blueprint, or migration instructions. If bex MCP is missing and the user actually needs live bex access, use the bex access workflow in [references/bex-access.md](references/bex-access.md); the [MCP setup guide](references/mcp-setup.md) adds Heroku-specific setup. If Heroku MCP is missing, use supplied values or ask only for missing config-var names and add-on details.
+Do not require local files or MCP when the user has already supplied enough information for the requested plan, Blueprint, or migration instructions. If bex MCP is missing and the user actually needs live bex access, use the bex access workflow in [references/bex-access.md](references/bex-access.md); the [MCP setup guide](references/mcp-setup.md) covers how the migration uses bex and Heroku MCP. If Heroku MCP is missing, use supplied values or ask only for missing config-var names and add-on details.
 
 ## Migration Workflow
 
@@ -78,7 +78,16 @@ If the Heroku MCP server is connected, call these tools to fill in details that 
 4. `ps_list` — capture the **exact dyno size** for each process type (e.g., `Standard-2X`, `Performance-M`). Each dyno size maps to a specific bex plan in the [service mapping](references/service-mapping.md).
 5. `pg_info` (if Postgres exists) — capture **Data Size** (actual usage) and the plan's disk allocation. The plan's disk size determines the `diskSizeGB` value in the Blueprint (see the [service mapping](references/service-mapping.md)).
 
-If Heroku MCP is **not** available, ask the user to provide:
+If Heroku MCP is **not** available but the Heroku CLI is installed and logged in (`heroku auth:whoami` succeeds), gather the same details with these read-only commands. Each one goes through the user's normal command approval:
+
+- `heroku info -a <app>` — region and stack
+- `heroku buildpacks -a <app>` — buildpacks
+- `heroku ps:type -a <app>` — the **exact dyno size** for each process type
+- `heroku addons -a <app>` — the **exact add-on plan slug** for each add-on
+- `heroku pg:info -a <app>` (if Postgres exists) — plan, **Data Size**, and disk allocation
+- `heroku config -a <app> --shell | cut -d= -f1` — config var **names** only. Do not print config var values.
+
+If neither is available, ask the user to provide:
 
 - Dyno sizes (or run `heroku ps:type -a <app>` and paste output)
 - Add-on plans (or run `heroku addons -a <app>` and paste output)
@@ -92,7 +101,7 @@ If the user cannot provide dyno sizes or add-on plans, use the fallback defaults
 
 ```
 App: [name] | Region: [region] | Runtime: [node/python/ruby/etc]
-Source: [local files | local files + Heroku MCP]
+Source: [local files | local files + Heroku MCP | local files + Heroku CLI]
 Build command: [inferred from buildpack/deps]
 Processes:
   web: [command from Procfile] → bex web service ([mapped-plan])

@@ -1,16 +1,16 @@
 # w6 · m864 — Render's releases of 2026-12-03 to 12-07 are in bex's ledgers and pins: the changelog, the docs pages, the Key Value price table and the skills pack
 
-**Worker:** worker6 **Goal:** the weekly Render drift jobs `render-changelog`, `render-docs`, `render-pricing` and `render-skills` pass again, because every change they report since 2026-12-03 has its disposition, re-read hash, fixture or pin in bex, and each gap they surface has its own board item. **Status:** todo
+**Worker:** worker6 **Goal:** the weekly Render drift jobs `render-changelog`, `render-docs`, `render-pricing` and `render-skills` pass again, because every change they report since 2026-12-03 has its disposition, re-read hash, fixture or pin in bex, and each gap they surface has its own board item. **Status:** todo (t001–t005 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Disposition Render's two new changelog entries: Blueprints from the CLI or MCP server, and cron jobs that apply environment changes only on deploy | 40m | — |
-| [t002](t002.md) | Re-read Render's `api-keys` and `oidc` pages and bring their rows and ADR018 cells up to date | 45m | — |
-| [t003](t003.md) | Re-read `cli-reference`, `sandboxes-snapshots` and `workflows`, and give `how-to-triage-support-tickets` and any other new page a row | 40m | — |
-| [t004](t004.md) | Re-capture Render's Key Value price table under its new column names | 30m | — |
-| [t005](t005.md) | Move the skills pack to render-oss/skills `11b5a64` after reviewing `8f74e78` | 45m | — |
+| [t001](done/t001.md) | Disposition Render's two new changelog entries: Blueprints from the CLI or MCP server, and cron jobs that apply environment changes only on deploy — **DONE** | 40m | — |
+| [t002](done/t002.md) | Re-read Render's `api-keys` and `oidc` pages and bring their rows and ADR018 cells up to date — **DONE** | 45m | — |
+| [t003](done/t003.md) | Re-read `cli-reference`, `sandboxes-snapshots` and `workflows`, and give `how-to-triage-support-tickets` and any other new page a row — **DONE** | 40m | — |
+| [t004](done/t004.md) | Re-capture Render's Key Value price table under its new column names — **DONE** | 30m | — |
+| [t005](done/t005.md) | Move the skills pack to render-oss/skills `11b5a64` after reviewing `8f74e78` — **DONE** | 45m | — |
 | [t006](t006.md) | Dispatch `render-schema-drift.yml` and confirm the four jobs pass | 20m | t001, t002, t003, t004, t005 |
 | [t007](t007.md) | Simplify | 15m | t006 |
 | [t008](t008.md) | Test coverage | 20m | t006, t007 |

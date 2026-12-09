@@ -1,5 +1,13 @@
 # Render Pricing
 
+## Predictable pricing that scales with you.
+
+Jump to [workspace plans](#pricing-tiers), [compute pricing](#compute), and [FAQs](#frequently-asked-questions).
+
+Are you a VC-funded startup? Get up to $100K in credits with [Render for Startups ↗](https://render.com/startups)
+
+Looking to migrate? We can help and you can get up to $10K in credits. [Sign up now ↗](https://render.com/migration-credits)
+
 ## Pricing Tiers
 
 | Tier | Price | Description |
@@ -56,8 +64,10 @@
 - Support Slack channel
 - Support response SLAs
 
-Are you a VC-funded startup? Get up to $100K in credits with [Render for Startups ↗](/startups)
+Are you a VC-funded startup? Get up to $100K in credits with [Render for Startups ↗](https://render.com/startups)
 Looking to migrate? We can help and you can get up to $10K in credits. [Sign up now ↗](https://render.com/migration-credits)
+
+- [Compare all workspace features](#features)
 
 ## Compute
 
@@ -135,7 +145,7 @@ Deploy for free, scale compute as you need.
 - Reduce primary DB's load
 - Cache pages, results, fragments
 
-| Column 1 | Column 2 | Column 3 | Column 4 | Column 5 | Column 6 |
+| Compute | Price | RAM | Storage | Connections | Plan ID |
 |---|---|---|---|---|---|
 | Free | $0/month | 25 MB RAM | -- | 50 connections | free |
 | Standard CPU | $10/month | 256 MB RAM | 256 MB storage | 200 connections | 256mb |
@@ -194,7 +204,7 @@ Deploy for free, scale compute as you need.
 - Default limit of 1,000 concurrent sandboxes on Pro, Scale workspaces
 - Higher limits [on request](https://render.com/docs/sandboxes-limits)
 
-| Compute | Price | RAM | Connections | Plan ID |
+| Compute | Price | RAM | Memory price | Plan ID |
 |---|---|---|---|---|
 | 1 CPU | $0.12 / active CPU hour  | 2 GB RAM | $0.038/hour for provisioned memory | 1c-2g |
 | 2 CPU | $0.12 / active CPU hour | 4 GB RAM | $0.076/hour for provisioned memory | 2c-4g |
@@ -217,7 +227,7 @@ Compare features across workspace plans.
 | Hobby | [Start deploying](https://dashboard.render.com/register?next=%2Fselect-plan%3Fplan%3Dhobby) |
 | Pro | [Select plan](https://dashboard.render.com/register?next=%2Fselect-plan%3Fplan%3Dprofessional) |
 | Scale | [Select plan](https://dashboard.render.com/register?next=%2Fselect-plan%3Fplan%3Dorganization) |
-| Enterprise | Get in touch |
+| Enterprise | [Get in touch](https://dashboard.render.com/register) |
 
 ### Render Services & Storage
 
@@ -394,3 +404,18 @@ Render does not offer full migration professional services. However, you can fin
 ### I have an infrequently asked question.
 
 Great! We're always around to help. You can email us any time at [support@render.com](mailto:support@render.com), or talk to us in our [user community](https://community.render.com/).
+
+## Start building with Render
+
+The Zero DevOps cloud for developers and teams.
+
+- [Get Started](https://dashboard.render.com/register)
+
+## Technical & API Reference
+
+- [Render documentation index (llms.txt)](https://render.com/llms.txt)
+- [Render Blueprint (render.yaml) specification](https://render.com/docs/blueprint-spec.md) — valid plan IDs and infrastructure-as-code fields
+- [Render CLI reference](https://render.com/docs/cli-reference.md)
+- [Render REST API overview](https://render.com/docs/api.md)
+- [Render REST API reference index (llms.txt)](https://api-docs.render.com/llms.txt)
+- [Render REST API OpenAPI specification](https://api-docs.render.com/openapi/render-public-api-1.json)

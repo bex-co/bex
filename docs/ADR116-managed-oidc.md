@@ -163,7 +163,7 @@ Render, [render.com/docs/oidc](https://render.com/docs/oidc) (read 2026-11-18): 
 
 ### D12 — Build time (w2/m480)
 
-Render, [render.com/docs/oidc](https://render.com/docs/oidc) § Limitations (read 2026-11-18): "OIDC _is_ available at build time for services on any native runtime." "Currently, OIDC auth is not available at build time for services that build from a Dockerfile." The page says nothing of how a build reads the token, so bex gives the build what an instance gets.
+Render, [render.com/docs/oidc](https://render.com/docs/oidc) § Limitations (read 2026-11-18): "OIDC _is_ available at build time for services on any native runtime." "Currently, OIDC auth is not available at build time for services that build from a Dockerfile." The page says nothing of how a build reads the token, so bex gives the build what an instance gets. **Render changed this on 2026-12-09 (re-read by w6/m864):** § Limitations no longer carries the Dockerfile sentence, and `render.com/docs/docker-secrets` § OIDC Credentials in Docker Builds gives a Docker build the credentials as BuildKit secrets whose ids are Render's credential file names (`aws.jwt`, `anthropic.jwt`, `openai.jwt`, `gcp.jwt`, `gcp-credentials.json`), with no SDK variable set. The Dockerfile row below and the `*-token` file names of D9–D11 now diverge from Render; [w6/244](../.pm/w6/244.md) owns both.
 
 **Which builds.**
 

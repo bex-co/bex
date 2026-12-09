@@ -1,8 +1,9 @@
 # Render's Key Value prices: render.com/pricing.md § Compute > Key Value, read
-# 2026-11-26 (every row, every column as displayed; Render heads the columns
-# "Column 1" to "Column 6"). Columns: CPU, price, RAM, storage, connections,
-# plan ID. Its connections for 256mb (200) and 1g (250) disagree with
-# render.com/docs/compute-plans (250 and 1,000), which bex follows (ADR030 §9).
+# 2026-12-09 (every row, every column as displayed). Columns: compute, price,
+# RAM, storage, connections, plan ID (Render's headers since 2026-12; until
+# then "Column 1" to "Column 6", with the same rows). Its connections for 256mb
+# (200) and 1g (250) disagree with render.com/docs/compute-plans (250 and
+# 1,000), which bex follows (ADR030 §9).
 # The guard is price_table_test.go (w4/m690); scripts/render-pricing-drift.sh
 # re-reads the page every week and fails on any changed, added or removed row.
 Free	$0/month	25 MB RAM	--	50 connections	free

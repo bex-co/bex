@@ -34,7 +34,7 @@ import (
 )
 
 // UpstreamCommit is the render-oss/skills commit the pack is derived from.
-const UpstreamCommit = "841f4e3"
+const UpstreamCommit = "11b5a64"
 
 // droppedSkills are bex non-goals: Render Workflows (.pm/DO_NOT_DO.md).
 var droppedSkills = map[string]bool{"render-workflows": true}

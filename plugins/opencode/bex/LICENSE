@@ -1,6 +1,6 @@
 bex's OpenCode plugin. Its installer, plugin, agent, commands and tests are adapted from https://github.com/render-oss/render-opencode-plugin at commit 99c82d0 (MIT License, Copyright (c) 2026 Render, the license reproduced below). Its skills are bex's skills pack:
 
-This pack is derived from https://github.com/render-oss/skills at commit 841f4e3 (MIT License, reproduced below), rewritten to operate bex.
+This pack is derived from https://github.com/render-oss/skills at commit 11b5a64 (MIT License, reproduced below), rewritten to operate bex.
 Regenerate it with lego/cli/hack/sync-skills.sh.
 
 MIT License

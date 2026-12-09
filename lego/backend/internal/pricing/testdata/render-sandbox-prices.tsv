@@ -1,6 +1,8 @@
 # Render's sandbox prices: render.com/pricing.md § Compute > Sandboxes, read
-# 2026-11-26 (every row, every column as displayed; Render heads the memory
-# price "Connections"). Columns: compute, CPU price, RAM, memory price, plan ID.
+# 2026-12-09 (every row, every column as displayed). Columns: compute, CPU
+# price, RAM, memory price, plan ID; Render heads them Compute, Price, RAM,
+# Memory price, Plan ID (until 2026-12 it headed the memory price
+# "Connections", with the same rows).
 # The guard is price_table_test.go (w4/m690); scripts/render-pricing-drift.sh
 # re-reads the page every week and fails on any changed, added or removed row.
 1 CPU	$0.12 / active CPU hour	2 GB RAM	$0.038/hour for provisioned memory	1c-2g
