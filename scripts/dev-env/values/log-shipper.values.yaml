@@ -20,7 +20,7 @@ fullnameOverride: log-shipper
 image:
   registry: ghcr.io
   repository: bex-co/bex-alloy
-  digest: sha256:eaaa321baf4dc0589e4b3c0d2cec080f77bd5482c4ca3d7bf1eaec8f83181647
+  digest: sha256:5be8deab522f76eec6571b6f4efcc5d3fe688d410b3a0abdabd858fcf13820b2
 controller:
   type: daemonset
   tolerations:

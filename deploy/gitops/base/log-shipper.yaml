@@ -274,8 +274,10 @@ spec:
       values: |
         fullnameOverride: log-shipper
         # Alloy v1.11.3 plus the carried CRI first-chunk-timestamp (w4/m199),
-        # limit-entry-timestamp (w3/m758) and discovery-update-frequency
-        # (w32/128, see DISCOVERY SWEEP above) patches, built and published
+        # limit-entry-timestamp (w3/m758), discovery-update-frequency
+        # (w32/128, see DISCOVERY SWEEP above) and controller-exports-cache-order
+        # (w6/243: no file pipeline keeps a stale file list after a racing
+        # evaluation) patches, built and published
         # from deploy/log-shipper/ (rationale in its Dockerfile). v1.11.3, not v1.11.2: v1.11.2's loki.source.file
         # dropped lines on target churn (w4/m174 t007). Verify a new digest
         # with scripts/log-shipper-kind-replay.py before pinning it. The chart
@@ -283,7 +285,7 @@ spec:
         image:
           registry: ghcr.io
           repository: bex-co/bex-alloy
-          digest: sha256:eaaa321baf4dc0589e4b3c0d2cec080f77bd5482c4ca3d7bf1eaec8f83181647
+          digest: sha256:5be8deab522f76eec6571b6f4efcc5d3fe688d410b3a0abdabd858fcf13820b2
         controller:
           type: daemonset
           # w1/m19 t003: DaemonSet exception — must tail logs on EVERY node
