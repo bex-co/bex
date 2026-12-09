@@ -18,6 +18,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -501,8 +502,26 @@ func TestNamedResourcesInTwoRegionsAnswerMultipleRegions(t *testing.T) {
 	filtersQuery := func(a, b string) string {
 		return `{"query":"{ metricsFilters(query:{start:\"` + start + `\", end:\"` + end + `\", filters:[` + gqlResources(a, b) + `], outputFilters:[\"INSTANCE\"]}){ values { field } } }"}`
 	}
-	refuses("GraphQL metrics", gql(metricsQuery(oregonID, frankfurtID)))
+	twoRegionMetrics := gql(metricsQuery(oregonID, frankfurtID))
+	refuses("GraphQL metrics", twoRegionMetrics)
 	refuses("GraphQL metricsFilters", gql(filtersQuery(oregonID, frankfurtID)))
+	// The code is under errorCode too, where Render's project Service Metrics
+	// page reads it, beside the code bex's page reads (w2/087). REST's body
+	// answers as before, with no errorCode.
+	var refused struct {
+		Errors []struct {
+			Extensions map[string]any `json:"extensions"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal([]byte(twoRegionMetrics), &refused); err != nil || len(refused.Errors) == 0 {
+		t.Fatalf("GraphQL metrics over two regions = %s (%v)", twoRegionMetrics, err)
+	}
+	if ext := refused.Errors[0].Extensions; ext["code"] != "multiple_regions" || ext["errorCode"] != "multiple_regions" {
+		t.Fatalf("GraphQL metrics over two regions extensions = %v, want code and errorCode multiple_regions", ext)
+	}
+	if body := conformDo(t, h, http.MethodGet, "/v1/metrics/cpu?"+twoRegions, "", http.StatusBadRequest).Body.String(); strings.Contains(body, "errorCode") {
+		t.Fatalf("REST metrics over two regions = %s, want no errorCode", body)
+	}
 	for _, query := range []string{metricsQuery(oregonID, oregon2ID), filtersQuery(oregonID, oregon2ID)} {
 		if body := gql(query); strings.Contains(body, `"errors"`) {
 			t.Fatalf("GraphQL %s over one region = %s", query, body)

@@ -341,7 +341,7 @@ func TestDatastorePlacementAcrossComposedSurfaces(t *testing.T) {
 					case "GraphQL":
 						query, _ := json.Marshal(map[string]string{"query": fmt.Sprintf(`mutation { pg: setProjectDatabases(id:%q, databaseIds:[%q]) { id } kv: setProjectKeyValues(id:%q, keyValueIds:[%q]) { id } }`, target, db.Name, target, kv.Name)})
 						body := do(t, h, http.MethodPost, "/graphql", testToken, string(query)).Body.String()
-						if strings.Count(body, `"PROJECT_MEMBER_NEEDS_ENVIRONMENT"`) != 2 {
+						if strings.Count(body, `"code":"PROJECT_MEMBER_NEEDS_ENVIRONMENT"`) != 2 {
 							t.Errorf("GraphQL refusal = %s, want PROJECT_MEMBER_NEEDS_ENVIRONMENT for both", body)
 						}
 					case "MCP":

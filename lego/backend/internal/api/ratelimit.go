@@ -259,8 +259,10 @@ func writeTooManyRequests(w http.ResponseWriter, r *http.Request, retryAfterSeco
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"data": nil,
 			"errors": []map[string]any{{
-				"message":    "rate limit exceeded",
-				"extensions": map[string]string{"code": "RATE_LIMITED"},
+				"message": "rate limit exceeded",
+				// Render's dashboard names this refusal rate_limited in
+				// errorCode (w2/087); code keeps bex's spelling.
+				"extensions": map[string]string{"code": "RATE_LIMITED", "errorCode": "rate_limited"},
 			}},
 		})
 		return

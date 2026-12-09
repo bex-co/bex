@@ -49,6 +49,42 @@ func TestCodedErrorEnvelope(t *testing.T) {
 	}
 }
 
+// A coded GraphQL error names its code under errorCode too, where Render's
+// dashboard reads it (w2/087), and keeps code and its params; REST's body and
+// MCP's text carry the code as before, with no errorCode.
+func TestCodedErrorCarriesRendersErrorCodeOnGraphQLOnly(t *testing.T) {
+	err := NewBadRequestError("multiple_regions", "the queried resources span more than one region (frankfurt, oregon)", map[string]any{"regions": []string{"frankfurt", "oregon"}})
+
+	ext := err.Extensions()
+	if ext["code"] != "multiple_regions" || ext["errorCode"] != "multiple_regions" {
+		t.Fatalf("GraphQL extensions = %#v, want code and errorCode multiple_regions", ext)
+	}
+	if regions, _ := ext["regions"].([]string); len(regions) != 2 {
+		t.Fatalf("GraphQL extensions = %#v, want the regions param kept", ext)
+	}
+	// The join-hinted refusal carries both keys whether or not it wraps a
+	// coded error.
+	for _, refused := range []error{ErrForbidden, NewForbiddenError("PROTECTED_ENVIRONMENT_ADMIN_REQUIRED", "admin required", nil)} {
+		hinted := WithJoinHint(refused, "tea-org-pub").(interface{ Extensions() map[string]any })
+		if ext := hinted.Extensions(); ext["code"] == nil || ext["errorCode"] != ext["code"] {
+			t.Fatalf("join-hinted %v extensions = %#v, want errorCode beside code", refused, ext)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	WriteErr(rec, err)
+	var body map[string]any
+	if decodeErr := json.Unmarshal(rec.Body.Bytes(), &body); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	if _, has := body["errorCode"]; has || body["code"] != "multiple_regions" {
+		t.Fatalf("REST body = %#v, want code multiple_regions and no errorCode", body)
+	}
+	if got := MCPError(err).Error(); got != "multiple_regions: the queried resources span more than one region (frankfurt, oregon)" {
+		t.Fatalf("MCP text = %q", got)
+	}
+}
+
 // TestPlainErrDoesNotImplementExtendedError guards against accidentally
 // broadening the interface — constErr should stay a plain error.
 func TestPlainErrDoesNotImplementExtendedError(t *testing.T) {

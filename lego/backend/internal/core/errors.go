@@ -286,16 +286,22 @@ func (e *CodedError) Error() string { return e.msg }
 func (e *CodedError) Unwrap() error { return e.sentinel }
 
 // Extensions satisfies gqlerrors.ExtendedError so the graphql-go formatter
-// includes Code+Params in the GraphQL error's extensions field — the same
-// mechanism the RATE_LIMITED envelope uses in ratelimit.go, now as a shared,
-// reusable pattern rather than a one-off.
+// includes Code+Params in the GraphQL error's extensions field.
 func (e *CodedError) Extensions() map[string]any {
-	m := make(map[string]any, 1+len(e.Params))
-	m["code"] = e.Code
+	m := CodeExtensions(e.Code)
 	for k, v := range e.Params {
 		m[k] = v
 	}
 	return m
+}
+
+// CodeExtensions is a coded GraphQL error's extensions: the code under
+// `code`, which bex's dashboard, mobile app and other clients read, and again
+// under `errorCode`, where Render's dashboard reads it (its errors helper
+// checks `graphQLErrors[].extensions.errorCode` against its code list,
+// w2/087). REST and MCP carry the code their own way and never read this.
+func CodeExtensions(code string) map[string]any {
+	return map[string]any{"code": code, "errorCode": code}
 }
 
 // Compile-time assertion: *CodedError satisfies gqlerrors.ExtendedError.
@@ -324,7 +330,7 @@ func (e *joinHintError) Extensions() map[string]any {
 	if errors.As(e.err, &coded) {
 		ext = coded.Extensions()
 	} else {
-		ext = map[string]any{"code": "FORBIDDEN"}
+		ext = CodeExtensions("FORBIDDEN")
 	}
 	ext["joinHint"] = map[string]any{"workspaceId": e.workspaceID}
 	return ext

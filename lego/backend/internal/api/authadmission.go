@@ -322,7 +322,7 @@ func writeAuthOverloaded(w http.ResponseWriter, r *http.Request) {
 			"data": nil,
 			"errors": []map[string]any{{
 				"message":    "authentication upstream overloaded; retry shortly",
-				"extensions": map[string]string{"code": "AUTH_OVERLOADED"},
+				"extensions": core.CodeExtensions("AUTH_OVERLOADED"),
 			}},
 		})
 		return

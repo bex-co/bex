@@ -21,6 +21,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -84,6 +86,71 @@ func TestSanitizeGraphQLErrorsKeepsAWrappedCode(t *testing.T) {
 	}, false)
 	if out[0].Extensions["code"] != "CUSTOM_DOMAIN_IN_USE" || out[0].Message != wrapped.Error() {
 		t.Fatalf("wrapped coded error = %q %v, want its message and code", out[0].Message, out[0].Extensions)
+	}
+}
+
+// Every coded GraphQL error names its code under errorCode as well as code
+// (w2/087): Render's dashboard reads a refusal's code only from
+// extensions.errorCode, and bex's dashboard reads code. That holds for a
+// resolver's coded refusal (wrapped or not), the errors bex-api writes for an
+// internal failure, a timed-out read or write and an operation that never
+// started, and the 429s its middlewares write, where Render's spelling of
+// the rate-limit code is rate_limited.
+func TestEveryCodedGraphQLErrorNamesItsErrorCode(t *testing.T) {
+	wrap := func(resolverErr error) gqlerrors.FormattedError {
+		return gqlerrors.FormatError(gqlerrors.NewError(resolverErr.Error(), nil, "", nil, nil, resolverErr))
+	}
+	coded := core.NewBadRequestError("too_many_resources", "too many resources", nil)
+	sanitized := func(mutation bool, errs ...gqlerrors.FormattedError) []gqlerrors.FormattedError {
+		return sanitizeGraphQLErrors(errs, mutation)
+	}
+	read := sanitized(false,
+		wrap(coded),
+		wrap(fmt.Errorf("read: %w", coded)),
+		wrap(errors.New("pq: connection refused")),
+		wrap(fmt.Errorf("query logs: %w", context.DeadlineExceeded)),
+	)
+	write := sanitized(true, wrap(fmt.Errorf("set members: %w", context.DeadlineExceeded)))
+	notStarted := graphqlErrorResult(errOperationNotStarted).Errors
+	for _, c := range []struct {
+		name string
+		ext  map[string]any
+		want string
+	}{
+		{"a coded refusal", read[0].Extensions, "too_many_resources"},
+		{"a wrapped coded refusal", read[1].Extensions, "too_many_resources"},
+		{"an internal failure", read[2].Extensions, core.CodeInternal},
+		{"a timed-out read", read[3].Extensions, core.CodeQueryTimeout},
+		{"a timed-out write", write[0].Extensions, core.CodeWriteOutcomeUnknown},
+		{"an operation that never started", notStarted[0].Extensions, core.CodeOperationNotStarted},
+	} {
+		if c.ext["code"] != c.want || c.ext["errorCode"] != c.want {
+			t.Errorf("%s: extensions = %v, want code and errorCode %s", c.name, c.ext, c.want)
+		}
+	}
+
+	gql := httptest.NewRequest(http.MethodPost, "/graphql", nil)
+	for _, c := range []struct {
+		name            string
+		write           func(http.ResponseWriter, *http.Request)
+		code, errorCode string
+	}{
+		{"the rate limiter's 429", func(w http.ResponseWriter, r *http.Request) { writeTooManyRequests(w, r, 2) }, "RATE_LIMITED", "rate_limited"},
+		{"authentication admission's 429", writeAuthOverloaded, "AUTH_OVERLOADED", "AUTH_OVERLOADED"},
+	} {
+		rec := httptest.NewRecorder()
+		c.write(rec, gql)
+		var body struct {
+			Errors []struct {
+				Extensions map[string]any `json:"extensions"`
+			} `json:"errors"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Errors) != 1 {
+			t.Fatalf("%s = %s (%v)", c.name, rec.Body, err)
+		}
+		if ext := body.Errors[0].Extensions; ext["code"] != c.code || ext["errorCode"] != c.errorCode {
+			t.Errorf("%s: extensions = %v, want code %s and errorCode %s", c.name, ext, c.code, c.errorCode)
+		}
 	}
 }
 

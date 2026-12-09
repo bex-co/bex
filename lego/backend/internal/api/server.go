@@ -2563,17 +2563,17 @@ func sanitizeGraphQLErrors(errs []gqlerrors.FormattedError, mutation bool) []gql
 		// signal to narrow the request, not an internal fault (w4/m140).
 		if errors.Is(resolverErr, context.DeadlineExceeded) {
 			errs[i].Message = queryTimeoutMessage
-			errs[i].Extensions = map[string]any{"code": core.CodeQueryTimeout}
+			errs[i].Extensions = core.CodeExtensions(core.CodeQueryTimeout)
 			// A write that timed out is not known to have done nothing.
 			if mutation {
 				errs[i].Message = writeOutcomeUnknownMessage
-				errs[i].Extensions = map[string]any{"code": core.CodeWriteOutcomeUnknown}
+				errs[i].Extensions = core.CodeExtensions(core.CodeWriteOutcomeUnknown)
 			}
 			continue
 		}
 		log.Printf("bex-api graphql: internal error: %v", resolverErr)
 		errs[i].Message = "internal error"
-		errs[i].Extensions = map[string]any{"code": core.CodeInternal}
+		errs[i].Extensions = core.CodeExtensions(core.CodeInternal)
 	}
 	return errs
 }
