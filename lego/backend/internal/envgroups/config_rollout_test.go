@@ -208,11 +208,23 @@ func TestEnvGroupRollsKeepTheServedImage(t *testing.T) {
 				t.Fatal(err)
 			}
 			check("secret file write")
+			svc.Base.Clock = func() time.Time { return time.Unix(4_000_000, 0).UTC() }
+			svc.RebuildService = func(context.Context, string) (string, error) {
+				t.Fatal("a group rebuild tried to rebuild an image-backed service")
+				return "", nil
+			}
+			if result, err := svc.PatchEnvironment(ctx, g.ID, EnvironmentPatch{
+				SaveMode: SaveModeRebuild, EnvVars: []EnvVarPatch{{Key: "QA_G", Value: "3"}},
+			}); err != nil || !result.RolledOut {
+				t.Fatalf("group rebuild save = %+v, %v", result, err)
+			}
+			check("group rebuild save")
+			svc.Base.Clock = func() time.Time { return time.Unix(5_000_000, 0).UTC() }
 			if _, err := svc.UnlinkService(ctx, g.ID, "web", ""); err != nil {
 				t.Fatal(err)
 			}
 			check("unlink")
-			if len(deploys.rows) != 4 {
+			if len(deploys.rows) != 5 {
 				t.Fatalf("rows = %d, want one release per write", len(deploys.rows))
 			}
 		})
@@ -364,7 +376,11 @@ func TestEnvGroupDeploysStillBuildWithNothingToRerun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := svc.LinkService(ctx, g.ID, "web", DeployModeDeployOnly); err != nil {
+			mode, wantRows := DeployModeDeployOnly, 2
+			if tc.serviceType == appv1alpha1.TypeStaticSite {
+				mode, wantRows = DeployModeNoDeploy, 1
+			}
+			if _, err := svc.LinkService(ctx, g.ID, "web", mode); err != nil {
 				t.Fatalf("link: %v", err)
 			}
 			svc.Base.Clock = func() time.Time { return time.Unix(2_000_000, 0).UTC() }
@@ -383,8 +399,8 @@ func TestEnvGroupDeploysStillBuildWithNothingToRerun(t *testing.T) {
 					t.Fatalf("row %+v records an image; a build records none", row)
 				}
 			}
-			if len(history.recordingDeploys.rows) != 2 {
-				t.Fatalf("rows = %d, want the link and the save", len(history.recordingDeploys.rows))
+			if len(history.recordingDeploys.rows) != wantRows {
+				t.Fatalf("rows = %d, want %d", len(history.recordingDeploys.rows), wantRows)
 			}
 		})
 	}

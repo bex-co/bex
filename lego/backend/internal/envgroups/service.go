@@ -1510,10 +1510,14 @@ func (s *Service) linkFetched(ctx context.Context, gid string, a *appv1alpha1.Ap
 	// first would launder an unknown request into NO_DEPLOY on a suspended
 	// service or a build source, which the unlink's check of the requested
 	// mode refuses. A Blueprint sync passes gatedMode, which always validates.
-	if err := mode.validate(); err != nil {
+	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
 		return LinkStarted{}, err
 	}
-	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
+	allowed := DeployModes
+	if owner {
+		allowed = ownerDeployModes(a)
+	}
+	if err := mode.validate(allowed); err != nil {
 		return LinkStarted{}, err
 	}
 	if owner {
@@ -1617,8 +1621,8 @@ func (s *Service) rollLinkedService(ctx context.Context, a *appv1alpha1.App, tri
 // like the service's own environment "Save and deploy" (ADR013 w4/m180), it
 // reruns the build the service serves with the new group values (w4/708), and
 // a prebuilt image never rolls an image override back to its saved tag
-// (w4/m418). Only the group's "Save, rebuild, and deploy" builds
-// (RebuildService). A static site still rebuilds, its environment being
+// (w4/m418). The group's "Save, rebuild, and deploy" uses RebuildService
+// for buildable services. A static site still rebuilds, its environment being
 // build-time.
 //
 // A source-built service with no live build keeps building, since there is
@@ -1740,7 +1744,7 @@ func (s *Service) UnlinkService(ctx context.Context, gid, service string, mode D
 	// mode is judged only now — an unauthorized caller reads 403/404, not 400.
 	// It stays before the idempotent early return below, so an authorized
 	// caller with a bad mode still meets the refusal (and writes nothing).
-	if err := mode.validate(); err != nil {
+	if err := mode.validate(ownerDeployModes(a)); err != nil {
 		return LinkStarted{}, err
 	}
 	mode = ownerMode(a, mode)

@@ -171,8 +171,14 @@ func TestImageBuildSourceRefusesEnvGroupLinkAcrossSurfaces(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if _, err := svc.UnlinkService(core.WithBuildSources(testCtx()), g.ID, imgID, DeployModeBuildAndDeploy); err != nil {
-			t.Fatalf("UnlinkService(img legacy, BUILD_AND_DEPLOY) = %v, want nil", err)
+		if _, err := svc.UnlinkService(core.WithBuildSources(testCtx()), g.ID, imgID, DeployModeBuildAndDeploy); !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("UnlinkService(img legacy, BUILD_AND_DEPLOY) = %v, want bad request", err)
+		}
+		if remaining, err := svc.Groups.GetEnvGroup(testCtx(), g.ID); err != nil || !slices.Contains(remaining.ServiceLinks, imgID) {
+			t.Fatalf("refused unlink changed the legacy link: %+v, %v", remaining.ServiceLinks, err)
+		}
+		if _, err := svc.UnlinkService(core.WithBuildSources(testCtx()), g.ID, imgID, DeployModeNoDeploy); err != nil {
+			t.Fatalf("UnlinkService(img legacy, NO_DEPLOY) = %v", err)
 		}
 		if built != 0 {
 			t.Fatalf("UnlinkService on image build source triggered %d builds, want 0", built)

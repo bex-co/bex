@@ -149,7 +149,14 @@ func TestAnOwnersLinkAppliesTheChosenMode(t *testing.T) {
 					}
 					before := getApp(t, svc.Client, "off")
 
-					if _, err := svc.LinkService(ctx, group.ID, "off", mode); err != nil {
+					_, err = svc.LinkService(ctx, group.ID, "off", mode)
+					if name == "static site" && mode == DeployModeDeployOnly {
+						if !errors.Is(err, core.ErrBadRequest) || mountsGroup(getApp(t, svc.Client, "off"), group.ID) {
+							t.Fatalf("static DEPLOY_ONLY link = %v; want refusal before staging", err)
+						}
+						return
+					}
+					if err != nil {
 						t.Fatalf("link: %v", err)
 					}
 					linked := getApp(t, svc.Client, "off")
@@ -277,6 +284,79 @@ func TestAnOmittedModeFollowsRendersDefault(t *testing.T) {
 	}
 }
 
+func TestLinkModesFollowServiceKind(t *testing.T) {
+	const (
+		build  = DeployModeBuildAndDeploy
+		deploy = DeployModeDeployOnly
+		none   = DeployModeNoDeploy
+	)
+	for _, tc := range []struct {
+		name    string
+		spec    appv1alpha1.AppSpec
+		allowed []DeployMode
+	}{
+		{"web", appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Repo: "r"}, []DeployMode{build, deploy, none}},
+		{"private", appv1alpha1.AppSpec{Type: appv1alpha1.TypePrivateService, Repo: "r"}, []DeployMode{build, deploy, none}},
+		{"worker", appv1alpha1.AppSpec{Type: appv1alpha1.TypeBackgroundWorker, Repo: "r"}, []DeployMode{build, deploy, none}},
+		{"cron", appv1alpha1.AppSpec{Type: appv1alpha1.TypeCronJob, Repo: "r"}, []DeployMode{build, deploy, none}},
+		{"static", appv1alpha1.AppSpec{Type: appv1alpha1.TypeStaticSite, Repo: "r"}, []DeployMode{build, none}},
+		{"image", appv1alpha1.AppSpec{Image: "nginx"}, []DeployMode{deploy, none}},
+		{"from build source", appv1alpha1.AppSpec{BuildSource: &appv1alpha1.BuildSourceLink{Name: "source"}}, []DeployMode{deploy, none}},
+		{"git build source", appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Repo: "r"}, []DeployMode{build, none}},
+		{"image build source", appv1alpha1.AppSpec{Type: appv1alpha1.TypeBuildSource, Image: "nginx"}, []DeployMode{none}},
+		{"suspended", appv1alpha1.AppSpec{Suspended: true, Repo: "r"}, []DeployMode{none}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &appv1alpha1.App{Spec: tc.spec}
+			for _, mode := range []DeployMode{build, deploy, none} {
+				err := mode.validate(ownerDeployModes(app))
+				if slices.Contains(tc.allowed, mode) {
+					if err != nil {
+						t.Errorf("%s was refused: %v", mode, err)
+					}
+				} else if !errors.Is(err, core.ErrBadRequest) {
+					t.Errorf("%s = %v, want bad request", mode, err)
+				}
+			}
+		})
+	}
+}
+
+func TestImageLinkAndUnlinkRejectRebuildBeforeChangingTheLink(t *testing.T) {
+	ctx := testCtx()
+	deploys := &recordingDeploys{}
+	svc := recordedService(deploys, managedApp("image"))
+	started := rebuilds(svc)
+	group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(err error, wantLinked bool) {
+		t.Helper()
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || !errors.Is(err, core.ErrBadRequest) || coded.Code != "ENV_GROUP_DEPLOY_MODE_INVALID" {
+			t.Fatalf("rebuild mode returned %v, want a deploy-mode 400", err)
+		}
+		allowed, _ := coded.Params["allowedDeployModes"].([]string)
+		if !slices.Equal(allowed, []string{"DEPLOY_ONLY", "NO_DEPLOY"}) {
+			t.Errorf("offered modes = %v", allowed)
+		}
+		if len(*started) != 0 || len(deploys.rows) != 0 ||
+			mountsGroup(getApp(t, svc.Client, "image"), group.ID) != wantLinked ||
+			slices.Contains(getGroup(t, svc, group.ID).ServiceLinks, "srv-image") != wantLinked {
+			t.Fatal("a refused deploy mode changed the link or started a release")
+		}
+	}
+
+	_, err = svc.LinkService(ctx, group.ID, "image", DeployModeBuildAndDeploy)
+	check(err, false)
+	if _, err := svc.LinkService(ctx, group.ID, "image", DeployModeNoDeploy); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.UnlinkService(ctx, group.ID, "image", DeployModeBuildAndDeploy)
+	check(err, true)
+}
+
 // The rule as a table: the mode each kind of service gets, asked for or not,
 // and the gate a change nobody chose a mode for keeps.
 func TestWhichModeALinkApplies(t *testing.T) {
@@ -309,9 +389,7 @@ func TestWhichModeALinkApplies(t *testing.T) {
 		{"built from a build source, auto-deploy on, default", fromSourceOn, "", deploy},
 		{"build source, default", buildSource, "", none},
 		{"build source, rebuild asked", buildSource, build, build},
-		{"build source, deploy asked", buildSource, deploy, none},
 		{"suspended, default", asleep, "", none},
-		{"suspended, rebuild asked", asleep, build, none},
 	} {
 		if got := ownerMode(&appv1alpha1.App{Spec: tc.spec}, tc.requested); got != tc.want {
 			t.Errorf("%s: ownerMode = %q, want %q", tc.name, got, tc.want)
@@ -349,6 +427,12 @@ func TestABuildSourceLinksForItsNextBuildOrRebuilds(t *testing.T) {
 			}
 			before := getApp(t, svc.Client, "bds")
 			got, err := svc.LinkService(core.WithBuildSources(testCtx()), group.ID, "bds", mode)
+			if mode == DeployModeDeployOnly {
+				if !errors.Is(err, core.ErrBadRequest) || len(*started) != 0 || mountsGroup(getApp(t, svc.Client, "bds"), group.ID) {
+					t.Fatalf("build-source DEPLOY_ONLY link = %v, want refusal before staging", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("link: %v", err)
 			}
@@ -1064,7 +1148,7 @@ func TestALinkAnswersWhatItStarted(t *testing.T) {
 		{"link, rebuild, and deploy", func() *appv1alpha1.App { return trackedRepoApp("off", false) }, "BUILD_AND_DEPLOY", "dep-rebuild-srv-off"},
 		{"a static site's link and deploy", func() *appv1alpha1.App { return trackedStaticSite("off", false) }, "BUILD_AND_DEPLOY", "dep-rebuild-srv-off"},
 		{"an image-backed service's link and deploy", func() *appv1alpha1.App { return managedApp("off") }, "DEPLOY_ONLY", "dep-test"},
-		{"a suspended service deploys nothing", suspended, "DEPLOY_ONLY", ""},
+		{"a suspended service deploys nothing", suspended, "NO_DEPLOY", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := recordedService(&recordingDeploys{}, tc.app())

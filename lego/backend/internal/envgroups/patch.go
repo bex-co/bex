@@ -426,7 +426,7 @@ func (s *Service) rollLink(ctx context.Context, gid, serviceID string, saveMode 
 	if autoDeployGated(a) {
 		return true, nil
 	}
-	if saveMode == SaveModeRebuild {
+	if saveMode == SaveModeRebuild && buildable(a) {
 		_, err := s.rebuildLinked(ctx, a)
 		return false, err
 	}

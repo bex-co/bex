@@ -388,7 +388,8 @@ func TestPatchEnvironmentCompensatesMixedWriteFailure(t *testing.T) {
 
 func TestPatchEnvironmentReportsPartialRebuildForRolloutOnlyRetry(t *testing.T) {
 	ctx := testCtx()
-	svc := newService(newFakeStore(), sampleApp("web"), sampleApp("worker"))
+	svc := newService(newFakeStore(), repoApp("web", true), repoApp("worker", true))
+	svc.RebuildService = rebuildStub(svc.Client)
 	group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared", ServiceIDs: []string{"web", "worker"}})
 	if err != nil {
 		t.Fatal(err)
@@ -480,7 +481,8 @@ func TestAGroupSaveAnswersWhyADeployDidNotStart(t *testing.T) {
 	} {
 		for _, surface := range surfaces {
 			t.Run(tc.name+"/"+surface.name, func(t *testing.T) {
-				svc := newService(newFakeStore(), sampleApp("web"), sampleApp("worker"))
+				svc := newService(newFakeStore(), repoApp("web", true), repoApp("worker", true))
+				svc.RebuildService = rebuildStub(svc.Client)
 				group, err := svc.CreateEnvGroup(testCtx(), CreateEnvGroupRequest{Name: "shared", ServiceIDs: []string{"web", "worker"}})
 				if err != nil {
 					t.Fatal(err)
@@ -556,7 +558,8 @@ func TestPatchEnvironmentTolerantOfSinceDeletedLinkedService(t *testing.T) {
 // standing service stays in FailedServiceIDs and retryable (w6/m108).
 func TestPatchEnvironmentDistinguishesDeletedServiceFromGenuineFailure(t *testing.T) {
 	ctx := testCtx()
-	svc := newService(newFakeStore(), sampleApp("web"), sampleApp("worker"))
+	svc := newService(newFakeStore(), repoApp("web", true), repoApp("worker", true))
+	svc.RebuildService = rebuildStub(svc.Client)
 	group, err := svc.CreateEnvGroup(ctx, CreateEnvGroupRequest{Name: "shared", ServiceIDs: []string{"web", "worker"}})
 	if err != nil {
 		t.Fatal(err)

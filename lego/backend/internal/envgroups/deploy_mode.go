@@ -49,55 +49,44 @@ const (
 // DeployModes are the values a caller may send, in Render's order.
 var DeployModes = []string{string(DeployModeBuildAndDeploy), string(DeployModeDeployOnly), string(DeployModeNoDeploy)}
 
-// validate refuses a mode Render does not have; "" is the default.
-func (m DeployMode) validate() error {
-	if m == "" || slices.Contains(DeployModes, string(m)) {
+func (m DeployMode) validate(allowed []string) error {
+	if m == "" || slices.Contains(allowed, string(m)) {
 		return nil
 	}
 	return core.NewBadRequestError(
 		"ENV_GROUP_DEPLOY_MODE_INVALID",
-		"deployMode must be one of "+strings.Join(DeployModes, ", "),
-		map[string]any{"deployMode": string(m)},
+		"deployMode must be one of "+strings.Join(allowed, ", "),
+		map[string]any{"deployMode": string(m), "allowedDeployModes": allowed},
 	)
 }
 
-// ownerMode is the mode an owner's link or unlink of a applies: the one
-// requested, or Render's dashboard default when none is. Render's dashboard
-// offers each kind of service its own choices (VariablesActionButtons `xt`,
-// relabeled by `At`) and preselects the first when the service has
-// Auto-Deploy on, "Link only" when it is off (`St`). Render's REST link and
-// unlink take no mode and its docs are silent on what they deploy, so an
-// omitted mode follows the dashboard's default.
-//
-// "Auto-Deploy off" is autoDeployGated's: a repo-backed service with the
-// toggle off, or one built from a build source with it off (its toggle is
-// its owner's choice, ADR097, the cell the dashboard's deploysOnChange
-// already leads with "only", w1/m700). An image-backed service defaults
-// spec.autoDeploy to false only for want of a branch, never by its owner's
-// choice, so it keeps deploying as it did before modes existed.
-func ownerMode(a *appv1alpha1.App, requested DeployMode) DeployMode {
+// ownerDeployModes follows Render's dashboard choices. An image build source
+// can only detach a legacy link without a build; new links are refused by
+// CheckBuildSourceEnvWrite.
+func ownerDeployModes(a *appv1alpha1.App) []string {
 	switch {
-	case a.Spec.Suspended:
-		// A suspended service deploys nothing (w4/m234). Render offers it
-		// one plain "Link", which sends NO_DEPLOY.
-		return DeployModeNoDeploy
-	case core.IsBuildSource(a):
-		// A build source has nothing to deploy: "Link and rebuild" builds
-		// a git build source, and anything else (or an image-backed carrier
-		// during legacy unlink cleanup) waits without building (w2/m254, w36/m835).
-		if requested == DeployModeBuildAndDeploy && !core.IsImageBuildSource(a) {
-			return requested
-		}
-		return DeployModeNoDeploy
-	case requested != "":
-		return requested
-	case autoDeployGated(a):
-		return DeployModeNoDeploy
+	case a.Spec.Suspended, core.IsImageBuildSource(a):
+		return []string{string(DeployModeNoDeploy)}
+	case core.IsBuildSource(a), a.Spec.Type == appv1alpha1.TypeStaticSite:
+		return []string{string(DeployModeBuildAndDeploy), string(DeployModeNoDeploy)}
 	case buildable(a):
-		return DeployModeBuildAndDeploy
+		return DeployModes
 	default:
-		return DeployModeDeployOnly
+		return []string{string(DeployModeDeployOnly), string(DeployModeNoDeploy)}
 	}
+}
+
+// ownerMode resolves a validated request. REST takes no mode, so an omitted
+// value follows the dashboard's preselected choice. A repository or linked
+// build source whose owner disabled Auto-Deploy defaults to a staged change.
+func ownerMode(a *appv1alpha1.App, requested DeployMode) DeployMode {
+	if requested != "" {
+		return requested
+	}
+	if autoDeployGated(a) {
+		return DeployModeNoDeploy
+	}
+	return DeployMode(ownerDeployModes(a)[0])
 }
 
 // gatedMode is the mode a change nobody chose one for applies, a Blueprint

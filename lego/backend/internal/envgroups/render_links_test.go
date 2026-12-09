@@ -133,7 +133,7 @@ func newLinkedFixture(t *testing.T) linkedFixture {
 		t.Fatal(err)
 	}
 	for _, serviceID := range f.stored {
-		if _, err := f.svc.LinkService(ctx, f.group.ID, serviceID, ""); err != nil {
+		if _, err := f.svc.LinkService(ctx, f.group.ID, serviceID, DeployModeNoDeploy); err != nil {
 			t.Fatalf("link %s: %v", serviceID, err)
 		}
 	}

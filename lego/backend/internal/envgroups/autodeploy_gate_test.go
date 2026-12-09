@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -455,6 +456,8 @@ func TestARebuildSaveRebuildsOnlyServicesWithAutoDeployOn(t *testing.T) {
 				}
 			}
 			before := getApp(t, svc.Client, "off")
+			imageRestart := getApp(t, svc.Client, "image").Spec.RestartedAt
+			svc.Base.Clock = func() time.Time { return time.Unix(2_000_000, 0).UTC() }
 			var rebuilt []string
 			svc.RebuildService = func(_ context.Context, id string) (string, error) {
 				rebuilt = append(rebuilt, id)
@@ -466,8 +469,11 @@ func TestARebuildSaveRebuildsOnlyServicesWithAutoDeployOn(t *testing.T) {
 				t.Fatalf("pendingServiceIds = %v, want [off]", pending)
 			}
 			slices.Sort(rebuilt)
-			if !slices.Equal(rebuilt, []string{"image", "on"}) {
-				t.Fatalf("rebuilt %v, want the Auto-Deploy-on and image-backed services only", rebuilt)
+			if !slices.Equal(rebuilt, []string{"on"}) {
+				t.Fatalf("rebuilt %v, want only the buildable Auto-Deploy-on service", rebuilt)
+			}
+			if after := getApp(t, svc.Client, "image"); after.Spec.RestartedAt == imageRestart || after.Spec.Image != "image:v1" {
+				t.Fatalf("the image service did not roll its current image: %+v", after.Spec)
 			}
 			if after := getApp(t, svc.Client, "off"); !apiequality.Semantic.DeepEqual(before.Spec, after.Spec) {
 				t.Fatalf("the rebuild save changed the Auto-Deploy-off service: %+v -> %+v", before.Spec, after.Spec)
