@@ -534,17 +534,29 @@ const zh: Record<string, TranslationEntry> = {
     message: "出错",
     description: "Lifecycle event",
   },
-  "sandboxGroupPages.eventCommand": {
-    message: "命令（{operation}）",
-    description: "An execution event that ran a command",
-  },
   "sandboxGroupPages.eventFileTransfer": {
     message: "文件传输（{operation}）",
     description: "An execution event that moved a file",
   },
-  "sandboxGroupPages.exitCode": {
-    message: "退出码 {code}",
-    description: "A command's exit code",
+  "sandboxGroupPages.eventSource": {
+    message: "来源",
+    description: "Creation source in a sandbox lifecycle event",
+  },
+  "sandboxGroupPages.eventApiKey": {
+    message: "API 密钥",
+    description: "API key identifier in a sandbox lifecycle event",
+  },
+  "sandboxGroupPages.eventSnapshotId": {
+    message: "快照 ID",
+    description: "Snapshot identifier in the sandbox Events drawer",
+  },
+  "sandboxGroupPages.eventResumed": {
+    message: "已恢复",
+    description: "Lifecycle event: a resumed sandbox is running",
+  },
+  "sandboxGroupPages.eventRan": {
+    message: "已运行",
+    description: "Event label followed by the command it ran",
   },
   "sandboxGroupPages.eventSnapshot": {
     message: "快照",

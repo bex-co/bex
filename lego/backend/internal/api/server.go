@@ -1742,6 +1742,7 @@ func sandboxService(base *core.Base, d Deps, resolver core.EnvironmentResolver, 
 		BilledUsage:     d.SandboxBilledUsage,
 		Executions:      d.SandboxExecutions,
 		UserIDs:         userIDLookup(d.SandboxExecutions),
+		Emails:          identityEmailLookup{d.Identities},
 
 		Groups:              d.SandboxGroups,
 		Environments:        resolver,

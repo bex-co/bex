@@ -17,6 +17,7 @@ limitations under the License.
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -37,7 +39,9 @@ type spyLifecycleStore struct {
 func (s *spyLifecycleStore) RecordSandboxLifecycleEvent(_ context.Context, e store.SandboxLifecycleEvent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.events = append(s.events, e)
+	if !slices.ContainsFunc(s.events, func(previous store.SandboxLifecycleEvent) bool { return previous.ID == e.ID }) {
+		s.events = append(s.events, e)
+	}
 	return nil
 }
 
@@ -50,11 +54,26 @@ func (s *spyLifecycleStore) SandboxLifecycleEvents(_ context.Context, workspaceI
 			out = append(out, e)
 		}
 	}
+	slices.SortFunc(out, func(a, b store.SandboxLifecycleEvent) int {
+		if d := b.At.Compare(a.At); d != 0 {
+			return d
+		}
+		return cmp.Compare(b.ID, a.ID)
+	})
 	return out, nil
 }
 
 func (s *spyLifecycleStore) SandboxStartEvents(context.Context, string, []string) ([]store.SandboxLifecycleEvent, error) {
 	return nil, nil
+}
+
+func (s *spyLifecycleStore) SandboxLatestLifecycleEvents(ctx context.Context, workspaceID, sandboxID string) ([]store.SandboxLifecycleEvent, error) {
+	events, err := s.SandboxLifecycleEvents(ctx, workspaceID, sandboxID)
+	if err != nil || len(events) == 0 {
+		return events, err
+	}
+	latest := events[0].At
+	return slices.DeleteFunc(events, func(e store.SandboxLifecycleEvent) bool { return !e.At.Equal(latest) }), nil
 }
 
 func (s *spyLifecycleStore) ExpireSandboxLifecycleEvents(context.Context, time.Time) error {
@@ -113,7 +132,7 @@ func (s *spyRecordExpiryStore) expiry(id string) (*time.Time, int) {
 }
 
 // TestResumedSandboxSuspendWriteOrderAndEvents verifies the write order,
-// record deadline update, and SUSPENDED lifecycle event across explicit and
+// record deadline update, and lifecycle events across explicit and
 // idle-sweeper suspends of previously resumed sandboxes (both default timeout
 // and timeoutSeconds=0), plus idempotent repeat suspends (w3-routine/m820 t002).
 func TestResumedSandboxSuspendWriteOrderAndEvents(t *testing.T) {
@@ -184,12 +203,13 @@ func TestResumedSandboxSuspendWriteOrderAndEvents(t *testing.T) {
 				t.Fatalf("record expiry = %v (calls=%d), want %s (calls=1)", exp, calls, f.now.Add(suspendedRetention))
 			}
 			gotEvents := events.list()
-			if len(gotEvents) != 1 || gotEvents[0].LifecycleType != LifecycleSuspended || gotEvents[0].Trigger != tc.wantTrigger {
-				t.Fatalf("lifecycle events = %+v, want single SUSPENDED(%s)", gotEvents, tc.wantTrigger)
+			if len(gotEvents) != 1 || gotEvents[0].LifecycleType != LifecycleSuspending || gotEvents[0].Trigger != tc.wantTrigger {
+				t.Fatalf("lifecycle events = %+v, want single SUSPENDING(%s)", gotEvents, tc.wantTrigger)
 			}
 
-			// An idempotent repeat suspend while Pausing/Paused emits no extra writes,
-			// no record deadline rewrite, and no duplicate SUSPENDED event.
+			// The repeat observes Paused and records completion without asking
+			// the provider to pause again or rewriting the record deadline.
+			f.now = f.now.Add(3 * time.Second)
 			if err := f.svc.Suspend(core.WithRequestOrigin(callerCtx(), core.RequestOrigin{Transport: core.TransportREST}), "os-1"); err != nil {
 				t.Fatalf("idempotent Suspend() = %v", err)
 			}
@@ -199,10 +219,82 @@ func TestResumedSandboxSuspendWriteOrderAndEvents(t *testing.T) {
 			if _, calls := records.expiry("os-1"); calls != 1 {
 				t.Fatalf("idempotent suspend rewrote record expiry (calls=%d)", calls)
 			}
-			if len(events.list()) != 1 {
-				t.Fatalf("idempotent suspend recorded duplicate event: %+v", events.list())
+			settled := events.list()
+			if len(settled) != 2 || settled[1].LifecycleType != LifecycleSuspended || settled[1].Trigger != tc.wantTrigger ||
+				settled[1].TransitionStartedAt == nil || settled[1].At.Sub(*settled[1].TransitionStartedAt) != 3*time.Second {
+				t.Fatalf("idempotent suspend recorded %+v, want one completion 3s after its request", settled)
 			}
 		})
+	}
+}
+
+func TestSandboxLifecycleDurationsAcrossPagesAndRepeatedResumes(t *testing.T) {
+	f := newIdleFixture(t)
+	f.svc.Lifecycle = &spyLifecycleStore{}
+	const id = "os-1"
+	f.os.add(id, "Running", f.now.Add(-time.Hour), "0", nil)
+	ctx := callerCtx()
+	for _, delay := range []time.Duration{4 * time.Second, 7 * time.Second} {
+		if err := f.svc.Suspend(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		f.now = f.now.Add(3 * time.Second)
+		if err := f.svc.Resume(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		f.now = f.now.Add(delay)
+		page, err := f.svc.ListEvents(ctx, id, nil, "", 1)
+		if err != nil || len(page.Events) != 1 {
+			t.Fatalf("latest page = %+v, %v", page, err)
+		}
+		ready := page.Events[0]
+		if !ready.Resumed || ready.Label != "Resumed" || ready.LifecycleType != LifecycleReady ||
+			ready.DurationSeconds == nil || *ready.DurationSeconds != delay.Seconds() {
+			t.Fatalf("latest event = %+v, want Resumed after %s", ready, delay)
+		}
+		prior, err := f.svc.ListEvents(ctx, id, &ready.Timestamp, ready.ID, 2)
+		hasResume := slices.ContainsFunc(prior.Events, func(event Event) bool { return event.LifecycleType == LifecycleResuming })
+		hasSuspension := slices.ContainsFunc(prior.Events, func(event Event) bool {
+			return event.LifecycleType == LifecycleSuspended && event.DurationSeconds != nil && *event.DurationSeconds == 3
+		})
+		if err != nil || len(prior.Events) != 2 || !hasResume || !hasSuspension {
+			t.Fatalf("earlier page = %+v, %v, want the resume request and suspension that took 3s", prior, err)
+		}
+		f.now = f.now.Add(time.Minute)
+	}
+}
+
+type lifecycleEventEmails map[string]string
+
+func (l lifecycleEventEmails) LookupEmails(context.Context, []string) (map[string]string, error) {
+	return l, nil
+}
+
+func TestSandboxLifecyclePeopleRespectMemberVisibility(t *testing.T) {
+	f := newIdleFixture(t)
+	f.svc.Lifecycle = &spyLifecycleStore{}
+	f.svc.KeyCreators = coretest.KeyCreators{"example-key": "creator"}
+	f.svc.KeyGrants = coretest.KeyGrants{"limited-key": {}}
+	f.svc.UserIDs = fakeUserIDs{"creator": "own-00000000000000000001"}
+	f.svc.Emails = lifecycleEventEmails{"creator": "creator@example.com"}
+	const id = "os-1"
+	f.os.add(id, "Running", f.now.Add(-time.Hour), "0", nil)
+	f.svc.recordLifecycle(asKey("example-key"), "tea-a", id, LifecycleResuming, TriggerAPI)
+	page, err := f.svc.ListEvents(callerCtx(), id, nil, "", 1)
+	if err != nil || len(page.Events) != 1 {
+		t.Fatalf("page = %+v, %v", page, err)
+	}
+	event := page.Events[0]
+	if event.APIKeyID != "example-key" || event.User == nil || event.User.ID != "usr-00000000000000000001" || event.User.Email != "creator@example.com" {
+		t.Fatalf("event = %+v, want the recorded key and its creator", event)
+	}
+	limited, err := f.svc.lifecycleEvents(callerCtx(), "tea-a", Sandbox{ID: id}, nil)
+	if err != nil || len(limited) != 1 {
+		t.Fatalf("lifecycle events = %+v, %v", limited, err)
+	}
+	f.svc.resolveLifecyclePeople(asKey("limited-key"), limited)
+	if limited[0].APIKeyID != "" || limited[0].User != nil || limited[0].UserEmail != "" {
+		t.Fatalf("limited key sees attribution in %+v", limited[0])
 	}
 }
 

@@ -21,6 +21,11 @@ function lifecycle(id: string, type: string, timestamp: string) {
     lifecycleType: type,
     trigger: "DASHBOARD",
     userEmail: null,
+    user: null,
+    apiKeyId: null,
+    creationSource: null,
+    durationSeconds: null,
+    resumed: false,
   };
 }
 

@@ -190,6 +190,13 @@ const OUTCOME_DOT: Record<string, string> = {
   IN_PROGRESS: "bg-primary animate-pulse",
 };
 
+export function timelineDayKey(instant: string, local: boolean): string {
+  const date = new Date(instant);
+  if (Number.isNaN(date.getTime())) return "";
+  const offset = local ? date.getTimezoneOffset() * 60_000 : 0;
+  return new Date(date.getTime() - offset).toISOString().slice(0, 10);
+}
+
 /** A drawer event's marker colour, by its outcome. */
 export function outcomeDotClass(outcome: string): string {
   return OUTCOME_DOT[outcome] ?? "bg-muted-foreground";

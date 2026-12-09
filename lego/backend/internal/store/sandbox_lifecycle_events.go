@@ -27,33 +27,54 @@ import (
 const SandboxLifecycleEventRetention = 35 * 24 * time.Hour
 
 // SandboxLifecycleEvent is one transition of a sandbox's lifecycle (w1/m658,
-// migration 0350): Render's SandboxLifecycleEvent `lifecycleType` and
-// `trigger`, and the person who started it on its created event.
+// migration 0350): the transition, its trigger, and any recorded attribution.
 type SandboxLifecycleEvent struct {
-	ID            string
-	WorkspaceID   string
-	SandboxID     string
-	LifecycleType string
-	Trigger       string
-	UserEmail     string
-	At            time.Time
+	ID                  string
+	WorkspaceID         string
+	SandboxID           string
+	LifecycleType       string
+	Trigger             string
+	UserEmail           string
+	ActorSubject        string
+	APIKeyID            string
+	TransitionStartedAt *time.Time
+	Resumed             bool
+	At                  time.Time
 }
 
 // RecordSandboxLifecycleEvent writes one event; writing an id again is a no-op.
 func (s *PGStore) RecordSandboxLifecycleEvent(ctx context.Context, e SandboxLifecycleEvent) error {
 	_, err := s.Pool.Exec(ctx, `
-		INSERT INTO sandbox_lifecycle_events (id, workspace_id, sandbox_id, lifecycle_type, trigger, user_email, at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (id) DO NOTHING`,
-		e.ID, e.WorkspaceID, e.SandboxID, e.LifecycleType, e.Trigger, e.UserEmail, e.At.UTC())
+		INSERT INTO sandbox_lifecycle_events (id, workspace_id, sandbox_id, lifecycle_type, trigger, user_email, at,
+		                                     actor_subject, api_key_id, transition_started_at, resumed)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), $10, $11) ON CONFLICT (id) DO NOTHING`,
+		e.ID, e.WorkspaceID, e.SandboxID, e.LifecycleType, e.Trigger, e.UserEmail, e.At.UTC(), e.ActorSubject, e.APIKeyID, e.TransitionStartedAt, e.Resumed)
 	return classify("sandbox lifecycle event", err)
 }
+
+const sandboxLifecycleEventColumns = `id, workspace_id, sandbox_id, lifecycle_type, trigger, user_email, at,
+                                      COALESCE(actor_subject, ''), COALESCE(api_key_id, ''), transition_started_at, resumed`
 
 // SandboxLifecycleEvents are one sandbox's lifecycle events, newest first.
 func (s *PGStore) SandboxLifecycleEvents(ctx context.Context, workspaceID, sandboxID string) ([]SandboxLifecycleEvent, error) {
 	return s.sandboxLifecycleEvents(ctx, `
-		SELECT id, workspace_id, sandbox_id, lifecycle_type, trigger, user_email, at FROM sandbox_lifecycle_events
+		SELECT `+sandboxLifecycleEventColumns+`
+		FROM sandbox_lifecycle_events
 		WHERE workspace_id = $1 AND sandbox_id = $2
 		ORDER BY at DESC, id DESC`, workspaceID, sandboxID)
+}
+
+// SandboxLatestLifecycleEvents returns the newest instant's events, including
+// phase changes that share that instant.
+func (s *PGStore) SandboxLatestLifecycleEvents(ctx context.Context, workspaceID, sandboxID string) ([]SandboxLifecycleEvent, error) {
+	return s.sandboxLifecycleEvents(ctx, `
+		SELECT `+sandboxLifecycleEventColumns+`
+		FROM sandbox_lifecycle_events
+		WHERE workspace_id = $1 AND sandbox_id = $2 AND at = (
+		    SELECT at FROM sandbox_lifecycle_events
+		    WHERE workspace_id = $1 AND sandbox_id = $2 ORDER BY at DESC LIMIT 1
+		)
+		ORDER BY id DESC`, workspaceID, sandboxID)
 }
 
 // SandboxStartEvents are the created and ready events of the given sandboxes,
@@ -63,8 +84,9 @@ func (s *PGStore) SandboxStartEvents(ctx context.Context, workspaceID string, sa
 		return nil, nil
 	}
 	return s.sandboxLifecycleEvents(ctx, `
-		SELECT id, workspace_id, sandbox_id, lifecycle_type, trigger, user_email, at FROM sandbox_lifecycle_events
-		WHERE workspace_id = $1 AND sandbox_id = ANY($2::text[]) AND lifecycle_type IN ('CREATED', 'READY')
+		SELECT `+sandboxLifecycleEventColumns+`
+		FROM sandbox_lifecycle_events
+		WHERE workspace_id = $1 AND sandbox_id = ANY($2::text[]) AND lifecycle_type IN ('CREATED', 'READY') AND NOT resumed
 		ORDER BY at, id`, workspaceID, sandboxIDs)
 }
 
@@ -77,7 +99,8 @@ func (s *PGStore) sandboxLifecycleEvents(ctx context.Context, query string, args
 	var out []SandboxLifecycleEvent
 	for rows.Next() {
 		var e SandboxLifecycleEvent
-		if err := rows.Scan(&e.ID, &e.WorkspaceID, &e.SandboxID, &e.LifecycleType, &e.Trigger, &e.UserEmail, &e.At); err != nil {
+		if err := rows.Scan(&e.ID, &e.WorkspaceID, &e.SandboxID, &e.LifecycleType, &e.Trigger, &e.UserEmail, &e.At,
+			&e.ActorSubject, &e.APIKeyID, &e.TransitionStartedAt, &e.Resumed); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

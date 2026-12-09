@@ -1839,8 +1839,6 @@ function sandboxExecutionEvents(sandboxId) {
     id: `${sandboxId}-exec-${n}`,
     timestamp: new Date(now - n * 60_000).toISOString(),
     outcome: "SUCCESS",
-    label: "Command",
-    summary: "Ran a command",
     executionId: `exe-local${String(n).padStart(15, "0")}`,
     executionType: "runs",
     operation: "stream",
@@ -1862,9 +1860,12 @@ function sandboxExecutionEvents(sandboxId) {
       executionType: "files",
       operation: "upload",
       fullCommand: "/home/render/app.tar",
-      summary: "Uploaded a file",
     }),
-  ];
+  ].map((row) => ({
+    ...row,
+    label: row.fullCommand || row.operation,
+    summary: row.fullCommand || row.operation,
+  }));
 }
 
 // What the drawer's read answers for a sandbox's cost (w1/m759): its billed

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Button } from "@/common/components/ui/button";
@@ -16,9 +16,10 @@ import {
   TabsTrigger,
 } from "@/common/components/ui/tabs";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
-import { LocalDateTime } from "@/common/components/local-time";
+import { LocalDate, LocalDateTime } from "@/common/components/local-time";
 import { formatBytes } from "@/common/lib/format/format-bytes";
 import { regionLabel } from "@/common/lib/region-label";
+import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
@@ -28,7 +29,6 @@ import {
   useSuspendSandboxes,
   useTerminateSandboxes,
   type SandboxDetail,
-  type SandboxEventRow,
   type SandboxRow,
 } from "@/features/sandbox-group-pages/hooks/use-group-pages";
 import { useSandboxGroupDetail } from "@/features/sandbox-group-pages/lib/group-detail";
@@ -36,10 +36,8 @@ import {
   formatSandboxCost,
   formatSeconds,
   isEndedSandbox,
-  LIFECYCLE_LABEL,
-  outcomeDotClass,
-  snapshotFailureKey,
   TRIGGER_LABEL,
+  timelineDayKey,
 } from "@/features/sandbox-group-pages/lib/sandbox-view";
 import {
   DetailRow,
@@ -71,6 +69,11 @@ import {
 } from "@/features/logs/lib/datastore-log-search";
 import type { LogRange } from "@/features/logs/lib/log-range";
 import { ExecutionEvent } from "./execution-event";
+import { TIMELINE_LIST, TimelineDateDivider } from "./event-row";
+import {
+  SandboxLifecycleEventRow,
+  SandboxSnapshotEventRow,
+} from "./sandbox-event-details";
 
 const TAB_LABEL = {
   events: "sandboxGroupPages.tabEvents",
@@ -142,7 +145,7 @@ export function SandboxDrawer({
     open: boolean;
     targets: SuspendTarget[];
   }>({ open: false, targets: [] });
-  // The execution events opened in Events, kept while another tab shows, as
+  // The expanded entries in Events, kept while another tab shows, as
   // Render keeps them (w1/225).
   const [openEvents, setOpenEvents] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -338,15 +341,21 @@ function EventsTab({
 }: {
   sandbox: SandboxRow;
   ownerId: string;
-  /** The execution events shown expanded, by id. */
+  /** Expanded event ids. */
   openEvents: ReadonlySet<string>;
   onToggleEvent: (id: string) => void;
   /** Opens the Logs tab on a command's run; absent without logs access. */
   onViewLogs?: (range: LogRange) => void;
 }) {
   const { t } = useTranslations();
+  const hydrated = useIsHydrated();
+  const { group } = useSandboxGroupDetail();
   const events = useSandboxEvents(sandbox.id, ownerId, sandbox.status);
-  if (events.loading) return <EventsFrame />;
+  const startedAt = sandbox.createdAt ?? sandbox.startedAt;
+  if (events.loading)
+    return (
+      <EventsFrame createdAt={sandbox.createdAt} readyAt={sandbox.startedAt} />
+    );
   if (events.error) {
     return <p className="text-sm">{t("sandboxGroupPages.loadEventsError")}</p>;
   }
@@ -359,27 +368,45 @@ function EventsTab({
   }
   return (
     <div className="space-y-3">
-      <ol className="space-y-3">
-        {events.events.map((event) =>
-          event.__typename === "SandboxExecutionEvent" ? (
-            <li key={event.id} className="flex flex-col">
-              <ExecutionEvent
-                event={event}
-                open={openEvents.has(event.id)}
-                onToggle={() => onToggleEvent(event.id)}
-                onViewLogs={onViewLogs}
-              />
-            </li>
-          ) : (
-            <li key={event.id} className="flex gap-3">
-              <span
-                aria-hidden="true"
-                className={`mt-1.5 size-2 shrink-0 rounded-full ${outcomeDotClass(event.outcome)}`}
-              />
-              <EventBody event={event} />
-            </li>
-          ),
-        )}
+      <ol className={TIMELINE_LIST}>
+        {events.events.map((event, index) => {
+          const previous = events.events[index - 1];
+          const newDay =
+            !previous ||
+            timelineDayKey(previous.timestamp, hydrated) !==
+              timelineDayKey(event.timestamp, hydrated);
+          const row = {
+            startedAt,
+            open: openEvents.has(event.id),
+            onToggle: () => onToggleEvent(event.id),
+          };
+          return (
+            <Fragment key={event.id}>
+              {newDay && (
+                <TimelineDateDivider>
+                  <LocalDate value={event.timestamp} />
+                </TimelineDateDivider>
+              )}
+              {event.__typename === "SandboxExecutionEvent" && (
+                <ExecutionEvent
+                  {...row}
+                  event={event}
+                  onViewLogs={onViewLogs}
+                />
+              )}
+              {event.__typename === "SandboxLifecycleEvent" && (
+                <SandboxLifecycleEventRow {...row} event={event} />
+              )}
+              {event.__typename === "SandboxSnapshotEvent" && (
+                <SandboxSnapshotEventRow
+                  {...row}
+                  event={event}
+                  groupId={group.id}
+                />
+              )}
+            </Fragment>
+          );
+        })}
       </ol>
       {events.hasMore ? (
         <Button
@@ -398,59 +425,6 @@ function EventsTab({
       ) : null}
     </div>
   );
-}
-
-/** A lifecycle or snapshot event's lines; an execution's are ExecutionEvent. */
-function EventBody({ event }: { event: SandboxEventRow }) {
-  const { t } = useTranslations();
-  const { group } = useSandboxGroupDetail();
-  const time = (
-    <span className="text-muted-foreground text-xs">
-      <LocalDateTime value={event.timestamp} />
-    </span>
-  );
-  if (event.__typename === "SandboxLifecycleEvent") {
-    const label = LIFECYCLE_LABEL[event.lifecycleType];
-    const trigger = event.trigger ? TRIGGER_LABEL[event.trigger] : undefined;
-    return (
-      <div className="min-w-0 space-y-0.5">
-        <p className="text-sm font-medium">{label ? t(label) : event.label}</p>
-        {trigger || event.userEmail ? (
-          <p className="text-muted-foreground text-xs">
-            {[trigger ? t(trigger) : null, event.userEmail]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
-        ) : null}
-        {time}
-      </div>
-    );
-  }
-  if (event.__typename === "SandboxSnapshotEvent") {
-    return (
-      <div className="min-w-0 space-y-0.5">
-        <p className="flex items-center gap-2 text-sm font-medium">
-          {t("sandboxGroupPages.eventSnapshot")}
-          <SnapshotStatusBadge status={event.snapshot.status} />
-        </p>
-        {event.snapshot.status === "failed" ? (
-          <p className="text-muted-foreground text-xs">
-            {t(snapshotFailureKey(event.snapshot.failureCode))}
-          </p>
-        ) : null}
-        <Link
-          to="/sandbox-groups/$sandboxGroupId/snapshots"
-          params={{ sandboxGroupId: group.id }}
-          search={{ snapshot: event.snapshot.id }}
-          className="text-primary text-xs hover:underline"
-        >
-          {t("sandboxGroupPages.viewSnapshot")}
-        </Link>
-        <div>{time}</div>
-      </div>
-    );
-  }
-  return null;
 }
 
 function SnapshotsTab({ sandbox }: { sandbox: SandboxRow }) {

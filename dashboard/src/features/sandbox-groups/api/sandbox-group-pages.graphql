@@ -125,6 +125,17 @@ query SandboxEvents(
         lifecycleType
         trigger
         userEmail
+        user {
+          id
+          email
+          avatarDownload {
+            url
+          }
+        }
+        apiKeyId
+        creationSource
+        durationSeconds
+        resumed
       }
       ... on SandboxExecutionEvent {
         summary

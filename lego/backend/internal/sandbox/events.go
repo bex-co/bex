@@ -41,6 +41,7 @@ import (
 type LifecycleStore interface {
 	RecordSandboxLifecycleEvent(ctx context.Context, e store.SandboxLifecycleEvent) error
 	SandboxLifecycleEvents(ctx context.Context, workspaceID, sandboxID string) ([]store.SandboxLifecycleEvent, error)
+	SandboxLatestLifecycleEvents(ctx context.Context, workspaceID, sandboxID string) ([]store.SandboxLifecycleEvent, error)
 	SandboxStartEvents(ctx context.Context, workspaceID string, sandboxIDs []string) ([]store.SandboxLifecycleEvent, error)
 	ExpireSandboxLifecycleEvents(ctx context.Context, now time.Time) error
 }
@@ -56,15 +57,10 @@ const (
 	LifecycleErrored    = "ERRORED"
 )
 
-// phaseLifecycle is the event a lifecycle verb's phase records once
-// OpenSandbox accepts the transition (202/204). Recording SUSPENDED at 202
-// time keeps the exact caller trigger (DASHBOARD/API/CLI/SDK/IDLE_TIMEOUT)
-// without a separate BatchSandbox informer and matches RESUMING/TERMINATED;
-// with controller-pause-generation-race.patch (w3-routine/m820) and
-// freeze-first pause (w3-routine/m807), an accepted pause cannot be silently
-// swallowed back to Running.
+// phaseLifecycle is the event a lifecycle verb records when the provider
+// accepts it. Suspension and resume complete when the new phase is observed.
 var phaseLifecycle = map[Status]string{
-	StatusSuspended:  LifecycleSuspended,
+	StatusSuspended:  LifecycleSuspending,
 	StatusResuming:   LifecycleResuming,
 	StatusTerminated: LifecycleTerminated,
 }
@@ -124,23 +120,52 @@ const lifecycleEventWriteTimeout = 5 * time.Second
 // recordLifecycle records one transition of a sandbox, now. Best effort, like
 // the record writes: a failed write only leaves the event out of the timeline.
 func (s *Service) recordLifecycle(ctx context.Context, ws, sandboxID, lifecycleType, trigger string) {
-	s.writeLifecycle(ctx, store.SandboxLifecycleEvent{WorkspaceID: ws, SandboxID: sandboxID, LifecycleType: lifecycleType, Trigger: trigger, At: s.Now()})
+	s.recordLifecycleAt(ctx, ws, sandboxID, lifecycleType, trigger, s.Now())
+}
+
+func (s *Service) recordLifecycleAt(ctx context.Context, ws, sandboxID, lifecycleType, trigger string, at time.Time) {
+	if s.Lifecycle == nil {
+		return
+	}
+	e := store.SandboxLifecycleEvent{WorkspaceID: ws, SandboxID: sandboxID, LifecycleType: lifecycleType, Trigger: trigger, At: at}
+	if lifecycleType != LifecycleReady && trigger != TriggerSystem && trigger != TriggerIdleTimeout {
+		s.attributeLifecycle(ctx, &e)
+	}
+	s.writeLifecycle(ctx, e)
 }
 
 // recordCreated records a created sandbox's created event, with who started
 // it, and its ready event when it already runs. A create that answers before
 // its sandbox runs records ready when it settles (settleCreated).
 func (s *Service) recordCreated(ctx context.Context, ws string, box Sandbox) {
+	if s.Lifecycle == nil {
+		return
+	}
 	created := store.SandboxLifecycleEvent{WorkspaceID: ws, SandboxID: box.ID, LifecycleType: LifecycleCreated, Trigger: lifecycleTrigger(ctx), At: s.Now()}
 	if box.CreatedAt != nil {
 		created.At = *box.CreatedAt
 	}
-	if identity, ok := core.IdentityFrom(ctx); ok && !identity.IsAPIKey() {
-		created.UserEmail = identity.Email
-	}
+	s.attributeLifecycle(ctx, &created)
 	s.writeLifecycle(ctx, created)
 	if box.Status == StatusRunning {
 		s.recordLifecycle(ctx, ws, box.ID, LifecycleReady, created.Trigger)
+	}
+}
+
+func (s *Service) attributeLifecycle(ctx context.Context, e *store.SandboxLifecycleEvent) {
+	identity, ok := core.IdentityFrom(ctx)
+	if !ok {
+		return
+	}
+	if !identity.IsAPIKey() {
+		e.ActorSubject = identity.Subject
+		if e.LifecycleType == LifecycleCreated {
+			e.UserEmail = identity.Email
+		}
+		return
+	}
+	if creator, isKey, _ := s.KeyCreator(ctx); isKey {
+		e.ActorSubject, e.APIKeyID = creator, identity.KeyClientID()
 	}
 }
 
@@ -149,11 +174,73 @@ func (s *Service) writeLifecycle(ctx context.Context, e store.SandboxLifecycleEv
 		return
 	}
 	e.At = e.At.UTC()
-	e.ID = ids.Derive(ids.Event, e.SandboxID, e.LifecycleType, strconv.FormatInt(e.At.UnixNano(), 10))
+	if e.ID == "" {
+		e.ID = ids.Derive(ids.Event, e.SandboxID, e.LifecycleType, strconv.FormatInt(e.At.UnixNano(), 10))
+	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lifecycleEventWriteTimeout)
 	defer cancel()
 	if err := s.Lifecycle.RecordSandboxLifecycleEvent(writeCtx, e); err != nil {
 		log.Printf("sandbox: record %s event of %s: %v", e.LifecycleType, e.SandboxID, err)
+	}
+}
+
+// completionPhase matches a settled provider status with the request that
+// starts it. The marks are written before each provider verb.
+func completionPhase(raw osSandbox) (requested, completed string, mark *time.Time) {
+	switch mapOpenSandboxStatus(raw.Status.State) {
+	case StatusRunning:
+		return LifecycleResuming, LifecycleReady, metadataTime(raw.Metadata[metadataResumedAt])
+	case StatusSuspended:
+		return LifecycleSuspending, LifecycleSuspended, metadataTime(raw.Metadata[metadataSuspendedAt])
+	default:
+		return "", "", nil
+	}
+}
+
+// settleLifecycle records the first observation across API replicas. The
+// pinned BatchSandbox provider returns creation time as lastTransitionAt,
+// so the event records when bex first saw completion.
+func (s *Service) settleLifecycle(ctx context.Context, raw osSandbox, stored []store.SandboxLifecycleEvent) bool {
+	requested, completed, mark := completionPhase(raw)
+	if mark == nil || len(stored) == 0 || mark.Unix() < stored[0].At.Unix() {
+		return false
+	}
+	// A completed transition and the next requested one can share their
+	// timestamp. Look at all events at that instant before pairing.
+	i := slices.IndexFunc(stored, func(e store.SandboxLifecycleEvent) bool {
+		return e.At.Equal(stored[0].At) && e.LifecycleType == requested
+	})
+	if i < 0 {
+		return false
+	}
+	start := stored[i]
+	id := ids.Derive(ids.Event, start.ID, completed)
+	if slices.ContainsFunc(stored, func(e store.SandboxLifecycleEvent) bool { return e.ID == id }) {
+		return false
+	}
+	event := start
+	event.ID = id
+	event.LifecycleType = completed
+	event.TransitionStartedAt = &start.At
+	event.Resumed = requested == LifecycleResuming
+	event.At = s.Now()
+	if event.At.Before(start.At) {
+		event.At = start.At
+	}
+	s.writeLifecycle(ctx, event)
+	return true
+}
+
+func (s *Service) observeLifecycle(ctx context.Context, ws string, raw osSandbox) {
+	if s.Lifecycle == nil || !idleTracked(raw) {
+		return
+	}
+	if _, _, mark := completionPhase(raw); mark == nil {
+		return
+	}
+	stored, err := s.Lifecycle.SandboxLatestLifecycleEvents(ctx, ws, canonicalID(raw))
+	if err == nil {
+		s.settleLifecycle(ctx, raw, stored)
 	}
 }
 
@@ -180,9 +267,14 @@ type Event struct {
 	Outcome   string
 	Label     string
 	// Lifecycle events.
-	LifecycleType string
-	Trigger       string
-	UserEmail     string
+	LifecycleType   string
+	Trigger         string
+	UserEmail       string
+	User            *core.UserRef
+	APIKeyID        string
+	CreationSource  string
+	DurationSeconds *float64
+	Resumed         bool
 	// Execution and snapshot events.
 	Execution *Execution
 	Snapshot  *Snapshot
@@ -243,7 +335,7 @@ func (s *Service) ListEvents(ctx context.Context, sandboxID string, before *time
 		limit = defaultEventPage
 	}
 	limit = min(limit, maxEventPage)
-	events, err := s.lifecycleEvents(ctx, ws, box)
+	events, err := s.lifecycleEvents(ctx, ws, box, live)
 	if err != nil {
 		return EventPage{}, err
 	}
@@ -260,36 +352,104 @@ func (s *Service) ListEvents(ctx context.Context, sandboxID string, before *time
 	slices.SortFunc(events, newestEventFirst)
 	page := EventPage{HasMore: len(events) > limit}
 	page.Events = events[:min(limit, len(events))]
+	s.resolveLifecyclePeople(ctx, page.Events)
 	return page, nil
+}
+
+func (s *Service) resolveLifecyclePeople(ctx context.Context, events []Event) {
+	if !slices.ContainsFunc(events, func(e Event) bool {
+		return e.User != nil || e.UserEmail != "" || e.APIKeyID != ""
+	}) {
+		return
+	}
+	granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceMembers)
+	if err != nil || !granted {
+		for i := range events {
+			events[i].User, events[i].UserEmail, events[i].APIKeyID = nil, "", ""
+		}
+		return
+	}
+	var refs []*core.UserRef
+	for i := range events {
+		if events[i].User != nil {
+			refs = append(refs, events[i].User)
+		}
+	}
+	if len(refs) == 0 {
+		return
+	}
+	core.ResolveUserRefs(ctx, s.Emails, s.UserIDs, refs)
+	for i := range events {
+		e := &events[i]
+		if e.User != nil && (e.User.Email == "" || ids.UserStorageID(e.User.ID) == e.User.ID) {
+			e.User = nil
+		}
+	}
 }
 
 // lifecycleEvents are the sandbox's recorded transitions, with its creation
 // and its end read from the sandbox itself when no event records them (a
 // sandbox created before events were, or ended by a sweep).
-func (s *Service) lifecycleEvents(ctx context.Context, ws string, box Sandbox) ([]Event, error) {
+func (s *Service) lifecycleEvents(ctx context.Context, ws string, box Sandbox, live *osSandbox) ([]Event, error) {
 	var stored []store.SandboxLifecycleEvent
 	if s.Lifecycle != nil {
 		var err error
 		if stored, err = s.Lifecycle.SandboxLifecycleEvents(ctx, ws, box.ID); err != nil {
 			return nil, err
 		}
+		if live != nil && idleTracked(*live) && s.settleLifecycle(ctx, *live, stored) {
+			// Read the committed timestamp even if a concurrent observer won.
+			if settled, err := s.Lifecycle.SandboxLifecycleEvents(ctx, ws, box.ID); err == nil {
+				stored = settled
+			}
+		}
 	}
-	has := func(t string) bool {
-		return slices.ContainsFunc(stored, func(e store.SandboxLifecycleEvent) bool { return e.LifecycleType == t })
+	var createdAt *time.Time
+	var hasTerminated bool
+	for _, e := range stored {
+		switch e.LifecycleType {
+		case LifecycleCreated:
+			if createdAt == nil || e.At.Before(*createdAt) {
+				at := e.At
+				createdAt = &at
+			}
+		case LifecycleTerminated:
+			hasTerminated = true
+		}
 	}
-	if !has(LifecycleCreated) && box.CreatedAt != nil {
-		stored = append(stored, store.SandboxLifecycleEvent{SandboxID: box.ID, LifecycleType: LifecycleCreated, At: *box.CreatedAt})
+	if createdAt == nil && box.CreatedAt != nil {
+		createdAt = box.CreatedAt
+		stored = append(stored, store.SandboxLifecycleEvent{SandboxID: box.ID, LifecycleType: LifecycleCreated, At: *createdAt})
 	}
-	if box.Status == StatusTerminated && box.TerminatedAt != nil && !has(LifecycleTerminated) {
+	if box.Status == StatusTerminated && box.TerminatedAt != nil && !hasTerminated {
 		stored = append(stored, store.SandboxLifecycleEvent{SandboxID: box.ID, LifecycleType: LifecycleTerminated, Trigger: TriggerSystem, At: *box.TerminatedAt})
 	}
 	out := make([]Event, 0, len(stored))
 	for _, e := range stored {
 		id := cmp.Or(e.ID, ids.Derive(ids.Event, box.ID, e.LifecycleType))
-		out = append(out, Event{
+		event := Event{
 			Kind: EventKindLifecycle, ID: id, Timestamp: e.At.UTC(), Outcome: OutcomeSuccess,
 			Label: lifecycleLabels[e.LifecycleType], LifecycleType: e.LifecycleType, Trigger: e.Trigger, UserEmail: e.UserEmail,
-		})
+			APIKeyID: e.APIKeyID,
+		}
+		if e.ActorSubject != "" {
+			event.User = &core.UserRef{ID: e.ActorSubject}
+		}
+		if e.LifecycleType == LifecycleCreated {
+			event.CreationSource = box.Image
+		}
+		if e.Resumed {
+			event.Resumed, event.Label = true, "Resumed"
+		}
+		startedAt := e.TransitionStartedAt
+		if startedAt == nil && e.LifecycleType == LifecycleReady && !e.Resumed {
+			startedAt = createdAt
+		}
+		if startedAt != nil && !e.At.Before(*startedAt) {
+			seconds := e.At.Sub(*startedAt).Seconds()
+			event.DurationSeconds = &seconds
+		}
+		out = append(out, event)
 	}
 	return out, nil
 }

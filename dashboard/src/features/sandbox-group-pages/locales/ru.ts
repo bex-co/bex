@@ -669,17 +669,29 @@ const ru: Record<string, TranslationEntry> = {
     message: "Ошибка",
     description: "Lifecycle event",
   },
-  "sandboxGroupPages.eventCommand": {
-    message: "Команда ({operation})",
-    description: "An execution event that ran a command",
-  },
   "sandboxGroupPages.eventFileTransfer": {
     message: "Передача файлов ({operation})",
     description: "An execution event that moved a file",
   },
-  "sandboxGroupPages.exitCode": {
-    message: "Код выхода {code}",
-    description: "A command's exit code",
+  "sandboxGroupPages.eventSource": {
+    message: "Источник",
+    description: "Creation source in a sandbox lifecycle event",
+  },
+  "sandboxGroupPages.eventApiKey": {
+    message: "Ключ API",
+    description: "API key identifier in a sandbox lifecycle event",
+  },
+  "sandboxGroupPages.eventSnapshotId": {
+    message: "ID снимка",
+    description: "Snapshot identifier in the sandbox Events drawer",
+  },
+  "sandboxGroupPages.eventResumed": {
+    message: "Возобновлён",
+    description: "Lifecycle event: a resumed sandbox is running",
+  },
+  "sandboxGroupPages.eventRan": {
+    message: "Выполнена команда",
+    description: "Event label followed by the command it ran",
   },
   "sandboxGroupPages.eventSnapshot": {
     message: "Снимок",

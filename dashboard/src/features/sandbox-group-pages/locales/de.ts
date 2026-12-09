@@ -584,17 +584,29 @@ const de: Record<string, TranslationEntry> = {
     message: "Fehler",
     description: "Lifecycle event",
   },
-  "sandboxGroupPages.eventCommand": {
-    message: "Befehl ({operation})",
-    description: "An execution event that ran a command",
-  },
   "sandboxGroupPages.eventFileTransfer": {
     message: "Dateiübertragung ({operation})",
     description: "An execution event that moved a file",
   },
-  "sandboxGroupPages.exitCode": {
-    message: "Exit-Code {code}",
-    description: "A command's exit code",
+  "sandboxGroupPages.eventSource": {
+    message: "Quelle",
+    description: "Creation source in a sandbox lifecycle event",
+  },
+  "sandboxGroupPages.eventApiKey": {
+    message: "API-Schlüssel",
+    description: "API key identifier in a sandbox lifecycle event",
+  },
+  "sandboxGroupPages.eventSnapshotId": {
+    message: "Snapshot-ID",
+    description: "Snapshot identifier in the sandbox Events drawer",
+  },
+  "sandboxGroupPages.eventResumed": {
+    message: "Fortgesetzt",
+    description: "Lifecycle event: a resumed sandbox is running",
+  },
+  "sandboxGroupPages.eventRan": {
+    message: "Ausgeführt",
+    description: "Event label followed by the command it ran",
   },
   "sandboxGroupPages.eventSnapshot": {
     message: "Snapshot",

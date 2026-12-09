@@ -260,8 +260,9 @@ type Service struct {
 	// so a workspace can pass the cap by one image.
 	Storage         StorageUsage
 	MaxStorageBytes int64
-	// UserIDs shows an execution's caller as its Render usr- id.
+	// UserIDs shows an execution or lifecycle event's caller as its public id.
 	UserIDs core.UserIDLookup
+	Emails  core.EmailLookup
 	// pendingCreates, when set, counts the creates still running after their
 	// answer (finishCreate), so a test can wait for them; nil counts nothing.
 	pendingCreates *sync.WaitGroup
@@ -2089,6 +2090,8 @@ func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Stat
 			return sandboxEndedError(box)
 		}
 	}
+	s.observeLifecycle(ctx, ws, raw)
+	phaseAt := s.Now()
 	undoAdmission := func() {}
 	if phase == StatusResuming {
 		// Generic retained sandboxes and agent-session sandboxes share this
@@ -2163,7 +2166,10 @@ func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Stat
 	raw.Status.State = string(phase)
 	s.Meter.Observe(ctx, raw)
 	if idleTracked(raw) {
-		s.recordLifecycle(ctx, ws, canonicalID(raw), phaseLifecycle[phase], lifecycleTrigger(ctx))
+		if phase == StatusTerminated {
+			phaseAt = s.Now()
+		}
+		s.recordLifecycleAt(ctx, ws, canonicalID(raw), phaseLifecycle[phase], lifecycleTrigger(ctx), phaseAt)
 	}
 	if phase == StatusTerminated {
 		s.recordEnded(ctx, ws, raw)

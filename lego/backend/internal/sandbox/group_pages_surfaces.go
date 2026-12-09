@@ -258,8 +258,13 @@ func eventObject(name string, extra graphql.Fields) *graphql.Object {
 }
 
 var sandboxLifecycleEventGQLType = eventObject("SandboxLifecycleEvent", graphql.Fields{
-	"lifecycleType": gqlutil.ReqStrField(func(e Event) any { return e.LifecycleType }),
-	"trigger":       gqlutil.OptionalStrField(func(e Event) any { return e.Trigger }),
+	"lifecycleType":   gqlutil.ReqStrField(func(e Event) any { return e.LifecycleType }),
+	"trigger":         gqlutil.OptionalStrField(func(e Event) any { return e.Trigger }),
+	"user":            gqlutil.UserRefField(func(e Event) *core.UserRef { return e.User }),
+	"apiKeyId":        gqlutil.OptionalStrField(func(e Event) any { return e.APIKeyID }),
+	"creationSource":  gqlutil.OptionalStrField(func(e Event) any { return e.CreationSource }),
+	"durationSeconds": gqlutil.FloatField(func(e Event) any { return e.DurationSeconds }),
+	"resumed":         gqlutil.ReqBoolField(func(e Event) any { return e.Resumed }),
 	// The person who started the sandbox, on its created event.
 	"userEmail": gqlutil.OptionalStrField(func(e Event) any { return e.UserEmail }),
 })

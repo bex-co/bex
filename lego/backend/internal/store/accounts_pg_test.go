@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -96,6 +97,12 @@ func TestAccountDeletionStorePG(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO oauth_revocations (subject, client_id) VALUES ('identity-a', 'agent-client')`); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.RecordSandboxLifecycleEvent(ctx, SandboxLifecycleEvent{
+		ID: "event-before-deletion", WorkspaceID: shared.ID, SandboxID: "sandbox-before-deletion",
+		LifecycleType: "RESUMING", ActorSubject: "identity-a", APIKeyID: "key-a", At: time.Now(),
+	}); err != nil {
+		t.Fatalf("seed lifecycle attribution: %v", err)
+	}
 	deletion, err := st.BeginAccountDeletion(ctx, "identity-a", "a@example.com", machineSubjects)
 	if err != nil {
 		t.Fatalf("begin: %v", err)
@@ -165,6 +172,10 @@ func TestAccountDeletionStorePG(t *testing.T) {
 	}
 	if revocationSubject != deletion.DeletedMarker {
 		t.Fatalf("OAuth revocation subject=%q want deleted marker", revocationSubject)
+	}
+	events, err := st.SandboxLatestLifecycleEvents(ctx, shared.ID, "sandbox-before-deletion")
+	if err != nil || len(events) != 1 || events[0].ActorSubject != "" || events[0].APIKeyID != "" {
+		t.Fatalf("lifecycle events = %+v, %v, want one anonymized event", events, err)
 	}
 
 	if err := st.FailAccountDeletion(ctx, "identity-a", strings.Repeat("x", 700)); err != nil {
@@ -333,6 +344,7 @@ var accountDeletionDispositions = map[string]string{
 	"organization_invites.invited_by":              "anonymize: CleanupAccountSubject replaces inviter provenance",
 	"tenants.billing_email":                        "anonymize: cleanupAccountEmail replaces matching account addresses; alternate workspace-owned financial contacts remain",
 	"sandbox_lifecycle_events.user_email":          "anonymize: cleanupAccountEmail replaces the person a sandbox's created event names (w1/m658)",
+	"sandbox_lifecycle_events.actor_subject":       "anonymize: CleanupAccountSubject clears the lifecycle actor and their API key identifier",
 	"tenants.owner_identity_id":                    "anonymize: RemoveAccountMember clears the owner binding on surviving workspaces; other workspaces are deleted",
 	"webhook_delivery_attempts.requested_by":       "anonymize: CleanupAccountSubject replaces manual replay provenance; trigger permits only the recorded deleted marker with all other evidence unchanged",
 	"webhook_endpoints.created_by":                 "anonymize: CleanupAccountSubject replaces creator on surviving workspace resources",

@@ -7043,12 +7043,17 @@ export type SandboxImageSource = {
 
 export type SandboxLifecycleEvent = SandboxEvent & {
   __typename: 'SandboxLifecycleEvent';
+  apiKeyId: Maybe<Scalars['String']['output']>;
+  creationSource: Maybe<Scalars['String']['output']>;
+  durationSeconds: Maybe<Scalars['Float']['output']>;
   id: Scalars['String']['output'];
   label: Scalars['String']['output'];
   lifecycleType: Scalars['String']['output'];
   outcome: Scalars['String']['output'];
+  resumed: Scalars['Boolean']['output'];
   timestamp: Scalars['String']['output'];
   trigger: Maybe<Scalars['String']['output']>;
+  user: Maybe<EventUser>;
   userEmail: Maybe<Scalars['String']['output']>;
 };
 

@@ -58,11 +58,7 @@ import {
 } from "@/features/sandbox-group-pages/lib/starter-code";
 
 type BadgeVariant =
-  | "default"
-  | "secondary"
-  | "destructive"
-  | "outline"
-  | "success";
+  "default" | "secondary" | "destructive" | "outline" | "success";
 
 const SANDBOX_VARIANT: Record<string, BadgeVariant> = {
   running: "success",
@@ -175,17 +171,34 @@ export function BuildStatusBadge({
 }
 
 /** An id in monospace with its copy button. */
-export function IdWithCopy({ id, label }: { id: string; label: string }) {
+export function IdWithCopy({
+  id,
+  label,
+  revealOnCard = false,
+}: {
+  id: string;
+  label: string;
+  revealOnCard?: boolean;
+}) {
   const { t } = useTranslations();
+  const copy = (
+    <CopyButton
+      value={id}
+      label={label}
+      successText={t("sandboxGroupPages.copied")}
+      errorText={t("sandboxGroupPages.copyError")}
+    />
+  );
   return (
     <span className="inline-flex min-w-0 items-center gap-1 font-mono text-xs">
       <span className="truncate">{id}</span>
-      <CopyButton
-        value={id}
-        label={label}
-        successText={t("sandboxGroupPages.copied")}
-        errorText={t("sandboxGroupPages.copyError")}
-      />
+      {revealOnCard ? (
+        <span className="inline-flex shrink-0 group-hover/event-card:opacity-100 group-focus-within/event-card:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0">
+          {copy}
+        </span>
+      ) : (
+        copy
+      )}
     </span>
   );
 }

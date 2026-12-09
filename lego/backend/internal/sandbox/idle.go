@@ -285,6 +285,9 @@ func (s *Service) ensureRunning(ctx context.Context, key, ws string, raw osSandb
 		switch mapOpenSandboxStatus(raw.Status.State) {
 		case StatusRunning:
 			if claimed == nil {
+				if resumed {
+					s.observeLifecycle(ctx, ws, raw)
+				}
 				return raw, nil
 			}
 			if now.Sub(*claimed) >= suspendClaimGrace {
@@ -368,6 +371,8 @@ func (s *Service) resumeForActivity(ctx context.Context, key, ws string, raw osS
 	if err != nil {
 		return err
 	}
+	s.observeLifecycle(ctx, ws, raw)
+	phaseAt := s.Now()
 	if err := s.beforeResume(ctx, key, raw, groupID); err != nil {
 		undoAdmission()
 		return err
@@ -376,7 +381,7 @@ func (s *Service) resumeForActivity(ctx context.Context, key, ws string, raw osS
 	case err == nil:
 		// The runtime timeout restarts at the resume, as on Render.
 		s.afterResume(ctx, key, raw)
-		s.recordLifecycle(ctx, ws, canonicalID(raw), LifecycleResuming, TriggerConnection)
+		s.recordLifecycleAt(ctx, ws, canonicalID(raw), LifecycleResuming, TriggerConnection, phaseAt)
 	case errors.Is(err, errOpenSandboxConflict):
 		// Another request or replica is resuming it and renews the expiry.
 	case errors.Is(err, errOpenSandboxNotFound):
@@ -485,6 +490,13 @@ func (w *IdleSuspender) sweepWorkspace(ctx context.Context, key store.SandboxTen
 		live = append(live, raw.ID)
 		if w.suspendIfIdle(ctx, key, raw) {
 			suspended++
+			continue
+		}
+		// Observe newly accepted requests while a sandbox has no foreground
+		// reads. Older transitions are observed when the sandbox is opened or
+		// changes state again, without scanning their history on every pass.
+		if _, _, mark := completionPhase(raw); mark != nil && s.Now().Sub(*mark) <= 2*IdleSweepInterval && validOwnedSandbox(raw, key.WorkspaceID) {
+			s.observeLifecycle(ctx, key.WorkspaceID, raw)
 		}
 	}
 	// Only after a complete list: rows of sandboxes that are gone.
@@ -553,6 +565,8 @@ func (w *IdleSuspender) suspendIfIdle(ctx context.Context, key store.SandboxTena
 		s.clearSuspendClaim(ctx, key.WorkspaceID, raw.ID)
 		return false
 	}
+	s.observeLifecycle(ctx, key.WorkspaceID, raw)
+	phaseAt := s.Now()
 	if err := s.beforeSuspend(ctx, key.APIKey, raw); err != nil {
 		s.clearSuspendClaim(ctx, key.WorkspaceID, raw.ID)
 		log.Printf("sandbox idle: suspend workspace=%s sandbox=%s: %v", key.WorkspaceID, raw.ID, err)
@@ -568,7 +582,7 @@ func (w *IdleSuspender) suspendIfIdle(ctx context.Context, key store.SandboxTena
 		return false
 	}
 	s.afterSuspend(ctx, raw)
-	s.recordLifecycle(ctx, key.WorkspaceID, canonicalID(raw), LifecycleSuspended, TriggerIdleTimeout)
+	s.recordLifecycleAt(ctx, key.WorkspaceID, canonicalID(raw), LifecycleSuspending, TriggerIdleTimeout, phaseAt)
 	// A suspended sandbox holds no concurrency slot.
 	s.clearSlotLease(ctx, key.WorkspaceID, canonicalID(raw))
 	// Close the running interval now: compute stops accruing at the moment

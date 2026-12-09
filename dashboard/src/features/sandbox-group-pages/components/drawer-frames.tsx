@@ -5,7 +5,9 @@ import {
 } from "@/common/components/reserved-skeleton";
 import { SheetHeader } from "@/common/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs";
+import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { timelineDayKey } from "@/features/sandbox-group-pages/lib/sandbox-view";
 import type { en } from "@/i18n";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
 import {
@@ -16,6 +18,13 @@ import type {
   ImageDrawerTab,
   SandboxDrawerTab,
 } from "@/features/sandbox-group-pages/lib/drawer-tabs";
+import {
+  TIMELINE_LIST,
+  TIMELINE_ROW,
+  TIMELINE_SUMMARY,
+  TIMELINE_TIME,
+  TimelineDateDivider,
+} from "./event-row";
 
 type MessageKey = keyof typeof en;
 
@@ -145,38 +154,61 @@ export function DetailRowsFrame({ rows }: { rows: readonly DetailRowFrame[] }) {
  * The Events tab while the events load: the two lifecycle events every
  * started sandbox has (Ready, then Created), each as the ready row lays out.
  */
-export function EventsFrame() {
+export function EventsFrame({
+  createdAt,
+  readyAt,
+}: {
+  createdAt?: string | null;
+  readyAt?: string | null;
+}) {
   const { t } = useTranslations();
-  const rows: MessageKey[] = [
-    "sandboxGroupPages.eventReady",
-    "sandboxGroupPages.eventCreated",
-  ];
+  const hydrated = useIsHydrated();
+  const separateDays =
+    createdAt &&
+    readyAt &&
+    timelineDayKey(createdAt, hydrated) !== timelineDayKey(readyAt, hydrated);
   return (
     <div className="space-y-3" data-skeleton-region="events-list">
       <LoadingStatus label="sandboxGroupPages.loadingEvents" />
-      <ol className="space-y-3" aria-hidden="true">
-        {rows.map((label) => (
-          <li key={label} className="flex gap-3">
-            <span className="bg-accent mt-1.5 size-2 shrink-0 rounded-full" />
-            <div className="min-w-0 space-y-0.5">
-              <p className="relative w-fit text-sm font-medium">
-                <ReservedText>{t(label)}</ReservedText>
-              </p>
-              <p className="text-muted-foreground relative w-fit text-xs">
-                <ReservedText>
-                  {t("sandboxGroupPages.triggerDashboard")}
-                </ReservedText>
-              </p>
-              <span className="text-muted-foreground relative text-xs">
-                <ReservedText>
-                  {t("sandboxGroupPages.loadingEvents")}
-                </ReservedText>
-              </span>
-            </div>
-          </li>
-        ))}
+      <ol className={TIMELINE_LIST} aria-hidden="true">
+        <EventDateFrame text={t("sandboxGroupPages.detailCreated")} />
+        {(readyAt || !createdAt) && (
+          <EventRowFrame label={t("sandboxGroupPages.eventReady")} />
+        )}
+        {separateDays && (
+          <EventDateFrame text={t("sandboxGroupPages.detailCreated")} />
+        )}
+        <EventRowFrame label={t("sandboxGroupPages.eventCreated")} />
       </ol>
     </div>
+  );
+}
+
+function EventDateFrame({ text }: { text: string }) {
+  return (
+    <TimelineDateDivider>
+      <span className="relative">
+        <ReservedText>{text}</ReservedText>
+      </span>
+    </TimelineDateDivider>
+  );
+}
+
+function EventRowFrame({ label }: { label: string }) {
+  return (
+    <li className={TIMELINE_ROW}>
+      <div className={TIMELINE_SUMMARY}>
+        <span className="bg-accent size-2 shrink-0 rounded-full" />
+        <span className="relative font-medium">
+          <ReservedText>{label}</ReservedText>
+        </span>
+      </div>
+      <span className={TIMELINE_TIME}>
+        <span className="relative">
+          <ReservedText>00:00:00</ReservedText>
+        </span>
+      </span>
+    </li>
   );
 }
 

@@ -255,7 +255,7 @@ func TestSandboxEventsMergeKindsNewestFirstAndPageBackwards(t *testing.T) {
 
 	const doc = `query($id: String!, $before: String, $beforeId: String, $limit: Int) {
   sandboxEvents(sandboxId: $id, before: $before, beforeId: $beforeId, limit: $limit) { hasMore events { __typename id timestamp outcome
-    ... on SandboxLifecycleEvent { lifecycleType trigger userEmail }
+    ... on SandboxLifecycleEvent { lifecycleType trigger userEmail durationSeconds resumed }
     ... on SandboxExecutionEvent { executionId exitCode } } } }`
 	read := func(vars map[string]any) ([]map[string]any, bool) {
 		data := f.mustQuery(t, doc, vars)
@@ -286,6 +286,9 @@ func TestSandboxEventsMergeKindsNewestFirstAndPageBackwards(t *testing.T) {
 	for _, e := range all {
 		if e["lifecycleType"] == "CREATED" && (e["trigger"] != TriggerDashboard || e["userEmail"] != "ada@example.com") {
 			t.Errorf("the created event reads %v, want the dashboard and the person who started it", e)
+		}
+		if e["lifecycleType"] == "READY" && (e["durationSeconds"] != float64(0) || e["resumed"] != false) {
+			t.Errorf("the initial ready event reads %v, want a zero-second start", e)
 		}
 	}
 

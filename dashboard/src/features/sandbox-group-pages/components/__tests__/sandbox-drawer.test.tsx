@@ -182,6 +182,16 @@ const EVENTS = [
     lifecycleType: "CREATED",
     trigger: "CLI",
     userEmail: "ada@example.com",
+    user: {
+      __typename: "EventUser",
+      id: "usr-00000000000000000001",
+      email: "ada@example.com",
+      avatarDownload: null,
+    },
+    apiKeyId: "example-key",
+    creationSource: "example-image",
+    durationSeconds: null,
+    resumed: false,
   },
 ];
 
@@ -261,18 +271,66 @@ describe("SandboxDrawer (w1/m658)", () => {
     renderDrawer();
     const items = within(screen.getByRole("dialog")).getAllByRole("listitem");
     expect(items.map((li) => li.textContent)).toEqual([
-      expect.stringContaining("Exit code 1"),
-      expect.stringContaining("This capture timed out."),
-      expect.stringContaining("CLI · ada@example.com"),
+      expect.stringContaining("00:02:00"),
+      expect.stringContaining("00:01:00"),
+      expect.stringContaining("00:00:00"),
     ]);
-    expect(screen.getByRole("link", { name: "View snapshot" })).toHaveAttribute(
+    expect(
+      within(items[0]).getByRole("button", { name: "Ran false" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    const snapshot = within(items[1]).getByRole("button", { name: /Snapshot/ });
+    const created = within(items[2]).getByRole("button", { name: "Created" });
+    expect(screen.queryByRole("link", { name: "View snapshot" })).toBeNull();
+    snapshot.focus();
+    await userEvent.keyboard("{Enter}");
+    const snapshotCard = screen.getByRole("region", { name: /Snapshot/ });
+    expect(within(snapshotCard).getByRole("alert")).toHaveTextContent(
+      "This capture timed out.",
+    );
+    expect(
+      within(snapshotCard).getByRole("link", { name: "View snapshot" }),
+    ).toHaveAttribute(
       "href",
       expect.stringContaining("snapshot=snp-0000000000000000000t"),
+    );
+    expect(
+      within(snapshotCard).getByRole("button", { name: "Copy snapshot ID" }),
+    ).toBeInTheDocument();
+    await userEvent.click(created);
+    const creationCard = screen.getByRole("region", { name: "Created" });
+    expect(creationCard).toHaveTextContent(
+      /Source.*example-image.*Trigger.*CLI.*User.*ada@example.com.*API key.*example-key/,
     );
     await userEvent.click(
       screen.getByRole("button", { name: "Load earlier events" }),
     );
     expect(state.events.loadEarlier).toHaveBeenCalled();
+  });
+
+  it("groups the earlier events by day and shows the exact time on keyboard focus", async () => {
+    const resumed = {
+      ...LIFECYCLE("evt-resumed", "READY"),
+      timestamp: "2026-11-27T11:15:00Z",
+      durationSeconds: 4,
+      resumed: true,
+    };
+    state.events.events = [resumed, ...EVENTS];
+    renderDrawer();
+    const panel = screen.getByRole("tabpanel");
+    expect(within(panel).getAllByRole("listitem")).toHaveLength(4);
+    expect(panel.querySelectorAll('li[role="presentation"]')).toHaveLength(2);
+    const user = userEvent.setup();
+    const toggle = within(panel).getByRole("button", { name: "Resumed" });
+    toggle.focus();
+    await user.tab();
+    expect(within(panel).getByText("25:15:00")).toHaveFocus();
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /November 27, 2026/,
+    );
+    await user.click(toggle);
+    expect(
+      within(panel).getByRole("region", { name: "Resumed" }),
+    ).toHaveTextContent(/Duration.*4s/);
   });
 
   it("puts the tab in the URL", async () => {
@@ -444,6 +502,11 @@ const LIFECYCLE = (id: string, type: string) => ({
   lifecycleType: type,
   trigger: "DASHBOARD",
   userEmail: "ada@example.com",
+  user: null,
+  apiKeyId: null,
+  creationSource: null,
+  durationSeconds: null,
+  resumed: false,
 });
 
 // t009's production walk: each of these said "Loading" on one line, and the
@@ -638,6 +701,7 @@ describe("SandboxDrawer's execution events (w1/225)", () => {
     executionId: "exe-11",
     executionType: "files",
     operation: "upload",
+    summary: "app.tar",
     fullCommand: "/home/render/app.tar",
     exitCode: null,
   };
@@ -675,12 +739,12 @@ describe("SandboxDrawer's execution events (w1/225)", () => {
 
   it("opens a command into its Full command, exit code, duration and execution id, and closes it again", async () => {
     render(drawer("events"));
-    const toggle = row(/^npm test -- --coverage/);
+    const toggle = row(/^Ran npm test/);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("region")).toBeNull();
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    const region = screen.getByRole("region", { name: /^npm test/ });
+    const region = screen.getByRole("region", { name: /^Ran npm test/ });
     expect(toggle).toHaveAttribute("aria-controls", region.id);
     expect(eventCard(region)).toEqual({
       title: "Full command",
@@ -704,7 +768,7 @@ describe("SandboxDrawer's execution events (w1/225)", () => {
 
   it("opens a file transfer into its Path, with no exit code and no View in logs", async () => {
     render(drawer("events"));
-    await userEvent.click(row(/^\/home\/render\/app\.tar/));
+    await userEvent.click(row(/^File transfer.*app\.tar/));
     const region = screen.getByRole("region");
     expect(eventCard(region)).toEqual({
       title: "Path",
@@ -719,6 +783,25 @@ describe("SandboxDrawer's execution events (w1/225)", () => {
     ).toBeNull();
   });
 
+  it("highlights Bash as text and copies the exact command", async () => {
+    const text = "printf '%s' '<img src=x>' | head -n 1";
+    state.events.events = [
+      { ...command, summary: "printf", fullCommand: text },
+    ];
+    render(drawer("events"));
+    const user = userEvent.setup();
+    await user.click(row(/^Ran printf/));
+    const card = screen.getByRole("region", { name: /^Ran printf/ });
+    const token = await within(card).findByText("'<img src=x>'");
+    expect(token).toHaveClass("text-emerald-700");
+    expect(card.querySelector("pre code")?.textContent).toBe(text);
+    expect(card.querySelector("pre img")).toBeNull();
+    await user.click(
+      within(card).getByRole("button", { name: "Copy full command" }),
+    );
+    await expect(navigator.clipboard.readText()).resolves.toBe(text);
+  });
+
   it("leaves an execution with no full command closed, as Render has nothing to open", () => {
     render(drawer("events"));
     const items = within(screen.getByRole("tabpanel")).getAllByRole("listitem");
@@ -729,7 +812,7 @@ describe("SandboxDrawer's execution events (w1/225)", () => {
   it("names View in logs in a tooltip, and opens the command's run", async () => {
     const onView = vi.fn();
     render(drawer("events", { logs: { ...NO_LOGS, onView } }));
-    await userEvent.click(row(/^npm test -- --coverage/));
+    await userEvent.click(row(/^Ran npm test/));
     const view = screen.getByRole("button", { name: "View in logs" });
     await userEvent.hover(view);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
@@ -747,14 +830,11 @@ describe("SandboxDrawer's execution events (w1/225)", () => {
 
   it("keeps an opened event open while another tab shows", async () => {
     const { rerender } = render(drawer("events"));
-    await userEvent.click(row(/^npm test -- --coverage/));
+    await userEvent.click(row(/^Ran npm test/));
     rerender(drawer("details"));
     expect(screen.queryByRole("region")).toBeNull();
     rerender(drawer("events"));
-    expect(row(/^npm test -- --coverage/)).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
+    expect(row(/^Ran npm test/)).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("region")).toBeInTheDocument();
   });
 
@@ -774,7 +854,7 @@ describe("SandboxDrawer's execution events (w1/225)", () => {
     });
     try {
       render(drawer("events"));
-      await userEvent.click(row(/^npm test -- --coverage/));
+      await userEvent.click(row(/^Ran npm test/));
       const region = screen.getByRole("region");
       const code = region.querySelector("pre")!;
       expect(code).toHaveClass("max-h-[7.5rem]");
@@ -813,8 +893,14 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
     expect(within(dialog).getByRole("status")).toHaveTextContent(
       "Loading events",
     );
-    const loading = rowFrames(dialog.querySelector("ol")!);
-    expect(loading).toHaveLength(2);
+    const timelineLayout = () =>
+      [...dialog.querySelector("ol")!.children].map((row) => ({
+        row: row.className,
+        summaryHeight: row.firstElementChild?.classList.contains("min-h-9"),
+        timeColumns: row.children[1]?.classList.contains("tabular-nums"),
+      }));
+    const loading = timelineLayout();
+    expect(loading).toHaveLength(3);
 
     state.events = {
       events: [LIFECYCLE("evt-2", "READY"), LIFECYCLE("evt-1", "CREATED")],
@@ -826,7 +912,7 @@ describe("SandboxDrawer's loading frames (w1/m658 t009)", () => {
     };
     rerender(drawer("events"));
     expect(within(dialog).queryByRole("status")).toBeNull();
-    expect(rowFrames(dialog.querySelector("ol")!)).toEqual(loading);
+    expect(timelineLayout()).toEqual(loading);
   });
 
   it("holds a snapshot row while the sandbox's snapshots load", () => {

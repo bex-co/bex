@@ -1,4 +1,10 @@
-import { useId, useLayoutEffect, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { ChevronDown, ChevronUp, ScrollText } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -7,15 +13,16 @@ import {
   TooltipTrigger,
 } from "@/common/components/ui/tooltip";
 import { CopyButton } from "@/common/components/copy-button";
-import { LocalDateTime } from "@/common/components/local-time";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatDuration } from "@/common/lib/format/format-duration";
 import { cn } from "@/common/lib/utils/utils";
 import type { SandboxEventRow } from "@/features/sandbox-group-pages/hooks/use-group-pages";
 import { executionLogRange } from "@/features/sandbox-group-pages/lib/sandbox-logs";
-import { outcomeDotClass } from "@/features/sandbox-group-pages/lib/sandbox-view";
 import type { LogRange } from "@/features/logs/lib/log-range";
 import { IdWithCopy } from "./parts";
+import { TimelineEventRow } from "./event-row";
+
+const BashCommand = lazy(() => import("./bash-command"));
 
 type ExecutionEventRow = Extract<
   SandboxEventRow,
@@ -30,99 +37,51 @@ type ExecutionEventRow = Extract<
  */
 export function ExecutionEvent({
   event,
+  startedAt,
   open,
   onToggle,
   onViewLogs,
 }: {
   event: ExecutionEventRow;
+  startedAt: string | null;
   open: boolean;
   onToggle: () => void;
-  /** Opens the Logs tab on a command's run; absent without logs access. */
   onViewLogs?: (range: LogRange) => void;
 }) {
   const { t } = useTranslations();
-  const id = useId();
-  const panelId = `${id}-panel`;
   const text = event.fullCommand ?? "";
-  const expandable = text !== "";
-  const summary = (
-    <>
-      <span aria-hidden="true" className="relative mt-1.5 size-2 shrink-0">
-        <span
-          className={cn(
-            "absolute inset-0 rounded-full",
-            outcomeDotClass(event.outcome),
-            expandable &&
-              "group-hover/row:invisible group-focus-visible/row:invisible",
-          )}
-        />
-        {expandable ? (
-          <ChevronDown
-            className={cn(
-              "text-muted-foreground absolute -inset-1 hidden size-4 group-hover/row:block group-focus-visible/row:block",
-              !open && "-rotate-90",
-            )}
-          />
-        ) : null}
-      </span>
-      <span className="block min-w-0 space-y-0.5">
-        <span
-          className="block truncate font-mono text-sm"
-          title={event.fullCommand ?? undefined}
-        >
-          {event.fullCommand || event.summary}
-        </span>
-        <span className="text-muted-foreground block text-xs">
-          {event.executionType === "files"
-            ? t("sandboxGroupPages.eventFileTransfer", {
-                operation: event.operation,
-              })
-            : t("sandboxGroupPages.eventCommand", {
-                operation: event.operation,
-              })}
-          {event.exitCode != null
-            ? ` · ${t("sandboxGroupPages.exitCode", { code: event.exitCode })}`
-            : ""}
-        </span>
-        {/* Inline in a line of the row's own type, as a lifecycle event's
-            time is, so the row has the Events frame's height. */}
-        <span className="block">
-          <span className="text-muted-foreground text-xs">
-            <LocalDateTime value={event.timestamp} />
-          </span>
-        </span>
-      </span>
-    </>
-  );
-  if (!expandable) {
-    return <div className="flex gap-3">{summary}</div>;
-  }
   return (
-    <>
-      {/* The negative margin lets the hover fill reach past the row without
-          moving it; the list item is a flex column, so it does not collapse
-          through the list. */}
-      <button
-        type="button"
-        id={id}
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
-        onClick={onToggle}
-        className="group/row hover:bg-muted/60 focus-visible:ring-ring -m-1 flex min-w-0 gap-3 rounded-md p-1 text-left focus-visible:ring-2 focus-visible:outline-none"
+    <TimelineEventRow
+      event={event}
+      startedAt={startedAt}
+      open={open}
+      onToggle={onToggle}
+      renderDetails={
+        text
+          ? () => (
+              <ExecutionCard
+                event={event}
+                text={text}
+                onViewLogs={onViewLogs}
+              />
+            )
+          : undefined
+      }
+    >
+      <span className="shrink-0 font-medium">
+        {event.executionType === "files"
+          ? t("sandboxGroupPages.eventFileTransfer", {
+              operation: event.operation,
+            })
+          : t("sandboxGroupPages.eventRan")}
+      </span>{" "}
+      <code
+        className="bg-muted min-w-0 truncate rounded px-1 text-xs"
+        title={event.fullCommand ?? undefined}
       >
-        {summary}
-      </button>
-      {open ? (
-        <div
-          id={panelId}
-          role="region"
-          aria-labelledby={id}
-          className="pt-2 pl-5"
-        >
-          <ExecutionCard event={event} text={text} onViewLogs={onViewLogs} />
-        </div>
-      ) : null}
-    </>
+        {event.summary || text}
+      </code>
+    </TimelineEventRow>
   );
 }
 
@@ -174,12 +133,13 @@ function ExecutionCard({
         <IdWithCopy
           id={event.executionId}
           label={t("sandboxGroupPages.copyExecutionId")}
+          revealOnCard
         />
       ),
     },
   ];
   return (
-    <div className="flex min-w-0 flex-col overflow-hidden rounded-md border">
+    <div className="group/event-card flex min-w-0 flex-col overflow-hidden rounded-md border">
       <EventCodeBlock
         title={
           command
@@ -192,6 +152,7 @@ function ExecutionCard({
             : t("sandboxGroupPages.copyPath")
         }
         text={text}
+        highlight={command}
         onViewLogs={
           command && onViewLogs
             ? () => onViewLogs(executionLogRange(event))
@@ -222,11 +183,13 @@ function EventCodeBlock({
   title,
   copyLabel,
   text,
+  highlight,
   onViewLogs,
 }: {
   title: string;
   copyLabel: string;
   text: string;
+  highlight: boolean;
   onViewLogs?: () => void;
 }) {
   const { t } = useTranslations();
@@ -273,7 +236,15 @@ function EventCodeBlock({
             !expanded && "max-h-[7.5rem] overflow-hidden",
           )}
         >
-          <code>{text}</code>
+          <code>
+            {highlight ? (
+              <Suspense fallback={text}>
+                <BashCommand text={text} />
+              </Suspense>
+            ) : (
+              text
+            )}
+          </code>
         </pre>
         {overflowing && !expanded ? (
           <div

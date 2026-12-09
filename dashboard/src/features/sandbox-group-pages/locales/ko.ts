@@ -540,17 +540,29 @@ const ko: Record<string, TranslationEntry> = {
     message: "오류 발생",
     description: "Lifecycle event",
   },
-  "sandboxGroupPages.eventCommand": {
-    message: "명령 ({operation})",
-    description: "An execution event that ran a command",
-  },
   "sandboxGroupPages.eventFileTransfer": {
     message: "파일 전송 ({operation})",
     description: "An execution event that moved a file",
   },
-  "sandboxGroupPages.exitCode": {
-    message: "종료 코드 {code}",
-    description: "A command's exit code",
+  "sandboxGroupPages.eventSource": {
+    message: "소스",
+    description: "Creation source in a sandbox lifecycle event",
+  },
+  "sandboxGroupPages.eventApiKey": {
+    message: "API 키",
+    description: "API key identifier in a sandbox lifecycle event",
+  },
+  "sandboxGroupPages.eventSnapshotId": {
+    message: "스냅샷 ID",
+    description: "Snapshot identifier in the sandbox Events drawer",
+  },
+  "sandboxGroupPages.eventResumed": {
+    message: "재개됨",
+    description: "Lifecycle event: a resumed sandbox is running",
+  },
+  "sandboxGroupPages.eventRan": {
+    message: "실행",
+    description: "Event label followed by the command it ran",
   },
   "sandboxGroupPages.eventSnapshot": {
     message: "스냅샷",
