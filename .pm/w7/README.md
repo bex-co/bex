@@ -16,7 +16,7 @@ Develop against `.pm/w7/dev-7/`, this worker's own isolated stack on the shared 
 ## Milestones
 
 - [x] **m881** — [Deliver Managed OIDC credentials to Docker builds](done/m881/README.md) — **DONE 2026-12-09**. Pinned BuildKit and the disposable MinIO STS fixture verified the five secret IDs, and legacy paths survived refresh, Restart and rollback.
-- [ ] **m882** — [Manage personal API keys across workspaces](m882/README.md) (8 tasks) ← promoted from [w6/247](../w6/done/247.md) and [w6/248](../w6/done/248.md), 2026-12-09.
+- [x] **m882** — [Manage personal API keys across workspaces](done/m882/README.md) — **DONE 2026-12-09**. In dev-7, the account inventory and both create links worked across two workspaces, and REST, GraphQL and MCP enforced the key’s workspace.
 - [ ] **m877** — **BLOCKED (authentication maintainer needs a pre-persist Kratos integration exposing authoritative proposed 2FA state without secrets for t002)** — [Keep members from disabling required 2FA](blocked/m877/README.md) (7 tasks). t001 complete, account warning and enrollment links implemented.
 - [x] **m875** — **DONE 2026-12-09** — [Show which services deployed a shared build](done/m875/README.md) (6 tasks) ← promoted from [w2/091](../w2/done/091.md), 2026-12-09.
 - [x] **m876** — **DONE 2026-12-09** — [Submit dashboard bulk moves as one operation](done/m876/README.md) (7 tasks) ← from the verified Render dashboard bulk move gap, 2026-12-09.
