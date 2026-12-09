@@ -1,4 +1,6 @@
-import { useCallback, useContext, useMemo, useState } from "react";
+import { useCallback, useContext, useId, useMemo, useState } from "react";
+import { Maximize2, Minimize2 } from "lucide-react";
+import { Button } from "@/common/components/ui/button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatAxisTime, formatTimeOfDay } from "@/common/lib/format";
 import {
@@ -185,7 +187,7 @@ export function SvgLineChart({
       : undefined;
   const hasInstanceSeries = Boolean(
     instanceActions &&
-      series.some((s) => Boolean(s.label) && s.points.length > 0),
+    series.some((s) => Boolean(s.label) && s.points.length > 0),
   );
   const tooltipHint =
     activeLabeledRow?.label && instanceActions
@@ -530,21 +532,36 @@ export function EmptyChart({
   );
 }
 
+/** Render's legend shows this many entries before its "Show N more" link. */
+const LEGEND_MAX_ENTRIES = 25;
+
 /**
  * The legend under a stacked bar chart, Render's `ChartLegend`: a dot in each
  * series' hue, and its name when it has one, however many series the chart
  * draws (w2/100). Render's line charts draw none and name a series in the
- * tooltip alone (w2/089).
+ * tooltip alone (w2/089). As Render's, it lists the top of the stack first
+ * (the bar chart stacks the first series at the bottom) and shows 25 entries,
+ * then a link that shows the rest and hides them again (w2/103).
  */
 export function ChartLegend({
   entries,
 }: {
-  entries: { color: string; label?: string }[];
+  entries: Pick<SeriesInput, "color" | "label" | "legendLabel">[];
 }) {
+  const { t } = useTranslations();
+  const [expanded, setExpanded] = useState(false);
+  const id = useId();
   if (entries.length === 0) return null;
+  const topFirst = [...entries].reverse();
+  const hidden = topFirst.length - LEGEND_MAX_ENTRIES;
+  const shown = expanded ? topFirst : topFirst.slice(0, LEGEND_MAX_ENTRIES);
   return (
-    <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-      {entries.map((e, i) => (
+    <div
+      id={id}
+      aria-live="polite"
+      className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1"
+    >
+      {shown.map((e, i) => (
         <span
           key={i}
           className="flex items-center gap-1.5 text-xs text-muted-foreground"
@@ -553,9 +570,28 @@ export function ChartLegend({
             className="inline-block h-2 w-2 rounded-full"
             style={{ backgroundColor: e.color }}
           />
-          {e.label}
+          {e.legendLabel ?? e.label}
         </span>
       ))}
+      {hidden > 0 && (
+        <Button
+          type="button"
+          variant="link"
+          className="h-auto gap-1.5 p-0 text-xs font-normal"
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={() => setExpanded((open) => !open)}
+        >
+          {expanded ? (
+            <Minimize2 aria-hidden="true" className="size-3" />
+          ) : (
+            <Maximize2 aria-hidden="true" className="size-3" />
+          )}
+          {expanded
+            ? t("metrics.legendShowLess")
+            : t("metrics.legendShowMore", { count: hidden })}
+        </Button>
+      )}
     </div>
   );
 }

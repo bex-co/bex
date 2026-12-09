@@ -137,6 +137,17 @@ function optionNames(label: string) {
     .map((option) => option.textContent);
 }
 
+/** The names in Total Requests' legend, in order. */
+function requestLegend() {
+  return Array.from(
+    screen
+      .getByText("Total Requests", { selector: "div.text-sm" })
+      .closest(".mb-2")!
+      .parentElement!.querySelectorAll(".mt-1 > span"),
+    (item) => item.textContent,
+  );
+}
+
 function renderCard() {
   return render(
     <NetworkMetricsCard resource="beancount-cms" window={WINDOW} />,
@@ -828,7 +839,10 @@ describe("NetworkMetricsCard", () => {
     ).toBeInTheDocument();
   });
 
-  it("groups requests by status code and legends each series with its GraphQL STATUS_CODE label, named as Render names it (w3/080, w6/m870)", async () => {
+  // w2/103: Render's service page stacks status codes highest first from the
+  // bottom, lists its legend top first and names a code bare there; only its
+  // tooltip adds the reason phrase.
+  it("groups requests by status code and legends each series with its bare GraphQL STATUS_CODE label, the reason phrase in the tooltip (w3/080, w6/m870, w2/103)", async () => {
     const user = userEvent.setup();
     mockUseMetrics.mockImplementation((_resource, metric, opts) => {
       if (
@@ -870,8 +884,13 @@ describe("NetworkMetricsCard", () => {
       "http_requests",
       expect.objectContaining({ groupBy: "status" }),
     );
-    expect(screen.getByText("201 Created")).toBeInTheDocument();
+    // 503 stacks under 201, so the legend lists 201 first.
+    expect(requestLegend()).toEqual(["201", "503"]);
+    expect(screen.queryByText("503 Service Unavailable")).not.toBeInTheDocument();
+
+    fireEvent.focus(screen.getByRole("graphics-symbol"));
     expect(screen.getByText("503 Service Unavailable")).toBeInTheDocument();
+    expect(screen.getByText("201 Created")).toBeInTheDocument();
   });
 
   // w2/096: Render's Total Requests colors a status code by its class.
@@ -904,16 +923,18 @@ describe("NetworkMetricsCard", () => {
 
     await user.click(screen.getByLabelText("Group by"));
     await user.click(screen.getByRole("option", { name: "Status code" }));
-    const [ok, unavailable, notFound] = fills();
+    // Bottom up, the highest code first, as Render orders them (w2/103).
+    const [unavailable, notFound, ok] = fills();
     expect(ok).toMatch(/^var\(--series-2xx-\d\)$/);
     expect(unavailable).toMatch(/^var\(--series-5xx-\d\)$/);
     expect(notFound).toMatch(/^var\(--series-4xx-\d\)$/);
-    // The legend under the bars shows the same hues, each code named with
-    // its reason phrase (w6/m870).
+    // The legend under the bars shows the same hues, the top of the stack
+    // first, each code named bare (w2/103).
     const legend = (name: string) =>
       (screen.getByText(name).firstElementChild as HTMLElement).style
         .backgroundColor;
-    expect(legend("503 Service Unavailable")).toBe(unavailable);
+    expect(requestLegend()).toEqual(["200", "404", "503"]);
+    expect(legend("503")).toBe(unavailable);
   });
 
   // w2/100: Render's bar chart draws its legend for one series too, and its

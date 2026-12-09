@@ -921,27 +921,68 @@ describe("DatastoreMetricsPanel", () => {
     );
   });
 
-  it("draws the two-series graphs as Read and Write, per instance once there are several", () => {
+  // w2/103: Render's database page names the series by what they measure
+  // (`getSeriesLabel`), in the legend and the tooltip, and its legend lists
+  // the top of the stack first.
+  it("names the two-series graphs' series as Render does, per instance once there are several", async () => {
     let instances = ["pg-1"];
     mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
-      metric === "disk_operations"
+      ["disk_activity", "disk_operations", "network_activity"].includes(metric)
         ? directionResult("count", instances)
         : emptyResult(),
     );
-    const { rerender } = render(
-      <DatastoreMetricsPanel kind="database" resource="pg" />,
-    );
-    // One instance: Disk Operations' legend names only the direction, read
-    // first.
-    expect(legend("Disk Operations")).toEqual(["Read", "Write"]);
+    const panel = () => <DatastoreMetricsPanel kind="database" resource="pg" />;
+    const { rerender } = render(panel());
+    /** The names a section's tooltip shows for its first sample. */
+    const tooltipNames = (title: string) => {
+      const chart = within(section(title));
+      const [bar] = chart.queryAllByRole("graphics-symbol");
+      if (bar) fireEvent.focus(bar);
+      else fireEvent.keyDown(chart.getByRole("img"), { key: "ArrowRight" });
+      return Array.from(
+        section(title).querySelectorAll(".bg-popover .truncate"),
+        (name) => name.textContent,
+      );
+    };
+
+    // One instance: read stacks under write, so the legend lists write
+    // first; the tooltip names the same two.
+    expect(legend("Disk Operations")).toEqual([
+      "Write operations",
+      "Read operations",
+    ]);
+    expect(tooltipNames("Disk Operations")).toEqual([
+      "Read operations",
+      "Write operations",
+    ]);
+    for (const title of ["Disk Activity", "Network Activity"]) {
+      expect(tooltipNames(title), title).toEqual([
+        "Read throughput",
+        "Write throughput",
+      ]);
+    }
+
+    try {
+      await act(() => i18n.changeLanguage("zh"));
+      expect(legend("磁盘操作")).toEqual(["写入操作", "读取操作"]);
+      expect(tooltipNames("磁盘活动")).toEqual(["读取吞吐量", "写入吞吐量"]);
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
 
     instances = ["pg-2", "pg-1"];
-    rerender(<DatastoreMetricsPanel kind="database" resource="pg" />);
+    rerender(panel());
     expect(legend("Disk Operations")).toEqual([
-      "pg-1 · Read",
-      "pg-1 · Write",
-      "pg-2 · Read",
-      "pg-2 · Write",
+      "pg-2 · Write operations",
+      "pg-2 · Read operations",
+      "pg-1 · Write operations",
+      "pg-1 · Read operations",
+    ]);
+    expect(tooltipNames("Network Activity")).toEqual([
+      "pg-1 · Read throughput",
+      "pg-1 · Write throughput",
+      "pg-2 · Read throughput",
+      "pg-2 · Write throughput",
     ]);
   });
 
@@ -970,8 +1011,9 @@ describe("DatastoreMetricsPanel", () => {
 
     instances = ["pg-1", "pg-2"];
     rerender(panel());
-    expect(legend("Transaction Volume")).toEqual(["pg-1", "pg-2"]);
-    expect(legend("Lock-Delayed Queries")).toEqual(["pg-1", "pg-2"]);
+    // pg-2 stacks on pg-1, so the legend lists it first (w2/103).
+    expect(legend("Transaction Volume")).toEqual(["pg-2", "pg-1"]);
+    expect(legend("Lock-Delayed Queries")).toEqual(["pg-2", "pg-1"]);
   });
 
   // w2/096: Render's database and Key Value pages draw their line charts

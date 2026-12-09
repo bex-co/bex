@@ -460,25 +460,40 @@ const esMetrics: Record<string, TranslationEntry> = {
     description:
       "Name of the Lock-Delayed Queries series (queries a lock delayed) in its tooltip and in the legend under its bars, as Render names it (w2/100)",
   },
-  "metrics.directionRead": {
-    message: "Lectura",
+  "metrics.legendShowMore": {
+    message: "Mostrar {count} más",
     description:
-      "Legend entry of the read half of a two-series chart (data read from disk or the network)",
+      "Link after the 25th entry of a bar chart's legend, as Render's: shows the rest; count is how many are hidden (w2/103)",
   },
-  "metrics.directionWrite": {
-    message: "Escritura",
+  "metrics.legendShowLess": {
+    message: "Mostrar menos",
     description:
-      "Legend entry of the write half of a two-series chart (data written to disk or the network)",
+      "Link at the end of an opened bar chart legend of more than 25 entries, as Render's: hides all but the first 25 again (w2/103)",
   },
-  "metrics.seriesInstanceDirection": {
-    message: "{instance} · {direction}",
+  "metrics.readThroughput": {
+    message: "Rendimiento de lectura",
     description:
-      "Legend entry of a two-series chart when the datastore has several instances: the instance id, then Read or Write",
+      "Name of the read series of Disk Activity and Network Activity (bytes read or received), as Render names it (w2/103)",
+  },
+  "metrics.writeThroughput": {
+    message: "Rendimiento de escritura",
+    description:
+      "Name of the write series of Disk Activity and Network Activity (bytes written or sent), as Render names it (w2/103)",
+  },
+  "metrics.readOperations": {
+    message: "Operaciones de lectura",
+    description:
+      "Name of the read series of Disk Operations in its tooltip and legend, as Render names it (w2/103)",
+  },
+  "metrics.writeOperations": {
+    message: "Operaciones de escritura",
+    description:
+      "Name of the write series of Disk Operations in its tooltip and legend, as Render names it (w2/103)",
   },
   "metrics.seriesInstanceLine": {
     message: "{instance} · {line}",
     description:
-      "Tooltip name of a datastore Memory line when it has several instances: the instance id, then the line's name such as Working set (w6/m871)",
+      "Name of a datastore chart's line when it has several instances: the instance id, then the line's name such as Working set or Read throughput (w6/m871, w2/103)",
   },
   "metrics.memoryWorkingSet": {
     message: "Conjunto de trabajo",

@@ -92,7 +92,9 @@ describe("ChartLegend", () => {
       dot: (item.firstElementChild as HTMLElement).style.backgroundColor,
     }));
 
-  it("draws a dot in each series' hue and names each named series", () => {
+  // w2/103: Render's legend lists `[...data].reverse()`, the top of the stack
+  // first, as the bar chart stacks the first series at the bottom.
+  it("draws a dot in each series' hue and names each named series, the top of the stack first", () => {
     const { container } = render(
       <ChartLegend
         entries={[
@@ -103,10 +105,57 @@ describe("ChartLegend", () => {
       />,
     );
     expect(items(container)).toEqual([
-      { name: "web-a", dot: "red" },
-      { name: "web-b", dot: "blue" },
       { name: "", dot: "green" },
+      { name: "web-b", dot: "blue" },
+      { name: "web-a", dot: "red" },
     ]);
+  });
+
+  // w2/103: Render's service page passes the legend its own name formatter,
+  // so a status code reads bare there and with its reason phrase in the
+  // tooltip.
+  it("names a series by its legend name when it has one", () => {
+    const { container } = render(
+      <ChartLegend
+        entries={[
+          { color: "red", label: "503 Service Unavailable", legendLabel: "503" },
+        ]}
+      />,
+    );
+    expect(items(container)).toEqual([{ name: "503", dot: "red" }]);
+  });
+
+  // w2/103: Render's legend shows 25 entries (`Kr`), then "Show N more",
+  // which shows the rest and turns into "Show less".
+  it("shows 25 entries, then a link that shows the rest and hides them again", async () => {
+    const user = userEvent.setup();
+    const entries = Array.from({ length: 28 }, (_, i) => ({
+      color: `rgb(${i}, 0, 0)`,
+      label: `s${i}`,
+    }));
+    const { container, rerender } = render(<ChartLegend entries={entries} />);
+    const names = () => items(container).map((item) => item.name);
+    const top25 = Array.from({ length: 25 }, (_, i) => `s${27 - i}`);
+    expect(names()).toEqual(top25);
+
+    const more = screen.getByRole("button", { name: "Show 3 more" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(more).toHaveAttribute(
+      "aria-controls",
+      container.querySelector(".mt-1")!.id,
+    );
+    await user.click(more);
+    expect(names()).toEqual([...top25, "s2", "s1", "s0"]);
+
+    const less = screen.getByRole("button", { name: "Show less" });
+    expect(less).toHaveAttribute("aria-expanded", "true");
+    await user.click(less);
+    expect(names()).toEqual(top25);
+
+    // Exactly 25 fit with no link.
+    rerender(<ChartLegend entries={entries.slice(0, 25)} />);
+    expect(items(container)).toHaveLength(25);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("draws a single series, and nothing for a chart with none", () => {

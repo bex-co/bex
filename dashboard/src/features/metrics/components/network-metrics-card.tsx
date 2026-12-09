@@ -223,18 +223,19 @@ export function NetworkMetricsCard({
 
   const requestSeries = useMemo<BarSeriesInput[]>(
     () =>
-      requests.series.map((s, i) => {
+      byStatusCodeDescending(requests.series, groupBy).map((s, i) => {
+        const code = s.labels["STATUS_CODE"];
         const group = groupBy ? groupLabel(s.labels) : "";
         // Render colors a status code by its class, and any other bar by
         // its hash of the group's value, or of its place when ungrouped.
         // A bar with no group is "Total requests" in its tooltip and
-        // legend (w2/100).
+        // legend (w2/100). A status code reads bare in the legend and with
+        // its reason phrase in the tooltip (w2/103).
         return {
           points: s.points,
-          color:
-            statusCodeHue(s.labels["STATUS_CODE"]) ??
-            seriesHue(group || `series-${i}`),
+          color: statusCodeHue(code) ?? seriesHue(group || `series-${i}`),
           label: group || t("metrics.totalRequestsSeries"),
+          legendLabel: groupBy ? code : undefined,
         };
       }),
     [requests.series, groupBy, t],
@@ -458,9 +459,24 @@ export function NetworkMetricsCard({
 }
 
 /**
- * The grouped series' display name: its status code, method or host label,
+ * Total Requests grouped by status code stacks the highest code at the bottom,
+ * as Render's service page orders its series by code, descending, before
+ * charting them (w2/103). Any other grouping keeps bex-api's order.
+ */
+function byStatusCodeDescending<T extends { labels: Record<string, string> }>(
+  series: T[],
+  groupBy: MetricsRequestGroupBy,
+): T[] {
+  if (groupBy !== "status") return series;
+  const code = (s: T) => s.labels["STATUS_CODE"] ?? "";
+  return [...series].sort((a, b) => code(b).localeCompare(code(a)));
+}
+
+/**
+ * The grouped series' tooltip name: its status code, method or host label,
  * which GraphQL names as Render's GraphQL does (w3/080, w3/087). A status
- * code reads with its reason phrase, as Render's legend names it (w6/m870).
+ * code reads with its reason phrase, as Render's tooltip names it (w6/m870);
+ * its legend entry reads the bare code (w2/103).
  */
 function groupLabel(labels: Record<string, string>): string {
   const code = labels["STATUS_CODE"];

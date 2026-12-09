@@ -61,6 +61,7 @@ const LABEL_ONLY_COUNTS = new Set<string>([
   "services.envGroupsLinkedCount",
   "services.envGroupsAvailableCount",
   "webhooks.showMore",
+  "metrics.legendShowMore",
   "usage.resourceCapsFinishingDeletion",
   // Compact duration abbreviations ("3d", "5h", "12m"): the unit letter has no
   // singular form, so "1d" is already correct and a plural pair would be two

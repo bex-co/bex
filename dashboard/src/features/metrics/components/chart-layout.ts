@@ -260,6 +260,12 @@ export interface SeriesInput {
   color: string;
   /** Tooltip/legend name; a series without one shows its hue alone. */
   label?: string;
+  /**
+   * The legend's name when it differs from the tooltip's, Render's
+   * `legendSeriesNameFormatter`: a status code reads bare ("503") under the
+   * bars and with its reason phrase in the tooltip (w2/103).
+   */
+  legendLabel?: string;
 }
 
 // The fixed hue ladder multi-series charts cycle through.

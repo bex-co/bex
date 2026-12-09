@@ -102,18 +102,29 @@ const PAGE_CACHE: MemoryLine = {
   hue: seriesHue("Page cache"),
 };
 
-/** A two-series graph's read and write hues. */
-interface DirectionHues {
+/** A two-series graph's read and write hues, or its names' translation keys. */
+interface ReadWrite {
   read: string;
   write: string;
 }
+// Render's database page names the two series by what they measure
+// (`getSeriesLabel`, w2/103). Disk Activity and Network Activity: bytes.
+const THROUGHPUT_NAMES: ReadWrite = {
+  read: "metrics.readThroughput",
+  write: "metrics.writeThroughput",
+};
+// Disk Operations: read and write operations.
+const OPERATION_NAMES: ReadWrite = {
+  read: "metrics.readOperations",
+  write: "metrics.writeOperations",
+};
 // Render's database page passes read and write fixed hues. Its Key Value page
 // passes none, so its Disk Activity hashes the two names, to one hue.
-const DATABASE_DIRECTION_HUES: DirectionHues = {
+const DATABASE_DIRECTION_HUES: ReadWrite = {
   read: READ_HUE,
   write: WRITE_HUE,
 };
-const KEY_VALUE_DIRECTION_HUES: DirectionHues = {
+const KEY_VALUE_DIRECTION_HUES: ReadWrite = {
   read: seriesHue("Read throughput"),
   write: seriesHue("Write throughput"),
 };
@@ -187,14 +198,16 @@ function toNamedSeries(
 
 /**
  * The two-series graphs (Network Activity, Disk Activity, Disk Operations,
- * w7/m430): each instance's read series before its write series, named by
- * direction, and by instance too once there is more than one. Read and write
- * keep their hues on every instance.
+ * w7/m430): each instance's read series before its write series, named as
+ * Render names them ("Read throughput", "Write operations"), and by instance
+ * too once there is more than one. Read and write keep their hues on every
+ * instance.
  */
 function toDirectionSeries(
   series: ChartSeries[],
   t: Translate,
-  hues: DirectionHues = DATABASE_DIRECTION_HUES,
+  names: ReadWrite,
+  hues: ReadWrite = DATABASE_DIRECTION_HUES,
 ): LineSeriesInput[] {
   const instances = new Set(series.map((s) => s.labels["INSTANCE"]));
   const rank = (s: ChartSeries) => (s.labels["direction"] === "write" ? 1 : 0);
@@ -206,19 +219,17 @@ function toDirectionSeries(
         ) || rank(a) - rank(b),
     )
     .map((s) => {
-      const direction = t(
-        rank(s) ? "metrics.directionWrite" : "metrics.directionRead",
-      );
+      const line = t(rank(s) ? names.write : names.read);
       return {
         points: s.points,
         color: rank(s) ? hues.write : hues.read,
         label:
           instances.size > 1
-            ? t("metrics.seriesInstanceDirection", {
+            ? t("metrics.seriesInstanceLine", {
                 instance: s.labels["INSTANCE"] ?? "",
-                direction,
+                line,
               })
-            : direction,
+            : line,
       };
     });
 }
@@ -516,16 +527,17 @@ function DatastoreMetrics({
       toDirectionSeries(
         diskActivity.series,
         t,
+        THROUGHPUT_NAMES,
         isKeyValue ? KEY_VALUE_DIRECTION_HUES : DATABASE_DIRECTION_HUES,
       ),
     [diskActivity.series, t, isKeyValue],
   );
   const diskOperationSeries = useMemo(
-    () => toDirectionSeries(diskOperations.series, t),
+    () => toDirectionSeries(diskOperations.series, t, OPERATION_NAMES),
     [diskOperations.series, t],
   );
   const networkSeries = useMemo(
-    () => toDirectionSeries(networkActivity.series, t),
+    () => toDirectionSeries(networkActivity.series, t, THROUGHPUT_NAMES),
     [networkActivity.series, t],
   );
   const transactionSeries = useMemo(
