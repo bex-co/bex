@@ -906,11 +906,12 @@ describe("NetworkMetricsCard", () => {
     expect(ok).toMatch(/^var\(--series-2xx-\d\)$/);
     expect(unavailable).toMatch(/^var\(--series-5xx-\d\)$/);
     expect(notFound).toMatch(/^var\(--series-4xx-\d\)$/);
-    // The legend under the bars shows the same hues.
-    const legend = (code: string) =>
-      (screen.getByText(code).firstElementChild as HTMLElement).style
+    // The legend under the bars shows the same hues, each code named with
+    // its reason phrase (w6/m870).
+    const legend = (name: string) =>
+      (screen.getByText(name).firstElementChild as HTMLElement).style
         .backgroundColor;
-    expect(legend("503")).toBe(unavailable);
+    expect(legend("503 Service Unavailable")).toBe(unavailable);
   });
 
   it("groups requests by host and legends each series with its host (w5/m140)", async () => {
