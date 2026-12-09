@@ -155,6 +155,20 @@ describe.each([
       git_claim_selection: undefined,
       returnTo: undefined,
       addKey: undefined,
+      "add-api-key": undefined,
+    },
+  ],
+  [
+    "/settings",
+    SettingsRoute,
+    { "add-api-key": "" },
+    {
+      flow: undefined,
+      git_error: undefined,
+      git_claim_selection: undefined,
+      returnTo: undefined,
+      addKey: undefined,
+      "add-api-key": true,
     },
   ],
   // A Key Value instance's bare URL owns only the old ?tab=logs and
