@@ -191,7 +191,6 @@ function KeyValueDetailLayout({
             actions={
               keyValue ? <KeyValueHeaderActions keyValue={keyValue} /> : null
             }
-            copySuccessText={t("keyvalue.copied")}
             copyErrorText={t("keyvalue.copyError")}
           />
         )}

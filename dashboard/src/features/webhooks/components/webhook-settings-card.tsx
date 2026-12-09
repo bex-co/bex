@@ -13,7 +13,7 @@ import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { Switch } from "@/common/components/ui/switch";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
-import { CopyButton } from "@/common/components/copy-button";
+import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { disabledReasonText } from "@/features/webhooks/lib/disabled-reason";
 import { editablePickerEventTypes } from "@/features/webhooks/event-catalog";
@@ -70,10 +70,10 @@ function WebhookSecretField({ secret }: { secret: string }) {
           {shown ? <EyeOff /> : <Eye />}
         </Button>
         {secret ? (
-          <CopyButton
+          <CopyTooltipButton
             value={secret}
             label={t("webhooks.copy")}
-            successText={t("webhooks.copied")}
+            layout="standalone"
             errorText={t("webhooks.copyError")}
           />
         ) : (

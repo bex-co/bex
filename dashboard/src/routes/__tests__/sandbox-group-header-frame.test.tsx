@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import {
@@ -72,6 +72,11 @@ const workspaces: WorkspaceContextValue = {
   error: undefined,
   refetch: () => Promise.resolve(),
 };
+
+// Wait for Vite to load the route UI before measuring a held data read.
+beforeAll(async () => {
+  await SandboxGroupRoute.options.pendingComponent?.preload?.();
+});
 
 /** A click from the Sandbox Groups list to the group's `page`, with its reads
  *  held; `fromList` puts the list's read in the cache, as the list leaves it. */

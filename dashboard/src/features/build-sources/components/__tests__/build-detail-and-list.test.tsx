@@ -249,7 +249,11 @@ describe("BuildSourceBuildsTab & BuildDetailPage (w2/m614/t003-t004)", () => {
       vi.mocked(usePipelineMinutesExceeded).mockReturnValue(spent);
       const buildLatestCommit = vi.fn();
       const user = userEvent.setup();
-      renderWithContext(<BuildSourceBuildsTab />, GIT_SOURCE, buildLatestCommit);
+      renderWithContext(
+        <BuildSourceBuildsTab />,
+        GIT_SOURCE,
+        buildLatestCommit,
+      );
 
       const button = await screen.findByRole("button", {
         name: "Build latest commit",
@@ -298,6 +302,23 @@ describe("BuildSourceBuildsTab & BuildDetailPage (w2/m614/t003-t004)", () => {
     });
     // w2/m862: Render's Commits, of the source's branch.
     expect(screen.getByTestId("build-commits")).toHaveTextContent("main");
+  });
+
+  it("copies the full artifact reference separately from its digest", async () => {
+    const user = userEvent.setup();
+    singleBuildState.build = BUILD_ROW;
+    renderWithContext(
+      <BuildDetailPage buildSourceId="bds-git-1" buildId="bld-1" />,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: "Copy image reference" }),
+    );
+    expect(await navigator.clipboard.readText()).toBe(BUILD_ROW.imageRef);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Copied!");
+
+    await user.click(screen.getByRole("button", { name: "Copy image digest" }));
+    expect(await navigator.clipboard.readText()).toBe(BUILD_ROW.imageSha);
   });
 
   it("shows the role reason instead of the log panel to a member without can_view_logs", async () => {

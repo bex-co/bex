@@ -465,6 +465,10 @@ const ptBuildSources: Record<string, TranslationEntry> = {
     message: "Revisão Git",
     description: "Fact label for build commit SHA",
   },
+  "buildSources.copyImageReference": {
+    message: "Copiar referência da imagem",
+    description: "Accessible name for copying the full built image reference",
+  },
   "buildSources.factArtifact": {
     message: "Artefato",
     description: "Fact label for built image reference and digest",

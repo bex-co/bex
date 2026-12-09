@@ -11,6 +11,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { useId, type ReactNode } from "react";
 import { CopyButton } from "@/common/components/copy-button";
+import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { ReservedLocalDateTime } from "@/common/components/local-time";
 import { isInstant } from "@/common/lib/format";
 import { Skeleton } from "@/common/components/ui/skeleton";
@@ -119,10 +120,10 @@ export function DeployHeader({
           {subject ? (
             <div className={DEPLOY_ID_ROW_CLASS}>
               <span className="truncate">{deploy.id}</span>
-              <CopyButton
+              <CopyTooltipButton
                 value={deploy.id}
                 label={t("common.copyField", { field: t("deploys.idLabel") })}
-                successText={t("deploys.idCopied")}
+                layout="standalone"
                 errorText={t("deploys.idCopyFailed")}
               />
             </div>
@@ -229,12 +230,13 @@ export function DeployHeader({
                 {buildSourceName ? (
                   <span className="break-all">{buildSourceId}</span>
                 ) : null}
-                <CopyButton
+                <CopyTooltipButton
                   value={buildSourceId}
                   label={t("common.copyField", {
                     field: t("deploys.buildSourceIdLabel"),
                   })}
-                  successText={t("deploys.buildSourceIdCopied")}
+                  layout="standalone"
+                  side="bottom"
                   errorText={t("deploys.buildSourceIdCopyFailed")}
                 />
               </span>

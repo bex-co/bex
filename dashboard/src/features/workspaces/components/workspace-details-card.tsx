@@ -13,7 +13,7 @@ import {
 } from "@/common/components/ui/card";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
-import { CopyButton } from "@/common/components/copy-button";
+import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { Button } from "@/common/components/ui/button";
 import {
   Alert,
@@ -186,12 +186,13 @@ export function WorkspaceDetailsCard({ workspace }: WorkspaceDetailsCardProps) {
               <span className="truncate font-mono text-xs" title={workspace.id}>
                 {workspace.id}
               </span>
-              <CopyButton
+              <CopyTooltipButton
                 value={workspace.id}
                 label={t("common.copyField", {
                   field: t("workspaces.fieldId"),
                 })}
-                successText={t("workspaces.idCopied")}
+                layout="standalone"
+                side="bottom"
                 errorText={t("workspaces.idCopyFailed")}
               />
             </dd>

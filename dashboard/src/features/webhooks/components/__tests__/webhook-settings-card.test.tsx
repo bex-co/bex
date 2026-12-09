@@ -266,6 +266,11 @@ describe("WebhookSettingsCard (w1/m49/t005)", () => {
     expect(
       screen.getByRole("button", { name: "Copy signing secret" }),
     ).toBeEnabled();
+    await user.click(
+      screen.getByRole("button", { name: "Copy signing secret" }),
+    );
+    expect(await navigator.clipboard.readText()).toBe(ENDPOINT.secret);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Copied!");
     await user.click(screen.getByRole("button", { name: "Hide secret" }));
     expect(field).not.toHaveValue(ENDPOINT.secret);
   });

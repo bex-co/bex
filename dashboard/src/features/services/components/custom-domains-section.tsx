@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Plus,
   Globe,
@@ -49,6 +49,7 @@ import {
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { Separator } from "@/common/components/ui/separator";
 import { CopyButton } from "@/common/components/copy-button";
+import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { PanelCenteredState } from "@/common/components/panel-states";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
@@ -486,14 +487,31 @@ function DnsRecordFieldsRow({
       <RecordField
         label={t("services.domainRecordHost")}
         value={record.name}
-        copyLabel={t("services.domainCopyHost", { type, domain: subject })}
-        copy
+        copyControl={
+          record.name ? (
+            <CopyButton
+              value={record.name}
+              label={t("services.domainCopyHost", { type, domain: subject })}
+              successText={t("services.domainCopied")}
+              errorText={t("services.domainCopyError")}
+            />
+          ) : null
+        }
       />
       <RecordField
         label={t("services.domainRecordTarget")}
         value={record.value}
-        copyLabel={t("services.domainCopyTarget", { type, domain: subject })}
-        copy
+        copyControl={
+          record.value ? (
+            <CopyTooltipButton
+              value={record.value}
+              label={t("services.domainCopyTarget", { type, domain: subject })}
+              layout="standalone"
+              withinOverlay
+              errorText={t("services.domainCopyError")}
+            />
+          ) : null
+        }
       />
     </div>
   );
@@ -540,16 +558,12 @@ function DnsInstructions({
 function RecordField({
   label,
   value,
-  copy,
-  copyLabel,
+  copyControl,
 }: {
   label: string;
   value: string;
-  copy?: boolean;
-  /** Verb-shaped accessible name; required when `copy` is set. */
-  copyLabel?: string;
+  copyControl?: ReactNode;
 }) {
-  const { t } = useTranslations();
   return (
     <div className="min-w-0 space-y-1">
       {/* The copy button's height on every label row, with a button or
@@ -558,14 +572,7 @@ function RecordField({
         <span className="text-muted-foreground text-xs font-medium">
           {label}
         </span>
-        {copy && value ? (
-          <CopyButton
-            value={value}
-            label={copyLabel ?? t("common.copyField", { field: label })}
-            successText={t("services.domainCopied")}
-            errorText={t("services.domainCopyError")}
-          />
-        ) : null}
+        {copyControl}
       </div>
       <div className="bg-background overflow-x-auto rounded-md border px-3 py-2">
         <code className="font-mono text-xs whitespace-pre">{value || "—"}</code>

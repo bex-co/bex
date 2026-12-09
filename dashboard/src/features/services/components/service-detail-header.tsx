@@ -30,6 +30,7 @@ import {
   TooltipContent,
 } from "@/common/components/ui/tooltip";
 import { CopyButton } from "@/common/components/copy-button";
+import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import {
   ReservedBadge,
   ReservedButton,
@@ -310,10 +311,11 @@ export function ServiceDetailHeader({
             <span className="text-foreground font-mono text-xs">
               {service.id}
             </span>
-            <CopyButton
+            <CopyTooltipButton
               value={service.id}
               label={t("services.headerCopyServiceId")}
-              successText={t("services.headerCopied")}
+              layout="standalone"
+              side="bottom"
               errorText={t("services.headerCopyError")}
             />
           </div>
@@ -369,32 +371,24 @@ export function ServiceDetailHeader({
               address={service.internalAddress}
               openPorts={openPorts}
             />
-          ) : safeServiceUrl ? (
-            <div className="flex min-w-0 items-center gap-1.5">
-              <a
-                href={safeServiceUrl}
-                target="_blank"
-                rel="noreferrer noopener"
-                className={headerLinkClass("text-primary", "down")}
-              >
-                <span className="truncate">{service.url}</span>
-              </a>
-              <CopyButton
-                value={service.url ?? ""}
-                label={t("services.headerCopyUrl")}
-                successText={t("services.headerCopied")}
-                errorText={t("services.headerCopyError")}
-              />
-            </div>
           ) : service.url ? (
-            // URL present but not a safe http(s) scheme: show it as inert,
-            // copyable text rather than a live link (codex-security target #4).
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="text-foreground truncate">{service.url}</span>
-              <CopyButton
+              {safeServiceUrl ? (
+                <a
+                  href={safeServiceUrl}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className={headerLinkClass("text-primary", "down")}
+                >
+                  <span className="truncate">{service.url}</span>
+                </a>
+              ) : (
+                <span className="text-foreground truncate">{service.url}</span>
+              )}
+              <CopyTooltipButton
                 value={service.url}
                 label={t("services.headerCopyUrl")}
-                successText={t("services.headerCopied")}
+                layout="standalone"
                 errorText={t("services.headerCopyError")}
               />
             </div>
@@ -772,7 +766,6 @@ function ServiceConnectButton({
               className="mb-2"
               value={service.internalAddress}
               copyLabel={t("services.internalCopy")}
-              copiedText={t("services.internalCopied")}
               errorText={t("services.internalCopyError")}
             />
             <OpenPortsFact className="mb-2" openPorts={openPorts} />
@@ -906,7 +899,6 @@ function ConnectSshCommand({
       <ConnectCodeRow
         value={command}
         copyLabel={t("services.sshCopy")}
-        copiedText={t("services.sshCopied")}
         errorText={t("services.sshCopyError")}
       />
     </RequiresSshKey>
@@ -966,10 +958,10 @@ function ServiceAddressFact({
         <span className="text-foreground truncate font-mono text-xs">
           {address}
         </span>
-        <CopyButton
+        <CopyTooltipButton
           value={address}
           label={t("services.internalCopy")}
-          successText={t("services.internalCopied")}
+          layout="standalone"
           errorText={t("services.internalCopyError")}
         />
       </div>
@@ -1044,13 +1036,11 @@ function OpenPortsList({
 function ConnectCodeRow({
   value,
   copyLabel,
-  copiedText,
   errorText,
   className,
 }: {
   value: string;
   copyLabel: string;
-  copiedText: string;
   errorText: string;
   className?: string;
 }) {
@@ -1061,10 +1051,11 @@ function ConnectCodeRow({
       <code className="min-w-0 flex-1 truncate text-xs" title={value}>
         {value}
       </code>
-      <CopyButton
+      <CopyTooltipButton
         value={value}
         label={copyLabel}
-        successText={copiedText}
+        layout="standalone"
+        withinOverlay
         errorText={errorText}
       />
     </div>

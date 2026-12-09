@@ -453,6 +453,10 @@ const deBuildSources: Record<string, TranslationEntry> = {
     message: "Git-Commit",
     description: "Fact label for build commit SHA",
   },
+  "buildSources.copyImageReference": {
+    message: "Image-Referenz kopieren",
+    description: "Accessible name for copying the full built image reference",
+  },
   "buildSources.factArtifact": {
     message: "Artefakt",
     description: "Fact label for built image reference and digest",

@@ -59,10 +59,12 @@ describe("InstantTooltip", () => {
     expect(await navigator.clipboard.readText()).toBe(
       "2026-07-16T00:01:30.042+00:00",
     );
+    expect(within(tooltip).getByRole("tooltip")).toHaveTextContent("Copied!");
     await user.click(
       within(tooltip).getByRole("button", { name: "Copy Timestamp" }),
     );
     expect(await navigator.clipboard.readText()).toBe("1784160090042");
+    expect(within(tooltip).getByRole("tooltip")).toHaveTextContent("Copied!");
   });
 
   it("adds From previous and From start, each copied, only when given", async () => {

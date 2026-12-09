@@ -146,6 +146,8 @@ export function datastoreDetailHeaderGeometry(header: Element) {
   const stack = header.firstElementChild!;
   const [eyebrow, mainRow, serviceIdRow] = [...stack.children];
   const [title, actions] = [...mainRow.children];
+  const copyBox =
+    serviceIdRow.querySelector("button") ?? serviceIdRow.lastElementChild;
   const box = (element: Element) =>
     element.matches("[data-slot=button]")
       ? element
@@ -178,7 +180,7 @@ export function datastoreDetailHeaderGeometry(header: Element) {
     serviceId: {
       classes: classes(serviceIdRow),
       text: serviceIdRow.textContent,
-      copySize: serviceIdRow.lastElementChild?.className
+      copySize: copyBox?.className
         .split(" ")
         .find((c) => /^size-\d+$/.test(c)),
     },

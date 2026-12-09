@@ -14,7 +14,7 @@ import {
 import { useResourceNotFoundLinks } from "@/common/hooks/use-resource-state-links";
 import { Badge } from "@/common/components/ui/badge";
 import { Skeleton } from "@/common/components/ui/skeleton";
-import { CopyButton } from "@/common/components/copy-button";
+import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import {
   ReservedBadge,
   ReservedText,
@@ -193,10 +193,11 @@ function SandboxGroupLayout({
               </div>
               <span className={`text-muted-foreground ${HEADER_ID_CLASS}`}>
                 <span className="truncate">{group.id}</span>
-                <CopyButton
+                <CopyTooltipButton
                   value={group.id}
                   label={t("sandboxGroups.copyId")}
-                  successText={t("sandboxGroups.copied")}
+                  layout="standalone"
+                  side="bottom"
                   errorText={t("sandboxGroups.copyError")}
                 />
               </span>

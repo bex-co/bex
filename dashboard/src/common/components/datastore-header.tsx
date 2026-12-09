@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { ArrowRight, type LucideIcon } from "lucide-react";
-import { CopyButton } from "@/common/components/copy-button";
+import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { DatastoreHeaderActionsSkeleton } from "@/common/components/datastore-connect-menu";
 import { ReservedText } from "@/common/components/reserved-skeleton";
 import { Skeleton, SkeletonSpan } from "@/common/components/ui/skeleton";
@@ -43,8 +43,7 @@ export interface DatastoreHeaderProps {
   plan?: ReactNode;
   /** Ready header actions (View docs and Connect). */
   actions?: ReactNode;
-  /** Toast copy when copying the Service ID succeeds or fails. */
-  copySuccessText: string;
+  /** Toast text when copying the Service ID fails. */
   copyErrorText: string;
 }
 
@@ -65,7 +64,6 @@ export function DatastoreHeader({
   cachedFree = false,
   plan,
   actions,
-  copySuccessText,
   copyErrorText,
 }: DatastoreHeaderProps) {
   const { t } = useTranslations();
@@ -144,10 +142,11 @@ export function DatastoreHeader({
             <span className="text-foreground min-w-0 truncate font-mono text-xs">
               {id}
             </span>
-            <CopyButton
+            <CopyTooltipButton
               value={id}
               label={t("common.datastoreCopyServiceId")}
-              successText={copySuccessText}
+              layout="standalone"
+              side="bottom"
               errorText={copyErrorText}
             />
           </div>

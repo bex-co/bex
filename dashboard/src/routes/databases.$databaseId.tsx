@@ -206,7 +206,6 @@ function DatabaseDetailLayout({
             actions={
               database ? <DatabaseHeaderActions database={database} /> : null
             }
-            copySuccessText={t("databases.copied")}
             copyErrorText={t("databases.copyError")}
           />
         )}

@@ -482,6 +482,10 @@ const ruBuildSources: Record<string, TranslationEntry> = {
     message: "Коммит",
     description: "Fact label for build commit SHA",
   },
+  "buildSources.copyImageReference": {
+    message: "Копировать ссылку на образ",
+    description: "Accessible name for copying the full built image reference",
+  },
   "buildSources.factArtifact": {
     message: "Артефакт",
     description: "Fact label for built image reference and digest",

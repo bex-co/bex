@@ -1,6 +1,6 @@
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { ArrowLeft, Box, FolderKanban, GitBranch } from "lucide-react";
-import { CopyButton } from "@/common/components/copy-button";
+import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
 import {
@@ -194,10 +194,11 @@ export function BuildSourceLayout({
                   ) : null}
                   <span className="text-muted-foreground inline-flex items-center gap-1 font-mono">
                     <span>{buildSource.id}</span>
-                    <CopyButton
+                    <CopyTooltipButton
                       value={buildSource.id}
                       label={t("buildSources.copyId")}
-                      successText={t("buildSources.copied")}
+                      layout="standalone"
+                      side="bottom"
                       errorText={t("buildSources.copyError")}
                     />
                   </span>

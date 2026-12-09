@@ -444,6 +444,10 @@ const enBuildSources: Record<string, TranslationEntry> = {
     message: "Commit",
     description: "Fact label for build commit SHA",
   },
+  "buildSources.copyImageReference": {
+    message: "Copy image reference",
+    description: "Accessible name for copying the full built image reference",
+  },
   "buildSources.factArtifact": {
     message: "Artifact",
     description: "Fact label for built image reference and digest",

@@ -466,6 +466,10 @@ const esBuildSources: Record<string, TranslationEntry> = {
     message: "Confirmación",
     description: "Fact label for build commit SHA",
   },
+  "buildSources.copyImageReference": {
+    message: "Copiar referencia de imagen",
+    description: "Accessible name for copying the full built image reference",
+  },
   "buildSources.factArtifact": {
     message: "Artefacto",
     description: "Fact label for built image reference and digest",

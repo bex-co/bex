@@ -423,6 +423,10 @@ const zhBuildSources: Record<string, TranslationEntry> = {
     message: "提交",
     description: "Fact label for build commit SHA",
   },
+  "buildSources.copyImageReference": {
+    message: "复制镜像引用",
+    description: "Accessible name for copying the full built image reference",
+  },
   "buildSources.factArtifact": {
     message: "产物",
     description: "Fact label for built image reference and digest",

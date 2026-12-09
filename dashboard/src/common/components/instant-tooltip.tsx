@@ -1,12 +1,11 @@
-import { useState, type ReactNode } from "react";
-import { Check, Copy } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
 
+import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/common/components/ui/tooltip";
-import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatInstantDetails, formatInstantGap } from "@/common/lib/format";
 import { cn } from "@/common/lib/utils/utils";
@@ -65,17 +64,19 @@ export function InstantTooltip({
   startedAt,
 }: InstantTooltipProps) {
   const [triggerOpen, setTriggerOpen] = useState(initiallyOpen);
+  const contentRef = useRef<HTMLDivElement>(null);
   return (
-    <Tooltip
-      {...(open === undefined
-        ? {}
-        : { open: open || triggerOpen, onOpenChange: setTriggerOpen })}
-    >
+    <Tooltip open={open || triggerOpen} onOpenChange={setTriggerOpen}>
       <TooltipTrigger asChild>
         <time
           dateTime={value}
           // Focusable by default, so keyboard users can reach its text.
           tabIndex={tabIndex}
+          onBlur={(event) => {
+            if (contentRef.current?.contains(event.relatedTarget)) {
+              event.preventDefault();
+            }
+          }}
           className={cn(
             "cursor-default rounded-sm underline decoration-dotted underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             className,
@@ -85,7 +86,15 @@ export function InstantTooltip({
           {children}
         </time>
       </TooltipTrigger>
-      <TooltipContent className="select-text px-3 py-2 text-left">
+      <TooltipContent
+        ref={contentRef}
+        className="select-text px-3 py-2 text-left"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setTriggerOpen(false);
+          }
+        }}
+      >
         <InstantDetails
           value={value}
           previous={previous}
@@ -114,6 +123,7 @@ function InstantDetails({
   startedAt?: string;
 }) {
   const { t, i18n } = useTranslations();
+  const [lastCopiedRow, setLastCopiedRow] = useState<string>();
   const language = i18n.language;
   const details = formatInstantDetails(value, language);
   if (!details) return null;
@@ -146,20 +156,30 @@ function InstantDetails({
     if (gap) rows.push({ label, text: gap, copy: gap });
   }
   return (
-    <dl className="grid grid-cols-[auto_1fr] items-center gap-x-5 gap-y-1 font-mono whitespace-nowrap">
+    <dl className="group/timestamp grid grid-cols-[auto_1fr] items-center gap-x-5 gap-y-1 font-mono whitespace-nowrap">
       {rows.map((row) => (
-        <InstantRow key={row.label} {...row} />
+        <InstantRow
+          key={row.label}
+          {...row}
+          onCopy={() => setLastCopiedRow(row.label)}
+          showConfirmation={lastCopiedRow === row.label}
+        />
       ))}
     </dl>
   );
 }
 
-function InstantRow({ label, text, copy }: InstantRowProps) {
+function InstantRow({
+  label,
+  text,
+  copy,
+  onCopy,
+  showConfirmation,
+}: InstantRowProps & {
+  onCopy: () => void;
+  showConfirmation: boolean;
+}) {
   const { t } = useTranslations();
-  const { copied, copy: write } = useCopyToClipboard({
-    successText: t("common.timeCopied"),
-    errorText: t("common.timeCopyFailed"),
-  });
   return (
     <>
       <dt className="text-background/70">
@@ -167,19 +187,14 @@ function InstantRow({ label, text, copy }: InstantRowProps) {
       </dt>
       <dd className="flex items-center justify-between gap-x-2">
         <span className="tabular-nums select-all">{text}</span>
-        <button
-          type="button"
-          aria-label={t("common.copyField", { field: label })}
-          onClick={() => void write(copy)}
-          // A 28px hit area around the 20px button, within the card's rows.
-          className="relative -my-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-background/70 after:absolute after:-inset-1 after:content-[''] hover:bg-background/15 hover:text-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        >
-          {copied ? (
-            <Check aria-hidden className="size-3" />
-          ) : (
-            <Copy aria-hidden className="size-3" />
-          )}
-        </button>
+        <CopyTooltipButton
+          value={copy}
+          label={t("common.copyField", { field: label })}
+          layout="timestamp"
+          onCopy={onCopy}
+          showConfirmation={showConfirmation}
+          errorText={t("common.timeCopyFailed")}
+        />
       </dd>
     </>
   );

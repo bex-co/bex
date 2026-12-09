@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
-import { CopyButton } from "@/common/components/copy-button";
+import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useLocalDate } from "@/common/hooks/use-local-date";
 import { formatDateLong } from "@/common/lib/format";
@@ -89,10 +89,11 @@ export function WebhookDetailHeader({
         <span className="flex items-center gap-1">
           {t("webhooks.idLabel")}{" "}
           <code className="font-mono text-xs">{endpoint.id}</code>
-          <CopyButton
+          <CopyTooltipButton
             value={endpoint.id}
             label={t("webhooks.copyId")}
-            successText={t("webhooks.copiedGeneric")}
+            layout="standalone"
+            side="bottom"
             errorText={t("webhooks.copyError")}
           />
         </span>
@@ -105,10 +106,11 @@ export function WebhookDetailHeader({
           >
             {endpoint.url}
           </a>
-          <CopyButton
+          <CopyTooltipButton
             value={endpoint.url}
             label={t("webhooks.copyUrl")}
-            successText={t("webhooks.copiedGeneric")}
+            layout="standalone"
+            side="bottom"
             errorText={t("webhooks.copyError")}
           />
         </span>

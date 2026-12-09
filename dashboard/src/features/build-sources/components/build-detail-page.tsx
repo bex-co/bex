@@ -10,6 +10,7 @@ import {
   Timer,
 } from "lucide-react";
 import { CopyButton } from "@/common/components/copy-button";
+import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { LocalDateTime } from "@/common/components/local-time";
 import { ResourceLoadError } from "@/common/components/resource-load-error";
 import {
@@ -260,7 +261,16 @@ export function BuildDetailPage({
               </dt>
               <dd className="flex flex-wrap items-center gap-2 font-mono text-xs">
                 {build.imageRef ? (
-                  <span className="break-all">{build.imageRef}</span>
+                  <span className="inline-flex min-w-0 items-center gap-1">
+                    <span className="min-w-0 break-all">{build.imageRef}</span>
+                    <CopyTooltipButton
+                      value={build.imageRef}
+                      label={t("buildSources.copyImageReference")}
+                      layout="standalone"
+                      side="bottom"
+                      errorText={t("buildSources.copyError")}
+                    />
+                  </span>
                 ) : null}
                 {build.imageSha ? (
                   <span className="text-muted-foreground inline-flex items-center gap-1">

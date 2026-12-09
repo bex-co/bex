@@ -431,6 +431,10 @@ const jaBuildSources: Record<string, TranslationEntry> = {
     message: "コミット",
     description: "Fact label for build commit SHA",
   },
+  "buildSources.copyImageReference": {
+    message: "イメージ参照をコピー",
+    description: "Accessible name for copying the full built image reference",
+  },
   "buildSources.factArtifact": {
     message: "成果物",
     description: "Fact label for built image reference and digest",
