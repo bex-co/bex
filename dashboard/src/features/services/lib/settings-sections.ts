@@ -80,11 +80,7 @@ export function serviceSettingsSections(
     // page: they are in the header's Connect menu (w4/m711).
     if (publiclyRoutable(type)) sections.push("domains", "networking");
   }
-  if (
-    !staticSite &&
-    !service.buildSourceId &&
-    (!repo || isDockerBuild(service))
-  ) {
+  if (!staticSite && repo && !service.buildSourceId && isDockerBuild(service)) {
     sections.push("registry-credential");
   }
   sections.push("notifications");

@@ -3044,13 +3044,24 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Fallback toast when a source update fails without a server reason",
   },
-  "services.sourceTitle": {
-    message: "소스",
-    description: "Source card title",
+  "services.sourceImageTitle": {
+    message: "이미지",
+    description:
+      "Settings section heading for a service deployed from an image",
   },
-  "services.sourceRepoDescription": {
-    message: "이 서비스를 빌드하는 Git 저장소와 브랜치입니다.",
-    description: "Source card description for a repository-backed service",
+  "services.sourceBuildDescription": {
+    message: "{type}의 빌드 소스",
+    description:
+      "Settings Source row help for a repository or linked build source",
+  },
+  "services.sourceCredentialLabel": {
+    message: "자격 증명",
+    description:
+      "Settings Image section: the registry credential used by the service",
+  },
+  "services.sourceNoCredentials": {
+    message: "자격 증명 없음",
+    description: "Settings Image section: no registry credential is attached",
   },
   "services.sourceImageDescription": {
     message: "{type}의 이미지 소스",
@@ -3107,12 +3118,6 @@ const koServices: Record<string, TranslationEntry> = {
   "services.sourceTabBuildSource": {
     message: "빌드 소스",
     description: "Update Source tab: build the service from a build source",
-  },
-  "services.sourceBuildSourceDescription": {
-    message:
-      "이 서비스가 배포하는 빌드 소스입니다. 이 빌드 소스에 연결된 모든 서비스가 빌드를 공유합니다.",
-    description:
-      "Source card description for a service linked to a build source",
   },
   "services.sourceBuildSourceLabel": {
     message: "빌드 소스",

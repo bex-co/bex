@@ -2979,13 +2979,24 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Fallback toast when a source update fails without a server reason",
   },
-  "services.sourceTitle": {
-    message: "源",
-    description: "Source card title",
+  "services.sourceImageTitle": {
+    message: "镜像",
+    description:
+      "Settings section heading for a service deployed from an image",
   },
-  "services.sourceRepoDescription": {
-    message: "此服务构建所用的 Git 仓库和分支。",
-    description: "Source card description for a repository-backed service",
+  "services.sourceBuildDescription": {
+    message: "你的{type}的构建来源",
+    description:
+      "Settings Source row help for a repository or linked build source",
+  },
+  "services.sourceCredentialLabel": {
+    message: "凭据",
+    description:
+      "Settings Image section: the registry credential used by the service",
+  },
+  "services.sourceNoCredentials": {
+    message: "无凭据",
+    description: "Settings Image section: no registry credential is attached",
   },
   "services.sourceImageDescription": {
     message: "你的{type}的镜像源",
@@ -3041,11 +3052,6 @@ const zhServices: Record<string, TranslationEntry> = {
   "services.sourceTabBuildSource": {
     message: "构建源",
     description: "Update Source tab: build the service from a build source",
-  },
-  "services.sourceBuildSourceDescription": {
-    message: "此服务部署的构建源。其构建由所有关联到它的服务共享。",
-    description:
-      "Source card description for a service linked to a build source",
   },
   "services.sourceBuildSourceLabel": {
     message: "构建源",

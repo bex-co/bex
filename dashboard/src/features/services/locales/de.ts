@@ -3096,14 +3096,24 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Fallback toast when a source update fails without a server reason",
   },
-  "services.sourceTitle": {
-    message: "Quelle",
-    description: "Source card title",
+  "services.sourceImageTitle": {
+    message: "Image",
+    description:
+      "Settings section heading for a service deployed from an image",
   },
-  "services.sourceRepoDescription": {
-    message:
-      "Das Git-Repository und der Branch, aus denen dieser Service gebaut wird.",
-    description: "Source card description for a repository-backed service",
+  "services.sourceBuildDescription": {
+    message: "Die Build-Quelle für deinen {type}",
+    description:
+      "Settings Source row help for a repository or linked build source",
+  },
+  "services.sourceCredentialLabel": {
+    message: "Zugangsdaten",
+    description:
+      "Settings Image section: the registry credential used by the service",
+  },
+  "services.sourceNoCredentials": {
+    message: "Keine Zugangsdaten",
+    description: "Settings Image section: no registry credential is attached",
   },
   "services.sourceImageDescription": {
     message: "Die Image-Quelle für deinen {type}",
@@ -3160,12 +3170,6 @@ const deServices: Record<string, TranslationEntry> = {
   "services.sourceTabBuildSource": {
     message: "Build-Quelle",
     description: "Update Source tab: build the service from a build source",
-  },
-  "services.sourceBuildSourceDescription": {
-    message:
-      "Die Build-Quelle, die dieser Service deployt. Ihr Build wird mit jedem damit verknüpften Service geteilt.",
-    description:
-      "Source card description for a service linked to a build source",
   },
   "services.sourceBuildSourceLabel": {
     message: "Build-Quelle",

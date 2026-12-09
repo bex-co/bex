@@ -3089,13 +3089,24 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Fallback toast when a source update fails without a server reason",
   },
-  "services.sourceTitle": {
-    message: "Источник",
-    description: "Source card title",
+  "services.sourceImageTitle": {
+    message: "Образ",
+    description:
+      "Settings section heading for a service deployed from an image",
   },
-  "services.sourceRepoDescription": {
-    message: "Git-репозиторий и ветка, из которых собирается этот сервис.",
-    description: "Source card description for a repository-backed service",
+  "services.sourceBuildDescription": {
+    message: "Источник сборки для вашего {type}",
+    description:
+      "Settings Source row help for a repository or linked build source",
+  },
+  "services.sourceCredentialLabel": {
+    message: "Учётные данные",
+    description:
+      "Settings Image section: the registry credential used by the service",
+  },
+  "services.sourceNoCredentials": {
+    message: "Нет учётных данных",
+    description: "Settings Image section: no registry credential is attached",
   },
   "services.sourceImageDescription": {
     message: "Источник образа, который использует ваш {type}",
@@ -3152,12 +3163,6 @@ const ruServices: Record<string, TranslationEntry> = {
   "services.sourceTabBuildSource": {
     message: "Источник сборки",
     description: "Update Source tab: build the service from a build source",
-  },
-  "services.sourceBuildSourceDescription": {
-    message:
-      "Источник сборки, который развёртывает этот сервис. Его сборка общая для всех привязанных к нему сервисов.",
-    description:
-      "Source card description for a service linked to a build source",
   },
   "services.sourceBuildSourceLabel": {
     message: "Источник сборки",

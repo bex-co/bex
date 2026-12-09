@@ -3052,13 +3052,24 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Fallback toast when a source update fails without a server reason",
   },
-  "services.sourceTitle": {
-    message: "Source",
-    description: "Source card title",
+  "services.sourceImageTitle": {
+    message: "Image",
+    description:
+      "Settings section heading for a service deployed from an image",
   },
-  "services.sourceRepoDescription": {
-    message: "The Git repository and branch this service builds from.",
-    description: "Source card description for a repository-backed service",
+  "services.sourceBuildDescription": {
+    message: "The build source for your {type}",
+    description:
+      "Settings Source row help for a repository or linked build source",
+  },
+  "services.sourceCredentialLabel": {
+    message: "Credential",
+    description:
+      "Settings Image section: the registry credential used by the service",
+  },
+  "services.sourceNoCredentials": {
+    message: "No credentials",
+    description: "Settings Image section: no registry credential is attached",
   },
   "services.sourceImageDescription": {
     message: "The image source for your {type}",
@@ -3115,12 +3126,6 @@ const enServices: Record<string, TranslationEntry> = {
   "services.sourceTabBuildSource": {
     message: "Build source",
     description: "Update Source tab: build the service from a build source",
-  },
-  "services.sourceBuildSourceDescription": {
-    message:
-      "The build source this service deploys. Its build is shared with every service linked to it.",
-    description:
-      "Source card description for a service linked to a build source",
   },
   "services.sourceBuildSourceLabel": {
     message: "Build source",

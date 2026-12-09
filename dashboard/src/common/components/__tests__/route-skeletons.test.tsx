@@ -414,14 +414,14 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     ).toHaveClass("h-8", "max-lg:h-11", "pointer-coarse:h-11");
     expect(
       heading?.querySelector('[data-slot="card-title"] .invisible'),
-    ).toHaveTextContent("Source");
+    ).toHaveTextContent("Build");
     const description = heading?.querySelector(
       '[data-slot="card-description"]',
     );
     expect(description).toHaveClass("relative");
     expect(description?.querySelector("span")).toHaveClass("invisible");
     expect(description?.querySelector("span")).toHaveTextContent(
-      "The Git repository and branch this service builds from.",
+      "The build source for your Web Service",
     );
     expect(description?.querySelector('[data-slot="skeleton"]')).toHaveClass(
       "absolute",
@@ -429,7 +429,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     );
   });
 
-  it("omits the branch region for a known image source", () => {
+  it("reserves Credential in place of Branch for a known image source", () => {
     const { container } = render(
       <ServiceSettingsSkeleton service={{ type: "web_service", repo: null }} />,
     );
@@ -443,8 +443,10 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     expect(description).toHaveTextContent(
       "The image source for your Web Service",
     );
-    expect(fields?.children).toHaveLength(1);
-    expect(fields?.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(2);
+    expect(fields?.children).toHaveLength(2);
+    expect(fields?.children[1]).toHaveTextContent("Credential");
+    expect(fields?.children[1]).toHaveTextContent("No credentials");
+    expect(fields?.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(4);
   });
 
   it("previews an image service's Deploy card, not Build & Deploy", () => {

@@ -3060,13 +3060,24 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Fallback toast when a source update fails without a server reason",
   },
-  "services.sourceTitle": {
-    message: "ソース",
-    description: "Source card title",
+  "services.sourceImageTitle": {
+    message: "イメージ",
+    description:
+      "Settings section heading for a service deployed from an image",
   },
-  "services.sourceRepoDescription": {
-    message: "このサービスのビルド元の Git リポジトリとブランチです。",
-    description: "Source card description for a repository-backed service",
+  "services.sourceBuildDescription": {
+    message: "{type} のビルドソース",
+    description:
+      "Settings Source row help for a repository or linked build source",
+  },
+  "services.sourceCredentialLabel": {
+    message: "認証情報",
+    description:
+      "Settings Image section: the registry credential used by the service",
+  },
+  "services.sourceNoCredentials": {
+    message: "認証情報なし",
+    description: "Settings Image section: no registry credential is attached",
   },
   "services.sourceImageDescription": {
     message: "{type} のイメージソース",
@@ -3123,12 +3134,6 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.sourceTabBuildSource": {
     message: "ビルドソース",
     description: "Update Source tab: build the service from a build source",
-  },
-  "services.sourceBuildSourceDescription": {
-    message:
-      "このサービスがデプロイするビルドソースです。そのビルドは、リンクされているすべてのサービスで共有されます。",
-    description:
-      "Source card description for a service linked to a build source",
   },
   "services.sourceBuildSourceLabel": {
     message: "ビルドソース",

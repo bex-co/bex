@@ -59,6 +59,7 @@ import {
   serviceSettingsSections,
   type ServiceSettingsSectionId,
 } from "@/features/services/lib/settings-sections";
+import { isImageSettingsSource } from "@/features/services/lib/settings-source";
 import { settingsPort } from "@/features/services/lib/port";
 import { hasServed, toServiceView } from "@/features/services/lib/status";
 import {
@@ -483,6 +484,9 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
       <ServiceSettingsNavigation
         sections={sections}
         suspended={service?.suspended ?? false}
+        imageSource={
+          service ? isImageSettingsSource(service, service.type) : false
+        }
         className={SECTION_NAVIGATION_STICKY_CLASS}
       />
 

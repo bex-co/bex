@@ -49,18 +49,21 @@ import {
 import { formatRepoLabel } from "@/features/services/lib/repo";
 import { isNativeRuntime, RUNTIME_DEFS } from "@/features/services/lib/runtime";
 import {
-  deriveServiceType,
   isCronType,
   isDockerBuild,
   isStaticSiteType,
   publiclyRoutable,
-  SERVICE_TYPE_LABEL,
   supportsMaxShutdownDelay,
 } from "@/features/services/lib/service-type";
 import type {
   ServiceSettingsSectionId,
   SettingsSectionsService,
 } from "@/features/services/lib/settings-sections";
+import {
+  isImageSettingsSource,
+  settingsSourceDescription,
+  settingsSourceTitleKey,
+} from "@/features/services/lib/settings-source";
 
 /** What a service's Settings skeleton reads from the parent route's service. */
 export type SettingsSkeletonService = SettingsSectionsService & {
@@ -90,6 +93,7 @@ export type SettingsSkeletonService = SettingsSectionsService & {
   buildFilter?: { paths: string[]; ignoredPaths: string[] } | null;
   branch?: string | null;
   imagePath?: string | null;
+  registryCredentialId?: string | null;
   rootDir?: string | null;
   notificationsToSend?: string | null;
   idleTTLSeconds?: number | null;
@@ -443,6 +447,7 @@ function SettingsSourceCardSkeleton({
   service: SettingsSkeletonService;
 }) {
   const { t } = useTranslations();
+  const image = isImageSettingsSource(service, service.type);
   const repo = Boolean(service.repo);
   const buildSource = Boolean(service.buildSourceId);
   const sourceValue = buildSource
@@ -456,19 +461,11 @@ function SettingsSourceCardSkeleton({
       <CardHeader>
         <div className="space-y-1.5">
           <CardTitle className="relative w-fit">
-            <ReservedText>{t("services.sourceTitle")}</ReservedText>
+            <ReservedText>{t(settingsSourceTitleKey(image))}</ReservedText>
           </CardTitle>
           <CardDescription className="relative w-fit">
             <ReservedText>
-              {buildSource
-                ? t("services.sourceBuildSourceDescription")
-                : repo
-                  ? t("services.sourceRepoDescription")
-                  : t("services.sourceImageDescription", {
-                      type: t(
-                        SERVICE_TYPE_LABEL[deriveServiceType(service.type)],
-                      ),
-                    })}
+              {settingsSourceDescription(image, service.type, t)}
             </ReservedText>
           </CardDescription>
         </div>
@@ -484,7 +481,7 @@ function SettingsSourceCardSkeleton({
       </CardHeader>
       <CardContent>
         <dl
-          className="grid gap-4 text-sm sm:grid-cols-2"
+          className={cn("grid gap-4 text-sm", !image && "sm:grid-cols-2")}
           data-skeleton-region="source-fields"
         >
           <div className="space-y-1">
@@ -498,7 +495,19 @@ function SettingsSourceCardSkeleton({
               </ReservedText>
             </dt>
             <dd className="break-all font-mono font-medium">
-              {sourceValue ? (
+              {service.buildSourceId ? (
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Skeleton className="inline-block h-4 w-32 align-middle" />
+                  </div>
+                  <div className="text-muted-foreground flex items-center gap-1 text-xs font-normal">
+                    <span className="relative break-all">
+                      <ReservedText>{service.buildSourceId}</ReservedText>
+                    </span>
+                    <Skeleton className="size-8 shrink-0" />
+                  </div>
+                </div>
+              ) : sourceValue ? (
                 <span className="relative inline-block max-w-full">
                   <ReservedText>{sourceValue}</ReservedText>
                 </span>
@@ -507,6 +516,18 @@ function SettingsSourceCardSkeleton({
               )}
             </dd>
           </div>
+          {buildSource && (
+            <div className="space-y-1">
+              <dt className="relative w-fit">
+                <ReservedText>
+                  {t("services.sourceBuildSourceBuildsFrom")}
+                </ReservedText>
+              </dt>
+              <dd className="break-all font-mono font-medium">
+                <Skeleton className="inline-block h-4 w-32 align-middle" />
+              </dd>
+            </div>
+          )}
           {repo ? (
             <div className="space-y-1">
               <dt className="relative w-fit">
@@ -521,6 +542,26 @@ function SettingsSourceCardSkeleton({
               </dd>
             </div>
           ) : null}
+          {image && (
+            <div className="space-y-1">
+              <dt className="relative w-fit">
+                <ReservedText>
+                  {t("services.sourceCredentialLabel")}
+                </ReservedText>
+              </dt>
+              <dd className="min-w-0 font-medium">
+                {service.registryCredentialId ? (
+                  <Skeleton className="inline-block h-4 w-32 align-middle" />
+                ) : (
+                  <span className="relative inline-block max-w-full">
+                    <ReservedText>
+                      {t("services.sourceNoCredentials")}
+                    </ReservedText>
+                  </span>
+                )}
+              </dd>
+            </div>
+          )}
         </dl>
       </CardContent>
     </Card>

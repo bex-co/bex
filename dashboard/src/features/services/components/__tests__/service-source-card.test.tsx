@@ -198,6 +198,15 @@ vi.mock(
 vi.mock("@/features/services/components/registry-credential-select", () => ({
   RegistryCredentialSelect: () => null,
 }));
+vi.mock(
+  "@/features/registry-credentials/hooks/use-registry-credential",
+  () => ({
+    useRegistryCredential: () => ({
+      credential: { name: "Private registry" },
+      loading: false,
+    }),
+  }),
+);
 
 beforeEach(() => {
   currentBase = "/services";
@@ -1493,7 +1502,7 @@ describe("ServiceSourceCard — build sources", () => {
 // <userFacingType>", in every language the dashboard ships; its loading frame
 // reserves the same words. ("The image URL and credential used for your …"
 // over "Image URL" is Render's Workflow service section, not a service's.)
-describe("ServiceSourceCard — an image-backed service's words (w1/234)", () => {
+describe("ServiceSourceCard — Image and Build settings (w1/266)", () => {
   const catalogs = { de, es, ja, ko, pt, ru, zh };
   const IMAGE = "ghcr.io/acme/app:1.2.3";
   afterEach(async () => {
@@ -1502,7 +1511,10 @@ describe("ServiceSourceCard — an image-backed service's words (w1/234)", () =>
     });
   });
 
-  function renderCard(serviceType: string) {
+  function renderCard(
+    serviceType: string,
+    registryCredentialId: string | null = null,
+  ) {
     return render(
       <ServiceSourceCard
         serviceId="srv-img"
@@ -1510,7 +1522,7 @@ describe("ServiceSourceCard — an image-backed service's words (w1/234)", () =>
         repo={null}
         branch={null}
         imagePath={IMAGE}
-        registryCredentialId={null}
+        registryCredentialId={registryCredentialId}
         buildSourceId={null}
         startCommand={null}
       />,
@@ -1520,6 +1532,7 @@ describe("ServiceSourceCard — an image-backed service's words (w1/234)", () =>
   /** The card's description and its value's label, as the card shows them. */
   function words(container: HTMLElement) {
     return {
+      title: container.querySelector('[data-slot="card-title"]')?.textContent,
       description: container.querySelector('[data-slot="card-description"]')
         ?.textContent,
       label: container.querySelector("dt")?.textContent,
@@ -1544,23 +1557,30 @@ describe("ServiceSourceCard — an image-backed service's words (w1/234)", () =>
     const { container } = renderCard(serviceType);
     const ready = words(container);
     expect(ready).toEqual({
+      title: "Image",
       description: `The image source for your ${type}`,
       label: "Source",
     });
     expect(screen.getByText(IMAGE, { selector: "dd" })).toBeInTheDocument();
+    expect(screen.getByText("No credentials")).toBeInTheDocument();
     expect(words(renderFrame(serviceType).container)).toEqual(ready);
   });
 
   it.each([
-    ["en", "Source", "The image source for your Web Service"],
-    ["de", "Quelle", "Die Image-Quelle für deinen Web Service"],
-    ["es", "Origen", "El origen de la imagen de tu Web Service"],
-    ["ja", "ソース", "Web Service のイメージソース"],
-    ["ko", "소스", "Web Service의 이미지 소스"],
-    ["pt", "Origem", "A origem da imagem do seu Web Service"],
-    ["ru", "Источник", "Источник образа, который использует ваш Web Service"],
-    ["zh", "源代码", "你的Web 服务的镜像源"],
-  ])("%s", async (lng, label, description) => {
+    ["en", "Image", "Source", "The image source for your Web Service"],
+    ["de", "Image", "Quelle", "Die Image-Quelle für deinen Web Service"],
+    ["es", "Imagen", "Origen", "El origen de la imagen de tu Web Service"],
+    ["ja", "イメージ", "ソース", "Web Service のイメージソース"],
+    ["ko", "이미지", "소스", "Web Service의 이미지 소스"],
+    ["pt", "Imagem", "Origem", "A origem da imagem do seu Web Service"],
+    [
+      "ru",
+      "Образ",
+      "Источник",
+      "Источник образа, который использует ваш Web Service",
+    ],
+    ["zh", "镜像", "源代码", "你的Web 服务的镜像源"],
+  ])("%s", async (lng, title, label, description) => {
     const catalog = catalogs[lng as keyof typeof catalogs];
     if (catalog) {
       i18n.addResourceBundle(
@@ -1576,16 +1596,27 @@ describe("ServiceSourceCard — an image-backed service's words (w1/234)", () =>
     });
 
     expect(words(renderCard("web_service").container)).toEqual({
+      title,
       description,
       label,
     });
     expect(words(renderFrame("web_service").container)).toEqual({
+      title,
       description,
       label,
     });
   });
 
-  it("keeps a repository's and a build source's own words", () => {
+  it("shows an attached credential by name as a read-only value", () => {
+    renderCard("web_service", "rgc-private");
+    expect(
+      screen.getByText("Credential", { selector: "dt" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Private registry")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("uses Build and the same service-type help for repository and linked sources", () => {
     const repo = render(
       <ServiceSourceCard
         serviceId="srv-repo"
@@ -1599,7 +1630,8 @@ describe("ServiceSourceCard — an image-backed service's words (w1/234)", () =>
       />,
     );
     expect(words(repo.container)).toEqual({
-      description: "The Git repository and branch this service builds from.",
+      title: "Build",
+      description: "The build source for your Web Service",
       label: "Source",
     });
 
@@ -1616,8 +1648,8 @@ describe("ServiceSourceCard — an image-backed service's words (w1/234)", () =>
       />,
     );
     expect(words(linked.container)).toEqual({
-      description:
-        "The build source this service deploys. Its build is shared with every service linked to it.",
+      title: "Build",
+      description: "The build source for your Web Service",
       label: "Build source",
     });
   });

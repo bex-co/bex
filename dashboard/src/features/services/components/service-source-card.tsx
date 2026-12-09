@@ -45,6 +45,7 @@ import { isValidGitUrl, parseGitHubPage } from "@/common/lib/utils/git-url";
 import { cn } from "@/common/lib/utils/utils";
 import { isValidDockerImageRef } from "@/common/lib/utils/docker-image";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { useRegistryCredential } from "@/features/registry-credentials/hooks/use-registry-credential";
 import {
   ServiceSourcePicker,
   type SourceTab,
@@ -64,6 +65,11 @@ import { useSetImage } from "@/features/services/hooks/use-set-image";
 import { useImageCheck } from "@/features/services/hooks/use-image-check";
 import { useSetRepo } from "@/features/services/hooks/use-set-repo";
 import { commandText } from "@/features/services/lib/command-text";
+import {
+  isImageSettingsSource,
+  settingsSourceDescription,
+  settingsSourceTitleKey,
+} from "@/features/services/lib/settings-source";
 import { publishDirectoryError } from "@/features/services/lib/publish-directory";
 import {
   formatRepoLabel,
@@ -78,11 +84,9 @@ import {
 } from "@/features/services/lib/runtime";
 import { useServiceBase } from "@/features/services/lib/service-base";
 import {
-  deriveServiceType,
   isCronType,
   isDockerBuild,
   isStaticSiteType,
-  SERVICE_TYPE_LABEL,
 } from "@/features/services/lib/service-type";
 
 // 44 px on a phone, where the two share the row.
@@ -161,6 +165,8 @@ export interface ServiceSourceCardProps {
  */
 export function ServiceSourceCard(props: ServiceSourceCardProps) {
   const { t } = useTranslations();
+  const serviceType = props.serviceType ?? "";
+  const image = isImageSettingsSource(props, serviceType);
   const { source: linked, loading: linkedLoading } = useBuildSource(
     props.buildSourceId,
   );
@@ -173,19 +179,9 @@ export function ServiceSourceCard(props: ServiceSourceCardProps) {
     <Card>
       <CardHeader>
         <div className="space-y-1.5">
-          <CardTitle>{t("services.sourceTitle")}</CardTitle>
+          <CardTitle>{t(settingsSourceTitleKey(image))}</CardTitle>
           <CardDescription>
-            {props.buildSourceId
-              ? t("services.sourceBuildSourceDescription")
-              : props.repo
-                ? t("services.sourceRepoDescription")
-                : t("services.sourceImageDescription", {
-                    type: t(
-                      SERVICE_TYPE_LABEL[
-                        deriveServiceType(props.serviceType ?? "")
-                      ],
-                    ),
-                  })}
+            {settingsSourceDescription(image, serviceType, t)}
           </CardDescription>
         </div>
         {/* The card's action, top right like every other card's: as a bare
@@ -196,7 +192,7 @@ export function ServiceSourceCard(props: ServiceSourceCardProps) {
         </CardAction>
       </CardHeader>
       <CardContent>
-        <dl className="grid gap-4 text-sm sm:grid-cols-2">
+        <dl className={cn("grid gap-4 text-sm", !image && "sm:grid-cols-2")}>
           <div className="space-y-1">
             <dt className="text-muted-foreground">
               {t(
@@ -252,13 +248,17 @@ export function ServiceSourceCard(props: ServiceSourceCardProps) {
               )}
             </dd>
           </div>
-          {props.buildSourceId && linked?.source && (
+          {props.buildSourceId && (linked?.source || linkedLoading) && (
             <div className="space-y-1">
               <dt className="text-muted-foreground">
                 {t("services.sourceBuildSourceBuildsFrom")}
               </dt>
               <dd className="break-all font-mono font-medium">
-                {buildSourceDisplayLabel(linked)}
+                {linked?.source ? (
+                  buildSourceDisplayLabel(linked)
+                ) : (
+                  <Skeleton className="inline-block h-4 w-32 align-middle" />
+                )}
               </dd>
             </div>
           )}
@@ -269,6 +269,20 @@ export function ServiceSourceCard(props: ServiceSourceCardProps) {
               </dt>
               <dd className="break-all font-mono font-medium">
                 {props.branch || "main"}
+              </dd>
+            </div>
+          )}
+          {image && (
+            <div className="space-y-1">
+              <dt className="text-muted-foreground">
+                {t("services.sourceCredentialLabel")}
+              </dt>
+              <dd className="min-w-0 font-medium">
+                {props.registryCredentialId ? (
+                  <ImageCredentialName id={props.registryCredentialId} />
+                ) : (
+                  t("services.sourceNoCredentials")
+                )}
               </dd>
             </div>
           )}
@@ -287,6 +301,19 @@ export function ServiceSourceCard(props: ServiceSourceCardProps) {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function ImageCredentialName({ id }: { id: string }) {
+  const { credential, loading } = useRegistryCredential(id);
+  if (!credential && loading) {
+    return <Skeleton className="inline-block h-4 w-32 align-middle" />;
+  }
+  const name = credential?.name || id;
+  return (
+    <span className="block truncate" title={name}>
+      {name}
+    </span>
   );
 }
 

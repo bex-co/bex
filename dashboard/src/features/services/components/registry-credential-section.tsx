@@ -20,7 +20,7 @@ export interface RegistryCredentialSectionProps {
   onChanged?: () => void;
 }
 
-/** Settings card for an existing-image or repository-Docker service. */
+/** Settings card for a service that builds a Dockerfile from a repository. */
 export function RegistryCredentialSection({
   serviceId,
   registryCredentialId,

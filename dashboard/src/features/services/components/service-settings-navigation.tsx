@@ -23,6 +23,7 @@ import {
 import { SectionNavigation } from "@/common/components/section-navigation";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { ServiceSettingsSectionId } from "@/features/services/lib/settings-sections";
+import { settingsSourceTitleKey } from "@/features/services/lib/settings-source";
 import type { en } from "@/i18n";
 
 interface SectionItem {
@@ -51,7 +52,7 @@ const SECTION_ITEMS: Record<ServiceSettingsSectionId, SectionItem> = {
     icon: Hammer,
   },
   source: {
-    labelKey: "services.sourceTitle",
+    labelKey: "services.buildTitle",
     icon: GitBranch,
   },
   runtime: {
@@ -117,17 +118,23 @@ const RESUME_ITEM: SectionItem = {
 export function ServiceSettingsNavigation({
   sections,
   suspended,
+  imageSource,
   className,
 }: {
   sections: ServiceSettingsSectionId[];
   suspended: boolean;
+  imageSource: boolean;
   className?: string;
 }) {
   const { t } = useTranslations();
   const items = sections.map((section) => {
     const item =
       section === "suspend" && suspended ? RESUME_ITEM : SECTION_ITEMS[section];
-    return { href: `#${section}`, label: t(item.labelKey), icon: item.icon };
+    const label =
+      section === "source"
+        ? settingsSourceTitleKey(imageSource)
+        : item.labelKey;
+    return { href: `#${section}`, label: t(label), icon: item.icon };
   });
 
   return (

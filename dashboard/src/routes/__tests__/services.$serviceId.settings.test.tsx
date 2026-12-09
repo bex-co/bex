@@ -251,6 +251,15 @@ vi.mock("@/features/services/hooks/use-registry-credential", () => ({
     busy: false,
   }),
 }));
+vi.mock(
+  "@/features/registry-credentials/hooks/use-registry-credential",
+  () => ({
+    useRegistryCredential: () => ({
+      credential: { name: "Private GHCR" },
+      loading: false,
+    }),
+  }),
+);
 
 vi.mock(
   "@/features/registry-credentials/hooks/use-registry-credentials",
@@ -524,7 +533,6 @@ describe("settings skeleton parity", () => {
         "deploy",
         "domains",
         "networking",
-        "registry-credential",
         "notifications",
         "port",
         "health-checks",
@@ -541,18 +549,14 @@ describe("settings skeleton parity", () => {
     [
       "private_service",
       "image",
-      [...W, "deploy", "registry-credential", "notifications", "port", ...END],
+      [...W, "deploy", "notifications", "port", ...END],
     ],
     [
       "background_worker",
       "repo",
       [...W, "runtime", "build", "notifications", ...END],
     ],
-    [
-      "background_worker",
-      "image",
-      [...W, "deploy", "registry-credential", "notifications", ...END],
-    ],
+    ["background_worker", "image", [...W, "deploy", "notifications", ...END]],
     [
       "cron_job",
       "repo",
@@ -576,7 +580,6 @@ describe("settings skeleton parity", () => {
         "compute",
         "source",
         "deploy",
-        "registry-credential",
         "notifications",
         "deploy-hook",
         ...END,
@@ -846,7 +849,6 @@ describe("ServiceSettingsPage", () => {
       "#compute",
       "#source",
       "#deploy",
-      "#registry-credential",
       "#notifications",
       "#deploy-hook",
       "#suspend",
@@ -972,7 +974,11 @@ describe("ServiceSettingsPage", () => {
     expect(
       screen.getByText("Deploy", { selector: ":not(a)" }),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Build", { selector: ":not(a)" })).toBeNull();
+    expect(
+      screen.queryByText("Build", {
+        selector: '#build [data-slot="card-title"]',
+      }),
+    ).toBeNull();
   });
 
   it.each(["web_service", "private_service", "background_worker"] as const)(
@@ -1153,7 +1159,9 @@ describe("ServiceSettingsPage", () => {
     renderSettings();
 
     expect(
-      await screen.findByText("Build", { selector: ":not(a)" }),
+      await screen.findByText("Build", {
+        selector: '#build [data-slot="card-title"]',
+      }),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Deploy", { selector: ":not(a)" }),
@@ -1286,7 +1294,9 @@ describe("ServiceSettingsPage", () => {
       await screen.findByText("Deploy", { selector: ":not(a)" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Build", { selector: ":not(a)" }),
+      screen.getByText("Build", {
+        selector: '#build [data-slot="card-title"]',
+      }),
     ).toBeInTheDocument();
     expect(screen.getByText("Auto-Deploy")).toBeInTheDocument();
     // The repo lives in the Source card like any other type (w4/498).
@@ -1341,7 +1351,9 @@ describe("ServiceSettingsPage", () => {
 
     // Pending skeleton matches the ready Build fields for a Docker cron.
     const { container } = render(<ServiceSettingsSkeleton service={service} />);
-    const buildRegion = container.querySelector('[data-skeleton-region="build"]');
+    const buildRegion = container.querySelector(
+      '[data-skeleton-region="build"]',
+    );
     expect(buildRegion).toHaveTextContent("Dockerfile Path");
     expect(buildRegion).toHaveTextContent("Docker Build Context Directory");
     expect(buildRegion).not.toHaveTextContent("Build Command");
@@ -1392,7 +1404,9 @@ describe("ServiceSettingsPage", () => {
     expect(setBuildCommand).toHaveBeenCalledWith("app", "npm run build:cron");
 
     const { container } = render(<ServiceSettingsSkeleton service={service} />);
-    const buildRegion = container.querySelector('[data-skeleton-region="build"]');
+    const buildRegion = container.querySelector(
+      '[data-skeleton-region="build"]',
+    );
     expect(buildRegion).toHaveTextContent("Build Command");
     expect(buildRegion).not.toHaveTextContent("Dockerfile Path");
   });
@@ -1484,7 +1498,9 @@ describe("ServiceSettingsPage", () => {
     renderSettings();
 
     expect(
-      await screen.findByText("Build", { selector: ":not(a)" }),
+      await screen.findByText("Build", {
+        selector: '#build [data-slot="card-title"]',
+      }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Docker Command")).not.toBeInTheDocument();
     expect(screen.queryByText("Dockerfile Path")).not.toBeInTheDocument();
@@ -1730,26 +1746,32 @@ describe("ServiceSettingsPage", () => {
       await screen.findByText("Deploy", { selector: ":not(a)" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText("Build", { selector: ":not(a)" }),
+      screen.queryByText("Build", {
+        selector: '#build [data-slot="card-title"]',
+      }),
     ).not.toBeInTheDocument();
     expect(screen.queryByText("Auto-Deploy")).not.toBeInTheDocument();
   });
 
-  it("offers registry credential attach for an image-backed service", async () => {
+  it("shows an image service's credential in the Image section as a read-only row", async () => {
     serverState.service = svc({
       repo: null,
       registryCredentialId: "rgc-private",
     });
     renderSettings();
 
+    expect(await screen.findByRole("link", { name: "Image" })).toHaveAttribute(
+      "href",
+      "#source",
+    );
+    const image = within(document.getElementById("source")!);
+    expect(image.getByText("Image")).toBeInTheDocument();
     expect(
-      await screen.findByText("Image registry credential", {
-        selector: ":not(a)",
-      }),
+      image.getByText("Credential", { selector: "dt" }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("combobox", { name: "Registry Credential" }),
-    ).toBeInTheDocument();
+    expect(image.getByText("Private GHCR")).toBeInTheDocument();
+    expect(image.queryByRole("combobox")).toBeNull();
+    expect(await sectionHrefs()).not.toContain("#registry-credential");
   });
 
   it("offers registry credential attach for a repository Docker build", async () => {
@@ -1775,7 +1797,9 @@ describe("ServiceSettingsPage", () => {
     });
     renderSettings();
 
-    await screen.findByText("Build", { selector: ":not(a)" });
+    await screen.findByText("Build", {
+      selector: '#build [data-slot="card-title"]',
+    });
     expect(
       screen.queryByText("Image registry credential", {
         selector: ":not(a)",
@@ -1792,7 +1816,9 @@ describe("ServiceSettingsPage", () => {
     });
     renderSettings();
 
-    await screen.findByText("Build", { selector: ":not(a)" });
+    await screen.findByText("Build", {
+      selector: '#build [data-slot="card-title"]',
+    });
     expect(screen.getByRole("textbox", { name: "Build Command" })).toHaveValue(
       "yarn build",
     );
@@ -1807,7 +1833,9 @@ describe("ServiceSettingsPage", () => {
     });
     renderSettings();
 
-    await screen.findByText("Build", { selector: ":not(a)" });
+    await screen.findByText("Build", {
+      selector: '#build [data-slot="card-title"]',
+    });
     expect(
       screen.queryByRole("textbox", { name: "Build Command" }),
     ).not.toBeInTheDocument();
@@ -1825,7 +1853,9 @@ describe("ServiceSettingsPage", () => {
     });
     renderSettings();
 
-    await screen.findByText("Build", { selector: ":not(a)" });
+    await screen.findByText("Build", {
+      selector: '#build [data-slot="card-title"]',
+    });
     expect(
       screen.getByRole("textbox", { name: "Docker Build Context Directory" }),
     ).toHaveValue(".");
