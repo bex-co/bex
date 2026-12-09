@@ -2754,11 +2754,6 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Toast description after saving a cron job's command: the save rolls a deploy that applies it (w4/593)",
   },
-  "services.cronNativeCommandSaved": {
-    message: "下一次运行将使用新的命令。",
-    description:
-      "Toast description after saving a native-runtime cron job's command: the next run uses it and nothing deploys, as Render's updateCronJobCommand (w10/m866)",
-  },
   "services.deployError": {
     message: "无法保存定时任务设置，请重试。",
     description: "Toast after updateCronJob fails",

@@ -421,7 +421,11 @@ describe("cron saves survive a late pre-save Server read (w4/276)", () => {
     await waitFor(() => expect(server.startCommandWrites).toHaveLength(1));
     await act(async () => releaseHeld());
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    // The save toasts nothing, as Render's Command row (w9/149): the row
+    // leaves Edit only once its refreshed read has published.
+    await screen.findByRole("button", { name: "Edit command" });
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
     await settle();
     expect(screen.getByRole("textbox", { name: "Command" })).toHaveValue(
       "[[ 1 = 1 ]] && printf new",

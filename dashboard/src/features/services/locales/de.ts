@@ -2862,11 +2862,6 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Toast description after saving a cron job's command: the save rolls a deploy that applies it (w4/593)",
   },
-  "services.cronNativeCommandSaved": {
-    message: "Der nächste Lauf verwendet den neuen Befehl.",
-    description:
-      "Toast description after saving a native-runtime cron job's command: the next run uses it and nothing deploys, as Render's updateCronJobCommand (w10/m866)",
-  },
   "services.deployError": {
     message:
       "Cron-Job-Einstellungen konnten nicht gespeichert werden. Bitte versuche es erneut.",

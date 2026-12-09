@@ -316,8 +316,9 @@ describe("useCronJob setStartCommand (w8/m69, w10/m866)", () => {
   }
 
   // A native cron's command reaches the next run with no deploy, as Render's
-  // updateCronJobCommand, so the toast says so rather than naming a deploy.
-  it("sets the command, then publishes saying the next run uses it", async () => {
+  // updateCronJobCommand (w10/m866), whose Command row then leaves Edit with
+  // no toast (w9/149): the save resolves once the refreshed read publishes.
+  it("sets the command, then publishes without a success toast", async () => {
     const { cron, start } = mutations();
     const { result } = renderHook(() => useCronJob());
     let ok: boolean | undefined;
@@ -333,9 +334,9 @@ describe("useCronJob setStartCommand (w8/m69, w10/m866)", () => {
     expect(mockClientQuery).toHaveBeenCalledWith(
       expect.objectContaining({ variables: { id: "nightly" } }),
     );
-    expect(toastSuccess).toHaveBeenCalledWith("Cron job settings saved.", {
-      description: "The next run uses the new command.",
-    });
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
+    expect(toastWarning).not.toHaveBeenCalled();
   });
 
   it("refuses while the last save's refresh has not published", async () => {

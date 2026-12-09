@@ -107,7 +107,7 @@ Render's dashboard bundle (entry `index-x-HV1IxE.js`, chunk `cronjob-C8t_DPZ1.js
 
 | Render mutation | Answers | bex field | bex since w10/m866 |
 | --- | --- | --- | --- |
-| `updateCronJobCommand` (native cron's Command) | `...cronJobFields` only: no build | `spec.command` of a cron built from its repository by a native runtime (`appv1alpha1.CronCommandOperational`); GraphQL `setStartCommand` or `updateCronJob`, REST `envSpecificDetails.startCommand`, MCP `startCommand` or `command` | the next run uses it: no build, no deploy, no release |
+| `updateCronJobCommand` (native cron's Command) | `...cronJobFields` only: no build | `spec.command` of a cron built from its repository by a native runtime (`appv1alpha1.CronCommandOperational`); GraphQL `setStartCommand` or `updateCronJob`, REST `envSpecificDetails.startCommand`, MCP `startCommand` or `command` | the next run uses it: no build, no deploy, no release; the dashboard's Command row leaves Edit with no toast, as Render's does (w9/149) |
 | `updateCronJobSchedule` | `...cronJobFields` only | `spec.schedule` | the next run follows it (operational since w5/m18) |
 | `updateCronJobDockerCommand` (Docker or image cron) | `id`, `dockerCommand`, `build { id }` | `spec.command` of a Docker or prebuilt-image cron; REST `dockerCommand` or `startCommand` | the dashboard save deploys it (`settings_change`), and that deploy reads the values saved for it, as Render's build and deploy do |
 | `updateCronJobBuildCommand`, `…Branch`, `…BaseDir`, `…DockerfilePath`, `…Plan`, `updateCronJob` | `build { id }` (or `...buildFields`) | the build settings, branch, root directory, Dockerfile path, plan | unchanged: each deploys |

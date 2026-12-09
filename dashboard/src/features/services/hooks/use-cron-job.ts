@@ -39,7 +39,8 @@ export interface UseCronJobResult {
   ) => Promise<boolean>;
   /**
    * A native cron's Command save (w8/m69), refreshed like updateCronJob. It
-   * deploys nothing: the next run uses it (w10/m866).
+   * deploys nothing: the next run uses it (w10/m866). A success shows no
+   * toast, as Render's updateCronJobCommand save (w9/149); a failure does.
    */
   setStartCommand: (id: string, command: string) => Promise<boolean>;
   busy: boolean;
@@ -98,8 +99,9 @@ export function useCronJob(): UseCronJobResult {
   // The write already committed: a failed refresh is never a failed save,
   // and its retry re-reads without saving again. Until it succeeds the
   // service stays staleId-blocked so no save can replay pre-save values.
+  // `converging` is the success toast's description; null shows no toast.
   const publish = useCallback(
-    (id: string, converging?: string): Promise<void> => {
+    (id: string, converging: string | null): Promise<void> => {
       const attempt = async () => {
         try {
           await refreshCronServer(client, id);
@@ -114,9 +116,11 @@ export function useCronJob(): UseCronJobResult {
           return;
         }
         setStaleId((prev) => (prev === id ? null : prev));
-        toast.success(t("services.deploySuccess"), {
-          description: converging,
-        });
+        if (converging !== null) {
+          toast.success(t("services.deploySuccess"), {
+            description: converging,
+          });
+        }
       };
       return attempt();
     },
@@ -129,7 +133,7 @@ export function useCronJob(): UseCronJobResult {
     async (
       id: string,
       write: (confirm?: string) => Promise<unknown>,
-      converging?: string,
+      converging: string | null,
     ) => {
       // A previous save for this service committed but never published:
       // the caller's sibling value may be the restored pre-save snapshot.
@@ -179,16 +183,17 @@ export function useCronJob(): UseCronJobResult {
 
   // A native cron's command is read by each run: the save deploys nothing,
   // and the next run uses it with the values of the last deploy, as Render's
-  // updateCronJobCommand (w10/m866).
+  // updateCronJobCommand (w10/m866). Render's Command row then leaves Edit
+  // with no toast, so a success here shows none either (w9/149).
   const setStartCommand = useCallback(
     (id: string, command: string) =>
       save(
         id,
         (confirm) =>
           mutateStartCommand({ variables: { id, command, confirm } }),
-        t("services.cronNativeCommandSaved"),
+        null,
       ),
-    [mutateStartCommand, save, t],
+    [mutateStartCommand, save],
   );
 
   return { updateCronJob, setStartCommand, busy, staleId };

@@ -2814,11 +2814,6 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Toast description after saving a cron job's command: the save rolls a deploy that applies it (w4/593)",
   },
-  "services.cronNativeCommandSaved": {
-    message: "다음 실행부터 새 명령이 사용됩니다.",
-    description:
-      "Toast description after saving a native-runtime cron job's command: the next run uses it and nothing deploys, as Render's updateCronJobCommand (w10/m866)",
-  },
   "services.deployError": {
     message: "Cron Job 설정을 저장하지 못했습니다. 다시 시도하세요.",
     description: "Toast after updateCronJob fails",
