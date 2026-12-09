@@ -235,7 +235,6 @@ type EnvSeeder interface {
 // reads the sources; WriteEnvCopies writes values the apply read itself
 // (a live copy, w4/m742) the same way.
 type EnvCopier interface {
-	CopyEnvVars(ctx context.Context, to string, copies []core.EnvVarCopy) error
 	CopiedEnvValues(ctx context.Context, copies []core.EnvVarCopy) (map[string]string, error)
 	WriteEnvCopies(ctx context.Context, to string, values map[string]string) error
 }
@@ -1654,10 +1653,16 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		}
 		to := targets[svc.req.Name]
 		if len(copies) > 0 {
-			if err := s.EnvCopier.CopyEnvVars(to.ctx, to.ref, copies); err != nil {
+			generated, err := s.EnvCopier.CopiedEnvValues(to.ctx, copies)
+			if err != nil {
 				err = fmt.Errorf("copying generated values into %q: %w", svc.req.Name, err)
 				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 				return nil, err
+			}
+			if live == nil {
+				live = generated
+			} else {
+				maps.Copy(live, generated)
 			}
 		}
 		if len(live) > 0 {
@@ -3465,7 +3470,14 @@ func (idx *stackIndex) classifyRef(svc *parsedService, r envRef) error {
 		recordDep()
 		return nil
 	}
-	if v.seed || v.group != "" {
+	if v.seed {
+		if err := addStoreCopy(svc, r, generatedCopy{live: true}); err != nil {
+			return err
+		}
+		recordDep()
+		return nil
+	}
+	if v.group != "" {
 		svc.stateCopies = append(svc.stateCopies, stateCopy{key: r.Key, index: r.index, source: ref.Name, sourceKey: ref.EnvVarKey})
 	}
 	svc.req.Env = append(svc.req.Env, appv1alpha1.EnvVar{Name: r.Key, Value: v.value})
@@ -4628,11 +4640,14 @@ func (s *Service) updateStackService(ctx context.Context, req CreateRequest, fie
 		return AppView{}, fmt.Errorf("%w: service %q %w", core.ErrBadRequest, req.Name, err)
 	}
 	s.pruneUnpairableSiblings(&final.Spec, s.ownPlatformHost(existing))
-	// A key this file now copies into the store must not stay on spec.Env from
-	// an earlier apply: the container env would shadow the copy (w1/m175).
-	if n := len(final.Spec.Env); len(req.storeEnvKeys) > 0 {
-		final.Spec.Env = slices.DeleteFunc(final.Spec.Env, func(e appv1alpha1.EnvVar) bool { return slices.Contains(req.storeEnvKeys, e.Name) })
-		specChanged = specChanged || len(final.Spec.Env) != n
+	// Keep the current container binding until the copy writer has projected
+	// its replacement. The copy writer removes the binding in that patch.
+	if fields == nil && len(req.storeEnvKeys) != 0 {
+		retained := slices.DeleteFunc(slices.Clone(existing.Spec.Env), func(entry appv1alpha1.EnvVar) bool {
+			return !slices.Contains(req.storeEnvKeys, entry.Name)
+		})
+		final.Spec.Env = mergeBlueprintEnv(retained, final.Spec.Env)
+		specChanged = !reflect.DeepEqual(existing.Spec, final.Spec)
 	}
 	domainsChanged := !sameSpecDomains(existing.Spec, final.Spec)
 	_, hasDomains := fields["domains"]

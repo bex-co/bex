@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rollout"
 )
 
 // denyingChecker allows every relation but one.
@@ -51,6 +52,14 @@ func copyService(t *testing.T) (*Service, *fakeSecretStore) {
 	return svc, store
 }
 
+func copyEnvVars(copier EnvCopier, ctx context.Context, service string, copies []core.EnvVarCopy) error {
+	values, err := copier.CopiedEnvValues(ctx, copies)
+	if err != nil {
+		return err
+	}
+	return copier.WriteEnvCopies(ctx, service, values)
+}
+
 var webCopies = []core.EnvVarCopy{
 	{From: "database", FromKey: "PASSWORD", ToKey: "DB_PASSWORD"},
 	{From: "database", FromKey: "USER", ToKey: "DB_USER"},
@@ -64,7 +73,7 @@ func TestEnvCopierSeedsMissingCopiesInOneWriteAndLeavesEqualOnesAlone(t *testing
 	copier := NewEnvCopier(svc)
 	before := getApp(t, svc.Client, "web").Spec.RestartedAt
 
-	if err := copier.CopyEnvVars(ctx, "web", webCopies); err != nil {
+	if err := copyEnvVars(copier, ctx, "web", webCopies); err != nil {
 		t.Fatalf("copy: %v", err)
 	}
 	if env := store.m[envPath("web")]; env["DB_PASSWORD"] != "minted-1" || env["DB_USER"] != "minted-user" {
@@ -77,7 +86,7 @@ func TestEnvCopierSeedsMissingCopiesInOneWriteAndLeavesEqualOnesAlone(t *testing
 
 	// An unchanged sync writes nothing and restarts nothing.
 	puts := store.puts
-	if err := copier.CopyEnvVars(ctx, "web", webCopies); err != nil {
+	if err := copyEnvVars(copier, ctx, "web", webCopies); err != nil {
 		t.Fatal(err)
 	}
 	if store.puts != puts || getApp(t, svc.Client, "web").Spec.RestartedAt != first {
@@ -88,7 +97,7 @@ func TestEnvCopierSeedsMissingCopiesInOneWriteAndLeavesEqualOnesAlone(t *testing
 	if _, err := svc.SetEnvVar(ctx, "database", "PASSWORD", EnvVarWrite{Value: "rotated-2"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := copier.CopyEnvVars(ctx, "web", webCopies); err != nil {
+	if err := copyEnvVars(copier, ctx, "web", webCopies); err != nil {
 		t.Fatal(err)
 	}
 	if got := store.m[envPath("web")]["DB_PASSWORD"]; got != "rotated-2" {
@@ -96,11 +105,46 @@ func TestEnvCopierSeedsMissingCopiesInOneWriteAndLeavesEqualOnesAlone(t *testing
 	}
 }
 
+func TestWriteEnvCopiesBatchesChangesAndRejectsAnOversizeMerge(t *testing.T) {
+	store := newFakeSecretStore()
+	svc := newService(store, managedApp("web"))
+	var tick atomic.Int64
+	svc.Clock = func() time.Time { return time.Unix(1_000_000+tick.Add(1), 0).UTC() }
+	deploys := &recordingDeploys{}
+	svc.Rollout = &rollout.Tracker{Store: deploys}
+	ctx := context.Background()
+	copier := NewEnvCopier(svc)
+	if err := copier.WriteEnvCopies(ctx, "web", map[string]string{"A": "old", "B": "old"}); err != nil {
+		t.Fatal(err)
+	}
+	prior := store.puts
+	deploys.rows = nil
+	if err := copier.WriteEnvCopies(ctx, "web", map[string]string{"A": "new", "B": "new", "C": "added"}); err != nil {
+		t.Fatal(err)
+	}
+	app := getApp(t, svc.Client, "web")
+	if len(deploys.rows) != 1 {
+		t.Fatalf("copy opened %d deploys, want one", len(deploys.rows))
+	}
+	if store.puts != prior+1 {
+		t.Fatalf("copy used %d store writes, want one", store.puts-prior)
+	}
+	oversize := map[string]string{"A": "would change"}
+	for i := range 1500 {
+		oversize[fmt.Sprintf("VAR_%d", i)] = "value"
+	}
+	err := copier.WriteEnvCopies(ctx, "web", oversize)
+	if err == nil || len(deploys.rows) != 1 || store.puts != prior+1 || store.m[envPath("web")]["A"] != "new" ||
+		getApp(t, svc.Client, "web").Spec.RestartedAt != app.Spec.RestartedAt {
+		t.Fatalf("oversize copy: err %v, writes %d, current A %q", err, store.puts, store.m[envPath("web")]["A"])
+	}
+}
+
 func TestEnvCopierRefusesACallerWhoCannotRevealTheSource(t *testing.T) {
 	svc, store := copyService(t)
 	svc.Authz = denyingChecker{deny: core.RelCanViewSensitive}
 
-	if err := NewEnvCopier(svc).CopyEnvVars(context.Background(), "web", webCopies); !errors.Is(err, core.ErrForbidden) && !errors.Is(err, core.ErrNotFound) {
+	if err := copyEnvVars(NewEnvCopier(svc), context.Background(), "web", webCopies); !errors.Is(err, core.ErrForbidden) && !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("err = %v, want the sensitive-read refusal", err)
 	}
 	if _, present := store.m[envPath("web")]["DB_PASSWORD"]; present {
@@ -110,7 +154,7 @@ func TestEnvCopierRefusesACallerWhoCannotRevealTheSource(t *testing.T) {
 
 func TestEnvCopierReportsAMissingSourceKey(t *testing.T) {
 	svc, _ := copyService(t)
-	err := NewEnvCopier(svc).CopyEnvVars(context.Background(), "web", []core.EnvVarCopy{{From: "database", FromKey: "ABSENT", ToKey: "X"}})
+	err := copyEnvVars(NewEnvCopier(svc), context.Background(), "web", []core.EnvVarCopy{{From: "database", FromKey: "ABSENT", ToKey: "X"}})
 	if !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("err = %v, want not found", err)
 	}
@@ -121,7 +165,7 @@ func TestEnvCopierReportsAMissingSourceKey(t *testing.T) {
 func TestEnvCopierSkipsAnOptionalCopyWhoseSourceIsUnset(t *testing.T) {
 	svc, store := copyService(t)
 	before := len(store.m[envPath("web")])
-	err := NewEnvCopier(svc).CopyEnvVars(context.Background(), "web", []core.EnvVarCopy{{From: "database", FromKey: "ABSENT", ToKey: "X", Optional: true}})
+	err := copyEnvVars(NewEnvCopier(svc), context.Background(), "web", []core.EnvVarCopy{{From: "database", FromKey: "ABSENT", ToKey: "X", Optional: true}})
 	if err != nil {
 		t.Fatalf("optional copy of an unset source = %v, want nil", err)
 	}
@@ -150,14 +194,14 @@ func TestEnvCopierAgainstOpenBao(t *testing.T) {
 	copies := []core.EnvVarCopy{{From: source, FromKey: "PASSWORD", ToKey: "DB_PASSWORD"}}
 	copier := NewEnvCopier(svc)
 
-	if err := copier.CopyEnvVars(ctx, receiver, copies); err != nil {
+	if err := copyEnvVars(copier, ctx, receiver, copies); err != nil {
 		t.Fatalf("copy: %v", err)
 	}
 	if got, err := svc.GetEnvVar(ctx, receiver, "DB_PASSWORD"); err != nil || got.Value != minted.Value {
 		t.Fatalf("receiver DB_PASSWORD = %+v err=%v, want the source's value", got, err)
 	}
 	restarted := getApp(t, svc.Client, receiver).Spec.RestartedAt
-	if err := copier.CopyEnvVars(ctx, receiver, copies); err != nil {
+	if err := copyEnvVars(copier, ctx, receiver, copies); err != nil {
 		t.Fatal(err)
 	}
 	if got := getApp(t, svc.Client, receiver).Spec.RestartedAt; got != restarted {

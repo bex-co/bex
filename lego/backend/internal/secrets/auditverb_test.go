@@ -286,7 +286,7 @@ func TestValueReadsRecordOneViewEnvVarValuesEvent(t *testing.T) {
 		// services show no one a value.
 		{"names for a Blueprint", func(s *Service, ctx context.Context) error { _, err := s.ListEnvVarNames(ctx, "web"); return err }, 0},
 		{"copy", func(s *Service, ctx context.Context) error {
-			return envCopier{service: s}.CopyEnvVars(ctx, "web", []core.EnvVarCopy{{From: "web", FromKey: "K", ToKey: "K2"}})
+			return copyEnvVars(NewEnvCopier(s), ctx, "web", []core.EnvVarCopy{{From: "web", FromKey: "K", ToKey: "K2"}})
 		}, 0},
 	} {
 		sink := &recordingAuditSink{}

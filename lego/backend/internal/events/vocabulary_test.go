@@ -173,6 +173,7 @@ func TestEveryTargetedVerbIsNamedOrExcused(t *testing.T) {
 	// w5/m265: Render's credential verbs share CreateUser/DeleteUser's write
 	// path and record the same database credentials effect.
 	excusedVerbs["postgres.CreateCredential"] = "records CreateUser's credentials effect"
+	excusedVerbs["secrets.WriteEnvCopies"] = "writes the batch as secrets.SetEnvVars, whose Environment Variables Changed event it shares"
 	excusedVerbs["postgres.DeleteCredential"] = "records DeleteUser's credentials effect"
 	excusedVerbs["keyvalue.EnableInternalAuth"] = "audited as Render's EnableRedisInternalAuthEvent; Key Value has no events feed (w5/m268)"
 	// w5/m116: a dry-run is its verb's plan step stopped before the first write.

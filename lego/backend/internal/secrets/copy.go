@@ -19,6 +19,7 @@ package secrets
 import (
 	"context"
 	"errors"
+	"maps"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -27,18 +28,10 @@ import (
 // values into its env store (w1/m175), and of values the apply read itself
 // from what a source runs with (w4/m742).
 type EnvCopier interface {
-	CopyEnvVars(ctx context.Context, to string, copies []core.EnvVarCopy) error
 	CopiedEnvValues(ctx context.Context, copies []core.EnvVarCopy) (map[string]string, error)
 	WriteEnvCopies(ctx context.Context, to string, values map[string]string) error
 }
 
-// envCopier is built from existing verbs, so it carries their authorization
-// and audit unchanged. EnvVarValue reads each source, and the receiver, as the
-// sensitive reveal it is. A key the receiver lacks is seeded with the others
-// in one SeedEnvVars write (one roll); a key whose source changed since the
-// last sync is re-set; an equal one is left alone, so an unchanged sync writes
-// nothing and rolls nothing. SetEnvVar is never called for an equal value: it
-// materializes, and so restarts the service, even when the store is unchanged.
 type envCopier struct{ service *Service }
 
 // NewEnvCopier wraps Service for apps.Service wiring.
@@ -63,34 +56,65 @@ func (c envCopier) CopiedEnvValues(ctx context.Context, copies []core.EnvVarCopy
 	return values, nil
 }
 
-func (c envCopier) CopyEnvVars(ctx context.Context, to string, copies []core.EnvVarCopy) error {
-	values, err := c.CopiedEnvValues(ctx, copies)
+// WriteEnvCopies merges the resolved values with the receiver's environment
+// in one store write and one release patch.
+func (c envCopier) WriteEnvCopies(ctx context.Context, to string, values map[string]string) error {
+	if len(values) == 0 {
+		return nil
+	}
+	s := c.service
+	a, ctx, service, err := s.scopeAs(core.WithDeferredAllowedWriteAudit(ctx), core.AuditVerbSetEnvVars, core.RelCanCreate, to)
 	if err != nil {
 		return err
 	}
-	return c.WriteEnvCopies(ctx, to, values)
-}
-
-// WriteEnvCopies writes values, keyed by the receiver's key, into to's store
-// as CopyEnvVars writes the copies it read.
-func (c envCopier) WriteEnvCopies(ctx context.Context, to string, values map[string]string) error {
-	missing := map[string]string{}
-	for _, key := range core.SortedKeys(values) {
-		value := values[key]
-		current, _, err := c.service.envVarValue(ctx, to, key)
-		switch {
-		case errors.Is(err, core.ErrNotFound):
-			missing[key] = value
-		case err != nil:
+	if err := s.requireUnstagedRolloutKeyGrant(ctx, a); err != nil {
+		return err
+	}
+	if err := core.CheckBuildSourceEnvWrite(a); err != nil {
+		return err
+	}
+	keys := core.SortedKeys(values)
+	for _, key := range keys {
+		if err := core.CheckEnvKey(key); err != nil {
 			return err
-		case current.Value != value:
-			if _, err := c.service.SetEnvVar(ctx, to, key, EnvVarWrite{Value: value, ValueSet: true}); err != nil {
-				return err
-			}
+		}
+		if err := core.CheckEnvValue(key, values[key]); err != nil {
+			return err
 		}
 	}
-	if len(missing) == 0 {
-		return nil
+	moved := specEnvNamed(a, keys...)
+	if err := s.resolveManifestRefs(ctx, a, moved); err != nil {
+		return err
 	}
-	return c.service.SeedEnvVars(ctx, to, missing, nil)
+	var quota error
+	env, write, err := s.updateMapCAS(ctx, envPath(service), func(current map[string]string) bool {
+		changed := len(moved) != 0
+		for key, value := range values {
+			old, ok := current[key]
+			changed = changed || !ok || old != value
+		}
+		if !changed {
+			quota = nil
+			return false
+		}
+		maps.Copy(current, values)
+		quota = envMapWithinQuota(current)
+		return quota == nil
+	})
+	if err != nil {
+		return err
+	}
+	if quota != nil {
+		return quota
+	}
+	unchanged, err := s.nothingToProject(ctx, a, envProjection, write, env)
+	if err != nil || unchanged {
+		return err
+	}
+	original := a.DeepCopy()
+	if err := s.materializeEnvEditing(holdMoved(ctx, moved), a, env, committedAt(write.version), movedEdit(moved)); err != nil {
+		return s.compensateEnvironment(ctx, envPatchTxn{service: service, originalApp: original, env: write}, err)
+	}
+	s.RecordEnvVarWrite(ctx, a, core.AuditVerbSetEnvVars, envChanges(write, moved, env), false)
+	return nil
 }

@@ -55,7 +55,10 @@ services:
 
 // copyLog records seeds and copies in one sequence, so a test can check that
 // a copy runs after its source was minted.
-type copyLog struct{ calls []string }
+type copyLog struct {
+	calls  []string
+	writes int
+}
 
 type loggingSeeder struct{ log *copyLog }
 
@@ -69,14 +72,8 @@ type loggingCopier struct {
 	err error
 }
 
-func (c loggingCopier) CopyEnvVars(_ context.Context, to string, copies []core.EnvVarCopy) error {
-	for _, cp := range copies {
-		c.log.calls = append(c.log.calls, "copy "+cp.From+"."+cp.FromKey+" -> "+to+"."+cp.ToKey)
-	}
-	return c.err
-}
-
 func (c loggingCopier) WriteEnvCopies(_ context.Context, to string, values map[string]string) error {
+	c.log.writes++
 	for _, key := range core.SortedKeys(values) {
 		c.log.calls = append(c.log.calls, "write "+to+"."+key+"="+values[key])
 	}
@@ -84,10 +81,14 @@ func (c loggingCopier) WriteEnvCopies(_ context.Context, to string, values map[s
 }
 
 func (c loggingCopier) CopiedEnvValues(_ context.Context, copies []core.EnvVarCopy) (map[string]string, error) {
+	values := map[string]string{}
 	for _, cp := range copies {
 		c.log.calls = append(c.log.calls, "read "+cp.From+"."+cp.FromKey)
+		if !cp.Optional {
+			values[cp.ToKey] = "minted"
+		}
 	}
-	return nil, c.err
+	return values, c.err
 }
 
 func parsedStackService(t *testing.T, manifest, name string) parsedService {
@@ -206,9 +207,25 @@ func TestDeployStackCopiesTheGeneratedValueAfterTheSourceIsMinted(t *testing.T) 
 	if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: generatedCopyManifest}); err != nil {
 		t.Fatalf("DeployStack: %v", err)
 	}
-	want := []string{"seed database PASSWORD", "copy database.PASSWORD -> consumer.DB_PASSWORD"}
+	want := []string{"seed database PASSWORD", "read database.PASSWORD", "write consumer.DB_PASSWORD=minted"}
 	if !slices.Equal(log.calls, want) {
 		t.Fatalf("calls = %q, want %q (the copy must follow the source's mint, whatever the file order)", log.calls, want)
+	}
+}
+
+func TestDeployStackBatchesGeneratedAndLiveCopies(t *testing.T) {
+	log := &copyLog{}
+	svc, _ := newBlueprintEnvService(nil, loggingSeeder{log})
+	svc.EnvCopier = loggingCopier{log: log}
+	manifest := strings.Replace(generatedCopyManifest,
+		"  - name: database", "      - {key: DB_USER, fromService: {type: pserv, name: database, envVarKey: USER}}\n  - name: database", 1)
+	manifest += "      - {key: USER, sync: false, value: admin}\n"
+	if _, err := svc.DeployStack(context.Background(), DeployRequest{Manifest: manifest}); err != nil {
+		t.Fatal(err)
+	}
+	if log.writes != 1 || !slices.Contains(log.calls, "write consumer.DB_PASSWORD=minted") ||
+		!slices.Contains(log.calls, "write consumer.DB_USER=admin") {
+		t.Fatalf("copy calls = %v across %d writes, want both copies in one write", log.calls, log.writes)
 	}
 }
 
@@ -362,6 +379,55 @@ func TestGeneratedCopyReplacesTheConsumersEarlierLiteral(t *testing.T) {
 	minted, _ := sec.GetEnvVar(ctx, "database", "PASSWORD")
 	if got, err := sec.GetEnvVar(ctx, "consumer", "DB_PASSWORD"); err != nil || len(minted.Value) != 44 || got.Value != minted.Value {
 		t.Fatalf("consumer DB_PASSWORD = %+v err=%v, want the generated value %q", got, err, minted.Value)
+	}
+}
+
+func TestBlueprintCopyFailureKeepsTheConsumersLiteral(t *testing.T) {
+	svc, _ := newCopyEnvService()
+	ctx := context.Background()
+	literal := strings.Replace(generatedCopyManifest,
+		"      - key: DB_PASSWORD\n        fromService: {type: pserv, name: database, envVarKey: PASSWORD}",
+		"      - {key: DB_PASSWORD, value: old-literal}", 1)
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: literal}); err != nil {
+		t.Fatal(err)
+	}
+	before := getApp(t, svc.Client, "consumer")
+	failure := errors.New("copy storage unavailable")
+	svc.EnvCopier = failingCopyWriter{EnvCopier: svc.EnvCopier, err: failure}
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: generatedCopyManifest}); !errors.Is(err, failure) {
+		t.Fatalf("apply error = %v, want the storage failure", err)
+	}
+	after := getApp(t, svc.Client, "consumer")
+	if !slices.Equal(after.Spec.Env, before.Spec.Env) || after.Spec.RestartedAt != before.Spec.RestartedAt {
+		t.Fatal("the unsuccessful copy changed the consumer App")
+	}
+}
+
+type failingCopyWriter struct {
+	EnvCopier
+	err error
+}
+
+func (c failingCopyWriter) WriteEnvCopies(context.Context, string, map[string]string) error {
+	return c.err
+}
+
+func TestBlueprintSeedLiteralCopyIsStoredOnFirstCreate(t *testing.T) {
+	svc, sec := newCopyEnvService()
+	svc.CreateSecrets = secrets.NewCreateSecretsSeeder(sec)
+	ctx := context.Background()
+	manifest := strings.Replace(generatedCopyManifest, "{key: PASSWORD, generateValue: true}", "{key: PASSWORD, sync: false, value: seed}", 1)
+	for range 2 {
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatal(err)
+		}
+		a := getApp(t, svc.Client, "consumer")
+		if a.Spec.RestartedAt != "" || hasEnv(a.Spec.Env, "DB_PASSWORD") {
+			t.Fatalf("copy did not take effect with the first create: %+v", a.Spec)
+		}
+		if got, err := sec.GetEnvVar(ctx, "consumer", "DB_PASSWORD"); err != nil || got.Value != "seed" {
+			t.Fatalf("consumer copy = %+v, error %v", got, err)
+		}
 	}
 }
 
