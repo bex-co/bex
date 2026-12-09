@@ -21,6 +21,7 @@ import { SvgBarChart } from "@/features/metrics/components/svg-bar-chart";
 import { MetricSection } from "@/features/metrics/components/metric-section";
 import { MetricUnavailable } from "@/features/metrics/components/metric-unavailable";
 import { MetricError } from "@/features/metrics/components/metric-error";
+import { DatastoreNetworkMetricsCard } from "@/features/metrics/components/outbound-bandwidth";
 import { RangeSelect } from "@/features/metrics/components/range-select";
 import {
   CHART_FRAME_STYLE,
@@ -163,6 +164,9 @@ interface DatastoreMetricsPanelProps {
  * them: Disk Activity under disk usage for all three kinds, Disk Operations for
  * Postgres and a service's disk, and Network Activity, Transaction Volume and
  * Lock-Delayed Queries among Postgres's database activity.
+ *
+ * Under it, a Postgres or Key Value gets Render's Network Metrics card:
+ * Outbound Bandwidth and its month's usage, on the same range (w6/m868).
  *
  * kind="service" (w1/m86) renders just the disk sections for the persistent
  * disk attached to a service: a service has no datastore process, so every
@@ -353,7 +357,7 @@ function DatastoreMetrics({
     [replicationLag.series],
   );
 
-  return (
+  const panel = (
     <Card>
       <CardHeader>
         {title ? <CardTitle>{title}</CardTitle> : null}
@@ -558,6 +562,16 @@ function DatastoreMetrics({
         )}
       </CardContent>
     </Card>
+  );
+  // Render's Postgres and Key Value Metrics pages carry a Network Metrics
+  // card with Outbound Bandwidth (w6/m868); a service's disk has none.
+  return isDatastore ? (
+    <div className="space-y-6">
+      {panel}
+      <DatastoreNetworkMetricsCard resource={resource} window={live} />
+    </div>
+  ) : (
+    panel
   );
 }
 

@@ -133,6 +133,14 @@ vi.mock("@/features/metrics/hooks/use-metrics", () => ({
     error: undefined,
   }),
 }));
+vi.mock("@/features/metrics/hooks/use-month-to-date-bandwidth", () => ({
+  useMonthToDateBandwidth: () => ({
+    figures: null,
+    degradedSources: [],
+    loading: false,
+    error: undefined,
+  }),
+}));
 vi.mock("@/features/services/hooks/use-static-site", () => ({
   useStaticSiteMutations: () => ({
     setRoutes: vi.fn(async () => ({ ok: true, saved: [] })),
@@ -453,7 +461,7 @@ describe("detail tabs render their page heading once, not stacked with a duplica
       expect(
         screen.getAllByRole("heading", { level, name: heading }),
       ).toHaveLength(1);
-      expect(document.querySelector('[data-slot="card-title"]')).toBeNull();
+      expect(stackedCardTitles()).toEqual([]);
 
       document.body.innerHTML = "";
       await renderDatastorePendingFrame(kind, href);
@@ -462,7 +470,7 @@ describe("detail tabs render their page heading once, not stacked with a duplica
           screen.getAllByRole("heading", { level, name: heading }),
         ).toHaveLength(1),
       );
-      expect(document.querySelector('[data-slot="card-title"]')).toBeNull();
+      expect(stackedCardTitles()).toEqual([]);
     },
   );
 
@@ -475,7 +483,7 @@ describe("detail tabs render their page heading once, not stacked with a duplica
     expect(
       screen.getAllByRole("heading", { level: 1, name: "Metrics" }),
     ).toHaveLength(1);
-    expect(document.querySelector('[data-slot="card-title"]')).toBeNull();
+    expect(stackedCardTitles()).toEqual([]);
 
     document.body.innerHTML = "";
     await renderDatastorePendingFrame("keyValue", "/keyvalue/red-1/metrics");
@@ -484,9 +492,20 @@ describe("detail tabs render their page heading once, not stacked with a duplica
         screen.getAllByRole("heading", { level: 1, name: "Metrics" }),
       ).toHaveLength(1),
     );
-    expect(document.querySelector('[data-slot="card-title"]')).toBeNull();
+    expect(stackedCardTitles()).toEqual([]);
   });
 });
+
+/**
+ * The page's card titles that could stack under its heading: a datastore's
+ * Metrics page adds Render's Network Metrics card (w6/m868), a card of its own
+ * under the panel, not a second page heading.
+ */
+function stackedCardTitles() {
+  return [...document.querySelectorAll('[data-slot="card-title"]')]
+    .map((el) => el.textContent)
+    .filter((title) => title !== "Network Metrics");
+}
 
 describe("service Compute tab renders Compute once above Compute plan, while Cron Job keeps Compute (w3-routine/208)", () => {
   const h2Texts = (root: ParentNode) =>

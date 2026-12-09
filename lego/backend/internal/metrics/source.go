@@ -686,24 +686,25 @@ type promRangeResponse struct {
 
 // --- Month-to-date bandwidth: a Prometheus increase() instant query ---
 
-// NewMonthToDateBandwidthSource returns the production composed App egress
+// NewMonthToDateBandwidthSource returns the production composed egress
 // source. Best-effort (ADR023 § Observability reads vs billing reads, w1/m50):
 // a source failing its health product still contributes whatever its counters
 // recorded — chart-grade, not billing-grade — and is named in the returned
-// degraded list instead of rejecting the whole month.
+// degraded list instead of rejecting the whole month. A Postgres's or Key
+// Value's proxy egress is its NAT category (w6/m868).
 func NewMonthToDateBandwidthSource(base string, hc *http.Client) MonthToDateBandwidthSource {
 	if hc == nil {
 		hc = core.UpstreamClient
 	}
 	base = strings.TrimRight(base, "/")
-	return func(ctx context.Context, appID string, routers []string, direct bool, since, at time.Time) (BandwidthBytes, []string, error) {
+	return func(ctx context.Context, specs []egressquery.Spec, since, at time.Time) (BandwidthBytes, []string, error) {
 		elapsed := at.Sub(since)
 		if elapsed <= 0 {
 			return BandwidthBytes{}, nil, nil
 		}
 		var out BandwidthBytes
 		var degraded []string
-		for _, spec := range egressquery.App(appID, routers, direct) {
+		for _, spec := range specs {
 			health, err := egressquery.Instant(ctx, hc, base, egressquery.Health(spec, int64(elapsed/time.Second)), at)
 			if err != nil {
 				return BandwidthBytes{}, nil, err
@@ -718,7 +719,7 @@ func NewMonthToDateBandwidthSource(base string, hc *http.Client) MonthToDateBand
 			switch spec.Source {
 			case egressquery.HTTP:
 				out.HTTP += value
-			case egressquery.Direct:
+			case egressquery.Direct, egressquery.Postgres, egressquery.KeyValue:
 				out.NAT += value
 			case egressquery.WebSocket:
 				out.WebSocket += value

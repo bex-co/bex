@@ -25,6 +25,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 )
 
 // The w1/m50 split (ADR023 § Observability reads vs billing reads): the
@@ -121,7 +123,7 @@ func TestMonthToDateBandwidthSourceBestEffortOnUnhealthySource(t *testing.T) {
 	// Inside one UTC hour: a single exact delta per source, whatever the clock says.
 	now := time.Date(2026, 11, 4, 10, 40, 0, 0, time.UTC)
 	value, degraded, err := NewMonthToDateBandwidthSource(ts.URL, ts.Client())(
-		context.Background(), "srv-web", []string{"default-web-web-onbex-co@kubernetes"}, true, now.Add(-30*time.Minute), now)
+		context.Background(), egressquery.App("srv-web", []string{"default-web-web-onbex-co@kubernetes"}, true), now.Add(-30*time.Minute), now)
 	if err != nil {
 		t.Fatalf("degraded source must not error month-to-date: %v", err)
 	}

@@ -16,6 +16,8 @@ import { DatastoreMetricsPanel } from "../datastore-metrics-panel";
 import { DatastoreMetricsSkeleton } from "@/common/components/route-skeletons";
 import { useDatastoreMetrics } from "@/features/metrics/hooks/use-datastore-metrics";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
+import { useMetrics } from "@/features/metrics/hooks/use-metrics";
+import { useMonthToDateBandwidth } from "@/features/metrics/hooks/use-month-to-date-bandwidth";
 import {
   DISK_DEFAULT_RANGE_PRESET,
   RANGE_PRESETS,
@@ -35,6 +37,27 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 
 vi.mock("@/features/metrics/hooks/use-datastore-metrics", () => ({
   useDatastoreMetrics: vi.fn(),
+}));
+// The Network Metrics card's reads (w6/m868) are Apollo too; their hooks
+// have their own tests, so the panel's tests stub them.
+vi.mock("@/features/metrics/hooks/use-metrics", () => ({
+  useMetrics: vi.fn(() => ({
+    series: [],
+    loading: false,
+    unavailable: false,
+    storeUnavailable: false,
+    throttled: false,
+    error: undefined,
+    degradedSources: [],
+  })),
+}));
+vi.mock("@/features/metrics/hooks/use-month-to-date-bandwidth", () => ({
+  useMonthToDateBandwidth: vi.fn(() => ({
+    figures: null,
+    degradedSources: [],
+    loading: false,
+    error: undefined,
+  })),
 }));
 // The plan's window is bex-api's `metricsRetention` (Apollo); its own hook
 // test covers the read, so the panel's tests set the bound it hands over.
@@ -558,6 +581,7 @@ describe("DatastoreMetricsPanel", () => {
       "Transaction Volume",
       "Replication Lag",
       "Lock-Delayed Queries",
+      "Outbound Bandwidth",
     ]);
     for (const metric of [
       "network_activity",
@@ -593,6 +617,7 @@ describe("DatastoreMetricsPanel", () => {
       "CPU",
       "Memory",
       "Active Connections",
+      "Outbound Bandwidth",
     ]);
     for (const metric of [
       "network_activity",
@@ -607,6 +632,58 @@ describe("DatastoreMetricsPanel", () => {
         expect.objectContaining({ skip: true }),
       );
     }
+  });
+
+  // w6/m868: Render's Postgres and Key Value Metrics pages carry a Network
+  // Metrics card with Outbound Bandwidth by traffic type and its month's
+  // usage, read over the panel's range; a service's disk has none.
+  it.each(["database", "keyvalue"] as const)(
+    "gives a %s Render's Network Metrics card, read over the panel's range",
+    async (kind) => {
+      mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+      vi.mocked(useMetrics).mockClear();
+      vi.mocked(useMonthToDateBandwidth).mockReturnValue({
+        figures: { total: 3, http: 0, websocket: 0, nat: 3, privatelink: 0 },
+        degradedSources: [],
+        loading: false,
+        error: undefined,
+      });
+
+      render(<DatastoreMetricsPanel kind={kind} resource="dpg-x" />);
+
+      const card = screen
+        .getByText("Network Metrics")
+        .closest<HTMLElement>('[data-slot="card"]')!;
+      expect(within(card).getByText("Outbound Bandwidth")).toBeInTheDocument();
+      const usage = within(card).getByRole("region", {
+        name: "Usage this month",
+      });
+      expect(
+        within(usage).getByText("Service-Initiated").nextElementSibling,
+      ).toHaveTextContent("3 MiB");
+      expect(useMonthToDateBandwidth).toHaveBeenCalledWith("dpg-x");
+      const diskWindow = mockUseDatastoreMetrics.mock.calls.find(
+        ([, , metric]) => metric === "cpu",
+      )![3]!;
+      const bandwidth = vi.mocked(useMetrics).mock.calls.at(-1)!;
+      expect(bandwidth[0]).toBe("dpg-x");
+      expect(bandwidth[1]).toBe("bandwidth");
+      expect(bandwidth[2]).toMatchObject({
+        byTrafficType: true,
+        startTime: diskWindow.startTime,
+        endTime: diskWindow.endTime,
+      });
+    },
+  );
+
+  it("gives a service's disk no Network Metrics card", () => {
+    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+    vi.mocked(useMetrics).mockClear();
+
+    render(<DatastoreMetricsPanel kind="service" resource="srv-x" />);
+
+    expect(screen.queryByText("Network Metrics")).not.toBeInTheDocument();
+    expect(useMetrics).not.toHaveBeenCalled();
   });
 
   it("gives a service's disk Disk Activity and Disk Operations beside its usage", () => {
@@ -815,12 +892,15 @@ describe("DatastoreMetricsPanel", () => {
       const ready = render(<DatastoreMetricsPanel kind={kind} resource="r" />);
       const pending = render(<DatastoreMetricsSkeleton kind={kind} />);
       expect(headings(pending.container)).toEqual(headings(ready.container));
-      expect(
-        ready.container.querySelector('[data-slot="card-title"]'),
-      ).toBeNull();
-      expect(
-        pending.container.querySelector('[data-slot="card-title"]'),
-      ).toBeNull();
+      // The panel's card has no title; only the Network Metrics card under
+      // it has one, in both (w6/m868).
+      const titles = (root: HTMLElement) =>
+        Array.from(
+          root.querySelectorAll('[data-slot="card-title"]'),
+          (el) => el.textContent,
+        );
+      expect(titles(ready.container)).toEqual(["Network Metrics"]);
+      expect(titles(pending.container)).toEqual(["Network Metrics"]);
       expect(
         ready.container.querySelector('[data-slot="card-header"]')?.children
           .length,
@@ -973,6 +1053,7 @@ describe("DatastoreMetricsPanel in-memory Free Key Value (w5/m855)", () => {
       "CPU",
       "Memory",
       "Active Connections",
+      "Outbound Bandwidth",
     ]);
     expect(
       screen.getByText("Free Key Value instances do not persist data to disk"),
@@ -1012,6 +1093,7 @@ describe("DatastoreMetricsPanel in-memory Free Key Value (w5/m855)", () => {
       "CPU",
       "Memory",
       "Active Connections",
+      "Outbound Bandwidth",
     ]);
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
   });

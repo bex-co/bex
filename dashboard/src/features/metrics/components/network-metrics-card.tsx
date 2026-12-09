@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, X } from "lucide-react";
+import { X } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -15,7 +15,6 @@ import {
   SelectValue,
 } from "@/common/components/ui/select.tsx";
 import { Input } from "@/common/components/ui/input.tsx";
-import { Skeleton } from "@/common/components/ui/skeleton";
 import { useLogLabelValues } from "@/features/logs/hooks/use-log-label-values";
 import {
   SvgBarChart,
@@ -33,11 +32,10 @@ import {
   type UseMetricsOptions,
 } from "@/features/metrics/hooks/use-metrics";
 import { useMetricsFilterValues } from "@/features/metrics/hooks/use-metrics-filter-values";
-import { useMonthToDateBandwidth } from "@/features/metrics/hooks/use-month-to-date-bandwidth";
+import { OutboundBandwidth } from "@/features/metrics/components/outbound-bandwidth";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/context";
 import { proFeaturesPlan } from "@/features/workspaces/types";
-import { formatMegabytes } from "@/features/metrics/lib/format";
 import type { MetricsRequestGroupBy } from "@/features/metrics/lib/metrics-search";
 import type { ChartEventMarker } from "@/features/metrics/lib/chart-events";
 
@@ -101,10 +99,6 @@ const STATUS_CODE_CLASSES = ["2xx", "4xx", "5xx"];
 // label, so (like the Logs tab) it is a free-text filter, not a fabricated list.
 const HOST_ALL = "all";
 
-// bex-api refuses a bandwidth step below one minute (lego/backend metrics
-// minBandwidthStep).
-const MIN_BANDWIDTH_RESOLUTION_SECONDS = 60;
-
 /**
  * Render's "Network Metrics" card: Total Requests, Response Times, Outbound
  * Bandwidth — Prometheus-backed time-series honoring the range/resolution.
@@ -140,9 +134,7 @@ export function NetworkMetricsCard({
   // toolbar), so its state lives here with the chart (or synced to URL `r`).
   const [localGroupBy, setLocalGroupBy] =
     useState<MetricsRequestGroupBy>(undefined);
-  const groupBy = onGroupByChange
-    ? groupByProp
-    : (groupByProp ?? localGroupBy);
+  const groupBy = onGroupByChange ? groupByProp : (groupByProp ?? localGroupBy);
   const setGroupBy = onGroupByChange ?? setLocalGroupBy;
   // Percentile pick as a string so the "All" overlay sentinel shares the state.
   const [localPercentile, setLocalPercentile] = useState<string>(
@@ -206,17 +198,6 @@ export function NetworkMetricsCard({
       ? { quantiles: ALL_QUANTILES }
       : { quantile: Number(percentile) }),
   });
-  // A bandwidth bucket finer than the API's 60s minimum would fall between
-  // 15s counter scrapes and read as zero (w4/241), so only this call is
-  // coarsened; start/end and the other charts keep the window's resolution.
-  const bandwidth = useMetrics(resource, "bandwidth", {
-    ...window,
-    resolutionSeconds: Math.max(
-      MIN_BANDWIDTH_RESOLUTION_SECONDS,
-      window.resolutionSeconds ?? MIN_BANDWIDTH_RESOLUTION_SECONDS,
-    ),
-  });
-  const monthToDate = useMonthToDateBandwidth(resource);
 
   // An exact code or host stays selectable while chosen (including from a
   // deep link before discovery loads), even when a later discovery answer
@@ -267,12 +248,6 @@ export function NetworkMetricsCard({
       { points: latency.series[0]?.points ?? [], color: "var(--chart-5)" },
     ];
   }, [latency.series, isAllPercentiles]);
-  const bandwidthSeries = useMemo<LineSeriesInput[]>(
-    () => [
-      { points: bandwidth.series[0]?.points ?? [], color: "var(--chart-1)" },
-    ],
-    [bandwidth.series],
-  );
 
   return (
     <Card>
@@ -487,62 +462,12 @@ export function NetworkMetricsCard({
             </MetricSection>
           </>
         )}
-        <MetricSection
+        <OutboundBandwidth
           eventLane
-          title={t("metrics.outboundBandwidth")}
-          result={bandwidth}
-          // A real query error is not "No data in range" — the w1/m50 masking
-          // fix, now folded into MetricSection's shared error branch (w9/m86)
-          // with bandwidth's own message.
-          errorMessage={t("metrics.bandwidthError")}
-          headerExtra={
-            bandwidth.degradedSources.length > 0 ? (
-              <BandwidthDegradedBadge sources={bandwidth.degradedSources} />
-            ) : undefined
-          }
-        >
-          <SvgLineChart
-            // unit remains "bytes": each point is bytes in that step bucket
-            // (increase), not B/s — same unit as "used this month" (w4/m108).
-            unit={bandwidth.series[0]?.unit ?? "bytes"}
-            series={bandwidthSeries}
-            markers={markers}
-            markersServiceId={resource}
-          />
-        </MetricSection>
-        {/*
-          Month-to-date figure (w4/090): three states, never conflated —
-          known value (incl. 0), explicit error when the query failed with no
-          value, and a placeholder line while the first result is still
-          settling. The chart half above already uses MetricSection's shared
-          error branch (w9/m86); this text figure was the one remaining
-          nullity-only gate. The placeholder keeps the line's height, as the
-          route's frame does, so the Free card under a Free service's Network
-          card stays put when the figure lands (w4/m728).
-        */}
-        {monthToDate.egressBandwidthMB != null ? (
-          <p
-            className="text-sm text-muted-foreground"
-            title={
-              monthToDate.degradedSources.length > 0
-                ? t("metrics.bandwidthDegradedDetail", {
-                    sources: monthToDate.degradedSources.join(", "),
-                  })
-                : undefined
-            }
-          >
-            {t("metrics.monthToDateBandwidth", {
-              amount: formatMegabytes(monthToDate.egressBandwidthMB),
-            })}
-            {monthToDate.degradedSources.length > 0 ? " *" : null}
-          </p>
-        ) : monthToDate.error && !monthToDate.loading ? (
-          <p className="text-destructive text-sm" role="alert">
-            {t("metrics.monthToDateBandwidthError")}
-          </p>
-        ) : monthToDate.loading ? (
-          <Skeleton className="h-5 w-48" />
-        ) : null}
+          resource={resource}
+          window={window}
+          markers={markers}
+        />
       </CardContent>
     </Card>
   );
@@ -560,25 +485,4 @@ function groupLabel(labels: Record<string, string>): string {
 function percentileLabel(quantile: string | undefined): string {
   const n = Number(quantile);
   return n > 0 ? `p${Math.round(n * 100)}` : "";
-}
-
-/**
- * The bandwidth degradation annotation (w1/m50): an egress source's health
- * product failed inside the window, so the chart still renders but may
- * undercount around the gap. Named sources come from bex-api's
- * degraded_sources label (raw tokens: http/websocket/direct).
- */
-function BandwidthDegradedBadge({ sources }: { sources: string[] }) {
-  const { t } = useTranslations();
-  return (
-    <span
-      className="text-muted-foreground flex items-center gap-1 text-xs"
-      title={t("metrics.bandwidthDegradedDetail", {
-        sources: sources.join(", "),
-      })}
-    >
-      <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
-      {t("metrics.bandwidthDegraded")}
-    </span>
-  );
 }

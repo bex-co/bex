@@ -133,6 +133,35 @@ vi.mock("@/features/metrics/hooks/use-metrics-retention", () => ({
   },
 }));
 
+// The Network Metrics card's Outbound Bandwidth reads (w6/m868) are Apollo
+// too, recorded for the same typed-id check.
+const bandwidthCalls: string[] = [];
+vi.mock("@/features/metrics/hooks/use-metrics", () => ({
+  useMetrics: (resource: string) => {
+    bandwidthCalls.push(resource);
+    return {
+      series: [],
+      loading: false,
+      unavailable: false,
+      storeUnavailable: false,
+      throttled: false,
+      error: undefined,
+      degradedSources: [],
+    };
+  },
+}));
+vi.mock("@/features/metrics/hooks/use-month-to-date-bandwidth", () => ({
+  useMonthToDateBandwidth: (resource: string) => {
+    bandwidthCalls.push(resource);
+    return {
+      figures: null,
+      degradedSources: [],
+      loading: false,
+      error: undefined,
+    };
+  },
+}));
+
 // KeyValuePlanSection (m16) calls useKeyValueInstanceTypes (Apollo) and
 // useUpdateKeyValuePlan (Apollo) — same pattern as DatastoreMetricsPanel above.
 vi.mock("@/features/keyvalue/hooks/use-key-value-instance-types", () => ({
@@ -260,6 +289,7 @@ beforeEach(() => {
   savePersistence.mockReset();
   datastoreMetricsCalls.length = 0;
   metricsRetentionCalls.length = 0;
+  bandwidthCalls.length = 0;
 });
 
 describe("a Key Value instance's Info page", () => {
@@ -430,6 +460,9 @@ describe("a Key Value instance's Info page", () => {
     }
     expect(metricsRetentionCalls.length).toBeGreaterThan(0);
     expect(new Set(metricsRetentionCalls)).toEqual(new Set(["red-sessions"]));
+    // Render's Network Metrics card reads the store's bandwidth by its id too.
+    expect(screen.getByText("Network Metrics")).toBeInTheDocument();
+    expect(new Set(bandwidthCalls)).toEqual(new Set(["red-sessions"]));
   });
 
   it("does not render the metrics panel on Info", async () => {

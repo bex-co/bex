@@ -1,0 +1,399 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package metrics
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/backend/internal/testenv"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// w6/m868: Outbound Bandwidth by traffic type, for services and datastores.
+
+// Bytes each egress counter sends per bucket in stubEgressProm.
+var stubEgressBytes = map[string]float64{
+	"traefik_router_responses_bytes_total": 1000,
+	"bex_websocket_egress_bytes_total":     200,
+	"bex_app_direct_egress_bytes_total":    30,
+	"bex_pg_proxy_egress_bytes_total":      4000,
+	"bex_kv_proxy_egress_bytes_total":      500,
+}
+
+// stubEgressProm is a Prometheus whose every bucket of a bandwidth range read
+// holds the bytes of each egress counter the query names, added up, so a
+// composed read is the sum of its sources' reads. Health products read 1.
+// It records every range query.
+func stubEgressProm(t *testing.T) (*httptest.Server, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var queries []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path == "/api/v1/query" {
+			_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[0,"1"]}]}}`))
+			return
+		}
+		mu.Lock()
+		queries = append(queries, q.Get("query"))
+		mu.Unlock()
+		var value float64
+		for counter, bytes := range stubEgressBytes {
+			if strings.Contains(q.Get("query"), counter+"{") {
+				value += bytes
+			}
+		}
+		start, _ := strconv.ParseInt(q.Get("start"), 10, 64)
+		end, _ := strconv.ParseInt(q.Get("end"), 10, 64)
+		step, _ := strconv.ParseInt(q.Get("step"), 10, 64)
+		var points []string
+		for at := start; at <= end; at += step {
+			points = append(points, fmt.Sprintf(`[%d,"%g"]`, at, value))
+		}
+		fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[%s]}]}}`, strings.Join(points, ","))
+	}))
+	t.Cleanup(ts.Close)
+	return ts, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(queries)
+	}
+}
+
+type gqlSeries struct {
+	Labels []struct{ Field, Value string }
+	Values []struct{ Value float64 }
+}
+
+func (s gqlSeries) label(field string) string {
+	for _, l := range s.Labels {
+		if l.Field == field {
+			return l.Value
+		}
+	}
+	return ""
+}
+
+// gqlMetricSeries reads `metrics` for one resource and metric name over the
+// last ten minutes, at a one-minute step.
+func gqlMetricSeries(t *testing.T, svc *Service, resource, name string) []gqlSeries {
+	t.Helper()
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := time.Now().UTC().Truncate(time.Minute)
+	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(
+		`{ metrics(query: {filters: [{field: "RESOURCE", values: [%q]}], name: %q, start: %q, end: %q, resolution: 60, aggregateBy: [], aggregationMethod: "NONE"}) { series { labels { field value } values { value } } } }`,
+		resource, name, end.Add(-10*time.Minute).Format(time.RFC3339), end.Format(time.RFC3339))})
+	if len(res.Errors) > 0 {
+		t.Fatalf("%s on %s: %v", name, resource, res.Errors)
+	}
+	raw, _ := json.Marshal(res.Data)
+	var out struct{ Metrics struct{ Series []gqlSeries } }
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Metrics.Series
+}
+
+func egressService(t *testing.T, objs ...client.Object) (*Service, func() []string) {
+	t.Helper()
+	ts, queries := stubEgressProm(t)
+	svc := newService(nil, NewPrometheusRequestSource(ts.URL, ts.Client()), objs...)
+	return svc, queries
+}
+
+// Render's Outbound Bandwidth chart reads ENRICHED_BANDWIDTH and draws a line
+// per TRAFFIC_SOURCE of the series labelled TRAFFIC_DIRECTION egress. A web
+// service's three types are its HTTP, WebSocket and direct egress, and they add
+// up, bucket by bucket, to the BANDWIDTH total, which keeps its one series.
+func TestEnrichedBandwidthSplitsAServiceByTrafficType(t *testing.T) {
+	app := sampleApp("web")
+	app.Labels = map[string]string{core.LabelAppID: "srv-web"}
+	svc, _ := egressService(t, app, ingressFor("web", "web", "web.onbex.co"))
+
+	byType := gqlMetricSeries(t, svc, "web", "ENRICHED_BANDWIDTH")
+	var types []string
+	sums := map[int]float64{}
+	for _, ser := range byType {
+		types = append(types, ser.label("TRAFFIC_SOURCE"))
+		if ser.label("TRAFFIC_DIRECTION") != "egress" || ser.label("RESOURCE") != "srv-web" {
+			t.Errorf("series labels = %+v, want TRAFFIC_DIRECTION egress and RESOURCE srv-web", ser.Labels)
+		}
+		for i, p := range ser.Values {
+			sums[i] += p.Value
+		}
+	}
+	if !slices.Equal(types, []string{"http", "websocket", "nat"}) {
+		t.Fatalf("traffic types = %v, want http, websocket, nat", types)
+	}
+	if got := byType[0].Values[0].Value; got != 1000 {
+		t.Errorf("http bucket = %v, want only the router bytes (1000)", got)
+	}
+
+	total := gqlMetricSeries(t, svc, "web", "BANDWIDTH")
+	if len(total) != 1 || total[0].label("TRAFFIC_SOURCE") != "" || len(total[0].Values) != len(sums) || len(sums) == 0 {
+		t.Fatalf("BANDWIDTH = %+v, want one unlabelled series of %d buckets", total, len(sums))
+	}
+	for i, p := range total[0].Values {
+		if p.Value != 1230 || sums[i] != p.Value {
+			t.Errorf("bucket %d: types add up to %v, total reads %v, want both 1230", i, sums[i], p.Value)
+		}
+	}
+}
+
+// A static site has HTTP responses only; a service with no public route has
+// only the traffic it initiates.
+func TestEnrichedBandwidthKeepsOnlyTheTypesAServiceHas(t *testing.T) {
+	static := sampleApp("site")
+	static.Spec.Type = appv1alpha1.TypeStaticSite
+	worker := sampleApp("worker")
+	svc, _ := egressService(t, static, ingressFor("site", "site", "site.onbex.co"), worker)
+	for resource, want := range map[string][]string{"site": {"http"}, "worker": {"nat"}} {
+		var got []string
+		for _, ser := range gqlMetricSeries(t, svc, resource, "ENRICHED_BANDWIDTH") {
+			got = append(got, ser.label("TRAFFIC_SOURCE"))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s traffic types = %v, want %v", resource, got, want)
+		}
+	}
+}
+
+// A Postgres's or Key Value's bandwidth is its public proxy's egress, the
+// counter and matchers billing meters (usage's egressquery.Datastore call),
+// answered on GraphQL, REST and MCP alike, and all of it is Service-Initiated.
+func TestDatastoreBandwidthIsItsProxyEgressOnEverySurface(t *testing.T) {
+	const pgID, kvID = "dpg-c185th5c2rvvnhbfiltg", "red-c185th5c2rvvnhbfiltg"
+	svc, queries := egressService(t, sampleDatabase(pgID, false), samplePaidKeyValue(kvID))
+
+	for id, want := range map[string]float64{pgID: 4000, kvID: 500} {
+		series := gqlMetricSeries(t, svc, id, "ENRICHED_BANDWIDTH")
+		if len(series) != 1 || series[0].label("TRAFFIC_SOURCE") != "nat" || series[0].label("TRAFFIC_DIRECTION") != "egress" ||
+			series[0].label("RESOURCE") != id || series[0].Values[0].Value != want {
+			t.Errorf("%s ENRICHED_BANDWIDTH = %+v, want one nat series of %v", id, series, want)
+		}
+		if total := gqlMetricSeries(t, svc, id, "BANDWIDTH"); len(total) != 1 || total[0].Values[0].Value != want {
+			t.Errorf("%s BANDWIDTH = %+v, want %v", id, total, want)
+		}
+	}
+	metered := egressquery.SumIncreases(egressquery.Datastore(pgID, "postgres", true), 60)
+	if !slices.Contains(queries(), metered) {
+		t.Errorf("Postgres reads = %q, want the metered proxy counter %q", queries(), metered)
+	}
+
+	rec := serveREST(svc, "/v1/metrics/bandwidth?resource="+kvID)
+	if got := seriesFrom(t, rec.Body.Bytes()); rec.Code != http.StatusOK || len(got) != 1 || got[0].Unit != unitBytes {
+		t.Errorf("REST bandwidth on a Key Value = %d %s, want its bytes series", rec.Code, rec.Body)
+	}
+
+	cs := mcpSession(t, svc)
+	result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "get_metrics", Arguments: map[string]any{"resourceId": pgID, "metricTypes": []string{"bandwidth_usage"}},
+	})
+	if err != nil || result.IsError {
+		t.Fatalf("MCP bandwidth_usage on a Postgres = %+v, %v", result, err)
+	}
+}
+
+// REST bandwidth-sources answers a datastore with its total and its nat
+// series, one read: Render's breakdown has no other type for it.
+func TestBandwidthSourcesSplitsADatastoreAsNAT(t *testing.T) {
+	const pgID = "dpg-c185th5c2rvvnhbfiltg"
+	svc := newService(nil, promLikeBandwidth(sourcesNow, sourcesSent), sampleDatabase(pgID, false))
+	svc.Clock = func() time.Time { return sourcesNow }
+	query := url.Values{"resource": {pgID}, "startTime": {"2026-11-23T00:00:00Z"}, "endTime": {"2026-11-23T02:11:06Z"}}
+	rec := serveREST(svc, "/v1/metrics/bandwidth-sources?"+query.Encode())
+	var body struct{ Data []bandwidthSourceSeries }
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("status = %d %s", rec.Code, rec.Body)
+	}
+	sentMiB := 6.0 * (16 << 10) / (1 << 20)
+	want := []bandwidthSourcePoint{{hourOf(0), 0}, {hourOf(1), 0}, {hourOf(2), sentMiB}}
+	var sources []string
+	for _, series := range body.Data {
+		sources = append(sources, series.Labels.TrafficSource)
+		if series.Labels.Resource != pgID || !slices.Equal(series.Values, want) {
+			t.Errorf("%s = %+v, want %v", series.Labels.TrafficSource, series, want)
+		}
+	}
+	if !slices.Equal(sources, []string{"total", "nat"}) {
+		t.Errorf("sources = %v, want total and nat", sources)
+	}
+}
+
+// A datastore read keeps every refusal a bandwidth read has: a step under a
+// minute, an INSTANCE filter (before any store), and an unknown id.
+func TestDatastoreBandwidthRefusals(t *testing.T) {
+	const pgID = "dpg-c185th5c2rvvnhbfiltg"
+	reads := 0
+	svc := newService(nil, func(context.Context, RequestMetricsRequest) ([]MetricSeries, error) {
+		reads++
+		return nil, nil
+	}, sampleDatabase(pgID, false), deleting(sampleDatabase("dpg-deleting000000000000", false)))
+	end := time.Now().UTC()
+	window := MetricQuery{Metric: MetricBandwidth, Start: end.Add(-time.Hour), End: end}
+	for name, tc := range map[string]struct {
+		q        MetricQuery
+		resource string
+		want     error
+	}{
+		"a 30-second step":   {MetricQuery{Metric: MetricBandwidth, Start: window.Start, End: end, Resolution: 30 * time.Second}, pgID, core.ErrBadRequest},
+		"an instance filter": {MetricQuery{Metric: MetricBandwidth, Instances: []string{pgID + "-1"}}, pgID, core.ErrBadRequest},
+		"an unknown id":      {window, "dpg-zzzzzzzzzzzzzzzzzzzz", core.ErrNotFound},
+		"a deleting store":   {window, "dpg-deleting000000000000", core.ErrNotFound},
+	} {
+		if _, err := svc.datastoreAppMetric(context.Background(), tc.q, tc.resource); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+	}
+	if reads != 0 {
+		t.Errorf("refused reads reached the source %d times", reads)
+	}
+	svc.RequestMetrics = nil
+	if _, err := svc.datastoreAppMetric(context.Background(), window, pgID); !errors.Is(err, core.ErrMetricsUnavailable) {
+		t.Errorf("no source: %v, want ErrMetricsUnavailable", err)
+	}
+}
+
+// Render's page reads monthToDateBandwidth for a Postgres or Key Value too:
+// its month-to-date egress is the proxy counter's, all of it NAT, and an
+// attack window takes its hours off as it does a service's.
+func TestMonthToDateBandwidthForADatastore(t *testing.T) {
+	const pgID, kvID = "dpg-c185th5c2rvvnhbfiltg", "red-c185th5c2rvvnhbfiltg"
+	const mib = 1 << 20
+	pg := sampleDatabase(pgID, false)
+	pg.Labels = map[string]string{core.LabelTenant: "tea-a"}
+	svc := newService(nil, nil, pg, samplePaidKeyValue(kvID))
+	var asked [][]egressquery.Spec
+	svc.MonthToDateBandwidthSource = func(_ context.Context, specs []egressquery.Spec, since, _ time.Time) (BandwidthBytes, []string, error) {
+		asked = append(asked, specs)
+		if since.Hour() == 3 { // the attack window's hour
+			return BandwidthBytes{NAT: 1 * mib}, nil, nil
+		}
+		return BandwidthBytes{NAT: 5 * mib}, []string{"postgres"}, nil
+	}
+	now := fixedClock()
+	attackHour := time.Date(now.Year(), now.Month(), 1, 3, 0, 0, 0, time.UTC)
+	windows := &attackWindowsFake{windows: []store.EgressAttackWindow{{WorkspaceID: "tea-a", StartsAt: attackHour, EndsAt: attackHour.Add(time.Hour)}}}
+	svc.AttackWindows = windows
+
+	got, err := svc.MonthToDateBandwidth(context.Background(), pgID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.EgressBandwidthMB != 4 || got.NATEgressBandwidthMB != 4 || got.HTTPEgressBandwidthMB != 0 || got.WebsocketEgressBandwidthMB != 0 ||
+		!slices.Equal(got.DegradedSources, []string{"postgres"}) {
+		t.Errorf("Postgres month to date = %+v, want 4 MB, all NAT, postgres degraded", got)
+	}
+	if windows.workspaceID != "tea-a" || windows.serviceID != pgID {
+		t.Errorf("attack windows read for %q/%q, want tea-a/%s", windows.workspaceID, windows.serviceID, pgID)
+	}
+	if want := egressquery.Datastore(pgID, "postgres", true); len(asked) != 2 || !slices.Equal(asked[0], want) || !slices.Equal(asked[1], want) {
+		t.Errorf("Postgres specs = %+v, want the metered %+v", asked, want)
+	}
+
+	asked = nil
+	if _, err := svc.MonthToDateBandwidth(context.Background(), kvID); err != nil || len(asked) != 1 ||
+		!slices.Equal(asked[0], egressquery.Datastore(kvID, "key_value", true)) {
+		t.Errorf("Key Value month to date: specs %+v, %v", asked, err)
+	}
+	if _, err := svc.MonthToDateBandwidth(context.Background(), "red-zzzzzzzzzzzzzzzzzzzz"); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("unknown Key Value: %v, want ErrNotFound", err)
+	}
+}
+
+// The production month-to-date source files a datastore's proxy egress under
+// NAT, from the same billed per-hour figure a service's sources use.
+func TestMonthToDateBandwidthSourceFilesDatastoreEgressAsNAT(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("query")
+		mu.Lock()
+		got = append(got, q)
+		mu.Unlock()
+		value := "1"
+		if strings.Contains(q, "clamp_min(bex_pg_proxy_egress_bytes_total") {
+			value = "3145728"
+		}
+		fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[{"value":[0,%q]}]}}`, value)
+	}))
+	defer ts.Close()
+	now := time.Date(2026, 11, 4, 10, 40, 0, 0, time.UTC)
+	spec := egressquery.Datastore("dpg-one", "postgres", true)
+	value, degraded, err := NewMonthToDateBandwidthSource(ts.URL, ts.Client())(context.Background(), spec, now.Add(-30*time.Minute), now)
+	if err != nil || value != (BandwidthBytes{NAT: 3145728}) || len(degraded) != 0 {
+		t.Fatalf("datastore month source = %+v %v %v, want 3 MiB of NAT", value, degraded, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Contains(got, egressquery.Health(spec[0], 1800)) {
+		t.Errorf("queries %q do not judge the proxy's health", got)
+	}
+}
+
+// TestDatastoreBandwidthIsTheMeteredEgressOnPrometheus runs the chart's read
+// and the usage meter's hourly figure in Prometheus's own engine over a proxy
+// counter: an hour of one-minute chart buckets adds up to what the hour bills,
+// and another store's bytes are in neither.
+func TestDatastoreBandwidthIsTheMeteredEgressOnPrometheus(t *testing.T) {
+	promtool, err := exec.LookPath("promtool")
+	if err != nil {
+		testenv.Skip(t, "promtool not on PATH")
+	}
+	spec := egressquery.Datastore("dpg-one", "postgres", true)
+	chart := promQueryFor(RequestMetricsRequest{AppID: "dpg-one", DatastoreKind: "postgres", Metric: MetricBandwidth, Resolution: time.Minute})
+	metered := egressquery.Billed(spec[0], 3600)
+	var b strings.Builder
+	b.WriteString("rule_files: []\nevaluation_interval: 15s\ntests:\n  - interval: 15s\n    input_series:\n")
+	for _, s := range []struct{ series, values string }{
+		{`bex_pg_proxy_egress_bytes_total{resource_id="dpg-one",resource_kind="postgres",instance="10.0.0.1:9100",pod="pg-proxy-a"}`, "0+1000x480"},
+		{`bex_pg_proxy_egress_bytes_total{resource_id="dpg-two",resource_kind="postgres",instance="10.0.0.1:9100",pod="pg-proxy-a"}`, "0+777x480"},
+		{`bex_kv_proxy_egress_bytes_total{resource_id="dpg-one",resource_kind="key_value",instance="10.0.0.2:9100",pod="kv-proxy-a"}`, "0+555x480"},
+		{`up{job="bex-pg-proxy",instance="10.0.0.1:9100",pod="pg-proxy-a"}`, "1x480"},
+	} {
+		fmt.Fprintf(&b, "      - series: '%s'\n        values: '%s'\n", s.series, s.values)
+	}
+	b.WriteString("    promql_expr_test:\n")
+	// 240 samples of 1000 bytes in the hour ending at 90m.
+	for _, expr := range []string{fmt.Sprintf("sum_over_time((%s)[3600s:60s])", chart), metered} {
+		fmt.Fprintf(&b, "      - expr: 'round(%s, 0.001)'\n        eval_time: 90m\n        exp_samples:\n          - labels: '{}'\n            value: 240000\n", strings.ReplaceAll(expr, "'", "''"))
+	}
+	runPromtoolTests(t, promtool, b.String())
+}

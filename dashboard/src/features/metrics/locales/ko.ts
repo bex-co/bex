@@ -212,10 +212,35 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "아웃바운드 대역폭",
     description: "Network metrics chart section title",
   },
-  "metrics.monthToDateBandwidth": {
-    message: "이번 달 {amount} 사용",
+  "metrics.trafficSourceHttp": {
+    message: "HTTP 응답",
     description:
-      "Footer under the Outbound Bandwidth chart, showing month-to-date egress",
+      "Outbound Bandwidth line and Usage this month row for HTTP responses to visitors, Render's traffic type http (w6/m868)",
+  },
+  "metrics.trafficSourceWebsocket": {
+    message: "WebSocket 응답",
+    description:
+      "Outbound Bandwidth line for WebSocket responses, Render's traffic type websocket (w6/m868)",
+  },
+  "metrics.trafficSourceNat": {
+    message: "서비스 발신",
+    description:
+      "Outbound Bandwidth line and Usage this month row for traffic the service starts itself to the internet (and all of a Postgres's or Key Value's), Render's traffic type nat (w6/m868)",
+  },
+  "metrics.trafficSourcePrivateLink": {
+    message: "서비스 발신 (Private Link)",
+    description:
+      "Usage this month row for traffic over a private link, Render's traffic type privatelink; bex has none, so it reads 0 (w6/m868)",
+  },
+  "metrics.usageThisMonth": {
+    message: "이번 달 사용량",
+    description:
+      "Title of the box under the Outbound Bandwidth chart; the month's total sits beside it and each traffic type's figure under it (w6/m868)",
+  },
+  "metrics.usageWebsocket": {
+    message: "Websocket 응답",
+    description:
+      "Usage this month row for WebSocket responses; Render spells it Websocket here and WebSocket on the chart (w6/m868)",
   },
   "metrics.monthToDateBandwidthError": {
     message: "이번 달 대역폭을 불러오지 못했습니다. 새로고침해 보세요",

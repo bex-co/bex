@@ -40,7 +40,7 @@ vi.mock("@/features/metrics/hooks/use-metrics-filter-values", () => ({
 }));
 vi.mock("@/features/metrics/hooks/use-month-to-date-bandwidth", () => ({
   useMonthToDateBandwidth: vi.fn(() => ({
-    egressBandwidthMB: null,
+    figures: null,
     degradedSources: [],
     loading: false,
     error: undefined,
@@ -121,9 +121,9 @@ async function mountMetricsRoute(
     path: kind === "service" ? "/services/$serviceId" : "/static/$serviceId",
     component: Outlet,
   }) as unknown as AnyRoute;
-  const source = (
-    kind === "service" ? MetricsRoute : StaticMetricsRoute
-  ) as unknown as AnyRoute;
+  const source = (kind === "service"
+    ? MetricsRoute
+    : StaticMetricsRoute) as unknown as AnyRoute;
   const metrics = createRoute({
     getParentRoute: () => parent,
     path: "/metrics",
@@ -150,7 +150,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
   beforeEach(() => {
     vi.mocked(useCapabilities).mockReturnValue(viewerCapabilities());
     vi.mocked(useMonthToDateBandwidth).mockReturnValue({
-      egressBandwidthMB: null,
+      figures: null,
       degradedSources: [],
       loading: false,
       error: undefined,

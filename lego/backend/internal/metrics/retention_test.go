@@ -33,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 )
 
 // w7/m427: no chart read returns a point older than the workspace plan keeps
@@ -470,7 +471,7 @@ func TestFilterDiscoveryIsBoundedAtThePlanFloor(t *testing.T) {
 func TestMonthToDateBandwidthIsNotFloored(t *testing.T) {
 	svc, reader, _ := retentionService("hobby", ingressFor("web", "web", "web.onbex.co"))
 	var since time.Time
-	svc.MonthToDateBandwidthSource = func(_ context.Context, _ string, _ []string, _ bool, from, _ time.Time) (BandwidthBytes, []string, error) {
+	svc.MonthToDateBandwidthSource = func(_ context.Context, _ []egressquery.Spec, from, _ time.Time) (BandwidthBytes, []string, error) {
 		since = from
 		return BandwidthBytes{HTTP: 1 << 20}, nil, nil
 	}

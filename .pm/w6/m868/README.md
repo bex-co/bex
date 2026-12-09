@@ -1,19 +1,19 @@
 # w6 · m868 — Outbound bandwidth is split by traffic type on every Metrics page, services and datastores alike, as on Render
 
-**Worker:** worker6 **Goal:** a service's Outbound Bandwidth chart and its "Usage this month" show Render's traffic types, and a Postgres or Key Value Metrics page has Render's Network Metrics card, read from the egress source billing already meters. **Status:** todo
+**Worker:** worker6 **Goal:** a service's Outbound Bandwidth chart and its "Usage this month" show Render's traffic types, and a Postgres or Key Value Metrics page has Render's Network Metrics card, read from the egress source billing already meters. **Status:** todo (t001–t008 done; t009 Closeout checks the Definition of done on production)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [GraphQL bandwidth reads split by traffic type, and month-to-date per type](t001.md) | 1h | — |
-| t002 | [The service Metrics page draws Outbound Bandwidth by traffic type](t002.md) | 1h30m | t001 |
-| t003 | [Postgres and Key Value bandwidth reads come from the egress source billing meters](t003.md) | 1h15m | — |
-| t004 | [Postgres and Key Value Metrics pages carry Render's Network Metrics card](t004.md) | 1h | t002, t003 |
-| t005 | [ADR018's metrics rows and the metrics-page capture say what bex draws](t005.md) | 15m | t004 |
-| t006 | [Render parity](t006.md) | 20m | t005 |
-| t007 | [Simplify](t007.md) | 20m | t006 |
-| t008 | [Test coverage](t008.md) | 45m | t006 |
+| t001 | [GraphQL bandwidth reads split by traffic type, and month-to-date per type](done/t001.md) — **DONE** | 1h | — |
+| t002 | [The service Metrics page draws Outbound Bandwidth by traffic type](done/t002.md) — **DONE** | 1h30m | t001 |
+| t003 | [Postgres and Key Value bandwidth reads come from the egress source billing meters](done/t003.md) — **DONE** | 1h15m | — |
+| t004 | [Postgres and Key Value Metrics pages carry Render's Network Metrics card](done/t004.md) — **DONE** | 1h | t002, t003 |
+| t005 | [ADR018's metrics rows and the metrics-page capture say what bex draws](done/t005.md) — **DONE** | 15m | t004 |
+| t006 | [Render parity](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Simplify](done/t007.md) — **DONE** | 20m | t006 |
+| t008 | [Test coverage](done/t008.md) — **DONE** | 45m | t006 |
 | t009 | [Closeout](t009.md) | 10m | t007, t008 |
 
 ## Definition of done

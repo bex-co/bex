@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -51,7 +52,7 @@ func TestMonthToDateBandwidthLeavesAttackHoursOut(t *testing.T) {
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	attackFrom := monthStart.Add(26 * time.Hour)
 	var spans [][2]time.Time
-	svc.MonthToDateBandwidthSource = func(_ context.Context, _ string, _ []string, _ bool, since, at time.Time) (BandwidthBytes, []string, error) {
+	svc.MonthToDateBandwidthSource = func(_ context.Context, _ []egressquery.Spec, since, at time.Time) (BandwidthBytes, []string, error) {
 		if since.Equal(monthStart) && at.Equal(now) {
 			return BandwidthBytes{HTTP: 10 * mib, NAT: 4 * mib, WebSocket: 2 * mib}, nil, nil
 		}

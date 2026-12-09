@@ -168,6 +168,55 @@ describe("useMetrics", () => {
     );
   });
 
+  // w6/m868: Render's Outbound Bandwidth chart reads ENRICHED_BANDWIDTH, a
+  // series per traffic type; plain bandwidth stays the BANDWIDTH total.
+  it("reads bandwidth by traffic type as ENRICHED_BANDWIDTH, and the total as BANDWIDTH", () => {
+    mockUseQuery.mockReturnValue({ data: undefined, loading: true });
+
+    renderHook(() => useMetrics("web", "bandwidth", { byTrafficType: true }));
+    expect(mockUseQuery.mock.calls.at(-1)?.[1].variables.query.name).toBe(
+      "ENRICHED_BANDWIDTH",
+    );
+    renderHook(() => useMetrics("web", "bandwidth"));
+    expect(mockUseQuery.mock.calls.at(-1)?.[1].variables.query.name).toBe(
+      "BANDWIDTH",
+    );
+    // The option names only bandwidth's split.
+    renderHook(() => useMetrics("web", "cpu", { byTrafficType: true }));
+    expect(mockUseQuery.mock.calls.at(-1)?.[1].variables.query.name).toBe(
+      "CPU",
+    );
+  });
+
+  it("reports every traffic type's degraded source, once each", () => {
+    const series = (source: string, degraded?: string) => ({
+      unit: "bytes",
+      labels: [
+        { field: "TRAFFIC_SOURCE", value: source },
+        ...(degraded ? [{ field: "degraded_sources", value: degraded }] : []),
+      ],
+      values: [],
+    });
+    mockUseQuery.mockReturnValue({
+      data: {
+        metrics: {
+          series: [
+            series("http", "http"),
+            series("websocket"),
+            series("nat", "direct,http"),
+          ],
+        },
+      },
+      loading: false,
+    });
+
+    const { result } = renderHook(() =>
+      useMetrics("web", "bandwidth", { byTrafficType: true }),
+    );
+
+    expect(result.current.degradedSources).toEqual(["http", "direct"]);
+  });
+
   it("defaults to a 25s poll interval and honors an override", () => {
     mockUseQuery.mockReturnValue({
       data: undefined,

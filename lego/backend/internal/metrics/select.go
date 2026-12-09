@@ -56,6 +56,16 @@ func instanceFilterSupported(metric string) bool {
 	}
 }
 
+// checkInstanceFilter refuses an INSTANCE filter on a metric without
+// per-instance series. A datastore read judges it before any store, so a
+// refused filter costs no backend read.
+func checkInstanceFilter(metric string, instances []string) error {
+	if len(instances) > 0 && !instanceFilterSupported(metric) {
+		return fmt.Errorf("%w: INSTANCE filter applies only to per-instance cpu/memory and connection metrics", core.ErrBadRequest)
+	}
+	return nil
+}
+
 // validateInstanceSelection rejects empty/blank/oversized INSTANCE filters.
 // Omitted selection (nil/empty slice) means all instances and is valid.
 func validateInstanceSelection(instances []string) error {
@@ -230,8 +240,8 @@ func applyInstanceSelection(q MetricQuery, series []MetricSeries, live []ids.Ins
 		// A legacy caller that leaves Metric unset keeps the data-derived
 		// check so existing unit probes without a metric still behave.
 		if q.Metric != "" {
-			if !instanceFilterSupported(q.Metric) {
-				return nil, fmt.Errorf("%w: INSTANCE filter applies only to per-instance cpu/memory and connection metrics", core.ErrBadRequest)
+			if err := checkInstanceFilter(q.Metric, q.Instances); err != nil {
+				return nil, err
 			}
 		} else if !seriesHaveInstanceLabels(series) {
 			return nil, fmt.Errorf("%w: INSTANCE filter applies only to per-instance cpu/memory and connection metrics", core.ErrBadRequest)

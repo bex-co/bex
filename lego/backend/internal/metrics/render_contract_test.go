@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -559,11 +560,17 @@ func TestRESTDatastorePathsInferTheKindFromTheID(t *testing.T) {
 // TestRenderAppMetricPathsAnswerForDatastores is w8/061 and w1/m180: Render
 // scopes its cpu/memory/... paths to Postgres and Key Value too. cpu, memory
 // and their limits answer from the datastore's own container (a Key Value's
-// memory is its kv_memory series); every other datastore pair is a coded
-// refusal naming the metric, and only a missing id is 404.
+// memory is its kv_memory series), bandwidth from its public proxy's egress
+// (w6/m868); every other datastore pair is a coded refusal naming the metric,
+// and only a missing id is 404.
 func TestRenderAppMetricPathsAnswerForDatastores(t *testing.T) {
 	const kvID, pgID = "red-c185th5c2rvvnhbfiltg", "dpg-c185th5c2rvvnhbfiltg"
 	svc := newService(nil, nil, sampleKeyValue(kvID), sampleDatabase(pgID, false))
+	var egress []RequestMetricsRequest
+	svc.RequestMetrics = func(_ context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
+		egress = append(egress, req)
+		return []MetricSeries{{Labels: map[string]string{}, Points: []MetricPoint{{Value: 512}}}}, nil
+	}
 	var asked KeyValueStatsRequest
 	svc.KeyValueStats = func(_ context.Context, req KeyValueStatsRequest) ([]MetricSeries, error) {
 		asked = req
@@ -578,7 +585,7 @@ func TestRenderAppMetricPathsAnswerForDatastores(t *testing.T) {
 		t.Fatalf("Key Value memory = %d %s (asked %+v), want the kv_memory series", rec.Code, rec.Body, asked)
 	}
 
-	served := map[string]bool{"cpu": true, "memory": true, "cpu-limit": true, "memory-limit": true}
+	served := map[string]bool{"cpu": true, "memory": true, "cpu-limit": true, "memory-limit": true, "bandwidth": true}
 	for seg := range metricPaths {
 		for _, id := range []string{kvID, pgID} {
 			if seg == "memory" && id == kvID {
@@ -595,6 +602,18 @@ func TestRenderAppMetricPathsAnswerForDatastores(t *testing.T) {
 				t.Errorf("%s on %s = %d %s, want a coded 400 naming the pair", seg, id, rec.Code, rec.Body)
 			}
 		}
+	}
+
+	// Bandwidth reads the datastore's own proxy egress, never a service's.
+	kinds := map[string]string{}
+	for _, req := range egress {
+		kinds[req.AppID] = req.DatastoreKind
+		if req.Metric != MetricBandwidth || len(req.Routers) != 0 {
+			t.Errorf("datastore bandwidth request %+v, want a bandwidth read with no routers", req)
+		}
+	}
+	if want := map[string]string{kvID: "key_value", pgID: "postgres"}; !maps.Equal(kinds, want) {
+		t.Errorf("datastore bandwidth reads = %v, want %v", kinds, want)
 	}
 
 	for _, id := range []string{"red-zzzzzzzzzzzzzzzzzzzz", "dpg-zzzzzzzzzzzzzzzzzzzz"} {

@@ -120,7 +120,8 @@ func TestBandwidthMinimumOnGraphQLAndMCP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	for _, name := range []string{"BANDWIDTH", "ENRICHED_BANDWIDTH"} {
+	// ENRICHED_BANDWIDTH reads each traffic type on its own (w6/m868).
+	for name, reads := range map[string]int{"BANDWIDTH": 1, "ENRICHED_BANDWIDTH": 3} {
 		for _, tc := range []struct {
 			resolution string
 			want       time.Duration
@@ -133,8 +134,13 @@ func TestBandwidthMinimumOnGraphQLAndMCP(t *testing.T) {
 				t.Errorf("%s %q: unexpected errors %v", name, tc.resolution, res.Errors)
 				continue
 			}
-			if len(*got) != 1 || (*got)[0].Resolution != tc.want {
-				t.Errorf("%s %q: source requests = %+v, want one at step %v", name, tc.resolution, *got, tc.want)
+			if len(*got) != reads {
+				t.Errorf("%s %q: source requests = %+v, want %d", name, tc.resolution, *got, reads)
+			}
+			for _, req := range *got {
+				if req.Resolution != tc.want {
+					t.Errorf("%s %q: source request %+v, want step %v", name, tc.resolution, req, tc.want)
+				}
 			}
 		}
 		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(

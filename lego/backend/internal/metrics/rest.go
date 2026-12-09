@@ -191,12 +191,19 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 // is never mistaken for a missing id. Instance filtering and replica
 // aggregation apply to its per-instance series identically to a service's.
 func (s *Service) datastoreAppMetric(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
-	kind := datastoreKindFor(resource)
 	// Window first, like Metrics: an over-window request 400s before
 	// anything names the resource or judges a filter.
 	if err := s.checkWindow(q.Start, q.End); err != nil {
 		return nil, err
 	}
+	return s.datastoreAppMetricInWindow(ctx, q, resource)
+}
+
+// datastoreAppMetricInWindow is datastoreAppMetric past the
+// BEX_MAX_QUERY_HOURS check, as metricsInWindow is Metrics': bandwidthSources
+// reads the whole hours a checked window touches (w8/414).
+func (s *Service) datastoreAppMetricInWindow(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
+	kind := datastoreKindFor(resource)
 	// Authorization before filter validation, like metricsInWindow
 	// authorizes the App before judging its filters: an unauthorized caller
 	// reads 403/404, never a 400 for a filter.
@@ -231,7 +238,10 @@ func (s *Service) datastoreAppMetric(ctx context.Context, q MetricQuery, resourc
 	if q.GroupBy == groupByHost && q.Metric != MetricHTTPRequests {
 		return nil, fmt.Errorf("%w: aggregateBy=host applies only to http_requests", core.ErrBadRequest)
 	}
-	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{
+	if err := checkInstanceFilter(q.Metric, q.Instances); err != nil {
+		return nil, err
+	}
+	series, err := s.datastoreMetricsInWindow(ctx, DatastoreMetricQuery{
 		Kind: kind, Resource: resource, Metric: q.Metric,
 		Start: q.Start, End: q.End, Resolution: q.Resolution,
 		CPUAggregation: q.CPUAggregation,

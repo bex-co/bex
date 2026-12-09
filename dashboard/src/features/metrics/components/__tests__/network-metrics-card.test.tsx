@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { NetworkMetricsCard } from "../network-metrics-card";
 import { useMetrics } from "@/features/metrics/hooks/use-metrics";
 import { useMonthToDateBandwidth } from "@/features/metrics/hooks/use-month-to-date-bandwidth";
+import { formatMegabytes } from "@/features/metrics/lib/format";
 
 // Radix Select uses the Pointer Capture API jsdom doesn't implement — same
 // polyfill the log-filter-bar and create-wizard select tests carry.
@@ -55,6 +56,39 @@ const WINDOW = {
   pollIntervalMs: 0,
 };
 
+// This month's figures by traffic type, in MB: they add up to the total.
+const MONTH_FIGURES = {
+  total: 512,
+  http: 384,
+  websocket: 64,
+  nat: 64,
+  privatelink: 0,
+};
+const ZERO_FIGURES = {
+  total: 0,
+  http: 0,
+  websocket: 0,
+  nat: 0,
+  privatelink: 0,
+};
+
+/** An ENRICHED_BANDWIDTH series of one traffic type. */
+function trafficSeries(source: string, value: number, extra = {}) {
+  return {
+    unit: "bytes",
+    labels: {
+      RESOURCE: "srv-cms",
+      TRAFFIC_SOURCE: source,
+      TRAFFIC_DIRECTION: "egress",
+      ...extra,
+    },
+    points: [
+      { timestamp: "2026-07-06T09:00:00Z", value },
+      { timestamp: "2026-07-06T09:01:00Z", value },
+    ],
+  };
+}
+
 function emptyResult() {
   return {
     series: [],
@@ -87,7 +121,7 @@ describe("NetworkMetricsCard", () => {
     mockUseMetrics.mockReset();
     mockUseMonthToDateBandwidth.mockReset();
     mockUseMonthToDateBandwidth.mockReturnValue({
-      egressBandwidthMB: null,
+      figures: null,
       degradedSources: [],
       loading: false,
       error: undefined,
@@ -188,8 +222,10 @@ describe("NetworkMetricsCard", () => {
       expect.objectContaining(WINDOW),
     );
     // Bandwidth keeps the window but never steps below the API's 60s minimum.
+    // Render's ENRICHED_BANDWIDTH: one line per traffic type (w6/m868).
     expect(mockUseMetrics).toHaveBeenCalledWith("beancount-cms", "bandwidth", {
       ...WINDOW,
+      byTrafficType: true,
       resolutionSeconds: 60,
     });
     expect(mockUseMetrics).toHaveBeenCalledWith(
@@ -288,7 +324,11 @@ describe("NetworkMetricsCard", () => {
       return opts;
     };
     for (const opts of optionsFor("bandwidth")) {
-      expect(opts).toEqual({ ...fiveMinutes, resolutionSeconds: 60 });
+      expect(opts).toEqual({
+        ...fiveMinutes,
+        byTrafficType: true,
+        resolutionSeconds: 60,
+      });
     }
     for (const metric of ["http_requests", "http_latency"]) {
       for (const opts of optionsFor(metric)) {
@@ -304,7 +344,7 @@ describe("NetworkMetricsCard", () => {
       <NetworkMetricsCard resource="beancount-cms" window={twelveHours} />,
     );
     for (const opts of optionsFor("bandwidth")) {
-      expect(opts).toEqual(twelveHours);
+      expect(opts).toEqual({ ...twelveHours, byTrafficType: true });
     }
   });
 
@@ -828,10 +868,12 @@ describe("NetworkMetricsCard", () => {
     expect(screen.getAllByText("No data in range")).toHaveLength(2);
   });
 
-  it("shows the month-to-date bandwidth footer once monthToDateBandwidth resolves", () => {
+  // w6/m868: Render's "Usage this month" box lists each traffic type's figure
+  // under the month's total.
+  it("shows the month's total and each traffic type's figure under it once monthToDateBandwidth resolves", () => {
     mockUseMetrics.mockReturnValue(emptyResult());
     mockUseMonthToDateBandwidth.mockReturnValue({
-      egressBandwidthMB: 512,
+      figures: MONTH_FIGURES,
       degradedSources: [],
       loading: false,
       error: undefined,
@@ -839,14 +881,24 @@ describe("NetworkMetricsCard", () => {
 
     renderCard();
 
-    expect(screen.getByText(/used this month/)).toBeInTheDocument();
+    const usage = screen.getByRole("region", { name: "Usage this month" });
+    expect(usage).toHaveTextContent(`Usage this month ${formatMegabytes(512)}`);
+    const rows = within(usage)
+      .getAllByRole("term")
+      .map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]);
+    expect(rows).toEqual([
+      ["HTTP Responses", formatMegabytes(384)],
+      ["Websocket Responses", formatMegabytes(64)],
+      ["Service-Initiated", formatMegabytes(64)],
+      ["Service-Initiated (Private Link)", formatMegabytes(0)],
+    ]);
   });
 
   // w4/090: unknown (query failed) must not look like none (absent figure).
   it("renders an error for a failed month-to-date bandwidth query — never silently omits the figure", () => {
     mockUseMetrics.mockReturnValue(emptyResult());
     mockUseMonthToDateBandwidth.mockReturnValue({
-      egressBandwidthMB: null,
+      figures: null,
       degradedSources: [],
       loading: false,
       error: new Error("RATE_LIMITED"),
@@ -858,13 +910,15 @@ describe("NetworkMetricsCard", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       /Couldn't load this month's bandwidth/,
     );
-    expect(screen.queryByText(/used this month/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Usage this month" }),
+    ).not.toBeInTheDocument();
   });
 
   it("still renders a known-zero month-to-date figure, never the error state", () => {
     mockUseMetrics.mockReturnValue(emptyResult());
     mockUseMonthToDateBandwidth.mockReturnValue({
-      egressBandwidthMB: 0,
+      figures: ZERO_FIGURES,
       degradedSources: [],
       loading: false,
       error: undefined,
@@ -872,33 +926,20 @@ describe("NetworkMetricsCard", () => {
 
     renderCard();
 
-    expect(screen.getByText(/used this month/)).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
-  it("does not flash the month-to-date error while the first result is still settling", () => {
-    mockUseMetrics.mockReturnValue(emptyResult());
-    mockUseMonthToDateBandwidth.mockReturnValue({
-      egressBandwidthMB: null,
-      degradedSources: [],
-      loading: true,
-      error: undefined,
-    });
-
-    renderCard();
-
-    expect(screen.queryByText(/used this month/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Usage this month" }),
+    ).toHaveTextContent(`Usage this month ${formatMegabytes(0)}`);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   // w4/m728's production walk: a Free service's Application Metrics card sits
-  // under this one, so a line that appeared only when the figure landed moved
-  // that card 44 px. The settling line keeps the figure's place, as the
-  // route's frame does (h-5 w-48), and gives way to the figure.
-  it("holds the month-to-date line's place while the first result is still settling", () => {
+  // under this one, so a figure that appeared only when it landed moved that
+  // card. The settling box keeps the figures' place, as the route's frame
+  // does, never flashes the error, and gives way to the figures.
+  it("holds the usage box's place while the first result is still settling", () => {
     mockUseMetrics.mockReturnValue(emptyResult());
     mockUseMonthToDateBandwidth.mockReturnValue({
-      egressBandwidthMB: null,
+      figures: null,
       degradedSources: [],
       loading: true,
       error: undefined,
@@ -906,30 +947,82 @@ describe("NetworkMetricsCard", () => {
 
     const { container, rerender } = renderCard();
 
-    const placeholders = container.querySelectorAll('[data-slot="skeleton"]');
-    expect(placeholders).toHaveLength(1);
-    expect(placeholders[0]).toHaveClass("h-5", "w-48");
+    const settling = screen.getByRole("region", { name: "Usage this month" });
+    expect(settling).toHaveAttribute("aria-busy", "true");
+    expect(within(settling).getAllByRole("term")).toHaveLength(4);
+    // The total and the four figures.
+    expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(
+      5,
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     mockUseMonthToDateBandwidth.mockReturnValue({
-      egressBandwidthMB: 0,
+      figures: ZERO_FIGURES,
       degradedSources: [],
       loading: false,
       error: undefined,
     });
     rerender(<NetworkMetricsCard resource="beancount-cms" window={WINDOW} />);
 
-    expect(screen.getByText(/used this month/)).toBeInTheDocument();
+    const usage = screen.getByRole("region", { name: "Usage this month" });
+    expect(usage).not.toHaveAttribute("aria-busy");
     expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
   });
 
-  it("leaves no month-to-date line once the read settles with neither a figure nor an error", () => {
+  it("leaves no usage box once the read settles with neither figures nor an error", () => {
     mockUseMetrics.mockReturnValue(emptyResult());
 
     const { container } = renderCard();
 
-    expect(screen.queryByText(/used this month/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Usage this month" }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(container.querySelector('[data-slot="skeleton"]')).toBeNull();
+  });
+
+  // w6/m868: Render's chart draws a line per traffic type of the egress
+  // series, in its order and in the hue its getSeriesColor gives each, and
+  // names them in the tooltip with no legend (w2/089).
+  it("draws one line per traffic type in Render's order and hues, named in the tooltip", () => {
+    mockUseMetrics.mockImplementation((_resource, metric) =>
+      metric === "bandwidth"
+        ? {
+            ...emptyResult(),
+            series: [
+              trafficSeries("websocket", 64),
+              trafficSeries("nat", 32),
+              trafficSeries("http", 1024),
+              trafficSeries("privatelink", 8, { TRAFFIC_DIRECTION: "ingress" }),
+            ],
+          }
+        : emptyResult(),
+    );
+
+    renderCard();
+
+    const chart = screen.getByRole("img", { name: /2 data points/ });
+    const strokes = [...chart.querySelectorAll("path[stroke]")]
+      .map((path) => path.getAttribute("stroke"))
+      .filter((stroke) => stroke !== "none");
+    expect(strokes).toEqual([
+      "var(--series-4)",
+      "var(--series-8)",
+      "var(--series-12)",
+    ]);
+    expect(screen.queryByText("HTTP Responses")).toBeNull();
+    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    const tooltip = within(chart.parentElement!);
+    for (const name of [
+      "HTTP Responses",
+      "Service-Initiated",
+      "WebSocket Responses",
+    ]) {
+      expect(tooltip.getByText(name)).toBeVisible();
+    }
+    expect(
+      tooltip.queryByText("Service-Initiated (Private Link)"),
+    ).not.toBeInTheDocument();
   });
 
   // The w1/m50 three-state contract: data with a degradation annotation,
@@ -939,13 +1032,7 @@ describe("NetworkMetricsCard", () => {
     mockUseMetrics.mockImplementation((_resource, metric) => {
       if (metric === "bandwidth") {
         return {
-          series: [
-            {
-              unit: "bytes",
-              labels: { degraded_sources: "direct" },
-              points: [{ timestamp: "2026-07-18T00:00:00Z", value: 42 }],
-            },
-          ],
+          series: [trafficSeries("nat", 42, { degraded_sources: "direct" })],
           loading: false,
           unavailable: false,
           storeUnavailable: false,
@@ -989,7 +1076,7 @@ describe("NetworkMetricsCard", () => {
   it("marks the month-to-date figure when its window was degraded", () => {
     mockUseMetrics.mockReturnValue(emptyResult());
     mockUseMonthToDateBandwidth.mockReturnValue({
-      egressBandwidthMB: 512,
+      figures: MONTH_FIGURES,
       degradedSources: ["http"],
       loading: false,
       error: undefined,
@@ -997,8 +1084,10 @@ describe("NetworkMetricsCard", () => {
 
     renderCard();
 
-    const footer = screen.getByText(/used this month/);
-    expect(footer.textContent).toContain("*");
-    expect(footer.getAttribute("title")).toContain("http");
+    const total = within(
+      screen.getByRole("region", { name: "Usage this month" }),
+    ).getByText(new RegExp(formatMegabytes(512)));
+    expect(total.textContent).toContain("*");
+    expect(total.getAttribute("title")).toContain("http");
   });
 });

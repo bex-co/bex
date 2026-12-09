@@ -97,7 +97,17 @@ var graphqlLabelFields = map[string]string{
 	groupByHost:           filterFieldHost,
 	groupByMethod:         filterFieldMethod,
 	sourceStatusCodeLabel: filterFieldStatusCode,
+	LabelTrafficSource:    "TRAFFIC_SOURCE",
+	LabelTrafficDirection: "TRAFFIC_DIRECTION",
 }
+
+// The traffic-type labels of an ENRICHED_BANDWIDTH series (w6/m868), which
+// only GraphQL answers: GraphQL names them TRAFFIC_SOURCE and
+// TRAFFIC_DIRECTION, as Render's Outbound Bandwidth chart reads them.
+const (
+	LabelTrafficSource    = "trafficSource"
+	LabelTrafficDirection = "trafficDirection"
+)
 
 // toGraphQLLabels is a series' labels as GraphQL answers them: renamed by
 // graphqlLabelFields and sorted by field, so output is stable.

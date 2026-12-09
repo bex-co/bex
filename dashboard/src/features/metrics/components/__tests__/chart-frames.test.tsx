@@ -48,9 +48,14 @@ describe("chart frames share the populated chart's ratio", () => {
 });
 
 describe("Key Value metrics preview", () => {
-  it("previews the real panel: description, section headings, its range slot, five ratio plots, no duplicate CardTitle or extra controls", () => {
+  it("previews the real panel: description, section headings, its range slot, five ratio plots, no duplicate CardTitle or extra controls, then Network Metrics", () => {
     const { container } = render(<DatastoreMetricsSkeleton kind="keyvalue" />);
-    expect(container.querySelector('[data-slot="card-title"]')).toBeNull();
+    // The panel has no title of its own; the Network Metrics card under it
+    // has Render's (w6/m868).
+    const titles = container.querySelectorAll('[data-slot="card-title"]');
+    expect(Array.from(titles, (el) => el.textContent)).toEqual([
+      "Network Metrics",
+    ]);
     expect(
       screen.queryByRole("heading", { level: 2, name: "Metrics" }),
     ).toBeNull();
@@ -70,7 +75,8 @@ describe("Key Value metrics preview", () => {
         "[data-slot=skeleton], .animate-pulse",
       ),
     ).filter((el) => el.style.aspectRatio === RATIO);
-    expect(plots).toHaveLength(5);
+    // Five panel plots and Outbound Bandwidth's.
+    expect(plots).toHaveLength(6);
     // The range picker (w7/072) is the panel's one control.
     expect(
       container.querySelectorAll("[data-skeleton-region=metrics-range] > *"),
@@ -80,10 +86,10 @@ describe("Key Value metrics preview", () => {
 });
 
 describe("Postgres metrics preview", () => {
-  it("previews the real panel's ten sections in order", () => {
+  it("previews the real panel's ten sections in order, then Network Metrics' Outbound Bandwidth", () => {
     const { container } = render(<DatastoreMetricsSkeleton kind="database" />);
     const headings = Array.from(
-      container.querySelectorAll(".text-sm.font-medium"),
+      container.querySelectorAll("div.text-sm.font-medium"),
     ).map((el) => el.textContent);
     expect(headings).toEqual([
       "Disk",
@@ -96,6 +102,7 @@ describe("Postgres metrics preview", () => {
       "Transaction Volume",
       "Replication Lag",
       "Lock-Delayed Queries",
+      "Outbound Bandwidth",
     ]);
   });
 });

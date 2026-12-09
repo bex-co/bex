@@ -1084,12 +1084,12 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     ].filter((el) => (el as HTMLElement).style.aspectRatio !== "");
     expect(plots).toHaveLength(1);
     expect(plots[0].previousElementSibling).toHaveClass("h-6");
-    // The title, the section's title, its plot and the month-to-date line:
-    // no subtitle (Render's comes with request charts, w4/m728) and no
-    // filters.
+    // The title, the section's title, its plot, and the usage box's total
+    // and four figures (w6/m868): no subtitle (Render's comes with request
+    // charts, w4/m728) and no filters.
     expect(
       region("network-metrics").querySelectorAll('[data-slot="skeleton"]'),
-    ).toHaveLength(4);
+    ).toHaveLength(8);
   });
 
   // w3/106: MetricsFilters' row is two 160 px selects and a 38 px toggle, each
@@ -1377,6 +1377,12 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
   const sections = (card: Element) => [
     ...card.querySelector('[data-slot="card-content"]')!.children,
   ];
+  /** The "Usage this month" box under Outbound Bandwidth, settling (w6/m868). */
+  function expectUsageBox(el: Element) {
+    expect(el).toHaveAttribute("aria-label", "Usage this month");
+    expect(el).toHaveAttribute("aria-busy", "true");
+    expect(el.querySelectorAll("dt")).toHaveLength(4);
+  }
   // A section is MetricSection's title row, the event lane and the plot.
   function expectChartSection(section: Element, title: string) {
     const [row, lane, plot] = section.children;
@@ -1465,7 +1471,7 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
     expectChartSection(latency, "Response Times");
     expect(words(latency)).toEqual(["Response Times", "Percentile", "p90"]);
     expectChartSection(bandwidth, "Outbound Bandwidth");
-    expect(monthToDate).toHaveClass("h-5");
+    expectUsageBox(monthToDate);
   });
 
   it("draws a worker's Network card as Outbound Bandwidth and the month-to-date line", () => {
@@ -1479,7 +1485,7 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
     expect(words(header)).toEqual([]);
     const [bandwidth, monthToDate] = sections(card);
     expectChartSection(bandwidth, "Outbound Bandwidth");
-    expect(monthToDate).toHaveClass("h-5");
+    expectUsageBox(monthToDate);
   });
 
   // w4/766: Render's request charts are web-only, so a static site's page is
@@ -1506,7 +1512,7 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
       expect(words(header)).toEqual([]);
       const [bandwidth, monthToDate, ...rest] = sections(card);
       expectChartSection(bandwidth, "Outbound Bandwidth");
-      expect(monthToDate).toHaveClass("h-5");
+      expectUsageBox(monthToDate);
       expect(rest).toEqual([]);
     }
   });
@@ -1534,7 +1540,7 @@ describe("service metrics cards on their ready geometry (w3/124)", () => {
     );
     const [bandwidth, monthToDate] = sections(network);
     expectChartSection(bandwidth, "Outbound Bandwidth");
-    expect(monthToDate).toHaveClass("h-5");
+    expectUsageBox(monthToDate);
     // The ready card itself, inert until the page replaces it.
     const free = region(container, "free-application-metrics");
     expect(free).toHaveAttribute("inert");

@@ -38,8 +38,9 @@ import (
 // as `{time, value}` (not `{timestamp, value}` — that field name is REST-only).
 
 // renderMetricNames maps Render's uppercase dashboard `name` enum onto bex's
-// metric ids. ENRICHED_BANDWIDTH is Render's name; bex answers it with the same
-// series as bandwidth — a documented subset.
+// metric ids. ENRICHED_BANDWIDTH, the name Render's Outbound Bandwidth chart
+// reads, is bandwidth split by traffic type (trafficSourceSeries, w6/m868);
+// BANDWIDTH, the project page's, is the total.
 var renderMetricNames = map[string]string{
 	"MEMORY":             MetricMemory,
 	"MEMORY_LIMIT":       MetricMemoryLimit,
@@ -76,6 +77,7 @@ var datastoreMetricNames = map[string]string{
 	"MEMORY":          MetricMemory,
 	"MEMORY_LIMIT":    MetricMemoryLimit,
 	"CONNECTIONS":     MetricKVConnections, // key-value only
+	"BANDWIDTH":       MetricBandwidth,     // its public proxy's egress (w6/m868)
 	// Render's database-activity and disk graphs (w7/m430).
 	"NETWORK_ACTIVITY":     MetricNetworkActivity,
 	"TRANSACTION_VOLUME":   MetricTransactionVolume,
@@ -585,7 +587,12 @@ func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery) ([]Qua
 	}
 	skipUnreadable := resolved.Scoped && len(in.scope.Resources) == 0
 	for _, res := range resolved.IDs {
-		series, err := s.readGraphQLResource(ctx, q, res)
+		var series []QuantileSeries
+		if in.byTrafficSource {
+			series, err = s.trafficSourceSeries(ctx, q, res)
+		} else {
+			series, err = s.readGraphQLResource(ctx, q, res)
+		}
 		if err != nil {
 			if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
 				continue
@@ -779,11 +786,13 @@ func checkDocumentAgrees(doc savedsearch.Document, env string, types []string) e
 }
 
 // gqlMetricsQuery is one GraphQL `metrics` read: its scope, the read each
-// resource gets, and whether aggregateBy keeps RESOURCE.
+// resource gets, whether aggregateBy keeps RESOURCE, and whether the name was
+// ENRICHED_BANDWIDTH, a series per traffic type.
 type gqlMetricsQuery struct {
-	scope      savedsearch.ScopeRequest
-	query      MetricQuery
-	byResource bool
+	scope           savedsearch.ScopeRequest
+	query           MetricQuery
+	byResource      bool
+	byTrafficSource bool
 }
 
 // metricsQueryInputFromArgs maps Render's dashboard `metrics(query:
@@ -838,7 +847,7 @@ func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 	if err := gqlAggregation(method, &q); err != nil {
 		return gqlMetricsQuery{}, err
 	}
-	in := gqlMetricsQuery{scope: scopeReq}
+	in := gqlMetricsQuery{scope: scopeReq, byTrafficSource: name == "ENRICHED_BANDWIDTH"}
 	for _, v := range gqlutil.StringList(input["aggregateBy"]) {
 		switch field := strings.ToUpper(v); field {
 		case filterFieldResource:

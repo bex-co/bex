@@ -37,8 +37,10 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
@@ -332,11 +334,15 @@ type RequestMetricsRequest struct {
 	Metric  string // http_requests | http_latency | bandwidth
 	// BandwidthSource narrows a bandwidth read to one source, as MetricQuery's.
 	BandwidthSource string
-	Start, End      time.Time
-	Resolution      time.Duration
-	Quantile        float64
-	StatusCodes     []string
-	GroupBy         string
+	// DatastoreKind, egressquery's "postgres" or "key_value", makes a
+	// bandwidth read a datastore's: its public proxy's egress, the source
+	// billing meters, for AppID's datastore (w6/m868).
+	DatastoreKind string
+	Start, End    time.Time
+	Resolution    time.Duration
+	Quantile      float64
+	StatusCodes   []string
+	GroupBy       string
 	// Host/Path are the per-request filters served by the request-log backend
 	// (NewLokiRequestMetricsSource, w5/m58). The Prometheus source ignores them
 	// (a host/path read is never routed to it); the Loki source turns them into
@@ -361,11 +367,12 @@ type AttackWindowReader interface {
 	EgressAttackWindowsOverlapping(ctx context.Context, workspaceID, serviceID string, from, to time.Time) ([]store.EgressAttackWindow, error)
 }
 
-// MonthToDateBandwidthSource returns all applicable App egress categories in
-// bytes since the given time, plus the names of sources whose health product
-// failed inside the window (best-effort — ADR023 § Observability reads vs
-// billing reads, w1/m50; only a transport failure rejects the result).
-type MonthToDateBandwidthSource func(ctx context.Context, appID string, routers []string, direct bool, since, at time.Time) (BandwidthBytes, []string, error)
+// MonthToDateBandwidthSource returns the egress specs' bytes since the given
+// time by category, plus the names of sources whose health product failed
+// inside the window (best-effort — ADR023 § Observability reads vs billing
+// reads, w1/m50; only a transport failure rejects the result). The specs are
+// a service's (egressquery.App) or a datastore's (egressquery.Datastore).
+type MonthToDateBandwidthSource func(ctx context.Context, specs []egressquery.Spec, since, at time.Time) (BandwidthBytes, []string, error)
 
 // MetricsFilterValuesSource discovers a Prometheus label's observed values (e.g.
 // the `code` label backing STATUS_CODE) for an App's request metrics. nil =>
@@ -1492,33 +1499,30 @@ type MonthToDateBandwidth struct {
 	DegradedSources []string
 }
 
-// MonthToDateBandwidth returns the App's month-to-date bandwidth usage. The query
-// is real (increase() over the elapsed month); a short-retention Prometheus just
-// under-counts (see ADR010-observability.md).
-func (s *Service) MonthToDateBandwidth(ctx context.Context, app string) (MonthToDateBandwidth, error) {
-	resolved, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, app)
+// MonthToDateBandwidth returns a service's, Postgres's or Key Value's
+// month-to-date bandwidth usage. The query is real (increase() over the
+// elapsed month); a short-retention Prometheus just under-counts (see
+// ADR010-observability.md). A datastore's egress is all Service-Initiated
+// (NAT), as its traffic-type split is (trafficSourceSeries).
+func (s *Service) MonthToDateBandwidth(ctx context.Context, resource string) (MonthToDateBandwidth, error) {
+	target, err := s.egressTarget(ctx, resource)
 	if err != nil {
 		return MonthToDateBandwidth{}, err
 	}
 	if s.MonthToDateBandwidthSource == nil {
 		return MonthToDateBandwidth{}, core.ErrMetricsUnavailable
 	}
-	routers, err := s.TraefikRouterNames(ctx, resolved)
-	if err != nil {
-		return MonthToDateBandwidth{}, err // unclassified on purpose: see requestMetric (w5/112)
-	}
 	now := s.Now().UTC()
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	// An earlier App of the same name shares its router names (w8/m124).
-	if created := core.AppNotBefore(resolved).UTC(); monthStart.Before(created) && created.Before(now) {
+	if created := target.notBefore.UTC(); monthStart.Before(created) && created.Before(now) {
 		monthStart = created
 	}
-	resourceID, direct := appResourceID(resolved, app), resolved.Spec.Type != appv1alpha1.TypeStaticSite
-	bytesByCategory, degraded, err := s.MonthToDateBandwidthSource(ctx, resourceID, routers, direct, monthStart, now)
+	bytesByCategory, degraded, err := s.MonthToDateBandwidthSource(ctx, target.specs, monthStart, now)
 	if err != nil {
 		return MonthToDateBandwidth{}, err
 	}
-	if bytesByCategory, err = s.withoutAttackHours(ctx, resolved, resourceID, routers, direct, monthStart, now, bytesByCategory); err != nil {
+	if bytesByCategory, err = s.withoutAttackHours(ctx, target, monthStart, now, bytesByCategory); err != nil {
 		return MonthToDateBandwidth{}, err
 	}
 	const bytesPerMiB = 1 << 20
@@ -1534,23 +1538,81 @@ func (s *Service) MonthToDateBandwidth(ctx context.Context, app string) (MonthTo
 	}, nil
 }
 
+// egressTarget is what a resource's billed egress is read by: its egress
+// specs, the id usage rows and attack windows name it by, its workspace, and
+// the earliest instant its counters can be its own.
+type egressTarget struct {
+	specs       []egressquery.Spec
+	resourceID  string
+	workspaceID string
+	notBefore   time.Time
+}
+
+// egressTarget authorizes resource as a reader of its activity and resolves
+// its egress specs: a service's routers, WebSocket and direct sources, or a
+// Postgres's or Key Value's public proxy, the source billing meters (w6/m868).
+// A datastore's proxy counter is read whether or not it is public now: it
+// counts only what the proxy served, so a store that was never public reads 0,
+// as billing records it.
+func (s *Service) egressTarget(ctx context.Context, resource string) (egressTarget, error) {
+	if core.IsDatastoreResource(resource) {
+		var obj client.Object
+		kind := datastoreKindFor(resource)
+		if kind == DatastoreKeyValue {
+			kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewActivity, resource)
+			if err != nil {
+				return egressTarget{}, err
+			}
+			obj = kv
+		} else {
+			db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, resource)
+			if err != nil {
+				return egressTarget{}, err
+			}
+			obj = db
+		}
+		if err := core.NotFoundIfDeleting(obj); err != nil {
+			return egressTarget{}, err
+		}
+		return egressTarget{
+			specs:       egressquery.Datastore(obj.GetName(), egressKindOf(kind), true),
+			resourceID:  obj.GetName(),
+			workspaceID: obj.GetLabels()[core.LabelTenant],
+		}, nil
+	}
+	app, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, resource)
+	if err != nil {
+		return egressTarget{}, err
+	}
+	routers, err := s.TraefikRouterNames(ctx, app)
+	if err != nil {
+		return egressTarget{}, err // unclassified on purpose: see requestMetric (w5/112)
+	}
+	resourceID := appResourceID(app, resource)
+	return egressTarget{
+		specs:       egressquery.App(resourceID, routers, app.Spec.Type != appv1alpha1.TypeStaticSite),
+		resourceID:  resourceID,
+		workspaceID: app.Labels[core.LabelTenant],
+		notBefore:   core.AppNotBefore(app),
+	}, nil
+}
+
 // withoutAttackHours takes the hours of [since, now) a live attack window
 // covers out of served, so the footer reports the bandwidth that bills
 // (w4/m709, ADR023 § Bandwidth served to a DDoS attack is not billed). Each
 // span of whole hours is read with the same source, so what comes off is
 // exactly what those hours added. The bandwidth chart is not touched: it
 // keeps showing the traffic as served.
-func (s *Service) withoutAttackHours(ctx context.Context, app *appv1alpha1.App, resourceID string, routers []string, direct bool, since, now time.Time, served BandwidthBytes) (BandwidthBytes, error) {
-	workspaceID := app.Labels[core.LabelTenant]
-	if s.AttackWindows == nil || workspaceID == "" {
+func (s *Service) withoutAttackHours(ctx context.Context, target egressTarget, since, now time.Time, served BandwidthBytes) (BandwidthBytes, error) {
+	if s.AttackWindows == nil || target.workspaceID == "" {
 		return served, nil
 	}
-	windows, err := s.AttackWindows.EgressAttackWindowsOverlapping(ctx, workspaceID, resourceID, since, now)
+	windows, err := s.AttackWindows.EgressAttackWindowsOverlapping(ctx, target.workspaceID, target.resourceID, since, now)
 	if err != nil {
 		return BandwidthBytes{}, fmt.Errorf("attack windows: %w", err)
 	}
 	for _, span := range store.EgressAttackHourSpans(windows, since, now) {
-		attack, _, err := s.MonthToDateBandwidthSource(ctx, resourceID, routers, direct, span.Start, span.End)
+		attack, _, err := s.MonthToDateBandwidthSource(ctx, target.specs, span.Start, span.End)
 		if err != nil {
 			return BandwidthBytes{}, err
 		}

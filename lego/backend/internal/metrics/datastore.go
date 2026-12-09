@@ -25,6 +25,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 	k8sresource "k8s.io/apimachinery/pkg/api/resource"
@@ -233,7 +234,8 @@ func isDatastoreMetric(metric string) bool {
 		MetricKVMemory, MetricKVConnections,
 		MetricNetworkActivity, MetricTransactionVolume, MetricDiskActivity, MetricDiskOperations,
 		MetricLockDelayedQueries,
-		MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit:
+		MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit,
+		MetricBandwidth:
 		return true
 	default:
 		return false
@@ -452,7 +454,8 @@ func (s *Service) authorizeDatastoreResourceRegion(ctx context.Context, kind, re
 }
 
 // DatastoreMetrics is the disk/db_connections/replication_lag/kv/cpu/memory
-// read, plus Render's database-activity and disk graphs (w7/m430) — the
+// read, plus Render's database-activity and disk graphs (w7/m430) and a
+// Postgres's or Key Value's outbound bandwidth (w6/m868) — the
 // Database/KeyValue-scoped sibling of Metrics. It fails with core.ErrNotFound
 // for an unknown resource, core.ErrForbidden for a metric the resource kind
 // doesn't support (e.g. db_connections on a KeyValue), and returns
@@ -462,6 +465,13 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 	if err := s.checkWindow(q.Start, q.End); err != nil {
 		return nil, err
 	}
+	return s.datastoreMetricsInWindow(ctx, q)
+}
+
+// datastoreMetricsInWindow is DatastoreMetrics past the BEX_MAX_QUERY_HOURS
+// check, as metricsInWindow is Metrics'. Its authorization names
+// AuditVerbDatastoreMetrics, whichever path reached it.
+func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetricQuery) ([]MetricSeries, error) {
 	var hasReplication bool
 	// Prometheus series are namespace-labeled, so every request below must carry
 	// the datastore's OWN namespace (ADR043 D8). Querying the shared one for a
@@ -497,7 +507,7 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 	var notBefore time.Time
 	switch q.Kind {
 	case DatastoreDatabase:
-		db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, q.Resource)
+		db, err := s.AuthorizeDatabaseAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, q.Resource)
 		if err != nil {
 			return nil, err
 		}
@@ -515,7 +525,7 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 			return nil, fmt.Errorf("%w: metric %q is key-value-only, not valid for a database resource", core.ErrBadRequest, q.Metric)
 		}
 	case DatastoreKeyValue:
-		kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewActivity, q.Resource)
+		kv, err := s.AuthorizeKeyValueAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, q.Resource)
 		if err != nil {
 			return nil, err
 		}
@@ -550,7 +560,7 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 		// resource that owns the claim, so can_view_activity on the app is the
 		// whole authorization story (there is no separate disk object in the
 		// cluster to gate on).
-		app, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, q.Resource)
+		app, err := s.AuthorizeAppAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, q.Resource)
 		if err != nil {
 			return nil, err
 		}
@@ -588,13 +598,18 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 		// AuthorizeDatabase/AuthorizeKeyValue call to make) — fall back to a
 		// bare Authorize against the caller's own workspace so a malformed
 		// request still 403s before revealing the kind was invalid.
-		if err := s.Authorize(ctx, core.RelCanViewActivity); err != nil {
+		if err := s.AuthorizeAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity); err != nil {
 			return nil, err
 		}
 		return nil, fmt.Errorf("%w: unknown datastore kind %q", core.ErrBadRequest, q.Kind)
 	}
 
 	q = q.normalized(s.Now())
+	if q.Metric == MetricBandwidth {
+		if err := checkBandwidthGranularity(q.Start, q.End, q.Resolution); err != nil {
+			return nil, err
+		}
+	}
 	if err := checkPointBudget(q.Start, q.End, q.Resolution); err != nil {
 		return nil, err
 	}
@@ -688,6 +703,20 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 			Kind: q.Kind, Namespace: namespace, Resource: resource, NotBefore: notBefore, Metric: q.Metric,
 			Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
+	case MetricBandwidth:
+		// The egress its public proxy served, read from the counter billing
+		// meters (egressquery.Datastore), on the request source's bandwidth
+		// read, so the chart and the bill agree (w6/m868).
+		if s.RequestMetrics == nil {
+			return nil, core.ErrMetricsUnavailable
+		}
+		series, err = s.RequestMetrics(ctx, RequestMetricsRequest{
+			Namespace: namespace, App: resource, AppID: resourceID, DatastoreKind: egressKindOf(q.Kind),
+			Metric: MetricBandwidth, Start: q.Start, End: q.End, Resolution: q.Resolution,
+		})
+		for i := range series {
+			series[i].Unit = unitBytes
+		}
 	case MetricLockDelayedQueries:
 		// Counted from log lines, so it needs the log store as a host or path
 		// filter does (w5/m58), and says so rather than reading as zero.
@@ -733,6 +762,15 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 	setLabelOnEach(series, LabelResource, resourceID)
 	projectInstanceLabels(resourceID, series)
 	return series, nil
+}
+
+// egressKindOf is the egress meter's resource kind for a datastore kind
+// (egressquery.Datastore's, and usage rows').
+func egressKindOf(kind string) string {
+	if kind == DatastoreKeyValue {
+		return store.ResourceKindKeyValue
+	}
+	return store.ResourceKindPostgres
 }
 
 func datastoreNoun(kind string) string {

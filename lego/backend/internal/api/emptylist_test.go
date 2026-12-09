@@ -42,6 +42,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/audit"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -333,7 +334,7 @@ func emptyListFixture(t *testing.T, withApp bool) (http.Handler, *Server) {
 		PathFilterSuggestions: func(context.Context, metrics.PathFilterSuggestionsRequest) ([]string, error) {
 			return nil, nil
 		},
-		MonthToDateBandwidth: func(context.Context, string, []string, bool, time.Time, time.Time) (metrics.BandwidthBytes, []string, error) {
+		MonthToDateBandwidth: func(context.Context, []egressquery.Spec, time.Time, time.Time) (metrics.BandwidthBytes, []string, error) {
 			return metrics.BandwidthBytes{}, nil, nil
 		},
 	})

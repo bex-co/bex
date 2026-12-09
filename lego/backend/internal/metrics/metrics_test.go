@@ -45,6 +45,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
 	"github.com/bex-co/bex/lego/types/podmetrics"
@@ -830,9 +831,14 @@ func TestMonthToDateBandwidthReportsRealCategoriesAndExpandedTotal(t *testing.T)
 	app.Labels = map[string]string{core.LabelAppID: "srv-web"}
 	app.Spec.Host = "web.onbex.co"
 	svc := newService(nil, nil, app, ingressFor("web", "web", "web.onbex.co"))
-	svc.MonthToDateBandwidthSource = func(_ context.Context, appID string, routers []string, direct bool, _, _ time.Time) (BandwidthBytes, []string, error) {
-		if appID != "srv-web" || len(routers) != 2 || !direct {
-			t.Fatalf("source identity/applicability: id=%q routers=%v direct=%v", appID, routers, direct)
+	svc.MonthToDateBandwidthSource = func(_ context.Context, specs []egressquery.Spec, _, _ time.Time) (BandwidthBytes, []string, error) {
+		sources := make([]egressquery.Source, 0, len(specs))
+		for _, spec := range specs {
+			sources = append(sources, spec.Source)
+		}
+		want := []egressquery.Source{egressquery.HTTP, egressquery.WebSocket, egressquery.Direct}
+		if !slices.Equal(sources, want) || specs[1].Matchers != `app_id="srv-web"` || strings.Count(specs[0].Matchers, "|") != 1 {
+			t.Fatalf("source identity/applicability: %+v", specs)
 		}
 		return BandwidthBytes{HTTP: 1 << 20, NAT: 2 << 20, WebSocket: 3 << 20}, []string{"direct"}, nil
 	}
@@ -1371,7 +1377,7 @@ func TestMonthToDateBandwidthSourceUsesExactRouterCounter(t *testing.T) {
 	// Inside one UTC hour, so the read is the single increase() whatever the clock says.
 	now := time.Date(2026, 11, 4, 10, 40, 0, 0, time.UTC)
 	value, degraded, err := NewMonthToDateBandwidthSource(ts.URL, ts.Client())(
-		context.Background(), "srv-web", []string{"default-web-web-onbex-co@kubernetes"}, true, now.Add(-30*time.Minute), now)
+		context.Background(), egressquery.App("srv-web", []string{"default-web-web-onbex-co@kubernetes"}, true), now.Add(-30*time.Minute), now)
 	if err != nil || value.HTTP != 1048576 || value.WebSocket != 2097152 || value.NAT != 3145728 {
 		t.Fatalf("month source: value=%v err=%v", value, err)
 	}
@@ -1415,7 +1421,7 @@ func TestMonthToDateBandwidthSourceSplitsEndedHoursFromTheCurrentHour(t *testing
 	hourStart := time.Date(2026, 11, 4, 10, 0, 0, 0, time.UTC)
 
 	value, _, err := NewMonthToDateBandwidthSource(ts.URL, ts.Client())(
-		context.Background(), "srv-web", []string{"default-web-web-onbex-co@kubernetes"}, false, since, at)
+		context.Background(), egressquery.App("srv-web", []string{"default-web-web-onbex-co@kubernetes"}, false), since, at)
 	if err != nil {
 		t.Fatal(err)
 	}

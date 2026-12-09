@@ -76,6 +76,13 @@ export interface UseMetricsOptions {
    */
   host?: string;
   path?: string;
+  /**
+   * Bandwidth split by traffic type (w6/m868): Render's ENRICHED_BANDWIDTH,
+   * the name its Outbound Bandwidth chart reads, one series per type, each
+   * labelled TRAFFIC_SOURCE and TRAFFIC_DIRECTION. Without it, bandwidth is
+   * the one BANDWIDTH total.
+   */
+  byTrafficType?: boolean;
   /** Polling cadence; 0 disables polling. Defaults to the resource baseline (RESOURCE_POLL_INTERVAL_MS). */
   pollIntervalMs?: number;
   /** Skip the network request entirely (inactive tab series, etc.). */
@@ -103,7 +110,8 @@ export interface UseMetricsResult {
   error: Error | undefined;
   /**
    * Egress sources whose health product failed inside the window — bex-api's
-   * `degraded_sources` series label on BANDWIDTH (w1/m50, ADR023 §
+   * `degraded_sources` series label on BANDWIDTH and each traffic type's
+   * ENRICHED_BANDWIDTH series (w1/m50, ADR023 §
    * Observability reads vs billing reads). Empty for healthy windows and for
    * every non-bandwidth metric. The series still carries data; it may be
    * undercounted around the gap.
@@ -140,6 +148,7 @@ export function useMetrics(
     host,
     path,
     percentage,
+    byTrafficType,
     skip = false,
   } = opts;
 
@@ -157,7 +166,10 @@ export function useMetrics(
             ? [{ field: "INSTANCE", values: instances }]
             : []),
         ],
-        name: RENDER_METRIC_NAMES[metric],
+        name:
+          byTrafficType && metric === "bandwidth"
+            ? "ENRICHED_BANDWIDTH"
+            : RENDER_METRIC_NAMES[metric],
         start: startTime,
         end: endTime,
         resolution: resolutionSeconds,
@@ -201,12 +213,16 @@ export function useMetrics(
     [data],
   );
 
-  const degradedSources = useMemo(() => {
-    const joined = series.find((s) => s.labels["degraded_sources"])?.labels[
-      "degraded_sources"
-    ];
-    return joined ? joined.split(",") : [];
-  }, [series]);
+  // Each traffic type's series names its own degraded source, so the read's
+  // are all of theirs.
+  const degradedSources = useMemo(
+    () => [
+      ...new Set(
+        series.flatMap((s) => s.labels["degraded_sources"]?.split(",") ?? []),
+      ),
+    ],
+    [series],
+  );
 
   return {
     series,

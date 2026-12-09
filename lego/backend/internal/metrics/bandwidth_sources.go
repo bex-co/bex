@@ -17,6 +17,7 @@ limitations under the License.
 package metrics
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"net/http"
@@ -34,7 +35,8 @@ import (
 //
 //	http       Traefik's response bytes
 //	websocket  the WebSocket meter
-//	nat        direct egress (Render's NAT gateway; the egress meter)
+//	nat        direct egress (Render's NAT gateway; the egress meter), and
+//	           all of a Postgres's or Key Value's (its public proxy's, w6/m868)
 //	privatelink does not exist in bex and is omitted, as the spec allows
 //	total      every source summed (the all-sources bandwidth read)
 //
@@ -55,28 +57,96 @@ const TooManyResourcesCode = savedsearch.TooManyResourcesCode
 // source each is read from; "" is the all-sources total.
 var bandwidthTrafficSources = []struct{ render, metric string }{
 	{"total", ""},
-	{"http", "http"},
-	{"websocket", "websocket"},
-	{"nat", "nat"},
+	{trafficSourceHTTP, trafficSourceHTTP},
+	{trafficSourceWebSocket, trafficSourceWebSocket},
+	{trafficSourceNAT, trafficSourceNAT},
 }
 
 // bandwidthSpecs are the egress sources a bandwidth request reads: every
-// applicable one, or only the requested source's.
+// applicable one of its service's or datastore's, or only those of the
+// requested traffic type.
 func bandwidthSpecs(req RequestMetricsRequest) []egressquery.Spec {
 	specs := egressquery.App(req.AppID, req.Routers, req.Direct)
-	want := map[string]egressquery.Source{
-		"http": egressquery.HTTP, "websocket": egressquery.WebSocket, "nat": egressquery.Direct,
-	}[req.BandwidthSource]
+	if req.DatastoreKind != "" {
+		specs = egressquery.Datastore(req.AppID, req.DatastoreKind, true)
+	}
 	if req.BandwidthSource == "" {
 		return specs
 	}
 	out := specs[:0:0]
 	for _, spec := range specs {
-		if spec.Source == want {
+		if trafficSourceOf(spec.Source) == req.BandwidthSource {
 			out = append(out, spec)
 		}
 	}
 	return out
+}
+
+// trafficSourceOf is the Render traffic type an egress source's bytes are. A
+// Postgres's or Key Value's public proxy egress is Service-Initiated (nat), as
+// a service's direct egress is: Render's service-metrics docs give HTTP
+// Responses to web services and static sites and WebSocket Responses to web
+// services, and only Service-Initiated, plain or over Private Link, to every
+// service type (w6/m868).
+func trafficSourceOf(source egressquery.Source) string {
+	switch source {
+	case egressquery.HTTP:
+		return trafficSourceHTTP
+	case egressquery.WebSocket:
+		return trafficSourceWebSocket
+	default:
+		return trafficSourceNAT
+	}
+}
+
+// Render's trafficSource values bex meters; privatelink has no bex source.
+const (
+	trafficSourceHTTP      = "http"
+	trafficSourceWebSocket = "websocket"
+	trafficSourceNAT       = "nat"
+)
+
+// trafficSources are the traffic types a service's bandwidth splits into.
+var trafficSources = []string{trafficSourceHTTP, trafficSourceWebSocket, trafficSourceNAT}
+
+// trafficDirectionEgress is the TRAFFIC_DIRECTION every bex bandwidth series
+// carries: Render's Outbound Bandwidth chart keeps the series labelled egress.
+const trafficDirectionEgress = "egress"
+
+// trafficSourceSeries answers Render's ENRICHED_BANDWIDTH for one resource
+// (w6/m868): its outbound bandwidth split by traffic type, one series per
+// type it has, labelled with the type and the direction as Render's Outbound
+// Bandwidth chart reads them (TRAFFIC_SOURCE, TRAFFIC_DIRECTION egress). A
+// service's types are source-narrowed bandwidth reads on the same grid, so
+// they add up to its BANDWIDTH series point by point; a Postgres's or Key
+// Value's whole egress is its one type, nat (trafficSourceOf).
+func (s *Service) trafficSourceSeries(ctx context.Context, q MetricQuery, res string) ([]QuantileSeries, error) {
+	label := func(series []MetricSeries, source string, out []QuantileSeries) []QuantileSeries {
+		for _, ser := range series {
+			ser.SetLabel(LabelTrafficSource, source)
+			ser.SetLabel(LabelTrafficDirection, trafficDirectionEgress)
+			out = append(out, QuantileSeries{MetricSeries: ser})
+		}
+		return out
+	}
+	out := []QuantileSeries{}
+	if core.IsDatastoreResource(res) {
+		series, err := s.datastoreAppMetric(ctx, q, res)
+		if err != nil {
+			return nil, err
+		}
+		return label(series, trafficSourceNAT, out), nil
+	}
+	q.App = res
+	for _, source := range trafficSources {
+		q.BandwidthSource = source
+		series, err := s.Metrics(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		out = label(series, source, out)
+	}
+	return out, nil
 }
 
 type bandwidthSourceSeries struct {
@@ -133,13 +203,18 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
 	for _, res := range resolved.IDs {
 		if core.IsDatastoreResource(res) {
-			// The same named refusal /v1/metrics/bandwidth gives a datastore.
-			if _, err := s.datastoreAppMetric(r.Context(), q, res); err != nil {
+			// A datastore's egress is one source, nat, so its total and its
+			// nat series are the same read (w6/m868).
+			series, err := s.datastoreAppMetricInWindow(ctx, read, res)
+			if err != nil {
 				if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
 					continue
 				}
 				core.WriteErr(w, err)
 				return
+			}
+			for _, source := range []string{"total", trafficSourceNAT} {
+				out = append(out, bandwidthSourcesFor(res, source, read.Start, read.Resolution, series))
 			}
 			continue
 		}

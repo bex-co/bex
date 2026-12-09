@@ -278,6 +278,7 @@ import {
 } from "@/features/deploys/components/deploy-page-layout";
 import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
 import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
+import { MonthToDateUsageSkeleton } from "@/features/metrics/components/month-to-date-usage";
 import { showsRequestMetrics } from "@/features/metrics/lib/free-plan";
 import {
   ComputePlanPickerSkeleton,
@@ -3811,7 +3812,7 @@ function NetworkMetricsCardSkeleton({
           </>
         ) : null}
         <MetricSectionSkeleton title={t("metrics.outboundBandwidth")} />
-        <Skeleton className="h-5 w-48" />
+        <MonthToDateUsageSkeleton />
       </CardContent>
     </Card>
   );
@@ -4838,8 +4839,9 @@ export function DatastoreMetricsSkeleton({
       route={`${kind}-metrics`}
       className="mx-auto w-full max-w-5xl"
     >
-      <Region name="datastore-metrics">
+      <Region name="datastore-metrics" className="space-y-6">
         <DatastoreMetricsCardSkeleton kind={kind} />
+        <DatastoreNetworkMetricsCardSkeleton />
       </Region>
     </PendingFrame>
   );
@@ -4875,6 +4877,22 @@ function DatastoreMetricsCardSkeleton({
             <Skeleton className="w-full rounded-md" style={CHART_FRAME_STYLE} />
           </div>
         ))}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** The Network Metrics card under a datastore's panel (w6/m868). */
+function DatastoreNetworkMetricsCardSkeleton() {
+  const { t } = useTranslations();
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("metrics.networkTitle")}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <MetricSectionSkeleton title={t("metrics.outboundBandwidth")} />
+        <MonthToDateUsageSkeleton />
       </CardContent>
     </Card>
   );

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -45,7 +46,7 @@ func TestAFailedRouterLookupAnswersWithoutItsText(t *testing.T) {
 			reads++
 			return nil, nil
 		},
-		MonthToDateBandwidth: func(context.Context, string, []string, bool, time.Time, time.Time) (metrics.BandwidthBytes, []string, error) {
+		MonthToDateBandwidth: func(context.Context, []egressquery.Spec, time.Time, time.Time) (metrics.BandwidthBytes, []string, error) {
 			reads++
 			return metrics.BandwidthBytes{}, nil, nil
 		},
