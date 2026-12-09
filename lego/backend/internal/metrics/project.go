@@ -307,7 +307,7 @@ func (s *Service) projectMetrics(ctx context.Context, q ProjectMetricQuery) (Pro
 	if err != nil {
 		return ProjectMetrics{}, err
 	}
-	if err := s.checkWindow(q.Start, q.End); err != nil {
+	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
 		return ProjectMetrics{}, err
 	}
 	if err := resourcemeta.CheckRequestedRegion(q.Region); err != nil {
@@ -494,7 +494,7 @@ func (s *Service) checkNamedRegions(ctx context.Context, resolved savedsearch.Re
 	if resolved.Scoped || len(resolved.IDs) < 2 {
 		return nil
 	}
-	if err := s.checkWindow(start, end); err != nil {
+	if err := core.ValidateQueryRange(start, end); err != nil {
 		return err
 	}
 	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
@@ -520,7 +520,7 @@ func (s *Service) checkNamedDatastoreRegions(ctx context.Context, resolved saved
 	if resolved.Scoped || len(resolved.IDs) < 2 {
 		return nil
 	}
-	if err := s.checkWindow(start, end); err != nil {
+	if err := core.ValidateQueryRange(start, end); err != nil {
 		return err
 	}
 	return savedsearch.CheckResourceRegions(ctx, resolved.IDs, func(ctx context.Context, id string) (string, bool, error) {

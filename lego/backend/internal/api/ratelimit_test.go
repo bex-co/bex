@@ -454,12 +454,16 @@ func TestLogQueryRangeCapAccepts(t *testing.T) {
 
 // ---- Metrics query-range cap ----
 
-func TestMetricsQueryRangeCapRejects(t *testing.T) {
-	metSvc := &metrics.Service{
-		Base:          &core.Base{Client: fakeClient(sampleApp("myapp")), Namespace: "default"},
-		MaxQueryHours: 24,
-	}
-	apiSrv := NewServer(metSvc.Base, Deps{})
+// A metrics window wider than the cap is clamped to it, never refused
+// (w6/m869), as a log window is: Render's metrics reads document no range
+// limit. The store is asked for the capped window.
+func TestMetricsQueryRangeCapClamps(t *testing.T) {
+	var got []metrics.ResourceMetricsRangeRequest
+	base := &core.Base{Client: fakeClient(sampleApp("myapp")), Namespace: "default"}
+	apiSrv := NewServer(base, Deps{ResourceMetricsRange: func(_ context.Context, req metrics.ResourceMetricsRangeRequest) ([]metrics.MetricSeries, error) {
+		got = append(got, req)
+		return nil, nil
+	}})
 	apiSrv.HydraAdminURL = fakeHydraURL(t)
 	apiSrv.Metrics.MaxQueryHours = 24
 	h, err := apiSrv.Handler()
@@ -467,12 +471,15 @@ func TestMetricsQueryRangeCapRejects(t *testing.T) {
 		t.Fatalf("Handler: %v", err)
 	}
 
-	start := time.Now().Add(-30 * 24 * time.Hour)
-	end := time.Now()
-	path := "/v1/metrics/cpu?resource=myapp&startTime=" + start.Format(time.RFC3339) + "&endTime=" + end.Format(time.RFC3339)
+	end := time.Now().Truncate(time.Second)
+	start := end.Add(-30 * 24 * time.Hour) // 30-day window > 24h cap
+	path := "/v1/metrics/cpu?resource=myapp&resolutionSeconds=600&startTime=" + start.Format(time.RFC3339) + "&endTime=" + end.Format(time.RFC3339)
 	w := do(t, h, "GET", path, testToken, "")
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("out-of-range metrics query: want 400, got %d: %s", w.Code, w.Body.String())
+	if w.Code != http.StatusOK {
+		t.Fatalf("over-wide metrics query: want 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if want := end.Add(-24 * time.Hour); len(got) != 1 || !got[0].Start.Equal(want) || !got[0].End.Equal(end) {
+		t.Errorf("store read %+v, want one read of [%s, %s]", got, want, end)
 	}
 }
 

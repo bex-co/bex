@@ -428,6 +428,10 @@ type Deps struct {
 	// DDoS attack window out of the Outbound Bandwidth footer, as they are
 	// out of the bill (w4/m709).
 	EgressAttackWindows metrics.AttackWindowReader
+	// RouterHistory, when set (BEX_CP_DB_URI), keeps a removed custom
+	// domain's or disabled subdomain's traffic in a service's metrics
+	// (w6/m869).
+	RouterHistory       metrics.RouterHistory
 	MetricsFilterValues metrics.MetricsFilterValuesSource
 	// InstanceFilterValues, when set (BEX_PROM_URL), discovers historical pod
 	// names from Prometheus cAdvisor series over [start, end] (w34/m588).
@@ -1535,6 +1539,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 			PathFilterSuggestionsSource: d.PathFilterSuggestions,
 			MonthToDateBandwidthSource:  d.MonthToDateBandwidth,
 			AttackWindows:               d.EgressAttackWindows,
+			RouterHistory:               d.RouterHistory,
 			MetricsFilterValuesSource:   d.MetricsFilterValues,
 			InstanceFilterValuesSource:  d.InstanceFilterValues,
 			HTTPFilterValuesSource:      d.HTTPFilterValues,

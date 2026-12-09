@@ -213,26 +213,21 @@ func ValidateQueryRange(start, end time.Time) error {
 	return nil
 }
 
-// CheckQueryWindow validates the range and enforces a BEX_MAX_QUERY_HOURS-style cap on a query's
-// start–end range — the metrics service's (w9/004 → codex r7 #13). maxHours
-// <= 0 disables the cap; an open start is unbounded history and passes; an
-// open end is measured against now. Log reads clamp a start past the cap
-// instead of refusing it, as Render documents no range limit (logs
-// renderWindow, w8/374).
-func CheckQueryWindow(maxHours int, now func() time.Time, start, end time.Time) error {
-	if err := ValidateQueryRange(start, end); err != nil {
-		return err
-	}
+// CapQueryStart moves start forward to maxHours before end, or before now
+// when end is open or later: the BEX_MAX_QUERY_HOURS clamp log and metrics
+// reads share, as Render documents no range limit on either (w8/374,
+// w6/m869). maxHours <= 0 disables it, and an open start stays open.
+func CapQueryStart(maxHours int, now, start, end time.Time) time.Time {
 	if maxHours <= 0 || start.IsZero() {
-		return nil
+		return start
 	}
-	if end.IsZero() {
-		end = now()
+	if end.IsZero() || now.Before(end) {
+		end = now
 	}
-	if end.Sub(start) > time.Duration(maxHours)*time.Hour {
-		return fmt.Errorf("%w: query range exceeds %d hours", ErrBadRequest, maxHours)
+	if floor := end.Add(-time.Duration(maxHours) * time.Hour); floor.After(start) {
+		return floor
 	}
-	return nil
+	return start
 }
 
 // ValidateInclusiveQueryRange is ValidateQueryRange for an inclusive

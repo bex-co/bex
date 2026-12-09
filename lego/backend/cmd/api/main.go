@@ -1077,6 +1077,9 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 	// w4/m709: the Outbound Bandwidth footer leaves DDoS attack windows' hours
 	// out, as the bill does.
 	deps.EgressAttackWindows = st
+	// w6/m869: a service's metrics read every router name it had in the
+	// window, so a removed host's traffic stays in its charts.
+	deps.RouterHistory = st
 	deps.OAuthRevocations = st
 	// A member's OAuth consent approvals and Connected agents revocations,
 	// audited in each of their workspaces (w4/m454). Hydra is the evidence of

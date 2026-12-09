@@ -426,7 +426,7 @@ func TestMultiResourceCrossFilteredHTTPAndAuthz(t *testing.T) {
 		t.Errorf("STATUS_CODE-only unfiltered calls: loki=%d prom=%d, want loki=0 prom=1", lokiCalls, promCalls)
 	}
 
-	// 4. Validation & fail-closed authz: bad statusCode, inverted range, MaxQueryHours, deleting/unknown resource.
+	// 4. Validation & fail-closed authz: bad statusCode, inverted range, deleting/unknown resource.
 	lokiCalls, promCalls = 0, 0
 	if _, err := svc.MetricsFilters(context.Background(), MetricsFiltersQuery{
 		Resources: []string{"web"}, StatusCodes: []string{"999"}, OutputFilters: []string{filterFieldHost},
@@ -438,11 +438,14 @@ func TestMultiResourceCrossFilteredHTTPAndAuthz(t *testing.T) {
 	}); !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("inverted range = %v, want ErrBadRequest", err)
 	}
+	// A window longer than MaxQueryHours reads the hours the cap keeps
+	// (w6/m869), as a metrics read does.
 	if _, err := svc.MetricsFilters(context.Background(), MetricsFiltersQuery{
 		Resources: []string{"web"}, Start: now.Add(-48 * time.Hour), End: now, OutputFilters: []string{filterFieldStatusCode},
-	}); !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("over-MaxQueryHours = %v, want ErrBadRequest", err)
+	}); err != nil || promCalls != 1 {
+		t.Errorf("over-MaxQueryHours = (%v, prom=%d), want the capped read", err, promCalls)
 	}
+	lokiCalls, promCalls = 0, 0
 	// Multi-resource fails closed if ANY resource is unknown or deleting.
 	if _, err := svc.MetricsFilters(context.Background(), MetricsFiltersQuery{
 		Resources: []string{"web", "nope"}, OutputFilters: []string{filterFieldStatusCode},

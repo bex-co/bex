@@ -178,9 +178,9 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 		core.WriteErrStatus(w, http.StatusBadRequest, "bandwidth sources data is only available after 2025-03-09")
 		return
 	}
-	// The cap and the order hold for the window as requested; the read then
+	// The order and the cap hold for the window as requested; the read then
 	// widens it to the whole hours it touches.
-	if err := s.checkWindow(q.Start, q.End); err != nil {
+	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -235,18 +235,11 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 	core.WriteJSON(w, http.StatusOK, map[string]any{"data": out})
 }
 
-// hourSteps are the bandwidth steps that divide an hour, finest first, so a
-// read from a whole hour has a grid point on every hour boundary.
-var hourSteps = []time.Duration{
-	time.Minute, 2 * time.Minute, 3 * time.Minute, 4 * time.Minute, 5 * time.Minute, 6 * time.Minute,
-	10 * time.Minute, 12 * time.Minute, 15 * time.Minute, 20 * time.Minute, 30 * time.Minute, time.Hour,
-}
-
 // hourlyRead is the stepped read under Render's hourly points (w8/414). It
 // spans the UTC hours [start, end) touches, from the first one's start to the
 // last one's end, and stops at now: the hour in progress is read so far. The
-// step is the finest one in hourSteps within the per-series point budget (a
-// minute up to about seven days, four minutes for the default 720-hour cap).
+// step is bandwidthStep's, the one /metrics/bandwidth reads a window at, and
+// divides an hour.
 //
 // An hourly step would not do: Prometheus evaluates at start+k*step, and each
 // point holds the step that ends there, so the hour in progress showed only on
@@ -262,13 +255,7 @@ func hourlyRead(start, end, now time.Time) (from, to time.Time, step time.Durati
 	if to.After(now) {
 		to = now
 	}
-	step = hourSteps[len(hourSteps)-1]
-	for _, candidate := range hourSteps {
-		if to.Sub(from)/candidate <= maxPointsPerSeries {
-			step = candidate
-			break
-		}
-	}
+	step = bandwidthStep(from, to)
 	if minimum := from.Add(step); to.Before(minimum) {
 		to = minimum
 	}

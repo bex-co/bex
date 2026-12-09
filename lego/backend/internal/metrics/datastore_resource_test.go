@@ -433,7 +433,6 @@ func TestActiveConnectionsGuardsRunAuthzThenValidation(t *testing.T) {
 		srvID = "srv-c185th5c2rvvnhbconn2"
 	)
 	svc := newService(nil, nil, sampleDatabase(pgID, false), sampleApp(srvID))
-	svc.MaxQueryHours = 1
 	storeCalls := 0
 	svc.DBConnections = func(context.Context, DBConnectionsRequest) ([]MetricSeries, error) {
 		storeCalls++
@@ -448,11 +447,11 @@ func TestActiveConnectionsGuardsRunAuthzThenValidation(t *testing.T) {
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "u", Method: core.MethodSession})
 	now := time.Now().UTC().Truncate(time.Second)
 
-	// Window before authorization: an over-window read 400s even for a
+	// Window before authorization: an inverted window 400s even for a
 	// caller who may read nothing.
-	overWindow := MetricQuery{Start: now.Add(-2 * time.Hour), End: now, Resolution: time.Minute}
-	if _, err := svc.activeConnections(ctx, overWindow, pgID); !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("over-window active-connections = %v, want the window refusal (not the authorization refusal)", err)
+	inverted := MetricQuery{Start: now, End: now.Add(-time.Hour), Resolution: time.Minute}
+	if _, err := svc.activeConnections(ctx, inverted, pgID); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("inverted-window active-connections = %v, want the window refusal (not the authorization refusal)", err)
 	}
 	// Authorization before kind validation: a denied caller naming a
 	// service-kind resource reads the authorization refusal, not the kind 400.

@@ -1212,10 +1212,10 @@ type Service struct {
 	// nil leaves the subject.
 	UserIDs core.UserIDLookup
 	// MaxQueryHours, when positive, caps the startTime–endTime window a caller may
-	// ask for (BEX_MAX_QUERY_HOURS) — the same bound logs and metrics enforce.
-	// Enforced HERE, not in the REST fragment, so all three surfaces reject the
-	// same window (logs/metrics check it adapter-side and their GraphQL surfaces
-	// are correspondingly unbounded — a wart this feature does not copy).
+	// ask for (BEX_MAX_QUERY_HOURS) — the bound logs and metrics clamp a start
+	// to (core.CapQueryStart, w8/374, w6/m869). Enforced HERE, not in the REST
+	// fragment, so all three surfaces reject the same window; ADR018's events
+	// row records the refusal as deliberate.
 	MaxQueryHours int
 }
 
@@ -1393,9 +1393,9 @@ func eventNotFound(eventID string) error {
 	return core.NewNotFoundError(EventNotFoundCode, "event not found", map[string]any{"id": eventID})
 }
 
-// checkWindow rejects a range wider than MaxQueryHours (BEX_MAX_QUERY_HOURS) —
-// the same guard logs and metrics apply, mapped to core.ErrBadRequest so all
-// three surfaces answer 400 identically.
+// checkWindow rejects a range wider than MaxQueryHours (BEX_MAX_QUERY_HOURS),
+// mapped to core.ErrBadRequest so all three surfaces answer 400 identically.
+// Logs and metrics clamp such a start instead (core.CapQueryStart).
 func (s *Service) checkWindow(since, until time.Time) error {
 	if s.MaxQueryHours <= 0 {
 		return nil

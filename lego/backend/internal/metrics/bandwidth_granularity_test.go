@@ -81,7 +81,7 @@ func TestBandwidthRefusesStepsAndWindowsBelowOneMinute(t *testing.T) {
 		resolution time.Duration
 		want       time.Duration
 	}{
-		{"omitted resolution defaults to 60s", 0, time.Minute},
+		{"omitted resolution reads five minutes at 60s (bandwidthStep)", 0, time.Minute},
 		{"60s", time.Minute, time.Minute},
 		{"300s", 5 * time.Minute, 5 * time.Minute},
 	} {

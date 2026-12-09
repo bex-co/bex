@@ -85,19 +85,18 @@ const renderLookback = time.Hour
 // inverted window is refused, and one that has not begun stays as asked: it
 // holds no lines yet (w8/120).
 func (s *Service) renderWindow(q *LogQuery) error {
-	end := time.Now()
-	if !q.End.IsZero() {
-		end = earlier(q.End, end)
-	}
+	now := time.Now()
 	if q.Since.IsZero() {
+		end := now
+		if !q.End.IsZero() {
+			end = earlier(q.End, end)
+		}
 		q.Since = end.Add(-renderLookback)
 	}
 	if err := core.ValidateInclusiveQueryRange(q.Since, q.End); err != nil {
 		return err
 	}
-	if s.MaxQueryHours > 0 {
-		q.Since = later(q.Since, end.Add(-time.Duration(s.MaxQueryHours)*time.Hour))
-	}
+	q.Since = core.CapQueryStart(s.MaxQueryHours, now, q.Since, q.End)
 	return nil
 }
 

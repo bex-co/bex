@@ -169,7 +169,7 @@ type MetricQuery struct {
 	App        string
 	Metric     string        // one of the Metric* ids
 	Start, End time.Time     // request-metric time range (zero => End=now, Start=End-1h)
-	Resolution time.Duration // request-metric step (<=0 => 1m)
+	Resolution time.Duration // step (<=0 => checkReadWindow's)
 	Quantile   float64       // http_latency percentile 0..1 (<=0 => .95 unless QuantileSet)
 	// QuantileSet marks Quantile as explicitly requested, so an explicit 0 is
 	// the minimum rather than "unset" (w4/480). Surfaces that cannot tell 0
@@ -219,15 +219,14 @@ type MetricQuery struct {
 	BandwidthSource string
 }
 
+// normalized fills q's open bounds; checkReadWindow picks a step it names
+// none of.
 func (q MetricQuery) normalized(now time.Time) MetricQuery {
 	if q.End.IsZero() {
 		q.End = now
 	}
 	if q.Start.IsZero() {
 		q.Start = q.End.Add(-defaultMetricSpan)
-	}
-	if q.Resolution <= 0 {
-		q.Resolution = defaultResolution
 	}
 	if q.Quantile <= 0 && !(q.QuantileSet && q.Quantile == 0) {
 		q.Quantile = defaultQuantile
@@ -359,6 +358,13 @@ type RequestMetricsSource func(ctx context.Context, req RequestMetricsRequest) (
 // total and Render-shaped month-to-date category fields.
 type BandwidthBytes struct {
 	HTTP, NAT, WebSocket float64
+}
+
+// RouterHistory reads the Traefik router names a service's Ingresses carried
+// at or after a time, current and since removed (w6/m869);
+// *store.PGStore satisfies it.
+type RouterHistory interface {
+	AppRouterNamesSince(ctx context.Context, serviceID string, since time.Time) ([]string, error)
 }
 
 // AttackWindowReader reads the live attack windows that take a service's
@@ -509,6 +515,11 @@ type Service struct {
 	// billed (w4/m709), which the Outbound Bandwidth footer leaves out as the
 	// bill does. nil reads every hour as billed.
 	AttackWindows AttackWindowReader
+	// RouterHistory reads the router names a service had before its current
+	// Ingress, so a removed custom domain's or disabled subdomain's traffic
+	// stays in its Prometheus reads (routersSince, w6/m869). nil reads the
+	// current Ingress's names only.
+	RouterHistory RouterHistory
 	// MetricsFilterValuesSource discovers a Prometheus label's observed values.
 	MetricsFilterValuesSource MetricsFilterValuesSource
 	// InstanceFilterValuesSource discovers historical pod names observed in
@@ -547,9 +558,11 @@ type Service struct {
 	// log lines (w7/m430, Loki). nil (BEX_LOKI_URL unset) =>
 	// lock_delayed_queries reports core.ErrLogStoreUnavailable.
 	LockWaits LockWaitsSource
-	// MaxQueryHours, when positive, caps the start–end window accepted by every
-	// metrics read. Enforced in the shared service (Metrics/DatastoreMetrics),
-	// so REST, GraphQL, and MCP cannot drift (codex r7 #13 — it previously
+	// MaxQueryHours, when positive, is how far back from its end (or now, when
+	// that is earlier) any metrics read reaches: an older start is clamped to
+	// it, never refused (capStart, w6/m869). Applied in the shared service
+	// (Metrics, DatastoreMetrics and filter discovery), so REST, GraphQL, and
+	// MCP cannot drift (codex r7 #13 — it previously
 	// lived in the REST adapter alone, letting GraphQL/MCP scan the backends
 	// unbounded). 0 = unlimited.
 	MaxQueryHours int
@@ -569,7 +582,7 @@ const (
 	maxLatencyQuantiles = 10  // http_latency percentiles per request
 	// maxPointsPerSeries bounds window/resolution so a caller cannot pin a
 	// 1-second step across the full BEX_MAX_QUERY_HOURS window (round-5 finding
-	// 2). checkWindow limits elapsed hours only; without this, a viewer could
+	// 2). The cap limits elapsed hours only; without this, a viewer could
 	// force millions of PromQL/LogQL evaluation points per series on the shared
 	// observability plane. 11,000 matches Prometheus's own query_range
 	// points-per-series hard cap, so nothing that Prometheus serves today is
@@ -586,12 +599,6 @@ const (
 	// or a shorter window is refused instead of silently reshaped.
 	minBandwidthStep = time.Minute
 )
-
-// checkWindow enforces MaxQueryHours against a query's start–end range,
-// called by the shared service entry points so every adapter inherits it.
-func (s *Service) checkWindow(start, end time.Time) error {
-	return core.CheckQueryWindow(s.MaxQueryHours, s.Now, start, end)
-}
 
 // latencyFan is the percentile multiplier for the fan-out budget: only an
 // http_latency read expands per requested quantile (MetricsWithQuantiles
@@ -619,7 +626,7 @@ func checkFanOut(resources, metrics, quantiles int) error {
 // checkPointBudget bounds the per-series sample count (window ÷ resolution) a
 // single read may request, called by the shared service entry points after
 // normalization so every adapter inherits it (round-5 finding 2). resolution is
-// always positive after normalized(); a zero step is impossible here.
+// always positive after checkReadWindow; a zero step is impossible here.
 func checkPointBudget(start, end time.Time, resolution time.Duration) error {
 	// Check again after defaults resolve an omitted end to now: a future start
 	// otherwise becomes an inverted range only during normalization.
@@ -627,12 +634,74 @@ func checkPointBudget(start, end time.Time, resolution time.Duration) error {
 		return err
 	}
 	if resolution <= 0 {
-		return nil // defensive: normalized() guarantees a positive step
+		return nil // defensive: checkReadWindow guarantees a positive step
 	}
 	if points := int64(end.Sub(start) / resolution); points > maxPointsPerSeries {
 		return fmt.Errorf("%w: window ÷ resolution yields %d samples per series; the limit is %d — raise resolutionSeconds", core.ErrBadRequest, points, maxPointsPerSeries)
 	}
 	return nil
+}
+
+// capStart refuses an inverted window and clamps the rest to
+// BEX_MAX_QUERY_HOURS (core.CapQueryStart), as a log read is (w8/374):
+// Render documents no range limit on its metrics reads, so a longer window
+// reads what the cap keeps instead of a 400 (w6/m869). The default cap, 720
+// hours, is the longest plan window and the store's retention, so it hides no
+// kept point: a client's `now - 30 days` with no end, which reached a few
+// milliseconds past it by the time the server read its clock, loses only
+// those. Every verb clamps the window as requested, before the plan floor, so
+// the cap never depends on the plan and a read widened after it (whole hours,
+// bandwidthSources) keeps its width. The clamped start is the cap itself, off
+// the request's grid: no read of the unclamped window was ever served.
+func (s *Service) capStart(start, end time.Time) (time.Time, error) {
+	if err := core.ValidateQueryRange(start, end); err != nil {
+		return time.Time{}, err
+	}
+	return core.CapQueryStart(s.MaxQueryHours, s.Now(), start, end), nil
+}
+
+// checkReadWindow picks a normalized read's step when it names none and
+// judges its window the same way on every plan (ADR010 § Validation does not
+// depend on the plan): bandwidth takes bandwidthStep and every other metric
+// defaultResolution, a bandwidth step or window finer than minBandwidthStep
+// is refused, and so is a step that puts more than maxPointsPerSeries points
+// in the window. Only the plan floor, applied after it, differs by plan.
+func checkReadWindow(metric string, start, end time.Time, step time.Duration) (time.Duration, error) {
+	if step <= 0 {
+		step = defaultResolution
+		if metric == MetricBandwidth {
+			step = bandwidthStep(start, end)
+		}
+	}
+	if metric == MetricBandwidth {
+		if err := checkBandwidthGranularity(start, end, step); err != nil {
+			return 0, err
+		}
+	}
+	return step, checkPointBudget(start, end, step)
+}
+
+// bandwidthSteps are the bandwidth steps that divide an hour, finest first,
+// so a read from a whole hour has a grid point on every hour boundary.
+var bandwidthSteps = []time.Duration{
+	time.Minute, 2 * time.Minute, 3 * time.Minute, 4 * time.Minute, 5 * time.Minute, 6 * time.Minute,
+	10 * time.Minute, 12 * time.Minute, 15 * time.Minute, 20 * time.Minute, 30 * time.Minute, time.Hour,
+}
+
+// bandwidthStep is the step of a bandwidth read over [start, end] that names
+// none (w6/m869): the finest of bandwidthSteps within the per-series point
+// budget, a minute up to about seven and a half days and four minutes for a
+// 30-day window. REST's get-bandwidth declares no step, as Render's pinned
+// spec does, so with the one-minute default every window past the point
+// budget was a 400 the caller could not act on. bandwidth-sources reads its
+// hours at the same step (hourlyRead).
+func bandwidthStep(start, end time.Time) time.Duration {
+	for _, step := range bandwidthSteps {
+		if end.Sub(start)/step <= maxPointsPerSeries {
+			return step
+		}
+	}
+	return bandwidthSteps[len(bandwidthSteps)-1]
 }
 
 // checkBandwidthGranularity refuses a bandwidth step or window finer than
@@ -652,16 +721,17 @@ func checkBandwidthGranularity(start, end time.Time, resolution time.Duration) e
 // returns Render-shaped series.
 func (s *Service) Metrics(ctx context.Context, q MetricQuery) ([]MetricSeries, error) {
 	// Window first, authorization second — preserves the REST adapter's
-	// historical order (an over-window request 400s before an unknown app 404s).
-	if err := s.checkWindow(q.Start, q.End); err != nil {
+	// historical order (an inverted window 400s before an unknown app 404s).
+	var err error
+	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
 		return nil, err
 	}
 	return s.metricsInWindow(ctx, q)
 }
 
-// metricsInWindow is Metrics past the BEX_MAX_QUERY_HOURS check, for a caller
-// that checked the window as requested before widening it: bandwidthSources
-// reads whole hours (w8/414).
+// metricsInWindow is Metrics past the requested window's check and cap, for a
+// caller that capped the window as requested before widening it:
+// bandwidthSources reads whole hours (w8/414).
 func (s *Service) metricsInWindow(ctx context.Context, q MetricQuery) ([]MetricSeries, error) {
 	app, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, q.App)
 	if err != nil {
@@ -716,12 +786,7 @@ func (s *Service) metricsInWindow(ctx context.Context, q MetricQuery) ([]MetricS
 		return nil, err
 	}
 	q = q.normalized(s.Now())
-	if q.Metric == MetricBandwidth {
-		if err := checkBandwidthGranularity(q.Start, q.End, q.Resolution); err != nil {
-			return nil, err
-		}
-	}
-	if err := checkPointBudget(q.Start, q.End, q.Resolution); err != nil {
+	if q.Resolution, err = checkReadWindow(q.Metric, q.Start, q.End, q.Resolution); err != nil {
 		return nil, err
 	}
 	// Nothing an App owns predates it: a service recreated under a deleted
@@ -824,7 +889,7 @@ type QuantileSeries struct {
 // percentile "All" overlay (w5/m56). For every other metric, and for a single
 // quantile, it is Metrics with the resolved quantile echoed on latency and the
 // series left byte-identical (no added label). All of Metrics' auth / normalize /
-// store-less / over-window behavior is preserved (it delegates per quantile).
+// store-less / window behavior is preserved (it delegates per quantile).
 func (s *Service) MetricsWithQuantiles(ctx context.Context, q MetricQuery) ([]QuantileSeries, error) {
 	isLatency := q.Metric == MetricHTTPLatency
 	// Non-latency, or latency with at most one requested quantile: one pass, no
@@ -1377,8 +1442,8 @@ func (s *Service) requestMetric(ctx context.Context, q MetricQuery, app *appv1al
 		return nil, core.ErrMetricsUnavailable
 	}
 	// Every Prometheus request read selects the App's own routers
-	// (requestCounters, w4/m113, w4/559).
-	routers, err := s.TraefikRouterNames(ctx, app)
+	// (requestCounters, w4/m113, w4/559), each one it had in the window.
+	routers, err := s.routersSince(ctx, app, q.Start)
 	if err != nil {
 		// Unclassified on purpose (w5/112): the source is configured, so a
 		// failed router lookup is an internal fault the adapters redact,
@@ -1387,6 +1452,27 @@ func (s *Service) requestMetric(ctx context.Context, q MetricQuery, app *appv1al
 		return nil, err
 	}
 	return s.readRequestSeries(ctx, s.RequestMetrics, q, app, routers)
+}
+
+// routersSince is every Traefik router name app's traffic since since was
+// counted under: its Ingresses' current names (TraefikRouterNames) and each
+// one RouterHistory recorded as still carried at or after since (w6/m869). A
+// router name carries its host, so without the history a removed custom
+// domain's or disabled subdomain's traffic left the charts and the
+// month-to-date figure while the bill kept it, and with no name left the
+// WebSocket bytes went too (egressquery.App). Reading a name for a window it
+// never served adds nothing: its counter holds only its own host's traffic.
+func (s *Service) routersSince(ctx context.Context, app *appv1alpha1.App, since time.Time) ([]string, error) {
+	routers, err := s.TraefikRouterNames(ctx, app)
+	id := app.Labels[core.LabelAppID]
+	if err != nil || s.RouterHistory == nil || id == "" {
+		return routers, err
+	}
+	past, err := s.RouterHistory.AppRouterNamesSince(ctx, id, since)
+	if err != nil {
+		return nil, fmt.Errorf("router history of %s: %w", id, err)
+	}
+	return slices.Compact(slices.Sorted(slices.Values(append(routers, past...)))), nil
 }
 
 // readRequestSeries issues one request-metric read against the chosen backend
@@ -1505,15 +1591,15 @@ type MonthToDateBandwidth struct {
 // ADR010-observability.md). A datastore's egress is all Service-Initiated
 // (NAT), as its traffic-type split is (trafficSourceSeries).
 func (s *Service) MonthToDateBandwidth(ctx context.Context, resource string) (MonthToDateBandwidth, error) {
-	target, err := s.egressTarget(ctx, resource)
+	now := s.Now().UTC()
+	monthStart := store.MonthStartUTC(now)
+	target, err := s.egressTarget(ctx, resource, monthStart)
 	if err != nil {
 		return MonthToDateBandwidth{}, err
 	}
 	if s.MonthToDateBandwidthSource == nil {
 		return MonthToDateBandwidth{}, core.ErrMetricsUnavailable
 	}
-	now := s.Now().UTC()
-	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	// An earlier App of the same name shares its router names (w8/m124).
 	if created := target.notBefore.UTC(); monthStart.Before(created) && created.Before(now) {
 		monthStart = created
@@ -1549,12 +1635,13 @@ type egressTarget struct {
 }
 
 // egressTarget authorizes resource as a reader of its activity and resolves
-// its egress specs: a service's routers, WebSocket and direct sources, or a
-// Postgres's or Key Value's public proxy, the source billing meters (w6/m868).
+// its egress specs since since: a service's routers (each one it had since
+// then, routersSince), WebSocket and direct sources, or a Postgres's or Key
+// Value's public proxy, the source billing meters (w6/m868).
 // A datastore's proxy counter is read whether or not it is public now: it
 // counts only what the proxy served, so a store that was never public reads 0,
 // as billing records it.
-func (s *Service) egressTarget(ctx context.Context, resource string) (egressTarget, error) {
+func (s *Service) egressTarget(ctx context.Context, resource string, since time.Time) (egressTarget, error) {
 	if core.IsDatastoreResource(resource) {
 		var obj client.Object
 		kind := datastoreKindFor(resource)
@@ -1584,7 +1671,7 @@ func (s *Service) egressTarget(ctx context.Context, resource string) (egressTarg
 	if err != nil {
 		return egressTarget{}, err
 	}
-	routers, err := s.TraefikRouterNames(ctx, app)
+	routers, err := s.routersSince(ctx, app, since)
 	if err != nil {
 		return egressTarget{}, err // unclassified on purpose: see requestMetric (w5/112)
 	}
@@ -1708,7 +1795,8 @@ func (s *Service) filterResourceWindow(ctx context.Context, tenant string, notBe
 //     with Loki unwired; unfiltered statusCode still works on Prometheus-only
 //     servers with honest [] for HOST).
 func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]MetricsFilterValues, error) {
-	if err := s.checkWindow(q.Start, q.End); err != nil {
+	var err error
+	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
 		return nil, err
 	}
 	if len(q.OutputFilters) > maxMetricsOutputFilters {
@@ -1979,7 +2067,7 @@ func (s *Service) discoverHTTPFilterValues(
 		if useProm {
 			// t.app.Namespace is the App's per-tenant `<ws>` namespace (ADR043),
 			// where its series live — never the shared s.Namespace.
-			routers, err := s.TraefikRouterNames(ctx, t.app)
+			routers, err := s.routersSince(ctx, t.app, clampedStart)
 			if err != nil {
 				return nil, nil, err // unclassified on purpose: see requestMetric (w5/112)
 			}
@@ -2106,7 +2194,8 @@ func nonBlankStrings(values []string) []string {
 // floor (w34/m587). Shared by REST GET /v1/metrics/filters/path and GraphQL
 // metricsPathFilterSuggestions so authz, bounds, and results stay identical.
 func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggestionsQuery) ([]string, error) {
-	if err := s.checkWindow(q.Start, q.End); err != nil {
+	var err error
+	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
 		return nil, err
 	}
 	apps := nonBlankStrings(q.Apps)

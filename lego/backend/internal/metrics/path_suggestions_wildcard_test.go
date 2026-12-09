@@ -429,7 +429,6 @@ func TestPathFilterSuggestionsServiceContract(t *testing.T) {
 		}{
 			{"empty resources", PathFilterSuggestionsQuery{}},
 			{"blank resources", PathFilterSuggestionsQuery{Apps: []string{"", "   "}}},
-			{"over MaxQueryHours", PathFilterSuggestionsQuery{Apps: []string{"web"}, Start: now.Add(-25 * time.Hour), End: now}},
 			{"inverted range", PathFilterSuggestionsQuery{Apps: []string{"web"}, Start: now, End: now.Add(-time.Minute)}},
 			{"over fan-out", PathFilterSuggestionsQuery{Apps: tooManyResources}},
 			{"invalid statusCode", PathFilterSuggestionsQuery{Apps: []string{"web"}, StatusCodes: []string{"999"}}},
@@ -448,6 +447,20 @@ func TestPathFilterSuggestionsServiceContract(t *testing.T) {
 					t.Errorf("%s reached Loki source", tc.name)
 				}
 			})
+		}
+
+		// A window longer than MaxQueryHours reads the hours the cap keeps
+		// (w6/m869), never a 400.
+		var got PathFilterSuggestionsRequest
+		svc.PathFilterSuggestionsSource = func(_ context.Context, req PathFilterSuggestionsRequest) ([]string, error) {
+			got = req
+			return []string{"/ok"}, nil
+		}
+		if _, err := svc.PathFilterSuggestions(context.Background(), PathFilterSuggestionsQuery{Apps: []string{"web"}, Start: now.Add(-25 * time.Hour), End: now}); err != nil {
+			t.Fatalf("over MaxQueryHours = %v, want the capped read", err)
+		}
+		if want := now.Add(-24 * time.Hour); !got.Start.Equal(want) || !got.End.Equal(now) {
+			t.Fatalf("over MaxQueryHours read %s–%s, want %s–%s", got.Start, got.End, want, now)
 		}
 	})
 }

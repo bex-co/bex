@@ -515,7 +515,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					}
 				}
 				if len(q.Resources) == 0 {
-					if err := s.checkWindow(q.Start, q.End); err != nil {
+					if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
 						return nil, err
 					}
 					empty := make([]MetricsFilterValues, len(q.OutputFilters))
@@ -572,7 +572,7 @@ func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery) ([]Qua
 	}
 	out := []QuantileSeries{}
 	if len(resolved.IDs) == 0 {
-		if err := s.checkWindow(q.Start, q.End); err != nil {
+		if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
 			return nil, err
 		}
 		if q.Metric == MetricHTTPLatency && resolved.WorkspaceID != "" {
@@ -645,7 +645,7 @@ func (s *Service) diskUsage(ctx context.Context, q MetricQuery, resource string)
 	if core.IsDatastoreResource(resource) {
 		kind = datastoreKindFor(resource)
 	}
-	if err := s.checkWindow(q.Start, q.End); err != nil {
+	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
 		return nil, err
 	}
 	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
@@ -998,8 +998,8 @@ func metricsFilterValues(input map[string]any) map[string][]string {
 
 // windowFromInput parses the start/end/resolution window shared by both
 // GraphQL query inputs. Malformed timestamps error (core.ParseTime) rather
-// than silently falling back to the default window, which would bypass the
-// MaxQueryHours cap on the range the caller actually asked for.
+// than silently falling back to the default window, which would answer a
+// window other than the one the caller asked for.
 func windowFromInput(input map[string]any) (start, end time.Time, resolution time.Duration, err error) {
 	rawStart, _ := input["start"].(string)
 	if start, err = core.ParseTime("start", rawStart); err != nil {

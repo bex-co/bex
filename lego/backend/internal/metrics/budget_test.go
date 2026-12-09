@@ -31,15 +31,16 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 )
 
-// codex r7 #13 / w4/029 #14 — MaxQueryHours is enforced in the SHARED
-// service, and every adapter checks the same fan-out budget before its read
-// loop (the resource/metric arrays exist only adapter-side), so REST,
-// GraphQL, and MCP reject the same over-budget request identically, before
-// any Prometheus/Loki work.
+// codex r7 #13 / w4/029 #14 — the window is judged in the SHARED service,
+// and every adapter checks the same fan-out budget before its read loop (the
+// resource/metric arrays exist only adapter-side), so REST, GraphQL, and MCP
+// reject the same bad request identically, before any Prometheus/Loki work.
+// A window longer than MaxQueryHours is clamped, not refused (w6/m869,
+// long_window_test.go).
 
 const (
-	budgetWindowStart = "2026-01-01T00:00:00Z"
-	budgetWindowEnd   = "2026-01-01T02:00:01Z" // 2h1s > the 1h test cap
+	budgetWindowStart = "2026-01-01T02:00:01Z"
+	budgetWindowEnd   = "2026-01-01T00:00:00Z" // inverted
 )
 
 // round-5 finding 2: window ÷ resolution is capped so a 1s step across the full
@@ -61,12 +62,11 @@ func TestCheckPointBudget(t *testing.T) {
 	}
 }
 
-// budgetService builds a Service with a 1-hour window cap and sources that
-// fail the test if any backend read happens — every case below must be
-// refused before backend work.
+// budgetService builds a Service whose sources fail the test if any backend
+// read happens — every case below must be refused before backend work.
 func budgetService(t *testing.T) *Service {
 	t.Helper()
-	svc := newService(
+	return newService(
 		func(_ context.Context, _, _ string) ([]PodResourceUsage, error) {
 			t.Error("resource source consulted for an over-budget request")
 			return nil, nil
@@ -76,8 +76,6 @@ func budgetService(t *testing.T) *Service {
 			return nil, nil
 		},
 		sampleApp("web"))
-	svc.MaxQueryHours = 1
-	return svc
 }
 
 func mcpSession(t *testing.T, svc *Service) *mcp.ClientSession {
@@ -97,25 +95,25 @@ func mcpSession(t *testing.T, svc *Service) *mcp.ClientSession {
 	return cs
 }
 
-func TestQueryWindowEnforcedAcrossAllAdapters(t *testing.T) {
+func TestInvertedWindowRefusedAcrossAllAdapters(t *testing.T) {
 	svc := budgetService(t)
 	start, _ := time.Parse(time.RFC3339, budgetWindowStart)
 	end, _ := time.Parse(time.RFC3339, budgetWindowEnd)
 
 	// Service (the shared seam every adapter calls).
 	if _, err := svc.Metrics(context.Background(), MetricQuery{App: "web", Metric: MetricCPU, Start: start, End: end}); !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("Metrics over-window error = %v, want ErrBadRequest", err)
+		t.Errorf("Metrics inverted-window error = %v, want ErrBadRequest", err)
 	}
 	// The datastore sibling refuses before touching the resource (no Database
 	// fixture exists here, yet the window is still what rejects first).
 	if _, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "db", Metric: MetricDisk, Start: start, End: end}); !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("DatastoreMetrics over-window error = %v, want ErrBadRequest", err)
+		t.Errorf("DatastoreMetrics inverted-window error = %v, want ErrBadRequest", err)
 	}
 
 	// REST.
 	rec := serveREST(svc, "/v1/metrics/cpu?resource=web&startTime="+budgetWindowStart+"&endTime="+url.QueryEscape(budgetWindowEnd))
-	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "query range exceeds") {
-		t.Errorf("REST over-window = %d %q, want 400 with a range message", rec.Code, rec.Body.String())
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "startTime must be before endTime") {
+		t.Errorf("REST inverted window = %d %q, want 400 with a range message", rec.Code, rec.Body.String())
 	}
 
 	// GraphQL.
@@ -125,8 +123,8 @@ func TestQueryWindowEnforcedAcrossAllAdapters(t *testing.T) {
 	}
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
 		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "CPU", start: "` + budgetWindowStart + `", end: "` + budgetWindowEnd + `"}) { series { unit } } }`})
-	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "query range exceeds") {
-		t.Errorf("GraphQL over-window errors = %v, want a range refusal", res.Errors)
+	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "startTime must be before endTime") {
+		t.Errorf("GraphQL inverted-window errors = %v, want a range refusal", res.Errors)
 	}
 
 	// MCP.
@@ -136,7 +134,7 @@ func TestQueryWindowEnforcedAcrossAllAdapters(t *testing.T) {
 		"startTime": budgetWindowStart, "endTime": budgetWindowEnd,
 	}})
 	if err != nil || !result.IsError {
-		t.Errorf("MCP over-window = err %v isError %v, want a tool error", err, result != nil && result.IsError)
+		t.Errorf("MCP inverted window = err %v isError %v, want a tool error", err, result != nil && result.IsError)
 	}
 }
 
@@ -225,7 +223,7 @@ func TestLatencyQuantileBudget(t *testing.T) {
 
 // A malformed timestamp must surface as an error on the GraphQL and MCP
 // adapters (as it always has on REST), never silently fall back to the
-// default window and slip past the range cap.
+// default window and answer a window the caller did not ask for.
 func TestMalformedWindowTimestampRejected(t *testing.T) {
 	svc := budgetService(t)
 

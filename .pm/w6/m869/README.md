@@ -1,18 +1,18 @@
 # w6 · m869 — Every metric the plan retains can be read back: long bandwidth windows, windows past 720 hours, and a removed domain's traffic
 
-**Worker:** worker6 **Goal:** a client reads its whole plan window of metrics on REST, GraphQL and MCP, as Render's retention table promises, and a host's past traffic stays in the charts after its custom domain is removed or the onbex.co subdomain is disabled. **Status:** todo
+**Worker:** worker6 **Goal:** a client reads its whole plan window of metrics on REST, GraphQL and MCP, as Render's retention table promises, and a host's past traffic stays in the charts after its custom domain is removed or the onbex.co subdomain is disabled. **Status:** todo (t001–t007 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [A bandwidth read picks its step server-side, so a 14- or 30-day window answers](t001.md) | 1h | — |
-| t002 | [A window longer than BEX_MAX_QUERY_HOURS is clamped to the plan window, not refused](t002.md) | 1h | — |
-| t003 | [A removed custom domain's or disabled subdomain's traffic stays in the service's metrics](t003.md) | 3h | — |
-| t004 | [ADR018's metrics rows say what bex serves](t004.md) | 15m | t001, t002, t003 |
-| t005 | [Render parity](t005.md) | 20m | t004 |
-| t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 45m | t005 |
+| t001 | [A bandwidth read picks its step server-side, so a 14- or 30-day window answers](done/t001.md) — **DONE** | 1h | — |
+| t002 | [A window longer than BEX_MAX_QUERY_HOURS is clamped to the plan window, not refused](done/t002.md) — **DONE** | 1h | — |
+| t003 | [A removed custom domain's or disabled subdomain's traffic stays in the service's metrics](done/t003.md) — **DONE** | 3h | — |
+| t004 | [ADR018's metrics rows say what bex serves](done/t004.md) — **DONE** | 15m | t001, t002, t003 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 20m | t004 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 45m | t005 |
 | t008 | [Closeout](t008.md) | 10m | t006, t007 |
 
 ## Definition of done

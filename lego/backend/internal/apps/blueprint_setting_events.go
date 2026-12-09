@@ -82,6 +82,7 @@ func (s *Service) replaceBlueprintDomains(ctx context.Context, existing, final *
 	if appID == "" {
 		return nil
 	}
+	s.recordEgressIdentity(ctx, existing, appID)
 	if claims, _, ok := s.managedDomainClaims(existing); ok {
 		declarations := s.claimDeclarations(final)
 		rows, err := claims.ReplaceDomainClaims(ctx, appID, declarations)

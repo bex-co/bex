@@ -31,7 +31,6 @@ import (
 	"github.com/graphql-go/graphql"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
-	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -1673,19 +1672,7 @@ func TestDeleteRecordsTheEgressIdentityWhileItsIngressExists(t *testing.T) {
 	app.Spec.Host = "web.onbex.co"
 	rec := &egressRecordingStore{}
 	svc, cl := newService(rec, app)
-	class, pathType := "traefik", networkingv1.PathTypePrefix
-	if err := cl.Create(ctx, &networkingv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
-		Spec: networkingv1.IngressSpec{IngressClassName: &class, Rules: []networkingv1.IngressRule{{
-			Host: "web.onbex.co",
-			IngressRuleValue: networkingv1.IngressRuleValue{HTTP: &networkingv1.HTTPIngressRuleValue{Paths: []networkingv1.HTTPIngressPath{{
-				Path: "/", PathType: &pathType,
-				Backend: networkingv1.IngressBackend{Service: &networkingv1.IngressServiceBackend{Name: "web"}},
-			}}}},
-		}}},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	serveHosts(t, cl, "web", "web.onbex.co")
 
 	if err := svc.Delete(ctx, "web"); err != nil {
 		t.Fatalf("Delete: %v", err)

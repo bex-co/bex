@@ -1249,6 +1249,7 @@ func (s *Service) projectDomainClaims(ctx context.Context, app *appv1alpha1.App,
 	if baseObject.Spec.Host == app.Spec.Host && slices.Equal(baseObject.Spec.Hosts, app.Spec.Hosts) && maps.Equal(baseObject.Spec.HostRedirects, app.Spec.HostRedirects) {
 		return nil
 	}
+	s.recordRoutersBeforeHostChange(ctx, baseObject)
 	base := client.MergeFrom(baseObject)
 	resourcemeta.Touch(app, s.Now())
 	return s.Client.Patch(ctx, app, base)

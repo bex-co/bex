@@ -4125,14 +4125,17 @@ type egressIdentityRecorder interface {
 // Recording turns off silently if the production store stops implementing it.
 var _ egressIdentityRecorder = (*store.PGStore)(nil)
 
-// egressIdentityTimeout bounds the Ingress lookup so it cannot hold a delete.
+// egressIdentityTimeout bounds the Ingress lookup so it cannot hold the
+// delete or host change that records it.
 const egressIdentityTimeout = 5 * time.Second
 
-// recordEgressIdentity keeps the router names a deleted App's last hours of
-// egress are metered by, while its CR and Ingresses still exist. The hourly
-// meter records them too, but never sees an App created and deleted between
-// two rollups (w6/121). Best-effort: a failure leaves every hour not yet
-// metered without egress, never fails the delete.
+// recordEgressIdentity records the router names a's Ingresses carry now,
+// before a change takes them away. A delete records them so the App's last
+// hours of egress can still be metered (w6/121); a change that takes a host
+// off it records them so the traffic the host served stays in its metrics
+// (w6/m869, store.AppRouterNamesSince). The hourly meter records them too, but
+// never sees an App or a host that came and went between two rollups.
+// Best-effort: a failure is logged and never fails the change.
 func (s *Service) recordEgressIdentity(ctx context.Context, a *appv1alpha1.App, appID string) {
 	recorder, ok := s.Store.(egressIdentityRecorder)
 	if !ok {
@@ -4142,12 +4145,20 @@ func (s *Service) recordEgressIdentity(ctx context.Context, a *appv1alpha1.App, 
 	defer cancel()
 	routers, err := s.TraefikRouterNames(ctx, a)
 	if err != nil {
-		log.Printf("apps: delete %s: resolve egress routers: %v", appID, err)
+		log.Printf("apps: %s: resolve egress routers: %v", appID, err)
 		return
 	}
 	identity := store.EgressIdentity{Routers: routers, Direct: a.Spec.Type != appv1alpha1.TypeStaticSite}
 	if err := recorder.RecordAppEgressIdentity(ctx, appID, identity); err != nil {
-		log.Printf("apps: delete %s: record egress identity: %v", appID, err)
+		log.Printf("apps: %s: record egress identity: %v", appID, err)
+	}
+}
+
+// recordRoutersBeforeHostChange is recordEgressIdentity for a store-managed
+// App about to lose a host.
+func (s *Service) recordRoutersBeforeHostChange(ctx context.Context, a *appv1alpha1.App) {
+	if id := managedAppID(a); id != "" {
+		s.recordEgressIdentity(ctx, a, id)
 	}
 }
 
@@ -6886,6 +6897,9 @@ func (s *Service) SetSubdomainPolicy(ctx context.Context, name, policy string) (
 	normalized, err := s.checkSubdomainPolicy(ctx, a, policy)
 	if err != nil {
 		return AppView{}, err
+	}
+	if normalized == appv1alpha1.SubdomainPolicyDisabled {
+		s.recordRoutersBeforeHostChange(ctx, a)
 	}
 	return s.recordedPatch(ctx, core.AuditVerbSetSubdomainPolicy, a, func(a *appv1alpha1.App) {
 		a.Spec.SubdomainPolicy = normalized

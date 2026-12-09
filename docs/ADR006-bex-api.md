@@ -777,7 +777,7 @@ Admission overload and the per-caller rate limiter both answer **HTTP 429 + `Ret
 | Cap | Default | Env var |
 | --- | --- | --- |
 | Non-GET body size | 2 MiB (2097152 bytes) → 413; at least 4 MiB (`secrets.MaxEnvironmentBodyBytes`) on `/graphql`, `/mcp` and the REST routes that write secret files, so a full 1 MiB set fits even when JSON escaping doubles it (w4/m363) | `BEX_MAX_BODY_BYTES` |
-| Log / metrics query window (`startTime`..`endTime`) | 720 h (30 days): a log read's start past it is clamped to it, as Render documents no range limit (w8-routine/374); a wider metrics window → 400 | `BEX_MAX_QUERY_HOURS` |
+| Log / metrics query window (`startTime`..`endTime`) | 720 h (30 days): a log or metrics read's start past it is clamped to it, as Render documents no range limit (logs w8-routine/374, metrics w6/m869); only an inverted window → 400 | `BEX_MAX_QUERY_HOURS` |
 | Concurrent `GET /v1/logs/subscribe` SSE/WS/NDJSON streams | 100 → 429, across all replicas | `BEX_MAX_SSE_CONNS` |
 | … per subject (one user or API key) | 5 → 429, across all replicas | `BEX_MAX_SSE_CONNS_PER_SUBJECT` |
 | … per workspace | 20 → 429, across all replicas | `BEX_MAX_SSE_CONNS_PER_WORKSPACE` |

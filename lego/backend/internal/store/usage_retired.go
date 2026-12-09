@@ -21,6 +21,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -114,17 +115,62 @@ func (d RetiredUsageDebts) Unfillable(resourceKind, serviceID, kind string) bool
 }
 
 // RecordAppEgressIdentity keeps the egress identity the live meter resolved
-// for an App, so its final hours can be metered after it is deleted. An
-// unchanged identity writes nothing.
+// for an App, so its final hours can be metered after it is deleted, and the
+// history of its router names, so a metrics read covering a host since
+// removed still reads that host's traffic (w6/m869, AppRouterNamesSince). An
+// unchanged identity rewrites nothing.
+//
+// A name is current until a record leaves it out, which marks it gone then,
+// never before it stopped serving; a name gone longer than
+// routerNamesKept is forgotten. An App with no row keeps no history.
 func (s *PGStore) RecordAppEgressIdentity(ctx context.Context, appID string, identity EgressIdentity) error {
-	_, err := s.Pool.Exec(ctx,
-		`INSERT INTO usage_egress_identities (service_id, routers, direct) VALUES ($1, $2, $3)
-		 ON CONFLICT (service_id) DO UPDATE SET routers = EXCLUDED.routers, direct = EXCLUDED.direct, recorded_at = CURRENT_TIMESTAMP
-		 WHERE usage_egress_identities.routers IS DISTINCT FROM EXCLUDED.routers
-		    OR usage_egress_identities.direct IS DISTINCT FROM EXCLUDED.direct`,
-		// Known with no routers stays distinct from never resolved (no row).
-		appID, nonNil(identity.Routers), identity.Direct)
-	return err
+	routers := nonNil(identity.Routers)
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO usage_egress_identities (service_id, routers, direct) VALUES ($1, $2, $3)
+			 ON CONFLICT (service_id) DO UPDATE SET routers = EXCLUDED.routers, direct = EXCLUDED.direct, recorded_at = CURRENT_TIMESTAMP
+			 WHERE usage_egress_identities.routers IS DISTINCT FROM EXCLUDED.routers
+			    OR usage_egress_identities.direct IS DISTINCT FROM EXCLUDED.direct`,
+			// Known with no routers stays distinct from never resolved (no row).
+			appID, routers, identity.Direct); err != nil {
+			return err
+		}
+		// The three parts touch disjoint rows: names left out and current,
+		// names left out and long gone, and the names recorded.
+		_, err := tx.Exec(ctx,
+			`WITH gone AS (
+			     UPDATE app_router_names SET gone_at = CURRENT_TIMESTAMP
+			     WHERE service_id = $1 AND gone_at IS NULL AND router <> ALL ($2::text[])
+			 ), forgotten AS (
+			     DELETE FROM app_router_names
+			     WHERE service_id = $1 AND gone_at < CURRENT_TIMESTAMP - $3::interval AND router <> ALL ($2::text[])
+			 )
+			 INSERT INTO app_router_names (service_id, router)
+			 SELECT DISTINCT $1, router FROM unnest($2::text[]) AS router
+			 WHERE EXISTS (SELECT 1 FROM apps WHERE id = $1)
+			 ON CONFLICT (service_id, router) DO UPDATE SET gone_at = NULL WHERE app_router_names.gone_at IS NOT NULL`,
+			appID, routers, routerNamesKept)
+		return err
+	})
+}
+
+// routerNamesKept is how long a gone router name is kept: past the furthest
+// back a metrics chart reads, with two days over for month-to-date
+// bandwidth, which sums a calendar month.
+var routerNamesKept = core.LongestMetricsRetention() + 2*24*time.Hour
+
+// AppRouterNamesSince is every router name serviceID's Ingresses carried at
+// or after since: the current ones and those gone since (w6/m869). Over-
+// reading is harmless, as a name holds only the traffic its own host served.
+func (s *PGStore) AppRouterNamesSince(ctx context.Context, serviceID string, since time.Time) ([]string, error) {
+	rows, err := s.Pool.Query(ctx,
+		`SELECT router FROM app_router_names
+		 WHERE service_id = $1 AND (gone_at IS NULL OR gone_at >= $2)
+		 ORDER BY router`, serviceID, since.UTC())
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // UsageRetirementRecorder records a datastore's retirement before its CR is

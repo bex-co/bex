@@ -242,15 +242,13 @@ func isDatastoreMetric(metric string) bool {
 	}
 }
 
+// normalized is MetricQuery.normalized for a datastore read.
 func (q DatastoreMetricQuery) normalized(now time.Time) DatastoreMetricQuery {
 	if q.End.IsZero() {
 		q.End = now
 	}
 	if q.Start.IsZero() {
 		q.Start = q.End.Add(-defaultMetricSpan)
-	}
-	if q.Resolution <= 0 {
-		q.Resolution = defaultResolution
 	}
 	return q
 }
@@ -462,14 +460,15 @@ func (s *Service) authorizeDatastoreResourceRegion(ctx context.Context, kind, re
 // Render-shaped series.
 func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) ([]MetricSeries, error) {
 	// Same order as Metrics: window first, then authorization.
-	if err := s.checkWindow(q.Start, q.End); err != nil {
+	var err error
+	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
 		return nil, err
 	}
 	return s.datastoreMetricsInWindow(ctx, q)
 }
 
-// datastoreMetricsInWindow is DatastoreMetrics past the BEX_MAX_QUERY_HOURS
-// check, as metricsInWindow is Metrics'. Its authorization names
+// datastoreMetricsInWindow is DatastoreMetrics past the requested window's
+// check and cap, as metricsInWindow is Metrics'. Its authorization names
 // AuditVerbDatastoreMetrics, whichever path reached it.
 func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetricQuery) ([]MetricSeries, error) {
 	var hasReplication bool
@@ -605,12 +604,8 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 	}
 
 	q = q.normalized(s.Now())
-	if q.Metric == MetricBandwidth {
-		if err := checkBandwidthGranularity(q.Start, q.End, q.Resolution); err != nil {
-			return nil, err
-		}
-	}
-	if err := checkPointBudget(q.Start, q.End, q.Resolution); err != nil {
+	var err error
+	if q.Resolution, err = checkReadWindow(q.Metric, q.Start, q.End, q.Resolution); err != nil {
 		return nil, err
 	}
 	// The workspace plan's window floors the read, as it does Metrics (w7/m427).

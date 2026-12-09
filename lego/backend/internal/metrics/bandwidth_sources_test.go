@@ -181,8 +181,9 @@ func TestBandwidthSourcesTotalMatchesTheBandwidthSum(t *testing.T) {
 }
 
 // The read widens the window to whole hours, and BEX_MAX_QUERY_HOURS holds for
-// the window as requested: the last 30 days off the hour are served, a longer
-// window is refused. The step stays within the per-series point budget.
+// the window as requested: the last 30 days off the hour are served, and a
+// longer window reads the same hours instead of a 400 (w6/m869). The step
+// stays within the per-series point budget.
 func TestBandwidthSourcesCapAppliesToTheRequestedWindow(t *testing.T) {
 	var reads []RequestMetricsRequest
 	svc := newService(nil, func(_ context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
@@ -194,16 +195,18 @@ func TestBandwidthSourcesCapAppliesToTheRequestedWindow(t *testing.T) {
 	window := func(span time.Duration) url.Values {
 		return url.Values{"resource": {"web"}, "startTime": {sourcesNow.Add(-span).Format(time.RFC3339)}, "endTime": {sourcesNow.Format(time.RFC3339)}}
 	}
-	getBandwidthSources(t, svc, window(720*time.Hour))
 	wantStart := sourcesNow.Add(-720 * time.Hour).Truncate(time.Hour)
-	for _, req := range reads {
-		if !req.Start.Equal(wantStart) || !req.End.Equal(sourcesNow) || req.Resolution != 4*time.Minute {
-			t.Fatalf("read %s–%s every %s, want %s–%s every 4m", req.Start, req.End, req.Resolution, wantStart, sourcesNow)
+	for _, span := range []time.Duration{720 * time.Hour, 721 * time.Hour, 60 * 24 * time.Hour} {
+		reads = nil
+		getBandwidthSources(t, svc, window(span))
+		if len(reads) == 0 {
+			t.Fatalf("%s: no read", span)
 		}
-	}
-	rec := serveREST(svc, "/v1/metrics/bandwidth-sources?"+window(721*time.Hour).Encode())
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "exceeds 720 hours") {
-		t.Fatalf("721 hours = %d %s, want the cap's 400", rec.Code, rec.Body.String())
+		for _, req := range reads {
+			if !req.Start.Equal(wantStart) || !req.End.Equal(sourcesNow) || req.Resolution != 4*time.Minute {
+				t.Fatalf("%s: read %s–%s every %s, want %s–%s every 4m", span, req.Start, req.End, req.Resolution, wantStart, sourcesNow)
+			}
+		}
 	}
 }
 

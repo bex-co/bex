@@ -154,7 +154,7 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 	// Window first, then authorization, then kind/percentage validation —
 	// like metricsInWindow and datastoreAppMetric: an unauthorized caller
 	// reads 403/404, never a 400 for the kind or the percentage.
-	if err := s.checkWindow(q.Start, q.End); err != nil {
+	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
 		return nil, err
 	}
 	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
@@ -191,17 +191,18 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 // is never mistaken for a missing id. Instance filtering and replica
 // aggregation apply to its per-instance series identically to a service's.
 func (s *Service) datastoreAppMetric(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
-	// Window first, like Metrics: an over-window request 400s before
-	// anything names the resource or judges a filter.
-	if err := s.checkWindow(q.Start, q.End); err != nil {
+	// Window first, like Metrics: an inverted window 400s before anything
+	// names the resource or judges a filter.
+	var err error
+	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
 		return nil, err
 	}
 	return s.datastoreAppMetricInWindow(ctx, q, resource)
 }
 
-// datastoreAppMetricInWindow is datastoreAppMetric past the
-// BEX_MAX_QUERY_HOURS check, as metricsInWindow is Metrics': bandwidthSources
-// reads the whole hours a checked window touches (w8/414).
+// datastoreAppMetricInWindow is datastoreAppMetric past the window's check and
+// BEX_MAX_QUERY_HOURS cap, as metricsInWindow is Metrics': bandwidthSources
+// reads the whole hours a capped window touches (w8/414).
 func (s *Service) datastoreAppMetricInWindow(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
 	kind := datastoreKindFor(resource)
 	// Authorization before filter validation, like metricsInWindow
@@ -288,7 +289,7 @@ func (s *Service) filterValues(w http.ResponseWriter, r *http.Request, httpOnly 
 		}
 	}
 	if len(resources) == 0 {
-		if err := s.checkWindow(start, end); err != nil {
+		if err := core.ValidateQueryRange(start, end); err != nil {
 			core.WriteErr(w, err)
 			return nil, false
 		}
@@ -363,7 +364,7 @@ func (s *Service) pathFilters(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(resources) == 0 {
-		if err := s.checkWindow(start, end); err != nil {
+		if err := core.ValidateQueryRange(start, end); err != nil {
 			core.WriteErr(w, err)
 			return
 		}
@@ -399,15 +400,15 @@ func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric str
 		core.WriteErr(w, err)
 		return
 	}
-	// The window cap lives in the shared service (Metrics.checkWindow); only
-	// the resource-array fan-out is adapter-shaped, so it is checked here.
+	// The window cap lives in the shared service (Metrics); only the
+	// resource-array fan-out is adapter-shaped, so it is checked here.
 	if err := checkFanOut(max(len(scopeReq.Resources), len(resolved.IDs)), 1, latencyFan(metric, q.Quantiles)); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
 	q.Metric = metric
 	if len(resolved.IDs) == 0 {
-		if err := s.checkWindow(q.Start, q.End); err != nil {
+		if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
 			core.WriteErr(w, err)
 			return
 		}
@@ -480,7 +481,7 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if len(resolved.IDs) == 0 {
-		if err := s.checkWindow(base.Start, base.End); err != nil {
+		if err := core.ValidateQueryRange(base.Start, base.End); err != nil {
 			core.WriteErr(w, err)
 			return
 		}
@@ -504,7 +505,7 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 			// unauthorized caller would read this 400 instead of the 403/404
 			// every sibling verb answers: window, then authorization, then
 			// the validation refusal.
-			if werr := s.checkWindow(q.Start, q.End); werr != nil {
+			if werr := core.ValidateQueryRange(q.Start, q.End); werr != nil {
 				core.WriteErr(w, werr)
 				return
 			}

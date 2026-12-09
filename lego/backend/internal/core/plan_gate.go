@@ -465,6 +465,10 @@ func MetricsRetention(plan string) time.Duration { return metricsRetention.windo
 // starts no earlier than now minus it reaches past no workspace's floor.
 func ShortestMetricsRetention() time.Duration { return metricsRetention.shortest() }
 
+// LongestMetricsRetention is the longest plan window, the furthest back any
+// metrics chart reads.
+func LongestMetricsRetention() time.Duration { return metricsRetention.longest() }
+
 // MetricsRetentionUpgrades is every metrics window longer than plan's,
 // shortest first, each with the cheapest plan that has it (Hobby: Pro's 14
 // days, then Scale's 30). Empty on the longest window.

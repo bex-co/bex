@@ -120,9 +120,9 @@ export function isCustomRange(range: RangeSelection): range is CustomRange {
 }
 
 // The widest custom window bex offers by default — 30 days, matching
-// BEX_MAX_QUERY_HOURS' default (lego/backend/cmd/api/config.go). A window beyond the backend's
-// actual cap still fails honestly with the over-window 400; this client guard
-// just keeps the common case from round-tripping a doomed query.
+// BEX_MAX_QUERY_HOURS' default (lego/backend/cmd/api/config.go). The backend
+// clamps a longer window to its cap (w6/m869); this guard keeps the picker
+// from offering a start the read would not reach.
 export const MAX_CUSTOM_RANGE_HOURS = 720;
 
 /**

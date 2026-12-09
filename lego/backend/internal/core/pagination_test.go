@@ -107,29 +107,49 @@ func TestParseTimeWindow(t *testing.T) {
 	}
 }
 
-func TestQueryRangeValidationDoesNotDependOnWindowCap(t *testing.T) {
+func TestValidateQueryRange(t *testing.T) {
 	now := time.Date(2026, 9, 7, 6, 0, 0, 0, time.UTC)
-	for _, maxHours := range []int{0, 1} {
-		for _, tc := range []struct {
-			name       string
-			start, end time.Time
-			bad        bool
-		}{
-			{"inverted", now, now.Add(-time.Hour), true},
-			{"equal", now, now, true},
-			{"positive", now.Add(-time.Hour), now, false},
-			{"open start", time.Time{}, now, false},
-			{"open end", now.Add(-time.Hour), time.Time{}, false},
-			{"no bounds", time.Time{}, time.Time{}, false},
-		} {
-			err := CheckQueryWindow(maxHours, func() time.Time { return now }, tc.start, tc.end)
-			if tc.bad {
-				if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "must be before") {
-					t.Errorf("%s (cap %d) = %v, want public range error", tc.name, maxHours, err)
-				}
-			} else if err != nil {
-				t.Errorf("%s (cap %d) = %v", tc.name, maxHours, err)
+	for _, tc := range []struct {
+		name       string
+		start, end time.Time
+		bad        bool
+	}{
+		{"inverted", now, now.Add(-time.Hour), true},
+		{"equal", now, now, true},
+		{"positive", now.Add(-time.Hour), now, false},
+		{"open start", time.Time{}, now, false},
+		{"open end", now.Add(-time.Hour), time.Time{}, false},
+		{"no bounds", time.Time{}, time.Time{}, false},
+	} {
+		err := ValidateQueryRange(tc.start, tc.end)
+		if tc.bad {
+			if !errors.Is(err, ErrBadRequest) || !strings.Contains(err.Error(), "must be before") {
+				t.Errorf("%s = %v, want public range error", tc.name, err)
 			}
+		} else if err != nil {
+			t.Errorf("%s = %v", tc.name, err)
+		}
+	}
+}
+
+// The cap log and metrics reads share clamps a start, measured back from the
+// window's end or from now when that is earlier or open (w8/374, w6/m869).
+func TestCapQueryStart(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name            string
+		max             int
+		start, end, out time.Time
+	}{
+		{"inside the cap", 24, now.Add(-time.Hour), now, now.Add(-time.Hour)},
+		{"past the cap, open end", 24, now.Add(-48 * time.Hour), time.Time{}, now.Add(-24 * time.Hour)},
+		{"past the cap, end in the past", 24, now.Add(-72 * time.Hour), now.Add(-24 * time.Hour), now.Add(-48 * time.Hour)},
+		{"past the cap, end ahead", 24, now.Add(-48 * time.Hour), now.Add(240 * time.Hour), now.Add(-24 * time.Hour)},
+		{"open start", 24, time.Time{}, now, time.Time{}},
+		{"no cap", 0, now.Add(-480 * time.Hour), now, now.Add(-480 * time.Hour)},
+	} {
+		if got := CapQueryStart(tc.max, now, tc.start, tc.end); !got.Equal(tc.out) {
+			t.Errorf("%s: CapQueryStart = %s, want %s", tc.name, got, tc.out)
 		}
 	}
 }
