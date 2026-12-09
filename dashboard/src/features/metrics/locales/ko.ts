@@ -283,13 +283,13 @@ const koMetrics: Record<string, TranslationEntry> = {
       "Badge on a Free service's Application Metrics banner: the metrics need a paid compute plan (Render's PAID badge, w4/m728)",
   },
   "metrics.freeKeyValueNoDisk": {
-    message: "무료 Key Value 인스턴스는 데이터를 디스크에 영구 저장하지 않습니다",
+    message:
+      "무료 Key Value 인스턴스는 데이터를 디스크에 영구 저장하지 않습니다",
     description:
       "Empty-chart message in place of Disk Activity for an in-memory Free Key Value instance (Render's words, w5/m855)",
   },
   "metrics.freeKeyValueDiskUpgradeNotice": {
-    message:
-      "이 기능을 사용하려면 유료 컴퓨팅 플랜으로 업그레이드하세요.",
+    message: "이 기능을 사용하려면 유료 컴퓨팅 플랜으로 업그레이드하세요.",
     description:
       "Paywall footer message beneath an in-memory Free Key Value's Disk Activity section, beside the Paid badge and Upgrade button (Render's words, w5/m855)",
   },
@@ -652,6 +652,11 @@ const koMetrics: Record<string, TranslationEntry> = {
     description:
       "A project's Service Metrics view type: New View's menu, a new view's name and its page title (w3/m508)",
   },
+  "metrics.missingViewToast": {
+    message: "저장된 검색을 불러올 수 없습니다. 기본 필터를 표시합니다.",
+    description:
+      "Info toast on a Service Metrics page whose savedSearchId names no view it could load: the page opens on the default filters (Render's words, w2/086)",
+  },
   "metrics.groupByResource": {
     message: "리소스",
     description:
@@ -811,8 +816,7 @@ const koMetrics: Record<string, TranslationEntry> = {
   },
   "metrics.instanceIdCopyFailed": {
     message: "인스턴스 ID를 복사하지 못했습니다",
-    description:
-      "Toast when the clipboard refused Copy instance ID (w4/717)",
+    description: "Toast when the clipboard refused Copy instance ID (w4/717)",
   },
 };
 

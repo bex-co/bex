@@ -1,6 +1,4 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { EmptyState } from "@/common/components/empty-state";
-import { Button } from "@/common/components/ui/button";
 import { PageFrame } from "@/common/components/page-frame";
 import { useTranslations } from "@/common/hooks/use-translations";
 import type { SavedSearchType } from "@/graphql/definitions";
@@ -14,18 +12,32 @@ import {
   type ProjectLogSearch,
 } from "../lib/project-log-search";
 import { PROJECT_VIEW_TITLE_KEYS } from "../lib/project-log-views";
+import {
+  VIEW_FILTER_VERSION,
+  type ViewFilterDocument,
+} from "../lib/view-filters";
 import type { ProjectLogScope } from "../types";
 import { ObservabilityViewActions } from "./observability-view-actions";
 import { ObservabilityViewHeader } from "./observability-view-header";
-import { ProjectViewLink } from "./project-view-link";
 import { RegionPicker } from "./region-picker";
+
+/** What a page with no view reads: no filters, so the whole project (all
+ *  logs, or the metrics page's default filters). One object, so the body's
+ *  identity holds across renders. */
+const NO_VIEW_FILTERS: ViewFilterDocument = {
+  filters: [],
+  version: VIEW_FILTER_VERSION,
+};
 
 /** What a view page's body reads: the view's scope (its region included), the
  *  time range the view saves (the range when the URL names none), the range's
  *  writer, the Region picker for its toolbar (null for a project in one
- *  region), and whether the project's regions could not be read. */
+ *  region), whether the project's regions could not be read, and whether the
+ *  URL named a view the page could not load (`missingView`, its scope then
+ *  the whole project's). */
 export interface ProjectViewBody {
   viewId: string;
+  missingView: boolean;
   scope: ProjectLogScope;
   viewRange: RangePreset | null;
   onRangeChange: (range: LogRange) => void;
@@ -38,13 +50,21 @@ export interface ProjectViewBody {
  * Render's `/project/{prj}/observability/…?savedSearchId=…&r=…`. The view is
  * found in the project's saved searches by its URL id and type; its name
  * heads the page with its Edit view, Duplicate and Delete (w3/m507), and its
- * `timeRange` is the range when the URL names none. A missing view and
- * a failed read are told apart, and the page holds `skeleton` while the views
- * load and while the view it deletes leaves.
+ * `timeRange` is the range when the URL names none. The page holds
+ * `skeleton` while the views and the project's regions load and while the
+ * view it deletes leaves.
+ *
+ * A URL naming no view of the project, or one whose views could not be read,
+ * opens the project with no filters, headed by the type's name and with no
+ * view buttons, as Render's pages do (w2/086): the body is told
+ * `missingView`, and says so in its own way (Render's logs page warns
+ * inline, its metrics page with a toast). A project with no resource to read
+ * shows `noResources` in place of the page when the caller passes one, as
+ * Render's logs page does.
  *
  * The view reads one region at a time, as Render's (w8/427): the project's
  * first region (the one holding the most resources) until the Region picker
- * names another, and the page holds `skeleton` until the regions are known.
+ * names another.
  */
 export function ProjectViewPage({
   projectId,
@@ -52,7 +72,7 @@ export function ProjectViewPage({
   search,
   onSearchChange,
   skeleton,
-  iconName,
+  noResources,
   children,
 }: {
   projectId: string;
@@ -60,64 +80,33 @@ export function ProjectViewPage({
   search: ProjectLogSearch;
   onSearchChange: (search: ProjectLogSearch) => void;
   skeleton: ReactNode;
-  /** The not-found state's EmptyState icon. */
-  iconName: string;
+  /** Shown in place of the page when the project has no resources. */
+  noResources?: ReactNode;
   children: (body: ProjectViewBody) => ReactNode;
 }) {
   const { t } = useTranslations();
-  const { views, loading, error } = useSavedSearches(projectId);
+  const { views, loading } = useSavedSearches(projectId);
   const viewRegion = useProjectViewRegion(projectId);
   // The view this page is deleting: once it leaves the list the page holds
-  // its pending state until the next view opens, not "View not found".
+  // its pending state until the next view opens, not the page with no view.
   const [leaving, setLeaving] = useState<string | null>(null);
   const view = views.find(
     (v) => v.id === search.savedSearchId && v.type === viewType,
   );
-  const fallbackView = views.find((v) => v.type === viewType);
   // The body's identity: it changes only with the view's own filter document
   // (the cache keeps that object) and its region, not with another view's.
   const region = viewRegion.region;
+  const filterDocument = view?.filters ?? NO_VIEW_FILTERS;
   const scope = useMemo(
-    () => view && { project: projectId, filterDocument: view.filters, region },
-    [view, projectId, region],
+    () => ({ project: projectId, filterDocument, region }),
+    [projectId, filterDocument, region],
   );
 
-  if (
-    loading ||
-    leaving === search.savedSearchId ||
-    (view && viewRegion.loading)
-  ) {
+  if (loading || leaving === search.savedSearchId || viewRegion.loading) {
     return skeleton;
   }
-  if (!view || !scope) {
-    return (
-      <ProjectViewFrame viewType={viewType}>
-        {error && views.length === 0 ? (
-          <EmptyState
-            role="alert"
-            iconName="AlertCircle"
-            title={t("logs.viewLoadErrorTitle")}
-            description={t("logs.viewLoadErrorBody")}
-          />
-        ) : (
-          <EmptyState
-            iconName={iconName}
-            title={t("logs.viewNotFoundTitle")}
-            description={t("logs.viewNotFoundBody")}
-            action={
-              fallbackView ? (
-                // A Button-slotted link, so the touch region sizes it.
-                <Button asChild variant="outline" size="sm">
-                  <ProjectViewLink projectId={projectId} view={fallbackView}>
-                    {t("logs.viewOpen", { name: fallbackView.name })}
-                  </ProjectViewLink>
-                </Button>
-              ) : undefined
-            }
-          />
-        )}
-      </ProjectViewFrame>
-    );
+  if (noResources && !viewRegion.failed && viewRegion.regions.length === 0) {
+    return noResources;
   }
 
   return (
@@ -125,22 +114,25 @@ export function ProjectViewPage({
       width="wide"
       header={
         <ObservabilityViewHeader
-          name={view.name}
+          name={view?.name ?? t(PROJECT_VIEW_TITLE_KEYS[viewType])}
           actions={
-            <ObservabilityViewActions
-              projectId={projectId}
-              region={region}
-              view={view}
-              onLeaving={setLeaving}
-            />
+            view && (
+              <ObservabilityViewActions
+                projectId={projectId}
+                region={region}
+                view={view}
+                onLeaving={setLeaving}
+              />
+            )
           }
         />
       }
     >
       {children({
-        viewId: view.id,
+        viewId: view?.id ?? "",
+        missingView: !view && !!search.savedSearchId,
         scope,
-        viewRange: viewTimeRange(view.filters),
+        viewRange: viewTimeRange(filterDocument),
         onRangeChange: (next) =>
           onSearchChange({ ...search, ...projectLogRangeSearch(next) }),
         // Render draws its picker only while there is a region to switch to.

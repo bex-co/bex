@@ -388,28 +388,15 @@ const zhLogs: Record<string, TranslationEntry> = {
     description:
       "Project log view state body: no line in the range from any of its resources (w3/m505)",
   },
-  "logs.viewNotFoundTitle": {
-    message: "未找到视图",
+  "logs.missingViewWarning": {
+    message: "无法加载该已保存的搜索。正在显示所有日志。",
     description:
-      "Project observability page whose savedSearchId names no view of this project (w3/m505)",
+      "Inline warning over a project log view page whose savedSearchId names no view it could load: the page shows all of the project's logs (Render's words, w2/086)",
   },
-  "logs.viewNotFoundBody": {
-    message: "此项目在该链接下没有视图，它可能已被删除。",
-    description: "Body of the view-not-found state (w3/m505)",
-  },
-  "logs.viewOpen": {
-    message: "打开 {name}",
+  "logs.projectNoResources": {
+    message: "此项目还没有包含日志的资源。",
     description:
-      "Link from the view-not-found state to the project's default view of the same type; name is the view's name",
-  },
-  "logs.viewLoadErrorTitle": {
-    message: "无法加载此视图",
-    description:
-      "Project observability page whose saved searches could not be read (w3/m505)",
-  },
-  "logs.viewLoadErrorBody": {
-    message: "无法读取项目的视图。请刷新页面重试。",
-    description: "Body of the view load failure (w3/m505)",
+      "A project log view page when the project has no resources: Render's one sentence in place of the page (w2/086)",
   },
   "logs.newView": {
     message: "新建视图",
@@ -452,9 +439,9 @@ const zhLogs: Record<string, TranslationEntry> = {
       "Toast after an observability view was deleted; name is the view's name",
   },
   "logs.deleteViewFailed": {
-    message: "无法删除视图",
+    message: "删除此视图时出错。",
     description:
-      "Toast when deleting an observability view failed without a server reason",
+      "Inline error in the delete-view confirmation when deleting failed without a server reason (Render's words, w2/086)",
   },
   "logs.viewDuplicated": {
     message: "已创建 {name}",
@@ -563,9 +550,9 @@ const zhLogs: Record<string, TranslationEntry> = {
     description: "Filter operator CONTAINS, Text Search's only operator",
   },
   "logs.viewValuesPlaceholder": {
-    message: "选择值",
+    message: "选择…",
     description:
-      "Placeholder of a filter row's Values picker with nothing chosen",
+      "Placeholder of a filter row's value picker with nothing chosen (Render's Select…, w2/086)",
   },
   "logs.viewNoResources": {
     message: "此项目中没有资源",

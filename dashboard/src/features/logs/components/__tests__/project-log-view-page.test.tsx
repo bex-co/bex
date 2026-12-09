@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps, ReactNode } from "react";
 import { ProjectLogViewPage } from "../project-log-view-page";
 import type { ProjectLogViewType } from "../../lib/project-log-views";
 import type { ProjectLogViewerProps } from "../project-log-viewer";
@@ -19,7 +18,9 @@ import {
 
 // A project's observability view page (w3/m505): the view comes from the
 // project's saved searches by the URL's id, its name heads the page, its
-// filter document is the scope, and its timeRange the default range.
+// filter document is the scope, and its timeRange the default range. A link
+// naming no view the page can load shows all logs under Render's warning
+// (w2/086).
 
 const savedSearches: {
   views: SavedSearch[];
@@ -34,7 +35,7 @@ vi.mock("@/features/projects/hooks/use-saved-searches", () => ({
   },
 }));
 // The project's regions (w8/427), the one holding the most first.
-const projectRegions = { regions: ["oregon"], loading: false };
+const projectRegions = { regions: ["oregon"], loading: false, failed: false };
 vi.mock("@/features/projects/hooks/use-project-regions", () => ({
   useProjectRegions: () => projectRegions,
 }));
@@ -77,28 +78,6 @@ vi.mock("../project-log-viewer", () => ({
     );
   },
 }));
-vi.mock("@tanstack/react-router", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  Link: ({
-    to,
-    params,
-    search,
-    children,
-    ...rest
-  }: {
-    to: string;
-    params: Record<string, string>;
-    search: Record<string, string>;
-    children: ReactNode;
-  } & ComponentProps<"a">) => (
-    <a
-      {...rest}
-      href={`${to.replace(/\$(\w+)/g, (_, key: string) => params[key])}?savedSearchId=${search.savedSearchId}`}
-    >
-      {children}
-    </a>
-  ),
-}));
 
 const view = (
   id: string,
@@ -119,6 +98,7 @@ beforeEach(() => {
   viewerProps.length = 0;
   projectRegions.regions = ["oregon"];
   projectRegions.loading = false;
+  projectRegions.failed = false;
   savedSearches.loading = false;
   savedSearches.error = undefined;
   savedSearches.views = [
@@ -249,8 +229,27 @@ describe("ProjectLogViewPage", () => {
     expect(viewerProps).toHaveLength(0);
   });
 
-  it("reads a project with no resources with no region", () => {
+  it("says a project with no resources has none with logs, as Render's page does", () => {
     projectRegions.regions = [];
+    render(
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={{ savedSearchId: "svs-app" }}
+        onSearchChange={() => undefined}
+      />,
+    );
+    expect(
+      screen.getByText("This project has no resources with logs yet."),
+    ).toBeInTheDocument();
+    // Render's sentence stands in for the whole page.
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+    expect(viewerProps).toHaveLength(0);
+  });
+
+  it("reads with no region when the project's regions could not be read", () => {
+    projectRegions.regions = [];
+    projectRegions.failed = true;
     render(
       <ProjectLogViewPage
         projectId="prj-observed"
@@ -261,6 +260,9 @@ describe("ProjectLogViewPage", () => {
     );
     expect(viewerProps.at(-1)!.scope.region).toBeUndefined();
     expect(viewerProps.at(-1)!.regionPicker).toBeNull();
+    expect(
+      screen.queryByText("This project has no resources with logs yet."),
+    ).not.toBeInTheDocument();
   });
 
   it("lets the URL's range win over the view's", () => {
@@ -289,28 +291,40 @@ describe("ProjectLogViewPage", () => {
     expect(viewerProps.at(-1)!.range.id).toBe("1h");
   });
 
-  it("says a view of another type or id is not found, and links the project's own", () => {
-    render(
-      <ProjectLogViewPage
-        projectId="prj-observed"
-        viewType={SavedSearchType.RequestLogs}
-        search={{ savedSearchId: "svs-app" }}
-        onSearchChange={() => undefined}
-      />,
-    );
-    expect(screen.getByText("View not found")).toBeInTheDocument();
-    const open = screen.getByRole("link", { name: "Open Request Logs" });
-    expect(open).toHaveAttribute(
-      "href",
-      "/project/prj-observed/observability/logs/request?savedSearchId=svs-req",
-    );
-    // A Button-slotted link, which the layout's touch region grows to 44px
-    // on a phone (w3/099).
-    expect(open).toHaveAttribute("data-slot", "button");
-    expect(viewerProps).toHaveLength(0);
-  });
+  it.each([
+    ["an id the project does not have", "svs-gone"],
+    ["a view of another type", "svs-app"],
+  ])(
+    "shows all of the project's logs under Render's warning for %s",
+    (_, savedSearchId) => {
+      render(
+        <ProjectLogViewPage
+          projectId="prj-observed"
+          viewType={SavedSearchType.RequestLogs}
+          search={{ savedSearchId }}
+          onSearchChange={() => undefined}
+        />,
+      );
+      expect(
+        screen.getByText("Couldn't load that saved search. Showing all logs."),
+      ).toBeInTheDocument();
+      // Headed by the type's name, with no view to edit, copy or delete.
+      expect(
+        screen.getByRole("heading", { name: "Request Logs" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/^actions for/)).not.toBeInTheDocument();
+      const props = viewerProps.at(-1)!;
+      expect(props.scope).toEqual({
+        project: "prj-observed",
+        filterDocument: { filters: [], version: 1 },
+        region: "oregon",
+      });
+      expect(props.logType).toBe("request");
+      expect(props.range.id).toBe("1h");
+    },
+  );
 
-  it("tells a failed read from a missing view", () => {
+  it("falls back the same way when the project's views could not be read", () => {
     savedSearches.views = [];
     savedSearches.error = new Error("boom");
     render(
@@ -321,8 +335,49 @@ describe("ProjectLogViewPage", () => {
         onSearchChange={() => undefined}
       />,
     );
-    expect(screen.getByText("Couldn't load this view")).toBeInTheDocument();
-    expect(screen.queryByText("View not found")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Couldn't load that saved search. Showing all logs."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Application Logs" }),
+    ).toBeInTheDocument();
+    expect(viewerProps.at(-1)!.scope.filterDocument).toEqual({
+      filters: [],
+      version: 1,
+    });
+  });
+
+  it("shows all logs with no warning when the URL names no view", () => {
+    savedSearches.views = [];
+    render(
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={{}}
+        onSearchChange={() => undefined}
+      />,
+    );
+    expect(
+      screen.queryByText(/Couldn't load that saved search/),
+    ).not.toBeInTheDocument();
+    expect(viewerProps.at(-1)!.scope.filterDocument).toEqual({
+      filters: [],
+      version: 1,
+    });
+  });
+
+  it("keeps the warning off a view it can load", () => {
+    render(
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={{ savedSearchId: "svs-app" }}
+        onSearchChange={() => undefined}
+      />,
+    );
+    expect(
+      screen.queryByText(/Couldn't load that saved search/),
+    ).not.toBeInTheDocument();
   });
 
   it("holds the page's own skeleton while the views load", () => {
@@ -360,7 +415,7 @@ describe("ProjectLogViewPage", () => {
     ).toBeInTheDocument();
 
     // The trash button deleted the view: it leaves the list before the page
-    // navigates away, and the page must not flash "View not found".
+    // navigates away, and the page must not flash its no-view fallback.
     act(() => leaving.report!("svs-app"));
     savedSearches.views = savedSearches.views.filter((v) => v.id !== "svs-app");
     rerender(
@@ -371,7 +426,9 @@ describe("ProjectLogViewPage", () => {
         onSearchChange={() => undefined}
       />,
     );
-    expect(screen.queryByText("View not found")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Couldn't load that saved search/),
+    ).not.toBeInTheDocument();
     expect(
       container.querySelector('[data-route-skeleton="project-log-view"]'),
     ).not.toBeNull();

@@ -325,7 +325,8 @@ const esMetrics: Record<string, TranslationEntry> = {
       "Badge on a Free service's Application Metrics banner: the metrics need a paid compute plan (Render's PAID badge, w4/m728)",
   },
   "metrics.freeKeyValueNoDisk": {
-    message: "Las instancias gratuitas de Key Value no persisten datos en disco",
+    message:
+      "Las instancias gratuitas de Key Value no persisten datos en disco",
     description:
       "Empty-chart message in place of Disk Activity for an in-memory Free Key Value instance (Render's words, w5/m855)",
   },
@@ -729,6 +730,12 @@ const esMetrics: Record<string, TranslationEntry> = {
     description:
       "A project's Service Metrics view type: New View's menu, a new view's name and its page title (w3/m508)",
   },
+  "metrics.missingViewToast": {
+    message:
+      "No se pudo cargar esa búsqueda guardada. Se muestran los filtros predeterminados.",
+    description:
+      "Info toast on a Service Metrics page whose savedSearchId names no view it could load: the page opens on the default filters (Render's words, w2/086)",
+  },
   "metrics.groupByResource": {
     message: "Recurso",
     description:
@@ -888,8 +895,7 @@ const esMetrics: Record<string, TranslationEntry> = {
   },
   "metrics.instanceIdCopyFailed": {
     message: "No se pudo copiar el ID de la instancia",
-    description:
-      "Toast when the clipboard refused Copy instance ID (w4/717)",
+    description: "Toast when the clipboard refused Copy instance ID (w4/717)",
   },
 };
 

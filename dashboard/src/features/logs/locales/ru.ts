@@ -444,30 +444,15 @@ const ruLogs: Record<string, TranslationEntry> = {
     description:
       "Project log view state body: no line in the range from any of its resources (w3/m505)",
   },
-  "logs.viewNotFoundTitle": {
-    message: "Представление не найдено",
+  "logs.missingViewWarning": {
+    message: "Не удалось загрузить сохранённый поиск. Показаны все логи.",
     description:
-      "Project observability page whose savedSearchId names no view of this project (w3/m505)",
+      "Inline warning over a project log view page whose savedSearchId names no view it could load: the page shows all of the project's logs (Render's words, w2/086)",
   },
-  "logs.viewNotFoundBody": {
-    message:
-      "В этом проекте нет представления по этой ссылке. Возможно, оно было удалено.",
-    description: "Body of the view-not-found state (w3/m505)",
-  },
-  "logs.viewOpen": {
-    message: "Открыть {name}",
+  "logs.projectNoResources": {
+    message: "В этом проекте пока нет ресурсов с логами.",
     description:
-      "Link from the view-not-found state to the project's default view of the same type; name is the view's name",
-  },
-  "logs.viewLoadErrorTitle": {
-    message: "Не удалось загрузить это представление",
-    description:
-      "Project observability page whose saved searches could not be read (w3/m505)",
-  },
-  "logs.viewLoadErrorBody": {
-    message:
-      "Не удалось прочитать представления проекта. Перезагрузите страницу, чтобы повторить попытку.",
-    description: "Body of the view load failure (w3/m505)",
+      "A project log view page when the project has no resources: Render's one sentence in place of the page (w2/086)",
   },
   "logs.newView": {
     message: "Новое представление",
@@ -511,9 +496,9 @@ const ruLogs: Record<string, TranslationEntry> = {
       "Toast after an observability view was deleted; name is the view's name",
   },
   "logs.deleteViewFailed": {
-    message: "Не удалось удалить представление",
+    message: "При удалении этого представления что-то пошло не так.",
     description:
-      "Toast when deleting an observability view failed without a server reason",
+      "Inline error in the delete-view confirmation when deleting failed without a server reason (Render's words, w2/086)",
   },
   "logs.viewDuplicated": {
     message: "{name} создано",
@@ -623,9 +608,9 @@ const ruLogs: Record<string, TranslationEntry> = {
     description: "Filter operator CONTAINS, Text Search's only operator",
   },
   "logs.viewValuesPlaceholder": {
-    message: "Выберите значения",
+    message: "Выбрать…",
     description:
-      "Placeholder of a filter row's Values picker with nothing chosen",
+      "Placeholder of a filter row's value picker with nothing chosen (Render's Select…, w2/086)",
   },
   "logs.viewNoResources": {
     message: "В этом проекте нет ресурсов",

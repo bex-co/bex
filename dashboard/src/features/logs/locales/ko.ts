@@ -397,30 +397,15 @@ const koLogs: Record<string, TranslationEntry> = {
     description:
       "Project log view state body: no line in the range from any of its resources (w3/m505)",
   },
-  "logs.viewNotFoundTitle": {
-    message: "보기를 찾을 수 없습니다",
+  "logs.missingViewWarning": {
+    message: "저장된 검색을 불러올 수 없습니다. 모든 로그를 표시합니다.",
     description:
-      "Project observability page whose savedSearchId names no view of this project (w3/m505)",
+      "Inline warning over a project log view page whose savedSearchId names no view it could load: the page shows all of the project's logs (Render's words, w2/086)",
   },
-  "logs.viewNotFoundBody": {
-    message:
-      "이 프로젝트에는 이 링크에 해당하는 보기가 없습니다. 삭제되었을 수 있습니다.",
-    description: "Body of the view-not-found state (w3/m505)",
-  },
-  "logs.viewOpen": {
-    message: "{name} 열기",
+  "logs.projectNoResources": {
+    message: "이 프로젝트에는 아직 로그가 있는 리소스가 없습니다.",
     description:
-      "Link from the view-not-found state to the project's default view of the same type; name is the view's name",
-  },
-  "logs.viewLoadErrorTitle": {
-    message: "이 보기를 불러올 수 없습니다",
-    description:
-      "Project observability page whose saved searches could not be read (w3/m505)",
-  },
-  "logs.viewLoadErrorBody": {
-    message:
-      "프로젝트의 보기를 읽지 못했습니다. 페이지를 새로고침하여 다시 시도하세요.",
-    description: "Body of the view load failure (w3/m505)",
+      "A project log view page when the project has no resources: Render's one sentence in place of the page (w2/086)",
   },
   "logs.newView": {
     message: "새 보기",
@@ -464,9 +449,9 @@ const koLogs: Record<string, TranslationEntry> = {
       "Toast after an observability view was deleted; name is the view's name",
   },
   "logs.deleteViewFailed": {
-    message: "보기를 삭제할 수 없습니다",
+    message: "이 보기를 삭제하는 중 문제가 발생했습니다.",
     description:
-      "Toast when deleting an observability view failed without a server reason",
+      "Inline error in the delete-view confirmation when deleting failed without a server reason (Render's words, w2/086)",
   },
   "logs.viewDuplicated": {
     message: "{name}을(를) 만들었습니다",
@@ -576,9 +561,9 @@ const koLogs: Record<string, TranslationEntry> = {
     description: "Filter operator CONTAINS, Text Search's only operator",
   },
   "logs.viewValuesPlaceholder": {
-    message: "값 선택",
+    message: "선택…",
     description:
-      "Placeholder of a filter row's Values picker with nothing chosen",
+      "Placeholder of a filter row's value picker with nothing chosen (Render's Select…, w2/086)",
   },
   "logs.viewNoResources": {
     message: "이 프로젝트에 리소스가 없습니다",

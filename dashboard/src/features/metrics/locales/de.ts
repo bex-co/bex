@@ -694,6 +694,12 @@ const deMetrics: Record<string, TranslationEntry> = {
     description:
       "A project's Service Metrics view type: New View's menu, a new view's name and its page title (w3/m508)",
   },
+  "metrics.missingViewToast": {
+    message:
+      "Die gespeicherte Suche konnte nicht geladen werden. Die Standardfilter werden angezeigt.",
+    description:
+      "Info toast on a Service Metrics page whose savedSearchId names no view it could load: the page opens on the default filters (Render's words, w2/086)",
+  },
   "metrics.groupByResource": {
     message: "Ressource",
     description:
@@ -853,8 +859,7 @@ const deMetrics: Record<string, TranslationEntry> = {
   },
   "metrics.instanceIdCopyFailed": {
     message: "Instanz-ID konnte nicht kopiert werden",
-    description:
-      "Toast when the clipboard refused Copy instance ID (w4/717)",
+    description: "Toast when the clipboard refused Copy instance ID (w4/717)",
   },
 };
 

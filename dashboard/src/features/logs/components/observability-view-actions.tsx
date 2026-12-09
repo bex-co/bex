@@ -16,10 +16,11 @@ import { ViewActionButtons } from "./observability-view-header";
  * the defaults too: **Edit view** opens the modal, **Duplicate** copies the
  * view and opens the copy, and the trash button deletes the view after a
  * typed confirmation and lands on the project's first remaining view, or its
- * overview when none is left. A member who may not edit the project sees
- * them disabled with the reason (docs/ADR018/surface-pins-and-corrections.md, Role-aware
- * dashboard controls);
- * bex-api refuses them too.
+ * overview when none is left. A delete that fails says why inside the
+ * confirmation, which stays open, as Render's does (w2/086). A member who
+ * may not edit the project sees them disabled with the reason
+ * (docs/ADR018/surface-pins-and-corrections.md, Role-aware dashboard
+ * controls); bex-api refuses them too.
  */
 export function ObservabilityViewActions({
   projectId,
@@ -33,7 +34,7 @@ export function ObservabilityViewActions({
   region?: string;
   view: SavedSearch;
   /** The view is deleted and about to leave the list: the page holds its
-   *  pending state until the next view opens, not "View not found". */
+   *  pending state until the next view opens, not the page with no view. */
   onLeaving: (id: string | null) => void;
 }) {
   const { t } = useTranslations();
@@ -43,6 +44,7 @@ export function ObservabilityViewActions({
   const openView = useOpenView(projectId);
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   async function duplicateView() {
     try {
@@ -55,11 +57,12 @@ export function ObservabilityViewActions({
   }
 
   async function deleteView() {
+    setDeleteError(null);
     let left: SavedSearch[];
     try {
       left = await remove(view.id, () => onLeaving(view.id));
     } catch (err) {
-      toast.error(mutationErrorMessage(err, t("logs.deleteViewFailed")));
+      setDeleteError(mutationErrorMessage(err, t("logs.deleteViewFailed")));
       return;
     }
     toast.success(t("logs.viewDeleted", { name: view.name }));
@@ -87,7 +90,10 @@ export function ObservabilityViewActions({
       />
       <ConfirmDialog
         open={confirming}
-        onOpenChange={setConfirming}
+        onOpenChange={(open) => {
+          setConfirming(open);
+          if (!open) setDeleteError(null);
+        }}
         title={t("logs.deleteViewTitle", { name: view.name })}
         description={t("logs.deleteViewBody")}
         phrase={`sudo delete view ${view.name}`}
@@ -104,7 +110,13 @@ export function ObservabilityViewActions({
         pending={busy === "delete"}
         closeOnConfirm={false}
         onConfirm={() => void deleteView()}
-      />
+      >
+        {deleteError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {deleteError}
+          </p>
+        ) : null}
+      </ConfirmDialog>
     </>
   );
 }

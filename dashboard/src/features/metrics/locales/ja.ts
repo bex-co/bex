@@ -652,6 +652,12 @@ const jaMetrics: Record<string, TranslationEntry> = {
     description:
       "A project's Service Metrics view type: New View's menu, a new view's name and its page title (w3/m508)",
   },
+  "metrics.missingViewToast": {
+    message:
+      "その保存済み検索を読み込めませんでした。デフォルトのフィルターを表示しています。",
+    description:
+      "Info toast on a Service Metrics page whose savedSearchId names no view it could load: the page opens on the default filters (Render's words, w2/086)",
+  },
   "metrics.groupByResource": {
     message: "リソース",
     description:
@@ -811,8 +817,7 @@ const jaMetrics: Record<string, TranslationEntry> = {
   },
   "metrics.instanceIdCopyFailed": {
     message: "インスタンス ID をコピーできませんでした",
-    description:
-      "Toast when the clipboard refused Copy instance ID (w4/717)",
+    description: "Toast when the clipboard refused Copy instance ID (w4/717)",
   },
 };
 

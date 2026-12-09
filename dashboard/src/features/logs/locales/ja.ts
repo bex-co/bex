@@ -397,30 +397,16 @@ const jaLogs: Record<string, TranslationEntry> = {
     description:
       "Project log view state body: no line in the range from any of its resources (w3/m505)",
   },
-  "logs.viewNotFoundTitle": {
-    message: "ビューが見つかりません",
-    description:
-      "Project observability page whose savedSearchId names no view of this project (w3/m505)",
-  },
-  "logs.viewNotFoundBody": {
+  "logs.missingViewWarning": {
     message:
-      "このプロジェクトには、このリンクのビューがありません。削除された可能性があります。",
-    description: "Body of the view-not-found state (w3/m505)",
-  },
-  "logs.viewOpen": {
-    message: "{name} を開く",
+      "その保存済み検索を読み込めませんでした。すべてのログを表示しています。",
     description:
-      "Link from the view-not-found state to the project's default view of the same type; name is the view's name",
+      "Inline warning over a project log view page whose savedSearchId names no view it could load: the page shows all of the project's logs (Render's words, w2/086)",
   },
-  "logs.viewLoadErrorTitle": {
-    message: "このビューを読み込めませんでした",
+  "logs.projectNoResources": {
+    message: "このプロジェクトにはまだログのあるリソースがありません。",
     description:
-      "Project observability page whose saved searches could not be read (w3/m505)",
-  },
-  "logs.viewLoadErrorBody": {
-    message:
-      "プロジェクトのビューを読み取れませんでした。ページを再読み込みしてもう一度お試しください。",
-    description: "Body of the view load failure (w3/m505)",
+      "A project log view page when the project has no resources: Render's one sentence in place of the page (w2/086)",
   },
   "logs.newView": {
     message: "新しいビュー",
@@ -464,9 +450,9 @@ const jaLogs: Record<string, TranslationEntry> = {
       "Toast after an observability view was deleted; name is the view's name",
   },
   "logs.deleteViewFailed": {
-    message: "ビューを削除できませんでした",
+    message: "このビューの削除中に問題が発生しました。",
     description:
-      "Toast when deleting an observability view failed without a server reason",
+      "Inline error in the delete-view confirmation when deleting failed without a server reason (Render's words, w2/086)",
   },
   "logs.viewDuplicated": {
     message: "{name} を作成しました",
@@ -578,9 +564,9 @@ const jaLogs: Record<string, TranslationEntry> = {
     description: "Filter operator CONTAINS, Text Search's only operator",
   },
   "logs.viewValuesPlaceholder": {
-    message: "値を選択",
+    message: "選択…",
     description:
-      "Placeholder of a filter row's Values picker with nothing chosen",
+      "Placeholder of a filter row's value picker with nothing chosen (Render's Select…, w2/086)",
   },
   "logs.viewNoResources": {
     message: "このプロジェクトにリソースはありません",

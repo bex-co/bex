@@ -217,7 +217,7 @@ Develop against `.pm/w2/dev-2/`, this worker's own isolated stack on the shared 
 
 ## Inbox
 
-- [ ] [086 — A link to a missing project view falls back as on Render](086.md) ← from `/pm-brainstorm one aspect of render parity for w2`, 2026-12-07 (item 4; Render parity applies)
+- [x] [086 — A link to a missing project view falls back as on Render](done/086.md) — **DONE 2026-12-08**: a missing, mistyped or unreadable view opens the whole project, the log pages under Render's inline warning and Service Metrics with its info toast. A project with no resources gets Render's sentence on its log views. A failed delete says why inside its confirmation. Value pickers read `Select…`. All of it in eight locales ← from `/pm-brainstorm one aspect of render parity for w2`, 2026-12-07 (item 4; Render parity applies)
 - [ ] [087 — GraphQL refusals carry Render's `extensions.errorCode`](087.md) ← found by w2/m852's Render parity task, 2026-12-08 (Render parity applies)
 - [ ] [088 — Saved views write Render's Resource Type values](088.md) ← found by w2/m852's Render parity task, 2026-12-08 (Render parity applies)
 - [ ] [089 — Metrics line charts name their series as Render's do](089.md) ← found by w2/m853's Render parity task, 2026-12-08 (Render parity applies)

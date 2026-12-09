@@ -429,30 +429,16 @@ const esLogs: Record<string, TranslationEntry> = {
     description:
       "Project log view state body: no line in the range from any of its resources (w3/m505)",
   },
-  "logs.viewNotFoundTitle": {
-    message: "Vista no encontrada",
-    description:
-      "Project observability page whose savedSearchId names no view of this project (w3/m505)",
-  },
-  "logs.viewNotFoundBody": {
+  "logs.missingViewWarning": {
     message:
-      "Este proyecto no tiene ninguna vista en este enlace. Puede que se haya eliminado.",
-    description: "Body of the view-not-found state (w3/m505)",
-  },
-  "logs.viewOpen": {
-    message: "Abrir {name}",
+      "No se pudo cargar esa búsqueda guardada. Se muestran todos los logs.",
     description:
-      "Link from the view-not-found state to the project's default view of the same type; name is the view's name",
+      "Inline warning over a project log view page whose savedSearchId names no view it could load: the page shows all of the project's logs (Render's words, w2/086)",
   },
-  "logs.viewLoadErrorTitle": {
-    message: "No se pudo cargar esta vista",
+  "logs.projectNoResources": {
+    message: "Este proyecto aún no tiene recursos con logs.",
     description:
-      "Project observability page whose saved searches could not be read (w3/m505)",
-  },
-  "logs.viewLoadErrorBody": {
-    message:
-      "No se pudieron leer las vistas del proyecto. Recarga la página para volver a intentarlo.",
-    description: "Body of the view load failure (w3/m505)",
+      "A project log view page when the project has no resources: Render's one sentence in place of the page (w2/086)",
   },
   "logs.newView": {
     message: "Nueva vista",
@@ -496,9 +482,9 @@ const esLogs: Record<string, TranslationEntry> = {
       "Toast after an observability view was deleted; name is the view's name",
   },
   "logs.deleteViewFailed": {
-    message: "No se pudo eliminar la vista",
+    message: "Algo salió mal al eliminar esta vista.",
     description:
-      "Toast when deleting an observability view failed without a server reason",
+      "Inline error in the delete-view confirmation when deleting failed without a server reason (Render's words, w2/086)",
   },
   "logs.viewDuplicated": {
     message: "Se creó {name}",
@@ -609,9 +595,9 @@ const esLogs: Record<string, TranslationEntry> = {
     description: "Filter operator CONTAINS, Text Search's only operator",
   },
   "logs.viewValuesPlaceholder": {
-    message: "Selecciona valores",
+    message: "Seleccionar…",
     description:
-      "Placeholder of a filter row's Values picker with nothing chosen",
+      "Placeholder of a filter row's value picker with nothing chosen (Render's Select…, w2/086)",
   },
   "logs.viewNoResources": {
     message: "No hay recursos en este proyecto",

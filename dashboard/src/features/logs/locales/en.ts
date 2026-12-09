@@ -412,29 +412,15 @@ const enLogs: Record<string, TranslationEntry> = {
     description:
       "Project log view state body: no line in the range from any of its resources (w3/m505)",
   },
-  "logs.viewNotFoundTitle": {
-    message: "View not found",
+  "logs.missingViewWarning": {
+    message: "Couldn't load that saved search. Showing all logs.",
     description:
-      "Project observability page whose savedSearchId names no view of this project (w3/m505)",
+      "Inline warning over a project log view page whose savedSearchId names no view it could load: the page shows all of the project's logs (Render's words, w2/086)",
   },
-  "logs.viewNotFoundBody": {
-    message: "This project has no view at this link. It may have been deleted.",
-    description: "Body of the view-not-found state (w3/m505)",
-  },
-  "logs.viewOpen": {
-    message: "Open {name}",
+  "logs.projectNoResources": {
+    message: "This project has no resources with logs yet.",
     description:
-      "Link from the view-not-found state to the project's default view of the same type; name is the view's name",
-  },
-  "logs.viewLoadErrorTitle": {
-    message: "Couldn't load this view",
-    description:
-      "Project observability page whose saved searches could not be read (w3/m505)",
-  },
-  "logs.viewLoadErrorBody": {
-    message:
-      "The project's views could not be read. Reload the page to try again.",
-    description: "Body of the view load failure (w3/m505)",
+      "A project log view page when the project has no resources: Render's one sentence in place of the page (w2/086)",
   },
   "logs.newView": {
     message: "New View",
@@ -478,9 +464,9 @@ const enLogs: Record<string, TranslationEntry> = {
       "Toast after an observability view was deleted; name is the view's name",
   },
   "logs.deleteViewFailed": {
-    message: "Couldn't delete the view",
+    message: "Something went wrong deleting this view.",
     description:
-      "Toast when deleting an observability view failed without a server reason",
+      "Inline error in the delete-view confirmation when deleting failed without a server reason (Render's words, w2/086)",
   },
   "logs.viewDuplicated": {
     message: "Created {name}",
@@ -590,9 +576,9 @@ const enLogs: Record<string, TranslationEntry> = {
     description: "Filter operator CONTAINS, Text Search's only operator",
   },
   "logs.viewValuesPlaceholder": {
-    message: "Select values",
+    message: "Select…",
     description:
-      "Placeholder of a filter row's Values picker with nothing chosen",
+      "Placeholder of a filter row's value picker with nothing chosen (Render's Select…, w2/086)",
   },
   "logs.viewNoResources": {
     message: "No resources in this project",

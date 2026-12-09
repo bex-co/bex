@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { ObservabilityViewActions } from "../observability-view-actions";
 import type { SavedSearch } from "@/features/projects/hooks/use-saved-searches";
 import { SavedSearchType } from "@/graphql/definitions";
@@ -10,7 +11,9 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 // A view's header buttons (w3/m507): Edit view, Duplicate and the trash
 // button, on every view, the defaults too. Duplicate opens the copy; Delete
 // confirms with Render's sudo phrase and lands on the first remaining
-// view, or the overview. A member who may not edit sees them disabled.
+// view, or the overview; a failed delete says why inside the confirmation, in
+// Render's words when the server gave none (w2/086). A member who may not
+// edit sees them disabled.
 
 const mutations = {
   create: vi.fn(),
@@ -144,6 +147,49 @@ describe("ObservabilityViewActions", () => {
     );
     await waitFor(() => expect(opened).toEqual([null]));
   });
+
+  it.each([
+    [
+      "in Render's words when bex-api gave no reason",
+      new Error("Failed to fetch"),
+      "Something went wrong deleting this view.",
+    ],
+    [
+      "with bex-api's reason when it gave one",
+      new CombinedGraphQLErrors({
+        errors: [{ message: "conflict: the view is being edited" }],
+      }),
+      "The view is being edited",
+    ],
+  ])(
+    "keeps the confirmation open when the delete fails, and says why %s",
+    async (_, failure, said) => {
+      const user = userEvent.setup();
+      mutations.remove.mockRejectedValueOnce(failure);
+      const { onLeaving } = renderActions();
+      await user.click(screen.getByRole("button", { name: "Delete view" }));
+      const confirm = screen.getByRole("alertdialog");
+      await user.type(
+        within(confirm).getByRole("textbox"),
+        "sudo delete view Application Logs",
+      );
+      await user.click(
+        within(confirm).getByRole("button", { name: "Delete view" }),
+      );
+
+      expect(await within(confirm).findByRole("alert")).toHaveTextContent(said);
+      expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+      expect(opened).toEqual([]);
+      expect(onLeaving).not.toHaveBeenCalled();
+
+      // Closing clears it: the next try starts clean.
+      await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+      await user.click(screen.getByRole("button", { name: "Delete view" }));
+      expect(
+        within(screen.getByRole("alertdialog")).queryByRole("alert"),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("disables every button with the role's reason for a member who may not edit", async () => {
     const user = userEvent.setup();

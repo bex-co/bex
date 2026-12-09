@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
+import { toast } from "sonner";
 import { ProjectMetricsViewPage } from "../project-metrics-view-page";
 import type { ProjectMetricsViewProps } from "../project-metrics-view";
 import type { SavedSearch } from "@/features/projects/hooks/use-saved-searches";
@@ -15,7 +16,8 @@ import {
 
 // A project's Service Metrics view page (w3/m508): a METRICS saved search by
 // its URL id, its filter document what the page opens on (w2/m854), and a
-// not-found state that links the project's own.
+// link naming no view it can load opening the default filters with Render's
+// info toast (w2/086).
 
 const savedSearches: { views: SavedSearch[]; loading: boolean } = {
   views: [],
@@ -38,6 +40,9 @@ vi.mock("@/features/logs/components/observability-view-actions", () => ({
     <span>actions for {view.name}</span>
   ),
 }));
+vi.mock("sonner", () => ({
+  toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() },
+}));
 const viewProps: ProjectMetricsViewProps[] = [];
 // How many times the page mounted its body: it opens a view's choices once
 // per mount.
@@ -54,26 +59,6 @@ vi.mock("../project-metrics-view", () => ({
     );
   },
 }));
-vi.mock("@tanstack/react-router", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  Link: ({
-    to,
-    params,
-    search,
-    children,
-  }: {
-    to: string;
-    params: Record<string, string>;
-    search: Record<string, string>;
-    children: ReactNode;
-  }) => (
-    <a
-      href={`${to.replace(/\$(\w+)/g, (_, key: string) => params[key])}?savedSearchId=${search.savedSearchId}`}
-    >
-      {children}
-    </a>
-  ),
-}));
 
 const view = (
   id: string,
@@ -88,6 +73,7 @@ const STAGING = {
 };
 
 beforeEach(() => {
+  vi.mocked(toast.info).mockClear();
   viewProps.length = 0;
   mounts.count = 0;
   useSavedSearches.mockClear();
@@ -193,22 +179,77 @@ describe("ProjectMetricsViewPage", () => {
     });
   });
 
-  it("says a log view's id is not a metrics view, and links the project's own", () => {
+  it.each([
+    ["an id the project does not have", "svs-gone"],
+    ["a log view's id", "svs-app"],
+  ])(
+    "opens %s on the default filters with Render's info toast",
+    (_, savedSearchId) => {
+      render(
+        <ProjectMetricsViewPage
+          projectId="prj-observed"
+          search={{ savedSearchId }}
+          onSearchChange={() => undefined}
+        />,
+      );
+      expect(toast.info).toHaveBeenCalledTimes(1);
+      expect(toast.info).toHaveBeenCalledWith(
+        "Couldn't load that saved search. Showing default filters.",
+        { id: `missing-view:${savedSearchId}` },
+      );
+      // Headed by the type's name, with no view to edit, copy or delete.
+      expect(
+        screen.getByRole("heading", { name: "Service Metrics" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/^actions for/)).not.toBeInTheDocument();
+      expect(viewProps.at(-1)!.scope).toEqual({
+        project: "prj-observed",
+        filterDocument: { filters: [], version: 1 },
+        region: "oregon",
+      });
+    },
+  );
+
+  it("toasts once however often the page renders again", () => {
+    const page = () => (
+      <ProjectMetricsViewPage
+        projectId="prj-observed"
+        search={{ savedSearchId: "svs-gone" }}
+        onSearchChange={() => undefined}
+      />
+    );
+    const { rerender } = render(page());
+    rerender(page());
+    expect(toast.info).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the default filters with no toast when the URL names no view", () => {
+    savedSearches.views = [];
     render(
       <ProjectMetricsViewPage
         projectId="prj-observed"
-        search={{ savedSearchId: "svs-app" }}
+        search={{}}
         onSearchChange={() => undefined}
       />,
     );
-    expect(screen.getByText("View not found")).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: "Open Staging metrics" }),
-    ).toHaveAttribute(
-      "href",
-      "/project/prj-observed/observability/metrics?savedSearchId=svs-met",
+    expect(toast.info).not.toHaveBeenCalled();
+    expect(viewProps.at(-1)!.scope.filterDocument).toEqual({
+      filters: [],
+      version: 1,
+    });
+  });
+
+  it("leaves a project with no resources to the charts' own empty state", () => {
+    projectRegions.regions = [];
+    render(
+      <ProjectMetricsViewPage
+        projectId="prj-observed"
+        search={{ savedSearchId: "svs-met" }}
+        onSearchChange={() => undefined}
+      />,
     );
-    expect(viewProps).toHaveLength(0);
+    expect(screen.getByText("charts")).toBeInTheDocument();
+    expect(toast.info).not.toHaveBeenCalled();
   });
 
   it("holds its own skeleton while the views load", () => {

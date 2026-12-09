@@ -600,6 +600,23 @@ describe("EditViewDialog", () => {
     expect(mutations.create).not.toHaveBeenCalled();
   });
 
+  it("reads Render's Select… in an empty value picker, of one value or many (w2/086)", async () => {
+    const user = userEvent.setup();
+    const { dialog } = open({ kind: "edit", view: view() });
+    // The first row is Environment, which takes one value.
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add filter" }),
+    );
+    expect(
+      within(dialog).getByRole("combobox", { name: "Values for Environment" }),
+    ).toHaveTextContent("Select…");
+    // Instance takes many.
+    await user.click(
+      within(dialog).getByRole("button", { name: "Remove Environment filter" }),
+    );
+    expect(await instanceRow(user, dialog)).toHaveTextContent("Select…");
+  });
+
   it("asks for a value before saving a row without one", async () => {
     const user = userEvent.setup();
     const { dialog } = open({ kind: "edit", view: view() });
