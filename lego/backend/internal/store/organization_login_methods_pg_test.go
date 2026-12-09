@@ -93,6 +93,9 @@ func TestOrganizationAllowedLoginMethodsMigrationKeepsEveryOrgsRequirement(t *te
 			}
 			got[id] = methods
 		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
 		return got
 	}
 	for id, methods := range read() {
@@ -126,32 +129,45 @@ func TestOrganizationAllowedLoginMethodsMigrationKeepsEveryOrgsRequirement(t *te
 		t.Fatalf("the audit columns: %v", err)
 	}
 
-	// Down: the flag is on for any set with Google in it (never less than the
-	// set enforced), and the set is gone.
+	// Cover all four sets, including changes since the original backfill.
 	if err := exec(`UPDATE organizations SET allowed_login_methods = '{pwd}' WHERE id = 'org-none';
-		UPDATE organizations SET allowed_login_methods = '{google,pwd}' WHERE id = 'org-2fa'`); err != nil {
+		UPDATE organizations SET allowed_login_methods = '{google,pwd}' WHERE id = 'org-2fa';
+		UPDATE organizations SET allowed_login_methods = '{}' WHERE id = 'org-both'`); err != nil {
+		t.Fatal(err)
+	}
+	methodsBeforeDrop := read()
+	migration("0386_drop_organization_require_google_login.up.sql")
+	var oldColumnExists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'organizations' AND column_name = 'require_google_login')`).Scan(&oldColumnExists); err != nil || oldColumnExists {
+		t.Fatalf("require_google_login exists after 0386 up = %v, err = %v", oldColumnExists, err)
+	}
+	methodsAfterDrop := read()
+	for id, before := range methodsBeforeDrop {
+		after, exists := methodsAfterDrop[id]
+		if !exists || !slices.Equal(before, after) {
+			t.Errorf("%s allows %v after 0386 up, want %v", id, after, before)
+		}
+	}
+
+	assertLegacyFlags := func(stage string) {
+		t.Helper()
+		wantFlags := map[string]bool{"org-google": true, "org-none": false, "org-2fa": true, "org-both": false}
+		for id, wantFlag := range wantFlags {
+			var flag bool
+			err := tx.QueryRow(ctx, `SELECT require_google_login FROM organizations WHERE id = $1`, id).Scan(&flag)
+			if err != nil || flag != wantFlag {
+				t.Errorf("%s require_google_login after %s = %v, err = %v, want %v", id, stage, flag, err, wantFlag)
+			}
+		}
+	}
+	migration("0386_drop_organization_require_google_login.down.sql")
+	assertLegacyFlags("0386 down")
+	if err := exec(`UPDATE organizations SET require_google_login = NOT require_google_login`); err != nil {
 		t.Fatal(err)
 	}
 	migration("0373_organization_allowed_login_methods.down.sql")
-	rows, err := tx.Query(ctx, `SELECT id, require_google_login FROM organizations ORDER BY id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gotFlags := map[string]bool{}
-	for rows.Next() {
-		var id string
-		var flag bool
-		if err := rows.Scan(&id, &flag); err != nil {
-			t.Fatal(err)
-		}
-		gotFlags[id] = flag
-	}
-	wantFlags := map[string]bool{"org-google": true, "org-none": false, "org-2fa": true, "org-both": true}
-	for id, flag := range wantFlags {
-		if gotFlags[id] != flag {
-			t.Errorf("%s require_google_login after down = %v, want %v", id, gotFlags[id], flag)
-		}
-	}
+	assertLegacyFlags("0373 down")
 	var columns int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns
 		WHERE table_schema = 'migration_0373_login_methods' AND column_name IN ('allowed_login_methods', 'login_methods_from', 'login_methods_to')`).Scan(&columns); err != nil || columns != 0 {
@@ -159,12 +175,9 @@ func TestOrganizationAllowedLoginMethodsMigrationKeepsEveryOrgsRequirement(t *te
 	}
 }
 
-// w1/m792: each valid set is written and read back through every read the
-// gate and the org pages use; writing the set the org already allows changes
-// nothing; no write touches the old require_google_login column, so the
-// migration that drops it cannot fail a save on a replica still serving
-// (w1/258); and only Google alone counts for the email and Google-unlink
-// guard.
+// w1/m792 and w1/258: read and write each valid set on the fully migrated
+// schema. Writing the current set is a no-op, and only Google alone counts
+// for the email and Google-unlink guard.
 func TestPGOrganizationLoginMethods(t *testing.T) {
 	ctx := context.Background()
 	st, pool := webhookPGStore(t, ctx)
@@ -205,10 +218,6 @@ func TestPGOrganizationLoginMethods(t *testing.T) {
 		}
 		if r, err := st.OrganizationLoginRequirements(ctx, org.ID); err != nil || r.Organization.LoginMethods != methods {
 			t.Fatalf("OrganizationLoginRequirements after %v = (%+v, %v)", methods.Strings(), r, err)
-		}
-		var oldFlag bool
-		if err := pool.QueryRow(ctx, `SELECT require_google_login FROM organizations WHERE id = $1`, org.ID).Scan(&oldFlag); err != nil || oldFlag {
-			t.Fatalf("require_google_login after %v = (%v, %v), want it never written", methods.Strings(), oldFlag, err)
 		}
 		names, err := st.GoogleLoginWorkspaces(ctx, owner)
 		if err != nil || (len(names) == 1) != methods.GoogleOnly() {
