@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { render } from "@testing-library/react";
+import { MockedProvider } from "@apollo/client/testing/react";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -9,6 +10,7 @@ import {
   createRouter,
   type RouteComponent,
 } from "@tanstack/react-router";
+import { AccountTwoFactorRequirementsDocument } from "@/graphql/definitions";
 
 // w3/m707: Render links three sections bex's pages name otherwise —
 // `/settings#account-security`, `/billing#free-usage` and
@@ -161,7 +163,26 @@ async function open(path: string, hash: string) {
     history: createMemoryHistory({ initialEntries: [`${path}#${hash}`] }),
   });
   await router.load();
-  render(<RouterProvider router={router} />);
+  render(
+    <MockedProvider
+      mocks={[
+        {
+          request: { query: AccountTwoFactorRequirementsDocument },
+          result: {
+            data: {
+              accountTwoFactorRequirements: {
+                __typename: "AccountTwoFactorRequirements",
+                enrolled: false,
+                requiredBy: [],
+              },
+            },
+          },
+        },
+      ]}
+    >
+      <RouterProvider router={router} />
+    </MockedProvider>,
+  );
   return router;
 }
 
