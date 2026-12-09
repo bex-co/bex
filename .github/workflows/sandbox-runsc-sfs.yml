@@ -3,7 +3,7 @@ name: sandbox runsc (shared filesystems)
 # w6/m888 (ADR104 § Shared filesystems): sandboxes that mount one shared
 # filesystem must see each other's files, exclude each other with flock(2) and
 # fcntl(2) locks as Render documents ("file locks coordinate access across
-# sandboxes"), hit EDQUOT at the quota, and leave the data behind them. Stock
+# sandboxes"), hit ENOSPC at the quota, and leave the data behind them. Stock
 # gVisor keeps file locks inside one sandbox, so this needs bex's runsc
 # (release-20260622.0-bex.4 on). This runs two sandboxes under the exact runsc
 # the sandbox pool installs (URL + pinned digests from sandbox-pool.yaml) over
@@ -14,10 +14,20 @@ name: sandbox runsc (shared filesystems)
 # the pool rolls onto it. A manual run can try a candidate runsc before it is
 # pinned. The pool's runsc is x86_64 only, hence ubuntu-latest.
 # Run locally on Linux x86_64 with: bash scripts/sandbox-runsc-sfs-check.sh
-# Manual only until the pool pins release-20260622.0-bex.4 (w6/m888 t002): the
-# pool's bex.3 fails the lock checks by design. The pin's commit adds the
-# pull_request and push triggers the PTY and /tmp checks have.
 on:
+  pull_request:
+    paths:
+      - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
+      - "scripts/lib/sandbox-pool-runsc.sh"
+      - "scripts/sandbox-runsc-sfs-check.sh"
+      - ".github/workflows/sandbox-runsc-sfs.yml"
+  push:
+    branches: [main]
+    paths:
+      - "infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
+      - "scripts/lib/sandbox-pool-runsc.sh"
+      - "scripts/sandbox-runsc-sfs-check.sh"
+      - ".github/workflows/sandbox-runsc-sfs.yml"
   workflow_dispatch:
     inputs:
       runsc_url:

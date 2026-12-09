@@ -2,7 +2,7 @@
 # A shared filesystem behaves under the sandbox pool's runsc as Render's does
 # (w6/m888, ADR104 § Shared filesystems): sandboxes that mount one see each
 # other's files, a file lock held in one blocks the others, the 100 GB cap
-# answers EDQUOT, and the data outlives every sandbox.
+# answers ENOSPC, and the data outlives every sandbox.
 #
 # This builds production's path on one Linux host and runs two sandboxes
 # under the runsc the sandbox pool installs, with the pool's own runsc_config
@@ -22,7 +22,8 @@
 #      once released; the same for an fcntl(2) write lock (SQLite's
 #      rollback journal and git use these), and two processes in one sandbox
 #      still exclude each other;
-#   3. a write past the quota fails with EDQUOT ("Disk quota exceeded");
+#   3. a write past the quota fails with ENOSPC ("No space left on device"),
+#      as XFS answers a full project quota;
 #   4. after both sandboxes are deleted the files are on the store, and a new
 #      sandbox reads them.
 # Stock gVisor keeps every file lock inside one sandbox's sentry ("File lock
@@ -246,10 +247,12 @@ run_in b 'python3 /data/fcntl_probe.py try 50' || fail "b cannot take the fcntl 
 if [ "$skip_quota" = 1 ]; then
   echo "==> 3. SKIPPED (--skip-quota): a write past the quota"
 else
-echo "==> 3. a write past the ${quota_mib} MiB quota fails with EDQUOT"
+# XFS answers a full project quota with ENOSPC, as if the directory's own
+# filesystem were full (user and group quotas answer EDQUOT).
+echo "==> 3. a write past the ${quota_mib} MiB quota fails with ENOSPC"
 out="$(run_in a "dd if=/dev/zero of=/data/big bs=1M count=$((quota_mib * 2)) conv=fsync 2>&1; echo status=\$?")"
 echo "$out" | grep -q 'status=0' && fail "a wrote $((quota_mib * 2)) MiB past a ${quota_mib} MiB quota"
-echo "$out" | grep -qi 'quota exceeded' || fail "the write past the quota failed without EDQUOT: $out"
+echo "$out" | grep -qi 'no space left on device' || fail "the write past the quota failed without ENOSPC: $out"
 run_in a 'rm /data/big'
 fi
 
@@ -262,5 +265,5 @@ start c
 [ "$(run_in c 'cat /data/b.txt')" = from-b ] || fail "a new sandbox does not read the files the deleted ones wrote"
 
 via="over NFS"; [ "$no_nfs" = 1 ] && via="(no NFS: --no-nfs)"
-quota="an EDQUOT quota"; [ "$skip_quota" = 1 ] && quota="no quota check (--skip-quota)"
+quota="an ENOSPC quota"; [ "$skip_quota" = 1 ] && quota="no quota check (--skip-quota)"
 echo "PASS: two sandboxes under runsc share $sfs_rel $via with cross-sandbox flock and fcntl locks, $quota, and data that outlives them (overlay2 = $overlay2)"
