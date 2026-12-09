@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createContext, useContext } from "react";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -10,6 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { ROUTE_SKELETON_MANIFEST } from "@/common/lib/route-skeleton-manifest";
 import { mockCapabilities } from "@/test/mocks/capabilities";
+import type { Capabilities } from "@/features/capabilities/hooks/use-capabilities";
 import type { BuildSourcePartiallyLinked } from "@/features/build-sources/types";
 import { CreateBuildSourcePage } from "../create-build-source-page";
 import { CREATE_FIELD_GRID_CLASS } from "@/common/components/create-form";
@@ -32,6 +34,7 @@ const capabilitiesState = vi.hoisted(() => ({
   canCreate: true,
   loaded: true,
 }));
+const CapabilityOverrides = createContext<Partial<Capabilities>>({});
 const projectsState = vi.hoisted(() => ({
   projects: [{ id: "prj-1", name: "Core" }],
 }));
@@ -77,8 +80,8 @@ vi.mock("@/features/build-sources/hooks/use-create-build-source", () => ({
 vi.mock("@/features/capabilities/hooks/use-capabilities", () => ({
   useCapabilities: () =>
     mockCapabilities({
-      canCreate: capabilitiesState.canCreate,
-      loaded: capabilitiesState.loaded,
+      ...capabilitiesState,
+      ...useContext(CapabilityOverrides),
     }),
 }));
 vi.mock("@/features/projects/hooks/use-projects", () => ({
@@ -172,7 +175,19 @@ function renderWizard(ui: React.ReactNode) {
     history: createMemoryHistory({ initialEntries: ["/build-sources/new"] }),
     context: { client: {} as never, session: null },
   });
-  return { ...render(<RouterProvider router={router} />), router };
+  const page = (capabilities: Partial<Capabilities>) => (
+    <CapabilityOverrides.Provider value={capabilities}>
+      <RouterProvider router={router} />
+    </CapabilityOverrides.Provider>
+  );
+  const view = render(page({}));
+  return {
+    ...view,
+    router,
+    setCapabilities(next: Partial<Capabilities>) {
+      view.rerender(page(next));
+    },
+  };
 }
 
 beforeEach(() => {
@@ -399,6 +414,52 @@ describe("CreateBuildSourcePage", () => {
     expect(
       screen.queryByRole("button", { name: "Create Build Source" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps the open draft and holds submit while capabilities refresh", async () => {
+    const user = userEvent.setup();
+    const { setCapabilities, container } = renderWizard(
+      <CreateBuildSourcePage initialProjectId="prj-1" />,
+    );
+    await user.click(await screen.findByRole("tab", { name: /Public Git/i }));
+    await user.type(
+      screen.getByLabelText("Repository URL"),
+      "https://github.com/example/web",
+    );
+    await user.type(screen.getByLabelText(/Build Command/i), "npm run build");
+    const advanced = screen.getByRole("button", { name: /Advanced/i });
+    await user.click(advanced);
+    const name = screen.getByLabelText(/^Name/);
+    await user.click(name);
+    const submit = screen.getByRole("button", { name: "Create Build Source" });
+    expect(submit).toBeEnabled();
+
+    setCapabilities({ canCreate: false, loaded: false });
+
+    expect(screen.getByLabelText(/^Name/)).toBe(name);
+    expect(name).toHaveFocus();
+    expect(advanced).toHaveAttribute("aria-expanded", "true");
+    expect(submit).toBeDisabled();
+    expect(
+      container.querySelector('[data-route-skeleton="build-source-create"]'),
+    ).toBeNull();
+
+    setCapabilities({ canCreate: true, loaded: true });
+    expect(submit).toBeEnabled();
+    expect(name).toHaveFocus();
+    expect(advanced).toHaveAttribute("aria-expanded", "true");
+
+    setCapabilities({ generation: 2, canCreate: false, loaded: false });
+    expect(
+      container.querySelector('[data-route-skeleton="build-source-create"]'),
+    ).not.toBeNull();
+    expect(name).not.toBeInTheDocument();
+
+    setCapabilities({ generation: 2, canCreate: false, loaded: true });
+    expect(
+      screen.getByText(/You need Developer or Admin permissions/),
+    ).toBeInTheDocument();
+    expect(submit).not.toBeInTheDocument();
   });
 
   it("draws the route's frame, never the form or the refusal, while capabilities are still loading", async () => {

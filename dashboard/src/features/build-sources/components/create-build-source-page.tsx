@@ -120,7 +120,31 @@ export function CreateBuildSourcePage({
   const { t } = useTranslations();
   const navigate = useNavigate();
   const { currentWorkspaceId } = useWorkspace();
-  const { canCreate, loaded: capabilitiesLoaded } = useCapabilities();
+  const {
+    canCreate,
+    loaded: capabilitiesLoaded,
+    generation,
+    allows,
+    reasonKey,
+  } = useCapabilities();
+  const [formScope, setFormScope] = useState<{
+    workspaceId: string;
+    generation: number;
+  } | null>(null);
+  // Keep the mounted draft through a refresh in the same access scope.
+  // Eligibility still comes from the current capability check.
+  const hasShownForm =
+    formScope !== null &&
+    formScope.workspaceId === currentWorkspaceId &&
+    formScope.generation === generation;
+  if (canCreate && currentWorkspaceId !== null && !hasShownForm) {
+    setFormScope({ workspaceId: currentWorkspaceId, generation });
+  } else if (
+    formScope &&
+    (!hasShownForm || (!canCreate && capabilitiesLoaded))
+  ) {
+    setFormScope(null);
+  }
   const { projects } = useProjects({ poll: false });
   const { services } = useServices({ poll: false });
   const { groups: envGroups } = useEnvGroups();
@@ -237,13 +261,18 @@ export function CreateBuildSourcePage({
           : { reason: t("common.createBlockedFields") };
 
   async function handleSubmit() {
-    if (!submittable || currentWorkspaceId == null || !envKeys.admits()) {
+    if (
+      !submittable ||
+      currentWorkspaceId === null ||
+      !allows("can_create") ||
+      !envKeys.admits()
+    ) {
       return;
     }
     let branch = form.branch;
     if (branchTarget) {
       const checked = await branchCheck.check();
-      if (checked === null) return;
+      if (checked === null || !allows("can_create")) return;
       // The repository's own spelling is the one saved, as on Render.
       if (checked !== branchTarget.branch) {
         branch = checked;
@@ -274,8 +303,8 @@ export function CreateBuildSourcePage({
     />
   );
 
-  // Fail-closed capability gate: Viewers/Contributors never see the create form.
-  if (!canCreate) {
+  const showForm = canCreate || (hasShownForm && !capabilitiesLoaded);
+  if (!showForm) {
     // The server never has the workspace's capabilities: until they are
     // read, the route's frame, which the form replaces in place (w1/247).
     if (!capabilitiesLoaded) return <CreateBuildSourceRouteSkeleton />;
@@ -317,7 +346,15 @@ export function CreateBuildSourcePage({
             busy={busy || branchCheck.checking}
             cancelLabel={t("common.cancel")}
             onCancel={() => void navigate({ to: "/build-sources" })}
-            blocked={blocked}
+            blocked={
+              canCreate
+                ? blocked
+                : {
+                    reason: t(
+                      reasonKey("can_create") ?? "capabilities.actionChecking",
+                    ),
+                  }
+            }
           />
         }
       >
