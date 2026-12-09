@@ -477,9 +477,9 @@ const zhLogs: Record<string, TranslationEntry> = {
     description: "Accessible name of the Edit view modal's add (+) button",
   },
   "logs.viewNoFilters": {
-    message: "没有筛选条件：该视图读取项目中的所有资源。",
+    message: "没有筛选条件。显示所有日志。",
     description:
-      "Edit view modal with no filter rows: the view reads the whole project",
+      "Edit view modal of a log view with every row removed: the view shows every log (Render's words, w2/090)",
   },
   "logs.viewFieldRequestGrouping": {
     message: "请求分组",
@@ -522,10 +522,6 @@ const zhLogs: Record<string, TranslationEntry> = {
     message: "{field} 的值",
     description:
       "Accessible name of a filter row's Values picker; field is the row's field",
-  },
-  "logs.viewValuesRequired": {
-    message: "请至少选择一个值。",
-    description: "Inline refusal of a filter row with no value",
   },
   "logs.viewRemoveFilter": {
     message: "移除 {field} 筛选条件",
@@ -596,6 +592,11 @@ const zhLogs: Record<string, TranslationEntry> = {
   "logs.viewFieldEnvironment": {
     message: "环境",
     description: "Filter field Environment in the Edit view modal",
+  },
+  "logs.viewUnknownEnvironment": {
+    message: "未知环境",
+    description:
+      "Edit view of a Service Metrics view: its Environment value when the project no longer has that environment (Render's words, w2/090)",
   },
   "logs.viewFieldResource": {
     message: "资源",

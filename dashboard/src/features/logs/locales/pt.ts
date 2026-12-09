@@ -520,9 +520,9 @@ const ptLogs: Record<string, TranslationEntry> = {
     description: "Accessible name of the Edit view modal's add (+) button",
   },
   "logs.viewNoFilters": {
-    message: "Sem filtros: a visualização lê todos os recursos do projeto.",
+    message: "Sem filtros. Mostrando todos os logs.",
     description:
-      "Edit view modal with no filter rows: the view reads the whole project",
+      "Edit view modal of a log view with every row removed: the view shows every log (Render's words, w2/090)",
   },
   "logs.viewFieldRequestGrouping": {
     message: "Agrupar solicitações",
@@ -567,10 +567,6 @@ const ptLogs: Record<string, TranslationEntry> = {
     message: "Valores de {field}",
     description:
       "Accessible name of a filter row's Values picker; field is the row's field",
-  },
-  "logs.viewValuesRequired": {
-    message: "Escolha pelo menos um valor.",
-    description: "Inline refusal of a filter row with no value",
   },
   "logs.viewRemoveFilter": {
     message: "Remover o filtro {field}",
@@ -643,6 +639,11 @@ const ptLogs: Record<string, TranslationEntry> = {
   "logs.viewFieldEnvironment": {
     message: "Ambiente",
     description: "Filter field Environment in the Edit view modal",
+  },
+  "logs.viewUnknownEnvironment": {
+    message: "Ambiente desconhecido",
+    description:
+      "Edit view of a Service Metrics view: its Environment value when the project no longer has that environment (Render's words, w2/090)",
   },
   "logs.viewFieldResource": {
     message: "Recurso",

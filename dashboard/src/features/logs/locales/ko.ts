@@ -487,9 +487,9 @@ const koLogs: Record<string, TranslationEntry> = {
     description: "Accessible name of the Edit view modal's add (+) button",
   },
   "logs.viewNoFilters": {
-    message: "필터 없음: 이 보기는 프로젝트의 모든 리소스를 읽습니다.",
+    message: "필터가 없습니다. 모든 로그를 표시합니다.",
     description:
-      "Edit view modal with no filter rows: the view reads the whole project",
+      "Edit view modal of a log view with every row removed: the view shows every log (Render's words, w2/090)",
   },
   "logs.viewFieldRequestGrouping": {
     message: "요청 그룹화",
@@ -533,10 +533,6 @@ const koLogs: Record<string, TranslationEntry> = {
     message: "{field} 값",
     description:
       "Accessible name of a filter row's Values picker; field is the row's field",
-  },
-  "logs.viewValuesRequired": {
-    message: "값을 하나 이상 선택하세요.",
-    description: "Inline refusal of a filter row with no value",
   },
   "logs.viewRemoveFilter": {
     message: "{field} 필터 제거",
@@ -607,6 +603,11 @@ const koLogs: Record<string, TranslationEntry> = {
   "logs.viewFieldEnvironment": {
     message: "환경",
     description: "Filter field Environment in the Edit view modal",
+  },
+  "logs.viewUnknownEnvironment": {
+    message: "알 수 없는 환경",
+    description:
+      "Edit view of a Service Metrics view: its Environment value when the project no longer has that environment (Render's words, w2/090)",
   },
   "logs.viewFieldResource": {
     message: "리소스",

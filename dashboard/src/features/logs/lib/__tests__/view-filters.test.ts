@@ -5,9 +5,9 @@ import {
   VIEW_FIELDS_BY_TYPE,
   documentFromRows,
   freeViewName,
-  incompleteRows,
   instanceChoiceLabel,
   newFilterRow,
+  openingRows,
   rowsFromDocument,
   viewFieldIsSingle,
   viewFieldLogLabel,
@@ -122,6 +122,85 @@ describe("the view filter document", () => {
       filters: [{ field: "LEVEL", operator: "IS", values: ["error"] }],
       version: 1,
     });
+  });
+
+  it("drops a row left with no value when it saves, as Render's Done does (w2/090)", () => {
+    const type = SavedSearchType.ApplicationLogs;
+    const rows = [
+      { key: "a", field: "ENVIRONMENT", operator: "IS", values: [] },
+      { key: "b", field: "LEVEL", operator: "IS_NOT", values: ["debug"] },
+      { key: "c", field: "TEXT_SEARCH", operator: "CONTAINS", values: [] },
+      { key: "d", field: "TIME_RANGE", operator: "IS", values: [] },
+    ] as const;
+    expect(
+      documentFromRows(
+        rows.map((row) => ({ ...row, values: [...row.values] })),
+        type,
+      ),
+    ).toEqual({
+      filters: [{ field: "LEVEL", operator: "IS_NOT", values: ["debug"] }],
+      version: 1,
+    });
+  });
+
+  it("opens on one empty row of the type's first field when no row is left, and leaves out a gone environment (w2/090)", () => {
+    // Render's modal: `n.slice(0,1)` of the type's fields, no value.
+    for (const [type, field, operator] of [
+      [SavedSearchType.ApplicationLogs, "ENVIRONMENT", "IS"],
+      [SavedSearchType.RequestLogs, "ENVIRONMENT", "IS"],
+      [SavedSearchType.Metrics, "RESOURCE_TYPE", "IS"],
+    ] as const) {
+      expect(openingRows([], type, ["evm-1"])).toEqual([
+        { key: expect.any(String), field, operator, values: [] },
+      ]);
+    }
+    const type = SavedSearchType.ApplicationLogs;
+    const stored = rowsFromDocument(
+      {
+        version: 1,
+        filters: [
+          { field: "ENVIRONMENT", operator: "IS", values: ["evm-gone"] },
+          { field: "LEVEL", operator: "IS", values: ["error"] },
+        ],
+      },
+      type,
+    );
+    // An environment the project no longer has is not listed, so its row is
+    // left out; the others open as stored.
+    expect(
+      openingRows(stored, type, ["evm-1"]).map((row) => row.field),
+    ).toEqual(["LEVEL"]);
+    expect(openingRows(stored, type, ["evm-1", "evm-gone"])).toEqual(stored);
+    // Unread environments leave the row as stored.
+    expect(openingRows(stored, type, undefined)).toEqual(stored);
+    // Nothing left: the empty first row.
+    expect(openingRows(stored.slice(0, 1), type, [])).toEqual([
+      {
+        key: expect.any(String),
+        field: "ENVIRONMENT",
+        operator: "IS",
+        values: [],
+      },
+    ]);
+  });
+
+  it("leaves out a range the view type's Time Range does not list (w2/090)", () => {
+    const doc = (relative: string) => ({
+      version: 1,
+      filters: [],
+      timeRange: { relative },
+    });
+    // Render's log ranges have no 30m or 12h; Metrics' ladder has both.
+    for (const range of ["30m", "12h", "90d"]) {
+      expect(rowsFromDocument(doc(range), SavedSearchType.RequestLogs)).toEqual(
+        [],
+      );
+    }
+    expect(
+      rowsFromDocument(doc("12h"), SavedSearchType.Metrics).map(
+        (row) => row.values,
+      ),
+    ).toEqual([["12h"]]);
   });
 
   it("reads bex's earlier document and saves it in Render's shape", () => {
@@ -358,7 +437,6 @@ describe("the view filter document", () => {
       rows.push(next);
     }
     expect(rows.map((row) => row.field)).toEqual(VIEW_FIELDS_BY_TYPE[type]);
-    expect(incompleteRows(rows).size).toBe(rows.length);
 
     const moved = withField(
       { ...rows[1], operator: "IS_NOT", values: ["srv-1"] },

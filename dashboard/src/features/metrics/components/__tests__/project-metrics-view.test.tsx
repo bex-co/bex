@@ -596,17 +596,24 @@ describe("ProjectMetricsView's choices", () => {
     expect(sent()[0].scope.filterDocument?.["filters"]).toEqual([]);
   });
 
+  /** The Resource type menu's options as they read, and which are picked. */
+  const typeOptions = () =>
+    within(screen.getByRole("listbox", { name: "Resource type" }))
+      .getAllByRole("option")
+      .map((o) => [o.textContent, o.getAttribute("aria-checked") === "true"]);
+
   it("narrows to the Resource types picked: Postgres hides every other section", async () => {
     const user = userEvent.setup();
     renderView();
     const types = screen.getByRole("button", { name: "Resource type: All" });
     await user.click(types);
-    expect(
-      screen.getAllByRole("menuitemcheckbox").map((o) => o.textContent),
-    ).toEqual(["Services", "Cron jobs", "Postgres", "Key Value"]);
-    await user.click(
-      screen.getByRole("menuitemcheckbox", { name: "Postgres" }),
-    );
+    expect(typeOptions()).toEqual([
+      ["Services", false],
+      ["Cron jobs", false],
+      ["Postgres", false],
+      ["Key Value", false],
+    ]);
+    await user.click(screen.getByRole("option", { name: "Postgres" }));
     await user.keyboard("{Escape}");
     expect(sectionTitles()).toEqual(["Postgres Metrics"]);
     expect(new Set(sent().map((r) => r.types.join()))).toEqual(
@@ -622,9 +629,7 @@ describe("ProjectMetricsView's choices", () => {
 
     // Two picked read as their count; Clear filters picks none again.
     await user.click(picked);
-    await user.click(
-      screen.getByRole("menuitemcheckbox", { name: "Cron jobs" }),
-    );
+    await user.click(screen.getByRole("option", { name: "Cron jobs" }));
     await user.keyboard("{Escape}");
     expect(sectionTitles()).toEqual([
       "Application Metrics",
@@ -634,8 +639,60 @@ describe("ProjectMetricsView's choices", () => {
       "cron_job",
     ]);
     await user.click(screen.getByRole("button", { name: "Resource type: 2" }));
-    await user.click(screen.getByRole("menuitem", { name: "Clear filters" }));
+    await user.click(screen.getByRole("option", { name: "Clear filters" }));
+    // Clear filters closes the menu, as Render's does.
+    expect(screen.queryByRole("listbox", { name: "Resource type" })).toBeNull();
     expect(sectionTitles()).toHaveLength(4);
+  });
+
+  it("gives the Resource type menu Render's Filter box, the types picked listed first (w2/090)", async () => {
+    const user = userEvent.setup();
+    renderView();
+    await user.click(
+      screen.getByRole("button", { name: "Resource type: All" }),
+    );
+    const filter = screen.getByPlaceholderText("Filter");
+    expect(filter).toHaveFocus();
+    await user.type(filter, "ser");
+    expect(typeOptions()).toEqual([["Services", false]]);
+    await user.click(screen.getByRole("option", { name: "Services" }));
+    // A type picked heads the list, under Clear filters, whatever the
+    // filter; the rest are the others it matches, or No results.
+    expect(typeOptions()).toEqual([
+      ["Clear filters", false],
+      ["Services", true],
+    ]);
+    expect(screen.getByText("No results")).toBeInTheDocument();
+    await user.clear(filter);
+    await user.type(filter, "KEY");
+    expect(typeOptions()).toEqual([
+      ["Clear filters", false],
+      ["Services", true],
+      ["Key Value", false],
+    ]);
+    await user.click(screen.getByRole("option", { name: "Key Value" }));
+    await user.clear(filter);
+    expect(typeOptions()).toEqual([
+      ["Clear filters", false],
+      ["Services", true],
+      ["Key Value", true],
+      ["Cron jobs", false],
+      ["Postgres", false],
+    ]);
+    expect(screen.queryByText("No results")).toBeNull();
+    // Unpicked, a type returns to its place among the others.
+    await user.click(screen.getByRole("option", { name: "Services" }));
+    expect(typeOptions()).toEqual([
+      ["Clear filters", false],
+      ["Key Value", true],
+      ["Services", false],
+      ["Cron jobs", false],
+      ["Postgres", false],
+    ]);
+    await user.keyboard("{Escape}");
+    expect(
+      screen.getByRole("button", { name: "Resource type: Key Value" }),
+    ).toBeInTheDocument();
   });
 
   it("reads Application Metrics at the Aggregation picked: one series per resource under Max", async () => {

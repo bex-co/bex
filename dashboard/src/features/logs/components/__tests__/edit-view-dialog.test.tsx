@@ -20,16 +20,21 @@ const mutations = {
 vi.mock("@/features/projects/hooks/use-saved-search-mutations", () => ({
   useSavedSearchMutations: () => mutations,
 }));
-vi.mock("@/features/environments/hooks/use-environments", () => ({
-  useEnvironments: () => ({
-    environments: [
-      { id: "evm-prod", name: "production" },
-      { id: "evm-stage", name: "staging" },
-    ],
+// The project's environments as the modal reads them; a test may hold them
+// loading or failed.
+const ENVIRONMENTS = [
+  { id: "evm-prod", name: "production" },
+  { id: "evm-stage", name: "staging" },
+];
+const environmentsRead = vi.hoisted(() => ({
+  current: {
+    environments: [] as { id: string; name: string }[],
     loading: false,
-    error: undefined,
-    refetch: vi.fn(),
-  }),
+    error: undefined as Error | undefined,
+  },
+}));
+vi.mock("@/features/environments/hooks/use-environments", () => ({
+  useEnvironments: () => ({ ...environmentsRead.current, refetch: vi.fn() }),
 }));
 vi.mock("@/features/projects/hooks/use-projects", () => ({
   useProjects: () => ({
@@ -129,17 +134,27 @@ function open(target: EditViewTarget) {
 
 beforeEach(() => {
   for (const fn of [mutations.create, mutations.update]) fn.mockReset();
+  environmentsRead.current = {
+    environments: ENVIRONMENTS,
+    loading: false,
+    error: undefined,
+  };
   discovery.calls = [];
   discovery.answer = { values: [WEB_A, WEB_B, DB_A], status: "ready" };
   discovery.byLabel = {};
 });
 
-/** The rows a project's Instance row starts from: one, moved to Instance. */
+/** A view's one row (the empty row it opens on, or one added), moved to
+ *  Instance. */
 async function instanceRow(
   user: ReturnType<typeof userEvent.setup>,
   dialog: HTMLElement,
 ) {
-  await user.click(within(dialog).getByRole("button", { name: "Add filter" }));
+  if (!within(dialog).queryByRole("combobox", { name: "Field" })) {
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add filter" }),
+    );
+  }
   await user.click(within(dialog).getByRole("combobox", { name: "Field" }));
   await user.click(screen.getByRole("option", { name: "Instance" }));
   return within(dialog).getByRole("button", { name: "Values for Instance" });
@@ -327,18 +342,27 @@ describe("EditViewDialog", () => {
   });
 
   // Render's Edit view lists the log ranges after Live tail (w3/100); a
-  // Service Metrics view keeps Metrics' ladder.
-  it("offers a log view Render's log ranges, and keeps a stored 12h as itself", async () => {
+  // Service Metrics view keeps Metrics' ladder. A stored range the list does
+  // not hold is left out, as Render's editor leaves out a one-value row whose
+  // value its field does not list (w2/090).
+  it("offers a log view Render's log ranges, and leaves out a stored 12h they do not list", async () => {
     const user = userEvent.setup();
+    mutations.update.mockResolvedValue(view());
     const { dialog } = open({
       kind: "edit",
       view: view({ version: 1, filters: [], timeRange: { relative: "12h" } }),
     });
-    const range = within(dialog).getByRole("combobox", {
-      name: "Values for Time Range",
-    });
-    expect(range).toHaveTextContent("Last 12 hours");
-    await user.click(range);
+    // No row is left, so the view opens on its first field's empty row.
+    expect(
+      within(dialog)
+        .getAllByRole("combobox", { name: "Field" })
+        .map((field) => field.textContent),
+    ).toEqual(["Environment"]);
+    await user.click(within(dialog).getByRole("combobox", { name: "Field" }));
+    await user.click(screen.getByRole("option", { name: "Time Range" }));
+    await user.click(
+      within(dialog).getByRole("combobox", { name: "Values for Time Range" }),
+    );
     expect(
       screen.getAllByRole("option").map((option) => option.textContent),
     ).toEqual([
@@ -349,8 +373,15 @@ describe("EditViewDialog", () => {
       "Last 7 days",
       "Last 14 days",
       "Last 30 days",
-      "Last 12 hours",
     ]);
+    await user.keyboard("{Escape}");
+    // Done with the row left empty saves the view with no range.
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(mutations.update).toHaveBeenCalledWith(
+      "svs-app",
+      "Application Logs",
+      { filters: [], version: 1 },
+    );
   });
 
   it("gives a Service Metrics view's Time Range Metrics' ladder", async () => {
@@ -600,45 +631,38 @@ describe("EditViewDialog", () => {
     expect(mutations.create).not.toHaveBeenCalled();
   });
 
-  it("reads Render's Select… in an empty value picker, of one value or many (w2/086)", async () => {
+  it("opens a view with no filters on one empty row, reading Render's Select… of one value or many (w2/086, w2/090)", async () => {
     const user = userEvent.setup();
     const { dialog } = open({ kind: "edit", view: view() });
-    // The first row is Environment, which takes one value.
-    await user.click(
-      within(dialog).getByRole("button", { name: "Add filter" }),
-    );
+    // The first row is the type's first field, Environment, which takes one
+    // value; Render's empty text shows only once no row is left.
     expect(
       within(dialog).getByRole("combobox", { name: "Values for Environment" }),
     ).toHaveTextContent("Select…");
-    // Instance takes many.
+    expect(within(dialog).queryByText(/^No filters/)).toBeNull();
     await user.click(
       within(dialog).getByRole("button", { name: "Remove Environment filter" }),
     );
+    expect(
+      within(dialog).getByText("No filters. Showing all logs."),
+    ).toBeInTheDocument();
+    // Instance takes many.
     expect(await instanceRow(user, dialog)).toHaveTextContent("Select…");
   });
 
-  it("asks for a value before saving a row without one", async () => {
+  it("saves the rows that hold a value on Done, dropping the rows left empty (w2/090)", async () => {
     const user = userEvent.setup();
+    mutations.update.mockResolvedValue(view());
     const { dialog } = open({ kind: "edit", view: view() });
-    await user.click(
-      within(dialog).getByRole("button", { name: "Add filter" }),
-    );
-    await user.click(within(dialog).getByRole("button", { name: "Done" }));
-    expect(
-      within(dialog).getByText("Choose at least one value."),
-    ).toBeInTheDocument();
-    expect(mutations.update).not.toHaveBeenCalled();
-
-    // A typed value (an instance, a search term, …) is added with Enter and
-    // removed with its own button.
-    await user.click(
-      within(dialog).getByRole("button", { name: "Remove Environment filter" }),
-    );
-    for (let i = 0; i < 6; i++) {
+    // The opening Environment row and five more, Text Search the sixth.
+    for (let i = 0; i < 5; i++) {
       await user.click(
         within(dialog).getByRole("button", { name: "Add filter" }),
       );
     }
+
+    // A typed value (an instance, a search term, …) is added with Enter and
+    // removed with its own button.
     const text = within(dialog).getByRole("textbox", {
       name: "Values for Text Search",
     });
@@ -652,6 +676,18 @@ describe("EditViewDialog", () => {
     expect(
       within(dialog).queryByRole("button", { name: "Remove refused" }),
     ).toBeNull();
+
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(mutations.update).toHaveBeenCalledWith(
+      "svs-app",
+      "Application Logs",
+      {
+        filters: [
+          { field: "TEXT_SEARCH", operator: "CONTAINS", values: ["timeout"] },
+        ],
+        version: 1,
+      },
+    );
   });
 
   it("creates a new view of its type on Done, and shows a refusal in the modal", async () => {
@@ -676,11 +712,10 @@ describe("EditViewDialog", () => {
       within(dialog).getByRole("heading", { name: "New view" }),
     ).toBeInTheDocument();
     expect(within(dialog).getByLabelText("Name")).toHaveValue("Request Logs");
+    // A new view opens on the type's first field's empty row too.
     expect(
-      within(dialog).getByText(
-        "No filters: the view reads every resource in the project.",
-      ),
-    ).toBeInTheDocument();
+      within(dialog).getByRole("combobox", { name: "Values for Environment" }),
+    ).toHaveTextContent("Select…");
 
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
     expect(mutations.create).toHaveBeenCalledWith(
@@ -697,9 +732,6 @@ describe("EditViewDialog", () => {
     expect(onSaved).not.toHaveBeenCalled();
 
     // Request Logs reads web services only.
-    await user.click(
-      within(dialog).getByRole("button", { name: "Add filter" }),
-    );
     await user.click(
       within(dialog).getByRole("button", { name: "Add filter" }),
     );
@@ -726,6 +758,16 @@ describe("EditViewDialog", () => {
       type: SavedSearchType.Metrics,
       name: "Service Metrics 2",
     });
+    // It opens on its first field, Resource Type, with no value; with that
+    // row removed it reads Render's empty text.
+    expect(
+      within(dialog).getByRole("combobox", { name: "Field" }),
+    ).toHaveTextContent("Resource Type");
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: "Remove Resource Type filter",
+      }),
+    );
     expect(
       within(dialog).getByText(
         "No filters. Showing all metrics with default settings.",
@@ -853,9 +895,10 @@ describe("EditViewDialog", () => {
         within(dialog).getByRole("combobox", { name: `Values for ${field}` }),
       ).toHaveTextContent(value);
     }
+    // Every field has its row, so Render's add button is gone.
     expect(
-      within(dialog).getByRole("button", { name: "Add filter" }),
-    ).toBeDisabled();
+      within(dialog).queryByRole("button", { name: "Add filter" }),
+    ).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "Done" }));
     expect(mutations.update).toHaveBeenCalledWith(
       "svs-app",
@@ -874,6 +917,108 @@ describe("EditViewDialog", () => {
         },
       },
     );
+  });
+
+  it("names a Service Metrics view's environment the project no longer has Unknown environment, and keeps it on Done (w2/090)", async () => {
+    const user = userEvent.setup();
+    mutations.update.mockResolvedValue(view());
+    const stored = {
+      version: 1,
+      filters: [{ field: "ENVIRONMENT", operator: "IS", values: ["evm-gone"] }],
+    };
+    const { dialog } = open({
+      kind: "edit",
+      view: { ...view(stored), type: SavedSearchType.Metrics },
+    });
+    const environment = within(dialog).getByRole("combobox", {
+      name: "Values for Environment",
+    });
+    expect(environment).toHaveTextContent("Unknown environment");
+    await user.click(environment);
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["production", "staging", "Unknown environment"]);
+    await user.keyboard("{Escape}");
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(mutations.update).toHaveBeenCalledWith(
+      "svs-app",
+      "Application Logs",
+      stored,
+    );
+  });
+
+  it("leaves a log view's environment the project no longer has out of the rows it opens on, as Render's does (w2/090)", async () => {
+    const user = userEvent.setup();
+    mutations.update.mockResolvedValue(view());
+    const { dialog } = open({
+      kind: "edit",
+      view: view({
+        version: 1,
+        filters: [
+          { field: "ENVIRONMENT", operator: "IS", values: ["evm-gone"] },
+          { field: "LEVEL", operator: "IS", values: ["error"] },
+        ],
+      }),
+    });
+    expect(
+      within(dialog)
+        .getAllByRole("combobox", { name: "Field" })
+        .map((field) => field.textContent),
+    ).toEqual(["Level"]);
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(mutations.update).toHaveBeenCalledWith(
+      "svs-app",
+      "Application Logs",
+      {
+        filters: [{ field: "LEVEL", operator: "IS", values: ["error"] }],
+        version: 1,
+      },
+    );
+  });
+
+  it("opens its rows once the project's environments are read, and keeps a stored one when they cannot be", async () => {
+    const stored = view({
+      version: 1,
+      filters: [
+        { field: "ENVIRONMENT", operator: "IS", values: ["evm-stage"] },
+      ],
+    });
+    environmentsRead.current = {
+      environments: [],
+      loading: true,
+      error: undefined,
+    };
+    const props = {
+      projectId: "prj-1",
+      target: { kind: "edit", view: stored } as const,
+      onOpenChange: vi.fn(),
+    };
+    const { rerender, unmount } = render(<EditViewDialog {...props} />);
+    // Still reading: no row yet, so the stored environment is not left out
+    // as unknown.
+    expect(screen.getByRole("status")).toHaveAccessibleName("Loading…");
+    expect(screen.queryByRole("combobox", { name: "Field" })).toBeNull();
+    environmentsRead.current = {
+      environments: ENVIRONMENTS,
+      loading: false,
+      error: undefined,
+    };
+    rerender(<EditViewDialog {...props} />);
+    expect(
+      screen.getByRole("combobox", { name: "Values for Environment" }),
+    ).toHaveTextContent("staging");
+    unmount();
+
+    // The read failed: the row stays, by the id it names.
+    environmentsRead.current = {
+      environments: [],
+      loading: false,
+      error: new Error("unavailable"),
+    };
+    render(<EditViewDialog {...props} />);
+    expect(
+      screen.getByRole("combobox", { name: "Values for Environment" }),
+    ).toHaveTextContent("evm-stage");
   });
 
   it("opens a view stored in bex's earlier Resource Types with them picked, and saves Render's (w2/088)", async () => {

@@ -488,10 +488,9 @@ const jaLogs: Record<string, TranslationEntry> = {
     description: "Accessible name of the Edit view modal's add (+) button",
   },
   "logs.viewNoFilters": {
-    message:
-      "フィルターなし：このビューはプロジェクトのすべてのリソースを読み取ります。",
+    message: "フィルターはありません。すべてのログを表示します。",
     description:
-      "Edit view modal with no filter rows: the view reads the whole project",
+      "Edit view modal of a log view with every row removed: the view shows every log (Render's words, w2/090)",
   },
   "logs.viewFieldRequestGrouping": {
     message: "リクエストのグループ化",
@@ -536,10 +535,6 @@ const jaLogs: Record<string, TranslationEntry> = {
     message: "{field} の値",
     description:
       "Accessible name of a filter row's Values picker; field is the row's field",
-  },
-  "logs.viewValuesRequired": {
-    message: "値を 1 つ以上選択してください。",
-    description: "Inline refusal of a filter row with no value",
   },
   "logs.viewRemoveFilter": {
     message: "{field} フィルターを削除",
@@ -612,6 +607,11 @@ const jaLogs: Record<string, TranslationEntry> = {
   "logs.viewFieldEnvironment": {
     message: "環境",
     description: "Filter field Environment in the Edit view modal",
+  },
+  "logs.viewUnknownEnvironment": {
+    message: "不明な環境",
+    description:
+      "Edit view of a Service Metrics view: its Environment value when the project no longer has that environment (Render's words, w2/090)",
   },
   "logs.viewFieldResource": {
     message: "リソース",

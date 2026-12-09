@@ -7,6 +7,8 @@ import {
   type StructuredFilterKey,
 } from "../types";
 import { instanceSlug } from "@/common/lib/instance-slug";
+import { RANGE_PRESETS, type RangePreset } from "@/features/metrics/lib/range";
+import { LOG_RANGE_PRESETS } from "./log-range";
 
 /**
  * The Edit view modal's model of a saved search's filter document (w3/m507):
@@ -257,6 +259,14 @@ export function viewFieldOptions(field: ViewField): readonly ViewOption[] {
   }
 }
 
+/** The ranges a view's Time Range row offers: Metrics' ladder for a metrics
+ *  view, Render's log ranges for a log view (w3/100). */
+export function viewRangePresets(
+  type: SavedSearchType,
+): readonly RangePreset[] {
+  return type === SavedSearchType.Metrics ? RANGE_PRESETS : LOG_RANGE_PRESETS;
+}
+
 /** A field that takes exactly one value: an environment, a time range, a
  *  display option. */
 export function viewFieldIsSingle(field: ViewField): boolean {
@@ -352,7 +362,9 @@ export function documentTimeRange(
  * The rows of a stored document, keeping only what the editor can show: a
  * field of this view's type, one of the field's operators and string values,
  * then the time range and a metrics view's display options as rows of their
- * own, a display option only for a value its row offers. The rows follow the
+ * own, each only for a value its row offers (a log view's range off its
+ * ladder is left out, as Render's editor leaves out a one-value row whose
+ * field does not list the value). The rows follow the
  * type's fields, as Render's editor lists them. bex-api validated the
  * document when it stored it, so nothing is normally dropped. A view bex
  * stored before w3/083 may still spell Text Search `TEXT` with `IS`, and its
@@ -394,7 +406,9 @@ export function rowsFromDocument(
   });
   // Every view type takes a time range.
   const range = documentTimeRange(doc);
-  if (range) rows.push(single("TIME_RANGE", range));
+  if (range && viewRangePresets(type).some((preset) => preset.id === range)) {
+    rows.push(single("TIME_RANGE", range));
+  }
   const display = isObject(doc?.display) ? doc.display : {};
   for (const field of allowed.filter(isDisplayField)) {
     const value = display[DISPLAY_KEYS[field]];
@@ -410,9 +424,10 @@ export function rowsFromDocument(
 /**
  * The document a set of rows saves as, in Render's shape: the Time Range row
  * is the top-level `timeRange`, and a display option's row its key in
- * `display`. The stored document's other display options, which the editor
- * does not show, are kept, and an option the type's editor shows but no row
- * holds is dropped.
+ * `display`. A row left with no value is dropped, as Render's Done drops it
+ * (`filter(e => e.values.length > 0)`). The stored document's other display
+ * options, which the editor does not show, are kept, and an option the
+ * type's editor shows but no row holds is dropped.
  */
 export function documentFromRows(
   rows: ViewFilterRow[],
@@ -427,10 +442,11 @@ export function documentFromRows(
     delete display[DISPLAY_KEYS[field]];
   }
   for (const { field, operator, values } of rows) {
+    if (values.length === 0) continue;
     if (field === "TIME_RANGE") {
-      if (values[0]) doc.timeRange = { relative: values[0] };
+      doc.timeRange = { relative: values[0] };
     } else if (isDisplayField(field)) {
-      if (values[0]) display[DISPLAY_KEYS[field]] = values[0];
+      display[DISPLAY_KEYS[field]] = values[0];
     } else {
       doc.filters.push({ field, operator, values });
     }
@@ -459,6 +475,28 @@ export function newFilterRow(
   };
 }
 
+/**
+ * The rows Edit view opens on, as Render's SavedViewFiltersModal opens: the
+ * stored rows, less an Environment row naming none of `environments` (an
+ * environment the project no longer has; undefined when they could not be
+ * read, which keeps it), or, when none is left, one empty row of the type's
+ * first field (`n.slice(0,1)`), a new view's too.
+ */
+export function openingRows(
+  stored: ViewFilterRow[],
+  type: SavedSearchType,
+  environments: readonly string[] | undefined,
+): ViewFilterRow[] {
+  const rows = stored.filter(
+    (row) =>
+      row.field !== "ENVIRONMENT" ||
+      !environments ||
+      environments.includes(row.values[0]),
+  );
+  const first = newFilterRow(type, []);
+  return rows.length > 0 || !first ? rows : [first];
+}
+
 /** Whether a field of the type is left for another row. */
 export function canAddFilterRow(
   type: SavedSearchType,
@@ -479,13 +517,6 @@ export function withField(
     operator: viewFieldOperators(field, type)[0],
     values: [],
   };
-}
-
-/** The rows that cannot be saved: a row with no value. */
-export function incompleteRows(rows: ViewFilterRow[]): Set<string> {
-  return new Set(
-    rows.filter((row) => row.values.length === 0).map((row) => row.key),
-  );
 }
 
 /**

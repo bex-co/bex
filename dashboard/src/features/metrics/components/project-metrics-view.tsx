@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ChevronDown, X } from "lucide-react";
+import { Check, ChevronDown, X } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
   Card,
@@ -10,13 +10,18 @@ import {
   CardTitle,
 } from "@/common/components/ui/card";
 import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/common/components/ui/dropdown-menu";
+  Command,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from "@/common/components/ui/command";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/common/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -596,9 +601,12 @@ function ChoiceSelect<T extends string>({
 const ALL_ENVIRONMENTS = "all";
 
 /**
- * The toolbar's Resource type (Render's multi-select): Services, Cron jobs,
- * Postgres and Key Value, All while none is picked. Its button names the one
- * type picked, or how many, as Render's does, and Clear filters picks none.
+ * The toolbar's Resource type, Render's multi-select (its metrics chunk's
+ * `Xe`): Services, Cron jobs, Postgres and Key Value, All while none is
+ * picked. Its button names the one type picked, or how many. Its menu has a
+ * Filter box over the list, and lists Clear filters and the types picked
+ * first, then the others the filter matches, or No results; Clear filters
+ * picks none and closes it.
  */
 function ResourceTypeSelect({
   value,
@@ -608,16 +616,45 @@ function ResourceTypeSelect({
   onChange: (value: ProjectResourceType[]) => void;
 }) {
   const { t } = useTranslations();
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState("");
   const label = t("metrics.projectResourceType");
+  const typeLabel = (type: ProjectResourceType) =>
+    t(RESOURCE_TYPE_LABEL_KEYS[type]);
   const picked =
     value.length === 0
       ? t("metrics.projectFilterAll")
       : value.length === 1
-        ? t(RESOURCE_TYPE_LABEL_KEYS[value[0]])
+        ? typeLabel(value[0])
         : String(value.length);
+  const needle = filter.trim().toLowerCase();
+  const others = PROJECT_RESOURCE_TYPES.filter(
+    (type) =>
+      !value.includes(type) && typeLabel(type).toLowerCase().includes(needle),
+  );
+  const toggle = (type: ProjectResourceType) =>
+    onChange(
+      value.includes(type)
+        ? value.filter((other) => other !== type)
+        : [...value, type],
+    );
+  const option = (type: ProjectResourceType) => {
+    const checked = value.includes(type);
+    return (
+      <CommandItem
+        key={type}
+        value={type}
+        aria-checked={checked}
+        onSelect={() => toggle(type)}
+      >
+        <Check className={checked ? undefined : "invisible"} />
+        {typeLabel(type)}
+      </CommandItem>
+    );
+  };
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
         <Button
           variant="outline"
           size="sm"
@@ -628,36 +665,45 @@ function ResourceTypeSelect({
           <span className="min-w-0 truncate">{picked}</span>
           <ChevronDown className="opacity-50" />
         </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        {value.length > 0 ? (
-          <>
-            <DropdownMenuItem onSelect={() => onChange([])}>
-              <X />
-              {t("logs.clearFilters")}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-          </>
-        ) : null}
-        {PROJECT_RESOURCE_TYPES.map((type) => (
-          <DropdownMenuCheckboxItem
-            key={type}
-            checked={value.includes(type)}
-            // A multi-select: the menu stays open between picks.
-            onSelect={(event) => event.preventDefault()}
-            onCheckedChange={(checked) =>
-              onChange(
-                checked
-                  ? [...value, type]
-                  : value.filter((other) => other !== type),
-              )
-            }
-          >
-            {t(RESOURCE_TYPE_LABEL_KEYS[type])}
-          </DropdownMenuCheckboxItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      </PopoverTrigger>
+      <PopoverContent align="start" aria-label={label} className="w-64 p-0">
+        <Command shouldFilter={false} label={label}>
+          <CommandInput
+            value={filter}
+            onValueChange={setFilter}
+            placeholder={t("metrics.projectResourceTypeFilter")}
+          />
+          <CommandList label={label}>
+            {value.length > 0 ? (
+              <>
+                <CommandGroup>
+                  <CommandItem
+                    // Not a type: the menu's own action.
+                    value={"\u0000clear"}
+                    onSelect={() => {
+                      onChange([]);
+                      setOpen(false);
+                    }}
+                  >
+                    <X />
+                    {t("logs.clearFilters")}
+                  </CommandItem>
+                  {value.map(option)}
+                </CommandGroup>
+                <CommandSeparator />
+              </>
+            ) : null}
+            {others.length > 0 ? (
+              <CommandGroup>{others.map(option)}</CommandGroup>
+            ) : (
+              <p className="px-3 py-2 text-center text-sm">
+                {t("metrics.projectResourceTypeNoResults")}
+              </p>
+            )}
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 }
 

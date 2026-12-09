@@ -730,6 +730,16 @@ const deMetrics: Record<string, TranslationEntry> = {
     description:
       "Toolbar multi-select on a project's Service Metrics page: the resource types the sections read (Render's Resource type, w2/m854)",
   },
+  "metrics.projectResourceTypeFilter": {
+    message: "Filtern",
+    description:
+      "Placeholder of the Filter box atop the Resource type menu on a project's Service Metrics page (Render's Filter, w2/090)",
+  },
+  "metrics.projectResourceTypeNoResults": {
+    message: "Keine Ergebnisse",
+    description:
+      "Resource type menu on a project's Service Metrics page when no type left unpicked matches the Filter box (Render's No results, w2/090)",
+  },
   "metrics.projectFilterAll": {
     message: "Alle",
     description:

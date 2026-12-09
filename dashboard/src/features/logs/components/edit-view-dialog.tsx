@@ -61,27 +61,23 @@ import {
 import type { SavedSearch } from "@/features/projects/hooks/use-saved-searches";
 import { useSavedSearchMutations } from "@/features/projects/hooks/use-saved-search-mutations";
 import { SavedSearchType } from "@/graphql/definitions";
-import {
-  RANGE_LABEL_KEYS,
-  RANGE_PRESETS,
-  parseRangePreset,
-} from "@/features/metrics/lib/range";
-import { LOG_RANGE_PRESETS } from "../lib/log-range";
+import { RANGE_LABEL_KEYS } from "@/features/metrics/lib/range";
 import { useProjectLogLabelDiscovery } from "../hooks/use-log-label-values";
 import {
   VIEW_FIELD_LABEL_KEYS,
   VIEW_FIELDS_BY_TYPE,
   documentFromRows,
-  incompleteRows,
   canAddFilterRow,
   instanceChoiceLabel,
   newFilterRow,
+  openingRows,
   rowsFromDocument,
   viewFieldIsSingle,
   viewFieldLogLabel,
   viewFieldOperators,
   viewFieldOptions,
   viewLogType,
+  viewRangePresets,
   viewValueKind,
   withField,
   type ViewField,
@@ -110,9 +106,11 @@ export interface EditViewDialogProps {
 /**
  * Render's **Edit view** modal (w3/m507): the view's Name, its Filters as
  * rows of Field, Operator and Values with a trash button each and an add
- * button, the notice that a change is everyone's on the project, then Close
- * and Done. New View opens the same modal for the type it picked, titled
- * "New view", and nothing is created until Done; Close discards either.
+ * button while a field is left, the notice that a change is everyone's on
+ * the project, then Close and Done. A view with no rows opens on one empty
+ * row, and Done saves the rows that hold a value (w2/090). New View opens
+ * the same modal for the type it picked, titled "New view", and nothing is
+ * created until Done; Close discards either.
  */
 export function EditViewDialog({
   projectId,
@@ -133,7 +131,7 @@ export function EditViewDialog({
             // Render's footer Close is the modal's close; Escape still works.
             showCloseButton={false}
           >
-            <EditViewForm
+            <EditViewBody
               // A new target starts from its own state, never the last one's.
               key={
                 target.kind === "edit" ? target.view.id : `new-${target.type}`
@@ -153,38 +151,105 @@ export function EditViewDialog({
 /** The region the dialog's value pickers read (EditViewDialogProps.region). */
 const ViewRegion = createContext<string | undefined>(undefined);
 
+interface EditViewProps {
+  projectId: string;
+  target: EditViewTarget;
+  onClose: () => void;
+  onSaved?: (view: SavedSearch) => void;
+}
+
+/**
+ * The modal's body once the project's environments are read, as Render's
+ * opens once its project is: the rows it opens on depend on them.
+ */
+function EditViewBody(props: EditViewProps) {
+  const { t } = useTranslations();
+  const { projectId, target } = props;
+  const type = target.kind === "edit" ? target.view.type : target.type;
+  const stored = useMemo(
+    () =>
+      target.kind === "edit" ? rowsFromDocument(target.view.filters, type) : [],
+    [target, type],
+  );
+  const choices = useValueChoices(
+    projectId,
+    type,
+    // A metrics view's Environment names its own environment when the
+    // project no longer has it; a log view's leaves the row out.
+    type === SavedSearchType.Metrics
+      ? stored.find((row) => row.field === "ENVIRONMENT")?.values[0]
+      : undefined,
+  );
+  if (choices.loading) {
+    return (
+      <>
+        <DialogHeader>
+          <DialogTitle>{editViewTitle(t, target)}</DialogTitle>
+        </DialogHeader>
+        <div
+          role="status"
+          aria-label={t("common.loading")}
+          className="flex justify-center py-6"
+        >
+          <Loader2
+            aria-hidden="true"
+            className="size-5 animate-spin text-muted-foreground"
+          />
+        </div>
+      </>
+    );
+  }
+  return (
+    <EditViewForm {...props} type={type} stored={stored} choices={choices} />
+  );
+}
+
+function editViewTitle(
+  t: ReturnType<typeof useTranslations>["t"],
+  target: EditViewTarget,
+): string {
+  return target.kind === "edit"
+    ? t("logs.editViewTitle")
+    : t("logs.newViewTitle");
+}
+
 function EditViewForm({
   projectId,
   target,
   onClose,
   onSaved,
-}: {
-  projectId: string;
-  target: EditViewTarget;
-  onClose: () => void;
-  onSaved?: (view: SavedSearch) => void;
+  type,
+  stored,
+  choices,
+}: EditViewProps & {
+  type: SavedSearchType;
+  stored: ViewFilterRow[];
+  choices: ValueChoices;
 }) {
   const { t } = useTranslations();
   const nameId = useId();
-  const type = target.kind === "edit" ? target.view.type : target.type;
   const [name, setName] = useState(
     target.kind === "edit" ? target.view.name : target.name,
   );
   const [rows, setRows] = useState<ViewFilterRow[]>(() =>
-    target.kind === "edit" ? rowsFromDocument(target.view.filters, type) : [],
+    openingRows(
+      stored,
+      type,
+      choices.environmentsFailed
+        ? undefined
+        : choices.environments.map((environment) => environment.value),
+    ),
   );
   const [attempted, setAttempted] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const { create, update, busy } = useSavedSearchMutations(projectId);
-  const choices = useValueChoices(projectId, type);
 
-  const incomplete = incompleteRows(rows);
   const canAdd = canAddFilterRow(type, rows);
   const saving = busy === "create" || busy === "update";
 
   async function done() {
     setAttempted(true);
-    if (!isValidLabel(name) || incomplete.size > 0 || saving) return;
+    if (!isValidLabel(name) || saving) return;
     setFailure(null);
     const filters = documentFromRows(
       rows,
@@ -211,11 +276,7 @@ function EditViewForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>
-          {target.kind === "edit"
-            ? t("logs.editViewTitle")
-            : t("logs.newViewTitle")}
-        </DialogTitle>
+        <DialogTitle>{editViewTitle(t, target)}</DialogTitle>
       </DialogHeader>
 
       <div className="space-y-2">
@@ -239,23 +300,25 @@ function EditViewForm({
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-medium">{t("logs.viewFiltersLabel")}</h3>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="size-8"
-            aria-label={t("logs.viewAddFilter")}
-            title={t("logs.viewAddFilter")}
-            disabled={!canAdd}
-            onClick={() =>
-              setRows((current) => {
-                const next = newFilterRow(type, current);
-                return next ? [...current, next] : current;
-              })
-            }
-          >
-            <Plus />
-          </Button>
+          {/* Render's add button shows while a field is left for a row. */}
+          {canAdd ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="size-8"
+              aria-label={t("logs.viewAddFilter")}
+              title={t("logs.viewAddFilter")}
+              onClick={() =>
+                setRows((current) => {
+                  const next = newFilterRow(type, current);
+                  return next ? [...current, next] : current;
+                })
+              }
+            >
+              <Plus />
+            </Button>
+          ) : null}
         </div>
         {rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">
@@ -275,7 +338,6 @@ function EditViewForm({
                   .filter((other) => other.key !== row.key)
                   .map((other) => other.field)}
                 choices={choices}
-                missingValues={attempted && incomplete.has(row.key)}
                 onChange={(change) => setRow(row.key, change)}
                 onRemove={() =>
                   setRows((current) =>
@@ -316,18 +378,30 @@ interface ValueChoice {
 interface ValueChoices {
   environments: ValueChoice[];
   resources: ValueChoice[];
+  /** The environments are still being read for the first time. */
+  loading: boolean;
+  /** The environments could not be read: `environments` lists none. */
+  environmentsFailed: boolean;
 }
 
 /**
  * The project's environments and the resources a view of this type can read
  * (Request Logs: its web services; static sites have no log), for the
- * Environment and Resource pickers.
+ * Environment and Resource pickers. `storedEnvironment`, a metrics view's
+ * own, is listed as Render's `Unknown environment` once the project no
+ * longer has it.
  */
 function useValueChoices(
   projectId: string,
   type: SavedSearchType,
+  storedEnvironment: string | undefined,
 ): ValueChoices {
-  const { environments } = useEnvironments(projectId, { poll: false });
+  const { t } = useTranslations();
+  const {
+    environments,
+    loading,
+    error: environmentsError,
+  } = useEnvironments(projectId, { poll: false });
   const { projects } = useProjects({ poll: false });
   // The modal's own one-off reads: the page already follows the project.
   const { services } = useServices({ poll: false });
@@ -353,11 +427,37 @@ function useValueChoices(
             .filter((d) => members.has(d.id))
             .map((d) => ({ value: d.id, label: d.name }))),
     ];
+    const gone =
+      storedEnvironment !== undefined &&
+      !environments.some((e) => e.id === storedEnvironment);
     return {
-      environments: environments.map((e) => ({ value: e.id, label: e.name })),
+      environments: [
+        ...environments.map((e) => ({ value: e.id, label: e.name })),
+        ...(gone
+          ? [
+              {
+                value: storedEnvironment,
+                label: t("logs.viewUnknownEnvironment"),
+              },
+            ]
+          : []),
+      ],
       resources,
+      loading,
+      environmentsFailed: environmentsError !== undefined,
     };
-  }, [environments, project, services, databases, keyValues, type]);
+  }, [
+    environments,
+    loading,
+    environmentsError,
+    storedEnvironment,
+    project,
+    services,
+    databases,
+    keyValues,
+    type,
+    t,
+  ]);
 }
 
 function FilterRow({
@@ -366,7 +466,6 @@ function FilterRow({
   type,
   usedFields,
   choices,
-  missingValues,
   onChange,
   onRemove,
 }: {
@@ -375,7 +474,6 @@ function FilterRow({
   type: SavedSearchType;
   usedFields: ViewField[];
   choices: ValueChoices;
-  missingValues: boolean;
   onChange: (change: (row: ViewFilterRow) => ViewFilterRow) => void;
   onRemove: () => void;
 }) {
@@ -385,7 +483,6 @@ function FilterRow({
     (field) => field === row.field || !usedFields.includes(field),
   );
   const operators = viewFieldOperators(row.field, type);
-  const errorId = `${row.key}-values-error`;
   return (
     <li className="flex flex-wrap items-start gap-2">
       <Select
@@ -432,22 +529,15 @@ function FilterRow({
           ))}
         </SelectContent>
       </Select>
-      <div className="min-w-48 flex-1 space-y-1">
+      <div className="min-w-48 flex-1">
         <ValuesPicker
           projectId={projectId}
           row={row}
           type={type}
           choices={choices}
           label={t("logs.viewFilterValuesFor", { field: fieldLabel })}
-          invalid={missingValues}
-          errorId={errorId}
           onValues={(values) => onChange((current) => ({ ...current, values }))}
         />
-        {missingValues ? (
-          <p id={errorId} role="alert" className="text-xs text-destructive">
-            {t("logs.viewValuesRequired")}
-          </p>
-        ) : null}
       </div>
       <Button
         type="button"
@@ -475,19 +565,16 @@ function operatorLabel(
 }
 
 /**
- * The options plus any stored value they no longer list (a deleted
- * environment or resource, a log view's 30m), shown as itself rather than
- * read as unset.
+ * The options plus any stored value they no longer list (a deleted resource,
+ * or an environment while the project's could not be read), shown as itself
+ * rather than read as unset, as Render's pickers show a value they do not
+ * list.
  */
-function withStale(
-  options: ValueChoice[],
-  values: string[],
-  labelOf: (value: string) => string = (value) => value,
-): ValueChoice[] {
+function withStale(options: ValueChoice[], values: string[]): ValueChoice[] {
   const stale = values.filter((v) => !options.some((o) => o.value === v));
   return stale.length === 0
     ? options
-    : [...options, ...stale.map((v) => ({ value: v, label: labelOf(v) }))];
+    : [...options, ...stale.map((v) => ({ value: v, label: v }))];
 }
 
 function ValuesPicker({
@@ -496,8 +583,6 @@ function ValuesPicker({
   type,
   choices,
   label,
-  invalid,
-  errorId,
   onValues,
 }: {
   projectId: string;
@@ -505,13 +590,10 @@ function ValuesPicker({
   type: SavedSearchType;
   choices: ValueChoices;
   label: string;
-  invalid: boolean;
-  errorId: string;
   onValues: (values: string[]) => void;
 }) {
   const { t } = useTranslations();
   const kind = viewValueKind(row.field);
-  const describedBy = invalid ? errorId : undefined;
   // An `options` or `choice` field's fixed values, by their labels.
   const fixedOptions: ValueChoice[] = viewFieldOptions(row.field).map(
     ({ value, labelKey }) => ({ value, label: labelKey ? t(labelKey) : value }),
@@ -520,38 +602,23 @@ function ValuesPicker({
   if (kind === "environment" || kind === "timeRange" || kind === "choice") {
     // A log view's Time Range lists Render's log ranges (w3/100); a metrics
     // view keeps Metrics' ladder.
-    const presets =
-      type === SavedSearchType.Metrics ? RANGE_PRESETS : LOG_RANGE_PRESETS;
-    const rangeLabel = (value: string) => {
-      const preset = parseRangePreset(value);
-      return preset ? t(RANGE_LABEL_KEYS[preset.id]) : value;
-    };
     const options: ValueChoice[] =
       kind === "environment"
         ? choices.environments
         : kind === "choice"
           ? fixedOptions
-          : presets.map((preset) => ({
+          : viewRangePresets(type).map((preset) => ({
               value: preset.id,
               label: t(RANGE_LABEL_KEYS[preset.id]),
             }));
     const current = row.values[0];
-    const shown = withStale(
-      options,
-      row.values,
-      kind === "timeRange" ? rangeLabel : undefined,
-    );
+    const shown = withStale(options, row.values);
     return (
       <Select
         value={current ?? ""}
         onValueChange={(value) => onValues([value])}
       >
-        <SelectTrigger
-          className="w-full"
-          aria-label={label}
-          aria-invalid={invalid}
-          aria-describedby={describedBy}
-        >
+        <SelectTrigger className="w-full" aria-label={label}>
           <SelectValue placeholder={t("logs.viewValuesPlaceholder")} />
         </SelectTrigger>
         <SelectContent>
@@ -574,12 +641,7 @@ function ValuesPicker({
     return (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <ValuesTrigger
-            chosen={row.values.map(labelOf)}
-            aria-label={label}
-            aria-invalid={invalid}
-            aria-describedby={describedBy}
-          />
+          <ValuesTrigger chosen={row.values.map(labelOf)} aria-label={label} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="max-h-72 overflow-y-auto">
           {shown.length === 0 ? (
@@ -624,22 +686,12 @@ function ValuesPicker({
             : (value) => value
         }
         label={label}
-        invalid={invalid}
-        describedBy={describedBy}
         onValues={onValues}
       />
     );
   }
 
-  return (
-    <TypedValues
-      values={row.values}
-      label={label}
-      invalid={invalid}
-      describedBy={describedBy}
-      onValues={onValues}
-    />
-  );
+  return <TypedValues values={row.values} label={label} onValues={onValues} />;
 }
 
 /**
@@ -689,8 +741,6 @@ function DiscoveredValues({
   values,
   labelOf,
   label,
-  invalid,
-  describedBy,
   onValues,
 }: {
   projectId: string;
@@ -700,8 +750,6 @@ function DiscoveredValues({
   /** How a value reads in the list and on the trigger. */
   labelOf: (value: string) => string;
   label: string;
-  invalid: boolean;
-  describedBy: string | undefined;
   onValues: (values: string[]) => void;
 }) {
   const { t } = useTranslations();
@@ -753,12 +801,7 @@ function DiscoveredValues({
       }}
     >
       <PopoverTrigger asChild>
-        <ValuesTrigger
-          chosen={values.map(labelOf)}
-          aria-label={label}
-          aria-invalid={invalid}
-          aria-describedby={describedBy}
-        />
+        <ValuesTrigger chosen={values.map(labelOf)} aria-label={label} />
       </PopoverTrigger>
       <PopoverContent
         align="start"
@@ -827,14 +870,10 @@ function DiscoveredValues({
 function TypedValues({
   values,
   label,
-  invalid,
-  describedBy,
   onValues,
 }: {
   values: string[];
   label: string;
-  invalid: boolean;
-  describedBy: string | undefined;
   onValues: (values: string[]) => void;
 }) {
   const { t } = useTranslations();
@@ -857,8 +896,6 @@ function TypedValues({
       <Input
         value={draft}
         aria-label={label}
-        aria-invalid={invalid}
-        aria-describedby={describedBy}
         placeholder={t("logs.viewValueTypeHint")}
         autoComplete="off"
         onChange={(event) => setDraft(event.target.value)}

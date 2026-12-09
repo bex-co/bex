@@ -534,9 +534,9 @@ const ruLogs: Record<string, TranslationEntry> = {
     description: "Accessible name of the Edit view modal's add (+) button",
   },
   "logs.viewNoFilters": {
-    message: "Без фильтров: представление читает все ресурсы проекта.",
+    message: "Без фильтров. Показаны все логи.",
     description:
-      "Edit view modal with no filter rows: the view reads the whole project",
+      "Edit view modal of a log view with every row removed: the view shows every log (Render's words, w2/090)",
   },
   "logs.viewFieldRequestGrouping": {
     message: "Группировка запросов",
@@ -580,10 +580,6 @@ const ruLogs: Record<string, TranslationEntry> = {
     message: "Значения для {field}",
     description:
       "Accessible name of a filter row's Values picker; field is the row's field",
-  },
-  "logs.viewValuesRequired": {
-    message: "Выберите хотя бы одно значение.",
-    description: "Inline refusal of a filter row with no value",
   },
   "logs.viewRemoveFilter": {
     message: "Удалить фильтр {field}",
@@ -656,6 +652,11 @@ const ruLogs: Record<string, TranslationEntry> = {
   "logs.viewFieldEnvironment": {
     message: "Окружение",
     description: "Filter field Environment in the Edit view modal",
+  },
+  "logs.viewUnknownEnvironment": {
+    message: "Неизвестное окружение",
+    description:
+      "Edit view of a Service Metrics view: its Environment value when the project no longer has that environment (Render's words, w2/090)",
   },
   "logs.viewFieldResource": {
     message: "Ресурс",
