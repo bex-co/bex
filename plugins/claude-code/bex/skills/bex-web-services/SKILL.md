@@ -60,7 +60,7 @@ Follow `references/deployments.md` for current platform behavior. For endpoint i
 - Point DNS with a **CNAME** to **`[service-name].onbex.co`** (use your service’s hostname from the Dashboard).
 - bex **automatically provisions and renews** TLS certificates for verified domains.
 - **Apex** (root) domains need provider-specific **CNAME-like** or flattened records where plain CNAME at `@` is unsupported.
-- **Wildcard** domains (e.g. `*.example.com`) are supported when configured and verified.
+- bex does not support wildcard custom domains (`*.example.com`) yet, and refuses one with `CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`. Add each subdomain as its own custom domain.
 - Multiple custom domains per service are supported; Blueprints can list them under the **`domains`** field.
 
 See `references/custom-domains.md` for Dashboard steps, verification, and troubleshooting.

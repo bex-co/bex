@@ -23,8 +23,7 @@ Plain **CNAME at the zone apex** (`example.com`) is **not supported** by DNS RFC
 
 ## Wildcard domains
 
-- You can add **wildcard** hostnames such as **`*.example.com`** when your plan and workflow support it.
-- DNS must include the matching **wildcard** record per your provider’s rules; TLS certificates are provisioned after **verification**.
+bex does not support wildcard custom domains (`*.example.com`) yet, and refuses one with `CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`. Add each subdomain as its own custom domain.
 
 ## TLS certificates
 

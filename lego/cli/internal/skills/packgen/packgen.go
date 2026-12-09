@@ -59,14 +59,14 @@ var fileOverrides = map[string]string{
 }
 
 // filePatches correct, after the rewrite, guidance where bex deliberately
-// differs from Render (ADR018): bex rejects wildcard custom domains and
-// offers no preview environments (.pm/DO_NOT_DO.md). Upstream's CAA records
-// for Let's Encrypt and Google Trust Services stay: bex issues from both, as
-// Render does (ADR005 § Two certificate authorities, w21/m618).
+// differs from Render (ADR018): bex refuses wildcard custom domains until
+// w4/m326's ACME delegation zone exists, offers no preview environments
+// (.pm/DO_NOT_DO.md) and connects no GitLab or Bitbucket account. Upstream's
+// CAA records for Let's Encrypt and Google Trust Services stay: bex issues
+// from both, as Render does (ADR005 § Two certificate authorities, w21/m618).
 var filePatches = map[string][]rule{
 	"render-domains/SKILL.md": {
-		r(`(?s)## Wildcard Domains\n.*?\n## CAA Records`, "## Wildcard Domains\n\n"+
-			"bex does not support wildcard custom domains (`*.example.com`). Add each subdomain as its own custom domain.\n\n## CAA Records"),
+		r(`(?s)## Wildcard Domains\n.*?\n## CAA Records`, "## Wildcard Domains\n\n"+noWildcardDomains+"\n\n## CAA Records"),
 		r(`- Setting up a \*\*wildcard domain\*\* \(`+"`"+`\*\.example\.com`+"`"+`\)\n`, ""),
 		r(`\| Cloudflare proxy \+ wildcard without root domain \|[^\n]*\n`, ""),
 		// bex names a CAA refusal and the values to add (w21/m618).
@@ -152,6 +152,7 @@ var filePatches = map[string][]rule{
 	// it says so where an agent would configure them, and keeps the top-level
 	// opt-out bex accepts (w4/807).
 	"render-blueprints/SKILL.md": {
+		r(`Git repository on GitHub, GitLab, or Bitbucket for Blueprint sync\.`, "For Blueprint sync, "+gitRepoHosts+"."),
 		r(`configure preview environments, `, ""),
 		r(`envVarGroups, previews, projects,`, "envVarGroups, projects,"),
 		r(`\*\*projects/environments\*\*, \*\*previews\*\*, `, "**projects/environments**, "),
@@ -193,6 +194,10 @@ var filePatches = map[string][]rule{
 		r(`- \*\*Auto-deploy\*\*, \*\*CI-gated deploys\*\*, and \*\*PR preview\*\* generation`, "- **Auto-deploy** and **CI-gated deploys**"),
 		r(`(?m)^## Auto-Deploy and PR Previews$`, "## Auto-Deploy"),
 		r(`- \*\*PR previews\*\* are configured under [^\n]*`, "- bex has no pull request previews or preview environments: leave a Blueprint's `previews` settings out."),
+		r(`- \*\*Wildcard\*\* domains \(e\.g\. `+"`"+`\*\.example\.com`+"`"+`\) are supported when configured and verified\.`, "- "+noWildcardDomains),
+	},
+	"render-web-services/references/custom-domains.md": {
+		r(`(?s)(## Wildcard domains\n\n).*?\n(\n## TLS certificates)`, "${1}"+noWildcardDomains+"\n$2"),
 	},
 	"render-web-services/references/deployments.md": {
 		r(`(?m)^- PR previews are configured [^\n]*\n`, ""),
@@ -202,14 +207,34 @@ var filePatches = map[string][]rule{
 	},
 	"render-deploy/references/configuration-guide.md": {
 		r(`(?m)^- Need preview environments\n`, ""),
+		r(`Pushed to git remote \(GitHub/GitLab/Bitbucket\)`, "Pushed to git remote ("+gitRepoHosts+")"),
 	},
 	"render-env-vars/references/wiring-reference.md": {
 		r(`service structure, previews, and validation`, "service structure and validation"),
+	},
+	"render-migrate-from-heroku/SKILL.md": {
+		r("`repo`: user-provided GitHub/GitLab URL", "`repo`: the user's repository URL ("+gitRepoHosts+")"),
+	},
+	"render-migrate-from-heroku/references/preflight-checklist.md": {
+		r(`guide the user to create a GitHub/GitLab/Bitbucket repo,`, "guide the user to create a repository ("+gitRepoHosts+"),"),
 	},
 	"render-migrate-from-heroku/references/blueprint-example.md": {
 		r("at the root level to disable preview environments by default\\.", "at the root level (bex has no preview environments and accepts this opt-out)."),
 	},
 }
+
+// noWildcardDomains is what the pack says about wildcard custom domains while
+// bex-api refuses them for want of w4/m326's ACME delegation zone. m326's
+// closeout drops it with the patches that use it and bex-access's mention, so
+// the pack keeps Render's wildcard guidance (w4/811).
+const noWildcardDomains = "bex does not support wildcard custom domains (`*.example.com`) yet, and refuses one with " +
+	"`CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`. Add each subdomain as its own custom domain."
+
+// gitRepoHosts is where bex reads a repository from: a public one on GitHub,
+// GitLab or Bitbucket, as Render does (w8/344, w8/345), and a private one on
+// GitHub alone, since bex connects no GitLab or Bitbucket account
+// (.pm/DO_NOT_DO.md, w4/811).
+const gitRepoHosts = "a public repository on GitHub, GitLab or Bitbucket, or a private one on GitHub through the workspace's GitHub connection"
 
 // blueprintsNoPreviews is what the pack's Blueprint skill says about
 // previews, under its top-level keys (w4/807).

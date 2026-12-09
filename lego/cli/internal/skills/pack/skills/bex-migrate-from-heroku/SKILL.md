@@ -197,7 +197,7 @@ For single-service migrations without databases, create via MCP tools:
    - `runtime`: from the [buildpack mapping](references/buildpack-mapping.md)
    - `buildCommand`: from the [buildpack mapping](references/buildpack-mapping.md)
    - `startCommand`: from Procfile `web:` entry
-   - `repo`: user-provided GitHub/GitLab URL
+   - `repo`: the user's repository URL (a public repository on GitHub, GitLab or Bitbucket, or a private one on GitHub through the workspace's GitHub connection)
    - `region`: mapped from Heroku region
    - `plan`: mapped from Heroku dyno size using the [service mapping](references/service-mapping.md) (fallback: `starter`)
 2. **Static site** — `create_static_site` if detected (instead of web service)

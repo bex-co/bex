@@ -101,3 +101,13 @@ Signed in to `bex-canary` after the release pins this build, on an owned Free we
 - **Expected outcome:** a multi-tenant app moves from Render to bex with its wildcard domain intact.
 - **Why now:** the divergence has no sign-off, and the code comment that justifies it misstates Render, so the next reader would wrongly treat it as settled.
 - **Render parity included (t007):** REST, GraphQL, MCP and the dashboard change.
+
+## Closeout: the pack's wildcard corrections (w4/811)
+
+Added 2026-12-09 by w4/811's worker. While bex-api answers `CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`, the agent skills pack says bex does not support wildcard custom domains. Once t006 passes, t010 also removes those corrections, so the pack keeps Render's wildcard guidance:
+
+- in `lego/cli/internal/skills/packgen/packgen.go`: the three `render-domains/SKILL.md` rules that rewrite `## Wildcard Domains` and drop its use case and its troubleshooting row, the `render-web-services/SKILL.md` wildcard rule, the `render-web-services/references/custom-domains.md` entry, and the `noWildcardDomains` constant. Upstream's section names Render's `renderdns.com` delegation target, so point it at bex's zone instead (the pack test refuses `renderdns.com`).
+- in `lego/cli/internal/skills/packgen/overrides/shared/bex-access.md`: "or wildcard custom domains".
+- in `lego/cli/internal/skills/skills_test.go`: the wildcard half of `claimProblem` and the check that the three domain files say bex refuses them.
+
+Then regenerate with `lego/cli/hack/sync-skills.sh`.

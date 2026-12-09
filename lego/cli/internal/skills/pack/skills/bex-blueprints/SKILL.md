@@ -10,7 +10,7 @@ description: >-
   environments.
 license: MIT
 compatibility: >-
-  Git repository on GitHub, GitLab, or Bitbucket for Blueprint sync. bex CLI
+  For Blueprint sync, a public repository on GitHub, GitLab or Bitbucket, or a private one on GitHub through the workspace's GitHub connection. bex CLI
   recommended for `bex blueprints validate`. IDEs can validate
   against the public JSON Schema URL below.
 metadata:

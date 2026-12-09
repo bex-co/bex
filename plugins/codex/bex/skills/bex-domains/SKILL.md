@@ -73,7 +73,7 @@ After verification, bex issues a TLS certificate automatically.
 
 ## Wildcard Domains
 
-bex does not support wildcard custom domains (`*.example.com`). Add each subdomain as its own custom domain.
+bex does not support wildcard custom domains (`*.example.com`) yet, and refuses one with `CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`. Add each subdomain as its own custom domain.
 
 ## CAA Records
 

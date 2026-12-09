@@ -16,7 +16,7 @@ Before creating any resources, validate the migration plan and present it to the
    git remote -v
    ```
 
-   If no remote exists, stop and guide the user to create a GitHub/GitLab/Bitbucket repo, add it as `origin`, and push before continuing.
+   If no remote exists, stop and guide the user to create a repository (a public repository on GitHub, GitLab or Bitbucket, or a private one on GitHub through the workspace's GitHub connection), add it as `origin`, and push before continuing.
 
    If the URL is SSH format, convert it to HTTPS for service creation and deeplinks:
 

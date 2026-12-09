@@ -90,6 +90,54 @@ func previewLines(text string) []string {
 	}), "\n")
 }
 
+// wildcardDomain matches a mention of a wildcard custom domain. bex-api
+// refuses one as CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE until w4/m326's ACME
+// delegation zone exists, so the pack names one only to say so (w4/811).
+var wildcardDomain = regexp.MustCompile(`(?i)\bwildcard\b|\*\.example\.com`)
+
+// noWildcardDomains is the pack's statement that bex refuses them.
+var noWildcardDomains = regexp.MustCompile("\\bbex does not support wildcard custom domains\\b[^\\n]*`CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`")
+
+// wildcardExempt is the pack's wildcard text that offers none: a line saying
+// bex refuses them, bex-access's list of what bex does not offer, a heading,
+// the bex-domains description's trigger terms (which route a wildcard request
+// to the skill that says bex refuses it), and a sandbox egress rule's
+// wildcard host.
+var wildcardExempt = regexp.MustCompile(`^.*` + noWildcardDomains.String() + `.*$|` +
+	`bex does not offer [^.;\n]*\bwildcard custom domains\b|^#+ Wildcard [Dd]omains$|` +
+	`apex domains?, wildcard domains?,|, or add a wildcard domain\.$|a wildcard works only as the leftmost label`)
+
+// deniesServed matches a claim that bex lacks sandbox groups or Render's
+// SDKs, which it serves since w4/791 (w4/811).
+var deniesServed = regexp.MustCompile(`(?i)\bbex (does not|doesn't|cannot|can't) (offer|support|serve|have|run)\b[^.;\n]*\b(sandbox groups?|SDKs?)\b|` +
+	`\bbex has no\b[^.;\n]*\b(sandbox groups?|SDKs?)\b`)
+
+// otherGitHost matches GitLab or Bitbucket named as a repository host, once
+// gitHostName has taken out a host name in an example remote. bex reads a
+// public repository there, as Render does (w8/344, w8/345), but connects no
+// GitLab or Bitbucket account (.pm/DO_NOT_DO.md), so a line naming one says
+// public (w4/811).
+var (
+	otherGitHost = regexp.MustCompile(`(?i)\b(gitlab|bitbucket)\b`)
+	gitHostName  = regexp.MustCompile(`(?i)\b(gitlab\.com|bitbucket\.org)\b`)
+)
+
+// claimProblem names what line claims that bex does not bear out: a wildcard
+// custom domain, a lack of sandbox groups or the SDK, or a GitLab or
+// Bitbucket repository that is not public (w4/811).
+func claimProblem(line string) string {
+	if m := wildcardDomain.FindString(wildcardExempt.ReplaceAllString(line, "")); m != "" {
+		return "names a wildcard custom domain (" + m + ") other than to say bex refuses one"
+	}
+	if m := deniesServed.FindString(line); m != "" {
+		return "says bex lacks sandbox groups or the SDK (" + m + "), which bex serves"
+	}
+	if m := otherGitHost.FindString(gitHostName.ReplaceAllString(line, "")); m != "" && !strings.Contains(line, "public") {
+		return "names " + m + " without saying the repository must be public; bex connects GitHub alone"
+	}
+	return ""
+}
+
 // skillWord matches a bex-* word. It names a skill unless it is part of a
 // longer word, path or file name (install-bex-cli.sh, bex-co/bex,
 // references/bex-access.md, a "bex-sandbox-" prefix).
@@ -184,6 +232,11 @@ func TestPackOperatesBexOnly(t *testing.T) {
 			if m := renderPreview.FindString(previews[n]); m != "" {
 				t.Errorf("%s:%d: %q offers a preview, which bex does not have", rel, n+1, m)
 			}
+			// The pack claims nothing bex does not bear out about wildcard
+			// domains, sandbox groups, the SDK or Git hosts (w4/811).
+			if problem := claimProblem(line); problem != "" {
+				t.Errorf("%s:%d: %s", rel, n+1, problem)
+			}
 			// packgen renames every render-* skill a skill names, including
 			// the skills it drops (w4/799).
 			for _, name := range namedSkills(line) {
@@ -215,6 +268,13 @@ func TestPackOperatesBexOnly(t *testing.T) {
 		"bex-blueprints/references/common-mistakes.md", "bex-static-sites/SKILL.md", "bex-web-services/SKILL.md"} {
 		if data, err := pack.ReadFile("pack/skills/" + file); err != nil || !noPreviews.Match(data) {
 			t.Errorf("%s does not say bex has no preview environments: %v", file, err)
+		}
+	}
+	// Every skill that tells an agent about wildcard custom domains says bex
+	// refuses them, as production does until w4/m326 (w4/811).
+	for _, file := range []string{"bex-domains/SKILL.md", "bex-web-services/SKILL.md", "bex-web-services/references/custom-domains.md"} {
+		if data, err := pack.ReadFile("pack/skills/" + file); err != nil || !noWildcardDomains.Match(data) {
+			t.Errorf("%s does not say bex refuses wildcard custom domains: %v", file, err)
 		}
 	}
 	// A Blueprint that turns no previews on accepts Render's preview-only
@@ -298,6 +358,34 @@ func TestRenderPreview(t *testing.T) {
 	} {
 		if offers(text) {
 			t.Errorf("%q offers no preview, but the check fails it", text)
+		}
+	}
+}
+
+func TestClaimProblem(t *testing.T) {
+	for _, line := range []string{
+		"- **Wildcard** domains (e.g. `*.example.com`) are supported when configured and verified.",
+		"- You can add **wildcard** hostnames such as **`*.example.com`** when your plan and workflow support it.",
+		"bex does not offer Render Workflows, sandbox groups, the Render SDK, preview environments or wildcard custom domains.",
+		"  Git repository on GitHub, GitLab, or Bitbucket for Blueprint sync. bex CLI",
+		"   - `repo`: user-provided GitHub/GitLab URL",
+	} {
+		if claimProblem(line) == "" {
+			t.Errorf("%q claims what bex does not bear out, but the check passes it", line)
+		}
+	}
+	for _, line := range []string{
+		"bex does not support wildcard custom domains (`*.example.com`) yet, and refuses one with `CUSTOM_DOMAIN_WILDCARD_UNAVAILABLE`.",
+		"bex does not offer Render Workflows, preview environments or wildcard custom domains; skip any guidance about them.",
+		"## Wildcard Domains",
+		"  records, apex domains, wildcard domains, and certificate troubleshooting.",
+		"Matching is exact (`example.com` doesn't cover `api.example.com`), and a wildcard works only as the leftmost label.",
+		"   | `git@gitlab.com:user/repo.git` | `https://gitlab.com/user/repo` |",
+		"- [ ] Pushed to git remote (a public repository on GitHub, GitLab or Bitbucket, or a private one on GitHub)",
+		"A workspace can have multiple sandbox groups; the first sandbox creates a default group.",
+	} {
+		if problem := claimProblem(line); problem != "" {
+			t.Errorf("%q claims nothing false, but the check fails it: %s", line, problem)
 		}
 	}
 }

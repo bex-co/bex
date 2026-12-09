@@ -1,7 +1,7 @@
 <!-- shared:bex-access -->
 ## Accessing bex
 
-bex runs Render-compatible apps: its API, CLI and MCP tools follow Render's, so Render's documentation describes the behavior. Always operate through bex, never through Render's endpoints or CLI. Prefer the bex MCP server for structured access when its tools are available. Use the bex CLI (`bex`) when MCP is unavailable or does not support the required operation, and use the bex dashboard (`https://dashboard.bex.co`) or API (`https://api.bex.co/v1`) for capabilities exposed by neither. bex does not offer Render Workflows, sandbox groups, the Render SDK, preview environments or wildcard custom domains; skip any guidance about them. Do not assume that a remembered MCP tool or CLI command is still available; inspect the tools in the current environment or consult the current documentation.
+bex runs Render-compatible apps: its API, CLI and MCP tools follow Render's, so Render's documentation describes the behavior. Always operate through bex, never through Render's endpoints or CLI. Prefer the bex MCP server for structured access when its tools are available. Use the bex CLI (`bex`) when MCP is unavailable or does not support the required operation, and use the bex dashboard (`https://dashboard.bex.co`) or API (`https://api.bex.co/v1`) for capabilities exposed by neither. bex does not offer Render Workflows, preview environments or wildcard custom domains; skip any guidance about them. Do not assume that a remembered MCP tool or CLI command is still available; inspect the tools in the current environment or consult the current documentation.
 
 The bex MCP server uses streamable HTTP at:
 

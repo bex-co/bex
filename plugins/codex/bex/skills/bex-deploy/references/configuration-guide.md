@@ -467,7 +467,7 @@ routes:
 
 **Git Repository:**
 - [ ] render.yaml committed to repository
-- [ ] Pushed to git remote (GitHub/GitLab/Bitbucket)
+- [ ] Pushed to git remote (a public repository on GitHub, GitLab or Bitbucket, or a private one on GitHub through the workspace's GitHub connection)
 - [ ] Branch specified in render.yaml (if not main)
 
 ---
