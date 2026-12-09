@@ -1678,13 +1678,14 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 				return nil, err
 			}
+			verb := core.CurrentVerb(ctx)
 			companion = append(companion, func(edit func(*appv1alpha1.App) error) (bool, error) {
 				applied := false
 				if edit != nil {
 					pending.req.applyCopiedEnv = edit
 					pending.req.copiedEnvCommitted = &applied
 				}
-				v, app, err := s.applyStackService(ctx, pending.req, pending.fields, appsByName, carriers)
+				v, app, err := s.applyStackService(core.WithAuditVerb(ctx, verb), pending.req, pending.fields, appsByName, carriers)
 				if err == nil {
 					views[svc.req.Name], serviceApps[svc.req.Name] = v, app
 				}
