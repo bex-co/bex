@@ -1137,6 +1137,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST GET /v1/metrics/kv-connections":                                              {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/kv-memory":                                                   {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/lock-delayed-queries":                                        {core.KeyMonitoringMetrics},
+	"REST GET /v1/metrics/lock-delayed-seconds":                                        {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/memory":                                                      {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/memory-cache":                                                {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/memory-limit":                                                {core.KeyMonitoringMetrics},

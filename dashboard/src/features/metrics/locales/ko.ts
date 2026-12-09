@@ -489,6 +489,11 @@ const koMetrics: Record<string, TranslationEntry> = {
     description:
       "Name of the Lock-Delayed Queries series (queries a lock delayed) in its tooltip and in the legend under its bars, as Render names it (w2/100)",
   },
+  "metrics.totalTimeDelayedSeries": {
+    message: "총 지연 시간(초)",
+    description:
+      "Name of the Lock-Delayed Queries series that adds up the seconds the delayed queries waited on a lock, in its tooltip and in the legend under its bars, as Render names it; (s) is the unit, seconds (w2/104)",
+  },
   "metrics.legendShowMore": {
     message: "{count}개 더 보기",
     description:

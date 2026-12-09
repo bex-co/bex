@@ -71,6 +71,7 @@ var datastoreMetricPaths = map[string]string{
 	"network-activity":     MetricNetworkActivity,    // Postgres only
 	"transaction-volume":   MetricTransactionVolume,  // Postgres only
 	"lock-delayed-queries": MetricLockDelayedQueries, // Postgres only
+	"lock-delayed-seconds": MetricLockDelayedSeconds, // Postgres only (w2/104)
 	"disk-activity":        MetricDiskActivity,       // Postgres, Key Value, a service's disk
 	"disk-operations":      MetricDiskOperations,     // Postgres, a service's disk
 }

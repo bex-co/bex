@@ -56,9 +56,12 @@ export const DATASTORE_METRIC_IDS = [
   "memory_cache",
   // Render's database-activity and disk graphs (w7/m430): per-bucket bytes or
   // counts; network and the disk graphs carry a `direction` (read | write).
+  // Lock-Delayed Queries stacks its count with the seconds those queries
+  // waited (w2/104).
   "network_activity",
   "transaction_volume",
   "lock_delayed_queries",
+  "lock_delayed_seconds",
   "disk_activity",
   "disk_operations",
 ] as const;
@@ -89,6 +92,7 @@ export const RENDER_DATASTORE_METRIC_NAMES: Record<DatastoreMetricId, string> =
     network_activity: "NETWORK_ACTIVITY",
     transaction_volume: "TRANSACTION_VOLUME",
     lock_delayed_queries: "LOCK_DELAYED_QUERIES",
+    lock_delayed_seconds: "LOCK_DELAYED_SECONDS",
     disk_activity: "DISK_ACTIVITY",
     disk_operations: "DISK_OPERATIONS",
   };

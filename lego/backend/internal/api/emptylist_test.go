@@ -107,6 +107,7 @@ var emptyListCases = []emptyListCase{
 	{route: "GET /v1/metrics/network-activity", path: "/v1/metrics/network-activity?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/transaction-volume", path: "/v1/metrics/transaction-volume?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/lock-delayed-queries", path: "/v1/metrics/lock-delayed-queries?resource=pg1", withApp: true},
+	{route: "GET /v1/metrics/lock-delayed-seconds", path: "/v1/metrics/lock-delayed-seconds?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/disk-activity", path: "/v1/metrics/disk-activity?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/disk-operations", path: "/v1/metrics/disk-operations?resource=pg1", withApp: true},
 	// The Memory chart's resident set and page cache (w6/m871).

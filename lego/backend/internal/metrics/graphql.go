@@ -88,6 +88,7 @@ var datastoreMetricNames = map[string]string{
 	"NETWORK_ACTIVITY":     MetricNetworkActivity,
 	"TRANSACTION_VOLUME":   MetricTransactionVolume,
 	"LOCK_DELAYED_QUERIES": MetricLockDelayedQueries,
+	"LOCK_DELAYED_SECONDS": MetricLockDelayedSeconds, // w2/104
 	"DISK_ACTIVITY":        MetricDiskActivity,
 	"DISK_OPERATIONS":      MetricDiskOperations,
 }

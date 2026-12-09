@@ -922,6 +922,7 @@ var classifiedOps = map[string]string{
 	"REST GET /v1/metrics/kv-connections":                                              core.OpClassRead,
 	"REST GET /v1/metrics/kv-memory":                                                   core.OpClassRead,
 	"REST GET /v1/metrics/lock-delayed-queries":                                        core.OpClassRead,
+	"REST GET /v1/metrics/lock-delayed-seconds":                                        core.OpClassRead,
 	"REST GET /v1/metrics/memory":                                                      core.OpClassRead,
 	"REST GET /v1/metrics/memory-cache":                                                core.OpClassRead,
 	"REST GET /v1/metrics/memory-limit":                                                core.OpClassRead,

@@ -507,6 +507,11 @@ const enMetrics: Record<string, TranslationEntry> = {
     description:
       "Name of the Lock-Delayed Queries series (queries a lock delayed) in its tooltip and in the legend under its bars, as Render names it (w2/100)",
   },
+  "metrics.totalTimeDelayedSeries": {
+    message: "Total time delayed (s)",
+    description:
+      "Name of the Lock-Delayed Queries series that adds up the seconds the delayed queries waited on a lock, in its tooltip and in the legend under its bars, as Render names it; (s) is the unit, seconds (w2/104)",
+  },
   "metrics.legendShowMore": {
     message: "Show {count} more",
     description:

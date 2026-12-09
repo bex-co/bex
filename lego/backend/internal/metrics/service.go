@@ -547,9 +547,10 @@ type Service struct {
 	// volume I/O (w7/m430, Prometheus). nil => those report
 	// ErrMetricsUnavailable.
 	DatastoreActivity DatastoreActivitySource
-	// LockWaits counts a Postgres instance's lock-delayed queries from its
-	// log lines (w7/m430, Loki). nil (BEX_LOKI_URL unset) =>
-	// lock_delayed_queries reports core.ErrLogStoreUnavailable.
+	// LockWaits counts a Postgres instance's lock-delayed queries, or adds up
+	// the seconds they waited, from its log lines (w7/m430, w2/104, Loki).
+	// nil (BEX_LOKI_URL unset) => lock_delayed_queries and
+	// lock_delayed_seconds report core.ErrLogStoreUnavailable.
 	LockWaits LockWaitsSource
 	// MaxQueryHours, when positive, is how far back from its end (or now, when
 	// that is earlier) any metrics read reaches: an older start is clamped to

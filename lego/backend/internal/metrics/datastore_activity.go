@@ -53,14 +53,18 @@ type DatastoreActivitySource func(ctx context.Context, req DatastoreActivityRequ
 
 // LockWaitsRequest asks for one Postgres instance's lock-delayed queries.
 type LockWaitsRequest struct {
-	Namespace  string
-	Database   string // one CNPG cluster of a Postgres (postgresTarget), which its log streams' database label names
+	Namespace string
+	Database  string // one CNPG cluster of a Postgres (postgresTarget), which its log streams' database label names
+	// Metric is lock_delayed_queries (how many waits) or lock_delayed_seconds
+	// (how long they lasted, added up).
+	Metric     string
 	Start, End time.Time
 	Resolution time.Duration
 }
 
-// LockWaitsSource returns per-instance counts of lock waits of at least one
-// second that ended with the lock granted, per bucket.
+// LockWaitsSource returns, per instance and bucket, the lock waits of at least
+// one second that ended with the lock granted: how many there were, or the
+// seconds they lasted added up.
 type LockWaitsSource func(ctx context.Context, req LockWaitsRequest) ([]MetricSeries, error)
 
 // LabelDirection splits a two-series graph: read and write are Render's words
@@ -198,20 +202,30 @@ func NewLokiLockWaitsSource(base string, hc *http.Client) LockWaitsSource {
 		if err != nil {
 			return nil, err
 		}
-		relabelInstanceSeries(series, req.Database, unitCount)
+		unit := unitCount
+		if req.Metric == MetricLockDelayedSeconds {
+			unit = unitSeconds
+		}
+		relabelInstanceSeries(series, req.Database, unit)
 		return series, nil
 	}
 }
 
-// lokiLockWaitQuery counts, per instance pod and step bucket, the lock waits
-// of at least lockWaitThresholdMillis that a Postgres's own log stream
-// recorded as granted. The wait is parsed out of the line, compared, and
-// dropped before counting, so each distinct wait does not become a series of
-// its own. Only the namespace and database id are interpolated, %q-escaped.
+// lokiLockWaitQuery reads, per instance pod and step bucket, the lock waits of
+// at least lockWaitThresholdMillis that a Postgres's own log stream recorded
+// as granted: their count, or for lock_delayed_seconds the milliseconds each
+// line names added up and turned into seconds. The wait is parsed out of the
+// line and compared; the count drops it before counting, and the sum unwraps
+// it, so each distinct wait does not become a series of its own. Only the
+// namespace and database id are interpolated, %q-escaped.
 func lokiLockWaitQuery(req LockWaitsRequest) string {
 	selector := fmt.Sprintf(`{namespace=%q, database=%q, type="postgres"}`, req.Namespace, req.Database)
-	pipeline := fmt.Sprintf("|~ `%s` | regexp `after (?P<lock_wait_ms>[0-9]+)\\.[0-9]+ ms` | __error__=\"\" | lock_wait_ms >= %d | drop lock_wait_ms",
+	pipeline := fmt.Sprintf("|~ `%s` | regexp `after (?P<lock_wait_ms>[0-9]+\\.[0-9]+) ms` | __error__=\"\" | lock_wait_ms >= %d",
 		lockWaitLine, lockWaitThresholdMillis)
-	return fmt.Sprintf("sum by (pod) (count_over_time(%s %s%s [%ds]))", selector, pipeline,
-		lokiEntryWindow(req.Start, req.End), stepSeconds(req.Resolution))
+	window, step := lokiEntryWindow(req.Start, req.End), stepSeconds(req.Resolution)
+	if req.Metric == MetricLockDelayedSeconds {
+		return fmt.Sprintf(`sum by (pod) (sum_over_time(%s %s%s | unwrap lock_wait_ms | __error__="" [%ds])) / 1000`,
+			selector, pipeline, window, step)
+	}
+	return fmt.Sprintf("sum by (pod) (count_over_time(%s %s | drop lock_wait_ms%s [%ds]))", selector, pipeline, window, step)
 }

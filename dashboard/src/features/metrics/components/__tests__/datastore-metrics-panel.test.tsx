@@ -825,6 +825,7 @@ describe("DatastoreMetricsPanel", () => {
       "network_activity",
       "transaction_volume",
       "lock_delayed_queries",
+      "lock_delayed_seconds",
       "disk_operations",
     ]) {
       expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
@@ -861,6 +862,7 @@ describe("DatastoreMetricsPanel", () => {
       "network_activity",
       "transaction_volume",
       "lock_delayed_queries",
+      "lock_delayed_seconds",
       "disk_operations",
     ]) {
       expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
@@ -1020,7 +1022,8 @@ describe("DatastoreMetricsPanel", () => {
   });
 
   // w2/100: Render's bar chart draws its legend for one series too, named as
-  // its database page names it; its line charts draw none.
+  // its database page names it; its line charts draw none. Lock-Delayed
+  // Queries stacks the seconds waited on the count (w2/104).
   it("legends a one-instance database's Transaction Volume and Lock-Delayed Queries with Render's names, and several instances by instance", async () => {
     let instances = ["pg-1"];
     mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
@@ -1029,7 +1032,10 @@ describe("DatastoreMetricsPanel", () => {
     const panel = () => <DatastoreMetricsPanel kind="database" resource="pg" />;
     const { rerender } = render(panel());
     expect(legend("Transaction Volume")).toEqual(["Transaction Volume"]);
-    expect(legend("Lock-Delayed Queries")).toEqual(["Queries delayed"]);
+    expect(legend("Lock-Delayed Queries")).toEqual([
+      "Total time delayed (s)",
+      "Queries delayed",
+    ]);
     for (const title of ["Disk", "Active Connections", "Memory"]) {
       expect(legend(title), title).toEqual([]);
     }
@@ -1037,7 +1043,7 @@ describe("DatastoreMetricsPanel", () => {
     try {
       await act(() => i18n.changeLanguage("zh"));
       expect(legend("事务量")).toEqual(["事务量"]);
-      expect(legend("锁延迟查询")).toEqual(["延迟的查询"]);
+      expect(legend("锁延迟查询")).toEqual(["总延迟时间（秒）", "延迟的查询"]);
     } finally {
       await act(() => i18n.changeLanguage("en"));
     }
@@ -1046,7 +1052,44 @@ describe("DatastoreMetricsPanel", () => {
     rerender(panel());
     // pg-2 stacks on pg-1, so the legend lists it first (w2/103).
     expect(legend("Transaction Volume")).toEqual(["pg-2", "pg-1"]);
-    expect(legend("Lock-Delayed Queries")).toEqual(["pg-2", "pg-1"]);
+    expect(legend("Lock-Delayed Queries")).toEqual([
+      "pg-2 · Total time delayed (s)",
+      "pg-1 · Total time delayed (s)",
+      "pg-2 · Queries delayed",
+      "pg-1 · Queries delayed",
+    ]);
+  });
+
+  // w2/104: Render's Lock-Delayed Queries reads DATABASE_SLOW_LOCK_COUNT and
+  // DATABASE_SLOW_LOCK_TOTAL_SECONDS together and stacks them, the count at
+  // the bottom, each value printed as a plain number.
+  it("stacks the seconds the delayed queries waited on their count, both as plain numbers", () => {
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
+      metric === "lock_delayed_queries"
+        ? seriesResult("count", [2], "pg-1")
+        : metric === "lock_delayed_seconds"
+          ? seriesResult("seconds", [3.5], "pg-1")
+          : emptyResult(),
+    );
+    render(<DatastoreMetricsPanel kind="database" resource="pg" />);
+
+    const chart = within(section("Lock-Delayed Queries"));
+    const [bar] = chart.getAllByRole("graphics-symbol");
+    expect(bar).toHaveAccessibleName(/^5.5 /);
+    fireEvent.focus(bar);
+    const rows = Array.from(
+      section("Lock-Delayed Queries").querySelectorAll(".bg-popover > div"),
+      (row) => row.textContent,
+    );
+    // Each series' name and value, then the time.
+    expect(rows.slice(0, 2)).toEqual([
+      "Queries delayed2",
+      "Total time delayed (s)3.5",
+    ]);
+    expect(firstBarFills("Lock-Delayed Queries")).toEqual([
+      seriesHue("Queries delayed"),
+      seriesHue("Total time delayed (s)"),
+    ]);
   });
 
   // w2/096: Render's database and Key Value pages draw their line charts
@@ -1135,9 +1178,10 @@ describe("DatastoreMetricsPanel", () => {
     expect(strokes("CPU")).toEqual(byPlace);
     expect(strokes("Disk")).toEqual(byPlace);
     expect(strokes("Memory")).toEqual(MEMORY_HUES);
-    expect(firstBarFills("Lock-Delayed Queries")).toEqual(
-      Array(2).fill(seriesHue("Queries delayed")),
-    );
+    expect(firstBarFills("Lock-Delayed Queries")).toEqual([
+      ...Array(2).fill(seriesHue("Queries delayed")),
+      ...Array(2).fill(seriesHue("Total time delayed (s)")),
+    ]);
   });
 
   it("gives a Key Value's charts the hues its keys hash to, as Render's page passes none", () => {
@@ -1163,21 +1207,28 @@ describe("DatastoreMetricsPanel", () => {
     expect(strokes("Disk")).toEqual(byInstance);
   });
 
-  it("says Lock-Delayed Queries needs the log store, not that the read failed", () => {
-    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
-      metric === "lock_delayed_queries"
-        ? { ...emptyResult(), storeUnavailable: true }
-        : emptyResult(),
-    );
+  it.each(["lock_delayed_queries", "lock_delayed_seconds"])(
+    "says Lock-Delayed Queries needs the log store when %s does, not that the read failed",
+    (unavailable) => {
+      mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
+        metric === unavailable
+          ? { ...emptyResult(), storeUnavailable: true }
+          : metric.startsWith("lock_delayed")
+            ? seriesResult("count", [1])
+            : emptyResult(),
+      );
 
-    render(<DatastoreMetricsPanel kind="database" resource="pg" />);
+      render(<DatastoreMetricsPanel kind="database" resource="pg" />);
 
-    expect(
-      screen.getByText("Lock-delayed queries need the log store"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Host and Path filters/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
+      expect(
+        screen.getByText("Lock-delayed queries need the log store"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/Host and Path filters/),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
 
   it("shows an empty window as no data, for counts and bytes alike", () => {
     mockUseDatastoreMetrics.mockReturnValue(emptyResult());
@@ -1217,8 +1268,8 @@ describe("DatastoreMetricsPanel", () => {
       ).toHaveTextContent("Last 12 hours");
       const windows = readWindows();
       // Every metric a Postgres page reads, Memory's three lines (w6/m871)
-      // included.
-      expect(windows.size).toBe(17);
+      // and Lock-Delayed Queries' two (w2/104) included.
+      expect(windows.size).toBe(18);
       for (const [metric, window] of windows) {
         expect([metric, window]).toEqual([
           metric,

@@ -37,6 +37,7 @@ import {
   seriesHue,
 } from "@/features/metrics/components/chart-layout";
 import { useDatastoreMetrics } from "@/features/metrics/hooks/use-datastore-metrics";
+import type { UseMetricsResult } from "@/features/metrics/hooks/use-metrics";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
@@ -71,16 +72,13 @@ const placeHue: SeriesHue = (_s, i) => seriesHue(`series-${i}`);
 const instanceHue: SeriesHue = (s, i) =>
   seriesHue(s.labels["INSTANCE"] ?? `series-${i}`);
 // A replication-lag series' read replica, by name (bex-api's `replica`
-// label, w6/m871).
+// label, w6/m871). Render keys each lag line by it.
 const REPLICA_LABEL = "replica";
-// Render names the series of each that bex draws: Memory's three lines,
-// Lock-Delayed Queries' count, and keys each lag line by its replica.
-const lockDelayedHue = fixedHue(seriesHue("Queries delayed"));
 const replicaHue: SeriesHue = (s, i) =>
   seriesHue(s.labels[REPLICA_LABEL] ?? `series-${i}`);
 
-/** One of the Memory chart's lines: its name's translation key and hue. */
-interface MemoryLine {
+/** A series Render's page names: its name's translation key and hue. */
+interface NamedLine {
   label: string;
   hue: string;
 }
@@ -89,17 +87,30 @@ interface MemoryLine {
  * Render's Memory chart lines (w6/m871): the working set, the resident set
  * and the page cache, each in the hue Render hashes from its English name.
  */
-const WORKING_SET: MemoryLine = {
+const WORKING_SET: NamedLine = {
   label: "metrics.memoryWorkingSet",
   hue: seriesHue("Working set"),
 };
-const RSS: MemoryLine = {
+const RSS: NamedLine = {
   label: "metrics.memoryRss",
   hue: seriesHue("Resident set size (RSS)"),
 };
-const PAGE_CACHE: MemoryLine = {
+const PAGE_CACHE: NamedLine = {
   label: "metrics.memoryPageCache",
   hue: seriesHue("Page cache"),
+};
+
+/**
+ * Render's Lock-Delayed Queries series (w2/104): the queries a lock delayed
+ * and the seconds they waited, stacked in that order and hued by their names.
+ */
+const QUERIES_DELAYED: NamedLine = {
+  label: "metrics.queriesDelayedSeries",
+  hue: seriesHue("Queries delayed"),
+};
+const TOTAL_TIME_DELAYED: NamedLine = {
+  label: "metrics.totalTimeDelayedSeries",
+  hue: seriesHue("Total time delayed (s)"),
 };
 
 /** A two-series graph's read and write hues, or its names' translation keys. */
@@ -143,12 +154,12 @@ function toLineSeries(
 }
 
 /**
- * The Memory chart's lines (w6/m871): each instance's working set, resident
- * set and page cache, named as Render names them, and by instance too once
- * there is more than one.
+ * A chart of series Render names (Memory, w6/m871; Lock-Delayed Queries,
+ * w2/104): each instance's series of each, in the order given, named as Render
+ * names them, and by instance too once there is more than one.
  */
-function toMemorySeries(
-  lines: ReadonlyArray<[ChartSeries[], MemoryLine]>,
+function toNamedLines(
+  lines: ReadonlyArray<[ChartSeries[], NamedLine]>,
   t: Translate,
 ): LineSeriesInput[] {
   const instances = new Set(
@@ -182,10 +193,10 @@ function toCapacityPercent(
 }
 
 /**
- * A one-series bar chart's bars (Transaction Volume, Lock-Delayed Queries):
- * its series takes the name Render's page gives it, which its legend shows
- * (w2/100). bex draws a series per instance where Render draws one, so
- * several are named by instance.
+ * A one-series bar chart's bars (Transaction Volume): its series takes the
+ * name Render's page gives it, which its legend shows (w2/100). bex draws a
+ * series per instance where Render draws one, so several are named by
+ * instance.
  */
 function toNamedSeries(
   series: ChartSeries[],
@@ -194,6 +205,23 @@ function toNamedSeries(
 ): LineSeriesInput[] {
   const bars = toLineSeries(series, hue);
   return bars.length === 1 ? [{ ...bars[0], label: name }] : bars;
+}
+
+/**
+ * A chart's reads as one, as Render's page merges a chart's queries (w2/104):
+ * every series in read order, loading while any read is, and failed or
+ * unavailable when any is.
+ */
+function mergeReads(...reads: UseMetricsResult[]): UseMetricsResult {
+  return {
+    series: reads.flatMap((r) => r.series),
+    loading: reads.some((r) => r.loading),
+    unavailable: reads.some((r) => r.unavailable),
+    storeUnavailable: reads.some((r) => r.storeUnavailable),
+    throttled: reads.some((r) => r.throttled),
+    error: reads.find((r) => r.error)?.error,
+    degradedSources: reads.flatMap((r) => r.degradedSources),
+  };
 }
 
 /**
@@ -455,10 +483,18 @@ function DatastoreMetrics({
     "transaction_volume",
     { ...live, skip: !isDatabase },
   );
+  // Render's Lock-Delayed Queries reads the count and the seconds waited
+  // together (w2/104).
   const lockDelayedQueries = useDatastoreMetrics(
     kind,
     target,
     "lock_delayed_queries",
+    { ...live, skip: !isDatabase },
+  );
+  const lockDelayedSeconds = useDatastoreMetrics(
+    kind,
+    target,
+    "lock_delayed_seconds",
     { ...live, skip: !isDatabase },
   );
 
@@ -489,7 +525,7 @@ function DatastoreMetrics({
   const cpuLimitValue = latestValue(cpuLimit.series);
   const memorySeries = useMemo(
     () =>
-      toMemorySeries(
+      toNamedLines(
         [
           [memory.series, WORKING_SET],
           [memoryRss.series, RSS],
@@ -555,12 +591,14 @@ function DatastoreMetrics({
   );
   const lockDelayedSeries = useMemo(
     () =>
-      toNamedSeries(
-        lockDelayedQueries.series,
-        lockDelayedHue,
-        t("metrics.queriesDelayedSeries"),
+      toNamedLines(
+        [
+          [lockDelayedQueries.series, QUERIES_DELAYED],
+          [lockDelayedSeconds.series, TOTAL_TIME_DELAYED],
+        ],
+        t,
       ),
-    [lockDelayedQueries.series, t],
+    [lockDelayedQueries.series, lockDelayedSeconds.series, t],
   );
 
   const lag = {
@@ -798,16 +836,15 @@ function DatastoreMetrics({
               </MetricSection>
             ) : null}
 
-            {/* Counted when a wait ends, so its bars are events, not a level. */}
+            {/* Counted when a wait ends, so its bars are events, not a level.
+                Render stacks the count and the seconds waited and prints
+                both as plain numbers, the name saying "(s)". */}
             <MetricSection
               title={t("metrics.lockDelayedQueriesTitle")}
-              result={lockDelayedQueries}
+              result={mergeReads(lockDelayedQueries, lockDelayedSeconds)}
               storeUnavailableMessage={t("metrics.lockDelayedStoreUnavailable")}
             >
-              <SvgBarChart
-                unit={lockDelayedQueries.series[0]?.unit ?? "count"}
-                series={lockDelayedSeries}
-              />
+              <SvgBarChart unit="count" series={lockDelayedSeries} />
               <ChartLegend entries={lockDelayedSeries} />
             </MetricSection>
           </>

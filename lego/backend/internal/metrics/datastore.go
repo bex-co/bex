@@ -111,8 +111,11 @@ const (
 	MetricTransactionVolume = "transaction_volume"
 	// MetricLockDelayedQueries counts a Postgres instance's lock waits of one
 	// second or longer that ended with the lock granted (log_lock_waits lines
-	// in the log store).
+	// in the log store). MetricLockDelayedSeconds adds up how long those same
+	// waits lasted, in seconds: Render's Lock-Delayed Queries stacks the two,
+	// "Queries delayed" and "Total time delayed (s)" (w2/104).
 	MetricLockDelayedQueries = "lock_delayed_queries"
+	MetricLockDelayedSeconds = "lock_delayed_seconds"
 	// MetricDiskActivity is the bytes read and written on a resource's data
 	// volume; MetricDiskOperations is the read and write operations on it
 	// (cAdvisor's per-container block I/O).
@@ -257,7 +260,7 @@ func isDatastoreMetric(metric string) bool {
 	case MetricDiskCapacity, MetricDisk, MetricDBConnections, MetricReplicationLag, MetricReplicationApplyLag,
 		MetricKVMemory, MetricKVConnections,
 		MetricNetworkActivity, MetricTransactionVolume, MetricDiskActivity, MetricDiskOperations,
-		MetricLockDelayedQueries,
+		MetricLockDelayedQueries, MetricLockDelayedSeconds,
 		MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit,
 		MetricMemoryRSS, MetricMemoryCache,
 		MetricBandwidth:
@@ -576,7 +579,7 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		// Render's Key Value Metrics page has Disk Activity and none of the
 		// database-activity graphs.
 		switch q.Metric {
-		case MetricDBConnections, MetricReplicationLag, MetricReplicationApplyLag, MetricNetworkActivity, MetricTransactionVolume, MetricLockDelayedQueries:
+		case MetricDBConnections, MetricReplicationLag, MetricReplicationApplyLag, MetricNetworkActivity, MetricTransactionVolume, MetricLockDelayedQueries, MetricLockDelayedSeconds:
 			return nil, fmt.Errorf("%w: metric %q is Postgres-only, not valid for a key-value resource", core.ErrBadRequest, q.Metric)
 		case MetricDiskOperations:
 			return nil, fmt.Errorf("%w: metric %q is not valid for a key-value resource; its disk graph is disk_activity", core.ErrBadRequest, q.Metric)
@@ -746,14 +749,14 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		for i := range series {
 			series[i].Unit = unitBytes
 		}
-	case MetricLockDelayedQueries:
-		// Counted from log lines, so it needs the log store as a host or path
-		// filter does (w5/m58), and says so rather than reading as zero.
+	case MetricLockDelayedQueries, MetricLockDelayedSeconds:
+		// Read from log lines, so they need the log store as a host or path
+		// filter does (w5/m58), and say so rather than reading as zero.
 		if s.LockWaits == nil {
 			return nil, core.ErrLogStoreUnavailable
 		}
 		series, err = s.LockWaits(ctx, LockWaitsRequest{
-			Namespace: namespace, Database: resource, Start: q.Start, End: q.End, Resolution: q.Resolution,
+			Namespace: namespace, Database: resource, Metric: q.Metric, Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
 	case MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit, MetricMemoryRSS, MetricMemoryCache:
 		if kvInMemory && q.Metric == MetricMemoryLimit {

@@ -308,6 +308,7 @@ var callerScopedRoutes = map[string]bool{
 	"GET /v1/metrics/network-activity":     true,
 	"GET /v1/metrics/transaction-volume":   true,
 	"GET /v1/metrics/lock-delayed-queries": true,
+	"GET /v1/metrics/lock-delayed-seconds": true,
 	"GET /v1/metrics/disk-activity":        true,
 	"GET /v1/metrics/disk-operations":      true,
 }

@@ -147,30 +147,37 @@ describe("useDatastoreMetrics", () => {
     expect(result.current.series).toEqual([]);
   });
 
-  // w7/m430: Lock-Delayed Queries is counted from Postgres log lines, so a
-  // deployment without the log store answers LOG_STORE_UNAVAILABLE. That is a
-  // state of its own, not a failed read and not "no metrics source".
-  it("reports storeUnavailable for a log-store 503, not an error", () => {
-    mockUseQuery.mockReturnValue({
-      data: undefined,
-      loading: false,
-      error: codedGraphQLError("LOG_STORE_UNAVAILABLE"),
-    });
+  // w7/m430: Lock-Delayed Queries is counted from Postgres log lines, and its
+  // seconds waited are added up from the same lines (w2/104), so a deployment
+  // without the log store answers LOG_STORE_UNAVAILABLE. That is a state of
+  // its own, not a failed read and not "no metrics source".
+  it.each([
+    ["lock_delayed_queries", "LOCK_DELAYED_QUERIES"],
+    ["lock_delayed_seconds", "LOCK_DELAYED_SECONDS"],
+  ] as const)(
+    "reads %s as %s and reports storeUnavailable for a log-store 503, not an error",
+    (metric, name) => {
+      mockUseQuery.mockReturnValue({
+        data: undefined,
+        loading: false,
+        error: codedGraphQLError("LOG_STORE_UNAVAILABLE"),
+      });
 
-    const { result } = renderHook(() =>
-      useDatastoreMetrics("database", "pg", "lock_delayed_queries"),
-    );
+      const { result } = renderHook(() =>
+        useDatastoreMetrics("database", "pg", metric),
+      );
 
-    expect(mockUseQuery).toHaveBeenLastCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        variables: expect.objectContaining({
-          query: expect.objectContaining({ name: "LOCK_DELAYED_QUERIES" }),
+      expect(mockUseQuery).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          variables: expect.objectContaining({
+            query: expect.objectContaining({ name }),
+          }),
         }),
-      }),
-    );
-    expect(result.current.storeUnavailable).toBe(true);
-    expect(result.current.unavailable).toBe(false);
-    expect(result.current.error).toBeUndefined();
-  });
+      );
+      expect(result.current.storeUnavailable).toBe(true);
+      expect(result.current.unavailable).toBe(false);
+      expect(result.current.error).toBeUndefined();
+    },
+  );
 });

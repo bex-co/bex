@@ -485,6 +485,11 @@ const zhMetrics: Record<string, TranslationEntry> = {
     description:
       "Name of the Lock-Delayed Queries series (queries a lock delayed) in its tooltip and in the legend under its bars, as Render names it (w2/100)",
   },
+  "metrics.totalTimeDelayedSeries": {
+    message: "总延迟时间（秒）",
+    description:
+      "Name of the Lock-Delayed Queries series that adds up the seconds the delayed queries waited on a lock, in its tooltip and in the legend under its bars, as Render names it; (s) is the unit, seconds (w2/104)",
+  },
   "metrics.legendShowMore": {
     message: "再显示 {count} 个",
     description:

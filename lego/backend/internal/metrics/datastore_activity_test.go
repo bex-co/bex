@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -42,9 +43,10 @@ import (
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
-// activityMetrics are Render's database-activity and disk graphs (w7/m430).
+// activityMetrics are Render's database-activity and disk graphs (w7/m430),
+// with Lock-Delayed Queries' seconds beside its count (w2/104).
 var activityMetrics = []string{
-	MetricNetworkActivity, MetricTransactionVolume, MetricLockDelayedQueries,
+	MetricNetworkActivity, MetricTransactionVolume, MetricLockDelayedQueries, MetricLockDelayedSeconds,
 	MetricDiskActivity, MetricDiskOperations,
 }
 
@@ -107,8 +109,8 @@ func TestActivityMetricsServedPerKind(t *testing.T) {
 				if err != nil || len(series) != 1 {
 					t.Fatalf("%s on a %s: %v %+v", metric, kind, err, series)
 				}
-				if metric == MetricLockDelayedQueries {
-					if got := (*locks)[0]; got.Namespace != "default" || got.Database != "pg" {
+				if metric == MetricLockDelayedQueries || metric == MetricLockDelayedSeconds {
+					if got := (*locks)[0]; got.Namespace != "default" || got.Database != "pg" || got.Metric != metric {
 						t.Errorf("lock waits request = %+v", got)
 					}
 					return
@@ -155,12 +157,14 @@ func TestActivityMetricsWithoutTheirSource(t *testing.T) {
 			t.Errorf("%s without Prometheus = %v, want ErrMetricsUnavailable", metric, err)
 		}
 	}
-	if _, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "pg", Metric: MetricLockDelayedQueries}); err != core.ErrLogStoreUnavailable {
-		t.Errorf("lock_delayed_queries without the log store = %v, want ErrLogStoreUnavailable", err)
-	}
-	rec := serveREST(svc, "/v1/metrics/lock-delayed-queries?resource=pg")
-	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "LOG_STORE_UNAVAILABLE") {
-		t.Errorf("REST lock-delayed-queries without the log store = %d %s", rec.Code, rec.Body.String())
+	for metric, path := range map[string]string{MetricLockDelayedQueries: "lock-delayed-queries", MetricLockDelayedSeconds: "lock-delayed-seconds"} {
+		if _, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "pg", Metric: metric}); err != core.ErrLogStoreUnavailable {
+			t.Errorf("%s without the log store = %v, want ErrLogStoreUnavailable", metric, err)
+		}
+		rec := serveREST(svc, "/v1/metrics/"+path+"?resource=pg")
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "LOG_STORE_UNAVAILABLE") {
+			t.Errorf("REST %s without the log store = %d %s", path, rec.Code, rec.Body.String())
+		}
 	}
 	// Authorization still comes first: an unknown database is a 404.
 	if rec := serveREST(svc, "/v1/metrics/lock-delayed-queries?resource=nope"); rec.Code != http.StatusNotFound {
@@ -289,6 +293,7 @@ func TestActivityMetricsAgreeAcrossSurfaces(t *testing.T) {
 		{DatastoreDatabase, "pg", MetricNetworkActivity, "network-activity", "NETWORK_ACTIVITY", two},
 		{DatastoreDatabase, "pg", MetricTransactionVolume, "transaction-volume", "TRANSACTION_VOLUME", nil},
 		{DatastoreDatabase, "pg", MetricLockDelayedQueries, "lock-delayed-queries", "LOCK_DELAYED_QUERIES", two[:1]},
+		{DatastoreDatabase, "pg", MetricLockDelayedSeconds, "lock-delayed-seconds", "LOCK_DELAYED_SECONDS", two[1:]},
 		{DatastoreKeyValue, "cache", MetricDiskActivity, "disk-activity", "DISK_ACTIVITY", two},
 		{DatastoreService, "web", MetricDiskOperations, "disk-operations", "DISK_OPERATIONS", nil},
 	}
@@ -334,6 +339,7 @@ func TestActivityMetricsAgreeAcrossSurfaces(t *testing.T) {
 		{DatastoreKeyValue, "cache", MetricDiskOperations, "disk-operations", "DISK_OPERATIONS"},
 		{DatastoreService, "web", MetricNetworkActivity, "network-activity", "NETWORK_ACTIVITY"},
 		{DatastoreService, "web", MetricLockDelayedQueries, "lock-delayed-queries", "LOCK_DELAYED_QUERIES"},
+		{DatastoreKeyValue, "cache", MetricLockDelayedSeconds, "lock-delayed-seconds", "LOCK_DELAYED_SECONDS"},
 	} {
 		for surface, r := range readActivitySurfaces(t, svc, tc.kind, tc.resource, tc.metric, tc.rest, tc.gql) {
 			if !strings.Contains(r.err, tc.metric) {
@@ -358,7 +364,7 @@ func TestActivityMetricsStayInTheirWorkspace(t *testing.T) {
 	svc, activity, locks := activityService(t, db)
 	svc.Authz = ownWorkspaceOnly("workspace:tea-mine")
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "u", Method: core.MethodSession})
-	for _, metric := range []string{MetricNetworkActivity, MetricTransactionVolume, MetricLockDelayedQueries, MetricDiskActivity, MetricDiskOperations} {
+	for _, metric := range activityMetrics {
 		if _, err := svc.DatastoreMetrics(ctx, DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "pg", Metric: metric}); !errors.Is(err, core.ErrForbidden) && !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("%s on another workspace's database = %v, want denied", metric, err)
 		}
@@ -514,7 +520,9 @@ func TestPrometheusActivitySourceShapesSeries(t *testing.T) {
 // the pinned Loki (BEX_TEST_LOKI_URL): a three-second wait counts once, in the
 // bucket where it was granted; its "still waiting" line, a wait still in
 // progress, a sub-second wait under a lowered deadlock_timeout, a tenant's
-// own look-alike text, and another database's wait do not count.
+// own look-alike text, and another database's wait do not count. The seconds
+// read adds up the same waits' durations, to the millisecond's decimals
+// (w2/104).
 func TestLockWaitsOnLoki(t *testing.T) {
 	base := os.Getenv("BEX_TEST_LOKI_URL")
 	if base == "" {
@@ -535,6 +543,8 @@ func TestLockWaitsOnLoki(t *testing.T) {
 		// The completed three-second wait: two lines, counted once.
 		{10 * time.Second, "pg", pg(228, "LOG", "process 228 still waiting for ShareLock on transaction 761 after 1000.191 ms DETAIL:  Process holding the lock: 226. Wait queue: 228.")},
 		{12 * time.Second, "pg", pg(228, "LOG", "process 228 acquired ShareLock on transaction 761 after 2500.040 ms")},
+		// A second wait granted in the next bucket.
+		{75 * time.Second, "pg", pg(230, "LOG", "process 230 acquired RowExclusiveLock on relation 16385 of database 5 after 1200.255 ms")},
 		// Still waiting when the window ends: no acquired line yet.
 		{70 * time.Second, "pg", pg(301, "LOG", "process 301 still waiting for ExclusiveLock on tuple (0,1) of relation 16385 of database 5 after 1000.022 ms DETAIL:  Process holding the lock: 300. Wait queue: 301.")},
 		// A deadlock_timeout lowered to 200ms by a legacy parameter.
@@ -568,10 +578,10 @@ func TestLockWaitsOnLoki(t *testing.T) {
 	}
 
 	source := NewLokiLockWaitsSource(base, hc)
-	read := func(database string) []MetricSeries {
+	read := func(database string, metric ...string) []MetricSeries {
 		t.Helper()
 		series, err := source(context.Background(), LockWaitsRequest{
-			Namespace: ns, Database: database, Start: bucket, End: bucket.Add(2 * time.Minute), Resolution: time.Minute,
+			Namespace: ns, Database: database, Metric: strings.Join(metric, ""), Start: bucket, End: bucket.Add(2 * time.Minute), Resolution: time.Minute,
 		})
 		if err != nil {
 			t.Fatalf("read: %v", err)
@@ -594,14 +604,32 @@ func TestLockWaitsOnLoki(t *testing.T) {
 		total += p.Value
 		counted[p.Timestamp] += p.Value
 	}
-	if total != 1 {
-		t.Fatalf("lock-delayed queries = %v over the window (%v), want exactly the one completed wait", total, counted)
+	first, second := bucket.Add(time.Minute).UTC().Format(time.RFC3339), bucket.Add(2*time.Minute).UTC().Format(time.RFC3339)
+	if total != 2 {
+		t.Fatalf("lock-delayed queries = %v over the window (%v), want exactly the two completed waits", total, counted)
 	}
-	// The bucket that holds the acquired line, (bucket, bucket+60s].
-	if got := counted[bucket.Add(time.Minute).UTC().Format(time.RFC3339)]; got != 1 {
-		t.Errorf("the wait counted in %v, want the bucket ending %s", counted, bucket.Add(time.Minute).UTC().Format(time.RFC3339))
+	// The bucket that holds each acquired line, (bucket, bucket+60s] and the next.
+	if counted[first] != 1 || counted[second] != 1 {
+		t.Errorf("the waits counted in %v, want one in the bucket ending %s and one in %s", counted, first, second)
 	}
 	if other := read("pg-other"); len(other) != 1 || other[0].Labels["instance"] != "pg-other-1" {
 		t.Errorf("another database's own wait = %+v", other)
+	}
+
+	// The seconds they waited: the same two waits, each in its bucket, and
+	// nothing for the lines the count leaves out.
+	seconds := read("pg", MetricLockDelayedSeconds)
+	if len(seconds) != 1 || seconds[0].Labels["instance"] != "pg-1" || seconds[0].Labels["resource"] != "pg" || seconds[0].Unit != unitSeconds {
+		t.Fatalf("lock-delayed seconds = %+v, want one pg-1 series in seconds", seconds)
+	}
+	waited := map[string]float64{}
+	for _, p := range seconds[0].Points {
+		waited[p.Timestamp] += p.Value
+	}
+	if len(waited) != 2 || math.Abs(waited[first]-2.50004) > 1e-9 || math.Abs(waited[second]-1.200255) > 1e-9 {
+		t.Errorf("lock-delayed seconds = %v, want 2.50004 in the bucket ending %s and 1.200255 in %s", waited, first, second)
+	}
+	if other := read("pg-other", MetricLockDelayedSeconds); len(other) != 1 || other[0].Labels["instance"] != "pg-other-1" {
+		t.Errorf("another database's own seconds = %+v", other)
 	}
 }

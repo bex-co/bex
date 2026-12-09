@@ -77,8 +77,9 @@ export function useDatastoreMetrics(
   });
 
   const unavailable = isMetricsUnavailable(error);
-  // Lock-Delayed Queries is counted from Postgres log lines (w7/m430), so it
-  // answers LOG_STORE_UNAVAILABLE on a deployment without the log store.
+  // Lock-Delayed Queries' count and seconds are read from Postgres log lines
+  // (w7/m430, w2/104), so they answer LOG_STORE_UNAVAILABLE on a deployment
+  // without the log store.
   const storeUnavailable = !unavailable && isLogStoreUnavailable(error);
   const throttled =
     !unavailable && !storeUnavailable && isThrottledError(error);
