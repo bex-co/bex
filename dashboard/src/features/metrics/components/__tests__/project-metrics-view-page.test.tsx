@@ -35,10 +35,19 @@ const projectRegions = { regions: ["oregon"], loading: false, failed: false };
 vi.mock("@/features/projects/hooks/use-project-regions", () => ({
   useProjectRegions: () => projectRegions,
 }));
+// The view's actions, and whether the page asked to hear Edit view's Done.
+const actions: { onSaved?: unknown } = {};
 vi.mock("@/features/logs/components/observability-view-actions", () => ({
-  ObservabilityViewActions: ({ view }: { view: SavedSearch }) => (
-    <span>actions for {view.name}</span>
-  ),
+  ObservabilityViewActions: ({
+    view,
+    onSaved,
+  }: {
+    view: SavedSearch;
+    onSaved?: unknown;
+  }) => {
+    actions.onSaved = onSaved;
+    return <span>actions for {view.name}</span>;
+  },
 }));
 vi.mock("sonner", () => ({
   toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() },
@@ -139,6 +148,28 @@ describe("ProjectMetricsViewPage", () => {
     rerender(page());
     expect(mounts.count).toBe(2);
     expect(viewProps.at(-1)!.scope.filterDocument).toEqual(saved);
+  });
+
+  // Render's metrics page reads only `savedSearchId` and its save only
+  // remounts it (`ProjectMetrics-*.js`); the log pages write `r` (w2/102).
+  it("writes no range into the URL, neither for the view's stored range nor on Edit view's Done", () => {
+    savedSearches.views = [
+      view("svs-met", "Staging metrics", SavedSearchType.Metrics, {
+        ...STAGING,
+        timeRange: { relative: "24h" },
+      }),
+    ];
+    const onSearchChange = vi.fn();
+    render(
+      <ProjectMetricsViewPage
+        projectId="prj-observed"
+        search={{ savedSearchId: "svs-met" }}
+        onSearchChange={onSearchChange}
+      />,
+    );
+    expect(screen.getByText("actions for Staging metrics")).toBeInTheDocument();
+    expect(actions.onSaved).toBeUndefined();
+    expect(onSearchChange).not.toHaveBeenCalled();
   });
 
   it("tells the page when the project's regions could not be read", () => {

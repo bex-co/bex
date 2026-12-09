@@ -627,6 +627,71 @@ describe("EditViewDialog", () => {
     );
   });
 
+  // Render's modal is a form whose Done is its submit button
+  // (`SavedViewFiltersModal-*.js`), so Enter in a text box saves (w2/102).
+  it("saves on Enter in Name and in Text Search, as Done does, and on none of the row buttons", async () => {
+    const user = userEvent.setup();
+    const saved = { ...view(), name: "Errors" };
+    mutations.update.mockResolvedValue(saved);
+    const { onOpenChange, onSaved, dialog } = open({
+      kind: "edit",
+      view: view({
+        version: 1,
+        filters: [
+          { field: "TEXT_SEARCH", operator: "CONTAINS", values: ["timeout"] },
+        ],
+      }),
+    });
+    // Adding a row and removing it again saves nothing.
+    await user.click(
+      within(dialog).getByRole("button", { name: "Add filter" }),
+    );
+    const trash = within(dialog).getAllByRole("button", { name: /^Remove/ });
+    expect(trash).toHaveLength(2);
+    await user.click(trash[1]);
+    expect(mutations.update).not.toHaveBeenCalled();
+
+    const name = within(dialog).getByLabelText("Name");
+    await user.clear(name);
+    await user.type(name, "Errors{Enter}");
+    expect(mutations.update).toHaveBeenCalledExactlyOnceWith(
+      "svs-app",
+      "Errors",
+      {
+        filters: [
+          { field: "TEXT_SEARCH", operator: "CONTAINS", values: ["timeout"] },
+        ],
+        version: 1,
+      },
+    );
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(saved));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    const text = within(dialog).getByRole("textbox", {
+      name: "Values for Text Search",
+    });
+    await user.type(text, "s{Enter}");
+    expect(mutations.update).toHaveBeenCalledTimes(2);
+    expect(mutations.update).toHaveBeenLastCalledWith("svs-app", "Errors", {
+      filters: [
+        { field: "TEXT_SEARCH", operator: "CONTAINS", values: ["timeouts"] },
+      ],
+      version: 1,
+    });
+  });
+
+  it("refuses a blank name on Enter as on Done", async () => {
+    const user = userEvent.setup();
+    const { dialog } = open({
+      kind: "create",
+      type: SavedSearchType.ApplicationLogs,
+      name: "",
+    });
+    await user.type(within(dialog).getByLabelText("Name"), "{Enter}");
+    expect(within(dialog).getByText("Name the view.")).toBeInTheDocument();
+    expect(mutations.create).not.toHaveBeenCalled();
+  });
+
   it("writes nothing on Close", async () => {
     const user = userEvent.setup();
     const { onOpenChange, dialog } = open({ kind: "edit", view: view() });

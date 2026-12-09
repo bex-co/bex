@@ -41,19 +41,23 @@ vi.mock("@/features/projects/hooks/use-project-regions", () => ({
 }));
 // The header's view actions (w3/m507) have their own test; here they only
 // show which view they act on and in which region, and can report one
-// leaving.
+// leaving or one Edit view's Done saved.
 const leaving: { report?: (id: string) => void } = {};
+const editView: { saved?: (view: SavedSearch) => void } = {};
 vi.mock("../observability-view-actions", () => ({
   ObservabilityViewActions: ({
     view,
     region,
     onLeaving,
+    onSaved,
   }: {
     view: SavedSearch;
     region?: string;
     onLeaving: (id: string) => void;
+    onSaved?: (view: SavedSearch) => void;
   }) => {
     leaving.report = onLeaving;
+    editView.saved = onSaved;
     return (
       <span>
         actions for {view.name} in {region}
@@ -94,6 +98,7 @@ const APP_FILTERS = {
 
 beforeEach(() => {
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
+  editView.saved = undefined;
   useSavedSearches.mockClear();
   viewerProps.length = 0;
   projectRegions.regions = ["oregon"];
@@ -311,6 +316,114 @@ describe("ProjectLogViewPage", () => {
       />,
     );
     expect(viewerProps.at(-1)!.range.id).toBe("14d");
+  });
+
+  // Render's page writes a stored range among a log view's five into `r`
+  // when the URL names none (`L && R(L)` in `ProjectLogs-*.js`, w2/102).
+  it.each([
+    ["writes a stored 4h into a URL naming no range", "4h", undefined, "4h"],
+    ["leaves a URL's own r=7d", "4h", "7d" as const, undefined],
+    [
+      "writes no stored 14d, off a log view's five",
+      "14d",
+      undefined,
+      undefined,
+    ],
+  ])("%s", (_, stored, r, written) => {
+    const search = { savedSearchId: "svs-app", r };
+    savedSearches.views = [
+      view("svs-app", "Application Logs", SavedSearchType.ApplicationLogs, {
+        filters: [],
+        version: 1,
+        timeRange: { relative: stored },
+      }),
+    ];
+    const onSearchChange = vi.fn();
+    render(
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={search}
+        onSearchChange={onSearchChange}
+      />,
+    );
+    expect(onSearchChange.mock.calls).toEqual(
+      written
+        ? [
+            [
+              {
+                savedSearchId: "svs-app",
+                r: written,
+                rangeStart: undefined,
+                rangeEnd: undefined,
+                contextLine: undefined,
+              },
+            ],
+          ]
+        : [],
+    );
+  });
+
+  it("writes no range for a view it cannot load", () => {
+    const onSearchChange = vi.fn();
+    render(
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={{ savedSearchId: "svs-gone" }}
+        onSearchChange={onSearchChange}
+      />,
+    );
+    expect(onSearchChange).not.toHaveBeenCalled();
+  });
+
+  // Render's save writes the saved `timeRange.relative` into `r` (`se` in
+  // `ProjectLogs-*.js`), so the page shows the range just saved even when
+  // the URL named another; a view saved with none keeps the URL's (w2/102).
+  it("moves a view opened on r=24h to the 7d Edit view's Done saved, and keeps it when Done saves none", () => {
+    const search = { savedSearchId: "svs-app", r: "24h" as const };
+    const onSearchChange = vi.fn();
+    const { rerender } = render(
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={search}
+        onSearchChange={onSearchChange}
+      />,
+    );
+    expect(viewerProps.at(-1)!.range.id).toBe("24h");
+
+    const saved = view(
+      "svs-app",
+      "Application Logs",
+      SavedSearchType.ApplicationLogs,
+      { filters: [], version: 1, timeRange: { relative: "7d" } },
+    );
+    act(() => editView.saved!(saved));
+    expect(onSearchChange).toHaveBeenCalledExactlyOnceWith({
+      savedSearchId: "svs-app",
+      r: "7d",
+      rangeStart: undefined,
+      rangeEnd: undefined,
+      contextLine: undefined,
+    });
+    savedSearches.views = [saved];
+    rerender(
+      <ProjectLogViewPage
+        projectId="prj-observed"
+        viewType={SavedSearchType.ApplicationLogs}
+        search={onSearchChange.mock.calls[0][0]}
+        onSearchChange={onSearchChange}
+      />,
+    );
+    expect(viewerProps.at(-1)!.range.id).toBe("7d");
+
+    act(() =>
+      editView.saved!(
+        view("svs-app", "Application Logs", SavedSearchType.ApplicationLogs),
+      ),
+    );
+    expect(onSearchChange).toHaveBeenCalledTimes(1);
   });
 
   it("reads Request Logs as request lines", () => {

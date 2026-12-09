@@ -108,7 +108,8 @@ export interface EditViewDialogProps {
  * the project, then Close and Done. A view with no rows opens on one empty
  * row, and Done saves the rows that hold a value (w2/090). New View opens
  * the same modal for the type it picked, titled "New view", and nothing is
- * created until Done; Close discards either.
+ * created until Done; Close discards either. The modal is a form whose Done
+ * submits it, as Render's, so Enter in Name or Text Search saves (w2/102).
  */
 export function EditViewDialog({
   projectId,
@@ -272,7 +273,15 @@ function EditViewForm({
     );
 
   return (
-    <>
+    // Done alone submits: every other button here is `type="button"`.
+    // `contents` keeps the dialog's grid.
+    <form
+      className="contents"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void done();
+      }}
+    >
       <DialogHeader>
         <DialogTitle>{editViewTitle(t, target)}</DialogTitle>
       </DialogHeader>
@@ -356,15 +365,20 @@ function EditViewForm({
       ) : null}
 
       <DialogFooter>
-        <Button variant="outline" onClick={onClose} disabled={saving}>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onClose}
+          disabled={saving}
+        >
           {t("logs.viewClose")}
         </Button>
-        <Button onClick={() => void done()} disabled={saving}>
+        <Button type="submit" disabled={saving}>
           {saving ? <Loader2 className="animate-spin" /> : null}
           {t("logs.viewDone")}
         </Button>
       </DialogFooter>
-    </>
+    </form>
   );
 }
 

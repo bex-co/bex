@@ -37,9 +37,26 @@ vi.mock("../../hooks/use-open-view", () => ({
     openedWith.push(options ?? {});
   },
 }));
+// Edit view has its own test; here its Done hands back the view as saved.
 vi.mock("../edit-view-dialog", () => ({
-  EditViewDialog: ({ target }: { target: { view: SavedSearch } | null }) =>
-    target ? <div role="dialog">editing {target.view.name}</div> : null,
+  EditViewDialog: ({
+    target,
+    onSaved,
+  }: {
+    target: { view: SavedSearch } | null;
+    onSaved?: (view: SavedSearch) => void;
+  }) =>
+    target ? (
+      <div role="dialog">
+        editing {target.view.name}
+        <button
+          type="button"
+          onClick={() => onSaved?.({ ...target.view, name: "Errors" })}
+        >
+          Done
+        </button>
+      </div>
+    ) : null,
 }));
 
 const view = (
@@ -61,14 +78,16 @@ const APP = view(
 
 function renderActions() {
   const onLeaving = vi.fn();
+  const onSaved = vi.fn();
   render(
     <ObservabilityViewActions
       projectId="prj-1"
       view={APP}
       onLeaving={onLeaving}
+      onSaved={onSaved}
     />,
   );
-  return { onLeaving };
+  return { onLeaving, onSaved };
 }
 
 beforeEach(() => {
@@ -82,13 +101,14 @@ beforeEach(() => {
 });
 
 describe("ObservabilityViewActions", () => {
-  it("opens Edit view on the view", async () => {
+  it("opens Edit view on the view, and hands the page the view its Done saved (w2/102)", async () => {
     const user = userEvent.setup();
-    renderActions();
+    const { onSaved } = renderActions();
     await user.click(screen.getByRole("button", { name: "Edit view" }));
-    expect(screen.getByRole("dialog")).toHaveTextContent(
-      "editing Application Logs",
-    );
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("editing Application Logs");
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith({ ...APP, name: "Errors" });
   });
 
   it("duplicates the view and opens the copy, with no toast", async () => {

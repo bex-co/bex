@@ -1,9 +1,18 @@
-import { useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { PageFrame } from "@/common/components/page-frame";
 import { useTranslations } from "@/common/hooks/use-translations";
-import type { SavedSearchType } from "@/graphql/definitions";
+import { SavedSearchType } from "@/graphql/definitions";
 import { useProjectViewRegion } from "@/features/projects/hooks/use-project-view-region";
-import { useSavedSearches } from "@/features/projects/hooks/use-saved-searches";
+import {
+  useSavedSearches,
+  type SavedSearch,
+} from "@/features/projects/hooks/use-saved-searches";
 import type { RangePreset } from "@/features/metrics/lib/range";
 import type { LogRange } from "../lib/log-range";
 import {
@@ -65,6 +74,12 @@ export interface ProjectViewBody {
  * The view reads one region at a time, as Render's (w8/427): the project's
  * first region (the one holding the most resources) until the Region picker
  * names another.
+ *
+ * A log view's page keeps its range in the URL's `r`, as Render's
+ * `ProjectLogs` does (w2/102): it writes the view's stored range there when
+ * the URL names none, and the range Edit view's Done saves, so the page shows
+ * the range just saved even when the URL named another, and keeps the one it
+ * shows when Done saves none. Service Metrics' range is page state (w2/m854).
  */
 export function ProjectViewPage({
   projectId,
@@ -101,6 +116,20 @@ export function ProjectViewPage({
     () => ({ project: projectId, filterDocument, region }),
     [projectId, filterDocument, region],
   );
+  const viewRange = viewTimeRange(filterDocument, viewType);
+  const rangeInUrl = viewType !== SavedSearchType.Metrics;
+  const writeRange = (range: LogRange) =>
+    onSearchChange({ ...search, ...projectLogRangeSearch(range) });
+  const writeOpeningRange = useEffectEvent(writeRange);
+  // One of the type's preset objects, so the effect runs once per range.
+  const openingRange = rangeInUrl && view && !search.r ? viewRange : null;
+  useEffect(() => {
+    if (openingRange) writeOpeningRange(openingRange);
+  }, [openingRange]);
+  const writeSavedRange = (saved: SavedSearch) => {
+    const range = viewTimeRange(saved.filters, viewType);
+    if (range) writeRange(range);
+  };
 
   if (loading || leaving === search.savedSearchId || viewRegion.loading) {
     return skeleton;
@@ -122,6 +151,7 @@ export function ProjectViewPage({
                 region={region}
                 view={view}
                 onLeaving={setLeaving}
+                onSaved={rangeInUrl ? writeSavedRange : undefined}
               />
             )
           }
@@ -132,9 +162,8 @@ export function ProjectViewPage({
         viewId: view?.id ?? "",
         missingView: !view && !!search.savedSearchId,
         scope,
-        viewRange: viewTimeRange(filterDocument, viewType),
-        onRangeChange: (next) =>
-          onSearchChange({ ...search, ...projectLogRangeSearch(next) }),
+        viewRange,
+        onRangeChange: writeRange,
         // Render draws its picker only while there is a region to switch to.
         regionPicker:
           region && viewRegion.regions.length > 1 ? (

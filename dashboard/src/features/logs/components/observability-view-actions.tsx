@@ -30,6 +30,7 @@ export function ObservabilityViewActions({
   region,
   view,
   onLeaving,
+  onSaved,
 }: {
   projectId: string;
   /** The region the view's picker names (w8/427): Edit view's value pickers
@@ -39,6 +40,8 @@ export function ObservabilityViewActions({
   /** The view is deleted and about to leave the list: the page holds its
    *  pending state until the next view opens, not the page with no view. */
   onLeaving: (id: string | null) => void;
+  /** The view as Edit view's Done saved it. */
+  onSaved?: (view: SavedSearch) => void;
 }) {
   const { t } = useTranslations();
   const capabilities = useCapabilities();
@@ -87,6 +90,7 @@ export function ObservabilityViewActions({
         region={region}
         target={editing ? { kind: "edit", view } : null}
         onOpenChange={setEditing}
+        onSaved={onSaved}
       />
       <ConfirmDialog
         open={confirming}
