@@ -54,6 +54,13 @@ func TestLokiPathFilterWildcardsAndEscaping(t *testing.T) {
 			{"mixed literal and wildcard", []string{"/health", "/api/*"}, `request_path="/health" or request_path=~"^/api/.*$"`},
 			{"metacharacters escaped literally", []string{"/v1.0/(a+b)?[x]*"}, `request_path=~"^/v1\\.0/\\(a\\+b\\)\\?\\[x\\].*$"`},
 			{"LogQL quote injection stays quoted", []string{`/api/*" or 1==1`}, `request_path=~"^/api/.*\" or 1==1$"`},
+			// w6/242: Traefik request paths always carry a leading `/`, so a
+			// slashless value gains one rather than matching nothing.
+			{"slashless literal gains leading slash", []string{"health"}, `request_path="/health"`},
+			{"slashless wildcard gains leading slash", []string{"api/*"}, `request_path=~"^/api/.*$"`},
+			{"leading wildcard path unchanged", []string{"*/items"}, `request_path=~"^.*/items$"`},
+			{"slashless and slashed duplicates collapse", []string{"api/*", "/api/*"}, `request_path=~"^/api/.*$"`},
+			{"slashless literal duplicates collapse", []string{"/health", "health"}, `request_path="/health"`},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {

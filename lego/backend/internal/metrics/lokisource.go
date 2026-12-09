@@ -208,11 +208,20 @@ func lokiOrFilter(field string, values []string) string {
 // a path containing `*` compiles to an anchored RE2 regex (`field=~"^...$"`)
 // with every literal segment escaped via regexp.QuoteMeta and `%q`-escaped so
 // regex metacharacters are literal and LogQL injection is impossible.
+// A value starting with neither `/` nor `*` gains a leading `/` first, since
+// Traefik request paths always carry one (as w6/239 does for request logs), so
+// `api/*` and `/api/*` are the same filter.
 func lokiPathFilter(field string, paths []string) string {
 	parts := make([]string, 0, len(paths))
 	seen := make(map[string]bool, len(paths))
 	for _, p := range paths {
-		if p == "" || seen[p] {
+		if p == "" {
+			continue
+		}
+		if p[0] != '/' && p[0] != '*' {
+			p = "/" + p
+		}
+		if seen[p] {
 			continue
 		}
 		seen[p] = true
