@@ -172,6 +172,10 @@ func (r *AppReconciler) endBuildManagedOIDC(ctx context.Context, app *appv1alpha
 	if (phase != build.PhaseSucceeded && phase != build.PhaseFailed) || app.Status.BuildManagedOIDC == nil {
 		return
 	}
+	r.cleanupBuildManagedOIDC(ctx, app, buildNs)
+}
+
+func (r *AppReconciler) cleanupBuildManagedOIDC(ctx context.Context, app *appv1alpha1.App, buildNs string) {
 	if err := r.revokeBuildManagedOIDC(ctx, app, buildNs); err != nil {
 		logf.FromContext(ctx).Error(err, "ending the build's Managed OIDC tokens", "app", app.Name)
 	}

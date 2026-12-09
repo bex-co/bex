@@ -1524,11 +1524,11 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 	// status, the waiting ones told explicitly.
 	dispatchRecorded := recordBuildDispatch(app, obs, time.Now())
 	r.endBuildReach(ctx, app, buildNs, obs.Phase)
-	r.endBuildManagedOIDC(ctx, app, buildNs, obs.Phase)
 	switch obs.Phase {
 	case build.PhaseSucceeded:
 		return r.storeBuiltArtifact(ctx, app, obs, buildNs, artifact)
 	case build.PhaseFailed:
+		r.endBuildManagedOIDC(ctx, app, buildNs, obs.Phase)
 		view := viewForBuildFault(obs.Fault)
 		// The failure branch needs a DIFFERENT marker: r.fail deliberately never
 		// stamps Status.ObservedGeneration (successfulReleaseGeneration derives the
@@ -1589,6 +1589,10 @@ func (r *AppReconciler) buildFromSource(ctx context.Context, app *appv1alpha1.Ap
 func (r *AppReconciler) storeBuiltArtifact(ctx context.Context, app *appv1alpha1.App, obs build.Observation, buildNs, artifact string) (string, ctrl.Result, bool, error) {
 	image := r.pinBuiltImage(ctx, app, obs.Image)
 	app.Status.ArtifactFingerprint, app.Status.ArtifactImage = artifact, image
+	// Stop minting in the same write that claims the build outcome. A retrying
+	// token cleanup write must not advance a stale pass past the artifact CAS.
+	hadBuildTokens := app.Status.BuildManagedOIDC != nil
+	app.Status.BuildManagedOIDC = nil
 	// The build's own window rides the same write, so bex-api dates
 	// build_ended at the image push, not at the pass that saw the rollout
 	// begin (w33/m569). A static site's build ends with its publish instead
@@ -1602,6 +1606,9 @@ func (r *AppReconciler) storeBuiltArtifact(ctx context.Context, app *appv1alpha1
 	// the build again.
 	if err := r.writeAppStatus(ctx, app); err != nil {
 		return "", ctrl.Result{}, true, err
+	}
+	if hadBuildTokens {
+		r.cleanupBuildManagedOIDC(ctx, app, buildNs)
 	}
 	// Earlier releases' kpack artifacts are spent once this one is stored. A
 	// failed prune is retried by the next stored build and swept with the App.
