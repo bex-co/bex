@@ -1,6 +1,6 @@
 # w6 · m871 — Postgres and Key Value Metrics pages split memory as Render does, tell read replicas apart, and switch between value and percentage
 
-**Worker:** worker6 **Goal:** a datastore's Metrics page shows Render's memory breakdown and Value/Percentage switch, and each Postgres read replica can be queried and told apart in metrics on every surface. **Status:** todo (t001–t007 done; t008 checks the Definition of done on production once a pin carries them)
+**Worker:** worker6 **Goal:** a datastore's Metrics page shows Render's memory breakdown and Value/Percentage switch, and each Postgres read replica can be queried and told apart in metrics on every surface. **Status:** blocked (t001–t007 done, shipped in `18007fdc0c`; t008 checks the Definition of done on production once a pin carries it)
 
 ## Tasks (in order)
 
@@ -25,10 +25,10 @@
 ## Implementation notes (2026-12-09)
 
 - **Memory (t001).** `memory_rss` and `memory_cache` are cAdvisor's resident set and page cache for the datastore's own container, beside `memory`'s working set, on REST, GraphQL and MCP; both pages draw Render's three lines. A Key Value's Working set line stays its Valkey used memory (w8-routine/061), which the Free plan's 25 MiB limit measures; its RSS and Page cache are the Valkey container's.
-- **Replicas (t002).** A read replica's id, `<dpg- id>-ro-<name>`, reads that replica's own CNPG cluster wherever a Postgres id is read. A Postgres's own id now reads only its primary and HA standby (it read every replica's pods since w6/m467); the storage-used warning still reads every cluster's volumes. Lag is one series per read replica, labelled `replica`, and none for the HA standby or a Postgres without a replica. The scrape jobs now keep a replica pod's network and transaction rows, which their regexes dropped. A replica's bandwidth is refused by name: the public proxy meters it with its Postgres's ([w6/261](../261.md)).
+- **Replicas (t002).** A read replica's id, `<dpg- id>-ro-<name>`, reads that replica's own CNPG cluster wherever a Postgres id is read. A Postgres's own id now reads only its primary and HA standby (it read every replica's pods since w6/m467); the storage-used warning still reads every cluster's volumes. Lag is one series per read replica, labelled `replica`, and none for the HA standby or a Postgres without a replica. The scrape jobs now keep a replica pod's network and transaction rows, which their regexes dropped. A replica's bandwidth is refused by name: the public proxy meters it with its Postgres's ([w6/261](../../261.md)).
 - **Replica page or selector.** Render gives each replica its own Metrics page; bex has no page per replica, so the Postgres's Metrics page has a Primary / read replica selector kept in the URL (`replica=<name>`), and the Network Metrics card stays on the Postgres.
 - **Switch (t003).** Render's labels are "Percentage" and "Total", Percentage first, and its Disk Usage switches too; bex follows all three, keeps the unit in `u` as service Metrics does, and draws the limit at 100%.
-- **Parity (t005).** Filed [w6/260](../260.md) (apply lag beside replay lag) and [w6/261](../261.md) (a replica's own bandwidth).
+- **Parity (t005).** Filed [w6/260](../../260.md) (apply lag beside replay lag) and [w6/261](../../261.md) (a replica's own bandwidth).
 
 ## Source + Goal linkage
 
@@ -45,7 +45,7 @@
   - A database without replicas still draws a Replication Lag box (`dashboard/src/features/metrics/components/datastore-metrics-panel.tsx:513`, `replicationLagPendingHA`).
   - The toolbar has only the time range, while REST/GraphQL/MCP accept `percentage` for datastores (w34-routine/m589).
   - Line numbers were read at `51b7f26979` and re-checked at `01848fa2e4`; re-find them with `grep` before editing.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); ADR018's Extended metrics row.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); ADR018's Extended metrics row.
 - **Expected outcome:** with several replicas, a user sees which one lags, and CLI or MCP reads of a replica id work; Postgres page cache is told apart from process memory.
 - **Why now:** replica ids already appear on every surface (w5/066) but 404 in metrics, and HA plus read replicas are sold on paid plans (w1/m22, w2/m171).
 - **Left to the worker, reported under `decisions:`:** whether the dashboard gives each replica its own Metrics page, as Render does, or a replica selector on the primary's page.
