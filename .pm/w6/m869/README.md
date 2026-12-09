@@ -1,0 +1,41 @@
+# w6 · m869 — Every metric the plan retains can be read back: long bandwidth windows, windows past 720 hours, and a removed domain's traffic
+
+**Worker:** worker6 **Goal:** a client reads its whole plan window of metrics on REST, GraphQL and MCP, as Render's retention table promises, and a host's past traffic stays in the charts after its custom domain is removed or the onbex.co subdomain is disabled. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| t001 | [A bandwidth read picks its step server-side, so a 14- or 30-day window answers](t001.md) | 1h | — |
+| t002 | [A window longer than BEX_MAX_QUERY_HOURS is clamped to the plan window, not refused](t002.md) | 1h | — |
+| t003 | [A removed custom domain's or disabled subdomain's traffic stays in the service's metrics](t003.md) | 3h | — |
+| t004 | [ADR018's metrics rows say what bex serves](t004.md) | 15m | t001, t002, t003 |
+| t005 | [Render parity](t005.md) | 20m | t004 |
+| t006 | [Simplify](t006.md) | 20m | t005 |
+| t007 | [Test coverage](t007.md) | 45m | t005 |
+| t008 | [Closeout](t008.md) | 10m | t006, t007 |
+
+## Definition of done
+
+- **Long bandwidth reads:** REST `GET /v1/metrics/bandwidth` over 14 days for a Pro-workspace service, and over 30 days for a Scale one, answers 200.
+- **Windows past 720 hours:** on a Scale workspace, `startTime=now-30d` with no `endTime` answers 200 on REST, GraphQL and MCP. On Hobby, `now-60d` answers 200 with points from the last 7 days only. An inverted window is still refused.
+- **Removed hosts, on production:** a disposable web service in `bex-canary` (deleted afterwards) takes traffic on its onbex.co address, then its subdomain is disabled. The earlier hour still shows that traffic on the Metrics page and REST, and its month-to-date bandwidth equals the usage page's figure.
+- **Tests** pin each behaviour.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm more one aspect of render parity for w6` 2026-12-07 (metrics), item 2 (the metric-semantics agent; the orchestrator re-checked `checkWindow`'s order and the point budget). Re-verified against `origin/main` at `01848fa2e4` on 2026-12-09.
+- **Render:**
+  - [service-metrics](https://render.com/docs/service-metrics) (read 2026-12-07): retention "Hobby 7 days, Pro 14 days, Scale / Enterprise 30 days"; Outbound Bandwidth "resolution is fixed at one data point per hour".
+  - The pinned spec (`lego/backend/internal/api/openapi/render-public-api-1.json`) gives `/metrics/bandwidth` no `resolutionSeconds`, says `bandwidth-sources` "Returns hourly data points", and documents no range limit.
+  - Render never says a domain change rewrites a service's history; bandwidth belongs to the service. This half is inferred, and the bill disagreeing with the chart is a defect either way.
+- **bex today:**
+  - The step defaults to one minute (`metrics/service.go:80,222`) and a read is capped at 11,000 points (`:566`), so a bandwidth window past about 7.6 days answers 400 "raise resolutionSeconds", which `get-bandwidth` refuses (`api/render_openapi.go`, the pinned spec declares no such parameter).
+  - `Metrics` runs `checkWindow` (`metrics/service.go:649`, also `:1649`, `:2047`; `core/pagination.go:218-236`, `BEX_MAX_QUERY_HOURS` default 720 in `cmd/api/config.go:865`) before the retention clamp (`metrics/retention.go:67`), so `now-30d` with no end always exceeds 720 hours by the time the server reads its clock. Log reads clamp instead (w8-routine/374).
+  - Traefik router names carry the host (`core/traefik.go`, `TraefikRouterNamesForIngress`), and `Base.TraefikRouterNames` (`:64`) reads only the App's current Ingress. Bandwidth, `bandwidth-sources`, month-to-date (`metrics/service.go`, `MonthToDateBandwidth`) and the request/latency fallback select only those routers; with none left, `egressquery/query.go:67-81` drops WebSocket bytes too. `usage_egress_identities` keeps only the latest identity, while usage rows keep billing the bytes.
+  - Line numbers were read at `51b7f26979` and re-checked at `01848fa2e4`; re-find them with `grep` before editing.
+- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first), and w7/m427's per-plan retention, which this makes readable.
+- **Expected outcome:** the retention each plan sells can be read in full, and removing a domain no longer makes the charts disagree with the bill.
+- **Why now:** w7/m427 closed on production with plan windows of 14 and 30 days that REST cannot read; a chart that drops billed bytes reads as a billing error.
+- **Left to the worker, reported under `decisions:`:** t001's step (Render's one hour, or the finest step within the point budget) and its answer for a window shorter than one step; t003's storage for router history.
+- **Render parity included:** REST, GraphQL, MCP and the dashboard read these.
