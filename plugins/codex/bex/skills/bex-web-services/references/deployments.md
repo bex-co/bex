@@ -49,6 +49,5 @@ After a deploy becomes live, verify the behavior appropriate to the service type
 
 - Pair CI-gated automatic deploys with branch protection so the required checks match the repository's intended release gates.
 - Configure build filters when only changes to particular paths should trigger a build. Fetch the current Blueprint specification before choosing the YAML fields.
-- PR previews are configured with the current Blueprint preview settings and require a connected repository. Fetch the current Blueprint specification before writing that configuration.
 - For long-lived requests such as large uploads or streams, choose a shutdown delay that gives in-flight requests time to finish. A shorter delay replaces instances faster but can interrupt more requests.
 - Manual deploys can be triggered from the Dashboard or supported CLI, API, and hook flows. Consult the current CLI command reference or local `bex deploys --help` output before constructing a command.

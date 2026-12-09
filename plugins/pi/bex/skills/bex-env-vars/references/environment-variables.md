@@ -17,7 +17,7 @@ For Blueprint-managed variables, also consult the current Blueprint YAML referen
 
 - Use literal `value` entries only for non-sensitive configuration.
 - `generateValue: true` creates a platform-generated secret when the variable does not already exist.
-- `sync: false` prompts for a value only during initial Blueprint creation. It is ignored for existing services during later Blueprint updates, is not included in preview environments, and is not valid in environment groups.
+- `sync: false` prompts for a value only during initial Blueprint creation. It is ignored for existing services during later Blueprint updates, and is not valid in environment groups.
 - Use current `fromDatabase`, `fromService`, and `fromGroup` syntax instead of hardcoding connection strings or copying shared values.
 
 Blueprint syncs preserve existing service environment variables that are omitted from the Blueprint; omission does not delete them. Values defined with `fromDatabase` or `fromService` refresh on each Blueprint sync, not immediately when the referenced property or variable changes.

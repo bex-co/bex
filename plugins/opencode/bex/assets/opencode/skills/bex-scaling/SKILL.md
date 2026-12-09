@@ -103,7 +103,7 @@ scaling:
 plan: 1c-2g
 ```
 
-Do not rely on `numInstances` to cap autoscaling when a `scaling` block is present—**autoscaling takes precedence**. Preview behavior for scaling is detailed in `references/autoscaling-guide.md`.
+Do not rely on `numInstances` to cap autoscaling when a `scaling` block is present—**autoscaling takes precedence**.
 
 ## References
 
@@ -111,7 +111,7 @@ Do not rely on `numInstances` to cap autoscaling when a `scaling` block is prese
 |--------|------|
 | Compute plans and vertical vs horizontal scaling | `references/compute-plans.md` |
 | Persistent disk constraints and storage alternatives | `references/persistent-disks.md` |
-| Enabling autoscaling, targets, min/max, mistakes, previews | `references/autoscaling-guide.md` |
+| Enabling autoscaling, targets, min/max, mistakes | `references/autoscaling-guide.md` |
 
 ## Related Skills
 

@@ -2,7 +2,7 @@
 name: bex-web-services
 description: >-
   Configures bex web services—port binding, TLS, health checks, custom
-  domains, auto-deploy, PR previews, persistent disks, and deploy lifecycle.
+  domains, auto-deploy, persistent disks, and deploy lifecycle.
   Use when the user needs to set up a web service, fix health check failures,
   add a custom domain, configure zero-downtime deploys, or troubleshoot port
   binding issues.
@@ -24,7 +24,7 @@ This skill covers **Web Service** behavior on bex: how traffic reaches your proc
 - **TLS/HTTPS** expectations at the edge vs inside the container
 - **Health checks** blocking or rolling back deploys
 - **Custom domains**, DNS, and certificate provisioning
-- **Auto-deploy**, **CI-gated deploys**, and **PR preview** generation
+- **Auto-deploy** and **CI-gated deploys**
 - **Persistent disks** and their impact on scaling and zero-downtime
 - **Deploy lifecycle**: build, pre-deploy, swap, drain, **rollback**, shutdown delay
 
@@ -65,10 +65,10 @@ Follow `references/deployments.md` for current platform behavior. For endpoint i
 
 See `references/custom-domains.md` for Dashboard steps, verification, and troubleshooting.
 
-## Auto-Deploy and PR Previews
+## Auto-Deploy
 
 - Follow `references/deployments.md` for auto-deploy behavior and manual triggers.
-- **PR previews** are configured under Blueprint **`previews.generation`** (and related preview settings); generation behavior depends on repo integration and plan.
+- bex has no pull request previews or preview environments: leave a Blueprint's `previews` settings out.
 
 ## Persistent Disks
 

@@ -2,7 +2,7 @@
 name: bex-static-sites
 description: >-
   Deploys and configures static sites on bex's global CDN—build commands,
-  publish paths, SPA routing, redirects, custom headers, and PR previews. Use
+  publish paths, SPA routing, redirects, and custom headers. Use
   when the user needs to deploy a static site, set up a React/Vue/Hugo/Gatsby
   frontend, configure SPA fallback routing, add redirect rules, customize
   response headers, or choose between a static site and a web service for
@@ -26,7 +26,6 @@ Deploys static frontends (React, Vue, Hugo, Gatsby, Docusaurus, Jekyll, etc.) to
 - Deploying a **static site or SPA** (no server-side rendering)
 - Choosing between a **Static Site** and a **Web Service** for a frontend
 - Configuring **SPA fallback routing**, **redirects/rewrites**, or **custom headers**
-- Setting up **PR preview environments** for a static site
 - Troubleshooting **build failures** or **stale content** on a CDN-hosted site
 
 For SSR frameworks (Next.js, Nuxt, SvelteKit) that need a running server, use **bex-web-services** instead. For Blueprint authoring, see **bex-blueprints**.
@@ -98,14 +97,6 @@ headers:
     value: public, max-age=31536000, immutable
 ```
 
-## PR Previews
-
-Static sites support automatic PR previews—each pull request gets a unique URL with the built site.
-
-- Enable in Dashboard: Settings > PR Previews
-- Blueprint: set `previews.generation` to `automatic` or `manual`
-- Preview URLs follow the pattern `<service>-<pr-id>.onbex.co`
-
 ## Blueprint Configuration
 
 ```yaml
@@ -123,11 +114,11 @@ services:
       - path: /*
         name: X-Frame-Options
         value: DENY
-    previews:
-      generation: automatic
 ```
 
 **Note:** Static sites use `type: web` with `runtime: static` in Blueprints. There is no separate `type: static`.
+
+bex has no pull request previews or preview environments: leave `previews` out of a static site's Blueprint entry.
 
 ## CDN and Performance
 

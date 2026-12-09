@@ -318,7 +318,6 @@ Free services and service types that do not support a pre-deploy command must us
 - Traffic exceeds free tier limits
 - Need more memory/CPU
 - Need faster build times
-- Need preview environments
 
 ---
 

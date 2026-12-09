@@ -148,7 +148,7 @@ Follow these rules when generating a `render.yaml` for migration:
 - **Always use the `projects:`/`environments:` pattern** — the YAML must start with a `projects:` key. Never use flat top-level `services:` or `databases:` keys.
 - **Set every `plan:` field** using the [service mapping](service-mapping.md) — look up the Heroku dyno size or add-on plan and use the mapped bex plan. Never hardcode `starter` without checking the mapping first.
 - **Set `diskSizeGB` on databases** — carry over the Heroku disk allocation from the [service mapping](service-mapping.md). Round up to 1 or the nearest multiple of 5. bex storage is expandable and can be resized later.
-- Always include `previews: { generation: off }` at the root level to disable preview environments by default.
+- Always include `previews: { generation: off }` at the root level (bex has no preview environments and accepts this opt-out).
 - Use `fromDatabase` for `DATABASE_URL` — never hardcode connection strings.
 - Use `fromService` with `type: keyvalue` and `property: connectionString` for `REDIS_URL`.
 - Define env vars directly on each service (do not use `envVarGroups`).

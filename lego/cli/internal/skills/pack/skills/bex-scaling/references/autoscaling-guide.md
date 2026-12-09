@@ -46,8 +46,3 @@ Omit a target field or disable that metric in the Dashboard if you only want one
 | **No practical max** (max too high vs traffic) | Risk of **many instances** during attacks or bugs—**100** is still the hard cap |
 | **Autoscaling + persistent disk** | **Not allowed**—disk-attached services stay **single-instance** |
 | **`numInstances` alongside `scaling`** | **Autoscaling wins**; manual count does not override the policy |
-
-## Preview environments
-
-- **Autoscaling is disabled** in preview environments.
-- Preview instances typically follow **`minInstances`** (or equivalent preview defaults) rather than dynamic scaling—do not assume preview behavior matches production autoscaling.

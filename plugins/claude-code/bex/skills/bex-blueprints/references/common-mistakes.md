@@ -2,13 +2,13 @@
 
 Symptoms, causes, and fixes for frequent `render.yaml` errors.
 
-## 1. Setting `branch` while using preview environments
+## 1. Turning previews on — bex has no preview environments
 
-**Mistake:** A global or service-level `branch` is set (e.g. `main`) while PR previews are enabled.
+**Mistake:** Keeping a Render Blueprint's `previews.generation: manual` or `automatic`, `previewsEnabled: true` or `pullRequestPreviewsEnabled: true`, though bex has no preview environments.
 
-**Effect:** Previews are meant to build **pull request** refs. Forcing a single branch can make preview builds ignore the PR commit you intend to test, undermining PR workflows.
+**Effect:** bex refuses the Blueprint and names the field.
 
-**Fix:** Use default branch settings appropriate for production services; let previews use PR head refs. Avoid hardcoding production `branch` on services that must track arbitrary PRs. Validate preview behavior in the Dashboard after changes.
+**Fix:** Remove the setting. A top-level `previews: { generation: off }` is accepted and changes nothing.
 
 ---
 
@@ -43,8 +43,6 @@ Symptoms, causes, and fixes for frequent `render.yaml` errors.
 | `env` | `runtime` |
 | `redis` (service type) | `keyvalue` (alias `redis` if still accepted—prefer `keyvalue` in new files) |
 | `autoDeploy` | `autoDeployTrigger` |
-| Top-level `previewsEnabled: true` | Top-level `previews.generation: automatic` |
-| Service-level `pullRequestPreviewsEnabled: true` | Service-level `previews.generation: automatic`; omit `generation` to disable service previews |
 
 **Fix:** Migrate to current keys; run schema validation against `https://render.com/schema/render.yaml.json`.
 
@@ -60,13 +58,13 @@ Symptoms, causes, and fixes for frequent `render.yaml` errors.
 
 ---
 
-## 6. Using the wrong preview-plan field
+## 6. Sizing previews — bex has no preview environments
 
-**Mistake:** Setting `previewPlan` on a compute service, setting `previews.plan` on Key Value or Postgres, or mixing flexible and legacy Postgres compute plans between `plan` and `previewPlan`.
+**Mistake:** Keeping a Render Blueprint's `previews.plan`, `previews.numInstances`, `previewPlan` or `previewDiskSizeGB`, though bex has no preview environments.
 
-**Effect:** Preview deploy failures or plan validation errors.
+**Effect:** bex refuses the Blueprint and names the field.
 
-**Fix:** Use `previews.plan` for web, private, worker, and cron services. Use `previewPlan` for Key Value and Postgres, and keep Postgres plans in compatible instance families.
+**Fix:** Remove the field.
 
 ---
 
@@ -94,7 +92,7 @@ Symptoms, causes, and fixes for frequent `render.yaml` errors.
 
 **Mistake:** Pasting `postgres://...` or `redis://...` into `value:`.
 
-**Effect:** Secrets in Git, drift across environments, rotation pain, preview breakage.
+**Effect:** Secrets in Git, drift across environments, and rotation pain.
 
 **Fix:** Use **`fromDatabase`** and **`fromService`** with `connectionString` or discrete fields; use **`generateValue`** for app secrets.
 
@@ -104,4 +102,3 @@ Symptoms, causes, and fixes for frequent `render.yaml` errors.
 
 1. `bex blueprints validate`.
 2. JSON Schema in the IDE: `https://render.com/schema/render.yaml.json`.
-3. Diff previews against production wiring before merging.

@@ -71,6 +71,10 @@ func TestRewriteDropsNonGoalsAndRenamesPaths(t *testing.T) {
 	if _, _, keep, _ := Rewrite("render-workflows/SKILL.md", nil); keep {
 		t.Error("render-workflows kept")
 	}
+	// bex has no preview environments (w4/807).
+	if _, _, keep, _ := Rewrite("render-blueprints/references/preview-environments.md", nil); keep {
+		t.Error("render-blueprints' preview-environments reference kept")
+	}
 	// bex serves Render's sandbox API, groups and snapshots (w4/791).
 	if path, _, keep, err := Rewrite("render-sandboxes/references/creation-options.md", []byte("x\n")); err != nil || !keep || path != "bex-sandboxes/references/creation-options.md" {
 		t.Errorf("Rewrite(render-sandboxes) = %q, %v, %v", path, keep, err)

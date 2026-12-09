@@ -1,11 +1,12 @@
 # bex Blueprint YAML Field Reference
 
-Authoritative detail for `render.yaml` fields. Pair with `wiring-patterns.md`, `common-mistakes.md`, and `preview-environments.md`.
+Authoritative detail for `render.yaml` fields. Pair with `wiring-patterns.md` and `common-mistakes.md`.
 
 ## Conventions
 
 - **`name`**: Stable identifier for the resource within the Blueprint; used by `fromService`, `fromDatabase`, and the Dashboard.
 - **Required vs optional** vary by `type` and `runtime`; validate with the JSON Schema (`https://render.com/schema/render.yaml.json`) and `bex blueprints validate`.
+- **Previews:** bex has no preview environments and refuses a Blueprint that turns them on. Leave out `previews`, `previewPlan` and `previewDiskSizeGB`; a top-level `previews: { generation: off }` is accepted and changes nothing.
 
 ---
 
@@ -39,7 +40,6 @@ Applies broadly to `web`, `pserv`, `worker`, `cron`, and often `keyvalue` where 
 | `dockerfilePath` | Path to Dockerfile (`docker` runtime). |
 | `dockerContext` | Docker build context path. |
 | `dockerCommand` | Override container command. |
-| `previews` | Mixed preview settings: `generation` configures independent service previews; `plan` and `numInstances` configure the service in preview environments. |
 
 **Cron-specific**
 
@@ -77,8 +77,6 @@ Applies broadly to `web`, `pserv`, `worker`, `cron`, and often `keyvalue` where 
 |-------|--------|
 | `name` | Blueprint identifier; **immutable** after creation. |
 | `plan` | Database plan. |
-| `previewPlan` | Plan for preview DB instances. |
-| `previewDiskSizeGB` | Disk sizing for preview databases. |
 | `postgresMajorVersion` | Major version; **immutable**. |
 | `databaseName` | **Immutable.** |
 | `user` | **Immutable.** |
@@ -133,17 +131,6 @@ Each environment is a self-contained set of resources:
 
 ---
 
-## previews (top-level)
-
-| Field | Notes |
-|-------|--------|
-| `generation` | `off` (default), `manual`, or `automatic`. |
-| `expireAfterDays` | Delete preview environments after N days. |
-
-Top-level `previews.generation` controls preview environments. Service-level `previews.generation` instead controls independent service previews, accepts only `manual` or `automatic`, and does not override the top-level setting. Omit it to disable service previews.
-
----
-
 ## Env vars patterns
 
 Each entry is typically keyed by `key` plus **one** of:
@@ -152,7 +139,7 @@ Each entry is typically keyed by `key` plus **one** of:
 |---------|---------|
 | `value` | Inline literal. |
 | `generateValue` | bex generates a random secret. |
-| `sync` | `false` = do not sync from Blueprint after initial setup (secrets); see limitations in preview/group docs. |
+| `sync` | `false` = do not sync from Blueprint after initial setup (secrets); see limitations in group docs. |
 | `fromDatabase` | Pull DB host, port, user, password, database, `connectionString`, or `connectionPoolString`. |
 | `fromService` | Pull host/port/connection info from another service. |
 | `fromGroup` | Import vars from an `envVarGroup` by name. |
@@ -168,8 +155,6 @@ Each entry is typically keyed by `key` plus **one** of:
 | `scaling.maxInstances` | Ceiling for autoscaled services. |
 | `scaling.targetCPUPercent` | CPU target for autoscaling. |
 | `scaling.targetMemoryPercent` | Memory target for autoscaling. |
-
-**Previews:** Autoscaling is disabled; previews use **minInstances** behavior (see `preview-environments.md`).
 
 ---
 
@@ -215,7 +200,6 @@ Limit which Git changes trigger builds:
 | Field | Notes |
 |-------|--------|
 | `name`, `region`, `plan` | Standard resource fields. |
-| `previewPlan` | Plan for preview Key Value instances. |
 | `maxmemoryPolicy` | Eviction policy string. |
 | `ipAllowList` | **Required** for proper network restriction in typical setups—do not omit unless you explicitly accept open access per product rules. |
 

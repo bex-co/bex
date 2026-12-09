@@ -39,6 +39,10 @@ const UpstreamCommit = "841f4e3"
 // droppedSkills are bex non-goals: Render Workflows (.pm/DO_NOT_DO.md).
 var droppedSkills = map[string]bool{"render-workflows": true}
 
+// droppedFiles are references to a bex non-goal in a skill the pack keeps:
+// preview environments (.pm/DO_NOT_DO.md, w4/807).
+var droppedFiles = map[string]bool{"render-blueprints/references/preview-environments.md": true}
+
 //go:embed overrides
 var overrides embed.FS
 
@@ -108,6 +112,7 @@ var filePatches = map[string][]rule{
 		r(`\| \*\*Cron Job \+ Workflow\*\* \|[^\n]*`,
 			"| **Cron Job + Background Worker** | Cron enqueues the work on a schedule; worker instances consume the queue in parallel (bex does not offer Render Workflows) |"),
 		r(`- \*\*bex-workflows\*\* — [^\n]*\n`, ""),
+		r("Full `render\\.yaml` schema, previews, common mistakes", "Full `render.yaml` schema, common mistakes"),
 	},
 	// Distributed and bursty work that upstream sends to a Workflow runs on
 	// background workers, scaled out or autoscaled (w4/803).
@@ -123,6 +128,8 @@ var filePatches = map[string][]rule{
 	"render-scaling/SKILL.md": {
 		r(`\(disks, static sites, cron/workflows, 100-instance cap\)`, "(disks, static sites, cron jobs, 100-instance cap)"),
 		r(`\| \*\*Cron jobs & Workflows\*\* \|`, "| **Cron jobs** |"),
+		r(" Preview behavior for scaling is detailed in `references/autoscaling-guide\\.md`\\.", ""),
+		r(`min/max, mistakes, previews \|`, "min/max, mistakes |"),
 	},
 	"render-networking/SKILL.md": {
 		r(`Background workers, cron jobs, and workflow runs can initiate`, "Background workers and cron jobs can initiate"),
@@ -140,7 +147,94 @@ var filePatches = map[string][]rule{
 		r(`- \*\*Heroku Pipelines\*\* → [^\n]*`, "- **Heroku Pipelines** → separate bex services or projects per stage, promoted manually (bex has no preview environments)"),
 		r(`- \*\*Review Apps\*\* → [^\n]*`, "- **Review Apps** → no bex equivalent (bex has no pull request previews)"),
 	},
+	// bex has no preview environments or service previews (.pm/DO_NOT_DO.md)
+	// and refuses a Blueprint that turns them on, so the pack offers neither:
+	// it says so where an agent would configure them, and keeps the top-level
+	// opt-out bex accepts (w4/807).
+	"render-blueprints/SKILL.md": {
+		r(`configure preview environments, `, ""),
+		r(`envVarGroups, previews, projects,`, "envVarGroups, projects,"),
+		r(`\*\*projects/environments\*\*, \*\*previews\*\*, `, "**projects/environments**, "),
+		r(`- Configures \*\*preview environments\*\* for pull requests\n`, ""),
+		r("\\| `previews` \\| Defaults for PR preview environments \\|\n\n", "\n"+blueprintsNoPreviews+"\n\n"),
+		r(`(?s)## Preview Environments\n.*?\n(## Immutable Fields)`, "$1"),
+		r("; compute-service `previews\\.plan`; Key Value/Postgres `previewPlan` \\|", " |"),
+		r(", `autoDeploy` \\(use `autoDeployTrigger`\\), `previewsEnabled`, and `pullRequestPreviewsEnabled`\\. Use the appropriate [^\n]*",
+			", and `autoDeploy` (use `autoDeployTrigger`)."),
+		r(`projects, previews, scaling,`, "projects, scaling,"),
+		r("\\| Branch \\+ previews, `buildFilter`, replicas, duplicates, preview plans, wiring mistakes \\|",
+			"| Render settings bex refuses, `buildFilter`, replicas, duplicates, wiring mistakes |"),
+		r("\\| `references/preview-environments\\.md` \\|[^\n]*\n", ""),
+	},
+	"render-blueprints/references/field-reference.md": {
+		r("Pair with `wiring-patterns\\.md`, `common-mistakes\\.md`, and `preview-environments\\.md`\\.", "Pair with `wiring-patterns.md` and `common-mistakes.md`."),
+		r(`(?m)^(- \*\*Required vs optional\*\*[^\n]*\n)`, "${1}"+fieldsNoPreviews+"\n"),
+		r("(?m)^\\| `preview(s|Plan|DiskSizeGB)` \\|[^\n]*\n", ""),
+		r(`(?s)## previews \(top-level\)\n.*?\n---\n\n`, ""),
+		r(`see limitations in preview/group docs\.`, "see limitations in group docs."),
+		r(`\n\*\*Previews:\*\* [^\n]*\n`, ""),
+	},
+	"render-blueprints/references/common-mistakes.md": {
+		r("(?s)## 1\\. Setting `branch` while using preview environments\n.*?\n---\n", mistakeTurningPreviewsOn),
+		r(`(?s)## 6\. Using the wrong preview-plan field\n.*?\n---\n`, mistakeSizingPreviews),
+		r("(?m)^\\| (Top|Service)-level `(pullRequestP|p)reviewsEnabled: true` \\|[^\n]*\n", ""),
+		r(`rotation pain, preview breakage\.`, "and rotation pain."),
+		r(`(?m)^3\. Diff previews against production wiring before merging\.\n`, ""),
+	},
+	"render-static-sites/SKILL.md": {
+		r(`redirects, custom headers, and PR previews\.`, "redirects, and custom headers."),
+		r(`- Setting up \*\*PR preview environments\*\* for a static site\n`, ""),
+		r(`(?s)## PR Previews\n.*?\n(## Blueprint Configuration)`, "$1"),
+		r(`(?m)^    previews:\n      generation: automatic\n`, ""),
+		r("(There is no separate `type: static`\\.)", "$1\n\nbex has no pull request previews or preview environments: leave `previews` out of a static site's Blueprint entry."),
+	},
+	"render-web-services/SKILL.md": {
+		r(`auto-deploy, PR previews, persistent disks`, "auto-deploy, persistent disks"),
+		r(`- \*\*Auto-deploy\*\*, \*\*CI-gated deploys\*\*, and \*\*PR preview\*\* generation`, "- **Auto-deploy** and **CI-gated deploys**"),
+		r(`(?m)^## Auto-Deploy and PR Previews$`, "## Auto-Deploy"),
+		r(`- \*\*PR previews\*\* are configured under [^\n]*`, "- bex has no pull request previews or preview environments: leave a Blueprint's `previews` settings out."),
+	},
+	"render-web-services/references/deployments.md": {
+		r(`(?m)^- PR previews are configured [^\n]*\n`, ""),
+	},
+	"render-scaling/references/autoscaling-guide.md": {
+		r(`(?s)\n## Preview environments\n.*`, ""),
+	},
+	"render-deploy/references/configuration-guide.md": {
+		r(`(?m)^- Need preview environments\n`, ""),
+	},
+	"render-env-vars/references/wiring-reference.md": {
+		r(`service structure, previews, and validation`, "service structure and validation"),
+	},
+	"render-migrate-from-heroku/references/blueprint-example.md": {
+		r("at the root level to disable preview environments by default\\.", "at the root level (bex has no preview environments and accepts this opt-out)."),
+	},
 }
+
+// blueprintsNoPreviews is what the pack's Blueprint skill says about
+// previews, under its top-level keys (w4/807).
+const blueprintsNoPreviews = "bex has no preview environments and refuses a Blueprint that turns them on. " +
+	"Leave Render's preview settings out of a Blueprint (`previews`, `previewPlan`, `previewDiskSizeGB`, `previewValue`, " +
+	"`previewsEnabled`, `pullRequestPreviewsEnabled`); a top-level `previews: { generation: off }` is accepted and changes nothing."
+
+// fieldsNoPreviews is the field reference's convention for preview fields.
+const fieldsNoPreviews = "- **Previews:** bex has no preview environments and refuses a Blueprint that turns them on. " +
+	"Leave out `previews`, `previewPlan` and `previewDiskSizeGB`; a top-level `previews: { generation: off }` is accepted and changes nothing."
+
+// mistakeTurningPreviewsOn and mistakeSizingPreviews replace upstream's two
+// preview mistakes with the refusal a Blueprint written for Render meets.
+const (
+	mistakeTurningPreviewsOn = "## 1. Turning previews on — bex has no preview environments\n\n" +
+		"**Mistake:** Keeping a Render Blueprint's `previews.generation: manual` or `automatic`, `previewsEnabled: true` or " +
+		"`pullRequestPreviewsEnabled: true`, though bex has no preview environments.\n\n" +
+		"**Effect:** bex refuses the Blueprint and names the field.\n\n" +
+		"**Fix:** Remove the setting. A top-level `previews: { generation: off }` is accepted and changes nothing.\n\n---\n"
+	mistakeSizingPreviews = "## 6. Sizing previews — bex has no preview environments\n\n" +
+		"**Mistake:** Keeping a Render Blueprint's `previews.plan`, `previews.numInstances`, `previewPlan` or `previewDiskSizeGB`, " +
+		"though bex has no preview environments.\n\n" +
+		"**Effect:** bex refuses the Blueprint and names the field.\n\n" +
+		"**Fix:** Remove the field.\n\n---\n"
+)
 
 // referencePatches correct a reference that upstream copies into several
 // skills, keyed by its path inside the skill: every copy gets the same rules.
@@ -164,6 +258,10 @@ var referencePatches = map[string][]rule{
 	"references/deployments.md": {
 		r(`(?s)A workflow deployment has a different completion model\..*?\(https://render\.com/docs/workflows\)\.\n\n`, ""),
 		r(`confirm a cron job or workflow invocation completes`, "confirm a cron job run completes"),
+	},
+	// bex has no preview environments (w4/807).
+	"references/environment-variables.md": {
+		r(`is not included in preview environments, `, ""),
 	},
 }
 
@@ -261,10 +359,11 @@ var nameRules = []rule{
 var keepAsIs = []string{"render-oss/", "render.yaml", "render.com/docs", "render.com/schema", "Render's documentation", "Render’s documentation"}
 
 // Rewrite maps one upstream file (path relative to the upstream skills/
-// directory) to its pack path and content. keep is false for a dropped skill.
+// directory) to its pack path and content. keep is false for a dropped skill
+// or file.
 func Rewrite(path string, content []byte) (newPath string, out []byte, keep bool, err error) {
 	skill, inSkill, _ := strings.Cut(path, "/")
-	if droppedSkills[skill] {
+	if droppedSkills[skill] || droppedFiles[path] {
 		return "", nil, false, nil
 	}
 	newPath = renameSkillPath(path)

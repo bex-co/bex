@@ -4,9 +4,9 @@ description: >-
   Authors and validates render.yaml Blueprints for bex infrastructure. Use
   when the user needs to write or edit a render.yaml, wire services together
   with fromDatabase/fromService/fromGroup, set up projects and environments
-  for multi-service apps, configure preview environments, validate against
+  for multi-service apps, validate against
   the schema, or fix immutable field errors. Trigger terms: render.yaml,
-  Blueprint, IaC, fromDatabase, fromService, envVarGroups, previews, projects,
+  Blueprint, IaC, fromDatabase, fromService, envVarGroups, projects,
   environments.
 license: MIT
 compatibility: >-
@@ -21,7 +21,7 @@ metadata:
 
 # bex Blueprints (render.yaml)
 
-Blueprints define bex infrastructure as YAML (commonly `render.yaml` at the repo root). This skill focuses on **authoring**, **wiring**, **projects/environments**, **previews**, **validation**, and **immutable fields**. Heavy detail lives under `references/`.
+Blueprints define bex infrastructure as YAML (commonly `render.yaml` at the repo root). This skill focuses on **authoring**, **wiring**, **projects/environments**, **validation**, and **immutable fields**. Heavy detail lives under `references/`.
 
 Before creating or modifying a Blueprint, read `references/blueprints.md` for the current specification-fetch, validation, repository-sync, and safety workflow.
 
@@ -40,7 +40,6 @@ Apply this skill when the user:
 - Creates or edits a `render.yaml` / Blueprint
 - Wires databases, private services, or Key Value into app env vars
 - Groups services with **projects** and **environments**
-- Configures **preview environments** for pull requests
 - Validates YAML against bex’s schema or CLI
 - Asks what can or cannot change after a resource is created
 
@@ -56,7 +55,8 @@ For end-to-end deploy flows and MCP/CLI operations, see **bex-deploy**. For env 
 | `databases` | Managed PostgreSQL instances |
 | `envVarGroups` | Reusable env var sets attached to services |
 | `projects` | Optional grouping; contains `environments` and service lists |
-| `previews` | Defaults for PR preview environments |
+
+bex has no preview environments and refuses a Blueprint that turns them on. Leave Render's preview settings out of a Blueprint (`previews`, `previewPlan`, `previewDiskSizeGB`, `previewValue`, `previewsEnabled`, `pullRequestPreviewsEnabled`); a top-level `previews: { generation: off }` is accepted and changes nothing.
 
 A Blueprint may also use patterns like **ungrouped** resources vs **environment-scoped** lists, depending on whether you adopt the projects model. See `references/common-mistakes.md` for duplication and naming pitfalls.
 
@@ -193,23 +193,6 @@ Key rules:
 
 For single-service apps, flat top-level `services`/`databases` is fine. Reach for the projects pattern when you have multiple services, need staging/production separation, or want environment-scoped env groups.
 
-## Preview Environments
-
-When a preview request is underspecified, first establish the desired generation mode, retention period, preview compute plans, and whether the user expects to exclude any resources.
-
-Top-level `previews` controls Blueprint preview environments:
-
-- **`previews.generation`**: `off` (default), `manual`, or `automatic`
-- **`previews.expireAfterDays`**: Auto-delete preview stacks after N days
-
-Do not confuse preview environments with service previews:
-
-- A top-level `previews.generation: automatic` creates the Blueprint's preview environment, including the resources declared by that Blueprint.
-- A service-level `previews.generation` controls that service's independent service previews. It does **not** override the Blueprint preview environment or exclude that service from it. It accepts only `manual` or `automatic`; omit it to disable independent service previews.
-- Use `previews.plan` and `previews.numInstances` on compute services to size their preview-environment instances. Key Value and Postgres use `previewPlan` instead.
-
-If a user needs a worker or another resource omitted entirely from Blueprint preview environments, explain that service-level preview generation is not an exclusion mechanism; the Blueprint or application architecture must account for that requirement. Other limitations include autoscaling behavior, `sync: false` variables, and database plan compatibility—see `references/preview-environments.md`.
-
 ## Immutable Fields
 
 **CRITICAL:** Some fields cannot change after the resource is created. Edits may be rejected or require replacement resources.
@@ -235,7 +218,7 @@ Plan other fields (disk, HA, replicas) carefully up front; consult bex docs for 
 
 | Area | Fields |
 |------|--------|
-| Plans | `plan`; compute-service `previews.plan`; Key Value/Postgres `previewPlan` |
+| Plans | `plan` |
 | Build/run | `buildCommand`, `startCommand`, `preDeployCommand`, `rootDir` |
 | Deploy | `autoDeployTrigger`: `commit`, `checksPass`, or `off` |
 | Lifecycle | `maxShutdownDelaySeconds`: 1–300, default **30** |
@@ -245,7 +228,7 @@ Plan other fields (disk, HA, replicas) carefully up front; consult bex docs for 
 | Monorepo | `buildFilter` (`paths`, `ignoredPaths`) |
 | Docker | `dockerfilePath`, `dockerContext`, `dockerCommand`, `registryCredential`; prebuilt `image.url` / `image.creds` |
 
-Deprecated names to avoid: `env` (use `runtime`), `redis` (use `keyvalue`), `autoDeploy` (use `autoDeployTrigger`), `previewsEnabled`, and `pullRequestPreviewsEnabled`. Use the appropriate top-level or service-level `previews.generation` replacement described in `references/common-mistakes.md`.
+Deprecated names to avoid: `env` (use `runtime`), `redis` (use `keyvalue`), and `autoDeploy` (use `autoDeployTrigger`).
 
 ## References
 
@@ -257,10 +240,9 @@ Deprecated names to avoid: `env` (use `runtime`), `redis` (use `keyvalue`), `aut
 | `references/persistent-disks.md` | Service-attached disk constraints, current documentation, sizing, snapshots, and Blueprint workflow |
 | `references/private-networking.md` | Private-network scope, addresses, Blueprint references, discovery, ports, and isolation |
 | `references/service-types.md` | Service-type selection, execution models, and Blueprint naming |
-| `references/field-reference.md` | YAML fields by service type, database, groups, projects, previews, scaling, disk, static, Key Value |
+| `references/field-reference.md` | YAML fields by service type, database, groups, projects, scaling, disk, static, Key Value |
 | `references/wiring-patterns.md` | `fromDatabase` / `fromService` / `fromGroup` examples and combined wiring patterns |
-| `references/common-mistakes.md` | Branch + previews, `buildFilter`, replicas, duplicates, preview plans, wiring mistakes |
-| `references/preview-environments.md` | `previews.generation`, expiry, `previews.plan`, `previewPlan`, disks, PR workflow |
+| `references/common-mistakes.md` | Render settings bex refuses, `buildFilter`, replicas, duplicates, wiring mistakes |
 
 ## Related Skills
 

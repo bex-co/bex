@@ -62,6 +62,30 @@ var renderWorkflow = regexp.MustCompile(`(?i)\*\*workflows?:?\*\*|bex-workflows|
 	`\bworkflows?[ -](services?|tasks?|runs?|deploy(ment)?s?|invocations?)\b|` +
 	`\b(cron|workers?)\b[^.\n]{0,40}\bworkflows?\b|\bworkflows?\b[^.\n]{0,40}\b(cron|workers?)\b|\bin a workflow\b`)
 
+// renderPreview matches a mention of previews, which bex does not have
+// (.pm/DO_NOT_DO.md): it refuses a Blueprint that turns preview environments
+// or service previews on. A tool name (preview_blueprint) is not one.
+var renderPreview = regexp.MustCompile(`(?i)\bpreview(s|ed)?\b|preview(Plan|DiskSizeGB|Value|sEnabled|sExpireAfterDays)\b`)
+
+// noPreviews is the pack's statement that bex has no previews.
+var noPreviews = regexp.MustCompile(`\bbex has no (preview environments|pull request previews)\b`)
+
+// previewExempt is the pack's preview text that offers none: a line saying
+// bex has none, bex-access's list of what bex does not offer, the top-level
+// opt-out bex accepts (inline or as a YAML block), and the sandboxes skill's
+// dry run and its denial of a preview URL.
+var previewExempt = regexp.MustCompile("(?m)^.*" + noPreviews.String() + ".*$|" +
+	"bex does not offer [^.;\\n]*\\bpreview environments\\b|" +
+	"previews:\\s*\\{?\\s*generation: off\\b\\s*\\}?|`stop` without `--confirm` only previews;|or a preview URL\\.")
+
+// previewLines returns text's lines with previewExempt's text removed, so a
+// line renderPreview still matches offers a preview.
+func previewLines(text string) []string {
+	return strings.Split(previewExempt.ReplaceAllStringFunc(text, func(m string) string {
+		return strings.Repeat("\n", strings.Count(m, "\n"))
+	}), "\n")
+}
+
 // skillWord matches a bex-* word. It names a skill unless it is part of a
 // longer word, path or file name (install-bex-cli.sh, bex-co/bex,
 // references/bex-access.md, a "bex-sandbox-" prefix).
@@ -132,6 +156,7 @@ func TestPackOperatesBexOnly(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		previews := previewLines(string(data))
 		for n, line := range strings.Split(string(data), "\n") {
 			if m := userDirecting.FindString(renderSDKSource.ReplaceAllString(line, "")); m != "" {
 				t.Errorf("%s:%d: user-directing Render reference %q", rel, n+1, m)
@@ -149,6 +174,11 @@ func TestPackOperatesBexOnly(t *testing.T) {
 			// to say bex does not offer them (w4/799, w4/803).
 			if m := renderWorkflow.FindString(strings.ReplaceAll(line, "bex does not offer Render Workflows", "")); m != "" {
 				t.Errorf("%s:%d: %q offers a Render Workflow", rel, n+1, m)
+			}
+			// bex has no preview environments: the pack names previews only
+			// to say so, or in the opt-out bex accepts (w4/807).
+			if m := renderPreview.FindString(previews[n]); m != "" {
+				t.Errorf("%s:%d: %q offers a preview, which bex does not have", rel, n+1, m)
 			}
 			// packgen renames every render-* skill a skill names, including
 			// the skills it drops (w4/799).
@@ -174,6 +204,14 @@ func TestPackOperatesBexOnly(t *testing.T) {
 	}
 	if _, err := fs.Stat(pack, "pack/skills/bex-workflows"); err == nil {
 		t.Error("bex-workflows ships, but Render Workflows are a bex non-goal")
+	}
+	// Where an agent would configure previews, the pack says bex has none
+	// (w4/807).
+	for _, file := range []string{"bex-blueprints/SKILL.md", "bex-blueprints/references/field-reference.md",
+		"bex-blueprints/references/common-mistakes.md", "bex-static-sites/SKILL.md", "bex-web-services/SKILL.md"} {
+		if data, err := pack.ReadFile("pack/skills/" + file); err != nil || !noPreviews.Match(data) {
+			t.Errorf("%s does not say bex has no preview environments: %v", file, err)
+		}
 	}
 	mcp, err := pack.ReadFile("pack/skills/bex-mcp/SKILL.md")
 	if err != nil || !strings.Contains(string(mcp), "https://api.bex.co/mcp") {
@@ -217,6 +255,36 @@ func TestRenderWorkflow(t *testing.T) {
 	} {
 		if renderWorkflow.MatchString(line) {
 			t.Errorf("%q is a procedure, but renderWorkflow matches it", line)
+		}
+	}
+}
+
+func TestRenderPreview(t *testing.T) {
+	offers := func(text string) bool { return slices.ContainsFunc(previewLines(text), renderPreview.MatchString) }
+	for _, text := range []string{
+		"- Configures **preview environments** for pull requests",
+		"Static sites support automatic PR previews",
+		"    previews:\n      generation: automatic",
+		"| `previewPlan` | Plan for preview DB instances. |",
+		"| Service-level `pullRequestPreviewsEnabled: true` | Service-level `previews.generation: automatic` |",
+		"Other limitations: see `references/preview-environments.md`.",
+		"Keep `previews: { generation: off }` at the root and set `previews.plan` on a service.",
+	} {
+		if !offers(text) {
+			t.Errorf("%q offers a preview, but the check passes it", text)
+		}
+	}
+	for _, text := range []string{
+		"bex has no preview environments: leave `previews` and `previewPlan` out.",
+		"- **Review Apps** → no bex equivalent (bex has no pull request previews)",
+		"bex does not offer Render Workflows, preview environments or wildcard custom domains; skip any guidance about them.",
+		"previews:\n  generation: off\nprojects:",
+		"- Always include `previews: { generation: off }` at the root level.",
+		"Call `preview_blueprint` before syncing.",
+		"`stop` without `--confirm` only previews; `--confirm` terminates.",
+	} {
+		if offers(text) {
+			t.Errorf("%q offers no preview, but the check fails it", text)
 		}
 	}
 }

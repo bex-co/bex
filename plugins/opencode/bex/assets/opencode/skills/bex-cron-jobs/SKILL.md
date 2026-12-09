@@ -109,7 +109,7 @@ services:
 ## Related Skills
 
 - **bex-deploy** — First-time deploy, service creation, Dashboard flow
-- **bex-blueprints** — Full `render.yaml` schema, previews, common mistakes
+- **bex-blueprints** — Full `render.yaml` schema, common mistakes
 - **bex-background-workers** — Long-lived processes, queues, no 12h cap
 
 <!-- shared:documentation-retrieval -->
