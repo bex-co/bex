@@ -639,6 +639,39 @@ describe("DatabasePlanSection storage", () => {
     expect(screen.getByRole("button", { name: "Edit storage" })).toBeDisabled();
   });
 
+  // bex-api's 6-hour storage cooldown (nextStorageIncreaseAt): the server
+  // refuses an increase inside it, so Edit waits and the row says when it
+  // ends instead of walking the review into POSTGRES_STORAGE_INCREASE_TOO_SOON.
+  it("disables Edit and names the wait while the server's storage cooldown runs", () => {
+    const cooldownUntil = new Date(Date.now() + 3 * 3600_000).toISOString();
+    render(
+      <DatabasePlanSection
+        database={{ ...STARTER, nextStorageIncreaseAt: cooldownUntil }}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Edit storage" })).toBeDisabled();
+    expect(
+      screen.getByText("Storage was increased recently and can grow again"),
+    ).toBeInTheDocument();
+    const time = document.querySelector(
+      `time[dateTime="${cooldownUntil}"]`,
+    );
+    expect(time).not.toBeNull();
+    cleanup();
+
+    render(
+      <DatabasePlanSection
+        database={{ ...STARTER, nextStorageIncreaseAt: null }}
+        onChanged={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Edit storage" })).toBeEnabled();
+    expect(
+      screen.queryByText("Storage was increased recently and can grow again"),
+    ).not.toBeInTheDocument();
+  });
+
   // The pending plan card has the same Storage row: its label, row and
   // Edit slot match, and the size is a slot until the database is read.
   it("is previewed by the pending plan card's Storage row", () => {

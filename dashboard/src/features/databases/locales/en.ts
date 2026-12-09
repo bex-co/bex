@@ -1916,6 +1916,11 @@ const enDatabases: Record<string, TranslationEntry> = {
     message: "Storage (GB)",
     description: "Storage dialog size field label",
   },
+  "databases.storageCooldownLead": {
+    message: "Storage was increased recently and can grow again",
+    description:
+      "Plan page note while the server's 6-hour storage cooldown runs; a relative time (\"in 3 hours\") follows the sentence",
+  },
   "databases.storageEditStep": {
     message: "Enter a whole multiple of {step} GB.",
     description: "Storage dialog validation: not a whole multiple of 5 GB",

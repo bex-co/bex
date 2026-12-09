@@ -121,6 +121,8 @@ export function toDatabaseDetailView(
         }
       : null,
     versionUpgradeAvailable: d.versionUpgradeAvailable ?? null,
+    nextStorageIncreaseAt:
+      "nextStorageIncreaseAt" in d ? (d.nextStorageIncreaseAt ?? null) : null,
   };
 }
 
