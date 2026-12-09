@@ -1,6 +1,6 @@
 # w33 · m867 — Compress native build caches with zstd
 
-**Worker:** worker33 **Goal:** shorten cache export and warm restores for native builds **Status:** blocked (t001, t002, t004 and t005 done)
+**Worker:** worker33 **Goal:** shorten cache export and warm restores for native builds **Status:** blocked (t001–t005 done)
 
 ## Tasks (in order)
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | t001 | [Write zstd native cache archives and restore both formats](done/t001.md) — **DONE** | 45m | — |
 | t002 | [Publish, qualify and pin the common native image with zstd](done/t002.md) — **DONE** | 45m | t001 |
-| t003 | [Replay production cold and warm native Node builds](t003.md) | 45m | t002 |
+| t003 | [Replay production cold and warm native Node builds](done/t003.md) — **DONE** | 45m | t002 |
 | t004 | [Simplify archive save and restore](done/t004.md) — **DONE** | 15m | t001 |
 | t005 | [Verify archive round-trip coverage](done/t005.md) — **DONE** | 15m | t001 |
 | t006 | [Close the milestone](t006.md) | 5m | t003, t004, t005 |
@@ -30,4 +30,10 @@ On production, a multi-GB native Node Yarn cache exports in about half the compa
 
 ## Production gate
 
-The production pin must carry `a5958c9be5`. After the operator rollout, resume the suspended first-party fixture from [t003](t003.md), replay the cold and warm builds, and delete it. The prior QA session and key were revoked during this wait.
+The production pin must carry `a5958c9be5`. After the operator rollout, resume the suspended first-party fixture from [t003](done/t003.md) — **DONE**, replay the cold and warm builds, and delete it. The prior QA session and key were revoked during this wait.
+
+**Unblocked 2026-12-09.** Production pin `4d0e491208` carries `64966eb927d6` and includes the zstd common-image adoption `a5958c9be5`. Verify the running operator digest `sha256:c45e1e170f5de5a4141c23bc19f87c5b578cea4cf39fa767aa5b7f005b34dbbd` before replaying.
+
+## Remaining gate
+
+[t003](done/t003.md) verified the deployed zstd archive and warm restore. Export took 46 s cold and 47 s warm, down from 62 s and 68 s with pigz. Closeout needs the product owner's acceptance of the measured result or a new optimization of the complete archive solve that meets the original roughly 50% target. The level-switch experiment saved at most 0.61 s in the local compression pipeline and increased the archive size, so the qualified base keeps level 1.

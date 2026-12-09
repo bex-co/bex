@@ -461,6 +461,8 @@ Applied to `block-eden-mono`'s split, this makes the image's part about 50 s and
 
 **Archive format update (w33/m867).** Native builds prefer `zstd -T2 -1` when available, with the existing pigz or gzip fallback on older bases. Restore reads the header to select the decoder. The existing S3 object key, `xdg-cache.tar.gz`, can hold either format, so the new base restores old gzip caches directly. The cache size bound and oversize skip marker are unchanged.
 
+On production pin `4d0e491208`, the 2.38 GB Yarn fixture exported its native cache in 46 s cold and 47 s warm (pigz baseline: 62 s and 68 s respectively). Its next build read the zstd header from the same S3 key, extracted the archive in 75 s (pigz: 89 s) and reused the Yarn cache. Both builds went live. [w33/m867](../.pm/w33/blocked/m867/README.md) keeps the roughly 50% export target open.
+
 **Native S3 restore memory (w33/019).** The layer and archive downloads remain parallel under the restore deadline. For the native S3 restore, each AWS CLI process uses the classic transfer client with four concurrent requests and a 32-entry queue. The restore init container has a 1 GiB memory limit and keeps its 128 MiB request. BuildKit still determines the pod's effective init memory limit. The local replay used the pinned CLI and the production object sizes. It reproduced a cgroup OOM kill at 512 MiB with the old settings and restored both objects without OOM kills with the new settings.
 
 ### D4 — Registry hardening for the build path
