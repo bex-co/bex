@@ -1718,9 +1718,9 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
   });
 });
 
-// w4/285: the upload decoder dropped a leading UTF-8 byte-order mark, so the
-// saved file was three bytes shorter than the one selected.
-describe("ServiceEnvironmentEditor uploaded file contents (w4/285)", () => {
+// w4/815: Render's Upload files reads a file with readAsText, whose decode
+// consumes one leading byte-order mark; w4/285 had kept it as content.
+describe("ServiceEnvironmentEditor uploaded file contents (w4/815)", () => {
   function bytesFile(name: string, bytes: number[]) {
     const file = new File([new Uint8Array(bytes)], name);
     Object.defineProperty(file, "arrayBuffer", {
@@ -1731,7 +1731,7 @@ describe("ServiceEnvironmentEditor uploaded file contents (w4/285)", () => {
   const utf8 = (text: string) => Array.from(new TextEncoder().encode(text));
   const BOM = [0xef, 0xbb, 0xbf];
 
-  it("saves the exact text of each accepted upload, a leading byte-order mark included", async () => {
+  it("saves each upload's text without its leading byte-order mark, as Render's readAsText reads it", async () => {
     const user = userEvent.setup();
     const { container } = renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
@@ -1742,6 +1742,7 @@ describe("ServiceEnvironmentEditor uploaded file contents (w4/285)", () => {
       target: {
         files: [
           bytesFile("bom.txt", [...BOM, ...utf8("qa-bom\n")]),
+          bytesFile("twice.txt", [...BOM, ...BOM, ...utf8("x")]),
           bytesFile("crlf.txt", utf8("one\r\ntwo\r\n")),
           bytesFile("inner.txt", utf8("a\uFEFFb")),
           bytesFile("empty.txt", []),
@@ -1757,12 +1758,12 @@ describe("ServiceEnvironmentEditor uploaded file contents (w4/285)", () => {
     await waitFor(() => expect(save).toHaveBeenCalled());
     const saved = save.mock.calls[0][1].secretFiles;
     expect(saved).toEqual([
-      { name: "bom.txt", content: "\uFEFFqa-bom\n" },
+      { name: "bom.txt", content: "qa-bom\n" },
+      { name: "twice.txt", content: "\uFEFFx" },
       { name: "crlf.txt", content: "one\r\ntwo\r\n" },
       { name: "inner.txt", content: "a\uFEFFb" },
       { name: "empty.txt", content: "" },
     ]);
-    expect(saved[0].content.codePointAt(0)).toBe(0xfeff);
   });
 
   // w4/808: as Render's readAsText reads them. Each invalid byte is U+FFFD,
@@ -1790,7 +1791,7 @@ describe("ServiceEnvironmentEditor uploaded file contents (w4/285)", () => {
     await user.click(screen.getByRole("button", { name: "Save and deploy" }));
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(save.mock.calls[0][1].secretFiles).toEqual([
-      { name: "bad.bin", content: "\uFEFF\uFFFD\uFFFD" },
+      { name: "bad.bin", content: "\uFFFD\uFFFD" },
       { name: "nul.txt", content: "a\0b" },
       { name: "le.txt", content: "ok" },
       { name: "be.txt", content: "ok" },

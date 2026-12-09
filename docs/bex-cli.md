@@ -370,7 +370,7 @@ bex services create … --secret-file keystore.b64:./keystore.b64
 base64 -d /etc/secrets/keystore.b64 > /tmp/keystore.p12
 ```
 
-The dashboard's Upload files reads a file as text, as Render's does, so a binary file is added and saved with its invalid bytes replaced by U+FFFD, with no warning (w4/808). Upload the base64 copy there too.
+The dashboard's Upload files reads a file as text, as Render's does, so a binary file is added and saved with its invalid bytes replaced by U+FFFD, with no warning (w4/808), and a leading byte-order mark is dropped (w4/815). Upload the base64 copy there too.
 
 ## Object storage: `bex ea objects`
 

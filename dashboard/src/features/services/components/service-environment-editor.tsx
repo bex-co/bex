@@ -2597,18 +2597,16 @@ function EmptyCopy({
  * `FileReader.readAsText` (w4/808): a UTF-16 byte-order mark selects UTF-16,
  * any other file is UTF-8, and every byte that does not decode becomes U+FFFD,
  * so a binary file (a keystore, a DER certificate) is added altered, as on
- * Render. A NUL byte stays. A leading UTF-8 byte-order mark stays too, as
- * content (w4/285), where readAsText drops it.
+ * Render. A NUL byte stays. The leading byte-order mark is dropped, as
+ * readAsText drops it, and a mark further in stays (w4/815; w4/285 kept it).
  */
 function decodeUploadedFile(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
-  const utf16 =
+  const encoding =
     bytes[0] === 0xff && bytes[1] === 0xfe
       ? "utf-16le"
       : bytes[0] === 0xfe && bytes[1] === 0xff
         ? "utf-16be"
-        : null;
-  return utf16
-    ? new TextDecoder(utf16).decode(bytes)
-    : new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+        : "utf-8";
+  return new TextDecoder(encoding).decode(bytes);
 }
