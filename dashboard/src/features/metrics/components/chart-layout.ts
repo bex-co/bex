@@ -257,6 +257,31 @@ export function seriesColor(i: number, startAt = 0): string {
   return CHART_SERIES_COLORS[(startAt + i) % CHART_SERIES_COLORS.length];
 }
 
+// Render's chart series palette, one `--series-N` per hue in each theme
+// (style.css), in Render's order from its palette's fifth hue on.
+const SERIES_HUES = Array.from(
+  { length: 21 },
+  (_, i) => `var(--series-${i + 1})`,
+);
+
+/**
+ * A series' hue from its key (a resource's id, an instance's, a status code),
+ * so one resource keeps its hue on every chart (w2/089). This is Render's
+ * hash over Render's palette (`cn` in its chart chunk, `src-*.js`, read
+ * 2026-12-09). Render hashes over the palette from its fifth hue while a
+ * chart draws five series or fewer and over all of it past that; bex keeps
+ * the first rule on every chart, so a hue never depends on how many lines a
+ * chart draws.
+ */
+export function seriesHue(key: string): string {
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash += Math.imul(key.charCodeAt(i), 31) ** (key.length - i + 1);
+    hash |= 0;
+  }
+  return SERIES_HUES[Math.abs(hash) % SERIES_HUES.length];
+}
+
 /** One frame per distinct sample time: every series' value observed then. */
 export interface ChartFrame {
   time: number;

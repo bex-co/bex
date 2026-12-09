@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useState } from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -10,6 +10,7 @@ import {
   createMemoryHistory,
 } from "@tanstack/react-router";
 import { ApplicationMetricsCard } from "../application-metrics-card";
+import { seriesHue } from "../chart-layout";
 import { summarizeLimits } from "@/features/metrics/lib/limit-summary";
 import { useMetrics } from "@/features/metrics/hooks/use-metrics";
 import { useMetricsFilterValues } from "@/features/metrics/hooks/use-metrics-filter-values";
@@ -481,21 +482,15 @@ describe("ApplicationMetricsCard", () => {
     expect(screen.getAllByText("No data in range")).toHaveLength(2);
   });
 
-  it("draws one line per instance and a legend naming each", async () => {
+  // w2/089: as on Render, an instance's line takes the hue its id picks, so it
+  // keeps it on Memory and CPU, and the tooltip names it: no legend.
+  it("draws one line per instance in its own hue on every chart, named in the tooltip", async () => {
     mockUseMetrics.mockImplementation((_resource, metric) => {
       if (metric === "memory") {
-        return {
-          series: [
-            seriesResult("bytes", [1, 2], "web-a").series[0],
-            seriesResult("bytes", [3, 4], "web-b").series[0],
-          ],
-          loading: false,
-          unavailable: false,
-          storeUnavailable: false,
-          throttled: false,
-          error: undefined,
-          degradedSources: [],
-        };
+        return multiSeriesResult("bytes", { "web-a": [1, 2], "web-b": [3, 4] });
+      }
+      if (metric === "cpu") {
+        return multiSeriesResult("cpu", { "web-b": [0.1, 0.2] });
       }
       return emptyResult();
     });
@@ -503,8 +498,19 @@ describe("ApplicationMetricsCard", () => {
     renderCard();
     await selectTotalTab();
 
-    expect(screen.getByText("web-a")).toBeInTheDocument();
-    expect(screen.getByText("web-b")).toBeInTheDocument();
+    const [memory, cpu] = screen.getAllByRole("img", { name: /2 data points/ });
+    const strokes = (chart: HTMLElement) =>
+      [...chart.querySelectorAll("path[stroke]")]
+        .map((path) => path.getAttribute("stroke"))
+        .filter((stroke) => stroke !== "none");
+    expect(strokes(memory)).toEqual([seriesHue("web-a"), seriesHue("web-b")]);
+    expect(strokes(cpu)).toEqual([seriesHue("web-b")]);
+
+    expect(screen.queryByText("web-a")).toBeNull();
+    fireEvent.keyDown(memory, { key: "ArrowRight" });
+    const tooltip = within(memory.parentElement!);
+    expect(tooltip.getByText("web-a")).toBeVisible();
+    expect(tooltip.getByText("web-b")).toBeVisible();
   });
 
   it("renders the unavailable state instead of a chart when a metric has no source", async () => {
@@ -735,11 +741,19 @@ describe("ApplicationMetricsCard usage header across instances (w4/258)", () => 
     return render(<RouterProvider router={router} />);
   }
 
-  /** The bold scalars beside section titles — not axis ticks or legends. */
+  /** The bold scalars beside section titles — not axis ticks or tooltips. */
   function headerScalars(container: HTMLElement): string[] {
     return [
       ...container.querySelectorAll("span.text-sm.font-semibold.tabular-nums"),
     ].map((el) => el.textContent ?? "");
+  }
+
+  /** The lines the CPU chart draws, the only chart with points, once drawn. */
+  async function cpuLines(): Promise<number> {
+    const chart = await screen.findByRole("img", { name: /data point/ });
+    return [...chart.querySelectorAll("path[stroke]")].filter(
+      (path) => path.getAttribute("stroke") !== "none",
+    ).length;
   }
 
   const OLD = "web-old";
@@ -762,12 +776,11 @@ describe("ApplicationMetricsCard usage header across instances (w4/258)", () => 
       });
       const { container } = renderCard();
 
-      expect(await screen.findAllByText(NEW)).not.toHaveLength(0);
-      expect(screen.getAllByText(OLD)).not.toHaveLength(0);
+      expect(await cpuLines()).toBe(2);
       expect(headerScalars(container)).toEqual([]);
 
       await userEvent.click(screen.getByRole("tab", { name: "Total" }));
-      expect(screen.getAllByText(NEW)).not.toHaveLength(0);
+      expect(await cpuLines()).toBe(2);
       expect(headerScalars(container)).toEqual([]);
     });
   }
@@ -781,7 +794,7 @@ describe("ApplicationMetricsCard usage header across instances (w4/258)", () => 
       });
     });
     const { container } = renderCard();
-    await screen.findAllByText(NEW);
+    await cpuLines();
     expect(headerScalars(container)).toEqual(["99.9%"]);
   });
 
@@ -793,7 +806,7 @@ describe("ApplicationMetricsCard usage header across instances (w4/258)", () => 
         : cpu("old-first", "percentage");
     });
     const { container } = renderCard();
-    await screen.findAllByText(NEW);
+    await cpuLines();
     expect(headerScalars(container)).toEqual([]);
 
     await userEvent.click(screen.getByRole("tab", { name: "Max" }));
@@ -815,7 +828,7 @@ describe("ApplicationMetricsCard usage header across instances (w4/258)", () => 
       return cpu("old-first", "percentage");
     });
     const { container } = renderCard();
-    await screen.findAllByText(NEW);
+    await cpuLines();
     expect(headerScalars(container)).toEqual([]);
 
     await toggleInstance(OLD);
@@ -890,26 +903,27 @@ describe("ApplicationMetricsCard instance shell actions (w4/717)", () => {
 
     renderCard({ shellEligible: true });
 
-    // Running instance: clicking its legend trigger opens the menu with an
-    // active Shell link targeting that instance.
-    const runningTrigger = await screen.findByRole("button", {
-      name: "Actions for instance srv-web-01234",
-    });
+    // With no legend (w2/089), the keyboard reaches an instance's actions on
+    // the chart itself: a point, then Enter opens the action card for the
+    // running instance, the frame's first series, with an active Shell link.
+    const cpu = await screen.findByRole("img", { name: /2 data points/ });
     expect(mockUseServiceInstances).toHaveBeenCalledWith("srv-web", {
       skip: false,
     });
-    await user.click(runningTrigger);
-    const sshLink = screen.getByRole("menuitem", {
-      name: "SSH into instance",
-    });
+    fireEvent.keyDown(cpu, { key: "ArrowRight" });
+    fireEvent.keyDown(cpu, { key: "Enter" });
+    expect(
+      screen.getByRole("region", {
+        name: "Actions for instance srv-web-01234",
+      }),
+    ).toBeInTheDocument();
+    const sshLink = screen.getByRole("link", { name: "SSH into instance" });
     expect(sshLink).toHaveAttribute(
       "href",
       `/services/srv-web/shell/${RUNNING.slice("srv-web-".length)}`,
     );
     expect(sshLink).toHaveAttribute("target", "_blank");
-    const logsLink = screen.getByRole("menuitem", {
-      name: "View instance logs",
-    });
+    const logsLink = screen.getByRole("link", { name: "View instance logs" });
     expect(logsLink).toHaveAttribute(
       "href",
       `/services/srv-web/logs?instance=${RUNNING}`,
@@ -917,21 +931,22 @@ describe("ApplicationMetricsCard instance shell actions (w4/717)", () => {
     expect(logsLink).toHaveAttribute("target", "_blank");
 
     // Copy instance ID writes the full canonical ID (not the shortened slug).
-    await user.click(
-      screen.getByRole("menuitem", { name: "Copy instance ID" }),
-    );
+    await user.click(screen.getByRole("button", { name: "Copy instance ID" }));
     expect(await navigator.clipboard.readText()).toBe(RUNNING);
 
-    // Stopped instance: SSH into instance is disabled with no href and carries
-    // the log row's exact reason.
-    const stoppedTrigger = screen.getByRole("button", {
-      name: "Actions for instance srv-web-99999",
-    });
-    await user.click(stoppedTrigger);
-    const disabledSsh = screen.getByRole("menuitem", {
+    // Stopped instance: ArrowDown moves to it, and its SSH into instance is
+    // disabled with no href and carries the log row's exact reason.
+    fireEvent.keyDown(cpu, { key: "ArrowDown" });
+    fireEvent.keyDown(cpu, { key: "Enter" });
+    expect(
+      screen.getByRole("region", {
+        name: "Actions for instance srv-web-99999",
+      }),
+    ).toBeInTheDocument();
+    const disabledSsh = screen.getByRole("button", {
       name: "SSH into instance",
     });
-    expect(disabledSsh).toHaveAttribute("aria-disabled", "true");
+    expect(disabledSsh).toBeDisabled();
     expect(disabledSsh).not.toHaveAttribute("href");
     expect(disabledSsh).toHaveAccessibleDescription(
       "You can only SSH into running instances. This one is not available.",
@@ -1011,18 +1026,15 @@ describe("ApplicationMetricsCard instance shell actions (w4/717)", () => {
 
     renderCard({ shellEligible: false });
 
-    const trigger = await screen.findByRole("button", {
-      name: "Actions for instance srv-web-01234",
-    });
+    // A click (or a tap) on the chart opens the nearest instance's actions.
+    const cpu = await screen.findByRole("img", { name: /2 data points/ });
     expect(mockUseServiceInstances).toHaveBeenCalledWith("srv-web", {
       skip: true,
     });
-    await user.click(trigger);
+    await user.click(cpu);
+    expect(screen.queryByText("SSH into instance")).toBeNull();
     expect(
-      screen.queryByRole("menuitem", { name: "SSH into instance" }),
-    ).toBeNull();
-    expect(
-      screen.getByRole("menuitem", { name: "View instance logs" }),
+      screen.getByRole("link", { name: "View instance logs" }),
     ).toHaveAttribute("href", `/services/srv-web/logs?instance=${RUNNING}`);
   });
 

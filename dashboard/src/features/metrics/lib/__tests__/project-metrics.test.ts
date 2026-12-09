@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RESOURCE_STROKE_COLORS } from "@/features/logs/lib/resource-labels";
+import { seriesHue } from "@/features/metrics/components/chart-layout";
 import type { ChartSeries } from "@/features/metrics/types";
 import {
   DEFAULT_PROJECT_METRICS_CHOICES,
@@ -9,6 +9,7 @@ import {
   projectMetricsResolutions,
   projectMetricsSections,
   projectResourceNames,
+  projectSeriesKey,
   projectSeriesName,
   sectionResourceTypes,
   viewChoices,
@@ -357,19 +358,54 @@ describe("projectSeriesName", () => {
   });
 });
 
+describe("projectSeriesKey", () => {
+  it("keys a series as Render's page does: its resource, an instance's segment after it", () => {
+    expect(projectSeriesKey(series({ RESOURCE: "srv-web" }), 0)).toBe(
+      "srv-web",
+    );
+    expect(
+      projectSeriesKey(
+        series({ RESOURCE: "srv-web", INSTANCE: "srv-web-a1b2c" }),
+        0,
+      ),
+    ).toBe("srv-web-a1b2c");
+    expect(projectSeriesKey(series({ INSTANCE: "i-1" }), 2)).toBe("i-1");
+    expect(projectSeriesKey(series({}), 2)).toBe("series-2");
+    expect(
+      projectSeriesKey(series({ RESOURCE: "srv-web", STATUS_CODE: "503" }), 0),
+    ).toBe("503");
+  });
+});
+
 describe("projectChartLines", () => {
-  it("draws every series in its own hue under its name", () => {
+  const names = new Map([
+    ["srv-web", "web"],
+    ["srv-api", "api"],
+  ]);
+
+  it("draws every series under its name, in the hue its key picks", () => {
     const lines = projectChartLines(
       [series({ RESOURCE: "srv-web" }), series({ RESOURCE: "srv-api" })],
-      new Map([
-        ["srv-web", "web"],
-        ["srv-api", "api"],
-      ]),
+      names,
     );
     expect(lines.map((l) => [l.label, l.color])).toEqual([
-      ["web", RESOURCE_STROKE_COLORS[0]],
-      ["api", RESOURCE_STROKE_COLORS[1]],
+      ["web", seriesHue("srv-web")],
+      ["api", seriesHue("srv-api")],
     ]);
+  });
+
+  // w2/089: a hue by place would hand api web's hue on a chart web is
+  // missing from.
+  it("keeps a resource's hue wherever it sits on a chart", () => {
+    const [, api] = projectChartLines(
+      [series({ RESOURCE: "srv-web" }), series({ RESOURCE: "srv-api" })],
+      names,
+    );
+    const [apiAlone] = projectChartLines(
+      [series({ RESOURCE: "srv-api" })],
+      names,
+    );
+    expect(apiAlone.color).toBe(api.color);
   });
 });
 

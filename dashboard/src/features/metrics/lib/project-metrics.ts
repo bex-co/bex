@@ -1,4 +1,3 @@
-import { RESOURCE_STROKE_COLORS } from "@/features/logs/lib/resource-labels";
 import {
   VIEW_AGGREGATION_OPTIONS,
   VIEW_FILTER_VERSION,
@@ -14,6 +13,7 @@ import {
 } from "@/features/logs/lib/view-filters";
 import type { ChartSeries } from "@/features/metrics/types";
 import type { LineSeriesInput } from "@/features/metrics/components/svg-line-chart";
+import { seriesHue } from "@/features/metrics/components/chart-layout";
 import {
   DEFAULT_RANGE_PRESET,
   isCustomRange,
@@ -306,36 +306,54 @@ export function projectResourceNames(
 }
 
 /**
- * A series' name (Render's `Ge` and `qe`): its resource's name, and for one
- * instance of it `<name> · <the instance's last "-" segment>`. A resource the
- * page has no name for keeps Render's key, its id (and `-<segment>`); a series
- * with no resource is its instance or its place; a status code is itself.
+ * A series' key (Render's `Ge`, and the status code Total Requests keys a bar
+ * by): its resource's id, and for one instance of it `<id>-<the instance's
+ * last "-" segment>`; with no resource, its instance or its place.
+ */
+export function projectSeriesKey(series: ChartSeries, index: number): string {
+  const code = series.labels["STATUS_CODE"];
+  if (code !== undefined) return code;
+  const resource = series.labels["RESOURCE"];
+  const instance = series.labels["INSTANCE"];
+  if (resource === undefined) return instance ?? `series-${index}`;
+  if (instance === undefined) return resource;
+  return `${resource}-${instanceSegment(instance)}`;
+}
+
+const instanceSegment = (instance: string) =>
+  instance.slice(instance.lastIndexOf("-") + 1);
+
+/**
+ * A series' name (Render's `qe` over its key): its resource's name, and for
+ * one instance of it `<name> · <the instance's last "-" segment>`. A series
+ * the page has no name for, a status code included, is its key.
  */
 export function projectSeriesName(
   series: ChartSeries,
   index: number,
   names: ReadonlyMap<string, string>,
 ): string {
-  const code = series.labels["STATUS_CODE"];
-  if (code !== undefined) return code;
+  const key = projectSeriesKey(series, index);
   const resource = series.labels["RESOURCE"];
+  const name = resource === undefined ? undefined : names.get(resource);
+  if (name === undefined || series.labels["STATUS_CODE"] !== undefined) {
+    return key;
+  }
   const instance = series.labels["INSTANCE"];
-  if (resource === undefined) return instance ?? `series-${index}`;
-  if (instance === undefined) return names.get(resource) ?? resource;
-  const segment = instance.slice(instance.lastIndexOf("-") + 1);
-  const name = names.get(resource);
-  return name === undefined ? `${resource}-${segment}` : `${name} · ${segment}`;
+  return instance === undefined
+    ? name
+    : `${name} · ${instanceSegment(instance)}`;
 }
 
-/** A chart's lines (or stacked bars): one per series, each named and in its
- *  own hue while there are eight or fewer. */
+/** A chart's lines (or stacked bars): one per series, named, in the hue its
+ *  key picks, so a resource keeps its hue on every chart (w2/089). */
 export function projectChartLines(
   series: readonly ChartSeries[],
   names: ReadonlyMap<string, string>,
 ): LineSeriesInput[] {
   return series.map((s, i) => ({
     points: s.points,
-    color: RESOURCE_STROKE_COLORS[i % RESOURCE_STROKE_COLORS.length],
+    color: seriesHue(projectSeriesKey(s, i)),
     label: projectSeriesName(s, i, names),
   }));
 }

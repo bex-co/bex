@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NetworkMetricsCard } from "../network-metrics-card";
 import { useMetrics } from "@/features/metrics/hooks/use-metrics";
@@ -231,7 +231,9 @@ describe("NetworkMetricsCard", () => {
     expect(latestOptions("http_latency")).not.toHaveProperty("quantile");
   });
 
-  it("labels each overlaid latency line p50/p90/p99 in 'All' mode (w5/m56)", async () => {
+  // w2/089: named in the tooltip, as Render's line charts name a series; no
+  // legend under the chart.
+  it("names each overlaid latency line p50/p90/p99 in 'All' mode (w5/m56)", async () => {
     const user = userEvent.setup();
     mockUseMetrics.mockImplementation((_resource, metric) => {
       if (metric === "http_latency") {
@@ -256,8 +258,11 @@ describe("NetworkMetricsCard", () => {
     await user.click(screen.getByLabelText("Percentile"));
     await user.click(screen.getByRole("option", { name: "All" }));
 
+    expect(screen.queryByText("p50")).toBeNull();
+    const latency = screen.getByRole("img", { name: /^Line chart/ });
+    fireEvent.keyDown(latency, { key: "ArrowRight" });
     for (const label of ["p50", "p90", "p99"]) {
-      expect(screen.getByText(label)).toBeInTheDocument();
+      expect(screen.getByText(label)).toBeVisible();
     }
   });
 

@@ -866,7 +866,7 @@ const esMetrics: Record<string, TranslationEntry> = {
   "metrics.instanceActionsMenu": {
     message: "Acciones para la instancia {instance}",
     description:
-      "Accessible name of the instance action card and legend menu trigger on Memory and CPU charts (w4/717)",
+      "Accessible name of the instance action card on Memory and CPU charts (w4/717)",
   },
   "metrics.filterToInstance": {
     message: "Filtrar por instancia",

@@ -51,6 +51,29 @@
   --chart-3: oklch(0.58 0.16 65);
   --chart-4: oklch(0.55 0.22 330);
   --chart-5: oklch(0.58 0.18 35);
+  /* A metrics series' hue from its key (seriesHue, w2/089): Render's chart
+     palette for each theme, from its fifth hue on, as Render's hash reads it. */
+  --series-1: #fb923c;
+  --series-2: #06b6d4;
+  --series-3: #ec4899;
+  --series-4: #84cc16;
+  --series-5: #6366f1;
+  --series-6: #c1a905;
+  --series-7: #0ea5e9;
+  --series-8: #c084fc;
+  --series-9: #2dd4bf;
+  --series-10: #f97316;
+  --series-11: #8b5cf6;
+  --series-12: #15803d;
+  --series-13: #d946ef;
+  --series-14: #0891b2;
+  --series-15: #eab308;
+  --series-16: #0d9488;
+  --series-17: #e879f9;
+  --series-18: #2563eb;
+  --series-19: #86198f;
+  --series-20: #65a30d;
+  --series-21: #7c3aed;
   --sidebar: oklch(0.96 0.003 260);
   --sidebar-foreground: oklch(0.15 0.008 260);
   --sidebar-primary: oklch(0.52 0.16 138.3);
@@ -372,6 +395,28 @@
   --chart-3: oklch(0.75 0.15 65);
   --chart-4: oklch(0.7 0.2 330);
   --chart-5: oklch(0.72 0.18 35);
+  /* Render's dark chart palette, as for the light theme above. */
+  --series-1: #fdba74;
+  --series-2: #22d3ee;
+  --series-3: #f472b6;
+  --series-4: #a3e635;
+  --series-5: #93c5fd;
+  --series-6: #fde047;
+  --series-7: #38bdf8;
+  --series-8: #d8b4fe;
+  --series-9: #5eead4;
+  --series-10: #fd9f44;
+  --series-11: #c4b5fd;
+  --series-12: #4ade80;
+  --series-13: #f0abfc;
+  --series-14: #67e8f9;
+  --series-15: #facc15;
+  --series-16: #2dd4bf;
+  --series-17: #f9a8d4;
+  --series-18: #60a5fa;
+  --series-19: #e879f9;
+  --series-20: #86efac;
+  --series-21: #a78bfa;
   --sidebar: oklch(0.14 0.008 260);
   --sidebar-foreground: oklch(0.93 0.005 260);
   --sidebar-primary: oklch(0.7344 0.2016 138.3);

@@ -662,9 +662,11 @@ function ResourceTypeSelect({
 }
 
 /**
- * One chart: its section states, one line (or, for Total Requests, one
- * stacked bar) per series, named as Render names it, and their legend.
- * `notice` stands in for the chart (Response Times' upgrade prompt).
+ * One chart: its section states and one line per series, named as Render
+ * names it in the tooltip, as Render's line charts name theirs (w2/089); Total
+ * Requests draws one stacked bar per series and a legend under them, as
+ * Render's bar chart does. `notice` stands in for the chart (Response Times'
+ * upgrade prompt).
  */
 function ProjectChart({
   title,
@@ -695,16 +697,15 @@ function ProjectChart({
       headerExtra={headerExtra}
       planFeature={planFeature}
     >
-      {notice ?? (
-        <>
-          {bars ? (
+      {notice ??
+        (bars ? (
+          <>
             <SvgBarChart unit={unit} series={lines} />
-          ) : (
-            <SvgLineChart unit={unit} series={lines} />
-          )}
-          <ChartLegend entries={lines} />
-        </>
-      )}
+            <ChartLegend entries={lines} />
+          </>
+        ) : (
+          <SvgLineChart unit={unit} series={lines} />
+        ))}
     </MetricSection>
   );
 }

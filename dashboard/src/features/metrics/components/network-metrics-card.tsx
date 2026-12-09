@@ -476,13 +476,14 @@ export function NetworkMetricsCard({
                 </Select>
               }
             >
+              {/* All's percentiles are named in the tooltip, as Render's line
+                  charts name a series (w2/089). */}
               <SvgLineChart
                 unit={latency.series[0]?.unit ?? "seconds"}
                 series={latencySeries}
                 markers={markers}
                 markersServiceId={resource}
               />
-              <ChartLegend entries={latencySeries} />
             </MetricSection>
           </>
         )}
@@ -555,7 +556,7 @@ function groupLabel(labels: Record<string, string>): string {
   return labels["STATUS_CODE"] ?? labels["METHOD"] ?? labels["HOST"] ?? "";
 }
 
-/** "0.9" → "p90": the overlaid latency line's legend name (percentile "All"). */
+/** "0.9" → "p90": an overlaid latency line's name (percentile "All"). */
 function percentileLabel(quantile: string | undefined): string {
   const n = Number(quantile);
   return n > 0 ? `p${Math.round(n * 100)}` : "";

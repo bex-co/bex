@@ -29,7 +29,6 @@ import {
   EventLaneSlot,
 } from "@/features/metrics/components/chart-event-markers";
 import {
-  ChartInstanceLegendTrigger,
   ChartInstanceMenu,
   type ChartInstanceActions,
 } from "@/features/metrics/components/chart-instance-menu";
@@ -509,15 +508,14 @@ export function EmptyChart({
 
 /**
  * A legend row for a multi-series chart: one colored dot + label per named
- * series. Hides itself for single-series (or unlabeled) charts. When
- * `instanceActions` is provided, each entry opens the instance action menu.
+ * series. Hides itself for single-series (or unlabeled) charts. Render draws
+ * one under its stacked bar charts; its line charts name a series in the
+ * tooltip alone (w2/089).
  */
 export function ChartLegend({
   entries,
-  instanceActions,
 }: {
   entries: { color: string; label?: string }[];
-  instanceActions?: ChartInstanceActions;
 }) {
   const named = entries.filter(
     (e): e is { color: string; label: string } => !!e.label,
@@ -525,27 +523,18 @@ export function ChartLegend({
   if (named.length < 2) return null;
   return (
     <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-      {named.map((e, i) =>
-        instanceActions ? (
-          <ChartInstanceLegendTrigger
-            key={`${e.label}-${i}`}
-            instanceId={e.label}
-            color={e.color}
-            actions={instanceActions}
-          />
-        ) : (
+      {named.map((e, i) => (
+        <span
+          key={i}
+          className="flex items-center gap-1.5 text-xs text-muted-foreground"
+        >
           <span
-            key={i}
-            className="flex items-center gap-1.5 text-xs text-muted-foreground"
-          >
-            <span
-              className="inline-block h-2 w-2 rounded-full"
-              style={{ backgroundColor: e.color }}
-            />
-            {e.label}
-          </span>
-        ),
-      )}
+            className="inline-block h-2 w-2 rounded-full"
+            style={{ backgroundColor: e.color }}
+          />
+          {e.label}
+        </span>
+      ))}
     </div>
   );
 }

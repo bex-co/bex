@@ -1,9 +1,10 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { ProjectMetricsView } from "../project-metrics-view";
+import { seriesHue } from "../chart-layout";
 import {
   useProjectChart,
   type ProjectChartInput,
@@ -210,6 +211,23 @@ function chartTitles(section: string): string[] {
   );
 }
 
+/** One chart under a section heading: its title, header and body. */
+function chart(section: string, title: string): HTMLElement {
+  const card = screen
+    .getByRole("heading", { name: section })
+    .closest('[data-slot="card"]') as HTMLElement;
+  const heading = [...card.querySelectorAll(".text-sm.font-medium")].find(
+    (el) => el.textContent === title,
+  );
+  return heading!.parentElement!.parentElement!;
+}
+
+/** The stroke of each line a chart draws, in order. */
+const strokes = (frame: HTMLElement) =>
+  [...frame.querySelectorAll("path[stroke]")]
+    .map((path) => path.getAttribute("stroke"))
+    .filter((stroke) => stroke !== "none");
+
 describe("ProjectMetricsView", () => {
   it("draws Render's four sections and 13 charts in order for a project with every kind", () => {
     renderView();
@@ -346,7 +364,7 @@ describe("ProjectMetricsView", () => {
     );
   });
 
-  it("names series as Render's page does: environment on a shared name, instance after a dot", () => {
+  it("names series as Render's page does, in the tooltip and no legend: environment on a shared name, instance after a dot", () => {
     const API_PROD = resource("srv-api1", "api", "web_service");
     const API_STAGING = resource("srv-api2", "api", "web_service", {
       environmentId: "evm-staging",
@@ -362,9 +380,56 @@ describe("ProjectMetricsView", () => {
           })
         : undefined;
     renderView();
-    // CPU's legend names both lines; no other chart has any.
+    // w2/089: Render's line charts draw no legend.
+    expect(screen.queryByText("api (Production) · abcde")).toBeNull();
+    const cpu = within(chart("Application Metrics", "CPU")).getByRole("img");
+    fireEvent.keyDown(cpu, { key: "ArrowRight" });
     expect(screen.getByText("api (Production) · abcde")).toBeVisible();
     expect(screen.getByText("api (Staging) · fghij")).toBeVisible();
+  });
+
+  // w2/089: a hue by place gave api web's hue on a chart web was missing from.
+  it("draws a resource in one hue on every chart, the one its id picks", () => {
+    const API = resource("srv-api", "api", "web_service");
+    mockResources.mockReturnValue(project([WEB, API]));
+    answer = (types, name) =>
+      !types.includes("server")
+        ? undefined
+        : name === "MEMORY"
+          ? result({
+              series: [
+                line({ RESOURCE: "srv-web" }),
+                line({ RESOURCE: "srv-api" }),
+              ],
+            })
+          : name === "CPU"
+            ? result({ series: [line({ RESOURCE: "srv-api" })] })
+            : undefined;
+    renderView();
+    const [memoryWeb, memoryApi] = strokes(
+      chart("Application Metrics", "Memory"),
+    );
+    expect(memoryWeb).toBe(seriesHue("srv-web"));
+    expect(memoryApi).toBe(seriesHue("srv-api"));
+    expect(strokes(chart("Application Metrics", "CPU"))).toEqual([memoryApi]);
+  });
+
+  it("keeps a legend under Total Requests' stacked bars, as Render's bar chart has", () => {
+    const API = resource("srv-api", "api", "web_service");
+    mockResources.mockReturnValue(project([WEB, API]));
+    answer = (_types, name) =>
+      name === "HTTP_REQUESTS"
+        ? result({
+            series: [
+              line({ RESOURCE: "srv-web" }),
+              line({ RESOURCE: "srv-api" }),
+            ],
+          })
+        : undefined;
+    renderView();
+    const requests = within(chart("Network Metrics", "Total Requests"));
+    expect(requests.getByText("web")).toBeVisible();
+    expect(requests.getByText("api")).toBeVisible();
   });
 
   it("groups Total Requests by Resource or Status code, Render's two", async () => {

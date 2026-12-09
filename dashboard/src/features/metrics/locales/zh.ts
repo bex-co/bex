@@ -778,7 +778,7 @@ const zhMetrics: Record<string, TranslationEntry> = {
   "metrics.instanceActionsMenu": {
     message: "实例 {instance} 的操作",
     description:
-      "Accessible name of the instance action card and legend menu trigger on Memory and CPU charts (w4/717)",
+      "Accessible name of the instance action card on Memory and CPU charts (w4/717)",
   },
   "metrics.filterToInstance": {
     message: "仅筛选此实例",

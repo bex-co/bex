@@ -28,15 +28,6 @@ export const RESOURCE_DOT_CLASSES = [
 ] as const;
 
 /**
- * The same hues as chart strokes, for the lines a project's Service Metrics
- * page draws (w3/m508, w2/m853): eight hues that stay apart where the chart
- * ladder's first two are both greens. Each `bg-*` class above keeps its color
- * variable in the stylesheet.
- */
-export const RESOURCE_STROKE_COLORS: readonly string[] =
-  RESOURCE_DOT_CLASSES.map((dot) => `var(--color-${dot.slice("bg-".length)})`);
-
-/**
  * The labels of the resources a page read, keyed by id. Colors follow the
  * server's resource order (services by name, then datastores), which is the
  * same on every page and the tail, so a resource keeps its color while the

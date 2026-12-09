@@ -863,7 +863,7 @@ const ptMetrics: Record<string, TranslationEntry> = {
   "metrics.instanceActionsMenu": {
     message: "Ações para a instância {instance}",
     description:
-      "Accessible name of the instance action card and legend menu trigger on Memory and CPU charts (w4/717)",
+      "Accessible name of the instance action card on Memory and CPU charts (w4/717)",
   },
   "metrics.filterToInstance": {
     message: "Filtrar por instância",

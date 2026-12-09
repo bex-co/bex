@@ -8,12 +8,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/common/components/ui/dropdown-menu";
-import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -252,101 +246,5 @@ export function ChartInstanceMenu({
         </li>
       </ul>
     </section>
-  );
-}
-
-/**
- * Interactive legend pill for a per-instance chart series: opens the same
- * instance actions via a Radix DropdownMenu so keyboard and touch users can
- * reach SSH into instance without hovering a 2px line.
- */
-export function ChartInstanceLegendTrigger({
-  instanceId,
-  color,
-  actions,
-}: {
-  instanceId: string;
-  color: string;
-  actions: ChartInstanceActions;
-}) {
-  const { t } = useTranslations();
-  const reasonId = useId();
-  const displayName = actions.formatLabel?.(instanceId) ?? instanceId;
-  const filtered = actions.isFiltered(instanceId);
-  const shell = actions.shell ? actions.shell(instanceId) : null;
-  const logsHref = actions.logsHref(instanceId);
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          title={instanceId}
-          aria-label={t("metrics.instanceActionsMenu", {
-            instance: displayName,
-          })}
-          className="flex cursor-pointer items-center gap-1.5 rounded-sm px-1 -mx-1 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=open]:bg-muted data-[state=open]:text-foreground"
-        >
-          <span
-            className="inline-block size-2 rounded-full"
-            style={{ backgroundColor: color }}
-            aria-hidden="true"
-          />
-          <span>{displayName}</span>
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56 font-sans">
-        {actions.onToggleFilter ? (
-          <DropdownMenuItem
-            onSelect={() => actions.onToggleFilter?.(instanceId)}
-          >
-            <Filter />
-            <span className="flex-1">
-              {filtered
-                ? t("metrics.resetInstanceFilter")
-                : t("metrics.filterToInstance")}
-            </span>
-          </DropdownMenuItem>
-        ) : null}
-        {shell?.href ? (
-          <DropdownMenuItem asChild>
-            <a href={shell.href} target="_blank" rel="noopener">
-              <SquareTerminal />
-              <span className="flex-1">{t("logs.sshIntoInstance")}</span>
-              <ExternalLink aria-hidden="true" />
-            </a>
-          </DropdownMenuItem>
-        ) : shell ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <div>
-                <DropdownMenuItem disabled aria-describedby={reasonId}>
-                  <SquareTerminal />
-                  <span className="flex-1">{t("logs.sshIntoInstance")}</span>
-                  <ExternalLink aria-hidden="true" />
-                </DropdownMenuItem>
-                <span id={reasonId} className="sr-only">
-                  {t("logs.sshInstanceNotRunning")}
-                </span>
-              </div>
-            </TooltipTrigger>
-            <TooltipContent className="max-w-64">
-              {t("logs.sshInstanceNotRunning")}
-            </TooltipContent>
-          </Tooltip>
-        ) : null}
-        <DropdownMenuItem asChild>
-          <a href={logsHref} target="_blank" rel="noopener">
-            <ScrollText />
-            <span className="flex-1">{t("metrics.viewInstanceLogs")}</span>
-            <ExternalLink aria-hidden="true" />
-          </a>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => actions.onCopyId(instanceId)}>
-          <Copy />
-          <span className="flex-1">{t("metrics.copyInstanceId")}</span>
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }

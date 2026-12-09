@@ -18,13 +18,15 @@ import {
 } from "@/common/components/ui/dropdown-menu";
 import {
   SvgLineChart,
-  ChartLegend,
   EmptyChart,
   type LineSeriesInput,
 } from "@/features/metrics/components/svg-line-chart";
 import type { ChartInstanceActions } from "@/features/metrics/components/chart-instance-menu";
 import { MetricSection } from "@/features/metrics/components/metric-section";
-import { seriesColor } from "@/features/metrics/components/chart-layout";
+import {
+  seriesColor,
+  seriesHue,
+} from "@/features/metrics/components/chart-layout";
 import {
   useMetrics,
   type UseMetricsOptions,
@@ -527,13 +529,18 @@ function ResourceSection({
     ? "percentage"
     : (result.series[0]?.unit ?? limitUnit);
 
+  // An instance's line takes the hue its id picks, so it keeps it on Memory
+  // and CPU (w2/089, Render's `cn`); an aggregate has no instance to key by.
   const series = useMemo<LineSeriesInput[]>(
     () =>
-      result.series.map((s, i) => ({
-        points: s.points,
-        color: seriesColor(i),
-        label: s.labels["INSTANCE"],
-      })),
+      result.series.map((s, i) => {
+        const instance = s.labels["INSTANCE"];
+        return {
+          points: s.points,
+          color: instance === undefined ? seriesColor(i) : seriesHue(instance),
+          label: instance,
+        };
+      }),
     [result.series],
   );
 
@@ -602,17 +609,17 @@ function ResourceSection({
         !result.storeUnavailable ? (
         <EmptyChart message={t("metrics.noDataForSelection")} />
       ) : (
-        <>
-          <SvgLineChart
-            unit={unit}
-            series={series}
-            referenceValue={referenceValue}
-            markers={markers}
-            markersServiceId={serviceId}
-            instanceActions={instanceActions}
-          />
-          <ChartLegend entries={series} instanceActions={instanceActions} />
-        </>
+        // No legend: Render's line charts name an instance in the tooltip,
+        // and the chart itself opens its actions on a click, a tap or Enter
+        // (w2/089).
+        <SvgLineChart
+          unit={unit}
+          series={series}
+          referenceValue={referenceValue}
+          markers={markers}
+          markersServiceId={serviceId}
+          instanceActions={instanceActions}
+        />
       )}
     </MetricSection>
   );
