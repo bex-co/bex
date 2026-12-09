@@ -309,6 +309,67 @@ func TestGenerateBlueprintDomainsCronAndWorkerScaling(t *testing.T) {
 	t.Fatalf("no crunch entry:\n%s", out.Manifest)
 }
 
+func TestGenerateBlueprintCronAndPooledPostgresRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	for _, plan := range []struct{ tier, blueprint string }{{"starter", "starter"}, {"pro-max", "4c-16g"}, {"pro-ultra", "8c-32g"}} {
+		t.Run(plan.tier, func(t *testing.T) {
+			db := &appv1alpha1.Database{
+				ObjectMeta: metav1.ObjectMeta{Name: "dpg-roundtrip", Namespace: "default"},
+				Spec:       appv1alpha1.DatabaseSpec{Name: "job-db", Plan: "basic-256mb", Pooler: true, DiskAutoscaling: true},
+			}
+			cron := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: "nightly", Namespace: "default"},
+				Spec: appv1alpha1.AppSpec{
+					Type: appv1alpha1.TypeCronJob, Image: "job:1", Tier: plan.tier,
+					Schedule: "0 0 * * *", Command: "bin/report",
+					Env: []appv1alpha1.EnvVar{{Name: "POOL_URL", ValueFrom: &appv1alpha1.EnvVarSource{
+						SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: appv1alpha1.PoolerSecretName(db.Name), Key: "uri"},
+					}}},
+				},
+			}
+			cl := fakeClient(cron, db)
+			svc := &Service{Base: &core.Base{Client: cl, Namespace: "default"}}
+			out, err := svc.GenerateBlueprint(ctx, GenerateBlueprintRequest{
+				ServiceIDs: []string{cron.Name}, PostgresIDs: []string{db.Name},
+			})
+			if err != nil {
+				t.Fatalf("GenerateBlueprint: %v", err)
+			}
+			for _, want := range []string{"plan: " + plan.blueprint, "connectionPool: pgbouncer", "storageAutoscalingEnabled: true", "key: POOL_URL", "sync: false"} {
+				if !strings.Contains(out.Manifest, want) {
+					t.Errorf("manifest missing %q:\n%s", want, out.Manifest)
+				}
+			}
+			if strings.Contains(out.Manifest, appv1alpha1.PoolerSecretName(db.Name)) || strings.Contains(out.Manifest, "fromDatabase:") {
+				t.Errorf("manifest exports the pool connection binding:\n%s", out.Manifest)
+			}
+			v, err := svc.ValidateBlueprint(ctx, "", out.Manifest, "")
+			if err != nil || !v.Valid || v.Plan == nil || len(v.Plan.Actions) != 2 {
+				t.Fatalf("generated manifest must plan both resources: %+v, %v\n%s", v, err, out.Manifest)
+			}
+			for _, action := range v.Plan.Actions {
+				if action.Operation != BlueprintPlanNoop {
+					t.Errorf("the export re-plans %s as %s, changing %v", action.Name, action.Operation, fieldPaths(action.ChangedFields))
+				}
+			}
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: out.Manifest}); err != nil {
+				t.Fatalf("apply generated Blueprint: %v", err)
+			}
+			synced := getApp(t, cl, cron.Name)
+			if synced.Spec.Tier != plan.tier || !reflect.DeepEqual(synced.Spec.Env, cron.Spec.Env) {
+				t.Errorf("sync changed tier or pool connection binding: tier %q, env %v", synced.Spec.Tier, synced.Spec.Env)
+			}
+			var syncedDB appv1alpha1.Database
+			if err := cl.Get(ctx, client.ObjectKeyFromObject(db), &syncedDB); err != nil {
+				t.Fatal(err)
+			}
+			if !syncedDB.Spec.Pooler || !syncedDB.Spec.DiskAutoscaling {
+				t.Errorf("sync dropped database settings: pooler %t, autoscaling %t", syncedDB.Spec.Pooler, syncedDB.Spec.DiskAutoscaling)
+			}
+		})
+	}
+}
+
 func TestGenerateBlueprintEmptySelectionRejected(t *testing.T) {
 	svc := generateFixtureService()
 	if _, err := svc.GenerateBlueprint(context.Background(), GenerateBlueprintRequest{}); err == nil {

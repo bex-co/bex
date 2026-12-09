@@ -442,7 +442,12 @@ func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alp
 	// Always written: an omitted plan now means Render's paid default (w1/122),
 	// so a generated file must say free when the service is free.
 	if !static && a.Spec.Tier != "" {
-		entry["plan"] = blueprintPlanSpelling(a.Spec.Tier)
+		plan := blueprintPlanSpelling(a.Spec.Tier)
+		if svcType == appv1alpha1.TypeCronJob && (plan == "pro max" || plan == "pro ultra") {
+			// cronPlan names these two rungs by their instance sizes.
+			plan = tiers.ComputeSpecID(strings.ReplaceAll(plan, " ", "-"))
+		}
+		entry["plan"] = plan
 	}
 	if svcType == appv1alpha1.TypeCronJob {
 		entry["schedule"] = a.Spec.Schedule
@@ -886,6 +891,16 @@ func generateDatabaseEntry(d *appv1alpha1.Database) map[string]any {
 	// highAvailability preserves the live setting on sync.
 	if d.Spec.HighAvailability && postgres.CheckHighAvailabilityPlan(d.Spec.Plan) == nil {
 		entry["highAvailability"] = map[string]any{"enabled": true}
+	}
+	// Omit grandfathered settings that a new database on this tier cannot
+	// accept. An omitted field preserves the existing setting on sync.
+	if tier, ok := tiers.Postgres.ByID(d.Spec.Plan); ok {
+		if d.Spec.Pooler && tier.SupportsConnectionPooling() {
+			entry["connectionPool"] = "pgbouncer"
+		}
+		if d.Spec.DiskAutoscaling && tier.SupportsDiskAutoscaling() {
+			entry["storageAutoscalingEnabled"] = true
+		}
 	}
 	if len(d.Spec.ReadReplicas) > 0 {
 		var replicas []map[string]any

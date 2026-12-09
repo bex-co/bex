@@ -17,7 +17,7 @@
 - [x] **m844** — [Audit and archive already-shipped, superseded, and duplicate open notes in `.pm/w34-routine/`](done/m844/README.md) (6 tasks) ← from `w36` Build Sources retrospective 2026-12-07
 
 - [x] **m891** — [Preserve a serving hostname when disabling the platform subdomain](done/m891/README.md) (6 tasks) ← from the w36 Render parity brainstorm
-- [ ] **m892** — [Make exported Blueprints round-trip for cron and Postgres](m892/README.md) (6 tasks) ← from the w36 Render parity brainstorm
+- [x] **m892** — [Make exported Blueprints round-trip for cron and Postgres](done/m892/README.md) (6 tasks) ← from the w36 Render parity brainstorm
 - [ ] **m893** — [Make HTTP request log validation and eligibility consistent](m893/README.md) (6 tasks) ← from the w36 Render parity brainstorm
 
 ## Inbox
