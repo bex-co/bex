@@ -37,7 +37,7 @@ spec:
     path: lego/operator/config/default
     kustomize:
       images:
-        - controller=ghcr.io/bex-co/bex-operator@sha256:e632414fbf1eb29a6054cd9ba0b14e22461e4d57349e3a31fb4cde17f7493f59
+        - controller=ghcr.io/bex-co/bex-operator@sha256:c45e1e170f5de5a4141c23bc19f87c5b578cea4cf39fa767aa5b7f005b34dbbd
         - kv-sni-proxy=ghcr.io/bex-co/bex-operator@sha256:e632414fbf1eb29a6054cd9ba0b14e22461e4d57349e3a31fb4cde17f7493f59
         - pg-sni-proxy=ghcr.io/bex-co/bex-operator@sha256:e632414fbf1eb29a6054cd9ba0b14e22461e4d57349e3a31fb4cde17f7493f59
   destination:

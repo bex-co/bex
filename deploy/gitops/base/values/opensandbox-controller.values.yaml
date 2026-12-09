@@ -4,7 +4,7 @@
 controller:
   image:
     repository: ghcr.io/bex-co/opensandbox-controller
-    tag: v0.2.0-bex-snapjobns-terminalpod@sha256:fd3caa1b0d3917f2155ce055f3cd3487fca92cde821453555af8a40336a13ae3
+    tag: v0.2.0-bex-snapjobns-terminalpod@sha256:34a0b226ae3bcbb385774445595cb668ef207b3ed989acae5e49c515558fbd89
   # w1/m19 t003: platform pool
   nodeSelector:
     bex.co/pool: platform
@@ -42,6 +42,6 @@ controller:
     freezeFirstPause: true
     # CI builds, signs, scans, and digest-pins bex's freeze-first image-committer
     # alongside the controller image (deploy/opensandbox/image-committer.Dockerfile).
-    imageCommitterImage: "ghcr.io/bex-co/opensandbox-controller:image-committer-v0.1.0-bex-freezefirst@sha256:75a806897b7679664a1eb9387b62038daee5c9e7af67bd5f085fcbf23f39de17"
+    imageCommitterImage: "ghcr.io/bex-co/opensandbox-controller:image-committer-v0.1.0-bex-freezefirst@sha256:217a959ab14c33804a245dded4d012e010e25c71f76e59a674d7142b0eab07a1"
     # snapshotPushSecret / resumePullSecret stay empty in production while the
     # snapshot transport and patched controller activation remain disabled.
