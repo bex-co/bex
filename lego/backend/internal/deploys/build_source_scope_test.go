@@ -246,10 +246,10 @@ func TestTriggerBuildCustomScopeRefusesUnauthorizedService(t *testing.T) {
 	svc, _, bdsID, autoID, _, _, _ := buildSourceScopeFixture(t)
 	svc.Base.Authz = denyOneAppChecker{deny: autoID}
 	ids := []string{autoID}
-	_, err := svc.TriggerBuild(context.Background(), bdsID, "", &BuildDeployScope{
+	_, err := svc.TriggerBuild(context.Background(), bdsID, BuildRequest{Deploy: &BuildDeployScope{
 		ServiceScope: store.BuildDeployScopeCustom,
 		ServiceIDs:   &ids,
-	})
+	}})
 	if !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("unauthorized custom target = %v, want ErrForbidden", err)
 	}

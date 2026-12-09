@@ -158,10 +158,6 @@ const zhBuildSources: Record<string, TranslationEntry> = {
     message: "无法删除构建源，请重试。",
     description: "Fallback error toast when deleteBuildSource fails",
   },
-  "buildSources.triggerBuildSuccess": {
-    message: "已触发构建",
-    description: "Toast shown after triggering a Build Source build",
-  },
   "buildSources.triggerBuildError": {
     message: "无法触发构建，请重试。",
     description: "Fallback error toast when triggerBuild fails",
@@ -319,89 +315,9 @@ const zhBuildSources: Record<string, TranslationEntry> = {
     message: "设置",
     description: "Tab label for Build Source settings and danger zone",
   },
-  "buildSources.triggerBuildButton": {
-    message: "触发构建",
-    description: "Primary CTA to trigger a new build on a Git build source",
-  },
-  "buildSources.triggerSubmitting": {
-    message: "正在触发…",
-    description: "Submit button label while triggerBuild mutation is in flight",
-  },
-  "buildSources.triggerDialogTitle": {
-    message: "触发构建",
-    description: "Title of the Trigger Build modal dialog",
-  },
-  "buildSources.triggerDialogDescription": {
-    message: "为“{name}”启动新构建，并选择构建成功后要部署的关联服务。",
-    description: "Description of the Trigger Build modal dialog",
-  },
-  "buildSources.triggerScopeLegend": {
-    message: "构建成功后的部署范围",
-    description: "Legend for the deploy.serviceScope radio group",
-  },
-  "buildSources.triggerScopeAutoDeploy": {
-    message: "自动部署关联服务",
-    description: "Radio option for deploy.serviceScope=autodeploy_only",
-  },
-  "buildSources.triggerScopeAutoDeployHint": {
-    message: "部署所有已开启自动部署的关联服务。",
-    description: "Hint text for deploy.serviceScope=autodeploy_only",
-  },
-  "buildSources.triggerScopeNone": {
-    message: "仅构建（不部署）",
-    description: "Radio option for deploy.serviceScope=none",
-  },
-  "buildSources.triggerScopeNoneHint": {
-    message: "仅生成构建产物，不部署任何关联服务。",
-    description: "Hint text for deploy.serviceScope=none",
-  },
-  "buildSources.triggerScopeCustom": {
-    message: "选定服务",
-    description: "Radio option for deploy.serviceScope=custom",
-  },
-  "buildSources.triggerScopeCustomHint": {
-    message: "选择构建成功后要部署的特定关联服务。",
-    description: "Hint text for deploy.serviceScope=custom",
-  },
-  "buildSources.triggerScopeCustomNoServices": {
-    message: "此构建源尚未关联任何服务。",
-    description: "Message inside custom deploy scope when serviceLinks is empty",
-  },
-  "buildSources.triggerScopeCustomSelectOne": {
-    message: "请至少选择一个要部署的服务。",
-    description: "Validation hint when custom scope has zero checked services",
-  },
-  "buildSources.triggerClearCache": {
-    message: "清除构建缓存",
-    description: "Checkbox label for clearCache=clear",
-  },
-  "buildSources.triggerClearCacheHint": {
-    message: "不复用缓存层，从头重新构建。",
-    description: "Hint text for clearCache checkbox",
-  },
-  "buildSources.triggerResultTitle": {
-    message: "构建已开始",
-    description: "Confirmation heading in Trigger Build dialog after success",
-  },
-  "buildSources.triggerResultDescription": {
-    message: "构建 {id} 已进入队列。",
-    description: "Confirmation summary naming the new bld- ID",
-  },
-  "buildSources.triggerResultDeploysTitle_other": {
-    message: "已排队 {count} 个服务部署",
-    description: "Plural heading listing fan-out deploys queued by triggerBuild",
-  },
-  "buildSources.triggerResultNoDeploys": {
-    message: "本次构建未排队任何服务部署。",
-    description: "Message when triggerBuild returned an empty deploys array",
-  },
   "buildSources.triggerResultSkippedTitle_other": {
     message: "已跳过 {count} 个关联服务",
     description: "Plural alert heading when triggerBuild returns skippedServices",
-  },
-  "buildSources.triggerResultViewLogs": {
-    message: "查看构建日志",
-    description: "Primary action navigating from Trigger Build confirmation to Build Detail",
   },
   "buildSources.skippedReasonSuspended": {
     message: "已暂停",
@@ -946,6 +862,94 @@ const zhBuildSources: Record<string, TranslationEntry> = {
   "buildSources.linkBatchFailedTitle_other": {
     message: "{count} 个服务未能关联",
     description: "Inline error alert title when services failed to link in a batch",
+  },
+  "buildSources.manualBuild": {
+    message: "手动构建",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the menu button on a git Build Source's page",
+  },
+  "buildSources.buildLatestCommit": {
+    message: "构建最新提交",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry that builds the branch's latest commit at once and deploys it to the linked services with Auto-Deploy on; also the Builds tab's empty-state button",
+  },
+  "buildSources.buildSpecificCommit": {
+    message: "构建指定提交",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds a chosen commit",
+  },
+  "buildSources.clearCacheAndBuild": {
+    message: "清除构建缓存并构建",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds the latest commit without the build cache",
+  },
+  "buildSources.buildCommitDescription": {
+    message: "从任意分支选择一个提交，然后选择要将它部署到的关联服务。",
+    description: "Build a specific commit dialog (w2/m862, Render's): the commit step's description",
+  },
+  "buildSources.buildCommitClearCache": {
+    message: "清除构建缓存",
+    description: "Build a specific commit dialog (w2/m862, Render's): the checkbox that builds the chosen commit without the build cache",
+  },
+  "buildSources.buildNext": {
+    message: "下一步",
+    description: "Build a specific commit dialog (w2/m862, Render's): the button from the commit step to the linked services step",
+  },
+  "buildSources.buildBack": {
+    message: "返回",
+    description: "Build a specific commit dialog (w2/m862, Render's): the button from the linked services step back to the commit step",
+  },
+  "buildSources.buildCommitServicesDescription": {
+    message: "bex 会将 {name} 的提交 {commit} 构建一次，然后部署到你选择的每个服务。",
+    description: "Build a specific commit dialog (w2/m862, Render's): the linked services step's description; {commit} is the chosen commit's short SHA, shown as code, and {name} the Build Source's name, shown in bold",
+  },
+  "buildSources.clearCacheServicesDescription": {
+    message: "bex 会清除构建缓存，将 {name} 的最新提交构建一次，然后部署到你选择的每个服务。",
+    description: "Clear build cache & build dialog (w2/m862, Render's): the dialog's description; {name} is the Build Source's name, shown in bold",
+  },
+  "buildSources.buildAndDeploySubmit_other": {
+    message: "构建并部署到 {count} 个服务",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button, counting the selected services the build deploys to",
+  },
+  "buildSources.buildCommitSubmit": {
+    message: "构建提交",
+    description: "Build a specific commit dialog (w2/m862, Render's): the submit button when no service is selected: the commit builds and deploys nowhere",
+  },
+  "buildSources.buildSubmit": {
+    message: "构建",
+    description: "Clear build cache & build dialog (w2/m862, Render's): the submit button when no service is selected: the build deploys nowhere",
+  },
+  "buildSources.buildSubmittingBuild": {
+    message: "正在启动构建",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button while a build that deploys nowhere is starting",
+  },
+  "buildSources.commitsTitle": {
+    message: "提交",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the section's heading",
+  },
+  "buildSources.commitsSearchPlaceholder": {
+    message: "搜索提交…",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the search box's placeholder and accessible name",
+  },
+  "buildSources.commitsLoading": {
+    message: "正在加载提交",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): accessible name of the loading frame",
+  },
+  "buildSources.commitsLoadErrorTitle": {
+    message: "无法加载提交",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the commits could not be read",
+  },
+  "buildSources.commitsLoadErrorBody": {
+    message: "出了点问题，请重试。",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the read failed on the way to bex",
+  },
+  "buildSources.commitsProviderErrorBody": {
+    message: "无法从你的 Git 提供商获取 {branch} 上的提交，请重试。",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the git provider gave no commits; {branch} is the source's branch",
+  },
+  "buildSources.commitsEmptyTitle": {
+    message: "未找到提交",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the branch has no commits",
+  },
+  "buildSources.commitsEmptyBody": {
+    message: "{branch} 上的最近提交将显示在这里。",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the branch has no commits; {branch} is the source's branch",
   },
 };
 

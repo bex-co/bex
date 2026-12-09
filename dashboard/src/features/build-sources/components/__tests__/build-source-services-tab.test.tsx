@@ -273,7 +273,8 @@ function renderServicesTab(source: BuildSourceView = BASE_SOURCE) {
           value={{
             buildSource: source,
             refetch,
-            openTriggerBuild: vi.fn(),
+            buildLatestCommit: vi.fn(),
+            buildingLatestCommit: false,
           }}
         >
           <BuildSourceServicesTab />

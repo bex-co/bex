@@ -41,7 +41,7 @@ func seedThreeBuilds(t *testing.T) (*Service, string) {
 	svc, _ := newService(ds, sampleBuildSource("bds-git", "https://github.com/acme/web"))
 	ctx := context.Background()
 	for i := 0; i < 3; i++ {
-		if _, err := svc.TriggerBuild(ctx, "bds-git", ""); err != nil {
+		if _, err := svc.TriggerBuild(ctx, "bds-git", BuildRequest{}); err != nil {
 			t.Fatalf("TriggerBuild %d: %v", i, err)
 		}
 	}

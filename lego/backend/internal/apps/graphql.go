@@ -691,19 +691,8 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// (queryServerRepoCommits, queryServerRepoCommit). bex's `repo` is
 		// the repository URL, so the two nest here instead, each through the
 		// core.RepoCommitReader the root injects (w2/m861).
-		"repoCommits": &graphql.Field{
-			Type: graphql.NewList(graphql.NewNonNull(gitCommitGQLType)),
-			Args: graphql.FieldConfigArgument{
-				"branch": gqlutil.ReqArg(graphql.String),
-				"num":    gqlutil.Arg(graphql.Int),
-			},
-			Resolve: repoCommitsResolve,
-		},
-		"repoCommit": &graphql.Field{
-			Type:    gitCommitGQLType,
-			Args:    graphql.FieldConfigArgument{"ref": gqlutil.ReqArg(graphql.String)},
-			Resolve: repoCommitResolve,
-		},
+		"repoCommits": repoCommitsGQLField,
+		"repoCommit":  repoCommitGQLField,
 	},
 })
 
@@ -716,11 +705,47 @@ var gitCommitGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"shortId": gqlutil.ReqStrField(func(c core.GitCommit) any { return c.ShortID }),
 		"message": gqlutil.ReqStrField(func(c core.GitCommit) any { return c.Message }),
 		"url":     gqlutil.ReqStrField(func(c core.GitCommit) any { return c.URL }),
+		// A build's Commits tab shows each commit's time (Render's
+		// artifactSourceRepoCommits reads createdAt, w2/m862).
+		"createdAt": gqlutil.TimeField(func(c core.GitCommit) any { return c.CreatedAt }),
 	},
 })
 
+// repoCommitsGQLField and repoCommitGQLField are the commit reads a Service
+// and a BuildSource nest: Render's `server.repo` and
+// `artifactSource.buildConfig.repoNode.repo` `commits(branch, num)` and
+// `commit(ref)`.
+var (
+	repoCommitsGQLField = &graphql.Field{
+		Type: graphql.NewList(graphql.NewNonNull(gitCommitGQLType)),
+		Args: graphql.FieldConfigArgument{
+			"branch": gqlutil.ReqArg(graphql.String),
+			"num":    gqlutil.Arg(graphql.Int),
+		},
+		Resolve: repoCommitsResolve,
+	}
+	repoCommitGQLField = &graphql.Field{
+		Type:    gitCommitGQLType,
+		Args:    graphql.FieldConfigArgument{"ref": gqlutil.ReqArg(graphql.String)},
+		Resolve: repoCommitResolve,
+	}
+)
+
+// commitSourceTarget is the id a nested commit read names and the context it
+// reads in: a service, or a build source under core.WithBuildSources.
+func commitSourceTarget(ctx context.Context, source any) (context.Context, string, bool) {
+	switch s := source.(type) {
+	case AppView:
+		return ctx, s.ID, true
+	case BuildSourceView:
+		return core.WithBuildSources(core.WithWorkspace(ctx, s.OwnerID)), s.ID, true
+	default:
+		return ctx, "", false
+	}
+}
+
 func repoCommitsResolve(p graphql.ResolveParams) (any, error) {
-	a, ok := p.Source.(AppView)
+	ctx, id, ok := commitSourceTarget(p.Context, p.Source)
 	if !ok {
 		return nil, nil
 	}
@@ -732,11 +757,11 @@ func repoCommitsResolve(p graphql.ResolveParams) (any, error) {
 	if n, ok := p.Args["num"].(int); ok {
 		num = n
 	}
-	return r.RepoCommits(p.Context, a.ID, gqlutil.Str(p.Args, "branch"), num)
+	return r.RepoCommits(ctx, id, gqlutil.Str(p.Args, "branch"), num)
 }
 
 func repoCommitResolve(p graphql.ResolveParams) (any, error) {
-	a, ok := p.Source.(AppView)
+	ctx, id, ok := commitSourceTarget(p.Context, p.Source)
 	if !ok {
 		return nil, nil
 	}
@@ -744,7 +769,7 @@ func repoCommitResolve(p graphql.ResolveParams) (any, error) {
 	if !ok {
 		return nil, core.ErrUnavailable
 	}
-	commit, err := r.RepoCommit(p.Context, a.ID, gqlutil.Str(p.Args, "ref"))
+	commit, err := r.RepoCommit(ctx, id, gqlutil.Str(p.Args, "ref"))
 	if err != nil || commit == nil {
 		return nil, err
 	}

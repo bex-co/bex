@@ -46,6 +46,13 @@ vi.mock("@/features/build-sources/hooks/use-build-source-builds", () => ({
   useBuildSourceBuilds: () => buildsListState,
   useBuildSourceBuild: () => singleBuildState,
 }));
+// The Commits section reads its own commits (build-commits.test.tsx); here it
+// stands for itself with the branch it reads.
+vi.mock("@/features/build-sources/components/build-commits", () => ({
+  BuildCommits: ({ branch }: { branch: string }) => (
+    <section data-testid="build-commits">{branch}</section>
+  ),
+}));
 vi.mock("@/features/build-sources/hooks/use-build-logs", () => ({
   useBuildLogs: (opts: Record<string, unknown>) => {
     buildLogsCalls.push(opts);
@@ -137,7 +144,7 @@ const BUILD_ROW: BuildSourceBuildView = {
 function renderWithContext(
   ui: React.ReactNode,
   source: BuildSourceView = GIT_SOURCE,
-  openTriggerBuild = vi.fn(),
+  buildLatestCommit = vi.fn(),
 ) {
   const rootRoute = createRootRoute();
   const routes = [
@@ -149,7 +156,8 @@ function renderWithContext(
           value={{
             buildSource: source,
             refetch: vi.fn(async () => source),
-            openTriggerBuild,
+            buildLatestCommit,
+            buildingLatestCommit: false,
           }}
         >
           {ui}
@@ -219,30 +227,31 @@ describe("BuildSourceBuildsTab & BuildDetailPage (w2/m614/t003-t004)", () => {
     expect(buildsListState.loadMore).toHaveBeenCalledTimes(1);
   });
 
-  // w3/108: the empty state's Trigger Build follows the header's, disabled
-  // with Render's notice while the workspace's pipeline minutes are spent.
+  // w3/108: the empty state's Build latest commit follows the header's Manual
+  // Build, disabled with Render's notice while the workspace's pipeline
+  // minutes are spent (w2/m862).
   it.each([
     [false, true],
     [true, false],
   ])(
-    "gates the empty state's Trigger Build on spent pipeline minutes (spent=%s)",
+    "gates the empty state's Build latest commit on spent pipeline minutes (spent=%s)",
     async (spent, enabled) => {
       vi.mocked(usePipelineMinutesExceeded).mockReturnValue(spent);
-      const openTriggerBuild = vi.fn();
+      const buildLatestCommit = vi.fn();
       const user = userEvent.setup();
-      renderWithContext(<BuildSourceBuildsTab />, GIT_SOURCE, openTriggerBuild);
+      renderWithContext(<BuildSourceBuildsTab />, GIT_SOURCE, buildLatestCommit);
 
       const button = await screen.findByRole("button", {
-        name: "Trigger Build",
+        name: "Build latest commit",
       });
       await user.click(button);
       if (enabled) {
         expect(button).toBeEnabled();
-        expect(openTriggerBuild).toHaveBeenCalledOnce();
+        expect(buildLatestCommit).toHaveBeenCalledOnce();
         return;
       }
       expect(button).toBeDisabled();
-      expect(openTriggerBuild).not.toHaveBeenCalled();
+      expect(buildLatestCommit).not.toHaveBeenCalled();
       await user.hover(button.parentElement!);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(
         "You’ve used up the maximum number of pipeline minutes specified by your spend limit.Learn more.",
@@ -271,6 +280,8 @@ describe("BuildSourceBuildsTab & BuildDetailPage (w2/m614/t003-t004)", () => {
       buildId: "bld-1",
       followBuild: false,
     });
+    // w2/m862: Render's Commits, of the source's branch.
+    expect(screen.getByTestId("build-commits")).toHaveTextContent("main");
   });
 
   it("shows the role reason instead of the log panel to a member without can_view_logs", async () => {
@@ -319,5 +330,7 @@ describe("BuildSourceBuildsTab & BuildDetailPage (w2/m614/t003-t004)", () => {
       ),
     ).toBeInTheDocument();
     expect(buildLogsCalls).toHaveLength(0);
+    // Render's Commits tab is disabled for a source with no repository.
+    expect(screen.queryByTestId("build-commits")).toBeNull();
   });
 });

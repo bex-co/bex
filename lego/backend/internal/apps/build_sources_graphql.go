@@ -112,9 +112,15 @@ var buildSourceGQLType = graphql.NewObject(graphql.ObjectConfig{
 			},
 			Resolve: secretFileContentResolve,
 		},
-		"cursor":    gqlutil.StrField(func(b BuildSourceView) any { return b.ID }),
-		"createdAt": gqlutil.StrField(func(b BuildSourceView) any { return b.CreatedAt }),
-		"updatedAt": gqlutil.StrField(func(b BuildSourceView) any { return b.UpdatedAt }),
+		// Render's artifactSourceRepoCommits and artifactSourceRepoCommit:
+		// a git build source's recent commits and a lookup, for Build a
+		// specific commit and a build's Commits tab (w2/m862), the same reads
+		// a Service nests.
+		"repoCommits": repoCommitsGQLField,
+		"repoCommit":  repoCommitGQLField,
+		"cursor":      gqlutil.StrField(func(b BuildSourceView) any { return b.ID }),
+		"createdAt":   gqlutil.StrField(func(b BuildSourceView) any { return b.CreatedAt }),
+		"updatedAt":   gqlutil.StrField(func(b BuildSourceView) any { return b.UpdatedAt }),
 	},
 })
 

@@ -1,6 +1,5 @@
-import { useState } from "react";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
-import { ArrowLeft, Box, FolderKanban, GitBranch, Play } from "lucide-react";
+import { ArrowLeft, Box, FolderKanban, GitBranch } from "lucide-react";
 import { CopyButton } from "@/common/components/copy-button";
 import { DashboardLayout } from "@/common/components/dashboard-layout";
 import { PageFrame, PageHeader } from "@/common/components/page-frame";
@@ -19,14 +18,14 @@ import type { RouteResource } from "@/common/lib/document-head";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { regionLabel } from "@/common/lib/region-label";
 import { cn } from "@/common/lib/utils/utils";
-import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useTriggerBuildGate } from "@/features/build-sources/hooks/use-trigger-build-gate";
 import { useProjects } from "@/features/projects/hooks/use-projects";
 import { formatRepoLabel } from "@/features/services/lib/repo";
 import { useAdoptResourceWorkspace } from "@/features/workspaces/hooks/use-adopt-resource-workspace";
 import { BuildSourceDetailContext } from "@/features/build-sources/components/build-source-detail-context";
 import { BuildSourceDetailRouteSkeleton } from "@/features/build-sources/components/build-source-skeletons";
-import { TriggerBuildDialog } from "@/features/build-sources/components/trigger-build-dialog";
+import { ManualBuildMenu } from "@/features/build-sources/components/manual-build-menu";
+import { useBuildLatestCommit } from "@/features/build-sources/hooks/use-build-latest-commit";
 import { useBuildSource } from "@/features/build-sources/hooks/use-build-source";
 
 export interface BuildSourceLayoutProps {
@@ -38,8 +37,9 @@ export interface BuildSourceLayoutProps {
 /**
  * Shared detail shell for `/build-sources/$buildSourceId` (`w2/m614/t001`):
  * header with source kind/runtime/region metadata, copyable `bds-…` ID,
- * primary Trigger Build CTA (git sources only, `can_create`-gated), and
- * tab navigation (`Builds`, `Services`, `Environment` [git only], `Settings`).
+ * Render's Manual Build menu (git sources only, `can_create`-gated, w2/m862),
+ * and tab navigation (`Builds`, `Services`, `Environment` [git only],
+ * `Settings`).
  */
 export function BuildSourceLayout({
   buildSourceId,
@@ -57,8 +57,8 @@ export function BuildSourceLayout({
   const buildSource = adopting ? null : loaded;
 
   const triggerBuild = useTriggerBuildGate();
+  const latest = useBuildLatestCommit(buildSourceId);
   const { projects } = useProjects({ poll: false });
-  const [triggerOpen, setTriggerOpen] = useState(false);
 
   const pathname = useRouterState({
     select: (state) => (state.resolvedLocation ?? state.location).pathname,
@@ -119,9 +119,10 @@ export function BuildSourceLayout({
   const contextValue = {
     buildSource,
     refetch,
-    openTriggerBuild: () => {
-      if (isGit && triggerBuild.allowed) setTriggerOpen(true);
+    buildLatestCommit: () => {
+      if (isGit && triggerBuild.allowed && !latest.busy) void latest.build();
     },
+    buildingLatestCommit: latest.busy,
   };
 
   return (
@@ -204,16 +205,12 @@ export function BuildSourceLayout({
               }
               actions={
                 isGit ? (
-                  <PermissionTooltip reason={triggerBuild.reason}>
-                    <Button
-                      size="sm"
-                      disabled={!triggerBuild.allowed}
-                      onClick={() => setTriggerOpen(true)}
-                    >
-                      <Play className="size-4" aria-hidden="true" />
-                      {t("buildSources.triggerBuildButton")}
-                    </Button>
-                  </PermissionTooltip>
+                  <ManualBuildMenu
+                    buildSource={buildSource}
+                    gate={triggerBuild}
+                    buildLatest={contextValue.buildLatestCommit}
+                    building={latest.busy}
+                  />
                 ) : null
               }
             />
@@ -267,14 +264,6 @@ export function BuildSourceLayout({
           <Outlet />
         </BuildSourceDetailContext.Provider>
       </PageFrame>
-
-      {isGit ? (
-        <TriggerBuildDialog
-          buildSource={buildSource}
-          open={triggerOpen}
-          onOpenChange={setTriggerOpen}
-        />
-      ) : null}
     </DashboardLayout>
   );
 }

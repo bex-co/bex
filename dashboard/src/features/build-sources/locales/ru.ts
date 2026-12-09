@@ -173,10 +173,6 @@ const ruBuildSources: Record<string, TranslationEntry> = {
     message: "Не удалось удалить источник сборки. Попробуйте снова.",
     description: "Fallback error toast when deleteBuildSource fails",
   },
-  "buildSources.triggerBuildSuccess": {
-    message: "Сборка запущена",
-    description: "Toast shown after triggering a Build Source build",
-  },
   "buildSources.triggerBuildError": {
     message: "Не удалось запустить сборку. Попробуйте снова.",
     description: "Fallback error toast when triggerBuild fails",
@@ -342,94 +338,6 @@ const ruBuildSources: Record<string, TranslationEntry> = {
     message: "Настройки",
     description: "Tab label for Build Source settings and danger zone",
   },
-  "buildSources.triggerBuildButton": {
-    message: "Запустить сборку",
-    description: "Primary CTA to trigger a new build on a Git build source",
-  },
-  "buildSources.triggerSubmitting": {
-    message: "Запуск…",
-    description: "Submit button label while triggerBuild mutation is in flight",
-  },
-  "buildSources.triggerDialogTitle": {
-    message: "Запустить сборку",
-    description: "Title of the Trigger Build modal dialog",
-  },
-  "buildSources.triggerDialogDescription": {
-    message: "Запустите новую сборку для «{name}» и выберите, какие связанные сервисы развернуть после завершения.",
-    description: "Description of the Trigger Build modal dialog",
-  },
-  "buildSources.triggerScopeLegend": {
-    message: "Развернуть после успешной сборки",
-    description: "Legend for the deploy.serviceScope radio group",
-  },
-  "buildSources.triggerScopeAutoDeploy": {
-    message: "Авторазвёртывание связанных сервисов",
-    description: "Radio option for deploy.serviceScope=autodeploy_only",
-  },
-  "buildSources.triggerScopeAutoDeployHint": {
-    message: "Развернуть все связанные сервисы с включённым авторазвёртыванием.",
-    description: "Hint text for deploy.serviceScope=autodeploy_only",
-  },
-  "buildSources.triggerScopeNone": {
-    message: "Только сборка (без развёртывания)",
-    description: "Radio option for deploy.serviceScope=none",
-  },
-  "buildSources.triggerScopeNoneHint": {
-    message: "Собрать артефакт без развёртывания связанных сервисов.",
-    description: "Hint text for deploy.serviceScope=none",
-  },
-  "buildSources.triggerScopeCustom": {
-    message: "Выбранные сервисы",
-    description: "Radio option for deploy.serviceScope=custom",
-  },
-  "buildSources.triggerScopeCustomHint": {
-    message: "Выберите конкретные связанные сервисы для развёртывания после успешной сборки.",
-    description: "Hint text for deploy.serviceScope=custom",
-  },
-  "buildSources.triggerScopeCustomNoServices": {
-    message: "К этому источнику сборки ещё не привязаны сервисы.",
-    description: "Message inside custom deploy scope when serviceLinks is empty",
-  },
-  "buildSources.triggerScopeCustomSelectOne": {
-    message: "Выберите хотя бы один сервис для развёртывания.",
-    description: "Validation hint when custom scope has zero checked services",
-  },
-  "buildSources.triggerClearCache": {
-    message: "Очистить кеш сборки",
-    description: "Checkbox label for clearCache=clear",
-  },
-  "buildSources.triggerClearCacheHint": {
-    message: "Выполнить чистую сборку без повторного использования кешированных слоёв.",
-    description: "Hint text for clearCache checkbox",
-  },
-  "buildSources.triggerResultTitle": {
-    message: "Сборка запущена",
-    description: "Confirmation heading in Trigger Build dialog after success",
-  },
-  "buildSources.triggerResultDescription": {
-    message: "Сборка {id} поставлена в очередь.",
-    description: "Confirmation summary naming the new bld- ID",
-  },
-  "buildSources.triggerResultDeploysTitle_one": {
-    message: "В очереди {count} развёртывание сервиса",
-    description: "Singular heading listing fan-out deploys queued by triggerBuild",
-  },
-  "buildSources.triggerResultDeploysTitle_few": {
-    message: "В очереди {count} развёртывания сервисов",
-    description: "Few heading listing fan-out deploys queued by triggerBuild",
-  },
-  "buildSources.triggerResultDeploysTitle_many": {
-    message: "В очереди {count} развёртываний сервисов",
-    description: "Many heading listing fan-out deploys queued by triggerBuild",
-  },
-  "buildSources.triggerResultDeploysTitle_other": {
-    message: "В очереди {count} развёртывания сервисов",
-    description: "Other heading listing fan-out deploys queued by triggerBuild",
-  },
-  "buildSources.triggerResultNoDeploys": {
-    message: "Для этой сборки не запланировано ни одного развёртывания сервиса.",
-    description: "Message when triggerBuild returned an empty deploys array",
-  },
   "buildSources.triggerResultSkippedTitle_one": {
     message: "Пропущен {count} связанный сервис",
     description: "Singular alert heading when triggerBuild returns skippedServices",
@@ -445,10 +353,6 @@ const ruBuildSources: Record<string, TranslationEntry> = {
   "buildSources.triggerResultSkippedTitle_other": {
     message: "Пропущено {count} связанных сервисов",
     description: "Other alert heading when triggerBuild returns skippedServices",
-  },
-  "buildSources.triggerResultViewLogs": {
-    message: "Открыть логи сборки",
-    description: "Primary action navigating from Trigger Build confirmation to Build Detail",
   },
   "buildSources.skippedReasonSuspended": {
     message: "Приостановлен",
@@ -1161,6 +1065,106 @@ const ruBuildSources: Record<string, TranslationEntry> = {
   "buildSources.linkBatchFailedTitle_other": {
     message: "Не удалось привязать {count} сервисов",
     description: "Inline error alert title when services failed to link in a batch",
+  },
+  "buildSources.manualBuild": {
+    message: "Ручная сборка",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the menu button on a git Build Source's page",
+  },
+  "buildSources.buildLatestCommit": {
+    message: "Собрать последний коммит",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry that builds the branch's latest commit at once and deploys it to the linked services with Auto-Deploy on; also the Builds tab's empty-state button",
+  },
+  "buildSources.buildSpecificCommit": {
+    message: "Собрать конкретный коммит",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds a chosen commit",
+  },
+  "buildSources.clearCacheAndBuild": {
+    message: "Очистить кеш сборки и собрать",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds the latest commit without the build cache",
+  },
+  "buildSources.buildCommitDescription": {
+    message: "Выберите коммит из любой ветки. Затем выберите связанные сервисы, в которых его развернуть.",
+    description: "Build a specific commit dialog (w2/m862, Render's): the commit step's description",
+  },
+  "buildSources.buildCommitClearCache": {
+    message: "Очистить кеш сборки",
+    description: "Build a specific commit dialog (w2/m862, Render's): the checkbox that builds the chosen commit without the build cache",
+  },
+  "buildSources.buildNext": {
+    message: "Далее",
+    description: "Build a specific commit dialog (w2/m862, Render's): the button from the commit step to the linked services step",
+  },
+  "buildSources.buildBack": {
+    message: "Назад",
+    description: "Build a specific commit dialog (w2/m862, Render's): the button from the linked services step back to the commit step",
+  },
+  "buildSources.buildCommitServicesDescription": {
+    message: "bex один раз соберёт коммит {commit} из {name}, а затем развернёт его в каждом выбранном вами сервисе.",
+    description: "Build a specific commit dialog (w2/m862, Render's): the linked services step's description; {commit} is the chosen commit's short SHA, shown as code, and {name} the Build Source's name, shown in bold",
+  },
+  "buildSources.clearCacheServicesDescription": {
+    message: "bex очистит кеш сборки, один раз соберёт последний коммит {name}, а затем развернёт его в каждом выбранном вами сервисе.",
+    description: "Clear build cache & build dialog (w2/m862, Render's): the dialog's description; {name} is the Build Source's name, shown in bold",
+  },
+  "buildSources.buildAndDeploySubmit_one": {
+    message: "Собрать и развернуть в {count} сервисе",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button, counting the selected services the build deploys to",
+  },
+  "buildSources.buildAndDeploySubmit_few": {
+    message: "Собрать и развернуть в {count} сервисах",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button, counting the selected services the build deploys to",
+  },
+  "buildSources.buildAndDeploySubmit_many": {
+    message: "Собрать и развернуть в {count} сервисах",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button, counting the selected services the build deploys to",
+  },
+  "buildSources.buildAndDeploySubmit_other": {
+    message: "Собрать и развернуть в {count} сервиса",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button, counting the selected services the build deploys to",
+  },
+  "buildSources.buildCommitSubmit": {
+    message: "Собрать коммит",
+    description: "Build a specific commit dialog (w2/m862, Render's): the submit button when no service is selected: the commit builds and deploys nowhere",
+  },
+  "buildSources.buildSubmit": {
+    message: "Собрать",
+    description: "Clear build cache & build dialog (w2/m862, Render's): the submit button when no service is selected: the build deploys nowhere",
+  },
+  "buildSources.buildSubmittingBuild": {
+    message: "Запуск сборки",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button while a build that deploys nowhere is starting",
+  },
+  "buildSources.commitsTitle": {
+    message: "Коммиты",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the section's heading",
+  },
+  "buildSources.commitsSearchPlaceholder": {
+    message: "Поиск коммитов…",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the search box's placeholder and accessible name",
+  },
+  "buildSources.commitsLoading": {
+    message: "Загрузка коммитов",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): accessible name of the loading frame",
+  },
+  "buildSources.commitsLoadErrorTitle": {
+    message: "Не удалось загрузить коммиты",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the commits could not be read",
+  },
+  "buildSources.commitsLoadErrorBody": {
+    message: "Что-то пошло не так. Попробуйте снова.",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the read failed on the way to bex",
+  },
+  "buildSources.commitsProviderErrorBody": {
+    message: "Не удалось получить коммиты {branch} от вашего Git-провайдера. Попробуйте снова.",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the git provider gave no commits; {branch} is the source's branch",
+  },
+  "buildSources.commitsEmptyTitle": {
+    message: "Коммиты не найдены",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the branch has no commits",
+  },
+  "buildSources.commitsEmptyBody": {
+    message: "Здесь появятся последние коммиты {branch}.",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the branch has no commits; {branch} is the source's branch",
   },
 };
 

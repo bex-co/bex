@@ -43,6 +43,7 @@ import type { EventSourceFactory } from "@/features/logs/hooks/use-live-logs";
 import { useServices } from "@/features/services/hooks/use-services";
 import { repoCommitUrl } from "@/features/services/lib/repo";
 import { BuildLogPanel } from "@/features/build-sources/components/build-log-panel";
+import { BuildCommits } from "@/features/build-sources/components/build-commits";
 import { BuildStatusBadge } from "@/features/build-sources/components/build-source-builds-tab";
 import { LogsGate } from "@/features/capabilities/components/logs-gate";
 import { useBuildSourceDetailContext } from "@/features/build-sources/components/build-source-detail-context";
@@ -384,6 +385,14 @@ export function BuildDetailPage({
           </CardContent>
         </Card>
       )}
+
+      {/* Render's Commits tab, which an image source's build lacks (w2/m862). */}
+      {isGit ? (
+        <BuildCommits
+          buildSourceId={buildSourceId}
+          branch={buildSource.git?.branch || "main"}
+        />
+      ) : null}
     </div>
   );
 }

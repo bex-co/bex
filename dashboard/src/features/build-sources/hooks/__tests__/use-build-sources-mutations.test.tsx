@@ -13,6 +13,8 @@ const mockRefetchQueries = vi.fn(async () => []);
 const mockToastSuccess = vi.fn();
 const mockToastError = vi.fn();
 const workspaceState = vi.hoisted(() => ({ id: "tea-1" as string | null }));
+const routerState = vi.hoisted(() => ({ pathname: "/build-sources/bds-1" }));
+const mockNavigate = vi.fn();
 
 vi.mock("@apollo/client/react", () => ({
   useMutation: () => [mockMutate],
@@ -20,6 +22,18 @@ vi.mock("@apollo/client/react", () => ({
 }));
 vi.mock("@/features/workspaces/context/hooks", () => ({
   useWorkspace: () => ({ currentWorkspaceId: workspaceState.id }),
+}));
+vi.mock("@tanstack/react-router", () => ({
+  useRouter: () => ({
+    state: {
+      location: {
+        get pathname() {
+          return routerState.pathname;
+        },
+      },
+    },
+  }),
+  useNavigate: () => mockNavigate,
 }));
 vi.mock("sonner", () => ({
   toast: {
@@ -30,7 +44,7 @@ vi.mock("sonner", () => ({
 
 import { useCreateBuildSource } from "../use-create-build-source";
 import { useDeleteBuildSource } from "../use-delete-build-source";
-import { useTriggerBuild } from "../use-trigger-build";
+import { useBuildLatestCommit } from "../use-build-latest-commit";
 import { useUpdateBuildSource } from "../use-update-build-source";
 
 function gqlError(message: string, extensions: Record<string, unknown>) {
@@ -42,6 +56,7 @@ function gqlError(message: string, extensions: Record<string, unknown>) {
 beforeEach(() => {
   vi.clearAllMocks();
   workspaceState.id = "tea-1";
+  routerState.pathname = "/build-sources/bds-1";
 });
 
 describe("useCreateBuildSource", () => {
@@ -190,7 +205,7 @@ describe("useDeleteBuildSource", () => {
   });
 });
 
-describe("useUpdateBuildSource & useTriggerBuild", () => {
+describe("useUpdateBuildSource & useBuildLatestCommit", () => {
   it("refetches BuildSources and BuildSource after update", async () => {
     mockMutate.mockResolvedValue({
       data: {
@@ -220,29 +235,54 @@ describe("useUpdateBuildSource & useTriggerBuild", () => {
     });
   });
 
-  it("refetches BuildSourceBuilds after triggerBuild", async () => {
+  // w2/m862: Render's Build latest commit builds the branch head with its
+  // cache for the services with Auto-Deploy on (no deploy scope), then opens
+  // the build unless the user moved on, and toasts only a failure.
+  it("builds the latest commit, refetches the builds and opens the build", async () => {
     mockMutate.mockResolvedValue({
-      data: {
-        triggerBuild: {
-          id: "bld-9",
-          buildSourceId: "bds-1",
-          cursor: "dep-9",
-          createdAt: "2026-11-24T00:05:00Z",
-          updatedAt: "2026-11-24T00:05:00Z",
-          buildRun: { id: "dep-9", status: "created" },
-          image: null,
-          deploys: [],
-          skippedServices: [],
-        },
-      },
+      data: { triggerBuild: { id: "bld-9", buildSourceId: "bds-1" } },
     });
-    const { result } = renderHook(() => useTriggerBuild());
+    const { result } = renderHook(() => useBuildLatestCommit("bds-1"));
     await act(async () => {
-      const build = await result.current.trigger({ buildSourceId: "bds-1" });
-      expect(build?.id).toBe("bld-9");
+      await result.current.build();
+    });
+    expect(mockMutate).toHaveBeenCalledWith({
+      variables: { buildSourceId: "bds-1", clearCache: "do_not_clear" },
     });
     expect(mockRefetchQueries).toHaveBeenCalledWith({
       include: [BuildSourceBuildsDocument],
     });
+    expect(mockNavigate).toHaveBeenCalledWith({
+      to: "/build-sources/$buildSourceId/builds/$buildId",
+      params: { buildSourceId: "bds-1", buildId: "bld-9" },
+    });
+    expect(mockToastSuccess).not.toHaveBeenCalled();
+  });
+
+  it("stays on the page the user moved to while the build started", async () => {
+    mockMutate.mockImplementation(async () => {
+      routerState.pathname = "/services";
+      return { data: { triggerBuild: { id: "bld-9" } } };
+    });
+    const { result } = renderHook(() => useBuildLatestCommit("bds-1"));
+    await act(async () => {
+      await result.current.build();
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("toasts the server's reason when the build is refused", async () => {
+    mockMutate.mockRejectedValue(
+      gqlError("only a git build source can be built", {
+        code: "BAD_REQUEST",
+      }),
+    );
+    const { result } = renderHook(() => useBuildLatestCommit("bds-1"));
+    await act(async () => {
+      await result.current.build();
+    });
+    expect(mockToastError).toHaveBeenCalledOnce();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(result.current.busy).toBe(false);
   });
 });

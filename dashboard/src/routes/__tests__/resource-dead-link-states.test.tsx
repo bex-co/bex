@@ -483,7 +483,8 @@ describe("dead deploy and build SSR HTML (w3/171)", () => {
           value={{
             buildSource,
             refetch: vi.fn(async () => buildSource),
-            openTriggerBuild: vi.fn(),
+            buildLatestCommit: vi.fn(),
+            buildingLatestCommit: false,
           }}
         >
           <Outlet />

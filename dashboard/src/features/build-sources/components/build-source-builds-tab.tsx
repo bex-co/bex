@@ -80,7 +80,8 @@ export function BuildStatusBadge({
  */
 export function BuildSourceBuildsTab() {
   const { t } = useTranslations();
-  const { buildSource, openTriggerBuild } = useBuildSourceDetailContext();
+  const { buildSource, buildLatestCommit, buildingLatestCommit } =
+    useBuildSourceDetailContext();
   const triggerBuild = useTriggerBuildGate();
 
   const { builds, loading, loadingMore, hasMore, error, loadMore, refetch } =
@@ -124,11 +125,11 @@ export function BuildSourceBuildsTab() {
             <Button
               size="sm"
               className="mt-2"
-              disabled={!triggerBuild.allowed}
-              onClick={openTriggerBuild}
+              disabled={!triggerBuild.allowed || buildingLatestCommit}
+              onClick={buildLatestCommit}
             >
               <Play className="size-4" aria-hidden="true" />
-              {t("buildSources.triggerBuildButton")}
+              {t("buildSources.buildLatestCommit")}
             </Button>
           </PermissionTooltip>
         ) : null}

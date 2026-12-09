@@ -161,10 +161,6 @@ const jaBuildSources: Record<string, TranslationEntry> = {
     message: "ビルドソースを削除できませんでした。もう一度お試しください。",
     description: "Fallback error toast when deleteBuildSource fails",
   },
-  "buildSources.triggerBuildSuccess": {
-    message: "ビルドを開始しました",
-    description: "Toast shown after triggering a Build Source build",
-  },
   "buildSources.triggerBuildError": {
     message: "ビルドを開始できませんでした。もう一度お試しください。",
     description: "Fallback error toast when triggerBuild fails",
@@ -327,89 +323,9 @@ const jaBuildSources: Record<string, TranslationEntry> = {
     message: "設定",
     description: "Tab label for Build Source settings and danger zone",
   },
-  "buildSources.triggerBuildButton": {
-    message: "ビルドを実行",
-    description: "Primary CTA to trigger a new build on a Git build source",
-  },
-  "buildSources.triggerSubmitting": {
-    message: "実行中…",
-    description: "Submit button label while triggerBuild mutation is in flight",
-  },
-  "buildSources.triggerDialogTitle": {
-    message: "ビルドを実行",
-    description: "Title of the Trigger Build modal dialog",
-  },
-  "buildSources.triggerDialogDescription": {
-    message: "「{name}」の新しいビルドを開始し、成功時にデプロイする連携サービスを選択します。",
-    description: "Description of the Trigger Build modal dialog",
-  },
-  "buildSources.triggerScopeLegend": {
-    message: "ビルド成功後のデプロイ対象",
-    description: "Legend for the deploy.serviceScope radio group",
-  },
-  "buildSources.triggerScopeAutoDeploy": {
-    message: "自動デプロイ有効な連携サービス",
-    description: "Radio option for deploy.serviceScope=autodeploy_only",
-  },
-  "buildSources.triggerScopeAutoDeployHint": {
-    message: "自動デプロイが有効なすべての連携サービスをデプロイします。",
-    description: "Hint text for deploy.serviceScope=autodeploy_only",
-  },
-  "buildSources.triggerScopeNone": {
-    message: "ビルドのみ（デプロイしない）",
-    description: "Radio option for deploy.serviceScope=none",
-  },
-  "buildSources.triggerScopeNoneHint": {
-    message: "連携サービスをデプロイせず、ビルド成果物のみを作成します。",
-    description: "Hint text for deploy.serviceScope=none",
-  },
-  "buildSources.triggerScopeCustom": {
-    message: "選択したサービス",
-    description: "Radio option for deploy.serviceScope=custom",
-  },
-  "buildSources.triggerScopeCustomHint": {
-    message: "ビルド成功後にデプロイする特定の連携サービスを選択します。",
-    description: "Hint text for deploy.serviceScope=custom",
-  },
-  "buildSources.triggerScopeCustomNoServices": {
-    message: "このビルドソースにはまだ連携サービスがありません。",
-    description: "Message inside custom deploy scope when serviceLinks is empty",
-  },
-  "buildSources.triggerScopeCustomSelectOne": {
-    message: "デプロイするサービスを1つ以上選択してください。",
-    description: "Validation hint when custom scope has zero checked services",
-  },
-  "buildSources.triggerClearCache": {
-    message: "ビルドキャッシュをクリア",
-    description: "Checkbox label for clearCache=clear",
-  },
-  "buildSources.triggerClearCacheHint": {
-    message: "キャッシュ済みレイヤーを再利用せず、最初からビルドします。",
-    description: "Hint text for clearCache checkbox",
-  },
-  "buildSources.triggerResultTitle": {
-    message: "ビルドを開始しました",
-    description: "Confirmation heading in Trigger Build dialog after success",
-  },
-  "buildSources.triggerResultDescription": {
-    message: "ビルド {id} をキューに追加しました。",
-    description: "Confirmation summary naming the new bld- ID",
-  },
-  "buildSources.triggerResultDeploysTitle_other": {
-    message: "{count} 件のサービスデプロイをキューに追加しました",
-    description: "Plural heading listing fan-out deploys queued by triggerBuild",
-  },
-  "buildSources.triggerResultNoDeploys": {
-    message: "このビルドではサービスデプロイはキューに追加されませんでした。",
-    description: "Message when triggerBuild returned an empty deploys array",
-  },
   "buildSources.triggerResultSkippedTitle_other": {
     message: "{count} 件の連携サービスをスキップしました",
     description: "Plural alert heading when triggerBuild returns skippedServices",
-  },
-  "buildSources.triggerResultViewLogs": {
-    message: "ビルドログを見る",
-    description: "Primary action navigating from Trigger Build confirmation to Build Detail",
   },
   "buildSources.skippedReasonSuspended": {
     message: "一時停止中",
@@ -954,6 +870,94 @@ const jaBuildSources: Record<string, TranslationEntry> = {
   "buildSources.linkBatchFailedTitle_other": {
     message: "{count} 件のサービスをリンクできませんでした",
     description: "Inline error alert title when services failed to link in a batch",
+  },
+  "buildSources.manualBuild": {
+    message: "手動ビルド",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the menu button on a git Build Source's page",
+  },
+  "buildSources.buildLatestCommit": {
+    message: "最新のコミットをビルド",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry that builds the branch's latest commit at once and deploys it to the linked services with Auto-Deploy on; also the Builds tab's empty-state button",
+  },
+  "buildSources.buildSpecificCommit": {
+    message: "特定のコミットをビルド",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds a chosen commit",
+  },
+  "buildSources.clearCacheAndBuild": {
+    message: "ビルドキャッシュをクリアしてビルド",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds the latest commit without the build cache",
+  },
+  "buildSources.buildCommitDescription": {
+    message: "任意のブランチからコミットを選択します。次に、デプロイ先の連携サービスを選択します。",
+    description: "Build a specific commit dialog (w2/m862, Render's): the commit step's description",
+  },
+  "buildSources.buildCommitClearCache": {
+    message: "ビルドキャッシュをクリア",
+    description: "Build a specific commit dialog (w2/m862, Render's): the checkbox that builds the chosen commit without the build cache",
+  },
+  "buildSources.buildNext": {
+    message: "次へ",
+    description: "Build a specific commit dialog (w2/m862, Render's): the button from the commit step to the linked services step",
+  },
+  "buildSources.buildBack": {
+    message: "戻る",
+    description: "Build a specific commit dialog (w2/m862, Render's): the button from the linked services step back to the commit step",
+  },
+  "buildSources.buildCommitServicesDescription": {
+    message: "bex が {name} のコミット {commit} を 1 回ビルドし、選択した各サービスにデプロイします。",
+    description: "Build a specific commit dialog (w2/m862, Render's): the linked services step's description; {commit} is the chosen commit's short SHA, shown as code, and {name} the Build Source's name, shown in bold",
+  },
+  "buildSources.clearCacheServicesDescription": {
+    message: "bex がビルドキャッシュをクリアし、{name} の最新のコミットを 1 回ビルドして、選択した各サービスにデプロイします。",
+    description: "Clear build cache & build dialog (w2/m862, Render's): the dialog's description; {name} is the Build Source's name, shown in bold",
+  },
+  "buildSources.buildAndDeploySubmit_other": {
+    message: "ビルドして {count} 件のサービスにデプロイ",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button, counting the selected services the build deploys to",
+  },
+  "buildSources.buildCommitSubmit": {
+    message: "コミットをビルド",
+    description: "Build a specific commit dialog (w2/m862, Render's): the submit button when no service is selected: the commit builds and deploys nowhere",
+  },
+  "buildSources.buildSubmit": {
+    message: "ビルド",
+    description: "Clear build cache & build dialog (w2/m862, Render's): the submit button when no service is selected: the build deploys nowhere",
+  },
+  "buildSources.buildSubmittingBuild": {
+    message: "ビルドを開始中",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button while a build that deploys nowhere is starting",
+  },
+  "buildSources.commitsTitle": {
+    message: "コミット",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the section's heading",
+  },
+  "buildSources.commitsSearchPlaceholder": {
+    message: "コミットを検索…",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the search box's placeholder and accessible name",
+  },
+  "buildSources.commitsLoading": {
+    message: "コミットを読み込み中",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): accessible name of the loading frame",
+  },
+  "buildSources.commitsLoadErrorTitle": {
+    message: "コミットを読み込めませんでした",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the commits could not be read",
+  },
+  "buildSources.commitsLoadErrorBody": {
+    message: "問題が発生しました。もう一度お試しください。",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the read failed on the way to bex",
+  },
+  "buildSources.commitsProviderErrorBody": {
+    message: "{branch} のコミットを Git プロバイダーから取得できませんでした。もう一度お試しください。",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the git provider gave no commits; {branch} is the source's branch",
+  },
+  "buildSources.commitsEmptyTitle": {
+    message: "コミットが見つかりません",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the branch has no commits",
+  },
+  "buildSources.commitsEmptyBody": {
+    message: "{branch} の最近のコミットがここに表示されます。",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the branch has no commits; {branch} is the source's branch",
   },
 };
 

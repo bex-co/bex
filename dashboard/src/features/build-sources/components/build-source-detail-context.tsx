@@ -4,7 +4,9 @@ import type { BuildSourceView } from "@/features/build-sources/types";
 export interface BuildSourceDetailContextValue {
   buildSource: BuildSourceView;
   refetch: () => Promise<BuildSourceView | null>;
-  openTriggerBuild: () => void;
+  /** Render's Manual Build → Build latest commit (w2/m862). */
+  buildLatestCommit: () => void;
+  buildingLatestCommit: boolean;
 }
 
 export const BuildSourceDetailContext =

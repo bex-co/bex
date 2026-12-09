@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 
@@ -235,5 +236,91 @@ func TestGraphQLServiceRepoCommits(t *testing.T) {
 	res = graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: query, VariableValues: map[string]any{"id": testServiceID, "branch": "main"}})
 	if len(res.Errors) == 0 {
 		t.Fatalf("unwired repoCommits = %#v, want an error", res.Data)
+	}
+}
+
+// w2/m862: a git build source answers the same two reads under its BuildSource
+// type, Render's artifactSourceRepoCommits (Build a specific commit's 10, a
+// build's Commits tab's 25, each with its time) and artifactSourceRepoCommit.
+func TestGraphQLBuildSourceRepoCommits(t *testing.T) {
+	svc, _, ctx := newBuildSourceService(t)
+	authored := time.Date(2026, 12, 7, 9, 30, 0, 0, time.UTC)
+	src := &fakeCommitSource{
+		commits:  []store.CommitInfo{{Hash: pickerCommit, Message: "Newest", AuthorAt: &authored}},
+		resolved: map[string]store.CommitInfo{"0123456": {Hash: pickerCommit, Message: "Found"}},
+	}
+	svc.Commits, svc.CommitList = src, src
+	git, err := svc.CreateBuildSource(ctx, monorepoSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Img", Image: &BuildSourceImage{ImageURL: "nginx:1.27"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(id string) *graphql.Result {
+		return graphql.Do(graphql.Params{Schema: schema, Context: core.WithRepoCommits(ctx, svc), RequestString: `query artifactSourceRepoCommits($id: String!) {
+			buildSource(id: $id) { id repoCommits(branch: "main", num: 25) { id shortId message url createdAt } found: repoCommit(ref: "0123456") { id message } }
+		}`, VariableValues: map[string]any{"id": id}})
+	}
+
+	res := read(git.ID)
+	if len(res.Errors) > 0 {
+		t.Fatalf("gql: %v", res.Errors)
+	}
+	bs := res.Data.(map[string]any)["buildSource"].(map[string]any)
+	list := bs["repoCommits"].([]any)
+	first := list[0].(map[string]any)
+	if len(list) != 1 || first["id"] != pickerCommit || first["shortId"] != "0123456" || first["url"] != "https://github.com/acme/mono/commit/"+pickerCommit || first["createdAt"] != "2026-12-07T09:30:00Z" {
+		t.Fatalf("repoCommits = %#v", list)
+	}
+	if len(src.listed) != 1 || src.listed[0] != "tea-a https://github.com/acme/mono main 25" {
+		t.Fatalf("listed %v, want the source's workspace, repository, branch and 25", src.listed)
+	}
+	if found := bs["found"].(map[string]any); found["id"] != pickerCommit || found["message"] != "Found" {
+		t.Fatalf("repoCommit = %#v", found)
+	}
+
+	// An image-backed source has no repository: refused by name, unread.
+	before := len(src.listed) + len(src.looked)
+	res = read(image.ID)
+	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "builds from an image") {
+		t.Fatalf("image source = %v, want its refusal", res.Errors)
+	}
+	if len(src.listed)+len(src.looked) != before {
+		t.Fatal("read a repository for an image-backed build source")
+	}
+
+	// A service read never reaches a build source, and the source's reads
+	// authorize as reading it does.
+	if _, err := svc.RepoCommits(ctx, git.ID, "main", 10); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("RepoCommits(bds) without the build source scope = %v, want not found", err)
+	}
+	svc.Base.Workspace = fakeWorkspace{"user-a": "tea-a", "viewer": "tea-a", "intruder": "tea-a"}
+	svc.Authz = buildSourceRoleAuthz{allowed: map[string]map[string]bool{"user:viewer": {core.RelCanView: true}}}
+	as := func(user string) context.Context {
+		return core.WithBuildSources(core.WithWorkspace(core.WithIdentity(context.Background(), core.Identity{Subject: user, Method: core.MethodSession}), "tea-a"))
+	}
+	if got, err := svc.RepoCommits(as("viewer"), git.ID, "main", 10); err != nil || len(got) != 1 {
+		t.Fatalf("Viewer RepoCommits = %v, %v", got, err)
+	}
+	if got, err := svc.RepoCommit(as("viewer"), git.ID, "0123456"); err != nil || got == nil {
+		t.Fatalf("Viewer RepoCommit = %v, %v", got, err)
+	}
+	before = len(src.listed) + len(src.looked)
+	if _, err := svc.RepoCommits(as("intruder"), git.ID, "main", 10); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("RepoCommits without can_view = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.RepoCommit(as("intruder"), git.ID, "0123456"); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("RepoCommit without can_view = %v, want ErrForbidden", err)
+	}
+	if len(src.listed)+len(src.looked) != before {
+		t.Fatal("read the repository before authorizing")
 	}
 }

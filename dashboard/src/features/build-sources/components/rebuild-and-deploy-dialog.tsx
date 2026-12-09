@@ -1,4 +1,10 @@
-import { useCallback, useMemo, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useMemo,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { useApolloClient, useQuery } from "@apollo/client/react";
 import { CircleAlert, Info, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -35,6 +41,7 @@ import {
 } from "@/graphql/definitions";
 import {
   useRebuildAndDeploy,
+  type BuildOptions,
   type DeployAttempt,
   type RebuildAndDeployState,
 } from "@/features/build-sources/hooks/use-rebuild-and-deploy";
@@ -112,6 +119,7 @@ export function RebuildAndDeployDialog({
     if (open) deployState.reset();
   }
 
+  const { t } = useTranslations();
   const dismiss = () => {
     if (!deployState.running) onClose(deployState.results);
   };
@@ -123,37 +131,84 @@ export function RebuildAndDeployDialog({
         if (!next) dismiss();
       }}
     >
-      <DialogContent
-        // One column no wider than the modal, so the table scrolls inside it.
-        className="grid-cols-[minmax(0,1fr)] sm:max-w-4xl"
-      >
-        <LinkedServicesContent
+      <DialogContent className={BUILD_AND_DEPLOY_DIALOG_CLASS}>
+        <BuildAndDeployStep
           buildSourceId={buildSourceId}
           buildSourceName={buildSourceName}
           ownerId={ownerId}
+          title={t("buildSources.rebuildAndDeploy")}
+          description={(name) =>
+            withNodes({ name }, (values) =>
+              t("buildSources.rebuildDialogDescription", values),
+            )
+          }
           currentServiceId={currentServiceId}
+          defaultSelectedIds={(rows) =>
+            defaultSelectedIds(rows, currentServiceId)
+          }
+          submitLabel={(count) =>
+            count === 0
+              ? t("buildSources.rebuildSubmitNone")
+              : t("buildSources.rebuildSubmit", { count })
+          }
           deployState={deployState}
           onDismiss={dismiss}
-          onFinished={onClose}
+          onStarted={(results) => {
+            toast.success(
+              t("buildSources.rebuildStarted", {
+                count: Object.values(results).filter(isStarted).length,
+              }),
+            );
+            onClose(results);
+          }}
         />
       </DialogContent>
     </Dialog>
   );
 }
 
-interface ContentProps {
+/** The dialog's width, whichever step it shows: one column no wider than the
+ *  modal, so the table scrolls inside it. */
+export const BUILD_AND_DEPLOY_DIALOG_CLASS =
+  "grid-cols-[minmax(0,1fr)] sm:max-w-4xl";
+
+export interface BuildAndDeployStepProps {
   buildSourceId: string;
+  /** The source's name, shown before the step's own read answers. */
   buildSourceName: string;
+  /** The workspace the source and its services belong to. */
   ownerId: string | null;
-  currentServiceId: string;
+  title: string;
+  /** What the step does, with the source's name (in bold) where the
+   *  language puts it. */
+  description: (name: ReactNode) => ReactNode;
+  /** The service whose page opened the dialog, listed first. */
+  currentServiceId?: string;
+  /** The services the step opens with selected. */
+  defaultSelectedIds: (rows: LinkedServiceRow[]) => string[];
+  /** The build may start with no service chosen, deploying none (Render's
+   *  allowBuildOnly), until a deploy has started. */
+  allowBuildOnly?: boolean;
+  /** The submit button's label, for the chosen services yet to start. */
+  submitLabel: (count: number) => string;
+  /** The build's own options: a cleared cache, a chosen commit. */
+  build?: BuildOptions;
   deployState: RebuildAndDeployState;
+  /** Back to the step before; none when this is the first. */
+  onBack?: () => void;
   /** Cancel or Close: ignored while a run is in flight. */
   onDismiss: () => void;
-  /** Every deploy started. */
-  onFinished: (results: DeployResults) => void;
+  /** The build started and every chosen deploy with it. */
+  onStarted: (results: DeployResults, buildId: string | null) => void;
 }
 
-function LinkedServicesContent(props: ContentProps) {
+/**
+ * Render's BuildAndDeployLinkedServices step (w3/177, w2/m862): the Build
+ * Source's linked services, to choose which ones a build deploys to, each
+ * row's status, running build and Auto-Deploy, and then whether each deploy
+ * started.
+ */
+export function BuildAndDeployStep(props: BuildAndDeployStepProps) {
   const { t } = useTranslations();
   const { buildSourceId, buildSourceName, ownerId, onDismiss } = props;
   const { data, loading, error, refetch } = useQuery(LinkedServicesDocument, {
@@ -167,6 +222,13 @@ function LinkedServicesContent(props: ContentProps) {
   if (data?.buildSource?.id) {
     return <LinkedServicesForm {...props} data={data} />;
   }
+  const header = (
+    <StepHeader
+      title={props.title}
+      description={props.description}
+      name={buildSourceName}
+    />
+  );
 
   async function retry() {
     setRetrying(true);
@@ -181,7 +243,7 @@ function LinkedServicesContent(props: ContentProps) {
 
   return (
     <div className="grid min-w-0 gap-4">
-      <RebuildHeader name={buildSourceName} />
+      {header}
       {loading ? (
         <LinkedServicesSkeleton />
       ) : (
@@ -219,21 +281,23 @@ function LinkedServicesContent(props: ContentProps) {
   );
 }
 
-function RebuildHeader({ name }: { name: string }) {
-  const { t } = useTranslations();
+function StepHeader({
+  title,
+  description,
+  name,
+}: {
+  title: string;
+  description: BuildAndDeployStepProps["description"];
+  name: string;
+}) {
   return (
     <DialogHeader>
-      <DialogTitle>{t("buildSources.rebuildAndDeploy")}</DialogTitle>
+      <DialogTitle>{title}</DialogTitle>
       <DialogDescription>
-        {withNodes(
-          {
-            name: (
-              <strong className="font-medium break-words text-foreground">
-                {name}
-              </strong>
-            ),
-          },
-          (values) => t("buildSources.rebuildDialogDescription", values),
+        {description(
+          <strong className="font-medium break-words text-foreground">
+            {name}
+          </strong>,
         )}
       </DialogDescription>
     </DialogHeader>
@@ -310,20 +374,25 @@ function LinkedServicesSkeleton() {
 function LinkedServicesForm({
   data,
   buildSourceName,
+  title,
+  description,
   currentServiceId,
+  defaultSelectedIds: initialSelection,
+  allowBuildOnly = false,
+  submitLabel,
+  build,
   deployState: { start, results, buildError, running },
+  onBack,
   onDismiss,
-  onFinished,
-}: ContentProps & { data: LinkedServicesQuery }) {
+  onStarted,
+}: BuildAndDeployStepProps & { data: LinkedServicesQuery }) {
   const { t } = useTranslations();
   const rows = useMemo(
-    () => linkedServiceRows(data, currentServiceId),
+    () => linkedServiceRows(data, currentServiceId ?? ""),
     [data, currentServiceId],
   );
   const builds = useMemo(() => linkedSourceBuilds(data), [data]);
-  const [selectedIds, setSelectedIds] = useState(() =>
-    defaultSelectedIds(rows, currentServiceId),
-  );
+  const [selectedIds, setSelectedIds] = useState(() => initialSelection(rows));
   // A selection counts only while a build can still deploy to it: the rows are
   // read again after a deploy that did not start.
   const chosen = useMemo(() => {
@@ -334,20 +403,18 @@ function LinkedServicesForm({
     .filter((row) => chosen.has(row.id) && !isStarted(results[row.id]))
     .map((row) => row.id);
   const failed = notStartedCount(results);
+  // A build with no deploy, until one has started from this dialog.
+  const buildOnly =
+    allowBuildOnly && !Object.values(results).some(isStarted);
+  const canSubmit = !running && (pending.length > 0 || buildOnly);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (running || pending.length === 0) return;
-    const attempt = await start(pending);
+    if (!canSubmit) return;
+    const attempt = await start(pending, build);
     if (!attempt || attempt.error !== null) return;
     if (notStartedCount(attempt.results) > 0) return;
-    const all = { ...results, ...attempt.results };
-    toast.success(
-      t("buildSources.rebuildStarted", {
-        count: Object.values(all).filter(isStarted).length,
-      }),
-    );
-    onFinished(all);
+    onStarted({ ...results, ...attempt.results }, attempt.buildId);
   }
 
   function toggle(id: string, checked: boolean) {
@@ -364,7 +431,11 @@ function LinkedServicesForm({
       onSubmit={(event) => void submit(event)}
       className="grid min-w-0 gap-4"
     >
-      <RebuildHeader name={data.buildSource?.name ?? buildSourceName} />
+      <StepHeader
+        title={title}
+        description={description}
+        name={data.buildSource?.name ?? buildSourceName}
+      />
       {!running && buildError !== null ? (
         <Alert variant="destructive">
           <CircleAlert aria-hidden />
@@ -401,6 +472,16 @@ function LinkedServicesForm({
         </TableBody>
       </Table>
       <DialogFooter>
+        {onBack ? (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={running}
+            onClick={onBack}
+          >
+            {t("buildSources.buildBack")}
+          </Button>
+        ) : null}
         <Button
           type="button"
           variant="outline"
@@ -409,13 +490,18 @@ function LinkedServicesForm({
         >
           {t(attempted ? "common.close" : "common.cancel")}
         </Button>
-        <Button type="submit" disabled={running || pending.length === 0}>
+        <Button type="submit" disabled={!canSubmit}>
           {running ? <Loader2 className="animate-spin" aria-hidden /> : null}
           {running
-            ? t("buildSources.rebuildSubmitting")
-            : pending.length === 0
-              ? t("buildSources.rebuildSubmitNone")
-              : t("buildSources.rebuildSubmit", { count: pending.length })}
+            ? t(
+                // A run that starts no deploy starts a build alone.
+                Object.values(results).some(
+                  (result) => result.status === "starting",
+                )
+                  ? "buildSources.rebuildSubmitting"
+                  : "buildSources.buildSubmittingBuild",
+              )
+            : submitLabel(pending.length)}
         </Button>
       </DialogFooter>
     </form>

@@ -58,7 +58,7 @@ func TestTriggerBuildDeploysTheCarrierAndReportsABuild(t *testing.T) {
 	svc, _ := newService(ds, sampleBuildSource("bds-git", "https://github.com/acme/web"))
 	ctx := context.Background()
 
-	b, err := svc.TriggerBuild(ctx, "bds-git", "")
+	b, err := svc.TriggerBuild(ctx, "bds-git", BuildRequest{})
 	if err != nil {
 		t.Fatalf("TriggerBuild: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestTriggerBuildShipsAStagedGroupLink(t *testing.T) {
 	svc, cl := newService(ds, carrier)
 	ctx := context.Background()
 
-	if _, err := svc.TriggerBuild(ctx, "bds-git", ""); err != nil {
+	if _, err := svc.TriggerBuild(ctx, "bds-git", BuildRequest{}); err != nil {
 		t.Fatalf("TriggerBuild: %v", err)
 	}
 	var got appv1alpha1.App
@@ -113,13 +113,13 @@ func TestBuildRoutesRefuseServicesAndImageSources(t *testing.T) {
 	svc, _ := newService(ds, sampleApp("web", "srv-1"), sampleBuildSource("bds-img", ""))
 	ctx := context.Background()
 
-	if _, err := svc.TriggerBuild(ctx, "web", ""); !errors.Is(err, core.ErrNotFound) {
+	if _, err := svc.TriggerBuild(ctx, "web", BuildRequest{}); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("TriggerBuild on a service: want ErrNotFound, got %v", err)
 	}
 	if _, err := svc.ListBuilds(ctx, "web", "", 20); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("ListBuilds on a service: want ErrNotFound, got %v", err)
 	}
-	if _, err := svc.TriggerBuild(ctx, "bds-img", ""); !errors.Is(err, core.ErrBadRequest) {
+	if _, err := svc.TriggerBuild(ctx, "bds-img", BuildRequest{}); !errors.Is(err, core.ErrBadRequest) {
 		t.Errorf("TriggerBuild on an image source: want ErrBadRequest, got %v", err)
 	}
 	if len(ds.byApp["srv-1"])+len(ds.byApp["bds-img"]) != 0 {
@@ -132,7 +132,7 @@ func TestGetBuildRefusesIdsThatAreNotItsBuilds(t *testing.T) {
 	ds.mintIDs = true
 	svc, _ := newService(ds, sampleBuildSource("bds-git", "https://github.com/acme/web"), sampleBuildSource("bds-two", "https://github.com/acme/api"))
 	ctx := context.Background()
-	other, err := svc.TriggerBuild(ctx, "bds-two", "")
+	other, err := svc.TriggerBuild(ctx, "bds-two", BuildRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestBuildVerbsAuditUnderTheirOwnNames(t *testing.T) {
 	svc, _ := newService(ds, sampleBuildSource("bds-git", "https://github.com/acme/web"))
 	sink := &deployHookAuditSink{}
 	svc.Audit = sink
-	if _, err := svc.TriggerBuild(context.Background(), "bds-git", ""); err != nil {
+	if _, err := svc.TriggerBuild(context.Background(), "bds-git", BuildRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(sink.events) == 0 || sink.events[0].Verb != "deploys.TriggerBuild" {
@@ -504,7 +504,7 @@ func TestTriggerBuildHonorsClearCache(t *testing.T) {
 	svc, cl := newService(ds, sampleBuildSource("bds-git", "https://github.com/acme/web"))
 	ctx := context.Background()
 
-	if _, err := svc.TriggerBuild(ctx, "bds-git", "clear"); err != nil {
+	if _, err := svc.TriggerBuild(ctx, "bds-git", BuildRequest{ClearCache: "clear"}); err != nil {
 		t.Fatalf("TriggerBuild clear: %v", err)
 	}
 	if rows := ds.byApp["bds-git"]; len(rows) != 1 || !rows[0].ClearCache {
@@ -517,7 +517,7 @@ func TestTriggerBuildHonorsClearCache(t *testing.T) {
 	if carrier.Annotations[appv1alpha1.AnnotationClearCacheReleaseGeneration] == "" {
 		t.Errorf("carrier annotations = %v, want the release-scoped cache reset", carrier.Annotations)
 	}
-	kept, err := svc.TriggerBuild(ctx, "bds-git", "do_not_clear")
+	kept, err := svc.TriggerBuild(ctx, "bds-git", BuildRequest{ClearCache: "do_not_clear"})
 	if err != nil {
 		t.Fatalf("TriggerBuild do_not_clear: %v", err)
 	}
@@ -526,7 +526,7 @@ func TestTriggerBuildHonorsClearCache(t *testing.T) {
 			t.Fatalf("do_not_clear build = %+v, want the cache kept", row)
 		}
 	}
-	if _, err := svc.TriggerBuild(ctx, "bds-git", "sometimes"); !errors.Is(err, core.ErrBadRequest) {
+	if _, err := svc.TriggerBuild(ctx, "bds-git", BuildRequest{ClearCache: "sometimes"}); !errors.Is(err, core.ErrBadRequest) {
 		t.Fatalf("unknown clearCache = %v, want a bad request", err)
 	}
 
@@ -660,7 +660,7 @@ func TestDeferredTriggerBuildPreservesBuildDeployScope(t *testing.T) {
 		}
 		svc, _ := newService(ds, carrier, auto, manual)
 		// Open an unadopted carrier build ahead so the next TriggerBuild takes CreateDeferredDeploy.
-		ahead, err := svc.TriggerBuild(ctx, bdsID, "", &BuildDeployScope{ServiceScope: BuildDeployScopeNone})
+		ahead, err := svc.TriggerBuild(ctx, bdsID, BuildRequest{Deploy: &BuildDeployScope{ServiceScope: BuildDeployScopeNone}})
 		if err != nil {
 			t.Fatalf("ahead TriggerBuild: %v", err)
 		}
@@ -696,7 +696,7 @@ func TestDeferredTriggerBuildPreservesBuildDeployScope(t *testing.T) {
 
 	t.Run("none", func(t *testing.T) {
 		svc, ds, bdsID, autoID, manualID := newFixture()
-		res, err := svc.TriggerBuild(ctx, bdsID, "", &BuildDeployScope{ServiceScope: BuildDeployScopeNone})
+		res, err := svc.TriggerBuild(ctx, bdsID, BuildRequest{Deploy: &BuildDeployScope{ServiceScope: BuildDeployScopeNone}})
 		if err != nil {
 			t.Fatalf("deferred TriggerBuild none: %v", err)
 		}
@@ -719,7 +719,7 @@ func TestDeferredTriggerBuildPreservesBuildDeployScope(t *testing.T) {
 	t.Run("custom", func(t *testing.T) {
 		svc, ds, bdsID, autoID, manualID := newFixture()
 		customIDs := []string{manualID}
-		res, err := svc.TriggerBuild(ctx, bdsID, "", &BuildDeployScope{ServiceScope: BuildDeployScopeCustom, ServiceIDs: &customIDs})
+		res, err := svc.TriggerBuild(ctx, bdsID, BuildRequest{Deploy: &BuildDeployScope{ServiceScope: BuildDeployScopeCustom, ServiceIDs: &customIDs}})
 		if err != nil {
 			t.Fatalf("deferred TriggerBuild custom: %v", err)
 		}
@@ -748,7 +748,7 @@ func TestDeferredTriggerBuildPreservesBuildDeployScope(t *testing.T) {
 
 	t.Run("autodeploy_only", func(t *testing.T) {
 		svc, ds, bdsID, autoID, manualID := newFixture()
-		res, err := svc.TriggerBuild(ctx, bdsID, "", &BuildDeployScope{ServiceScope: BuildDeployScopeAutoDeployOnly})
+		res, err := svc.TriggerBuild(ctx, bdsID, BuildRequest{Deploy: &BuildDeployScope{ServiceScope: BuildDeployScopeAutoDeployOnly}})
 		if err != nil {
 			t.Fatalf("deferred TriggerBuild autodeploy_only: %v", err)
 		}

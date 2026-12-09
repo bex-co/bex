@@ -1490,6 +1490,8 @@ export type BuildSource = {
   name: Maybe<Scalars['String']['output']>;
   ownerId: Maybe<Scalars['String']['output']>;
   projectId: Maybe<Scalars['String']['output']>;
+  repoCommit: Maybe<GitCommit>;
+  repoCommits: Maybe<Array<GitCommit>>;
   secretFile: Maybe<SecretFile>;
   serviceLinks: Maybe<Array<Maybe<BuildSourceServiceLink>>>;
   updatedAt: Maybe<Scalars['String']['output']>;
@@ -1498,6 +1500,17 @@ export type BuildSource = {
 
 export type BuildSourceEnvVarArgs = {
   key: Scalars['String']['input'];
+};
+
+
+export type BuildSourceRepoCommitArgs = {
+  ref: Scalars['String']['input'];
+};
+
+
+export type BuildSourceRepoCommitsArgs = {
+  branch: Scalars['String']['input'];
+  num?: InputMaybe<Scalars['Int']['input']>;
 };
 
 
@@ -2261,6 +2274,7 @@ export type GitClaimSelection = {
 
 export type GitCommit = {
   __typename: 'GitCommit';
+  createdAt: Maybe<Scalars['String']['output']>;
   id: Scalars['String']['output'];
   message: Scalars['String']['output'];
   shortId: Scalars['String']['output'];
@@ -4580,6 +4594,7 @@ export type MutationTerminateSandboxArgs = {
 export type MutationTriggerBuildArgs = {
   buildSourceId: Scalars['String']['input'];
   clearCache?: InputMaybe<Scalars['String']['input']>;
+  commitId?: InputMaybe<Scalars['String']['input']>;
   deploy?: InputMaybe<BuildDeployScopeInput>;
 };
 

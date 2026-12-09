@@ -1350,7 +1350,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 	// "Save and rebuild" (w1/m700) are each one build of the source, as its own
 	// Trigger build is.
 	buildBuildSource := func(ctx context.Context, buildSourceID string) (string, error) {
-		build, err := deploysSvc.TriggerBuild(ctx, buildSourceID, "")
+		build, err := deploysSvc.TriggerBuild(ctx, buildSourceID, deploys.BuildRequest{})
 		return build.ID, err
 	}
 	envGroupsSvc.BuildBuildSource = buildBuildSource

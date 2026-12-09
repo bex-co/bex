@@ -46,7 +46,10 @@ const (
 // RepoCommits is Render's `server.repo.commits(branch, num)`, the list its
 // Deploy a specific commit picker opens on (w2/m861): branch's newest num
 // commits in the service's repository, newest first. A Viewer may read it,
-// as they may read the service's deploys and their commits.
+// as they may read the service's deploys and their commits. Under
+// core.WithBuildSources, name may be a git build source: Render's
+// `artifactSource.buildConfig.repoNode.repo.commits`, which its Build a
+// specific commit picker (10) and a build's Commits tab (25) read (w2/m862).
 func (s *Service) RepoCommits(ctx context.Context, name, branch string, num int) ([]core.GitCommit, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanView, name)
 	if err != nil {
@@ -70,7 +73,7 @@ func (s *Service) RepoCommits(ctx context.Context, name, branch string, num int)
 	}
 	commits := make([]core.GitCommit, 0, len(infos))
 	for _, c := range infos {
-		commits = append(commits, core.NewGitCommit(a.Spec.Repo, c.Hash, c.Message))
+		commits = append(commits, core.NewGitCommit(a.Spec.Repo, c.Hash, c.Message, c.AuthorAt))
 	}
 	return commits, nil
 }
@@ -79,7 +82,9 @@ func (s *Service) RepoCommits(ctx context.Context, name, branch string, num int)
 // commit its list does not hold: ref is a short or full SHA, a branch or a
 // tag of the service's repository, on any branch. It answers nil when the
 // repository has no such ref, which the picker shows as "No commit matches";
-// an error is a failed read, which it offers to retry.
+// an error is a failed read, which it offers to retry. Under
+// core.WithBuildSources, name may be a git build source (Render's
+// `artifactSourceRepoCommit`, w2/m862).
 func (s *Service) RepoCommit(ctx context.Context, name, ref string) (*core.GitCommit, error) {
 	a, err := s.AuthorizeApp(ctx, core.RelCanView, name)
 	if err != nil {
@@ -98,16 +103,19 @@ func (s *Service) RepoCommit(ctx context.Context, name, ref string) (*core.GitCo
 	if err != nil {
 		return nil, err
 	}
-	commit := core.NewGitCommit(a.Spec.Repo, info.Hash, info.Message)
+	commit := core.NewGitCommit(a.Spec.Repo, info.Hash, info.Message, info.AuthorAt)
 	return &commit, nil
 }
 
 // commitPickerSource refuses, by name, a service Render offers no Deploy a
 // specific commit for: one that deploys a Build Source's builds, an image or
-// a cron job's schedule. A Build Source is no service here: AuthorizeApp
-// answers not found for it.
+// a cron job's schedule, and an image-backed build source, which Render
+// offers no Build a specific commit for. A build source answers only under
+// core.WithBuildSources: AuthorizeApp answers not found for it otherwise.
 func commitPickerSource(a *appv1alpha1.App) error {
 	switch {
+	case core.IsImageBuildSource(a):
+		return fmt.Errorf("%w: this build source builds from an image, not a Git repository", core.ErrBadRequest)
 	case a.Spec.BuildSource != nil:
 		return fmt.Errorf("%w: this service deploys its Build Source's builds; deploy a specific build instead", core.ErrBadRequest)
 	case a.Spec.Repo == "":

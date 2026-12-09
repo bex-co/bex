@@ -29,8 +29,9 @@ const capabilitiesState = vi.hoisted(() => ({ canCreate: true }));
 vi.mock("@/features/build-sources/hooks/use-build-source", () => ({
   useBuildSource: () => sourceState,
 }));
-vi.mock("@/features/build-sources/hooks/use-trigger-build", () => ({
-  useTriggerBuild: () => ({ trigger: vi.fn(), busy: false }),
+const latestState = vi.hoisted(() => ({ build: vi.fn(), busy: false }));
+vi.mock("@/features/build-sources/hooks/use-build-latest-commit", () => ({
+  useBuildLatestCommit: () => latestState,
 }));
 vi.mock("@/features/capabilities/hooks/use-capabilities", () => ({
   useCapabilities: () =>
@@ -155,6 +156,8 @@ function renderLayout(
 }
 
 beforeEach(() => {
+  latestState.build = vi.fn();
+  latestState.busy = false;
   vi.clearAllMocks();
   sourceState.buildSource = null;
   sourceState.loading = false;
@@ -164,7 +167,7 @@ beforeEach(() => {
 });
 
 describe("BuildSourceLayout (w2/m614/t001)", () => {
-  it("renders git source header, all 4 tabs, and enabled Trigger Build CTA", async () => {
+  it("renders git source header, all 4 tabs, and an enabled Manual Build menu", async () => {
     sourceState.buildSource = GIT_SOURCE;
     renderLayout(GIT_SOURCE.id);
 
@@ -182,12 +185,35 @@ describe("BuildSourceLayout (w2/m614/t001)", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Trigger Build" }),
+      screen.getByRole("button", { name: "Manual Build" }),
     ).not.toBeDisabled();
     expect(screen.getByTestId("outlet-builds")).toBeInTheDocument();
   });
 
-  it("hides Trigger Build CTA and Environment tab for Docker image sources", async () => {
+  // w2/m862: Render's Manual Build menu holds its three entries, and Build
+  // latest commit starts the build at once.
+  it("offers Render's three Manual Build entries", async () => {
+    sourceState.buildSource = GIT_SOURCE;
+    const user = userEvent.setup();
+    renderLayout(GIT_SOURCE.id);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Manual Build" }),
+    );
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual([
+      "Build latest commit",
+      "Build a specific commit",
+      "Clear build cache & build",
+    ]);
+    await user.click(
+      screen.getByRole("menuitem", { name: "Build latest commit" }),
+    );
+    expect(latestState.build).toHaveBeenCalledOnce();
+  });
+
+  it("hides Manual Build and the Environment tab for Docker image sources", async () => {
     sourceState.buildSource = IMAGE_SOURCE;
     renderLayout(IMAGE_SOURCE.id);
 
@@ -195,33 +221,33 @@ describe("BuildSourceLayout (w2/m614/t001)", () => {
       await screen.findByRole("heading", { name: "nginx-base" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Docker image")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Trigger Build" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Manual Build" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Environment" })).toBeNull();
     expect(screen.getByRole("link", { name: "Builds" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
   });
 
-  it("disables Trigger Build for viewers (canCreate: false)", async () => {
+  it("disables Manual Build for viewers (canCreate: false)", async () => {
     sourceState.buildSource = GIT_SOURCE;
     capabilitiesState.canCreate = false;
     renderLayout(GIT_SOURCE.id);
 
     expect(
-      await screen.findByRole("button", { name: "Trigger Build" }),
+      await screen.findByRole("button", { name: "Manual Build" }),
     ).toBeDisabled();
   });
 
   // Render's `pfe` (w3/108): a build source's Manual Build is disabled while
   // the workspace's pipeline minutes are spent, with that notice ahead of the
   // permission's.
-  it("disables Trigger Build with Render's notice while pipeline minutes are spent", async () => {
+  it("disables Manual Build with Render's notice while pipeline minutes are spent", async () => {
     sourceState.buildSource = GIT_SOURCE;
     capabilitiesState.canCreate = false;
     vi.mocked(usePipelineMinutesExceeded).mockReturnValue(true);
     const user = userEvent.setup();
     renderLayout(GIT_SOURCE.id);
 
-    const button = await screen.findByRole("button", { name: "Trigger Build" });
+    const button = await screen.findByRole("button", { name: "Manual Build" });
     expect(button).toBeDisabled();
     await user.hover(button.parentElement!);
     const notice = await screen.findByRole("tooltip");

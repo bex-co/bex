@@ -31,7 +31,7 @@
   - Render's docs ([deploys § Deploying a specific commit](https://render.com/docs/deploys#deploying-a-specific-commit), read 2026-12-07): "select a commit from the list. You can also paste a commit SHA into the text field."
   - Render's dashboard bundle (entry `index-oEQgs4-r.js`, read 2026-12-07 by w1/257 with no sign-in): one picker serves a service's Deploy a specific commit and a Build Source's Build a specific commit. It lists the branch's latest 10 commits, filters them as you type and looks up a SHA or commit URL that is not among them.
   - bex: the dialog is a SHA field alone (`dashboard/src/features/services/components/manual-deploy-button.tsx`). bex-api has no commit list (`lego/backend/internal/github/`), though `BranchCheckHistory` (`feedback.go`) already pages `/commits?sha=<branch>` and `commitSource.ResolveCommit` (`service.go`) resolves a ref.
-  - Absorbs the service half of [w1/273](../../../w1/done/273.md). Its Build Source half is [w2/m862](../../m862/README.md).
+  - Absorbs the service half of [w1/273](../../../w1/done/273.md). Its Build Source half is [w2/m862](../../done/m862/README.md).
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR018 § Deploys](../../../../docs/ADR018/deploys.md), Trigger a deploy row.
 - **Expected outcome:** an owner rolls a service to an earlier commit from the dashboard without copying its SHA from GitHub, as on Render.
 - **Why now:** w2/m862 builds on t001's list and t002's lookup. Every open w2 item before this filing was BLOCKED, so w2 has the capacity, and w1 has 20 queued notes ahead of w1/273.

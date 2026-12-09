@@ -3,9 +3,11 @@ import { useDebounce } from "@/common/hooks/use-debounce";
 import {
   useCommitLookup,
   useLatestCommits,
+  type CommitSource,
   type RepoCommit,
 } from "@/features/services/hooks/use-repo-commits";
 import {
+  COMMIT_SHA,
   commitMatches,
   isLookupQuery,
   parseCommitQuery,
@@ -37,32 +39,40 @@ export interface CommitPicker {
   retry: () => void;
   selectedId: string | null;
   setSelectedId: (id: string | null) => void;
-  /** The chosen commit while it is among the commits shown, as on Render. */
-  selectedCommit: RepoCommit | undefined;
   /** The repository's host has no list bex reads: keep a typed SHA. */
   unlistable: boolean;
+  /** The typed-SHA field an unlistable repository keeps instead. */
+  typed: string;
+  setTyped: (text: string) => void;
+  /**
+   * The commit to deploy or build: the chosen one while it is among the
+   * commits shown, as on Render, or a well-formed typed SHA; null otherwise.
+   */
+  chosen: { id: string; shortId: string } | null;
 }
 
 /**
- * Render's Deploy a specific commit picker (w2/m861): the branch's latest
- * commits, filtered as the user types, and a lookup of a SHA, commit URL or
- * ref the list does not hold. Its search, list, lookup and empty states follow
- * Render's dashboard bundle.
+ * Render's Deploy a specific commit picker (w2/m861), which its Build a
+ * specific commit shares (w2/m862): the branch's latest commits, filtered as
+ * the user types, and a lookup of a SHA, commit URL or ref the list does not
+ * hold. Its search, list, lookup and empty states follow Render's dashboard
+ * bundle.
  */
 export function useCommitPicker({
-  serviceId,
+  source,
   branch,
 }: {
-  serviceId: string;
+  source: CommitSource;
   branch: string;
 }): CommitPicker {
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [typed, setTyped] = useState("");
   const debounced = useDebounce(search, LOOKUP_DEBOUNCE_MS);
   // A cleared search clears at once; only typing waits.
   const settledText = search.trim() === "" ? "" : debounced;
 
-  const latest = useLatestCommits(serviceId, branch);
+  const latest = useLatestCommits(source, branch);
   const listed = latest.commits;
   const listLoading = latest.loading && listed === undefined;
   const answered = listed !== undefined || latest.error != null;
@@ -74,7 +84,7 @@ export function useCommitPicker({
   const query = parseCommitQuery(search);
   const settled = parseCommitQuery(settledText);
   const lookupRef = needsLookup(settled) ? settled.value : "";
-  const lookup = useCommitLookup(serviceId, lookupRef);
+  const lookup = useCommitLookup(source, lookupRef);
 
   const lookingUp = needsLookup(query);
   const lookupPending =
@@ -117,9 +127,19 @@ export function useCommitPicker({
     retry: query.kind === "empty" ? latest.refetch : lookup.refetch,
     selectedId,
     setSelectedId,
-    selectedCommit: loading
-      ? undefined
-      : commits.find((commit) => commit.id === selectedId),
     unlistable: latest.unlistable,
+    typed,
+    setTyped,
+    chosen: latest.unlistable
+      ? typedCommit(typed)
+      : loading
+        ? null
+        : (commits.find((commit) => commit.id === selectedId) ?? null),
   };
+}
+
+/** A typed full or abbreviated SHA as the commit it names; null otherwise. */
+function typedCommit(text: string): CommitPicker["chosen"] {
+  const sha = text.trim();
+  return COMMIT_SHA.test(sha) ? { id: sha, shortId: sha.slice(0, 7) } : null;
 }

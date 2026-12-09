@@ -168,17 +168,46 @@ mutation DeleteBuildSource($id: String!) {
   deleteBuildSource(id: $id)
 }
 
+# Render's buildArtifactSourceV2: Build latest commit, Build a specific commit
+# (its commitId, w2/m862) and Clear build cache & build.
 mutation TriggerBuild(
   $buildSourceId: String!
   $clearCache: String
   $deploy: BuildDeployScopeInput
+  $commitId: String
 ) {
   triggerBuild(
     buildSourceId: $buildSourceId
     clearCache: $clearCache
     deploy: $deploy
+    commitId: $commitId
   ) {
     ...BuildSourceBuildFields
+  }
+}
+
+# Render's artifactSourceRepoCommits and artifactSourceRepoCommit (w2/m862):
+# a git Build Source's latest commits, for Build a specific commit's picker
+# (10) and a build's Commits (25, with each commit's time), and a lookup of
+# one the list does not hold. Render reads them under
+# artifactSource.buildConfig.repoNode.repo; bex nests them on the source, as
+# it nests a service's.
+query artifactSourceRepoCommits($id: String!, $branch: String!, $num: Int) {
+  buildSource(id: $id) {
+    id
+    repoCommits(branch: $branch, num: $num) {
+      ...CommitFields
+      createdAt
+    }
+  }
+}
+
+query artifactSourceRepoCommit($id: String!, $ref: String!) {
+  buildSource(id: $id) {
+    id
+    repoCommit(ref: $ref) {
+      ...CommitFields
+    }
   }
 }
 

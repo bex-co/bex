@@ -1,19 +1,63 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useQuery } from "@apollo/client/react";
+import type { TypedDocumentNode } from "@graphql-typed-document-node/core";
 import { useRefetchOnFocus } from "@/common/hooks/use-refetch-on-focus";
 import {
+  ArtifactSourceRepoCommitDocument,
+  ArtifactSourceRepoCommitsDocument,
   QueryServerRepoCommitDocument,
   QueryServerRepoCommitsDocument,
+  type ArtifactSourceRepoCommitQuery,
+  type ArtifactSourceRepoCommitsQuery,
+  type QueryServerRepoCommitQuery,
+  type QueryServerRepoCommitQueryVariables,
+  type QueryServerRepoCommitsQuery,
+  type QueryServerRepoCommitsQueryVariables,
 } from "@/graphql/definitions";
 import { hasGraphQLErrorCode } from "@/common/lib/graphql-error";
 
-/** A commit as Render's picker reads it (its `commitFields`). */
+/** A commit as Render's picker reads it (its `commitFields`), with the
+ *  time a build's Commits shows when the read asks for it. */
 export interface RepoCommit {
   id: string;
   shortId: string;
   message: string;
   url: string;
+  createdAt?: string | null;
 }
+
+/**
+ * Whose repository a picker reads: a service's, for Deploy a specific commit
+ * (w2/m861), or a git Build Source's, for Build a specific commit (w2/m862).
+ * Render reads the two through `server.repo` and
+ * `artifactSource.buildConfig.repoNode.repo`.
+ */
+export interface CommitSource {
+  kind: "service" | "buildSource";
+  id: string;
+}
+
+const LATEST_DOCUMENT: Record<
+  CommitSource["kind"],
+  TypedDocumentNode<
+    QueryServerRepoCommitsQuery | ArtifactSourceRepoCommitsQuery,
+    QueryServerRepoCommitsQueryVariables
+  >
+> = {
+  service: QueryServerRepoCommitsDocument,
+  buildSource: ArtifactSourceRepoCommitsDocument,
+};
+
+const LOOKUP_DOCUMENT: Record<
+  CommitSource["kind"],
+  TypedDocumentNode<
+    QueryServerRepoCommitQuery | ArtifactSourceRepoCommitQuery,
+    QueryServerRepoCommitQueryVariables
+  >
+> = {
+  service: QueryServerRepoCommitDocument,
+  buildSource: ArtifactSourceRepoCommitDocument,
+};
 
 /** How many commits Render's Deploy a specific commit picker opens on. */
 export const LATEST_COMMITS = 10;
@@ -37,16 +81,18 @@ export interface LatestCommits {
 
 /**
  * The branch's latest commits for the Deploy a specific commit picker
- * (w2/m861, Render's `queryServerRepoCommits`). Like Render's, an open
- * picker shows the list it holds while it reads a fresher one, and reads it
- * again when the tab regains focus, so a push made meanwhile shows.
+ * (w2/m861, Render's `queryServerRepoCommits`) and Build a specific commit's
+ * (w2/m862, its `artifactSourceRepoCommits`). Like Render's, an open picker
+ * shows the list it holds while it reads a fresher one, and reads it again
+ * when the tab regains focus, so a push made meanwhile shows.
  */
 export function useLatestCommits(
-  serviceId: string,
+  source: CommitSource,
   branch: string,
+  num = LATEST_COMMITS,
 ): LatestCommits {
-  const query = useQuery(QueryServerRepoCommitsDocument, {
-    variables: { id: serviceId, branch, num: LATEST_COMMITS },
+  const query = useQuery(LATEST_DOCUMENT[source.kind], {
+    variables: { id: source.id, branch, num },
     fetchPolicy: "cache-and-network",
   });
   const { refetch } = query;
@@ -64,8 +110,9 @@ export function useLatestCommits(
   );
   const data = query.data ?? query.previousData;
   const unlistable = hasGraphQLErrorCode(query.error, UNLISTABLE);
+  const holder = data && ("server" in data ? data.server : data.buildSource);
   return {
-    commits: data?.server?.repoCommits ?? undefined,
+    commits: holder?.repoCommits ?? undefined,
     loading: query.loading,
     error: unlistable ? undefined : query.error,
     unlistable,
@@ -83,17 +130,22 @@ export interface CommitLookup {
 
 /**
  * One commit the list does not hold, by SHA or ref (Render's
- * `queryServerRepoCommit`), read afresh every time as Render's is. An empty
- * ref reads nothing.
+ * `queryServerRepoCommit` and `artifactSourceRepoCommit`), read afresh every
+ * time as Render's is. An empty ref reads nothing.
  */
-export function useCommitLookup(serviceId: string, ref: string): CommitLookup {
-  const query = useQuery(QueryServerRepoCommitDocument, {
-    variables: { id: serviceId, ref },
+export function useCommitLookup(
+  source: CommitSource,
+  ref: string,
+): CommitLookup {
+  const query = useQuery(LOOKUP_DOCUMENT[source.kind], {
+    variables: { id: source.id, ref },
     skip: ref === "",
     fetchPolicy: "no-cache",
   });
+  const data = query.data;
+  const holder = data && ("server" in data ? data.server : data.buildSource);
   return {
-    commit: query.data ? (query.data.server?.repoCommit ?? null) : undefined,
+    commit: data ? (holder?.repoCommit ?? null) : undefined,
     loading: query.loading,
     error: query.error,
     refetch: () => void query.refetch(),

@@ -168,10 +168,6 @@ const deBuildSources: Record<string, TranslationEntry> = {
       "Build-Quelle konnte nicht gelöscht werden. Bitte versuche es erneut.",
     description: "Fallback error toast when deleteBuildSource fails",
   },
-  "buildSources.triggerBuildSuccess": {
-    message: "Build gestartet",
-    description: "Toast shown after triggering a Build Source build",
-  },
   "buildSources.triggerBuildError": {
     message: "Build konnte nicht gestartet werden. Bitte versuche es erneut.",
     description: "Fallback error toast when triggerBuild fails",
@@ -337,86 +333,6 @@ const deBuildSources: Record<string, TranslationEntry> = {
     message: "Einstellungen",
     description: "Tab label for Build Source settings and danger zone",
   },
-  "buildSources.triggerBuildButton": {
-    message: "Build auslösen",
-    description: "Primary CTA to trigger a new build on a Git build source",
-  },
-  "buildSources.triggerSubmitting": {
-    message: "Wird ausgelöst…",
-    description: "Submit button label while triggerBuild mutation is in flight",
-  },
-  "buildSources.triggerDialogTitle": {
-    message: "Build auslösen",
-    description: "Title of the Trigger Build modal dialog",
-  },
-  "buildSources.triggerDialogDescription": {
-    message: 'Starte einen neuen Build für „{name}“ und wähle aus, welche verknüpften Dienste das Ergebnis deployen sollen.',
-    description: "Description of the Trigger Build modal dialog",
-  },
-  "buildSources.triggerScopeLegend": {
-    message: "Nach erfolgreichem Build deployen",
-    description: "Legend for the deploy.serviceScope radio group",
-  },
-  "buildSources.triggerScopeAutoDeploy": {
-    message: "Verknüpfte Dienste automatisch deployen",
-    description: "Radio option for deploy.serviceScope=autodeploy_only",
-  },
-  "buildSources.triggerScopeAutoDeployHint": {
-    message: "Deployt alle verknüpften Dienste mit aktiviertem Auto-Deploy.",
-    description: "Hint text for deploy.serviceScope=autodeploy_only",
-  },
-  "buildSources.triggerScopeNone": {
-    message: "Nur bauen (nicht deployen)",
-    description: "Radio option for deploy.serviceScope=none",
-  },
-  "buildSources.triggerScopeNoneHint": {
-    message: "Erstellt das Build-Artefakt, ohne verknüpfte Dienste zu deployen.",
-    description: "Hint text for deploy.serviceScope=none",
-  },
-  "buildSources.triggerScopeCustom": {
-    message: "Ausgewählte Dienste",
-    description: "Radio option for deploy.serviceScope=custom",
-  },
-  "buildSources.triggerScopeCustomHint": {
-    message: "Wähle bestimmte verknüpfte Dienste aus, die nach dem Build deployt werden.",
-    description: "Hint text for deploy.serviceScope=custom",
-  },
-  "buildSources.triggerScopeCustomNoServices": {
-    message: "Mit dieser Build-Quelle sind noch keine Dienste verknüpft.",
-    description: "Message inside custom deploy scope when serviceLinks is empty",
-  },
-  "buildSources.triggerScopeCustomSelectOne": {
-    message: "Wähle mindestens einen Dienst zum Deployen aus.",
-    description: "Validation hint when custom scope has zero checked services",
-  },
-  "buildSources.triggerClearCache": {
-    message: "Build-Cache leeren",
-    description: "Checkbox label for clearCache=clear",
-  },
-  "buildSources.triggerClearCacheHint": {
-    message: "Baut komplett neu, ohne zwischengespeicherte Layer wiederzuverwenden.",
-    description: "Hint text for clearCache checkbox",
-  },
-  "buildSources.triggerResultTitle": {
-    message: "Build gestartet",
-    description: "Confirmation heading in Trigger Build dialog after success",
-  },
-  "buildSources.triggerResultDescription": {
-    message: "Build {id} wurde in die Warteschlange gestellt.",
-    description: "Confirmation summary naming the new bld- ID",
-  },
-  "buildSources.triggerResultDeploysTitle_one": {
-    message: "{count} Dienst-Deploy eingereiht",
-    description: "Singular heading listing fan-out deploys queued by triggerBuild",
-  },
-  "buildSources.triggerResultDeploysTitle_other": {
-    message: "{count} Dienst-Deploys eingereiht",
-    description: "Plural heading listing fan-out deploys queued by triggerBuild",
-  },
-  "buildSources.triggerResultNoDeploys": {
-    message: "Für diesen Build wurden keine Dienst-Deploys eingereiht.",
-    description: "Message when triggerBuild returned an empty deploys array",
-  },
   "buildSources.triggerResultSkippedTitle_one": {
     message: "{count} verknüpfter Dienst übersprungen",
     description: "Singular alert heading when triggerBuild returns skippedServices",
@@ -424,10 +340,6 @@ const deBuildSources: Record<string, TranslationEntry> = {
   "buildSources.triggerResultSkippedTitle_other": {
     message: "{count} verknüpfte Dienste übersprungen",
     description: "Plural alert heading when triggerBuild returns skippedServices",
-  },
-  "buildSources.triggerResultViewLogs": {
-    message: "Build-Logs anzeigen",
-    description: "Primary action navigating from Trigger Build confirmation to Build Detail",
   },
   "buildSources.skippedReasonSuspended": {
     message: "Pausiert",
@@ -1028,6 +940,98 @@ const deBuildSources: Record<string, TranslationEntry> = {
   "buildSources.linkBatchFailedTitle_other": {
     message: "{count} Services konnten nicht verknüpft werden",
     description: "Inline error alert title when multiple services failed to link in a batch",
+  },
+  "buildSources.manualBuild": {
+    message: "Manueller Build",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the menu button on a git Build Source's page",
+  },
+  "buildSources.buildLatestCommit": {
+    message: "Neuesten Commit bauen",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry that builds the branch's latest commit at once and deploys it to the linked services with Auto-Deploy on; also the Builds tab's empty-state button",
+  },
+  "buildSources.buildSpecificCommit": {
+    message: "Bestimmten Commit bauen",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds a chosen commit",
+  },
+  "buildSources.clearCacheAndBuild": {
+    message: "Build-Cache leeren und bauen",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds the latest commit without the build cache",
+  },
+  "buildSources.buildCommitDescription": {
+    message: "Wähle einen Commit aus einem beliebigen Branch. Wähle dann die verknüpften Dienste, auf die er deployt wird.",
+    description: "Build a specific commit dialog (w2/m862, Render's): the commit step's description",
+  },
+  "buildSources.buildCommitClearCache": {
+    message: "Build-Cache leeren",
+    description: "Build a specific commit dialog (w2/m862, Render's): the checkbox that builds the chosen commit without the build cache",
+  },
+  "buildSources.buildNext": {
+    message: "Weiter",
+    description: "Build a specific commit dialog (w2/m862, Render's): the button from the commit step to the linked services step",
+  },
+  "buildSources.buildBack": {
+    message: "Zurück",
+    description: "Build a specific commit dialog (w2/m862, Render's): the button from the linked services step back to the commit step",
+  },
+  "buildSources.buildCommitServicesDescription": {
+    message: "bex baut Commit {commit} von {name} einmal und deployt ihn dann auf jeden Dienst, den du auswählst.",
+    description: "Build a specific commit dialog (w2/m862, Render's): the linked services step's description; {commit} is the chosen commit's short SHA, shown as code, and {name} the Build Source's name, shown in bold",
+  },
+  "buildSources.clearCacheServicesDescription": {
+    message: "bex leert den Build-Cache, baut den neuesten Commit von {name} einmal und deployt ihn dann auf jeden Dienst, den du auswählst.",
+    description: "Clear build cache & build dialog (w2/m862, Render's): the dialog's description; {name} is the Build Source's name, shown in bold",
+  },
+  "buildSources.buildAndDeploySubmit_one": {
+    message: "Bauen und auf {count} Dienst deployen",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button, counting the selected services the build deploys to",
+  },
+  "buildSources.buildAndDeploySubmit_other": {
+    message: "Bauen und auf {count} Dienste deployen",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button, counting the selected services the build deploys to",
+  },
+  "buildSources.buildCommitSubmit": {
+    message: "Commit bauen",
+    description: "Build a specific commit dialog (w2/m862, Render's): the submit button when no service is selected: the commit builds and deploys nowhere",
+  },
+  "buildSources.buildSubmit": {
+    message: "Bauen",
+    description: "Clear build cache & build dialog (w2/m862, Render's): the submit button when no service is selected: the build deploys nowhere",
+  },
+  "buildSources.buildSubmittingBuild": {
+    message: "Build wird gestartet",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button while a build that deploys nowhere is starting",
+  },
+  "buildSources.commitsTitle": {
+    message: "Commits",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the section's heading",
+  },
+  "buildSources.commitsSearchPlaceholder": {
+    message: "Commits durchsuchen…",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the search box's placeholder and accessible name",
+  },
+  "buildSources.commitsLoading": {
+    message: "Commits werden geladen",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): accessible name of the loading frame",
+  },
+  "buildSources.commitsLoadErrorTitle": {
+    message: "Commits konnten nicht geladen werden",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the commits could not be read",
+  },
+  "buildSources.commitsLoadErrorBody": {
+    message: "Etwas ist schiefgelaufen. Bitte versuche es erneut.",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the read failed on the way to bex",
+  },
+  "buildSources.commitsProviderErrorBody": {
+    message: "Die Commits auf {branch} konnten nicht von deinem Git-Anbieter abgerufen werden. Bitte versuche es erneut.",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the git provider gave no commits; {branch} is the source's branch",
+  },
+  "buildSources.commitsEmptyTitle": {
+    message: "Keine Commits gefunden",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the branch has no commits",
+  },
+  "buildSources.commitsEmptyBody": {
+    message: "Die neuesten Commits auf {branch} erscheinen hier.",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the branch has no commits; {branch} is the source's branch",
   },
 };
 

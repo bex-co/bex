@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { RotateCcw, Search, SearchX, TriangleAlert } from "lucide-react";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { TextField } from "@/common/components/text-field";
@@ -18,10 +18,6 @@ import {
   LATEST_COMMITS,
   type RepoCommit,
 } from "@/features/services/hooks/use-repo-commits";
-
-/** A full or abbreviated Git commit SHA: what the typed-SHA field takes, for
- *  a repository whose commits bex cannot list. */
-const COMMIT_SHA = /^[0-9a-f]{7,40}$/i;
 
 /**
  * Render's Deploy a specific commit dialog (w2/m861): its description, the
@@ -49,14 +45,11 @@ export function DeployCommitDialog({
   onDeploy: (sha: string) => void;
 }) {
   const { t } = useTranslations();
-  const picker = useCommitPicker({ serviceId, branch });
-  const [typed, setTyped] = useState("");
-  const typedSha = typed.trim();
-  const sha = picker.unlistable
-    ? COMMIT_SHA.test(typedSha)
-      ? typedSha
-      : ""
-    : (picker.selectedCommit?.id ?? "");
+  const picker = useCommitPicker({
+    source: { kind: "service", id: serviceId },
+    branch,
+  });
+  const sha = picker.chosen?.id ?? "";
   return (
     <ConfirmDialog
       open
@@ -72,21 +65,7 @@ export function DeployCommitDialog({
       onConfirm={() => onDeploy(sha)}
       contentClassName="sm:max-w-2xl"
     >
-      {picker.unlistable ? (
-        <TextField
-          id="deploy-commit-sha"
-          label={t("services.deployCommitLabel")}
-          value={typed}
-          onChange={setTyped}
-          error={
-            typedSha !== "" && !sha
-              ? t("services.deployCommitInvalid")
-              : undefined
-          }
-        />
-      ) : (
-        <DeployCommitPicker picker={picker} />
-      )}
+      <DeployCommitPicker picker={picker} />
       <ConfirmGateStatus reason={blockedReason} />
     </ConfirmDialog>
   );
@@ -128,7 +107,32 @@ function DeployCommitDescription({ autoDeploy }: { autoDeploy: boolean }) {
  *  border, so no state moves the dialog. */
 const LIST_HEIGHT = "h-[394px]";
 
-function DeployCommitPicker({ picker }: { picker: CommitPicker }) {
+/**
+ * The picker itself: its search, the fixed-height list and Render's empty
+ * states, or the typed-SHA field for a repository whose commits bex cannot
+ * list. A Build Source's Build a specific commit shows it too (w2/m862).
+ */
+export function DeployCommitPicker({ picker }: { picker: CommitPicker }) {
+  const { t } = useTranslations();
+  if (picker.unlistable) {
+    return (
+      <TextField
+        id="deploy-commit-sha"
+        label={t("services.deployCommitLabel")}
+        value={picker.typed}
+        onChange={picker.setTyped}
+        error={
+          picker.typed.trim() !== "" && !picker.chosen
+            ? t("services.deployCommitInvalid")
+            : undefined
+        }
+      />
+    );
+  }
+  return <CommitSearch picker={picker} />;
+}
+
+function CommitSearch({ picker }: { picker: CommitPicker }) {
   const { t } = useTranslations();
   const {
     search,

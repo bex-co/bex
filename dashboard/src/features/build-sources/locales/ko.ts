@@ -160,10 +160,6 @@ const koBuildSources: Record<string, TranslationEntry> = {
     message: "빌드 소스를 삭제하지 못했습니다. 다시 시도해 주세요.",
     description: "Fallback error toast when deleteBuildSource fails",
   },
-  "buildSources.triggerBuildSuccess": {
-    message: "빌드를 시작했습니다",
-    description: "Toast shown after triggering a Build Source build",
-  },
   "buildSources.triggerBuildError": {
     message: "빌드를 시작하지 못했습니다. 다시 시도해 주세요.",
     description: "Fallback error toast when triggerBuild fails",
@@ -325,89 +321,9 @@ const koBuildSources: Record<string, TranslationEntry> = {
     message: "설정",
     description: "Tab label for Build Source settings and danger zone",
   },
-  "buildSources.triggerBuildButton": {
-    message: "빌드 트리거",
-    description: "Primary CTA to trigger a new build on a Git build source",
-  },
-  "buildSources.triggerSubmitting": {
-    message: "트리거 중…",
-    description: "Submit button label while triggerBuild mutation is in flight",
-  },
-  "buildSources.triggerDialogTitle": {
-    message: "빌드 트리거",
-    description: "Title of the Trigger Build modal dialog",
-  },
-  "buildSources.triggerDialogDescription": {
-    message: '"{name}"의 새 빌드를 시작하고 빌드 성공 시 배포할 연결된 서비스를 선택하세요.',
-    description: "Description of the Trigger Build modal dialog",
-  },
-  "buildSources.triggerScopeLegend": {
-    message: "빌드 성공 후 배포 대상",
-    description: "Legend for the deploy.serviceScope radio group",
-  },
-  "buildSources.triggerScopeAutoDeploy": {
-    message: "자동 배포가 켜진 연결 서비스",
-    description: "Radio option for deploy.serviceScope=autodeploy_only",
-  },
-  "buildSources.triggerScopeAutoDeployHint": {
-    message: "자동 배포가 활성화된 모든 연결 서비스를 배포합니다.",
-    description: "Hint text for deploy.serviceScope=autodeploy_only",
-  },
-  "buildSources.triggerScopeNone": {
-    message: "빌드만 실행 (배포 안 함)",
-    description: "Radio option for deploy.serviceScope=none",
-  },
-  "buildSources.triggerScopeNoneHint": {
-    message: "연결된 서비스를 배포하지 않고 빌드 아티팩트만 생성합니다.",
-    description: "Hint text for deploy.serviceScope=none",
-  },
-  "buildSources.triggerScopeCustom": {
-    message: "선택한 서비스",
-    description: "Radio option for deploy.serviceScope=custom",
-  },
-  "buildSources.triggerScopeCustomHint": {
-    message: "빌드가 성공하면 배포할 특정 연결 서비스를 선택하세요.",
-    description: "Hint text for deploy.serviceScope=custom",
-  },
-  "buildSources.triggerScopeCustomNoServices": {
-    message: "이 빌드 소스에 연결된 서비스가 아직 없습니다.",
-    description: "Message inside custom deploy scope when serviceLinks is empty",
-  },
-  "buildSources.triggerScopeCustomSelectOne": {
-    message: "배포할 서비스를 하나 이상 선택하세요.",
-    description: "Validation hint when custom scope has zero checked services",
-  },
-  "buildSources.triggerClearCache": {
-    message: "빌드 캐시 지우기",
-    description: "Checkbox label for clearCache=clear",
-  },
-  "buildSources.triggerClearCacheHint": {
-    message: "캐시된 레이어를 재사용하지 않고 처음부터 다시 빌드합니다.",
-    description: "Hint text for clearCache checkbox",
-  },
-  "buildSources.triggerResultTitle": {
-    message: "빌드가 시작되었습니다",
-    description: "Confirmation heading in Trigger Build dialog after success",
-  },
-  "buildSources.triggerResultDescription": {
-    message: "빌드 {id}이(가) 대기열에 추가되었습니다.",
-    description: "Confirmation summary naming the new bld- ID",
-  },
-  "buildSources.triggerResultDeploysTitle_other": {
-    message: "{count}개 서비스 배포가 대기열에 추가되었습니다",
-    description: "Plural heading listing fan-out deploys queued by triggerBuild",
-  },
-  "buildSources.triggerResultNoDeploys": {
-    message: "이 빌드에 대해 대기열에 추가된 서비스 배포가 없습니다.",
-    description: "Message when triggerBuild returned an empty deploys array",
-  },
   "buildSources.triggerResultSkippedTitle_other": {
     message: "연결된 서비스 {count}개를 건너뛰었습니다",
     description: "Plural alert heading when triggerBuild returns skippedServices",
-  },
-  "buildSources.triggerResultViewLogs": {
-    message: "빌드 로그 보기",
-    description: "Primary action navigating from Trigger Build confirmation to Build Detail",
   },
   "buildSources.skippedReasonSuspended": {
     message: "일시 중지됨",
@@ -952,6 +868,94 @@ const koBuildSources: Record<string, TranslationEntry> = {
   "buildSources.linkBatchFailedTitle_other": {
     message: "서비스 {count}개를 연결하지 못했습니다",
     description: "Inline error alert title when services failed to link in a batch",
+  },
+  "buildSources.manualBuild": {
+    message: "수동 빌드",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the menu button on a git Build Source's page",
+  },
+  "buildSources.buildLatestCommit": {
+    message: "최신 커밋 빌드",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry that builds the branch's latest commit at once and deploys it to the linked services with Auto-Deploy on; also the Builds tab's empty-state button",
+  },
+  "buildSources.buildSpecificCommit": {
+    message: "특정 커밋 빌드",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds a chosen commit",
+  },
+  "buildSources.clearCacheAndBuild": {
+    message: "빌드 캐시 삭제 후 빌드",
+    description: "Manual Build menu (w2/m862, Render's Manual Build on a git Build Source): the entry, and the title of its dialog, that builds the latest commit without the build cache",
+  },
+  "buildSources.buildCommitDescription": {
+    message: "어느 브랜치에서든 커밋을 선택하세요. 그런 다음 배포할 연결된 서비스를 선택하세요.",
+    description: "Build a specific commit dialog (w2/m862, Render's): the commit step's description",
+  },
+  "buildSources.buildCommitClearCache": {
+    message: "빌드 캐시 지우기",
+    description: "Build a specific commit dialog (w2/m862, Render's): the checkbox that builds the chosen commit without the build cache",
+  },
+  "buildSources.buildNext": {
+    message: "다음",
+    description: "Build a specific commit dialog (w2/m862, Render's): the button from the commit step to the linked services step",
+  },
+  "buildSources.buildBack": {
+    message: "뒤로",
+    description: "Build a specific commit dialog (w2/m862, Render's): the button from the linked services step back to the commit step",
+  },
+  "buildSources.buildCommitServicesDescription": {
+    message: "bex가 {name}의 커밋 {commit}을(를) 한 번 빌드한 다음 선택한 각 서비스에 배포합니다.",
+    description: "Build a specific commit dialog (w2/m862, Render's): the linked services step's description; {commit} is the chosen commit's short SHA, shown as code, and {name} the Build Source's name, shown in bold",
+  },
+  "buildSources.clearCacheServicesDescription": {
+    message: "bex가 빌드 캐시를 지우고 {name}의 최신 커밋을 한 번 빌드한 다음 선택한 각 서비스에 배포합니다.",
+    description: "Clear build cache & build dialog (w2/m862, Render's): the dialog's description; {name} is the Build Source's name, shown in bold",
+  },
+  "buildSources.buildAndDeploySubmit_other": {
+    message: "빌드 후 서비스 {count}개에 배포",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button, counting the selected services the build deploys to",
+  },
+  "buildSources.buildCommitSubmit": {
+    message: "커밋 빌드",
+    description: "Build a specific commit dialog (w2/m862, Render's): the submit button when no service is selected: the commit builds and deploys nowhere",
+  },
+  "buildSources.buildSubmit": {
+    message: "빌드",
+    description: "Clear build cache & build dialog (w2/m862, Render's): the submit button when no service is selected: the build deploys nowhere",
+  },
+  "buildSources.buildSubmittingBuild": {
+    message: "빌드 시작 중",
+    description: "Build a specific commit and Clear build cache & build dialogs (w2/m862, Render's): the submit button while a build that deploys nowhere is starting",
+  },
+  "buildSources.commitsTitle": {
+    message: "커밋",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the section's heading",
+  },
+  "buildSources.commitsSearchPlaceholder": {
+    message: "커밋 검색…",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): the search box's placeholder and accessible name",
+  },
+  "buildSources.commitsLoading": {
+    message: "커밋 불러오는 중",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): accessible name of the loading frame",
+  },
+  "buildSources.commitsLoadErrorTitle": {
+    message: "커밋을 불러오지 못했습니다",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the commits could not be read",
+  },
+  "buildSources.commitsLoadErrorBody": {
+    message: "문제가 발생했습니다. 다시 시도해 주세요.",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the read failed on the way to bex",
+  },
+  "buildSources.commitsProviderErrorBody": {
+    message: "Git 제공업체에서 {branch}의 커밋을 가져오지 못했습니다. 다시 시도해 주세요.",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the git provider gave no commits; {branch} is the source's branch",
+  },
+  "buildSources.commitsEmptyTitle": {
+    message: "커밋을 찾을 수 없습니다",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): title when the branch has no commits",
+  },
+  "buildSources.commitsEmptyBody": {
+    message: "{branch}의 최근 커밋이 여기에 표시됩니다.",
+    description: "Build page's Commits section (w2/m862, Render's Commits tab in a build's drawer): body when the branch has no commits; {branch} is the source's branch",
   },
 };
 

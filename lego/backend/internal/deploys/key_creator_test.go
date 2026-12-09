@@ -215,7 +215,7 @@ func TestAPIKeyBuildFanOutRecordsTheKeysCreator(t *testing.T) {
 	svc, ds, bdsID, autoID, _, _, _ := buildSourceScopeFixture(t)
 	svc.KeyCreators = keyCreatorsOfAlice
 	ctx := core.WithIdentity(context.Background(), apiKey)
-	res, err := svc.TriggerBuild(ctx, bdsID, "", &BuildDeployScope{ServiceScope: store.BuildDeployScopeAutoDeployOnly})
+	res, err := svc.TriggerBuild(ctx, bdsID, BuildRequest{Deploy: &BuildDeployScope{ServiceScope: store.BuildDeployScopeAutoDeployOnly}})
 	if err != nil {
 		t.Fatalf("TriggerBuild: %v", err)
 	}

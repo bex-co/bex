@@ -1202,6 +1202,8 @@ type BuildSource {
   name: String
   ownerId: String
   projectId: String
+  repoCommit(ref: String!): GitCommit
+  repoCommits(branch: String!, num: Int): [GitCommit!]
   secretFile(name: String!): SecretFile
   serviceLinks: [BuildSourceServiceLink]
   updatedAt: String
@@ -1891,6 +1893,7 @@ type GitClaimSelection {
 }
 
 type GitCommit {
+  createdAt: String
   id: String!
   message: String!
   shortId: String!
@@ -2461,7 +2464,7 @@ type Mutation {
   syncBlueprint(bexYaml: String, commitId: String, confirm: String, id: String!, ownerId: String, path: String, repo: String): SyncBlueprintResult
   takeOverAgentAutomation(id: String!, ownerId: String): AgentAutomation!
   terminateSandbox(id: String!, ownerId: String): Boolean!
-  triggerBuild(buildSourceId: String!, clearCache: String, deploy: BuildDeployScopeInput): Build
+  triggerBuild(buildSourceId: String!, clearCache: String, commitId: String, deploy: BuildDeployScopeInput): Build
   triggerDeploy(buildId: String, clearCache: String, commitId: String, confirm: String, deployMode: String, disableAutoDeploy: Boolean = false, imageUrl: String, serviceId: String!): Deploy
   unarchiveAgentSession(id: String!): AgentSession
   unlinkEnvGroup(deployMode: DeployMode, id: String!, serviceId: String!): EnvGroupLinkResult

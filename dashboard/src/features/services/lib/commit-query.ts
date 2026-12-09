@@ -26,6 +26,10 @@ export interface PickerCommit {
 }
 
 const SHORT_SHA_LENGTH = 7;
+
+/** A full or abbreviated Git commit SHA: what the typed-SHA field takes, for
+ *  a repository whose commits bex cannot list. */
+export const COMMIT_SHA = /^[0-9a-f]{7,40}$/i;
 /** A commit page's path: GitHub's `/commit/<sha>`, Bitbucket's `/commits/<sha>`. */
 const COMMIT_URL = /\/commits?\/([0-9a-f]{7,40})(?=[/?#]|$)/i;
 

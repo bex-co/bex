@@ -16,29 +16,34 @@ limitations under the License.
 
 package core
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // GitCommit is Render's dashboard `GitCommit` as its `commitFields` fragment
 // reads it: the full SHA as id, the whole message, the short id the picker
-// shows and the commit's web page (w2/m861).
+// shows and the commit's web page (w2/m861), and the commit's time a Build
+// Source build's Commits tab shows (w2/m862); nil when the host gave none.
 type GitCommit struct {
-	ID      string
-	ShortID string
-	Message string
-	URL     string
+	ID        string
+	ShortID   string
+	Message   string
+	URL       string
+	CreatedAt *time.Time
 }
 
 // shortCommitIDLength is how many leading hex digits a GitCommit's ShortID
 // keeps, the length bex's deploy pages show a commit at.
 const shortCommitIDLength = 7
 
-// NewGitCommit renders sha and message of repo's commit as a GitCommit.
-func NewGitCommit(repo, sha, message string) GitCommit {
+// NewGitCommit renders sha, message and time of repo's commit as a GitCommit.
+func NewGitCommit(repo, sha, message string, createdAt *time.Time) GitCommit {
 	short := sha
 	if len(short) > shortCommitIDLength {
 		short = short[:shortCommitIDLength]
 	}
-	return GitCommit{ID: sha, ShortID: short, Message: message, URL: CommitURL(repo, sha)}
+	return GitCommit{ID: sha, ShortID: short, Message: message, URL: CommitURL(repo, sha), CreatedAt: createdAt}
 }
 
 // CodeRepoCommitsUnlistable is the code of the refusal a service's commit list
@@ -52,7 +57,10 @@ var ErrRepoCommitsUnlistable error = NewBadRequestError(CodeRepoCommitsUnlistabl
 
 // RepoCommitReader is the seam apps' Service GraphQL type nests a service's
 // commit reads through, Render's `server.repo.commits(branch, num)` and
-// `server.repo.commit(ref)`; the apps Service satisfies it. Like
+// `server.repo.commit(ref)`; the apps Service satisfies it. Its BuildSource
+// type reads a git build source's the same way, with the bds- id under
+// WithBuildSources (Render's `artifactSource.buildConfig.repoNode.repo`,
+// w2/m862). Like
 // OutboundIPReader it lives in the kernel so the shared, stateless Service
 // type resolves it from the request context the composition root injects.
 // RepoCommit answers nil, with no error, when the repository has no such ref.

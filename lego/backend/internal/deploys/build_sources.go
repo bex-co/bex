@@ -200,15 +200,30 @@ func (s *Service) buildSourceApp(ctx context.Context, relation, id string) (cont
 	return ctx, a, core.BuildSourceOrNotFound(a)
 }
 
+// BuildRequest is what a build of a build source takes: Render's
+// trigger-build-source-build body, and the commit its dashboard's Build a
+// specific commit sends (w2/m862).
+type BuildRequest struct {
+	// ClearCache is Render's optional "clear" | "do_not_clear" (round 7,
+	// w3/m367), honored as a service deploy's is; "" is do_not_clear.
+	ClearCache string
+	// Deploy is Render's optional deploy scope (round 9, w4/m596 t002):
+	// omitted defaults to autodeploy_only.
+	Deploy *BuildDeployScope
+	// CommitID builds this commit (a short or full SHA, or a ref) instead of
+	// the branch head, as Render's buildArtifactSourceV2 input.commitId does.
+	// Render's REST body has no commit, so only GraphQL sets it.
+	CommitID string
+}
+
 // TriggerBuild is Render's trigger-build-source-build: a new build of the
-// source's branch head even when an up-to-date build exists. Only a git
-// source builds. clearCache is Render's optional "clear" | "do_not_clear"
-// (round 7, w3/m367), honored as a service deploy's is; "" is do_not_clear.
-// deploy is Render's optional deploy scope (round 9, w4/m596 t002): omitted
-// defaults to autodeploy_only. Each targeted linked service gets a readable
-// deploy row immediately (awaiting_build), promoted in place when the build
-// succeeds or closed terminal if the build fails or is canceled.
-func (s *Service) TriggerBuild(ctx context.Context, id, clearCache string, deploy ...*BuildDeployScope) (TriggerBuildResult, error) {
+// source's branch head, or of req.CommitID, even when an up-to-date build
+// exists. Only a git source builds. Each targeted linked service gets a
+// readable deploy row immediately (awaiting_build), promoted in place when
+// the build succeeds or closed terminal if the build fails or is canceled.
+// A commit build leaves the source's auto-build alone: Render turns
+// auto-deploy off only for a service's Deploy a specific commit.
+func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest) (TriggerBuildResult, error) {
 	origCtx := ctx
 	ctx, carrier, err := s.buildSourceApp(ctx, core.RelCanOperate, id)
 	if err != nil {
@@ -217,11 +232,7 @@ func (s *Service) TriggerBuild(ctx context.Context, id, clearCache string, deplo
 	if carrier.Spec.Repo == "" {
 		return TriggerBuildResult{}, fmt.Errorf("%w: only a git build source can be built; build source %s is image-backed", core.ErrBadRequest, id)
 	}
-	var deployOpt *BuildDeployScope
-	if len(deploy) > 0 {
-		deployOpt = deploy[0]
-	}
-	scope, serviceIDs, err := parseBuildDeployScope(deployOpt)
+	scope, serviceIDs, err := parseBuildDeployScope(req.Deploy)
 	if err != nil {
 		return TriggerBuildResult{}, err
 	}
@@ -239,7 +250,7 @@ func (s *Service) TriggerBuild(ctx context.Context, id, clearCache string, deplo
 		return TriggerBuildResult{}, err
 	}
 
-	d, err := s.triggerFetched(store.WithBuildDeployScope(ctx, scope), id, carrier, TriggerParams{ClearCache: clearCache}, store.TriggerAPI)
+	d, err := s.triggerFetched(store.WithBuildDeployScope(ctx, scope), id, carrier, TriggerParams{ClearCache: req.ClearCache, CommitID: strings.TrimSpace(req.CommitID)}, store.TriggerAPI)
 	if err != nil {
 		return TriggerBuildResult{}, err
 	}
@@ -716,7 +727,7 @@ func (s *Service) registerBuildSourceRoutes(mux *http.ServeMux) {
 		if err := core.DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("%w: %v", core.ErrBadRequest, err)
 		}
-		return s.TriggerBuild(r.Context(), r.PathValue("buildSourceId"), body.ClearCache, body.Deploy)
+		return s.TriggerBuild(r.Context(), r.PathValue("buildSourceId"), BuildRequest{ClearCache: body.ClearCache, Deploy: body.Deploy})
 	}))
 	mux.HandleFunc("GET /v1/build-sources/{buildSourceId}/builds", core.HandleMapped(http.StatusOK, func(r *http.Request) ([]BuildView, error) {
 		cursor, limit := core.PageParams(r.URL.Query())
@@ -823,6 +834,9 @@ func (s *Service) buildGQLMutationFields() graphql.Fields {
 				"buildSourceId": gqlutil.ReqArg(graphql.String),
 				"clearCache":    gqlutil.Arg(graphql.String),
 				"deploy":        gqlutil.Arg(buildDeployScopeInputGQLType),
+				// Render's dashboard sends Build a specific commit's choice
+				// as buildArtifactSourceV2's input.commitId (w2/m862).
+				"commitId": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				var deployOpt *BuildDeployScope
@@ -841,7 +855,11 @@ func (s *Service) buildGQLMutationFields() graphql.Fields {
 						}
 					}
 				}
-				res, err := s.TriggerBuild(p.Context, p.Args["buildSourceId"].(string), gqlutil.Str(p.Args, "clearCache"), deployOpt)
+				res, err := s.TriggerBuild(p.Context, p.Args["buildSourceId"].(string), BuildRequest{
+					ClearCache: gqlutil.Str(p.Args, "clearCache"),
+					Deploy:     deployOpt,
+					CommitID:   gqlutil.Str(p.Args, "commitId"),
+				})
 				if err != nil {
 					return nil, err
 				}
@@ -893,7 +911,7 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 		if err != nil {
 			return nil, TriggerBuildResult{}, err
 		}
-		b, err := s.TriggerBuild(ctx, in.BuildSourceID, clearCache, in.Deploy)
+		b, err := s.TriggerBuild(ctx, in.BuildSourceID, BuildRequest{ClearCache: clearCache, Deploy: in.Deploy})
 		return nil, b, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{

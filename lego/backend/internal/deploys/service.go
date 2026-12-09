@@ -1117,8 +1117,12 @@ func (s *Service) triggerFetched(ctx context.Context, service string, a *appv1al
 	// service's linked repository". A restart's commit is the running one.
 	commit, err := s.lookupCommit(ctx, a, p.CommitID)
 	if err != nil && p.CommitID != "" && !p.restart {
+		repository := "the service's linked repository"
+		if core.IsBuildSource(a) {
+			repository = "the build source's repository"
+		}
 		return DeployView{}, core.NewNotFoundError(commitNotFoundCode,
-			fmt.Sprintf("commit %q was not found in the service's linked repository", p.CommitID), map[string]any{"commitId": p.CommitID})
+			fmt.Sprintf("commit %q was not found in %s", p.CommitID, repository), map[string]any{"commitId": p.CommitID})
 	}
 	appID := appStoreID(a)
 	// A service linked to a build source ships the source's current build

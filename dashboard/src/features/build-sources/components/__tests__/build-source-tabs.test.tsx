@@ -366,7 +366,8 @@ function renderTab(ui: React.ReactNode, source: BuildSourceView = GIT_SOURCE) {
           value={{
             buildSource: source,
             refetch: vi.fn(async () => source),
-            openTriggerBuild: vi.fn(),
+            buildLatestCommit: vi.fn(),
+            buildingLatestCommit: false,
           }}
         >
           {ui}

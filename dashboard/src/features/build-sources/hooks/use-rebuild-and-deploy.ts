@@ -25,12 +25,23 @@ export interface DeployAttempt {
   error: string | null;
 }
 
+/** What the build itself takes: Render's clearCache and the commit Build a
+ *  specific commit chose (w2/m862). Unset builds the branch head, with the
+ *  cache. */
+export interface BuildOptions {
+  clearCache?: boolean;
+  commitId?: string;
+}
+
 export interface RebuildAndDeployState {
   /**
-   * Builds the source once and deploys the build to `serviceIds`. Resolves
-   * null when a run is already in flight.
+   * Builds the source once and deploys the build to `serviceIds`, or to none
+   * when it is empty. Resolves null when a run is already in flight.
    */
-  start: (serviceIds: string[]) => Promise<DeployAttempt | null>;
+  start: (
+    serviceIds: string[],
+    options?: BuildOptions,
+  ) => Promise<DeployAttempt | null>;
   /** Every service's latest result, across the dialog's attempts. */
   results: DeployResults;
   buildError: string | null;
@@ -39,10 +50,12 @@ export interface RebuildAndDeployState {
 }
 
 /**
- * Render's "Rebuild and deploy" (w3/177): one build of a Build Source, deployed
- * to the linked services chosen, as its BuildAndDeployLinkedServices
- * (`deploy.serviceScope: custom`). It reports each service's result instead
- * of toasting, and after a deploy that did not start reads the dialog's rows
+ * Render's BuildAndDeployLinkedServices, behind its "Rebuild and deploy"
+ * (w3/177) and a Build Source's Build a specific commit and Clear build cache
+ * & build (w2/m862): one build of a Build Source, deployed to the linked
+ * services chosen (`deploy.serviceScope: custom`), or to none
+ * (`serviceScope: none`). It reports each service's result instead of
+ * toasting, and after a deploy that did not start reads the dialog's rows
  * again, since a service suspended meanwhile can no longer be chosen.
  */
 export function useRebuildAndDeploy(
@@ -57,12 +70,22 @@ export function useRebuildAndDeploy(
   const inFlight = useRef(false);
 
   const attemptOnce = useCallback(
-    async (serviceIds: string[]): Promise<DeployAttempt> => {
+    async (
+      serviceIds: string[],
+      { clearCache, commitId }: BuildOptions,
+    ): Promise<DeployAttempt> => {
       try {
         const { data } = await mutate({
           variables: {
             buildSourceId,
-            deploy: { serviceScope: "custom", serviceIds },
+            ...(commitId !== undefined && { commitId }),
+            ...(clearCache !== undefined && {
+              clearCache: clearCache ? "clear" : "do_not_clear",
+            }),
+            deploy:
+              serviceIds.length === 0
+                ? { serviceScope: "none" }
+                : { serviceScope: "custom", serviceIds },
           },
         });
         const build = mapBuildSourceBuild(data?.triggerBuild, buildSourceId);
@@ -91,7 +114,7 @@ export function useRebuildAndDeploy(
   );
 
   const start = useCallback(
-    async (serviceIds: string[]) => {
+    async (serviceIds: string[], options: BuildOptions = {}) => {
       if (inFlight.current) return null;
       inFlight.current = true;
       setRunning(true);
@@ -103,7 +126,7 @@ export function useRebuildAndDeploy(
             serviceIds.map((id) => [id, { status: "starting" } as const]),
           ),
         }));
-        const attempt = await attemptOnce(serviceIds);
+        const attempt = await attemptOnce(serviceIds, options);
         setResults((previous) => ({ ...previous, ...attempt.results }));
         setBuildError(attempt.error);
         const followUps: Promise<unknown>[] = [];
