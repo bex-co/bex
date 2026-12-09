@@ -161,6 +161,27 @@ describe("shellAccess", () => {
     }
   });
 
+  it.each([
+    ["Failed", null, { eligible: true, offline: true }],
+    ["Running", 0, { eligible: true, offline: true }],
+    ["Running", 1, { eligible: true }],
+    ["Deploying", 0, { eligible: true }],
+  ])(
+    "reserves the matching header for a released %s service",
+    (phase, runningInstances, expected) => {
+      expect(
+        shellAccess({
+          type: "web_service",
+          plan: "starter",
+          suspended: "not_suspended",
+          revision: "rev-1",
+          phase,
+          runningInstances,
+        }),
+      ).toEqual(expected);
+    },
+  );
+
   it("names a suspended service's remedy", () => {
     expect(
       shellAccess({

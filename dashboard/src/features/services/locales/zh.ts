@@ -246,6 +246,12 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
+  "services.shellHeaderOffline": {
+    message:
+      "无需设置 SSH，即可在服务内运行命令。你只能通过 {link} 连接到正在运行的服务。你的服务目前未运行。",
+    description:
+      "Shell header for a released service with no ready instance. {link} is SSH documentation.",
+  },
   "services.shellConnecting": {
     message: "正在连接…",
     description:

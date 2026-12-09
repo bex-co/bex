@@ -253,6 +253,12 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
+  "services.shellHeaderOffline": {
+    message:
+      "SSH を設定せずに、サービス内でコマンドを実行できます。{link} で接続できるのは実行中のサービスのみです。現在、このサービスは実行されていません。",
+    description:
+      "Shell header for a released service with no ready instance. {link} is SSH documentation.",
+  },
   "services.shellConnecting": {
     message: "接続しています…",
     description:

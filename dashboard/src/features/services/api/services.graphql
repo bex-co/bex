@@ -34,6 +34,8 @@ query Services($ownerId: String) {
     region
     phase
     replicas
+    # Reserve the Shell's offline message from the cached list before Server returns.
+    runningInstances
     revision
     plan
     idleTTLSeconds

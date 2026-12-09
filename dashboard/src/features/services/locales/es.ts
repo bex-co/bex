@@ -255,6 +255,12 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
+  "services.shellHeaderOffline": {
+    message:
+      "Ejecuta comandos dentro de tu servicio sin configurar SSH. Solo puedes conectarte por {link} a un servicio en ejecución. Tu servicio no está en ejecución.",
+    description:
+      "Shell header for a released service with no ready instance. {link} is SSH documentation.",
+  },
   "services.shellConnecting": {
     message: "Conectando…",
     description:

@@ -19,6 +19,7 @@ import { RequiresSshKey } from "@/features/ssh-keys/components/requires-ssh-key"
 import { useServer } from "@/features/services/hooks/use-server";
 import {
   awaitsFirstRelease,
+  isReleasedServiceOffline,
   sshRemedy,
 } from "@/features/services/lib/ssh-remedy";
 import { WebShellPanel } from "@/features/services/components/web-shell-panel";
@@ -26,7 +27,8 @@ import { ShellRefusal } from "@/features/services/components/shell-refusal";
 import {
   ShellHeader,
   ShellLinePending,
-  ShellUnreleasedLine,
+  ShellReasonLine,
+  type ShellHeaderReason,
 } from "@/features/services/components/shell-header";
 import { ShellSampleTerminal } from "@/features/services/components/shell-sample-terminal";
 import { ServiceUpgradeDialog } from "@/features/services/components/service-upgrade-dialog";
@@ -36,7 +38,7 @@ import { useShellInstance } from "@/features/services/hooks/use-shell-instance";
 import { shellPath, sshCommand } from "@/features/services/lib/shell-instance";
 import type { ActionGate } from "@/features/capabilities/lib/resource-actions";
 
-/** bex's SSH docs, behind the "SSH" in Render's redeploy reason. */
+/** bex's SSH documentation for the header's service-status messages. */
 const SSH_DOCS_URL = "https://bex.co/docs/platform/ssh";
 
 /** What the shell decision lets the header's line say. */
@@ -108,6 +110,11 @@ export function ServiceShellPage({
   const unavailable = !eligible && (service !== null || !loading);
   // No release has gone live, so the shell decision will refuse (w1/201).
   const unreleased = eligible && awaitsFirstRelease(service);
+  const serviceReason = unreleased
+    ? "services.shellHeaderRedeploy"
+    : eligible && isReleasedServiceOffline(service)
+      ? "services.shellHeaderOffline"
+      : null;
   // A suspended service says exactly why, and links to that remedy.
   const remedyFor = unavailable && service ? sshRemedy(service) : null;
   const remedy = remedyFor?.action ? remedyFor : null;
@@ -135,12 +142,12 @@ export function ServiceShellPage({
       ? sshCommand(service.sshAddress, instance.named)
       : null;
 
-  // Before the first release the decision can only refuse, so the line starts
-  // as the sentence rather than the bar (w1/201).
+  // The status messages share an introduction while access and keys load.
   const sshLine = (
     <ShellSshLine
       command={command}
-      answer={sshAnswer ?? (unreleased ? "refused" : null)}
+      answer={sshAnswer ?? (serviceReason ? "refused" : null)}
+      serviceReason={serviceReason}
       returnTo={shellPath(serviceId, instance.named)}
     />
   );
@@ -183,8 +190,10 @@ export function ServiceShellPage({
       {eligible ? (
         <section>
           <ShellHeader>
-            {unreleased ? (
-              <ShellUnreleasedLine>{sshLine}</ShellUnreleasedLine>
+            {serviceReason ? (
+              <ShellReasonLine reason={serviceReason}>
+                {sshLine}
+              </ShellReasonLine>
             ) : (
               sshLine
             )}
@@ -271,25 +280,28 @@ export function ServiceShellPage({
 function ShellSshLine({
   command,
   answer,
+  serviceReason,
   returnTo,
 }: {
   /** Null until the instance list says which instance it names. */
   command: string | null;
   /** Null until the shell decision first answers. */
   answer: SshLineAnswer | null;
+  serviceReason: ShellHeaderReason | null;
   returnTo: string;
 }) {
   const { t } = useTranslations();
   if (answer === null) return <ShellLinePending />;
   const sentence = <>{t("services.shellHeaderWithoutSsh")}</>;
   if (answer === "refused") return sentence;
-  const undeployed = answer === "undeployed";
+  const reason =
+    answer === "undeployed" ? "services.shellHeaderRedeploy" : serviceReason;
   return (
     <RequiresSshKey
       surface="service-shell"
       // With no running instance the sentence is already on screen (w1/201),
       // so it stays while the keys load.
-      pending={undeployed ? sentence : <ShellLinePending />}
+      pending={reason ? sentence : <ShellLinePending />}
       fallback={withNodes(
         {
           link: (
@@ -305,7 +317,7 @@ function ShellSshLine({
         (values) => t("services.shellHeaderNeedsKey", values),
       )}
     >
-      {undeployed ? (
+      {reason ? (
         withNodes(
           {
             link: (
@@ -319,7 +331,7 @@ function ShellSshLine({
               </a>
             ),
           },
-          (values) => t("services.shellHeaderRedeploy", values),
+          (values) => t(reason, values),
         )
       ) : command === null ? (
         <ShellLinePending />

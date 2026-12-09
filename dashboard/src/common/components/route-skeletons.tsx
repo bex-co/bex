@@ -42,7 +42,7 @@ import { ServiceCreateHeader } from "@/features/services/components/service-crea
 import {
   ShellHeader,
   ShellLinePending,
-  ShellUnreleasedLine,
+  ShellReasonLine,
 } from "@/features/services/components/shell-header";
 import { ShellRefusalPanel } from "@/features/services/components/shell-refusal";
 import {
@@ -4240,26 +4240,35 @@ export function ServiceShellCardsSkeleton({
       </Region>
     );
   }
-  if (access?.eligible && access.unreleased) {
+  const reason = access?.unreleased
+    ? "services.shellHeaderRedeploy"
+    : access?.offline
+      ? "services.shellHeaderOffline"
+      : null;
+  const header = (
+    <ShellHeader>
+      {reason ? (
+        <ShellReasonLine reason={reason}>
+          <div className="relative">
+            <ReservedText>{t("services.shellHeaderWithoutSsh")}</ReservedText>
+          </div>
+        </ShellReasonLine>
+      ) : (
+        <ShellLinePending />
+      )}
+    </ShellHeader>
+  );
+  if (access?.unreleased) {
     return (
       <Region name="web-terminal">
-        <ShellHeader>
-          <ShellUnreleasedLine>
-            <div className="relative">
-              <ReservedText>{t("services.shellHeaderWithoutSsh")}</ReservedText>
-            </div>
-          </ShellUnreleasedLine>
-        </ShellHeader>
+        {header}
         <ShellRefusalPanel />
       </Region>
     );
   }
   return (
     <Region name="web-terminal">
-      {/* Render's frame draws its header with the placeholder bar. */}
-      <ShellHeader>
-        <ShellLinePending />
-      </ShellHeader>
+      {header}
       <ShellWindow
         controls={
           // Render's frame draws the picker alone: its words are inside the

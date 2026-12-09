@@ -255,6 +255,12 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
+  "services.shellHeaderOffline": {
+    message:
+      "Führe Befehle in deinem Service aus, ohne SSH einzurichten. Du kannst dich nur per {link} mit einem laufenden Service verbinden. Dein Service läuft derzeit nicht.",
+    description:
+      "Shell header for a released service with no ready instance. {link} is SSH documentation.",
+  },
   "services.shellConnecting": {
     message: "Verbindung wird hergestellt…",
     description:

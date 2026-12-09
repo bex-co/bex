@@ -412,6 +412,7 @@ const SERVICE_DEFAULTS = {
   suspenders: [],
   billingSuspension: null,
   sshAddress: null,
+  runningInstances: null,
   schedule: null,
   command: null,
   runs: [],

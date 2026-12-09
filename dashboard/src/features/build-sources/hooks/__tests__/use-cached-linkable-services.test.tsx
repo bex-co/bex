@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 import { apolloCacheConfig } from "@/common/apollo/cache";
 import { apolloDefaultOptions } from "@/common/apollo/default-options";
 import { useCachedLinkableServices } from "@/features/build-sources/hooks/use-cached-linkable-services";
-import { ServicesDocument } from "@/graphql/definitions";
+import { ServicesDocument, type ServicesQuery } from "@/graphql/definitions";
 
 // w1/247: New Build Source's loading frame reads the services list the route's
 // loader is fetching, from the cache only, and draws the Link Services rows
@@ -23,11 +23,13 @@ vi.mock("@/features/workspaces/context/hooks", () => ({
 }));
 
 /** A row with every field the list selects, as bex-api answers it. */
+type ServiceRow = NonNullable<NonNullable<ServicesQuery["services"]>[number]>;
+
 function service(
   id: string,
   type: string,
-  extra: Record<string, unknown> = {},
-) {
+  extra: Partial<ServiceRow> = {},
+): ServiceRow {
   return {
     __typename: "Service",
     id,
@@ -47,6 +49,7 @@ function service(
     region: "frankfurt",
     phase: "Running",
     replicas: 1,
+    runningInstances: null,
     revision: null,
     plan: "starter",
     idleTTLSeconds: null,

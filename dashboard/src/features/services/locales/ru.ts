@@ -254,6 +254,12 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
+  "services.shellHeaderOffline": {
+    message:
+      "Выполняйте команды внутри сервиса без настройки SSH. Подключение по {link} возможно только к запущенному сервису. Сейчас ваш сервис не запущен.",
+    description:
+      "Shell header for a released service with no ready instance. {link} is SSH documentation.",
+  },
   "services.shellConnecting": {
     message: "Подключение…",
     description:

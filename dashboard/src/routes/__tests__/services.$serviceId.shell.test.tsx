@@ -591,6 +591,92 @@ describe("the Shell before the first release goes live (w1/201)", () => {
 
 // w1/m691: Render's command names the URL's instance, which its Shell writes
 // only while several run. bex's names only an instance the server listed.
+describe("the SSH line for a released service", () => {
+  it.each([
+    ["Failed", null],
+    ["Running", 0],
+  ] as const)(
+    "explains an unavailable %s service",
+    async (phase, runningInstances) => {
+      Object.assign(serverState.service!, {
+        phase,
+        revision: "rev-1",
+        runningInstances,
+      });
+      instances.ids = [];
+      renderPage();
+      const docs = await screen.findByRole("link", { name: "SSH" });
+      expect(commandLine()).toHaveTextContent(
+        "You can only SSH into a running service. Your service is not currently running.",
+      );
+      expect(docs).toHaveAttribute("href", "https://bex.co/docs/platform/ssh");
+      expect(screen.queryByText(/^ssh /)).toBeNull();
+    },
+  );
+
+  it("offers an SSH key first when the caller has none", async () => {
+    Object.assign(serverState.service!, {
+      phase: "Running",
+      revision: "rev-1",
+      runningInstances: 0,
+    });
+    keys.hasKey = false;
+    instances.ids = [];
+    renderPage();
+    const key = await screen.findByRole("link", {
+      name: "add an SSH public key.",
+    });
+    expect(commandLine()).toContainElement(key);
+    expect(
+      within(commandLine()).queryByRole("link", { name: "SSH" }),
+    ).toBeNull();
+  });
+
+  it("keeps the SSH command while a released instance is serving", async () => {
+    Object.assign(serverState.service!, {
+      phase: "Deploying",
+      revision: "rev-1",
+      runningInstances: 1,
+    });
+    renderPage();
+    expect(await screen.findByText("ssh srv-example@ssh.bex.co")).toBeVisible();
+  });
+
+  it("reserves the offline and add-key lines in both the view and its frame", async () => {
+    Object.assign(serverState.service!, {
+      phase: "Running",
+      revision: "rev-1",
+      runningInstances: 0,
+    });
+    instances.ids = [];
+    vi.mocked(useShellGate).mockReturnValue({
+      refresh: refreshShellGate,
+      gate: { kind: "checking" },
+      reason: undefined,
+    });
+    renderPage();
+    await screen.findByRole("heading", { name: "Web Shell" });
+    expect(
+      commandLine().querySelector('[data-shell-line="shown"]'),
+    ).toHaveTextContent(
+      "Run commands inside your service without setting up SSH.",
+    );
+
+    const { container } = render(
+      <ServiceShellSkeleton access={{ eligible: true, offline: true }} />,
+    );
+    const measure = (root: Element) =>
+      Array.from(
+        root.querySelectorAll("div.invisible[aria-hidden]"),
+        (line) => line.textContent,
+      );
+    expect(measure(commandLine())).toEqual(
+      measure(container.querySelector("header")!),
+    );
+    expect(measure(commandLine())).toHaveLength(2);
+  });
+});
+
 describe("the Shell page's ssh command", () => {
   it("names the selected instance of several, and follows the picker", async () => {
     instances.ids = ["srv-example-one", "srv-example-two"];

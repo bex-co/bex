@@ -69,6 +69,25 @@ export function awaitsFirstRelease(
   return service?.revision === "";
 }
 
+/** The released service has failed or its running release has lost every ready instance. */
+export function isReleasedServiceOffline(
+  service:
+    | {
+        revision?: string | null;
+        phase?: string | null;
+        runningInstances?: number | null;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!service?.revision) return false;
+  const phase = service.phase?.toLowerCase();
+  return (
+    phase === "failed" ||
+    (phase === "running" && service.runningInstances === 0)
+  );
+}
+
 /**
  * What a service's Shell page draws (w3/124): the Web Shell and the SSH
  * command when the service has an SSH address, refused while no release of
@@ -78,7 +97,7 @@ export function awaitsFirstRelease(
  * from the service's fields as a cache or the layout's loader holds them.
  */
 export type ShellAccess =
-  | { eligible: true; unreleased?: true }
+  | { eligible: true; unreleased?: true; offline?: true }
   | { eligible: false; upgrade: true }
   | { eligible: false; upgrade: false; remedy: SshRemedy };
 
@@ -97,6 +116,8 @@ export function shellAccess(
         suspended?: string | null;
         sshAddress?: string | null;
         revision?: string | null;
+        phase?: string | null;
+        runningInstances?: number | null;
       }
     | null
     | undefined,
@@ -117,9 +138,11 @@ export function shellAccess(
         plan != null &&
         plan !== "free";
   if (eligible) {
-    return awaitsFirstRelease(service)
-      ? { eligible: true, unreleased: true }
-      : { eligible: true };
+    if (awaitsFirstRelease(service))
+      return { eligible: true, unreleased: true };
+    if (isReleasedServiceOffline(service))
+      return { eligible: true, offline: true };
+    return { eligible: true };
   }
   return {
     eligible: false,

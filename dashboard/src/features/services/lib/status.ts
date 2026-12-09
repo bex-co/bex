@@ -18,14 +18,17 @@ export const SUSPENDED = "suspended";
 
 /**
  * A single service item as it comes off the `services` query (fields
- * nullable). `autoDeploy` and `buildSourceId` are the list's alone (w1/m700):
- * the database admin apps' service read, which mirrors the rest of the list's
- * fields, leaves them out.
+ * nullable). The database admin apps' service read leaves out auto-deploy
+ * settings, build source attribution, and the count of ready instances.
  */
 type ServiceNode = Omit<
   NonNullable<NonNullable<ServicesQuery["services"]>[number]>,
-  "autoDeploy" | "buildSourceId"
-> & { autoDeploy?: boolean | null; buildSourceId?: string | null };
+  "autoDeploy" | "buildSourceId" | "runningInstances"
+> & {
+  autoDeploy?: boolean | null;
+  buildSourceId?: string | null;
+  runningInstances?: number | null;
+};
 /** The single-service node from the detail `server` query — carries schedule/runs. */
 type ServerNode = NonNullable<ServerQuery["server"]>;
 

@@ -253,6 +253,12 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
+  "services.shellHeaderOffline": {
+    message:
+      "SSH를 설정하지 않고 서비스 안에서 명령을 실행할 수 있습니다. 실행 중인 서비스에만 {link}로 연결할 수 있습니다. 현재 서비스가 실행 중이 아닙니다.",
+    description:
+      "Shell header for a released service with no ready instance. {link} is SSH documentation.",
+  },
   "services.shellConnecting": {
     message: "연결하는 중…",
     description:

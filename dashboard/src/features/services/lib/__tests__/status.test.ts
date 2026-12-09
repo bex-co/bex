@@ -36,6 +36,7 @@ function node(overrides: Partial<ServiceNode> = {}): ServiceNode {
     region: null,
     phase: "Running",
     replicas: 1,
+    runningInstances: null,
     revision: "abc123",
     plan: null,
     idleTTLSeconds: 0,
