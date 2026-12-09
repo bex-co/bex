@@ -1,6 +1,6 @@
 # w6 · m870 — A service's Metrics page filters on several status codes, hosts and paths, draws Disk Usage, and reads Render's empty states
 
-**Worker:** worker6 **Goal:** the per-service Metrics page takes Render's multi-value request filters with path suggestions, so a Render Metrics link keeps every filter, draws Disk Usage for a service with a disk, and shows Render's empty states. **Status:** todo (t001–t009 done)
+**Worker:** worker6 **Goal:** the per-service Metrics page takes Render's multi-value request filters with path suggestions, so a Render Metrics link keeps every filter, draws Disk Usage for a service with a disk, and shows Render's empty states. **Status:** blocked (t001–t009 done, shipped in `a9cc281bab` and `800eca5a8b`; t010 checks the Definition of done on production once a pin carries them)
 
 ## Tasks (in order)
 
@@ -29,7 +29,7 @@
 - **t001 was already met:** w34/010 (`ffc0499035`) and w4/401 had made GraphQL keep and OR every `STATUS_CODE`, `HOST` and `PATH` value; the milestone's "refuses several STATUS_CODE values" premise was stale. The backend is unchanged.
 - **"Limit", not "Size":** Render's bundle draws Disk Usage with a "Limit" link to the service's Disks page and then the size (`${sizeGB} GB`); the Definition of done's "Size N GB" paraphrased it. bex reads "Limit 10 GB", the link going to the Disk tab.
 - **Suspended means manually suspended:** Render's predicate is its `User` suspender, so a billing- or crash-loop-suspended service keeps the ordinary empty chart, and a cron job's page has only "No activity to show".
-- **Not built here:** Render's third empty state, "No data captured in the last …", is [w6/259](../259.md).
+- **Not built here:** Render's third empty state, "No data captured in the last …", is [w6/259](../../259.md).
 
 ## Source + Goal linkage
 
@@ -45,8 +45,12 @@
   - Suspended and new services both read "No data in range".
   - Line numbers were read at `51b7f26979` and re-checked at `01848fa2e4`; re-find them with `grep` before editing.
 - **Related:** w6/242 normalizes a slashless metrics path filter in `lokiPathFilter`; keep t002/t003 consistent with it.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); ADR018's Core metrics row.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); ADR018's Core metrics row.
 - **Expected outcome:** a Render Metrics link or habit works unchanged on bex, and a disk's usage is on the page Render puts it.
 - **Why now:** filters silently drop values today, and the suggestions query is already built but unwired.
 - **Not in this milestone:** Render's bundle gates Host and Path filters to Pro and above, while its docs say "Teams"; gating Hobby is a restriction left for the user to decide, not filed. Drag-to-zoom and "Open in logs" are bundle-only and left for a later round.
 - **Render parity included:** GraphQL and the dashboard change.
+
+## Parked 2026-12-09
+
+t001–t009 shipped in `a9cc281bab` (with the test fix `800eca5a8b`). The Definition of done is checked on production as the QA user, on a disposable web service with a disk in bex's `bex-canary` fixture workspace, deleted afterwards, so the milestone waits for a production pin that carries `800eca5a8b`; `/loopx` resumes it then and t010 walks it: `?s=500,502` opens with both picked and GraphQL answers both, Host and Path keep their comma values, Path suggests the service's paths and takes `/api/*`, Reset clears the filters, Disk Usage shows "Limit N GB", a service created under 30 minutes ago reads "No activity to show", and a suspended one "Metrics aren't available for suspended services".
