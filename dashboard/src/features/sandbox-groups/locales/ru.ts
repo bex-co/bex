@@ -217,60 +217,84 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     message: "Не удалось загрузить эту группу песочниц. Попробуйте снова.",
     description: "Error state when loading a single sandbox group fails",
   },
-  "sandboxGroups.credSectionTitle": {
-    message: "Исходящие учетные данные",
-    description: "Card title for the sandbox group credentials panel",
-  },
-  "sandboxGroups.credSectionDescription": {
-    message:
-      "Секреты, подставляемые прокси в подходящие исходящие HTTPS-запросы из песочниц этой группы. Значения доступны только для записи и никогда не отображаются повторно.",
-    description: "Card subtitle for the sandbox group credentials panel",
-  },
-  "sandboxGroups.credAddButton": {
-    message: "Добавить учетные данные",
-    description: "Button to open the create sandbox group credential dialog",
-  },
-  "sandboxGroups.credLoadError": {
-    message: "Не удалось загрузить учетные данные группы. Попробуйте снова.",
-    description: "Error state when fetching sandbox group credentials fails",
-  },
-  "sandboxGroups.credEmptyTitle": {
-    message: "Учетные данные не настроены",
-    description: "Empty state heading when a sandbox group has no credentials",
-  },
-  "sandboxGroups.credEmptyDescriptionAdmin": {
-    message:
-      "Добавьте учетные данные, чтобы подставлять аутентификацию в исходящие запросы без передачи секрета коду песочницы.",
-    description: "Empty state body for admins when no credentials exist",
-  },
-  "sandboxGroups.credEmptyDescriptionReadOnly": {
-    message:
-      "Администратор рабочего пространства может добавить исходящие учетные данные для этой группы.",
-    description: "Empty state body for non-admins when no credentials exist",
-  },
-  "sandboxGroups.credColId": {
-    message: "ID учетных данных",
-    description: "Table column header for credential ID",
-  },
-  "sandboxGroups.credColDomain": {
-    message: "Домен",
-    description: "Table column header for destination domain",
-  },
-  "sandboxGroups.credColInjection": {
-    message: "Подстановка",
-    description: "Table column header for injection method and target",
-  },
-  "sandboxGroups.credColRouting": {
-    message: "Маршрутизация",
-    description: "Table column header for HTTP methods and path filters",
-  },
-  "sandboxGroups.credColEnabled": {
-    message: "Включено",
-    description: "Table column header for enabled toggle or status",
-  },
   "sandboxGroups.credColActions": {
     message: "Действия",
     description: "Table column header for row actions",
+  },
+  "sandboxGroups.credPageDescription": {
+    message:
+      "Добавляйте учётные данные к подходящим исходящим запросам, не раскрывая секреты коду песочницы.",
+    description:
+      "Sentence under the Credentials page's heading (Render's Credential Brokering)",
+  },
+  "sandboxGroups.credRules": {
+    message: "Правила",
+    description: "Heading of the Credentials page's list of traffic rules",
+  },
+  "sandboxGroups.credManageSecrets": {
+    message: "Управление секретами",
+    description: "Button that opens the list of a group's credential secrets",
+  },
+  "sandboxGroups.credAddRule": {
+    message: "Добавить правило",
+    description: "Button that starts a new traffic rule",
+  },
+  "sandboxGroups.credAddCredential": {
+    message: "Добавить учётные данные",
+    description:
+      "Footer button of the Credentials (secrets) dialog that starts a new traffic rule",
+  },
+  "sandboxGroups.credLimitReached": {
+    message: "Эта группа достигла лимита учётных данных: {max}.",
+    description:
+      "Notice when a sandbox group has as many credentials as it may hold",
+  },
+  "sandboxGroups.credSaved": {
+    message: "Учётные данные сохранены.",
+    description: "Status after a traffic rule was saved",
+  },
+  "sandboxGroups.credRestored": {
+    message: "Версия учётных данных восстановлена.",
+    description: "Status after a credential version was restored",
+  },
+  "sandboxGroups.credDeleted": {
+    message: "Учётные данные удалены.",
+    description: "Status after a credential was deleted",
+  },
+  "sandboxGroups.credLoadError": {
+    message: "Не удалось загрузить учётные данные.",
+    description: "Error when a sandbox group's credentials could not be read",
+  },
+  "sandboxGroups.credEmptyTitle": {
+    message: "Правил пока нет",
+    description:
+      "Empty state heading when a sandbox group has no traffic rules",
+  },
+  "sandboxGroups.credEmptyAdmin": {
+    message:
+      "Добавьте правило, чтобы выбрать, какие исходящие запросы получают учётные данные.",
+    description: "Empty state sentence for a caller who can add rules",
+  },
+  "sandboxGroups.credEmptyReadOnly": {
+    message:
+      "Попросите администратора рабочего пространства добавить правило для этой группы песочниц.",
+    description: "Empty state sentence for a caller who cannot add rules",
+  },
+  "sandboxGroups.credNoViewPermission": {
+    message:
+      "У вас нет разрешения на просмотр учётных данных этой группы песочниц.",
+    description:
+      "Shown in place of the rules to a caller who may not read them",
+  },
+  "sandboxGroups.credDisabled": {
+    message: "Отключено",
+    description:
+      "Badge on a rule that is turned off, and its state in the Summary",
+  },
+  "sandboxGroups.credEnabled": {
+    message: "Включено",
+    description:
+      "Checkbox and switch that turn a rule on, and its state in the Summary",
   },
   "sandboxGroups.credAllMethods": {
     message: "Все методы",
@@ -280,115 +304,206 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     message: "Все пути",
     description: "Badge shown when a credential matches all request paths",
   },
-  "sandboxGroups.credStatusEnabled": {
-    message: "Включено",
-    description: "Read-only badge when a credential is enabled",
+  "sandboxGroups.credActionsLabel": {
+    message: "Действия для {id}",
+    description: "Accessible label of a rule's menu",
   },
-  "sandboxGroups.credStatusDisabled": {
-    message: "Отключено",
-    description: "Read-only badge when a credential is disabled",
+  "sandboxGroups.credMenuHistory": {
+    message: "История версий",
+    description: "Rule menu item that opens its version history",
   },
-  "sandboxGroups.credToggleEnabledLabel": {
-    message: "Переключить состояние {id}",
-    description: "Accessible label for the enabled switch on a credential row",
+  "sandboxGroups.credMenuEdit": {
+    message: "Изменить учётные данные",
+    description: "Rule menu item that opens Edit",
   },
-  "sandboxGroups.credVersionsActionLabel": {
-    message: "Показать версии {id}",
-    description: "Accessible label for the version history icon button",
+  "sandboxGroups.credMenuDelete": {
+    message: "Удалить учётные данные",
+    description:
+      "Rule menu item, and the confirm button, that delete a credential",
   },
-  "sandboxGroups.credEditActionLabel": {
-    message: "Редактировать учетные данные {id}",
-    description: "Accessible label for the edit credential icon button",
+  "sandboxGroups.credSecretsTitle": {
+    message: "Учётные данные",
+    description: "Title of the dialog that lists a group's credential secrets",
   },
-  "sandboxGroups.credDeleteActionLabel": {
-    message: "Удалить учетные данные {id}",
-    description: "Accessible label for the delete credential icon button",
+  "sandboxGroups.credSecretsDescription": {
+    message: "Управляйте секретами, которые добавляются к подходящим запросам.",
+    description: "Sentence under the Credentials (secrets) dialog's title",
   },
-  "sandboxGroups.credVersionsButton": {
-    message: "Версии",
-    description: "Mobile button label to open credential version history",
+  "sandboxGroups.credSecretsEmpty": {
+    message: "Учётных данных пока нет.",
+    description: "Credentials (secrets) dialog with no credentials",
   },
-  "sandboxGroups.credEditButton": {
-    message: "Изменить",
-    description: "Mobile button label to edit a credential",
-  },
-  "sandboxGroups.credDeleteButton": {
-    message: "Удалить",
-    description: "Button label to delete a credential",
-  },
-  "sandboxGroups.credCreateTitle": {
-    message: "Добавить учетные данные",
-    description: "Dialog title when creating a sandbox group credential",
-  },
-  "sandboxGroups.credCreateDescription": {
+  "sandboxGroups.credSecretsLoadError": {
     message:
-      "Настройте исходящие учетные данные только для записи для этой группы песочниц.",
-    description: "Dialog description when creating a sandbox group credential",
+      "Не удалось загрузить учётные данные. Закройте это окно и повторите попытку.",
+    description: "Credentials (secrets) dialog when the list could not be read",
+  },
+  "sandboxGroups.credSecretHidden": {
+    message: "Значение секрета скрыто",
+    description:
+      "Accessible name of a masked secret, and its note in the Summary",
+  },
+  "sandboxGroups.credDeleteTitle": {
+    message: "Удалить учётные данные?",
+    description: "Title of the confirmation that deletes a credential",
+  },
+  "sandboxGroups.credDeleteBody": {
+    message:
+      "Подходящие запросы больше не будут получать эти учётные данные. Сохранённые версии также будут удалены.",
+    description: "Body of the confirmation that deletes a credential",
+  },
+  "sandboxGroups.credDeleteError": {
+    message: "Не удалось удалить учётные данные. Повторите попытку.",
+    description: "Fallback when deleting a credential fails",
+  },
+  "sandboxGroups.credNewRuleTitle": {
+    message: "Новое правило трафика",
+    description: "Title of the dialog that creates a traffic rule",
   },
   "sandboxGroups.credEditTitle": {
     message: "Редактировать {id}",
     description: "Dialog title when editing a sandbox group credential",
   },
-  "sandboxGroups.credEditDescriptionAdmin": {
-    message:
-      "Обновите маршрутизацию, подстановку, домен или замените секрет. Оставьте секрет пустым, чтобы сохранить текущее значение.",
-    description: "Dialog description when an admin edits a credential",
+  "sandboxGroups.credStepProviderHelp": {
+    message: "Какой это тип учётных данных?",
+    description: "First step of New Traffic Rule: choosing a provider",
   },
-  "sandboxGroups.credEditDescriptionDeveloper": {
+  "sandboxGroups.credPresetCustom": {
+    message: "Другое",
+    description: "The provider choice for any other API",
+  },
+  "sandboxGroups.credStepBasics": {
+    message: "Основное",
+    description: "Step and Summary section: the credential's id and secret",
+  },
+  "sandboxGroups.credStepBasicsHelp": {
+    message: "Назовите учётные данные и добавьте значение секрета.",
+    description: "Sentence under the Basics step's heading",
+  },
+  "sandboxGroups.credStepMatching": {
+    message: "Сопоставление трафика",
+    description: "Step and Summary section: which requests the rule matches",
+  },
+  "sandboxGroups.credStepMatchingHelp": {
+    message: "Выберите запросы, которые должны получать учётные данные.",
+    description: "Sentence under the Traffic Matching step's heading",
+  },
+  "sandboxGroups.credStepInjection": {
+    message: "Подстановка учётных данных",
+    description:
+      "Step and Summary section: how the secret is added to a request",
+  },
+  "sandboxGroups.credStepInjectionHelp": {
     message:
-      "Обновите подстановку, методы, пути или статус. Изменение домена или секрета доступно только администраторам.",
-    description: "Dialog description when a developer edits a credential",
+      "Выберите значения, которые будут добавлены к подходящим запросам.",
+    description: "Sentence under the Credential Injection step's heading",
+  },
+  "sandboxGroups.credStepReview": {
+    message: "Сводка",
+    description: "Last step of New Traffic Rule",
+  },
+  "sandboxGroups.credStepReviewHelp": {
+    message: "Проверьте и создайте правило сопоставления трафика.",
+    description: "Sentence under the Summary step's heading",
+  },
+  "sandboxGroups.credSetUpProvider": {
+    message: "Настройка {provider}",
+    description: "Basics step heading after choosing a provider preset",
+  },
+  "sandboxGroups.credSetUpCustom": {
+    message: "Настройка учётных данных",
+    description: "Basics step heading after choosing Custom",
   },
   "sandboxGroups.credFieldId": {
     message: "ID учетных данных",
     description: "Form label for credential ID",
   },
-  "sandboxGroups.credFieldIdHelp": {
+  "sandboxGroups.credRequired": {
+    message: "Обязательно",
+    description: "Error under a required field left empty",
+  },
+  "sandboxGroups.credIdInvalid": {
     message:
-      "С учетом регистра: буквы, цифры, ., _, ~ или -. Нельзя начинать с `rnd-`.",
-    description: "Help text for credential ID format",
+      "Используйте символы, допустимые в URL; ID не может начинаться с rnd-.",
+    description: "Error under an invalid credential id",
   },
-  "sandboxGroups.credFieldDomain": {
-    message: "Целевой домен",
-    description: "Form label for destination hostname",
+  "sandboxGroups.credReplaceSecret": {
+    message: "Заменить значение секрета",
+    description: "Checkbox in Edit that reveals a new secret value",
   },
-  "sandboxGroups.credAdminOnlyDomainSecret": {
+  "sandboxGroups.credFieldSecret": {
+    message: "Значение секрета",
+    description: "Label of the write-only secret value",
+  },
+  "sandboxGroups.credSecretHelp": {
+    message: "Значения доступны только для записи и не могут быть получены.",
+    description: "Help under the secret value",
+  },
+  "sandboxGroups.credSecretInvalid": {
+    message: "Не более 5 КиБ, без переносов строк и нулевых символов.",
+    description:
+      "Error under a secret value that is too long or has line breaks",
+  },
+  "sandboxGroups.credHostName": {
+    message: "Имя хоста",
+    description: "Label of the host a rule matches",
+  },
+  "sandboxGroups.credHostHelp": {
     message:
-      "Только администраторы рабочего пространства могут изменять домен или секрет.",
-    description: "Helper text shown to developers on read-only domain field",
+      "Точное публичное имя хоста без схемы, порта и подстановочных знаков.",
+    description: "Help under the host name",
   },
-  "sandboxGroups.credFieldValue": {
-    message: "Секретное значение",
-    description: "Form label for secret value on create",
+  "sandboxGroups.credHostReadOnlyHelp": {
+    message: "Для изменения домена нужно разрешение на управление секретами.",
+    description:
+      "Help under the read-only host name for a caller who cannot change it",
   },
-  "sandboxGroups.credFieldValuePlaceholder": {
-    message: "Вставьте секретное значение",
-    description: "Placeholder for secret value input on create",
+  "sandboxGroups.credHostInvalid": {
+    message: "Введите имя хоста без схемы, порта и подстановочных знаков.",
+    description: "Error under an invalid host name",
   },
-  "sandboxGroups.credFieldReplacementValue": {
-    message: "Новое секретное значение (необязательно)",
-    description: "Form label for rotating secret value on edit",
+  "sandboxGroups.credAdditionalConditions": {
+    message: "Дополнительные условия",
+    description: "Heading over the methods and paths a rule matches",
   },
-  "sandboxGroups.credFieldReplacementValuePlaceholder": {
-    message: "Оставьте пустым, чтобы сохранить текущий секрет",
-    description: "Placeholder for optional secret rotation input on edit",
+  "sandboxGroups.credMethodsLegend": {
+    message: "Методы HTTP",
+    description: "Legend of the HTTP method checkboxes",
   },
-  "sandboxGroups.credFieldValueWriteOnlyHelp": {
+  "sandboxGroups.credMethodsHelp": {
     message:
-      "Только запись (до 5 КиБ). После сохранения значение больше не показывается.",
-    description: "Help text explaining write-only secret handling",
+      "Выберите, какие методы запросов могут использовать эти учётные данные.",
+    description: "Help under the HTTP methods legend",
   },
-  "sandboxGroups.credFieldInjectionType": {
+  "sandboxGroups.credPaths": {
+    message: "Пути",
+    description: "Label of the paths a rule matches",
+  },
+  "sandboxGroups.credPathsHelp": {
+    message:
+      "Один точный абсолютный путь на строку. Оставьте пустым, чтобы разрешить все пути.",
+    description: "Help under the paths",
+  },
+  "sandboxGroups.credPathsInvalid": {
+    message:
+      "Используйте точные пути, начинающиеся с /, без шаблонов и строк запроса.",
+    description: "Error under paths that are not exact absolute paths",
+  },
+  "sandboxGroups.credValues": {
+    message: "Значения",
+    description: "Heading over the injection type, name and template",
+  },
+  "sandboxGroups.credInjectionType": {
     message: "Тип подстановки",
-    description: "Form label for injection type select",
+    description: "Label of the injection type select",
   },
   "sandboxGroups.credInjectionHeader": {
-    message: "Заголовок HTTP",
-    description: "Injection type option for HTTP header",
+    message: "Заголовок",
+    description: "Injection type: an HTTP header",
   },
   "sandboxGroups.credInjectionBasic": {
-    message: "Базовая аутентификация",
-    description: "Injection type option for HTTP Basic authentication",
+    message: "Basic-аутентификация",
+    description: "Injection type: HTTP Basic authentication",
   },
   "sandboxGroups.credInjectionCookie": {
     message: "Куки HTTP",
@@ -396,91 +511,185 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credInjectionQuery": {
     message: "Параметр запроса",
-    description: "Injection type option for URL query parameter",
+    description: "Injection type: a URL query parameter",
   },
-  "sandboxGroups.credFieldInjectionName": {
-    message: "Имя параметра",
-    description: "Form label for header, cookie, or query parameter name",
+  "sandboxGroups.credHeaderName": {
+    message: "Имя заголовка",
+    description: "Label of the header a Header injection sets",
   },
-  "sandboxGroups.credBasicHelp": {
+  "sandboxGroups.credCookieName": {
+    message: "Имя cookie",
+    description: "Label of the cookie a Cookie injection sets",
+  },
+  "sandboxGroups.credQueryName": {
+    message: "Имя параметра запроса",
+    description: "Label of the parameter a Query parameter injection sets",
+  },
+  "sandboxGroups.credAdvanced": {
+    message: "Дополнительно",
+    description: "Collapsible section holding the value template",
+  },
+  "sandboxGroups.credTemplate": {
+    message: "Шаблон значения",
+    description: "Label of the value template (and its row in version history)",
+  },
+  "sandboxGroups.credTemplateHelp": {
+    message: "Используйте {token} для значения. Например, Bearer {token}.",
+    description:
+      "Help under the value template; {token} is the secret placeholder",
+  },
+  "sandboxGroups.credTemplateInvalid": {
+    message: "Используйте {token} не более пяти раз и без других подстановок.",
+    description:
+      "Error under an invalid value template; {token} is the secret placeholder",
+  },
+  "sandboxGroups.credCurrentSecret": {
+    message: "Текущее значение секрета",
+    description: "Note in Edit that the stored secret stays",
+  },
+  "sandboxGroups.credEditBasics": {
+    message: "Изменить основное",
+    description: "Summary button that returns to Basics",
+  },
+  "sandboxGroups.credEditMatching": {
+    message: "Изменить сопоставление",
+    description: "Summary button that returns to Traffic Matching",
+  },
+  "sandboxGroups.credEditInjection": {
+    message: "Изменить подстановку",
+    description: "Summary button that returns to Credential Injection",
+  },
+  "sandboxGroups.credBack": {
+    message: "Назад",
+    description: "Button that returns to the previous step",
+  },
+  "sandboxGroups.credContinue": {
+    message: "Продолжить",
+    description: "Button that checks a step and opens the next",
+  },
+  "sandboxGroups.credCreateRule": {
+    message: "Создать правило",
+    description: "Button on Summary that creates the rule",
+  },
+  "sandboxGroups.credSave": {
+    message: "Сохранить",
+    description: "Button that saves an edited credential",
+  },
+  "sandboxGroups.credSaveError": {
     message:
-      "Автоматически использует заголовок `Authorization`. Укажите `username:password`.",
-    description: "Helper text shown when basic auth injection is selected",
+      "Не удалось сохранить учётные данные. Проверьте настройки и свои разрешения и повторите попытку.",
+    description: "Fallback when saving a credential fails",
   },
-  "sandboxGroups.credFieldTemplate": {
-    message: "Шаблон значения (необязательно)",
-    description: "Form label for optional value template",
+  "sandboxGroups.credDiscardTitle": {
+    message: "Отменить несохранённые изменения?",
+    description: "Title asking before a dirty credential dialog closes",
   },
-  "sandboxGroups.credFieldTemplateHelp": {
-    message: "По умолчанию {token}. Включите от 1 до 5 вхождений {token}.",
-    description: "Help text for injection template placeholder syntax",
+  "sandboxGroups.credDiscardBody": {
+    message: "Изменения этих учётных данных не сохранены.",
+    description: "Body asking before a dirty credential dialog closes",
   },
-  "sandboxGroups.credFieldMethods": {
-    message: "Методы HTTP",
-    description: "Form label for allowed HTTP methods multi-select",
+  "sandboxGroups.credKeepEditing": {
+    message: "Продолжить редактирование",
+    description: "Button that returns to the credential dialog",
   },
-  "sandboxGroups.credFieldMethodsHelp": {
+  "sandboxGroups.credDiscard": {
+    message: "Отменить",
+    description: "Button that closes the credential dialog without saving",
+  },
+  "sandboxGroups.credUnsavedLabel": {
+    message: "учётных данных",
+    description:
+      "What the page's unsaved-changes warning names while a credential dialog has changes",
+  },
+  "sandboxGroups.credUpdatedOn": {
+    message: "Обновлено {date}",
+    description:
+      "Date the edited credential last changed, in Edit's side panel",
+  },
+  "sandboxGroups.credNoVersion": {
+    message: "Нет доступной версии",
+    description: "Edit's side panel when the credential has no version",
+  },
+  "sandboxGroups.credSettingsNav": {
+    message: "Настройки учётных данных",
+    description: "Accessible name of Edit's step navigation",
+  },
+  "sandboxGroups.credHistoryLabel": {
+    message: "История {id}",
+    description: "Accessible name of a credential's version history",
+  },
+  "sandboxGroups.credHistoryDescription": {
     message:
-      "Оставьте все невыбранными, чтобы подходить для любого метода HTTP.",
-    description: "Help text for HTTP methods selection",
+      "Настройки и история версий учётных данных. Значения секретов никогда не отображаются.",
+    description: "Sentence under the version history's title",
   },
-  "sandboxGroups.credFieldPaths": {
-    message: "Шаблоны путей (по одному на строку)",
-    description: "Form label for path patterns textarea",
+  "sandboxGroups.credDomain": {
+    message: "Домен",
+    description: "Version history row: the host a credential matches",
   },
-  "sandboxGroups.credFieldPathsHelp": {
+  "sandboxGroups.credRequestRules": {
+    message: "Правила запросов",
+    description:
+      "Version history row: the methods and paths a credential matches",
+  },
+  "sandboxGroups.credInjection": {
+    message: "Подстановка",
+    description: "Version history row: how a credential is injected",
+  },
+  "sandboxGroups.credHistoryError": {
+    message: "Не удалось загрузить историю версий.",
+    description: "Version history when its versions could not be read",
+  },
+  "sandboxGroups.credVersionsHeading": {
+    message: "Версии",
+    description: "Heading of a credential's retained versions",
+  },
+  "sandboxGroups.credVersionsHelp": {
     message:
-      "Абсолютные пути с /. Поддерживаются * и ** на целый сегмент. Оставьте пустым для всех путей.",
-    description: "Help text for path pattern syntax",
+      "При восстановлении создаётся новая ревизия с настройками и значением секрета выбранной версии.",
+    description: "Sentence under the Versions heading",
   },
-  "sandboxGroups.credFieldEnabled": {
-    message: "Включено",
-    description: "Form label for credential enabled switch",
+  "sandboxGroups.credNoVersions": {
+    message: "Нет сохранённых версий.",
+    description: "Version history with no retained versions",
   },
-  "sandboxGroups.credFieldEnabledHelp": {
+  "sandboxGroups.credVersion": {
+    message: "Версия {version}",
+    description: "A retained version",
+  },
+  "sandboxGroups.credVersionCurrent": {
+    message: "Версия {version} (текущая)",
+    description: "The version a credential is on",
+  },
+  "sandboxGroups.credRestoreVersion": {
+    message: "Восстановить версию {version}",
+    description: "Button that restores a version",
+  },
+  "sandboxGroups.credFingerprint": {
+    message: "Отпечаток: {fingerprint}",
+    description: "A version's fingerprint",
+  },
+  "sandboxGroups.credRestoredFrom": {
+    message: "Восстановлено из версии {version}",
+    description: "The version a restored version was copied from",
+  },
+  "sandboxGroups.credRestoreTitle": {
+    message: "Восстановить версию {version}?",
+    description: "Title of the confirmation that restores a version",
+  },
+  "sandboxGroups.credRestoreBody": {
     message:
-      "Отключенные учетные данные сохраняются в группе, но не подставляются.",
-    description: "Help text for credential enabled switch",
+      "Текущие настройки и секрет {id} будут заменены. Подходящие запросы будут использовать восстановленные учётные данные.",
+    description: "Body of the confirmation that restores a version",
   },
-  "sandboxGroups.credCreateSubmit": {
-    message: "Создать учетные данные",
-    description: "Submit button label for creating a credential",
-  },
-  "sandboxGroups.credEditSubmit": {
-    message: "Сохранить изменения",
-    description: "Submit button label for editing a credential",
-  },
-  "sandboxGroups.credCreatedToast": {
-    message: "Учетные данные {id} созданы.",
-    description: "Success toast after creating a credential",
-  },
-  "sandboxGroups.credUpdatedToast": {
-    message: "Учетные данные {id} обновлены.",
-    description: "Success toast after updating a credential",
-  },
-  "sandboxGroups.credDeletedToast": {
-    message: "Учетные данные {id} удалены.",
-    description: "Success toast after deleting a credential",
-  },
-  "sandboxGroups.credRestoredToast": {
-    message: "{id} восстановлено из версии v{version}.",
-    description: "Success toast after restoring a credential version",
-  },
-  "sandboxGroups.credCreateError": {
-    message: "Не удалось создать учетные данные. Проверьте введенные значения.",
-    description: "Fallback error when creating a credential fails",
-  },
-  "sandboxGroups.credUpdateError": {
-    message: "Не удалось обновить учетные данные. Попробуйте снова.",
-    description: "Fallback error when updating a credential fails",
-  },
-  "sandboxGroups.credDeleteError": {
-    message: "Не удалось удалить учетные данные. Попробуйте снова.",
-    description: "Fallback error when deleting a credential fails",
+  "sandboxGroups.credRestoreConfirm": {
+    message: "Восстановить версию",
+    description: "Button that confirms a restore",
   },
   "sandboxGroups.credRestoreError": {
-    message: "Не удалось восстановить версию учетных данных. Попробуйте снова.",
-    description: "Fallback error when restoring a credential version fails",
+    message:
+      "Не удалось восстановить эту версию. Возможно, она больше не хранится. Закройте и снова откройте историю версий, чтобы обновить её.",
+    description: "Fallback when restoring a version fails",
   },
   "sandboxGroups.credErrorExists": {
     message: "В этой группе уже существуют учетные данные с ID «{id}».",
@@ -500,144 +709,6 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credErrorVersionNotFound": {
     message: "Эта версия учетных данных больше не хранится.",
     description: "Error when restoring an evicted or unknown version",
-  },
-  "sandboxGroups.credVersionsTitle": {
-    message: "История версий · {id}",
-    description: "Dialog title for credential version history",
-  },
-  "sandboxGroups.credVersionsDescription": {
-    message:
-      "Хранит текущую конфигурацию и до 3 последних различных предыдущих конфигураций.",
-    description: "Dialog subtitle explaining version retention policy",
-  },
-  "sandboxGroups.credVersionsError": {
-    message: "Не удалось загрузить историю версий. Попробуйте снова.",
-    description: "Error state when loading credential versions fails",
-  },
-  "sandboxGroups.credVersionsEmpty": {
-    message: "Сохраненных версий не найдено.",
-    description: "Empty state for credential versions dialog",
-  },
-  "sandboxGroups.credVersionCurrent": {
-    message: "Текущая",
-    description: "Badge marking the active credential version",
-  },
-  "sandboxGroups.credVersionRestoredFrom": {
-    message: "Восстановлено из v{version}",
-    description: "Badge showing which prior version was restored",
-  },
-  "sandboxGroups.credFingerprintLabel": {
-    message: "Отпечаток",
-    description: "Label before the truncated SHA-256 fingerprint",
-  },
-  "sandboxGroups.credUpdatedBy": {
-    message: "автор: {actor}",
-    description: "Actor attribution on a credential version row",
-  },
-  "sandboxGroups.credRestoreAction": {
-    message: "Восстановить",
-    description: "Button label to restore a prior credential version",
-  },
-  "sandboxGroups.credRestoreConfirmTitle": {
-    message: "Восстановить {id} до v{version}?",
-    description:
-      "Confirmation dialog title when restoring a credential version",
-  },
-  "sandboxGroups.credRestoreConfirmDescription": {
-    message:
-      "Будет создана новая текущая версия {id} с конфигурацией и секретом версии v{version}.",
-    description: "Confirmation dialog body when restoring a credential version",
-  },
-  "sandboxGroups.credDeleteConfirmTitle": {
-    message: "Удалить учетные данные {id}?",
-    description: "Confirmation dialog title when deleting a credential",
-  },
-  "sandboxGroups.credDeleteConfirmDescription": {
-    message:
-      "Удаление {id} навсегда сотрет сохраненный секрет и все сохраненные версии.",
-    description: "Confirmation dialog body when deleting a credential",
-  },
-  "sandboxGroups.credValIdRequired": {
-    message: "Укажите ID учетных данных.",
-    description: "Validation error when credential ID is empty",
-  },
-  "sandboxGroups.credValIdInvalid": {
-    message:
-      "Допустимы только буквы, цифры, точки, подчеркивания, тильды и дефисы.",
-    description:
-      "Validation error when credential ID has disallowed characters",
-  },
-  "sandboxGroups.credValIdReserved": {
-    message: "Значения «.», «..» и ID, начинающиеся с `rnd-`, зарезервированы.",
-    description: "Validation error when credential ID is reserved",
-  },
-  "sandboxGroups.credValDomainRequired": {
-    message: "Укажите целевой домен.",
-    description: "Validation error when domain is empty",
-  },
-  "sandboxGroups.credValDomainInvalid": {
-    message:
-      "Укажите корректное публичное DNS-имя без шаблонов, портов и путей.",
-    description: "Validation error when domain format is invalid",
-  },
-  "sandboxGroups.credValDomainPrivate": {
-    message: "Локальные, приватные и кластерные имена хостов не допускаются.",
-    description: "Validation error when domain is private or cluster-local",
-  },
-  "sandboxGroups.credValValueRequired": {
-    message: "Укажите секретное значение.",
-    description: "Validation error when secret value is empty on create",
-  },
-  "sandboxGroups.credValValueTooLong": {
-    message: "Размер секрета не должен превышать {maxBytes} байт.",
-    description: "Validation error when secret value exceeds 5 KiB",
-  },
-  "sandboxGroups.credValValueNul": {
-    message: "Секретное значение не может содержать байты NUL.",
-    description: "Validation error when secret value contains a NUL byte",
-  },
-  "sandboxGroups.credValInjectionNameRequired": {
-    message: "Для этого типа подстановки требуется имя параметра.",
-    description: "Validation error when header/cookie/query name is missing",
-  },
-  "sandboxGroups.credValInjectionNameForbidden": {
-    message: "Для базовой аутентификации имя параметра указывать нельзя.",
-    description: "Validation error when basic injection specifies a name",
-  },
-  "sandboxGroups.credValInjectionHeaderForbidden": {
-    message: "Заголовки маршрутизации и соединения нельзя подставлять.",
-    description: "Validation error when a forbidden HTTP header is chosen",
-  },
-  "sandboxGroups.credValInjectionNameInvalid": {
-    message: "Укажите корректное имя параметра.",
-    description: "Validation error when target name has invalid characters",
-  },
-  "sandboxGroups.credValInjectionTemplateCount": {
-    message: "Шаблон должен содержать от 1 до {max} вхождений {token}.",
-    description:
-      "Validation error when template placeholder count is out of range",
-  },
-  "sandboxGroups.credValInjectionBasicFormat": {
-    message:
-      "Итоговое значение базовой аутентификации должно иметь формат `username:password`.",
-    description:
-      "Validation error when basic auth rendered value lacks username:password",
-  },
-  "sandboxGroups.credValInjectionHeaderControl": {
-    message:
-      "Значение заголовка не может содержать переносы строк или байты NUL.",
-    description: "Validation error when header value contains CR/LF/NUL",
-  },
-  "sandboxGroups.credValInjectionCookieInvalid": {
-    message:
-      "Значение куки не может содержать точки с запятой или переносы строк.",
-    description:
-      "Validation error when cookie value contains semicolons or CR/LF",
-  },
-  "sandboxGroups.credValPathsInvalid": {
-    message:
-      "Каждый путь должен начинаться с /, не содержать ? или # и использовать * или ** для целого сегмента.",
-    description: "Validation error when a path pattern is invalid",
   },
 };
 

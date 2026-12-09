@@ -196,61 +196,82 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     message: "이 샌드박스 그룹을 불러올 수 없습니다. 다시 시도해 주세요.",
     description: "Error state when loading a single sandbox group fails",
   },
-  "sandboxGroups.credSectionTitle": {
-    message: "아웃바운드 자격 증명",
-    description: "Card title for the sandbox group credentials panel",
-  },
-  "sandboxGroups.credSectionDescription": {
-    message:
-      "이 그룹의 샌드박스에서 일치하는 아웃바운드 HTTPS 요청에 주입되는 브로커 비밀 값입니다. 저장된 비밀 값은 쓰기 전용이며 다시 표시되지 않습니다.",
-    description: "Card subtitle for the sandbox group credentials panel",
-  },
-  "sandboxGroups.credAddButton": {
-    message: "자격 증명 추가",
-    description: "Button to open the create sandbox group credential dialog",
-  },
-  "sandboxGroups.credLoadError": {
-    message:
-      "샌드박스 그룹 자격 증명을 불러올 수 없습니다. 다시 시도해 주세요.",
-    description: "Error state when fetching sandbox group credentials fails",
-  },
-  "sandboxGroups.credEmptyTitle": {
-    message: "구성된 자격 증명이 없습니다",
-    description: "Empty state heading when a sandbox group has no credentials",
-  },
-  "sandboxGroups.credEmptyDescriptionAdmin": {
-    message:
-      "자격 증명을 추가하면 샌드박스 코드에 비밀을 노출하지 않고 아웃바운드 요청에 인증을 주입할 수 있습니다.",
-    description: "Empty state body for admins when no credentials exist",
-  },
-  "sandboxGroups.credEmptyDescriptionReadOnly": {
-    message:
-      "워크스페이스 관리자가 이 그룹의 아웃바운드 자격 증명을 추가할 수 있습니다.",
-    description: "Empty state body for non-admins when no credentials exist",
-  },
-  "sandboxGroups.credColId": {
-    message: "자격 증명 ID",
-    description: "Table column header for credential ID",
-  },
-  "sandboxGroups.credColDomain": {
-    message: "도메인",
-    description: "Table column header for destination domain",
-  },
-  "sandboxGroups.credColInjection": {
-    message: "주입 방식",
-    description: "Table column header for injection method and target",
-  },
-  "sandboxGroups.credColRouting": {
-    message: "라우팅",
-    description: "Table column header for HTTP methods and path filters",
-  },
-  "sandboxGroups.credColEnabled": {
-    message: "활성화",
-    description: "Table column header for enabled toggle or status",
-  },
   "sandboxGroups.credColActions": {
     message: "작업",
     description: "Table column header for row actions",
+  },
+  "sandboxGroups.credPageDescription": {
+    message:
+      "샌드박스 코드에 시크릿을 노출하지 않고 일치하는 아웃바운드 요청에 자격 증명을 추가합니다.",
+    description:
+      "Sentence under the Credentials page's heading (Render's Credential Brokering)",
+  },
+  "sandboxGroups.credRules": {
+    message: "규칙",
+    description: "Heading of the Credentials page's list of traffic rules",
+  },
+  "sandboxGroups.credManageSecrets": {
+    message: "시크릿 관리",
+    description: "Button that opens the list of a group's credential secrets",
+  },
+  "sandboxGroups.credAddRule": {
+    message: "규칙 추가",
+    description: "Button that starts a new traffic rule",
+  },
+  "sandboxGroups.credAddCredential": {
+    message: "자격 증명 추가",
+    description:
+      "Footer button of the Credentials (secrets) dialog that starts a new traffic rule",
+  },
+  "sandboxGroups.credLimitReached": {
+    message: "이 그룹은 자격 증명 한도({max}개)에 도달했습니다.",
+    description:
+      "Notice when a sandbox group has as many credentials as it may hold",
+  },
+  "sandboxGroups.credSaved": {
+    message: "자격 증명을 저장했습니다.",
+    description: "Status after a traffic rule was saved",
+  },
+  "sandboxGroups.credRestored": {
+    message: "자격 증명 버전을 복원했습니다.",
+    description: "Status after a credential version was restored",
+  },
+  "sandboxGroups.credDeleted": {
+    message: "자격 증명을 삭제했습니다.",
+    description: "Status after a credential was deleted",
+  },
+  "sandboxGroups.credLoadError": {
+    message: "자격 증명을 불러올 수 없습니다.",
+    description: "Error when a sandbox group's credentials could not be read",
+  },
+  "sandboxGroups.credEmptyTitle": {
+    message: "아직 규칙이 없습니다",
+    description:
+      "Empty state heading when a sandbox group has no traffic rules",
+  },
+  "sandboxGroups.credEmptyAdmin": {
+    message: "규칙을 추가하여 자격 증명을 받을 아웃바운드 요청을 선택하세요.",
+    description: "Empty state sentence for a caller who can add rules",
+  },
+  "sandboxGroups.credEmptyReadOnly": {
+    message:
+      "워크스페이스 관리자에게 이 샌드박스 그룹의 규칙을 추가해 달라고 요청하세요.",
+    description: "Empty state sentence for a caller who cannot add rules",
+  },
+  "sandboxGroups.credNoViewPermission": {
+    message: "이 샌드박스 그룹의 자격 증명을 볼 권한이 없습니다.",
+    description:
+      "Shown in place of the rules to a caller who may not read them",
+  },
+  "sandboxGroups.credDisabled": {
+    message: "비활성화됨",
+    description:
+      "Badge on a rule that is turned off, and its state in the Summary",
+  },
+  "sandboxGroups.credEnabled": {
+    message: "활성화됨",
+    description:
+      "Checkbox and switch that turn a rule on, and its state in the Summary",
   },
   "sandboxGroups.credAllMethods": {
     message: "모든 메서드",
@@ -260,112 +281,200 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     message: "모든 경로",
     description: "Badge shown when a credential matches all request paths",
   },
-  "sandboxGroups.credStatusEnabled": {
-    message: "활성화됨",
-    description: "Read-only badge when a credential is enabled",
+  "sandboxGroups.credActionsLabel": {
+    message: "{id} 작업",
+    description: "Accessible label of a rule's menu",
   },
-  "sandboxGroups.credStatusDisabled": {
-    message: "비활성화됨",
-    description: "Read-only badge when a credential is disabled",
+  "sandboxGroups.credMenuHistory": {
+    message: "버전 기록",
+    description: "Rule menu item that opens its version history",
   },
-  "sandboxGroups.credToggleEnabledLabel": {
-    message: "{id} 활성화 상태 전환",
-    description: "Accessible label for the enabled switch on a credential row",
+  "sandboxGroups.credMenuEdit": {
+    message: "자격 증명 편집",
+    description: "Rule menu item that opens Edit",
   },
-  "sandboxGroups.credVersionsActionLabel": {
-    message: "{id} 버전 기록 보기",
-    description: "Accessible label for the version history icon button",
+  "sandboxGroups.credMenuDelete": {
+    message: "자격 증명 삭제",
+    description:
+      "Rule menu item, and the confirm button, that delete a credential",
   },
-  "sandboxGroups.credEditActionLabel": {
-    message: "자격 증명 {id} 편집",
-    description: "Accessible label for the edit credential icon button",
+  "sandboxGroups.credSecretsTitle": {
+    message: "자격 증명",
+    description: "Title of the dialog that lists a group's credential secrets",
   },
-  "sandboxGroups.credDeleteActionLabel": {
-    message: "자격 증명 {id} 삭제",
-    description: "Accessible label for the delete credential icon button",
+  "sandboxGroups.credSecretsDescription": {
+    message: "일치하는 요청에 추가되는 시크릿을 관리합니다.",
+    description: "Sentence under the Credentials (secrets) dialog's title",
   },
-  "sandboxGroups.credVersionsButton": {
-    message: "버전",
-    description: "Mobile button label to open credential version history",
+  "sandboxGroups.credSecretsEmpty": {
+    message: "아직 자격 증명이 없습니다.",
+    description: "Credentials (secrets) dialog with no credentials",
   },
-  "sandboxGroups.credEditButton": {
-    message: "편집",
-    description: "Mobile button label to edit a credential",
+  "sandboxGroups.credSecretsLoadError": {
+    message: "자격 증명을 불러올 수 없습니다. 이 창을 닫고 다시 시도하세요.",
+    description: "Credentials (secrets) dialog when the list could not be read",
   },
-  "sandboxGroups.credDeleteButton": {
-    message: "삭제",
-    description: "Button label to delete a credential",
+  "sandboxGroups.credSecretHidden": {
+    message: "시크릿 값 숨김",
+    description:
+      "Accessible name of a masked secret, and its note in the Summary",
   },
-  "sandboxGroups.credCreateTitle": {
-    message: "자격 증명 추가",
-    description: "Dialog title when creating a sandbox group credential",
+  "sandboxGroups.credDeleteTitle": {
+    message: "자격 증명을 삭제할까요?",
+    description: "Title of the confirmation that deletes a credential",
   },
-  "sandboxGroups.credCreateDescription": {
-    message: "이 샌드박스 그룹에 쓰기 전용 아웃바운드 자격 증명을 구성하세요.",
-    description: "Dialog description when creating a sandbox group credential",
+  "sandboxGroups.credDeleteBody": {
+    message:
+      "일치하는 요청은 더 이상 이 자격 증명을 받지 않습니다. 보존된 버전도 삭제됩니다.",
+    description: "Body of the confirmation that deletes a credential",
+  },
+  "sandboxGroups.credDeleteError": {
+    message: "자격 증명을 삭제할 수 없습니다. 다시 시도하세요.",
+    description: "Fallback when deleting a credential fails",
+  },
+  "sandboxGroups.credNewRuleTitle": {
+    message: "새 트래픽 규칙",
+    description: "Title of the dialog that creates a traffic rule",
   },
   "sandboxGroups.credEditTitle": {
     message: "{id} 편집",
     description: "Dialog title when editing a sandbox group credential",
   },
-  "sandboxGroups.credEditDescriptionAdmin": {
-    message:
-      "라우팅, 주입 방식, 도메인을 수정하거나 비밀 값을 교체하세요. 비밀 값을 비워 두면 현재 값이 유지됩니다.",
-    description: "Dialog description when an admin edits a credential",
+  "sandboxGroups.credStepProviderHelp": {
+    message: "어떤 종류의 자격 증명인가요?",
+    description: "First step of New Traffic Rule: choosing a provider",
   },
-  "sandboxGroups.credEditDescriptionDeveloper": {
-    message:
-      "주입 방식, 메서드, 경로 또는 활성화 상태를 수정하세요. 도메인이나 비밀 값 변경은 워크스페이스 관리자만 가능합니다.",
-    description: "Dialog description when a developer edits a credential",
+  "sandboxGroups.credPresetCustom": {
+    message: "사용자 지정",
+    description: "The provider choice for any other API",
+  },
+  "sandboxGroups.credStepBasics": {
+    message: "기본 정보",
+    description: "Step and Summary section: the credential's id and secret",
+  },
+  "sandboxGroups.credStepBasicsHelp": {
+    message: "자격 증명의 이름을 지정하고 시크릿 값을 추가하세요.",
+    description: "Sentence under the Basics step's heading",
+  },
+  "sandboxGroups.credStepMatching": {
+    message: "트래픽 매칭",
+    description: "Step and Summary section: which requests the rule matches",
+  },
+  "sandboxGroups.credStepMatchingHelp": {
+    message: "자격 증명을 받을 요청을 선택하세요.",
+    description: "Sentence under the Traffic Matching step's heading",
+  },
+  "sandboxGroups.credStepInjection": {
+    message: "자격 증명 삽입",
+    description:
+      "Step and Summary section: how the secret is added to a request",
+  },
+  "sandboxGroups.credStepInjectionHelp": {
+    message: "일치하는 요청에 추가할 값을 선택하세요.",
+    description: "Sentence under the Credential Injection step's heading",
+  },
+  "sandboxGroups.credStepReview": {
+    message: "요약",
+    description: "Last step of New Traffic Rule",
+  },
+  "sandboxGroups.credStepReviewHelp": {
+    message: "트래픽 매칭 규칙을 검토하고 만드세요.",
+    description: "Sentence under the Summary step's heading",
+  },
+  "sandboxGroups.credSetUpProvider": {
+    message: "{provider} 설정",
+    description: "Basics step heading after choosing a provider preset",
+  },
+  "sandboxGroups.credSetUpCustom": {
+    message: "자격 증명 설정",
+    description: "Basics step heading after choosing Custom",
   },
   "sandboxGroups.credFieldId": {
     message: "자격 증명 ID",
     description: "Form label for credential ID",
   },
-  "sandboxGroups.credFieldIdHelp": {
+  "sandboxGroups.credRequired": {
+    message: "필수",
+    description: "Error under a required field left empty",
+  },
+  "sandboxGroups.credIdInvalid": {
+    message: "URL에 안전한 문자를 사용하세요. ID는 rnd-로 시작할 수 없습니다.",
+    description: "Error under an invalid credential id",
+  },
+  "sandboxGroups.credReplaceSecret": {
+    message: "시크릿 값 교체",
+    description: "Checkbox in Edit that reveals a new secret value",
+  },
+  "sandboxGroups.credFieldSecret": {
+    message: "시크릿 값",
+    description: "Label of the write-only secret value",
+  },
+  "sandboxGroups.credSecretHelp": {
+    message: "값은 쓰기 전용이며 조회할 수 없습니다.",
+    description: "Help under the secret value",
+  },
+  "sandboxGroups.credSecretInvalid": {
+    message: "줄바꿈이나 null 문자 없이 최대 5 KiB까지 사용하세요.",
+    description:
+      "Error under a secret value that is too long or has line breaks",
+  },
+  "sandboxGroups.credHostName": {
+    message: "호스트 이름",
+    description: "Label of the host a rule matches",
+  },
+  "sandboxGroups.credHostHelp": {
+    message: "스킴, 포트, 와일드카드가 없는 정확한 공개 호스트 이름입니다.",
+    description: "Help under the host name",
+  },
+  "sandboxGroups.credHostReadOnlyHelp": {
+    message: "도메인을 변경하려면 시크릿 관리 권한이 필요합니다.",
+    description:
+      "Help under the read-only host name for a caller who cannot change it",
+  },
+  "sandboxGroups.credHostInvalid": {
+    message: "스킴, 포트, 와일드카드 없이 호스트 이름을 입력하세요.",
+    description: "Error under an invalid host name",
+  },
+  "sandboxGroups.credAdditionalConditions": {
+    message: "추가 조건",
+    description: "Heading over the methods and paths a rule matches",
+  },
+  "sandboxGroups.credMethodsLegend": {
+    message: "HTTP 메서드",
+    description: "Legend of the HTTP method checkboxes",
+  },
+  "sandboxGroups.credMethodsHelp": {
+    message: "이 자격 증명을 사용할 수 있는 요청 메서드를 선택하세요.",
+    description: "Help under the HTTP methods legend",
+  },
+  "sandboxGroups.credPaths": {
+    message: "경로",
+    description: "Label of the paths a rule matches",
+  },
+  "sandboxGroups.credPathsHelp": {
     message:
-      "대소문자를 구분하며 영문자, 숫자, ., _, ~, -만 사용할 수 있습니다. `rnd-`로 시작할 수 없습니다.",
-    description: "Help text for credential ID format",
+      "한 줄에 정확한 절대 경로 하나. 모든 경로를 허용하려면 비워 두세요.",
+    description: "Help under the paths",
   },
-  "sandboxGroups.credFieldDomain": {
-    message: "대상 도메인",
-    description: "Form label for destination hostname",
+  "sandboxGroups.credPathsInvalid": {
+    message: "/로 시작하는 정확한 경로를 패턴이나 쿼리 문자열 없이 사용하세요.",
+    description: "Error under paths that are not exact absolute paths",
   },
-  "sandboxGroups.credAdminOnlyDomainSecret": {
-    message: "워크스페이스 관리자만 도메인이나 비밀 값을 변경할 수 있습니다.",
-    description: "Helper text shown to developers on read-only domain field",
+  "sandboxGroups.credValues": {
+    message: "값",
+    description: "Heading over the injection type, name and template",
   },
-  "sandboxGroups.credFieldValue": {
-    message: "비밀 값",
-    description: "Form label for secret value on create",
-  },
-  "sandboxGroups.credFieldValuePlaceholder": {
-    message: "비밀 값을 붙여넣으세요",
-    description: "Placeholder for secret value input on create",
-  },
-  "sandboxGroups.credFieldReplacementValue": {
-    message: "새 비밀 값(선택 사항)",
-    description: "Form label for rotating secret value on edit",
-  },
-  "sandboxGroups.credFieldReplacementValuePlaceholder": {
-    message: "기존 비밀을 유지하려면 비워 두세요",
-    description: "Placeholder for optional secret rotation input on edit",
-  },
-  "sandboxGroups.credFieldValueWriteOnlyHelp": {
-    message: "쓰기 전용(최대 5 KiB)이며 저장 후 다시 표시되지 않습니다.",
-    description: "Help text explaining write-only secret handling",
-  },
-  "sandboxGroups.credFieldInjectionType": {
-    message: "주입 유형",
-    description: "Form label for injection type select",
+  "sandboxGroups.credInjectionType": {
+    message: "삽입 유형",
+    description: "Label of the injection type select",
   },
   "sandboxGroups.credInjectionHeader": {
-    message: "HTTP 헤더",
-    description: "Injection type option for HTTP header",
+    message: "헤더",
+    description: "Injection type: an HTTP header",
   },
   "sandboxGroups.credInjectionBasic": {
-    message: "Basic 인증",
-    description: "Injection type option for HTTP Basic authentication",
+    message: "기본 인증",
+    description: "Injection type: HTTP Basic authentication",
   },
   "sandboxGroups.credInjectionCookie": {
     message: "쿠키",
@@ -373,90 +482,185 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credInjectionQuery": {
     message: "쿼리 매개변수",
-    description: "Injection type option for URL query parameter",
+    description: "Injection type: a URL query parameter",
   },
-  "sandboxGroups.credFieldInjectionName": {
-    message: "대상 이름",
-    description: "Form label for header, cookie, or query parameter name",
+  "sandboxGroups.credHeaderName": {
+    message: "헤더 이름",
+    description: "Label of the header a Header injection sets",
   },
-  "sandboxGroups.credBasicHelp": {
+  "sandboxGroups.credCookieName": {
+    message: "쿠키 이름",
+    description: "Label of the cookie a Cookie injection sets",
+  },
+  "sandboxGroups.credQueryName": {
+    message: "쿼리 매개변수 이름",
+    description: "Label of the parameter a Query parameter injection sets",
+  },
+  "sandboxGroups.credAdvanced": {
+    message: "고급",
+    description: "Collapsible section holding the value template",
+  },
+  "sandboxGroups.credTemplate": {
+    message: "값 템플릿",
+    description: "Label of the value template (and its row in version history)",
+  },
+  "sandboxGroups.credTemplateHelp": {
+    message: "값에는 {token}을(를) 사용하세요. 예: Bearer {token}",
+    description:
+      "Help under the value template; {token} is the secret placeholder",
+  },
+  "sandboxGroups.credTemplateInvalid": {
+    message: "{token}은(는) 최대 5번까지 포함하고 다른 치환은 사용하지 마세요.",
+    description:
+      "Error under an invalid value template; {token} is the secret placeholder",
+  },
+  "sandboxGroups.credCurrentSecret": {
+    message: "현재 시크릿 값",
+    description: "Note in Edit that the stored secret stays",
+  },
+  "sandboxGroups.credEditBasics": {
+    message: "기본 정보 편집",
+    description: "Summary button that returns to Basics",
+  },
+  "sandboxGroups.credEditMatching": {
+    message: "매칭 편집",
+    description: "Summary button that returns to Traffic Matching",
+  },
+  "sandboxGroups.credEditInjection": {
+    message: "삽입 편집",
+    description: "Summary button that returns to Credential Injection",
+  },
+  "sandboxGroups.credBack": {
+    message: "뒤로",
+    description: "Button that returns to the previous step",
+  },
+  "sandboxGroups.credContinue": {
+    message: "계속",
+    description: "Button that checks a step and opens the next",
+  },
+  "sandboxGroups.credCreateRule": {
+    message: "규칙 만들기",
+    description: "Button on Summary that creates the rule",
+  },
+  "sandboxGroups.credSave": {
+    message: "저장",
+    description: "Button that saves an edited credential",
+  },
+  "sandboxGroups.credSaveError": {
     message:
-      "`Authorization` 헤더를 자동으로 사용합니다. `username:password` 형식으로 입력하세요.",
-    description: "Helper text shown when basic auth injection is selected",
+      "자격 증명을 저장할 수 없습니다. 구성과 권한을 확인한 후 다시 시도하세요.",
+    description: "Fallback when saving a credential fails",
   },
-  "sandboxGroups.credFieldTemplate": {
-    message: "값 템플릿(선택 사항)",
-    description: "Form label for optional value template",
+  "sandboxGroups.credDiscardTitle": {
+    message: "저장하지 않은 변경 사항을 버릴까요?",
+    description: "Title asking before a dirty credential dialog closes",
   },
-  "sandboxGroups.credFieldTemplateHelp": {
-    message: "기본값은 {token}입니다. {token}을 1~5회 포함해야 합니다.",
-    description: "Help text for injection template placeholder syntax",
+  "sandboxGroups.credDiscardBody": {
+    message: "이 자격 증명에 대한 변경 사항이 저장되지 않았습니다.",
+    description: "Body asking before a dirty credential dialog closes",
   },
-  "sandboxGroups.credFieldMethods": {
-    message: "HTTP 메서드",
-    description: "Form label for allowed HTTP methods multi-select",
+  "sandboxGroups.credKeepEditing": {
+    message: "계속 편집",
+    description: "Button that returns to the credential dialog",
   },
-  "sandboxGroups.credFieldMethodsHelp": {
-    message: "아무것도 선택하지 않으면 모든 HTTP 메서드와 일치합니다.",
-    description: "Help text for HTTP methods selection",
+  "sandboxGroups.credDiscard": {
+    message: "버리기",
+    description: "Button that closes the credential dialog without saving",
   },
-  "sandboxGroups.credFieldPaths": {
-    message: "경로 패턴(줄당 하나)",
-    description: "Form label for path patterns textarea",
+  "sandboxGroups.credUnsavedLabel": {
+    message: "자격 증명",
+    description:
+      "What the page's unsaved-changes warning names while a credential dialog has changes",
   },
-  "sandboxGroups.credFieldPathsHelp": {
+  "sandboxGroups.credUpdatedOn": {
+    message: "{date}에 업데이트됨",
+    description:
+      "Date the edited credential last changed, in Edit's side panel",
+  },
+  "sandboxGroups.credNoVersion": {
+    message: "사용 가능한 버전이 없습니다",
+    description: "Edit's side panel when the credential has no version",
+  },
+  "sandboxGroups.credSettingsNav": {
+    message: "자격 증명 설정",
+    description: "Accessible name of Edit's step navigation",
+  },
+  "sandboxGroups.credHistoryLabel": {
+    message: "{id} 기록",
+    description: "Accessible name of a credential's version history",
+  },
+  "sandboxGroups.credHistoryDescription": {
     message:
-      "/로 시작하는 절대 경로이며 전체 세그먼트 * 및 ** 와일드카드를 지원합니다. 비워 두면 모든 경로와 일치합니다.",
-    description: "Help text for path pattern syntax",
+      "자격 증명 구성 및 버전 기록입니다. 시크릿 값은 표시되지 않습니다.",
+    description: "Sentence under the version history's title",
   },
-  "sandboxGroups.credFieldEnabled": {
-    message: "활성화됨",
-    description: "Form label for credential enabled switch",
+  "sandboxGroups.credDomain": {
+    message: "도메인",
+    description: "Version history row: the host a credential matches",
   },
-  "sandboxGroups.credFieldEnabledHelp": {
+  "sandboxGroups.credRequestRules": {
+    message: "요청 규칙",
+    description:
+      "Version history row: the methods and paths a credential matches",
+  },
+  "sandboxGroups.credInjection": {
+    message: "삽입",
+    description: "Version history row: how a credential is injected",
+  },
+  "sandboxGroups.credHistoryError": {
+    message: "버전 기록을 불러올 수 없습니다.",
+    description: "Version history when its versions could not be read",
+  },
+  "sandboxGroups.credVersionsHeading": {
+    message: "버전",
+    description: "Heading of a credential's retained versions",
+  },
+  "sandboxGroups.credVersionsHelp": {
     message:
-      "비활성화된 자격 증명은 그룹에 유지되지만 요청에 주입되지 않습니다.",
-    description: "Help text for credential enabled switch",
+      "복원하면 선택한 버전의 구성과 시크릿 값으로 새 리비전이 만들어집니다.",
+    description: "Sentence under the Versions heading",
   },
-  "sandboxGroups.credCreateSubmit": {
-    message: "자격 증명 생성",
-    description: "Submit button label for creating a credential",
+  "sandboxGroups.credNoVersions": {
+    message: "보존된 버전이 없습니다.",
+    description: "Version history with no retained versions",
   },
-  "sandboxGroups.credEditSubmit": {
-    message: "변경 사항 저장",
-    description: "Submit button label for editing a credential",
+  "sandboxGroups.credVersion": {
+    message: "버전 {version}",
+    description: "A retained version",
   },
-  "sandboxGroups.credCreatedToast": {
-    message: "자격 증명 {id}이(가) 생성되었습니다.",
-    description: "Success toast after creating a credential",
+  "sandboxGroups.credVersionCurrent": {
+    message: "버전 {version} (현재)",
+    description: "The version a credential is on",
   },
-  "sandboxGroups.credUpdatedToast": {
-    message: "자격 증명 {id}이(가) 업데이트되었습니다.",
-    description: "Success toast after updating a credential",
+  "sandboxGroups.credRestoreVersion": {
+    message: "버전 {version} 복원",
+    description: "Button that restores a version",
   },
-  "sandboxGroups.credDeletedToast": {
-    message: "자격 증명 {id}이(가) 삭제되었습니다.",
-    description: "Success toast after deleting a credential",
+  "sandboxGroups.credFingerprint": {
+    message: "지문: {fingerprint}",
+    description: "A version's fingerprint",
   },
-  "sandboxGroups.credRestoredToast": {
-    message: "{id}을(를) 버전 v{version}에서 복원했습니다.",
-    description: "Success toast after restoring a credential version",
+  "sandboxGroups.credRestoredFrom": {
+    message: "버전 {version}에서 복원됨",
+    description: "The version a restored version was copied from",
   },
-  "sandboxGroups.credCreateError": {
-    message: "자격 증명을 생성할 수 없습니다. 입력 내용을 확인해 주세요.",
-    description: "Fallback error when creating a credential fails",
+  "sandboxGroups.credRestoreTitle": {
+    message: "버전 {version}을(를) 복원할까요?",
+    description: "Title of the confirmation that restores a version",
   },
-  "sandboxGroups.credUpdateError": {
-    message: "자격 증명을 업데이트할 수 없습니다. 다시 시도해 주세요.",
-    description: "Fallback error when updating a credential fails",
+  "sandboxGroups.credRestoreBody": {
+    message:
+      "{id}의 현재 구성과 시크릿이 교체됩니다. 일치하는 요청은 복원된 자격 증명을 사용합니다.",
+    description: "Body of the confirmation that restores a version",
   },
-  "sandboxGroups.credDeleteError": {
-    message: "자격 증명을 삭제할 수 없습니다. 다시 시도해 주세요.",
-    description: "Fallback error when deleting a credential fails",
+  "sandboxGroups.credRestoreConfirm": {
+    message: "버전 복원",
+    description: "Button that confirms a restore",
   },
   "sandboxGroups.credRestoreError": {
-    message: "자격 증명 버전을 복원할 수 없습니다. 다시 시도해 주세요.",
-    description: "Fallback error when restoring a credential version fails",
+    message:
+      "이 버전을 복원할 수 없습니다. 더 이상 보존되지 않을 수 있습니다. 버전 기록을 닫았다가 다시 열어 새로 고치세요.",
+    description: "Fallback when restoring a version fails",
   },
   "sandboxGroups.credErrorExists": {
     message: '이 그룹에 ID "{id}"인 자격 증명이 이미 존재합니다.',
@@ -476,139 +680,6 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credErrorVersionNotFound": {
     message: "해당 자격 증명 버전은 더 이상 보관되지 않습니다.",
     description: "Error when restoring an evicted or unknown version",
-  },
-  "sandboxGroups.credVersionsTitle": {
-    message: "버전 기록 · {id}",
-    description: "Dialog title for credential version history",
-  },
-  "sandboxGroups.credVersionsDescription": {
-    message: "현재 구성과 최근의 서로 다른 이전 구성 최대 3개를 보관합니다.",
-    description: "Dialog subtitle explaining version retention policy",
-  },
-  "sandboxGroups.credVersionsError": {
-    message: "버전 기록을 불러올 수 없습니다. 다시 시도해 주세요.",
-    description: "Error state when loading credential versions fails",
-  },
-  "sandboxGroups.credVersionsEmpty": {
-    message: "보관된 버전이 없습니다.",
-    description: "Empty state for credential versions dialog",
-  },
-  "sandboxGroups.credVersionCurrent": {
-    message: "현재",
-    description: "Badge marking the active credential version",
-  },
-  "sandboxGroups.credVersionRestoredFrom": {
-    message: "v{version}에서 복원됨",
-    description: "Badge showing which prior version was restored",
-  },
-  "sandboxGroups.credFingerprintLabel": {
-    message: "지문",
-    description: "Label before the truncated SHA-256 fingerprint",
-  },
-  "sandboxGroups.credUpdatedBy": {
-    message: "작성자: {actor}",
-    description: "Actor attribution on a credential version row",
-  },
-  "sandboxGroups.credRestoreAction": {
-    message: "복원",
-    description: "Button label to restore a prior credential version",
-  },
-  "sandboxGroups.credRestoreConfirmTitle": {
-    message: "{id}을(를) v{version}(으)로 복원할까요?",
-    description:
-      "Confirmation dialog title when restoring a credential version",
-  },
-  "sandboxGroups.credRestoreConfirmDescription": {
-    message:
-      "v{version}의 구성과 비밀 값을 사용하여 {id}의 새 현재 버전을 만듭니다.",
-    description: "Confirmation dialog body when restoring a credential version",
-  },
-  "sandboxGroups.credDeleteConfirmTitle": {
-    message: "자격 증명 {id}을(를) 삭제할까요?",
-    description: "Confirmation dialog title when deleting a credential",
-  },
-  "sandboxGroups.credDeleteConfirmDescription": {
-    message:
-      "{id}을(를) 삭제하면 저장된 비밀 값과 모든 보관 버전이 영구적으로 삭제됩니다.",
-    description: "Confirmation dialog body when deleting a credential",
-  },
-  "sandboxGroups.credValIdRequired": {
-    message: "자격 증명 ID는 필수입니다.",
-    description: "Validation error when credential ID is empty",
-  },
-  "sandboxGroups.credValIdInvalid": {
-    message: "영문자, 숫자, 마침표, 밑줄, 물결표, 하이픈만 사용하세요.",
-    description:
-      "Validation error when credential ID has disallowed characters",
-  },
-  "sandboxGroups.credValIdReserved": {
-    message: '".", ".." 및 `rnd-`로 시작하는 자격 증명 ID는 예약되어 있습니다.',
-    description: "Validation error when credential ID is reserved",
-  },
-  "sandboxGroups.credValDomainRequired": {
-    message: "대상 도메인은 필수입니다.",
-    description: "Validation error when domain is empty",
-  },
-  "sandboxGroups.credValDomainInvalid": {
-    message:
-      "와일드카드, 포트, 경로가 없는 유효한 공개 DNS 호스트 이름을 입력하세요.",
-    description: "Validation error when domain format is invalid",
-  },
-  "sandboxGroups.credValDomainPrivate": {
-    message: "로컬, 사설 및 클러스터 호스트 이름은 허용되지 않습니다.",
-    description: "Validation error when domain is private or cluster-local",
-  },
-  "sandboxGroups.credValValueRequired": {
-    message: "비밀 값은 필수입니다.",
-    description: "Validation error when secret value is empty on create",
-  },
-  "sandboxGroups.credValValueTooLong": {
-    message: "비밀 값은 최대 {maxBytes}바이트여야 합니다.",
-    description: "Validation error when secret value exceeds 5 KiB",
-  },
-  "sandboxGroups.credValValueNul": {
-    message: "비밀 값에 NUL 바이트를 포함할 수 없습니다.",
-    description: "Validation error when secret value contains a NUL byte",
-  },
-  "sandboxGroups.credValInjectionNameRequired": {
-    message: "이 주입 유형에는 대상 이름이 필수입니다.",
-    description: "Validation error when header/cookie/query name is missing",
-  },
-  "sandboxGroups.credValInjectionNameForbidden": {
-    message: "Basic 인증 주입에는 대상 이름을 지정할 수 없습니다.",
-    description: "Validation error when basic injection specifies a name",
-  },
-  "sandboxGroups.credValInjectionHeaderForbidden": {
-    message: "라우팅 및 연결 제어 헤더는 주입할 수 없습니다.",
-    description: "Validation error when a forbidden HTTP header is chosen",
-  },
-  "sandboxGroups.credValInjectionNameInvalid": {
-    message: "유효한 대상 이름을 입력하세요.",
-    description: "Validation error when target name has invalid characters",
-  },
-  "sandboxGroups.credValInjectionTemplateCount": {
-    message: "템플릿에는 {token}이(가) 1~{max}회 포함되어야 합니다.",
-    description:
-      "Validation error when template placeholder count is out of range",
-  },
-  "sandboxGroups.credValInjectionBasicFormat": {
-    message: "Basic 인증 렌더링 값은 `username:password` 형식이어야 합니다.",
-    description:
-      "Validation error when basic auth rendered value lacks username:password",
-  },
-  "sandboxGroups.credValInjectionHeaderControl": {
-    message: "렌더링된 헤더 값에는 줄바꿈이나 NUL 바이트를 포함할 수 없습니다.",
-    description: "Validation error when header value contains CR/LF/NUL",
-  },
-  "sandboxGroups.credValInjectionCookieInvalid": {
-    message: "렌더링된 쿠키 값에는 세미콜론이나 줄바꿈을 포함할 수 없습니다.",
-    description:
-      "Validation error when cookie value contains semicolons or CR/LF",
-  },
-  "sandboxGroups.credValPathsInvalid": {
-    message:
-      "각 경로는 /로 시작하고 ?나 #을 포함하지 않으며 전체 세그먼트 * 또는 ** 와일드카드만 사용해야 합니다.",
-    description: "Validation error when a path pattern is invalid",
   },
 };
 

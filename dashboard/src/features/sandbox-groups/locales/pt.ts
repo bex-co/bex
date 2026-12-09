@@ -208,61 +208,84 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
       "Não foi possível carregar este grupo de sandbox. Tente novamente.",
     description: "Error state when loading a single sandbox group fails",
   },
-  "sandboxGroups.credSectionTitle": {
-    message: "Credenciais de saída",
-    description: "Card title for the sandbox group credentials panel",
-  },
-  "sandboxGroups.credSectionDescription": {
-    message:
-      "Segredos intermediados injetados em solicitações HTTPS de saída correspondentes dos sandboxes deste grupo. Os valores são somente gravação e nunca são exibidos novamente.",
-    description: "Card subtitle for the sandbox group credentials panel",
-  },
-  "sandboxGroups.credAddButton": {
-    message: "Adicionar credencial",
-    description: "Button to open the create sandbox group credential dialog",
-  },
-  "sandboxGroups.credLoadError": {
-    message:
-      "Não foi possível carregar as credenciais do grupo. Tente novamente.",
-    description: "Error state when fetching sandbox group credentials fails",
-  },
-  "sandboxGroups.credEmptyTitle": {
-    message: "Nenhuma credencial configurada",
-    description: "Empty state heading when a sandbox group has no credentials",
-  },
-  "sandboxGroups.credEmptyDescriptionAdmin": {
-    message:
-      "Adicione uma credencial para injetar autenticação em solicitações de saída sem expor o segredo ao código do sandbox.",
-    description: "Empty state body for admins when no credentials exist",
-  },
-  "sandboxGroups.credEmptyDescriptionReadOnly": {
-    message:
-      "Um administrador do espaço de trabalho pode adicionar credenciais de saída para este grupo.",
-    description: "Empty state body for non-admins when no credentials exist",
-  },
-  "sandboxGroups.credColId": {
-    message: "ID da credencial",
-    description: "Table column header for credential ID",
-  },
-  "sandboxGroups.credColDomain": {
-    message: "Domínio",
-    description: "Table column header for destination domain",
-  },
-  "sandboxGroups.credColInjection": {
-    message: "Injeção",
-    description: "Table column header for injection method and target",
-  },
-  "sandboxGroups.credColRouting": {
-    message: "Roteamento",
-    description: "Table column header for HTTP methods and path filters",
-  },
-  "sandboxGroups.credColEnabled": {
-    message: "Ativa",
-    description: "Table column header for enabled toggle or status",
-  },
   "sandboxGroups.credColActions": {
     message: "Ações",
     description: "Table column header for row actions",
+  },
+  "sandboxGroups.credPageDescription": {
+    message:
+      "Adicione credenciais às solicitações de saída correspondentes sem expor segredos ao código do seu sandbox.",
+    description:
+      "Sentence under the Credentials page's heading (Render's Credential Brokering)",
+  },
+  "sandboxGroups.credRules": {
+    message: "Regras",
+    description: "Heading of the Credentials page's list of traffic rules",
+  },
+  "sandboxGroups.credManageSecrets": {
+    message: "Gerenciar segredos",
+    description: "Button that opens the list of a group's credential secrets",
+  },
+  "sandboxGroups.credAddRule": {
+    message: "Adicionar regra",
+    description: "Button that starts a new traffic rule",
+  },
+  "sandboxGroups.credAddCredential": {
+    message: "Adicionar credencial",
+    description:
+      "Footer button of the Credentials (secrets) dialog that starts a new traffic rule",
+  },
+  "sandboxGroups.credLimitReached": {
+    message: "Este grupo atingiu o limite de {max} credenciais.",
+    description:
+      "Notice when a sandbox group has as many credentials as it may hold",
+  },
+  "sandboxGroups.credSaved": {
+    message: "Credencial salva.",
+    description: "Status after a traffic rule was saved",
+  },
+  "sandboxGroups.credRestored": {
+    message: "Versão da credencial restaurada.",
+    description: "Status after a credential version was restored",
+  },
+  "sandboxGroups.credDeleted": {
+    message: "Credencial excluída.",
+    description: "Status after a credential was deleted",
+  },
+  "sandboxGroups.credLoadError": {
+    message: "Não foi possível carregar as credenciais.",
+    description: "Error when a sandbox group's credentials could not be read",
+  },
+  "sandboxGroups.credEmptyTitle": {
+    message: "Nenhuma regra ainda",
+    description:
+      "Empty state heading when a sandbox group has no traffic rules",
+  },
+  "sandboxGroups.credEmptyAdmin": {
+    message:
+      "Adicione uma regra para escolher quais solicitações de saída recebem uma credencial.",
+    description: "Empty state sentence for a caller who can add rules",
+  },
+  "sandboxGroups.credEmptyReadOnly": {
+    message:
+      "Peça a um administrador do workspace para adicionar uma regra a este grupo de sandboxes.",
+    description: "Empty state sentence for a caller who cannot add rules",
+  },
+  "sandboxGroups.credNoViewPermission": {
+    message:
+      "Você não tem permissão para ver as credenciais deste grupo de sandboxes.",
+    description:
+      "Shown in place of the rules to a caller who may not read them",
+  },
+  "sandboxGroups.credDisabled": {
+    message: "Desativada",
+    description:
+      "Badge on a rule that is turned off, and its state in the Summary",
+  },
+  "sandboxGroups.credEnabled": {
+    message: "Ativada",
+    description:
+      "Checkbox and switch that turn a rule on, and its state in the Summary",
   },
   "sandboxGroups.credAllMethods": {
     message: "Todos os métodos",
@@ -272,115 +295,204 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     message: "Todos os caminhos",
     description: "Badge shown when a credential matches all request paths",
   },
-  "sandboxGroups.credStatusEnabled": {
-    message: "Ativa",
-    description: "Read-only badge when a credential is enabled",
+  "sandboxGroups.credActionsLabel": {
+    message: "Ações para {id}",
+    description: "Accessible label of a rule's menu",
   },
-  "sandboxGroups.credStatusDisabled": {
-    message: "Inativa",
-    description: "Read-only badge when a credential is disabled",
+  "sandboxGroups.credMenuHistory": {
+    message: "Histórico de versões",
+    description: "Rule menu item that opens its version history",
   },
-  "sandboxGroups.credToggleEnabledLabel": {
-    message: "Alternar estado de {id}",
-    description: "Accessible label for the enabled switch on a credential row",
+  "sandboxGroups.credMenuEdit": {
+    message: "Editar credencial",
+    description: "Rule menu item that opens Edit",
   },
-  "sandboxGroups.credVersionsActionLabel": {
-    message: "Ver versões de {id}",
-    description: "Accessible label for the version history icon button",
+  "sandboxGroups.credMenuDelete": {
+    message: "Excluir credencial",
+    description:
+      "Rule menu item, and the confirm button, that delete a credential",
   },
-  "sandboxGroups.credEditActionLabel": {
-    message: "Editar credencial {id}",
-    description: "Accessible label for the edit credential icon button",
+  "sandboxGroups.credSecretsTitle": {
+    message: "Credenciais",
+    description: "Title of the dialog that lists a group's credential secrets",
   },
-  "sandboxGroups.credDeleteActionLabel": {
-    message: "Excluir credencial {id}",
-    description: "Accessible label for the delete credential icon button",
-  },
-  "sandboxGroups.credVersionsButton": {
-    message: "Versões",
-    description: "Mobile button label to open credential version history",
-  },
-  "sandboxGroups.credEditButton": {
-    message: "Editar",
-    description: "Mobile button label to edit a credential",
-  },
-  "sandboxGroups.credDeleteButton": {
-    message: "Excluir",
-    description: "Button label to delete a credential",
-  },
-  "sandboxGroups.credCreateTitle": {
-    message: "Adicionar credencial",
-    description: "Dialog title when creating a sandbox group credential",
-  },
-  "sandboxGroups.credCreateDescription": {
+  "sandboxGroups.credSecretsDescription": {
     message:
-      "Configure uma credencial de saída somente gravação para este grupo de sandbox.",
-    description: "Dialog description when creating a sandbox group credential",
+      "Gerencie os segredos adicionados às solicitações correspondentes.",
+    description: "Sentence under the Credentials (secrets) dialog's title",
+  },
+  "sandboxGroups.credSecretsEmpty": {
+    message: "Nenhuma credencial ainda.",
+    description: "Credentials (secrets) dialog with no credentials",
+  },
+  "sandboxGroups.credSecretsLoadError": {
+    message:
+      "Não foi possível carregar as credenciais. Feche esta janela e tente novamente.",
+    description: "Credentials (secrets) dialog when the list could not be read",
+  },
+  "sandboxGroups.credSecretHidden": {
+    message: "Valor secreto oculto",
+    description:
+      "Accessible name of a masked secret, and its note in the Summary",
+  },
+  "sandboxGroups.credDeleteTitle": {
+    message: "Excluir a credencial?",
+    description: "Title of the confirmation that deletes a credential",
+  },
+  "sandboxGroups.credDeleteBody": {
+    message:
+      "As solicitações correspondentes deixarão de receber esta credencial. As versões mantidas também serão excluídas.",
+    description: "Body of the confirmation that deletes a credential",
+  },
+  "sandboxGroups.credDeleteError": {
+    message: "Não foi possível excluir a credencial. Tente novamente.",
+    description: "Fallback when deleting a credential fails",
+  },
+  "sandboxGroups.credNewRuleTitle": {
+    message: "Nova regra de tráfego",
+    description: "Title of the dialog that creates a traffic rule",
   },
   "sandboxGroups.credEditTitle": {
     message: "Editar {id}",
     description: "Dialog title when editing a sandbox group credential",
   },
-  "sandboxGroups.credEditDescriptionAdmin": {
-    message:
-      "Atualize roteamento, injeção, domínio ou rotacione o valor secreto. Deixe em branco para manter o segredo atual.",
-    description: "Dialog description when an admin edits a credential",
+  "sandboxGroups.credStepProviderHelp": {
+    message: "Que tipo de credencial é esta?",
+    description: "First step of New Traffic Rule: choosing a provider",
   },
-  "sandboxGroups.credEditDescriptionDeveloper": {
+  "sandboxGroups.credPresetCustom": {
+    message: "Personalizado",
+    description: "The provider choice for any other API",
+  },
+  "sandboxGroups.credStepBasics": {
+    message: "Informações básicas",
+    description: "Step and Summary section: the credential's id and secret",
+  },
+  "sandboxGroups.credStepBasicsHelp": {
+    message: "Dê um nome à sua credencial e adicione o valor secreto.",
+    description: "Sentence under the Basics step's heading",
+  },
+  "sandboxGroups.credStepMatching": {
+    message: "Correspondência de tráfego",
+    description: "Step and Summary section: which requests the rule matches",
+  },
+  "sandboxGroups.credStepMatchingHelp": {
+    message: "Escolha as solicitações que devem receber credenciais.",
+    description: "Sentence under the Traffic Matching step's heading",
+  },
+  "sandboxGroups.credStepInjection": {
+    message: "Injeção de credenciais",
+    description:
+      "Step and Summary section: how the secret is added to a request",
+  },
+  "sandboxGroups.credStepInjectionHelp": {
     message:
-      "Atualize injeção, métodos, caminhos ou estado ativo. Alterar o domínio ou o segredo exige permissão de administrador.",
-    description: "Dialog description when a developer edits a credential",
+      "Selecione os valores a serem adicionados às solicitações correspondentes.",
+    description: "Sentence under the Credential Injection step's heading",
+  },
+  "sandboxGroups.credStepReview": {
+    message: "Resumo",
+    description: "Last step of New Traffic Rule",
+  },
+  "sandboxGroups.credStepReviewHelp": {
+    message: "Revise e crie sua regra de correspondência de tráfego.",
+    description: "Sentence under the Summary step's heading",
+  },
+  "sandboxGroups.credSetUpProvider": {
+    message: "Configurar {provider}",
+    description: "Basics step heading after choosing a provider preset",
+  },
+  "sandboxGroups.credSetUpCustom": {
+    message: "Configurar credencial",
+    description: "Basics step heading after choosing Custom",
   },
   "sandboxGroups.credFieldId": {
     message: "ID da credencial",
     description: "Form label for credential ID",
   },
-  "sandboxGroups.credFieldIdHelp": {
-    message:
-      "Identificador sensível a maiúsculas com letras, números, ., _, ~ ou -. Não pode começar com `rnd-`.",
-    description: "Help text for credential ID format",
+  "sandboxGroups.credRequired": {
+    message: "Obrigatório",
+    description: "Error under a required field left empty",
   },
-  "sandboxGroups.credFieldDomain": {
-    message: "Domínio de destino",
-    description: "Form label for destination hostname",
+  "sandboxGroups.credIdInvalid": {
+    message: "Use caracteres seguros para URL; IDs não podem começar com rnd-.",
+    description: "Error under an invalid credential id",
   },
-  "sandboxGroups.credAdminOnlyDomainSecret": {
-    message:
-      "Somente administradores podem alterar o domínio ou o valor secreto.",
-    description: "Helper text shown to developers on read-only domain field",
+  "sandboxGroups.credReplaceSecret": {
+    message: "Substituir valor secreto",
+    description: "Checkbox in Edit that reveals a new secret value",
   },
-  "sandboxGroups.credFieldValue": {
+  "sandboxGroups.credFieldSecret": {
     message: "Valor secreto",
-    description: "Form label for secret value on create",
+    description: "Label of the write-only secret value",
   },
-  "sandboxGroups.credFieldValuePlaceholder": {
-    message: "Cole o valor secreto",
-    description: "Placeholder for secret value input on create",
+  "sandboxGroups.credSecretHelp": {
+    message: "Os valores são somente de gravação e não podem ser recuperados.",
+    description: "Help under the secret value",
   },
-  "sandboxGroups.credFieldReplacementValue": {
-    message: "Novo valor secreto (opcional)",
-    description: "Form label for rotating secret value on edit",
+  "sandboxGroups.credSecretInvalid": {
+    message: "Use no máximo 5 KiB, sem quebras de linha ou caracteres nulos.",
+    description:
+      "Error under a secret value that is too long or has line breaks",
   },
-  "sandboxGroups.credFieldReplacementValuePlaceholder": {
-    message: "Deixe em branco para manter o segredo atual",
-    description: "Placeholder for optional secret rotation input on edit",
+  "sandboxGroups.credHostName": {
+    message: "Nome do host",
+    description: "Label of the host a rule matches",
   },
-  "sandboxGroups.credFieldValueWriteOnlyHelp": {
+  "sandboxGroups.credHostHelp": {
+    message: "Nome de host público exato, sem esquema, porta ou curinga.",
+    description: "Help under the host name",
+  },
+  "sandboxGroups.credHostReadOnlyHelp": {
+    message: "Alterar o domínio requer permissão para gerenciar segredos.",
+    description:
+      "Help under the read-only host name for a caller who cannot change it",
+  },
+  "sandboxGroups.credHostInvalid": {
+    message: "Insira um nome de host sem esquema, porta ou curinga.",
+    description: "Error under an invalid host name",
+  },
+  "sandboxGroups.credAdditionalConditions": {
+    message: "Condições adicionais",
+    description: "Heading over the methods and paths a rule matches",
+  },
+  "sandboxGroups.credMethodsLegend": {
+    message: "Métodos HTTP",
+    description: "Legend of the HTTP method checkboxes",
+  },
+  "sandboxGroups.credMethodsHelp": {
+    message: "Escolha quais métodos de solicitação podem usar esta credencial.",
+    description: "Help under the HTTP methods legend",
+  },
+  "sandboxGroups.credPaths": {
+    message: "Caminhos",
+    description: "Label of the paths a rule matches",
+  },
+  "sandboxGroups.credPathsHelp": {
     message:
-      "Somente gravação (até 5 KiB). Nunca será exibido novamente após salvar.",
-    description: "Help text explaining write-only secret handling",
+      "Um caminho absoluto exato por linha. Deixe em branco para permitir todos os caminhos.",
+    description: "Help under the paths",
   },
-  "sandboxGroups.credFieldInjectionType": {
+  "sandboxGroups.credPathsInvalid": {
+    message:
+      "Use caminhos exatos começando com /, sem padrões ou strings de consulta.",
+    description: "Error under paths that are not exact absolute paths",
+  },
+  "sandboxGroups.credValues": {
+    message: "Valores",
+    description: "Heading over the injection type, name and template",
+  },
+  "sandboxGroups.credInjectionType": {
     message: "Tipo de injeção",
-    description: "Form label for injection type select",
+    description: "Label of the injection type select",
   },
   "sandboxGroups.credInjectionHeader": {
-    message: "Cabeçalho HTTP",
-    description: "Injection type option for HTTP header",
+    message: "Cabeçalho",
+    description: "Injection type: an HTTP header",
   },
   "sandboxGroups.credInjectionBasic": {
     message: "Autenticação básica",
-    description: "Injection type option for HTTP Basic authentication",
+    description: "Injection type: HTTP Basic authentication",
   },
   "sandboxGroups.credInjectionCookie": {
     message: "Cookie HTTP",
@@ -388,92 +500,185 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credInjectionQuery": {
     message: "Parâmetro de consulta",
-    description: "Injection type option for URL query parameter",
+    description: "Injection type: a URL query parameter",
   },
-  "sandboxGroups.credFieldInjectionName": {
-    message: "Nome de destino",
-    description: "Form label for header, cookie, or query parameter name",
+  "sandboxGroups.credHeaderName": {
+    message: "Nome do cabeçalho",
+    description: "Label of the header a Header injection sets",
   },
-  "sandboxGroups.credBasicHelp": {
+  "sandboxGroups.credCookieName": {
+    message: "Nome do cookie",
+    description: "Label of the cookie a Cookie injection sets",
+  },
+  "sandboxGroups.credQueryName": {
+    message: "Nome do parâmetro de consulta",
+    description: "Label of the parameter a Query parameter injection sets",
+  },
+  "sandboxGroups.credAdvanced": {
+    message: "Avançado",
+    description: "Collapsible section holding the value template",
+  },
+  "sandboxGroups.credTemplate": {
+    message: "Modelo de valor",
+    description: "Label of the value template (and its row in version history)",
+  },
+  "sandboxGroups.credTemplateHelp": {
+    message: "Use {token} para o valor. Por exemplo, Bearer {token}.",
+    description:
+      "Help under the value template; {token} is the secret placeholder",
+  },
+  "sandboxGroups.credTemplateInvalid": {
+    message: "Inclua {token} no máximo cinco vezes, sem outras substituições.",
+    description:
+      "Error under an invalid value template; {token} is the secret placeholder",
+  },
+  "sandboxGroups.credCurrentSecret": {
+    message: "Valor secreto atual",
+    description: "Note in Edit that the stored secret stays",
+  },
+  "sandboxGroups.credEditBasics": {
+    message: "Editar informações básicas",
+    description: "Summary button that returns to Basics",
+  },
+  "sandboxGroups.credEditMatching": {
+    message: "Editar correspondência",
+    description: "Summary button that returns to Traffic Matching",
+  },
+  "sandboxGroups.credEditInjection": {
+    message: "Editar injeção",
+    description: "Summary button that returns to Credential Injection",
+  },
+  "sandboxGroups.credBack": {
+    message: "Voltar",
+    description: "Button that returns to the previous step",
+  },
+  "sandboxGroups.credContinue": {
+    message: "Continuar",
+    description: "Button that checks a step and opens the next",
+  },
+  "sandboxGroups.credCreateRule": {
+    message: "Criar regra",
+    description: "Button on Summary that creates the rule",
+  },
+  "sandboxGroups.credSave": {
+    message: "Salvar",
+    description: "Button that saves an edited credential",
+  },
+  "sandboxGroups.credSaveError": {
     message:
-      "Usa o cabeçalho `Authorization` automaticamente. Use o formato `username:password`.",
-    description: "Helper text shown when basic auth injection is selected",
+      "Não foi possível salvar a credencial. Verifique a configuração e suas permissões e tente novamente.",
+    description: "Fallback when saving a credential fails",
   },
-  "sandboxGroups.credFieldTemplate": {
-    message: "Modelo de valor (opcional)",
-    description: "Form label for optional value template",
+  "sandboxGroups.credDiscardTitle": {
+    message: "Descartar alterações não salvas?",
+    description: "Title asking before a dirty credential dialog closes",
   },
-  "sandboxGroups.credFieldTemplateHelp": {
-    message: "O padrão é {token}. Inclua de 1 a 5 ocorrências de {token}.",
-    description: "Help text for injection template placeholder syntax",
+  "sandboxGroups.credDiscardBody": {
+    message: "Suas alterações nesta credencial não foram salvas.",
+    description: "Body asking before a dirty credential dialog closes",
   },
-  "sandboxGroups.credFieldMethods": {
-    message: "Métodos HTTP",
-    description: "Form label for allowed HTTP methods multi-select",
+  "sandboxGroups.credKeepEditing": {
+    message: "Continuar editando",
+    description: "Button that returns to the credential dialog",
   },
-  "sandboxGroups.credFieldMethodsHelp": {
+  "sandboxGroups.credDiscard": {
+    message: "Descartar",
+    description: "Button that closes the credential dialog without saving",
+  },
+  "sandboxGroups.credUnsavedLabel": {
+    message: "credencial",
+    description:
+      "What the page's unsaved-changes warning names while a credential dialog has changes",
+  },
+  "sandboxGroups.credUpdatedOn": {
+    message: "Atualizada em {date}",
+    description:
+      "Date the edited credential last changed, in Edit's side panel",
+  },
+  "sandboxGroups.credNoVersion": {
+    message: "Nenhuma versão disponível",
+    description: "Edit's side panel when the credential has no version",
+  },
+  "sandboxGroups.credSettingsNav": {
+    message: "Configurações da credencial",
+    description: "Accessible name of Edit's step navigation",
+  },
+  "sandboxGroups.credHistoryLabel": {
+    message: "Histórico de {id}",
+    description: "Accessible name of a credential's version history",
+  },
+  "sandboxGroups.credHistoryDescription": {
     message:
-      "Deixe todos desmarcados para corresponder a qualquer método HTTP.",
-    description: "Help text for HTTP methods selection",
+      "Configuração e histórico de versões da credencial. Os valores secretos nunca são exibidos.",
+    description: "Sentence under the version history's title",
   },
-  "sandboxGroups.credFieldPaths": {
-    message: "Padrões de caminho (um por linha)",
-    description: "Form label for path patterns textarea",
+  "sandboxGroups.credDomain": {
+    message: "Domínio",
+    description: "Version history row: the host a credential matches",
   },
-  "sandboxGroups.credFieldPathsHelp": {
+  "sandboxGroups.credRequestRules": {
+    message: "Regras de solicitação",
+    description:
+      "Version history row: the methods and paths a credential matches",
+  },
+  "sandboxGroups.credInjection": {
+    message: "Injeção",
+    description: "Version history row: how a credential is injected",
+  },
+  "sandboxGroups.credHistoryError": {
+    message: "Não foi possível carregar o histórico de versões.",
+    description: "Version history when its versions could not be read",
+  },
+  "sandboxGroups.credVersionsHeading": {
+    message: "Versões",
+    description: "Heading of a credential's retained versions",
+  },
+  "sandboxGroups.credVersionsHelp": {
     message:
-      "Caminhos absolutos começando com /. Aceita curingas * e ** de segmento inteiro. Deixe vazio para todos os caminhos.",
-    description: "Help text for path pattern syntax",
+      "A restauração cria uma nova revisão usando a configuração e o valor secreto da versão selecionada.",
+    description: "Sentence under the Versions heading",
   },
-  "sandboxGroups.credFieldEnabled": {
-    message: "Ativa",
-    description: "Form label for credential enabled switch",
+  "sandboxGroups.credNoVersions": {
+    message: "Nenhuma versão mantida.",
+    description: "Version history with no retained versions",
   },
-  "sandboxGroups.credFieldEnabledHelp": {
+  "sandboxGroups.credVersion": {
+    message: "Versão {version}",
+    description: "A retained version",
+  },
+  "sandboxGroups.credVersionCurrent": {
+    message: "Versão {version} (atual)",
+    description: "The version a credential is on",
+  },
+  "sandboxGroups.credRestoreVersion": {
+    message: "Restaurar versão {version}",
+    description: "Button that restores a version",
+  },
+  "sandboxGroups.credFingerprint": {
+    message: "Impressão digital: {fingerprint}",
+    description: "A version's fingerprint",
+  },
+  "sandboxGroups.credRestoredFrom": {
+    message: "Restaurada da versão {version}",
+    description: "The version a restored version was copied from",
+  },
+  "sandboxGroups.credRestoreTitle": {
+    message: "Restaurar a versão {version}?",
+    description: "Title of the confirmation that restores a version",
+  },
+  "sandboxGroups.credRestoreBody": {
     message:
-      "Credenciais inativas permanecem no grupo, mas nunca são injetadas.",
-    description: "Help text for credential enabled switch",
+      "Isso substitui a configuração e o segredo atuais de {id}. As solicitações correspondentes usarão a credencial restaurada.",
+    description: "Body of the confirmation that restores a version",
   },
-  "sandboxGroups.credCreateSubmit": {
-    message: "Criar credencial",
-    description: "Submit button label for creating a credential",
-  },
-  "sandboxGroups.credEditSubmit": {
-    message: "Salvar alterações",
-    description: "Submit button label for editing a credential",
-  },
-  "sandboxGroups.credCreatedToast": {
-    message: "Credencial {id} criada.",
-    description: "Success toast after creating a credential",
-  },
-  "sandboxGroups.credUpdatedToast": {
-    message: "Credencial {id} atualizada.",
-    description: "Success toast after updating a credential",
-  },
-  "sandboxGroups.credDeletedToast": {
-    message: "Credencial {id} excluída.",
-    description: "Success toast after deleting a credential",
-  },
-  "sandboxGroups.credRestoredToast": {
-    message: "{id} restaurada a partir da versão v{version}.",
-    description: "Success toast after restoring a credential version",
-  },
-  "sandboxGroups.credCreateError": {
-    message: "Não foi possível criar a credencial. Verifique os campos.",
-    description: "Fallback error when creating a credential fails",
-  },
-  "sandboxGroups.credUpdateError": {
-    message: "Não foi possível atualizar a credencial. Tente novamente.",
-    description: "Fallback error when updating a credential fails",
-  },
-  "sandboxGroups.credDeleteError": {
-    message: "Não foi possível excluir a credencial. Tente novamente.",
-    description: "Fallback error when deleting a credential fails",
+  "sandboxGroups.credRestoreConfirm": {
+    message: "Restaurar versão",
+    description: "Button that confirms a restore",
   },
   "sandboxGroups.credRestoreError": {
     message:
-      "Não foi possível restaurar a versão da credencial. Tente novamente.",
-    description: "Fallback error when restoring a credential version fails",
+      "Não foi possível restaurar esta versão. Ela pode não estar mais mantida. Feche e reabra o histórico de versões para atualizá-lo.",
+    description: "Fallback when restoring a version fails",
   },
   "sandboxGroups.credErrorExists": {
     message: 'Já existe uma credencial com o ID "{id}" neste grupo.',
@@ -493,144 +698,6 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credErrorVersionNotFound": {
     message: "Essa versão da credencial não está mais retida.",
     description: "Error when restoring an evicted or unknown version",
-  },
-  "sandboxGroups.credVersionsTitle": {
-    message: "Histórico de versões · {id}",
-    description: "Dialog title for credential version history",
-  },
-  "sandboxGroups.credVersionsDescription": {
-    message:
-      "Retém a configuração atual e até 3 configurações anteriores distintas mais recentes.",
-    description: "Dialog subtitle explaining version retention policy",
-  },
-  "sandboxGroups.credVersionsError": {
-    message:
-      "Não foi possível carregar o histórico de versões. Tente novamente.",
-    description: "Error state when loading credential versions fails",
-  },
-  "sandboxGroups.credVersionsEmpty": {
-    message: "Nenhuma versão retida encontrada.",
-    description: "Empty state for credential versions dialog",
-  },
-  "sandboxGroups.credVersionCurrent": {
-    message: "Atual",
-    description: "Badge marking the active credential version",
-  },
-  "sandboxGroups.credVersionRestoredFrom": {
-    message: "Restaurada de v{version}",
-    description: "Badge showing which prior version was restored",
-  },
-  "sandboxGroups.credFingerprintLabel": {
-    message: "Impressão digital",
-    description: "Label before the truncated SHA-256 fingerprint",
-  },
-  "sandboxGroups.credUpdatedBy": {
-    message: "por {actor}",
-    description: "Actor attribution on a credential version row",
-  },
-  "sandboxGroups.credRestoreAction": {
-    message: "Restaurar",
-    description: "Button label to restore a prior credential version",
-  },
-  "sandboxGroups.credRestoreConfirmTitle": {
-    message: "Restaurar {id} para v{version}?",
-    description:
-      "Confirmation dialog title when restoring a credential version",
-  },
-  "sandboxGroups.credRestoreConfirmDescription": {
-    message:
-      "Isso cria uma nova versão atual para {id} usando a configuração e o segredo de v{version}.",
-    description: "Confirmation dialog body when restoring a credential version",
-  },
-  "sandboxGroups.credDeleteConfirmTitle": {
-    message: "Excluir credencial {id}?",
-    description: "Confirmation dialog title when deleting a credential",
-  },
-  "sandboxGroups.credDeleteConfirmDescription": {
-    message:
-      "Excluir {id} remove permanentemente o segredo armazenado e todas as versões retidas.",
-    description: "Confirmation dialog body when deleting a credential",
-  },
-  "sandboxGroups.credValIdRequired": {
-    message: "O ID da credencial é obrigatório.",
-    description: "Validation error when credential ID is empty",
-  },
-  "sandboxGroups.credValIdInvalid": {
-    message: "Use apenas letras, números, pontos, sublinhados, tis e hifens.",
-    description:
-      "Validation error when credential ID has disallowed characters",
-  },
-  "sandboxGroups.credValIdReserved": {
-    message: 'Os IDs ".", ".." e valores iniciados por `rnd-` são reservados.',
-    description: "Validation error when credential ID is reserved",
-  },
-  "sandboxGroups.credValDomainRequired": {
-    message: "O domínio de destino é obrigatório.",
-    description: "Validation error when domain is empty",
-  },
-  "sandboxGroups.credValDomainInvalid": {
-    message:
-      "Informe um nome DNS público válido sem curingas, portas ou caminhos.",
-    description: "Validation error when domain format is invalid",
-  },
-  "sandboxGroups.credValDomainPrivate": {
-    message: "Nomes de host locais, privados ou do cluster não são permitidos.",
-    description: "Validation error when domain is private or cluster-local",
-  },
-  "sandboxGroups.credValValueRequired": {
-    message: "O valor secreto é obrigatório.",
-    description: "Validation error when secret value is empty on create",
-  },
-  "sandboxGroups.credValValueTooLong": {
-    message: "O valor secreto deve ter no máximo {maxBytes} bytes.",
-    description: "Validation error when secret value exceeds 5 KiB",
-  },
-  "sandboxGroups.credValValueNul": {
-    message: "O valor secreto não pode conter bytes NUL.",
-    description: "Validation error when secret value contains a NUL byte",
-  },
-  "sandboxGroups.credValInjectionNameRequired": {
-    message: "O nome de destino é obrigatório para este tipo de injeção.",
-    description: "Validation error when header/cookie/query name is missing",
-  },
-  "sandboxGroups.credValInjectionNameForbidden": {
-    message: "A autenticação básica não pode especificar um nome de destino.",
-    description: "Validation error when basic injection specifies a name",
-  },
-  "sandboxGroups.credValInjectionHeaderForbidden": {
-    message: "Cabeçalhos de roteamento e conexão não podem ser injetados.",
-    description: "Validation error when a forbidden HTTP header is chosen",
-  },
-  "sandboxGroups.credValInjectionNameInvalid": {
-    message: "Informe um nome de destino válido.",
-    description: "Validation error when target name has invalid characters",
-  },
-  "sandboxGroups.credValInjectionTemplateCount": {
-    message: "O modelo deve conter entre 1 e {max} ocorrências de {token}.",
-    description:
-      "Validation error when template placeholder count is out of range",
-  },
-  "sandboxGroups.credValInjectionBasicFormat": {
-    message:
-      "O valor renderizado da autenticação básica deve ter o formato `username:password`.",
-    description:
-      "Validation error when basic auth rendered value lacks username:password",
-  },
-  "sandboxGroups.credValInjectionHeaderControl": {
-    message:
-      "O valor renderizado do cabeçalho não pode conter quebras de linha nem bytes NUL.",
-    description: "Validation error when header value contains CR/LF/NUL",
-  },
-  "sandboxGroups.credValInjectionCookieInvalid": {
-    message:
-      "O valor renderizado do cookie não pode conter ponto e vírgula nem quebras de linha.",
-    description:
-      "Validation error when cookie value contains semicolons or CR/LF",
-  },
-  "sandboxGroups.credValPathsInvalid": {
-    message:
-      "Cada caminho deve começar com /, omitir ? ou # e usar curingas * ou ** de segmento inteiro.",
-    description: "Validation error when a path pattern is invalid",
   },
 };
 

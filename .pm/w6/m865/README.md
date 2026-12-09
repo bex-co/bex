@@ -1,20 +1,20 @@
 # w6 · m865 — A sandbox group's brokered credentials have Render's own Credentials page: its URL and sidebar link, the New Traffic Rule steps with provider presets, version history and restore
 
-**Worker:** worker6 **Goal:** a sandbox group's brokered credentials live on their own Credentials page, as on Render: Render's `/sandbox-group/<id>/credentials` link opens it, the group's sidebar lists it where Render's does, and adding, editing, disabling, versioning and restoring a rule read and behave as Render's page does, for every workspace. **Status:** todo
+**Worker:** worker6 **Goal:** a sandbox group's brokered credentials live on their own Credentials page, as on Render: Render's `/sandbox-group/<id>/credentials` link opens it, the group's sidebar lists it where Render's does, and adding, editing, disabling, versioning and restoring a rule read and behave as Render's page does, for every workspace. **Status:** blocked (t001–t009 done; t010 waits for production to carry the commit)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record Render's Credentials page from its dashboard bundle | 45m | — |
-| [t002](t002.md) | A group's Credentials route, Render's `/sandbox-group/<id>/credentials` alias and the sidebar link | 45m | t001 |
-| [t003](t003.md) | The Credentials page: header, rule table, row menu and the 25-rule limit, off the Settings page if Render moved it | 1h | t002 |
-| [t004](t004.md) | The New Traffic Rule steps with Render's provider presets | 1h30m | t003 |
-| [t005](t005.md) | Version history and restore with Render's copy | 45m | t003 |
-| [t006](t006.md) | Eight locales, the page skeleton and the ledger rows | 45m | t004, t005 |
-| [t007](t007.md) | Render parity | 30m | t006 |
-| [t008](t008.md) | Simplify | 20m | t007 |
-| [t009](t009.md) | Test coverage | 45m | t007, t008 |
+| [t001](done/t001.md) | Record Render's Credentials page from its dashboard bundle — **DONE** | 45m | — |
+| [t002](done/t002.md) | A group's Credentials route, Render's `/sandbox-group/<id>/credentials` alias and the sidebar link — **DONE** | 45m | t001 |
+| [t003](done/t003.md) | The Credentials page: header, rule table, row menu and the 25-rule limit, off the Settings page if Render moved it — **DONE** | 1h | t002 |
+| [t004](done/t004.md) | The New Traffic Rule steps with Render's provider presets — **DONE** | 1h30m | t003 |
+| [t005](done/t005.md) | Version history and restore with Render's copy — **DONE** | 45m | t003 |
+| [t006](done/t006.md) | Eight locales, the page skeleton and the ledger rows — **DONE** | 45m | t004, t005 |
+| [t007](done/t007.md) | Render parity — **DONE** | 30m | t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007, t008 |
 | [t010](t010.md) | Closeout: walk the page on production | 45m | t009 |
 
 ## Definition of done
@@ -34,3 +34,11 @@
 - **Expected outcome:** a user following Render's docs or a Render link reaches a Credentials page that looks and behaves like Render's, and the dashboard-ops job's credential entries are matched rather than gaps.
 - **Why now:** Render shipped the page on 2026-12-07 and w1/276 needs an owner for it before it can close; today Render's link lands on the wrong page.
 - **Render parity task included:** this milestone changes the dashboard (a new route, sidebar entry and flows) and must stay consistent with the REST/GraphQL/MCP credential surfaces.
+
+## Progress (2026-12-09, `/loopx w6`)
+
+- **t001:** Render's page is recorded in [sandbox-groups.md § Credentials](../../../docs/render-artifacts/sandbox-groups.md#credentials-bundle-read-2026-12-09-w6m865), read on 2026-12-09 from entry `index-x-HV1IxE.js` (the strings match the 2026-12-07 entry `index-oEQgs4-r.js` the proposal saw). Render's Settings page holds General and Delete only, and its sidebar is Sandboxes and Settings, then Credentials, Snapshots and Images under Manage.
+- **t002–t006:** `/sandbox-groups/<id>/credentials` (`routes/sandbox-groups_.$sandboxGroupId.credentials.tsx`, `SandboxGroupCredentialsPage`), Render's `/sandbox-group/<id>/credentials` alias, the sidebar in Render's order, the New Traffic Rule dialog with the four presets (`traffic-rule-dialog.tsx`, `credential-presets.ts`), version history as a sheet with "Restore version N?" (`credential-history-sheet.tsx`), Settings without the panel, the page skeleton sized by `credentialCount`, all strings in eight languages, and the route (`matched`) and flag (`sandbox_brokered_credentials`, `flagged`, owner w6/m865) rows. The seven operations' rows stay [w1/276](../../w1/276.md)'s. The groups list's Credentials button now opens the page.
+- **t007 (parity):** the page calls the same `sandbox.Service` verbs as REST and MCP, so fields, the 25 cap, the role split and the server's messages agree. Drift filed: [w6/253](../253.md) (bex-api refuses an empty secret value, which Render allows; the dashboard leaves out Render's "An empty value is allowed." until it lands), [w6/254](../254.md) (Render names the images page "Images"), and [w6/255](../255.md) (eleven new entries and one flag gone in Render's 2026-12-09 bundle, beyond w1/276's). The dashboard refuses `*` and `**` paths as Render's dashboard does, though both APIs accept them.
+- **t008:** `/simplify` ran; the old panel, its form dialog, its skeleton and `credential-validation.ts` are deleted, and knip is clean.
+- **t009:** `credentials-page.test.tsx` (26 cases), the hook, alias, sidebar and Settings tests; each listed behavior's test failed when the behavior was reverted (alias case, sidebar order, the 25 cap, a preset value, Developer gating of the domain, restore gating and refresh, the paths check, the skeleton's row count).

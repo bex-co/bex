@@ -87,73 +87,102 @@ describe("useSandboxGroupCredentials", () => {
   });
 });
 
-describe("useSandboxGroupCredentialMutations", () => {
-  it("maps duplicate ID and busy errors to localized messages", async () => {
+describe("useSandboxGroupCredentialMutations (w6/m865)", () => {
+  const mutations = () =>
+    renderHook(() => useSandboxGroupCredentialMutations("sbg-1", "tea-owner"))
+      .result.current;
+
+  it("answers null once the server acknowledges each write, with no toast", async () => {
+    mutateMock
+      .mockResolvedValueOnce({ data: { createSandboxGroupCredential: CRED } })
+      .mockResolvedValueOnce({ data: { updateSandboxGroupCredential: CRED } })
+      .mockResolvedValueOnce({ data: { restoreSandboxGroupCredential: CRED } })
+      .mockResolvedValueOnce({ data: { deleteSandboxGroupCredential: true } });
+    const m = mutations();
+    await act(async () => {
+      expect(
+        await m.createCredential({
+          id: "openai",
+          domain: "api.openai.com",
+          value: "sk-secret",
+          injection: { type: "header", name: "Authorization" },
+        }),
+      ).toBeNull();
+      expect(await m.updateCredential("openai", { enabled: false })).toBeNull();
+      expect(await m.restoreCredential("openai", 1)).toBeNull();
+      expect(await m.deleteCredential("openai")).toBeNull();
+    });
+    expect(mutateMock).toHaveBeenCalledTimes(4);
+    expect(mutateMock.mock.calls[2][0]).toEqual({
+      variables: {
+        sandboxGroupId: "sbg-1",
+        id: "openai",
+        versionId: 1,
+        ownerId: "tea-owner",
+      },
+    });
+    expect(toastSuccess).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("names bex's coded refusals in the reader's language", async () => {
+    const m = mutations();
     mutateMock.mockRejectedValueOnce(
       codedGraphQLError("SANDBOX_CREDENTIAL_ALREADY_EXISTS"),
     );
-    const onChanged = vi.fn();
-    const { result } = renderHook(() =>
-      useSandboxGroupCredentialMutations("sbg-1", "tea-owner", onChanged),
-    );
-
-    let res: Awaited<ReturnType<typeof result.current.createCredential>> = {
-      ok: true,
-      data: null,
-      errorMessage: null,
-    };
-    await act(async () => {
-      res = await result.current.createCredential({
-        id: "openai-key",
-        domain: "api.openai.com",
-        value: "sk-secret",
-        injection: { type: "header", name: "Authorization" },
-      });
-    });
-    expect(res.ok).toBe(false);
-    expect(res.errorMessage).toContain("openai-key");
-    expect(onChanged).not.toHaveBeenCalled();
-
     mutateMock.mockRejectedValueOnce(
       codedGraphQLError("SANDBOX_CREDENTIAL_CONFLICT"),
     );
+    mutateMock.mockRejectedValueOnce(
+      codedGraphQLError("SANDBOX_CREDENTIAL_VERSION_NOT_FOUND"),
+    );
     await act(async () => {
-      res = await result.current.updateCredential("openai-key", {
-        enabled: false,
-      });
+      expect(
+        await m.createCredential({
+          id: "openai",
+          domain: "api.openai.com",
+          value: "sk-secret",
+          injection: { type: "header", name: "Authorization" },
+        }),
+      ).toBe('A credential with ID "openai" already exists in this group.');
+      expect(await m.updateCredential("openai", { enabled: false })).toMatch(
+        /in progress/,
+      );
+      expect(await m.restoreCredential("openai", 1)).toBe(
+        "That credential version is no longer retained.",
+      );
     });
-    expect(res.ok).toBe(false);
-    expect(res.errorMessage).toContain("progress");
   });
 
-  it("restores and deletes credentials and invokes onChanged", async () => {
-    const restoredCred = {
-      ...CRED,
-      version: { ...CRED.version, id: 2, restoredFromVersionId: 1 },
-    };
-    mutateMock.mockResolvedValueOnce({
-      data: { restoreSandboxGroupCredential: restoredCred },
-    });
-    mutateMock.mockResolvedValueOnce({
-      data: { deleteSandboxGroupCredential: true },
-    });
-    const onChanged = vi.fn();
-    const { result } = renderHook(() =>
-      useSandboxGroupCredentialMutations("sbg-1", "tea-owner", onChanged),
+  it("shows the server's own reason, else Render's fallback for the write", async () => {
+    const m = mutations();
+    mutateMock.mockRejectedValueOnce(
+      codedGraphQLError(
+        "BAD_USER_INPUT",
+        {},
+        'header "Host" cannot be injected',
+      ),
     );
-
-    await act(async () => {
-      const restored = await result.current.restoreCredential("openai-key", 1);
-      expect(restored).toEqual(restoredCred);
+    mutateMock.mockRejectedValueOnce(new Error("network down"));
+    mutateMock.mockResolvedValueOnce({
+      data: { deleteSandboxGroupCredential: false },
     });
-    expect(toastSuccess).toHaveBeenCalledWith(
-      "Restored openai-key from version v1.",
-    );
-
+    mutateMock.mockRejectedValueOnce(new Error("network down"));
     await act(async () => {
-      const ok = await result.current.deleteCredential("openai-key");
-      expect(ok).toBe(true);
+      // refusalReason capitalizes the server's sentence.
+      expect(await m.updateCredential("openai", { enabled: true })).toBe(
+        'Header "Host" cannot be injected',
+      );
+      expect(await m.updateCredential("openai", { enabled: true })).toBe(
+        "Could not save the credential. Check the configuration and your permissions, then try again.",
+      );
+      // An unacknowledged delete is a failure, as Render's is.
+      expect(await m.deleteCredential("openai")).toBe(
+        "Could not delete the credential. Try again.",
+      );
+      expect(await m.restoreCredential("openai", 1)).toBe(
+        "Could not restore this version. It may no longer be retained. Close and reopen version history to refresh it.",
+      );
     });
-    expect(onChanged).toHaveBeenCalledTimes(2);
   });
 });

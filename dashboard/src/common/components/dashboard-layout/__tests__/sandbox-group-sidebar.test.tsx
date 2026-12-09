@@ -44,6 +44,7 @@ function renderAt(pathname: string) {
   );
   const routes = [
     "/sandbox-groups/$sandboxGroupId",
+    "/sandbox-groups/$sandboxGroupId/credentials",
     "/sandbox-groups/$sandboxGroupId/snapshots",
     "/sandbox-groups/$sandboxGroupId/images",
     "/sandbox-groups/$sandboxGroupId/settings",
@@ -79,7 +80,9 @@ beforeEach(() => {
 });
 
 describe("SandboxGroupSidebar (w1/m658, w3/139)", () => {
-  it("draws the Dashboard back link, the name, then Sandboxes / Snapshots / Custom images / Settings", async () => {
+  // w6/m865: Render's order, Sandboxes and Settings, then under Manage:
+  // Credentials ahead of Snapshots and Custom images.
+  it("draws the Dashboard back link, the name, then Sandboxes / Settings / Manage: Credentials / Snapshots / Custom images", async () => {
     renderAt("/sandbox-groups/sbg-1/snapshots");
 
     expect(await screen.findByText("default-sandboxes")).toBeInTheDocument();
@@ -90,11 +93,22 @@ describe("SandboxGroupSidebar (w1/m658, w3/139)", () => {
     expect(linkNames()).toEqual([
       "Dashboard",
       "Sandboxes",
+      "Settings",
+      "Credentials",
       "Snapshots",
       "Custom images",
-      "Settings",
     ]);
     expect(activeNames()).toEqual(["Snapshots"]);
+    const manage = screen.getByText("Manage");
+    const credentials = screen.getByRole("link", { name: "Credentials" });
+    expect(
+      manage.compareDocumentPosition(credentials) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(credentials).toHaveAttribute(
+      "href",
+      "/sandbox-groups/sbg-1/credentials",
+    );
     expect(groupReads.length).toBeGreaterThan(0);
     expect(groupReads.every((id) => id === "sbg-1")).toBe(true);
   });
@@ -108,16 +122,25 @@ describe("SandboxGroupSidebar (w1/m658, w3/139)", () => {
     expect(linkNames()).toEqual([
       "Dashboard",
       "Sandboxes",
+      "Settings",
+      "Credentials",
       "Snapshots",
       "Custom images",
-      "Settings",
     ]);
     expect(screen.queryByText("sbg-1")).toBeNull();
     const titleSlot = container.querySelector(
       '[data-skeleton-region="resource-sidebar-title"]',
     );
     expect(titleSlot).toBeInTheDocument();
-    expect(titleSlot?.querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
+    expect(
+      titleSlot?.querySelector('[data-slot="skeleton"]'),
+    ).toBeInTheDocument();
+  });
+
+  it("marks Credentials as the open page on its route", async () => {
+    renderAt("/sandbox-groups/sbg-1/credentials");
+    await screen.findByRole("link", { name: "Credentials" });
+    expect(activeNames()).toEqual(["Credentials"]);
   });
 
   it("hides the group nav (not the back link) and stops showing the skeleton for a group the caller can't see", async () => {

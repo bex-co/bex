@@ -367,6 +367,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/sandbox-group/:param/*` | `sandbox-group.$` → `/sandbox-groups/$sandboxGroupId` | matched | w3-routine/m705: a sub-path bex has no page for lands on Sandboxes |
 | `/sandbox-group/:param/builds/*` | `sandbox-group.$` → `/sandbox-groups/$sandboxGroupId/images` | matched | w3-routine/m705: Render's Custom images |
 | `/sandbox-group/:param/builds/:param` | `sandbox-group.$` → `…/images?image=<name>` | matched | w3-routine/m705: the image's drawer, on Versions |
+| `/sandbox-group/:param/credentials` | `sandbox-group.$` → `/sandbox-groups/$sandboxGroupId/credentials` | matched | w6/m865: Render's Credentials page ("Credential Brokering"), query and hash kept; Render serves it behind `sandbox_brokered_credentials`, bex to every workspace ([sandbox-groups.md § Credentials](sandbox-groups.md#credentials-bundle-read-2026-12-09-w6m865)) |
 | `/sandbox-group/:param/sandboxes/*` | `sandbox-group.$` → `/sandbox-groups/$sandboxGroupId` | matched | w3-routine/m705: Sandboxes is the group's index |
 | `/sandbox-group/:param/sandboxes/:param` | `sandbox-group.$` → `…?sandbox=<sbx-id>` | matched | w3-routine/m705: the sandbox's drawer; Render's `configurations` and `snapshots` tabs open Details and Snapshots |
 | `/sandbox-group/:param/settings` | `sandbox-group.$` → `/sandbox-groups/$sandboxGroupId/settings` | matched | w3-routine/m705 |

@@ -42,7 +42,10 @@ import {
   useCachedSandboxGroup,
   useSandboxGroup,
 } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
-import { sandboxGroupPageLabelKey } from "@/features/sandbox-group-pages/lib/nav";
+import {
+  sandboxGroupPageHeadingKey,
+  sandboxGroupPageLabelKey,
+} from "@/features/sandbox-group-pages/lib/nav";
 import { SANDBOX_GROUP_STATE_TITLE_OPTIONS } from "@/features/sandbox-group-pages/lib/page-head";
 import {
   SandboxGroupDetailProvider,
@@ -50,6 +53,7 @@ import {
 } from "@/features/sandbox-group-pages/lib/group-detail";
 import {
   ImagesPageSkeleton,
+  SandboxGroupCredentialsPageSkeleton,
   SandboxGroupSettingsSkeleton,
   SandboxesPageSkeleton,
   SnapshotsPageSkeleton,
@@ -112,9 +116,10 @@ function RouteComponent() {
 /**
  * A sandbox group's pages share this layout (w1/m658), as Render's do: the
  * header (name, Default and id), the open page's heading, which is its
- * sidebar entry's label, and an `<Outlet/>` for the page. The sidebar is
- * DashboardSidebar's SandboxGroupSidebar: Sandboxes (the group's index),
- * Snapshots, Custom images and Settings.
+ * sidebar entry's label (Credentials' is Render's "Credential Brokering"),
+ * and an `<Outlet/>` for the page. The sidebar is DashboardSidebar's
+ * SandboxGroupSidebar: Sandboxes (the group's index) and Settings, then
+ * Credentials, Snapshots and Custom images under Manage.
  */
 function SandboxGroupLayout({
   routePending = false,
@@ -150,6 +155,7 @@ function SandboxGroupLayout({
       );
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const pageLabelKey = sandboxGroupPageLabelKey(pathname, sandboxGroupId);
+  const pageHeadingKey = sandboxGroupPageHeadingKey(pathname, sandboxGroupId);
 
   if (readState) {
     return (
@@ -202,9 +208,9 @@ function SandboxGroupLayout({
 
         <PageScroll data-skeleton-region={!group ? "active-page" : undefined}>
           <div className="mx-auto w-full max-w-6xl space-y-6">
-            {pageLabelKey ? (
+            {pageHeadingKey ? (
               <h2 className="text-lg leading-7 font-semibold tracking-tight">
-                {t(pageLabelKey)}
+                {t(pageHeadingKey)}
               </h2>
             ) : null}
             {group ? (
@@ -291,7 +297,8 @@ function SandboxGroupNotFound({ groupId }: { groupId: string }) {
 }
 
 /** The open page's own pending frame, while the layout has no group yet:
- *  Settings sizes its credentials from an earlier read of the group. */
+ *  Credentials sizes its rules, and Settings its Make default, from an
+ *  earlier read of the group. */
 function SandboxGroupPageSkeleton({
   labelKey,
   cached,
@@ -304,6 +311,8 @@ function SandboxGroupPageSkeleton({
       return <SnapshotsPageSkeleton />;
     case "sandboxGroupPages.navImages":
       return <ImagesPageSkeleton />;
+    case "sandboxGroupPages.navCredentials":
+      return <SandboxGroupCredentialsPageSkeleton group={cached} />;
     case "sandboxGroupPages.navSettings":
       return <SandboxGroupSettingsSkeleton group={cached} />;
     default:

@@ -1,6 +1,5 @@
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { useMutation, useQuery } from "@apollo/client/react";
-import { toast } from "sonner";
 import {
   CreateSandboxGroupCredentialDocument,
   DeleteSandboxGroupCredentialDocument,
@@ -92,32 +91,28 @@ export function useSandboxGroupCredentialVersions(
   };
 }
 
-export interface CredentialMutationResult<T> {
-  ok: boolean;
-  data: T | null;
-  errorMessage: string | null;
-}
-
+/**
+ * The credential writes, each answering null when it landed or the reason it
+ * did not, which the dialog that asked shows in place, as Render's do
+ * (w6/m865): a refusal bex names in the reader's language, else the server's
+ * own reason, else Render's fallback for that write.
+ */
 export function useSandboxGroupCredentialMutations(
   sandboxGroupId: string,
   ownerId?: string | null,
-  onChanged?: () => void,
 ) {
   const { t } = useTranslations();
   const { currentWorkspaceId } = useWorkspace();
-  const effectiveOwnerId = ownerId ?? currentWorkspaceId;
+  const owner = ownerId ?? currentWorkspaceId ?? undefined;
 
   const [createMut] = useMutation(CreateSandboxGroupCredentialDocument);
   const [updateMut] = useMutation(UpdateSandboxGroupCredentialDocument);
   const [deleteMut] = useMutation(DeleteSandboxGroupCredentialDocument);
   const [restoreMut] = useMutation(RestoreSandboxGroupCredentialDocument);
 
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  const formatError = useCallback(
-    (err: unknown, fallback: string, credentialId?: string): string => {
-      if (hasGraphQLErrorCode(err, CODE_EXISTS) && credentialId) {
+  const failure = useCallback(
+    (err: unknown, fallback: string, credentialId: string): string => {
+      if (hasGraphQLErrorCode(err, CODE_EXISTS)) {
         return t("sandboxGroups.credErrorExists", { id: credentialId });
       }
       if (hasGraphQLErrorCode(err, CODE_BUSY)) {
@@ -134,142 +129,65 @@ export function useSandboxGroupCredentialMutations(
     [t],
   );
 
-  const createCredential = useCallback(
+  /** Runs one write: null once the server acknowledged it, else why not. */
+  const attempt = useCallback(
     async (
-      input: CreateSandboxGroupCredentialInput,
-    ): Promise<CredentialMutationResult<SandboxGroupCredential>> => {
-      setSubmitting(true);
+      credentialId: string,
+      fallbackKey: string,
+      write: () => Promise<boolean>,
+    ): Promise<string | null> => {
       try {
-        const res = await createMut({
-          variables: {
-            sandboxGroupId,
-            input,
-            ownerId: effectiveOwnerId ?? undefined,
-          },
-        });
-        const created = res.data?.createSandboxGroupCredential ?? null;
-        if (!created) {
-          throw new Error("createSandboxGroupCredential returned empty result");
-        }
-        toast.success(t("sandboxGroups.credCreatedToast", { id: created.id }));
-        onChanged?.();
-        return { ok: true, data: created, errorMessage: null };
+        if (!(await write())) throw new Error("the write was not acknowledged");
+        return null;
       } catch (err) {
-        const message = formatError(
-          err,
-          t("sandboxGroups.credCreateError"),
-          input.id,
-        );
-        return { ok: false, data: null, errorMessage: message };
-      } finally {
-        setSubmitting(false);
+        return failure(err, t(fallbackKey), credentialId);
       }
     },
-    [createMut, effectiveOwnerId, formatError, onChanged, sandboxGroupId, t],
+    [failure, t],
+  );
+
+  const createCredential = useCallback(
+    (input: CreateSandboxGroupCredentialInput) =>
+      attempt(input.id, "sandboxGroups.credSaveError", async () => {
+        const { data } = await createMut({
+          variables: { sandboxGroupId, input, ownerId: owner },
+        });
+        return !!data?.createSandboxGroupCredential;
+      }),
+    [attempt, createMut, owner, sandboxGroupId],
   );
 
   const updateCredential = useCallback(
-    async (
-      id: string,
-      input: UpdateSandboxGroupCredentialInput,
-      options?: { silentToast?: boolean },
-    ): Promise<CredentialMutationResult<SandboxGroupCredential>> => {
-      setSubmitting(true);
-      setBusyId(id);
-      try {
-        const res = await updateMut({
-          variables: {
-            sandboxGroupId,
-            id,
-            input,
-            ownerId: effectiveOwnerId ?? undefined,
-          },
+    (id: string, input: UpdateSandboxGroupCredentialInput) =>
+      attempt(id, "sandboxGroups.credSaveError", async () => {
+        const { data } = await updateMut({
+          variables: { sandboxGroupId, id, input, ownerId: owner },
         });
-        const updated = res.data?.updateSandboxGroupCredential ?? null;
-        if (!updated) {
-          throw new Error("updateSandboxGroupCredential returned empty result");
-        }
-        if (!options?.silentToast) {
-          toast.success(t("sandboxGroups.credUpdatedToast", { id }));
-        }
-        onChanged?.();
-        return { ok: true, data: updated, errorMessage: null };
-      } catch (err) {
-        if (options?.silentToast) {
-          toast.error(formatError(err, t("sandboxGroups.credUpdateError"), id));
-        }
-        return {
-          ok: false,
-          data: null,
-          errorMessage: formatError(err, t("sandboxGroups.credUpdateError"), id),
-        };
-      } finally {
-        setSubmitting(false);
-        setBusyId(null);
-      }
-    },
-    [effectiveOwnerId, formatError, onChanged, sandboxGroupId, t, updateMut],
+        return !!data?.updateSandboxGroupCredential;
+      }),
+    [attempt, owner, sandboxGroupId, updateMut],
   );
 
   const deleteCredential = useCallback(
-    async (id: string): Promise<boolean> => {
-      setBusyId(id);
-      try {
-        await deleteMut({
-          variables: {
-            sandboxGroupId,
-            id,
-            ownerId: effectiveOwnerId ?? undefined,
-          },
+    (id: string) =>
+      attempt(id, "sandboxGroups.credDeleteError", async () => {
+        const { data } = await deleteMut({
+          variables: { sandboxGroupId, id, ownerId: owner },
         });
-        toast.success(t("sandboxGroups.credDeletedToast", { id }));
-        onChanged?.();
-        return true;
-      } catch (err) {
-        toast.error(formatError(err, t("sandboxGroups.credDeleteError"), id));
-        return false;
-      } finally {
-        setBusyId(null);
-      }
-    },
-    [deleteMut, effectiveOwnerId, formatError, onChanged, sandboxGroupId, t],
+        return !!data?.deleteSandboxGroupCredential;
+      }),
+    [attempt, deleteMut, owner, sandboxGroupId],
   );
 
   const restoreCredential = useCallback(
-    async (
-      id: string,
-      versionId: number,
-    ): Promise<SandboxGroupCredential | null> => {
-      setBusyId(id);
-      try {
-        const res = await restoreMut({
-          variables: {
-            sandboxGroupId,
-            id,
-            versionId,
-            ownerId: effectiveOwnerId ?? undefined,
-          },
+    (id: string, versionId: number) =>
+      attempt(id, "sandboxGroups.credRestoreError", async () => {
+        const { data } = await restoreMut({
+          variables: { sandboxGroupId, id, versionId, ownerId: owner },
         });
-        const restored = res.data?.restoreSandboxGroupCredential ?? null;
-        if (!restored) {
-          throw new Error("restoreSandboxGroupCredential returned empty result");
-        }
-        toast.success(
-          t("sandboxGroups.credRestoredToast", {
-            id,
-            version: versionId,
-          }),
-        );
-        onChanged?.();
-        return restored;
-      } catch (err) {
-        toast.error(formatError(err, t("sandboxGroups.credRestoreError"), id));
-        return null;
-      } finally {
-        setBusyId(null);
-      }
-    },
-    [effectiveOwnerId, formatError, onChanged, restoreMut, sandboxGroupId, t],
+        return !!data?.restoreSandboxGroupCredential;
+      }),
+    [attempt, owner, restoreMut, sandboxGroupId],
   );
 
   return {
@@ -277,7 +195,5 @@ export function useSandboxGroupCredentialMutations(
     updateCredential,
     deleteCredential,
     restoreCredential,
-    busyId,
-    submitting,
   };
 }

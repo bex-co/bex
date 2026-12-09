@@ -18,7 +18,6 @@ import {
   SandboxGroupsDocument,
   SetDefaultSandboxGroupDocument,
 } from "@/graphql/definitions";
-import { SandboxGroupCredentialsPanel } from "@/features/sandbox-groups/components/sandbox-group-credentials-panel";
 import { useSandboxGroupDetail } from "@/features/sandbox-group-pages/lib/group-detail";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { SandboxGroupLimitRow } from "./group-limit-row";
@@ -29,8 +28,9 @@ import { DetailRow } from "./parts";
  * A sandbox group's Settings page (w1/m658), as Render's holds the group's
  * settings and its delete: the group's name, edited in place as Render's is
  * (w1/m760), then its concurrency limit, read-only as Render's is (w1/229),
- * its region and default flag, its brokered credentials, and Delete sandbox
- * group with Render's list of what goes with it. A member who cannot change
+ * its region and default flag, and Delete sandbox group with Render's list of
+ * what goes with it. Its brokered credentials have their own page since
+ * w6/m865, as Render's do. A member who cannot change
  * the group sees the name row's reason and the other changes held.
  */
 export function SandboxGroupSettingsPage() {
@@ -128,14 +128,6 @@ export function SandboxGroupSettingsPage() {
           </dl>
         </CardContent>
       </Card>
-
-      <div data-skeleton-region="credentials-panel">
-        <SandboxGroupCredentialsPanel
-          sandboxGroupId={group.id}
-          ownerId={group.ownerId}
-          credentialCount={group.credentialCount}
-        />
-      </div>
 
       <Card
         data-skeleton-region="danger-zone"

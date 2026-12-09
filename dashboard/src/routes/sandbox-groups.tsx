@@ -170,7 +170,7 @@ function SandboxGroupsPage() {
                       <TableCell className="py-3.5 text-right">
                         <Button asChild size="sm" variant="outline">
                           <Link
-                            to="/sandbox-groups/$sandboxGroupId"
+                            to="/sandbox-groups/$sandboxGroupId/credentials"
                             params={{ sandboxGroupId: group.id }}
                           >
                             {t("sandboxGroups.manageCredentialsButton")}
@@ -219,7 +219,7 @@ function SandboxGroupsPage() {
                       </span>
                       <Button asChild size="sm" variant="outline">
                         <Link
-                          to="/sandbox-groups/$sandboxGroupId"
+                          to="/sandbox-groups/$sandboxGroupId/credentials"
                           params={{ sandboxGroupId: group.id }}
                         >
                           {t("sandboxGroups.manageCredentialsButton")}

@@ -1,3 +1,4 @@
+import { Plus } from "lucide-react";
 import {
   ReservedButton,
   ReservedText,
@@ -19,7 +20,7 @@ import {
   TableRow,
 } from "@/common/components/ui/table";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { SandboxGroupCredentialsPanelSkeleton } from "@/features/sandbox-groups/components/sandbox-group-skeletons";
+import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { EditableFieldRowPreview } from "@/features/services/components/editable-field-row";
 import {
   type SandboxGroupView,
@@ -276,16 +277,16 @@ export function ImagesPageSkeleton() {
 }
 
 /**
- * Settings: General, the brokered credentials and Delete sandbox group. The
- * group, when known, sets what differs between groups: the credentials' rows,
- * Make default (a default group has none) and the delete's help. The layout's
- * provider holds it while the page's chunks load, and the layout hands its
- * cached read to its own frame (w1/230).
+ * Settings: General and Delete sandbox group, as Render's (its credentials
+ * moved to their own page in w6/m865). The group, when known, sets what
+ * differs between groups: Make default (a default group has none) and the
+ * delete's help. The layout's provider holds it while the page's chunks
+ * load, and the layout hands its cached read to its own frame (w1/230).
  */
 export function SandboxGroupSettingsSkeleton({
   group: cached,
 }: {
-  group?: Pick<SandboxGroupView, "credentialCount" | "isDefault"> | null;
+  group?: Pick<SandboxGroupView, "isDefault"> | null;
 }) {
   const { t } = useTranslations();
   const group = useLoadedSandboxGroup() ?? cached;
@@ -323,9 +324,6 @@ export function SandboxGroupSettingsSkeleton({
           />
         </CardContent>
       </Card>
-      <SandboxGroupCredentialsPanelSkeleton
-        rows={group?.credentialCount ?? 0}
-      />
       <Card
         data-skeleton-region="danger-zone"
         className="border-destructive/40 gap-3 py-4"
@@ -348,6 +346,141 @@ export function SandboxGroupSettingsSkeleton({
           </ReservedButton>
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+/**
+ * Render's sentence under the Credentials page's heading (w6/m865); the
+ * pending frame lays it out invisibly so it wraps where the page's will.
+ */
+export function CredentialsDescription({
+  pending = false,
+}: {
+  pending?: boolean;
+}) {
+  const { t } = useTranslations();
+  const text = t("sandboxGroups.credPageDescription");
+  return (
+    <p
+      data-skeleton-region="credentials-description"
+      className="text-muted-foreground relative text-sm"
+    >
+      {pending ? <ReservedText>{text}</ReservedText> : text}
+    </p>
+  );
+}
+
+/**
+ * The Credentials page's Rules row while it loads: the heading, Manage
+ * secrets and, for a caller who may add rules (or while that is not known
+ * yet), Add rule.
+ */
+export function CredentialsToolbarFrame() {
+  const { t } = useTranslations();
+  const { canManage, loading } = useCapabilities();
+  return (
+    <div
+      data-skeleton-region="credentials-toolbar"
+      aria-hidden="true"
+      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3"
+    >
+      <h3 className="relative text-base font-semibold">
+        <ReservedText>{t("sandboxGroups.credRules")}</ReservedText>
+      </h3>
+      <div className="flex flex-wrap items-center gap-2">
+        <ReservedButton variant="outline" size="sm">
+          {t("sandboxGroups.credManageSecrets")}
+        </ReservedButton>
+        {loading || canManage ? (
+          <ReservedButton variant="default" size="sm">
+            <Plus aria-hidden="true" />
+            {t("sandboxGroups.credAddRule")}
+          </ReservedButton>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The rules list while it loads, in the shape the read will draw (w6/m865):
+ * `rows` rules, the count the group's own read carries (`credentialCount`,
+ * w1/230), each a provider tile, the id, the host over its methods and paths
+ * and the row's menu; or, for a group with none, the empty card with its own
+ * copy laid out invisibly.
+ */
+export function CredentialRulesSkeleton({ rows = 0 }: { rows?: number }) {
+  const { t } = useTranslations();
+  const { canManage, loading } = useCapabilities();
+  if (rows === 0) {
+    return (
+      <div
+        data-skeleton-region="credentials-list"
+        aria-hidden="true"
+        className="rounded-lg border py-10 text-center"
+      >
+        <p className="relative text-sm font-semibold">
+          <ReservedText>{t("sandboxGroups.credEmptyTitle")}</ReservedText>
+        </p>
+        <p className="text-muted-foreground relative mt-1 text-xs">
+          <ReservedText>
+            {loading || canManage
+              ? t("sandboxGroups.credEmptyAdmin")
+              : t("sandboxGroups.credEmptyReadOnly")}
+          </ReservedText>
+        </p>
+      </div>
+    );
+  }
+  return (
+    <ul
+      data-skeleton-region="credentials-list"
+      aria-hidden="true"
+      className="divide-y rounded-lg border"
+    >
+      {Array.from({ length: rows }, (_, idx) => (
+        <li key={idx} className="flex items-center gap-1 px-2 py-1">
+          <div className="flex min-w-0 flex-1 items-center gap-3 px-2 py-2">
+            <Skeleton className="size-8 shrink-0 rounded-md" />
+            <span className="grid min-w-0 flex-1 items-center gap-x-4 gap-y-1 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+              <span className="flex h-5 items-center">
+                <Skeleton className="h-3.5 w-28 max-w-full" />
+              </span>
+              <span className="min-w-0">
+                <span className="flex h-5 items-center">
+                  <Skeleton className="h-3.5 w-36 max-w-full" />
+                </span>
+                <span className="flex h-4 items-center">
+                  <Skeleton className="h-3 w-44 max-w-full" />
+                </span>
+              </span>
+            </span>
+          </div>
+          <Skeleton className="size-8 shrink-0 rounded-md" />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * The Credentials page (w6/m865): Render's sentence, the Rules row and the
+ * rules the group's own read counts. The layout's provider holds the group
+ * while the page's chunks load, and the layout hands its cached read to its
+ * own frame (w1/230).
+ */
+export function SandboxGroupCredentialsPageSkeleton({
+  group: cached,
+}: {
+  group?: Pick<SandboxGroupView, "credentialCount"> | null;
+}) {
+  const group = useLoadedSandboxGroup() ?? cached;
+  return (
+    <div className="space-y-4" aria-hidden="true">
+      <CredentialsDescription pending />
+      <CredentialsToolbarFrame />
+      <CredentialRulesSkeleton rows={group?.credentialCount ?? 0} />
     </div>
   );
 }

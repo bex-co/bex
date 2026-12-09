@@ -5,9 +5,7 @@ import {
   CreateFieldSkeleton,
   ProjectSelectsSkeleton,
 } from "@/common/components/create-form";
-import { History, Pencil, Plus, Trash2 } from "lucide-react";
 import {
-  ReservedBadge,
   ReservedButton,
   ReservedText,
 } from "@/common/components/reserved-skeleton";
@@ -31,12 +29,10 @@ import {
 } from "@/common/components/ui/table";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
-import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 
 /**
- * Breakpoint-matched skeletons for `/sandbox-groups`,
- * `SandboxGroupCredentialsPanel`, and `CredentialVersionsDialog` (w2/m533 t005);
- * a group's own pages have theirs in
+ * Breakpoint-matched skeletons for `/sandbox-groups` (w2/m533 t005) and a
+ * credential's version history (w6/m865); a group's own pages have theirs in
  * `features/sandbox-group-pages/components/group-page-skeletons.tsx` (w1/m658).
  * Kept in a skeleton-only module so route pending components stay out of the
  * lazy page chunks (w3/066).
@@ -81,7 +77,9 @@ export function SandboxGroupsListContentSkeleton({
                 <TableCell className="py-3.5">
                   <div className="flex items-center gap-2">
                     <Skeleton className="h-4 w-32" />
-                    {idx === 0 ? <Skeleton className="h-5 w-16 rounded-full" /> : null}
+                    {idx === 0 ? (
+                      <Skeleton className="h-5 w-16 rounded-full" />
+                    ) : null}
                   </div>
                 </TableCell>
                 <TableCell className="py-3.5">
@@ -144,220 +142,11 @@ export function SandboxGroupsListRouteSkeleton() {
   );
 }
 
-/** The ready table's columns, as SandboxGroupCredentialsPanel heads them. */
-const CREDENTIAL_COLUMNS = [
-  ["sandboxGroups.credColId", "w-[18%]"],
-  ["sandboxGroups.credColDomain", "w-[22%]"],
-  ["sandboxGroups.credColInjection", "w-[20%]"],
-  ["sandboxGroups.credColRouting", "w-[16%]"],
-  ["sandboxGroups.credColEnabled", "w-[10%]"],
-  ["sandboxGroups.credColActions", "w-[14%] text-right"],
-] as const;
-
 /**
- * The brokered credentials panel while its read is in flight (w2/m533 t005),
- * in the shape the read will draw: `rows` credentials, the count the group's
- * own read carries (`credentialCount`, w1/230), or the empty state when the
- * group has none or the count is not known (a new group always starts with
- * none). Each row reserves a credential's line boxes (an id over its version,
- * a domain, an injection) and, laid out invisibly, the badges of a
- * credential that routes every method and path, so it wraps where theirs do.
- * The controls are the caller's: Add Credential, the switch, Edit and Delete
- * show as the ready panel shows them, all of them while permissions load.
+ * A credential's version history while it loads (w6/m865): the Versions
+ * heading and its sentence, then versions as the sheet draws them, a
+ * "Version N" line with its Restore button over its time and fingerprint.
  */
-export function SandboxGroupCredentialsPanelSkeleton({
-  rows = 0,
-}: {
-  rows?: number;
-}) {
-  const { t } = useTranslations();
-  const { canManage, canCreate, loading } = useCapabilities();
-  const manage = loading || canManage;
-  const editRouting = loading || canCreate || canManage;
-  const enabled = editRouting ? (
-    <Skeleton className="h-5 w-9 shrink-0 rounded-full" />
-  ) : (
-    <ReservedBadge variant="secondary">
-      {t("sandboxGroups.credStatusEnabled")}
-    </ReservedBadge>
-  );
-  const routing = (
-    <div className="flex flex-wrap gap-1">
-      <ReservedBadge variant="outline" className="text-[11px]">
-        {t("sandboxGroups.credAllMethods")}
-      </ReservedBadge>
-      <ReservedBadge variant="outline" className="text-[11px]">
-        {t("sandboxGroups.credAllPaths")}
-      </ReservedBadge>
-    </div>
-  );
-  const actions = [
-    { icon: History, label: t("sandboxGroups.credVersionsButton") },
-    ...(editRouting
-      ? [{ icon: Pencil, label: t("sandboxGroups.credEditButton") }]
-      : []),
-    ...(manage
-      ? [{ icon: Trash2, label: t("sandboxGroups.credDeleteButton") }]
-      : []),
-  ];
-  return (
-    <Card
-      data-skeleton-region="credentials-panel"
-      className="gap-4"
-      aria-hidden="true"
-    >
-      {/* The ready header's own title and description, laid out invisibly
-          so the description wraps as it will at this width (w1/m658 t009:
-          one bar each left the header 18 px short at 1440 and 58 at 390). */}
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="space-y-1">
-          <CardTitle as="div" className="relative w-fit">
-            <ReservedText>{t("sandboxGroups.credSectionTitle")}</ReservedText>
-          </CardTitle>
-          <CardDescription className="relative">
-            <ReservedText>
-              {t("sandboxGroups.credSectionDescription")}
-            </ReservedText>
-          </CardDescription>
-        </div>
-        {manage ? (
-          <ReservedButton variant="default" size="sm">
-            <Plus aria-hidden="true" />
-            {t("sandboxGroups.credAddButton")}
-          </ReservedButton>
-        ) : null}
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {rows === 0 ? (
-          <div
-            data-skeleton-region="credentials-empty"
-            className="flex flex-col items-center gap-2 rounded-lg border border-dashed py-10 text-center"
-          >
-            <Skeleton className="size-7 rounded-md" />
-            <p className="relative text-sm font-medium">
-              <ReservedText>{t("sandboxGroups.credEmptyTitle")}</ReservedText>
-            </p>
-            <p className="text-muted-foreground relative max-w-md text-xs">
-              <ReservedText>
-                {manage
-                  ? t("sandboxGroups.credEmptyDescriptionAdmin")
-                  : t("sandboxGroups.credEmptyDescriptionReadOnly")}
-              </ReservedText>
-            </p>
-            {manage ? (
-              <div className="mt-2 flex">
-                <ReservedButton variant="outline" size="sm">
-                  <Plus aria-hidden="true" />
-                  {t("sandboxGroups.credAddButton")}
-                </ReservedButton>
-              </div>
-            ) : null}
-          </div>
-        ) : (
-          <>
-            {/* Desktop table preview */}
-            <div className="hidden overflow-hidden rounded-lg border md:block">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    {CREDENTIAL_COLUMNS.map(([key, width]) => (
-                      <TableHead key={key} className={width}>
-                        <span className="relative">
-                          <ReservedText>{t(key)}</ReservedText>
-                        </span>
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {Array.from({ length: rows }).map((_, idx) => (
-                    <TableRow key={idx}>
-                      <TableCell className="py-3.5 align-top">
-                        <div className="space-y-0.5">
-                          <div className="flex h-5 items-center">
-                            <Skeleton className="h-3.5 w-28 max-w-full" />
-                          </div>
-                          <div className="flex h-4 items-center">
-                            <Skeleton className="h-3 w-8" />
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell className="py-3.5 align-top">
-                        <div className="flex h-4 items-center">
-                          <Skeleton className="h-3 w-36 max-w-full" />
-                        </div>
-                      </TableCell>
-                      <TableCell className="py-3.5 align-top">
-                        <div className="flex h-4 items-center">
-                          <Skeleton className="h-3 w-32 max-w-full" />
-                        </div>
-                      </TableCell>
-                      <TableCell className="py-3.5 align-top">
-                        {routing}
-                      </TableCell>
-                      <TableCell className="py-3.5 align-top">
-                        {enabled}
-                      </TableCell>
-                      <TableCell className="py-3.5 text-right align-top">
-                        <div className="flex justify-end gap-1">
-                          {actions.map(({ label }) => (
-                            <Skeleton
-                              key={label}
-                              className="size-8 rounded-md"
-                            />
-                          ))}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-
-            {/* Narrow-mobile stacked cards preview (< md, 390px) */}
-            <div className="space-y-3 md:hidden">
-              {Array.from({ length: rows }).map((_, idx) => (
-                <div key={idx} className="space-y-3 rounded-lg border p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex h-5 items-center">
-                        <Skeleton className="h-3.5 w-32 max-w-full" />
-                      </div>
-                      <div className="flex h-4 items-center">
-                        <Skeleton className="h-3 w-40 max-w-full" />
-                      </div>
-                    </div>
-                    {enabled}
-                  </div>
-                  <div className="space-y-1.5 text-xs">
-                    <div className="flex h-4 items-center">
-                      <Skeleton className="h-3 w-36 max-w-full" />
-                    </div>
-                    {routing}
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
-                    <span className="text-muted-foreground relative text-xs">
-                      <ReservedText>v1</ReservedText>
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {actions.map(({ icon: Icon, label }) => (
-                        <ReservedButton key={label} variant="outline" size="sm">
-                          <Icon className="size-3.5" aria-hidden="true" />
-                          {label}
-                        </ReservedButton>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
 export function CredentialVersionsSkeleton({ rows = 3 }: { rows?: number }) {
   return (
     <div
@@ -365,22 +154,16 @@ export function CredentialVersionsSkeleton({ rows = 3 }: { rows?: number }) {
       className="space-y-3"
       aria-hidden="true"
     >
-      {Array.from({ length: rows }).map((_, idx) => (
-        <div
-          key={idx}
-          className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
-        >
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
-              <Skeleton className="h-5 w-10 rounded-full" />
-              {idx === 0 ? (
-                <Skeleton className="h-5 w-16 rounded-full" />
-              ) : null}
-            </div>
-            <Skeleton className="h-3.5 w-44" />
-            <Skeleton className="h-3 w-36" />
+      <Skeleton className="h-5 w-20" />
+      <Skeleton className="h-4 w-full" />
+      {Array.from({ length: rows }, (_, idx) => (
+        <div key={idx} className="space-y-2 border-t pt-4">
+          <div className="flex items-center justify-between gap-4">
+            <Skeleton className="h-5 w-24" />
+            <Skeleton className="h-8 w-32 shrink-0 rounded-md" />
           </div>
-          <Skeleton className="h-8 w-20 shrink-0 rounded-md" />
+          <Skeleton className="h-4 w-44" />
+          <Skeleton className="h-4 w-full" />
         </div>
       ))}
     </div>

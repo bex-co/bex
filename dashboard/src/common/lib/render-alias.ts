@@ -292,8 +292,9 @@ function withQuery(
  * docs/render-artifacts/sandbox-groups.md): bex's `/sandbox-groups/<sbg-id>`
  * pages, with a drawer as its page's search parameter (w1/m658). Sandboxes is
  * the index (`sandboxes/<sbx-id>[/<tab>]` opens that sandbox's drawer),
- * `snapshots[/<snp-id>]` the Snapshots page, `builds[/<name>]` Custom images,
- * `settings` Settings, and an unknown sub-path the index. `/sandbox-group/new`
+ * `credentials` the Credentials page (w6/m865), `snapshots[/<snp-id>]` the
+ * Snapshots page, `builds[/<name>]` Custom images, `settings` Settings, and
+ * an unknown sub-path the index. `/sandbox-group/new`
  * is served directly by `routes/sandbox-group.new.tsx` (w3/156); any extra
  * sub-path under `new` lands there too. No id names nothing.
  */
@@ -312,6 +313,8 @@ export function sandboxGroupAliasPath([id, page, child, tab]: string[]):
       return withQuery(`${base}/snapshots`, { snapshot: child });
     case "builds":
       return withQuery(`${base}/images`, { image: child });
+    case "credentials":
+      return `${base}/credentials`;
     case "settings":
       return `${base}/settings`;
     default:

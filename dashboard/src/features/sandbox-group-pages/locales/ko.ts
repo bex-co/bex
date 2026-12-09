@@ -18,6 +18,14 @@ const ko: Record<string, TranslationEntry> = {
     message: "설정",
     description: "Sidebar entry and heading: a sandbox group's settings",
   },
+  "sandboxGroupPages.navCredentials": {
+    message: "자격 증명",
+    description: "Sidebar entry: a sandbox group's brokered credentials",
+  },
+  "sandboxGroupPages.credentialsTitle": {
+    message: "자격 증명 브로커링",
+    description: "Heading of a sandbox group's Credentials page (Render's)",
+  },
   "sandboxGroupPages.statusCreating": {
     message: "생성 중",
     description: "Sandbox status",

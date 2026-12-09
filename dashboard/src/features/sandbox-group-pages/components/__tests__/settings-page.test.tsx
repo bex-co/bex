@@ -43,10 +43,6 @@ vi.mock("@/features/capabilities/hooks/use-capability-gate", () => ({
 vi.mock("@/features/workspaces/context/hooks", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "tea-a" }),
 }));
-vi.mock(
-  "@/features/sandbox-groups/components/sandbox-group-credentials-panel",
-  () => ({ SandboxGroupCredentialsPanel: () => null }),
-);
 
 import { SandboxGroupSettingsPage } from "@/features/sandbox-group-pages/components/settings-page";
 
@@ -173,6 +169,16 @@ describe("SandboxGroupSettingsPage: the name row (w1/m760)", () => {
     expect(
       screen.getByText("A unique name for your sandbox group."),
     ).toBeInTheDocument();
+  });
+
+  // w6/m865: Render's Settings holds General and Delete only; the rules
+  // have their own Credentials page. The page asks for no credentials.
+  it("carries no brokered credentials, as Render's Settings does not", async () => {
+    const { sent } = setup([]);
+    await screen.findByRole("textbox", { name: "Name" });
+    expect(sent).not.toContain("SandboxGroupCredentials");
+    expect(screen.queryByText("Rules")).toBeNull();
+    expect(screen.queryByText("Add rule")).toBeNull();
   });
 
   it("saves the trimmed name, and the page head and lists read it", async () => {

@@ -18,6 +18,14 @@ const ru: Record<string, TranslationEntry> = {
     message: "Настройки",
     description: "Sidebar entry and heading: a sandbox group's settings",
   },
+  "sandboxGroupPages.navCredentials": {
+    message: "Учётные данные",
+    description: "Sidebar entry: a sandbox group's brokered credentials",
+  },
+  "sandboxGroupPages.credentialsTitle": {
+    message: "Брокер учётных данных",
+    description: "Heading of a sandbox group's Credentials page (Render's)",
+  },
   "sandboxGroupPages.statusCreating": {
     message: "Создаётся",
     description: "Sandbox status",

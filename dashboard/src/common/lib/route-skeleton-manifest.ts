@@ -1205,8 +1205,8 @@ export const ROUTE_SKELETON_MANIFEST = {
     regions: ["page-header", "sandbox-groups-list"],
   },
   // A sandbox group's pages (w1/m658): the layout, Sandboxes (its index),
-  // Snapshots, Custom images and Settings, and links by a sandbox's or a
-  // snapshot's id, which land on the group's page.
+  // Credentials (w6/m865), Snapshots, Custom images and Settings, and links
+  // by a sandbox's or a snapshot's id, which land on the group's page.
   "/sandbox-groups/$sandboxGroupId": {
     kind: "render",
     owner: "routes/sandbox-groups_.$sandboxGroupId.tsx",
@@ -1218,6 +1218,16 @@ export const ROUTE_SKELETON_MANIFEST = {
     owner: "routes/sandbox-groups_.$sandboxGroupId.index.tsx",
     shape: "sandbox-group-sandboxes",
     regions: ["sandboxes-toolbar", "run-summary", "sandboxes-table"],
+  },
+  "/sandbox-groups/$sandboxGroupId/credentials": {
+    kind: "render",
+    owner: "routes/sandbox-groups_.$sandboxGroupId.credentials.tsx",
+    shape: "sandbox-group-credentials",
+    regions: [
+      "credentials-description",
+      "credentials-toolbar",
+      "credentials-list",
+    ],
   },
   "/sandbox-groups/$sandboxGroupId/snapshots": {
     kind: "render",
@@ -1235,7 +1245,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/sandbox-groups_.$sandboxGroupId.settings.tsx",
     shape: "sandbox-group-settings",
-    regions: ["group-general", "credentials-panel", "danger-zone"],
+    regions: ["group-general", "danger-zone"],
   },
   "/sandboxes/$sandboxId": {
     kind: "delegate",

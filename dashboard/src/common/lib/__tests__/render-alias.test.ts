@@ -328,6 +328,8 @@ describe("sandboxGroupAliasPath", () => {
       `${base}/images?image=agent+runtime`,
     ],
     [["sbg-x", "settings"], `${base}/settings`],
+    // w6/m865: Render's Credentials page, not Sandboxes.
+    [["sbg-x", "credentials"], `${base}/credentials`],
     [["sbg-x", "unknown", "page"], base],
     [["new"], "/sandbox-group/new"],
   ])("maps %j to %s", (parts, landing) => {

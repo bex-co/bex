@@ -107,6 +107,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "sandbox-group.new.tsx",
     "sandbox-groups.tsx",
     "sandbox-groups_.$sandboxGroupId.tsx",
+    "sandbox-groups_.$sandboxGroupId.credentials.tsx",
     "sandbox-groups_.$sandboxGroupId.images.tsx",
     "sandbox-groups_.$sandboxGroupId.index.tsx",
     "sandbox-groups_.$sandboxGroupId.settings.tsx",

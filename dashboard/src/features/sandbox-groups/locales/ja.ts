@@ -201,61 +201,82 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
       "このサンドボックスグループを読み込めませんでした。もう一度お試しください。",
     description: "Error state when loading a single sandbox group fails",
   },
-  "sandboxGroups.credSectionTitle": {
-    message: "アウトバウンド認証情報",
-    description: "Card title for the sandbox group credentials panel",
-  },
-  "sandboxGroups.credSectionDescription": {
-    message:
-      "このグループ内のサンドボックスからの一致するアウトバウンド HTTPS リクエストに自動注入されるシークレットです。保存された値は書き込み専用で再表示されません。",
-    description: "Card subtitle for the sandbox group credentials panel",
-  },
-  "sandboxGroups.credAddButton": {
-    message: "認証情報を追加",
-    description: "Button to open the create sandbox group credential dialog",
-  },
-  "sandboxGroups.credLoadError": {
-    message:
-      "サンドボックスグループの認証情報を読み込めませんでした。もう一度お試しください。",
-    description: "Error state when fetching sandbox group credentials fails",
-  },
-  "sandboxGroups.credEmptyTitle": {
-    message: "認証情報が設定されていません",
-    description: "Empty state heading when a sandbox group has no credentials",
-  },
-  "sandboxGroups.credEmptyDescriptionAdmin": {
-    message:
-      "認証情報を追加すると、サンドボックスコードにシークレットを渡さずにアウトバウンドリクエストへ認証を注入できます。",
-    description: "Empty state body for admins when no credentials exist",
-  },
-  "sandboxGroups.credEmptyDescriptionReadOnly": {
-    message:
-      "ワークスペース管理者がこのグループのアウトバウンド認証情報を追加できます。",
-    description: "Empty state body for non-admins when no credentials exist",
-  },
-  "sandboxGroups.credColId": {
-    message: "認証情報 ID",
-    description: "Table column header for credential ID",
-  },
-  "sandboxGroups.credColDomain": {
-    message: "ドメイン",
-    description: "Table column header for destination domain",
-  },
-  "sandboxGroups.credColInjection": {
-    message: "注入方式",
-    description: "Table column header for injection method and target",
-  },
-  "sandboxGroups.credColRouting": {
-    message: "ルーティング",
-    description: "Table column header for HTTP methods and path filters",
-  },
-  "sandboxGroups.credColEnabled": {
-    message: "有効",
-    description: "Table column header for enabled toggle or status",
-  },
   "sandboxGroups.credColActions": {
     message: "操作",
     description: "Table column header for row actions",
+  },
+  "sandboxGroups.credPageDescription": {
+    message:
+      "シークレットをサンドボックスのコードに公開せずに、一致する送信リクエストに認証情報を追加します。",
+    description:
+      "Sentence under the Credentials page's heading (Render's Credential Brokering)",
+  },
+  "sandboxGroups.credRules": {
+    message: "ルール",
+    description: "Heading of the Credentials page's list of traffic rules",
+  },
+  "sandboxGroups.credManageSecrets": {
+    message: "シークレットを管理",
+    description: "Button that opens the list of a group's credential secrets",
+  },
+  "sandboxGroups.credAddRule": {
+    message: "ルールを追加",
+    description: "Button that starts a new traffic rule",
+  },
+  "sandboxGroups.credAddCredential": {
+    message: "認証情報を追加",
+    description:
+      "Footer button of the Credentials (secrets) dialog that starts a new traffic rule",
+  },
+  "sandboxGroups.credLimitReached": {
+    message: "このグループは認証情報の上限 ({max} 件) に達しています。",
+    description:
+      "Notice when a sandbox group has as many credentials as it may hold",
+  },
+  "sandboxGroups.credSaved": {
+    message: "認証情報を保存しました。",
+    description: "Status after a traffic rule was saved",
+  },
+  "sandboxGroups.credRestored": {
+    message: "認証情報のバージョンを復元しました。",
+    description: "Status after a credential version was restored",
+  },
+  "sandboxGroups.credDeleted": {
+    message: "認証情報を削除しました。",
+    description: "Status after a credential was deleted",
+  },
+  "sandboxGroups.credLoadError": {
+    message: "認証情報を読み込めませんでした。",
+    description: "Error when a sandbox group's credentials could not be read",
+  },
+  "sandboxGroups.credEmptyTitle": {
+    message: "ルールはまだありません",
+    description:
+      "Empty state heading when a sandbox group has no traffic rules",
+  },
+  "sandboxGroups.credEmptyAdmin": {
+    message: "ルールを追加して、認証情報を受け取る送信リクエストを選択します。",
+    description: "Empty state sentence for a caller who can add rules",
+  },
+  "sandboxGroups.credEmptyReadOnly": {
+    message:
+      "このサンドボックスグループのルールを追加するよう、ワークスペースの管理者に依頼してください。",
+    description: "Empty state sentence for a caller who cannot add rules",
+  },
+  "sandboxGroups.credNoViewPermission": {
+    message: "このサンドボックスグループの認証情報を表示する権限がありません。",
+    description:
+      "Shown in place of the rules to a caller who may not read them",
+  },
+  "sandboxGroups.credDisabled": {
+    message: "無効",
+    description:
+      "Badge on a rule that is turned off, and its state in the Summary",
+  },
+  "sandboxGroups.credEnabled": {
+    message: "有効",
+    description:
+      "Checkbox and switch that turn a rule on, and its state in the Summary",
   },
   "sandboxGroups.credAllMethods": {
     message: "すべてのメソッド",
@@ -265,114 +286,204 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     message: "すべてのパス",
     description: "Badge shown when a credential matches all request paths",
   },
-  "sandboxGroups.credStatusEnabled": {
-    message: "有効",
-    description: "Read-only badge when a credential is enabled",
+  "sandboxGroups.credActionsLabel": {
+    message: "{id} の操作",
+    description: "Accessible label of a rule's menu",
   },
-  "sandboxGroups.credStatusDisabled": {
-    message: "無効",
-    description: "Read-only badge when a credential is disabled",
+  "sandboxGroups.credMenuHistory": {
+    message: "バージョン履歴",
+    description: "Rule menu item that opens its version history",
   },
-  "sandboxGroups.credToggleEnabledLabel": {
-    message: "{id} の有効状態を切り替える",
-    description: "Accessible label for the enabled switch on a credential row",
+  "sandboxGroups.credMenuEdit": {
+    message: "認証情報を編集",
+    description: "Rule menu item that opens Edit",
   },
-  "sandboxGroups.credVersionsActionLabel": {
-    message: "{id} のバージョン履歴を表示",
-    description: "Accessible label for the version history icon button",
+  "sandboxGroups.credMenuDelete": {
+    message: "認証情報を削除",
+    description:
+      "Rule menu item, and the confirm button, that delete a credential",
   },
-  "sandboxGroups.credEditActionLabel": {
-    message: "認証情報 {id} を編集",
-    description: "Accessible label for the edit credential icon button",
+  "sandboxGroups.credSecretsTitle": {
+    message: "認証情報",
+    description: "Title of the dialog that lists a group's credential secrets",
   },
-  "sandboxGroups.credDeleteActionLabel": {
-    message: "認証情報 {id} を削除",
-    description: "Accessible label for the delete credential icon button",
+  "sandboxGroups.credSecretsDescription": {
+    message: "一致するリクエストに追加されるシークレットを管理します。",
+    description: "Sentence under the Credentials (secrets) dialog's title",
   },
-  "sandboxGroups.credVersionsButton": {
-    message: "履歴",
-    description: "Mobile button label to open credential version history",
+  "sandboxGroups.credSecretsEmpty": {
+    message: "認証情報はまだありません。",
+    description: "Credentials (secrets) dialog with no credentials",
   },
-  "sandboxGroups.credEditButton": {
-    message: "編集",
-    description: "Mobile button label to edit a credential",
-  },
-  "sandboxGroups.credDeleteButton": {
-    message: "削除",
-    description: "Button label to delete a credential",
-  },
-  "sandboxGroups.credCreateTitle": {
-    message: "認証情報を追加",
-    description: "Dialog title when creating a sandbox group credential",
-  },
-  "sandboxGroups.credCreateDescription": {
+  "sandboxGroups.credSecretsLoadError": {
     message:
-      "このサンドボックスグループに書き込み専用のアウトバウンド認証情報を設定します。",
-    description: "Dialog description when creating a sandbox group credential",
+      "認証情報を読み込めませんでした。このウィンドウを閉じてもう一度お試しください。",
+    description: "Credentials (secrets) dialog when the list could not be read",
+  },
+  "sandboxGroups.credSecretHidden": {
+    message: "シークレット値は非表示",
+    description:
+      "Accessible name of a masked secret, and its note in the Summary",
+  },
+  "sandboxGroups.credDeleteTitle": {
+    message: "認証情報を削除しますか?",
+    description: "Title of the confirmation that deletes a credential",
+  },
+  "sandboxGroups.credDeleteBody": {
+    message:
+      "一致するリクエストはこの認証情報を受け取らなくなります。保持されているバージョンも削除されます。",
+    description: "Body of the confirmation that deletes a credential",
+  },
+  "sandboxGroups.credDeleteError": {
+    message: "認証情報を削除できませんでした。もう一度お試しください。",
+    description: "Fallback when deleting a credential fails",
+  },
+  "sandboxGroups.credNewRuleTitle": {
+    message: "新しいトラフィックルール",
+    description: "Title of the dialog that creates a traffic rule",
   },
   "sandboxGroups.credEditTitle": {
     message: "{id} を編集",
     description: "Dialog title when editing a sandbox group credential",
   },
-  "sandboxGroups.credEditDescriptionAdmin": {
-    message:
-      "ルーティング、注入設定、ドメインの更新やシークレットのローテーションができます。シークレットを空欄にすると現在の値が維持されます。",
-    description: "Dialog description when an admin edits a credential",
+  "sandboxGroups.credStepProviderHelp": {
+    message: "どの種類の認証情報ですか?",
+    description: "First step of New Traffic Rule: choosing a provider",
   },
-  "sandboxGroups.credEditDescriptionDeveloper": {
-    message:
-      "注入設定、メソッド、パス、有効状態を更新できます。ドメインやシークレット値の変更にはワークスペース管理者権限が必要です。",
-    description: "Dialog description when a developer edits a credential",
+  "sandboxGroups.credPresetCustom": {
+    message: "カスタム",
+    description: "The provider choice for any other API",
+  },
+  "sandboxGroups.credStepBasics": {
+    message: "基本",
+    description: "Step and Summary section: the credential's id and secret",
+  },
+  "sandboxGroups.credStepBasicsHelp": {
+    message: "認証情報に名前を付け、シークレット値を追加します。",
+    description: "Sentence under the Basics step's heading",
+  },
+  "sandboxGroups.credStepMatching": {
+    message: "トラフィックの照合",
+    description: "Step and Summary section: which requests the rule matches",
+  },
+  "sandboxGroups.credStepMatchingHelp": {
+    message: "認証情報を受け取るリクエストを選択します。",
+    description: "Sentence under the Traffic Matching step's heading",
+  },
+  "sandboxGroups.credStepInjection": {
+    message: "認証情報の挿入",
+    description:
+      "Step and Summary section: how the secret is added to a request",
+  },
+  "sandboxGroups.credStepInjectionHelp": {
+    message: "一致するリクエストに追加する値を選択します。",
+    description: "Sentence under the Credential Injection step's heading",
+  },
+  "sandboxGroups.credStepReview": {
+    message: "概要",
+    description: "Last step of New Traffic Rule",
+  },
+  "sandboxGroups.credStepReviewHelp": {
+    message: "トラフィック照合ルールを確認して作成します。",
+    description: "Sentence under the Summary step's heading",
+  },
+  "sandboxGroups.credSetUpProvider": {
+    message: "{provider} を設定",
+    description: "Basics step heading after choosing a provider preset",
+  },
+  "sandboxGroups.credSetUpCustom": {
+    message: "認証情報を設定",
+    description: "Basics step heading after choosing Custom",
   },
   "sandboxGroups.credFieldId": {
     message: "認証情報 ID",
     description: "Form label for credential ID",
   },
-  "sandboxGroups.credFieldIdHelp": {
+  "sandboxGroups.credRequired": {
+    message: "必須",
+    description: "Error under a required field left empty",
+  },
+  "sandboxGroups.credIdInvalid": {
     message:
-      "大文字小文字を区別し、英数字、.、_、~、- のみ使用できます。`rnd-` では始められません。",
-    description: "Help text for credential ID format",
+      "URL セーフな文字を使用してください。ID を rnd- で始めることはできません。",
+    description: "Error under an invalid credential id",
   },
-  "sandboxGroups.credFieldDomain": {
-    message: "宛先ドメイン",
-    description: "Form label for destination hostname",
+  "sandboxGroups.credReplaceSecret": {
+    message: "シークレット値を置き換える",
+    description: "Checkbox in Edit that reveals a new secret value",
   },
-  "sandboxGroups.credAdminOnlyDomainSecret": {
-    message:
-      "ドメインやシークレット値を変更できるのはワークスペース管理者のみです。",
-    description: "Helper text shown to developers on read-only domain field",
-  },
-  "sandboxGroups.credFieldValue": {
+  "sandboxGroups.credFieldSecret": {
     message: "シークレット値",
-    description: "Form label for secret value on create",
+    description: "Label of the write-only secret value",
   },
-  "sandboxGroups.credFieldValuePlaceholder": {
-    message: "シークレット値を貼り付けてください",
-    description: "Placeholder for secret value input on create",
+  "sandboxGroups.credSecretHelp": {
+    message: "値は書き込み専用で、取得することはできません。",
+    description: "Help under the secret value",
   },
-  "sandboxGroups.credFieldReplacementValue": {
-    message: "新しいシークレット値（任意）",
-    description: "Form label for rotating secret value on edit",
+  "sandboxGroups.credSecretInvalid": {
+    message: "改行や NULL 文字を含めず、5 KiB 以内にしてください。",
+    description:
+      "Error under a secret value that is too long or has line breaks",
   },
-  "sandboxGroups.credFieldReplacementValuePlaceholder": {
-    message: "既存のシークレットを保持する場合は空欄のままにします",
-    description: "Placeholder for optional secret rotation input on edit",
+  "sandboxGroups.credHostName": {
+    message: "ホスト名",
+    description: "Label of the host a rule matches",
   },
-  "sandboxGroups.credFieldValueWriteOnlyHelp": {
-    message: "書き込み専用（最大 5 KiB）です。保存後は再表示されません。",
-    description: "Help text explaining write-only secret handling",
+  "sandboxGroups.credHostHelp": {
+    message: "スキーム、ポート、ワイルドカードを含まない正確な公開ホスト名。",
+    description: "Help under the host name",
   },
-  "sandboxGroups.credFieldInjectionType": {
-    message: "注入タイプ",
-    description: "Form label for injection type select",
+  "sandboxGroups.credHostReadOnlyHelp": {
+    message: "ドメインを変更するには、シークレットを管理する権限が必要です。",
+    description:
+      "Help under the read-only host name for a caller who cannot change it",
+  },
+  "sandboxGroups.credHostInvalid": {
+    message:
+      "スキーム、ポート、ワイルドカードを含まないホスト名を入力してください。",
+    description: "Error under an invalid host name",
+  },
+  "sandboxGroups.credAdditionalConditions": {
+    message: "追加の条件",
+    description: "Heading over the methods and paths a rule matches",
+  },
+  "sandboxGroups.credMethodsLegend": {
+    message: "HTTP メソッド",
+    description: "Legend of the HTTP method checkboxes",
+  },
+  "sandboxGroups.credMethodsHelp": {
+    message: "この認証情報を使用できるリクエストメソッドを選択します。",
+    description: "Help under the HTTP methods legend",
+  },
+  "sandboxGroups.credPaths": {
+    message: "パス",
+    description: "Label of the paths a rule matches",
+  },
+  "sandboxGroups.credPathsHelp": {
+    message:
+      "1 行に 1 つの正確な絶対パス。すべてのパスを許可するには空のままにします。",
+    description: "Help under the paths",
+  },
+  "sandboxGroups.credPathsInvalid": {
+    message:
+      "/ で始まる正確なパスを、パターンやクエリ文字列なしで使用してください。",
+    description: "Error under paths that are not exact absolute paths",
+  },
+  "sandboxGroups.credValues": {
+    message: "値",
+    description: "Heading over the injection type, name and template",
+  },
+  "sandboxGroups.credInjectionType": {
+    message: "挿入タイプ",
+    description: "Label of the injection type select",
   },
   "sandboxGroups.credInjectionHeader": {
-    message: "HTTP ヘッダー",
-    description: "Injection type option for HTTP header",
+    message: "ヘッダー",
+    description: "Injection type: an HTTP header",
   },
   "sandboxGroups.credInjectionBasic": {
     message: "Basic 認証",
-    description: "Injection type option for HTTP Basic authentication",
+    description: "Injection type: HTTP Basic authentication",
   },
   "sandboxGroups.credInjectionCookie": {
     message: "クッキー",
@@ -380,91 +491,184 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credInjectionQuery": {
     message: "クエリパラメーター",
-    description: "Injection type option for URL query parameter",
+    description: "Injection type: a URL query parameter",
   },
-  "sandboxGroups.credFieldInjectionName": {
-    message: "ターゲット名",
-    description: "Form label for header, cookie, or query parameter name",
+  "sandboxGroups.credHeaderName": {
+    message: "ヘッダー名",
+    description: "Label of the header a Header injection sets",
   },
-  "sandboxGroups.credBasicHelp": {
+  "sandboxGroups.credCookieName": {
+    message: "Cookie 名",
+    description: "Label of the cookie a Cookie injection sets",
+  },
+  "sandboxGroups.credQueryName": {
+    message: "クエリパラメーター名",
+    description: "Label of the parameter a Query parameter injection sets",
+  },
+  "sandboxGroups.credAdvanced": {
+    message: "詳細設定",
+    description: "Collapsible section holding the value template",
+  },
+  "sandboxGroups.credTemplate": {
+    message: "値テンプレート",
+    description: "Label of the value template (and its row in version history)",
+  },
+  "sandboxGroups.credTemplateHelp": {
+    message: "値には {token} を使用します。例: Bearer {token}",
+    description:
+      "Help under the value template; {token} is the secret placeholder",
+  },
+  "sandboxGroups.credTemplateInvalid": {
+    message: "{token} は 5 回までにし、ほかの置換は含めないでください。",
+    description:
+      "Error under an invalid value template; {token} is the secret placeholder",
+  },
+  "sandboxGroups.credCurrentSecret": {
+    message: "現在のシークレット値",
+    description: "Note in Edit that the stored secret stays",
+  },
+  "sandboxGroups.credEditBasics": {
+    message: "基本を編集",
+    description: "Summary button that returns to Basics",
+  },
+  "sandboxGroups.credEditMatching": {
+    message: "照合を編集",
+    description: "Summary button that returns to Traffic Matching",
+  },
+  "sandboxGroups.credEditInjection": {
+    message: "挿入を編集",
+    description: "Summary button that returns to Credential Injection",
+  },
+  "sandboxGroups.credBack": {
+    message: "戻る",
+    description: "Button that returns to the previous step",
+  },
+  "sandboxGroups.credContinue": {
+    message: "続行",
+    description: "Button that checks a step and opens the next",
+  },
+  "sandboxGroups.credCreateRule": {
+    message: "ルールを作成",
+    description: "Button on Summary that creates the rule",
+  },
+  "sandboxGroups.credSave": {
+    message: "保存",
+    description: "Button that saves an edited credential",
+  },
+  "sandboxGroups.credSaveError": {
     message:
-      "`Authorization` ヘッダーを自動で使用します。`username:password` 形式で指定してください。",
-    description: "Helper text shown when basic auth injection is selected",
+      "認証情報を保存できませんでした。設定と権限を確認してから、もう一度お試しください。",
+    description: "Fallback when saving a credential fails",
   },
-  "sandboxGroups.credFieldTemplate": {
-    message: "値テンプレート（任意）",
-    description: "Form label for optional value template",
+  "sandboxGroups.credDiscardTitle": {
+    message: "保存されていない変更を破棄しますか?",
+    description: "Title asking before a dirty credential dialog closes",
   },
-  "sandboxGroups.credFieldTemplateHelp": {
-    message: "既定値は {token} です。{token} を 1〜5 回含めてください。",
-    description: "Help text for injection template placeholder syntax",
+  "sandboxGroups.credDiscardBody": {
+    message: "この認証情報への変更は保存されていません。",
+    description: "Body asking before a dirty credential dialog closes",
   },
-  "sandboxGroups.credFieldMethods": {
-    message: "HTTP メソッド",
-    description: "Form label for allowed HTTP methods multi-select",
+  "sandboxGroups.credKeepEditing": {
+    message: "編集を続ける",
+    description: "Button that returns to the credential dialog",
   },
-  "sandboxGroups.credFieldMethodsHelp": {
-    message: "何も選択しない場合はすべての HTTP メソッドに一致します。",
-    description: "Help text for HTTP methods selection",
+  "sandboxGroups.credDiscard": {
+    message: "破棄",
+    description: "Button that closes the credential dialog without saving",
   },
-  "sandboxGroups.credFieldPaths": {
-    message: "パスパターン（1行に1つ）",
-    description: "Form label for path patterns textarea",
+  "sandboxGroups.credUnsavedLabel": {
+    message: "認証情報",
+    description:
+      "What the page's unsaved-changes warning names while a credential dialog has changes",
   },
-  "sandboxGroups.credFieldPathsHelp": {
+  "sandboxGroups.credUpdatedOn": {
+    message: "{date} に更新",
+    description:
+      "Date the edited credential last changed, in Edit's side panel",
+  },
+  "sandboxGroups.credNoVersion": {
+    message: "利用可能なバージョンはありません",
+    description: "Edit's side panel when the credential has no version",
+  },
+  "sandboxGroups.credSettingsNav": {
+    message: "認証情報の設定",
+    description: "Accessible name of Edit's step navigation",
+  },
+  "sandboxGroups.credHistoryLabel": {
+    message: "{id} の履歴",
+    description: "Accessible name of a credential's version history",
+  },
+  "sandboxGroups.credHistoryDescription": {
+    message: "認証情報の設定とバージョン履歴。シークレット値は表示されません。",
+    description: "Sentence under the version history's title",
+  },
+  "sandboxGroups.credDomain": {
+    message: "ドメイン",
+    description: "Version history row: the host a credential matches",
+  },
+  "sandboxGroups.credRequestRules": {
+    message: "リクエストルール",
+    description:
+      "Version history row: the methods and paths a credential matches",
+  },
+  "sandboxGroups.credInjection": {
+    message: "挿入",
+    description: "Version history row: how a credential is injected",
+  },
+  "sandboxGroups.credHistoryError": {
+    message: "バージョン履歴を読み込めませんでした。",
+    description: "Version history when its versions could not be read",
+  },
+  "sandboxGroups.credVersionsHeading": {
+    message: "バージョン",
+    description: "Heading of a credential's retained versions",
+  },
+  "sandboxGroups.credVersionsHelp": {
     message:
-      "/ で始まる絶対パスを指定します。セグメント全体の * と ** が使えます。空欄ですべてのパスに一致します。",
-    description: "Help text for path pattern syntax",
+      "復元すると、選択したバージョンの設定とシークレット値を使用して新しいリビジョンが作成されます。",
+    description: "Sentence under the Versions heading",
   },
-  "sandboxGroups.credFieldEnabled": {
-    message: "有効",
-    description: "Form label for credential enabled switch",
+  "sandboxGroups.credNoVersions": {
+    message: "保持されているバージョンはありません。",
+    description: "Version history with no retained versions",
   },
-  "sandboxGroups.credFieldEnabledHelp": {
+  "sandboxGroups.credVersion": {
+    message: "バージョン {version}",
+    description: "A retained version",
+  },
+  "sandboxGroups.credVersionCurrent": {
+    message: "バージョン {version} (現在)",
+    description: "The version a credential is on",
+  },
+  "sandboxGroups.credRestoreVersion": {
+    message: "バージョン {version} を復元",
+    description: "Button that restores a version",
+  },
+  "sandboxGroups.credFingerprint": {
+    message: "フィンガープリント: {fingerprint}",
+    description: "A version's fingerprint",
+  },
+  "sandboxGroups.credRestoredFrom": {
+    message: "バージョン {version} から復元",
+    description: "The version a restored version was copied from",
+  },
+  "sandboxGroups.credRestoreTitle": {
+    message: "バージョン {version} を復元しますか?",
+    description: "Title of the confirmation that restores a version",
+  },
+  "sandboxGroups.credRestoreBody": {
     message:
-      "無効な認証情報はグループに残りますが、リクエストには注入されません。",
-    description: "Help text for credential enabled switch",
+      "{id} の現在の設定とシークレットが置き換えられます。一致するリクエストは復元された認証情報を使用します。",
+    description: "Body of the confirmation that restores a version",
   },
-  "sandboxGroups.credCreateSubmit": {
-    message: "認証情報を作成",
-    description: "Submit button label for creating a credential",
-  },
-  "sandboxGroups.credEditSubmit": {
-    message: "変更を保存",
-    description: "Submit button label for editing a credential",
-  },
-  "sandboxGroups.credCreatedToast": {
-    message: "認証情報 {id} を作成しました。",
-    description: "Success toast after creating a credential",
-  },
-  "sandboxGroups.credUpdatedToast": {
-    message: "認証情報 {id} を更新しました。",
-    description: "Success toast after updating a credential",
-  },
-  "sandboxGroups.credDeletedToast": {
-    message: "認証情報 {id} を削除しました。",
-    description: "Success toast after deleting a credential",
-  },
-  "sandboxGroups.credRestoredToast": {
-    message: "{id} をバージョン v{version} から復元しました。",
-    description: "Success toast after restoring a credential version",
-  },
-  "sandboxGroups.credCreateError": {
-    message: "認証情報を作成できませんでした。入力内容を確認してください。",
-    description: "Fallback error when creating a credential fails",
-  },
-  "sandboxGroups.credUpdateError": {
-    message: "認証情報を更新できませんでした。もう一度お試しください。",
-    description: "Fallback error when updating a credential fails",
-  },
-  "sandboxGroups.credDeleteError": {
-    message: "認証情報を削除できませんでした。もう一度お試しください。",
-    description: "Fallback error when deleting a credential fails",
+  "sandboxGroups.credRestoreConfirm": {
+    message: "バージョンを復元",
+    description: "Button that confirms a restore",
   },
   "sandboxGroups.credRestoreError": {
     message:
-      "認証情報のバージョンを復元できませんでした。もう一度お試しください。",
-    description: "Fallback error when restoring a credential version fails",
+      "このバージョンを復元できませんでした。保持されていない可能性があります。バージョン履歴を閉じて開き直すと更新されます。",
+    description: "Fallback when restoring a version fails",
   },
   "sandboxGroups.credErrorExists": {
     message: "このグループには ID「{id}」の認証情報がすでに存在します。",
@@ -484,143 +688,6 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credErrorVersionNotFound": {
     message: "その認証情報バージョンは保持されていません。",
     description: "Error when restoring an evicted or unknown version",
-  },
-  "sandboxGroups.credVersionsTitle": {
-    message: "バージョン履歴 · {id}",
-    description: "Dialog title for credential version history",
-  },
-  "sandboxGroups.credVersionsDescription": {
-    message: "現在の設定に加えて、直近の異なる過去設定を最大 3 件保持します。",
-    description: "Dialog subtitle explaining version retention policy",
-  },
-  "sandboxGroups.credVersionsError": {
-    message: "バージョン履歴を読み込めませんでした。もう一度お試しください。",
-    description: "Error state when loading credential versions fails",
-  },
-  "sandboxGroups.credVersionsEmpty": {
-    message: "保持されているバージョンはありません。",
-    description: "Empty state for credential versions dialog",
-  },
-  "sandboxGroups.credVersionCurrent": {
-    message: "現在",
-    description: "Badge marking the active credential version",
-  },
-  "sandboxGroups.credVersionRestoredFrom": {
-    message: "v{version} から復元",
-    description: "Badge showing which prior version was restored",
-  },
-  "sandboxGroups.credFingerprintLabel": {
-    message: "フィンガープリント",
-    description: "Label before the truncated SHA-256 fingerprint",
-  },
-  "sandboxGroups.credUpdatedBy": {
-    message: "更新者: {actor}",
-    description: "Actor attribution on a credential version row",
-  },
-  "sandboxGroups.credRestoreAction": {
-    message: "復元",
-    description: "Button label to restore a prior credential version",
-  },
-  "sandboxGroups.credRestoreConfirmTitle": {
-    message: "{id} を v{version} に復元しますか？",
-    description:
-      "Confirmation dialog title when restoring a credential version",
-  },
-  "sandboxGroups.credRestoreConfirmDescription": {
-    message:
-      "v{version} の設定とシークレットを使って {id} の新しい現在バージョンを作成します。",
-    description: "Confirmation dialog body when restoring a credential version",
-  },
-  "sandboxGroups.credDeleteConfirmTitle": {
-    message: "認証情報 {id} を削除しますか？",
-    description: "Confirmation dialog title when deleting a credential",
-  },
-  "sandboxGroups.credDeleteConfirmDescription": {
-    message:
-      "{id} を削除すると、保存されたシークレットと保持中の全バージョンが完全に消去されます。",
-    description: "Confirmation dialog body when deleting a credential",
-  },
-  "sandboxGroups.credValIdRequired": {
-    message: "認証情報 ID は必須です。",
-    description: "Validation error when credential ID is empty",
-  },
-  "sandboxGroups.credValIdInvalid": {
-    message:
-      "英数字、ピリオド、アンダースコア、チルダ、ハイフンのみを使用してください。",
-    description:
-      "Validation error when credential ID has disallowed characters",
-  },
-  "sandboxGroups.credValIdReserved": {
-    message:
-      "「.」「..」および `rnd-` で始まる認証情報 ID は予約されています。",
-    description: "Validation error when credential ID is reserved",
-  },
-  "sandboxGroups.credValDomainRequired": {
-    message: "宛先ドメインは必須です。",
-    description: "Validation error when domain is empty",
-  },
-  "sandboxGroups.credValDomainInvalid": {
-    message:
-      "ワイルドカード・ポート・パスを含まない有効な公開 DNS ホスト名を入力してください。",
-    description: "Validation error when domain format is invalid",
-  },
-  "sandboxGroups.credValDomainPrivate": {
-    message:
-      "ローカル・プライベート・クラスター内部のホスト名は使用できません。",
-    description: "Validation error when domain is private or cluster-local",
-  },
-  "sandboxGroups.credValValueRequired": {
-    message: "シークレット値は必須です。",
-    description: "Validation error when secret value is empty on create",
-  },
-  "sandboxGroups.credValValueTooLong": {
-    message: "シークレット値は最大 {maxBytes} バイトまでです。",
-    description: "Validation error when secret value exceeds 5 KiB",
-  },
-  "sandboxGroups.credValValueNul": {
-    message: "シークレット値に NUL バイトは含められません。",
-    description: "Validation error when secret value contains a NUL byte",
-  },
-  "sandboxGroups.credValInjectionNameRequired": {
-    message: "この注入タイプにはターゲット名が必須です。",
-    description: "Validation error when header/cookie/query name is missing",
-  },
-  "sandboxGroups.credValInjectionNameForbidden": {
-    message: "Basic 認証注入ではターゲット名を指定できません。",
-    description: "Validation error when basic injection specifies a name",
-  },
-  "sandboxGroups.credValInjectionHeaderForbidden": {
-    message: "ルーティングや接続制御ヘッダーは注入できません。",
-    description: "Validation error when a forbidden HTTP header is chosen",
-  },
-  "sandboxGroups.credValInjectionNameInvalid": {
-    message: "有効なターゲット名を入力してください。",
-    description: "Validation error when target name has invalid characters",
-  },
-  "sandboxGroups.credValInjectionTemplateCount": {
-    message: "テンプレートには {token} を 1〜{max} 回含める必要があります。",
-    description:
-      "Validation error when template placeholder count is out of range",
-  },
-  "sandboxGroups.credValInjectionBasicFormat": {
-    message:
-      "Basic 認証の展開後の値は `username:password` 形式である必要があります。",
-    description:
-      "Validation error when basic auth rendered value lacks username:password",
-  },
-  "sandboxGroups.credValInjectionHeaderControl": {
-    message: "展開後のヘッダー値に改行や NUL バイトは含められません。",
-    description: "Validation error when header value contains CR/LF/NUL",
-  },
-  "sandboxGroups.credValInjectionCookieInvalid": {
-    message: "展開後のクッキー値にセミコロンや改行は含められません。",
-    description:
-      "Validation error when cookie value contains semicolons or CR/LF",
-  },
-  "sandboxGroups.credValPathsInvalid": {
-    message:
-      "各パスは / で始まり、? や # を含まず、セグメント全体の * または ** のみを使用してください。",
-    description: "Validation error when a path pattern is invalid",
   },
 };
 

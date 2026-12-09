@@ -534,6 +534,9 @@ These five are correctly filed and correctly blocked — they are not stale and 
 
 ## Inbox
 
+- [ ] **253** — [A sandbox credential can hold an empty secret value, as on Render](253.md) (~2h; promote if the broker needs work) ← found by [w6/m865](m865/README.md) t007 2026-12-09: Render's Credentials page says "An empty value is allowed." and its OpenAPI sets no `minLength`; bex-api refuses an empty `value`
+- [ ] **254** — [A sandbox group's images page and its sidebar entry are named Images, as on Render](254.md) (~45m) ← found by [w6/m865](m865/README.md) t002 2026-12-09: Render's sidebar and page say "Images", bex's "Custom images"
+- [ ] **255** — [Render's dashboard bundle of 2026-12-09: recommended services, `repo_detection_ui` and the end of `scoped_access_tokens` have ledger rows](255.md) (~1h) ← found by [w6/m865](m865/README.md) t006 2026-12-09: `render-dashboard-ops.sh` reports eleven entries beyond [w1/276](../w1/276.md)'s and one flag gone
 - [ ] **250** — [MCP `get_metrics` answers a metric that does not apply with empty data, as Render's server does, instead of failing the whole call](250.md) (~1h) ← from `/pm-brainstorm more one aspect of render parity for w6` 2026-12-07 (metrics), item 5
 - [ ] **242** — [Metrics path filter normalizes slashless paths with a leading `/`](242.md) (~30m) ← follow-up from [w6/239](done/239.md) 2026-12-07: `lego/backend/internal/metrics/lokisource.go` (`lokiPathFilter`) does not prepend `/` to slashless paths, so `path="api/*"` matches zero Traefik request lines
 - [ ] **243** — [Stabilize Alloy 1-second file-pipeline test against CI load flakes](243.md) (~45m) ← observed during [w6/m815](done/m815/README.md) 2026-12-07 (`gitops.yml` run `47727754003`): `scripts/test_log_shipper.py::test_every_file_pipeline_ships_a_file_that_lives_1_second` flaked under CI load

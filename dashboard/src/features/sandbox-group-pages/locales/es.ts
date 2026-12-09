@@ -18,6 +18,14 @@ const es: Record<string, TranslationEntry> = {
     message: "Configuración",
     description: "Sidebar entry and heading: a sandbox group's settings",
   },
+  "sandboxGroupPages.navCredentials": {
+    message: "Credenciales",
+    description: "Sidebar entry: a sandbox group's brokered credentials",
+  },
+  "sandboxGroupPages.credentialsTitle": {
+    message: "Intermediación de credenciales",
+    description: "Heading of a sandbox group's Credentials page (Render's)",
+  },
   "sandboxGroupPages.statusCreating": {
     message: "Creándose",
     description: "Sandbox status",

@@ -1,7 +1,7 @@
 import type { TranslationEntry } from "@/i18n";
 
 // A sandbox group's pages (w1/m658): Render's Sandboxes list, sandbox drawer,
-// Snapshots, Custom images and Settings. Render's own words where its
+// Credentials (w6/m865), Snapshots, Custom images and Settings. Render's own words where its
 // dashboard has them (docs/render-artifacts/sandbox-groups.md § The dashboard).
 const en: Record<string, TranslationEntry> = {
   "sandboxGroupPages.navSandboxes": {
@@ -20,6 +20,14 @@ const en: Record<string, TranslationEntry> = {
   "sandboxGroupPages.navSettings": {
     message: "Settings",
     description: "Sidebar entry and heading: a sandbox group's settings",
+  },
+  "sandboxGroupPages.navCredentials": {
+    message: "Credentials",
+    description: "Sidebar entry: a sandbox group's brokered credentials",
+  },
+  "sandboxGroupPages.credentialsTitle": {
+    message: "Credential Brokering",
+    description: "Heading of a sandbox group's Credentials page (Render's)",
   },
   "sandboxGroupPages.statusCreating": {
     message: "Creating",

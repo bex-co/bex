@@ -192,59 +192,80 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
     message: "无法加载此沙箱组，请重试。",
     description: "Error state when loading a single sandbox group fails",
   },
-  "sandboxGroups.credSectionTitle": {
-    message: "出站凭据",
-    description: "Card title for the sandbox group credentials panel",
-  },
-  "sandboxGroups.credSectionDescription": {
-    message:
-      "在匹配该组沙箱发出的出站 HTTPS 请求时自动注入的代理密钥。已保存的密钥值为只写，永不回显。",
-    description: "Card subtitle for the sandbox group credentials panel",
-  },
-  "sandboxGroups.credAddButton": {
-    message: "添加凭据",
-    description: "Button to open the create sandbox group credential dialog",
-  },
-  "sandboxGroups.credLoadError": {
-    message: "无法加载沙箱组凭据，请重试。",
-    description: "Error state when fetching sandbox group credentials fails",
-  },
-  "sandboxGroups.credEmptyTitle": {
-    message: "尚未配置凭据",
-    description: "Empty state heading when a sandbox group has no credentials",
-  },
-  "sandboxGroups.credEmptyDescriptionAdmin": {
-    message:
-      "添加凭据以向出站请求注入认证信息，而无需将密钥暴露给沙箱中的代码。",
-    description: "Empty state body for admins when no credentials exist",
-  },
-  "sandboxGroups.credEmptyDescriptionReadOnly": {
-    message: "工作区管理员可为此沙箱组添加出站凭据。",
-    description: "Empty state body for non-admins when no credentials exist",
-  },
-  "sandboxGroups.credColId": {
-    message: "凭据 ID",
-    description: "Table column header for credential ID",
-  },
-  "sandboxGroups.credColDomain": {
-    message: "域名",
-    description: "Table column header for destination domain",
-  },
-  "sandboxGroups.credColInjection": {
-    message: "注入方式",
-    description: "Table column header for injection method and target",
-  },
-  "sandboxGroups.credColRouting": {
-    message: "匹配规则",
-    description: "Table column header for HTTP methods and path filters",
-  },
-  "sandboxGroups.credColEnabled": {
-    message: "启用状态",
-    description: "Table column header for enabled toggle or status",
-  },
   "sandboxGroups.credColActions": {
     message: "操作",
     description: "Table column header for row actions",
+  },
+  "sandboxGroups.credPageDescription": {
+    message: "为匹配的出站请求添加凭据，而无需向沙盒代码暴露密钥。",
+    description:
+      "Sentence under the Credentials page's heading (Render's Credential Brokering)",
+  },
+  "sandboxGroups.credRules": {
+    message: "规则",
+    description: "Heading of the Credentials page's list of traffic rules",
+  },
+  "sandboxGroups.credManageSecrets": {
+    message: "管理密钥",
+    description: "Button that opens the list of a group's credential secrets",
+  },
+  "sandboxGroups.credAddRule": {
+    message: "添加规则",
+    description: "Button that starts a new traffic rule",
+  },
+  "sandboxGroups.credAddCredential": {
+    message: "添加凭据",
+    description:
+      "Footer button of the Credentials (secrets) dialog that starts a new traffic rule",
+  },
+  "sandboxGroups.credLimitReached": {
+    message: "此组已达到 {max} 个凭据的上限。",
+    description:
+      "Notice when a sandbox group has as many credentials as it may hold",
+  },
+  "sandboxGroups.credSaved": {
+    message: "凭据已保存。",
+    description: "Status after a traffic rule was saved",
+  },
+  "sandboxGroups.credRestored": {
+    message: "凭据版本已恢复。",
+    description: "Status after a credential version was restored",
+  },
+  "sandboxGroups.credDeleted": {
+    message: "凭据已删除。",
+    description: "Status after a credential was deleted",
+  },
+  "sandboxGroups.credLoadError": {
+    message: "无法加载凭据。",
+    description: "Error when a sandbox group's credentials could not be read",
+  },
+  "sandboxGroups.credEmptyTitle": {
+    message: "暂无规则",
+    description:
+      "Empty state heading when a sandbox group has no traffic rules",
+  },
+  "sandboxGroups.credEmptyAdmin": {
+    message: "添加规则以选择哪些出站请求接收凭据。",
+    description: "Empty state sentence for a caller who can add rules",
+  },
+  "sandboxGroups.credEmptyReadOnly": {
+    message: "请让工作区管理员为此沙盒组添加规则。",
+    description: "Empty state sentence for a caller who cannot add rules",
+  },
+  "sandboxGroups.credNoViewPermission": {
+    message: "你没有权限查看此沙盒组的凭据。",
+    description:
+      "Shown in place of the rules to a caller who may not read them",
+  },
+  "sandboxGroups.credDisabled": {
+    message: "已禁用",
+    description:
+      "Badge on a rule that is turned off, and its state in the Summary",
+  },
+  "sandboxGroups.credEnabled": {
+    message: "已启用",
+    description:
+      "Checkbox and switch that turn a rule on, and its state in the Summary",
   },
   "sandboxGroups.credAllMethods": {
     message: "全部方法",
@@ -254,110 +275,198 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
     message: "全部路径",
     description: "Badge shown when a credential matches all request paths",
   },
-  "sandboxGroups.credStatusEnabled": {
-    message: "已启用",
-    description: "Read-only badge when a credential is enabled",
+  "sandboxGroups.credActionsLabel": {
+    message: "{id} 的操作",
+    description: "Accessible label of a rule's menu",
   },
-  "sandboxGroups.credStatusDisabled": {
-    message: "已禁用",
-    description: "Read-only badge when a credential is disabled",
+  "sandboxGroups.credMenuHistory": {
+    message: "版本历史",
+    description: "Rule menu item that opens its version history",
   },
-  "sandboxGroups.credToggleEnabledLabel": {
-    message: "切换 {id} 的启用状态",
-    description: "Accessible label for the enabled switch on a credential row",
+  "sandboxGroups.credMenuEdit": {
+    message: "编辑凭据",
+    description: "Rule menu item that opens Edit",
   },
-  "sandboxGroups.credVersionsActionLabel": {
-    message: "查看 {id} 的版本历史",
-    description: "Accessible label for the version history icon button",
+  "sandboxGroups.credMenuDelete": {
+    message: "删除凭据",
+    description:
+      "Rule menu item, and the confirm button, that delete a credential",
   },
-  "sandboxGroups.credEditActionLabel": {
-    message: "编辑凭据 {id}",
-    description: "Accessible label for the edit credential icon button",
+  "sandboxGroups.credSecretsTitle": {
+    message: "凭据",
+    description: "Title of the dialog that lists a group's credential secrets",
   },
-  "sandboxGroups.credDeleteActionLabel": {
-    message: "删除凭据 {id}",
-    description: "Accessible label for the delete credential icon button",
+  "sandboxGroups.credSecretsDescription": {
+    message: "管理添加到匹配请求中的密钥。",
+    description: "Sentence under the Credentials (secrets) dialog's title",
   },
-  "sandboxGroups.credVersionsButton": {
-    message: "版本",
-    description: "Mobile button label to open credential version history",
+  "sandboxGroups.credSecretsEmpty": {
+    message: "暂无凭据。",
+    description: "Credentials (secrets) dialog with no credentials",
   },
-  "sandboxGroups.credEditButton": {
-    message: "编辑",
-    description: "Mobile button label to edit a credential",
+  "sandboxGroups.credSecretsLoadError": {
+    message: "无法加载凭据。请关闭此窗口后重试。",
+    description: "Credentials (secrets) dialog when the list could not be read",
   },
-  "sandboxGroups.credDeleteButton": {
-    message: "删除",
-    description: "Button label to delete a credential",
+  "sandboxGroups.credSecretHidden": {
+    message: "密钥值已隐藏",
+    description:
+      "Accessible name of a masked secret, and its note in the Summary",
   },
-  "sandboxGroups.credCreateTitle": {
-    message: "添加凭据",
-    description: "Dialog title when creating a sandbox group credential",
+  "sandboxGroups.credDeleteTitle": {
+    message: "删除凭据？",
+    description: "Title of the confirmation that deletes a credential",
   },
-  "sandboxGroups.credCreateDescription": {
-    message: "为此沙箱组配置只写出站凭据。",
-    description: "Dialog description when creating a sandbox group credential",
+  "sandboxGroups.credDeleteBody": {
+    message: "匹配的请求将不再接收此凭据。其保留的版本也将被删除。",
+    description: "Body of the confirmation that deletes a credential",
+  },
+  "sandboxGroups.credDeleteError": {
+    message: "无法删除凭据。请重试。",
+    description: "Fallback when deleting a credential fails",
+  },
+  "sandboxGroups.credNewRuleTitle": {
+    message: "新建流量规则",
+    description: "Title of the dialog that creates a traffic rule",
   },
   "sandboxGroups.credEditTitle": {
     message: "编辑 {id}",
     description: "Dialog title when editing a sandbox group credential",
   },
-  "sandboxGroups.credEditDescriptionAdmin": {
-    message: "更新匹配规则、注入方式、域名或轮换密钥值。密钥留空将保留当前值。",
-    description: "Dialog description when an admin edits a credential",
+  "sandboxGroups.credStepProviderHelp": {
+    message: "这是哪种凭据？",
+    description: "First step of New Traffic Rule: choosing a provider",
   },
-  "sandboxGroups.credEditDescriptionDeveloper": {
-    message:
-      "更新注入方式、方法、路径或启用状态。修改域名或密钥值需要工作区管理员权限。",
-    description: "Dialog description when a developer edits a credential",
+  "sandboxGroups.credPresetCustom": {
+    message: "自定义",
+    description: "The provider choice for any other API",
+  },
+  "sandboxGroups.credStepBasics": {
+    message: "基本信息",
+    description: "Step and Summary section: the credential's id and secret",
+  },
+  "sandboxGroups.credStepBasicsHelp": {
+    message: "为凭据命名并添加其密钥值。",
+    description: "Sentence under the Basics step's heading",
+  },
+  "sandboxGroups.credStepMatching": {
+    message: "流量匹配",
+    description: "Step and Summary section: which requests the rule matches",
+  },
+  "sandboxGroups.credStepMatchingHelp": {
+    message: "选择应接收凭据的请求。",
+    description: "Sentence under the Traffic Matching step's heading",
+  },
+  "sandboxGroups.credStepInjection": {
+    message: "凭据注入",
+    description:
+      "Step and Summary section: how the secret is added to a request",
+  },
+  "sandboxGroups.credStepInjectionHelp": {
+    message: "选择要添加到匹配请求中的值。",
+    description: "Sentence under the Credential Injection step's heading",
+  },
+  "sandboxGroups.credStepReview": {
+    message: "摘要",
+    description: "Last step of New Traffic Rule",
+  },
+  "sandboxGroups.credStepReviewHelp": {
+    message: "检查并创建你的流量匹配规则。",
+    description: "Sentence under the Summary step's heading",
+  },
+  "sandboxGroups.credSetUpProvider": {
+    message: "设置 {provider}",
+    description: "Basics step heading after choosing a provider preset",
+  },
+  "sandboxGroups.credSetUpCustom": {
+    message: "设置凭据",
+    description: "Basics step heading after choosing Custom",
   },
   "sandboxGroups.credFieldId": {
     message: "凭据 ID",
     description: "Form label for credential ID",
   },
-  "sandboxGroups.credFieldIdHelp": {
-    message: "区分大小写，仅支持字母、数字、.、_、~、-，不能以 `rnd-` 开头。",
-    description: "Help text for credential ID format",
+  "sandboxGroups.credRequired": {
+    message: "必填",
+    description: "Error under a required field left empty",
   },
-  "sandboxGroups.credFieldDomain": {
-    message: "目标域名",
-    description: "Form label for destination hostname",
+  "sandboxGroups.credIdInvalid": {
+    message: "请使用 URL 安全字符；ID 不能以 rnd- 开头。",
+    description: "Error under an invalid credential id",
   },
-  "sandboxGroups.credAdminOnlyDomainSecret": {
-    message: "仅工作区管理员可修改域名或密钥值。",
-    description: "Helper text shown to developers on read-only domain field",
+  "sandboxGroups.credReplaceSecret": {
+    message: "替换密钥值",
+    description: "Checkbox in Edit that reveals a new secret value",
   },
-  "sandboxGroups.credFieldValue": {
+  "sandboxGroups.credFieldSecret": {
     message: "密钥值",
-    description: "Form label for secret value on create",
+    description: "Label of the write-only secret value",
   },
-  "sandboxGroups.credFieldValuePlaceholder": {
-    message: "粘贴密钥值",
-    description: "Placeholder for secret value input on create",
+  "sandboxGroups.credSecretHelp": {
+    message: "值为只写，无法检索。",
+    description: "Help under the secret value",
   },
-  "sandboxGroups.credFieldReplacementValue": {
-    message: "新密钥值（可选）",
-    description: "Form label for rotating secret value on edit",
+  "sandboxGroups.credSecretInvalid": {
+    message: "最多 5 KiB，且不含换行符或空字符。",
+    description:
+      "Error under a secret value that is too long or has line breaks",
   },
-  "sandboxGroups.credFieldReplacementValuePlaceholder": {
-    message: "留空以保留现有密钥",
-    description: "Placeholder for optional secret rotation input on edit",
+  "sandboxGroups.credHostName": {
+    message: "主机名",
+    description: "Label of the host a rule matches",
   },
-  "sandboxGroups.credFieldValueWriteOnlyHelp": {
-    message: "只写（最大 5 KiB），保存后永不再显示。",
-    description: "Help text explaining write-only secret handling",
+  "sandboxGroups.credHostHelp": {
+    message: "精确的公共主机名，不含协议、端口或通配符。",
+    description: "Help under the host name",
   },
-  "sandboxGroups.credFieldInjectionType": {
+  "sandboxGroups.credHostReadOnlyHelp": {
+    message: "更改域名需要管理密钥的权限。",
+    description:
+      "Help under the read-only host name for a caller who cannot change it",
+  },
+  "sandboxGroups.credHostInvalid": {
+    message: "请输入不含协议、端口或通配符的主机名。",
+    description: "Error under an invalid host name",
+  },
+  "sandboxGroups.credAdditionalConditions": {
+    message: "附加条件",
+    description: "Heading over the methods and paths a rule matches",
+  },
+  "sandboxGroups.credMethodsLegend": {
+    message: "HTTP 方法",
+    description: "Legend of the HTTP method checkboxes",
+  },
+  "sandboxGroups.credMethodsHelp": {
+    message: "选择哪些请求方法可以使用此凭据。",
+    description: "Help under the HTTP methods legend",
+  },
+  "sandboxGroups.credPaths": {
+    message: "路径",
+    description: "Label of the paths a rule matches",
+  },
+  "sandboxGroups.credPathsHelp": {
+    message: "每行一个精确的绝对路径。留空则允许所有路径。",
+    description: "Help under the paths",
+  },
+  "sandboxGroups.credPathsInvalid": {
+    message: "请使用以 / 开头的精确路径，不含模式或查询字符串。",
+    description: "Error under paths that are not exact absolute paths",
+  },
+  "sandboxGroups.credValues": {
+    message: "值",
+    description: "Heading over the injection type, name and template",
+  },
+  "sandboxGroups.credInjectionType": {
     message: "注入类型",
-    description: "Form label for injection type select",
+    description: "Label of the injection type select",
   },
   "sandboxGroups.credInjectionHeader": {
-    message: "HTTP 请求头",
-    description: "Injection type option for HTTP header",
+    message: "请求头",
+    description: "Injection type: an HTTP header",
   },
   "sandboxGroups.credInjectionBasic": {
     message: "Basic 认证",
-    description: "Injection type option for HTTP Basic authentication",
+    description: "Injection type: HTTP Basic authentication",
   },
   "sandboxGroups.credInjectionCookie": {
     message: "Cookie 项",
@@ -365,88 +474,181 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   },
   "sandboxGroups.credInjectionQuery": {
     message: "查询参数",
-    description: "Injection type option for URL query parameter",
+    description: "Injection type: a URL query parameter",
   },
-  "sandboxGroups.credFieldInjectionName": {
-    message: "目标名称",
-    description: "Form label for header, cookie, or query parameter name",
+  "sandboxGroups.credHeaderName": {
+    message: "请求头名称",
+    description: "Label of the header a Header injection sets",
   },
-  "sandboxGroups.credBasicHelp": {
-    message:
-      "自动使用 `Authorization` 请求头，密钥格式需为 `username:password`。",
-    description: "Helper text shown when basic auth injection is selected",
+  "sandboxGroups.credCookieName": {
+    message: "Cookie 名称",
+    description: "Label of the cookie a Cookie injection sets",
   },
-  "sandboxGroups.credFieldTemplate": {
-    message: "值模板（可选）",
-    description: "Form label for optional value template",
+  "sandboxGroups.credQueryName": {
+    message: "查询参数名称",
+    description: "Label of the parameter a Query parameter injection sets",
   },
-  "sandboxGroups.credFieldTemplateHelp": {
-    message: "默认为 {token}，需包含 1 到 5 个 {token} 占位符。",
-    description: "Help text for injection template placeholder syntax",
+  "sandboxGroups.credAdvanced": {
+    message: "高级",
+    description: "Collapsible section holding the value template",
   },
-  "sandboxGroups.credFieldMethods": {
-    message: "HTTP 方法",
-    description: "Form label for allowed HTTP methods multi-select",
+  "sandboxGroups.credTemplate": {
+    message: "值模板",
+    description: "Label of the value template (and its row in version history)",
   },
-  "sandboxGroups.credFieldMethodsHelp": {
-    message: "全部不选表示匹配任意 HTTP 方法。",
-    description: "Help text for HTTP methods selection",
+  "sandboxGroups.credTemplateHelp": {
+    message: "使用 {token} 表示值。例如 Bearer {token}。",
+    description:
+      "Help under the value template; {token} is the secret placeholder",
   },
-  "sandboxGroups.credFieldPaths": {
-    message: "路径规则（每行一条）",
-    description: "Form label for path patterns textarea",
+  "sandboxGroups.credTemplateInvalid": {
+    message: "最多包含 5 次 {token}，且不含其他替换。",
+    description:
+      "Error under an invalid value template; {token} is the secret placeholder",
   },
-  "sandboxGroups.credFieldPathsHelp": {
-    message: "以 / 开头的绝对路径，支持整段 * 和 ** 通配符；留空匹配全部路径。",
-    description: "Help text for path pattern syntax",
+  "sandboxGroups.credCurrentSecret": {
+    message: "当前密钥值",
+    description: "Note in Edit that the stored secret stays",
   },
-  "sandboxGroups.credFieldEnabled": {
-    message: "启用",
-    description: "Form label for credential enabled switch",
+  "sandboxGroups.credEditBasics": {
+    message: "编辑基本信息",
+    description: "Summary button that returns to Basics",
   },
-  "sandboxGroups.credFieldEnabledHelp": {
-    message: "禁用的凭据会保留在组中，但不会被注入到请求中。",
-    description: "Help text for credential enabled switch",
+  "sandboxGroups.credEditMatching": {
+    message: "编辑匹配",
+    description: "Summary button that returns to Traffic Matching",
   },
-  "sandboxGroups.credCreateSubmit": {
-    message: "创建凭据",
-    description: "Submit button label for creating a credential",
+  "sandboxGroups.credEditInjection": {
+    message: "编辑注入",
+    description: "Summary button that returns to Credential Injection",
   },
-  "sandboxGroups.credEditSubmit": {
-    message: "保存更改",
-    description: "Submit button label for editing a credential",
+  "sandboxGroups.credBack": {
+    message: "返回",
+    description: "Button that returns to the previous step",
   },
-  "sandboxGroups.credCreatedToast": {
-    message: "已创建凭据 {id}。",
-    description: "Success toast after creating a credential",
+  "sandboxGroups.credContinue": {
+    message: "继续",
+    description: "Button that checks a step and opens the next",
   },
-  "sandboxGroups.credUpdatedToast": {
-    message: "已更新凭据 {id}。",
-    description: "Success toast after updating a credential",
+  "sandboxGroups.credCreateRule": {
+    message: "创建规则",
+    description: "Button on Summary that creates the rule",
   },
-  "sandboxGroups.credDeletedToast": {
-    message: "已删除凭据 {id}。",
-    description: "Success toast after deleting a credential",
+  "sandboxGroups.credSave": {
+    message: "保存",
+    description: "Button that saves an edited credential",
   },
-  "sandboxGroups.credRestoredToast": {
-    message: "已将 {id} 恢复至版本 v{version}。",
-    description: "Success toast after restoring a credential version",
+  "sandboxGroups.credSaveError": {
+    message: "无法保存凭据。请检查配置和你的权限，然后重试。",
+    description: "Fallback when saving a credential fails",
   },
-  "sandboxGroups.credCreateError": {
-    message: "无法创建凭据，请检查你的输入。",
-    description: "Fallback error when creating a credential fails",
+  "sandboxGroups.credDiscardTitle": {
+    message: "放弃未保存的更改？",
+    description: "Title asking before a dirty credential dialog closes",
   },
-  "sandboxGroups.credUpdateError": {
-    message: "无法更新凭据，请重试。",
-    description: "Fallback error when updating a credential fails",
+  "sandboxGroups.credDiscardBody": {
+    message: "你对此凭据的更改尚未保存。",
+    description: "Body asking before a dirty credential dialog closes",
   },
-  "sandboxGroups.credDeleteError": {
-    message: "无法删除凭据，请重试。",
-    description: "Fallback error when deleting a credential fails",
+  "sandboxGroups.credKeepEditing": {
+    message: "继续编辑",
+    description: "Button that returns to the credential dialog",
+  },
+  "sandboxGroups.credDiscard": {
+    message: "放弃",
+    description: "Button that closes the credential dialog without saving",
+  },
+  "sandboxGroups.credUnsavedLabel": {
+    message: "凭据",
+    description:
+      "What the page's unsaved-changes warning names while a credential dialog has changes",
+  },
+  "sandboxGroups.credUpdatedOn": {
+    message: "更新于 {date}",
+    description:
+      "Date the edited credential last changed, in Edit's side panel",
+  },
+  "sandboxGroups.credNoVersion": {
+    message: "没有可用版本",
+    description: "Edit's side panel when the credential has no version",
+  },
+  "sandboxGroups.credSettingsNav": {
+    message: "凭据设置",
+    description: "Accessible name of Edit's step navigation",
+  },
+  "sandboxGroups.credHistoryLabel": {
+    message: "{id} 的历史记录",
+    description: "Accessible name of a credential's version history",
+  },
+  "sandboxGroups.credHistoryDescription": {
+    message: "凭据配置和版本历史。密钥值从不显示。",
+    description: "Sentence under the version history's title",
+  },
+  "sandboxGroups.credDomain": {
+    message: "域名",
+    description: "Version history row: the host a credential matches",
+  },
+  "sandboxGroups.credRequestRules": {
+    message: "请求规则",
+    description:
+      "Version history row: the methods and paths a credential matches",
+  },
+  "sandboxGroups.credInjection": {
+    message: "注入",
+    description: "Version history row: how a credential is injected",
+  },
+  "sandboxGroups.credHistoryError": {
+    message: "无法加载版本历史。",
+    description: "Version history when its versions could not be read",
+  },
+  "sandboxGroups.credVersionsHeading": {
+    message: "版本",
+    description: "Heading of a credential's retained versions",
+  },
+  "sandboxGroups.credVersionsHelp": {
+    message: "恢复会使用所选版本的配置和密钥值创建一个新修订。",
+    description: "Sentence under the Versions heading",
+  },
+  "sandboxGroups.credNoVersions": {
+    message: "没有保留的版本。",
+    description: "Version history with no retained versions",
+  },
+  "sandboxGroups.credVersion": {
+    message: "版本 {version}",
+    description: "A retained version",
+  },
+  "sandboxGroups.credVersionCurrent": {
+    message: "版本 {version}（当前）",
+    description: "The version a credential is on",
+  },
+  "sandboxGroups.credRestoreVersion": {
+    message: "恢复版本 {version}",
+    description: "Button that restores a version",
+  },
+  "sandboxGroups.credFingerprint": {
+    message: "指纹：{fingerprint}",
+    description: "A version's fingerprint",
+  },
+  "sandboxGroups.credRestoredFrom": {
+    message: "从版本 {version} 恢复",
+    description: "The version a restored version was copied from",
+  },
+  "sandboxGroups.credRestoreTitle": {
+    message: "恢复版本 {version}？",
+    description: "Title of the confirmation that restores a version",
+  },
+  "sandboxGroups.credRestoreBody": {
+    message: "这将替换 {id} 的当前配置和密钥。匹配的请求将使用恢复的凭据。",
+    description: "Body of the confirmation that restores a version",
+  },
+  "sandboxGroups.credRestoreConfirm": {
+    message: "恢复版本",
+    description: "Button that confirms a restore",
   },
   "sandboxGroups.credRestoreError": {
-    message: "无法恢复凭据版本，请重试。",
-    description: "Fallback error when restoring a credential version fails",
+    message:
+      "无法恢复此版本。它可能已不再保留。请关闭并重新打开版本历史以刷新。",
+    description: "Fallback when restoring a version fails",
   },
   "sandboxGroups.credErrorExists": {
     message: "此沙箱组中已存在 ID 为“{id}”的凭据。",
@@ -465,135 +667,6 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
   "sandboxGroups.credErrorVersionNotFound": {
     message: "该凭据版本已不再保留。",
     description: "Error when restoring an evicted or unknown version",
-  },
-  "sandboxGroups.credVersionsTitle": {
-    message: "版本历史 · {id}",
-    description: "Dialog title for credential version history",
-  },
-  "sandboxGroups.credVersionsDescription": {
-    message: "保留当前配置以及最近 3 个不同的历史配置。",
-    description: "Dialog subtitle explaining version retention policy",
-  },
-  "sandboxGroups.credVersionsError": {
-    message: "无法加载版本历史，请重试。",
-    description: "Error state when loading credential versions fails",
-  },
-  "sandboxGroups.credVersionsEmpty": {
-    message: "未找到保留的版本。",
-    description: "Empty state for credential versions dialog",
-  },
-  "sandboxGroups.credVersionCurrent": {
-    message: "当前",
-    description: "Badge marking the active credential version",
-  },
-  "sandboxGroups.credVersionRestoredFrom": {
-    message: "恢复自 v{version}",
-    description: "Badge showing which prior version was restored",
-  },
-  "sandboxGroups.credFingerprintLabel": {
-    message: "指纹",
-    description: "Label before the truncated SHA-256 fingerprint",
-  },
-  "sandboxGroups.credUpdatedBy": {
-    message: "更新者：{actor}",
-    description: "Actor attribution on a credential version row",
-  },
-  "sandboxGroups.credRestoreAction": {
-    message: "恢复",
-    description: "Button label to restore a prior credential version",
-  },
-  "sandboxGroups.credRestoreConfirmTitle": {
-    message: "将 {id} 恢复到 v{version}？",
-    description:
-      "Confirmation dialog title when restoring a credential version",
-  },
-  "sandboxGroups.credRestoreConfirmDescription": {
-    message: "这将使用 v{version} 的配置和密钥为 {id} 创建一个新的当前版本。",
-    description: "Confirmation dialog body when restoring a credential version",
-  },
-  "sandboxGroups.credDeleteConfirmTitle": {
-    message: "删除凭据 {id}？",
-    description: "Confirmation dialog title when deleting a credential",
-  },
-  "sandboxGroups.credDeleteConfirmDescription": {
-    message: "删除 {id} 将永久清除其已保存的密钥及所有保留版本。",
-    description: "Confirmation dialog body when deleting a credential",
-  },
-  "sandboxGroups.credValIdRequired": {
-    message: "必须填写凭据 ID。",
-    description: "Validation error when credential ID is empty",
-  },
-  "sandboxGroups.credValIdInvalid": {
-    message: "仅支持字母、数字、句点、下划线、波浪号和连字符。",
-    description:
-      "Validation error when credential ID has disallowed characters",
-  },
-  "sandboxGroups.credValIdReserved": {
-    message: "“.”、“..”以及以 `rnd-` 开头的凭据 ID 为保留值。",
-    description: "Validation error when credential ID is reserved",
-  },
-  "sandboxGroups.credValDomainRequired": {
-    message: "必须填写目标域名。",
-    description: "Validation error when domain is empty",
-  },
-  "sandboxGroups.credValDomainInvalid": {
-    message: "请输入有效的公网 DNS 主机名，不含通配符、端口或路径。",
-    description: "Validation error when domain format is invalid",
-  },
-  "sandboxGroups.credValDomainPrivate": {
-    message: "不支持本地、私网或集群内部主机名。",
-    description: "Validation error when domain is private or cluster-local",
-  },
-  "sandboxGroups.credValValueRequired": {
-    message: "必须填写密钥值。",
-    description: "Validation error when secret value is empty on create",
-  },
-  "sandboxGroups.credValValueTooLong": {
-    message: "密钥值最多 {maxBytes} 字节。",
-    description: "Validation error when secret value exceeds 5 KiB",
-  },
-  "sandboxGroups.credValValueNul": {
-    message: "密钥值不能包含 NUL 字节。",
-    description: "Validation error when secret value contains a NUL byte",
-  },
-  "sandboxGroups.credValInjectionNameRequired": {
-    message: "此注入类型必须填写目标名称。",
-    description: "Validation error when header/cookie/query name is missing",
-  },
-  "sandboxGroups.credValInjectionNameForbidden": {
-    message: "Basic 认证注入不能指定目标名称。",
-    description: "Validation error when basic injection specifies a name",
-  },
-  "sandboxGroups.credValInjectionHeaderForbidden": {
-    message: "不能注入路由或连接控制请求头。",
-    description: "Validation error when a forbidden HTTP header is chosen",
-  },
-  "sandboxGroups.credValInjectionNameInvalid": {
-    message: "请输入有效的目标名称。",
-    description: "Validation error when target name has invalid characters",
-  },
-  "sandboxGroups.credValInjectionTemplateCount": {
-    message: "模板必须包含 1 到 {max} 个 {token}。",
-    description:
-      "Validation error when template placeholder count is out of range",
-  },
-  "sandboxGroups.credValInjectionBasicFormat": {
-    message: "Basic 认证渲染后的值必须为 `username:password` 格式。",
-    description:
-      "Validation error when basic auth rendered value lacks username:password",
-  },
-  "sandboxGroups.credValInjectionHeaderControl": {
-    message: "渲染后的请求头值不能包含换行符或 NUL 字节。",
-    description: "Validation error when header value contains CR/LF/NUL",
-  },
-  "sandboxGroups.credValInjectionCookieInvalid": {
-    message: "渲染后的 Cookie 值不能包含分号或换行符。",
-    description:
-      "Validation error when cookie value contains semicolons or CR/LF",
-  },
-  "sandboxGroups.credValPathsInvalid": {
-    message: "每条路径须以 / 开头，不含 ? 或 #，且通配符 * 或 ** 须占整段。",
-    description: "Validation error when a path pattern is invalid",
   },
 };
 

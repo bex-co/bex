@@ -41,7 +41,7 @@ query SandboxGroups($ownerId: String) {
   }
 }
 
-# credentialCount sizes the Settings page's credentials frame (w1/230).
+# credentialCount sizes the Credentials page's rules frame (w1/230, w6/m865).
 query SandboxGroup($id: String!, $ownerId: String) {
   sandboxGroup(id: $id, ownerId: $ownerId) {
     ...SandboxGroupFields
