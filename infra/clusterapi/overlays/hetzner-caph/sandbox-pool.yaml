@@ -253,15 +253,22 @@ spec:
       # erases it, Ctrl-V, Ctrl-R, ECHONL and Ctrl-S/Ctrl-Q work, and a
       # disabled control character matches no input (stock gVisor did none of
       # this, and a repository's terminal tests failed only in sandboxes).
+      # w6/m888: and file locks on a shared mount reach the host file, so
+      # sandboxes sharing a filesystem exclude each other with flock(2) and
+      # fcntl(2) as Render's shared filesystems do (stock gVisor keeps every
+      # lock inside one sandbox; ADR104 § Shared filesystems).
       # Source: github.com/bex-co/gvisor branch
-      # bex/release-20260622.0-echo-signal-chars at e90ac895d. runsc was built
-      # with `go build` from the go-branch tree of that source (GitHub had
-      # disabled Actions on the fork), reproducibly, as the release notes of
-      # release-20260622.0-bex.3 say (runsc --version: e90ac895dca8). The shim
-      # is release-20260622.0-bex.1's, built by the fork's CI (run 44955648773).
-      # .github/workflows/sandbox-runsc-pty.yml runs a PTY probe under the
-      # binary this item installs, so a gVisor change that loses any of these
-      # turns red before the pool rolls onto it. Return to a stock release,
+      # bex/release-20260622.0-host-file-locks at 7f6f50dad92f, which is
+      # bex.3's tree (bex/release-20260622.0-echo-signal-chars at e90ac895d)
+      # plus the lock change. runsc was built with `go build` from the
+      # go-branch tree of that source (GitHub had disabled Actions on the
+      # fork), as the release notes of release-20260622.0-bex.4 say
+      # (runsc --version: 7f6f50dad92f). The shim is release-20260622.0-bex.1's,
+      # built by the fork's CI (run 44955648773).
+      # .github/workflows/sandbox-runsc-pty.yml runs a PTY probe and
+      # sandbox-runsc-sfs.yml a shared-filesystem probe under the binary this
+      # item installs, so a gVisor change that loses any of these turns red
+      # before the pool rolls onto it. Return to a stock release,
       # from https://storage.googleapis.com/gvisor/releases/release/<version>/${ARCH},
       # once one carries the fixes.
       # x86_64 is the only architecture this pool runs (cpx and cx). The
@@ -271,8 +278,8 @@ spec:
       # When changing the gVisor build, verify the new binaries (upstream's
       # versioned .sha512 files for a stock release, the fork's build log for
       # a bex build) and update the two pinned digests in the same commit.
-      - ARCH=$(uname -m); GVURL="https://github.com/bex-co/gvisor/releases/download/release-20260622.0-bex.3";
-        RUNSC_SHA512=1dcb247c44c2ac2e43ef0b0690906b4e0f1809693beb80fed87bd8a9562b62af0e4eacc3c7ac2ef0a8c1b3d906beadd0ecdbbde6a939a5fe4a8deab9e0381a2f;
+      - ARCH=$(uname -m); GVURL="https://github.com/bex-co/gvisor/releases/download/release-20260622.0-bex.4";
+        RUNSC_SHA512=61f3b07cd3c4fbf1f6e98479f1faba40878ea584b1ca4b4d575f28ee0566620cd86b2c7fa061505cd9cc41e5865f247c162994e6ce8bd540b7b012b47b41f1bd;
         SHIM_SHA512=6670b23959486010b727143678d6c3d915b00c83efa4bd5642600efcbc071072747e4bd2d6bd8dedce279c871be4233f427d7f855d1c94f3770616cc92d4049a;
         for attempt in 1 2 3 4 5; do cd /tmp && rm -f runsc containerd-shim-runsc-v1 &&
         wget -q -T 60 "${GVURL}/runsc" "${GVURL}/containerd-shim-runsc-v1" && break;
