@@ -388,7 +388,15 @@ tree=""
 lock=""
 throwaway=""
 analytics_db=""
+backend_pid=""
+dashboard_pid=""
 release_tree() {
+  # Keep the detached candidate and its lock until any still-running suite
+  # has finished using them, including on an interrupted check.
+  local pid
+  for pid in "$backend_pid" "$dashboard_pid"; do
+    [ -z "$pid" ] || wait "$pid" || true
+  done
   # The analytics Postgres goes however the gate ends: a failed suite, a
   # signal or a timeout.
   if [ -n "$analytics_db" ]; then
@@ -641,36 +649,58 @@ if [ -n "$cli_changed" ]; then
     suite_cache_write cli "$cli_key"
   fi
 fi
+
+run_backend_checks() (
+  echo "ship-gates: backend/types/authz changed — running the backend suite against real dependencies" >&2
+  bash scripts/backend-test-deps.sh up --check-space
+  deps_env=$(bash scripts/backend-test-deps.sh env)
+  eval "$deps_env"
+  # No KUBECONFIG: with the test database set, it would point live-acceptance
+  # tests at whatever cluster the caller has open.
+  # The CRD contract's own tests, as backend-test.yml runs them (w4/589).
+  (cd lego/types && GOWORK=off go test ./...)
+  (cd lego/backend && env -u KUBECONFIG GOWORK=off BEX_TEST_REQUIRE_DEPS=1 go test -p 1 ./...)
+  # Only on success: a failed suite leaves its database up to inspect.
+  bash scripts/backend-test-deps.sh down
+  suite_cache_write backend "$1"
+)
+
+run_dashboard_checks() (
+  echo "ship-gates: dashboard changed — running its lint (typecheck, eslint, knip) and tests" >&2
+  install_log=$(mktemp)
+  (cd dashboard && yarn install --immutable >"$install_log" 2>&1) || {
+    cat "$install_log" >&2
+    exit 1
+  }
+  rm -f "$install_log"
+  (cd dashboard && yarn lint && yarn test)
+  suite_cache_write dashboard "$1"
+)
+
+# Both suites read the same detached candidate. They write in their own module
+# directories and the backend dependency environment stays in its subshell.
 if [ -n "$backend_changed" ]; then
   backend_key=$(suite_cache_key backend)
   if ! suite_cache_hit backend "$backend_key"; then
-    echo "ship-gates: backend/types/authz changed — running the backend suite against real dependencies" >&2
-    bash scripts/backend-test-deps.sh up
-    eval "$(bash scripts/backend-test-deps.sh env)"
-    # No KUBECONFIG: with the test database set, it would point live-acceptance
-    # tests at whatever cluster the caller has open.
-    # The CRD contract's own tests, as backend-test.yml runs them (w4/589).
-    (cd lego/types && GOWORK=off go test ./...)
-    (cd lego/backend && env -u KUBECONFIG GOWORK=off BEX_TEST_REQUIRE_DEPS=1 go test -p 1 ./...)
-    # Only on success: a failed suite leaves its database up to inspect.
-    bash scripts/backend-test-deps.sh down
-    suite_cache_write backend "$backend_key"
+    run_backend_checks "$backend_key" &
+    backend_pid=$!
   fi
 fi
 if [ -n "$dashboard_changed" ]; then
   dashboard_key=$(suite_cache_key dashboard)
   if ! suite_cache_hit dashboard "$dashboard_key"; then
-    echo "ship-gates: dashboard changed — running its lint (typecheck, eslint, knip) and tests" >&2
-    install_log=$(mktemp)
-    (cd dashboard && yarn install --immutable >"$install_log" 2>&1) || {
-      cat "$install_log" >&2
-      exit 1
-    }
-    rm -f "$install_log"
-    (cd dashboard && yarn lint && yarn test)
-    suite_cache_write dashboard "$dashboard_key"
+    run_dashboard_checks "$dashboard_key" &
+    dashboard_pid=$!
   fi
 fi
+suite_status=0
+for pid in "$backend_pid" "$dashboard_pid"; do
+  [ -z "$pid" ] || wait "$pid" || suite_status=$?
+done
+backend_pid=""
+dashboard_pid=""
+[ "$suite_status" -eq 0 ] || exit "$suite_status"
+
 if [ -n "$native_changed" ]; then
   native_key=$(suite_cache_key native)
   if ! suite_cache_hit native "$native_key"; then

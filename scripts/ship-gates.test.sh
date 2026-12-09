@@ -176,6 +176,10 @@ stub "[$(r success completed 10)]"
 cat >"$tmp/yarn" <<YARN
 #!/bin/sh
 echo "\$(basename "\$PWD") \$*" >>"$tmp/yarn.log"
+if [ "\$1" = test ] && [ -e "$tmp/check-overlap" ]; then
+  [ -z "\${BEX_TEST_DB_URI:-}" ] || exit 1
+  "$tmp/overlap" dashboard backend || exit 1
+fi
 [ "\$1" = "\${YARN_FAIL:-}" ] && exit 1
 # A file the tests would trip over: only the committed tree counts.
 [ ! -e BROKEN ] || exit 1
@@ -364,6 +368,10 @@ mkdir -p "$tmp/clistub"
 cat >"$tmp/clistub/go" <<STUB
 #!/bin/sh
 echo "\${PWD#$tmp/tree/} CI=\${CI:-} KUBECONFIG=\${KUBECONFIG:-} go \$*" >>"$tmp/cli.log"
+if [ "\$*" = 'test -p 1 ./...' ] && [ -e "$tmp/check-overlap" ]; then
+  [ "\${BEX_TEST_DB_URI:-}" = stub ] || exit 1
+  "$tmp/overlap" backend dashboard || exit 1
+fi
 [ "\$*" != "\${CLI_FAIL:-}" ] || exit 1
 exit 0
 STUB
@@ -594,6 +602,47 @@ git -C "$repo" rebase -q "$new_base2"
 rm -f "$tmp/cli.log"
 cli_gate "$new_base2" || fail "rebased backend-touching run failed: $(cat "$tmp/err")"
 grep -qxF "lego/backend CI= KUBECONFIG= go test -p 1 ./..." "$tmp/cli.log" || fail "remote backend change did not invalidate cache: $(cat "$tmp/err")"
+
+# Both suites must reach their test command before either one exits, and a
+# failure from either must still block the push after both have finished.
+cat >"$tmp/overlap" <<STUB
+#!/bin/sh
+touch "$tmp/\$1.started"
+for i in \$(seq 1 100); do
+  [ ! -e "$tmp/\$2.started" ] || exit 0
+  /bin/sleep 0.05
+done
+echo "\$2 suite did not start beside \$1" >&2
+exit 1
+STUB
+chmod +x "$tmp/overlap"
+touch "$tmp/check-overlap"
+echo 'export const concurrent = true' >"$repo/dashboard/concurrent.ts"
+echo parallel >>"$repo/lego/backend/internal/cachetest/a.txt"
+commit "backend and dashboard inputs"
+cli_gate HEAD~1 || fail "concurrent suites failed: $(cat "$tmp/err")"
+rm -f "$tmp/backend.started" "$tmp/dashboard.started"
+if YARN_FAIL=test cli_gate HEAD~1; then fail "parallel dashboard failure was ignored"; fi
+[ -f "$tmp/backend.started" ] && [ -f "$tmp/dashboard.started" ] || fail "the failing dashboard run did not join both suites"
+rm -f "$tmp/backend.started" "$tmp/dashboard.started"
+if CLI_FAIL='test -p 1 ./...' cli_gate HEAD~1; then fail "parallel backend failure was ignored"; fi
+[ -f "$tmp/backend.started" ] && [ -f "$tmp/dashboard.started" ] || fail "the failing backend run did not join both suites"
+rm -f "$tmp/check-overlap" "$tmp/backend.started" "$tmp/dashboard.started"
+
+# The dependency bootstrap must reject low space on Docker's PGDATA mount
+# before starting any of the test services.
+mkdir "$tmp/diskstub"
+cat >"$tmp/diskstub/docker" <<STUB
+#!/bin/sh
+echo "\$*" >>"$tmp/disk.log"
+printf '%s\n' 'Filesystem 1024-blocks Used Available Capacity Mounted on' 'data 4096 3072 1024 75% /var/lib/postgresql/data'
+STUB
+chmod +x "$tmp/diskstub/docker"
+if PATH="$tmp/diskstub:$PATH" bash "$root/scripts/backend-test-deps.sh" up --check-space 2>"$tmp/disk.err"; then
+  fail "the backend dependencies started without enough Docker storage"
+fi
+grep -q 'Docker PGDATA has 1 MiB free, needs 3072 MiB' "$tmp/disk.err" || fail "low disk error is missing: $(cat "$tmp/disk.err")"
+[ "$(wc -l <"$tmp/disk.log")" -eq 1 ] || fail "Docker ran more than its free space probe"
 
 # Local Node/Go toolchain auto-detection (w36/001): when npx, yarn, or go is
 # absent from PATH, ship-gates.sh appends the newest valid

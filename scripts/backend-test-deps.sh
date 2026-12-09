@@ -13,6 +13,7 @@
 # each suite run — `up` also gets new ports.
 #
 #   bash scripts/backend-test-deps.sh up     # start fresh, wait, seed
+#   bash scripts/backend-test-deps.sh up --check-space  # full-suite disk preflight
 #   bash scripts/backend-test-deps.sh env    # print the exports for the tests
 #   bash scripts/backend-test-deps.sh down   # remove the containers
 #
@@ -88,12 +89,34 @@ wait_for() { # what, probe...
   return 1
 }
 
+check_postgres_disk() {
+  local report available required=$((3 * 1024 * 1024))
+  # Check the anonymous PGDATA volume's filesystem from inside Docker. On
+  # macOS the Docker VM can be out of space while the host has room.
+  if ! report=$(docker run --rm --network none --entrypoint df "$1" -Pk /var/lib/postgresql/data); then
+    echo "backend-test-deps: could not check Docker storage for Postgres" >&2
+    return 1
+  fi
+  available=$(awk 'NR == 2 {print $4}' <<<"$report")
+  if [[ ! $available =~ ^[0-9]+$ ]]; then
+    echo "backend-test-deps: could not read available space on the Docker PGDATA volume" >&2
+    return 1
+  fi
+  if [ "$available" -lt "$required" ]; then
+    echo "backend-test-deps: Docker PGDATA has $((available / 1024)) MiB free, needs 3072 MiB for the backend suite" >&2
+    return 1
+  fi
+}
+
 up() {
   local pg_image fga_image bao_image loki_image
   pg_image=${BEX_TEST_PG_IMAGE:-$(pin 'postgres:17')}
   fga_image=$(pin 'openfga/openfga:[^ @]+')
   bao_image=$(pin 'quay.io/openbao/openbao:[^ @]+')
   loki_image=$(pin 'grafana/loki:[^ @]+')
+  if [ "${1:-}" = --check-space ]; then
+    check_postgres_disk "$pg_image"
+  fi
   # wal_level=logical (w34/m541) and TLS on the image's own self-signed
   # certificate (w3/178), as in CI and on CloudNativePG.
   start "$prefix-postgres" "$pg_image" -e POSTGRES_PASSWORD=pw -p 127.0.0.1::5432 -- -c wal_level=logical \
@@ -174,11 +197,11 @@ down() {
 }
 
 case "${1:-}" in
-  up) up ;;
+  up) up "${2:-}" ;;
   env) print_env ;;
   down) down ;;
   *)
-    echo "usage: $0 {up|env|down}" >&2
+    echo "usage: $0 {up [--check-space]|env|down}" >&2
     exit 2
     ;;
 esac
