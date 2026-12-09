@@ -47,7 +47,10 @@ import {
   settingsPort,
 } from "@/features/services/lib/port";
 import { formatRepoLabel } from "@/features/services/lib/repo";
-import { isNativeRuntime, RUNTIME_DEFS } from "@/features/services/lib/runtime";
+import {
+  isCronCommandOperational,
+  RUNTIME_DEFS,
+} from "@/features/services/lib/runtime";
 import {
   deriveServiceType,
   isCronType,
@@ -533,7 +536,11 @@ function CronDeployCardSkeleton({
   service: SettingsSkeletonService;
 }) {
   const { t } = useTranslations();
-  const native = isNativeRuntime(service.runtime);
+  const native = isCronCommandOperational(
+    service.runtime,
+    service.builder,
+    service.repo,
+  );
   const hasSchedule = Boolean(service.schedule?.trim());
   return (
     <Card>

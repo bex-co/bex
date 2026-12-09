@@ -235,6 +235,8 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             schedule={service.schedule ?? null}
             command={service.command ?? null}
             runtime={service.runtime ?? null}
+            builder={service.builder ?? null}
+            repo={service.repo ?? null}
             startCommand={service.startCommand ?? null}
             autoDeploy={buildSourceAutoDeploy}
           />

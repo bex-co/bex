@@ -138,10 +138,12 @@ function renderDeployCard(
 function renderCron({
   command = null,
   runtime = null,
+  repo = null,
   startCommand = null,
 }: {
   command?: string | null;
   runtime?: string | null;
+  repo?: string | null;
   startCommand?: string | null;
 }) {
   render(
@@ -150,6 +152,8 @@ function renderCron({
       schedule="0 6 * * *"
       command={command}
       runtime={runtime}
+      builder={null}
+      repo={repo}
       startCommand={startCommand}
     />,
   );
@@ -227,7 +231,11 @@ const ROWS = [
     field: "Command",
     document: SetStartCommandDocument,
     renderRow: (startCommand: string | null) =>
-      renderCron({ runtime: "node", startCommand }),
+      renderCron({
+        runtime: "node",
+        repo: "https://github.com/acme/jobs",
+        startCommand,
+      }),
     sent: (command: string) => ({ id: "nightly", command }),
     cron: true,
   },
@@ -281,6 +289,7 @@ describe("native cron at the mutation boundary (w8/m69)", () => {
     renderCron({
       command: "node override.js",
       runtime: "node",
+      repo: "https://github.com/acme/jobs",
       startCommand: "npm start",
     });
     await editTo(user, "Edit command", "Command", BASH);
@@ -302,7 +311,11 @@ describe("native cron at the mutation boundary (w8/m69)", () => {
 
   it("reschedules without an override as command null", async () => {
     const user = userEvent.setup();
-    renderCron({ runtime: "node", startCommand: BASH });
+    renderCron({
+      runtime: "node",
+      repo: "https://github.com/acme/jobs",
+      startCommand: BASH,
+    });
     await editTo(user, "Edit schedule", "Schedule", "0 8 * * 1");
     await save(user);
     expect(await sentVariables(UpdateCronJobDocument)).toEqual({
