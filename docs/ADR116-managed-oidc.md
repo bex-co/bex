@@ -165,7 +165,7 @@ Render, [render.com/docs/oidc](https://render.com/docs/oidc) (read 2026-11-18): 
 
 ### D12 — Build time (w2/m480)
 
-Render's [Managed OIDC docs](https://render.com/docs/oidc) describe the native build behavior. The [Docker secrets docs](https://render.com/docs/docker-secrets#oidc-credentials-in-docker-builds), checked 2026-12-09, also expose Managed OIDC credentials as BuildKit secret IDs that use the credential filenames. [w7/m881](../.pm/w7/m881/README.md) implements that delivery and records the filename choice per release.
+Render's [Managed OIDC docs](https://render.com/docs/oidc) describe the native build behavior. The [Docker secrets docs](https://render.com/docs/docker-secrets#oidc-credentials-in-docker-builds), checked 2026-12-09, also expose Managed OIDC credentials as BuildKit secret IDs that use the credential filenames. [w7/m881](../.pm/w7/done/m881/README.md) implements that delivery and records the filename choice per release.
 
 **Which builds.**
 
