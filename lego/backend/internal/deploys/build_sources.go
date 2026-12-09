@@ -260,15 +260,19 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 	if len(targets) > 0 {
 		aw, ok := s.Store.(buildAwaitingDeployStore)
 		if !ok {
+			s.abortTriggeredBuild(ctx, id, d, nil, nil)
 			return TriggerBuildResult{}, fmt.Errorf("%w: build deploy scope requires the control plane", core.ErrUnavailable)
 		}
 		commit := store.CommitInfo{Hash: d.CommitID, Message: d.CommitMessage, AuthorAt: d.CommitAuthorAt}
 		triggeredBy := s.ActingSubject(ctx)
+		var created []string
 		for _, target := range targets {
 			planned, err := aw.CreateAwaitingBuildDeploy(ctx, appStoreID(target), store.TriggerAPI, buildID, commit, triggeredBy)
 			if err != nil {
+				s.abortTriggeredBuild(ctx, id, d, aw, created)
 				return TriggerBuildResult{}, err
 			}
+			created = append(created, planned.ID)
 			refs = append(refs, BuildDeployRef{
 				ServiceID: core.AppPublicID(target),
 				DeployID:  planned.ID,
@@ -286,6 +290,29 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 		Deploys:         refs,
 		SkippedServices: skipped,
 	}, nil
+}
+
+// abortTriggeredBuild rolls back a trigger-build-source-build that failed
+// after its carrier build opened: it cancels the awaiting rows planned so
+// far and the carrier build itself, so the reconciler's fan-out finds
+// nothing to promote for a build the caller saw fail. Without it the carrier
+// build still runs and deploys the half-planned scope — services the 201
+// never named — and a caller retry builds and deploys them a second time.
+// Cleanup is best-effort (the trigger already failed): failures are logged
+// and the original error is what the caller acts on. The context is
+// decoupled from the caller's cancellation so a client disconnect that
+// failed the plan cannot also fail its cleanup.
+func (s *Service) abortTriggeredBuild(ctx context.Context, carrierID string, carrier DeployView, aw buildAwaitingDeployStore, created []string) {
+	ctx = context.WithoutCancel(ctx)
+	by := s.cancelerFrom(ctx)
+	for _, rowID := range created {
+		if _, err := aw.CancelAwaitingBuildDeploy(ctx, rowID, "the build trigger failed", by); err != nil {
+			log.Printf("deploys: abort build trigger %s: cancel planned deploy %s: %v", carrier.ID, rowID, err)
+		}
+	}
+	if _, err := s.Cancel(ctx, carrierID, carrier.ID); err != nil {
+		log.Printf("deploys: abort build trigger %s: cancel carrier build %s: %v", carrier.ID, carrier.ID, err)
+	}
 }
 
 // resolveBuildDeployTargets selects the linked services to deploy and the

@@ -236,6 +236,87 @@ func TestTriggerBuildDeployScopesRESTGraphQLAndMCP(t *testing.T) {
 	}
 }
 
+// errFailAwaitingCreate is the injected mid-plan store failure below: the
+// first `allow` awaiting-row creates succeed, later ones fail.
+var errFailAwaitingCreate = errors.New("test: awaiting deploy create failed")
+
+type failAwaitingAfter struct {
+	*fakeStore
+	allow int
+	calls int
+}
+
+func (f *failAwaitingAfter) CreateAwaitingBuildDeploy(ctx context.Context, appID, trigger, buildID string, commit store.CommitInfo, triggeredBy string) (store.Deploy, error) {
+	f.calls++
+	if f.calls > f.allow {
+		return store.Deploy{}, errFailAwaitingCreate
+	}
+	return f.fakeStore.CreateAwaitingBuildDeploy(ctx, appID, trigger, buildID, commit, triggeredBy)
+}
+
+func openAwaitingRows(ds *fakeStore) []store.Deploy {
+	var out []store.Deploy
+	for _, list := range ds.byApp {
+		for _, d := range list {
+			if d.AwaitingBuild && d.Status == store.DeployCreated {
+				out = append(out, d)
+			}
+		}
+	}
+	return out
+}
+
+// A failed trigger plans nothing (T1/T2): when planning the awaiting rows
+// fails partway, the rows planned so far are canceled and the carrier build
+// is canceled too, so the fan-out finds nothing to promote for a build the
+// caller saw fail. Otherwise the carrier build still runs and deploys the
+// half-planned scope the 201 never named, and a caller retry builds and
+// deploys those services a second time.
+func TestTriggerBuildFailedPlanRollsBack(t *testing.T) {
+	svc, ds, bdsID, autoID, manualID, _, _ := buildSourceScopeFixture(t)
+	svc.Store = &failAwaitingAfter{fakeStore: ds, allow: 1}
+
+	svcIDs := []string{autoID, manualID}
+	_, err := svc.TriggerBuild(context.Background(), bdsID, BuildRequest{Deploy: &BuildDeployScope{
+		ServiceScope: store.BuildDeployScopeCustom,
+		ServiceIDs:   &svcIDs,
+	}})
+	if !errors.Is(err, errFailAwaitingCreate) {
+		t.Fatalf("TriggerBuild with a mid-plan store failure = %v, want %v", err, errFailAwaitingCreate)
+	}
+	// No open awaiting row may survive a failed trigger.
+	if open := openAwaitingRows(ds); len(open) != 0 {
+		t.Fatalf("failed trigger left %d open awaiting rows: %+v", len(open), open)
+	}
+	// The carrier build must be canceled, not left running to fan out.
+	carrier := ds.byApp[bdsID]
+	if len(carrier) != 1 || carrier[0].Status != store.DeployCanceled {
+		t.Fatalf("carrier build after failed trigger = %+v, want one canceled row", carrier)
+	}
+	// The fan-out of that build must deploy nothing.
+	svc.BuildSucceeded(context.Background(), store.BuiltSource{
+		TenantID:         "tea-scope",
+		CarrierID:        bdsID,
+		DeployID:         carrier[0].ID,
+		Namespace:        "default",
+		Carrier:          bdsID,
+		Image:            "registry.local/mono:sha9",
+		BuildDeployScope: store.BuildDeployScopeCustom,
+		Commit:           store.CommitInfo{Hash: "sha9"},
+	})
+	if open := openAwaitingRows(ds); len(open) != 0 {
+		t.Fatalf("fan-out after failed trigger left %d open awaiting rows: %+v", len(open), open)
+	}
+	for _, d := range ds.byApp[autoID] {
+		if !d.AwaitingBuild && store.IsOpenDeployStatus(d.Status) {
+			t.Fatalf("fan-out after failed trigger promoted %+v", d)
+		}
+	}
+	if len(ds.byApp[manualID]) != 0 {
+		t.Fatalf("fan-out after failed trigger opened rows for the unplanned service: %+v", ds.byApp[manualID])
+	}
+}
+
 type denyOneAppChecker struct {
 	deny string
 }
