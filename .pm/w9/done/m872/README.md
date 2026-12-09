@@ -1,6 +1,6 @@
 # w9 · m872 — A cron job's runs keep its last successful deploy's environment until the next deploy, command edits included
 
-**Worker:** worker9 **Goal:** every run of a cron job (scheduled, Trigger Run, and the runs after a command edit) uses the environment variables, secret files and linked environment groups of its most recent successful deploy, and Save-only changes reach its runs only through its next successful deploy, as Render's cron jobs do since 2026-12-07 **Status:** todo
+**Worker:** worker9 **Goal:** every run of a cron job (scheduled, Trigger Run, and the runs after a command edit) uses the environment variables, secret files and linked environment groups of its most recent successful deploy, and Save-only changes reach its runs only through its next successful deploy, as Render's cron jobs do since 2026-12-07 **Status:** done (closed 2026-12-09 as a duplicate of [w10/m866](../../../w10/blocked/m866/README.md), which shipped the same rule first)
 
 ## Tasks (in order)
 
@@ -39,3 +39,11 @@
 - **Why now:** Render changed the rule on 2026-12-07. w1/m700's cron labels, still awaiting their production walk, encode the old rule, so they need the new record before that walk. Production has no cron job yet, so the change reaches no live run. w22/m847 and m848, the other cron work, have shipped, so no open milestone edits the same cron code.
 - **Render parity task:** included. The milestone changes what GraphQL `updateCronJob`, REST and MCP report after a command edit, and the dashboard's toast and labels.
 - **Related:** [w1/m700](../../w1/blocked/m700/README.md) is blocked on a paid cron walk. t006's disposable cron job in `bex-canary` (a `billing_excluded` workspace, per w9/m448's record) can serve that walk too.
+
+## Closure (2026-12-09, `/loopx w9`): duplicate of w10/m866
+
+- **Verdict: duplicate, closed without a code change.** While this milestone's implementation was in its push gates, [w10/m866](../../../w10/blocked/m866/README.md) (filed from the same changelog entry) landed `a9d7cd19f0` on main: a native cron job's command is out of the release fingerprint, so a command edit opens no deploy row and the served CronJob runs the new command on the last deploy's snapshot; scheduled runs and Trigger Run already read that snapshot. Its production check waits for a pin carrying `a9d7cd19f0`. This milestone's definition of done is met by that work once its check passes, so its tasks are not run here.
+- **Unshipped implementation.** This milestone's own version (a command edit stamping a release that selects the serving release's configuration, `spec.releaseConfig.savedCommands`, covering Docker and image cron jobs as well) is kept in the stash `loopx/w9/m872` in worker9's checkout. Rebasing it onto `a9d7cd19f0` conflicted across the dashboard, locales and ADRs, and two mechanisms for one rule would be wrong.
+- **Findings w10/m866 leaves open:**
+  - **The toast.** Render's native Command save (`yP`, saved through the shared Settings field hook `ld` in `hooks-Cjfq7Ul9.js`, sha256 `54e3df1a01462a376995767e009ff07c5df0a7eeecde20444a27bc5b87cd39af`, read 2026-12-08) awaits `updateCronJobCommand` and the `cronJob` refetch, then leaves Edit with no toast. bex's now reads "Cron job settings saved. The next run uses the new command." Filed as [w9/149](../../149.md).
+  - **Docker and image cron jobs.** w10/m866 keeps their dashboard command save a deploy, because `updateCronJobDockerCommand` selects `build { id }` and the page opens a build the answer carries. Whether Render's server starts one, and so applies values saved without a deploy, is not readable from the bundle; the changelog's sentence ("edited the cron job's command") names no runtime. Settling it needs a Render cron job edited signed in.
