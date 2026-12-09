@@ -76,8 +76,11 @@ var datastoreMetricNames = map[string]string{
 	"CPU_LIMIT":       MetricCPULimit,
 	"MEMORY":          MetricMemory,
 	"MEMORY_LIMIT":    MetricMemoryLimit,
-	"CONNECTIONS":     MetricKVConnections, // key-value only
-	"BANDWIDTH":       MetricBandwidth,     // its public proxy's egress (w6/m868)
+	// Render's names for the Memory chart's other two lines (w6/m871).
+	"MEMORY_RSS":   MetricMemoryRSS,
+	"MEMORY_CACHE": MetricMemoryCache,
+	"CONNECTIONS":  MetricKVConnections, // key-value only
+	"BANDWIDTH":    MetricBandwidth,     // its public proxy's egress (w6/m868)
 	// Render's database-activity and disk graphs (w7/m430).
 	"NETWORK_ACTIVITY":     MetricNetworkActivity,
 	"TRANSACTION_VOLUME":   MetricTransactionVolume,
@@ -101,6 +104,10 @@ var datastoreMetricsQueryInputType = graphql.NewInputObject(graphql.InputObjectC
 		"start":      &graphql.InputObjectFieldConfig{Type: graphql.String},
 		"end":        &graphql.InputObjectFieldConfig{Type: graphql.String},
 		"resolution": &graphql.InputObjectFieldConfig{Type: graphql.Int},
+		// percentage reads CPU and the Memory lines as 0..100 of each
+		// instance's limit, as `metrics` does (w5/m90): the datastore
+		// Metrics page's Percentage tab (w6/m871).
+		"percentage": &graphql.InputObjectFieldConfig{Type: graphql.Boolean},
 	},
 })
 
@@ -619,7 +626,7 @@ func (s *Service) readGraphQLResource(ctx context.Context, q MetricQuery, res st
 		series, err = s.activeConnections(ctx, q, res)
 	case q.Metric == MetricDisk:
 		series, err = s.diskUsage(ctx, q, res)
-	case core.IsDatastoreResource(res):
+	case isDatastoreResource(res):
 		series, err = s.datastoreAppMetric(ctx, q, res)
 	default:
 		q.App = res
@@ -642,7 +649,7 @@ func (s *Service) readGraphQLResource(ctx context.Context, q MetricQuery, res st
 // apply to its per-instance series as to a service's CPU.
 func (s *Service) diskUsage(ctx context.Context, q MetricQuery, resource string) ([]MetricSeries, error) {
 	kind := DatastoreService
-	if core.IsDatastoreResource(resource) {
+	if isDatastoreResource(resource) {
 		kind = datastoreKindFor(resource)
 	}
 	if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
@@ -951,7 +958,8 @@ func datastoreMetricsQueryInputFromArgs(raw any) (DatastoreMetricQuery, error) {
 	if kind == "" {
 		kind = DatastoreDatabase
 	}
-	q := DatastoreMetricQuery{Kind: kind, Resource: resource, Metric: metric}
+	percentage, _ := input["percentage"].(bool)
+	q := DatastoreMetricQuery{Kind: kind, Resource: resource, Metric: metric, Percentage: percentage}
 
 	var err error
 	if q.Start, q.End, q.Resolution, err = windowFromInput(input); err != nil {

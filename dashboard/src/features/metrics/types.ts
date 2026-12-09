@@ -49,6 +49,10 @@ export const DATASTORE_METRIC_IDS = [
   "cpu_limit",
   "memory",
   "memory_limit",
+  // The Memory chart's other two lines beside the working set (w6/m871):
+  // the container's resident set and page cache.
+  "memory_rss",
+  "memory_cache",
   // Render's database-activity and disk graphs (w7/m430): per-bucket bytes or
   // counts; network and the disk graphs carry a `direction` (read | write).
   "network_activity",
@@ -78,6 +82,8 @@ export const RENDER_DATASTORE_METRIC_NAMES: Record<DatastoreMetricId, string> =
     cpu_limit: "CPU_LIMIT",
     memory: "MEMORY",
     memory_limit: "MEMORY_LIMIT",
+    memory_rss: "MEMORY_RSS",
+    memory_cache: "MEMORY_CACHE",
     network_activity: "NETWORK_ACTIVITY",
     transaction_volume: "TRANSACTION_VOLUME",
     lock_delayed_queries: "LOCK_DELAYED_QUERIES",

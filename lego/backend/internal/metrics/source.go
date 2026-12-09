@@ -336,15 +336,16 @@ func excludePodsBefore(perPod, namespace string, notBefore time.Time) string {
 
 // resourceUsageQuery is the per-pod cpu (cores) or memory (bytes) usage over
 // cAdvisor for pods matched by matchers — a service's (promResourceQueryFor)
-// or a datastore's (promDatastoreResourceQuery).
+// or a datastore's (promDatastoreResourceQuery). memory is the working set; a
+// datastore's memory_rss and memory_cache read the same way from cAdvisor's
+// resident set and page cache (memoryGauges, w6/m871).
 //
 // cpuAgg ("" | MAX | MIN) is Render's interval aggregation (MetricQuery.
 // CPUAggregation): a minRateLookback rate is sampled every
 // scrapeSubstep across each resolution step and the step reports its
 // max or min. "" keeps the plain rate, whose value averages the step.
 func resourceUsageQuery(metric, matchers string, resolution time.Duration, cpuAgg string) string {
-	switch metric {
-	case MetricMemory:
+	if gauge, ok := memoryGauges[metric]; ok {
 		// `max by (pod, container)` before the sum collapses cAdvisor's DUPLICATE
 		// series for one container across a restart: while a container is being
 		// OOM-killed and its replacement starts, cAdvisor briefly reports BOTH
@@ -364,22 +365,31 @@ func resourceUsageQuery(metric, matchers string, resolution time.Duration, cpuAg
 		// value for Prometheus's five-minute lookback after every rollout
 		// (w4/644). A range selector has no lookback, and sharing the instance
 		// count's window keeps the memory lines and Total Instances in step.
-		return fmt.Sprintf(`sum by (pod) (max by (pod, container) (last_over_time(container_memory_working_set_bytes{%s}[%ds])))`,
-			matchers, bucketWindow(resolution))
-	default: // cpu
-		// Same cAdvisor restart double-count guard as memory: dedupe a container's
-		// overlapping instances before summing across containers (w4/050).
-		const usage = `sum by (pod) (max by (pod, container) (rate(container_cpu_usage_seconds_total{%s}[%ds])))`
-		fn := cpuAggregationFunc(cpuAgg)
-		if fn == "" {
-			return fmt.Sprintf(usage, matchers, rateLookbackSeconds(resolution))
-		}
-		// The inner rate keeps the shortest lookback, not the step: a rate
-		// already averaged over the whole step has no peak left to find, and
-		// the subquery's cost would grow with step × step instead of linearly.
-		return fmt.Sprintf(`%s((`+usage+`)[%ds:%ds])`, fn, matchers, minRateLookback,
-			max(stepSeconds(resolution), scrapeSubstep), scrapeSubstep)
+		return fmt.Sprintf(`sum by (pod) (max by (pod, container) (last_over_time(%s{%s}[%ds])))`,
+			gauge, matchers, bucketWindow(resolution))
 	}
+	// cpu. Same cAdvisor restart double-count guard as memory: dedupe a
+	// container's overlapping instances before summing across containers
+	// (w4/050).
+	const usage = `sum by (pod) (max by (pod, container) (rate(container_cpu_usage_seconds_total{%s}[%ds])))`
+	fn := cpuAggregationFunc(cpuAgg)
+	if fn == "" {
+		return fmt.Sprintf(usage, matchers, rateLookbackSeconds(resolution))
+	}
+	// The inner rate keeps the shortest lookback, not the step: a rate
+	// already averaged over the whole step has no peak left to find, and
+	// the subquery's cost would grow with step × step instead of linearly.
+	return fmt.Sprintf(`%s((`+usage+`)[%ds:%ds])`, fn, matchers, minRateLookback,
+		max(stepSeconds(resolution), scrapeSubstep), scrapeSubstep)
+}
+
+// memoryGauges is the cAdvisor gauge each memory metric reads: Render's three
+// Memory lines on a Postgres or Key Value page, Working set, Resident set size
+// (RSS) and Page cache (w6/m871).
+var memoryGauges = map[string]string{
+	MetricMemory:      "container_memory_working_set_bytes",
+	MetricMemoryRSS:   "container_memory_rss",
+	MetricMemoryCache: "container_memory_cache",
 }
 
 // scrapeSubstep is the subquery resolution of a MAX/MIN cpu read and a coarse
@@ -809,7 +819,7 @@ func NewPrometheusDatastoreResourceSource(base string, hc *http.Client) Datastor
 // pods (<cluster>-1-initdb-…) out.
 func promDatastoreResourceQuery(req DatastoreResourceRequest) string {
 	matchers := fmt.Sprintf(`namespace=%q,pod=~%q,container=%q`,
-		req.Namespace, instancePods(req.Kind, req.Resource), req.Container)
+		req.Namespace, instancePods(req.Resource), req.Container)
 	switch req.Metric {
 	case MetricCPULimit:
 		return resourceLimitQuery(matchers, "cpu")
@@ -861,8 +871,8 @@ func NewPrometheusDBConnectionsSource(base string, hc *http.Client) DBConnection
 	}
 	base = strings.TrimRight(base, "/")
 	return func(ctx context.Context, req DBConnectionsRequest) ([]MetricSeries, error) {
-		q := fmt.Sprintf(`sum by (pod) (cnpg_backends_total{namespace=%q,cnpg_io_cluster=~%q})`,
-			req.Namespace, appv1alpha1.DatabaseClustersPattern(req.Cluster))
+		q := fmt.Sprintf(`sum by (pod) (cnpg_backends_total{namespace=%q,cnpg_io_cluster=%q})`,
+			req.Namespace, req.Cluster)
 		return promInstanceQuery(ctx, hc, base, q, req.Cluster, unitCount, req.Start, req.End, stepSeconds(req.Resolution))
 	}
 }
@@ -871,23 +881,28 @@ func NewPrometheusDBConnectionsSource(base string, hc *http.Client) DBConnection
 // — a managed Postgres instance's replication lag (seconds) via query_range
 // over CNPG's postgres_exporter cnpg_pg_replication_lag (verified against
 // CNPG's monitoring reference: the "pg_replication" default query's `lag`
-// column). Constrained to recovery pods (cnpg_pg_replication_in_recovery == 1)
-// so a primary pod's 0 is never emitted alongside HA standbys or read replicas
-// (w34/011). Only called when a Database has HA or read replicas configured
-// (datastore.go).
+// column), read on the read replicas' clusters only, so the HA standby in the
+// primary's cluster has no line, as on Render (w6/m871), and constrained to
+// recovery pods (cnpg_pg_replication_in_recovery == 1), so a pod promoted out
+// of recovery never reads as a replica at 0 (w34/011). Only called when a
+// Database has read replicas (datastore.go).
 func NewPrometheusReplicationLagSource(base string, hc *http.Client) ReplicationLagSource {
 	if hc == nil {
 		hc = core.UpstreamClient
 	}
 	base = strings.TrimRight(base, "/")
 	return func(ctx context.Context, req ReplicationLagRequest) ([]MetricSeries, error) {
-		q := promReplicationLagQuery(req.Namespace, req.Cluster)
-		return promInstanceQuery(ctx, hc, base, q, req.Cluster, unitSeconds, req.Start, req.End, stepSeconds(req.Resolution))
+		q := promReplicationLagQuery(req.Namespace, req.Clusters)
+		return promInstanceQuery(ctx, hc, base, q, "", unitSeconds, req.Start, req.End, stepSeconds(req.Resolution))
 	}
 }
 
-func promReplicationLagQuery(namespace, cluster string) string {
-	matchers := fmt.Sprintf(`namespace=%q,cnpg_io_cluster=~%q`, namespace, appv1alpha1.DatabaseClustersPattern(cluster))
+func promReplicationLagQuery(namespace string, clusters []string) string {
+	quoted := make([]string, len(clusters))
+	for i, c := range clusters {
+		quoted[i] = egressquery.RegexEscape(c)
+	}
+	matchers := fmt.Sprintf(`namespace=%q,cnpg_io_cluster=~%q`, namespace, strings.Join(quoted, "|"))
 	return fmt.Sprintf(`max by (pod) (cnpg_pg_replication_lag{%s} and on (pod) cnpg_pg_replication_in_recovery{%s} == 1)`, matchers, matchers)
 }
 
@@ -937,10 +952,10 @@ func instanceFilterValuesMatch(req InstanceFilterValuesRequest) string {
 	switch req.Kind {
 	case DatastoreDatabase:
 		return fmt.Sprintf(`container_cpu_usage_seconds_total{namespace=%q,pod=~%q,container=%q}`,
-			req.Namespace, instancePods(DatastoreDatabase, req.Resource), postgresContainer)
+			req.Namespace, instancePods(req.Resource), postgresContainer)
 	case DatastoreKeyValue:
 		return fmt.Sprintf(`container_cpu_usage_seconds_total{namespace=%q,pod=~%q,container=%q}`,
-			req.Namespace, instancePods(DatastoreKeyValue, req.Resource), keyValueContainer)
+			req.Namespace, instancePods(req.Resource), keyValueContainer)
 	default:
 		return fmt.Sprintf(`container_cpu_usage_seconds_total{%s,container!="POD"}`,
 			serviceContainers(req.Namespace, req.Resource))

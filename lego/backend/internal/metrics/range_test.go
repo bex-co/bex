@@ -405,7 +405,7 @@ func TestPrometheusSourcesEndAtNow(t *testing.T) {
 		}},
 		{"replication_lag", func(start, end time.Time) ([]MetricSeries, error) {
 			return NewPrometheusReplicationLagSource(base, hc)(context.Background(), ReplicationLagRequest{
-				Namespace: "default", Cluster: "pg", Start: start, End: end, Resolution: time.Minute})
+				Namespace: "default", Clusters: []string{"pg-r-0123456789"}, Start: start, End: end, Resolution: time.Minute})
 		}},
 		{"network_activity", func(start, end time.Time) ([]MetricSeries, error) {
 			return NewPrometheusDatastoreActivitySource(base, hc)(context.Background(), DatastoreActivityRequest{

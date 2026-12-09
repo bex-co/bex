@@ -35,7 +35,11 @@ export function useDatastoreMetrics(
   metric: DatastoreMetricId,
   opts: Pick<
     UseMetricsOptions,
-    "startTime" | "endTime" | "resolutionSeconds" | "pollIntervalMs"
+    | "startTime"
+    | "endTime"
+    | "resolutionSeconds"
+    | "pollIntervalMs"
+    | "percentage"
   > & {
     /** Skip the query entirely — e.g. a metric that doesn't apply to `kind`. */
     skip?: boolean;
@@ -46,6 +50,7 @@ export function useDatastoreMetrics(
     startTime,
     endTime,
     resolutionSeconds,
+    percentage,
     skip = false,
   } = opts;
 
@@ -58,6 +63,10 @@ export function useDatastoreMetrics(
         start: startTime,
         end: endTime,
         resolution: resolutionSeconds,
+        // CPU and the Memory lines as a share of their limits: the panel's
+        // Percentage tab (w6/m871). Left out otherwise, so a Total read and
+        // every other metric keep their cache keys.
+        ...(percentage ? { percentage: true } : {}),
       },
     },
     skip,

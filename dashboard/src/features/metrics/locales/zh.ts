@@ -419,15 +419,45 @@ const zhMetrics: Record<string, TranslationEntry> = {
     description:
       "Legend entry of a two-series chart when the datastore has several instances: the instance id, then Read or Write",
   },
+  "metrics.seriesInstanceLine": {
+    message: "{instance} · {line}",
+    description:
+      "Tooltip name of a datastore Memory line when it has several instances: the instance id, then the line's name such as Working set (w6/m871)",
+  },
+  "metrics.memoryWorkingSet": {
+    message: "工作集",
+    description:
+      "Datastore Memory chart: Render's name for the working-set line (w6/m871)",
+  },
+  "metrics.memoryRss": {
+    message: "常驻集大小 (RSS)",
+    description:
+      "Datastore Memory chart: Render's name for the resident-set line (w6/m871)",
+  },
+  "metrics.memoryPageCache": {
+    message: "页缓存",
+    description:
+      "Datastore Memory chart: Render's name for the page-cache line (w6/m871)",
+  },
+  "metrics.replicaSelectLabel": {
+    message: "主实例或只读副本",
+    description:
+      "Datastore Metrics toolbar: accessible label of the select choosing the Postgres or one of its read replicas (w6/m871)",
+  },
+  "metrics.replicaPrimary": {
+    message: "主实例",
+    description:
+      "Datastore Metrics toolbar: the select's option reading the Postgres itself, not a read replica (w6/m871)",
+  },
+  "metrics.replicaOption": {
+    message: "只读副本 {name}",
+    description:
+      "Datastore Metrics toolbar: the select's option reading one read replica's metrics; name is the replica's name (w6/m871)",
+  },
   "metrics.lockDelayedStoreUnavailable": {
     message: "锁延迟查询需要日志存储",
     description:
       "Shown instead of the Lock-Delayed Queries chart on a deployment with no durable log store (503): the count comes from Postgres log lines",
-  },
-  "metrics.replicationLagPendingHA": {
-    message: "不适用——无副本（启用高可用或添加只读副本后可查看复制延迟）",
-    description:
-      "Shown instead of a chart for replication lag when Postgres has neither HA nor read replicas (w1/m22, w34/011)",
   },
   "metrics.datastoreMetricsTitle": {
     message: "指标",

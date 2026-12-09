@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -178,14 +179,22 @@ func TestDatastoreDiskUsageForDatabaseAndKeyValue(t *testing.T) {
 }
 
 func TestDatastoreDiskUsagePVCPattern(t *testing.T) {
-	// A Postgres's PVCs include each read replica cluster's (w6/m467).
+	// A Postgres's disk is its own cluster's volumes, the HA standby's
+	// included; each read replica's are its own (w6/m871).
+	replica := appv1alpha1.ReadReplicaClusterName("pg", "a")
 	pattern := regexp.MustCompile(pvcPattern(DatastoreDatabase, "pg"))
 	for name, want := range map[string]bool{
-		"pg-1": true, "pg-12": true, appv1alpha1.ReadReplicaClusterName("pg", "a") + "-1": true,
+		"pg-1": true, "pg-12": true, replica + "-1": false,
 		"pg-pooler-1": false, "pgx-1": false, "pg-ro-a-1": false, "pg-r-1": false,
 	} {
 		if got := pattern.MatchString(name); got != want {
 			t.Errorf("database pvc pattern %s matches %q = %v, want %v", pattern, name, got, want)
+		}
+	}
+	replicaPattern := regexp.MustCompile(pvcPattern(DatastoreDatabase, replica))
+	for name, want := range map[string]bool{replica + "-1": true, "pg-1": false, "pg-2": false} {
+		if got := replicaPattern.MatchString(name); got != want {
+			t.Errorf("replica pvc pattern %s matches %q = %v, want %v", replicaPattern, name, got, want)
 		}
 	}
 	if got, want := pvcPattern(DatastoreKeyValue, "kv"), `^data-kv-\d+$`; got != want {
@@ -281,41 +290,38 @@ func TestDatastoreKeyValueMetricsUnavailableWithoutSource(t *testing.T) {
 	}
 }
 
-// --- t004: replication lag, gated on HighAvailabilityEnabled ---
+// --- t004: replication lag, read replicas only (w6/m871) ---
 
-func TestReplicationLagOmittedWithoutHA(t *testing.T) {
-	svc := newService(nil, nil, sampleDatabase("pg", false)) // HighAvailabilityEnabled: false — today, always
-	svc.ReplicationLag = func(context.Context, ReplicationLagRequest) ([]MetricSeries, error) {
-		t.Fatal("replication-lag source should never be called pre-HA — that's exactly the fake-zero this gate avoids")
-		return nil, nil
-	}
-	series, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "pg", Metric: MetricReplicationLag})
-	if err != nil || len(series) != 0 {
-		t.Fatalf("replication_lag pre-HA should be omitted (nil, no error): %v %+v", err, series)
+// Render charts the lag of read replicas only: a Postgres without one, with
+// or without an HA standby, answers no series and never queries the source
+// (the fake-zero the gate avoids).
+func TestReplicationLagOmittedWithoutReadReplicas(t *testing.T) {
+	for _, ha := range []bool{false, true} {
+		svc := newService(nil, nil, sampleDatabase("pg", ha))
+		svc.ReplicationLag = func(context.Context, ReplicationLagRequest) ([]MetricSeries, error) {
+			t.Fatal("replication-lag source must not be called without a read replica")
+			return nil, nil
+		}
+		series, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "pg", Metric: MetricReplicationLag})
+		if err != nil || len(series) != 0 {
+			t.Fatalf("ha=%v: replication_lag without a read replica should be omitted (nil, no error): %v %+v", ha, err, series)
+		}
 	}
 }
 
-func TestReplicationLagServedOnceHAEnabled(t *testing.T) {
-	svc := newService(nil, nil, sampleDatabase("pg", true)) // HighAvailabilityEnabled: true
-	svc.ReplicationLag = func(_ context.Context, req ReplicationLagRequest) ([]MetricSeries, error) {
-		return []MetricSeries{{Unit: unitSeconds, Points: []MetricPoint{{Value: 0.4}}}}, nil
-	}
-	series, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "pg", Metric: MetricReplicationLag})
-	if err != nil || len(series) != 1 || series[0].Points[0].Value != 0.4 {
-		t.Fatalf("replication_lag once HA is enabled: %v %+v", err, series)
-	}
-}
-
-func TestReplicationLagUnavailableWhenHAButNoSource(t *testing.T) {
-	svc := newService(nil, nil, sampleDatabase("pg", true))
+func TestReplicationLagUnavailableWithReadReplicasButNoSource(t *testing.T) {
+	db := sampleDatabase("pg", true)
+	db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "a"}}
+	svc := newService(nil, nil, db)
 	if _, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: "pg", Metric: MetricReplicationLag}); err != core.ErrMetricsUnavailable {
-		t.Errorf("HA on but no source => ErrMetricsUnavailable, got %v", err)
+		t.Errorf("a read replica but no source => ErrMetricsUnavailable, got %v", err)
 	}
 }
 
-// w34/011: a non-HA Postgres with read replicas serves per-replica
-// replication_lag identically across REST, GraphQL, and MCP, and reports
-// ErrMetricsUnavailable when no Prometheus source is wired.
+// w34/011, w6/m871: a Postgres with read replicas serves one replication_lag
+// series per replica, named by the replica, identically across REST, GraphQL,
+// and MCP, and reports ErrMetricsUnavailable when no Prometheus source is
+// wired.
 func TestReplicationLagServedForNonHAWithReadReplicasAcrossSurfaces(t *testing.T) {
 	const dbID = "dpg-nonhareplica00000000"
 	db := sampleDatabase(dbID, false)
@@ -342,8 +348,13 @@ func TestReplicationLagServedForNonHAWithReadReplicasAcrossSurfaces(t *testing.T
 	if err != nil || len(verbSeries) != 2 || verbSeries[0].Points[0].Value != 0.3 || verbSeries[1].Points[0].Value != 1.2 {
 		t.Fatalf("verb replication_lag for non-HA with read replicas: %v %+v", err, verbSeries)
 	}
-	if gotReq.Cluster != dbID || gotReq.Namespace != "default" {
-		t.Errorf("source request = %+v, want cluster=%q namespace=default", gotReq, dbID)
+	wantClusters := []string{appv1alpha1.ReadReplicaClusterName(dbID, "a"), appv1alpha1.ReadReplicaClusterName(dbID, "b")}
+	slices.Sort(wantClusters)
+	if !slices.Equal(gotReq.Clusters, wantClusters) || gotReq.Namespace != "default" {
+		t.Errorf("source request = %+v, want the replicas' clusters %v in namespace default", gotReq, wantClusters)
+	}
+	if verbSeries[0].Labels[LabelReplica] != "a" || verbSeries[1].Labels[LabelReplica] != "b" {
+		t.Errorf("verb replica labels = %v, %v; want a, b", verbSeries[0].Labels, verbSeries[1].Labels)
 	}
 
 	// REST /v1/metrics/replication-lag.
@@ -355,8 +366,9 @@ func TestReplicationLagServedForNonHAWithReadReplicasAcrossSurfaces(t *testing.T
 	if len(restSeries) != 2 || restSeries[0].Values[0].Value != 0.3 || restSeries[1].Values[0].Value != 1.2 {
 		t.Fatalf("REST replication-lag series = %+v", restSeries)
 	}
-	if labelValue(restSeries[0].Labels, LabelResource) != dbID || labelValue(restSeries[0].Labels, "instance") == "" {
-		t.Errorf("REST labels = %+v, want resource=%s and non-empty instance", restSeries[0].Labels, dbID)
+	if labelValue(restSeries[0].Labels, LabelResource) != dbID || labelValue(restSeries[0].Labels, "instance") == "" ||
+		labelValue(restSeries[0].Labels, LabelReplica) != "a" || labelValue(restSeries[1].Labels, LabelReplica) != "b" {
+		t.Errorf("REST labels = %+v / %+v, want resource=%s, an instance and replica a, b", restSeries[0].Labels, restSeries[1].Labels, dbID)
 	}
 
 	// GraphQL datastoreMetrics(name: REPLICATION_LAG).
@@ -379,6 +391,11 @@ func TestReplicationLagServedForNonHAWithReadReplicasAcrossSurfaces(t *testing.T
 	if got := gqlList[0].(map[string]any)["values"].([]any)[0].(map[string]any)["value"].(float64); got != 0.3 {
 		t.Errorf("GraphQL first replica lag = %v, want 0.3", got)
 	}
+	for i, want := range []string{"a", "b"} {
+		if got := gqlLabel(gqlList[i], LabelReplica); got != want {
+			t.Errorf("GraphQL series %d replica label = %q, want %q", i, got, want)
+		}
+	}
 
 	// MCP get_datastore_metrics.
 	cs := mcpSession(t, svc)
@@ -400,6 +417,20 @@ func TestReplicationLagServedForNonHAWithReadReplicasAcrossSurfaces(t *testing.T
 	if len(mcpOut.Series) != 2 || mcpOut.Series[0].Points[0].Value != 0.3 || mcpOut.Series[1].Points[0].Value != 1.2 {
 		t.Fatalf("MCP replication_lag series = %+v", mcpOut.Series)
 	}
+	if mcpOut.Series[0].Labels[LabelReplica] != "a" || mcpOut.Series[1].Labels[LabelReplica] != "b" {
+		t.Errorf("MCP replica labels = %v, %v; want a, b", mcpOut.Series[0].Labels, mcpOut.Series[1].Labels)
+	}
+}
+
+// gqlLabel is a GraphQL series' label value by field, "" when it has none.
+func gqlLabel(series any, field string) string {
+	for _, l := range series.(map[string]any)["labels"].([]any) {
+		if label := l.(map[string]any); label["field"] == field {
+			value, _ := label["value"].(string)
+			return value
+		}
+	}
+	return ""
 }
 
 // --- w5/m71: matchers derive from the resolved CR's metadata.name ---
@@ -490,9 +521,9 @@ func TestRESTMultiResourceDatastoreMetrics(t *testing.T) {
 		srv = "srv-dddddddddddddddddddd"
 	)
 	dbA := pgWithStorage(pgA, "basic-1gb", 0, 0)
-	dbA.Status.HighAvailabilityEnabled = true
+	dbA.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "a"}}
 	dbB := pgWithStorage(pgB, "basic-256mb", 0, 0)
-	dbB.Status.HighAvailabilityEnabled = true
+	dbB.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "a"}}
 	kv := sampleKeyValue(kvC)
 	kv.Spec.Plan = "free"
 	kv.Spec.StorageGB = 2
@@ -526,10 +557,10 @@ func TestRESTMultiResourceDatastoreMetrics(t *testing.T) {
 	}
 	svc.ReplicationLag = func(_ context.Context, req ReplicationLagRequest) ([]MetricSeries, error) {
 		val := 0.25
-		if req.Cluster == pgB {
+		if req.Clusters[0] == appv1alpha1.ReadReplicaClusterName(pgB, "a") {
 			val = 0.75
 		}
-		return []MetricSeries{{Labels: map[string]string{"instance": req.Cluster + "-2"}, Unit: unitSeconds, Points: []MetricPoint{{Value: val}}}}, nil
+		return []MetricSeries{{Labels: map[string]string{"instance": req.Clusters[0] + "-1"}, Unit: unitSeconds, Points: []MetricPoint{{Value: val}}}}, nil
 	}
 
 	byResource := func(t *testing.T, body []byte) map[string]float64 {
@@ -727,13 +758,14 @@ func TestPrometheusReplicationLagRoundTrip(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"pod":"pg-2"},"values":[[1000000,"0.4"]]}]}}`))
 	}))
 	defer ts.Close()
+	clusters := []string{appv1alpha1.ReadReplicaClusterName("pg", "a")}
 	series, err := NewPrometheusReplicationLagSource(ts.URL, ts.Client())(context.Background(), ReplicationLagRequest{
-		Namespace: "default", Cluster: "pg", Start: time.Unix(1_000_000, 0), End: time.Unix(1_000_120, 0), Resolution: 60 * time.Second,
+		Namespace: "default", Clusters: clusters, Start: time.Unix(1_000_000, 0), End: time.Unix(1_000_120, 0), Resolution: 60 * time.Second,
 	})
 	if err != nil || len(series) != 1 || series[0].Points[0].Value != 0.4 || series[0].Unit != unitSeconds {
 		t.Fatalf("replication lag roundtrip: %v %+v", err, series)
 	}
-	wantQuery := promReplicationLagQuery("default", "pg")
+	wantQuery := promReplicationLagQuery("default", clusters)
 	if gotQuery != wantQuery {
 		t.Errorf("query = %q, want %q", gotQuery, wantQuery)
 	}
@@ -743,9 +775,10 @@ func TestPrometheusReplicationLagRoundTrip(t *testing.T) {
 }
 
 // TestReplicationLagQueryOnPrometheus evaluates promReplicationLagQuery in
-// Prometheus's engine (`promtool test rules`) to prove the primary pod's
-// cnpg_pg_replication_lag=0 (in_recovery=0) is excluded while HA standbys and
-// read-replica pods (in_recovery=1) are returned and unrelated clusters stay out.
+// Prometheus's engine (`promtool test rules`) to prove only the named read
+// replicas' clusters are read (w6/m871): the primary pod's 0 and the HA
+// standby in the primary's cluster stay out, as do a replica not asked for
+// and unrelated clusters.
 func TestReplicationLagQueryOnPrometheus(t *testing.T) {
 	promtool, err := exec.LookPath("promtool")
 	if err != nil {
@@ -753,19 +786,23 @@ func TestReplicationLagQueryOnPrometheus(t *testing.T) {
 	}
 	replicaCluster := appv1alpha1.ReadReplicaClusterName("pg", "a")
 	replicaPod := replicaCluster + "-1"
-	expr := promReplicationLagQuery("ns", "pg")
+	otherReplica := appv1alpha1.ReadReplicaClusterName("pg", "b")
+	expr := promReplicationLagQuery("ns", []string{replicaCluster})
 	var b strings.Builder
 	b.WriteString("rule_files: []\nevaluation_interval: 60s\ntests:\n  - interval: 60s\n    input_series:\n")
 	for _, s := range []struct{ series, values string }{
 		// Primary pod: CNPG reports lag=0 and in_recovery=0 -> must be excluded.
 		{`cnpg_pg_replication_lag{namespace="ns",cnpg_io_cluster="pg",pod="pg-1"}`, "0x5"},
 		{`cnpg_pg_replication_in_recovery{namespace="ns",cnpg_io_cluster="pg",pod="pg-1"}`, "0x5"},
-		// HA standby pod: in_recovery=1 -> included.
+		// HA standby pod: in recovery, but no read replica -> excluded.
 		{`cnpg_pg_replication_lag{namespace="ns",cnpg_io_cluster="pg",pod="pg-2"}`, "0.25x5"},
 		{`cnpg_pg_replication_in_recovery{namespace="ns",cnpg_io_cluster="pg",pod="pg-2"}`, "1x5"},
 		// Read replica cluster pod: in_recovery=1 -> included.
 		{fmt.Sprintf(`cnpg_pg_replication_lag{namespace="ns",cnpg_io_cluster=%q,pod=%q}`, replicaCluster, replicaPod), "1.5x5"},
 		{fmt.Sprintf(`cnpg_pg_replication_in_recovery{namespace="ns",cnpg_io_cluster=%q,pod=%q}`, replicaCluster, replicaPod), "1x5"},
+		// A replica not asked for -> excluded.
+		{fmt.Sprintf(`cnpg_pg_replication_lag{namespace="ns",cnpg_io_cluster=%q,pod=%q}`, otherReplica, otherReplica+"-1"), "7x5"},
+		{fmt.Sprintf(`cnpg_pg_replication_in_recovery{namespace="ns",cnpg_io_cluster=%q,pod=%q}`, otherReplica, otherReplica+"-1"), "1x5"},
 		// Unrelated cluster with shared prefix -> must be excluded.
 		{`cnpg_pg_replication_lag{namespace="ns",cnpg_io_cluster="pg-extra",pod="pg-extra-2"}`, "9.9x5"},
 		{`cnpg_pg_replication_in_recovery{namespace="ns",cnpg_io_cluster="pg-extra",pod="pg-extra-2"}`, "1x5"},
@@ -774,7 +811,6 @@ func TestReplicationLagQueryOnPrometheus(t *testing.T) {
 	}
 	b.WriteString("    promql_expr_test:\n")
 	fmt.Fprintf(&b, "      - expr: '%s'\n        eval_time: 3m\n        exp_samples:\n", strings.ReplaceAll(expr, "'", "''"))
-	fmt.Fprintf(&b, "          - labels: '{pod=\"pg-2\"}'\n            value: 0.25\n")
 	fmt.Fprintf(&b, "          - labels: '{pod=%q}'\n            value: 1.5\n", replicaPod)
 	runPromtoolTests(t, promtool, b.String())
 }

@@ -422,16 +422,45 @@ const koMetrics: Record<string, TranslationEntry> = {
     description:
       "Legend entry of a two-series chart when the datastore has several instances: the instance id, then Read or Write",
   },
+  "metrics.seriesInstanceLine": {
+    message: "{instance} · {line}",
+    description:
+      "Tooltip name of a datastore Memory line when it has several instances: the instance id, then the line's name such as Working set (w6/m871)",
+  },
+  "metrics.memoryWorkingSet": {
+    message: "워킹 세트",
+    description:
+      "Datastore Memory chart: Render's name for the working-set line (w6/m871)",
+  },
+  "metrics.memoryRss": {
+    message: "상주 세트 크기 (RSS)",
+    description:
+      "Datastore Memory chart: Render's name for the resident-set line (w6/m871)",
+  },
+  "metrics.memoryPageCache": {
+    message: "페이지 캐시",
+    description:
+      "Datastore Memory chart: Render's name for the page-cache line (w6/m871)",
+  },
+  "metrics.replicaSelectLabel": {
+    message: "기본 인스턴스 또는 읽기 복제본",
+    description:
+      "Datastore Metrics toolbar: accessible label of the select choosing the Postgres or one of its read replicas (w6/m871)",
+  },
+  "metrics.replicaPrimary": {
+    message: "기본 인스턴스",
+    description:
+      "Datastore Metrics toolbar: the select's option reading the Postgres itself, not a read replica (w6/m871)",
+  },
+  "metrics.replicaOption": {
+    message: "읽기 복제본 {name}",
+    description:
+      "Datastore Metrics toolbar: the select's option reading one read replica's metrics; name is the replica's name (w6/m871)",
+  },
   "metrics.lockDelayedStoreUnavailable": {
     message: "잠금 지연 쿼리에는 로그 저장소가 필요합니다",
     description:
       "Shown instead of the Lock-Delayed Queries chart on a deployment with no durable log store (503): the count comes from Postgres log lines",
-  },
-  "metrics.replicationLagPendingHA": {
-    message:
-      "해당 없음 — 복제본이 없습니다 (복제 지연을 보려면 고가용성을 활성화하거나 읽기 복제본을 추가하세요)",
-    description:
-      "Shown instead of a chart for replication lag when Postgres has neither HA nor read replicas (w1/m22, w34/011)",
   },
   "metrics.datastoreMetricsTitle": {
     message: "메트릭",

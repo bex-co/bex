@@ -78,6 +78,18 @@ beforeAll(() => {
 
 const HOUR_MS = 60 * 60 * 1000;
 
+const REPLICAS = [
+  { id: "pg-ro-east", name: "east" },
+  { id: "pg-ro-west", name: "west" },
+];
+
+/** Render's three Memory lines for two instances, each in its name's hue. */
+const MEMORY_HUES = [
+  "Working set",
+  "Resident set size (RSS)",
+  "Page cache",
+].flatMap((name) => Array(2).fill(seriesHue(name)));
+
 function emptyResult() {
   return {
     series: [],
@@ -261,13 +273,7 @@ describe("DatastoreMetricsPanel", () => {
   it("fetches disk usage for both database and keyvalue kinds, connections/lag only for database", () => {
     mockUseDatastoreMetrics.mockReturnValue(emptyResult());
 
-    render(
-      <DatastoreMetricsPanel
-        kind="keyvalue"
-        resource="sessions-cache"
-        highAvailabilityEnabled={false}
-      />,
-    );
+    render(<DatastoreMetricsPanel kind="keyvalue" resource="sessions-cache" />);
 
     expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
       "keyvalue",
@@ -494,21 +500,14 @@ describe("DatastoreMetricsPanel", () => {
     expect(screen.getByText("Active Connections")).toBeInTheDocument();
   });
 
-  it("shows a clear N/A state for replication lag before HA is enabled — never a fake chart", () => {
+  // w6/m871: Render shows Replication Lag "only if your database has at
+  // least one read replica"; an HA standby alone has no line.
+  it("draws no Replication Lag chart and asks no lag for a database without a read replica", () => {
     mockUseDatastoreMetrics.mockReturnValue(emptyResult());
 
-    render(
-      <DatastoreMetricsPanel
-        kind="database"
-        resource="pg"
-        highAvailabilityEnabled={false}
-      />,
-    );
+    render(<DatastoreMetricsPanel kind="database" resource="pg" />);
 
-    expect(screen.getByText("Replication Lag")).toBeInTheDocument();
-    expect(screen.getByText(/N\/A — no replica/)).toBeInTheDocument();
-    // The lag query itself is skipped pre-HA — no point asking a Prometheus
-    // metric that reports a fake 0 from a lone primary (datastore.go's gate).
+    expect(screen.queryByText("Replication Lag")).not.toBeInTheDocument();
     expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
       "database",
       "pg",
@@ -517,114 +516,259 @@ describe("DatastoreMetricsPanel", () => {
     );
   });
 
-  it("renders a real replication-lag chart once HA is enabled", () => {
-    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) => {
-      if (metric === "replication_lag") return seriesResult("seconds", [0.4]);
-      return emptyResult();
+  it("charts one Replication Lag line per read replica, named and hued by its replica", () => {
+    const lag = (replica: string, value: number) => ({
+      unit: "seconds",
+      labels: { INSTANCE: `pg-${replica}-1`, replica },
+      points: [{ timestamp: new Date(1_751_800_000_000).toISOString(), value }],
     });
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
+      metric === "replication_lag"
+        ? { ...emptyResult(), series: [lag("east", 0.2), lag("west", 0.8)] }
+        : emptyResult(),
+    );
 
     render(
       <DatastoreMetricsPanel
         kind="database"
         resource="pg"
-        highAvailabilityEnabled={true}
+        readReplicas={REPLICAS}
       />,
     );
 
-    expect(screen.queryByText(/N\/A/)).not.toBeInTheDocument();
     expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
       "database",
       "pg",
       "replication_lag",
       expect.objectContaining({ skip: false }),
     );
-  });
-
-  // w34/011: non-HA Postgres with read replicas still charts per-replica
-  // replication lag (and renders a legend once there are multiple replicas).
-  it("queries and renders replication lag for a non-HA database with read replicas", () => {
-    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) => {
-      if (metric === "replication_lag") {
-        return {
-          ...emptyResult(),
-          series: [
-            {
-              unit: "seconds",
-              labels: { INSTANCE: "pg-r-a-1" },
-              points: [
-                {
-                  timestamp: new Date(1_751_800_000_000).toISOString(),
-                  value: 0.2,
-                },
-              ],
-            },
-            {
-              unit: "seconds",
-              labels: { INSTANCE: "pg-r-b-1" },
-              points: [
-                {
-                  timestamp: new Date(1_751_800_000_000).toISOString(),
-                  value: 0.8,
-                },
-              ],
-            },
-          ],
-        };
-      }
-      return emptyResult();
-    });
-
-    render(
-      <DatastoreMetricsPanel
-        kind="database"
-        resource="pg"
-        highAvailabilityEnabled={false}
-        hasReadReplicas={true}
-      />,
-    );
-
-    expect(screen.queryByText(/N\/A/)).not.toBeInTheDocument();
-    expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
-      "database",
-      "pg",
-      "replication_lag",
-      expect.objectContaining({ skip: false }),
-    );
+    expect(strokes("Replication Lag")).toEqual([
+      seriesHue("east"),
+      seriesHue("west"),
+    ]);
     // Named in the tooltip, as Render's line charts name a series (w2/096).
     fireEvent.keyDown(within(section("Replication Lag")).getByRole("img"), {
       key: "ArrowRight",
     });
-    expect(screen.getByText("pg-r-a-1")).toBeVisible();
-    expect(screen.getByText("pg-r-b-1")).toBeVisible();
+    expect(within(section("Replication Lag")).getByText("east")).toBeVisible();
+    expect(within(section("Replication Lag")).getByText("west")).toBeVisible();
   });
 
-  it("renders the unavailable state when Prometheus isn't wired for a live HA instance", () => {
-    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) => {
-      if (metric === "replication_lag") {
-        return {
-          series: [],
-          loading: false,
-          unavailable: true,
-          storeUnavailable: false,
-          throttled: false,
-          error: undefined,
-          degradedSources: [],
-        };
-      }
-      return emptyResult();
-    });
+  it("renders the unavailable state when Prometheus isn't wired for a database with a read replica", () => {
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
+      metric === "replication_lag"
+        ? { ...emptyResult(), unavailable: true }
+        : emptyResult(),
+    );
 
     render(
       <DatastoreMetricsPanel
         kind="database"
         resource="pg"
-        highAvailabilityEnabled={true}
+        readReplicas={REPLICAS}
       />,
     );
 
     expect(
-      screen.getByText("Metrics source not configured"),
+      within(section("Replication Lag")).getByText(
+        "Metrics source not configured",
+      ),
     ).toBeInTheDocument();
+  });
+
+  // w6/m871: each read replica's own metrics, read by its id, as Render
+  // gives each replica its own Metrics page.
+  it("reads a selected read replica's metrics by its id, and keeps the Network card on the Postgres", async () => {
+    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+    const onReplicaChange = vi.fn();
+    const panel = (replica?: string) => (
+      <DatastoreMetricsPanel
+        kind="database"
+        resource="pg"
+        readReplicas={REPLICAS}
+        replica={replica}
+        onReplicaChange={onReplicaChange}
+      />
+    );
+    const { rerender } = render(panel());
+
+    const select = screen.getByRole("combobox", {
+      name: "Primary or read replica",
+    });
+    expect(select).toHaveTextContent("Primary");
+    expect(screen.getByText("Outbound Bandwidth")).toBeInTheDocument();
+
+    await userEvent.click(select);
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Read replica west" }),
+    );
+    expect(onReplicaChange).toHaveBeenCalledWith("west");
+
+    mockUseDatastoreMetrics.mockClear();
+    rerender(panel("west"));
+    expect(
+      screen.getByRole("combobox", { name: "Primary or read replica" }),
+    ).toHaveTextContent("Read replica west");
+    for (const metric of ["cpu", "memory", "disk", "replication_lag"]) {
+      expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
+        "database",
+        "pg-ro-west",
+        metric,
+        expect.objectContaining({ skip: false }),
+      );
+    }
+    expect(mockUseDatastoreMetrics).not.toHaveBeenCalledWith(
+      "database",
+      "pg",
+      expect.anything(),
+      expect.anything(),
+    );
+    // Its egress is metered with the Postgres's, whose card counts it.
+    expect(screen.queryByText("Outbound Bandwidth")).not.toBeInTheDocument();
+
+    // Back to the Postgres; a name it no longer has reads the Postgres too.
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Primary or read replica" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Primary" }),
+    );
+    expect(onReplicaChange).toHaveBeenLastCalledWith(undefined);
+    mockUseDatastoreMetrics.mockClear();
+    rerender(panel("gone"));
+    expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
+      "database",
+      "pg",
+      "cpu",
+      expect.anything(),
+    );
+  });
+
+  it("offers no replica selector without a read replica, or on a Key Value", () => {
+    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+    const { rerender } = render(
+      <DatastoreMetricsPanel kind="database" resource="pg" />,
+    );
+    expect(
+      screen.queryByRole("combobox", { name: "Primary or read replica" }),
+    ).not.toBeInTheDocument();
+    rerender(
+      <DatastoreMetricsPanel
+        kind="keyvalue"
+        resource="red"
+        readReplicas={REPLICAS}
+      />,
+    );
+    expect(
+      screen.queryByRole("combobox", { name: "Primary or read replica" }),
+    ).not.toBeInTheDocument();
+  });
+
+  // w6/m871: Render's Memory chart on both datastore pages.
+  it.each(["database", "keyvalue"] as const)(
+    "plots a %s's Working set, RSS and Page cache on its Memory chart",
+    (kind) => {
+      mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
+        ["memory", "memory_rss", "memory_cache"].includes(metric)
+          ? seriesResult("bytes", [100, 200], "pg-1")
+          : emptyResult(),
+      );
+
+      render(<DatastoreMetricsPanel kind={kind} resource="pg" />);
+
+      expect(strokes("Memory")).toEqual([
+        seriesHue("Working set"),
+        seriesHue("Resident set size (RSS)"),
+        seriesHue("Page cache"),
+      ]);
+      fireEvent.keyDown(within(section("Memory")).getByRole("img"), {
+        key: "ArrowRight",
+      });
+      for (const name of [
+        "Working set",
+        "Resident set size (RSS)",
+        "Page cache",
+      ]) {
+        expect(within(section("Memory")).getByText(name)).toBeVisible();
+      }
+    },
+  );
+
+  // w6/m871: Render's Percentage/Total switch, Percentage first.
+  it("switches CPU, the Memory lines and Disk Usage between Percentage and Total", async () => {
+    const gib = 1024 * 1024 * 1024;
+    mockUseDatastoreMetrics.mockImplementation(
+      (_kind, _resource, metric, opts) => {
+        if (metric === "disk") return seriesResult("bytes", [gib / 4]);
+        if (metric === "disk_capacity") return seriesResult("bytes", [gib]);
+        if (["cpu", "memory", "memory_rss", "memory_cache"].includes(metric)) {
+          return opts?.percentage
+            ? seriesResult("percentage", [25])
+            : seriesResult(metric === "cpu" ? "cpu" : "bytes", [gib / 4]);
+        }
+        return emptyResult();
+      },
+    );
+    const onPercentageChange = vi.fn();
+    const panel = (percentage: boolean) => (
+      <DatastoreMetricsPanel
+        kind="database"
+        resource="pg"
+        percentage={percentage}
+        onPercentageChange={onPercentageChange}
+      />
+    );
+    const { rerender } = render(panel(true));
+
+    expect(screen.getByRole("tab", { name: "Percentage" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    for (const metric of ["cpu", "memory", "memory_rss", "memory_cache"]) {
+      expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
+        "database",
+        "pg",
+        metric,
+        expect.objectContaining({ percentage: true }),
+      );
+    }
+    // Limits and every other graph stay absolute reads.
+    for (const metric of ["cpu_limit", "memory_limit", "disk"]) {
+      expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
+        "database",
+        "pg",
+        metric,
+        expect.not.objectContaining({ percentage: true }),
+      );
+    }
+    // Each axis reads in percent, up to the 100% limit line.
+    for (const title of ["CPU", "Memory", "Disk"]) {
+      expect(
+        within(section(title)).getAllByText(/^\d+%$/).length,
+        title,
+      ).toBeGreaterThan(0);
+    }
+
+    await userEvent.click(screen.getByRole("tab", { name: "Total" }));
+    expect(onPercentageChange).toHaveBeenCalledWith(false);
+
+    mockUseDatastoreMetrics.mockClear();
+    rerender(panel(false));
+    expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
+      "database",
+      "pg",
+      "memory",
+      expect.objectContaining({ percentage: false }),
+    );
+    expect(within(section("Disk")).queryAllByText(/^\d+%$/)).toEqual([]);
+  });
+
+  it("offers no Percentage switch on a service's disk", () => {
+    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+    render(<DatastoreMetricsPanel kind="service" resource="srv-x" />);
+    expect(
+      screen.queryByRole("tab", { name: "Percentage" }),
+    ).not.toBeInTheDocument();
   });
 
   // w7/m430: Render's database Metrics page — disk storage, then database
@@ -645,7 +789,6 @@ describe("DatastoreMetricsPanel", () => {
       "Active Connections",
       "Network Activity",
       "Transaction Volume",
-      "Replication Lag",
       "Lock-Delayed Queries",
       "Outbound Bandwidth",
     ]);
@@ -835,7 +978,7 @@ describe("DatastoreMetricsPanel", () => {
         <DatastoreMetricsPanel
           kind={kind}
           resource="pg"
-          highAvailabilityEnabled
+          readReplicas={REPLICAS}
         />,
       );
 
@@ -865,7 +1008,7 @@ describe("DatastoreMetricsPanel", () => {
       <DatastoreMetricsPanel
         kind="database"
         resource="pg"
-        highAvailabilityEnabled
+        readReplicas={REPLICAS}
       />,
     );
 
@@ -874,14 +1017,18 @@ describe("DatastoreMetricsPanel", () => {
     expect(strokes("Network Activity")).toEqual(readWrite);
     expect(firstBarFills("Disk Operations")).toEqual(readWrite);
     expect(strokes("Active Connections")).toEqual([LEAD_HUE, LEAD_HUE]);
-    expect(strokes("Replication Lag")).toEqual([LEAD_HUE, LEAD_HUE]);
+    // Each lag line by its replica; these carry none, so by place.
+    expect(strokes("Replication Lag")).toEqual([
+      seriesHue("series-0"),
+      seriesHue("series-1"),
+    ]);
     expect(firstBarFills("Transaction Volume")).toEqual([LEAD_HUE, LEAD_HUE]);
     // No fixed hue: Render keys CPU and Disk by place, Memory and
     // Lock-Delayed Queries by the name it gives the series.
     const byPlace = [seriesHue("series-0"), seriesHue("series-1")];
     expect(strokes("CPU")).toEqual(byPlace);
     expect(strokes("Disk")).toEqual(byPlace);
-    expect(strokes("Memory")).toEqual(Array(2).fill(seriesHue("Working set")));
+    expect(strokes("Memory")).toEqual(MEMORY_HUES);
     expect(firstBarFills("Lock-Delayed Queries")).toEqual(
       Array(2).fill(seriesHue("Queries delayed")),
     );
@@ -901,7 +1048,7 @@ describe("DatastoreMetricsPanel", () => {
       seriesHue("Write throughput"),
     ];
     expect(strokes("Disk Activity")).toEqual([read, write, read, write]);
-    expect(strokes("Memory")).toEqual(Array(2).fill(seriesHue("Working set")));
+    expect(strokes("Memory")).toEqual(MEMORY_HUES);
     unmount();
 
     // A service's Disk tab keys Disk Usage by instance.
@@ -963,7 +1110,9 @@ describe("DatastoreMetricsPanel", () => {
         screen.getByRole("combobox", { name: "Time range" }),
       ).toHaveTextContent("Last 12 hours");
       const windows = readWindows();
-      expect(windows.size).toBe(14);
+      // Every metric a Postgres page reads, Memory's three lines (w6/m871)
+      // included.
+      expect(windows.size).toBe(16);
       for (const [metric, window] of windows) {
         expect([metric, window]).toEqual([
           metric,

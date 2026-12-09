@@ -228,6 +228,26 @@ export function mergeServiceMetricsSearch(
   };
 }
 
+/**
+ * A datastore Metrics page's URL state (w6/m871): the range, `u`, the
+ * Percentage/Total unit in service Metrics' key, and on a Postgres's page
+ * `replica`, the name of the read replica whose metrics it shows.
+ */
+export interface DatastoreMetricsSearch extends MetricsRangeSearch {
+  u?: MetricsUnitParam;
+  replica?: string;
+}
+
+export function parseDatastoreMetricsSearch(
+  search: Record<string, unknown>,
+): DatastoreMetricsSearch {
+  return {
+    ...parseMetricsRangeSearch(search),
+    u: parseUnitParam(search.u),
+    replica: str(search.replica),
+  };
+}
+
 export function percentageFromSearch(u: MetricsUnitParam | undefined): boolean {
   return u !== "total";
 }

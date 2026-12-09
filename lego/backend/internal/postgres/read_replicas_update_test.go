@@ -146,7 +146,7 @@ func TestReadReplicaPatchResponseKeepsObservedHosts(t *testing.T) {
 	}
 	if len(view.ReadReplicas) != 2 ||
 		view.ReadReplicas[0].ConnectionInfo == nil || view.ReadReplicas[0].ConnectionInfo.InternalHost != "dpg-hosts-ro-r1.default.svc" ||
-		view.ReadReplicas[1].ID != ReadReplicaID("dpg-hosts", "r2") || view.ReadReplicas[1].ConnectionInfo != nil {
+		view.ReadReplicas[1].ID != core.ReadReplicaID("dpg-hosts", "r2") || view.ReadReplicas[1].ConnectionInfo != nil {
 		t.Fatalf("response readReplicas = %+v", view.ReadReplicas)
 	}
 }

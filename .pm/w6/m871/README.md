@@ -1,18 +1,18 @@
 # w6 · m871 — Postgres and Key Value Metrics pages split memory as Render does, tell read replicas apart, and switch between value and percentage
 
-**Worker:** worker6 **Goal:** a datastore's Metrics page shows Render's memory breakdown and Value/Percentage switch, and each Postgres read replica can be queried and told apart in metrics on every surface. **Status:** todo
+**Worker:** worker6 **Goal:** a datastore's Metrics page shows Render's memory breakdown and Value/Percentage switch, and each Postgres read replica can be queried and told apart in metrics on every surface. **Status:** todo (t001–t007 done; t008 checks the Definition of done on production once a pin carries them)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Datastore memory charts plot Working set, RSS and Page cache](t001.md) | 1h30m | — |
-| t002 | [Read replicas are addressable in metrics and their lag is labelled per replica](t002.md) | 2h | — |
-| t003 | [The datastore Metrics toolbar switches between Value and Percentage](t003.md) | 45m | — |
-| t004 | [ADR018's datastore metrics rows say what bex draws](t004.md) | 15m | t001, t002, t003 |
-| t005 | [Render parity](t005.md) | 20m | t004 |
-| t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 45m | t005 |
+| t001 | [Datastore memory charts plot Working set, RSS and Page cache](done/t001.md) — **DONE** | 1h30m | — |
+| t002 | [Read replicas are addressable in metrics and their lag is labelled per replica](done/t002.md) — **DONE** | 2h | — |
+| t003 | [The datastore Metrics toolbar switches between Value and Percentage](done/t003.md) — **DONE** | 45m | — |
+| t004 | [ADR018's datastore metrics rows say what bex draws](done/t004.md) — **DONE** | 15m | t001, t002, t003 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 20m | t004 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 45m | t005 |
 | t008 | [Closeout](t008.md) | 10m | t006, t007 |
 
 ## Definition of done
@@ -21,6 +21,14 @@
 - **Memory:** both datastore pages plot Working set, RSS and Page cache.
 - **Toolbar:** a Value/Percentage switch changes the CPU and Memory charts to percentages of their limits.
 - **Tests** pin each, including the replica id on REST, GraphQL and MCP.
+
+## Implementation notes (2026-12-09)
+
+- **Memory (t001).** `memory_rss` and `memory_cache` are cAdvisor's resident set and page cache for the datastore's own container, beside `memory`'s working set, on REST, GraphQL and MCP; both pages draw Render's three lines. A Key Value's Working set line stays its Valkey used memory (w8-routine/061), which the Free plan's 25 MiB limit measures; its RSS and Page cache are the Valkey container's.
+- **Replicas (t002).** A read replica's id, `<dpg- id>-ro-<name>`, reads that replica's own CNPG cluster wherever a Postgres id is read. A Postgres's own id now reads only its primary and HA standby (it read every replica's pods since w6/m467); the storage-used warning still reads every cluster's volumes. Lag is one series per read replica, labelled `replica`, and none for the HA standby or a Postgres without a replica. The scrape jobs now keep a replica pod's network and transaction rows, which their regexes dropped. A replica's bandwidth is refused by name: the public proxy meters it with its Postgres's ([w6/261](../261.md)).
+- **Replica page or selector.** Render gives each replica its own Metrics page; bex has no page per replica, so the Postgres's Metrics page has a Primary / read replica selector kept in the URL (`replica=<name>`), and the Network Metrics card stays on the Postgres.
+- **Switch (t003).** Render's labels are "Percentage" and "Total", Percentage first, and its Disk Usage switches too; bex follows all three, keeps the unit in `u` as service Metrics does, and draws the limit at 100%.
+- **Parity (t005).** Filed [w6/260](../260.md) (apply lag beside replay lag) and [w6/261](../261.md) (a replica's own bandwidth).
 
 ## Source + Goal linkage
 

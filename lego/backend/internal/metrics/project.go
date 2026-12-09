@@ -79,6 +79,8 @@ func keepMetricResource(metric string) func(savedsearch.Resource) bool {
 			return r.Type == savedsearch.KindPostgres
 		case MetricKVMemory, MetricKVConnections:
 			return r.Type == savedsearch.KindKeyValue
+		case MetricMemoryRSS, MetricMemoryCache:
+			return r.Type == savedsearch.KindPostgres || r.Type == savedsearch.KindKeyValue
 		case MetricDiskActivity:
 			return r.Type != appv1alpha1.TypeStaticSite
 		case MetricDiskOperations:
@@ -462,11 +464,12 @@ func (s *Service) readProjectResource(ctx context.Context, q MetricQuery, r save
 func (s *Service) authorizeProjectResource(ctx context.Context, r savedsearch.Resource) (string, bool, error) {
 	switch r.Type {
 	case savedsearch.KindPostgres:
-		db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, r.ID)
+		db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, postgresName(r.ID))
 		if err != nil {
 			return "", false, err
 		}
-		return resourcemeta.ResourceRegion(db), true, core.NotFoundIfDeleting(db)
+		_, err = postgresTargetOf(db, r.ID)
+		return resourcemeta.ResourceRegion(db), true, err
 	case savedsearch.KindKeyValue:
 		kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewActivity, r.ID)
 		if err != nil {
@@ -500,11 +503,11 @@ func (s *Service) checkNamedRegions(ctx context.Context, resolved savedsearch.Re
 	ctx = core.WithAuditVerb(ctx, AuditVerbMetrics)
 	return savedsearch.CheckResourceRegions(ctx, resolved.IDs, func(ctx context.Context, id string) (string, bool, error) {
 		r := savedsearch.Resource{ID: id}
-		switch kind, _ := ids.KindOf(id); kind {
-		case ids.Postgres:
-			r.Type = savedsearch.KindPostgres
-		case ids.KeyValue:
+		switch kind, _ := ids.KindOf(id); {
+		case kind == ids.KeyValue:
 			r.Type = savedsearch.KindKeyValue
+		case isDatastoreResource(id): // a Postgres or one of its read replicas
+			r.Type = savedsearch.KindPostgres
 		}
 		return s.authorizeProjectResource(ctx, r)
 	})

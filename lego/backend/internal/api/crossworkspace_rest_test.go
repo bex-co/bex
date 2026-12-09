@@ -281,6 +281,10 @@ var callerScopedRoutes = map[string]bool{
 	"GET /v1/metrics/kv-connections":  true,
 	"GET /v1/metrics/kv-memory":       true,
 	"GET /v1/metrics/replication-lag": true,
+	// The Memory chart's resident set and page cache (w6/m871): the same
+	// query-string resource, authorized by DatastoreMetrics.
+	"GET /v1/metrics/memory-rss":   true,
+	"GET /v1/metrics/memory-cache": true,
 	// Render's remaining /metrics paths (w1/m155): the same query-string
 	// resource, authorized by the same verbs.
 	"GET /v1/metrics/cpu-limit":           true,

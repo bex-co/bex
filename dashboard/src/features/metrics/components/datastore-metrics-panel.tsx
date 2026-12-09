@@ -12,21 +12,27 @@ import {
 } from "@/common/components/ui/card.tsx";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/common/components/ui/select";
+import { Tabs, TabsList, TabsTrigger } from "@/common/components/ui/tabs";
+import {
   SvgLineChart,
   ChartLegend,
-  EmptyChart,
   type LineSeriesInput,
 } from "@/features/metrics/components/svg-line-chart";
 import { SvgBarChart } from "@/features/metrics/components/svg-bar-chart";
 import { MetricSection } from "@/features/metrics/components/metric-section";
-import { MetricUnavailable } from "@/features/metrics/components/metric-unavailable";
-import { MetricError } from "@/features/metrics/components/metric-error";
 import { DatastoreNetworkMetricsCard } from "@/features/metrics/components/outbound-bandwidth";
 import { RangeSelect } from "@/features/metrics/components/range-select";
 import {
   CHART_FRAME_STYLE,
   LEAD_HUE,
   READ_HUE,
+  TOUCH_SEGMENTS_CLASS,
   WRITE_HUE,
   seriesHue,
 } from "@/features/metrics/components/chart-layout";
@@ -64,10 +70,37 @@ const leadHue = fixedHue(LEAD_HUE);
 const placeHue: SeriesHue = (_s, i) => seriesHue(`series-${i}`);
 const instanceHue: SeriesHue = (s, i) =>
   seriesHue(s.labels["INSTANCE"] ?? `series-${i}`);
-// Render names the one series of each that bex draws: Memory's working set,
-// Lock-Delayed Queries' count.
-const memoryHue = fixedHue(seriesHue("Working set"));
+// A replication-lag series' read replica, by name (bex-api's `replica`
+// label, w6/m871).
+const REPLICA_LABEL = "replica";
+// Render names the series of each that bex draws: Memory's three lines,
+// Lock-Delayed Queries' count, and keys each lag line by its replica.
 const lockDelayedHue = fixedHue(seriesHue("Queries delayed"));
+const replicaHue: SeriesHue = (s, i) =>
+  seriesHue(s.labels[REPLICA_LABEL] ?? `series-${i}`);
+
+/** One of the Memory chart's lines: its name's translation key and hue. */
+interface MemoryLine {
+  label: string;
+  hue: string;
+}
+
+/**
+ * Render's Memory chart lines (w6/m871): the working set, the resident set
+ * and the page cache, each in the hue Render hashes from its English name.
+ */
+const WORKING_SET: MemoryLine = {
+  label: "metrics.memoryWorkingSet",
+  hue: seriesHue("Working set"),
+};
+const RSS: MemoryLine = {
+  label: "metrics.memoryRss",
+  hue: seriesHue("Resident set size (RSS)"),
+};
+const PAGE_CACHE: MemoryLine = {
+  label: "metrics.memoryPageCache",
+  hue: seriesHue("Page cache"),
+};
 
 /** A two-series graph's read and write hues. */
 interface DirectionHues {
@@ -89,11 +122,51 @@ const KEY_VALUE_DIRECTION_HUES: DirectionHues = {
 function toLineSeries(
   series: ChartSeries[],
   hue: SeriesHue,
+  label: (s: ChartSeries) => string | undefined = (s) => s.labels["INSTANCE"],
 ): LineSeriesInput[] {
   return series.map((s, i) => ({
     points: s.points,
     color: hue(s, i),
-    label: s.labels["INSTANCE"],
+    label: label(s),
+  }));
+}
+
+/**
+ * The Memory chart's lines (w6/m871): each instance's working set, resident
+ * set and page cache, named as Render names them, and by instance too once
+ * there is more than one.
+ */
+function toMemorySeries(
+  lines: ReadonlyArray<[ChartSeries[], MemoryLine]>,
+  t: Translate,
+): LineSeriesInput[] {
+  const instances = new Set(
+    lines.flatMap(([series]) => series.map((s) => s.labels["INSTANCE"])),
+  );
+  return lines.flatMap(([series, { label, hue }]) =>
+    series.map((s) => ({
+      points: s.points,
+      color: hue,
+      label:
+        instances.size > 1
+          ? t("metrics.seriesInstanceLine", {
+              instance: s.labels["INSTANCE"] ?? "",
+              line: t(label),
+            })
+          : t(label),
+    })),
+  );
+}
+
+/** A disk series as a share of the disk's capacity, Render's Percentage. */
+function toCapacityPercent(
+  series: ChartSeries[],
+  capacity: number,
+): ChartSeries[] {
+  return series.map((s) => ({
+    ...s,
+    unit: "percentage",
+    points: s.points.map((p) => ({ ...p, value: (p.value / capacity) * 100 })),
   }));
 }
 
@@ -135,23 +208,34 @@ function toDirectionSeries(
     });
 }
 
+/** A Postgres's read replica, by its id and its name (w6/m871). */
+export interface MetricsReadReplica {
+  id: string;
+  name: string;
+}
+
 interface DatastoreMetricsPanelProps {
   kind: DatastoreKind;
   /** The Database or KeyValue typed id (`dpg-…`/`red-…`) — bex-api resolves it as the CR name; never the display name. */
   resource: string;
   /**
-   * Gates the replication-lag chart together with `hasReadReplicas`: omitted
-   * when a database has neither HA nor read replicas (no standby/replica means
-   * CNPG's lag query returns 0, not absence — the chart renders a clear N/A
-   * state rather than a fabricated zero). Ignored for keyvalue and service.
+   * A Postgres's read replicas (w6/m871). With any, the panel draws Render's
+   * Replication Lag chart, one line per replica, and a selector that reads
+   * one replica's metrics by its id instead of the Postgres's own. Render
+   * shows the chart "only if your database has at least one read replica",
+   * so an HA standby alone draws none. Ignored for keyvalue and service.
    */
-  highAvailabilityEnabled?: boolean;
+  readReplicas?: readonly MetricsReadReplica[];
+  /** The selected replica's name (URL `replica`); none is the Postgres. */
+  replica?: string;
+  onReplicaChange?: (replica: string | undefined) => void;
   /**
-   * Whether the database has one or more read replicas (`spec.readReplicas`).
-   * Enables the Replication Lag chart even when HA is off (w34/011). Ignored
-   * for keyvalue and service kinds.
+   * Render's Percentage/Total switch (URL `u`, as on service Metrics):
+   * Percentage, Render's default, draws CPU, the Memory lines and Disk Usage
+   * as shares of their limits. Ignored for service (its disk tab has none).
    */
-  hasReadReplicas?: boolean;
+  percentage?: boolean;
+  onPercentageChange?: (percentage: boolean) => void;
   /**
    * Authoritative capacity label for the Disk section (e.g. a service disk's
    * provisioned size from GraphQL, w35/m827). Replaces the metrics-derived
@@ -216,10 +300,11 @@ interface DatastoreMetricsPanelProps {
  * disk attached to a service: a service has no datastore process, so every
  * other chart is already gated off by isDatabase/isKeyValue.
  *
- * Time is the panel's one control, as it is the service Metrics page's
- * (w7/072): Render's preset ladder from the 12-hour default, bounded by how
- * far back the workspace plan keeps metrics (w7/m427), and every read covers
- * the chosen range.
+ * The toolbar has Render's preset ladder from the 12-hour default, bounded by
+ * how far back the workspace plan keeps metrics (w7/m427), and every read
+ * covers the chosen range. A Postgres or Key Value adds Render's
+ * Percentage/Total switch, and a Postgres with read replicas a selector
+ * reading one replica's metrics, the ones Render shows on its page (w6/m871).
  *
  * It sits behind the role's service-activity gate (w9/m621).
  */
@@ -234,8 +319,11 @@ export function DatastoreMetricsPanel(props: DatastoreMetricsPanelProps) {
 function DatastoreMetrics({
   kind,
   resource,
-  highAvailabilityEnabled,
-  hasReadReplicas,
+  readReplicas,
+  replica: replicaProp,
+  onReplicaChange,
+  percentage: percentageProp,
+  onPercentageChange,
   diskCapacityLabel,
   connectionLimit,
   inMemory,
@@ -251,13 +339,22 @@ function DatastoreMetrics({
   const isInMemoryKeyValue = isKeyValue && Boolean(inMemory);
   // A service's disk has no datastore process, so no CPU or memory.
   const isDatastore = isDatabase || isKeyValue;
-  const replicationLagEnabled = Boolean(
-    highAvailabilityEnabled || hasReadReplicas,
-  );
+  const replicas = isDatabase ? (readReplicas ?? []) : [];
 
   const [localRange, setLocalRange] = useState<RangeSelection>(defaultRange);
   const range = rangeProp ?? localRange;
   const setRange = onRangeChange ?? setLocalRange;
+  // Percentage first, Render's default on both datastore pages.
+  const [localPercentage, setLocalPercentage] = useState(true);
+  const percentage = isDatastore && (percentageProp ?? localPercentage);
+  const setPercentage = onPercentageChange ?? setLocalPercentage;
+  const [localReplica, setLocalReplica] = useState<string>();
+  const replicaName = onReplicaChange ? replicaProp : localReplica;
+  const setReplica = onReplicaChange ?? setLocalReplica;
+  // A name the Postgres no longer has reads the Postgres itself.
+  const replica = replicas.find((r) => r.name === replicaName);
+  // What the charts read: the Postgres, or its selected read replica.
+  const target = replica?.id ?? resource;
   const rangeBound = useMetricsRetentionBound(resource);
   // ONE live window for every read, as on the service Metrics page: its tick
   // refetches by moving start/end, so Apollo's own poll timer stays off. The
@@ -265,86 +362,90 @@ function DatastoreMetrics({
   // limit that applied then.
   const live = { ...useLiveRange(range), pollIntervalMs: 0 };
 
-  const disk = useDatastoreMetrics(kind, resource, "disk", {
+  const disk = useDatastoreMetrics(kind, target, "disk", {
     ...live,
     skip: isInMemoryKeyValue,
   });
-  const diskCapacity = useDatastoreMetrics(kind, resource, "disk_capacity", {
+  const diskCapacity = useDatastoreMetrics(kind, target, "disk_capacity", {
     ...live,
     skip: isInMemoryKeyValue,
   });
-  const connections = useDatastoreMetrics(kind, resource, "db_connections", {
+  const connections = useDatastoreMetrics(kind, target, "db_connections", {
     ...live,
     skip: !isDatabase,
   });
-  const replicationLag = useDatastoreMetrics(
-    kind,
-    resource,
-    "replication_lag",
-    { ...live, skip: !isDatabase || !replicationLagEnabled },
-  );
+  // Each read replica's lag, or the selected replica's (w6/m871).
+  const replicationLag = useDatastoreMetrics(kind, target, "replication_lag", {
+    ...live,
+    skip: replicas.length === 0,
+  });
   // Key Value only: connected-clients count (w5/011).
-  const kvConnections = useDatastoreMetrics(kind, resource, "kv_connections", {
+  const kvConnections = useDatastoreMetrics(kind, target, "kv_connections", {
     ...live,
     skip: !isKeyValue,
   });
   // CPU and memory (w1/m180): Postgres's own container; a Key Value's memory
-  // is its used memory (w5/011). Both show their memory limit and reference
+  // is its used memory (w5/011), beside its Valkey container's resident set
+  // and page cache (w6/m871). Both show their memory limit and reference
   // line, matching Render's Key Value Metrics page (w5/m855; 25 MiB on Free).
-  const cpu = useDatastoreMetrics(kind, resource, "cpu", {
+  // Percentage reads them as shares of those limits.
+  const usage = { ...live, percentage, skip: !isDatastore };
+  const cpu = useDatastoreMetrics(kind, target, "cpu", usage);
+  const cpuLimit = useDatastoreMetrics(kind, target, "cpu_limit", {
     ...live,
     skip: !isDatastore,
   });
-  const cpuLimit = useDatastoreMetrics(kind, resource, "cpu_limit", {
-    ...live,
-    skip: !isDatastore,
-  });
-  const memory = useDatastoreMetrics(kind, resource, "memory", {
-    ...live,
-    skip: !isDatastore,
-  });
-  const memoryLimit = useDatastoreMetrics(kind, resource, "memory_limit", {
+  const memory = useDatastoreMetrics(kind, target, "memory", usage);
+  const memoryRss = useDatastoreMetrics(kind, target, "memory_rss", usage);
+  const memoryCache = useDatastoreMetrics(kind, target, "memory_cache", usage);
+  const memoryLimit = useDatastoreMetrics(kind, target, "memory_limit", {
     ...live,
     skip: !isDatastore,
   });
   // Render's disk and database-activity graphs (w7/m430). A Key Value has
   // Disk Activity only (skipped when in-memory Free, w5/m855); the
   // database-activity graphs are Postgres's.
-  const diskActivity = useDatastoreMetrics(kind, resource, "disk_activity", {
+  const diskActivity = useDatastoreMetrics(kind, target, "disk_activity", {
     ...live,
     skip: isInMemoryKeyValue,
   });
-  const diskOperations = useDatastoreMetrics(
-    kind,
-    resource,
-    "disk_operations",
-    { ...live, skip: isKeyValue },
-  );
+  const diskOperations = useDatastoreMetrics(kind, target, "disk_operations", {
+    ...live,
+    skip: isKeyValue,
+  });
   const networkActivity = useDatastoreMetrics(
     kind,
-    resource,
+    target,
     "network_activity",
     { ...live, skip: !isDatabase },
   );
   const transactionVolume = useDatastoreMetrics(
     kind,
-    resource,
+    target,
     "transaction_volume",
     { ...live, skip: !isDatabase },
   );
   const lockDelayedQueries = useDatastoreMetrics(
     kind,
-    resource,
+    target,
     "lock_delayed_queries",
     { ...live, skip: !isDatabase },
   );
 
+  const diskCapacityValue = latestValue(diskCapacity.series);
+  // Disk Usage reads as a share of the disk only once its size is known.
+  const diskPercentage = percentage && Boolean(diskCapacityValue);
   // A service's Disk Usage keys each line by its instance on Render.
   const diskSeries = useMemo(
-    () => toLineSeries(disk.series, isDatastore ? placeHue : instanceHue),
-    [disk.series, isDatastore],
+    () =>
+      toLineSeries(
+        diskPercentage && diskCapacityValue
+          ? toCapacityPercent(disk.series, diskCapacityValue)
+          : disk.series,
+        isDatastore ? placeHue : instanceHue,
+      ),
+    [disk.series, isDatastore, diskPercentage, diskCapacityValue],
   );
-  const diskCapacityValue = latestValue(diskCapacity.series);
 
   const connectionSeries = useMemo(
     () => toLineSeries(connections.series, leadHue),
@@ -357,10 +458,23 @@ function DatastoreMetrics({
   );
   const cpuLimitValue = latestValue(cpuLimit.series);
   const memorySeries = useMemo(
-    () => toLineSeries(memory.series, memoryHue),
-    [memory.series],
+    () =>
+      toMemorySeries(
+        [
+          [memory.series, WORKING_SET],
+          [memoryRss.series, RSS],
+          [memoryCache.series, PAGE_CACHE],
+        ],
+        t,
+      ),
+    [memory.series, memoryRss.series, memoryCache.series, t],
   );
   const memoryLimitValue = latestValue(memoryLimit.series);
+  // Percentage draws each limit as 100%, Render's limit line in that mode.
+  const usageUnit = (absolute: string, asShare = percentage) =>
+    asShare ? "percentage" : absolute;
+  const limitLine = (value: number | null, asShare = percentage) =>
+    asShare ? 100 : (value ?? undefined);
   const limitText = (value: string | null) =>
     value != null ? (
       <span className="text-xs text-muted-foreground">
@@ -409,7 +523,12 @@ function DatastoreMetrics({
   );
 
   const replicationLagSeries = useMemo(
-    () => toLineSeries(replicationLag.series, leadHue),
+    () =>
+      toLineSeries(
+        replicationLag.series,
+        replicaHue,
+        (s) => s.labels[REPLICA_LABEL],
+      ),
     [replicationLag.series],
   );
 
@@ -431,6 +550,47 @@ function DatastoreMetrics({
             onRangeChange={setRange}
             bound={rangeBound}
           />
+          {replicas.length > 0 ? (
+            <Select
+              value={replica?.name ?? PRIMARY}
+              onValueChange={(v) => setReplica(v === PRIMARY ? undefined : v)}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-auto min-w-40 max-w-72"
+                aria-label={t("metrics.replicaSelectLabel")}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={PRIMARY}>
+                  {t("metrics.replicaPrimary")}
+                </SelectItem>
+                {replicas.map((r) => (
+                  <SelectItem key={r.id} value={r.name}>
+                    {t("metrics.replicaOption", { name: r.name })}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
+          {isDatastore ? (
+            <Tabs
+              value={percentage ? "percentage" : "total"}
+              onValueChange={(v) => setPercentage(v === "percentage")}
+            >
+              <TabsList className={TOUCH_SEGMENTS_CLASS}>
+                {/* The tabs switch the charts' unit and own no panel (an
+                    aria-controls to a missing id is invalid ARIA). */}
+                <TabsTrigger value="percentage" aria-controls={undefined}>
+                  {t("metrics.filterPercentage")}
+                </TabsTrigger>
+                <TabsTrigger value="total" aria-controls={undefined}>
+                  {t("metrics.filterTotal")}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          ) : null}
         </div>
 
         {isInMemoryKeyValue ? (
@@ -466,9 +626,12 @@ function DatastoreMetrics({
               }
             >
               <SvgLineChart
-                unit={disk.series[0]?.unit ?? "bytes"}
+                unit={usageUnit(
+                  disk.series[0]?.unit ?? "bytes",
+                  diskPercentage,
+                )}
                 series={diskSeries}
-                referenceValue={diskCapacityValue ?? undefined}
+                referenceValue={limitLine(diskCapacityValue, diskPercentage)}
               />
             </MetricSection>
 
@@ -507,9 +670,9 @@ function DatastoreMetrics({
               headerExtra={limitLabel("cpu", cpuLimitValue)}
             >
               <SvgLineChart
-                unit={cpu.series[0]?.unit ?? "cpu"}
+                unit={usageUnit(cpu.series[0]?.unit ?? "cpu")}
                 series={cpuSeries}
-                referenceValue={cpuLimitValue ?? undefined}
+                referenceValue={limitLine(cpuLimitValue)}
               />
             </MetricSection>
 
@@ -518,10 +681,11 @@ function DatastoreMetrics({
               result={memory}
               headerExtra={limitLabel("bytes", memoryLimitValue)}
             >
+              {/* No legend: Render names each line in the tooltip. */}
               <SvgLineChart
-                unit={memory.series[0]?.unit ?? "bytes"}
+                unit={usageUnit(memory.series[0]?.unit ?? "bytes")}
                 series={memorySeries}
-                referenceValue={memoryLimitValue ?? undefined}
+                referenceValue={limitLine(memoryLimitValue)}
               />
             </MetricSection>
           </>
@@ -561,25 +725,19 @@ function DatastoreMetrics({
               <ChartLegend entries={transactionSeries} />
             </MetricSection>
 
-            <div>
-              <div className="mb-2 text-sm font-medium text-foreground">
-                {t("metrics.replicationLagTitle")}
-              </div>
-              {!replicationLagEnabled ? (
-                <EmptyChart message={t("metrics.replicationLagPendingHA")} />
-              ) : replicationLag.unavailable ? (
-                <MetricUnavailable />
-              ) : replicationLag.error && replicationLag.series.length === 0 ? (
-                // This chart renders outside MetricSection, so it needs the same
-                // error-vs-empty distinction the shared seam gained (w9/m86).
-                <MetricError />
-              ) : (
+            {/* Render shows Replication Lag only with a read replica,
+                one line per replica (w6/m871). */}
+            {replicas.length > 0 ? (
+              <MetricSection
+                title={t("metrics.replicationLagTitle")}
+                result={replicationLag}
+              >
                 <SvgLineChart
                   unit={replicationLag.series[0]?.unit ?? "seconds"}
                   series={replicationLagSeries}
                 />
-              )}
-            </div>
+              </MetricSection>
+            ) : null}
 
             {/* Counted when a wait ends, so its bars are events, not a level. */}
             <MetricSection
@@ -612,8 +770,10 @@ function DatastoreMetrics({
     </Card>
   );
   // Render's Postgres and Key Value Metrics pages carry a Network Metrics
-  // card with Outbound Bandwidth (w6/m868); a service's disk has none.
-  return isDatastore ? (
+  // card with Outbound Bandwidth (w6/m868); a service's disk has none, and a
+  // read replica's egress is metered with its Postgres's, whose card counts
+  // it (w6/m871).
+  return isDatastore && !replica ? (
     <div className="space-y-6">
       {panel}
       <DatastoreNetworkMetricsCard resource={resource} window={live} />
@@ -622,6 +782,12 @@ function DatastoreMetrics({
     panel
   );
 }
+
+/**
+ * The replica selector's value for the Postgres itself: a colon is in no
+ * replica's name, which is a DNS label.
+ */
+const PRIMARY = ":primary";
 
 /**
  * Render's Disk Activity section for an in-memory Free Key Value (w5/m855):

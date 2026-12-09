@@ -98,6 +98,7 @@ export function toDatabaseDetailView(
     readReplicas: (d.readReplicas ?? [])
       .filter((r): r is NonNullable<typeof r> => r != null && r.name != null)
       .map((r) => ({
+        ...(r.id ? { id: r.id } : {}),
         name: r.name!,
         connectionInfo: r.connectionInfo
           ? {

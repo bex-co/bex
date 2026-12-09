@@ -369,7 +369,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				read := scope.forMetric(q, metricIDFor(metricType))
 				if metricType == renderActiveConnections {
 					series, err = s.activeConnections(ctx, read, id)
-				} else if core.IsDatastoreResource(id) {
+				} else if isDatastoreResource(id) {
 					series, err = s.datastoreAppMetric(ctx, read, id)
 				} else {
 					read.App = id
@@ -427,14 +427,15 @@ func metricSeriesOrEmpty(series []MetricSeries) []MetricSeries {
 // get_metrics' multi-resource array). resourceId/resolution aliases match
 // get_metrics for consistency (w2/m91); this tool remains a bex Extension.
 type getDatastoreMetricsArgs struct {
-	ResourceID        string   `json:"resourceId,omitempty" jsonschema:"the Database, KeyValue, or service id (dpg-…/red-…/srv-…) — Render-shaped alias of resource"`
+	ResourceID        string   `json:"resourceId,omitempty" jsonschema:"the Database, read replica, KeyValue, or service id (dpg-…, a read replica's dpg-…-ro-<name>, red-…, srv-…) — Render-shaped alias of resource"`
 	Resource          string   `json:"resource,omitempty" jsonschema:"legacy spelling of resourceId — the CR name, not the display name; ignored when resourceId is also set"`
 	Kind              string   `json:"kind,omitempty" jsonschema:"database|keyvalue|service; omit to infer it from the id prefix (red- keyvalue, srv- service, otherwise database); service reads the disk attached to a service (ADR082)"`
-	MetricTypes       []string `json:"metricTypes" jsonschema:"metric ids: disk|disk_capacity (Database, KeyValue, or a service with an attached disk) | db_connections|replication_lag (Database only; replication_lag is omitted when Postgres has neither HA nor read replicas, w1/m22, w34/011) | kv_memory|kv_connections (KeyValue only) | cpu|memory|cpu_limit|memory_limit (Database or KeyValue: the datastore's own container; a KeyValue's memory is kv_memory) | network_activity|transaction_volume|lock_delayed_queries (Database only; per-bucket bytes or counts, network split by direction read|write; lock_delayed_queries needs the log store) | disk_activity (Database, KeyValue, or a service with a disk; bytes read and written per bucket, by direction) | disk_operations (Database or a service with a disk; read and write operations per bucket, by direction)"`
+	MetricTypes       []string `json:"metricTypes" jsonschema:"metric ids: disk|disk_capacity (Database, KeyValue, or a service with an attached disk) | db_connections|replication_lag (Database only; replication_lag is one series per read replica, labelled replica, and none without a read replica, w6/m871) | kv_memory|kv_connections (KeyValue only) | cpu|memory|memory_rss|memory_cache|cpu_limit|memory_limit (Database or KeyValue: the datastore's own container's CPU, working set, resident set and page cache; a KeyValue's memory is kv_memory) | network_activity|transaction_volume|lock_delayed_queries (Database only; per-bucket bytes or counts, network split by direction read|write; lock_delayed_queries needs the log store) | disk_activity (Database, KeyValue, or a service with a disk; bytes read and written per bucket, by direction) | disk_operations (Database or a service with a disk; read and write operations per bucket, by direction)"`
 	StartTime         string   `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window"`
 	EndTime           string   `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window"`
 	Resolution        *float64 `json:"resolution,omitempty" jsonschema:"step in seconds — Render-shaped alias of resolutionSeconds"`
 	ResolutionSeconds *float64 `json:"resolutionSeconds,omitempty" jsonschema:"legacy bex alias of resolution; ignored when resolution is also set"`
+	Percentage        bool     `json:"percentage,omitempty" jsonschema:"report cpu and the memory metrics as a percentage of each instance's limit"`
 }
 
 func (a getDatastoreMetricsArgs) resource() (string, error) {
@@ -452,7 +453,7 @@ func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_datastore_metrics",
 		Title:       "Get datastore metrics",
-		Description: "Get disk usage, disk activity and operations, cpu/memory and their limits, active-connections, replication-lag, network activity, transaction volume and lock-delayed queries (Postgres), and connections (Key Value) metrics for one managed Postgres or Key Value instance — or, with kind=service, the used/capacity bytes of the persistent disk attached to a service (ADR082) — as Render-shaped time-series. bex extension (no Render equivalent).",
+		Description: "Get disk usage, disk activity and operations, cpu/memory (working set, resident set and page cache) and their limits, active-connections, per-replica replication-lag, network activity, transaction volume and lock-delayed queries (Postgres), and connections (Key Value) metrics for one managed Postgres (or one of its read replicas, by its id) or Key Value instance — or, with kind=service, the used/capacity bytes of the persistent disk attached to a service (ADR082) — as Render-shaped time-series. bex extension (no Render equivalent).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getDatastoreMetricsArgs) (*mcp.CallToolResult, datastoreMetricsResult, error) {
 		if len(in.MetricTypes) == 0 {
 			return nil, datastoreMetricsResult{}, errNoMetricTypes
@@ -475,6 +476,7 @@ func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 			Kind:       kind,
 			Resource:   resource,
 			Resolution: resolution,
+			Percentage: in.Percentage,
 		}
 		if q.Start, err = core.ParseTime("startTime", in.StartTime); err != nil {
 			return nil, datastoreMetricsResult{}, err

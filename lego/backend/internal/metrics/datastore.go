@@ -19,7 +19,10 @@ package metrics
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -67,12 +70,11 @@ const (
 	// MetricDBConnections is a managed Postgres instance's live active-connection
 	// count (CNPG's cnpg_backends_total, summed across states).
 	MetricDBConnections = "db_connections"
-	// MetricReplicationLag is a managed Postgres instance's replication lag in
-	// seconds behind its primary (CNPG's cnpg_pg_replication_lag). Gated on
-	// Database.status.highAvailabilityEnabled || len(Database.spec.readReplicas) > 0
-	// — omitted (not a fake zero) for a lone primary with no standby or read
-	// replicas, and constrained in PromQL to recovery pods
-	// (cnpg_pg_replication_in_recovery == 1) so the primary pod's 0 is excluded.
+	// MetricReplicationLag is each read replica's replication lag in seconds
+	// behind its primary (CNPG's cnpg_pg_replication_lag), one series per
+	// replica labelled LabelReplica with its name. Render charts read replicas
+	// only: a Postgres without one answers no series (not a fake zero), and
+	// the HA standby never has one (w6/m871).
 	MetricReplicationLag = "replication_lag"
 	// MetricKVMemory/MetricKVConnections are a managed Key Value (Valkey)
 	// instance's used-memory bytes and connected-client count (w5/011, the
@@ -81,6 +83,12 @@ const (
 	// so they can't be requested on a Postgres resource.
 	MetricKVMemory      = "kv_memory"
 	MetricKVConnections = "kv_connections"
+	// MetricMemoryRSS and MetricMemoryCache split a datastore container's
+	// memory as Render's Postgres and Key Value Memory charts do, beside the
+	// working set (memory): its resident set size (Render's MEMORY_RSS) and
+	// its page cache (MEMORY_CACHE), from cAdvisor (w6/m871).
+	MetricMemoryRSS   = "memory_rss"
+	MetricMemoryCache = "memory_cache"
 )
 
 // Render's database-activity and disk graphs (w7/m430,
@@ -129,7 +137,7 @@ type DiskUsageSource func(ctx context.Context, req DiskUsageRequest) ([]MetricSe
 // managed Postgres instance.
 type DBConnectionsRequest struct {
 	Namespace  string
-	Cluster    string // the Database name: its primary CNPG cluster's, which names its replica clusters too
+	Cluster    string // one CNPG cluster of a Postgres: its own or one read replica's (postgresTarget)
 	Start, End time.Time
 	Resolution time.Duration
 }
@@ -139,19 +147,21 @@ type DBConnectionsRequest struct {
 // reports core.ErrMetricsUnavailable.
 type DBConnectionsSource func(ctx context.Context, req DBConnectionsRequest) ([]MetricSeries, error)
 
-// ReplicationLagRequest is the backend-neutral replication-lag ask for one
-// managed Postgres instance.
+// ReplicationLagRequest is the backend-neutral replication-lag ask for a
+// managed Postgres's read replicas.
 type ReplicationLagRequest struct {
-	Namespace  string
-	Cluster    string
+	Namespace string
+	// Clusters are the read replicas' CNPG clusters to read: every replica's
+	// on a Postgres's read, the one replica's on a replica's (w6/m871).
+	Clusters   []string
 	Start, End time.Time
 	Resolution time.Duration
 }
 
-// ReplicationLagSource reads a Postgres instance's replication-lag history
+// ReplicationLagSource reads the read replicas' replication-lag history
 // (CNPG's cnpg_pg_replication_lag). nil => replication_lag reports
-// core.ErrMetricsUnavailable (only called when HighAvailabilityEnabled is true
-// or at least one read replica is configured).
+// core.ErrMetricsUnavailable (only called when the Postgres has at least one
+// read replica).
 type ReplicationLagSource func(ctx context.Context, req ReplicationLagRequest) ([]MetricSeries, error)
 
 // KeyValueStatsRequest is the backend-neutral memory/connections ask for one
@@ -190,6 +200,10 @@ type DatastoreResourceRequest struct {
 // in the App metrics' units (cores, bytes).
 type DatastoreResourceSource func(ctx context.Context, req DatastoreResourceRequest) ([]MetricSeries, error)
 
+// LabelReplica names the read replica a replication_lag series is the lag of
+// (w6/m871): Render labels each lag line by its replica.
+const LabelReplica = "replica"
+
 // The datastore's own container in each instance pod: CNPG names Postgres's
 // "postgres"; the operator's Valkey StatefulSet names it "valkey" beside its
 // "metrics" exporter sidecar.
@@ -209,9 +223,10 @@ type DatastoreMetricQuery struct {
 	// CPUAggregation is Render's cpu interval aggregation (MetricQuery.
 	// CPUAggregation) on Render's own App-metric paths for a datastore id.
 	CPUAggregation string
-	// Percentage reports cpu/memory (including Key Value's kv_memory) as 0..100
-	// of each instance's own trustworthy limit from DatastoreResource over the
-	// same window (w34/m589).
+	// Percentage reports cpu/memory (including Key Value's kv_memory and the
+	// memory_rss/memory_cache split, w6/m871) as 0..100 of each instance's own
+	// trustworthy limit from DatastoreResource over the same window
+	// (w34/m589).
 	Percentage bool
 }
 
@@ -221,7 +236,7 @@ func datastoreLimitMetric(metric string) (string, bool) {
 	switch metric {
 	case MetricCPU:
 		return MetricCPULimit, true
-	case MetricMemory, MetricKVMemory:
+	case MetricMemory, MetricKVMemory, MetricMemoryRSS, MetricMemoryCache:
 		return MetricMemoryLimit, true
 	default:
 		return "", false
@@ -235,6 +250,7 @@ func isDatastoreMetric(metric string) bool {
 		MetricNetworkActivity, MetricTransactionVolume, MetricDiskActivity, MetricDiskOperations,
 		MetricLockDelayedQueries,
 		MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit,
+		MetricMemoryRSS, MetricMemoryCache,
 		MetricBandwidth:
 		return true
 	default:
@@ -254,9 +270,11 @@ func (q DatastoreMetricQuery) normalized(now time.Time) DatastoreMetricQuery {
 }
 
 // pvcPattern anchors a regex matching every PVC ordinal a resource's workload
-// can own: CNPG names a Database's PVCs "<name>-<n>" (per-instance, HA-ready);
-// the KeyValue StatefulSet's volumeClaimTemplate is named "data", so its PVCs
-// are "data-<name>-<n>" (single instance today, per lego/types/tiers).
+// can own: CNPG names a cluster's PVCs "<cluster>-<n>" (per-instance, HA-ready),
+// so a Postgres's resource here is one CNPG cluster, its own or one read
+// replica's (postgresTarget); the KeyValue StatefulSet's volumeClaimTemplate is
+// named "data", so its PVCs are "data-<name>-<n>" (single instance today, per
+// lego/types/tiers).
 //
 // A service's disk is the odd one out and has no ordinal: a service has at most
 // one disk and cannot scale past one instance while it holds one (ADR082 D2),
@@ -275,18 +293,15 @@ func pvcPattern(kind, resource string) string {
 	case DatastoreService:
 		return `^` + regexp.QuoteMeta(appv1alpha1.DiskPVCName(resource)) + `$`
 	default:
-		return `^` + appv1alpha1.DatabaseClustersPattern(resource) + `-\d+$`
+		return `^` + name + `-\d+$`
 	}
 }
 
 // instancePods is a regexp for a datastore's numbered instance Pods,
-// "<cluster>-<n>": those of every CNPG cluster of a Postgres, its primary's
-// and each read replica's own (w6/m467), or a Key Value's StatefulSet's.
-func instancePods(kind, resource string) string {
-	if kind == DatastoreDatabase {
-		return appv1alpha1.DatabaseClustersPattern(resource) + `-[0-9]+`
-	}
-	return egressquery.RegexEscape(resource) + `-[0-9]+`
+// "<name>-<n>": one CNPG cluster's (a Postgres's own primary and HA standby, or
+// one read replica's, w6/m871) or a Key Value's StatefulSet's.
+func instancePods(name string) string {
+	return egressquery.RegexEscape(name) + `-[0-9]+`
 }
 
 // bytesPerGiB converts a logical StorageGB — which the operator provisions as a
@@ -420,11 +435,11 @@ func (s *Service) authorizeDatastoreResource(ctx context.Context, kind, resource
 func (s *Service) authorizeDatastoreResourceRegion(ctx context.Context, kind, resource string) (string, bool, error) {
 	switch kind {
 	case DatastoreDatabase:
-		db, err := s.AuthorizeDatabaseAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
+		db, err := s.AuthorizeDatabaseAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, postgresName(resource))
 		if err != nil {
 			return "", false, err
 		}
-		if err := core.NotFoundIfDeleting(db); err != nil {
+		if _, err := postgresTargetOf(db, resource); err != nil {
 			return "", false, err
 		}
 		return resourcemeta.ResourceRegion(db), true, nil
@@ -471,7 +486,9 @@ func (s *Service) DatastoreMetrics(ctx context.Context, q DatastoreMetricQuery) 
 // check and cap, as metricsInWindow is Metrics'. Its authorization names
 // AuditVerbDatastoreMetrics, whichever path reached it.
 func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetricQuery) ([]MetricSeries, error) {
-	var hasReplication bool
+	// pg is a Postgres read's target: the Postgres or one of its read
+	// replicas (w6/m871). Zero for every other kind.
+	var pg postgresTarget
 	// Prometheus series are namespace-labeled, so every request below must carry
 	// the datastore's OWN namespace (ADR043 D8). Querying the shared one for a
 	// migrated datastore returns an empty series rather than an error — the same
@@ -506,19 +523,20 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 	var notBefore time.Time
 	switch q.Kind {
 	case DatastoreDatabase:
-		db, err := s.AuthorizeDatabaseAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, q.Resource)
+		db, err := s.AuthorizeDatabaseAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, postgresName(q.Resource))
 		if err != nil {
 			return nil, err
 		}
-		if err := core.NotFoundIfDeleting(db); err != nil {
+		if pg, err = postgresTargetOf(db, q.Resource); err != nil {
 			return nil, err
 		}
 		namespace = db.Namespace
-		resource = db.Name
-		resourceID = db.Name
+		// One CNPG cluster: the Postgres's own, or the read replica's its id
+		// names (w6/m871).
+		resource = pg.cluster
+		resourceID = pg.id
 		workspaceID = db.Labels[core.LabelTenant]
 		container = postgresContainer
-		hasReplication = db.Status.HighAvailabilityEnabled || len(db.Spec.ReadReplicas) > 0
 		logicalDiskGB = tiers.Postgres.EffectiveStorageGB(db.Spec.Plan, db.Spec.StorageGB, db.Status.AllocatedStorageGB)
 		if q.Metric == MetricKVMemory || q.Metric == MetricKVConnections {
 			return nil, fmt.Errorf("%w: metric %q is key-value-only, not valid for a database resource", core.ErrBadRequest, q.Metric)
@@ -658,20 +676,20 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 			Namespace: namespace, Cluster: resource, Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
 	case MetricReplicationLag:
-		// Gated on HA or configured read replicas (w34/011): a lone non-HA
-		// primary has no standby or read replica, so return empty (nil) rather
-		// than querying Prometheus. When HA or read replicas exist, the source
-		// filters to cnpg_pg_replication_in_recovery == 1 so the primary pod's
-		// own 0 is never emitted alongside standby/replica lag.
-		if !hasReplication {
+		// Read replicas only, as Render's chart (w6/m871): a Postgres without
+		// one answers empty (nil) rather than querying Prometheus, and the HA
+		// standby, which shares the primary's cluster, has no line.
+		replicas := pg.lagReplicas()
+		if len(replicas) == 0 {
 			return nil, nil
 		}
 		if s.ReplicationLag == nil {
 			return nil, core.ErrMetricsUnavailable
 		}
 		series, err = s.ReplicationLag(ctx, ReplicationLagRequest{
-			Namespace: namespace, Cluster: resource, Start: q.Start, End: q.End, Resolution: q.Resolution,
+			Namespace: namespace, Clusters: slices.Sorted(maps.Keys(replicas)), Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
+		labelReplicas(series, replicas)
 	case MetricKVMemory, MetricKVConnections:
 		if s.KeyValueStats == nil {
 			return nil, core.ErrMetricsUnavailable
@@ -702,6 +720,9 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		// The egress its public proxy served, read from the counter billing
 		// meters (egressquery.Datastore), on the request source's bandwidth
 		// read, so the chart and the bill agree (w6/m868).
+		if pg.replica != "" {
+			return nil, errReplicaBandwidth(pg.db.Name)
+		}
 		if s.RequestMetrics == nil {
 			return nil, core.ErrMetricsUnavailable
 		}
@@ -721,7 +742,7 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		series, err = s.LockWaits(ctx, LockWaitsRequest{
 			Namespace: namespace, Database: resource, Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
-	case MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit:
+	case MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit, MetricMemoryRSS, MetricMemoryCache:
 		if kvInMemory && q.Metric == MetricMemoryLimit {
 			series = logicalMemoryLimitSeries(resource, kvInMemoryLimitBytes, s.Now())
 		} else {
@@ -757,6 +778,98 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 	setLabelOnEach(series, LabelResource, resourceID)
 	projectInstanceLabels(resourceID, series)
 	return series, nil
+}
+
+// postgresTarget is what a metrics read of a Postgres's id, or of one of its
+// read replicas' ids (core.ReadReplicaID), measures (w6/m871). Each read
+// replica is its own one-instance CNPG cluster (w6/m467), and Render gives
+// each its own metrics, so a Postgres's read measures its own cluster (the
+// primary and the HA standby) and a replica's read measures the replica's.
+type postgresTarget struct {
+	db *appv1alpha1.Database
+	// id is the public id the series carry: the Postgres's or the replica's.
+	id string
+	// cluster is the CNPG cluster measured, the Pods' and volumes' prefix.
+	cluster string
+	// replica is the read replica's name; "" on the Postgres's own read.
+	replica string
+}
+
+// lagReplicas are the read replicas whose lag a read of t charts, by their
+// CNPG clusters: each of the Postgres's on its own read, the replica itself
+// on a replica's. Nil for a Postgres without one, and for any other kind.
+func (t postgresTarget) lagReplicas() map[string]string {
+	if t.replica != "" {
+		return map[string]string{t.cluster: t.replica}
+	}
+	if t.db == nil || len(t.db.Spec.ReadReplicas) == 0 {
+		return nil
+	}
+	replicas := make(map[string]string, len(t.db.Spec.ReadReplicas))
+	for _, r := range t.db.Spec.ReadReplicas {
+		replicas[appv1alpha1.ReadReplicaClusterName(t.db.Name, r.Name)] = r.Name
+	}
+	return replicas
+}
+
+// postgresName is the Postgres a metrics read of resource authorizes: the
+// one resource names, or whose read replica's id it is. A Postgres owns its
+// replicas, so reading one is reading the Postgres (w6/m871).
+func postgresName(resource string) string {
+	if primary, _, isReplica := core.SplitReadReplicaID(resource); isReplica {
+		return primary
+	}
+	return resource
+}
+
+// postgresTargetOf is what a read of resource measures on db, the
+// Postgres its caller authorized under postgresName(resource). A deleting
+// Postgres, and a replica it does not have, are absent.
+func postgresTargetOf(db *appv1alpha1.Database, resource string) (postgresTarget, error) {
+	if err := core.NotFoundIfDeleting(db); err != nil {
+		return postgresTarget{}, err
+	}
+	_, replica, isReplica := core.SplitReadReplicaID(resource)
+	if !isReplica {
+		return postgresTarget{db: db, id: db.Name, cluster: db.Name}, nil
+	}
+	if !slices.ContainsFunc(db.Spec.ReadReplicas, func(r appv1alpha1.DatabaseReadReplica) bool { return r.Name == replica }) {
+		return postgresTarget{}, core.ErrNotFound
+	}
+	return postgresTarget{
+		db:      db,
+		id:      core.ReadReplicaID(db.Name, replica),
+		cluster: appv1alpha1.ReadReplicaClusterName(db.Name, replica),
+		replica: replica,
+	}, nil
+}
+
+// isDatastoreResource is core.IsDatastoreResource for a metrics read, which
+// also reads a Postgres's read replicas by their ids (w6/m871).
+func isDatastoreResource(resource string) bool {
+	_, _, isReplica := core.SplitReadReplicaID(resource)
+	return isReplica || core.IsDatastoreResource(resource)
+}
+
+// errReplicaBandwidth refuses a read replica's bandwidth by name: its public
+// proxy counts a replica's egress with its Postgres's, which is what the
+// bill reads (egressquery.Datastore).
+func errReplicaBandwidth(primary string) error {
+	return fmt.Errorf("%w: a read replica's bandwidth is counted with its Postgres's; read resource=%s", core.ErrBadRequest, primary)
+}
+
+// labelReplicas names each replication-lag series by its read replica
+// (LabelReplica), keyed by the replica's CNPG cluster: an instance Pod is
+// "<cluster>-<n>" (w6/m871).
+func labelReplicas(series []MetricSeries, clusters map[string]string) {
+	for i := range series {
+		pod := series[i].Labels["instance"]
+		if cut := strings.LastIndexByte(pod, '-'); cut > 0 {
+			if name, ok := clusters[pod[:cut]]; ok {
+				series[i].SetLabel(LabelReplica, name)
+			}
+		}
+	}
 }
 
 // egressKindOf is the egress meter's resource kind for a datastore kind

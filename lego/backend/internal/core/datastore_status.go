@@ -19,6 +19,7 @@ package core
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -136,4 +137,26 @@ func PublicCertificateState(conditions []metav1.Condition, trusted bool) (state,
 func IsDatastoreResource(resource string) bool {
 	kind, _ := ids.KindOf(resource)
 	return kind == ids.Postgres || kind == ids.KeyValue
+}
+
+// readReplicaIDInfix joins a Postgres's id and a replica's name into the
+// replica's id.
+const readReplicaIDInfix = "-ro-"
+
+// ReadReplicaID is the stable public id of the read replica name of the
+// Postgres primaryID, "<primary>-ro-<name>" (w5/066): derived, not a
+// separately minted dpg- id.
+func ReadReplicaID(primaryID, name string) string {
+	return primaryID + readReplicaIDInfix + name
+}
+
+// SplitReadReplicaID is ReadReplicaID's inverse for a Postgres's dpg- id: ok
+// is false for any id that is not "<dpg- id>-ro-<name>". A dpg- id holds no
+// "-ro-" of its own, so the first one ends it (w6/m871).
+func SplitReadReplicaID(id string) (primaryID, name string, ok bool) {
+	primaryID, name, found := strings.Cut(id, readReplicaIDInfix)
+	if kind, _ := ids.KindOf(primaryID); !found || kind != ids.Postgres || name == "" {
+		return "", "", false
+	}
+	return primaryID, name, true
 }

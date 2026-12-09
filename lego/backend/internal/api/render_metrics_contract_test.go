@@ -286,12 +286,12 @@ func TestRenderMetricsDatastoreMultiResourceAndInstanceConformance(t *testing.T)
 	)
 	dbA := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: pgA, Namespace: "tea-cli", Labels: map[string]string{core.LabelTenant: "tea-cli"}},
-		Spec:       appv1alpha1.DatabaseSpec{Plan: "basic-1gb"},
+		Spec:       appv1alpha1.DatabaseSpec{Plan: "basic-1gb", ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}}},
 		Status:     appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady, HighAvailabilityEnabled: true},
 	}
 	dbB := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: pgB, Namespace: "tea-cli", Labels: map[string]string{core.LabelTenant: "tea-cli"}},
-		Spec:       appv1alpha1.DatabaseSpec{Plan: "basic-256mb"},
+		Spec:       appv1alpha1.DatabaseSpec{Plan: "basic-256mb", ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}}},
 		Status:     appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady, HighAvailabilityEnabled: true},
 	}
 	kv := &appv1alpha1.KeyValue{
@@ -323,7 +323,7 @@ func TestRenderMetricsDatastoreMultiResourceAndInstanceConformance(t *testing.T)
 			return []metrics.MetricSeries{{Labels: map[string]string{"instance": req.Resource + "-0"}, Unit: unit, Points: []metrics.MetricPoint{{Timestamp: ts, Value: val}}}}, nil
 		},
 		ReplicationLag: func(_ context.Context, req metrics.ReplicationLagRequest) ([]metrics.MetricSeries, error) {
-			return []metrics.MetricSeries{{Labels: map[string]string{"instance": req.Cluster + "-2"}, Unit: "seconds", Points: []metrics.MetricPoint{{Timestamp: ts, Value: 0.3}}}}, nil
+			return []metrics.MetricSeries{{Labels: map[string]string{"instance": req.Clusters[0] + "-1"}, Unit: "seconds", Points: []metrics.MetricPoint{{Timestamp: ts, Value: 0.3}}}}, nil
 		},
 		DatastoreResource: func(_ context.Context, req metrics.DatastoreResourceRequest) ([]metrics.MetricSeries, error) {
 			switch req.Metric {

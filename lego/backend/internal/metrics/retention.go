@@ -102,10 +102,16 @@ type RetentionWindow struct {
 func (s *Service) MetricsRetention(ctx context.Context, resource string) (*RetentionWindow, error) {
 	var owner client.Object
 	var err error
-	switch kind, _ := ids.KindOf(resource); kind {
-	case ids.Postgres:
-		owner, err = s.AuthorizeDatabase(ctx, core.RelCanViewActivity, resource)
-	case ids.KeyValue:
+	_, _, isReplica := core.SplitReadReplicaID(resource)
+	switch kind, _ := ids.KindOf(resource); {
+	case kind == ids.Postgres || isReplica:
+		// A read replica's metrics keep its Postgres's window (w6/m871).
+		db, dbErr := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, postgresName(resource))
+		if dbErr == nil {
+			_, dbErr = postgresTargetOf(db, resource)
+		}
+		owner, err = db, dbErr
+	case kind == ids.KeyValue:
 		owner, err = s.AuthorizeKeyValue(ctx, core.RelCanViewActivity, resource)
 	default:
 		owner, err = s.AuthorizeApp(ctx, core.RelCanViewActivity, resource)

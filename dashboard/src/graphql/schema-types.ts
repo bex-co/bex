@@ -1904,6 +1904,7 @@ export type DatastoreMetricsQueryInput = {
   end?: InputMaybe<Scalars['String']['input']>;
   kind?: InputMaybe<Scalars['String']['input']>;
   name: Scalars['String']['input'];
+  percentage?: InputMaybe<Scalars['Boolean']['input']>;
   resolution?: InputMaybe<Scalars['Int']['input']>;
   resource: Scalars['String']['input'];
   start?: InputMaybe<Scalars['String']['input']>;

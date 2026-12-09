@@ -31,6 +31,13 @@ export const CHART_FRAME_STYLE = {
   maxHeight: CHART_MAX_HEIGHT,
 } as const;
 
+/**
+ * Below `lg` (or on a coarse pointer), a Metrics toolbar's segmented controls
+ * grow to 44px triggers.
+ */
+export const TOUCH_SEGMENTS_CLASS =
+  "max-lg:h-auto max-lg:[&_[role=tab]]:min-h-11 pointer-coarse:h-auto pointer-coarse:[&_[role=tab]]:min-h-11";
+
 /** The size a chart's SVG box draws in. */
 export interface ChartBox {
   width: number;

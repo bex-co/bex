@@ -130,7 +130,7 @@ func (s *Service) trafficSourceSeries(ctx context.Context, q MetricQuery, res st
 		return out
 	}
 	out := []QuantileSeries{}
-	if core.IsDatastoreResource(res) {
+	if isDatastoreResource(res) {
 		series, err := s.datastoreAppMetric(ctx, q, res)
 		if err != nil {
 			return nil, err
@@ -202,7 +202,7 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 	out := []bandwidthSourceSeries{}
 	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
 	for _, res := range resolved.IDs {
-		if core.IsDatastoreResource(res) {
+		if isDatastoreResource(res) {
 			// A datastore's egress is one source, nat, so its total and its
 			// nat series are the same read (w6/m868).
 			series, err := s.datastoreAppMetricInWindow(ctx, read, res)

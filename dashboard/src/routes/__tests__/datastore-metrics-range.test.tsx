@@ -32,32 +32,48 @@ const CUSTOM = {
 };
 
 vi.mock("@/features/metrics/components/datastore-metrics-panel", async () => {
-  const { RANGE_PRESETS, makeCustomRange } =
-    await import("@/features/metrics/lib/range");
+  const { RANGE_PRESETS, makeCustomRange } = await import(
+    "@/features/metrics/lib/range"
+  );
   return {
     DatastoreMetricsPanel: ({
       kind,
       range,
       onRangeChange,
       connectionLimit,
-      hasReadReplicas,
+      readReplicas,
+      replica,
+      onReplicaChange,
+      percentage,
+      onPercentageChange,
       inMemory,
     }: {
       kind: string;
       range?: RangeSelection;
       onRangeChange?: (range: RangeSelection) => void;
       connectionLimit?: number;
-      hasReadReplicas?: boolean;
+      readReplicas?: { id: string; name: string }[];
+      replica?: string;
+      onReplicaChange?: (replica: string | undefined) => void;
+      percentage?: boolean;
+      onPercentageChange?: (percentage: boolean) => void;
       inMemory?: boolean;
     }) => (
       <div>
         <p data-testid="metrics-connection-limit">
           {connectionLimit ?? "none"}
         </p>
-        <p data-testid="metrics-has-read-replicas">
-          {String(Boolean(hasReadReplicas))}
+        <p data-testid="metrics-read-replicas">
+          {(readReplicas ?? []).map((r) => `${r.name}=${r.id}`).join(",") ||
+            "none"}
         </p>
+        <p data-testid="metrics-replica">{replica ?? "postgres"}</p>
+        <p data-testid="metrics-percentage">{String(percentage)}</p>
         <p data-testid="metrics-in-memory">{String(Boolean(inMemory))}</p>
+        <button onClick={() => onPercentageChange?.(false)}>pick total</button>
+        <button onClick={() => onReplicaChange?.("reader-a")}>
+          pick reader-a
+        </button>
         <p data-testid="metrics-range">
           {kind}:
           {range == null
@@ -103,7 +119,7 @@ const mockDatabase: {
   plan: string;
   suspended: boolean;
   highAvailabilityEnabled: boolean;
-  readReplicas?: { name: string }[];
+  readReplicas?: { id?: string; name: string }[];
 } = {
   id: "dpg-main",
   name: "primary-db",
@@ -382,23 +398,73 @@ it("hands the Postgres metrics panel its plan's connection limit", async () => {
   ).toHaveTextContent(/^100$/);
 });
 
-// w34/011: the Postgres Metrics page forwards readReplicas presence so non-HA
-// databases with read replicas query and render Replication Lag.
-it("forwards hasReadReplicas to the Postgres metrics panel", async () => {
+// w6/m871: the Postgres Metrics page hands the panel each read replica by
+// its id and name, so it charts their lag and reads one replica's metrics.
+it("forwards the read replicas to the Postgres metrics panel", async () => {
   mockDatabase.readReplicas = [];
   await renderAt(MOUNTS[1], MOUNTS[1].base);
-  expect(
-    await screen.findByTestId("metrics-has-read-replicas"),
-  ).toHaveTextContent("false");
+  expect(await screen.findByTestId("metrics-read-replicas")).toHaveTextContent(
+    "none",
+  );
 
   cleanup();
-  mockDatabase.readReplicas = [{ name: "reader-a" }];
+  mockDatabase.readReplicas = [
+    { id: "dpg-main-ro-reader-a", name: "reader-a" },
+  ];
   await renderAt(MOUNTS[1], MOUNTS[1].base);
-  expect(
-    await screen.findByTestId("metrics-has-read-replicas"),
-  ).toHaveTextContent("true");
+  expect(await screen.findByTestId("metrics-read-replicas")).toHaveTextContent(
+    "reader-a=dpg-main-ro-reader-a",
+  );
   mockDatabase.readReplicas = [];
 });
+
+// w6/m871: the unit (`u`, service Metrics' key) and the read replica shown
+// (`replica`) live in the URL beside the range, so a reload and a copied link
+// keep them, and each write keeps the others.
+it.each([MOUNTS[0], MOUNTS[1]])(
+  "$name keeps Percentage/Total and the replica in the URL",
+  async (mount) => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const router = await renderAt(mount, join(mount, "range=4h"));
+    expect(await screen.findByTestId("metrics-percentage")).toHaveTextContent(
+      "true",
+    );
+
+    await user.click(screen.getByRole("button", { name: "pick total" }));
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({
+        range: "4h",
+        u: "total",
+      }),
+    );
+    expect(screen.getByTestId("metrics-percentage")).toHaveTextContent("false");
+    if (mount.kind === "database") {
+      await user.click(screen.getByRole("button", { name: "pick reader-a" }));
+      await waitFor(() =>
+        expect(router.state.location.search).toEqual({
+          range: "4h",
+          u: "total",
+          replica: "reader-a",
+        }),
+      );
+    }
+
+    const href = router.state.location.href;
+    cleanup();
+    await renderAt(mount, href);
+    expect(await screen.findByTestId("metrics-percentage")).toHaveTextContent(
+      "false",
+    );
+    expect(screen.getByTestId("metrics-range")).toHaveTextContent(
+      `${mount.kind}:4h`,
+    );
+    if (mount.kind === "database") {
+      expect(screen.getByTestId("metrics-replica")).toHaveTextContent(
+        "reader-a",
+      );
+    }
+  },
+);
 
 // w5/m855: the Key Value Metrics page forwards inMemory so an in-memory Free
 // store skips disk reads and renders Render's upgrade footer to /plan.

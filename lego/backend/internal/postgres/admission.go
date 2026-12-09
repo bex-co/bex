@@ -134,7 +134,7 @@ func paidFeatureRemedy(feature string, had, planChanged bool) string {
 // readReplicaNameMaxLength keeps a replica's external SNI label,
 // <database id>-ro-<name> (the operator's databaseServerAltDNSNames), within
 // one DNS label. Every database id has the same length, so the bound is fixed.
-var readReplicaNameMaxLength = validation.DNS1123LabelMaxLength - len(ReadReplicaID(id.Derive(id.Postgres), ""))
+var readReplicaNameMaxLength = validation.DNS1123LabelMaxLength - len(core.ReadReplicaID(id.Derive(id.Postgres), ""))
 
 // checkReadReplicaNames refuses a replica set the operator cannot address: an
 // empty or repeated name, or a new name that cannot form the replica's

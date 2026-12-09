@@ -483,16 +483,45 @@ const ruMetrics: Record<string, TranslationEntry> = {
     description:
       "Legend entry of a two-series chart when the datastore has several instances: the instance id, then Read or Write",
   },
+  "metrics.seriesInstanceLine": {
+    message: "{instance} · {line}",
+    description:
+      "Tooltip name of a datastore Memory line when it has several instances: the instance id, then the line's name such as Working set (w6/m871)",
+  },
+  "metrics.memoryWorkingSet": {
+    message: "Рабочий набор",
+    description:
+      "Datastore Memory chart: Render's name for the working-set line (w6/m871)",
+  },
+  "metrics.memoryRss": {
+    message: "Резидентная память (RSS)",
+    description:
+      "Datastore Memory chart: Render's name for the resident-set line (w6/m871)",
+  },
+  "metrics.memoryPageCache": {
+    message: "Страничный кэш",
+    description:
+      "Datastore Memory chart: Render's name for the page-cache line (w6/m871)",
+  },
+  "metrics.replicaSelectLabel": {
+    message: "Основная база или реплика чтения",
+    description:
+      "Datastore Metrics toolbar: accessible label of the select choosing the Postgres or one of its read replicas (w6/m871)",
+  },
+  "metrics.replicaPrimary": {
+    message: "Основная база",
+    description:
+      "Datastore Metrics toolbar: the select's option reading the Postgres itself, not a read replica (w6/m871)",
+  },
+  "metrics.replicaOption": {
+    message: "Реплика чтения {name}",
+    description:
+      "Datastore Metrics toolbar: the select's option reading one read replica's metrics; name is the replica's name (w6/m871)",
+  },
   "metrics.lockDelayedStoreUnavailable": {
     message: "Запросы, задержанные блокировками, требуют хранилища логов",
     description:
       "Shown instead of the Lock-Delayed Queries chart on a deployment with no durable log store (503): the count comes from Postgres log lines",
-  },
-  "metrics.replicationLagPendingHA": {
-    message:
-      "Н/д — нет реплики (включите высокую доступность или добавьте реплику чтения, чтобы видеть задержку репликации)",
-    description:
-      "Shown instead of a chart for replication lag when Postgres has neither HA nor read replicas (w1/m22, w34/011)",
   },
   "metrics.datastoreMetricsTitle": {
     message: "Метрики",

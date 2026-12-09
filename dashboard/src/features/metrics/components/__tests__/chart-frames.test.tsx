@@ -48,7 +48,7 @@ describe("chart frames share the populated chart's ratio", () => {
 });
 
 describe("Key Value metrics preview", () => {
-  it("previews the real panel: description, section headings, its range slot, five ratio plots, no duplicate CardTitle or extra controls, then Network Metrics", () => {
+  it("previews the real panel: description, section headings, its range and unit slots, five ratio plots, no duplicate CardTitle or extra controls, then Network Metrics", () => {
     const { container } = render(<DatastoreMetricsSkeleton kind="keyvalue" />);
     // The panel has no title of its own; the Network Metrics card under it
     // has Render's (w6/m868).
@@ -77,16 +77,17 @@ describe("Key Value metrics preview", () => {
     ).filter((el) => el.style.aspectRatio === RATIO);
     // Five panel plots and Outbound Bandwidth's.
     expect(plots).toHaveLength(6);
-    // The range picker (w7/072) is the panel's one control.
+    // The range picker (w7/072) and the Percentage/Total switch (w6/m871)
+    // are the panel's controls.
     expect(
       container.querySelectorAll("[data-skeleton-region=metrics-range] > *"),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     expect(container.querySelector(".h-9")).toBeNull(); // no phantom filter controls
   });
 });
 
 describe("Postgres metrics preview", () => {
-  it("previews the real panel's ten sections in order, then Network Metrics' Outbound Bandwidth", () => {
+  it("previews the real panel's nine sections in order, without a read replica's Replication Lag, then Network Metrics' Outbound Bandwidth", () => {
     const { container } = render(<DatastoreMetricsSkeleton kind="database" />);
     const headings = Array.from(
       container.querySelectorAll("div.text-sm.font-medium"),
@@ -100,7 +101,6 @@ describe("Postgres metrics preview", () => {
       "Active Connections",
       "Network Activity",
       "Transaction Volume",
-      "Replication Lag",
       "Lock-Delayed Queries",
       "Outbound Bandwidth",
     ]);

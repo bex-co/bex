@@ -90,7 +90,7 @@ func TestNewPrometheusInstanceFilterValuesSource(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		match := gotQuery.Get("match[]")
-		if !strings.Contains(match, `container="postgres"`) || !strings.Contains(match, instancePods(DatastoreDatabase, "dpg-abc")) {
+		if !strings.Contains(match, `container="postgres"`) || !strings.Contains(match, instancePods("dpg-abc")) {
 			t.Errorf("postgres match[] = %q, want postgres container and instancePods pattern", match)
 		}
 	})
@@ -102,7 +102,7 @@ func TestNewPrometheusInstanceFilterValuesSource(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		match := gotQuery.Get("match[]")
-		if !strings.Contains(match, `container="valkey"`) || !strings.Contains(match, instancePods(DatastoreKeyValue, "red-abc")) {
+		if !strings.Contains(match, `container="valkey"`) || !strings.Contains(match, instancePods("red-abc")) {
 			t.Errorf("keyvalue match[] = %q, want valkey container and instancePods pattern", match)
 		}
 	})
@@ -275,7 +275,9 @@ func TestApplicationFilterDiscoveryHistoricalPodsStaticAndDatastores(t *testing.
 		t.Errorf("static site queried Prometheus instances: %+v", promCalls)
 	}
 
-	// 3. Datastores (Postgres primary + standby + read-replica, excluding initdb job; Key Value) work across multi-resource queries.
+	// 3. Datastores (Postgres primary + standby, excluding the initdb job and
+	// the read replica, which has its own id since w6/m871; Key Value) work
+	// across multi-resource queries.
 	rec = serveREST(svc, "/v1/metrics/filters/application?resource="+pgID+"&resource="+kvID)
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
 		t.Fatalf("datastore filters/application = %d %s", rec.Code, rec.Body)
@@ -283,12 +285,23 @@ func TestApplicationFilterDiscoveryHistoricalPodsStaticAndDatastores(t *testing.
 	wantDS := []string{
 		ids.ServiceInstanceID(pgID, pgID+"-1"),
 		ids.ServiceInstanceID(pgID, pgID+"-2"),
-		ids.ServiceInstanceID(pgID, appv1alpha1.ReadReplicaClusterName(pgID, "ro")+"-1"),
 		ids.ServiceInstanceID(kvID, kvID+"-0"),
 	}
 	slices.Sort(wantDS)
 	if len(got) != 1 || !slices.Equal(got[0].Values, wantDS) {
 		t.Fatalf("datastore instances = %+v, want %v", got, wantDS)
+	}
+
+	// 3b. The read replica's id lists the replica's own instance, named
+	// from its id (w6/m871).
+	replicaID := core.ReadReplicaID(pgID, "ro")
+	rec = serveREST(svc, "/v1/metrics/filters/application?resource="+replicaID)
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
+		t.Fatalf("replica filters/application = %d %s", rec.Code, rec.Body)
+	}
+	wantReplica := []string{ids.ServiceInstanceID(replicaID, appv1alpha1.ReadReplicaClusterName(pgID, "ro")+"-1")}
+	if len(got) != 1 || !slices.Equal(got[0].Values, wantReplica) {
+		t.Fatalf("replica instances = %+v, want %v", got, wantReplica)
 	}
 
 	// 4. Datastores on /filters/http are refused with 400 (after authorization).

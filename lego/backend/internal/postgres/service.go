@@ -274,17 +274,12 @@ type PostgresView struct {
 // ReadReplicaView is one named read replica as returned in the Render-shaped
 // postgres object. Render's readReplica schema requires id + name; connectionInfo
 // is a bex extension (hosts without passwords — use PostgresConnectionInfo for
-// credentials). Id is a stable derived identifier `<primary>-ro-<name>` (w5/066),
-// not a separately minted dpg- resource.
+// credentials). Id is core.ReadReplicaID, `<primary>-ro-<name>` (w5/066), not a
+// separately minted dpg- resource.
 type ReadReplicaView struct {
 	ID             string                     `json:"id"`
 	Name           string                     `json:"name"`
 	ConnectionInfo *ReadReplicaConnectionInfo `json:"connectionInfo,omitempty"`
-}
-
-// ReadReplicaID is the stable public id for a named replica of primaryID.
-func ReadReplicaID(primaryID, name string) string {
-	return primaryID + "-ro-" + name
 }
 
 // ReadReplicaConnectionInfo holds the internal (and optionally external)
@@ -2138,7 +2133,7 @@ func readReplicaViews(d *appv1alpha1.Database) []ReadReplicaView {
 	}
 	out := make([]ReadReplicaView, 0, len(d.Spec.ReadReplicas))
 	for _, r := range d.Spec.ReadReplicas {
-		rv := ReadReplicaView{ID: ReadReplicaID(d.Name, r.Name), Name: r.Name}
+		rv := ReadReplicaView{ID: core.ReadReplicaID(d.Name, r.Name), Name: r.Name}
 		if rs, ok := hosts[r.Name]; ok {
 			var external, internalPool, externalPool string
 			if d.Spec.Public {

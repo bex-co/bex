@@ -53,6 +53,12 @@ const NO_RANGE = {
 };
 // A datastore Metrics page's keys: the range, and Render's `t` as a tombstone (w3/m707).
 const NO_METRICS_RANGE = { ...NO_RANGE, t: undefined };
+// ...and its Percentage/Total unit and a Postgres's read replica (w6/m871).
+const NO_DATASTORE_METRICS_SEARCH = {
+  ...NO_METRICS_RANGE,
+  u: undefined,
+  replica: undefined,
+};
 // A service/static Metrics page's keys: range + Render's short filter keys (w3/161).
 const NO_SERVICE_METRICS_SEARCH = {
   ...NO_METRICS_RANGE,
@@ -175,8 +181,14 @@ describe.each([
   [
     "/keyvalue/$keyValueId/metrics",
     KeyValueMetricsRoute,
-    { range: "4h", rangeStart: "x", text: "boom" },
-    { ...NO_METRICS_RANGE, range: "4h" },
+    { range: "4h", rangeStart: "x", text: "boom", u: "percent" },
+    { ...NO_DATASTORE_METRICS_SEARCH, range: "4h" },
+  ],
+  [
+    "/keyvalue/$keyValueId/metrics",
+    KeyValueMetricsRoute,
+    { u: "TOTAL" },
+    { ...NO_DATASTORE_METRICS_SEARCH, u: "total" },
   ],
   // A Postgres database's bare URL owns only the old ?tab=logs, which it
   // sends to the Logs page (w3/m641); the Logs and Metrics pages own their
@@ -196,8 +208,14 @@ describe.each([
   [
     "/databases/$databaseId/metrics",
     DatabaseMetricsRoute,
-    { range: "4h", rangeStart: "x", text: "boom" },
-    { ...NO_METRICS_RANGE, range: "4h" },
+    { range: "4h", rangeStart: "x", text: "boom", replica: "" },
+    { ...NO_DATASTORE_METRICS_SEARCH, range: "4h" },
+  ],
+  [
+    "/databases/$databaseId/metrics",
+    DatabaseMetricsRoute,
+    { u: "total", replica: "reader-a" },
+    { ...NO_DATASTORE_METRICS_SEARCH, u: "total", replica: "reader-a" },
   ],
   // Render's `/d/<id>/recovery/new/database` lands with `?restore=true` (w3/148).
   [

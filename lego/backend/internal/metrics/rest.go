@@ -60,6 +60,10 @@ var datastoreMetricPaths = map[string]string{
 	"replication-lag": MetricReplicationLag,
 	"kv-memory":       MetricKVMemory,      // key-value only
 	"kv-connections":  MetricKVConnections, // key-value only
+	// The Memory chart's resident set and page cache beside memory's
+	// working set (w6/m871), for a Postgres or Key Value.
+	"memory-rss":   MetricMemoryRSS,
+	"memory-cache": MetricMemoryCache,
 	// Render's database-activity and disk graphs (w7/m430). Render publishes
 	// no REST path for them, so these are bex extensions named after the
 	// graphs.
@@ -429,7 +433,7 @@ func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric str
 	skipUnreadable := resolved.Scoped && len(scopeReq.Resources) == 0
 	var all []MetricSeries
 	for _, res := range resolved.IDs {
-		if core.IsDatastoreResource(res) {
+		if isDatastoreResource(res) {
 			series, err := s.datastoreAppMetric(r.Context(), q, res)
 			if err != nil {
 				if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
@@ -593,6 +597,7 @@ func parseDatastoreMetricParams(r *http.Request) (savedsearch.ScopeRequest, Data
 	return metricScopeFromQuery(v), DatastoreMetricQuery{
 		Kind:  v.Get("kind"),
 		Start: start, End: end, Resolution: resolution,
+		Percentage: v.Get("percentage") == "true",
 	}, nil
 }
 

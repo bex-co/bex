@@ -24,6 +24,7 @@ import {
 import type { ChartInstanceActions } from "@/features/metrics/components/chart-instance-menu";
 import { MetricSection } from "@/features/metrics/components/metric-section";
 import {
+  TOUCH_SEGMENTS_CLASS,
   seriesColor,
   seriesHue,
 } from "@/features/metrics/components/chart-layout";
@@ -102,11 +103,9 @@ interface ApplicationMetricsCardProps {
  * one max presented as universal.
  */
 
-// Below `lg` (or on a coarse pointer), segmented controls grow to 44px
-// triggers, and small inline text links take a 44px hit area around their
-// drawn text.
-const TOUCH_SEGMENTS_CLASS =
-  "max-lg:h-auto max-lg:[&_[role=tab]]:min-h-11 pointer-coarse:h-auto pointer-coarse:[&_[role=tab]]:min-h-11";
+// Below `lg` (or on a coarse pointer), small inline text links take a 44px
+// hit area around their drawn text, as segmented controls grow to 44px
+// triggers (TOUCH_SEGMENTS_CLASS).
 const TOUCH_LINK_CLASS =
   "max-lg:relative max-lg:after:absolute max-lg:after:-inset-x-1 max-lg:after:-inset-y-3.5 max-lg:after:content-['']";
 

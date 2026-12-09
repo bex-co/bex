@@ -113,7 +113,7 @@ func TestDatabaseStorageUsedReadsEveryInstanceVolume(t *testing.T) {
 	if !strings.Contains(query, `namespace="tea-a"`) {
 		t.Errorf("query %q is not scoped to the database's namespace", query)
 	}
-	pattern := regexp.MustCompile(pvcPattern(DatastoreDatabase, "dpg-a"))
+	pattern := regexp.MustCompile(everyDatabaseVolume("dpg-a"))
 	for pvc, want := range map[string]bool{"dpg-a-1": true, "dpg-a-2": true, replica: true, "dpg-ab-1": false, "dpg-a-extra-1": false} {
 		if pattern.MatchString(pvc) != want {
 			t.Errorf("PVC %q matched = %v, want %v", pvc, !want, want)

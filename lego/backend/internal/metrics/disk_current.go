@@ -19,6 +19,8 @@ package metrics
 import (
 	"context"
 	"time"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // currentDiskWindow is how far back a current read looks for a volume's
@@ -67,7 +69,14 @@ func DatabaseStorageUsed(src DiskUsageSource) func(ctx context.Context, namespac
 		return CurrentDiskUsed(ctx, src, DiskUsageRequest{
 			Namespace:  namespace,
 			Resource:   database,
-			PVCPattern: pvcPattern(DatastoreDatabase, database),
+			PVCPattern: everyDatabaseVolume(database),
 		}, time.Now())
 	}
+}
+
+// everyDatabaseVolume matches every instance volume of a Postgres's CNPG
+// clusters, its read replicas' included, where a metrics read measures one
+// cluster's (pvcPattern, w6/m871).
+func everyDatabaseVolume(database string) string {
+	return `^` + appv1alpha1.DatabaseClustersPattern(database) + `-\d+$`
 }

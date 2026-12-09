@@ -4840,7 +4840,8 @@ const DATASTORE_METRIC_SECTIONS = {
     "metrics.connectionsTitle",
     "metrics.networkActivityTitle",
     "metrics.transactionVolumeTitle",
-    "metrics.replicationLagTitle",
+    // Replication Lag appears only with a read replica (w6/m871), which the
+    // preview cannot know of, so it previews the database without one.
     "metrics.lockDelayedQueriesTitle",
   ],
 } as const;
@@ -4848,9 +4849,9 @@ const DATASTORE_METRIC_SECTIONS = {
 /**
  * DatastoreMetricsPanel before its resource resolves (w4/m209): the panel's
  * real description and section headings (the parent layout renders the page's
- * h2, w3-routine/207), its range picker's slot (w7/072), and each plot at the
- * populated chart's responsive 600:180 ratio, so nothing moves when the panel
- * and then its series arrive.
+ * h2, w3-routine/207), its range picker's and Percentage/Total switch's slots
+ * (w7/072, w6/m871), and each plot at the populated chart's responsive
+ * 600:180 ratio, so nothing moves when the panel and then its series arrive.
  */
 export function DatastoreMetricsSkeleton({
   kind,
@@ -4889,6 +4890,7 @@ function DatastoreMetricsCardSkeleton({
           className="flex flex-wrap items-center gap-3"
         >
           <Skeleton className="h-8 w-40" />
+          <Skeleton className="h-8 w-44" />
         </Region>
         {DATASTORE_METRIC_SECTIONS[kind].map((titleKey) => (
           <div key={titleKey}>

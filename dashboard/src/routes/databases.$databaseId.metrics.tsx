@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ComponentProps } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   DatabaseMetricsSkeleton,
@@ -8,11 +8,14 @@ import { CardSkeleton } from "@/common/components/detail-skeletons";
 import { DeferredMount } from "@/common/components/deferred-mount";
 import {
   DEFAULT_RANGE_PRESET,
-  parseMetricsRangeSearch,
   rangeFromSearch,
   rangeToSearch,
-  type RangeSelection,
 } from "@/features/metrics/lib/range";
+import {
+  parseDatastoreMetricsSearch,
+  percentageFromSearch,
+  unitToParam,
+} from "@/features/metrics/lib/metrics-search";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import { databasePageHead } from "@/features/databases/lib/database-page-head";
 import { useDatabaseDetail } from "@/features/databases/lib/database-detail";
@@ -33,20 +36,26 @@ const InsightsPanel = lazy(() =>
  * A Postgres database's Metrics page, Render's `/d/<id>/metrics` (w3/m641):
  * the charts, then Insights, as Render keeps its table and index sizes,
  * processes and top queries below its charts. The range persists in the
- * shared `range`/`rangeStart`/`rangeEnd` URL keys (w6/065, w4/703), so a
- * picked window survives a reload and a copied link.
+ * shared `range`/`rangeStart`/`rangeEnd` URL keys (w6/065, w4/703), the
+ * Percentage/Total unit in `u` and the read replica shown in `replica`
+ * (w6/m871), so each survives a reload and a copied link.
  */
 export const Route = createFileRoute("/databases/$databaseId/metrics")({
   head: databasePageHead("databases.navMetrics"),
   component: RouteComponent,
   pendingComponent: DatabaseMetricsSkeleton,
-  validateSearch: parseMetricsRangeSearch,
+  validateSearch: parseDatastoreMetricsSearch,
 });
 
 function RouteComponent() {
   const { database } = useDatabaseDetail();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
+  // Functional form, deliberately: its return is committed verbatim, so
+  // rangeToSearch's explicit undefineds actually clear stale custom bounds
+  // (w7/m42), and every other key carries over.
+  const setSearch = (next: Partial<typeof search>) =>
+    void navigate({ search: (prev) => ({ ...prev, ...next }), replace: true });
   return (
     <>
       <section id="metrics" className="scroll-mt-6">
@@ -54,15 +63,11 @@ function RouteComponent() {
           <DatabaseMetrics
             database={database}
             range={rangeFromSearch(search, DEFAULT_RANGE_PRESET)}
-            onRangeChange={(range) =>
-              // Functional form, deliberately: its return is committed
-              // verbatim, so rangeToSearch's explicit undefineds actually
-              // clear stale custom bounds (w7/m42).
-              void navigate({
-                search: () => rangeToSearch(range),
-                replace: true,
-              })
-            }
+            onRangeChange={(range) => setSearch(rangeToSearch(range))}
+            percentage={percentageFromSearch(search.u)}
+            onPercentageChange={(p) => setSearch({ u: unitToParam(p) })}
+            replica={search.replica}
+            onReplicaChange={(replica) => setSearch({ replica })}
           />
         </Suspense>
       </section>
@@ -84,22 +89,25 @@ function RouteComponent() {
  */
 function DatabaseMetrics({
   database,
-  range,
-  onRangeChange,
-}: {
-  database: DatabaseDetailView;
-  range: RangeSelection;
-  onRangeChange: (range: RangeSelection) => void;
-}) {
+  ...panel
+}: { database: DatabaseDetailView } & Pick<
+  ComponentProps<typeof DatastoreMetricsPanel>,
+  | "range"
+  | "onRangeChange"
+  | "percentage"
+  | "onPercentageChange"
+  | "replica"
+  | "onReplicaChange"
+>) {
   const { instanceTypes } = useDatabaseInstanceTypes();
   return (
     <DatastoreMetricsPanel
       kind="database"
       resource={database.id}
-      range={range}
-      onRangeChange={onRangeChange}
-      highAvailabilityEnabled={database.highAvailabilityEnabled}
-      hasReadReplicas={(database.readReplicas?.length ?? 0) > 0}
+      {...panel}
+      readReplicas={database.readReplicas.flatMap((r) =>
+        r.id ? [{ id: r.id, name: r.name }] : [],
+      )}
       connectionLimit={
         instanceTypes.find((it) => it.id === database.plan)?.maxConnections
       }

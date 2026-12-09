@@ -447,14 +447,18 @@ func TestActivityQueriesOnPrometheus(t *testing.T) {
 		{q(DatastoreService, "web", MetricDiskActivity, minute), "10m", []string{`{direction="write",pod="web-6b7f9c-x2k4p"} 160`}},
 		// A 5-minute bucket is increase() over it: 20 samples.
 		{q(DatastoreService, "web", MetricDiskActivity, 5*minute), "10m", []string{`{direction="write",pod="web-6b7f9c-x2k4p"} 800`}},
+		// The Postgres's read measures its own cluster; its read replica's
+		// measures the replica's (w6/m871).
 		{q(DatastoreDatabase, "pg", MetricNetworkActivity, minute), "10m", []string{
-			`{direction="read",pod="pg-1"} 1200`, `{direction="write",pod="pg-1"} 2400`,
+			`{direction="read",pod="pg-1"} 1200`, `{direction="write",pod="pg-1"} 2400`}},
+		{q(DatastoreDatabase, "pg-r-ca978112ca", MetricNetworkActivity, minute), "10m", []string{
 			`{direction="read",pod="pg-r-ca978112ca-1"} 120`, `{direction="write",pod="pg-r-ca978112ca-1"} 240`}},
 		// 42 tenant transactions a minute; postgres and template1 excluded.
 		// A 60s step over a 60s scrape spreads the 240s rate over the bucket.
+		{q(DatastoreDatabase, "pg", MetricTransactionVolume, minute), "10m", []string{`{pod="pg-1"} 42`}},
+		{q(DatastoreDatabase, "pg", MetricTransactionVolume, 10*minute), "15m", []string{`{pod="pg-1"} 420`}},
 		// The read replica's own 7 are its own instance's.
-		{q(DatastoreDatabase, "pg", MetricTransactionVolume, minute), "10m", []string{`{pod="pg-1"} 42`, `{pod="pg-r-ca978112ca-1"} 7`}},
-		{q(DatastoreDatabase, "pg", MetricTransactionVolume, 10*minute), "15m", []string{`{pod="pg-1"} 420`, `{pod="pg-r-ca978112ca-1"} 70`}},
+		{q(DatastoreDatabase, "pg-r-ca978112ca", MetricTransactionVolume, minute), "10m", []string{`{pod="pg-r-ca978112ca-1"} 7`}},
 	}
 	var b strings.Builder
 	b.WriteString("rule_files: []\nevaluation_interval: 15s\ntests:\n")

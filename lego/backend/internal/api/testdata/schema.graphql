@@ -1562,6 +1562,7 @@ input DatastoreMetricsQueryInput {
   end: String
   kind: String
   name: String!
+  percentage: Boolean
   resolution: Int
   resource: String!
   start: String

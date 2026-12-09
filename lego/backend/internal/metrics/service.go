@@ -1519,7 +1519,8 @@ func (s *Service) readRequestSeries(ctx context.Context, source RequestMetricsSo
 // resourceUnit maps a resource metric to its absolute unit — the resource sibling
 // of requestUnit. Percentage mode overrides it at the call sites.
 func resourceUnit(metric string) string {
-	if metric == MetricMemory || metric == MetricMemoryLimit {
+	switch metric {
+	case MetricMemory, MetricMemoryLimit, MetricMemoryRSS, MetricMemoryCache:
 		return unitBytes
 	}
 	return unitCores
@@ -1642,7 +1643,7 @@ type egressTarget struct {
 // counts only what the proxy served, so a store that was never public reads 0,
 // as billing records it.
 func (s *Service) egressTarget(ctx context.Context, resource string, since time.Time) (egressTarget, error) {
-	if core.IsDatastoreResource(resource) {
+	if isDatastoreResource(resource) {
 		var obj client.Object
 		kind := datastoreKindFor(resource)
 		if kind == DatastoreKeyValue {
@@ -1652,9 +1653,14 @@ func (s *Service) egressTarget(ctx context.Context, resource string, since time.
 			}
 			obj = kv
 		} else {
-			db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, resource)
+			db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, postgresName(resource))
 			if err != nil {
 				return egressTarget{}, err
+			}
+			if pg, err := postgresTargetOf(db, resource); err != nil {
+				return egressTarget{}, err
+			} else if pg.replica != "" {
+				return egressTarget{}, errReplicaBandwidth(db.Name)
 			}
 			obj = db
 		}
@@ -1745,7 +1751,7 @@ const maxMetricsOutputFilters = 8
 type filterTarget struct {
 	kind       string // "" for App service; DatastoreDatabase | DatastoreKeyValue
 	namespace  string
-	name       string // CR metadata.name (Prometheus/Loki/K8s selector identity)
+	name       string // CR metadata.name, or a Postgres's CNPG cluster (Prometheus/Loki/K8s selector identity)
 	resourceID string // canonical public ID (srv-/dpg-/red-, or fallback)
 	tenant     string
 	region     string // the Render region it reads back
@@ -1905,20 +1911,23 @@ func (s *Service) authorizeFilterTargets(ctx context.Context, resources []string
 	seen := make(map[string]struct{}, len(resources))
 	for _, raw := range resources {
 		var t filterTarget
-		if core.IsDatastoreResource(raw) {
+		if isDatastoreResource(raw) {
 			kind := datastoreKindFor(raw)
 			switch kind {
 			case DatastoreDatabase:
-				db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, raw)
+				db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, postgresName(raw))
 				if err != nil {
 					return nil, err
 				}
-				if err := core.NotFoundIfDeleting(db); err != nil {
+				pg, err := postgresTargetOf(db, raw)
+				if err != nil {
 					return nil, err
 				}
+				// name is the CNPG cluster whose instances are listed: the
+				// Postgres's own, or the read replica's (w6/m871).
 				t = filterTarget{
-					kind: DatastoreDatabase, namespace: db.Namespace, name: db.Name,
-					resourceID: db.Name, tenant: db.Labels[core.LabelTenant],
+					kind: DatastoreDatabase, namespace: db.Namespace, name: pg.cluster,
+					resourceID: pg.id, tenant: db.Labels[core.LabelTenant],
 					region: resourcemeta.ResourceRegion(db), db: db,
 				}
 			default:
@@ -2002,13 +2011,13 @@ func (s *Service) discoverInstanceFilterValues(ctx context.Context, targets []fi
 			if err != nil {
 				return nil, err
 			}
-			pods = appendMatchingInstancePods(pods, dbPods, instancePods(DatastoreDatabase, t.name))
+			pods = appendMatchingInstancePods(pods, dbPods, instancePods(t.name))
 		case DatastoreKeyValue:
 			kvPods, err := s.KeyValuePods(ctx, t.namespace, t.name)
 			if err != nil {
 				return nil, err
 			}
-			pods = appendMatchingInstancePods(pods, kvPods, instancePods(DatastoreKeyValue, t.name))
+			pods = appendMatchingInstancePods(pods, kvPods, instancePods(t.name))
 		}
 		if s.InstanceFilterValuesSource != nil {
 			promPods, err := s.InstanceFilterValuesSource(ctx, InstanceFilterValuesRequest{

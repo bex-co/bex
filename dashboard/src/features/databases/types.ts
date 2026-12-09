@@ -42,6 +42,8 @@ export interface ReadReplicaConnectionInfo {
 
 /** One named read replica as returned in the database detail view. */
 export interface ReadReplicaView {
+  /** Its id, `<database id>-ro-<name>`: the resource its metrics read (w6/m871). */
+  id?: string;
   name: string;
   connectionInfo: ReadReplicaConnectionInfo | null;
 }
@@ -179,7 +181,10 @@ export type DatabaseStatusKey =
   | "unknown";
 
 export type DatabaseBadgeVariant =
-  "default" | "secondary" | "outline" | "destructive";
+  | "default"
+  | "secondary"
+  | "outline"
+  | "destructive";
 
 export interface DatabaseStatus {
   key: DatabaseStatusKey;

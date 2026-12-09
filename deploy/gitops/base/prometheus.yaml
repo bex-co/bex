@@ -512,12 +512,13 @@ spec:
                   # One exception: a pod's network counters exist only on that
                   # pod-level row, and a tenant Postgres's Network Activity graph
                   # reads them (w7/m430). Kept for CNPG instance pods (the
-                  # Database CR's immutable dpg- id plus the instance ordinal) on
+                  # Database CR's immutable dpg- id, or a read replica's cluster
+                  # "<id>-r-<10 hex>" (w6/m871), plus the instance ordinal) on
                   # eth0 only, two series a pod, so every other pod's rows still
                   # drop. The datastore's container rows carry its disk I/O
                   # (container_fs_*) already.
                   - source_labels: [__name__, pod, interface]
-                    regex: container_network_(receive|transmit)_bytes_total;dpg-[0-9a-z]+-[0-9]+;eth0
+                    regex: container_network_(receive|transmit)_bytes_total;dpg-[0-9a-z]+(-r-[0-9a-f]{10})?-[0-9]+;eth0
                     target_label: __tmp_datastore_network
                     replacement: "1"
                   # Second exception: a gVisor sandbox's CPU exists only on its
@@ -997,7 +998,8 @@ spec:
                   # ContinuousArchiving=True.
                   # The xact pair is the Transaction Volume graph (w7/m430),
                   # kept for a tenant Postgres's instance pods (the Database
-                  # CR's dpg- id plus the ordinal; the auth namespace's
+                  # CR's dpg- id, or a read replica's "<id>-r-<10 hex>"
+                  # cluster (w6/m871), plus the ordinal; the auth namespace's
                   # platform clusters this job also scrapes keep none) and
                   # its own databases: postgres and the templates hold the
                   # instance manager's and this exporter's queries.
@@ -1005,7 +1007,7 @@ spec:
                     regex: cnpg_backends_total|cnpg_pg_replication_.*|cnpg_collector_pg_wal_archive_status|cnpg_pg_stat_archiver_seconds_since_last_archival|cnpg_pg_stat_database_xact_(commit|rollback)
                     action: keep
                   - source_labels: [__name__, pod]
-                    regex: cnpg_pg_stat_database_xact_(commit|rollback);dpg-[0-9a-z]+-[0-9]+
+                    regex: cnpg_pg_stat_database_xact_(commit|rollback);dpg-[0-9a-z]+(-r-[0-9a-f]{10})?-[0-9]+
                     target_label: __tmp_tenant_xact
                     replacement: "1"
                   - source_labels: [__name__, __tmp_tenant_xact, datname]

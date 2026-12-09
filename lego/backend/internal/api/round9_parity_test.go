@@ -272,7 +272,7 @@ func TestRound9ProjectScopedLogsAndMetricsConformance(t *testing.T) {
 				return []metrics.MetricSeries{{Labels: map[string]string{"instance": req.Resource + "-0"}, Unit: "count", Points: []metrics.MetricPoint{{Timestamp: ts, Value: 4}}}}, nil
 			},
 			ReplicationLag: func(_ context.Context, req metrics.ReplicationLagRequest) ([]metrics.MetricSeries, error) {
-				return []metrics.MetricSeries{{Labels: map[string]string{"instance": req.Cluster + "-2"}, Unit: "seconds", Points: []metrics.MetricPoint{{Timestamp: ts, Value: 0.2}}}}, nil
+				return []metrics.MetricSeries{{Labels: map[string]string{"instance": req.Clusters[0] + "-1"}, Unit: "seconds", Points: []metrics.MetricPoint{{Timestamp: ts, Value: 0.2}}}}, nil
 			},
 			InstanceFilterValues: func(_ context.Context, _ metrics.InstanceFilterValuesRequest) ([]string, error) {
 				return []string{"pod-1"}, nil

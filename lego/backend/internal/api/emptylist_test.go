@@ -108,6 +108,9 @@ var emptyListCases = []emptyListCase{
 	{route: "GET /v1/metrics/lock-delayed-queries", path: "/v1/metrics/lock-delayed-queries?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/disk-activity", path: "/v1/metrics/disk-activity?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/disk-operations", path: "/v1/metrics/disk-operations?resource=pg1", withApp: true},
+	// The Memory chart's resident set and page cache (w6/m871).
+	{route: "GET /v1/metrics/memory-rss", path: "/v1/metrics/memory-rss?resource=pg1", withApp: true},
+	{route: "GET /v1/metrics/memory-cache", path: "/v1/metrics/memory-cache?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/filters/path", path: "/v1/metrics/filters/path?resource=web", withApp: true},
 
 	// --- arrays NESTED in a response object. These are past core.WriteJSON's
@@ -326,6 +329,9 @@ func emptyListFixture(t *testing.T, withApp bool) (http.Handler, *Server) {
 			return nil, nil
 		},
 		LockWaits: func(context.Context, metrics.LockWaitsRequest) ([]metrics.MetricSeries, error) {
+			return nil, nil
+		},
+		DatastoreResource: func(context.Context, metrics.DatastoreResourceRequest) ([]metrics.MetricSeries, error) {
 			return nil, nil
 		},
 		MetricsFilterValues: func(context.Context, metrics.MetricsFilterValuesRequest) ([]string, error) {
