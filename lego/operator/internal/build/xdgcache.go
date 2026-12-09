@@ -326,9 +326,11 @@ bex_compress() {
     gzip -1
   fi
 }
+bex_pack_t0=$(date +%s)
 { { find ` + xdgArchiveXDG + ` ` + xdgArchiveDeps + ` -mindepth 1 -maxdepth 1 -print0; [ ! -f ` + xdgArchiveDepsKey + ` ] || printf '` + xdgArchiveDepsKey + `\0'; } |
   LC_ALL=C tar --sparse --numeric-owner --totals --remove-files --null -T - -cf - 2> /tmp/bex-tar.log; echo $? > /tmp/bex-tar; } |
   bex_compress > /bex-xdg-out/` + xdgCacheObject + ` || exit 1
+echo "bex-xdg-compress $(( $(date +%s) - bex_pack_t0 ))"
 bex_stream=$(sed -n 's/^Total bytes written: \([0-9]*\).*/\1/p' /tmp/bex-tar.log)
 [ "$(cat /tmp/bex-tar)" = 0 ] && [ -n "$bex_stream" ] || exit 1
 if [ "$bex_stream" -gt ` + xdgMaxBytes + ` ] || [ "$(wc -c < /bex-xdg-out/` + xdgCacheObject + `)" -gt ` + xdgMaxBytes + ` ]; then
@@ -418,8 +420,23 @@ fi
 buildctl "$bex_addr" "$@" || exit
 if [ -n "$bex_base" ]; then
   bex_t0=$(date +%s)
-  bex_xdg bex-xdg-export --local context=` + xdgDir + ` --output type=local,dest=` + xdgOutMount + ` >/dev/null ||
+  if bex_progress=$(bex_xdg bex-xdg-export --local context=` + xdgDir + ` --output type=local,dest=` + xdgOutMount + `); then
+    printf '%s\n' "$bex_progress" | awk '
+      /^#[0-9]+ \[bex-xdg-save [^]]+\] RUN / { phase[$1] = "` + ExportXDGPack + `" }
+      /^#[0-9]+ \[bex-xdg-export [^]]+\] COPY / { phase[$1] = "` + ExportXDGCopy + `" }
+      /^#[0-9]+ exporting to client directory$/ { phase[$1] = "` + ExportXDGExport + `" }
+      $1 in phase && phase[$1] == "` + ExportXDGPack + `" && NF == 4 &&
+          $2 ~ /^[0-9]+(\.[0-9]+)?$/ && $3 == "bex-xdg-compress" && $4 ~ /^[0-9]+$/ {
+        print "` + xdgExportLine + `", "` + ExportXDGCompress + `", $4
+      }
+      $1 in phase && $2 == "DONE" && $3 ~ /^[0-9]+(\.[0-9]+)?s$/ {
+        sub(/s$/, "", $3)
+        print "` + xdgExportLine + `", phase[$1], $3
+      }
+    '
+  else
     rm -rf ` + xdgOutMount + `/* ` + xdgOutMount + `/.[!.]*
+  fi
   echo "` + xdgExportLine + ` $(( $(date +%s) - bex_t0 ))"
 fi
 `

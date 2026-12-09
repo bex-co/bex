@@ -135,13 +135,18 @@ const (
 	// ExportXDG is the solve that archives $XDG_CACHE_HOME and the dependency
 	// directories (xdgcache.go).
 	ExportXDG = "xdg"
+	// The archive solve's RUN and its compression pipeline, then its snapshot copy and client export.
+	ExportXDGPack     = "xdgPack"
+	ExportXDGCompress = "xdgCompress"
+	ExportXDGCopy     = "xdgCopy"
+	ExportXDGExport   = "xdgExport"
 	// ExportTotal is the whole time from `==> Uploading build...` to the
 	// phase's end, every part above included.
 	ExportTotal = "total"
 )
 
 // exportParts is the closed set in the order the phase reports it.
-var exportParts = []string{ExportImage, ExportLayers, ExportCache, ExportXDG, ExportTotal}
+var exportParts = []string{ExportImage, ExportLayers, ExportCache, ExportXDG, ExportXDGPack, ExportXDGCompress, ExportXDGCopy, ExportXDGExport, ExportTotal}
 
 // CachePhaseSignal is one cache phase's own account of what it did. The phases
 // always exit 0 (the cache affects speed, never results), so an outcome read

@@ -546,6 +546,9 @@ case " $* " in
   [ -z "$FAKE_EXPORT_SLEEP" ] || sleep "$FAKE_EXPORT_SLEEP"
   echo partial > "$FAKE_XDG_OUT/` + xdgCacheObject + `"
   [ -z "$FAKE_EXPORT_FAIL" ] || exit 1
+  printf '%s\n' '#11 [internal] load build context' '#11 DONE 99s' '#12 [bex-xdg-save 1/1] RUN --mount=type=cache' '#12 2.115 bex-xdg-compress 2' '#12 DONE 3.5s' \
+    '#13 [bex-xdg-export 1/1] COPY --from=bex-xdg-save /bex-xdg-out/ /' '#13 DONE 1.2s' \
+    '#14 exporting to client directory' '#14 DONE 2.1s'
   ;;
 *" prune "*) ;;
 *" build "*)
@@ -774,6 +777,22 @@ func TestXDGBuildctlNeverLetsTheCacheDecideTheBuild(t *testing.T) {
 // w33/m571: after the image's solve, the wrapper reports how long its
 // archive's solve took, on a line of its own, whether the archive came out
 // or not. A build that failed, and anything but a build, report nothing.
+func TestXDGBuildctlReportsOnlyNamedArchivePhases(t *testing.T) {
+	r := newWrapperRig(t, "FROM "+wrapperBase+"\n")
+	out, err := r.run(wrapperBuildArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, phase := range []string{"xdgPack 3.5", "xdgCompress 2", "xdgCopy 1.2", "xdgExport 2.1"} {
+		if !strings.Contains(out, xdgExportLine+" "+phase+"\n") {
+			t.Errorf("missing timing for %s in %q", phase, out)
+		}
+	}
+	if strings.Contains(out, "COPY --from") || strings.Contains(out, "exporting to client directory") || strings.Contains(out, "99") {
+		t.Errorf("wrapper exposed its BuildKit transcript: %q", out)
+	}
+}
+
 func TestXDGBuildctlReportsTheSecondsItsArchiveTook(t *testing.T) {
 	line := regexp.MustCompile(`(?m)^` + xdgExportLine + ` ([0-9]+)$`)
 	for name, env := range map[string][]string{

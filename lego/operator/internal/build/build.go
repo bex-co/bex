@@ -359,6 +359,10 @@ bex_display() {
       secs["` + ExportXDG + `"] = $NF
       next
     }
+    /^` + xdgExportLine + ` (` + ExportXDGPack + `|` + ExportXDGCompress + `|` + ExportXDGCopy + `|` + ExportXDGExport + `) [0-9]+(\.[0-9]+)?$/ {
+      secs[$2] = $3
+      next
+    }
     /^` + nativeNarrationLine + `$/ {
       while ((getline said < "` + NativeNarrationFile + `") > 0) {
         print said
@@ -382,7 +386,7 @@ bex_display() {
       if (uploading && ((getline rc < rc_file) <= 0 || rc != "0")) {
         print "==> Uploading build failed"
       }
-      k = split("` + ExportImage + ` ` + ExportLayers + ` ` + ExportCache + ` ` + ExportXDG + `", order, " ")
+      k = split("` + ExportImage + ` ` + ExportLayers + ` ` + ExportCache + ` ` + ExportXDG + ` ` + ExportXDGPack + ` ` + ExportXDGCompress + ` ` + ExportXDGCopy + ` ` + ExportXDGExport + `", order, " ")
       for (i = 1; i <= k; i++) {
         if (order[i] in secs) {
           printf "export %s %s\n", order[i], secs[order[i]] > parts_file

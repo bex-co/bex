@@ -35,3 +35,7 @@ Production pin `4d0e491208` carried `64966eb927d6` and included the zstd adoptio
 ## Remaining gate
 
 [t003](done/t003.md) verified the deployed zstd archive and warm restore. Export took 46 s cold and 47 s warm, down from 62 s and 68 s with pigz. Closeout needs the product owner's acceptance of the measured result or a new optimization of the complete archive solve that meets the original roughly 50% target. The level-switch experiment saved at most 0.61 s in the local compression pipeline and increased the archive size, so the qualified base keeps level 1.
+
+## Archive phase measurements (2026-12-09)
+
+The operator reports `xdgPackSeconds`, the compression pipeline’s `xdgCompressSeconds`, `xdgCopySeconds`, and `xdgExportSeconds` alongside the full archive solve. A local BuildKit replay with a 2.38 GB Yarn cache put the pigz and zstd packing steps at 14.3 s and 3.7 s. The snapshot copy took 0.2 s and client export 0.7 s for both. A separate 791 MB file-transfer check measured 0.84 s with the local exporter and 0.86 s with the tar exporter, with identical output bytes. Larger tar blocks and fewer zstd workers were slower in the two-core pipeline test. The next production replay can now locate the missing time before changing the archive transport.

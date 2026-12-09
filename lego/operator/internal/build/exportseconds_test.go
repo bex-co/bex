@@ -36,7 +36,7 @@ import (
 // exportReport is the termination message a successful native buildkit
 // phase leaves for nativeAfterCommand followed by the wrapper's archive line
 // (xdgBuildctl): every part before total, which the run itself decides.
-var exportReport = regexp.MustCompile(`^export image 434\.1\nexport layers 412\.6\nexport cache 12\.3\nexport xdg 40\nexport total ([0-9]+)\n$`)
+var exportReport = regexp.MustCompile(`^export image 434\.1\nexport layers 412\.6\nexport cache 12\.3\nexport xdg 40\n(?:export xdgPack 30\.5\nexport xdgCompress 20\nexport xdgCopy 4\.2\nexport xdgExport 2\.1\n)?export total ([0-9]+)\n$`)
 
 // withEachAwk runs f with each awk on the host first on PATH: busybox's, as
 // production's BuildKit image has, mawk, as CI's runner has, and gawk.
@@ -72,7 +72,8 @@ func withEachAwk(t *testing.T, f func(t *testing.T)) {
 func TestNativeBuildReportsWhatItsExportCost(t *testing.T) {
 	withEachAwk(t, func(t *testing.T) {
 		o := nativeLogOptions("npm install")
-		transcript := nativeThroughCommand(t, "npm install") + nativeAfterCommand + xdgExportLine + " 40\n"
+		transcript := nativeThroughCommand(t, "npm install") + nativeAfterCommand + xdgExportLine + " 40\n" +
+			xdgExportLine + " xdgPack 30.5\n" + xdgExportLine + " xdgCompress 20\n" + xdgExportLine + " xdgCopy 4.2\n" + xdgExportLine + " xdgExport 2.1\n"
 		before := time.Now().Unix()
 		log, message, exit := runBuildkit(t, o, transcript, 0)
 		elapsed := time.Now().Unix() - before
@@ -88,7 +89,7 @@ func TestNativeBuildReportsWhatItsExportCost(t *testing.T) {
 			t.Errorf("total %vs, longer than the %ds the phase ran", total, elapsed)
 		}
 		sig := signalsFrom(completedJob(o, batchv1.JobComplete), []corev1.Pod{buildkitPod(0, message)})
-		want := []ExportPart{{ExportImage, 434.1}, {ExportLayers, 412.6}, {ExportCache, 12.3}, {ExportXDG, 40}, {ExportTotal, total}}
+		want := []ExportPart{{ExportImage, 434.1}, {ExportLayers, 412.6}, {ExportCache, 12.3}, {ExportXDG, 40}, {ExportXDGPack, 30.5}, {ExportXDGCompress, 20}, {ExportXDGCopy, 4.2}, {ExportXDGExport, 2.1}, {ExportTotal, total}}
 		if !slices.Equal(sig.Export, want) {
 			t.Errorf("Signals.Export = %v, want %v", sig.Export, want)
 		}
