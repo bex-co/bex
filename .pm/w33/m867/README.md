@@ -1,13 +1,13 @@
 # w33 · m867 — Compress native build caches with zstd
 
-**Worker:** worker33 **Goal:** shorten cache export and warm restores for native builds **Status:** blocked (t001, t004 and t005 done)
+**Worker:** worker33 **Goal:** shorten cache export and warm restores for native builds **Status:** todo (t001, t002, t004 and t005 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | [Write zstd native cache archives and restore both formats](done/t001.md) — **DONE** | 45m | — |
-| t002 | [Publish, qualify and pin the common native image with zstd](t002.md) | 45m | t001 |
+| t002 | [Publish, qualify and pin the common native image with zstd](done/t002.md) — **DONE** | 45m | t001 |
 | t003 | [Replay production cold and warm native Node builds](t003.md) | 45m | t002 |
 | t004 | [Simplify archive save and restore](done/t004.md) — **DONE** | 15m | t001 |
 | t005 | [Verify archive round-trip coverage](done/t005.md) — **DONE** | 15m | t001 |
@@ -19,11 +19,11 @@ On production, a multi-GB native Node Yarn cache exports in about half the compa
 
 ## Source + Goal linkage
 
-- **Source:** [w33/017](../../done/017.md), from w33/m571 t002.
+- **Source:** [w33/017](../done/017.md), from w33/m571 t002.
 - **Goal linkage:** Reduce native build feedback time while preserving cache hits across operator and common-image rollouts.
 - **Expected outcome:** Faster archive export and extraction, with gzip cache compatibility.
 - **Why now:** The archive dominates large builds after the layer compression improvement. This changes the build mechanism and touches no REST, GraphQL, MCP or dashboard contract, so the milestone omits a Render parity task.
 
-## Gate
+## Unblock (2026-12-09)
 
-The [AMD64 families qualification](https://github.com/bex-co/bex/actions/runs/48263353845) must pass on `ghcr.io/bex-co/bex-cnb-run@sha256:a29b74521a0733573ed70b5f8995f46dc9b1fe830ebb8f38f6477bd89de0371d` before t002 can pin it. The publisher and ARM64 local-only smoke passed. The AMD64 utility and family checks are still in progress. The pigz production baseline is recorded in [t003](t003.md).
+[Families run 48263353845](https://github.com/bex-co/bex/actions/runs/48263353845) qualified the published AMD64 digest `sha256:a29b74521a0733573ed70b5f8995f46dc9b1fe830ebb8f38f6477bd89de0371d` and passed the ARM64 local-only smoke. The milestone pins the qualified image. The next task is the production replay after the operator rollout carries the pin.

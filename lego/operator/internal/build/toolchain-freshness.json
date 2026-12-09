@@ -562,9 +562,9 @@
       "id": "native-common-bookworm",
       "kind": "native-base",
       "upstream": "ghcr.io/bex-co/bex-cnb-run:native-common-bookworm",
-      "committed": "ghcr.io/bex-co/bex-cnb-run@sha256:6cb1a83d5794f2257a73faf2684d80fd8f234688717d7aa7f8b55f8e48b31622",
-      "resolved_at": "2026-12-07T05:16:13Z",
-      "source": "native-common-image.yml families run 47748701988 on 03fe6bd644: published, scanned and signed by native-base-image.yml from buildpack-deps:bookworm sha256:c82cc01646f8… (Debian bookworm root @1795392000), adding Debian redis-tools 5:7.0.15-1~deb12u10 (/usr/bin/redis-cli, no redis-server) and liblzf1 3.6-3, passed its network-off check-tools.py (including the offline loopback RESP PING/error exchange and --tls/--sni check) and magic-wormhole round trip, then the complete AMD64 utility cohort and all 43 family cases, each non-static generated image also running the Shell wormhole and redis-cli probes (w6/m821; replaces w3/m635's sha256:9c3fac2f…). A newer native-common-bookworm tag is a candidate for the next families run, not an adoption; every native*.go push republishes the tag.",
+      "committed": "ghcr.io/bex-co/bex-cnb-run@sha256:a29b74521a0733573ed70b5f8995f46dc9b1fe830ebb8f38f6477bd89de0371d",
+      "resolved_at": "2026-12-09T10:00:30Z",
+      "source": "native-common-image.yml families run 48263353845 on 0646b93d33: published, scanned and signed by native-base-image.yml from buildpack-deps:bookworm sha256:c82cc01646f8; adds Debian zstd for native build cache archives. Passed the AMD64 utility cohort and all 43 family cases, plus the separate ARM64 local smoke (w33/m867).",
       "files": [
         "lego/operator/internal/build/nativebases.go"
       ]

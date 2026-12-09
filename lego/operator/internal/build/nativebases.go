@@ -35,7 +35,7 @@ import (
 // 45839946482's on buildpack-deps:bookworm's 2026-11-24 rebuild, w6/m549 run
 // 44906752907's with magic-wormhole, w8/335 run 43900534897's, w8/m91 t008 run
 // 43883107194's).
-var nativeCommonBase = "ghcr.io/bex-co/bex-cnb-run@sha256:6cb1a83d5794f2257a73faf2684d80fd8f234688717d7aa7f8b55f8e48b31622"
+var nativeCommonBase = "ghcr.io/bex-co/bex-cnb-run@sha256:a29b74521a0733573ed70b5f8995f46dc9b1fe830ebb8f38f6477bd89de0371d"
 
 // nativeRuntimeArtifacts reuses approved runtime TREES, never their final
 // system base. Keys are exact selected upstream identities; a line artifact
