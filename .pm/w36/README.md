@@ -16,6 +16,10 @@
 - [x] **m843** — [Managed Postgres wire-contract, MCP response shape, deferred write-audit integrity, and input-validation parity](done/m843/README.md) (9 tasks) ← from `/pm-brainstorm` (Managed Postgres Render parity) 2026-12-07; absorbs `w34-routine/176`, `457`, `531` and the Postgres slices of `w34-routine/114`, `128`, `145`, `182`, `204`, `208`, `224`, `424`, `530`
 - [x] **m844** — [Audit and archive already-shipped, superseded, and duplicate open notes in `.pm/w34-routine/`](done/m844/README.md) (6 tasks) ← from `w36` Build Sources retrospective 2026-12-07
 
+- [ ] **m891** — [Preserve a serving hostname when disabling the platform subdomain](m891/README.md) (6 tasks) ← from the w36 Render parity brainstorm
+- [ ] **m892** — [Make exported Blueprints round-trip for cron and Postgres](m892/README.md) (6 tasks) ← from the w36 Render parity brainstorm
+- [ ] **m893** — [Make HTTP request log validation and eligibility consistent](m893/README.md) (6 tasks) ← from the w36 Render parity brainstorm
+
 ## Inbox
 
 - [x] **001** — [Auto-detect local Node toolchain (`~/.local/toolchains/node-*/bin`) in `scripts/ship-gates.sh`](done/001.md) (~30m) ← from `w36` Build Sources retrospective 2026-12-07
