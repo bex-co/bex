@@ -7,9 +7,6 @@ vi.mock("@apollo/client/react", () => ({
 }));
 
 let currentWorkspaceId: string | null = "tea-1";
-vi.mock("@/features/workspaces/context/hooks", () => ({
-  useWorkspace: () => ({ currentWorkspaceId }),
-}));
 
 import { useApiKeyPermissionCatalog } from "@/features/api-keys/hooks/use-api-key-permission-catalog";
 
@@ -58,7 +55,9 @@ describe("useApiKeyPermissionCatalog (w9/m496)", () => {
       refetch,
     });
 
-    const { result } = renderHook(() => useApiKeyPermissionCatalog());
+    const { result } = renderHook(() =>
+      useApiKeyPermissionCatalog(currentWorkspaceId),
+    );
 
     expect(mockUseQuery).toHaveBeenCalledWith(
       expect.anything(),
@@ -113,7 +112,9 @@ describe("useApiKeyPermissionCatalog (w9/m496)", () => {
       refetch: vi.fn(),
     });
 
-    const { result } = renderHook(() => useApiKeyPermissionCatalog());
+    const { result } = renderHook(() =>
+      useApiKeyPermissionCatalog(currentWorkspaceId),
+    );
     const levels = result.current.areas?.[0].permissions[0].levels;
     expect(levels?.map((l) => l.level)).toEqual(["read"]);
     expect(levels?.[0].requiredRole).toBeNull();
@@ -126,7 +127,9 @@ describe("useApiKeyPermissionCatalog (w9/m496)", () => {
       error: undefined,
       refetch: vi.fn(),
     });
-    const { result } = renderHook(() => useApiKeyPermissionCatalog());
+    const { result } = renderHook(() =>
+      useApiKeyPermissionCatalog(currentWorkspaceId),
+    );
     expect(mockUseQuery).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ skip: true }),

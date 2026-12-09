@@ -75,6 +75,8 @@ function key(id: string, name: string, createdBy: string | null): ApiKeyView {
   return {
     id,
     name,
+    workspaceId: "tea-other",
+    workspaceName: "Workspace Other",
     createdAt: null,
     createdBy,
     lastUsedAt: null,
@@ -103,19 +105,14 @@ describe("ApiKeysPanel", () => {
     ).toHaveAttribute("href", "https://bex.co/docs/cli");
   });
 
-  it("lists the workspace's keys with a Client ID column (w4/m8/t002, w4/m105)", () => {
+  it("lists personal keys from different workspaces with their Client IDs", () => {
     apiKeysState.keys = [
-      {
-        id: "key-1",
-        name: "deploy-agent",
-        createdAt: null,
-        createdBy: null,
-        lastUsedAt: null,
-        permissions: { all: true, grants: [] },
-      },
+      key("key-1", "deploy-agent", null),
       {
         id: "key-2",
         name: "ci-bot",
+        workspaceId: "tea-current",
+        workspaceName: "Workspace Current",
         createdAt: null,
         createdBy: null,
         lastUsedAt: null,
@@ -126,6 +123,8 @@ describe("ApiKeysPanel", () => {
 
     expect(screen.getByText("deploy-agent")).toBeInTheDocument();
     expect(screen.getByText("ci-bot")).toBeInTheDocument();
+    expect(screen.getByText("Workspace Other")).toBeInTheDocument();
+    expect(screen.getByText("Workspace Current")).toBeInTheDocument();
     expect(screen.getByText("Client ID")).toBeInTheDocument();
     expect(screen.getByText("Permissions")).toBeInTheDocument();
     expect(
@@ -137,7 +136,7 @@ describe("ApiKeysPanel", () => {
 
   it("tells every role who sees which keys, in the panel and in its skeleton alike (w9/m539)", () => {
     const description =
-      "You see and manage the keys you created; an Admin can also view and revoke every member's keys.";
+      "You can manage the keys you created across workspaces. Admins can also view and revoke every member’s keys in the current workspace.";
     const ready = render(<ApiKeysPanel />);
     expect(ready.container).toHaveTextContent(description);
     ready.unmount();
@@ -152,6 +151,8 @@ describe("ApiKeysPanel", () => {
       {
         id: "key-mine",
         name: "status-page",
+        workspaceId: "tea-other",
+        workspaceName: "Workspace Other",
         createdAt: null,
         createdBy: "viewer-1",
         lastUsedAt: null,
@@ -194,16 +195,7 @@ describe("ApiKeysPanel", () => {
   });
 
   it("a failed revoke does not refetch — the key stays listed (t006)", async () => {
-    apiKeysState.keys = [
-      {
-        id: "key-1",
-        name: "deploy-agent",
-        createdAt: null,
-        createdBy: null,
-        lastUsedAt: null,
-        permissions: { all: true, grants: [] },
-      },
-    ];
+    apiKeysState.keys = [key("key-1", "deploy-agent", null)];
     revoke.mockResolvedValue(false);
     const user = userEvent.setup();
     render(<ApiKeysPanel />);
@@ -216,22 +208,13 @@ describe("ApiKeysPanel", () => {
       within(dialog).getAllByRole("button", { name: "Revoke" })[0],
     );
 
-    expect(revoke).toHaveBeenCalledWith("key-1", "deploy-agent");
+    expect(revoke).toHaveBeenCalledWith("key-1", "deploy-agent", "tea-other");
     expect(refetch).not.toHaveBeenCalled();
     expect(screen.getByText("deploy-agent")).toBeInTheDocument();
   });
 
   it("a successful revoke refetches the list", async () => {
-    apiKeysState.keys = [
-      {
-        id: "key-1",
-        name: "deploy-agent",
-        createdAt: null,
-        createdBy: null,
-        lastUsedAt: null,
-        permissions: { all: true, grants: [] },
-      },
-    ];
+    apiKeysState.keys = [key("key-1", "deploy-agent", null)];
     revoke.mockResolvedValue(true);
     const user = userEvent.setup();
     render(<ApiKeysPanel />);
@@ -248,16 +231,7 @@ describe("ApiKeysPanel", () => {
   });
 
   it("frames the ready table's header while the keys load (w4/686)", () => {
-    apiKeysState.keys = [
-      {
-        id: "key-1",
-        name: "deploy-agent",
-        createdAt: null,
-        createdBy: null,
-        lastUsedAt: null,
-        permissions: { all: true, grants: [] },
-      },
-    ];
+    apiKeysState.keys = [key("key-1", "deploy-agent", null)];
     const ready = render(<ApiKeysPanel />);
     const readyHeaders = tableHeaders(ready.container);
     ready.unmount();
@@ -275,9 +249,9 @@ describe("ApiKeysPanel", () => {
     expect(cells).toHaveLength(readyHeaders.length);
     expect(cells[cells.length - 1].firstElementChild).toHaveClass("size-9");
     // The Permissions column (w9/m496): its summary beside the 32 px gear.
-    expect(readyHeaders[1]).toBe("Permissions");
+    expect(readyHeaders[2]).toBe("Permissions");
     expect(
-      cells[1].querySelector(
+      cells[2].querySelector(
         "[data-testid='api-key-permissions-placeholder'] .size-8",
       ),
     ).not.toBeNull();
@@ -288,6 +262,8 @@ describe("ApiKeysPanel", () => {
       {
         id: "key-1",
         name: "deploy-agent",
+        workspaceId: "tea-other",
+        workspaceName: "Workspace Other",
         createdAt: null,
         createdBy: null,
         lastUsedAt: null,
@@ -377,7 +353,7 @@ describe("ApiKeysPanel", () => {
     await user.click(
       within(dialog).getAllByRole("button", { name: "Revoke" })[0],
     );
-    expect(revoke).toHaveBeenCalledWith("key-dev", "dev-ci");
+    expect(revoke).toHaveBeenCalledWith("key-dev", "dev-ci", "tea-other");
     expect(refetch).toHaveBeenCalled();
   });
 
@@ -434,12 +410,13 @@ describe("ApiKeysPanel — Render's columns at fixed widths (w9/132)", () => {
     );
   }
 
-  it("pins the column set: Name, Permissions, Client ID, Created, Last used and revoke, with no Created by", () => {
+  it("includes Workspace and omits Created by in the personal inventory", () => {
     apiKeysState.keys = [key("key-1", "deploy-agent", "admin-1")];
     const { container } = render(<ApiKeysPanel />);
 
     expect(tableHeaders(container)).toEqual([
       "Name",
+      "Workspace",
       "Permissions",
       "Client ID",
       "Created",
@@ -450,13 +427,14 @@ describe("ApiKeysPanel — Render's columns at fixed widths (w9/132)", () => {
     // Name takes what the fixed columns leave.
     expect(colWidths(container)).toEqual([
       "",
+      "w-32",
       "w-36",
       "w-34",
       "w-18",
       "w-22",
       "w-13",
     ]);
-    expect(container.querySelectorAll("tbody tr td")).toHaveLength(6);
+    expect(container.querySelectorAll("tbody tr td")).toHaveLength(7);
     expect(screen.queryByText("admin-1")).not.toBeInTheDocument();
   });
 
@@ -464,7 +442,7 @@ describe("ApiKeysPanel — Render's columns at fixed widths (w9/132)", () => {
     apiKeysState.keys = [key("key-1", "deploy-agent", "admin-1")];
     const ready = render(<ApiKeysPanel />);
     const readyLayout = layout(ready.container);
-    expect(readyLayout.cols).toHaveLength(6);
+    expect(readyLayout.cols).toHaveLength(7);
     ready.unmount();
 
     apiKeysState.keys = [];

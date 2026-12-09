@@ -1,11 +1,11 @@
-// bex-native projection of bex-api's `ApiKey` (backend/internal/apikeys —
-// machine credentials, workspace-shared, not per-user; docs/ADR012-auth.md). The list
-// never carries the key or its secret (the server always resolves them empty
-// for `apiKeys`, and the dashboard's list query doesn't even request the fields).
+// API key metadata shared by the personal and workspace-admin lists. The
+// bearer key and client secret are available only when the key is created.
 
 export interface ApiKeyView {
   id: string;
   name: string;
+  workspaceId: string;
+  workspaceName: string;
   createdAt: string | null;
   /** Identity subject that minted the key (client_id or Kratos id); null if unknown. */
   createdBy: string | null;

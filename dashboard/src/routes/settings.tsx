@@ -11,6 +11,7 @@ interface SettingsSearch {
   git_claim_selection?: string;
   returnTo?: string;
   addKey?: boolean;
+  "add-api-key"?: true;
 }
 
 export const Route = createFileRoute("/settings")({
@@ -45,6 +46,7 @@ export const Route = createFileRoute("/settings")({
     // the client agree — the dialog opens without a post-hydration effect.
     addKey:
       search.addKey === true || search.addKey === "true" ? true : undefined,
+    "add-api-key": search["add-api-key"] !== undefined ? true : undefined,
   }),
   head: ({ match }) => ({
     ...translatedTitleHead("auth.settingsTitle", match),

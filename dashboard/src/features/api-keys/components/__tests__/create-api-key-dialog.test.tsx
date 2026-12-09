@@ -8,18 +8,34 @@ import {
   VIEWER_CATALOG,
 } from "@/features/api-keys/__tests__/catalog-fixtures";
 
+vi.mock("@/features/workspaces/context/hooks", () => ({
+  useWorkspace: () => ({
+    workspaces: [
+      { id: "tea-b", name: "Workspace B" },
+      { id: "tea-a", name: "Workspace A" },
+    ],
+    currentWorkspaceId: "tea-a",
+    loading: false,
+    error: undefined,
+  }),
+}));
+
 const create = vi.fn();
+const createWorkspace = vi.fn();
 let busy = false;
 vi.mock("@/features/api-keys/hooks/use-create-api-key", () => ({
-  useCreateApiKey: () => ({ create, busy }),
+  useCreateApiKey: (workspaceId: string | null) => {
+    createWorkspace(workspaceId);
+    return { create, busy };
+  },
 }));
 
 // bex-api's catalog as a Developer sees it (w9/m496).
 let catalog: UseApiKeyPermissionCatalogResult;
 const catalogRead = vi.fn();
 vi.mock("@/features/api-keys/hooks/use-api-key-permission-catalog", () => ({
-  useApiKeyPermissionCatalog: () => {
-    catalogRead();
+  useApiKeyPermissionCatalog: (workspaceId: string | null) => {
+    if (workspaceId) catalogRead(workspaceId);
     return catalog;
   },
 }));
@@ -47,6 +63,7 @@ const CREATED = { id: ID, name: "deploy-agent", key: KEY, secret: SECRET };
 
 beforeEach(() => {
   create.mockReset();
+  createWorkspace.mockReset();
   copy.mockReset();
   catalogRead.mockReset();
   busy = false;
@@ -55,10 +72,11 @@ beforeEach(() => {
 
 /** Opens the dialog, names the key, submits, and waits for the created step. */
 async function mint(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole("button", { name: "Create API key" }));
-  const dialog = await screen.findByRole("dialog");
-  await user.type(within(dialog).getByLabelText("Name"), "deploy-agent");
-  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  const dialog = await openNamed(user);
+  await user.click(within(dialog).getByRole("button", { name: "All" }));
+  await user.click(
+    within(dialog).getByRole("button", { name: "Generate API key" }),
+  );
   await within(dialog).findByText(KEY);
   return dialog;
 }
@@ -79,7 +97,6 @@ describe("CreateApiKeyDialog — one bearer key, shown once (w4/m8/t003, w7/m426
     render(<CreateApiKeyDialog onCreated={vi.fn()} />);
     const dialog = await mint(user);
 
-    // Untouched, the picker stays on All (w9/m496).
     expect(create).toHaveBeenCalledWith("deploy-agent", { all: true });
     const field = within(dialog).getByRole("group", { name: "API key" });
     expect(within(field).getByText(KEY)).toBeVisible();
@@ -204,20 +221,45 @@ describe("CreateApiKeyDialog — one bearer key, shown once (w4/m8/t003, w7/m426
     expect(document.body).not.toHaveTextContent(ID);
   });
 
-  it("a create failure (null from the hook) keeps the dialog on the name step — no key to show (t006)", async () => {
+  it("discards the revealed key when navigation clears the create link", async () => {
+    create.mockResolvedValue(CREATED);
+    const user = userEvent.setup();
+    const onCreated = vi.fn();
+    const { rerender } = render(
+      <CreateApiKeyDialog onCreated={onCreated} openFromLink />,
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "deploy-agent");
+    await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: /Workspace A/ }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "All" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Generate API key" }),
+    );
+    await within(dialog).findByText(KEY);
+
+    rerender(<CreateApiKeyDialog onCreated={onCreated} />);
+    await user.click(screen.getByRole("button", { name: "Create API key" }));
+    expect(await screen.findByLabelText("Name")).toBeInTheDocument();
+    expect(screen.queryByText(KEY)).not.toBeInTheDocument();
+  });
+
+  it("keeps the permission selection visible if generating the key fails", async () => {
     create.mockResolvedValue(null);
     const user = userEvent.setup();
     render(<CreateApiKeyDialog onCreated={vi.fn()} />);
 
-    await user.click(screen.getByRole("button", { name: "Create API key" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Name"), "deploy-agent");
-    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    const dialog = await openNamed(user);
+    await user.click(within(dialog).getByRole("button", { name: "All" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Generate API key" }),
+    );
 
-    expect(within(dialog).getByLabelText("Name")).toBeInTheDocument();
     expect(
-      within(dialog).queryByText(/won't be able to see it again/i),
-    ).not.toBeInTheDocument();
+      within(dialog).getByRole("button", { name: "Generate API key" }),
+    ).toBeEnabled();
     expect(
       within(dialog).queryByRole("group", { name: "API key" }),
     ).not.toBeInTheDocument();
@@ -229,7 +271,7 @@ describe("CreateApiKeyDialog — one bearer key, shown once (w4/m8/t003, w7/m426
 
     await user.click(screen.getByRole("button", { name: "Create API key" }));
     const dialog = await screen.findByRole("dialog");
-    const submit = within(dialog).getByRole("button", { name: "Create" });
+    const submit = within(dialog).getByRole("button", { name: "Continue" });
     expect(submit).toBeDisabled();
 
     await user.type(within(dialog).getByLabelText("Name"), "   ");
@@ -241,11 +283,10 @@ describe("CreateApiKeyDialog — one bearer key, shown once (w4/m8/t003, w7/m426
     const user = userEvent.setup();
     const { rerender } = render(<CreateApiKeyDialog onCreated={vi.fn()} />);
 
-    await user.click(screen.getByRole("button", { name: "Create API key" }));
-    const dialog = await screen.findByRole("dialog");
-    await user.type(within(dialog).getByLabelText("Name"), "deploy-agent");
+    const dialog = await openNamed(user);
+    await user.click(within(dialog).getByRole("button", { name: "All" }));
     expect(
-      within(dialog).getByRole("button", { name: "Create" }),
+      within(dialog).getByRole("button", { name: "Generate API key" }),
     ).toBeEnabled();
 
     busy = true;
@@ -253,44 +294,64 @@ describe("CreateApiKeyDialog — one bearer key, shown once (w4/m8/t003, w7/m426
 
     // The label stays in the button while the create runs, so it still sizes
     // the button; how the spinner is drawn is the shared Button's business.
-    const pending = within(dialog).getByRole("button", { name: "Create" });
+    const pending = within(dialog).getByRole("button", {
+      name: "Generate API key",
+    });
     expect(pending).toBeDisabled();
-    expect(pending).toHaveTextContent("Create");
+    expect(pending).toHaveTextContent("Generate API key");
     expect(
-      within(dialog).getByRole("button", { name: "Cancel" }),
+      within(dialog).getByRole("button", { name: "Go back" }),
     ).toBeDisabled();
   });
 });
 
-/** Opens the dialog and names the key; returns the dialog. */
-async function openNamed(user: ReturnType<typeof userEvent.setup>) {
+async function openWorkspacePicker(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Create API key" }));
   const dialog = await screen.findByRole("dialog");
   await user.type(within(dialog).getByLabelText("Name"), "deploy-agent");
+  await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+  return dialog;
+}
+
+async function openNamed(user: ReturnType<typeof userEvent.setup>) {
+  const dialog = await openWorkspacePicker(user);
+  await user.click(within(dialog).getByRole("button", { name: /Workspace A/ }));
   return dialog;
 }
 
 describe("CreateApiKeyDialog — the key's permissions (w9/m496)", () => {
-  it("opens on All, loads the catalog only while open, and creates with {all: true}", async () => {
+  it("loads the chosen workspace catalog and requires an explicit permission selection", async () => {
     create.mockResolvedValue(CREATED);
     const user = userEvent.setup();
     render(<CreateApiKeyDialog onCreated={vi.fn()} />);
     expect(catalogRead).not.toHaveBeenCalled();
 
-    const dialog = await openNamed(user);
-    expect(catalogRead).toHaveBeenCalled();
+    const dialog = await openWorkspacePicker(user);
+    expect(catalogRead).not.toHaveBeenCalled();
+    const workspaces = within(dialog).getAllByRole("button", {
+      name: /Workspace [AB]/,
+    });
+    expect(workspaces[0]).toHaveTextContent("Workspace A");
+    expect(workspaces[0]).toHaveTextContent("Current");
+    await user.click(workspaces[1]);
+    expect(catalogRead).toHaveBeenLastCalledWith("tea-b");
+    expect(createWorkspace).toHaveBeenLastCalledWith("tea-b");
     expect(
       within(dialog).getByRole("group", {
         name: "Select the permissions this API key can use.",
       }),
     ).toBeInTheDocument();
+    const submit = within(dialog).getByRole("button", {
+      name: "Generate API key",
+    });
+    expect(submit).toBeDisabled();
+    await user.click(within(dialog).getByRole("button", { name: "All" }));
     expect(
       within(dialog).getByText(
         /All grants every permission the creator's member role allows/,
       ),
     ).toBeInTheDocument();
-
-    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    await user.click(submit);
     expect(create).toHaveBeenCalledWith("deploy-agent", { all: true });
   });
 
@@ -301,7 +362,9 @@ describe("CreateApiKeyDialog — the key's permissions (w9/m496)", () => {
     const dialog = await openNamed(user);
 
     await user.click(within(dialog).getByRole("button", { name: "Read only" }));
-    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Generate API key" }),
+    );
 
     expect(create).toHaveBeenCalledWith("deploy-agent", {
       grants: [
@@ -312,16 +375,19 @@ describe("CreateApiKeyDialog — the key's permissions (w9/m496)", () => {
     });
   });
 
-  it("Clear all creates a key with no permissions", async () => {
-    create.mockResolvedValue(CREATED);
+  it("clearing the selection disables key creation", async () => {
     const user = userEvent.setup();
     render(<CreateApiKeyDialog onCreated={vi.fn()} />);
     const dialog = await openNamed(user);
+    const submit = within(dialog).getByRole("button", {
+      name: "Generate API key",
+    });
 
+    await user.click(within(dialog).getByRole("button", { name: "All" }));
+    expect(submit).toBeEnabled();
     await user.click(within(dialog).getByRole("button", { name: "Clear all" }));
-    await user.click(within(dialog).getByRole("button", { name: "Create" }));
-
-    expect(create).toHaveBeenCalledWith("deploy-agent", { grants: [] });
+    expect(submit).toBeDisabled();
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("creates with exactly the subset chosen", async () => {
@@ -350,7 +416,9 @@ describe("CreateApiKeyDialog — the key's permissions (w9/m496)", () => {
         }),
       ).getByRole("radio", { name: "None" }),
     );
-    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Generate API key" }),
+    );
 
     expect(create).toHaveBeenCalledWith("deploy-agent", {
       grants: [{ permission: "services", level: "read" }],
@@ -361,6 +429,8 @@ describe("CreateApiKeyDialog — the key's permissions (w9/m496)", () => {
     const user = userEvent.setup();
     render(<CreateApiKeyDialog onCreated={vi.fn()} />);
     const dialog = await openNamed(user);
+
+    await user.click(within(dialog).getByRole("button", { name: "All" }));
 
     const readWrite = within(
       within(dialog).getByRole("radiogroup", {
@@ -373,7 +443,7 @@ describe("CreateApiKeyDialog — the key's permissions (w9/m496)", () => {
     );
   });
 
-  it("still creates (with All) when the catalog cannot load, and says so", async () => {
+  it("disables creation and offers a retry when the catalog fails", async () => {
     catalog = {
       areas: undefined,
       error: new Error("boom"),
@@ -385,27 +455,38 @@ describe("CreateApiKeyDialog — the key's permissions (w9/m496)", () => {
     const dialog = await openNamed(user);
 
     expect(within(dialog).getByRole("alert")).toHaveTextContent(
-      "Couldn't load the permission list. A key you create now gets All permissions.",
+      "Couldn't load the permission list.",
     );
-    // The read can be tried again in place.
     await user.click(within(dialog).getByRole("button", { name: "Try again" }));
     expect(catalog.refetch).toHaveBeenCalledTimes(1);
-
-    await user.click(within(dialog).getByRole("button", { name: "Create" }));
-    expect(create).toHaveBeenCalledWith("deploy-agent", { all: true });
+    expect(
+      within(dialog).getByRole("button", { name: "Generate API key" }),
+    ).toBeDisabled();
   });
 
-  it("a reopened dialog starts on All again", async () => {
-    create.mockResolvedValue(null);
+  it("keeps the same workspace's selection and resets it when the workspace changes", async () => {
     const user = userEvent.setup();
     render(<CreateApiKeyDialog onCreated={vi.fn()} />);
-    let dialog = await openNamed(user);
-    await user.click(within(dialog).getByRole("button", { name: "Clear all" }));
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const dialog = await openNamed(user);
 
-    dialog = await openNamed(user);
-    await user.click(within(dialog).getByRole("button", { name: "Create" }));
-    expect(create).toHaveBeenLastCalledWith("deploy-agent", { all: true });
+    await user.click(within(dialog).getByRole("button", { name: "All" }));
+    await user.click(within(dialog).getByRole("button", { name: "Go back" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: /Workspace A/ }),
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "Generate API key" }),
+    ).toBeEnabled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Go back" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Workspace B" }),
+    );
+    expect(catalogRead).toHaveBeenLastCalledWith("tea-b");
+    expect(
+      within(dialog).getByRole("button", { name: "Generate API key" }),
+    ).toBeDisabled();
+    expect(create).not.toHaveBeenCalled();
   });
 });
 
@@ -420,7 +501,10 @@ describe("CreateApiKeyDialog — a Viewer mints a key capped at their role (w9/m
     render(<CreateApiKeyDialog onCreated={vi.fn()} />);
     const dialog = await openNamed(user);
 
-    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    await user.click(within(dialog).getByRole("button", { name: "All" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Generate API key" }),
+    );
     expect(create).toHaveBeenCalledWith("deploy-agent", { all: true });
   });
 
@@ -431,7 +515,9 @@ describe("CreateApiKeyDialog — a Viewer mints a key capped at their role (w9/m
     const dialog = await openNamed(user);
 
     await user.click(within(dialog).getByRole("button", { name: "Read only" }));
-    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Generate API key" }),
+    );
 
     // Environment variables at Read needs a Developer: it stays None.
     expect(create).toHaveBeenCalledWith("deploy-agent", {
@@ -446,6 +532,8 @@ describe("CreateApiKeyDialog — a Viewer mints a key capped at their role (w9/m
     const user = userEvent.setup();
     render(<CreateApiKeyDialog onCreated={vi.fn()} />);
     const dialog = await openNamed(user);
+
+    await user.click(within(dialog).getByRole("button", { name: "All" }));
 
     const services = within(
       within(dialog).getByRole("radiogroup", {

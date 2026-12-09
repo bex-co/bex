@@ -33,8 +33,10 @@ export function useScrollToHashedCard(
   pathname: string,
   ready: boolean,
   aliases: Readonly<Record<string, string>> = {},
+  targetHash?: string,
 ) {
-  const hash = useRouterState({ select: (s) => s.location.hash });
+  const locationHash = useRouterState({ select: (s) => s.location.hash });
+  const hash = targetHash ?? locationHash;
   const scrolledFor = useRef<string | null>(null);
   // The hold outlives the effect's re-runs (`ready` can flip back while a
   // read refetches); a new hash or leaving the page ends it, and a page

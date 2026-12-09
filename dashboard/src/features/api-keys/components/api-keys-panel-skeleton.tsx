@@ -34,7 +34,11 @@ export function ApiKeysTableFrame({
   namesCreator?: boolean;
 }) {
   return (
-    <ApiKeysTable aria-hidden="true" data-testid="panel-table-frame">
+    <ApiKeysTable
+      aria-hidden="true"
+      data-testid="panel-table-frame"
+      showWorkspace={!namesCreator}
+    >
       <TableRow data-testid="panel-table-row-placeholder">
         <TableCell className={API_KEYS_NAME_CELL}>
           <Skeleton className="h-5 w-24 max-w-full" />
@@ -48,6 +52,11 @@ export function ApiKeysTableFrame({
             </div>
           ) : null}
         </TableCell>
+        {!namesCreator ? (
+          <TableCell>
+            <Skeleton className="h-5 w-20 max-w-full" />
+          </TableCell>
+        ) : null}
         <TableCell>
           <div
             className="flex items-center gap-1"

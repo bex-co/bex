@@ -7,9 +7,9 @@ const koApiKeys: Record<string, TranslationEntry> = {
   },
   "apiKeys.description": {
     message:
-      "스크립트와 에이전트를 위한 머신 자격 증명입니다. 각 키는 선택된 권한만 사용할 수 있으며, 만든 사람의 현재 멤버 역할이 허용하는 범위를 넘지 않고, 이 워크스페이스에서만 동작합니다. 자신이 만든 키를 보고 관리할 수 있으며, Admin은 모든 멤버의 키를 보고 취소할 수도 있습니다.",
+      "API 키를 사용하는 스크립트와 에이전트는 키를 만든 사람의 역할 범위에서 하나의 워크스페이스에 액세스할 수 있습니다. 여러 워크스페이스에서 내가 만든 키를 관리할 수 있습니다. 관리자는 현재 워크스페이스의 모든 멤버의 키를 보고 취소할 수 있습니다.",
     description:
-      "Settings API Keys section card description: what a key is, that it uses only its chosen permissions within its creator's current role in this workspace (w9/m496), and who sees which keys: every member their own, as on Render's Account Settings, and an Admin every member's too (w9/m539)",
+      "API Keys card description covering personal and workspace-admin access",
   },
   "apiKeys.cliGuide": {
     message: "CLI 설정하기.",
@@ -28,6 +28,38 @@ const koApiKeys: Record<string, TranslationEntry> = {
     message: "모든 멤버의 키",
     description:
       "API Keys switch option, an Admin's only: every member's keys in the workspace",
+  },
+  "apiKeys.colWorkspace": {
+    message: "워크스페이스",
+    description: "API key's owning workspace table column",
+  },
+  "apiKeys.chooseWorkspace": {
+    message: "이 키를 사용할 워크스페이스를 선택하세요.",
+    description: "Instruction for the workspace step of API key creation",
+  },
+  "apiKeys.permissionsWorkspace": {
+    message: "{workspace} 권한",
+    description: "Selected workspace at the permissions step",
+  },
+  "apiKeys.currentWorkspace": {
+    message: "현재",
+    description: "Label for the workspace selected in the dashboard",
+  },
+  "apiKeys.workspacesError": {
+    message: "워크스페이스를 불러오지 못했습니다.",
+    description: "Workspace choices could not be loaded",
+  },
+  "apiKeys.loadingWorkspaces": {
+    message: "워크스페이스 불러오는 중…",
+    description: "Progress message while reading workspace choices",
+  },
+  "apiKeys.noWorkspaces": {
+    message: "사용할 수 있는 워크스페이스가 없습니다.",
+    description: "Empty state in the API key creation workspace step",
+  },
+  "apiKeys.createContinue": {
+    message: "계속",
+    description: "Advance from the API key name to the workspace step",
   },
   "apiKeys.colName": {
     message: "이름",
@@ -104,8 +136,8 @@ const koApiKeys: Record<string, TranslationEntry> = {
     description: "Mint dialog cancel button (name step)",
   },
   "apiKeys.createSubmit": {
-    message: "만들기",
-    description: "Mint dialog submit button (name step)",
+    message: "API 키 생성",
+    description: "Generate the API key from the final permissions step",
   },
   "apiKeys.createdTitle": {
     message: "API 키를 만들었습니다",
@@ -359,16 +391,10 @@ const koApiKeys: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the picker while its permission list loads",
   },
-  "apiKeys.permCatalogErrorCreate": {
-    message:
-      "권한 목록을 불러올 수 없습니다. 지금 만드는 키에는 전체 권한이 부여됩니다.",
-    description:
-      "Create dialog note when the permission list fails to load: creating still works and grants All",
-  },
-  "apiKeys.permCatalogErrorEdit": {
+  "apiKeys.permCatalogError": {
     message: "권한 목록을 불러올 수 없습니다.",
     description:
-      "Permissions editor note when the permission list fails to load, beside a Try again button",
+      "Error shown beside Try again when the permission list cannot load",
   },
   "apiKeys.permSummaryCount_other": {
     message: "권한 {count}개",

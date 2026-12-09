@@ -18,9 +18,6 @@ vi.mock("sonner", () => ({
 // The minted key binds to the switcher's selection (w6/m18), never a
 // workspace the hook resolves itself — same seam useCreateService uses.
 let currentWorkspaceId: string | null = "tea-1";
-vi.mock("@/features/workspaces/context/hooks", () => ({
-  useWorkspace: () => ({ currentWorkspaceId }),
-}));
 
 import { useCreateApiKey } from "@/features/api-keys/hooks/use-create-api-key";
 
@@ -34,7 +31,7 @@ beforeEach(() => {
 describe("useCreateApiKey", () => {
   it("uses fetchPolicy no-cache — the key and secret must never enter Apollo's cache", () => {
     mockUseMutation.mockReturnValue([vi.fn()]);
-    renderHook(() => useCreateApiKey());
+    renderHook(() => useCreateApiKey(currentWorkspaceId));
     expect(mockUseMutation).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ fetchPolicy: "no-cache" }),
@@ -57,7 +54,7 @@ describe("useCreateApiKey", () => {
     });
     mockUseMutation.mockReturnValue([mutate]);
 
-    const { result } = renderHook(() => useCreateApiKey());
+    const { result } = renderHook(() => useCreateApiKey(currentWorkspaceId));
     let key;
     await act(async () => {
       key = await result.current.create("deploy-agent");
@@ -89,7 +86,7 @@ describe("useCreateApiKey", () => {
     });
     mockUseMutation.mockReturnValue([mutate]);
 
-    const { result } = renderHook(() => useCreateApiKey());
+    const { result } = renderHook(() => useCreateApiKey(currentWorkspaceId));
     let key;
     await act(async () => {
       key = await result.current.create("deploy-agent");
@@ -109,7 +106,7 @@ describe("useCreateApiKey", () => {
     const mutate = vi.fn();
     mockUseMutation.mockReturnValue([mutate]);
 
-    const { result } = renderHook(() => useCreateApiKey());
+    const { result } = renderHook(() => useCreateApiKey(currentWorkspaceId));
     let key;
     await act(async () => {
       key = await result.current.create("deploy-agent");
@@ -126,7 +123,7 @@ describe("useCreateApiKey", () => {
     const mutate = vi.fn().mockRejectedValue(new Error("forbidden"));
     mockUseMutation.mockReturnValue([mutate]);
 
-    const { result } = renderHook(() => useCreateApiKey());
+    const { result } = renderHook(() => useCreateApiKey(currentWorkspaceId));
     let key;
     await act(async () => {
       key = await result.current.create("deploy-agent");
@@ -150,7 +147,7 @@ describe("useCreateApiKey", () => {
     });
     mockUseMutation.mockReturnValue([mutate]);
 
-    const { result } = renderHook(() => useCreateApiKey());
+    const { result } = renderHook(() => useCreateApiKey(currentWorkspaceId));
     let key;
     await act(async () => {
       key = await result.current.create("x");
@@ -174,7 +171,7 @@ describe("useCreateApiKey", () => {
     });
     mockUseMutation.mockReturnValue([mutate]);
 
-    const { result } = renderHook(() => useCreateApiKey());
+    const { result } = renderHook(() => useCreateApiKey(currentWorkspaceId));
     const permissions = { grants: [{ permission: "services", level: "read" }] };
     await act(async () => {
       await result.current.create("deploy-agent", permissions);

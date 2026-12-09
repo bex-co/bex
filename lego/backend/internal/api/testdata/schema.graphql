@@ -26,6 +26,12 @@ type AcceptedWorkspaceInvite {
   workspaceName: String
 }
 
+type AccountApiKey {
+  apiKey: ApiKeyMetadata!
+  workspaceId: String!
+  workspaceName: String!
+}
+
 type AccountDeletion {
   state: String!
 }
@@ -734,6 +740,15 @@ type ApiKeyGrant {
 input ApiKeyGrantInput {
   level: String!
   permission: String!
+}
+
+type ApiKeyMetadata {
+  createdAt: String
+  createdBy: String
+  id: String
+  lastUsedAt: String
+  name: String
+  permissions: ApiKeyPermissions!
 }
 
 type ApiKeyPermission {
@@ -2869,6 +2884,7 @@ enum PushNotificationWeekday {
 }
 
 type Query {
+  accountApiKeys: [AccountApiKey!]!
   accountDeletionPreview: AccountDeletionPreview
   accountTwoFactorRequirements: AccountTwoFactorRequirements!
   agentAttachment(id: String!): AgentAttachment

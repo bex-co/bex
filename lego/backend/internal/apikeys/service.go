@@ -261,6 +261,8 @@ func (p WorkspacePurger) PurgeWorkspace(ctx context.Context, tenantID string) er
 type Service struct {
 	*core.Base
 	APIKeys APIKeyStore
+	// AccountWorkspaces supplies the account inventory's own memberships.
+	AccountWorkspaces AccountWorkspaceStore
 	// Binding, when set (the control-plane store is on), ties each minted key to
 	// the caller's tenant. nil => legacy unbound mint (store off).
 	Binding KeyBinder

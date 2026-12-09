@@ -1,4 +1,6 @@
+import { ACCOUNT_API_KEYS_HASH } from "@/common/lib/account-settings-anchors";
 import { useState } from "react";
+import type { ApiKeyView } from "@/features/api-keys/types";
 import { AlertTriangle, KeyRound, ShieldAlert } from "lucide-react";
 import {
   Card,
@@ -36,20 +38,26 @@ import {
  * every row can be revoked. The switch holds its place while the role is
  * still unknown, as the skeleton does.
  */
-export function ApiKeysPanel() {
+export function ApiKeysPanel({
+  openCreateFromLink,
+  onDismissCreateLink,
+}: {
+  openCreateFromLink?: boolean;
+  onDismissCreateLink?: () => void;
+}) {
   const { t } = useTranslations();
   const admin = useWorkspaceAdmin();
   const [scope, setScope] = useState<ApiKeysScope>("own");
   const allMembers = admin === true && scope === "all";
   const { keys, loading, error, refetch } = useApiKeys(allMembers);
   const { revoke, revoking } = useRevokeApiKey();
-  const { subjects } = useSelfSubjects();
+  const { subjects } = useSelfSubjects(allMembers);
 
   const forbidden = isForbiddenError(error);
   const initialLoading = loading && keys.length === 0;
 
-  async function handleRevoke(id: string, name: string) {
-    const ok = await revoke(id, name);
+  async function handleRevoke({ id, name, workspaceId }: ApiKeyView) {
+    const ok = await revoke(id, name, workspaceId);
     if (ok) await refetch();
     return ok;
   }
@@ -57,7 +65,10 @@ export function ApiKeysPanel() {
   // `#api-keys` is Render's anchor for this card, where search's API Keys
   // shortcut lands (w4/711).
   return (
-    <Card id="api-keys" className={SECTION_NAVIGATION_TARGET_CLASS}>
+    <Card
+      id={ACCOUNT_API_KEYS_HASH}
+      className={SECTION_NAVIGATION_TARGET_CLASS}
+    >
       <CardHeader>
         <CardTitle as="h3">{t("apiKeys.title")}</CardTitle>
         <CardDescription>
@@ -72,7 +83,11 @@ export function ApiKeysPanel() {
           </a>
         </CardDescription>
         <CardAction>
-          <CreateApiKeyDialog onCreated={() => void refetch()} />
+          <CreateApiKeyDialog
+            onCreated={() => void refetch()}
+            openFromLink={openCreateFromLink}
+            onDismissLink={onDismissCreateLink}
+          />
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -100,7 +115,7 @@ export function ApiKeysPanel() {
             body={t("apiKeys.emptyBody")}
           />
         ) : (
-          <ApiKeysTable>
+          <ApiKeysTable showWorkspace={!allMembers}>
             {keys.map((entry) => (
               <ApiKeyRow
                 key={entry.id}
@@ -110,6 +125,7 @@ export function ApiKeysPanel() {
                   (!!entry.createdBy && subjects.has(entry.createdBy))
                 }
                 namesCreator={allMembers}
+                showWorkspace={!allMembers}
                 onRevoke={handleRevoke}
                 revoking={revoking === entry.id}
               />

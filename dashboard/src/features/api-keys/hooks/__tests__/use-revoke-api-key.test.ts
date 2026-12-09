@@ -15,12 +15,6 @@ vi.mock("sonner", () => ({
   },
 }));
 
-// The revoked key must belong to the switcher's selection (w6/m18) — the
-// backend refuses to revoke another workspace's key.
-vi.mock("@/features/workspaces/context/hooks", () => ({
-  useWorkspace: () => ({ currentWorkspaceId: "tea-1" }),
-}));
-
 import { useRevokeApiKey } from "@/features/api-keys/hooks/use-revoke-api-key";
 
 beforeEach(() => {
@@ -37,12 +31,12 @@ describe("useRevokeApiKey", () => {
     const { result } = renderHook(() => useRevokeApiKey());
     let ok;
     await act(async () => {
-      ok = await result.current.revoke("key-1", "deploy-agent");
+      ok = await result.current.revoke("key-1", "deploy-agent", "tea-2");
     });
 
     expect(ok).toBe(true);
     expect(mutate).toHaveBeenCalledWith({
-      variables: { id: "key-1", ownerId: "tea-1" },
+      variables: { id: "key-1", ownerId: "tea-2" },
     });
     expect(toastSuccess).toHaveBeenCalledWith("Revoked deploy-agent");
   });
@@ -54,7 +48,7 @@ describe("useRevokeApiKey", () => {
     const { result } = renderHook(() => useRevokeApiKey());
     let ok;
     await act(async () => {
-      ok = await result.current.revoke("key-1", "deploy-agent");
+      ok = await result.current.revoke("key-1", "deploy-agent", "tea-2");
     });
 
     expect(ok).toBe(false);
@@ -67,7 +61,7 @@ describe("useRevokeApiKey", () => {
 
     const { result } = renderHook(() => useRevokeApiKey());
     await act(async () => {
-      await result.current.revoke("key-1", "deploy-agent");
+      await result.current.revoke("key-1", "deploy-agent", "tea-2");
     });
 
     expect(result.current.revoking).toBeNull();

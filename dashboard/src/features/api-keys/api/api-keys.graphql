@@ -10,9 +10,8 @@
 # never requests either (the server resolves them empty for `apiKeys` anyway,
 # but the dashboard doesn't even ask).
 
-# ownerId (w6/m18): the workspace to list/mint/revoke in — the dashboard always
-# sends the switcher's selection so a multi-workspace caller manages the right
-# workspace's keys, not just whichever workspace they resolve to implicitly.
+# ownerId names the workspace targeted by a workspace list or write. The
+# personal inventory reads the caller's workspace bindings directly.
 #
 # permissions (w9/m496): what the key may do, as Render's scoped keys carry.
 # `all` is every permission its creator's role allows (and follows the role);
@@ -33,6 +32,27 @@ query ApiKeys($ownerId: String, $allMembers: Boolean) {
       grants {
         permission
         level
+      }
+    }
+  }
+}
+
+query AccountApiKeys {
+  accountApiKeys {
+    workspaceId
+    workspaceName
+    apiKey {
+      id
+      name
+      createdAt
+      createdBy
+      lastUsedAt
+      permissions {
+        all
+        grants {
+          permission
+          level
+        }
       }
     }
   }

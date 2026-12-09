@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState, type FormEvent } from "react";
 import { Plus } from "lucide-react";
 import {
   Dialog,
@@ -11,6 +11,7 @@ import {
   DialogTrigger,
 } from "@/common/components/ui/dialog";
 import { Button } from "@/common/components/ui/button";
+import { Badge } from "@/common/components/ui/badge";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
 import { CopyButton } from "@/common/components/copy-button";
@@ -27,9 +28,10 @@ import { useApiKeyPermissionCatalog } from "@/features/api-keys/hooks/use-api-ke
 import { useCreateApiKey } from "@/features/api-keys/hooks/use-create-api-key";
 import { curlExample } from "@/features/api-keys/lib/bearer-key";
 import {
-  ALL_SELECTION,
+  CLEARED_SELECTION,
   selectionToInput,
 } from "@/features/api-keys/lib/permissions";
+import { useWorkspace } from "@/features/workspaces/context/hooks";
 import type {
   CreatedApiKey,
   PermissionSelection,
@@ -38,33 +40,26 @@ import type {
 export interface CreateApiKeyDialogProps {
   /** Called once a create succeeds (before the key is dismissed). */
   onCreated: () => void;
+  openFromLink?: boolean;
+  onDismissLink?: () => void;
 }
 
-/**
- * The mint flow (w4/m8/t003, w4/m105; Render's shape since w7/m426): a name
- * and the key's permissions (w9/m496), then the key. The created step leads
- * with the one string the user sends as `Authorization: Bearer` and a curl
- * that works when pasted, as Render's "make your first request" step does. The
- * same credential is also an OAuth2 client, so its client ID, client secret
- * and the optional client_credentials exchange sit in a detail that starts
- * collapsed. What the key can do is stated in the primary area, never only
- * inside that detail.
- *
- * `created` is local component state only — never written to Apollo's cache
- * (the hook uses `fetchPolicy: "no-cache"`) — and is discarded on close, so
- * there is no path to re-display a minted key after the dialog dismisses. The
- * dialog is uncontrolled (no `open` state of our own): Radix already fires
- * `onOpenChange` for every close path (Done/Cancel/Escape/overlay), which is
- * all the reset needs, and the name step's own state goes with its content.
- */
-export function CreateApiKeyDialog({ onCreated }: CreateApiKeyDialogProps) {
+/** Keeps each one-time credential inside a single open dialog. */
+export function CreateApiKeyDialog({
+  onCreated,
+  openFromLink,
+  onDismissLink,
+}: CreateApiKeyDialogProps) {
   const { t } = useTranslations();
-  const [created, setCreated] = useState<CreatedApiKey | null>(null);
+  const [open, setOpen] = useState(false);
+  const isOpen = open || openFromLink === true;
 
   return (
     <Dialog
+      open={isOpen}
       onOpenChange={(next) => {
-        if (!next) setCreated(null);
+        setOpen(next);
+        if (!next && openFromLink) onDismissLink?.();
       }}
     >
       <DialogTrigger asChild>
@@ -72,105 +67,188 @@ export function CreateApiKeyDialog({ onCreated }: CreateApiKeyDialogProps) {
           <Plus /> {t("apiKeys.create")}
         </Button>
       </DialogTrigger>
-      {/* The key, the curl and the token endpoint are long unbroken strings. A
-          bounded column keeps their intrinsic width from widening the grid
-          past a narrow viewport; each one wraps inside its own box. */}
-      <DialogContent
-        className={cn(SCROLLING_DIALOG_CLASS, !created && PICKER_DIALOG_CLASS)}
-      >
-        {created ? (
-          <CreatedKeyStep created={created} />
-        ) : (
-          // Mounted only while the dialog is open on this step, so a close
-          // (Cancel, Escape, the overlay) discards the name and the choice.
-          <CreateKeyForm
-            onCreated={(key) => {
-              setCreated(key);
-              onCreated(); // refresh the list now; the key stays on screen independently
-            }}
-          />
-        )}
-      </DialogContent>
+      {isOpen ? <CreateKeyContent onCreated={onCreated} /> : null}
     </Dialog>
   );
 }
 
-/**
- * The name step: a name, then which permissions the key gets (w9/m496). It
- * opens on All, the grant bex-api gives a key created with none named and the
- * one every key had before keys could be scoped. Until the catalog loads (or
- * if it cannot), Create still works and sends that All.
- */
+function CreateKeyContent({ onCreated }: { onCreated: () => void }) {
+  const [created, setCreated] = useState<CreatedApiKey | null>(null);
+  return (
+    <DialogContent
+      className={cn(SCROLLING_DIALOG_CLASS, !created && PICKER_DIALOG_CLASS)}
+    >
+      {created ? (
+        <CreatedKeyStep created={created} />
+      ) : (
+        <CreateKeyForm
+          onCreated={(key) => {
+            setCreated(key);
+            onCreated();
+          }}
+        />
+      )}
+    </DialogContent>
+  );
+}
+
 function CreateKeyForm({
   onCreated,
 }: {
   onCreated: (key: CreatedApiKey) => void;
 }) {
   const { t } = useTranslations();
-  const { create, busy } = useCreateApiKey();
-  const catalog = useApiKeyPermissionCatalog();
+  const { workspaces, currentWorkspaceId, loading, error } = useWorkspace();
+  const [step, setStep] = useState<"name" | "workspace" | "permissions">(
+    "name",
+  );
   const [name, setName] = useState("");
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const chosenWorkspace = workspaces.find(({ id }) => id === workspaceId);
+  const { create, busy } = useCreateApiKey(chosenWorkspace?.id ?? null);
+  const catalog = useApiKeyPermissionCatalog(
+    step === "permissions" ? (chosenWorkspace?.id ?? null) : null,
+  );
   const [selection, setSelection] =
-    useState<PermissionSelection>(ALL_SELECTION);
+    useState<PermissionSelection>(CLEARED_SELECTION);
+  const options = useMemo(
+    () =>
+      [...workspaces].sort(
+        (left, right) =>
+          Number(right.id === currentWorkspaceId) -
+            Number(left.id === currentWorkspaceId) ||
+          left.name.localeCompare(right.name),
+      ),
+    [currentWorkspaceId, workspaces],
+  );
+  const permissions = selectionToInput(selection, catalog.areas ?? []);
+  const canGenerate =
+    !!chosenWorkspace &&
+    !!catalog.areas &&
+    !catalog.error &&
+    (permissions.all === true || (permissions.grants?.length ?? 0) > 0);
 
-  async function handleSubmit() {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     if (!name.trim() || busy) return;
-    const key = await create(
-      name.trim(),
-      selectionToInput(selection, catalog.areas ?? []),
-    );
+    if (step === "name") {
+      setName(name.trim());
+      setStep("workspace");
+      return;
+    }
+    if (step !== "permissions" || !canGenerate) return;
+    const key = await create(name.trim(), permissions);
     if (key) onCreated(key);
   }
 
   return (
-    <>
+    <form className="contents" onSubmit={(event) => void handleSubmit(event)}>
       <DialogHeader>
         <DialogTitle>{t("apiKeys.createTitle")}</DialogTitle>
-        <DialogDescription>{t("apiKeys.createDescription")}</DialogDescription>
+        <DialogDescription>
+          {step === "name"
+            ? t("apiKeys.createDescription")
+            : step === "workspace"
+              ? t("apiKeys.chooseWorkspace")
+              : t("apiKeys.permissionsWorkspace", {
+                  workspace: chosenWorkspace?.name ?? "",
+                })}
+        </DialogDescription>
       </DialogHeader>
       <div className={cn(PICKER_DIALOG_BODY_CLASS, "space-y-6")}>
-        <div className="space-y-2">
-          <Label htmlFor="api-key-name">{t("apiKeys.fieldName")}</Label>
-          <Input
-            id="api-key-name"
-            maxLength={100}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={t("apiKeys.fieldNamePlaceholder")}
-            autoComplete="off"
-            autoFocus
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void handleSubmit();
-            }}
+        {step === "name" ? (
+          <div className="space-y-2">
+            <Label htmlFor="api-key-name">{t("apiKeys.fieldName")}</Label>
+            <Input
+              id="api-key-name"
+              maxLength={100}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={t("apiKeys.fieldNamePlaceholder")}
+              autoComplete="off"
+              autoFocus
+            />
+          </div>
+        ) : step === "workspace" ? (
+          error ? (
+            <p role="alert">{t("apiKeys.workspacesError")}</p>
+          ) : options.length ? (
+            <ul className="space-y-2">
+              {options.map(({ id, name: workspaceName }) => (
+                <li key={id}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full justify-between"
+                    onClick={() => {
+                      if (id !== workspaceId) setSelection(CLEARED_SELECTION);
+                      setWorkspaceId(id);
+                      setStep("permissions");
+                    }}
+                  >
+                    <span className="min-w-0 truncate">{workspaceName}</span>
+                    {id === currentWorkspaceId ? (
+                      <Badge variant="secondary">
+                        {t("apiKeys.currentWorkspace")}
+                      </Badge>
+                    ) : null}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p role="status">
+              {t(
+                loading ? "apiKeys.loadingWorkspaces" : "apiKeys.noWorkspaces",
+              )}
+            </p>
+          )
+        ) : (
+          <ApiKeyPermissionsPicker
+            areas={catalog.areas}
+            error={catalog.error}
+            errorMessage={t("apiKeys.permCatalogError")}
+            refetch={catalog.refetch}
+            value={selection}
+            onChange={setSelection}
+            disabled={busy}
           />
-        </div>
-        <ApiKeyPermissionsPicker
-          areas={catalog.areas}
-          error={catalog.error}
-          errorMessage={t("apiKeys.permCatalogErrorCreate")}
-          refetch={catalog.refetch}
-          value={selection}
-          onChange={setSelection}
-          disabled={busy}
-        />
+        )}
       </div>
       <DialogFooter>
-        <DialogClose asChild>
-          <Button variant="outline" disabled={busy}>
-            {t("apiKeys.createCancel")}
+        {step === "name" ? (
+          <DialogClose asChild>
+            <Button type="button" variant="outline">
+              {t("apiKeys.createCancel")}
+            </Button>
+          </DialogClose>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() =>
+              setStep(step === "permissions" ? "workspace" : "name")
+            }
+          >
+            {t("common.goBack")}
           </Button>
-        </DialogClose>
-        {/* `loading` draws the spinner over the label instead of beside
-            it, so the button is the same width idle and busy. */}
-        <Button
-          onClick={() => void handleSubmit()}
-          disabled={!name.trim()}
-          loading={busy}
-        >
-          {t("apiKeys.createSubmit")}
-        </Button>
+        )}
+        {step === "workspace" ? null : (
+          <Button
+            type="submit"
+            disabled={step === "name" ? !name.trim() : !canGenerate}
+            loading={busy}
+          >
+            {t(
+              step === "name"
+                ? "apiKeys.createContinue"
+                : "apiKeys.createSubmit",
+            )}
+          </Button>
+        )}
       </DialogFooter>
-    </>
+    </form>
   );
 }
 

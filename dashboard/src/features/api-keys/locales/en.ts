@@ -7,9 +7,9 @@ const enApiKeys: Record<string, TranslationEntry> = {
   },
   "apiKeys.description": {
     message:
-      "Machine credentials for scripts and agents. Each key can use only the permissions chosen for it, never more than its creator's current member role allows, and only in this workspace. You see and manage the keys you created; an Admin can also view and revoke every member's keys.",
+      "API keys let scripts and agents act within one workspace and the creator’s role. You can manage the keys you created across workspaces. Admins can also view and revoke every member’s keys in the current workspace.",
     description:
-      "Settings API Keys section card description: what a key is, that it uses only its chosen permissions within its creator's current role in this workspace (w9/m496), and who sees which keys: every member their own, as on Render's Account Settings, and an Admin every member's too (w9/m539)",
+      "API Keys card description covering personal and workspace-admin access",
   },
   "apiKeys.cliGuide": {
     message: "Set up the CLI.",
@@ -28,6 +28,38 @@ const enApiKeys: Record<string, TranslationEntry> = {
     message: "All members' keys",
     description:
       "API Keys switch option, an Admin's only: every member's keys in the workspace",
+  },
+  "apiKeys.colWorkspace": {
+    message: "Workspace",
+    description: "API key's owning workspace table column",
+  },
+  "apiKeys.chooseWorkspace": {
+    message: "Choose a workspace for this key.",
+    description: "Instruction for the workspace step of API key creation",
+  },
+  "apiKeys.permissionsWorkspace": {
+    message: "Permissions for {workspace}.",
+    description: "Selected workspace at the permissions step",
+  },
+  "apiKeys.currentWorkspace": {
+    message: "Current",
+    description: "Label for the workspace selected in the dashboard",
+  },
+  "apiKeys.workspacesError": {
+    message: "Unable to load workspaces.",
+    description: "Workspace choices could not be loaded",
+  },
+  "apiKeys.loadingWorkspaces": {
+    message: "Loading workspaces…",
+    description: "Progress message while reading workspace choices",
+  },
+  "apiKeys.noWorkspaces": {
+    message: "No workspaces available.",
+    description: "Empty state in the API key creation workspace step",
+  },
+  "apiKeys.createContinue": {
+    message: "Continue",
+    description: "Advance from the API key name to the workspace step",
   },
   "apiKeys.colName": {
     message: "Name",
@@ -104,8 +136,8 @@ const enApiKeys: Record<string, TranslationEntry> = {
     description: "Mint dialog cancel button (name step)",
   },
   "apiKeys.createSubmit": {
-    message: "Create",
-    description: "Mint dialog submit button (name step)",
+    message: "Generate API key",
+    description: "Generate the API key from the final permissions step",
   },
   "apiKeys.createdTitle": {
     message: "API key created",
@@ -358,16 +390,10 @@ const enApiKeys: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the picker while its permission list loads",
   },
-  "apiKeys.permCatalogErrorCreate": {
-    message:
-      "Couldn't load the permission list. A key you create now gets All permissions.",
-    description:
-      "Create dialog note when the permission list fails to load: creating still works and grants All",
-  },
-  "apiKeys.permCatalogErrorEdit": {
+  "apiKeys.permCatalogError": {
     message: "Couldn't load the permission list.",
     description:
-      "Permissions editor note when the permission list fails to load, beside a Try again button",
+      "Error shown beside Try again when the permission list cannot load",
   },
   "apiKeys.permSummaryCount_one": {
     message: "{count} permission",

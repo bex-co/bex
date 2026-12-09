@@ -7,7 +7,6 @@ import {
 } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
-import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { bearerKey } from "@/features/api-keys/lib/bearer-key";
 import type { CreatedApiKey } from "@/features/api-keys/types";
 
@@ -33,9 +32,10 @@ export interface UseCreateApiKeyResult {
  * the response only ever exists in this hook's return value and the dialog's
  * own state, both cleared on dismiss (t003's "unretrievable after dismiss").
  */
-export function useCreateApiKey(): UseCreateApiKeyResult {
+export function useCreateApiKey(
+  workspaceId: string | null,
+): UseCreateApiKeyResult {
   const { t } = useTranslations();
-  const { currentWorkspaceId } = useWorkspace();
   const [mutate] = useMutation(CreateApiKeyDocument, {
     fetchPolicy: "no-cache",
   });
@@ -43,11 +43,7 @@ export function useCreateApiKey(): UseCreateApiKeyResult {
 
   const create = useCallback(
     async (name: string, permissions?: ApiKeyPermissionsInput) => {
-      // Scoped to the switcher's selected workspace (w6/m18) — refused (never
-      // sent with a null ownerId, which the backend would silently route to the
-      // caller's default workspace) until the workspace list resolves, mirroring
-      // useCreateService.
-      if (currentWorkspaceId == null) {
+      if (!workspaceId) {
         toast.error(t("apiKeys.createError", { name }));
         return null;
       }
@@ -56,7 +52,7 @@ export function useCreateApiKey(): UseCreateApiKeyResult {
         const res = await mutate({
           variables: {
             name,
-            ownerId: currentWorkspaceId,
+            ownerId: workspaceId,
             ...(permissions ? { permissions } : {}),
           },
         });
@@ -80,7 +76,7 @@ export function useCreateApiKey(): UseCreateApiKeyResult {
         setBusy(false);
       }
     },
-    [mutate, t, currentWorkspaceId],
+    [mutate, t, workspaceId],
   );
 
   return { create, busy };

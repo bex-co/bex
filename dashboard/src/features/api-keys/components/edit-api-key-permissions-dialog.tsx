@@ -39,8 +39,7 @@ export interface EditApiKeyPermissionsDialogProps {
  * The gear on a key's row (w9/m496), Render's "Click the gear icon next to the
  * key. Change your key's permissions, then click Save changes." It opens the
  * create dialog's picker on the key's current grant. bex-api decides who may
- * save: the key's creator or a workspace Admin, and never past the creator's
- * role; a refusal is toasted in its own words. A save's answer carries the
+ * save within the key's workspace, within the creator's current role. A save's answer carries the
  * key's id and new grant, so Apollo updates the listed row itself.
  */
 export function EditApiKeyPermissionsDialog({
@@ -83,8 +82,8 @@ function EditPermissionsForm({
   onSaved: () => void;
 }) {
   const { t } = useTranslations();
-  const catalog = useApiKeyPermissionCatalog();
-  const { update, busy } = useUpdateApiKeyPermissions();
+  const catalog = useApiKeyPermissionCatalog(entry.workspaceId);
+  const { update, busy } = useUpdateApiKeyPermissions(entry.workspaceId);
   const saved = useMemo(
     () => selectionFromPermissions(entry.permissions),
     [entry.permissions],
@@ -114,7 +113,7 @@ function EditPermissionsForm({
         <ApiKeyPermissionsPicker
           areas={catalog.areas}
           error={catalog.error}
-          errorMessage={t("apiKeys.permCatalogErrorEdit")}
+          errorMessage={t("apiKeys.permCatalogError")}
           refetch={catalog.refetch}
           value={selection}
           onChange={setSelection}

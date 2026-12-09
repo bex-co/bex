@@ -7,9 +7,9 @@ const zhApiKeys: Record<string, TranslationEntry> = {
   },
   "apiKeys.description": {
     message:
-      "供脚本和智能体使用的机器凭证。每个密钥只能使用为它选择的权限，绝不超出其创建者当前成员角色允许的范围，且仅在此工作区内有效。你可以查看和管理自己创建的密钥；Admin 还可以查看和撤销所有成员的密钥。",
+      "API 密钥允许脚本和代理在创建者的角色权限范围内访问单个工作区。你可以跨工作区管理自己创建的密钥。管理员还可以查看和撤销当前工作区中所有成员的密钥。",
     description:
-      "Settings API Keys section card description: what a key is, that it uses only its chosen permissions within its creator's current role in this workspace (w9/m496), and who sees which keys: every member their own, as on Render's Account Settings, and an Admin every member's too (w9/m539)",
+      "API Keys card description covering personal and workspace-admin access",
   },
   "apiKeys.cliGuide": {
     message: "设置 CLI。",
@@ -28,6 +28,38 @@ const zhApiKeys: Record<string, TranslationEntry> = {
     message: "所有成员的密钥",
     description:
       "API Keys switch option, an Admin's only: every member's keys in the workspace",
+  },
+  "apiKeys.colWorkspace": {
+    message: "工作区",
+    description: "API key's owning workspace table column",
+  },
+  "apiKeys.chooseWorkspace": {
+    message: "为此密钥选择一个工作区。",
+    description: "Instruction for the workspace step of API key creation",
+  },
+  "apiKeys.permissionsWorkspace": {
+    message: "{workspace} 的权限",
+    description: "Selected workspace at the permissions step",
+  },
+  "apiKeys.currentWorkspace": {
+    message: "当前",
+    description: "Label for the workspace selected in the dashboard",
+  },
+  "apiKeys.workspacesError": {
+    message: "无法加载工作区。",
+    description: "Workspace choices could not be loaded",
+  },
+  "apiKeys.loadingWorkspaces": {
+    message: "正在加载工作区…",
+    description: "Progress message while reading workspace choices",
+  },
+  "apiKeys.noWorkspaces": {
+    message: "没有可用的工作区。",
+    description: "Empty state in the API key creation workspace step",
+  },
+  "apiKeys.createContinue": {
+    message: "继续",
+    description: "Advance from the API key name to the workspace step",
   },
   "apiKeys.colName": {
     message: "名称",
@@ -104,8 +136,8 @@ const zhApiKeys: Record<string, TranslationEntry> = {
     description: "Mint dialog cancel button (name step)",
   },
   "apiKeys.createSubmit": {
-    message: "创建",
-    description: "Mint dialog submit button (name step)",
+    message: "生成 API 密钥",
+    description: "Generate the API key from the final permissions step",
   },
   "apiKeys.createdTitle": {
     message: "API 密钥已创建",
@@ -357,15 +389,10 @@ const zhApiKeys: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the picker while its permission list loads",
   },
-  "apiKeys.permCatalogErrorCreate": {
-    message: "无法加载权限列表。现在创建的密钥将获得全部权限。",
-    description:
-      "Create dialog note when the permission list fails to load: creating still works and grants All",
-  },
-  "apiKeys.permCatalogErrorEdit": {
+  "apiKeys.permCatalogError": {
     message: "无法加载权限列表。",
     description:
-      "Permissions editor note when the permission list fails to load, beside a Try again button",
+      "Error shown beside Try again when the permission list cannot load",
   },
   "apiKeys.permSummaryCount_other": {
     message: "{count} 项权限",

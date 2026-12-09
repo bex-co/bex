@@ -1412,7 +1412,11 @@ func NewServer(base *core.Base, d Deps) *Server {
 		}
 		deferNewCommit = deploysSvc.DeferNewCommit
 	}
-	apiKeysSvc := &apikeys.Service{Base: base, APIKeys: d.APIKeys, Binding: d.KeyBinder, CreationLimiter: apikeys.NewCreationRateLimiter(), Organizations: d.OrganizationKeys}
+	accountKeyStore, _ := d.WorkspaceStore.(apikeys.AccountWorkspaceStore)
+	apiKeysSvc := &apikeys.Service{
+		Base: base, APIKeys: d.APIKeys, Binding: d.KeyBinder, AccountWorkspaces: accountKeyStore,
+		CreationLimiter: apikeys.NewCreationRateLimiter(), Organizations: d.OrganizationKeys,
+	}
 	if d.OrganizationKeys != nil && d.APIKeys != nil {
 		workspaceSvc.OrganizationKeys = organizationKeys{list: apiKeysSvc,
 			OrganizationPurger: apikeys.OrganizationPurger{Store: d.APIKeys, Keys: d.OrganizationKeys}}

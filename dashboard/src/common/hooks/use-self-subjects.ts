@@ -15,11 +15,11 @@ export interface SelfSubjects {
  * their own roster row, which a resource's `createdBy` (an identity subject)
  * is matched against to tell the caller's own automations and API keys.
  */
-export function useSelfSubjects(): SelfSubjects {
+export function useSelfSubjects(enabled = true): SelfSubjects {
   const { currentWorkspaceId } = useWorkspace();
   const { data, loading } = useQuery(WorkspaceMembersDocument, {
     variables: { workspaceId: currentWorkspaceId ?? "" },
-    skip: !currentWorkspaceId,
+    skip: !enabled || !currentWorkspaceId,
     fetchPolicy: "cache-first",
     errorPolicy: "all",
   });

@@ -31,7 +31,8 @@ export interface ApiKeyRowProps {
    * theirs, as on Render (w9/132).
    */
   namesCreator?: boolean;
-  onRevoke: (id: string, name: string) => Promise<boolean>;
+  showWorkspace?: boolean;
+  onRevoke: (entry: ApiKeyView) => Promise<boolean>;
   /** True while this row's revoke is in flight — disables its own control. */
   revoking: boolean;
 }
@@ -46,11 +47,14 @@ export function ApiKeyRow({
   entry,
   own = true,
   namesCreator = false,
+  showWorkspace = false,
   onRevoke,
   revoking,
 }: ApiKeyRowProps) {
   const { t } = useTranslations();
-  const creator = useWorkspaceSubject(entry.createdBy ?? "");
+  const creator = useWorkspaceSubject(
+    namesCreator ? (entry.createdBy ?? "") : "",
+  );
   const createdBy = creator.label;
 
   return (
@@ -73,6 +77,13 @@ export function ApiKeyRow({
           </div>
         ) : null}
       </TableCell>
+      {showWorkspace ? (
+        <TableCell className="text-sm">
+          <span className="block truncate" title={entry.workspaceName}>
+            {entry.workspaceName || "—"}
+          </span>
+        </TableCell>
+      ) : null}
       <TableCell className="text-sm">
         <div className="flex items-center gap-1">
           <PermissionsSummary permissions={entry.permissions} />
@@ -116,7 +127,7 @@ export function ApiKeyRow({
           // A key named before the length rule can still be very long: keep
           // Cancel and Revoke inside the viewport (w21/023).
           contentClassName="max-h-[85dvh] overflow-y-auto [overflow-wrap:anywhere]"
-          onConfirm={() => void onRevoke(entry.id, entry.name)}
+          onConfirm={() => void onRevoke(entry)}
         />
       </TableCell>
     </TableRow>

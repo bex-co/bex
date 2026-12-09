@@ -26,6 +26,11 @@ const COLUMNS = [
   { label: "apiKeys.colCreated", width: "w-18" },
   { label: "apiKeys.colLastUsed", width: "w-22" },
 ] as const;
+const PERSONAL_COLUMNS = [
+  COLUMNS[0],
+  { label: "apiKeys.colWorkspace", width: "w-32" },
+  ...COLUMNS.slice(1),
+] as const;
 const ACTIONS_WIDTH = "w-13";
 
 // A held cell covers the columns scrolling under it, so it is opaque: the
@@ -47,12 +52,27 @@ export const API_KEYS_ACTIONS_CELL = `sticky right-0 text-right ${HELD_CELL}`;
  * boxes and header row. Below 616 px (Name at 124) the table scrolls in its
  * card instead of crushing Name.
  */
-export function ApiKeysTable({ children, ...props }: ComponentProps<"table">) {
+export function ApiKeysTable({
+  children,
+  className,
+  showWorkspace,
+  ...props
+}: ComponentProps<"table"> & {
+  showWorkspace?: boolean;
+}) {
   const { t } = useTranslations();
+  const columns = showWorkspace ? PERSONAL_COLUMNS : COLUMNS;
   return (
-    <Table className="min-w-154 table-fixed" {...props}>
+    <Table
+      className={cn(
+        showWorkspace ? "min-w-186" : "min-w-154",
+        "table-fixed",
+        className,
+      )}
+      {...props}
+    >
       <colgroup>
-        {COLUMNS.map(({ label, width }) => (
+        {columns.map(({ label, width }) => (
           <col key={label} className={width} />
         ))}
         <col className={ACTIONS_WIDTH} />
@@ -61,7 +81,7 @@ export function ApiKeysTable({ children, ...props }: ComponentProps<"table">) {
         <TableRow>
           {/* A label longer than its column (ru "Последнее использование")
               breaks at a hyphenation point, not mid-syllable. */}
-          {COLUMNS.map(({ label }, i) => (
+          {columns.map(({ label }, i) => (
             <TableHead
               key={label}
               className={cn("hyphens-auto", i === 0 && API_KEYS_NAME_CELL)}

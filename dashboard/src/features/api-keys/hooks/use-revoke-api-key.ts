@@ -4,11 +4,10 @@ import { toast } from "sonner";
 import { RevokeApiKeyDocument } from "@/graphql/definitions";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { mutationErrorMessage } from "@/common/lib/graphql-error";
-import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 export interface UseRevokeApiKeyResult {
   /** Fires revokeApiKey; resolves true on success (toasted either way). */
-  revoke: (id: string, name: string) => Promise<boolean>;
+  revoke: (id: string, name: string, workspaceId: string) => Promise<boolean>;
   /** The id currently being revoked, or null (disables that row's control). */
   revoking: string | null;
 }
@@ -20,17 +19,16 @@ export interface UseRevokeApiKeyResult {
  */
 export function useRevokeApiKey(): UseRevokeApiKeyResult {
   const { t } = useTranslations();
-  const { currentWorkspaceId } = useWorkspace();
   const [mutate] = useMutation(RevokeApiKeyDocument);
   const [revoking, setRevoking] = useState<string | null>(null);
 
   const revoke = useCallback(
-    async (id: string, name: string) => {
+    async (id: string, name: string, workspaceId: string) => {
       setRevoking(id);
       try {
         // ownerId (w6/m18): the key's own workspace — the backend refuses to
         // revoke another workspace's key even if the caller can manage its own.
-        await mutate({ variables: { id, ownerId: currentWorkspaceId } });
+        await mutate({ variables: { id, ownerId: workspaceId } });
         toast.success(t("apiKeys.revokeSuccess", { name }));
         return true;
       } catch (err) {
@@ -42,7 +40,7 @@ export function useRevokeApiKey(): UseRevokeApiKeyResult {
         setRevoking(null);
       }
     },
-    [mutate, t, currentWorkspaceId],
+    [mutate, t],
   );
 
   return { revoke, revoking };

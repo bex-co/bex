@@ -7,19 +7,29 @@ import type { ApiKeyView } from "@/features/api-keys/types";
 import { CATALOG } from "@/features/api-keys/__tests__/catalog-fixtures";
 
 const update = vi.fn();
+const editWorkspace = vi.fn();
+const catalogWorkspace = vi.fn();
 let busy = false;
 vi.mock("@/features/api-keys/hooks/use-update-api-key-permissions", () => ({
-  useUpdateApiKeyPermissions: () => ({ update, busy }),
+  useUpdateApiKeyPermissions: (workspaceId: string) => {
+    editWorkspace(workspaceId);
+    return { update, busy };
+  },
 }));
 
 let catalog: UseApiKeyPermissionCatalogResult;
 vi.mock("@/features/api-keys/hooks/use-api-key-permission-catalog", () => ({
-  useApiKeyPermissionCatalog: () => catalog,
+  useApiKeyPermissionCatalog: (workspaceId: string) => {
+    catalogWorkspace(workspaceId);
+    return catalog;
+  },
 }));
 
 const entry: ApiKeyView = {
   id: "key-1",
   name: "deploy-agent",
+  workspaceId: "tea-other",
+  workspaceName: "Workspace Other",
   createdAt: null,
   createdBy: null,
   lastUsedAt: null,
@@ -34,6 +44,8 @@ const entry: ApiKeyView = {
 
 beforeEach(() => {
   update.mockReset();
+  editWorkspace.mockReset();
+  catalogWorkspace.mockReset();
   busy = false;
   catalog = { areas: CATALOG, error: undefined, refetch: vi.fn() };
 });
@@ -60,6 +72,8 @@ describe("EditApiKeyPermissionsDialog — the gear on a key's row (w9/m496)", ()
     const user = userEvent.setup();
     const dialog = await openEditor(user);
 
+    expect(catalogWorkspace).toHaveBeenLastCalledWith("tea-other");
+    expect(editWorkspace).toHaveBeenLastCalledWith("tea-other");
     expect(
       within(dialog).getByText(
         "Change what deploy-agent can use, then click Save changes. The new permissions apply right away.",

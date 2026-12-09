@@ -41,6 +41,8 @@ vi.mock("@/config/config", () => ({
 const entry: ApiKeyView = {
   id: "key-1",
   name: "deploy-agent",
+  workspaceId: "tea-other",
+  workspaceName: "Workspace Other",
   createdAt: "2026-07-01T00:00:00Z",
   createdBy: "user:minter",
   lastUsedAt: "2026-07-05T00:00:00Z",
@@ -174,7 +176,7 @@ describe("ApiKeyRow — revoke with confirmation (w4/m8/t002)", () => {
       within(dialog).getAllByRole("button", { name: "Revoke" })[0],
     );
 
-    expect(onRevoke).toHaveBeenCalledWith("key-1", "deploy-agent");
+    expect(onRevoke).toHaveBeenCalledWith(entry);
   });
 
   it("cancel closes the dialog without revoking", async () => {
@@ -302,6 +304,7 @@ describe("ApiKeyRow — another member's key in an Admin's every-member view (w9
           <ApiKeyRow
             entry={entry}
             own={false}
+            namesCreator
             onRevoke={vi.fn()}
             revoking={false}
           />
@@ -329,6 +332,7 @@ describe("ApiKeyRow — another member's key in an Admin's every-member view (w9
           <ApiKeyRow
             entry={{ ...entry, createdBy: null }}
             own={false}
+            namesCreator
             onRevoke={vi.fn()}
             revoking={false}
           />

@@ -17,9 +17,6 @@ vi.mock("sonner", () => ({
 }));
 
 let currentWorkspaceId: string | null = "tea-1";
-vi.mock("@/features/workspaces/context/hooks", () => ({
-  useWorkspace: () => ({ currentWorkspaceId }),
-}));
 
 import { useUpdateApiKeyPermissions } from "@/features/api-keys/hooks/use-update-api-key-permissions";
 
@@ -44,7 +41,9 @@ describe("useUpdateApiKeyPermissions (w9/m496)", () => {
     });
     mockUseMutation.mockReturnValue([mutate]);
 
-    const { result } = renderHook(() => useUpdateApiKeyPermissions());
+    const { result } = renderHook(() =>
+      useUpdateApiKeyPermissions(currentWorkspaceId),
+    );
     let ok;
     await act(async () => {
       ok = await result.current.update("key-1", "deploy-agent", GRANTS);
@@ -69,7 +68,9 @@ describe("useUpdateApiKeyPermissions (w9/m496)", () => {
     const mutate = vi.fn().mockRejectedValue(refusal);
     mockUseMutation.mockReturnValue([mutate]);
 
-    const { result } = renderHook(() => useUpdateApiKeyPermissions());
+    const { result } = renderHook(() =>
+      useUpdateApiKeyPermissions(currentWorkspaceId),
+    );
     let ok;
     await act(async () => {
       ok = await result.current.update("key-1", "deploy-agent", GRANTS);
@@ -86,7 +87,9 @@ describe("useUpdateApiKeyPermissions (w9/m496)", () => {
     const mutate = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
     mockUseMutation.mockReturnValue([mutate]);
 
-    const { result } = renderHook(() => useUpdateApiKeyPermissions());
+    const { result } = renderHook(() =>
+      useUpdateApiKeyPermissions(currentWorkspaceId),
+    );
     await act(async () => {
       await result.current.update("key-1", "deploy-agent", GRANTS);
     });
@@ -101,7 +104,9 @@ describe("useUpdateApiKeyPermissions (w9/m496)", () => {
     const mutate = vi.fn();
     mockUseMutation.mockReturnValue([mutate]);
 
-    const { result } = renderHook(() => useUpdateApiKeyPermissions());
+    const { result } = renderHook(() =>
+      useUpdateApiKeyPermissions(currentWorkspaceId),
+    );
     let ok;
     await act(async () => {
       ok = await result.current.update("key-1", "deploy-agent", GRANTS);

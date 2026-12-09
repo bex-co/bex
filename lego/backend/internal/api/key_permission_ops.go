@@ -511,6 +511,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.verifyCustomDomain":                                       {core.KeyServicesManage},
 	"GQL Query.accountDeletionPreview":                                      {core.KeyNoGrant},
 	"GQL Query.accountTwoFactorRequirements":                                {core.KeyNoGrant},
+	"GQL Query.accountApiKeys":                                              {core.KeyNoGrant},
 	"GQL Query.agentAttachment":                                             {core.KeyAgentsView},
 	"GQL Query.agentAutomation":                                             {core.KeyAgentsView},
 	"GQL Query.agentAutomationRuns":                                         {core.KeyAgentsView},

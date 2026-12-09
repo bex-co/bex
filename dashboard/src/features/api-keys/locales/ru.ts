@@ -7,9 +7,9 @@ const ruApiKeys: Record<string, TranslationEntry> = {
   },
   "apiKeys.description": {
     message:
-      "Машинные учётные данные для скриптов и агентов. Каждый ключ может использовать только выбранные для него разрешения, не больше, чем допускает текущая роль участника, который его создал, и только в этом рабочем пространстве. Вы видите созданные вами ключи и управляете ими; Admin также может просматривать и отзывать ключи всех участников.",
+      "Ключи API дают скриптам и агентам доступ к одной рабочей области в рамках роли создателя ключа. Вы можете управлять своими ключами во всех рабочих областях. Администраторы также могут просматривать и отзывать ключи всех участников текущей области.",
     description:
-      "Settings API Keys section card description: what a key is, that it uses only its chosen permissions within its creator's current role in this workspace (w9/m496), and who sees which keys: every member their own, as on Render's Account Settings, and an Admin every member's too (w9/m539)",
+      "API Keys card description covering personal and workspace-admin access",
   },
   "apiKeys.cliGuide": {
     message: "Настройте CLI.",
@@ -28,6 +28,38 @@ const ruApiKeys: Record<string, TranslationEntry> = {
     message: "Ключи всех участников",
     description:
       "API Keys switch option, an Admin's only: every member's keys in the workspace",
+  },
+  "apiKeys.colWorkspace": {
+    message: "Рабочая область",
+    description: "API key's owning workspace table column",
+  },
+  "apiKeys.chooseWorkspace": {
+    message: "Выберите рабочую область для этого ключа.",
+    description: "Instruction for the workspace step of API key creation",
+  },
+  "apiKeys.permissionsWorkspace": {
+    message: "Разрешения для {workspace}.",
+    description: "Selected workspace at the permissions step",
+  },
+  "apiKeys.currentWorkspace": {
+    message: "Текущая",
+    description: "Label for the workspace selected in the dashboard",
+  },
+  "apiKeys.workspacesError": {
+    message: "Не удалось загрузить рабочие области.",
+    description: "Workspace choices could not be loaded",
+  },
+  "apiKeys.loadingWorkspaces": {
+    message: "Загрузка рабочих областей…",
+    description: "Progress message while reading workspace choices",
+  },
+  "apiKeys.noWorkspaces": {
+    message: "Нет доступных рабочих областей.",
+    description: "Empty state in the API key creation workspace step",
+  },
+  "apiKeys.createContinue": {
+    message: "Продолжить",
+    description: "Advance from the API key name to the workspace step",
   },
   "apiKeys.colName": {
     message: "Название",
@@ -105,8 +137,8 @@ const ruApiKeys: Record<string, TranslationEntry> = {
     description: "Mint dialog cancel button (name step)",
   },
   "apiKeys.createSubmit": {
-    message: "Создать",
-    description: "Mint dialog submit button (name step)",
+    message: "Сгенерировать ключ API",
+    description: "Generate the API key from the final permissions step",
   },
   "apiKeys.createdTitle": {
     message: "API-ключ создан",
@@ -359,16 +391,10 @@ const ruApiKeys: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the picker while its permission list loads",
   },
-  "apiKeys.permCatalogErrorCreate": {
-    message:
-      "Не удалось загрузить список разрешений. Ключ, созданный сейчас, получит все разрешения.",
-    description:
-      "Create dialog note when the permission list fails to load: creating still works and grants All",
-  },
-  "apiKeys.permCatalogErrorEdit": {
+  "apiKeys.permCatalogError": {
     message: "Не удалось загрузить список разрешений.",
     description:
-      "Permissions editor note when the permission list fails to load, beside a Try again button",
+      "Error shown beside Try again when the permission list cannot load",
   },
   "apiKeys.permSummaryCount_one": {
     message: "{count} разрешение",

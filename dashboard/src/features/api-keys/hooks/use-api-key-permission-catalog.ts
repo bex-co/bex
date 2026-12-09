@@ -12,7 +12,6 @@ import type {
   PermissionAreaView,
   PermissionLevelView,
 } from "@/features/api-keys/types";
-import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 type RawLevel =
   ApiKeyPermissionCatalogQuery["apiKeyPermissionCatalog"][number]["permissions"][number]["levels"][number];
@@ -57,17 +56,18 @@ export interface UseApiKeyPermissionCatalogResult {
 }
 
 /**
- * Reads bex-api's `apiKeyPermissionCatalog` (w9/m496) for the switcher's
+ * Reads bex-api's `apiKeyPermissionCatalog` (w9/m496) for the supplied
  * workspace: Render's permission tables with, per level, whether the viewer's
  * role may grant it. Its callers mount only while a picker is open. The areas
  * and permissions are stored inline under the query, keyed by its workspace
  * (`common/apollo/cache.ts`), since `grantable` is per viewer and workspace.
  */
-export function useApiKeyPermissionCatalog(): UseApiKeyPermissionCatalogResult {
-  const { currentWorkspaceId } = useWorkspace();
+export function useApiKeyPermissionCatalog(
+  workspaceId: string | null,
+): UseApiKeyPermissionCatalogResult {
   const { data, error, refetch } = useQuery(ApiKeyPermissionCatalogDocument, {
-    variables: { ownerId: currentWorkspaceId },
-    skip: currentWorkspaceId == null,
+    variables: { ownerId: workspaceId },
+    skip: workspaceId == null,
     fetchPolicy: "cache-and-network",
   });
 

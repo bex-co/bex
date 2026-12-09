@@ -36,6 +36,13 @@ export type AcceptedWorkspaceInvite = {
   workspaceName: Maybe<Scalars['String']['output']>;
 };
 
+export type AccountApiKey = {
+  __typename: 'AccountApiKey';
+  apiKey: ApiKeyMetadata;
+  workspaceId: Scalars['String']['output'];
+  workspaceName: Scalars['String']['output'];
+};
+
 export type AccountDeletion = {
   __typename: 'AccountDeletion';
   state: Scalars['String']['output'];
@@ -974,6 +981,16 @@ export type ApiKeyGrant = {
 export type ApiKeyGrantInput = {
   level: Scalars['String']['input'];
   permission: Scalars['String']['input'];
+};
+
+export type ApiKeyMetadata = {
+  __typename: 'ApiKeyMetadata';
+  createdAt: Maybe<Scalars['String']['output']>;
+  createdBy: Maybe<Scalars['String']['output']>;
+  id: Maybe<Scalars['String']['output']>;
+  lastUsedAt: Maybe<Scalars['String']['output']>;
+  name: Maybe<Scalars['String']['output']>;
+  permissions: ApiKeyPermissions;
 };
 
 export type ApiKeyPermission = {
@@ -5307,6 +5324,8 @@ export enum PushNotificationWeekday {
 
 export type Query = {
   __typename: 'Query';
+  /** Metadata for the caller's personal API keys across their workspaces. */
+  accountApiKeys: Array<AccountApiKey>;
   accountDeletionPreview: Maybe<AccountDeletionPreview>;
   /** Two-factor enrollment and the names of workspaces or organizations that require it for the signed-in account. */
   accountTwoFactorRequirements: AccountTwoFactorRequirements;

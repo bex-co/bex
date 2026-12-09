@@ -7,9 +7,9 @@ const ptApiKeys: Record<string, TranslationEntry> = {
   },
   "apiKeys.description": {
     message:
-      "Credenciais de máquina para scripts e agentes. Cada chave só pode usar as permissões escolhidas para ela, nunca mais do que o papel de membro atual de quem a criou permite, e apenas neste workspace. Você vê e gerencia as chaves que criou; um Admin também pode ver e revogar as chaves de todos os membros.",
+      "As chaves de API permitem que scripts e agentes atuem em um workspace com as permissões do papel de quem as criou. Você pode gerenciar suas chaves de vários workspaces. Administradores também podem ver e revogar as chaves de todos os membros no workspace atual.",
     description:
-      "Settings API Keys section card description: what a key is, that it uses only its chosen permissions within its creator's current role in this workspace (w9/m496), and who sees which keys: every member their own, as on Render's Account Settings, and an Admin every member's too (w9/m539)",
+      "API Keys card description covering personal and workspace-admin access",
   },
   "apiKeys.cliGuide": {
     message: "Configure a CLI.",
@@ -28,6 +28,38 @@ const ptApiKeys: Record<string, TranslationEntry> = {
     message: "Chaves de todos os membros",
     description:
       "API Keys switch option, an Admin's only: every member's keys in the workspace",
+  },
+  "apiKeys.colWorkspace": {
+    message: "Workspace",
+    description: "API key's owning workspace table column",
+  },
+  "apiKeys.chooseWorkspace": {
+    message: "Escolha um workspace para esta chave.",
+    description: "Instruction for the workspace step of API key creation",
+  },
+  "apiKeys.permissionsWorkspace": {
+    message: "Permissões para {workspace}.",
+    description: "Selected workspace at the permissions step",
+  },
+  "apiKeys.currentWorkspace": {
+    message: "Atual",
+    description: "Label for the workspace selected in the dashboard",
+  },
+  "apiKeys.workspacesError": {
+    message: "Não foi possível carregar os workspaces.",
+    description: "Workspace choices could not be loaded",
+  },
+  "apiKeys.loadingWorkspaces": {
+    message: "Carregando workspaces…",
+    description: "Progress message while reading workspace choices",
+  },
+  "apiKeys.noWorkspaces": {
+    message: "Não há workspaces disponíveis.",
+    description: "Empty state in the API key creation workspace step",
+  },
+  "apiKeys.createContinue": {
+    message: "Continuar",
+    description: "Advance from the API key name to the workspace step",
   },
   "apiKeys.colName": {
     message: "Nome",
@@ -105,8 +137,8 @@ const ptApiKeys: Record<string, TranslationEntry> = {
     description: "Mint dialog cancel button (name step)",
   },
   "apiKeys.createSubmit": {
-    message: "Criar",
-    description: "Mint dialog submit button (name step)",
+    message: "Gerar chave de API",
+    description: "Generate the API key from the final permissions step",
   },
   "apiKeys.createdTitle": {
     message: "Chave de API criada",
@@ -359,16 +391,10 @@ const ptApiKeys: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the picker while its permission list loads",
   },
-  "apiKeys.permCatalogErrorCreate": {
-    message:
-      "Não foi possível carregar a lista de permissões. Uma chave criada agora recebe todas as permissões.",
-    description:
-      "Create dialog note when the permission list fails to load: creating still works and grants All",
-  },
-  "apiKeys.permCatalogErrorEdit": {
+  "apiKeys.permCatalogError": {
     message: "Não foi possível carregar a lista de permissões.",
     description:
-      "Permissions editor note when the permission list fails to load, beside a Try again button",
+      "Error shown beside Try again when the permission list cannot load",
   },
   "apiKeys.permSummaryCount_one": {
     message: "{count} permissão",

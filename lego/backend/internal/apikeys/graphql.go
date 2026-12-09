@@ -120,22 +120,41 @@ var apiKeyPermissionAreaGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
-// apiKeyGQLType mirrors the REST APIKey object (bex extension; Render's dashboard
-// manages keys outside its public schemas). secret and key (the bearer form,
-// docs/ADR012-auth.md §8e) are non-empty only in the createApiKey payload — list
-// resolves them empty.
-var apiKeyGQLType = graphql.NewObject(graphql.ObjectConfig{
-	Name: "ApiKey",
-	Fields: graphql.Fields{
+func apiKeyMetadataFields() graphql.Fields {
+	return graphql.Fields{
 		"id":         gqlutil.StrField(func(k APIKey) any { return k.ID }),
 		"name":       gqlutil.StrField(func(k APIKey) any { return k.Name }),
-		"secret":     gqlutil.StrField(func(k APIKey) any { return k.Secret }),
-		"key":        gqlutil.StrField(func(k APIKey) any { return k.Key }),
 		"createdAt":  gqlutil.StrField(func(k APIKey) any { return k.CreatedAt }),
 		"createdBy":  gqlutil.StrField(func(k APIKey) any { return k.CreatedBy }),
 		"lastUsedAt": gqlutil.StrField(func(k APIKey) any { return k.LastUsedAt }),
 		"permissions": gqlutil.Typed(graphql.NewNonNull(apiKeyPermissionsGQLType),
 			func(k APIKey) any { return k.Permissions }),
+	}
+}
+
+// apiKeyGQLType mirrors the REST APIKey object (bex extension). The create
+// mutation returns secret and key once, as described in ADR012 §8e.
+var apiKeyGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "ApiKey",
+	Fields: graphql.FieldsThunk(func() graphql.Fields {
+		fields := apiKeyMetadataFields()
+		fields["secret"] = gqlutil.StrField(func(k APIKey) any { return k.Secret })
+		fields["key"] = gqlutil.StrField(func(k APIKey) any { return k.Key })
+		return fields
+	}),
+})
+
+var apiKeyMetadataGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name:   "ApiKeyMetadata",
+	Fields: apiKeyMetadataFields(),
+})
+
+var accountAPIKeyGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "AccountApiKey",
+	Fields: graphql.Fields{
+		"apiKey":        gqlutil.Typed(graphql.NewNonNull(apiKeyMetadataGQLType), func(k accountAPIKey) any { return k.Key }),
+		"workspaceId":   gqlutil.ReqStrField(func(k accountAPIKey) any { return k.WorkspaceID }),
+		"workspaceName": gqlutil.ReqStrField(func(k accountAPIKey) any { return k.WorkspaceName }),
 	},
 })
 
@@ -158,6 +177,13 @@ var provisionedOrganizationTokenGQLType = graphql.NewObject(graphql.ObjectConfig
 // in the workspace (w9/m539).
 func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
+		"accountApiKeys": &graphql.Field{
+			Type:        graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(accountAPIKeyGQLType))),
+			Description: "Metadata for the caller's personal API keys across their workspaces.",
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.listAccountAPIKeys(p.Context)
+			},
+		},
 		"apiKeys": &graphql.Field{
 			Type: graphql.NewList(apiKeyGQLType),
 			Args: graphql.FieldConfigArgument{

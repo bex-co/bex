@@ -1,3 +1,4 @@
+import { ACCOUNT_API_KEYS_HASH } from "@/common/lib/account-settings-anchors";
 import {
   BookOpen,
   Container,
@@ -86,7 +87,7 @@ export const SEARCH_SHORTCUTS: readonly SearchShortcut[] = [
     keywords: ["token", "credential", "api key"],
     icon: KeyRound,
     to: "/settings",
-    hash: "api-keys",
+    hash: ACCOUNT_API_KEYS_HASH,
   },
   {
     id: "ssh-keys",

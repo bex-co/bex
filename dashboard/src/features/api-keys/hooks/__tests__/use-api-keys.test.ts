@@ -1,163 +1,119 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook } from "@testing-library/react";
+import { print } from "graphql";
+import { AccountApiKeysDocument, ApiKeysDocument } from "@/graphql/definitions";
+import { useApiKeys } from "@/features/api-keys/hooks/use-api-keys";
 
 const mockUseQuery = vi.fn();
 vi.mock("@apollo/client/react", () => ({
   useQuery: (...args: unknown[]) => mockUseQuery(...args),
 }));
 
-// Scoped to the switcher's selection (w6/m18), never a workspace the hook
-// resolves itself — same seam useServices uses.
-let currentWorkspaceId: string | null = "tea-1";
+let currentWorkspaceId: string | null = "tea-a";
 vi.mock("@/features/workspaces/context/hooks", () => ({
-  useWorkspace: () => ({ currentWorkspaceId }),
+  useWorkspace: () => ({
+    currentWorkspaceId,
+    currentWorkspace: { name: "Workspace A" },
+  }),
 }));
 
-import { useApiKeys } from "@/features/api-keys/hooks/use-api-keys";
+const key = {
+  id: "key-1",
+  name: "deploy-agent",
+  createdAt: "2026-07-01T00:00:00Z",
+  createdBy: "user:minter",
+  lastUsedAt: "2026-07-05T00:00:00Z",
+  permissions: {
+    all: false,
+    grants: [{ permission: "services", level: "read" }],
+  },
+};
+const queryState = { loading: false, error: undefined, refetch: vi.fn() };
 
 beforeEach(() => {
   mockUseQuery.mockReset();
-  currentWorkspaceId = "tea-1";
+  mockUseQuery.mockReturnValue(queryState);
+  currentWorkspaceId = "tea-a";
 });
 
 describe("useApiKeys", () => {
-  it("maps apiKeys to views, dropping nulls and keys without an id", () => {
-    mockUseQuery.mockReturnValue({
-      data: {
-        apiKeys: [
-          {
-            __typename: "ApiKey",
-            id: "key-1",
-            name: "deploy-agent",
-            createdAt: "2026-07-01T00:00:00Z",
-            createdBy: "user:minter",
-            lastUsedAt: "2026-07-05T00:00:00Z",
-            permissions: {
-              __typename: "ApiKeyPermissions",
-              all: false,
-              grants: [
+  it("reads personal keys as soon as settings loads and preserves their owning workspaces", () => {
+    currentWorkspaceId = null;
+    mockUseQuery.mockImplementation((document) => ({
+      ...queryState,
+      data:
+        document === AccountApiKeysDocument
+          ? {
+              accountApiKeys: [
                 {
-                  __typename: "ApiKeyGrant",
-                  permission: "services",
-                  level: "read",
+                  apiKey: key,
+                  workspaceId: "tea-b",
+                  workspaceName: "Workspace B",
+                },
+                {
+                  apiKey: { ...key, id: null },
+                  workspaceId: "tea-a",
+                  workspaceName: "Workspace A",
                 },
               ],
-            },
-          },
-          null,
-          {
-            __typename: "ApiKey",
-            id: null,
-            name: "orphan",
-            createdAt: null,
-            createdBy: null,
-            lastUsedAt: null,
-            permissions: {
-              __typename: "ApiKeyPermissions",
-              all: true,
-              grants: [],
-            },
-          },
-        ],
-      },
-      loading: false,
-      error: undefined,
-      refetch: vi.fn(),
-    });
-
+            }
+          : undefined,
+    }));
     const { result } = renderHook(() => useApiKeys());
+    expect(mockUseQuery).toHaveBeenCalledWith(
+      AccountApiKeysDocument,
+      expect.objectContaining({ skip: false }),
+    );
+    expect(mockUseQuery).toHaveBeenCalledWith(
+      ApiKeysDocument,
+      expect.objectContaining({ skip: true }),
+    );
+    expect(result.current.loading).toBe(false);
     expect(result.current.keys).toEqual([
-      {
-        id: "key-1",
-        name: "deploy-agent",
-        createdAt: "2026-07-01T00:00:00Z",
-        createdBy: "user:minter",
-        lastUsedAt: "2026-07-05T00:00:00Z",
-        // w9/m496: the key's grant, without Apollo's __typename.
-        permissions: {
-          all: false,
-          grants: [{ permission: "services", level: "read" }],
-        },
-      },
+      { ...key, workspaceId: "tea-b", workspaceName: "Workspace B" },
     ]);
+    expect(print(AccountApiKeysDocument)).not.toMatch(/\b(secret|key)\b/);
   });
 
-  it("never requests or surfaces a secret field — the view type has none", () => {
-    mockUseQuery.mockReturnValue({
-      data: {
-        apiKeys: [
-          {
-            __typename: "ApiKey",
-            id: "key-1",
-            name: "x",
-            createdAt: null,
-            createdBy: null,
-            lastUsedAt: null,
-            permissions: {
-              __typename: "ApiKeyPermissions",
-              all: true,
-              grants: [],
-            },
-          },
-        ],
-      },
-      loading: false,
-      error: undefined,
-      refetch: vi.fn(),
-    });
-    const { result } = renderHook(() => useApiKeys());
-    expect(result.current.keys[0]).not.toHaveProperty("secret");
-  });
-
-  it("returns an empty list (not a crash) while loading with no data yet", () => {
-    mockUseQuery.mockReturnValue({
-      data: undefined,
-      loading: true,
-      error: undefined,
-      refetch: vi.fn(),
-    });
+  it("returns an empty list while loading with no data yet", () => {
+    mockUseQuery.mockReturnValue({ ...queryState, loading: true });
     const { result } = renderHook(() => useApiKeys());
     expect(result.current.keys).toEqual([]);
-  });
-
-  it("sends the switcher's workspace as ownerId, skipped until it resolves", () => {
-    currentWorkspaceId = null;
-    mockUseQuery.mockReturnValue({
-      data: undefined,
-      loading: false,
-      error: undefined,
-      refetch: vi.fn(),
-    });
-
-    const { result } = renderHook(() => useApiKeys());
-
-    expect(mockUseQuery).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ variables: { ownerId: null }, skip: true }),
-    );
-    // Skip means loading stays true regardless of Apollo's own flag, so the
-    // list page doesn't flash an empty state before the selection resolves.
     expect(result.current.loading).toBe(true);
   });
 
-  it("asks for every member's keys only when allMembers is set (w9/m539)", () => {
-    mockUseQuery.mockReturnValue({
-      data: undefined,
-      loading: true,
-      error: undefined,
-      refetch: vi.fn(),
-    });
-    renderHook(() => useApiKeys());
-    expect(mockUseQuery).toHaveBeenLastCalledWith(
-      expect.anything(),
-      expect.objectContaining({ variables: { ownerId: "tea-1" } }),
-    );
-    renderHook(() => useApiKeys(true));
-    expect(mockUseQuery).toHaveBeenLastCalledWith(
-      expect.anything(),
+  it("waits for a selected workspace before asking for the Admin list", () => {
+    currentWorkspaceId = null;
+    const { result } = renderHook(() => useApiKeys(true));
+    expect(mockUseQuery).toHaveBeenCalledWith(
+      ApiKeysDocument,
       expect.objectContaining({
-        variables: { ownerId: "tea-1", allMembers: true },
+        variables: { ownerId: null, allMembers: true },
+        skip: true,
       }),
     );
+    expect(result.current.loading).toBe(true);
+  });
+
+  it("reads every member's keys only in the selected workspace", () => {
+    mockUseQuery.mockImplementation((document) => ({
+      ...queryState,
+      data: document === ApiKeysDocument ? { apiKeys: [key, null] } : undefined,
+    }));
+    const { result } = renderHook(() => useApiKeys(true));
+    expect(mockUseQuery).toHaveBeenCalledWith(
+      AccountApiKeysDocument,
+      expect.objectContaining({ skip: true }),
+    );
+    expect(mockUseQuery).toHaveBeenCalledWith(
+      ApiKeysDocument,
+      expect.objectContaining({
+        variables: { ownerId: "tea-a", allMembers: true },
+        skip: false,
+      }),
+    );
+    expect(result.current.keys).toEqual([
+      { ...key, workspaceId: "tea-a", workspaceName: "Workspace A" },
+    ]);
   });
 });

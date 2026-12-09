@@ -7,9 +7,9 @@ const jaApiKeys: Record<string, TranslationEntry> = {
   },
   "apiKeys.description": {
     message:
-      "スクリプトやエージェント向けのマシン認証情報です。各キーは選択された権限だけを使え、作成したメンバーの現在のロールで許可される範囲を超えることはなく、このワークスペースでのみ動作します。自分が作成したキーを確認・管理でき、Admin はすべてのメンバーのキーを確認して失効させることもできます。",
+      "API キーを使うスクリプトやエージェントは、作成者のロールの範囲内で 1 つのワークスペースにアクセスできます。自分で作成したキーはワークスペースをまたいで管理できます。管理者は現在のワークスペースの全メンバーのキーを表示、失効できます。",
     description:
-      "Settings API Keys section card description: what a key is, that it uses only its chosen permissions within its creator's current role in this workspace (w9/m496), and who sees which keys: every member their own, as on Render's Account Settings, and an Admin every member's too (w9/m539)",
+      "API Keys card description covering personal and workspace-admin access",
   },
   "apiKeys.cliGuide": {
     message: "CLI をセットアップする。",
@@ -28,6 +28,38 @@ const jaApiKeys: Record<string, TranslationEntry> = {
     message: "全メンバーのキー",
     description:
       "API Keys switch option, an Admin's only: every member's keys in the workspace",
+  },
+  "apiKeys.colWorkspace": {
+    message: "ワークスペース",
+    description: "API key's owning workspace table column",
+  },
+  "apiKeys.chooseWorkspace": {
+    message: "このキーを使用するワークスペースを選択してください。",
+    description: "Instruction for the workspace step of API key creation",
+  },
+  "apiKeys.permissionsWorkspace": {
+    message: "{workspace} の権限",
+    description: "Selected workspace at the permissions step",
+  },
+  "apiKeys.currentWorkspace": {
+    message: "現在",
+    description: "Label for the workspace selected in the dashboard",
+  },
+  "apiKeys.workspacesError": {
+    message: "ワークスペースを読み込めませんでした。",
+    description: "Workspace choices could not be loaded",
+  },
+  "apiKeys.loadingWorkspaces": {
+    message: "ワークスペースを読み込み中…",
+    description: "Progress message while reading workspace choices",
+  },
+  "apiKeys.noWorkspaces": {
+    message: "利用できるワークスペースがありません。",
+    description: "Empty state in the API key creation workspace step",
+  },
+  "apiKeys.createContinue": {
+    message: "続行",
+    description: "Advance from the API key name to the workspace step",
   },
   "apiKeys.colName": {
     message: "名前",
@@ -104,8 +136,8 @@ const jaApiKeys: Record<string, TranslationEntry> = {
     description: "Mint dialog cancel button (name step)",
   },
   "apiKeys.createSubmit": {
-    message: "作成",
-    description: "Mint dialog submit button (name step)",
+    message: "API キーを生成",
+    description: "Generate the API key from the final permissions step",
   },
   "apiKeys.createdTitle": {
     message: "API キーを作成しました",
@@ -358,16 +390,10 @@ const jaApiKeys: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the picker while its permission list loads",
   },
-  "apiKeys.permCatalogErrorCreate": {
-    message:
-      "権限の一覧を読み込めませんでした。今作成するキーにはすべての権限が付与されます。",
-    description:
-      "Create dialog note when the permission list fails to load: creating still works and grants All",
-  },
-  "apiKeys.permCatalogErrorEdit": {
+  "apiKeys.permCatalogError": {
     message: "権限の一覧を読み込めませんでした。",
     description:
-      "Permissions editor note when the permission list fails to load, beside a Try again button",
+      "Error shown beside Try again when the permission list cannot load",
   },
   "apiKeys.permSummaryCount_other": {
     message: "{count} 件の権限",

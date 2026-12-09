@@ -1,3 +1,4 @@
+import { ACCOUNT_API_KEYS_HASH } from "@/common/lib/account-settings-anchors";
 import { useLayoutEffect } from "react";
 import {
   getRouteApi,
@@ -76,6 +77,7 @@ export default function SettingsPage() {
     "/settings",
     !movedToBuildPipeline,
     ACCOUNT_HASH_ALIASES,
+    search["add-api-key"] ? ACCOUNT_API_KEYS_HASH : undefined,
   );
 
   return (
@@ -167,7 +169,21 @@ export default function SettingsPage() {
             title={t("auth.accessSection")}
             description={t("auth.accessSectionSubtitle")}
           >
-            <ApiKeysPanel />
+            <ApiKeysPanel
+              openCreateFromLink={search["add-api-key"]}
+              onDismissCreateLink={() => {
+                void navigate({
+                  to: "/settings",
+                  search: (previous) => ({
+                    ...previous,
+                    "add-api-key": undefined,
+                  }),
+                  hash: true,
+                  replace: true,
+                  resetScroll: false,
+                });
+              }}
+            />
             <SSHKeysPanel />
           </SettingsSection>
 
