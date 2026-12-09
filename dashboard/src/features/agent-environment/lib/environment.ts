@@ -5,6 +5,7 @@
 
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import {
+  graphQLErrorCode,
   graphQLErrorExtensions,
   hasGraphQLErrorCode,
   isForbiddenError,
@@ -201,9 +202,9 @@ export type SaveError =
     };
 
 /**
- * Maps a failed save onto a field by the server's stable `extensions.code`,
- * never its wording. Unknown failures become a form-level error with the
- * server's message as the fallback.
+ * Maps a failed save onto a field by the server's stable code
+ * (`graphQLErrorCode`), never its wording. Unknown failures become a
+ * form-level error with the server's message as the fallback.
  */
 export function saveErrorFrom(err: unknown): SaveError {
   if (CombinedGraphQLErrors.is(err)) {
@@ -211,7 +212,7 @@ export function saveErrorFrom(err: unknown): SaveError {
       const ext = (item.extensions ?? {}) as Record<string, unknown>;
       const str = (key: string) =>
         typeof ext[key] === "string" ? (ext[key] as string) : undefined;
-      switch (ext["code"]) {
+      switch (graphQLErrorCode(item)) {
         case "AGENT_ENVIRONMENT_HOSTS_INVALID":
           return {
             field: "hosts",
@@ -251,7 +252,7 @@ export function saveErrorFrom(err: unknown): SaveError {
       }
     }
     const first = err.errors[0];
-    if (first && first.extensions?.["code"] !== "INTERNAL" && first.message) {
+    if (first && graphQLErrorCode(first) !== "INTERNAL" && first.message) {
       return {
         field: "form",
         key: "agentEnvironment.saveFailedReason",

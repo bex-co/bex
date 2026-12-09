@@ -1,5 +1,6 @@
 import { ApolloLink, Observable, type ErrorLike } from "@apollo/client";
 import { ServerError } from "@apollo/client/errors";
+import { graphQLErrorCode } from "@/common/lib/graphql-error";
 import {
   telemetryLabel,
   trackEvent,
@@ -135,7 +136,7 @@ export function createTelemetryLink(): ApolloLink {
         next: (result) => {
           const refusal = result.errors?.[0];
           const mapped = MUTATION_EVENTS[action];
-          if (refusal) failed(refusal.extensions?.["code"]);
+          if (refusal) failed(graphQLErrorCode(refusal));
           else if (mapped) {
             trackEvent(
               mapped.event,

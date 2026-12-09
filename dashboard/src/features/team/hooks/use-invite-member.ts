@@ -28,7 +28,7 @@ export interface UseInviteMemberResult {
    * the last attempt failed for some other reason (toasted) or hasn't failed.
    *
    * Decoupled from backend prose: the hook keys on the PLAN_LIMIT error code
-   * (extensions.code) rather than substring-matching the English message, so
+   * (`graphQLErrorCode`) rather than substring-matching the English message, so
    * backend copy changes have zero effect on whether the CTA shows.
    */
   planLimit: string | null;

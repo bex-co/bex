@@ -1,5 +1,6 @@
 import { ApolloLink, Observable, type ErrorLike } from "@apollo/client";
 import { ServerError } from "@apollo/client/errors";
+import { graphQLErrorCode } from "@/common/lib/graphql-error";
 
 /**
  * Whether an error — one surfaced by the link chain, or a settled query's
@@ -56,13 +57,13 @@ export function isEmailVerificationRequiredError(error: unknown): boolean {
   );
 }
 
-/** A GraphQL result that carries the code as `extensions.code` instead (the
+/** A GraphQL result that carries the code in its extensions instead (the
  * shape bex-api uses for errors raised inside resolvers). */
 function resultHasVerificationCode(result: {
   errors?: ReadonlyArray<{ extensions?: Record<string, unknown> }>;
 }): boolean {
   return (result.errors ?? []).some(
-    (item) => item.extensions?.["code"] === EMAIL_VERIFICATION_REQUIRED,
+    (item) => graphQLErrorCode(item) === EMAIL_VERIFICATION_REQUIRED,
   );
 }
 
@@ -136,9 +137,9 @@ export function loginRefusals(result: {
 }): LoginRefusal[] {
   return (result.errors ?? []).flatMap((item) => {
     const extensions = item.extensions ?? {};
-    const code = extensions["code"];
+    const code = graphQLErrorCode(item);
     const requirement =
-      typeof code === "string" && Object.hasOwn(WORKSPACE_LOGIN_REFUSALS, code)
+      code !== null && Object.hasOwn(WORKSPACE_LOGIN_REFUSALS, code)
         ? WORKSPACE_LOGIN_REFUSALS[code]
         : undefined;
     if (!requirement) return [];

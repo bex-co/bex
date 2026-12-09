@@ -1,4 +1,5 @@
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
+import { graphQLErrorCode } from "@/common/lib/graphql-error";
 
 export type WebhookFormField = "name" | "url" | "events" | "form";
 
@@ -76,8 +77,8 @@ function normalizedField(value: unknown): WebhookFormField | undefined {
 export function toWebhookMutationError(error: unknown): unknown {
   if (!CombinedGraphQLErrors.is(error)) return error;
   for (const item of error.errors) {
-    const code = item.extensions?.["code"];
-    if (typeof code !== "string" || !code.startsWith("WEBHOOK_")) continue;
+    const code = graphQLErrorCode(item);
+    if (code === null || !code.startsWith("WEBHOOK_")) continue;
     return new WebhookMutationError(
       code,
       item.message,

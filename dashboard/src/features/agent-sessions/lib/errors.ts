@@ -1,11 +1,14 @@
 // Typed error mapping for agent-session operations. bex-api reports coded
 // availability, validation, and conflict errors (backend/internal/agentsessions,
 // internal/sessionegress) carrying machine-readable params. Mapping keys off
-// the stable `extensions.code`, never a message substring, so backend copy
-// changes have no effect on which UI branch fires.
+// the stable code (`graphQLErrorCode`), never a message substring, so backend
+// copy changes have no effect on which UI branch fires.
 
 import { CombinedGraphQLErrors, ServerError } from "@apollo/client/errors";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import {
+  graphQLErrorCode,
+  mutationErrorMessage,
+} from "@/common/lib/graphql-error";
 
 /** Structured params carried on a coded agent-session error's extensions. */
 export interface AgentSessionErrorParams {
@@ -148,8 +151,8 @@ export function toAgentSessionError(err: unknown): unknown {
   }
   if (CombinedGraphQLErrors.is(err)) {
     for (const item of err.errors) {
-      const code = item.extensions?.["code"];
-      if (typeof code === "string" && AGENT_SESSION_CODE.test(code)) {
+      const code = graphQLErrorCode(item);
+      if (code !== null && AGENT_SESSION_CODE.test(code)) {
         return new AgentSessionError(
           code,
           item.message,

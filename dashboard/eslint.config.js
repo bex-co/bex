@@ -9,6 +9,96 @@ import { globalIgnores } from "eslint/config";
 const DATE_LANGUAGE_MESSAGE =
   "Format dates in the dashboard language through src/common/lib/format, never the browser's or a fixed locale.";
 
+// A GraphQL error's code is read through one helper (w2/m879): bex-api's
+// `extensions.code` turns into the error's HTTP status, a number, as Render's
+// is, and the code itself is `extensions.errorCode`.
+const GRAPHQL_ERROR_CODE_MESSAGE =
+  "Read a GraphQL error's code with graphQLErrorCode (src/common/lib/graphql-error.ts); bex-api's extensions.code is the HTTP status.";
+const GRAPHQL_ERROR_CODE_SYNTAX = [
+  {
+    selector: "MemberExpression[computed=true][property.value='code']",
+    message: GRAPHQL_ERROR_CODE_MESSAGE,
+  },
+  {
+    selector:
+      "MemberExpression[computed=false][property.name='code']:matches([object.name='extensions'], [object.property.name='extensions'])",
+    message: GRAPHQL_ERROR_CODE_MESSAGE,
+  },
+  {
+    selector:
+      "VariableDeclarator:has(Identifier[name='extensions']) > ObjectPattern Property[key.name='code']",
+    message: GRAPHQL_ERROR_CODE_MESSAGE,
+  },
+];
+
+// The syntax dashboard source outside the tests is held to.
+const RESTRICTED_SYNTAX = [
+  // Nitro's server build drops an import with no bindings, so the page
+  // hydrates into React #418 (the SSR gotcha). Stylesheets are exempt.
+  {
+    selector:
+      "ImportDeclaration[specifiers.length=0][importKind!='type'][source.value!=/\\.css$/]",
+    message:
+      "A side-effect-only import is dropped by Nitro's server build and the page hydrates into React #418; import a value the code uses.",
+  },
+  // A namespace import of the icon set pulls every icon into the chunk.
+  {
+    selector:
+      "ImportDeclaration[source.value='lucide-react'] > ImportNamespaceSpecifier",
+    message:
+      "Import the icons you use by name; `import * as` from lucide-react bundles every icon.",
+  },
+  // A date with no locale, or the browser's (undefined, [] or "default").
+  {
+    selector:
+      "CallExpression[callee.property.name=/^toLocale(Date|Time)String$/][arguments.length=0]",
+    message: DATE_LANGUAGE_MESSAGE,
+  },
+  {
+    selector:
+      "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/][arguments.0.type='Identifier'][arguments.0.name='undefined']",
+    message: DATE_LANGUAGE_MESSAGE,
+  },
+  {
+    selector:
+      "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/][arguments.0.type='ArrayExpression']",
+    message: DATE_LANGUAGE_MESSAGE,
+  },
+  {
+    selector:
+      "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/][arguments.0.type='Literal'][arguments.0.value='default']",
+    message: DATE_LANGUAGE_MESSAGE,
+  },
+  {
+    selector:
+      "CallExpression[callee.property.name='toLocaleString'][arguments.length=0][callee.object.callee.name='Date']",
+    message: DATE_LANGUAGE_MESSAGE,
+  },
+  {
+    selector:
+      "CallExpression[callee.property.name='toLocaleString'][arguments.length=0][callee.object.name=/(date|At)$/i]",
+    message: DATE_LANGUAGE_MESSAGE,
+  },
+  // Intl.DateTimeFormat for display: a fixed locale, the browser's, or none.
+  // A bare `Intl.DateTimeFormat().resolvedOptions()` (the viewer's zone)
+  // is allowed.
+  {
+    selector:
+      ":matches(NewExpression, CallExpression)[callee.object.name='Intl'][callee.property.name='DateTimeFormat'][arguments.0.type=/^(Literal|ArrayExpression)$/]",
+    message: DATE_LANGUAGE_MESSAGE,
+  },
+  {
+    selector:
+      ":matches(NewExpression, CallExpression)[callee.object.name='Intl'][callee.property.name='DateTimeFormat'][arguments.0.type='Identifier'][arguments.0.name='undefined']",
+    message: DATE_LANGUAGE_MESSAGE,
+  },
+  {
+    selector:
+      "NewExpression[callee.object.name='Intl'][callee.property.name='DateTimeFormat'][arguments.length=0]",
+    message: DATE_LANGUAGE_MESSAGE,
+  },
+];
+
 export default tseslint.config([
   globalIgnores([
     "dist",
@@ -135,71 +225,16 @@ export default tseslint.config([
       ],
       "no-restricted-syntax": [
         "error",
-        // Nitro's server build drops an import with no bindings, so the page
-        // hydrates into React #418 (the SSR gotcha). Stylesheets are exempt.
-        {
-          selector:
-            "ImportDeclaration[specifiers.length=0][importKind!='type'][source.value!=/\\.css$/]",
-          message:
-            "A side-effect-only import is dropped by Nitro's server build and the page hydrates into React #418; import a value the code uses.",
-        },
-        // A namespace import of the icon set pulls every icon into the chunk.
-        {
-          selector:
-            "ImportDeclaration[source.value='lucide-react'] > ImportNamespaceSpecifier",
-          message:
-            "Import the icons you use by name; `import * as` from lucide-react bundles every icon.",
-        },
-        // A date with no locale, or the browser's (undefined, [] or "default").
-        {
-          selector:
-            "CallExpression[callee.property.name=/^toLocale(Date|Time)String$/][arguments.length=0]",
-          message: DATE_LANGUAGE_MESSAGE,
-        },
-        {
-          selector:
-            "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/][arguments.0.type='Identifier'][arguments.0.name='undefined']",
-          message: DATE_LANGUAGE_MESSAGE,
-        },
-        {
-          selector:
-            "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/][arguments.0.type='ArrayExpression']",
-          message: DATE_LANGUAGE_MESSAGE,
-        },
-        {
-          selector:
-            "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/][arguments.0.type='Literal'][arguments.0.value='default']",
-          message: DATE_LANGUAGE_MESSAGE,
-        },
-        {
-          selector:
-            "CallExpression[callee.property.name='toLocaleString'][arguments.length=0][callee.object.callee.name='Date']",
-          message: DATE_LANGUAGE_MESSAGE,
-        },
-        {
-          selector:
-            "CallExpression[callee.property.name='toLocaleString'][arguments.length=0][callee.object.name=/(date|At)$/i]",
-          message: DATE_LANGUAGE_MESSAGE,
-        },
-        // Intl.DateTimeFormat for display: a fixed locale, the browser's, or none.
-        // A bare `Intl.DateTimeFormat().resolvedOptions()` (the viewer's zone)
-        // is allowed.
-        {
-          selector:
-            ":matches(NewExpression, CallExpression)[callee.object.name='Intl'][callee.property.name='DateTimeFormat'][arguments.0.type=/^(Literal|ArrayExpression)$/]",
-          message: DATE_LANGUAGE_MESSAGE,
-        },
-        {
-          selector:
-            ":matches(NewExpression, CallExpression)[callee.object.name='Intl'][callee.property.name='DateTimeFormat'][arguments.0.type='Identifier'][arguments.0.name='undefined']",
-          message: DATE_LANGUAGE_MESSAGE,
-        },
-        {
-          selector:
-            "NewExpression[callee.object.name='Intl'][callee.property.name='DateTimeFormat'][arguments.length=0]",
-          message: DATE_LANGUAGE_MESSAGE,
-        },
+        ...RESTRICTED_SYNTAX,
+        ...GRAPHQL_ERROR_CODE_SYNTAX,
       ],
+    },
+  },
+  // The helper itself reads extensions.code, the fallback for a string code.
+  {
+    files: ["src/common/lib/graphql-error.ts"],
+    rules: {
+      "no-restricted-syntax": ["error", ...RESTRICTED_SYNTAX],
     },
   },
   {

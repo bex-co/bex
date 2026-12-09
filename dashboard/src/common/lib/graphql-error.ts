@@ -1,6 +1,25 @@
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 
 /**
+ * A GraphQL error's code: the string bex-api writes under `extensions.errorCode`
+ * (Render's field), else a string `extensions.code`. bex-api's `code` turns into
+ * the error's HTTP status, a number, as Render's is (w2/m879), so every reader
+ * takes the code from here and never from `extensions.code` itself
+ * (eslint.config.js keeps it so).
+ */
+export function graphQLErrorCode(
+  item: { readonly extensions?: Readonly<Record<string, unknown>> } | undefined,
+): string | null {
+  const extensions = item?.extensions;
+  if (!extensions) return null;
+  for (const key of ["errorCode", "code"]) {
+    const code = extensions[key];
+    if (typeof code === "string") return code;
+  }
+  return null;
+}
+
+/**
  * The first GraphQL error's message, or null for anything else. A transport
  * failure's message ("Failed to fetch") is the browser's own English, names
  * nothing the user can act on, and would show untranslated in every locale, so
@@ -10,7 +29,7 @@ import { CombinedGraphQLErrors } from "@apollo/client/errors";
 function graphQLErrorMessage(err: unknown): string | null {
   if (!CombinedGraphQLErrors.is(err)) return null;
   const first = err.errors[0];
-  if (!first || first.extensions?.["code"] === "INTERNAL") return null;
+  if (!first || graphQLErrorCode(first) === "INTERNAL") return null;
   return first.message;
 }
 
@@ -83,8 +102,8 @@ export function classifyRefusal(
 export function graphQLErrorCodes(err: unknown): string[] {
   if (!CombinedGraphQLErrors.is(err)) return [];
   return err.errors.flatMap((item) => {
-    const code = item.extensions?.["code"];
-    return typeof code === "string" ? [code] : [];
+    const code = graphQLErrorCode(item);
+    return code === null ? [] : [code];
   });
 }
 
@@ -123,7 +142,7 @@ export function workspaceCapMessage(err: unknown): string | null {
   if (!CombinedGraphQLErrors.is(err)) return null;
   return (
     err.errors.find(
-      (item) => item.extensions?.["code"] === "WORKSPACE_RESOURCE_LIMIT",
+      (item) => graphQLErrorCode(item) === "WORKSPACE_RESOURCE_LIMIT",
     )?.message ?? null
   );
 }
@@ -136,9 +155,8 @@ export function workspaceCapMessage(err: unknown): string | null {
 export function freeInstanceMessage(err: unknown): string | null {
   if (!CombinedGraphQLErrors.is(err)) return null;
   return (
-    err.errors.find(
-      (item) => item.extensions?.["code"] === "FREE_INSTANCE_LIMIT",
-    )?.message ?? null
+    err.errors.find((item) => graphQLErrorCode(item) === "FREE_INSTANCE_LIMIT")
+      ?.message ?? null
   );
 }
 
@@ -167,7 +185,7 @@ export function graphQLErrorExtensions(
 ): Record<string, unknown> | null {
   if (!CombinedGraphQLErrors.is(err)) return null;
   return (
-    err.errors.find((item) => item.extensions?.["code"] === code)?.extensions ??
+    err.errors.find((item) => graphQLErrorCode(item) === code)?.extensions ??
     null
   );
 }
@@ -233,21 +251,21 @@ export function paymentMethodRejected(err: unknown): string | null {
 }
 
 /**
- * True when the server shed the request for throttling — either the per-caller
- * rate budget (`RATE_LIMITED`) or auth-admission overload (`AUTH_OVERLOADED`,
- * w4/m100). Keyed on extensions.code so copy changes cannot hide it.
+ * True when the server shed the request for throttling — the per-caller rate
+ * budget (its 429 says Render's `rate_limited`; a sandbox field's own budget
+ * says `RATE_LIMITED`) or auth-admission overload (`AUTH_OVERLOADED`, w4/m100).
+ * Keyed on the code so copy changes cannot hide it.
  */
 export function isThrottledError(err: unknown): boolean {
-  return (
-    hasGraphQLErrorCode(err, "RATE_LIMITED") ||
-    hasGraphQLErrorCode(err, "AUTH_OVERLOADED")
+  return ["rate_limited", "RATE_LIMITED", "AUTH_OVERLOADED"].some((code) =>
+    hasGraphQLErrorCode(err, code),
   );
 }
 
 /**
  * True when a create mutation failed because the name is already taken in
  * scope (a workspace, a project, …) — keyed on the backend's stable
- * `extensions.code: "CONFLICT"` (`core.NewConflictError`, w6/m49) rather than
+ * code `CONFLICT` (`core.NewConflictError`, w6/m49) rather than
  * matching message text per resource type, so a backend copy change can't
  * silently stop a create-form's conflict handling from firing. Pair with
  * `refusalReason(err)` for the specific, resource-named text to show.

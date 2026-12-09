@@ -57,10 +57,28 @@ export function createSuccessQueryResult<TData>(
 }
 
 /**
- * A bex-api refusal as Apollo surfaces it: one GraphQL error carrying code,
- * with any params flattened into its extensions as the server does. Its default
- * message is copy the server never sends, so a test built on it proves the
- * dashboard decides by the code and not by the wording.
+ * The HTTP status bex-api answers under a coded GraphQL error's `code` (w2/m879,
+ * `core.ErrorStatus`), as Render's does. The dashboard never reads it; it is
+ * here so every test built on `codedGraphQLError` proves the dashboard reads
+ * the code from `errorCode` and not from `code`.
+ */
+function refusalStatus(code: string): number {
+  if (code === "FORBIDDEN") return 403;
+  if (code === "NOT_FOUND" || code.endsWith("_NOT_FOUND")) return 404;
+  if (code === "CONFLICT") return 409;
+  if (["rate_limited", "RATE_LIMITED", "AUTH_OVERLOADED"].includes(code)) {
+    return 429;
+  }
+  if (code === "INTERNAL") return 500;
+  return 400;
+}
+
+/**
+ * A bex-api refusal as Apollo surfaces it: one GraphQL error carrying code
+ * under `errorCode` and its HTTP status under `code`, with any params flattened
+ * into its extensions as the server does. Its default message is copy the
+ * server never sends, so a test built on it proves the dashboard decides by the
+ * code and not by the wording.
  */
 export function codedGraphQLError(
   code: string,
@@ -68,7 +86,12 @@ export function codedGraphQLError(
   message = "reworded by the server",
 ): CombinedGraphQLErrors {
   return new CombinedGraphQLErrors({
-    errors: [{ message, extensions: { ...params, code } }],
+    errors: [
+      {
+        message,
+        extensions: { ...params, code: refusalStatus(code), errorCode: code },
+      },
+    ],
   });
 }
 

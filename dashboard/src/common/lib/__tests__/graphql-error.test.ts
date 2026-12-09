@@ -3,6 +3,8 @@ import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import {
   billingBalanceDue,
   classifyRefusal,
+  graphQLErrorCode,
+  graphQLErrorCodes,
   hasGraphQLErrorCode,
   isForbiddenError,
   isNameConflictError,
@@ -87,6 +89,17 @@ describe("isThrottledError", () => {
   it("matches RATE_LIMITED and AUTH_OVERLOADED", () => {
     expect(isThrottledError(gqlError({ code: "RATE_LIMITED" }))).toBe(true);
     expect(isThrottledError(gqlError({ code: "AUTH_OVERLOADED" }))).toBe(true);
+  });
+
+  it("matches the rate limiter's errorCode, Render's rate_limited", () => {
+    expect(
+      isThrottledError(gqlError({ code: 429, errorCode: "rate_limited" })),
+    ).toBe(true);
+    expect(
+      isThrottledError(
+        gqlError({ code: "RATE_LIMITED", errorCode: "rate_limited" }),
+      ),
+    ).toBe(true);
   });
 
   it("does not match other codes or plain Errors", () => {
@@ -469,5 +482,69 @@ describe("isSandboxGroupNotFoundError (w3-routine/210)", () => {
       isSandboxGroupNotFoundError(new Error("invalid_sandbox_group_id")),
     ).toBe(false);
     expect(isSandboxGroupNotFoundError(undefined)).toBe(false);
+  });
+});
+
+// w2/m879: bex-api answers a coded GraphQL error's HTTP status under `code`, a
+// number, as Render's does, and its code under `errorCode`. Until that ships
+// the code is a string under both; the dashboard reads either the same way.
+describe("graphQLErrorCode (w2/m879)", () => {
+  it("reads errorCode before code, and a string code alone", () => {
+    expect(
+      graphQLErrorCode({ extensions: { code: 403, errorCode: "FORBIDDEN" } }),
+    ).toBe("FORBIDDEN");
+    expect(
+      graphQLErrorCode({
+        extensions: { code: "RATE_LIMITED", errorCode: "rate_limited" },
+      }),
+    ).toBe("rate_limited");
+    expect(graphQLErrorCode({ extensions: { code: "FORBIDDEN" } })).toBe(
+      "FORBIDDEN",
+    );
+  });
+
+  it("never takes the status for a code", () => {
+    expect(graphQLErrorCode({ extensions: { code: 404 } })).toBeNull();
+    expect(
+      graphQLErrorCode({ extensions: { code: 404, errorCode: null } }),
+    ).toBeNull();
+    expect(graphQLErrorCode({ extensions: {} })).toBeNull();
+    expect(graphQLErrorCode({})).toBeNull();
+    expect(graphQLErrorCode(undefined)).toBeNull();
+    expect(graphQLErrorCodes(gqlError({ code: 500 }))).toEqual([]);
+  });
+
+  it("decides each refusal the same from a status beside errorCode", () => {
+    const forbidden = gqlError({
+      code: 403,
+      errorCode: "FORBIDDEN",
+      joinHint: { workspaceId: "tea-org-pub" },
+    });
+    expect(isForbiddenError(forbidden)).toBe(true);
+    expect(joinHintWorkspaceId(forbidden)).toBe("tea-org-pub");
+    expect(
+      isNotFoundError(gqlError({ code: 404, errorCode: "NOT_FOUND" })),
+    ).toBe(true);
+    expect(
+      isNotFoundError(gqlError({ code: 404, errorCode: "SERVICE_NOT_FOUND" })),
+    ).toBe(true);
+    const throttled = gqlError({ code: 429, errorCode: "rate_limited" });
+    expect(isThrottledError(throttled)).toBe(true);
+    expect(mutationErrorMessage(throttled, "Please try again.")).toBe(
+      "Please try again.",
+    );
+    expect(
+      planLimitExtensions(
+        gqlError({
+          code: 400,
+          errorCode: "PLAN_LIMIT",
+          plan: "hobby",
+          limit: 1,
+        }),
+      ),
+    ).toEqual({ plan: "hobby", limit: 1 });
+    expect(refusalReason(gqlError({ code: 500, errorCode: "INTERNAL" }))).toBe(
+      "",
+    );
   });
 });

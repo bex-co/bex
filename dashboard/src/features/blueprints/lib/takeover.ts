@@ -1,5 +1,6 @@
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import type { useTranslations } from "@/common/hooks/use-translations";
+import { graphQLErrorCode } from "@/common/lib/graphql-error";
 import { blueprintKindLabel } from "@/features/blueprints/lib/kind-labels";
 import { protectedRefusalFromError } from "@/features/services/lib/protected-confirmation";
 import type { BlueprintValidationError } from "@/features/blueprints/types";
@@ -30,9 +31,10 @@ export function isTakeoverOnlyConflict(
 
 /**
  * A takeover of a resource another Blueprint manages, which bex-api refused
- * until confirmed. It is classified from the error's extensions.code — never
- * its message — so the dialog can name what is being transferred instead of
- * borrowing the protected-environment copy (w4/189). The phrase is still the
+ * until confirmed. It is classified from the error's code
+ * (`graphQLErrorCode`) — never its message — so the dialog can name what is
+ * being transferred instead of borrowing the protected-environment copy
+ * (w4/189). The phrase is still the
  * server's, verbatim: it is the authorization.
  */
 export interface BlueprintTakeover {
@@ -49,7 +51,8 @@ export function blueprintTakeoverFromError(
   for (const item of err.errors) {
     const ext = item.extensions ?? {};
     const phrase = typeof ext["confirm"] === "string" ? ext["confirm"] : "";
-    if (!phrase || ext["code"] !== BLUEPRINT_RESOURCE_CONFLICT) continue;
+    if (!phrase || graphQLErrorCode(item) !== BLUEPRINT_RESOURCE_CONFLICT)
+      continue;
     const text = (key: string) =>
       typeof ext[key] === "string" ? (ext[key] as string) : "";
     return {

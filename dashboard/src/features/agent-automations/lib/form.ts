@@ -3,7 +3,10 @@
 // mapping of the server's named errors onto the field they concern.
 
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
-import { mutationErrorMessage } from "@/common/lib/graphql-error";
+import {
+  graphQLErrorCode,
+  mutationErrorMessage,
+} from "@/common/lib/graphql-error";
 import type {
   AgentAutomationInput,
   AgentAutomationTemplateInput,
@@ -323,10 +326,7 @@ export function mapAutomationError(
   const message = mutationErrorMessage(err, fallback);
   if (CombinedGraphQLErrors.is(err)) {
     const first = err.errors[0];
-    const code =
-      typeof first?.extensions?.["code"] === "string"
-        ? (first.extensions["code"] as string)
-        : null;
+    const code = graphQLErrorCode(first);
     const field = first?.extensions?.["field"];
     if (code === "AGENT_AUTOMATION_GITHUB_CLI_LOCKED") {
       return {
