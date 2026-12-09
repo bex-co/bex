@@ -1,0 +1,40 @@
+# w6 · m888 — Every workspace creates, lists and mounts shared filesystems in its sandboxes, as on Render's public alpha
+
+**Worker:** worker6 **Goal:** bex serves Render's shared-filesystem contract in every workspace: `GET`/`POST /v1/shared-filesystems`, `sharedFilesystems` on a sandbox create, and the Shared filesystems API-key area. A read-write-many store under the sandbox pool's gVisor backs it, so the pinned Render CLI and SDK v1.13.0 work unmodified, as they do against Render. **Status:** todo
+
+## Tasks (in order)
+
+| id   | title                                                                                                                                   | est   | depends_on       |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------- | ----- | ---------------- |
+| t001 | [Pick the read-write-many backend and prove it under the sandbox pool's gVisor, file locks included](t001.md)                           | 2h    | —                |
+| t002 | [Run the backend on the sandbox pool, one store per workspace, reachable only from that workspace's sandboxes](t002.md)                 | 2h    | t001             |
+| t003 | [`GET`/`POST /v1/shared-filesystems` and the Shared filesystems key area](t003.md)                                                      | 1h30m | t001             |
+| t004 | [`sharedFilesystems` on a sandbox create mounts it, creates an unknown name, allows one, and authorizes first](t004.md)                  | 2h    | t002, t003       |
+| t005 | [The mount survives suspend and resume, outlives every sandbox, and no snapshot captures or reverts it](t005.md)                        | 1h30m | t004             |
+| t006 | [100 GB per filesystem and 200 GB per workspace, no usage line, a gauge, and the workspace purge deletes the data](t006.md)             | 1h15m | t004             |
+| t007 | [The pinned CLI v2.41.1 and SDK v1.13.0 contracts serve shared filesystems instead of refusing them](t007.md)                           | 1h    | t003, t004       |
+| t008 | [Production walk with the unmodified Render CLI and SDK](t008.md)                                                                       | 1h30m | t005, t006, t007 |
+| t009 | [ADR104, the ADR018 rows, the CLI checklist and the docs-pages rows say what shipped](t009.md)                                          | 45m   | t008             |
+| t010 | [Render parity](t010.md)                                                                                                                | 45m   | t009             |
+| t011 | [Simplify](t011.md)                                                                                                                     | 20m   | t010             |
+| t012 | [Test coverage](t012.md)                                                                                                                | 45m   | t010             |
+| t013 | [Closeout](t013.md)                                                                                                                     | 10m   | t011, t012       |
+
+## Definition of done
+
+- With the pinned Render CLI (v2.41.1) and SDK v1.13.0, both unmodified, against production: `shared-filesystems create --name agent-data` answers 201, then 200 with the same `sfs-` id, and `shared-filesystems list` returns it.
+- Two sandboxes in different groups created with `--shared-filesystem agent-data:/data` see each other's files. An unknown name is created on mount. A second mount on one sandbox is refused. The data outlives every sandbox. A filesystem snapshot excludes the mount, and a restore does not revert it. An exclusive `flock` held in one sandbox blocks the other.
+- A Read key lists but cannot create (403). The 100 GB per-filesystem and 200 GB per-workspace caps are enforced. No usage line is billed. A workspace purge deletes the data.
+- ADR104 § Out of scope, the ADR018 rows (`render-operation-omissions.md`, `identity-workspaces-account.md`), `docs/cli-compatibility-checklist.md`, and the `shared-filesystems`, `sandboxes-files`, `sandboxes-snapshots`, `api-keys`, `cli-reference` and both SDK rows of `docs/render-artifacts/docs-pages.md` say what shipped.
+
+## Source + Goal linkage
+
+- **Source:** Promoted from [w6/245](../done/245.md) on 2026-12-09 at `dde563d7a6` by `/loopx w6`. The note was found by [w6/m864](../done/m864/README.md) t003 that day.
+  - **Render:** `render.com/docs/shared-filesystems` (hash `acd5fce2f552`), `sandboxes-files` (`ddb958d477fe`) and both sandbox SDK reference pages (`f06201832142`, `9a5bc14677cf`) now say "public alpha" with no step that admits a workspace first. Every Render workspace can use shared filesystems, and "Render does not bill for shared filesystems at this time".
+  - **bex at `dde563d7a6`:** `lego/backend/internal/sandbox/notoffered.go:55-56` mounts both routes as `404 SHARED_FILESYSTEMS_UNSUPPORTED`, and `rest.go:79` refuses `sharedFilesystems` with a 400 before authorization (the `w34-routine/431` defect). `core/keygrant.go`'s `KeyPermissionCatalog` has no Shared filesystems area. Production has no read-write-many storage: Hetzner CSI is ReadWriteOnce only ([ADR082](../../../docs/ADR082-persistent-disks.md)).
+- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). [ADR104 § Out of scope](../../../docs/ADR104-sandbox-render-parity.md#out-of-scope) kept shared filesystems outside the parity bar only while Render gated them by workspace. That was the proposal's recommendation, never a user sign-off, and its basis is gone.
+- **Expected outcome:** an agent workflow that runs on Render's sandboxes with a shared filesystem runs on bex with only the endpoint changed. Several sandboxes share one workspace-scoped directory that outlives them and coordinate through file locks.
+- **Why now:** Render opened the feature to every workspace on 2026-12-09. bex refuses it by name, so every pinned CLI and SDK call fails, and the API-key form lacks an area Render's has. The storage backend gates everything else, which is why it comes first (t001).
+- **Folds in:** `w34-routine/431` (authorization runs after the create-field refusal). t004 moves both create-field checks after `s.Authorize`. Its worker names that commit in `notes`, so 431's own queue closes it as already fixed.
+- **Render parity task included:** the milestone adds REST routes, a create field, a sandbox response field and an API-key area (the dashboard key form shows it). t010 also decides GraphQL, MCP and dashboard against what Render offers.
+- **Alternative, not taken:** keep the refusal while Render calls the feature alpha. That needs the user's signed-off divergence in the ADR018 row (`docs/ADR018/render-operation-omissions.md`). Nobody has given one, so under ADR008 the work proceeds.
