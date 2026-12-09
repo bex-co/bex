@@ -56,7 +56,7 @@ For end-to-end deploy flows and MCP/CLI operations, see **bex-deploy**. For env 
 | `envVarGroups` | Reusable env var sets attached to services |
 | `projects` | Optional grouping; contains `environments` and service lists |
 
-bex has no preview environments and refuses a Blueprint that turns them on. Leave Render's preview settings out of a Blueprint (`previews`, `previewPlan`, `previewDiskSizeGB`, `previewValue`, `previewsEnabled`, `pullRequestPreviewsEnabled`); a top-level `previews: { generation: off }` is accepted and changes nothing.
+bex has no preview environments and refuses a Blueprint that turns them on. Leave Render's preview settings out of a Blueprint (`previews`, `previewPlan`, `previewDiskSizeGB`, `previewValue`, `previewsEnabled`, `pullRequestPreviewsEnabled`); a top-level `previews: { generation: off }` is accepted and changes nothing. In a Blueprint that turns none on, `previewValue`, `previewPlan`, `previewDiskSizeGB`, `previews.plan` and `previews.numInstances` are accepted with a warning at their line and change nothing.
 
 A Blueprint may also use patterns like **ungrouped** resources vs **environment-scoped** lists, depending on whether you adopt the projects model. See `references/common-mistakes.md` for duplication and naming pitfalls.
 

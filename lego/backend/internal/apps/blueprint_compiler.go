@@ -71,7 +71,7 @@ type BlueprintSource struct {
 	authoredPaths map[string]string
 	// inertPreviewFields are the JSON Pointers of preview-only fields a
 	// Blueprint that enables no preview environment declares: accepted with
-	// no effect, each earning a warning notice (w32/032).
+	// no effect, each earning a warning notice (w32/032, w4/810).
 	inertPreviewFields []string
 }
 
@@ -137,10 +137,12 @@ func blueprintSourceProblemsError(problems []BlueprintSourceProblem) error {
 // this immediately after schema validation means every caller fails before a
 // state lookup or write, with the source path that needs changing.
 //
-// A preview-only field (previewValue) is judged by the whole file: Render
-// applies it only in preview environments, so in a file that enables none it
-// changes nothing and is recorded for a warning; in a file that enables them
-// it is refused with the toggle, so preview intent is never silently dropped.
+// A preview-only field (previewValue, w32/032; previewPlan,
+// previewDiskSizeGB and a service's previews.plan and previews.numInstances,
+// w4/810) is judged by the whole file: Render applies it only in preview
+// environments, so in a file that enables none it changes nothing and is
+// recorded for a warning; in a file that enables them it is refused with the
+// toggle, so preview intent is never silently dropped.
 func blueprintCapabilityProblems(source *BlueprintSource, registry *BlueprintCapabilityRegistry) []BlueprintSourceProblem {
 	var previews blueprintPreviewScan
 	problems := blueprintCapabilityProblemsAt(source.Value, nil, source.Locations, registry, blueprintCapabilityContext{kind: blueprintCapabilityRoot}, &previews)
@@ -158,6 +160,43 @@ func blueprintCapabilityProblems(source *BlueprintSource, registry *BlueprintCap
 		source.inertPreviewFields = append(source.inertPreviewFields, problem.Path)
 	}
 	return problems
+}
+
+// blueprintPreviewSizing returns a previews object that turns nothing on
+// (generation absent or off, which Render reads as off) but sets what
+// previews would use, a service's previews.plan and previews.numInstances,
+// without its generation, so the walk judges each setting as a preview-only
+// field (w4/810). ok is false for any other object.
+func blueprintPreviewSizing(value any, context blueprintCapabilityContext, registry *BlueprintCapabilityRegistry) (map[string]any, bool) {
+	object, ok := value.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	if generation, present := object["generation"]; present && generation != "off" {
+		return nil, false
+	}
+	sizing := make(map[string]any, len(object))
+	for field, setting := range object {
+		if field == "generation" {
+			continue
+		}
+		if !registry.Fields[blueprintFieldCapabilityPointer(context, field)].AcceptWithoutPreviews {
+			return nil, false
+		}
+		sizing[field] = setting
+	}
+	return sizing, len(sizing) > 0
+}
+
+// previewOnlyFieldName is the preview-only field at a JSON Pointer as a
+// Blueprint spells it: a service's previews.plan and previews.numInstances
+// keep their parent, which a bare plan would lose.
+func previewOnlyFieldName(pointer string) string {
+	field := pointerLeaf(pointer)
+	if strings.HasSuffix(pointer, "/previews/"+field) {
+		return "previews." + field
+	}
+	return field
 }
 
 // blueprintPreviewScan is what one capability walk learns about previews:
@@ -264,10 +303,15 @@ func blueprintCapabilityProblemsAt(value any, path []string, locations map[strin
 			if child == false || previewsDisabled(child) {
 				continue // explicitly disabled: no preview state to materialize
 			}
+			childContext := blueprintChildCapabilityContext(context, field, child)
+			if sizing, ok := blueprintPreviewSizing(child, childContext, registry); ok {
+				problems = append(problems, blueprintCapabilityProblemsAt(sizing, fieldPath, locations, registry, childContext, previews)...)
+				continue // turns nothing on; each size is a preview-only field
+			}
 			previews.enabled = true // refused below
 		}
 		if capability.AcceptWithoutPreviews {
-			previews.previewOnly = append(previews.previewOnly, located("BLUEPRINT_CAPABILITY_UNSUPPORTED", blueprintUnsupportedCapabilityMessage(registry, field, capabilityPointer)))
+			previews.previewOnly = append(previews.previewOnly, located("BLUEPRINT_CAPABILITY_UNSUPPORTED", blueprintUnsupportedCapabilityMessage(registry, previewOnlyFieldName(pointer), capabilityPointer)))
 			continue
 		}
 		if blueprintCapabilityUnsupported(registry, capabilityPointer) {
@@ -778,16 +822,17 @@ func blueprintUnsupportedCapabilityMessage(registry *BlueprintCapabilityRegistry
 		return "preDeployCommand: static sites do not run a pre-deploy phase; put the command in buildCommand instead"
 	case "#/definitions/serverService/properties/disk":
 		return "persistent service disks are not available on bex"
-	case "#/allOf/1/properties/previews", "#/allOf/1/properties/previewsEnabled", "#/allOf/1/properties/previewsExpireAfterDays", "#/definitions/serverService/properties/previews", "#/definitions/serverService/properties/previewPlan", "#/definitions/serverService/properties/pullRequestPreviewsEnabled", "#/definitions/staticService/properties/previews", "#/definitions/staticService/properties/pullRequestPreviewsEnabled", "#/definitions/database/properties/previewPlan", "#/definitions/database/properties/previewDiskSizeGB", "#/definitions/redisServer/properties/previewPlan":
+	case "#/allOf/1/properties/previews", "#/allOf/1/properties/previewsEnabled", "#/allOf/1/properties/previewsExpireAfterDays", "#/definitions/serverService/properties/previews", "#/definitions/serverService/properties/pullRequestPreviewsEnabled", "#/definitions/staticService/properties/previews", "#/definitions/staticService/properties/pullRequestPreviewsEnabled":
 		return "preview environments are not available on bex"
-	case "#/definitions/envVarFromKeyValue/properties/previewValue":
-		return "previewValue is not available on bex because preview environments are not available; a Blueprint that enables none accepts it with no effect"
-	default:
-		if reason := tenantFacingReason(registry.Fields[pointer].Reason); reason != "" {
-			return fmt.Sprintf("%s is not available on bex: %s", field, reason)
-		}
-		return fmt.Sprintf("%s is not available on bex", field)
 	}
+	capability := registry.Fields[pointer]
+	if capability.AcceptWithoutPreviews {
+		return field + " is not available on bex because preview environments are not available; a Blueprint that enables none accepts it with no effect"
+	}
+	if reason := tenantFacingReason(capability.Reason); reason != "" {
+		return fmt.Sprintf("%s is not available on bex: %s", field, reason)
+	}
+	return fmt.Sprintf("%s is not available on bex", field)
 }
 
 func blueprintUnsupportedEnumMessage(registry *BlueprintCapabilityRegistry, field, pointer, encodedValue string) string {

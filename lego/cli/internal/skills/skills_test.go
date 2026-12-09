@@ -67,6 +67,10 @@ var renderWorkflow = regexp.MustCompile(`(?i)\*\*workflows?:?\*\*|bex-workflows|
 // or service previews on. A tool name (preview_blueprint) is not one.
 var renderPreview = regexp.MustCompile(`(?i)\bpreview(s|ed)?\b|preview(Plan|DiskSizeGB|Value|sEnabled|sExpireAfterDays)\b`)
 
+// previewSizesAccepted is the pack's statement that a Blueprint that turns no
+// previews on accepts the preview sizes, with a warning (w4/810).
+var previewSizesAccepted = regexp.MustCompile(`(?i)in a Blueprint that turns none on,? [^\n]*\baccept[^\n]*\bwarn`)
+
 // noPreviews is the pack's statement that bex has no previews.
 var noPreviews = regexp.MustCompile(`\bbex has no (preview environments|pull request previews)\b`)
 
@@ -211,6 +215,15 @@ func TestPackOperatesBexOnly(t *testing.T) {
 		"bex-blueprints/references/common-mistakes.md", "bex-static-sites/SKILL.md", "bex-web-services/SKILL.md"} {
 		if data, err := pack.ReadFile("pack/skills/" + file); err != nil || !noPreviews.Match(data) {
 			t.Errorf("%s does not say bex has no preview environments: %v", file, err)
+		}
+	}
+	// A Blueprint that turns no previews on accepts Render's preview-only
+	// fields with a warning, as Render applies them nowhere there: the pack
+	// says so where it names them (w4/810).
+	for _, file := range []string{"bex-blueprints/SKILL.md", "bex-blueprints/references/field-reference.md",
+		"bex-blueprints/references/common-mistakes.md"} {
+		if data, err := pack.ReadFile("pack/skills/" + file); err != nil || !previewSizesAccepted.Match(data) {
+			t.Errorf("%s does not say a Blueprint that turns no previews on accepts preview sizes: %v", file, err)
 		}
 	}
 	mcp, err := pack.ReadFile("pack/skills/bex-mcp/SKILL.md")

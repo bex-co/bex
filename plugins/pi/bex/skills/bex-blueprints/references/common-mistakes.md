@@ -62,7 +62,7 @@ Symptoms, causes, and fixes for frequent `render.yaml` errors.
 
 **Mistake:** Keeping a Render Blueprint's `previews.plan`, `previews.numInstances`, `previewPlan` or `previewDiskSizeGB`, though bex has no preview environments.
 
-**Effect:** bex refuses the Blueprint and names the field.
+**Effect:** bex has no preview environments, so in a Blueprint that turns none on it accepts the field, warns at its line and changes nothing; beside a setting that turns previews on, bex refuses the Blueprint and names the field.
 
 **Fix:** Remove the field.
 

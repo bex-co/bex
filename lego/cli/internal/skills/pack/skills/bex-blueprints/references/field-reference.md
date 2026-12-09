@@ -6,7 +6,7 @@ Authoritative detail for `render.yaml` fields. Pair with `wiring-patterns.md` an
 
 - **`name`**: Stable identifier for the resource within the Blueprint; used by `fromService`, `fromDatabase`, and the Dashboard.
 - **Required vs optional** vary by `type` and `runtime`; validate with the JSON Schema (`https://render.com/schema/render.yaml.json`) and `bex blueprints validate`.
-- **Previews:** bex has no preview environments and refuses a Blueprint that turns them on. Leave out `previews`, `previewPlan` and `previewDiskSizeGB`; a top-level `previews: { generation: off }` is accepted and changes nothing.
+- **Previews:** bex has no preview environments and refuses a Blueprint that turns them on. Leave out `previews`, `previewPlan` and `previewDiskSizeGB`; a top-level `previews: { generation: off }` is accepted and changes nothing. In a Blueprint that turns none on, `previewValue`, `previewPlan`, `previewDiskSizeGB`, `previews.plan` and `previews.numInstances` are accepted with a warning at their line and change nothing.
 
 ---
 

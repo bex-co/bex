@@ -215,14 +215,24 @@ var filePatches = map[string][]rule{
 // previews, under its top-level keys (w4/807).
 const blueprintsNoPreviews = "bex has no preview environments and refuses a Blueprint that turns them on. " +
 	"Leave Render's preview settings out of a Blueprint (`previews`, `previewPlan`, `previewDiskSizeGB`, `previewValue`, " +
-	"`previewsEnabled`, `pullRequestPreviewsEnabled`); a top-level `previews: { generation: off }` is accepted and changes nothing."
+	"`previewsEnabled`, `pullRequestPreviewsEnabled`); a top-level `previews: { generation: off }` is accepted and changes nothing. " +
+	"In a Blueprint that turns none on, " + previewOnlyAccepted
 
 // fieldsNoPreviews is the field reference's convention for preview fields.
 const fieldsNoPreviews = "- **Previews:** bex has no preview environments and refuses a Blueprint that turns them on. " +
-	"Leave out `previews`, `previewPlan` and `previewDiskSizeGB`; a top-level `previews: { generation: off }` is accepted and changes nothing."
+	"Leave out `previews`, `previewPlan` and `previewDiskSizeGB`; a top-level `previews: { generation: off }` is accepted and changes nothing. " +
+	"In a Blueprint that turns none on, " + previewOnlyAccepted
+
+// previewOnlyAccepted is what bex does with Render's preview-only fields in a
+// Blueprint that turns no previews on, where Render applies them nowhere
+// (w32/032, w4/810).
+const previewOnlyAccepted = "`previewValue`, `previewPlan`, `previewDiskSizeGB`, `previews.plan` and `previews.numInstances` " +
+	"are accepted with a warning at their line and change nothing."
 
 // mistakeTurningPreviewsOn and mistakeSizingPreviews replace upstream's two
-// preview mistakes with the refusal a Blueprint written for Render meets.
+// preview mistakes with what a Blueprint written for Render meets on bex: a
+// refusal, or for a preview size in a file that turns no previews on, a
+// warning (w4/810).
 const (
 	mistakeTurningPreviewsOn = "## 1. Turning previews on — bex has no preview environments\n\n" +
 		"**Mistake:** Keeping a Render Blueprint's `previews.generation: manual` or `automatic`, `previewsEnabled: true` or " +
@@ -232,7 +242,8 @@ const (
 	mistakeSizingPreviews = "## 6. Sizing previews — bex has no preview environments\n\n" +
 		"**Mistake:** Keeping a Render Blueprint's `previews.plan`, `previews.numInstances`, `previewPlan` or `previewDiskSizeGB`, " +
 		"though bex has no preview environments.\n\n" +
-		"**Effect:** bex refuses the Blueprint and names the field.\n\n" +
+		"**Effect:** bex has no preview environments, so in a Blueprint that turns none on it accepts the field, " +
+		"warns at its line and changes nothing; beside a setting that turns previews on, bex refuses the Blueprint and names the field.\n\n" +
 		"**Fix:** Remove the field.\n\n---\n"
 )
 

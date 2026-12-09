@@ -1023,14 +1023,15 @@ func blueprintIgnoredGroupVars(source *BlueprintSource, ir BlueprintIR, st parse
 
 // blueprintInertPreviewWarnings locates each preview-only field of a Blueprint
 // that enables no preview environment, which Render applies nowhere, so the
-// entry's own value is the one that applies (w32/032).
+// entry's own value is the one that applies (w32/032) and a preview size
+// changes nothing (w4/810).
 func blueprintInertPreviewWarnings(source *BlueprintSource) []BlueprintValidationError {
 	if source == nil {
 		return nil
 	}
 	warnings := make([]BlueprintValidationError, 0, len(source.inertPreviewFields))
 	for _, path := range source.inertPreviewFields {
-		msg := pointerLeaf(path) + " has no effect: this Blueprint creates no preview environments"
+		msg := previewOnlyFieldName(path) + " has no effect: this Blueprint creates no preview environments"
 		warnings = append(warnings, blueprintLocatedError(source, msg, source.authoredPath(path)))
 	}
 	return warnings

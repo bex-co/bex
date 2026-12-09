@@ -457,13 +457,14 @@ func TestValidateBlueprintPromotedFieldsCrossSurface(t *testing.T) {
 	// A still-unsupported field rejects at the identical path on all three.
 	// `disk` is no longer one — ADR082 D7 made it a translated handler — so the
 	// cross-surface refusal was then demonstrated with `region`, until w8/152
-	// normalized Render regions to BEX_REGION; it is now `previewPlan`, since
-	// preview environments remain a recorded non-goal.
-	disk := manifest + `    previewPlan: starter
+	// normalized Render regions to BEX_REGION; then `previewPlan`, until w4/810
+	// accepted it in a file that enables no previews. It is now the toggle that
+	// enables them, since preview environments remain a recorded non-goal.
+	disk := manifest + `    pullRequestPreviewsEnabled: true
 `
 	rec = httptest.NewRecorder()
 	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/blueprints/validate", strings.NewReader(fmt.Sprintf(`{"bexYaml":%q}`, disk))))
-	if err := json.Unmarshal(rec.Body.Bytes(), &rest); err != nil || rest.Valid || len(rest.Errors) == 0 || rest.Errors[0].Path == nil || *rest.Errors[0].Path != "services[2].previewPlan" {
+	if err := json.Unmarshal(rec.Body.Bytes(), &rest); err != nil || rest.Valid || len(rest.Errors) == 0 || rest.Errors[0].Path == nil || *rest.Errors[0].Path != "services[2].pullRequestPreviewsEnabled" {
 		t.Fatalf("REST disk rejection = %+v err=%v", rest, err)
 	}
 	res = graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(`{ validateBlueprint(bexYaml: %q) { valid errorDetails { path } } }`, disk)})
@@ -472,7 +473,7 @@ func TestValidateBlueprintPromotedFieldsCrossSurface(t *testing.T) {
 	}
 	gv := res.Data.(map[string]any)["validateBlueprint"].(map[string]any)
 	details, _ := gv["errorDetails"].([]any)
-	if gv["valid"] != false || len(details) == 0 || details[0].(map[string]any)["path"] != "services[2].previewPlan" {
+	if gv["valid"] != false || len(details) == 0 || details[0].(map[string]any)["path"] != "services[2].pullRequestPreviewsEnabled" {
 		t.Fatalf("GraphQL disk rejection = %+v", gv)
 	}
 	mcpResult := call("validate_bex_yml", map[string]any{"bexYaml": disk})

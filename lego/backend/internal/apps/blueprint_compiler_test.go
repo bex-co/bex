@@ -327,7 +327,8 @@ func TestBlueprintCompilerEnforcesCapabilityRegistryAtNestedPaths(t *testing.T) 
 		path     string
 	}{
 		"nested database preview plan": {
-			manifest: `projects:
+			manifest: `previews: {generation: automatic}
+projects:
   - name: product
     environments:
       - name: production
@@ -369,8 +370,8 @@ func TestBlueprintCompilerEnforcesCapabilityRegistryAtNestedPaths(t *testing.T) 
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, problems := CompileBlueprintSource(tc.manifest)
-			problem := findBlueprintProblem(problems, "BLUEPRINT_CAPABILITY_UNSUPPORTED")
-			if problem == nil || problem.Path != tc.path {
+			problem := findBlueprintProblemAtPath(problems, tc.path)
+			if problem == nil || problem.Code != "BLUEPRINT_CAPABILITY_UNSUPPORTED" {
 				t.Fatalf("CompileBlueprintSource() problems = %+v, want unsupported path %s", problems, tc.path)
 			}
 		})
@@ -436,37 +437,43 @@ func TestBlueprintServiceCapabilityContextUsesDeclarationKind(t *testing.T) {
 	}
 }
 
+// A preview size is refused beside a toggle that enables previews, at its own
+// path; previews_test.go covers the files that enable none, which accept it
+// (w4/810).
 func TestBlueprintCompilerRejectsPreviewPlansAndEnabling(t *testing.T) {
 	t.Parallel()
-	for name, manifest := range map[string]string{
-		"service preview plan": `services:
+	for name, tc := range map[string]struct{ manifest, path string }{
+		"service preview plan": {`previews: {generation: automatic}
+services:
   - name: api
     type: web
     runtime: image
     image: {url: nginx}
     previewPlan: free
-`,
-		"key-value preview plan": `services:
+`, "#/services/0/previewPlan"},
+		"key-value preview plan": {`previews: {generation: manual}
+services:
   - name: cache
     type: keyvalue
+    ipAllowList: []
     previewPlan: free
-`,
-		"preview toggle true": `services:
+`, "#/services/0/previewPlan"},
+		"preview toggle true": {`services:
   - name: api
     type: web
     runtime: image
     image: {url: nginx}
     pullRequestPreviewsEnabled: true
-`,
+`, "#/services/0/pullRequestPreviewsEnabled"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, problems := CompileBlueprintSource(manifest)
-			problem := findBlueprintProblem(problems, "BLUEPRINT_CAPABILITY_UNSUPPORTED")
-			if problem == nil {
-				t.Fatalf("CompileBlueprintSource() problems = %#v, want preview capability refusal", problems)
+			_, problems := CompileBlueprintSource(tc.manifest)
+			problem := findBlueprintProblemAtPath(problems, tc.path)
+			if problem == nil || problem.Code != "BLUEPRINT_CAPABILITY_UNSUPPORTED" {
+				t.Fatalf("CompileBlueprintSource() problems = %#v, want a preview capability refusal at %s", problems, tc.path)
 			}
-			if problem.Path == "" || problem.Line == 0 || problem.Column == 0 {
-				t.Errorf("preview refusal = %#v, want source path and location", problem)
+			if problem.Line == 0 || problem.Column == 0 {
+				t.Errorf("preview refusal = %#v, want a source location", problem)
 			}
 		})
 	}

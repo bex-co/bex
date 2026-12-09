@@ -520,8 +520,6 @@ type bexDatabase struct {
 	IPAllowList               []bexIPEntry                      `json:"ipAllowList"`
 	ReadReplicas              []appv1alpha1.DatabaseReadReplica `json:"readReplicas"`
 	HighAvailability          *bexHA                            `json:"highAvailability"`
-	PreviewPlan               string                            `json:"previewPlan"`
-	PreviewDiskSizeGB         *int32                            `json:"previewDiskSizeGB"`
 	EnvironmentID             string                            `json:"environmentId"`
 }
 
@@ -4206,17 +4204,6 @@ func parseDatabase(d bexDatabase) (parsedDatabase, error) {
 	}
 	if d.EnvironmentID != "" {
 		return parsedDatabase{}, fmt.Errorf("%w: database %q uses environmentId, which is a create-API field, not a Render Blueprint field; nest the database under projects[].environments[].databases instead", core.ErrBadRequest, d.Name)
-	}
-	for _, unsupported := range []struct {
-		name    string
-		present bool
-	}{
-		{"previewPlan", d.PreviewPlan != ""},
-		{"previewDiskSizeGB", d.PreviewDiskSizeGB != nil},
-	} {
-		if unsupported.present {
-			return parsedDatabase{}, fmt.Errorf("%w: database %q field %q is unsupported because bex has no preview environments", core.ErrBadRequest, d.Name, unsupported.name)
-		}
 	}
 	if d.DatabaseName != "" {
 		if err := postgres.ValidateDatabaseIdentifier("databaseName", d.DatabaseName); err != nil {

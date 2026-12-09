@@ -18,6 +18,7 @@ package apps
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +26,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/graphql-go/graphql"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 func TestBlueprintPreviewOptOut(t *testing.T) {
@@ -48,7 +53,6 @@ func TestBlueprintPreviewOptOut(t *testing.T) {
 		{"root enabled", "previewsEnabled: true\n", "", false},
 		{"service enabled", "", "pullRequestPreviewsEnabled: true", false},
 		{"service automatic", "", "previews: {generation: automatic}", false},
-		{"preview plan", "", "previewPlan: free", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			manifest := tc.root + base
@@ -249,5 +253,289 @@ func TestBlueprintPreviewValueAppliesTheEntryValue(t *testing.T) {
 		if n.Severity != "warning" || n.Path == nil || !strings.HasSuffix(*n.Path, w.path) || n.Line == nil || *n.Line != w.line {
 			t.Errorf("notice %d = %+v, want a warning at %s, line %d", i, n, w.path, w.line)
 		}
+	}
+}
+
+// previewSizingManifest sizes previews on a Postgres database
+// (previewPlan, previewDiskSizeGB), a web service (the deprecated
+// previewPlan), a worker (previews.plan, previews.numInstances) and a Key
+// Value instance (previewPlan). {{root}} and {{service}} take the preview
+// settings under test, and {{jobs}} the worker's previews object.
+const previewSizingManifest = `{{root}}databases:
+  - name: data
+    previewPlan: basic-1gb
+    previewDiskSizeGB: 20
+services:
+  - name: api
+    type: web
+    runtime: image
+    image: {url: nginx}
+{{service}}    previewPlan: starter
+  - name: jobs
+    type: worker
+    runtime: image
+    image: {url: nginx}
+    plan: starter
+    previews: {{jobs}}
+  - name: cache
+    type: keyvalue
+    ipAllowList: []
+    previewPlan: standard
+`
+
+func previewSizingBlueprint(root, service, jobs string) string {
+	if service != "" {
+		service = "    " + service + "\n"
+	}
+	if jobs == "" {
+		jobs = "{plan: standard, numInstances: 2}"
+	}
+	return strings.NewReplacer("{{root}}", root, "{{service}}", service, "{{jobs}}", jobs).Replace(previewSizingManifest)
+}
+
+// previewSizingFields are the preview sizes previewSizingManifest declares,
+// in source order, and previewSizingNames the names their messages use.
+var (
+	previewSizingFields = []string{
+		"#/databases/0/previewPlan", "#/databases/0/previewDiskSizeGB", "#/services/0/previewPlan",
+		"#/services/1/previews/plan", "#/services/1/previews/numInstances", "#/services/2/previewPlan",
+	}
+	previewSizingNames = []string{"previewPlan", "previewDiskSizeGB", "previewPlan", "previews.plan", "previews.numInstances", "previewPlan"}
+)
+
+// Render applies previewPlan, previewDiskSizeGB and a service's previews.plan
+// and previews.numInstances only in preview environments, so a Blueprint that
+// enables none accepts them with no effect, each recorded for a warning
+// notice; one that enables previews refuses each beside the toggle (w4/810).
+func TestBlueprintPreviewSizingWithoutPreviews(t *testing.T) {
+	for _, tc := range []struct {
+		name, root, service, jobs string
+		enabled                   bool
+	}{
+		{"no preview settings", "", "", "", false},
+		{"root off", "previews: {generation: off}\n", "", "", false},
+		{"root off with expiry", "previews: {generation: off, expireAfterDays: 3}\n", "", "", false},
+		{"root false", "previewsEnabled: false\n", "", "", false},
+		{"service off", "", "previews: {generation: off}", "", false},
+		{"service false", "", "pullRequestPreviewsEnabled: false", "", false},
+		{"sizes beside generation off", "", "", "{generation: off, plan: standard, numInstances: 2}", false},
+		{"root automatic", "previews: {generation: automatic}\n", "", "", true},
+		{"root manual", "previews: {generation: manual}\n", "", "", true},
+		{"root enabled", "previewsEnabled: true\n", "", "", true},
+		{"service enabled", "", "pullRequestPreviewsEnabled: true", "", true},
+		{"service automatic", "", "previews: {generation: automatic}", "", true},
+		{"root off but service enabled", "previews: {generation: off}\n", "pullRequestPreviewsEnabled: true", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, problems := CompileBlueprintSource(previewSizingBlueprint(tc.root, tc.service, tc.jobs))
+			if !tc.enabled {
+				if len(problems) != 0 {
+					t.Fatalf("preview sizes refused without previews: %+v", problems)
+				}
+				if !reflect.DeepEqual(source.inertPreviewFields, previewSizingFields) {
+					t.Fatalf("inert preview fields = %v, want %v", source.inertPreviewFields, previewSizingFields)
+				}
+				return
+			}
+			for i, path := range previewSizingFields {
+				problem := findBlueprintProblemAtPath(problems, path)
+				if problem == nil || problem.Code != "BLUEPRINT_CAPABILITY_UNSUPPORTED" || problem.Line == 0 || problem.Column == 0 ||
+					!strings.HasPrefix(problem.Message, previewSizingNames[i]+" is not available on bex because preview environments are not available") {
+					t.Errorf("%s = %+v, want a located refusal; all = %+v", path, problem, problems)
+				}
+			}
+			if len(source.inertPreviewFields) != 0 {
+				t.Errorf("inert preview fields = %v, want none in a file that enables previews", source.inertPreviewFields)
+			}
+		})
+	}
+
+	// A service's previews that turns previews on is refused as the toggle,
+	// and every other size in the file beside it.
+	for _, jobs := range []string{"{generation: automatic, plan: standard, numInstances: 2}", "{generation: manual, numInstances: 2}"} {
+		t.Run("worker previews "+jobs, func(t *testing.T) {
+			_, problems := CompileBlueprintSource(previewSizingBlueprint("", "", jobs))
+			if problem := findBlueprintProblemAtPath(problems, "#/services/1/previews"); problem == nil || problem.Message != "preview environments are not available on bex" {
+				t.Errorf("worker previews = %+v, want the toggle refused; all = %+v", problem, problems)
+			}
+			for _, path := range []string{"#/databases/0/previewPlan", "#/services/2/previewPlan"} {
+				if findBlueprintProblemAtPath(problems, path) == nil {
+					t.Errorf("%s accepted beside previews that are on; all = %+v", path, problems)
+				}
+			}
+		})
+	}
+}
+
+// Accepted preview sizes change nothing the apply writes: the database keeps
+// its own plan and disk, the worker its plan and one instance. Validate stays
+// valid with one warning per size, in source order, which a plan on REST,
+// GraphQL and MCP reports as Render's warning notices; approving creates the
+// resources and a re-plan finds no changes (w4/810).
+func TestBlueprintPreviewSizingChangesNothing(t *testing.T) {
+	manifest := previewSizingBlueprint("", "", "")
+	source, ir, problems := CompileBlueprintIR(manifest)
+	if len(problems) != 0 {
+		t.Fatalf("compile: %+v", problems)
+	}
+	st, err := parseCompiledStack(blueprintParseOverrides{}, source, ir)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(st.databases) != 1 || st.databases[0].spec.Plan != blueprintDatabaseDefaultPlan || st.databases[0].spec.StorageGB == 20 {
+		t.Errorf("database = %+v, want its own default plan and disk", st.databases)
+	}
+	for _, s := range st.services {
+		if s.req.Name == "jobs" && (s.req.Plan != "starter" || s.req.Replicas > 1) {
+			t.Errorf("worker = plan %q, %d replicas; want starter and one", s.req.Plan, s.req.Replicas)
+		}
+	}
+
+	want := []struct {
+		path, message string
+		line          int
+	}{
+		{"databases[0].previewPlan", "previewPlan", 3},
+		{"databases[0].previewDiskSizeGB", "previewDiskSizeGB", 4},
+		{"services[0].previewPlan", "previewPlan", 10},
+		{"services[1].previews.plan", "previews.plan", 16},
+		{"services[1].previews.numInstances", "previews.numInstances", 16},
+		{"services[2].previewPlan", "previewPlan", 20},
+	}
+	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default"}}
+	validation, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")
+	if err != nil || !validation.Valid || len(validation.warnings) != len(want) {
+		t.Fatalf("validation = %+v, %v; want valid with %d warnings", validation, err, len(want))
+	}
+	for i, w := range want {
+		got := validation.warnings[i]
+		if got.Path == nil || *got.Path != w.path || got.Line == nil || *got.Line != w.line ||
+			got.Error != w.message+" has no effect: this Blueprint creates no preview environments" {
+			t.Errorf("warning %d = %+v, want %q at %s, line %d", i, got, w.message, w.path, w.line)
+		}
+	}
+	assertNotices := func(t *testing.T, notices []BlueprintNotice) {
+		t.Helper()
+		if len(notices) != len(want) {
+			t.Fatalf("notices = %+v, want %d warnings", notices, len(want))
+		}
+		for i, w := range want {
+			n := notices[i]
+			if n.Severity != "warning" || n.Path == nil || *n.Path != w.path || n.Line == nil || *n.Line != w.line ||
+				n.Message != w.message+" has no effect: this Blueprint creates no preview environments" {
+				t.Errorf("notice %d = %+v, want a warning at %s, line %d", i, n, w.path, w.line)
+			}
+		}
+	}
+
+	t.Run("REST", func(t *testing.T) {
+		svc, _, ctx := newOnboardingService(t, manifest)
+		mux := http.NewServeMux()
+		svc.RegisterREST(mux)
+		req := httptest.NewRequest(http.MethodPost, "/v1/blueprints",
+			strings.NewReader(`{"name":"stack","ownerId":"tea-a","source":{"repo":"https://github.com/a/app"}}`)).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		var res BlueprintPlanResult
+		if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &res) != nil || res.PlanningOutcome != PlanningPlanned {
+			t.Fatalf("POST /v1/blueprints = %d %s", rec.Code, rec.Body)
+		}
+		assertNotices(t, res.Notices)
+		previewSizingApplies(t, ctx, svc, res.Blueprint.ID)
+	})
+	t.Run("GraphQL", func(t *testing.T) {
+		svc, _, ctx := newOnboardingService(t, manifest)
+		out := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: ctx, RequestString: `mutation {
+			createPlannedBlueprint(name:"stack", repo:"https://github.com/a/app", ownerId:"tea-a") {
+				blueprint { id } planningOutcome notices { severity message path line column }
+			} }`})
+		if len(out.Errors) > 0 {
+			t.Fatal(out.Errors)
+		}
+		var res struct {
+			CreatePlannedBlueprint BlueprintPlanResult `json:"createPlannedBlueprint"`
+		}
+		raw, _ := json.Marshal(out.Data)
+		if err := json.Unmarshal(raw, &res); err != nil || res.CreatePlannedBlueprint.PlanningOutcome != PlanningPlanned {
+			t.Fatalf("createPlannedBlueprint = %s err=%v", raw, err)
+		}
+		assertNotices(t, res.CreatePlannedBlueprint.Notices)
+		previewSizingApplies(t, ctx, svc, res.CreatePlannedBlueprint.Blueprint.ID)
+	})
+	t.Run("MCP", func(t *testing.T) {
+		svc, _, ctx := newOnboardingService(t, manifest)
+		server := mcp.NewServer(&mcp.Implementation{Name: "w4-810", Version: "0"}, nil)
+		svc.RegisterMCP(server)
+		a, b := mcp.NewInMemoryTransports()
+		if _, err := server.Connect(ctx, a, nil); err != nil {
+			t.Fatal(err)
+		}
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "w4-810", Version: "0"}, nil).Connect(ctx, b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = session.Close() })
+		created, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "create_blueprint",
+			Arguments: map[string]any{"repoUrl": "https://github.com/a/app", "name": "stack", "existingResources": "adopt"}})
+		if err != nil || created.IsError {
+			t.Fatalf("create_blueprint = %+v err=%v", created, err)
+		}
+		var res BlueprintPlanResult
+		raw, _ := json.Marshal(created.StructuredContent)
+		if err := json.Unmarshal(raw, &res); err != nil || res.PlanningOutcome != PlanningPlanned {
+			t.Fatalf("create_blueprint = %s err=%v", raw, err)
+		}
+		assertNotices(t, res.Notices)
+		previewSizingApplies(t, ctx, svc, res.Blueprint.ID)
+	})
+}
+
+// previewSizingApplies approves a planned previewSizingManifest, checks the
+// apply wrote what the file sizes for the resources themselves, and re-plans
+// it to no changes.
+func previewSizingApplies(t *testing.T, ctx context.Context, svc *Service, blueprintID string) {
+	t.Helper()
+	if _, err := svc.ApproveBlueprint(ctx, blueprintID, "tea-a", "", nil); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	var databases appv1alpha1.DatabaseList
+	if err := svc.Client.List(ctx, &databases); err != nil || len(databases.Items) != 1 || databases.Items[0].Spec.Plan != blueprintDatabaseDefaultPlan {
+		t.Fatalf("databases = %+v err=%v, want one on %s", databases.Items, err, blueprintDatabaseDefaultPlan)
+	}
+	var apps appv1alpha1.AppList
+	if err := svc.Client.List(ctx, &apps); err != nil {
+		t.Fatal(err)
+	}
+	for _, app := range apps.Items {
+		if core.AppPublicName(&app) == "jobs" && (app.Spec.Tier != "starter" || app.Spec.Replicas > 1) {
+			t.Errorf("worker = tier %q, %d replicas; want starter and one", app.Spec.Tier, app.Spec.Replicas)
+		}
+	}
+	again, err := svc.PlanBlueprint(ctx, blueprintID, "tea-a")
+	if err != nil || again.PlanningOutcome != PlanningNoChanges {
+		t.Fatalf("re-plan = %+v err=%v, want no_changes", again, err)
+	}
+}
+
+// Validate answers valid on REST (the multipart request the pinned CLI's
+// blueprints validate sends), GraphQL and MCP for a file that sizes previews
+// it does not enable, and invalid on all three for the same file with
+// previews turned on (w4/810).
+func TestBlueprintPreviewSizingValidatesOnEverySurface(t *testing.T) {
+	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default"}}
+	for _, surface := range blueprintValidationSurfaces(t, svc) {
+		t.Run(surface.name, func(t *testing.T) {
+			if out := surface.validate(t, previewSizingBlueprint("", "", "")); out["valid"] != true {
+				t.Errorf("sizes without previews = %+v, want valid", out)
+			}
+			out := surface.validate(t, previewSizingBlueprint("previews: {generation: automatic}\n", "", ""))
+			if out["valid"] != false {
+				t.Errorf("sizes beside previews that are on = %+v, want invalid", out)
+			}
+			if surface.name != "GraphQL" && !strings.Contains(fmt.Sprint(out["errors"]), "path:databases[0].previewPlan") {
+				t.Errorf("errors = %v, want one at databases[0].previewPlan", out["errors"])
+			}
+		})
 	}
 }
