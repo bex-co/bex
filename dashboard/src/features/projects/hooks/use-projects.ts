@@ -17,6 +17,7 @@ export interface ProjectView {
   id: string;
   name: string;
   ownerId: string;
+  environmentIds?: string[];
   serviceIds: string[];
   databaseIds: string[];
   keyValueIds: string[];
@@ -43,14 +44,21 @@ export interface UseProjectsResult {
 /** Normalize one project row (list item or single-project read) onto the
  * non-null ProjectView. The list rows structurally satisfy the single-read
  * shape (they select a superset of its fields). */
+type ProjectQueryRow = NonNullable<ProjectQuery["project"]>;
+
 export function mapProject(
-  project: NonNullable<ProjectQuery["project"]>,
+  project: Omit<ProjectQueryRow, "environmentIds"> & {
+    environmentIds?: ProjectQueryRow["environmentIds"];
+  },
   ownerFallback = "",
 ): ProjectView {
   return {
     id: project.id ?? "",
     name: project.name ?? "",
     ownerId: project.ownerId ?? ownerFallback,
+    ...(project.environmentIds && {
+      environmentIds: project.environmentIds.filter(nonNull),
+    }),
     serviceIds: (project.serviceIds ?? []).filter(nonNull),
     databaseIds: (project.databaseIds ?? []).filter(nonNull),
     keyValueIds: (project.keyValueIds ?? []).filter(nonNull),

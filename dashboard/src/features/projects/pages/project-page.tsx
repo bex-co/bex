@@ -100,6 +100,7 @@ export function ProjectPage() {
             services={services}
             databases={databases}
             keyValues={keyValues}
+            environmentIds={project?.environmentIds}
             resourceCount={
               project &&
               project.serviceIds.length +

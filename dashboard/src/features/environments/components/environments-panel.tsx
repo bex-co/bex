@@ -35,6 +35,8 @@ export interface EnvironmentsPanelProps {
    * named, which sizes the loading table before the environments answer.
    */
   resourceCount?: number;
+  /** The single project read names these before the environments answer. */
+  environmentIds?: readonly string[];
   /** Which of the service, database and key value lists have answered (w4/m227); the panel adds Env Groups. */
   catalog?: ProjectResourceCatalog;
   servicePending: PendingLifecycle | null;
@@ -62,6 +64,7 @@ export function EnvironmentsPanel({
   databases,
   keyValues,
   resourceCount,
+  environmentIds,
   servicePending,
   onRunServiceAction,
   catalog,
@@ -101,9 +104,34 @@ export function EnvironmentsPanel({
   // The only environment's shape (w1/249): its section, then the Add
   // environment card, so neither the card nor what follows it moves.
   if (loading) {
+    const assignedGroups = sandboxGroups.filter((group) => group.environmentId);
+    // For an older or partial read without environment ids, an assigned group
+    // could belong here. Only reserve an empty card when membership is known.
+    const sandboxRows = environmentIds
+      ? assignedGroups.filter((group) =>
+          environmentIds.some((id) => inEnvironment(group.environmentId, id)),
+        ).length
+      : assignedGroups.length === 0
+        ? 0
+        : undefined;
+    const rows =
+      resourceCount === undefined ||
+      (resourceCount === 0 &&
+        (sandboxRows === undefined || environmentIds?.length === 0))
+        ? undefined
+        : resourceCount + (sandboxRows ?? 0);
     return (
       <div className="space-y-16">
-        <ProjectEnvironmentSectionSkeleton rows={resourceCount} />
+        <ProjectEnvironmentSectionSkeleton
+          rows={rows}
+          offerMove={
+            services.length +
+              databases.length +
+              keyValues.length +
+              sandboxGroups.length >
+            0
+          }
+        />
         <AddEnvironmentCardSkeleton />
       </div>
     );

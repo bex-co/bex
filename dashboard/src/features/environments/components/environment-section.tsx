@@ -30,6 +30,7 @@ import { exportableResources } from "@/features/blueprints/lib/blueprint-export"
 import { EnvironmentNewMenu } from "@/features/environments/components/environment-new-menu";
 import { NoMatchingResources } from "@/features/environments/components/no-matching-resources";
 import { EnvironmentSectionHeader } from "@/features/environments/components/environment-section-header";
+import { EnvironmentEmptyCard } from "@/features/environments/components/environment-empty-card";
 import type { ServiceView } from "@/features/services/types";
 import type {
   PendingLifecycle,
@@ -395,56 +396,42 @@ function EnvironmentEmptyState({
 }) {
   const { t } = useTranslations();
   return (
-    <div className="space-y-4 rounded-lg border border-dashed px-6 py-10 text-center">
-      <div className="space-y-1">
-        <h3 className="font-semibold">
-          {t("environments.emptyTitle", { name: environment.name })}
-        </h3>
-        <p className="text-sm text-muted-foreground">
-          {t(
-            offerMove
-              ? "environments.emptyBodyCreateOrMove"
-              : "environments.emptyBodyCreate",
-          )}
-        </p>
-      </div>
-      <div className="flex flex-col justify-center gap-2 sm:flex-row sm:gap-4">
-        <PermissionTooltip reason={reason}>
-          {reason !== undefined ? (
-            <Button size="sm" disabled>
+    <EnvironmentEmptyCard name={environment.name} offerMove={offerMove}>
+      <PermissionTooltip reason={reason}>
+        {reason !== undefined ? (
+          <Button size="sm" disabled>
+            <Plus />
+            {t("environments.createNewService")}
+          </Button>
+        ) : (
+          <Button asChild size="sm">
+            <Link
+              to="/project/$projectId/environment/$environmentId/new"
+              params={{
+                projectId: environment.projectId,
+                environmentId: environment.id,
+              }}
+            >
               <Plus />
               {t("environments.createNewService")}
-            </Button>
-          ) : (
-            <Button asChild size="sm">
-              <Link
-                to="/project/$projectId/environment/$environmentId/new"
-                params={{
-                  projectId: environment.projectId,
-                  environmentId: environment.id,
-                }}
-              >
-                <Plus />
-                {t("environments.createNewService")}
-              </Link>
-            </Button>
-          )}
+            </Link>
+          </Button>
+        )}
+      </PermissionTooltip>
+      {offerMove ? (
+        <PermissionTooltip reason={reason}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={reason !== undefined}
+            onClick={onMove}
+          >
+            <ArrowRightLeft />
+            {t("environments.moveExistingServices")}
+          </Button>
         </PermissionTooltip>
-        {offerMove ? (
-          <PermissionTooltip reason={reason}>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={reason !== undefined}
-              onClick={onMove}
-            >
-              <ArrowRightLeft />
-              {t("environments.moveExistingServices")}
-            </Button>
-          </PermissionTooltip>
-        ) : null}
-      </div>
-    </div>
+      ) : null}
+    </EnvironmentEmptyCard>
   );
 }
 

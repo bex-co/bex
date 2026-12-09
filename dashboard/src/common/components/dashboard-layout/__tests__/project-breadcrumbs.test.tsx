@@ -22,6 +22,7 @@ const STOREFRONT = {
   id: "prj-shop",
   name: "storefront",
   ownerId: "tea-1",
+  environmentIds: ["evm-staging"],
   serviceIds: [],
   databaseIds: [],
   keyValueIds: [],

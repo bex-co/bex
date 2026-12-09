@@ -23,6 +23,7 @@ import {
   WebhookCreatorFrame,
 } from "@/features/webhooks/components/webhook-created-by-line";
 import { EnvironmentSectionHeader } from "@/features/environments/components/environment-section-header";
+import { EnvironmentEmptyCardSkeleton } from "@/features/environments/components/environment-empty-card";
 import { EnvironmentSettingsNavigation } from "@/features/environments/components/environment-settings-navigation";
 import { ENVIRONMENT_SETTINGS_ROUTE_ID } from "@/features/environments/lib/settings";
 import { EnvironmentSettingsCardsSkeleton } from "@/features/environments/components/environment-settings-skeleton";
@@ -2012,11 +2013,17 @@ export function ProjectOverviewPageSkeleton() {
  *
  * `rows` is how many resources the project's read named (w1/249): this
  * section's row count in a project with one environment, apart from its
- * sandbox groups, and an upper bound with more. The route's frame is drawn
- * before that read answers, and an empty project's section draws no table:
- * both preview three rows.
+ * sandbox groups, and an upper bound with more. The route's frame previews
+ * three rows before that read answers. A known empty project reserves its
+ * empty card instead of a table.
  */
-export function ProjectEnvironmentSectionSkeleton({ rows }: { rows?: number }) {
+export function ProjectEnvironmentSectionSkeleton({
+  rows,
+  offerMove = false,
+}: {
+  rows?: number;
+  offerMove?: boolean;
+}) {
   return (
     <div data-skeleton-item="environment-section" className="space-y-4">
       <EnvironmentSectionHeader
@@ -2026,15 +2033,19 @@ export function ProjectEnvironmentSectionSkeleton({ rows }: { rows?: number }) {
         actions={<Skeleton className={cn("size-8", TOUCH_TARGET_SIZE)} />}
       />
       <EnvironmentResourceSearchSkeleton />
-      <div className="space-y-3">
-        <SelectionToolbarSkeleton touch />
-        <ResourceTablePreviewSkeleton rows={rows || 3} touch />
-        {/* Render's New row under the table (w1/m684), at its ready box, its
-            bar where the ready label starts (w1/190). */}
-        <div className="flex h-12 items-center border-t px-3">
-          <Skeleton className="h-4 w-14" />
+      {rows === 0 ? (
+        <EnvironmentEmptyCardSkeleton offerMove={offerMove} />
+      ) : (
+        <div className="space-y-3">
+          <SelectionToolbarSkeleton touch />
+          <ResourceTablePreviewSkeleton rows={rows ?? 3} touch />
+          {/* Render's New row under the table (w1/m684), at its ready box, its
+              bar where the ready label starts (w1/190). */}
+          <div className="flex h-12 items-center border-t px-3">
+            <Skeleton className="h-4 w-14" />
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

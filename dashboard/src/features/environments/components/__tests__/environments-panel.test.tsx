@@ -5,6 +5,7 @@ import { EnvironmentsPanel } from "@/features/environments/components/environmen
 import { namesSection } from "@/features/environments/lib/sections";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import type { ServiceView } from "@/features/services/types";
+import type { SandboxGroupItem } from "@/features/sandbox-groups/hooks/use-sandbox-groups";
 
 const environmentsState: {
   environments: EnvironmentView[];
@@ -23,8 +24,9 @@ vi.mock("@/features/environments/hooks/use-environments", () => ({
 vi.mock("@/features/env-groups/hooks/use-env-groups", () => ({
   useEnvGroups: () => ({ groups: [], loading: false, error: undefined }),
 }));
+const sandboxGroupsState: { groups: SandboxGroupItem[] } = { groups: [] };
 vi.mock("@/features/sandbox-groups/hooks/use-sandbox-groups", () => ({
-  useSandboxGroups: () => ({ groups: [], loading: false, error: undefined }),
+  useSandboxGroups: () => sandboxGroupsState,
 }));
 
 // Stub the sections so this test targets the panel's own stacking and states;
@@ -100,6 +102,7 @@ beforeEach(() => {
   environmentsState.environments = [];
   environmentsState.loading = false;
   environmentsState.error = undefined;
+  sandboxGroupsState.groups = [];
 });
 
 describe("EnvironmentsPanel", () => {
@@ -214,12 +217,11 @@ describe("EnvironmentsPanel", () => {
 
   // The project's read names its resources before the environments answer, so
   // the loading table has a row for each (w1/249). Three stand in where there
-  // is no count, and for a project with none.
+  // is no count.
   it.each([
     [1, 1],
     [2, 2],
     [4, 4],
-    [0, 3],
     [undefined, 3],
   ])(
     "sizes the loading table for a resource count of %s (rows: %i)",
@@ -231,6 +233,48 @@ describe("EnvironmentsPanel", () => {
       ).toHaveLength(rows);
     },
   );
+
+  it.each([false, true])(
+    "reserves the empty section instead of table rows (workspace has a service: %s)",
+    (offerMove) => {
+      environmentsState.loading = true;
+      const { container } = renderPanel({
+        resourceCount: 0,
+        services: offerMove ? [projectOnly] : [],
+      });
+      const emptyCard = container.querySelector(
+        '[data-skeleton-item="empty-environment"]',
+      );
+      expect(emptyCard).toBeInTheDocument();
+      expect(emptyCard).toHaveTextContent("Create new service");
+      if (offerMove) {
+        expect(emptyCard).toHaveTextContent("Move existing services");
+      } else {
+        expect(emptyCard).not.toHaveTextContent("Move existing services");
+      }
+      expect(
+        container.querySelector('[data-skeleton-item="resource-row"]'),
+      ).toBeNull();
+    },
+  );
+
+  it("counts sandbox groups assigned to the project before the environments answer", () => {
+    environmentsState.loading = true;
+    sandboxGroupsState.groups = [
+      { id: "sg-in", environmentId: "evm-1" } as SandboxGroupItem,
+      { id: "sg-out", environmentId: "evm-other" } as SandboxGroupItem,
+    ];
+    const { container } = renderPanel({
+      resourceCount: 0,
+      environmentIds: ["evm-1"],
+    });
+    expect(
+      container.querySelectorAll('[data-skeleton-item="resource-row"]'),
+    ).toHaveLength(1);
+    expect(
+      container.querySelector('[data-skeleton-item="empty-environment"]'),
+    ).toBeNull();
+  });
 
   // Or what follows a one-environment project's section drops by the card.
   it("holds the Add environment card's box while environments load", () => {

@@ -3656,8 +3656,19 @@ function resolveGraphQL({ operationName, variables = {} }) {
     // grouping + "Move to project" actions are exercised offline.
     case "Projects":
       return { projects: byOwner(PROJECTS, variables.ownerId) };
-    case "Project":
-      return { project: PROJECTS.find((p) => p.id === variables.id) ?? null };
+    case "Project": {
+      const project = PROJECTS.find((p) => p.id === variables.id);
+      return {
+        project: project
+          ? {
+              ...project,
+              environmentIds: ENVIRONMENTS.filter(
+                (e) => e.projectId === project.id,
+              ).map((e) => e.id),
+            }
+          : null,
+      };
+    }
     // A project's observability views (w3/m505, Render's saved searches):
     // every seeded project has Render's three default views, so its
     // Application Logs, Request Logs and Service Metrics pages run offline.

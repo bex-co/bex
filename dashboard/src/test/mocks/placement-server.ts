@@ -152,6 +152,9 @@ export function placementServer() {
     id,
     ownerId: "tea-test",
     createdAt: "2026-11-01T00:00:00Z",
+    environmentIds: Object.keys(environments).filter(
+      (environmentId) => environments[environmentId].projectId === id,
+    ),
     ...structuredClone(projects[id]),
   });
   const environmentAnswer = (id: string) => ({
