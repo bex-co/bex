@@ -32,9 +32,10 @@ import (
 // corpus file may fail only for these or for a gap already filed
 // (knownBlueprintGaps); any other refusal is a new class to triage (w5/m143).
 var deliberateBlueprintDivergences = []string{
-	// incl. previewValue (w32/032) and the preview sizes previewPlan,
-	// previewDiskSizeGB, previews.plan and previews.numInstances (w4/810),
-	// refused only in a file that enables previews
+	// incl. previewValue (w32/032), the preview sizes previewPlan,
+	// previewDiskSizeGB, previews.plan and previews.numInstances (w4/810) and
+	// the deprecated root previewsExpireAfterDays (w4/816), refused only in a
+	// file that enables previews
 	"preview environments are not available",
 	"Render Workflows",                       // type: workflow and fromService workflow refs
 	"a private_service requires a paid plan", // Render has no free private service

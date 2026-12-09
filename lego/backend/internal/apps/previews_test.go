@@ -539,3 +539,112 @@ func TestBlueprintPreviewSizingValidatesOnEverySurface(t *testing.T) {
 		})
 	}
 }
+
+// previewsExpiryBlueprint declares Render's deprecated root
+// previewsExpireAfterDays on its first line; root and service take the
+// preview settings under test.
+func previewsExpiryBlueprint(root, service string) string {
+	manifest := "previewsExpireAfterDays: 3\n" + root + "services:\n  - name: api\n    type: web\n    runtime: image\n    image: {url: nginx}\n"
+	if service != "" {
+		manifest += "    " + service + "\n"
+	}
+	return manifest
+}
+
+// Render's pinned schema keeps the root previewsExpireAfterDays as the
+// deprecated spelling of previews.expireAfterDays, which only retains preview
+// environments, so a Blueprint that enables none accepts it with no effect,
+// recorded for a warning notice; one that enables previews refuses it beside
+// the toggle (w4/816).
+func TestBlueprintPreviewsExpireAfterDaysWithoutPreviews(t *testing.T) {
+	for _, tc := range []struct {
+		name, root, service string
+		enabled             bool
+	}{
+		{"no preview settings", "", "", false},
+		{"root off", "previews: {generation: off}\n", "", false},
+		{"root off with expiry", "previews: {generation: off, expireAfterDays: 3}\n", "", false},
+		{"root false", "previewsEnabled: false\n", "", false},
+		{"service off", "", "previews: {generation: off}", false},
+		{"service false", "", "pullRequestPreviewsEnabled: false", false},
+		{"root automatic", "previews: {generation: automatic}\n", "", true},
+		{"root manual", "previews: {generation: manual}\n", "", true},
+		{"root enabled", "previewsEnabled: true\n", "", true},
+		{"service enabled", "", "pullRequestPreviewsEnabled: true", true},
+		{"service automatic", "", "previews: {generation: automatic}", true},
+		{"root off but service enabled", "previews: {generation: off}\n", "pullRequestPreviewsEnabled: true", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, problems := CompileBlueprintSource(previewsExpiryBlueprint(tc.root, tc.service))
+			if !tc.enabled {
+				if len(problems) != 0 {
+					t.Fatalf("previewsExpireAfterDays refused without previews: %+v", problems)
+				}
+				if want := []string{"#/previewsExpireAfterDays"}; !reflect.DeepEqual(source.inertPreviewFields, want) {
+					t.Fatalf("inert preview fields = %v, want %v", source.inertPreviewFields, want)
+				}
+				return
+			}
+			problem := findBlueprintProblemAtPath(problems, "#/previewsExpireAfterDays")
+			if problem == nil || problem.Code != "BLUEPRINT_CAPABILITY_UNSUPPORTED" || problem.Line != 1 || problem.Column == 0 ||
+				!strings.HasPrefix(problem.Message, "previewsExpireAfterDays is not available on bex because preview environments are not available") {
+				t.Errorf("previewsExpireAfterDays = %+v, want a located refusal; all = %+v", problem, problems)
+			}
+			if len(source.inertPreviewFields) != 0 {
+				t.Errorf("inert preview fields = %v, want none in a file that enables previews", source.inertPreviewFields)
+			}
+		})
+	}
+}
+
+// An accepted previewsExpireAfterDays changes nothing: validate answers valid
+// on REST (the pinned CLI's multipart), GraphQL and MCP, invalid on all three
+// beside previews that are on; a plan carries one located warning, approving
+// it creates the service, and a re-plan finds no changes (w4/816).
+func TestBlueprintPreviewsExpireAfterDaysChangesNothing(t *testing.T) {
+	manifest := previewsExpiryBlueprint("", "")
+	const warning = "previewsExpireAfterDays has no effect: this Blueprint creates no preview environments"
+	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default"}}
+	validation, err := svc.ValidateBlueprint(context.Background(), "", manifest, "")
+	if err != nil || !validation.Valid || len(validation.warnings) != 1 {
+		t.Fatalf("validation = %+v, %v; want valid with one warning", validation, err)
+	}
+	if got := validation.warnings[0]; got.Path == nil || *got.Path != "previewsExpireAfterDays" || got.Line == nil || *got.Line != 1 || got.Error != warning {
+		t.Errorf("warning = %+v, want %q at previewsExpireAfterDays, line 1", got, warning)
+	}
+
+	for _, surface := range blueprintValidationSurfaces(t, svc) {
+		t.Run(surface.name, func(t *testing.T) {
+			if out := surface.validate(t, manifest); out["valid"] != true {
+				t.Errorf("previewsExpireAfterDays without previews = %+v, want valid", out)
+			}
+			out := surface.validate(t, previewsExpiryBlueprint("previews: {generation: automatic}\n", ""))
+			if out["valid"] != false {
+				t.Errorf("previewsExpireAfterDays beside previews that are on = %+v, want invalid", out)
+			}
+			if surface.name != "GraphQL" && !strings.Contains(fmt.Sprint(out["errors"]), "path:previewsExpireAfterDays") {
+				t.Errorf("errors = %v, want one at previewsExpireAfterDays", out["errors"])
+			}
+		})
+	}
+
+	planner, _, ctx := newOnboardingService(t, manifest)
+	res, err := planner.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{Name: "stack", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/a/app"}})
+	if err != nil || res.PlanningOutcome != PlanningPlanned || len(res.Notices) != 1 {
+		t.Fatalf("plan = %+v err=%v, want planned with one notice", res, err)
+	}
+	if n := res.Notices[0]; n.Severity != "warning" || n.Path == nil || *n.Path != "previewsExpireAfterDays" || n.Line == nil || *n.Line != 1 || n.Message != warning {
+		t.Errorf("notice = %+v, want a warning at previewsExpireAfterDays, line 1", n)
+	}
+	if _, err := planner.ApproveBlueprint(ctx, res.Blueprint.ID, "tea-a", "", nil); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	var apps appv1alpha1.AppList
+	if err := planner.Client.List(ctx, &apps); err != nil || len(apps.Items) != 1 || core.AppPublicName(&apps.Items[0]) != "api" {
+		t.Fatalf("apps = %+v err=%v, want api", apps.Items, err)
+	}
+	again, err := planner.PlanBlueprint(ctx, res.Blueprint.ID, "tea-a")
+	if err != nil || again.PlanningOutcome != PlanningNoChanges {
+		t.Fatalf("re-plan = %+v err=%v, want no_changes", again, err)
+	}
+}

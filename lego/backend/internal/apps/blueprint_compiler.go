@@ -139,10 +139,11 @@ func blueprintSourceProblemsError(problems []BlueprintSourceProblem) error {
 //
 // A preview-only field (previewValue, w32/032; previewPlan,
 // previewDiskSizeGB and a service's previews.plan and previews.numInstances,
-// w4/810) is judged by the whole file: Render applies it only in preview
-// environments, so in a file that enables none it changes nothing and is
-// recorded for a warning; in a file that enables them it is refused with the
-// toggle, so preview intent is never silently dropped.
+// w4/810; the deprecated root previewsExpireAfterDays, w4/816) is judged by
+// the whole file: Render applies it only in preview environments, so in a
+// file that enables none it changes nothing and is recorded for a warning; in
+// a file that enables them it is refused with the toggle, so preview intent is
+// never silently dropped.
 func blueprintCapabilityProblems(source *BlueprintSource, registry *BlueprintCapabilityRegistry) []BlueprintSourceProblem {
 	var previews blueprintPreviewScan
 	problems := blueprintCapabilityProblemsAt(source.Value, nil, source.Locations, registry, blueprintCapabilityContext{kind: blueprintCapabilityRoot}, &previews)
@@ -822,7 +823,7 @@ func blueprintUnsupportedCapabilityMessage(registry *BlueprintCapabilityRegistry
 		return "preDeployCommand: static sites do not run a pre-deploy phase; put the command in buildCommand instead"
 	case "#/definitions/serverService/properties/disk":
 		return "persistent service disks are not available on bex"
-	case "#/allOf/1/properties/previews", "#/allOf/1/properties/previewsEnabled", "#/allOf/1/properties/previewsExpireAfterDays", "#/definitions/serverService/properties/previews", "#/definitions/serverService/properties/pullRequestPreviewsEnabled", "#/definitions/staticService/properties/previews", "#/definitions/staticService/properties/pullRequestPreviewsEnabled":
+	case "#/allOf/1/properties/previews", "#/allOf/1/properties/previewsEnabled", "#/definitions/serverService/properties/previews", "#/definitions/serverService/properties/pullRequestPreviewsEnabled", "#/definitions/staticService/properties/previews", "#/definitions/staticService/properties/pullRequestPreviewsEnabled":
 		return "preview environments are not available on bex"
 	}
 	capability := registry.Fields[pointer]
