@@ -170,7 +170,7 @@ docker() { echo "127.0.0.1:34567"; }
 mgmt_kubectl get ns capd-system
 scale 2 >/dev/null
 publish_kubeconfig >/dev/null 2>&1 || true
-mgmt_clusterctl init --infrastructure docker >/dev/null
+init_cluster_api >/dev/null
 check "every mgmt kubectl call names --kubeconfig and --context" \
   "$(grep '^kubectl' "$calls" | grep -v -- '--request-timeout' | grep -vc -- "--kubeconfig $MGMT_KUBECONFIG --context kind-bex-mgmt" || true)" "0"
 check "the mgmt kubectl calls were exercised" "$(grep -c "^kubectl --kubeconfig $MGMT_KUBECONFIG --context kind-bex-mgmt" "$calls")" "2"
@@ -178,6 +178,8 @@ check "every clusterctl call names --kubeconfig and --kubeconfig-context" \
   "$(grep '^clusterctl' "$calls" | grep -vc -- "--kubeconfig $MGMT_KUBECONFIG --kubeconfig-context kind-bex-mgmt" || true)" "0"
 check "clusterctl get kubeconfig goes through the explicit context" \
   "$(grep -c "^clusterctl --kubeconfig $MGMT_KUBECONFIG --kubeconfig-context kind-bex-mgmt get kubeconfig bex" "$calls")" "1"
+check "clusterctl init pins every provider to CAPI_VERSION" \
+  "$(grep -c -- "init --core cluster-api:$CAPI_VERSION --bootstrap kubeadm:$CAPI_VERSION --control-plane kubeadm:$CAPI_VERSION --infrastructure docker:$CAPI_VERSION$" "$calls")" "1"
 unset -f kubectl clusterctl docker
 # 11. No command in the script runs kubectl/clusterctl context-less or
 #     switches the global context. Comments are stripped before scanning.

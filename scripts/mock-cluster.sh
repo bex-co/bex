@@ -31,6 +31,18 @@ mgmt_clusterctl() { clusterctl --kubeconfig "$MGMT_KUBECONFIG" --kubeconfig-cont
 # the global file either.
 wl_kubectl() { KUBECONFIG="$WL_KUBECONFIG" kubectl "$@"; }
 
+# Cluster API's providers, pinned: a bare `clusterctl init` installs the newest
+# release, and CAPD v1.15.0 (2026-12-08) dropped the Docker* infrastructure
+# kinds infra/clusterapi/overlays/local-capd/cluster.yaml uses for Dev* ones,
+# so every bring-up after it stopped at the cluster apply. Move this with
+# cluster.yaml.
+CAPI_VERSION=v1.14.5
+init_cluster_api() {
+  mgmt_clusterctl init --core "cluster-api:$CAPI_VERSION" \
+    --bootstrap "kubeadm:$CAPI_VERSION" --control-plane "kubeadm:$CAPI_VERSION" \
+    --infrastructure "docker:$CAPI_VERSION"
+}
+
 # helm with isolated registry credentials (w2/m289 t004): a locked macOS
 # keychain must not hang an OCI chart pull. See scripts/lib/helm-isolated.sh.
 # shellcheck source=lib/helm-isolated.sh
@@ -1684,7 +1696,7 @@ require "mgmt kubeconfig (kind get kubeconfig)" refresh_mgmt_kubeconfig
 # 2. Cluster API core + Docker provider (topology enabled from the start).
 # clusterctl init returns before the webhooks serve; wait or the apply below
 # fails with "failed calling webhook ... connection refused".
-mgmt_kubectl get ns capd-system >/dev/null 2>&1 || mgmt_clusterctl init --infrastructure docker
+mgmt_kubectl get ns capd-system >/dev/null 2>&1 || init_cluster_api
 for ns in capi-system capd-system capi-kubeadm-bootstrap-system capi-kubeadm-control-plane-system; do
   mgmt_kubectl -n "$ns" wait deploy --all --for=condition=Available --timeout=300s
 done
