@@ -13,8 +13,7 @@ import {
 } from "@/common/components/ui/card";
 import { ServiceShellCardsSkeleton } from "@/common/components/route-skeletons";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { withNodes } from "@/common/lib/i18n-placeholder";
-import { AddSshKeyLink } from "@/features/ssh-keys/components/add-ssh-key-cta";
+import { SshHelpMessage } from "@/features/services/components/ssh-help-message";
 import { RequiresSshKey } from "@/features/ssh-keys/components/requires-ssh-key";
 import { useServer } from "@/features/services/hooks/use-server";
 import {
@@ -37,9 +36,6 @@ import { useShellGate } from "@/features/services/hooks/use-shell-gate";
 import { useShellInstance } from "@/features/services/hooks/use-shell-instance";
 import { shellPath, sshCommand } from "@/features/services/lib/shell-instance";
 import type { ActionGate } from "@/features/capabilities/lib/resource-actions";
-
-/** bex's SSH documentation for the header's service-status messages. */
-const SSH_DOCS_URL = "https://bex.co/docs/platform/ssh";
 
 /** What the shell decision lets the header's line say. */
 type SshLineAnswer =
@@ -302,37 +298,17 @@ function ShellSshLine({
       // With no running instance the sentence is already on screen (w1/201),
       // so it stays while the keys load.
       pending={reason ? sentence : <ShellLinePending />}
-      fallback={withNodes(
-        {
-          link: (
-            <AddSshKeyLink
-              returnTo={returnTo}
-              surface="service-shell"
-              className="text-foreground underline underline-offset-2"
-            >
-              {t("services.shellHeaderAddKeyLink")}
-            </AddSshKeyLink>
-          ),
-        },
-        (values) => t("services.shellHeaderNeedsKey", values),
-      )}
+      fallback={
+        <SshHelpMessage
+          reason="services.shellHeaderNeedsKey"
+          returnTo={returnTo}
+          surface="service-shell"
+          includeIntro
+        />
+      }
     >
       {reason ? (
-        withNodes(
-          {
-            link: (
-              <a
-                href={SSH_DOCS_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="text-foreground underline underline-offset-2"
-              >
-                SSH
-              </a>
-            ),
-          },
-          (values) => t(reason, values),
-        )
+        <SshHelpMessage reason={reason} includeIntro />
       ) : command === null ? (
         <ShellLinePending />
       ) : (

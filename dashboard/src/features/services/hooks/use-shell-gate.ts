@@ -39,5 +39,9 @@ export function useShellGate(serviceId: string | null): ShellGate {
       : null,
     actions.status,
   );
-  return { gate, reason: gateReason(gate, t), refresh: actions.refresh };
+  const reason =
+    gate.kind === "blocked" && gate.precondition === "no_running_instance"
+      ? t("services.shellNoRunningInstance")
+      : gateReason(gate, t);
+  return { gate, reason, refresh: actions.refresh };
 }

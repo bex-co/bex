@@ -239,8 +239,7 @@ const deServices: Record<string, TranslationEntry> = {
       "The Shell page's header line when the caller may not open a shell, so no ssh command is shown (Render's words, w1/198)",
   },
   "services.shellHeaderNeedsKey": {
-    message:
-      "Führe Befehle in deinem Service aus, ohne SSH einzurichten. Um SSH verfügbar zu machen, {link}",
+    message: "{intro} Um SSH verfügbar zu machen, {link}",
     description:
       "The Shell page's header line when the caller has no SSH key (Render's words, w1/198); {link} is a link whose text is services.shellHeaderAddKeyLink, to the add-key form in Settings",
   },
@@ -251,15 +250,19 @@ const deServices: Record<string, TranslationEntry> = {
   },
   "services.shellHeaderRedeploy": {
     message:
-      "Führe Befehle in deinem Service aus, ohne SSH einzurichten. Deploye deinen Service erneut, um den {link}-Zugriff zu aktivieren.",
+      "{intro} Deploye deinen Service erneut, um den {link}-Zugriff zu aktivieren.",
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
   "services.shellHeaderOffline": {
     message:
-      "Führe Befehle in deinem Service aus, ohne SSH einzurichten. Du kannst dich nur per {link} mit einem laufenden Service verbinden. Dein Service läuft derzeit nicht.",
+      "{intro} Du kannst dich nur per {link} mit einem laufenden Service verbinden. Dein Service läuft derzeit nicht.",
     description:
       "Shell header for a released service with no ready instance. {link} is SSH documentation.",
+  },
+  "services.shellNoRunningInstance": {
+    message: "Der Service hat noch keine laufende Instanz.",
+    description: "Reason in the Shell terminal when no release has gone live.",
   },
   "services.shellConnecting": {
     message: "Verbindung wird hergestellt…",

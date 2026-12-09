@@ -239,8 +239,7 @@ const esServices: Record<string, TranslationEntry> = {
       "The Shell page's header line when the caller may not open a shell, so no ssh command is shown (Render's words, w1/198)",
   },
   "services.shellHeaderNeedsKey": {
-    message:
-      "Ejecuta comandos dentro de tu servicio sin configurar SSH. Para que SSH esté disponible, {link}",
+    message: "{intro} Para que SSH esté disponible, {link}",
     description:
       "The Shell page's header line when the caller has no SSH key (Render's words, w1/198); {link} is a link whose text is services.shellHeaderAddKeyLink, to the add-key form in Settings",
   },
@@ -251,15 +250,19 @@ const esServices: Record<string, TranslationEntry> = {
   },
   "services.shellHeaderRedeploy": {
     message:
-      "Ejecuta comandos dentro de tu servicio sin configurar SSH. Vuelve a desplegar tu servicio para habilitar el acceso {link}.",
+      "{intro} Vuelve a desplegar tu servicio para habilitar el acceso {link}.",
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
   "services.shellHeaderOffline": {
     message:
-      "Ejecuta comandos dentro de tu servicio sin configurar SSH. Solo puedes conectarte por {link} a un servicio en ejecución. Tu servicio no está en ejecución.",
+      "{intro} Solo puedes conectarte por {link} a un servicio en ejecución. Tu servicio no está en ejecución.",
     description:
       "Shell header for a released service with no ready instance. {link} is SSH documentation.",
+  },
+  "services.shellNoRunningInstance": {
+    message: "El servicio aún no tiene ninguna instancia en ejecución.",
+    description: "Reason in the Shell terminal when no release has gone live.",
   },
   "services.shellConnecting": {
     message: "Conectando…",

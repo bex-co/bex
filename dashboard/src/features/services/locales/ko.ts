@@ -237,8 +237,7 @@ const koServices: Record<string, TranslationEntry> = {
       "The Shell page's header line when the caller may not open a shell, so no ssh command is shown (Render's words, w1/198)",
   },
   "services.shellHeaderNeedsKey": {
-    message:
-      "SSH를 설정하지 않고 서비스 안에서 명령을 실행할 수 있습니다. SSH를 사용하려면 {link}",
+    message: "{intro} SSH를 사용하려면 {link}",
     description:
       "The Shell page's header line when the caller has no SSH key (Render's words, w1/198); {link} is a link whose text is services.shellHeaderAddKeyLink, to the add-key form in Settings",
   },
@@ -248,16 +247,19 @@ const koServices: Record<string, TranslationEntry> = {
       "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
   "services.shellHeaderRedeploy": {
-    message:
-      "SSH를 설정하지 않고 서비스 안에서 명령을 실행할 수 있습니다. {link} 액세스를 사용하려면 서비스를 다시 배포하세요.",
+    message: "{intro} {link} 액세스를 사용하려면 서비스를 다시 배포하세요.",
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
   "services.shellHeaderOffline": {
     message:
-      "SSH를 설정하지 않고 서비스 안에서 명령을 실행할 수 있습니다. 실행 중인 서비스에만 {link}로 연결할 수 있습니다. 현재 서비스가 실행 중이 아닙니다.",
+      "{intro} 실행 중인 서비스에만 {link}로 연결할 수 있습니다. 현재 서비스가 실행 중이 아닙니다.",
     description:
       "Shell header for a released service with no ready instance. {link} is SSH documentation.",
+  },
+  "services.shellNoRunningInstance": {
+    message: "이 서비스에는 아직 실행 중인 인스턴스가 없습니다.",
+    description: "Reason in the Shell terminal when no release has gone live.",
   },
   "services.shellConnecting": {
     message: "연결하는 중…",

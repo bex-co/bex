@@ -57,8 +57,7 @@ const WORDS: Record<string, Words> = {
     adminOnly: "This action is limited to admins.",
     denied: "Your role can’t perform this action. Ask a workspace admin.",
     unchecked: "The server could not confirm this action right now. Try again.",
-    unreleased:
-      "The service has no running instance yet. Wait for the current deploy to go live.",
+    unreleased: "The service has no running instance yet.",
   },
   de: {
     protected: "Geschützte Umgebung",
@@ -68,8 +67,7 @@ const WORDS: Record<string, Words> = {
       "Deine Rolle darf diese Aktion nicht ausführen. Frag einen Workspace-Admin.",
     unchecked:
       "Der Server konnte diese Aktion gerade nicht bestätigen. Versuche es erneut.",
-    unreleased:
-      "Der Service hat noch keine laufende Instanz. Warte, bis das aktuelle Deployment live ist.",
+    unreleased: "Der Service hat noch keine laufende Instanz.",
   },
   es: {
     protected: "Entorno protegido",
@@ -79,8 +77,7 @@ const WORDS: Record<string, Words> = {
       "Tu rol no puede realizar esta acción. Pregunta a un administrador del espacio de trabajo.",
     unchecked:
       "El servidor no pudo confirmar esta acción en este momento. Inténtalo de nuevo.",
-    unreleased:
-      "El servicio aún no tiene ninguna instancia en ejecución. Espera a que el despliegue actual se publique.",
+    unreleased: "El servicio aún no tiene ninguna instancia en ejecución.",
   },
   ja: {
     protected: "保護された環境",
@@ -90,8 +87,7 @@ const WORDS: Record<string, Words> = {
       "あなたのロールではこの操作はできません。ワークスペースの管理者に依頼してください。",
     unchecked:
       "サーバーが現在、この操作を確認できませんでした。もう一度お試しください。",
-    unreleased:
-      "このサービスにはまだ実行中のインスタンスがありません。現在のデプロイが公開されるまでお待ちください。",
+    unreleased: "このサービスにはまだ実行中のインスタンスがありません。",
   },
   ko: {
     protected: "보호된 환경",
@@ -100,8 +96,7 @@ const WORDS: Record<string, Words> = {
     denied:
       "현재 역할로는 이 작업을 수행할 수 없습니다. 워크스페이스 관리자에게 문의하세요.",
     unchecked: "서버가 지금 이 작업을 확인하지 못했습니다. 다시 시도하세요.",
-    unreleased:
-      "이 서비스에는 아직 실행 중인 인스턴스가 없습니다. 현재 배포가 라이브 상태가 될 때까지 기다리세요.",
+    unreleased: "이 서비스에는 아직 실행 중인 인스턴스가 없습니다.",
   },
   pt: {
     protected: "Ambiente protegido",
@@ -111,8 +106,7 @@ const WORDS: Record<string, Words> = {
       "Sua função não pode executar esta ação. Peça a um administrador do workspace.",
     unchecked:
       "O servidor não conseguiu confirmar esta ação no momento. Tente novamente.",
-    unreleased:
-      "O serviço ainda não tem nenhuma instância em execução. Aguarde a publicação do deploy atual.",
+    unreleased: "O serviço ainda não tem nenhuma instância em execução.",
   },
   ru: {
     protected: "Защищённое окружение",
@@ -122,8 +116,7 @@ const WORDS: Record<string, Words> = {
       "Ваша роль не позволяет выполнить это действие. Обратитесь к администратору рабочего пространства.",
     unchecked:
       "Сервер сейчас не смог подтвердить это действие. Повторите попытку.",
-    unreleased:
-      "У сервиса пока нет запущенного инстанса. Дождитесь, пока текущий деплой станет активным.",
+    unreleased: "У сервиса пока нет запущенного инстанса.",
   },
   zh: {
     protected: "受保护的环境",
@@ -131,7 +124,7 @@ const WORDS: Record<string, Words> = {
     adminOnly: "此操作仅限管理员执行。",
     denied: "你的角色无法执行此操作。请联系工作区管理员。",
     unchecked: "服务器暂时无法确认此操作。请稍后重试。",
-    unreleased: "该服务尚无正在运行的实例。请等待当前部署上线。",
+    unreleased: "该服务尚无正在运行的实例。",
   },
 };
 

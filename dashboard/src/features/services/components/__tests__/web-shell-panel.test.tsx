@@ -44,8 +44,7 @@ const noReleaseYet: ShellGate = {
     precondition: "no_running_instance",
     reasonKey: "capabilities.blockedNoRunningInstance",
   },
-  reason:
-    "The service has no running instance yet. Wait for the current deploy to go live.",
+  reason: "The service has no running instance yet.",
   refresh,
 };
 
@@ -579,7 +578,7 @@ describe("WebShellPanel's shell decision", () => {
     render(<Panel shell={noReleaseYet} />);
     expect(screen.queryByTestId("terminal-target")).toBeNull();
     expect(screen.getByTestId("web-shell-refused")).toHaveTextContent(
-      "The service has no running instance yet. Wait for the current deploy to go live.",
+      "The service has no running instance yet.",
     );
   });
 
@@ -635,9 +634,7 @@ describe("WebShellPanel before the first release goes live (w1/201)", () => {
     // The same row and box, with the reason in place of the bar.
     expect(refusedBox()).toBe(box);
     expect(box.closest("[data-shell-window]")!.firstElementChild).toBe(row);
-    expect(box).toHaveTextContent(
-      "The service has no running instance yet. Wait for the current deploy to go live.",
-    );
+    expect(box).toHaveTextContent("The service has no running instance yet.");
     expect(box.querySelector('[data-slot="skeleton"]')).toBeNull();
     expect(screen.queryByTestId("terminal-target")).toBeNull();
   });

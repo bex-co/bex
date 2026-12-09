@@ -237,8 +237,7 @@ const jaServices: Record<string, TranslationEntry> = {
       "The Shell page's header line when the caller may not open a shell, so no ssh command is shown (Render's words, w1/198)",
   },
   "services.shellHeaderNeedsKey": {
-    message:
-      "SSH を設定せずに、サービス内でコマンドを実行できます。SSH を使うには、{link}",
+    message: "{intro}SSH を使うには、{link}",
     description:
       "The Shell page's header line when the caller has no SSH key (Render's words, w1/198); {link} is a link whose text is services.shellHeaderAddKeyLink, to the add-key form in Settings",
   },
@@ -249,15 +248,19 @@ const jaServices: Record<string, TranslationEntry> = {
   },
   "services.shellHeaderRedeploy": {
     message:
-      "SSH を設定せずに、サービス内でコマンドを実行できます。{link} アクセスを有効にするには、サービスを再デプロイしてください。",
+      "{intro}{link} アクセスを有効にするには、サービスを再デプロイしてください。",
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
   "services.shellHeaderOffline": {
     message:
-      "SSH を設定せずに、サービス内でコマンドを実行できます。{link} で接続できるのは実行中のサービスのみです。現在、このサービスは実行されていません。",
+      "{intro}{link} で接続できるのは実行中のサービスのみです。現在、このサービスは実行されていません。",
     description:
       "Shell header for a released service with no ready instance. {link} is SSH documentation.",
+  },
+  "services.shellNoRunningInstance": {
+    message: "このサービスにはまだ実行中のインスタンスがありません。",
+    description: "Reason in the Shell terminal when no release has gone live.",
   },
   "services.shellConnecting": {
     message: "接続しています…",

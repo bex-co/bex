@@ -231,7 +231,7 @@ const zhServices: Record<string, TranslationEntry> = {
       "The Shell page's header line when the caller may not open a shell, so no ssh command is shown (Render's words, w1/198)",
   },
   "services.shellHeaderNeedsKey": {
-    message: "无需设置 SSH，即可在服务内运行命令。要使用 SSH，请{link}",
+    message: "{intro}要使用 SSH，请{link}",
     description:
       "The Shell page's header line when the caller has no SSH key (Render's words, w1/198); {link} is a link whose text is services.shellHeaderAddKeyLink, to the add-key form in Settings",
   },
@@ -241,16 +241,19 @@ const zhServices: Record<string, TranslationEntry> = {
       "Link text inside services.shellHeaderNeedsKey, opening the add-key form in Settings (Render's words, w1/198)",
   },
   "services.shellHeaderRedeploy": {
-    message:
-      "无需设置 SSH，即可在服务内运行命令。重新部署服务即可启用 {link} 访问。",
+    message: "{intro}重新部署服务即可启用 {link} 访问。",
     description:
       "The Shell page's header line when the caller may use the shell but no release of the service has gone live (Render's words, w1/251); {link} is a link reading SSH, to the SSH docs",
   },
   "services.shellHeaderOffline": {
     message:
-      "无需设置 SSH，即可在服务内运行命令。你只能通过 {link} 连接到正在运行的服务。你的服务目前未运行。",
+      "{intro}你只能通过 {link} 连接到正在运行的服务。你的服务目前未运行。",
     description:
       "Shell header for a released service with no ready instance. {link} is SSH documentation.",
+  },
+  "services.shellNoRunningInstance": {
+    message: "该服务尚无正在运行的实例。",
+    description: "Reason in the Shell terminal when no release has gone live.",
   },
   "services.shellConnecting": {
     message: "正在连接…",

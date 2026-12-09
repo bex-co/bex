@@ -365,35 +365,32 @@ describe("ServiceDetailHeader", () => {
     ).toBeNull();
   });
 
-  // serverActions shell names the runtime blockers (suspended, plan, no
-  // release live yet), so Connect says why instead of offering a command the
-  // gateway would refuse.
-  it("shows a blocked caller the reason instead of the SSH command", async () => {
-    vi.mocked(useShellGate).mockReturnValue({
-      refresh: refreshShellGate,
-      gate: {
-        kind: "blocked",
-        precondition: "no_running_instance",
-        reasonKey: "capabilities.blockedNoRunningInstance",
-      },
-      reason:
-        "The service has no running instance yet. Wait for the current deploy to go live.",
-    });
-    const user = userEvent.setup();
-    renderHeader(svc({ sshAddress: "srv-example@ssh.bex.co" }));
+  it.each(["Failed", "Deploying"])(
+    "gives redeploy guidance for a %s first release",
+    async (phase) => {
+      vi.mocked(useShellGate).mockReturnValue({
+        refresh: refreshShellGate,
+        gate: {
+          kind: "blocked",
+          precondition: "no_running_instance",
+          reasonKey: "capabilities.blockedNoRunningInstance",
+        },
+        reason: "The service has no running instance yet.",
+      });
+      const user = userEvent.setup();
+      renderHeader(svc({ sshAddress: "srv-example@ssh.bex.co", phase, revision: "" }));
 
-    await user.click(await screen.findByRole("button", { name: "Connect" }));
+      await user.click(await screen.findByRole("button", { name: "Connect" }));
 
-    expect(
-      screen.getByText(
-        "The service has no running instance yet. Wait for the current deploy to go live.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("ssh srv-example@ssh.bex.co")).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "Copy SSH command" }),
-    ).toBeNull();
-  });
+      const panel = screen.getByRole("dialog", { name: "Connect" });
+      expect(panel).toHaveTextContent("Redeploy your service to enable SSH access.");
+      expect(within(panel).getByRole("link", { name: "SSH" })).toHaveAttribute(
+        "href",
+        "https://bex.co/docs/platform/ssh",
+      );
+      expect(within(panel).queryByRole("button", { name: "Copy SSH command" })).toBeNull();
+    },
+  );
 
   it("shows the internal address in the Connect menu's Internal section (ADR041 D4)", async () => {
     const user = userEvent.setup();

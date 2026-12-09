@@ -48,11 +48,13 @@ export function ShellReasonLine({
   reason: ShellHeaderReason;
 }) {
   const { t } = useTranslations();
+  const intro = t("services.shellHeaderWithoutSsh");
   const longer = [
     t("services.shellHeaderNeedsKey", {
+      intro,
       link: t("services.shellHeaderAddKeyLink"),
     }),
-    t(reason, { link: "SSH" }),
+    t(reason, { intro, link: "SSH" }),
   ];
   return (
     <div className="grid grid-cols-1 *:col-start-1 *:row-start-1">

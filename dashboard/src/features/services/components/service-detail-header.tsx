@@ -73,7 +73,11 @@ import {
 import { serviceBaseForType } from "@/features/services/lib/service-base";
 import { describeCronRun } from "@/features/services/lib/cron-schedule-words";
 import { isNativeRuntime } from "@/features/services/lib/runtime";
-import { sshRemedy } from "@/features/services/lib/ssh-remedy";
+import {
+  awaitsFirstRelease,
+  sshRemedy,
+} from "@/features/services/lib/ssh-remedy";
+import { SshHelpMessage } from "@/features/services/components/ssh-help-message";
 import { computePlanLink } from "@/features/services/lib/compute-page";
 import { autoSleepEligible } from "@/features/services/lib/idle-timeout";
 import {
@@ -784,7 +788,11 @@ function ServiceConnectButton({
           {t("services.connectSSH")}
         </ConnectSectionTitle>
         {command ? (
-          <ConnectSshCommand serviceId={service.id} command={command} />
+          <ConnectSshCommand
+            serviceId={service.id}
+            command={command}
+            unreleased={awaitsFirstRelease(service)}
+          />
         ) : (
           <SshUnavailable service={service} />
         )}
@@ -862,17 +870,45 @@ function ConnectOutboundIps({ ips }: { ips: string[] }) {
 function ConnectSshCommand({
   serviceId,
   command,
+  unreleased,
 }: {
   serviceId: string;
   command: string;
+  unreleased: boolean;
 }) {
   const { t } = useTranslations();
   const shell = useShellGate(serviceId);
-  // A denied caller reads why instead of a command the gateway would refuse;
-  // so does a permitted caller the verb would refuse (suspended, Free plan,
-  // no release live yet): the command would fail after the click.
-  if (shell.gate.kind === "denied" || shell.gate.kind === "blocked") {
+  const deploymentRequired =
+    shell.gate.kind === "blocked" &&
+    shell.gate.precondition === "no_running_instance";
+  if (
+    shell.gate.kind === "denied" ||
+    (shell.gate.kind === "blocked" && !deploymentRequired)
+  ) {
     return <p className="text-muted-foreground text-xs">{shell.reason}</p>;
+  }
+  if (unreleased || deploymentRequired) {
+    const pending = <Skeleton className="h-4 w-48 max-w-full" />;
+    if (shell.gate.kind === "checking") return pending;
+    return (
+      <RequiresSshKey
+        surface="service-ssh"
+        pending={pending}
+        fallback={
+          <p className="text-muted-foreground text-xs">
+            <SshHelpMessage
+              reason="services.shellHeaderNeedsKey"
+              returnTo={`/services/${serviceId}`}
+              surface="service-ssh"
+            />
+          </p>
+        }
+      >
+        <p className="text-muted-foreground text-xs">
+          <SshHelpMessage reason="services.shellHeaderRedeploy" />
+        </p>
+      </RequiresSshKey>
+    );
   }
   return (
     // Gate the doomed `ssh …` command behind key registration (w2/m66).
