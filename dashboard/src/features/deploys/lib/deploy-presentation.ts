@@ -100,9 +100,8 @@ export function deploySubject(
   return (commitMessage ?? "").split("\n")[0].trim();
 }
 
-/** Whether a Deploys list row matches the search: its id, commit, commit
- *  message, or the email of the person who triggered it (Render's
- *  `__search__triggerUserEmail`, w1/220). */
+/** Whether a Deploys list row matches the search by id, commit, commit message,
+ *  trigger email, or the Trigger label displayed in the row. */
 export function deployMatchesSearch(
   deploy: {
     id: string;
@@ -111,6 +110,7 @@ export function deployMatchesSearch(
     triggerUser: { email: string } | null;
   },
   search: string,
+  triggerLabel = "",
 ): boolean {
   const needle = search.trim().toLocaleLowerCase();
   if (!needle) return true;
@@ -119,6 +119,7 @@ export function deployMatchesSearch(
     deploy.commitId,
     deploy.commitMessage,
     deploy.triggerUser?.email ?? "",
+    triggerLabel,
   ].some((value) => value.toLocaleLowerCase().includes(needle));
 }
 

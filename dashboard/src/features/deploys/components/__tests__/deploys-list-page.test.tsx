@@ -9,6 +9,8 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "i18next";
+import { ensureLanguage } from "@/i18n/init";
 import {
   RouterProvider,
   createMemoryHistory,
@@ -739,6 +741,41 @@ describe("DeploysListPage", () => {
     expect(screen.getByText("1 of 2 loaded deploys match")).toBeInTheDocument();
     expect(screen.getByText("dep-live")).toBeInTheDocument();
     expect(screen.queryByText("dep-auto")).not.toBeInTheDocument();
+  });
+
+  it("searches the API client and the localized rollback label shown in Trigger", async () => {
+    state.deploys = [
+      row({
+        id: "dep-api",
+        triggerType: "api",
+        triggerUserAgent: "RunnerAgent",
+      }),
+      row({ id: "dep-rollback", trigger: "rollback", rollbackOf: "dep-old" }),
+    ];
+    const user = userEvent.setup();
+    renderPage();
+    const search = await screen.findByRole("textbox", {
+      name: "Search loaded deploys and commits",
+    });
+    await user.type(search, "RUNNER");
+    expect(screen.getByText("dep-api")).toBeInTheDocument();
+    expect(screen.queryByText("dep-rollback")).not.toBeInTheDocument();
+    await user.clear(search);
+    await user.type(search, "AUF");
+    expect(
+      screen.getByText("No loaded deploys match your search."),
+    ).toBeInTheDocument();
+
+    try {
+      await ensureLanguage("de");
+      await act(() => i18n.changeLanguage("de"));
+      expect(screen.getByText("dep-rollback").closest("tr")).toHaveTextContent(
+        "Rollback auf dep-old",
+      );
+      expect(screen.queryByText("dep-api")).not.toBeInTheDocument();
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
   });
 
   it("offers a way out of a search with no match", async () => {

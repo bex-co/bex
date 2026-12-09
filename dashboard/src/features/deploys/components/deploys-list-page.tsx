@@ -175,10 +175,12 @@ export function DeploysListPage({
   };
   const { deploys, loading, loadingMore, error, hasMore, loadMore, retry } =
     useDeploys(serviceId, status ? [status] : []);
-  const visibleDeploys = useMemo(
-    () => deploys.filter((deploy) => deployMatchesSearch(deploy, search)),
-    [deploys, search],
-  );
+  const visibleDeploys = useMemo(() => {
+    if (!search.trim()) return deploys;
+    return deploys.filter((deploy) =>
+      deployMatchesSearch(deploy, search, deployTriggerLabel(deploy, t)),
+    );
+  }, [deploys, search, t]);
   const projection = useDeployActions(
     !loading &&
       visibleDeploys.some(
