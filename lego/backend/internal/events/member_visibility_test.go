@@ -165,3 +165,58 @@ func TestFeedWithholdsEmailsFromScopedKeysWithoutMembersView(t *testing.T) {
 		})
 	}
 }
+
+func TestServiceLifecycleEventsNameTheRecordedKeyCreator(t *testing.T) {
+	const creator = "kratos-alice"
+	const publicID = "usr-00000000000000000001"
+	var rows []store.ServiceEventRow
+	for _, verb := range []string{core.AuditVerbSuspend, core.AuditVerbResume, core.AuditVerbDeploysRestart, core.AuditVerbRestoreDiskSnapshot} {
+		rows = append(rows, store.ServiceEventRow{
+			Key: verb + ":", Source: store.EventSourceAudit, Verb: verb, Caller: "key-client",
+			AuditChanges: store.AuditChanges{ServiceEventActor: new(creator)},
+		})
+	}
+	for _, tc := range []struct {
+		name  string
+		grant keyGrant
+		email string
+	}{
+		{"members visible", keyGrant(core.AllKeyGrant()), "alice@example.com"},
+		{"monitoring only", scopedKey(core.KeyGrantEntry{Permission: "monitoring", Level: core.KeyLevelRead}), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newService(&fakeStore{rows: rows}, sampleApp("web", "srv-1", "tea-a"))
+			dir := testDirectory()
+			svc.Identities, svc.UserIDs, svc.KeyGrants = dir, dir, tc.grant
+			ctx := core.WithIdentity(context.Background(), feedAPIKey)
+			got, err := svc.List(ctx, "web", Filter{})
+			if err != nil || len(got) != len(rows) {
+				t.Fatalf("List = %d events, err = %v, want %d", len(got), err, len(rows))
+			}
+			for _, ev := range got {
+				wire := toRenderEvent(ev).Details
+				var user *core.UserRef
+				switch ev.Type {
+				case TypeSuspenderAdded:
+					user = ev.Details.SuspendedByUser
+					if wire.SuspendedByUser == nil || wire.SuspendedByUser.ID != publicID {
+						t.Errorf("suspend REST actor = %+v, want %s", wire.SuspendedByUser, publicID)
+					}
+				case TypeSuspenderRemoved:
+					user = ev.Details.ResumedByUser
+					if wire.ResumedByUser == nil || wire.ResumedByUser.ID != publicID {
+						t.Errorf("resume REST actor = %+v, want %s", wire.ResumedByUser, publicID)
+					}
+				case TypeServerRestarted, TypeDiskSnapshotRestored:
+					user = ev.Details.User
+					if wire.TriggeredByUser != publicID || wire.User != nil {
+						t.Errorf("%s REST attribution = %q and %+v, want only %s", ev.Type, wire.TriggeredByUser, wire.User, publicID)
+					}
+				}
+				if user == nil || user.ID != publicID || user.Email != tc.email {
+					t.Errorf("%s user = %+v, want id %s and email %q", ev.Type, user, publicID, tc.email)
+				}
+			}
+		})
+	}
+}

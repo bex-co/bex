@@ -55,9 +55,12 @@ type AuditEvent struct {
 	ID           string
 	Caller       string // core.Identity.Subject; empty for an unauthenticated caller
 	CallerMethod string // core.Identity.Method ("oauth2" | "session")
-	Verb         string // the verb's short name, e.g. "apps.Suspend" (derived, never hand-set)
-	Resource     string // the OpenFGA object authorized against, e.g. "workspace:tea-abc"
-	Target       string // the resource acted ON, e.g. "service:my-api"; empty for a workspace-wide verb
+	// ServiceEventActor is the recorded creator of the key that performed a
+	// service lifecycle action. The workspace audit log uses Caller.
+	ServiceEventActor string
+	Verb              string // the verb's short name, e.g. "apps.Suspend" (derived, never hand-set)
+	Resource          string // the OpenFGA object authorized against, e.g. "workspace:tea-abc"
+	Target            string // the resource acted ON, e.g. "service:my-api"; empty for a workspace-wide verb
 	// TargetName is the non-secret display name for a typed target. Datastore
 	// webhook payloads require both the immutable dpg-/red- id (Target) and this
 	// human name; ordinary audit rows may leave it empty.
@@ -1987,7 +1990,25 @@ func (b *Base) emit(ctx context.Context, verb, relation, resource, target string
 // recordAudit is the one bounded, fail-open sink path for both authorization
 // events and typed system events.
 func (b *Base) recordAudit(ctx context.Context, ev AuditEvent) {
+	if b.Audit != nil && ev.Outcome == AuditAllowed && AuditVerbHasServiceEventActor(ev.Verb) {
+		if id, ok := IdentityFrom(ctx); ok && id.IsAPIKey() && id.AuditActor() == ev.Caller {
+			if subject := b.ActingSubject(ctx); subject != id.Subject {
+				ev.ServiceEventActor = subject
+			}
+		}
+	}
 	RecordAuditEvent(ctx, b.Audit, ev)
+}
+
+// AuditVerbHasServiceEventActor identifies the audit verbs that name the
+// person behind a service lifecycle action in the events feed.
+func AuditVerbHasServiceEventActor(verb string) bool {
+	switch verb {
+	case AuditVerbSuspend, AuditVerbResume, AuditVerbAppsRestart, AuditVerbDeploysRestart, AuditVerbRestoreDiskSnapshot:
+		return true
+	default:
+		return false
+	}
 }
 
 // recordAudits is recordAudit for rows that must land together: one RecordAll

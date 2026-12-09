@@ -23,6 +23,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 func accountCreationAttempt(t *testing.T, st *PGStore, subject, email, state string) WorkspaceCreationAttempt {
@@ -306,6 +308,13 @@ func TestAccountDeletionAnonymizesDeployProvenancePG(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := st.Record(ctx, core.AuditEvent{
+		Caller: "key-fixture", CallerMethod: core.MethodOAuth2, ServiceEventActor: subject,
+		Verb: core.AuditVerbDeploysRestart, Resource: core.WorkspaceObject(tenant.ID),
+		Target: core.ServiceTarget(app.ID), Outcome: core.AuditAllowed, At: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	deletion, err := st.BeginAccountDeletion(ctx, subject, "", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -329,5 +338,11 @@ func TestAccountDeletionAnonymizesDeployProvenancePG(t *testing.T) {
 		if !reflect.DeepEqual(got, expected) {
 			t.Errorf("deploy history changed beyond departing actor: got %+v, want %+v", got, expected)
 		}
+	}
+	var actor *string
+	err = st.Pool.QueryRow(ctx, `SELECT service_event_actor FROM audit_events
+		WHERE workspace_id = $1 AND caller = 'key-fixture' AND verb = $2`, tenant.ID, core.AuditVerbDeploysRestart).Scan(&actor)
+	if err != nil || actor != nil {
+		t.Fatalf("audit row after account deletion: actor = %v, err = %v, want a cleared actor", actor, err)
 	}
 }

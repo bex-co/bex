@@ -52,6 +52,37 @@ func (f *fakeAuditSink) len() int {
 	return len(f.events)
 }
 
+func TestServiceLifecycleAuditRecordsTheKeysCreatorForEvents(t *testing.T) {
+	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"}}
+	for _, tc := range []struct {
+		name  string
+		keys  KeyCreatorResolver
+		actor string
+	}{
+		{"recorded creator", keyCreators{creators: map[string]string{"key-a": "person-a"}}, "person-a"},
+		{"no recorded creator", keyCreators{creators: map[string]string{"key-a": ""}}, ""},
+		{"lookup failed", keyCreators{err: errors.New("creator lookup unavailable")}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &fakeAuditSink{}
+			base := &Base{Audit: sink, KeyCreators: tc.keys}
+			ctx := keyContext("key-a")
+			for _, verb := range []string{AuditVerbSuspend, AuditVerbResume, AuditVerbAppsRestart, AuditVerbDeploysRestart} {
+				base.RecordAppConfigChanged(ctx, app, verb)
+			}
+			base.RecordDiskSnapshotRestored(ctx, app, "dsk-example", nil)
+			if sink.len() != 5 {
+				t.Fatalf("recorded %d audit events, want 5", sink.len())
+			}
+			for _, ev := range sink.events {
+				if ev.Caller != "key-a" || ev.ServiceEventActor != tc.actor {
+					t.Errorf("%s caller = %q, service actor = %q, want key-a and %q", ev.Verb, ev.Caller, ev.ServiceEventActor, tc.actor)
+				}
+			}
+		})
+	}
+}
+
 // batchAuditSink is an AuditBatchSink that keeps each RecordAll as one batch.
 type batchAuditSink struct {
 	fakeAuditSink

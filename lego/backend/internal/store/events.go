@@ -748,6 +748,8 @@ type AuditChanges struct {
 	BuildSourceTo   *string
 	// When a restored disk snapshot was taken (w33/m753).
 	DiskSnapshotCreatedAt *time.Time
+	// The person who created a key used for a lifecycle action (w1/261).
+	ServiceEventActor *string
 }
 
 // auditChangesColumns are AuditChanges' columns of audit_events aliased a, in
@@ -756,14 +758,14 @@ const auditChangesColumns = `a.maintenance_mode_to, a.disk_size_from_gb, a.maint
        a.auto_deploy_reason, a.auto_deploy_trigger, a.env_group_id, a.env_group_name,
        a.autoscaling_cpu_from, a.autoscaling_cpu_to, a.autoscaling_memory_from, a.autoscaling_memory_to,
        a.display_name_from, a.display_name_to, a.domain, a.autoscaling_enabled_from, a.edge_cache_enabled_to,
-       a.read_replicas_from, a.read_replicas_to, a.build_source_from, a.build_source_to, a.disk_snapshot_created_at`
+       a.read_replicas_from, a.read_replicas_to, a.build_source_from, a.build_source_to, a.disk_snapshot_created_at, a.service_event_actor`
 
 func (c *AuditChanges) scanDestinations() []any {
 	return []any{&c.MaintenanceModeTo, &c.DiskSizeFromGB, &c.MaintenanceURIFrom, &c.MaintenanceURITo,
 		&c.AutoDeployReason, &c.AutoDeployTrigger, &c.EnvGroupID, &c.EnvGroupName,
 		&c.AutoscalingCPUFrom, &c.AutoscalingCPUTo, &c.AutoscalingMemoryFrom, &c.AutoscalingMemoryTo,
 		&c.DisplayNameFrom, &c.DisplayNameTo, &c.Domain, &c.AutoscalingEnabledFrom, &c.EdgeCacheEnabledTo,
-		&c.ReadReplicasFrom, &c.ReadReplicasTo, &c.BuildSourceFrom, &c.BuildSourceTo, &c.DiskSnapshotCreatedAt}
+		&c.ReadReplicasFrom, &c.ReadReplicasTo, &c.BuildSourceFrom, &c.BuildSourceTo, &c.DiskSnapshotCreatedAt, &c.ServiceEventActor}
 }
 
 // auditRowID is an audit row's id from its feed key ("<audit row id>:").
@@ -772,7 +774,7 @@ func auditRowID(feedKey string) string { return strings.TrimSuffix(feedKey, ":")
 // auditChangeVerbs are the verbs whose rows carry attachAuditChanges' facts.
 var auditChangeVerbs = map[string]bool{
 	core.AuditVerbMaintenanceModeEnabled: true, core.AuditVerbMaintenanceModeURIUpdated: true,
-	core.AuditVerbUpdateDisk: true, core.AuditVerbRestoreDiskSnapshot: true, core.AuditVerbSetAutoDeploy: true,
+	core.AuditVerbUpdateDisk: true, core.AuditVerbSetAutoDeploy: true,
 	core.AuditVerbLinkService: true, core.AuditVerbUnlinkService: true, core.AuditVerbLinkEnvGroup: true,
 	core.AuditVerbSetAutoscaling: true, core.AuditVerbDeleteAutoscaling: true,
 	core.AuditVerbSetDisplayName: true, core.AuditVerbAddDomain: true, core.AuditVerbDeleteDomain: true, core.AuditVerbVerifyDomain: true,
@@ -786,7 +788,7 @@ var auditChangeVerbs = map[string]bool{
 func (s *PGStore) attachAuditChanges(ctx context.Context, rows []ServiceEventRow) error {
 	at := map[string][]int{}
 	for i, r := range rows {
-		if r.Source == EventSourceAudit && auditChangeVerbs[r.Verb] {
+		if r.Source == EventSourceAudit && (auditChangeVerbs[r.Verb] || core.AuditVerbHasServiceEventActor(r.Verb)) {
 			id := auditRowID(r.Key)
 			at[id] = append(at[id], i)
 		}

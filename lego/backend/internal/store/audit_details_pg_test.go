@@ -134,18 +134,22 @@ func TestPGAuditChangeDetailsRoundTrip(t *testing.T) {
 		ev.AutoDeployTrigger, ev.AutoDeployReason = new("checksPass"), new(core.AutoDeployReasonRollback)
 	})
 	record(4, core.AuditVerbSetAutoDeploy, func(ev *core.AuditEvent) { ev.AutoDeployEnabled = new(false) })
+	record(-1, core.AuditVerbDeploysRestart, func(ev *core.AuditEvent) {
+		ev.Caller, ev.CallerMethod = "key-fixture", core.MethodOAuth2
+		ev.ServiceEventActor = "fixture-owner"
+	})
 
 	page, err := st.ListServiceEvents(ctx, app.ID, tenant.ID, ServiceEventFilter{Verbs: []string{
 		core.AuditVerbUpdateDisk, core.AuditVerbMaintenanceModeURIUpdated,
-		core.AuditVerbMaintenanceModeEnabled, core.AuditVerbSetAutoDeploy,
+		core.AuditVerbMaintenanceModeEnabled, core.AuditVerbSetAutoDeploy, core.AuditVerbDeploysRestart,
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page) != 5 {
-		t.Fatalf("feed rows = %+v, want 5", page)
+	if len(page) != 6 {
+		t.Fatalf("feed rows = %+v, want 6", page)
 	}
-	// Newest first: the bare disable, the rollback disable, toggle, URI, resize.
+	// Newest first: bare disable, rollback disable, toggle, URI, resize, restart.
 	if bare := page[0].AuditChanges; bare != (AuditChanges{}) {
 		t.Errorf("a row without the facts = %+v, want none", bare)
 	}
@@ -159,6 +163,7 @@ func TestPGAuditChangeDetailsRoundTrip(t *testing.T) {
 		{page[3], deref(page[3].MaintenanceURIFrom) == "https://status.example.com" && deref(page[3].MaintenanceURITo) == "", "maintenance URI from status.example.com to the default page"},
 		{page[4], deref(page[4].DiskID) == "dsk-resized" && page[4].DiskSizeFromGB != nil && *page[4].DiskSizeFromGB == 10 &&
 			page[4].DiskSizeGB != nil && *page[4].DiskSizeGB == 20, "disk dsk-resized from 10 to 20 GB"},
+		{page[5], page[5].Caller == "key-fixture" && deref(page[5].ServiceEventActor) == "fixture-owner", "the restart's key and its creator"},
 	}
 	for _, c := range checks {
 		if !c.ok {

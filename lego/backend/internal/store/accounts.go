@@ -455,6 +455,7 @@ func (s *PGStore) CleanupAccountSubject(ctx context.Context, subject, marker str
 			`UPDATE cron_run_actors SET triggered_by = $2 WHERE triggered_by = $1`,
 			`UPDATE cron_run_actors SET canceled_by = $2 WHERE canceled_by = $1`,
 			`UPDATE audit_events SET caller = $2 WHERE caller = $1`,
+			`UPDATE audit_events SET service_event_actor = NULL WHERE service_event_actor = $1 AND $2 <> ''`,
 			`UPDATE owner_ids SET subject = $2 WHERE subject = $1`,
 		}
 		for _, statement := range updates {

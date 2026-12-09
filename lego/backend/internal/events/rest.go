@@ -537,7 +537,10 @@ func toRenderEvent(e Event) renderEvent {
 		d.FromVersion, d.ToVersion = e.Details.VersionFrom, e.Details.VersionTo
 	case TypeKeyValueConfigRestart:
 		d.Reason, d.Message = keyValueConfigRestartReason, keyValueConfigRestartMessage(e.Details.PersistenceMode)
+	case TypeServerRestarted:
+		d.User = nil
 	case TypeDiskSnapshotRestored:
+		d.User = nil
 		d.DiskID = e.Details.DiskID
 		d.DiskInstanceID, d.InstanceID = d.InstanceID, ""
 		if at := e.Details.SnapshotCreatedAt; at != nil && !at.IsZero() {

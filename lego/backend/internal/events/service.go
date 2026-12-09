@@ -1484,26 +1484,33 @@ func view(r store.ServiceEventRow, service string) Event {
 		if ev.Type == "" {
 			ev.Type = indexedAuditEventTypes[r.Verb]
 		}
+		actor := r.Caller
+		if r.ServiceEventActor != nil {
+			actor = *r.ServiceEventActor
+		}
 		// Only disk verbs record a disk (w2/064, w3/m317).
 		if r.DiskID != nil {
 			ev.Details.DiskID = *r.DiskID
 		}
 		switch ev.Type {
 		case TypeSuspenderAdded, TypeSuspenderRemoved:
-			if r.Caller != "" {
+			if actor != "" {
 				ev.Details.Actor = "user"
 				if ev.Type == TypeSuspenderAdded {
-					ev.Details.SuspendedByUser = &core.UserRef{ID: r.Caller}
+					ev.Details.SuspendedByUser = callerRef(actor)
 				} else {
-					ev.Details.ResumedByUser = &core.UserRef{ID: r.Caller}
+					ev.Details.ResumedByUser = callerRef(actor)
 				}
 			}
-		case TypeServerRestarted:
-			ev.Details.TriggeredByUser = r.Caller
-		case TypeDiskSnapshotRestored:
-			ev.Details.TriggeredByUser = r.Caller
-			ev.Details.InstanceID = ev.ServiceID
-			ev.Details.SnapshotCreatedAt = r.DiskSnapshotCreatedAt
+		case TypeServerRestarted, TypeDiskSnapshotRestored:
+			ev.Details.TriggeredByUser = actor
+			if r.ServiceEventActor != nil {
+				ev.Details.User = callerRef(actor)
+			}
+			if ev.Type == TypeDiskSnapshotRestored {
+				ev.Details.InstanceID = ev.ServiceID
+				ev.Details.SnapshotCreatedAt = r.DiskSnapshotCreatedAt
+			}
 		case TypePlanChanged:
 			ev.Details.PlanFrom = r.PlanFrom
 			ev.Details.PlanTo = r.PlanTo

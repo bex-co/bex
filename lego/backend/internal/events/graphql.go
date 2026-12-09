@@ -175,7 +175,7 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"actor":           gqlutil.StrField(func(d Details) any { return d.Actor }),
 		"suspendedByUser": gqlutil.UserRefField(func(d Details) *core.UserRef { return d.SuspendedByUser }),
 		"resumedByUser":   gqlutil.UserRefField(func(d Details) *core.UserRef { return d.ResumedByUser }),
-		// user is cron_job_run_ended's {id, email} (w4/631).
+		// user includes the key creator for a restart or disk restore (w1/261).
 		"user": gqlutil.UserRefField(func(d Details) *core.UserRef { return d.User }),
 		"triggeredByUser": &graphql.Field{
 			Type: graphql.String, Resolve: gqlutil.Field(func(d Details) any { return d.TriggeredByUser }),
