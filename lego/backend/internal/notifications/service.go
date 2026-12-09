@@ -416,8 +416,9 @@ func billingEmail(n store.BillingNotification, livemode bool, dashboardBaseURL s
 	return "[bex " + mode + "] " + title, msg
 }
 
-// SettingsView is the neutral projection of a member's deploy-notification
-// preferences — the three deploy lifecycle events bex actually fires on.
+// SettingsView is the JSON/GraphQL/MCP projection of a member's deploy-email
+// preferences. DeploySucceeded is retained on the wire for compatibility and
+// always reads false: live deploys are not emailed, as on Render (w6/238).
 type SettingsView struct {
 	DeployStarted   bool `json:"deployStarted"`
 	DeploySucceeded bool `json:"deploySucceeded"`
@@ -425,12 +426,12 @@ type SettingsView struct {
 }
 
 // defaultSettings is what a member who never customized their preferences
-// gets: failures are actionable; routine start and success messages are quiet.
+// gets: failures are actionable; routine start messages are quiet.
 // The store resolves the same values for members with no explicit row.
 var defaultSettings = SettingsView{DeployStarted: false, DeploySucceeded: false, DeployFailed: true}
 
 func toView(n store.NotificationSettings) SettingsView {
-	return SettingsView{DeployStarted: n.DeployStarted, DeploySucceeded: n.DeploySucceeded, DeployFailed: n.DeployFailed}
+	return SettingsView{DeployStarted: n.DeployStarted, DeploySucceeded: false, DeployFailed: n.DeployFailed}
 }
 
 var (
@@ -557,7 +558,14 @@ func (s *Service) UpdateSettings(ctx context.Context, ownerID string, deployStar
 	if !hasSubject {
 		return SettingsView{}, core.ErrForbidden
 	}
-	row, err := s.Store.UpsertNotificationSettings(ctx, tenantID, subject, deployStarted, deploySucceeded, deployFailed)
+	if deploySucceeded {
+		return SettingsView{}, core.NewBadRequestError(
+			"NOTIFICATION_DEPLOY_SUCCEEDED_UNSUPPORTED",
+			"deploySucceeded cannot be true: live deploys are not emailed, as on Render",
+			map[string]any{"field": "deploySucceeded"},
+		)
+	}
+	row, err := s.Store.UpsertNotificationSettings(ctx, tenantID, subject, deployStarted, false, deployFailed)
 	if err != nil {
 		return SettingsView{}, err
 	}
@@ -952,7 +960,6 @@ type deployMailKind int
 
 const (
 	deployMailStarted deployMailKind = iota
-	deployMailSucceeded
 	deployMailFailed
 )
 
@@ -970,28 +977,18 @@ func (s *Service) NotifyDeployStarted(ctx context.Context, tenantID, appName, no
 // NotifyDeploy is store.DeployNotifier: called by the reconciler the instant
 // it closes a deploy as succeeded or failed, in the same reconcile pass as
 // the status write (the milestone's DoD). NOT a caller verb — no Authorize;
-// the reconciler is a trusted internal caller, same as CloneSecreter. A
-// build/pre-deploy/update failures all use the same member preference; other
-// terminal states are silently ignored. n.NotifyOnFail (w4/m21, docs/render-
-// artifacts/notify-on-fail.md) governs FAILURE notifications only — a
-// succeeded deploy always follows each member's own preference, unmodified.
+// the reconciler is a trusted internal caller, same as CloneSecreter. Build,
+// pre-deploy, and update failures all use the same member preference; live
+// deploys are never emailed (matching Render: Slack only, w6/238) and other
+// terminal states are silently ignored.
 func (s *Service) NotifyDeploy(ctx context.Context, n store.DeployNotification) {
-	var kind deployMailKind
 	switch n.Status {
-	case store.DeployLive:
-		kind = deployMailSucceeded
 	case store.DeployBuildFailed, store.DeployPreDeployFailed, store.DeployUpdateFailed:
-		kind = deployMailFailed
 	default:
 		return
 	}
-	// The legacy notifyOnFail only affects failed deploys.
-	notifyOnFail := ""
-	if kind == deployMailFailed {
-		notifyOnFail = n.NotifyOnFail
-	}
-	policy := appv1alpha1.EffectiveNotificationsToSendFor(n.NotificationsToSend, notifyOnFail)
-	s.notifyDeploy(ctx, n.TenantID, n.AppName, kind, policy, deployDetails{
+	policy := appv1alpha1.EffectiveNotificationsToSendFor(n.NotificationsToSend, n.NotifyOnFail)
+	s.notifyDeploy(ctx, n.TenantID, n.AppName, deployMailFailed, policy, deployDetails{
 		deployID:      n.DeployID,
 		commitMessage: n.CommitMessage,
 		commitSHA:     n.CommitSHA,
@@ -1044,15 +1041,12 @@ func (s *Service) notifyDeploy(ctx context.Context, tenantID, appName string, ki
 	// preference then narrows it (w3/m271).
 	policy := emailPolicy{owner: owner, service: notificationsToSend}
 	level, toggle := levelFailure, toggleFailed
-	switch kind {
-	case deployMailStarted:
+	if kind == deployMailStarted {
 		level, toggle = levelAll, toggleStarted
-	case deployMailSucceeded:
-		level, toggle = levelAll, toggleSucceeded
 	}
 	var to []string
 	for _, r := range recipients {
-		if policy.wants(level, toggle, memberPrefs{started: r.DeployStarted, succeeded: r.DeploySucceeded, failed: r.DeployFailed}) {
+		if policy.wants(level, toggle, memberPrefs{started: r.DeployStarted, failed: r.DeployFailed}) {
 			to = append(to, r.Subject)
 		}
 	}
@@ -1117,10 +1111,7 @@ func deployEmail(appName string, kind deployMailKind, details deployDetails, log
 	switch kind {
 	case deployMailStarted:
 		subject = fmt.Sprintf("Deploy started: %s", appName)
-		lead = fmt.Sprintf("A deploy of %q has started. We'll email you when it finishes.", appName)
-	case deployMailSucceeded:
-		subject = fmt.Sprintf("Deploy succeeded: %s", appName)
-		lead = fmt.Sprintf("A new deploy of %q is live. Your latest changes are now serving.", appName)
+		lead = fmt.Sprintf("A deploy of %q has started.", appName)
 	default:
 		subject = fmt.Sprintf("Deploy failed: %s", appName)
 		lead = fmt.Sprintf("We encountered an error during the deploy process for %q. "+
@@ -1175,8 +1166,6 @@ func (k deployMailKind) String() string {
 	switch k {
 	case deployMailStarted:
 		return "started"
-	case deployMailSucceeded:
-		return "succeeded"
 	default:
 		return "failed"
 	}

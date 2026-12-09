@@ -5,13 +5,11 @@ import { useWorkspace } from "@/features/workspaces/context/hooks";
 
 export interface NotificationSettingsView {
   deployStarted: boolean;
-  deploySucceeded: boolean;
   deployFailed: boolean;
 }
 
 const defaults: NotificationSettingsView = {
-  deployStarted: true,
-  deploySucceeded: true,
+  deployStarted: false,
   deployFailed: true,
 };
 
@@ -45,7 +43,6 @@ export function useNotificationSettings(): UseNotificationSettingsResult {
   const settings: NotificationSettingsView = raw
     ? {
         deployStarted: raw.deployStarted ?? defaults.deployStarted,
-        deploySucceeded: raw.deploySucceeded ?? defaults.deploySucceeded,
         deployFailed: raw.deployFailed ?? defaults.deployFailed,
       }
     : defaults;

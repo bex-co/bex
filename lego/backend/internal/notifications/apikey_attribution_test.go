@@ -100,7 +100,7 @@ func TestAPIKeyDeployNotificationSettingsAttributionAcrossSurfaces(t *testing.T)
 	keyCtx := apiKeyCtx("key-alice")
 
 	// Human member sets non-default deploy-notification preferences.
-	initial := SettingsView{DeployStarted: true, DeploySucceeded: true, DeployFailed: false}
+	initial := SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: false}
 	if got, err := svc.UpdateSettings(aliceCtx, "", initial.DeployStarted, initial.DeploySucceeded, initial.DeployFailed); err != nil || got != initial {
 		t.Fatalf("human UpdateSettings = %+v, %v; want %+v", got, err, initial)
 	}
@@ -167,7 +167,7 @@ func TestAPIKeyDeployNotificationSettingsAttributionAcrossSurfaces(t *testing.T)
 	// Partial REST PATCH via attributed API key preserves creator's existing fields instead of overwriting with defaults.
 	patchRec := httptest.NewRecorder()
 	mux.ServeHTTP(patchRec, httptest.NewRequest(http.MethodPatch, "/v1/notification-settings", strings.NewReader(`{"deployFailed":true}`)).WithContext(keyCtx))
-	wantAfterPatch := SettingsView{DeployStarted: true, DeploySucceeded: true, DeployFailed: true}
+	wantAfterPatch := SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: true}
 	var restPatched SettingsView
 	if patchRec.Code != http.StatusOK || json.Unmarshal(patchRec.Body.Bytes(), &restPatched) != nil || restPatched != wantAfterPatch {
 		t.Fatalf("API key REST PATCH = %d %s, want %+v", patchRec.Code, patchRec.Body, wantAfterPatch)
@@ -177,7 +177,7 @@ func TestAPIKeyDeployNotificationSettingsAttributionAcrossSurfaces(t *testing.T)
 	gqlMut := graphql.Do(graphql.Params{
 		Schema:        schema,
 		Context:       keyCtx,
-		RequestString: `mutation { updateNotificationSettings(deployStarted: false, deploySucceeded: true, deployFailed: false) { deployStarted deploySucceeded deployFailed } }`,
+		RequestString: `mutation { updateNotificationSettings(deployStarted: false, deploySucceeded: false, deployFailed: false) { deployStarted deploySucceeded deployFailed } }`,
 	})
 	if len(gqlMut.Errors) > 0 {
 		t.Fatalf("API key GraphQL mutation errors: %v", gqlMut.Errors)
@@ -260,7 +260,7 @@ func TestAPIKeyDeployNotificationSettingsRefusesUnattributedAndOutage(t *testing
 			ctx := apiKeyCtx(tc.clientID)
 
 			_, getErr := svc.GetSettings(ctx, "")
-			_, updErr := svc.UpdateSettings(ctx, "", true, true, false)
+			_, updErr := svc.UpdateSettings(ctx, "", true, false, false)
 			for label, err := range map[string]error{"GetSettings": getErr, "UpdateSettings": updErr} {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("%s err = %v, want %v", label, err, tc.wantErr)

@@ -29,9 +29,9 @@ import (
 // usage, pillar 3).
 
 type updateSettingsArgs struct {
-	DeployStarted   bool `json:"deployStarted" jsonschema:"email me when one of my services' deploys starts"`
-	DeploySucceeded bool `json:"deploySucceeded" jsonschema:"email me when one of my services' deploys succeeds"`
-	DeployFailed    bool `json:"deployFailed" jsonschema:"email me about failures: a failed deploy, an unhealthy service, a failed cron run or image pull, or a failed Blueprint sync"`
+	DeployStarted   bool  `json:"deployStarted" jsonschema:"email me when one of my services' deploys starts"`
+	DeploySucceeded *bool `json:"deploySucceeded,omitempty" jsonschema:"only false is accepted: live deploys are not emailed, as on Render"`
+	DeployFailed    bool  `json:"deployFailed" jsonschema:"email me about failures: a failed deploy, an unhealthy service, a failed cron run or image pull, or a failed Blueprint sync"`
 }
 
 // RegisterMCP adds the notification-settings tools to the shared MCP server.
@@ -53,7 +53,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title:       "Update notification settings",
 		Description: "Update the caller's own deploy-notification email preferences in one workspace. Preferences are stored and applied per workspace, so turning deploy email off here does not turn it off in the caller's other workspaces. bex extension over Render's MCP.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateSettingsArgs) (*mcp.CallToolResult, SettingsView, error) {
-		v, err := s.UpdateSettings(ctx, "", in.DeployStarted, in.DeploySucceeded, in.DeployFailed)
+		deploySucceeded := in.DeploySucceeded != nil && *in.DeploySucceeded
+		v, err := s.UpdateSettings(ctx, "", in.DeployStarted, deploySucceeded, in.DeployFailed)
 		return nil, v, err
 	})
 

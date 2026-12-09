@@ -161,7 +161,8 @@ func TestOwnerSettingsRefusals(t *testing.T) {
 func TestEmailPolicyLayering(t *testing.T) {
 	onDefault := memberPrefs{failed: true}
 	optedOutOfFailures := memberPrefs{failed: false}
-	onlySuccess := memberPrefs{succeeded: true, failed: true}
+	onlyStarted := memberPrefs{started: true, failed: false}
+	startedAndFailed := memberPrefs{started: true, failed: true}
 	ws := func(level string) OwnerPolicy { return OwnerPolicy{EmailEnabled: true, NotificationsToSend: level} }
 	for _, tc := range []struct {
 		name    string
@@ -174,16 +175,16 @@ func TestEmailPolicyLayering(t *testing.T) {
 	}{
 		{"default ws, failure, default member", defaultOwnerPolicy, "default", levelFailure, toggleFailed, onDefault, true},
 		{"default ws, failure, opted-out member", defaultOwnerPolicy, "default", levelFailure, toggleFailed, optedOutOfFailures, false},
-		{"default ws, success not sent", defaultOwnerPolicy, "default", levelAll, toggleSucceeded, onlySuccess, false},
-		{"ws all, success to default member", ws("all"), "default", levelAll, toggleSucceeded, onDefault, true},
+		{"default ws, started not sent", defaultOwnerPolicy, "default", levelAll, toggleStarted, startedAndFailed, false},
 		{"ws all, started to default member", ws("all"), "default", levelAll, toggleStarted, onDefault, true},
-		{"ws all, started not to member who chose only success", ws("all"), "default", levelAll, toggleStarted, onlySuccess, false},
-		{"ws all, success to member who chose it", ws("all"), "default", levelAll, toggleSucceeded, onlySuccess, true},
+		{"ws all, started not to member who opted out", ws("all"), "default", levelAll, toggleStarted, optedOutOfFailures, false},
+		{"ws all, started to member who chose it", ws("all"), "default", levelAll, toggleStarted, onlyStarted, true},
+		{"ws all, failure not to member who chose only started", ws("all"), "default", levelFailure, toggleFailed, onlyStarted, false},
 		{"ws all, no-toggle event to everyone", ws("all"), "", levelAll, toggleNone, optedOutOfFailures, true},
 		{"ws none suppresses failure", ws("none"), "default", levelFailure, toggleFailed, onDefault, false},
 		{"service failure overrides ws none", ws("none"), "failure", levelFailure, toggleFailed, optedOutOfFailures, true},
 		{"service none overrides ws all", ws("all"), "none", levelFailure, toggleFailed, onDefault, false},
-		{"service all overrides ws failure", ws("failure"), "all", levelAll, toggleSucceeded, onDefault, true},
+		{"service all overrides ws failure", ws("failure"), "all", levelAll, toggleStarted, optedOutOfFailures, true},
 		{"email off silences an explicit override", OwnerPolicy{EmailEnabled: false, NotificationsToSend: "all"}, "all", levelFailure, toggleFailed, onDefault, false},
 	} {
 		if got := (emailPolicy{owner: tc.owner, service: tc.service}).wants(tc.level, tc.toggle, tc.member); got != tc.want {
@@ -193,9 +194,9 @@ func TestEmailPolicyLayering(t *testing.T) {
 }
 
 // TestDeployMailFollowsTheWorkspacePolicy drives the deploy fan-out end to
-// end: "all" mails a deploy going live to a default-following service's
-// members, "none" suppresses a failure, an explicit override still wins, and
-// email off sends nothing.
+// end: live deploys never email at any level (w6/238), "none" suppresses a
+// failure, an explicit override still wins, email off sends nothing, and "all"
+// mails deploy-started to a default-following service's members.
 func TestDeployMailFollowsTheWorkspacePolicy(t *testing.T) {
 	identities := fakeIdentities{"alice": "alice@example.com", "bob": "bob@example.com"}
 	run := func(t *testing.T, owner *store.NotificationOwnerPolicy, status, toSend string) []string {
@@ -224,8 +225,11 @@ func TestDeployMailFollowsTheWorkspacePolicy(t *testing.T) {
 	if got := run(t, nil, store.DeployLive, "default"); len(got) != 0 {
 		t.Errorf("Render's default workspace policy mailed a deploy going live to %v", got)
 	}
-	if got := run(t, all, store.DeployLive, "default"); !equalUnordered(got, []string{"alice@example.com"}) {
-		t.Errorf("workspace all, live: mailed %v, want alice (bob chose started only)", got)
+	if got := run(t, all, store.DeployLive, "default"); len(got) != 0 {
+		t.Errorf("workspace all, live: mailed %v, want none (live deploys are never emailed, as on Render)", got)
+	}
+	if got := run(t, all, store.DeployLive, "all"); len(got) != 0 {
+		t.Errorf("service all, live: mailed %v, want none (live deploys are never emailed, as on Render)", got)
 	}
 	if got := run(t, none, store.DeployUpdateFailed, "default"); len(got) != 0 {
 		t.Errorf("workspace none mailed a failure to %v", got)

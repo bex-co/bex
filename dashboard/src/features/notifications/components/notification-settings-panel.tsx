@@ -14,18 +14,13 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useNotificationSettings } from "@/features/notifications/hooks/use-notification-settings";
 import { useUpdateNotificationSettings } from "@/features/notifications/hooks/use-update-notification-settings";
 
-type Field = "deployStarted" | "deploySucceeded" | "deployFailed";
+type Field = "deployStarted" | "deployFailed";
 
 const ROWS: Array<{ field: Field; labelKey: string; hintKey: string }> = [
   {
     field: "deployStarted",
     labelKey: "notifications.deployStarted",
     hintKey: "notifications.deployStartedHint",
-  },
-  {
-    field: "deploySucceeded",
-    labelKey: "notifications.deploySucceeded",
-    hintKey: "notifications.deploySucceededHint",
   },
   {
     field: "deployFailed",
@@ -36,8 +31,8 @@ const ROWS: Array<{ field: Field; labelKey: string; hintKey: string }> = [
 
 /**
  * Settings → Notifications (w3/m9): the caller's own deploy-email
- * preferences — start/succeed/fail on any of their workspace's services, matching
- * Render's /notification-settings. Self-service (no per-role gate beyond
+ * preferences — start/fail on any of their workspace's services (live deploys
+ * are not emailed, as on Render; w6/238). Self-service (no per-role gate beyond
  * workspace membership), so every toggle acts on the signed-in caller alone.
  */
 export function NotificationSettingsPanel() {

@@ -49,17 +49,14 @@ func TestFailureEmailNamesTheCause(t *testing.T) {
 	}
 }
 
-// TestSuccessAndStartedEmailsCarryNoReason pins that the reason is failure-only.
-// A "deploy started" mail explaining a failure would be incoherent, and a
-// succeeded one carrying stale text from a previous attempt would be worse.
-func TestSuccessAndStartedEmailsCarryNoReason(t *testing.T) {
-	for _, kind := range []deployMailKind{deployMailStarted, deployMailSucceeded} {
-		_, msg := deployEmail("forum", kind, deployDetails{
-			deployID: "dep-1", failureReason: configErrorReason,
-		}, "")
-		if strings.Contains(msg.Text(), "dpg-d9x-app") {
-			t.Errorf("a non-failure email (%v) carried a failure reason:\n%s", kind, msg.Text())
-		}
+// TestStartedEmailCarriesNoReason pins that the reason is failure-only.
+// A "deploy started" mail explaining a failure would be incoherent.
+func TestStartedEmailCarriesNoReason(t *testing.T) {
+	_, msg := deployEmail("forum", deployMailStarted, deployDetails{
+		deployID: "dep-1", failureReason: configErrorReason,
+	}, "")
+	if strings.Contains(msg.Text(), "dpg-d9x-app") {
+		t.Errorf("a started email carried a failure reason:\n%s", msg.Text())
 	}
 }
 

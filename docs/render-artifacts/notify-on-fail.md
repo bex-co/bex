@@ -37,11 +37,11 @@ bex now implements Render's service-level `notificationsToSend` policy and exact
 | Authoritative field | `App.spec.notificationsToSend`, values `default` \| `none` \| `failure` \| `all` |
 | Render REST | `GET`/`PATCH /v1/notification-settings/overrides/services/{serviceId}`; PATCH accepts `notificationsToSend` and `previewNotificationsEnabled`. `previewNotificationsEnabled` keeps `default` or `false` (`App.spec.previewNotificationsEnabled`) and reads it back, as Render does (w9/112); `true` answers `400 NOTIFICATION_PREVIEWS_UNSUPPORTED`. Both fields are checked before either is written. |
 | Other surfaces | GraphQL `setNotificationsToSend`, MCP `update_service(notificationsToSend:)` (w1/m71 folded `set_notifications_to_send` into it), and the Service Settings selector all use the same four-state policy. The preview flag is GraphQL `setPreviewNotificationsEnabled` and `Service.previewNotificationsEnabled`, and MCP `update_service(previewNotificationsEnabled:)`, read back on `get_service` (omitted at `default`); the dashboard does not show it, as Render shows it only for services with previews. |
-| `default` | Defers to each member's deploy-started/succeeded/failed preferences. A missing member-settings row defaults to failure-only. |
+| `default` | Follows the workspace policy (w3-routine/m271), narrowed by each member's deploy-started/failed preferences. A missing member-settings row defaults to failure-only. |
 | `none` | Suppresses every deploy lifecycle email for the service. |
 | `failure` | Sends only failed-deploy email to every resolvable workspace member. |
-| `all` | Sends deploy-started, succeeded, and failed email to every resolvable workspace member. |
-| Legacy compatibility | Existing CRs with no `notificationsToSend` retain the narrow `notifyOnFail` behavior: `ignore`/`notify` affect failures only, while started/succeeded still defer to member preferences. The legacy setter clears the richer field; richer-policy writes maintain a read-side `notifyOnFail` projection. |
+| `all` | Sends deploy-started and failed email (plus disk recovery) to every resolvable workspace member. Live deploys are never emailed, as on Render (w6/238). |
+| Legacy compatibility | Existing CRs with no `notificationsToSend` retain the narrow `notifyOnFail` behavior: `ignore`/`notify` affect failures only, while started still defers to workspace/member preferences. The legacy setter clears the richer field; richer-policy writes maintain a read-side `notifyOnFail` projection. |
 | Default migration | Schema defaults and absent settings rows are failure-only. Rows still equal to the former all-enabled default are migrated to failure-only; customized rows are not overwritten. |
 | Unknown value | `core.ErrBadRequest` (named 400), matching bex's `SetPlan`/`normalizeType` enum-validation convention |
 
@@ -66,11 +66,11 @@ View logs:
 https://dashboard.bex.co/services/backend-v2/deploys/dep-…
 ```
 
-- **Impact framing** matches Render's register per lifecycle kind: failed ("encountered an error … may not be live"), succeeded ("is live … now serving"), started ("has started …").
+- **Impact framing** matches Render's register per lifecycle kind: failed ("encountered an error … may not be live"), started ("has started …"). Live deploys send no email (w6/238).
 - **Failure reason** (w7/m79, a **bex extension over Render's captured email**) follows the framing on the failed path only: the operator's actionable diagnosis — the same string `deploys.failure_reason` and every API surface carry, e.g. a crash loop with the `$PORT` hint, an image-pull failure, or an unresolvable Secret/ConfigMap reference naming the missing object. Omitted for a failure the operator could not diagnose, so a blank reason leaves the email byte-identical to before. Rationale: this email is the first thing most people read when a deploy breaks, and it named the commit and linked the logs without ever saying what went wrong — the platform already knew.
 - **Commit block** is included when the deploy has a commit (repo-backed builds — `Deploy.CommitMessage`); an image-backed deploy with no commit omits the block rather than printing an empty `Commit:` label.
 - **View Logs** is the deploy-detail deep link (`<BEX_DASHBOARD_URL>/services/<service>/deploys/<deployId>`, which renders build/deploy logs), omitted when `BEX_DASHBOARD_URL` is unset — the same honest-omit the workspace-invite email uses for its link.
-- **Consistency**: the reconcile-time failure/succeeded path carries commit + link (the deploy row is in hand); the request-time started path has no deploy row, so its email carries the framing only ("when available" — never a broken or half link).
+- **Consistency**: the reconcile-time failure path carries commit + link (the deploy row is in hand); the request-time started path has no deploy row, so its email carries the framing only ("when available" — never a broken or half link).
 
 ## Dashboard override (w5/m60 verification)
 

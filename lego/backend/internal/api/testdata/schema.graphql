@@ -2489,7 +2489,7 @@ type Mutation {
   updateEnvironment(id: String!, ipAllowList: [String!], ipAllowListEntries: [IPAllowListEntryInput!], name: String, networkIsolationEnabled: Boolean, protectedStatus: String): Environment
   updateIs2FARequiredForOrg(enable: Boolean!, orgId: String!): Organization
   updateKeyValuePlan(confirm: String, dryRun: Boolean, id: String!, plan: String!): KeyValue
-  updateNotificationSettings(deployFailed: Boolean!, deployStarted: Boolean!, deploySucceeded: Boolean!, ownerId: String): NotificationSettings
+  updateNotificationSettings(deployFailed: Boolean!, deployStarted: Boolean!, deploySucceeded: Boolean, ownerId: String): NotificationSettings
   updateOrgAllowedLoginMethods(loginMethods: [String!], orgId: String!): Organization
   updateOwnerNotificationSettings(input: OwnerNotificationSettingsInput!, ownerId: String): OwnerNotificationSettings!
   updatePushNotificationSettings(settings: PushNotificationSettingsInput!): PushNotificationSettings

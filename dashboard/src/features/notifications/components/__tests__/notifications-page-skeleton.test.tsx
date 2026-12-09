@@ -24,7 +24,6 @@ vi.mock("@/features/notifications/hooks/use-notification-settings", () => ({
   useNotificationSettings: () => ({
     settings: {
       deployStarted: true,
-      deploySucceeded: true,
       deployFailed: true,
     },
     loading: false,

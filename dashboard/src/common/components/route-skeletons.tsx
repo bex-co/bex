@@ -863,11 +863,10 @@ function SwitchRowSkeleton({ label, hint }: { label: string; hint: string }) {
 
 const EMAIL_NOTIFICATION_ROWS = [
   ["notifications.deployStarted", "notifications.deployStartedHint"],
-  ["notifications.deploySucceeded", "notifications.deploySucceededHint"],
   ["notifications.deployFailed", "notifications.deployFailedHint"],
 ] as const;
 
-/** Mirrors `NotificationSettingsPanel`: the three deploy-email switch rows. */
+/** Mirrors `NotificationSettingsPanel`: the two deploy-email switch rows. */
 function EmailNotificationsCardSkeleton() {
   const { t } = useTranslations();
   return (

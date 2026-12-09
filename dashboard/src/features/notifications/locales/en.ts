@@ -21,7 +21,7 @@ const enNotifications: Record<string, TranslationEntry> = {
   },
   "notifications.description": {
     message:
-      "Get emailed when a deploy of one of your services starts, succeeds, or fails, and when something fails at runtime. These are your own preferences — every workspace member sets theirs independently.",
+      "Get emailed when a deploy of one of your services starts or fails, and when something fails at runtime. These are your own preferences — every workspace member sets theirs independently.",
     description: "Settings Notifications section card description",
   },
   "notifications.deployStarted": {
@@ -31,15 +31,6 @@ const enNotifications: Record<string, TranslationEntry> = {
   "notifications.deployStartedHint": {
     message:
       "Email me when a deploy starts. Sent only for services that send all notifications.",
-    description: "Toggle hint",
-  },
-  "notifications.deploySucceeded": {
-    message: "Deploy succeeded",
-    description: "Toggle label",
-  },
-  "notifications.deploySucceededHint": {
-    message:
-      "Email me when a deploy goes live. Sent only for services that send all notifications.",
     description: "Toggle hint",
   },
   "notifications.deployFailed": {

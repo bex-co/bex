@@ -21,7 +21,7 @@ const ptNotifications: Record<string, TranslationEntry> = {
   },
   "notifications.description": {
     message:
-      "Receba e-mails quando um deploy de um dos seus serviços começar, for concluído com sucesso ou falhar, e quando algo falhar em tempo de execução. Estas são suas preferências pessoais — cada membro do workspace define as suas de forma independente.",
+      "Receba e-mails quando um deploy de um dos seus serviços começar ou falhar, e quando algo falhar em tempo de execução. Estas são suas preferências pessoais — cada membro do workspace define as suas de forma independente.",
     description: "Settings Notifications section card description",
   },
   "notifications.deployStarted": {
@@ -31,15 +31,6 @@ const ptNotifications: Record<string, TranslationEntry> = {
   "notifications.deployStartedHint": {
     message:
       "Envie-me um e-mail quando um deploy começar. Enviado apenas para serviços que enviam todas as notificações.",
-    description: "Toggle hint",
-  },
-  "notifications.deploySucceeded": {
-    message: "Deploy concluído com sucesso",
-    description: "Toggle label",
-  },
-  "notifications.deploySucceededHint": {
-    message:
-      "Envie-me um e-mail quando um deploy entrar no ar. Enviado apenas para serviços que enviam todas as notificações.",
     description: "Toggle hint",
   },
   "notifications.deployFailed": {

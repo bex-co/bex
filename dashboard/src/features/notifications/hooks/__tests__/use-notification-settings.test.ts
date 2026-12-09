@@ -19,7 +19,6 @@ describe("useNotificationSettings", () => {
         notificationSettings: {
           __typename: "NotificationSettings",
           deployStarted: true,
-          deploySucceeded: false,
           deployFailed: true,
         },
       },
@@ -31,12 +30,11 @@ describe("useNotificationSettings", () => {
     const { result } = renderHook(() => useNotificationSettings());
     expect(result.current.settings).toEqual({
       deployStarted: true,
-      deploySucceeded: false,
       deployFailed: true,
     });
   });
 
-  it("defaults all three lifecycle events true when no row exists yet (null response)", () => {
+  it("defaults to failure-only when no row exists yet (null response)", () => {
     mockUseQuery.mockReturnValue({
       data: { notificationSettings: null },
       loading: false,
@@ -46,13 +44,12 @@ describe("useNotificationSettings", () => {
 
     const { result } = renderHook(() => useNotificationSettings());
     expect(result.current.settings).toEqual({
-      deployStarted: true,
-      deploySucceeded: true,
+      deployStarted: false,
       deployFailed: true,
     });
   });
 
-  it("defaults all three lifecycle events true while loading with no data yet", () => {
+  it("defaults to failure-only while loading with no data yet", () => {
     mockUseQuery.mockReturnValue({
       data: undefined,
       loading: true,
@@ -62,8 +59,7 @@ describe("useNotificationSettings", () => {
 
     const { result } = renderHook(() => useNotificationSettings());
     expect(result.current.settings).toEqual({
-      deployStarted: true,
-      deploySucceeded: true,
+      deployStarted: false,
       deployFailed: true,
     });
   });

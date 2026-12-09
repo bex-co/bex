@@ -21,7 +21,7 @@ const deNotifications: Record<string, TranslationEntry> = {
   },
   "notifications.description": {
     message:
-      "Lass dir eine E-Mail schicken, wenn ein Deployment eines deiner Services startet, erfolgreich ist oder fehlschlägt und wenn zur Laufzeit etwas fehlschlägt. Das sind deine eigenen Einstellungen — jedes Workspace-Mitglied legt sie unabhängig fest.",
+      "Lass dir eine E-Mail schicken, wenn ein Deployment eines deiner Services startet oder fehlschlägt und wenn zur Laufzeit etwas fehlschlägt. Das sind deine eigenen Einstellungen — jedes Workspace-Mitglied legt sie unabhängig fest.",
     description: "Settings Notifications section card description",
   },
   "notifications.deployStarted": {
@@ -31,15 +31,6 @@ const deNotifications: Record<string, TranslationEntry> = {
   "notifications.deployStartedHint": {
     message:
       "Schick mir eine E-Mail, wenn ein Deployment startet. Wird nur für Services gesendet, die alle Benachrichtigungen senden.",
-    description: "Toggle hint",
-  },
-  "notifications.deploySucceeded": {
-    message: "Deployment erfolgreich",
-    description: "Toggle label",
-  },
-  "notifications.deploySucceededHint": {
-    message:
-      "Schick mir eine E-Mail, wenn ein Deployment live geht. Wird nur für Services gesendet, die alle Benachrichtigungen senden.",
     description: "Toggle hint",
   },
   "notifications.deployFailed": {

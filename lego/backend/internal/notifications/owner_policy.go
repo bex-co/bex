@@ -160,7 +160,7 @@ func ownerLevel(level string) bool {
 
 // notifyLevel is the Render tier an event belongs to (render.com/docs/
 // notifications): failure events are sent at "Only failure notifications" and
-// above; the rest (a deploy going live, a recovery) only at "All".
+// above; the rest (a deploy starting, a disk recovery) only at "All".
 type notifyLevel int
 
 const (
@@ -194,19 +194,18 @@ type memberToggle int
 const (
 	toggleFailed memberToggle = iota
 	toggleStarted
-	toggleSucceeded
 	// toggleNone: no member preference speaks about the event (a disk back
 	// below its threshold), so the level alone decides.
 	toggleNone
 )
 
 // memberPrefs is one member's email preferences in a workspace.
-type memberPrefs struct{ started, succeeded, failed bool }
+type memberPrefs struct{ started, failed bool }
 
 // customized reports preferences other than the failure-only default. A member
 // on the default follows the workspace level for every event; a member who
 // changed them receives only what they turned on.
-func (m memberPrefs) customized() bool { return m.started || m.succeeded || !m.failed }
+func (m memberPrefs) customized() bool { return m.started || !m.failed }
 
 func (m memberPrefs) wants(t memberToggle) bool {
 	switch t {
@@ -214,8 +213,6 @@ func (m memberPrefs) wants(t memberToggle) bool {
 		return m.failed
 	case toggleStarted:
 		return m.started || !m.customized()
-	case toggleSucceeded:
-		return m.succeeded || !m.customized()
 	}
 	return true
 }

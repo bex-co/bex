@@ -4774,7 +4774,7 @@ export type MutationUpdateKeyValuePlanArgs = {
 export type MutationUpdateNotificationSettingsArgs = {
   deployFailed: Scalars['Boolean']['input'];
   deployStarted: Scalars['Boolean']['input'];
-  deploySucceeded: Scalars['Boolean']['input'];
+  deploySucceeded?: InputMaybe<Scalars['Boolean']['input']>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
 };
 

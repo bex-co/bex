@@ -6,13 +6,12 @@ import { NotificationSettingsPanel } from "@/features/notifications/components/n
 const settingsState: {
   settings: {
     deployStarted: boolean;
-    deploySucceeded: boolean;
     deployFailed: boolean;
   };
   loading: boolean;
   error: Error | undefined;
 } = {
-  settings: { deployStarted: true, deploySucceeded: true, deployFailed: true },
+  settings: { deployStarted: true, deployFailed: true },
   loading: false,
   error: undefined,
 };
@@ -31,7 +30,6 @@ vi.mock(
 beforeEach(() => {
   settingsState.settings = {
     deployStarted: true,
-    deploySucceeded: true,
     deployFailed: true,
   };
   settingsState.loading = false;
@@ -41,18 +39,18 @@ beforeEach(() => {
 });
 
 describe("NotificationSettingsPanel", () => {
-  it("reflects the current preferences in all three switches", () => {
+  it("reflects the current preferences in the two switches and does not offer deploy succeeded", () => {
     settingsState.settings = {
-      deployStarted: true,
-      deploySucceeded: false,
+      deployStarted: false,
       deployFailed: true,
     };
     render(<NotificationSettingsPanel />);
 
     const switches = screen.getAllByRole("switch");
-    expect(switches[0]).toHaveAttribute("aria-checked", "true"); // deployStarted
-    expect(switches[1]).toHaveAttribute("aria-checked", "false"); // deploySucceeded
-    expect(switches[2]).toHaveAttribute("aria-checked", "true"); // deployFailed
+    expect(switches).toHaveLength(2);
+    expect(switches[0]).toHaveAttribute("aria-checked", "false"); // deployStarted
+    expect(switches[1]).toHaveAttribute("aria-checked", "true"); // deployFailed
+    expect(screen.queryByText("Deploy succeeded")).toBeNull();
   });
 
   it("toggling a switch calls update with the flipped field and the other unchanged", async () => {
@@ -64,20 +62,18 @@ describe("NotificationSettingsPanel", () => {
 
     expect(update).toHaveBeenCalledWith({
       deployStarted: false,
-      deploySucceeded: true,
       deployFailed: true,
     });
   });
 
-  it("toggling the other switch flips deployFailed and leaves deploySucceeded unchanged", async () => {
+  it("toggling the other switch flips deployFailed and leaves deployStarted unchanged", async () => {
     const user = userEvent.setup();
     render(<NotificationSettingsPanel />);
 
-    await user.click(screen.getAllByRole("switch")[2]); // flip deployFailed true -> false
+    await user.click(screen.getAllByRole("switch")[1]); // flip deployFailed true -> false
 
     expect(update).toHaveBeenCalledWith({
       deployStarted: true,
-      deploySucceeded: true,
       deployFailed: false,
     });
   });

@@ -3420,8 +3420,8 @@ function resolveGraphQL({ operationName, variables = {} }) {
       return {
         notificationSettings: {
           __typename: "NotificationSettings",
-          deployStarted: true,
-          deploySucceeded: true,
+          deployStarted: false,
+          deploySucceeded: false,
           deployFailed: true,
         },
       };

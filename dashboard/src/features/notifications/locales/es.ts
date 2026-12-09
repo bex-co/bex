@@ -21,7 +21,7 @@ const esNotifications: Record<string, TranslationEntry> = {
   },
   "notifications.description": {
     message:
-      "Recibe un correo cuando un despliegue de uno de tus servicios comience, tenga éxito o falle, y cuando algo falle en tiempo de ejecución. Son tus propias preferencias: cada miembro del espacio de trabajo configura las suyas de forma independiente.",
+      "Recibe un correo cuando un despliegue de uno de tus servicios comience o falle, y cuando algo falle en tiempo de ejecución. Son tus propias preferencias: cada miembro del espacio de trabajo configura las suyas de forma independiente.",
     description: "Settings Notifications section card description",
   },
   "notifications.deployStarted": {
@@ -31,15 +31,6 @@ const esNotifications: Record<string, TranslationEntry> = {
   "notifications.deployStartedHint": {
     message:
       "Envíame un correo cuando comience un despliegue. Solo se envía para los servicios que envían todas las notificaciones.",
-    description: "Toggle hint",
-  },
-  "notifications.deploySucceeded": {
-    message: "Despliegue correcto",
-    description: "Toggle label",
-  },
-  "notifications.deploySucceededHint": {
-    message:
-      "Envíame un correo cuando un despliegue pase a estar activo. Solo se envía para los servicios que envían todas las notificaciones.",
     description: "Toggle hint",
   },
   "notifications.deployFailed": {

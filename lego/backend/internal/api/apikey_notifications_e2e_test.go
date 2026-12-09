@@ -134,9 +134,9 @@ func TestAPIKeyNotificationSettingsAttributionE2E(t *testing.T) {
 	legacyKey := core.Identity{Subject: legacyID, ClientID: legacyID, Method: core.MethodOAuth2}
 
 	// 1. Human member sets non-default preferences in acme.
-	initial := notifications.SettingsView{DeployStarted: true, DeploySucceeded: true, DeployFailed: false}
+	initial := notifications.SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: false}
 	rec := restCall(alice, http.MethodPatch, "/v1/notification-settings?ownerId="+acme.ID,
-		`{"deployStarted":true,"deploySucceeded":true,"deployFailed":false}`)
+		`{"deployStarted":true,"deploySucceeded":false,"deployFailed":false}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("human PATCH = %d %s", rec.Code, rec.Body)
 	}
@@ -169,11 +169,11 @@ func TestAPIKeyNotificationSettingsAttributionE2E(t *testing.T) {
 	partial := restCall(scopedKey, http.MethodPatch, "/v1/notification-settings?ownerId="+acme.ID, `{"deployFailed":true}`)
 	var gotPartial notifications.SettingsView
 	if partial.Code != http.StatusOK || json.Unmarshal(partial.Body.Bytes(), &gotPartial) != nil ||
-		gotPartial != (notifications.SettingsView{DeployStarted: true, DeploySucceeded: true, DeployFailed: true}) {
-		t.Fatalf("scopedKey partial PATCH = %d %s, want all true", partial.Code, partial.Body)
+		gotPartial != (notifications.SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: true}) {
+		t.Fatalf("scopedKey partial PATCH = %d %s, want deployStarted+deployFailed true", partial.Code, partial.Body)
 	}
 
-	_ = e.ok(scopedKey, fmt.Sprintf(`mutation { updateNotificationSettings(ownerId: %q, deployStarted: false, deploySucceeded: true, deployFailed: false) { deployStarted deploySucceeded deployFailed } }`, acme.ID))
+	_ = e.ok(scopedKey, fmt.Sprintf(`mutation { updateNotificationSettings(ownerId: %q, deployStarted: false, deploySucceeded: false, deployFailed: false) { deployStarted deploySucceeded deployFailed } }`, acme.ID))
 
 	wantFinal := notifications.SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: false}
 	mcpUpdate := mcpCall(t, e.srv, scopedKey, "update_notification_settings", map[string]any{
@@ -248,11 +248,11 @@ func TestAPIKeyNotificationSettingsAttributionE2E(t *testing.T) {
 		}
 	}
 	e.refused(legacyKey, fmt.Sprintf(`query { notificationSettings(ownerId: %q) { deployFailed } }`, acme.ID), "NOTIFICATION_SETTINGS_PERSON_REQUIRED")
-	e.refused(legacyKey, fmt.Sprintf(`mutation { updateNotificationSettings(ownerId: %q, deployStarted: true, deploySucceeded: true, deployFailed: true) { deployFailed } }`, acme.ID), "NOTIFICATION_SETTINGS_PERSON_REQUIRED")
+	e.refused(legacyKey, fmt.Sprintf(`mutation { updateNotificationSettings(ownerId: %q, deployStarted: true, deploySucceeded: false, deployFailed: true) { deployFailed } }`, acme.ID), "NOTIFICATION_SETTINGS_PERSON_REQUIRED")
 	if res := mcpCall(t, e.srv, legacyKey, "get_notification_settings", map[string]any{"workspaceId": acme.ID}); !res.IsError || !strings.Contains(mcpText(res), "signed-in person") {
 		t.Fatalf("legacyKey MCP get = %+v (%s), want refusal", res.IsError, mcpText(res))
 	}
-	if res := mcpCall(t, e.srv, legacyKey, "update_notification_settings", map[string]any{"workspaceId": acme.ID, "deployStarted": true, "deploySucceeded": true, "deployFailed": true}); !res.IsError || !strings.Contains(mcpText(res), "signed-in person") {
+	if res := mcpCall(t, e.srv, legacyKey, "update_notification_settings", map[string]any{"workspaceId": acme.ID, "deployStarted": true, "deploySucceeded": false, "deployFailed": true}); !res.IsError || !strings.Contains(mcpText(res), "signed-in person") {
 		t.Fatalf("legacyKey MCP update = %+v (%s), want refusal", res.IsError, mcpText(res))
 	}
 

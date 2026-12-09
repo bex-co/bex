@@ -21,7 +21,7 @@ const koNotifications: Record<string, TranslationEntry> = {
   },
   "notifications.description": {
     message:
-      "서비스 배포가 시작되거나 성공하거나 실패할 때, 그리고 런타임에 문제가 생겼을 때 이메일로 알림을 받습니다. 이 설정은 개인 설정이며, 워크스페이스 멤버마다 따로 지정합니다.",
+      "서비스 배포가 시작되거나 실패할 때, 그리고 런타임에 문제가 생겼을 때 이메일로 알림을 받습니다. 이 설정은 개인 설정이며, 워크스페이스 멤버마다 따로 지정합니다.",
     description: "Settings Notifications section card description",
   },
   "notifications.deployStarted": {
@@ -31,15 +31,6 @@ const koNotifications: Record<string, TranslationEntry> = {
   "notifications.deployStartedHint": {
     message:
       "배포가 시작되면 이메일을 보냅니다. 모든 알림을 보내도록 설정된 서비스에만 전송됩니다.",
-    description: "Toggle hint",
-  },
-  "notifications.deploySucceeded": {
-    message: "배포 성공",
-    description: "Toggle label",
-  },
-  "notifications.deploySucceededHint": {
-    message:
-      "배포가 라이브 상태가 되면 이메일을 보냅니다. 모든 알림을 보내도록 설정된 서비스에만 전송됩니다.",
     description: "Toggle hint",
   },
   "notifications.deployFailed": {

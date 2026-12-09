@@ -445,27 +445,46 @@ func TestNotifyDeployStartedRespectsStartedPreference(t *testing.T) {
 		t.Fatalf("sent = %+v, want exactly one deploy-start mail to opted-in alice", mailer.sent)
 	}
 	if mailer.sent[0].subject != "Deploy started: web" ||
-		mailer.sent[0].body != "A deploy of \"web\" has started. We'll email you when it finishes.\n" {
+		mailer.sent[0].body != "A deploy of \"web\" has started.\n" {
 		t.Errorf("deploy-start mail = %+v", mailer.sent[0])
 	}
 }
 
 func TestNotifyDeploySendsOnlyToRecipientsWhoWantIt(t *testing.T) {
 	st := newFakeStore()
-	sendAllNotifications(st)
 	st.recipients["tea-a"] = []store.NotifyRecipient{
-		{Subject: "alice", DeploySucceeded: true, DeployFailed: true},
-		{Subject: "bob", DeployStarted: true, DeploySucceeded: false, DeployFailed: true}, // opted out of success mail
-		{Subject: "carol", DeploySucceeded: true, DeployFailed: true},
+		{Subject: "alice", DeployFailed: true},
+		{Subject: "bob", DeployStarted: true, DeployFailed: false}, // opted out of failure mail
+		{Subject: "carol", DeployFailed: true},
 	}
 	mailer := &fakeMailer{}
 	identities := fakeIdentities{"alice": "alice@example.com", "bob": "bob@example.com"} // carol has no known email
 	svc := newTestService(st, nil, mailer, identities)
 
-	svc.NotifyDeploy(context.Background(), store.DeployNotification{TenantID: "tea-a", AppName: "web", Status: store.DeployLive, NotifyOnFail: "default"})
+	svc.NotifyDeploy(context.Background(), store.DeployNotification{TenantID: "tea-a", AppName: "web", Status: store.DeployBuildFailed, NotifyOnFail: "default"})
 
 	if len(mailer.sent) != 1 || mailer.sent[0].to != "alice@example.com" {
 		t.Fatalf("sent = %+v, want exactly one mail to alice (bob opted out, carol has no email)", mailer.sent)
+	}
+}
+
+// TestGetSettingsForcesLegacyDeploySucceededFalse pins w6/238: even a legacy
+// stored row with deploy_succeeded=true reads back deploySucceeded=false.
+func TestGetSettingsForcesLegacyDeploySucceededFalse(t *testing.T) {
+	st := newFakeStore()
+	st.rows[[2]string{"tea-a", "alice"}] = store.NotificationSettings{
+		TenantID: "tea-a", Subject: "alice", DeployStarted: true, DeploySucceeded: true, DeployFailed: true,
+	}
+	svc := newTestService(st, fakeWorkspace{"alice": "tea-a"}, nil, nil)
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice"})
+
+	got, err := svc.GetSettings(ctx, "tea-a")
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	want := SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: true}
+	if got != want {
+		t.Fatalf("GetSettings = %+v, want %+v", got, want)
 	}
 }
 
@@ -574,25 +593,24 @@ func TestNotifyDeployFailedHonorsNotifyOnFailOverride(t *testing.T) {
 	}
 }
 
-// TestNotifyDeploySucceededIgnoresNotifyOnFail (w4/m21) pins the DoD's scope
-// claim: notifyOnFail governs FAILURE notifications only. Even the strongest
-// override value ("ignore") must not suppress a success email — it keeps
-// following each member's own deploySucceeded preference, unmodified.
-func TestNotifyDeploySucceededIgnoresNotifyOnFail(t *testing.T) {
+// TestNotifyDeployLiveSendsNoEmail (w6/238) pins that a live deploy never
+// sends email even when the workspace and service send all notifications and
+// a legacy recipient row still has DeploySucceeded=true.
+func TestNotifyDeployLiveSendsNoEmail(t *testing.T) {
 	st := newFakeStore()
 	sendAllNotifications(st)
 	st.recipients["tea-a"] = []store.NotifyRecipient{
-		{Subject: "alice", DeploySucceeded: true, DeployFailed: true},
+		{Subject: "alice", DeployStarted: true, DeploySucceeded: true, DeployFailed: true},
 	}
 	mailer := &fakeMailer{}
 	svc := newTestService(st, nil, mailer, fakeIdentities{"alice": "alice@example.com"})
 
 	svc.NotifyDeploy(context.Background(), store.DeployNotification{
-		TenantID: "tea-a", AppName: "web", Status: store.DeployLive, NotifyOnFail: "ignore",
+		TenantID: "tea-a", AppName: "web", Status: store.DeployLive, NotificationsToSend: "all", NotifyOnFail: "notify",
 	})
 
-	if len(mailer.sent) != 1 || mailer.sent[0].to != "alice@example.com" {
-		t.Fatalf("sent = %+v, want alice still notified on success despite notifyOnFail=ignore", mailer.sent)
+	if len(mailer.sent) != 0 {
+		t.Fatalf("sent = %+v, want no email on live deploy", mailer.sent)
 	}
 }
 
@@ -712,13 +730,9 @@ func TestDeployEmailContent(t *testing.T) {
 		}
 	})
 
-	t.Run("succeeded and started frame their own outcome — exact text parity", func(t *testing.T) {
-		_, ok := deployEmail("web", deployMailSucceeded, deployDetails{}, "")
-		if got, want := ok.Text(), "A new deploy of \"web\" is live. Your latest changes are now serving.\n"; got != want {
-			t.Errorf("succeeded text = %q, want %q", got, want)
-		}
+	t.Run("started frames its own outcome — exact text parity", func(t *testing.T) {
 		_, started := deployEmail("web", deployMailStarted, deployDetails{}, "")
-		if got, want := started.Text(), "A deploy of \"web\" has started. We'll email you when it finishes.\n"; got != want {
+		if got, want := started.Text(), "A deploy of \"web\" has started.\n"; got != want {
 			t.Errorf("started text = %q, want %q", got, want)
 		}
 	})

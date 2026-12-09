@@ -30,11 +30,12 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// TestUpdateSettingsThreeSurfaceParity pins deployStarted as a real writable
-// field on REST, GraphQL, and MCP. Each adapter drives the same service method
-// and returns the identical three-field settings view.
+// TestUpdateSettingsThreeSurfaceParity pins deployStarted and deployFailed as
+// writable fields on REST, GraphQL, and MCP, with deploySucceeded optional and
+// always false (w6/238). Each adapter drives the same service method and
+// returns the identical three-field settings view.
 func TestUpdateSettingsThreeSurfaceParity(t *testing.T) {
-	want := SettingsView{DeployStarted: false, DeploySucceeded: true, DeployFailed: false}
+	want := SettingsView{DeployStarted: true, DeploySucceeded: false, DeployFailed: false}
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice"})
 
 	newService := func() *Service {
@@ -45,7 +46,7 @@ func TestUpdateSettingsThreeSurfaceParity(t *testing.T) {
 	restSvc := newService()
 	mux := http.NewServeMux()
 	restSvc.RegisterREST(mux)
-	req := httptest.NewRequest(http.MethodPatch, "/v1/notification-settings", strings.NewReader(`{"deployStarted":false,"deploySucceeded":true,"deployFailed":false}`)).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodPatch, "/v1/notification-settings", strings.NewReader(`{"deployStarted":true,"deploySucceeded":false,"deployFailed":false}`)).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -56,7 +57,7 @@ func TestUpdateSettingsThreeSurfaceParity(t *testing.T) {
 		t.Fatalf("REST decode: %v", err)
 	}
 
-	// GraphQL.
+	// GraphQL (deploySucceeded omitted).
 	gqlSvc := newService()
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
 		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: gqlSvc.GraphQLQuery()}),
@@ -67,7 +68,7 @@ func TestUpdateSettingsThreeSurfaceParity(t *testing.T) {
 	}
 	result := graphql.Do(graphql.Params{
 		Schema:        schema,
-		RequestString: `mutation { updateNotificationSettings(deployStarted: false, deploySucceeded: true, deployFailed: false) { deployStarted deploySucceeded deployFailed } }`,
+		RequestString: `mutation { updateNotificationSettings(deployStarted: true, deployFailed: false) { deployStarted deploySucceeded deployFailed } }`,
 		Context:       ctx,
 	})
 	if len(result.Errors) > 0 {
@@ -81,7 +82,7 @@ func TestUpdateSettingsThreeSurfaceParity(t *testing.T) {
 		t.Fatalf("GraphQL decode: %v", err)
 	}
 
-	// MCP.
+	// MCP (deploySucceeded omitted).
 	mcpSvc := newService()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
 	mcpSvc.RegisterMCP(srv)
@@ -97,7 +98,7 @@ func TestUpdateSettingsThreeSurfaceParity(t *testing.T) {
 	mcpResult, err := cs.CallTool(ctx, &mcp.CallToolParams{
 		Name: "update_notification_settings",
 		Arguments: map[string]any{
-			"deployStarted": false, "deploySucceeded": true, "deployFailed": false,
+			"deployStarted": true, "deployFailed": false,
 		},
 	})
 	if err != nil || mcpResult.IsError {
@@ -111,6 +112,77 @@ func TestUpdateSettingsThreeSurfaceParity(t *testing.T) {
 
 	if rest != want || gql.Settings != want || mcpSettings != want {
 		t.Fatalf("settings drift: REST=%+v GraphQL=%+v MCP=%+v want=%+v", rest, gql.Settings, mcpSettings, want)
+	}
+}
+
+// TestDeploySucceededTrueRefusedAcrossSurfaces pins w6/238: enabling
+// deploySucceeded is refused by name on REST, GraphQL, and MCP without
+// mutating stored preferences.
+func TestDeploySucceededTrueRefusedAcrossSurfaces(t *testing.T) {
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "alice"})
+
+	// REST.
+	restStore := newFakeStore()
+	restSvc := newTestService(restStore, fakeWorkspace{"alice": "tea-a"}, nil, nil)
+	mux := http.NewServeMux()
+	restSvc.RegisterREST(mux)
+	req := httptest.NewRequest(http.MethodPatch, "/v1/notification-settings", strings.NewReader(`{"deployStarted":true,"deploySucceeded":true}`)).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "NOTIFICATION_DEPLOY_SUCCEEDED_UNSUPPORTED") || !strings.Contains(rec.Body.String(), `"deploySucceeded"`) {
+		t.Fatalf("REST status=%d body=%s, want 400 NOTIFICATION_DEPLOY_SUCCEEDED_UNSUPPORTED naming deploySucceeded", rec.Code, rec.Body)
+	}
+	if len(restStore.rows) != 0 {
+		t.Fatalf("REST refusal mutated store: %+v", restStore.rows)
+	}
+
+	// GraphQL.
+	gqlStore := newFakeStore()
+	gqlSvc := newTestService(gqlStore, fakeWorkspace{"alice": "tea-a"}, nil, nil)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: gqlSvc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: gqlSvc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatalf("GraphQL schema: %v", err)
+	}
+	result := graphql.Do(graphql.Params{
+		Schema:        schema,
+		RequestString: `mutation { updateNotificationSettings(deployStarted: true, deploySucceeded: true, deployFailed: true) { deployStarted deploySucceeded deployFailed } }`,
+		Context:       ctx,
+	})
+	if len(result.Errors) == 0 || !strings.Contains(result.Errors[0].Message, "deploySucceeded") {
+		t.Fatalf("GraphQL errors = %+v, want refusal naming deploySucceeded", result.Errors)
+	}
+	if len(gqlStore.rows) != 0 {
+		t.Fatalf("GraphQL refusal mutated store: %+v", gqlStore.rows)
+	}
+
+	// MCP.
+	mcpStore := newFakeStore()
+	mcpSvc := newTestService(mcpStore, fakeWorkspace{"alice": "tea-a"}, nil, nil)
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	mcpSvc.RegisterMCP(srv)
+	serverT, clientT := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+		t.Fatalf("MCP server connect: %v", err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil).Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatalf("MCP client connect: %v", err)
+	}
+	defer cs.Close()
+	mcpResult, err := cs.CallTool(ctx, &mcp.CallToolParams{
+		Name: "update_notification_settings",
+		Arguments: map[string]any{
+			"deployStarted": true, "deploySucceeded": true, "deployFailed": true,
+		},
+	})
+	if err == nil && (mcpResult == nil || !mcpResult.IsError) {
+		t.Fatalf("MCP expected error for deploySucceeded:true, got %+v", mcpResult)
+	}
+	if len(mcpStore.rows) != 0 {
+		t.Fatalf("MCP refusal mutated store: %+v", mcpStore.rows)
 	}
 }
 
@@ -139,6 +211,8 @@ func TestRESTPatchNotificationSettingsIsPartial(t *testing.T) {
 		{`{}`, 200, defaultSettings},
 		{`{"deployStarted":true}`, 200, SettingsView{DeployStarted: true, DeployFailed: true}},
 		{`{"deployFailed":false}`, 200, SettingsView{DeployStarted: true}},
+		{`{"deploySucceeded":false}`, 200, SettingsView{DeployStarted: true}},
+		{`{"deploySucceeded":true}`, 400, SettingsView{}},
 		{`{"notificationsToSend":"bogus"}`, 400, SettingsView{}},
 		{`{"deployFailed":"yes"}`, 400, SettingsView{}},
 		{`{}`, 200, SettingsView{DeployStarted: true}},

@@ -26,14 +26,14 @@ func TestServiceNotificationPolicyDecisionTable(t *testing.T) {
 	kinds := []struct {
 		name string
 		kind deployMailKind
-	}{{"started", deployMailStarted}, {"succeeded", deployMailSucceeded}, {"failed", deployMailFailed}}
+	}{{"started", deployMailStarted}, {"failed", deployMailFailed}}
 	cases := []struct {
 		policy string
 		want   map[deployMailKind]bool
 	}{
 		{"default", map[deployMailKind]bool{deployMailFailed: true}},
 		{"failure", map[deployMailKind]bool{deployMailFailed: true}},
-		{"all", map[deployMailKind]bool{deployMailStarted: true, deployMailSucceeded: true, deployMailFailed: true}},
+		{"all", map[deployMailKind]bool{deployMailStarted: true, deployMailFailed: true}},
 		{"none", map[deployMailKind]bool{}},
 	}
 	for _, tc := range cases {
@@ -48,6 +48,47 @@ func TestServiceNotificationPolicyDecisionTable(t *testing.T) {
 					t.Fatalf("sent=%v, want %v", got, tc.want[event.kind])
 				}
 			})
+		}
+	}
+}
+
+// TestLiveDeployNeverSendsEmailAtAnyLevel pins w6/238 (Render parity):
+// "A deploy successfully goes live" is Slack-only on Render and never emailed,
+// regardless of workspace level, per-service override, legacy notifyOnFail, or
+// a legacy deploy_succeeded=true row in storage.
+func TestLiveDeployNeverSendsEmailAtAnyLevel(t *testing.T) {
+	wsLevels := []string{"none", "failure", "all"}
+	svcLevels := []string{"", "default", "none", "failure", "all"}
+	notifyOnFails := []string{"", "default", "ignore", "notify"}
+	for _, wsLevel := range wsLevels {
+		for _, svcLevel := range svcLevels {
+			for _, nof := range notifyOnFails {
+				t.Run(wsLevel+"/"+svcLevel+"/"+nof, func(t *testing.T) {
+					st := newFakeStore()
+					st.owners = map[string]store.NotificationOwnerPolicy{
+						"tea-a": {EmailEnabled: true, NotificationsToSend: wsLevel},
+					}
+					st.recipients["tea-a"] = []store.NotifyRecipient{
+						{Subject: "alice", DeployStarted: true, DeploySucceeded: true, DeployFailed: true},
+						{Subject: "bob", DeployFailed: true},
+					}
+					mailer := &fakeMailer{}
+					svc := newTestService(st, nil, mailer, fakeIdentities{
+						"alice": "alice@example.com",
+						"bob":   "bob@example.com",
+					})
+					svc.NotifyDeploy(context.Background(), store.DeployNotification{
+						TenantID:            "tea-a",
+						AppName:             "web",
+						Status:              store.DeployLive,
+						NotificationsToSend: svcLevel,
+						NotifyOnFail:        nof,
+					})
+					if len(mailer.sent) != 0 {
+						t.Fatalf("live deploy sent %+v, want no email", mailer.sent)
+					}
+				})
+			}
 		}
 	}
 }
