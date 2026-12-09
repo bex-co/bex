@@ -1624,7 +1624,10 @@ func view(r store.ServiceEventRow, service string) Event {
 			}
 		}
 		if ev.Type == TypeJobRunEnded {
-			ev.Details.JobID, _ = store.JobIDFromRunEndedKey(r.Key)
+			// Feed keys carry the "fact:" prefix the SQL composition adds;
+			// JobIDFromRunEndedKey reads the source key the jobs service
+			// recorded, so trim the prefix first.
+			ev.Details.JobID, _ = store.JobIDFromRunEndedKey(strings.TrimPrefix(r.Key, "fact:"))
 		}
 		ev.Details.ExitCode = r.FactExitCode
 		ev.Details.LeaderID = r.LeaderID
