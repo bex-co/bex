@@ -2285,6 +2285,12 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Toast when a custom-domain add is rejected because the host is registered on another service (409)",
   },
+  "services.domainAddConflictHolder": {
+    message:
+      "이 도메인은 이미 {service} 서비스에서 사용 중입니다. 해당 서비스에서 삭제한 후 다시 시도하세요.",
+    description:
+      "Inline error in the Add Custom Domain dialog when another service in the workspace already holds the domain (Render's sentence); {service} is that service's name, linked to its page",
+  },
   "services.domainAddReserved": {
     message: "플랫폼 예약 호스트 이름입니다: {name}",
     description:

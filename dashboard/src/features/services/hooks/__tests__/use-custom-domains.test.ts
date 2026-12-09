@@ -1,6 +1,19 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { act, renderHook } from "@testing-library/react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
-import { classifyAddError } from "@/features/services/hooks/use-custom-domains";
+
+const addCustomDomain = vi.fn();
+vi.mock("@apollo/client/react", () => ({
+  useMutation: (doc: { definitions?: Array<{ name?: { value?: string } }> }) =>
+    doc.definitions?.[0]?.name?.value === "AddCustomDomain"
+      ? [addCustomDomain]
+      : [vi.fn()],
+}));
+
+import {
+  classifyAddError,
+  useCustomDomainMutations,
+} from "@/features/services/hooks/use-custom-domains";
 import { codedGraphQLError, uncodedGraphQLError } from "@/test/mocks/apollo";
 
 describe("classifyAddError", () => {
@@ -26,6 +39,40 @@ describe("classifyAddError", () => {
         ),
       ),
     ).toEqual({ key: "services.domainAddReserved" });
+  });
+
+  // w2/099: bex-api names a holder in the caller's own workspace under
+  // extensions.domainConflict, which the dialog links as Render's does.
+  it("returns the holder bex-api names for a domain another service holds", () => {
+    const conflict = (domainConflict: unknown) =>
+      classifyAddError(
+        codedGraphQLError(
+          "domain_name_conflict",
+          { domainConflict },
+          "this domain already exists on another site",
+        ),
+      );
+    expect(
+      conflict({
+        serviceId: "srv-holder",
+        serviceName: "Holder Site",
+        userFacingTypeSlug: "web",
+      }),
+    ).toEqual({
+      holder: { serviceId: "srv-holder", serviceName: "Holder Site" },
+    });
+    // A holder it cannot link keeps today's line.
+    for (const unusable of [
+      null,
+      "srv-holder",
+      { serviceId: "srv-holder" },
+      { serviceId: "", serviceName: "Holder Site" },
+      { serviceId: "srv-holder", serviceName: 7 },
+    ]) {
+      expect(conflict(unusable)).toEqual({
+        key: "services.domainAddConflict",
+      });
+    }
   });
 
   // w4/558: a service's own <slug>.onbex.co can never be its custom domain.
@@ -89,5 +136,46 @@ describe("classifyAddError", () => {
   // w5/164: the browser's "Failed to fetch" is not a reason to show.
   it("returns nothing for a transport failure, so the dialog shows its own copy", () => {
     expect(classifyAddError(new TypeError("Failed to fetch"))).toEqual({});
+  });
+});
+
+// w2/099: a refused add leaves the dialog Render's holder to link, or today's
+// line when bex-api names none (a holder in another workspace).
+describe("useCustomDomainMutations addError", () => {
+  async function refusedAdd(domainConflict?: Record<string, string>) {
+    addCustomDomain
+      .mockReset()
+      .mockRejectedValue(
+        codedGraphQLError(
+          "domain_name_conflict",
+          domainConflict ? { domainConflict } : {},
+          "this domain already exists on another site",
+        ),
+      );
+    const { result } = renderHook(() =>
+      useCustomDomainMutations("srv-web", vi.fn().mockResolvedValue([])),
+    );
+    await act(async () => {
+      expect(await result.current.addDomain("shop.example.com")).toBeNull();
+    });
+    return result.current.addError;
+  }
+
+  it("names the holder in the caller's workspace", async () => {
+    expect(
+      await refusedAdd({
+        serviceId: "srv-holder",
+        serviceName: "Holder Site",
+        userFacingTypeSlug: "web",
+      }),
+    ).toEqual({
+      holder: { serviceId: "srv-holder", serviceName: "Holder Site" },
+    });
+  });
+
+  it("keeps today's line when no holder is named", async () => {
+    expect(await refusedAdd()).toEqual({
+      message: "shop.example.com is already in use by another service",
+    });
   });
 });

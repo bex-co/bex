@@ -2328,6 +2328,12 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Toast when a custom-domain add is rejected because the host is registered on another service (409)",
   },
+  "services.domainAddConflictHolder": {
+    message:
+      "Этот домен уже используется сервисом {service}. Удалите его из этого сервиса и попробуйте ещё раз.",
+    description:
+      "Inline error in the Add Custom Domain dialog when another service in the workspace already holds the domain (Render's sentence); {service} is that service's name, linked to its page",
+  },
   "services.domainAddReserved": {
     message: "{name} — зарезервированное имя хоста платформы",
     description:

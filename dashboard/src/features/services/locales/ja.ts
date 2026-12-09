@@ -2296,6 +2296,12 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Toast when a custom-domain add is rejected because the host is registered on another service (409)",
   },
+  "services.domainAddConflictHolder": {
+    message:
+      "このドメインはすでに {service} で使用されています。そのサービスから削除して、もう一度お試しください。",
+    description:
+      "Inline error in the Add Custom Domain dialog when another service in the workspace already holds the domain (Render's sentence); {service} is that service's name, linked to its page",
+  },
   "services.domainAddReserved": {
     message: "{name} はプラットフォームの予約済みホスト名です",
     description:

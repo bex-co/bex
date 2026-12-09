@@ -10,6 +10,8 @@ import {
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { CustomDomainView } from "@/features/services/types";
+import type { AddDomainError } from "@/features/services/hooks/use-custom-domains";
+import { PlainLink } from "@/test/mocks/router-link";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
 
@@ -21,7 +23,13 @@ const mockAddDomain = vi.fn();
 const mockDeleteDomain = vi.fn();
 const mockVerifyDomain = vi.fn();
 const mockClearAddError = vi.fn();
-let mockAddError: string | null = null;
+let mockAddError: AddDomainError | null = null;
+
+// The section renders on its own, with no router around it.
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  Link: PlainLink,
+}));
 
 vi.mock(
   "@/features/services/hooks/use-custom-domains",
@@ -230,7 +238,7 @@ describe("CustomDomainsSection", () => {
   it("shows the server's rejection reason inline in the add dialog", async () => {
     // The server refused the add (e.g. a wildcard). The dialog stays open and
     // shows *why* persistently — not just a transient toast that vanishes.
-    mockAddError = "Wildcard hostnames are not allowed";
+    mockAddError = { message: "Wildcard hostnames are not allowed" };
     mockUseCustomDomains.mockReturnValue(domainsResult([]));
     const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);
@@ -243,8 +251,45 @@ describe("CustomDomainsSection", () => {
     expect(within(dialog).getByLabelText("Name")).toBeInTheDocument();
   });
 
+  // w2/099: Render's sentence, the holder linked to its page.
+  it("links the service in the workspace that already holds the domain", async () => {
+    mockAddError = {
+      holder: { serviceId: "srv-holder", serviceName: "Holder Site" },
+    };
+    mockUseCustomDomains.mockReturnValue(domainsResult([]));
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const dialog = await screen.findByRole("dialog");
+    const alert = within(dialog).getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "This domain is already in use on Holder Site. Please delete it from that service and try again.",
+    );
+    expect(
+      within(alert).getByRole("link", { name: "Holder Site" }),
+    ).toHaveAttribute("href", "/services/srv-holder");
+  });
+
+  // A holder in another workspace is never named: today's line, no link.
+  it("keeps the unlinked line when bex-api names no holder", async () => {
+    mockAddError = {
+      message: "shop.example.com is already in use by another service",
+    };
+    mockUseCustomDomains.mockReturnValue(domainsResult([]));
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const alert = within(await screen.findByRole("dialog")).getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "shop.example.com is already in use by another service",
+    );
+    expect(within(alert).queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("clears the server error when the domain input changes", async () => {
-    mockAddError = "Wildcard hostnames are not allowed";
+    mockAddError = { message: "Wildcard hostnames are not allowed" };
     mockUseCustomDomains.mockReturnValue(domainsResult([]));
     const user = userEvent.setup();
     render(<CustomDomainsSection serviceId="web" />);

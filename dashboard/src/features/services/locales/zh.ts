@@ -2242,6 +2242,11 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Toast when a custom-domain add is rejected because the host is registered on another service (409)",
   },
+  "services.domainAddConflictHolder": {
+    message: "此域名已在 {service} 上使用。请先从该服务中删除它，然后重试。",
+    description:
+      "Inline error in the Add Custom Domain dialog when another service in the workspace already holds the domain (Render's sentence); {service} is that service's name, linked to its page",
+  },
   "services.domainAddReserved": {
     message: "{name} 是平台保留的主机名",
     description:

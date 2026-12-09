@@ -9,6 +9,7 @@ import {
   type CustomDomainFieldsFragment,
 } from "@/graphql/definitions";
 import {
+  graphQLErrorExtensions,
   hasGraphQLErrorCode,
   isNotFoundError,
   mutationErrorMessage,
@@ -82,24 +83,55 @@ function mapRaw(raw: RawDomain): CustomDomainView | null {
     : null;
 }
 
+/** The service in the caller's own workspace that already holds a domain. */
+export interface DomainHolder {
+  serviceId: string;
+  serviceName: string;
+}
+
+/** Why the last add was refused: the service holding the domain, which the
+ *  dialog links as Render's does, or a line to show as is. */
+export type AddDomainError = { holder: DomainHolder } | { message: string };
+
+// domainHolder reads the holder bex-api names under a refused add's
+// extensions.domainConflict {serviceId, serviceName, userFacingTypeSlug}
+// (w2/095), which Render's Add Custom Domain dialog links; null when the
+// refusal names none, as for a holder in another workspace.
+function domainHolder(conflict: unknown): DomainHolder | null {
+  if (!conflict || typeof conflict !== "object") return null;
+  const { serviceId, serviceName } = conflict as Record<string, unknown>;
+  return typeof serviceId === "string" &&
+    serviceId !== "" &&
+    typeof serviceName === "string" &&
+    serviceName !== ""
+    ? { serviceId, serviceName }
+    : null;
+}
+
 // classifyAddError turns a failed add into what to show the user, so the dialog
-// tells them *why* the add was refused rather than a generic failure. The two
-// refusals with their own localized line are keyed on bex-api's codes (w5/m118),
-// never its English: a host another service serves (409 CUSTOM_DOMAIN_IN_USE,
-// Render's "already exists on another site", whose errorCode is Render's
-// domain_name_conflict, w2/095) and a reserved platform host (400
-// CUSTOM_DOMAIN_RESERVED), and the service's own platform subdomain (400
-// CUSTOM_DOMAIN_OWN_PLATFORM_HOST, w4/558). Every other refusal falls through to the server's own
+// tells them *why* the add was refused rather than a generic failure. A host
+// another service serves (409 CUSTOM_DOMAIN_IN_USE, Render's "already exists
+// on another site", whose errorCode is Render's domain_name_conflict, w2/095)
+// returns its `holder` when bex-api names one, which the dialog links as
+// Render's does (w2/099). The refusals with their own localized line are keyed
+// on bex-api's codes (w5/m118), never its English: that host with no holder
+// named, a reserved platform host (400 CUSTOM_DOMAIN_RESERVED), and the
+// service's own platform subdomain (400 CUSTOM_DOMAIN_OWN_PLATFORM_HOST,
+// w4/558). Every other refusal falls through to the server's own
 // reason (shared `refusalReason`), e.g. "wildcard hostnames are not allowed",
 // so a rejection the UI doesn't special-case is still explained instead of
 // collapsing to "Couldn't add {name}". `key` resolves through t(), `detail` is
 // the server's own text. Exported for unit testing the classification.
 export function classifyAddError(error: unknown): {
+  holder?: DomainHolder;
   key?: string;
   detail?: string;
 } {
-  if (hasGraphQLErrorCode(error, "domain_name_conflict"))
-    return { key: "services.domainAddConflict" };
+  const conflict = graphQLErrorExtensions(error, "domain_name_conflict");
+  if (conflict) {
+    const holder = domainHolder(conflict["domainConflict"]);
+    return holder ? { holder } : { key: "services.domainAddConflict" };
+  }
   if (hasGraphQLErrorCode(error, "CUSTOM_DOMAIN_RESERVED"))
     return { key: "services.domainAddReserved" };
   if (hasGraphQLErrorCode(error, "CUSTOM_DOMAIN_OWN_PLATFORM_HOST"))
@@ -160,7 +192,7 @@ export interface UseCustomDomainMutationsResult {
    *  add dialog (a transient toast alone vanishes before the user reads it and
    *  leaves the dialog looking like nothing happened). Null when the last add
    *  succeeded or none has run. */
-  addError: string | null;
+  addError: AddDomainError | null;
   /** Clear `addError` (on input change and when the dialog closes). */
   clearAddError: () => void;
   /** Remove a custom domain; resolves true on success. */
@@ -186,7 +218,7 @@ export function useCustomDomainMutations(
   const [deleteCustomDomain] = useMutation(DeleteCustomDomainDocument);
   const [verifyCustomDomain] = useMutation(VerifyCustomDomainDocument);
   const [busy, setBusy] = useState(false);
-  const [addError, setAddError] = useState<string | null>(null);
+  const [addError, setAddError] = useState<AddDomainError | null>(null);
   const clearAddError = useCallback(() => setAddError(null), []);
 
   const addDomain = useCallback(
@@ -219,11 +251,15 @@ export function useCustomDomainMutations(
       } catch (e) {
         // Show the reason inline in the still-open dialog (persistent) rather
         // than only a transient toast that vanishes before it's read.
-        const { key, detail } = classifyAddError(e);
+        const { holder, key, detail } = classifyAddError(e);
         setAddError(
-          key
-            ? t(key, { name })
-            : (detail ?? t("services.domainAddError", { name })),
+          holder
+            ? { holder }
+            : {
+                message: key
+                  ? t(key, { name })
+                  : (detail ?? t("services.domainAddError", { name })),
+              },
         );
         return null;
       } finally {

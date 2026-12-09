@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
 import {
   Plus,
   Globe,
@@ -52,13 +53,16 @@ import { CopyButton } from "@/common/components/copy-button";
 import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { PanelCenteredState } from "@/common/components/panel-states";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { SLOT } from "@/common/lib/translation-slot";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import {
   useCustomDomains,
   useCustomDomainMutations,
+  type AddDomainError,
   type AddedDomain,
+  type DomainHolder,
 } from "@/features/services/hooks/use-custom-domains";
 import { PlatformSubdomainRow } from "@/features/services/components/platform-subdomain-section";
 import {
@@ -683,7 +687,7 @@ function AddDomainButton({
   addDomain: (name: string) => Promise<AddedDomain | null>;
   /** The server's reason the last add failed, shown inline (persistent) so the
    *  user learns *why* while the dialog stays open — null when none. */
-  addError: string | null;
+  addError: AddDomainError | null;
   clearAddError: () => void;
   disabled: boolean;
 }) {
@@ -809,7 +813,11 @@ function AddDomainButton({
                   role="alert"
                   className="text-destructive text-xs"
                 >
-                  {addError}
+                  {"holder" in addError ? (
+                    <DomainHeldBy holder={addError.holder} />
+                  ) : (
+                    addError.message
+                  )}
                 </p>
               ) : null}
             </div>
@@ -828,6 +836,29 @@ function AddDomainButton({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Render's line for a domain another service in the workspace holds: "This
+ *  domain is already in use on <service>. Please delete it from that service
+ *  and try again.", the service linked to its page (w2/099). */
+function DomainHeldBy({ holder }: { holder: DomainHolder }) {
+  const { t } = useTranslations();
+  const [before, after = ""] = t("services.domainAddConflictHolder", {
+    service: SLOT,
+  }).split(SLOT);
+  return (
+    <>
+      {before}
+      <Link
+        to="/services/$serviceId"
+        params={{ serviceId: holder.serviceId }}
+        className="font-medium underline underline-offset-2"
+      >
+        {holder.serviceName}
+      </Link>
+      {after}
+    </>
   );
 }
 

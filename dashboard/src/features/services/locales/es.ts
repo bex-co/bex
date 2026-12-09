@@ -2325,6 +2325,12 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Toast when a custom-domain add is rejected because the host is registered on another service (409)",
   },
+  "services.domainAddConflictHolder": {
+    message:
+      "Este dominio ya está en uso en {service}. Elimínalo de ese servicio e inténtalo de nuevo.",
+    description:
+      "Inline error in the Add Custom Domain dialog when another service in the workspace already holds the domain (Render's sentence); {service} is that service's name, linked to its page",
+  },
   "services.domainAddReserved": {
     message: "{name} es un nombre de host reservado de la plataforma",
     description:
