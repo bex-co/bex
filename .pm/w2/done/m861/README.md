@@ -1,6 +1,6 @@
 # w2 · m861 — Deploy a specific commit picks from the branch's recent commits, as on Render
 
-**Worker:** worker2 **Goal:** a service's Manual Deploy → **Deploy a specific commit** lists the linked branch's recent commits and finds an older one by SHA or commit URL, as Render's picker does, instead of taking a typed SHA alone. **Status:** blocked (t001–t004 and t006–t008 done; t005 waits for production to carry `515b7e696e`, then t009)
+**Worker:** worker2 **Goal:** a service's Manual Deploy → **Deploy a specific commit** lists the linked branch's recent commits and finds an older one by SHA or commit URL, as Render's picker does, instead of taking a typed SHA alone. **Status:** done
 
 ## Tasks (in order)
 
@@ -10,11 +10,11 @@
 | [t002](done/t002.md) | Look a commit up by short SHA, full SHA or commit URL — **DONE** | 40m | t001 |
 | [t003](done/t003.md) | GraphQL serves Render's `queryServerRepoCommits` and `queryServerRepoCommit` reads — **DONE** | 45m | t001, t002 |
 | [t004](done/t004.md) | The Deploy a specific commit dialog becomes Render's commit picker — **DONE** | 1h15m | t003 |
-| [t005](t005.md) | Ledger rows and a walk on dev-2 and production | 40m | t004 |
+| [t005](done/t005.md) | Ledger rows and a walk on dev-2 and production — **DONE** | 40m | t004 |
 | [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
 | [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
 | [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006, t007 |
-| [t009](t009.md) | Closeout | 15m | t008 |
+| [t009](done/t009.md) | Closeout — **DONE** | 15m | t008 |
 
 ## Definition of done
 
@@ -31,7 +31,7 @@
   - Render's docs ([deploys § Deploying a specific commit](https://render.com/docs/deploys#deploying-a-specific-commit), read 2026-12-07): "select a commit from the list. You can also paste a commit SHA into the text field."
   - Render's dashboard bundle (entry `index-oEQgs4-r.js`, read 2026-12-07 by w1/257 with no sign-in): one picker serves a service's Deploy a specific commit and a Build Source's Build a specific commit. It lists the branch's latest 10 commits, filters them as you type and looks up a SHA or commit URL that is not among them.
   - bex: the dialog is a SHA field alone (`dashboard/src/features/services/components/manual-deploy-button.tsx`). bex-api has no commit list (`lego/backend/internal/github/`), though `BranchCheckHistory` (`feedback.go`) already pages `/commits?sha=<branch>` and `commitSource.ResolveCommit` (`service.go`) resolves a ref.
-  - Absorbs the service half of [w1/273](../../../w1/done/273.md). Its Build Source half is [w2/m862](../../done/m862/README.md).
+  - Absorbs the service half of [w1/273](../../../w1/done/273.md). Its Build Source half is [w2/m862](../m862/README.md).
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); [ADR018 § Deploys](../../../../docs/ADR018/deploys.md), Trigger a deploy row.
 - **Expected outcome:** an owner rolls a service to an earlier commit from the dashboard without copying its SHA from GitHub, as on Render.
 - **Why now:** w2/m862 builds on t001's list and t002's lookup. Every open w2 item before this filing was BLOCKED, so w2 has the capacity, and w1 has 20 queued notes ahead of w1/273.
@@ -50,4 +50,11 @@
 - **Unlistable host, dev-2:** a web service on `gitlab.com/render-examples/flask-hello-world` answered `repoCommits` with `REPO_COMMITS_UNLISTABLE` (the dashboard keeps the typed-SHA field) and `repoCommit(ref: "d832d0d")` its full SHA, message and GitLab commit URL; the service was deleted afterwards.
 - **Shipped** in `515b7e696e` (2026-12-08).
 - **Left (parked 2026-12-08):** t005's production walk once production carries `515b7e696e`: on a disposable `bex-canary` service, deploy a commit chosen from the list, record the pin and the deploy id here, delete the service, then t009.
-
+- **Unblocked 2026-12-09** (`/loopx w2`, verified evidence): production's pin `6836912b0336` (`a8d9e9aa3f`, `chore(deploy): pin platform images to 6836912b0336`, the newest pin on `origin/main`) carries `515b7e696e` (`git merge-base --is-ancestor 515b7e696e 6836912b0336` succeeds), so the gate cleared by itself. Next: t005's walk on a disposable `bex-canary` service (deploy a commit chosen from the list, record the pin and deploy id, delete the service), then t009.
+- **t005, production** (2026-12-09): production pin `6836912b0336` (`a8d9e9aa3f`); `bex-api` 2/2 and `bex-controller-manager` ran its `bex-operator@sha256:e632414fbf1e…` and the dashboard its `bex-dashboard@sha256:3f8338d059b0…`. In `bex-canary` (`tea-daif693dqjvc73e7as3g`), web service `qa-20261209-m861-4fe918` (`srv-dcciueetmb5s73e8lra0`, disposable) on the public Git URL `https://github.com/render-examples/express-hello-world` (`bex-canary` has no GitHub connection) went live on `039c347` (`dep-dcciueetmb5s73e8lrag`).
+  - At 1440 px, Manual Deploy → **Deploy a specific commit** showed Render's Auto-Deploy warning and listed the branch's 10 latest commits, `039c347` to `566a40b`, in the order GitHub's `/commits?sha=main` gives. Typing `express` narrowed them to 2. **`aa44953` was chosen from the list**, and Deploy commit opened `dep-dccj0h6tmb5s73e8lrig`, which checked out `aa449532ec7bab4a8eb539b2eaea34e6ba2f4217` and went live in 2m 48s. Auto-Deploy read Off afterwards, and the dialog opened again without the warning.
+  - At 390 px: `9cc6e22` (the 12th commit) was found by short SHA, and `5a8be63`'s commit URL found that commit. A `/pulls` link read "That link isn't a commit. Paste a commit URL.", `purple elephant` read "No recent commit on `main` matches “purple elephant”. Search a SHA to find an older commit." and a single unknown word read "No commit matches …".
+  - The service was deleted ("Service not found"; its pods terminated) and the QA sessions were logged out. Screenshots `qa-m861-picker-1440.png`, `qa-m861-picker-1440-chosen.png` and `qa-m861-picker-390-sha.png` stay local in `.playwright-mcp/`.
+  - **GitHub App path** (read-only): on a web service in the `bex` workspace whose repository is private (GitHub's API answers 404 without a token, so the list can only come through the App installation), the dialog listed 10 commits and was cancelled without deploying.
+  - `bash scripts/render-dashboard-ops.sh` reports nothing for `queryServerRepoCommit` or `queryServerRepoCommits` (both `matched`). Its other findings come from Render's 2026-12-09 bundle and are outside this milestone.
+- **Closed 2026-12-09** (t009): every DoD line holds: the list, the lookups and the states on production, the typed-SHA field for an unlistable host on dev-2, `disableAutoDeploy` on Deploy commit, and the ledger rows `matched`.
