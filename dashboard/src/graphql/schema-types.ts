@@ -1984,6 +1984,7 @@ export type DeployTrigger = {
   newCommit: Maybe<Scalars['String']['output']>;
   rollback: Maybe<Scalars['Boolean']['output']>;
   rollbackTargetDeployId: Maybe<Scalars['String']['output']>;
+  updatedProperty: Maybe<Scalars['String']['output']>;
   user: Maybe<EventUser>;
   userAgent: Maybe<Scalars['String']['output']>;
   withApiKey: Maybe<Scalars['Boolean']['output']>;

@@ -274,3 +274,52 @@ func TestPGServiceEventsCarryTheDeploysAPIOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestPGServiceEventsNameTheSettingThatOpenedTheDeploy(t *testing.T) {
+	ctx := t.Context()
+	st := openLifecyclePG(t)
+	app, first := deferredRestartApp(t, st)
+	bySetting, err := st.CreateDeploy(WithDeployUpdatedProperty(ctx, "Plan"), app.ID, TriggerSettingsChange,
+		"img:1", first.Generation+1, CommitInfo{}, "kratos-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.TransitionDeploy(ctx, bySetting.ID, DeployLive, RanImage{}, "", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	byEnvironment, err := st.CreateDeploy(WithDeployUpdatedProperty(ctx, "Plan"), app.ID, TriggerConfigChange,
+		"img:2", first.Generation+2, CommitInfo{}, "kratos-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.ListServiceEvents(ctx, app.ID, app.TenantID, ServiceEventFilter{
+		Phases: []string{EventPhaseStarted, EventPhaseEnded}, Since: time.Now().Add(-time.Hour), Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		bySetting.ID + ":" + EventPhaseStarted:     "Plan",
+		bySetting.ID + ":" + EventPhaseEnded:       "",
+		byEnvironment.ID + ":" + EventPhaseStarted: "",
+	}
+	seen := map[string]bool{}
+	for _, row := range rows {
+		key := row.DeployID + ":" + row.Phase
+		expected, ok := want[key]
+		if !ok {
+			continue
+		}
+		seen[key] = true
+		byID, err := st.GetServiceEvent(ctx, app.TenantID, ids.Derive(ids.Event, row.Key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.UpdatedProperty != expected || byID.Event.UpdatedProperty != expected {
+			t.Errorf("%s property = %q listed, %q by ID, want %q", key, row.UpdatedProperty, byID.Event.UpdatedProperty, expected)
+		}
+	}
+	if len(seen) != len(want) {
+		t.Errorf("found %d expected events, want %d", len(seen), len(want))
+	}
+}

@@ -50,6 +50,7 @@ var triggerGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// Render's optional trigger fields (w4/690); null when absent.
 		"rollbackTargetDeployId": gqlutil.OptionalStrField(func(t Trigger) any { return t.RollbackTargetDeployID }),
 		"newCommit":              gqlutil.OptionalStrField(func(t Trigger) any { return t.NewCommit }),
+		"updatedProperty":        gqlutil.OptionalStrField(func(t Trigger) any { return t.UpdatedProperty }),
 		// bex extension — see Trigger.DeployHook (w4/104).
 		"deployHook": gqlutil.BoolField(func(t Trigger) any { return t.DeployHook }),
 		"withApiKey": gqlutil.BoolField(func(t Trigger) any { return t.WithAPIKey }),

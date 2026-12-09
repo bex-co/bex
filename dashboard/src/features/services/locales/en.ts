@@ -5590,15 +5590,6 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Rollback",
     description: "Deploy event trigger: rollback",
   },
-  "services.eventsTriggerFirstBuild": {
-    // Matches deploys.triggerCreate word for word (w4/106). The flag is called
-    // firstBuild because that is Render's field name, but the LABEL has to be
-    // true for every runtime: an `image`-runtime service has no build stage at
-    // all, so "First build" asserted a step that never ran. "First Deploy" is
-    // correct either way.
-    message: "First Deploy",
-    description: "Deploy event trigger: the service's first deploy",
-  },
   "services.eventsTriggerApi": {
     message: "Triggered via {client}",
     description:
@@ -5615,30 +5606,86 @@ const enServices: Record<string, TranslationEntry> = {
       "Deploy event trigger (w1/260): the viewer's own deploy with an API key or token ({client} stays literal)",
   },
   "services.eventsTriggerManual": {
-    message: "Manual deploy",
-    description: "Deploy event trigger: manual",
+    message: "Manually triggered via Dashboard",
+    description: "Cause of a manual Dashboard deployment",
+  },
+  "services.eventsTriggerManualByYou": {
+    message: "Manually triggered by you via Dashboard",
+    description: "Cause of the viewer's manual Dashboard deployment",
+  },
+  "services.eventsTriggerManualBy": {
+    message: "Manually triggered by {user} via Dashboard",
+    description: "Cause of a manual Dashboard deployment by {user}",
   },
   "services.eventsTriggerEnvUpdated": {
-    // Matches deploys.triggerConfigChange word for word (w4/100). Since w8/m135
-    // only an environment write (env var, secret file, env-group link) sets
-    // Render's envUpdated flag; a Settings save deploys as settings_change and
-    // sets no flag.
-    message: "Config Change",
-    description:
-      "Deploy event trigger: an environment change (env var, secret file, or env-group edit); a Settings save no longer sets envUpdated (w8/m135)",
+    message: "Environment updated",
+    description: "Cause of a deployment from an environment change",
+  },
+  "services.eventsTriggerEnvUpdatedByYou": {
+    message: "Environment updated by you",
+    description: "Cause of a deployment from the viewer's environment change",
+  },
+  "services.eventsTriggerEnvUpdatedBy": {
+    message: "Environment updated by {user}",
+    description: "Cause of a deployment from an environment change by {user}",
+  },
+  "services.eventsTriggerProperty": {
+    message: "{property} updated",
+    description: "The {property} setting that triggered deployment",
+  },
+  "services.eventsTriggerPropertyByYou": {
+    message: "{property} updated by you",
+    description: "The {property} the viewer changed",
+  },
+  "services.eventsTriggerPropertyBy": {
+    message: "{property} updated by {user}",
+    description: "The {property} that {user} changed",
+  },
+  "services.eventsTriggerRollbackTo": {
+    message: "Rollback to {target}",
+    description: "The rollback destination, where {target} is a deploy ID",
+  },
+  "services.eventsTriggerRollbackToByYou": {
+    message: "Rollback to {target} by you",
+    description: "The viewer's rollback to deploy {target}",
+  },
+  "services.eventsTriggerRollbackToBy": {
+    message: "Rollback to {target} by {user}",
+    description: "The rollback to deploy {target} by {user}",
+  },
+  "services.eventsTriggerNewCommit": {
+    message: "New commit via Auto-Deploy",
+    description: "Cause of an automatic deployment from a commit",
+  },
+  "services.eventsTriggerNewBuild": {
+    message: "New Build via Auto-Deploy",
+    description: "Cause of an automatic deployment using a linked build",
   },
   "services.eventsTriggerDeployHook": {
-    message: "Deploy Hook",
-    description:
-      "Deploy event trigger: a POST to the service's secret deploy-hook URL",
+    message: "Triggered via Deploy Hook",
+    description: "Cause of a deployment from a Deploy Hook",
   },
   "services.eventsTriggerClearCache": {
-    message: "Cache cleared",
-    description: "Deploy event trigger: build-cache clear",
+    message: "Build cache cleared",
+    description:
+      "Independent notice that the deployment cleared its build cache",
   },
   "services.eventsTriggerDeployedByRender": {
-    message: "Platform deploy",
-    description: "Deploy event trigger: platform initiated",
+    message:
+      "The platform periodically runs zero-downtime maintenance to ensure reliability.",
+    description: "Cause of a platform maintenance deployment",
+  },
+  "services.eventsTypeFirstDeployStarted": {
+    message: "First deploy started",
+    description: "Event title when the first deploy starts",
+  },
+  "services.eventsTypeFirstBuildStarted": {
+    message: "First build started",
+    description: "Event title when the first build starts",
+  },
+  "services.eventsTypeFirstBuildBlocked": {
+    message: "First build blocked",
+    description: "Event title when the first build is blocked",
   },
   "services.eventsTypeDeployStarted": {
     message: "Deploy started",

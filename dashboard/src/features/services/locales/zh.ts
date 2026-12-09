@@ -5448,11 +5448,6 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "回滚",
     description: "Deploy event trigger: rollback",
   },
-  "services.eventsTriggerFirstBuild": {
-    // See the en copy — w4/106.
-    message: "首次部署",
-    description: "Deploy event trigger: initial build",
-  },
   "services.eventsTriggerApi": {
     message: "通过 {client} 触发",
     description:
@@ -5469,27 +5464,85 @@ const zhServices: Record<string, TranslationEntry> = {
       "Deploy event trigger (w1/260): the viewer's own deploy with an API key or token ({client} stays literal)",
   },
   "services.eventsTriggerManual": {
-    message: "手动部署",
-    description: "Deploy event trigger: manual",
+    message: "通过控制面板手动触发",
+    description: "Cause of a manual Dashboard deployment",
+  },
+  "services.eventsTriggerManualByYou": {
+    message: "你通过控制面板手动触发",
+    description: "Cause of the viewer's manual Dashboard deployment",
+  },
+  "services.eventsTriggerManualBy": {
+    message: "{user} 通过控制面板手动触发",
+    description: "Cause of a manual Dashboard deployment by {user}",
   },
   "services.eventsTriggerEnvUpdated": {
-    // See the en copy — w4/100.
-    message: "配置变更",
-    description:
-      "Deploy event trigger: an environment change (env var, secret file, or env-group edit); a Settings save no longer sets envUpdated (w8/m135)",
+    message: "环境已更新",
+    description: "Cause of a deployment from an environment change",
+  },
+  "services.eventsTriggerEnvUpdatedByYou": {
+    message: "你已更新环境",
+    description: "Cause of a deployment from the viewer's environment change",
+  },
+  "services.eventsTriggerEnvUpdatedBy": {
+    message: "{user} 已更新环境",
+    description: "Cause of a deployment from an environment change by {user}",
+  },
+  "services.eventsTriggerProperty": {
+    message: "{property}已更新",
+    description: "The {property} setting that triggered deployment",
+  },
+  "services.eventsTriggerPropertyByYou": {
+    message: "你已更新{property}",
+    description: "The {property} the viewer changed",
+  },
+  "services.eventsTriggerPropertyBy": {
+    message: "{user} 已更新{property}",
+    description: "The {property} that {user} changed",
+  },
+  "services.eventsTriggerRollbackTo": {
+    message: "回滚至 {target}",
+    description: "The rollback destination, where {target} is a deploy ID",
+  },
+  "services.eventsTriggerRollbackToByYou": {
+    message: "你已回滚至 {target}",
+    description: "The viewer's rollback to deploy {target}",
+  },
+  "services.eventsTriggerRollbackToBy": {
+    message: "{user} 已回滚至 {target}",
+    description: "The rollback to deploy {target} by {user}",
+  },
+  "services.eventsTriggerNewCommit": {
+    message: "通过自动部署发布新提交",
+    description: "Cause of an automatic deployment from a commit",
+  },
+  "services.eventsTriggerNewBuild": {
+    message: "通过自动部署发布新构建",
+    description: "Cause of an automatic deployment using a linked build",
   },
   "services.eventsTriggerDeployHook": {
-    message: "部署钩子",
-    description:
-      "Deploy event trigger: a POST to the service's secret deploy-hook URL",
+    message: "通过 Deploy Hook 触发",
+    description: "Cause of a deployment from a Deploy Hook",
   },
   "services.eventsTriggerClearCache": {
-    message: "已清除缓存",
-    description: "Deploy event trigger: build-cache clear",
+    message: "构建缓存已清除",
+    description:
+      "Independent notice that the deployment cleared its build cache",
   },
   "services.eventsTriggerDeployedByRender": {
-    message: "平台部署",
-    description: "Deploy event trigger: platform initiated",
+    message: "平台会定期执行零停机维护以确保可靠性。",
+    description: "Cause of a platform maintenance deployment",
+  },
+  "services.eventsTypeFirstDeployStarted": {
+    message: "首次部署已开始",
+    description: "Event title when the first deploy starts",
+  },
+  "services.eventsTypeFirstBuildStarted": {
+    message: "首次构建已开始",
+    description: "Event title when the first build starts",
+  },
+  "services.eventsTypeFirstBuildBlocked": {
+    message: "首次构建已阻止",
+    description: "Event title when the first build is blocked",
   },
   "services.eventsTypeDeployStarted": {
     message: "部署已开始",

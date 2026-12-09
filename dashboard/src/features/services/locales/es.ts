@@ -5690,10 +5690,6 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Reversión",
     description: "Deploy event trigger: rollback",
   },
-  "services.eventsTriggerFirstBuild": {
-    message: "Primer despliegue",
-    description: "Deploy event trigger: the service's first deploy",
-  },
   "services.eventsTriggerApi": {
     message: "Activado mediante {client}",
     description:
@@ -5710,26 +5706,86 @@ const esServices: Record<string, TranslationEntry> = {
       "Deploy event trigger (w1/260): the viewer's own deploy with an API key or token ({client} stays literal)",
   },
   "services.eventsTriggerManual": {
-    message: "Despliegue manual",
-    description: "Deploy event trigger: manual",
+    message: "Activado manualmente desde el panel",
+    description: "Cause of a manual Dashboard deployment",
+  },
+  "services.eventsTriggerManualByYou": {
+    message: "Activado manualmente por ti desde el panel",
+    description: "Cause of the viewer's manual Dashboard deployment",
+  },
+  "services.eventsTriggerManualBy": {
+    message: "Activado manualmente por {user} desde el panel",
+    description: "Cause of a manual Dashboard deployment by {user}",
   },
   "services.eventsTriggerEnvUpdated": {
-    message: "Cambio de configuración",
-    description:
-      "Deploy event trigger: an environment change (env var, secret file, or env-group edit); a Settings save no longer sets envUpdated (w8/m135)",
+    message: "Entorno actualizado",
+    description: "Cause of a deployment from an environment change",
+  },
+  "services.eventsTriggerEnvUpdatedByYou": {
+    message: "Entorno actualizado por ti",
+    description: "Cause of a deployment from the viewer's environment change",
+  },
+  "services.eventsTriggerEnvUpdatedBy": {
+    message: "Entorno actualizado por {user}",
+    description: "Cause of a deployment from an environment change by {user}",
+  },
+  "services.eventsTriggerProperty": {
+    message: "Se actualizó {property}",
+    description: "The {property} setting that triggered deployment",
+  },
+  "services.eventsTriggerPropertyByYou": {
+    message: "Actualizaste {property}",
+    description: "The {property} the viewer changed",
+  },
+  "services.eventsTriggerPropertyBy": {
+    message: "{user} actualizó {property}",
+    description: "The {property} that {user} changed",
+  },
+  "services.eventsTriggerRollbackTo": {
+    message: "Reversión a {target}",
+    description: "The rollback destination, where {target} is a deploy ID",
+  },
+  "services.eventsTriggerRollbackToByYou": {
+    message: "Revertiste a {target}",
+    description: "The viewer's rollback to deploy {target}",
+  },
+  "services.eventsTriggerRollbackToBy": {
+    message: "{user} revirtió a {target}",
+    description: "The rollback to deploy {target} by {user}",
+  },
+  "services.eventsTriggerNewCommit": {
+    message: "Nuevo commit mediante despliegue automático",
+    description: "Cause of an automatic deployment from a commit",
+  },
+  "services.eventsTriggerNewBuild": {
+    message: "Nueva compilación mediante despliegue automático",
+    description: "Cause of an automatic deployment using a linked build",
   },
   "services.eventsTriggerDeployHook": {
-    message: "Hook de despliegue",
-    description:
-      "Deploy event trigger: a POST to the service's secret deploy-hook URL",
+    message: "Activado mediante Deploy Hook",
+    description: "Cause of a deployment from a Deploy Hook",
   },
   "services.eventsTriggerClearCache": {
-    message: "Caché borrada",
-    description: "Deploy event trigger: build-cache clear",
+    message: "Caché de compilación borrada",
+    description:
+      "Independent notice that the deployment cleared its build cache",
   },
   "services.eventsTriggerDeployedByRender": {
-    message: "Despliegue de la plataforma",
-    description: "Deploy event trigger: platform initiated",
+    message:
+      "La plataforma realiza mantenimiento periódico sin tiempo de inactividad.",
+    description: "Cause of a platform maintenance deployment",
+  },
+  "services.eventsTypeFirstDeployStarted": {
+    message: "Primer despliegue iniciado",
+    description: "Event title when the first deploy starts",
+  },
+  "services.eventsTypeFirstBuildStarted": {
+    message: "Primera compilación iniciada",
+    description: "Event title when the first build starts",
+  },
+  "services.eventsTypeFirstBuildBlocked": {
+    message: "Primera compilación bloqueada",
+    description: "Event title when the first build is blocked",
   },
   "services.eventsTypeDeployStarted": {
     message: "Despliegue iniciado",

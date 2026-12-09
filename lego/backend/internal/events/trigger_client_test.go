@@ -42,6 +42,8 @@ func TestDeployTriggerNamesItsAPIClient(t *testing.T) {
 		return store.ServiceEventRow{Key: "dep-1:started", At: now, Source: store.EventSourceDeploy, Phase: store.EventPhaseStarted,
 			DeployID: "dep-1", Trigger: trigger, Caller: "user-x", TriggeredWithAPIKey: withKey, TriggerUserAgent: userAgent}
 	}
+	plan := deploy(store.TriggerSettingsChange, false, "")
+	plan.UpdatedProperty = "Plan"
 	fact := func(factType store.ServiceEventFactType) store.ServiceEventRow {
 		return store.ServiceEventRow{Key: "fact:" + string(factType), At: now, Source: store.EventSourceFact, FactType: string(factType),
 			DeployID: "dep-1", Trigger: store.TriggerAPI, Caller: "user-x", TriggeredWithAPIKey: true, TriggerUserAgent: agent}
@@ -54,6 +56,9 @@ func TestDeployTriggerNamesItsAPIClient(t *testing.T) {
 		manual     bool
 		restManual bool
 	}{
+		{"a compute plan edit", plan, false, nil, false, false},
+		{"a historical settings edit", deploy(store.TriggerSettingsChange, false, ""), false, nil, false, false},
+		{"an environment edit", deploy(store.TriggerConfigChange, false, ""), false, nil, false, false},
 		{"an API deploy", deploy(store.TriggerAPI, true, agent), true, agent, false, false},
 		{"an API deploy that sent no agent", deploy(store.TriggerAPI, true, ""), true, nil, false, false},
 		{"a manual deploy a token opened", deploy(store.TriggerManual, true, agent), true, agent, false, true},
@@ -77,7 +82,7 @@ func TestDeployTriggerNamesItsAPIClient(t *testing.T) {
 				t.Fatal(err)
 			}
 			result := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
-				RequestString: fmt.Sprintf(`{serviceEvent(id:%q){details{trigger{withApiKey userAgent manual}}}}`, eventID)})
+				RequestString: fmt.Sprintf(`{serviceEvent(id:%q){details{trigger{withApiKey userAgent manual updatedProperty envUpdated}}}}`, eventID)})
 			if len(result.Errors) > 0 {
 				t.Fatal(result.Errors)
 			}
@@ -92,7 +97,13 @@ func TestDeployTriggerNamesItsAPIClient(t *testing.T) {
 			if err := json.Unmarshal(raw, &gql); err != nil {
 				t.Fatal(err)
 			}
-			want := map[string]any{"withApiKey": tc.withKey, "userAgent": tc.userAgent, "manual": tc.manual}
+			var property any
+			if tc.row.UpdatedProperty != "" {
+				property = tc.row.UpdatedProperty
+			}
+			envUpdated := tc.row.Trigger == store.TriggerConfigChange
+			want := map[string]any{"withApiKey": tc.withKey, "userAgent": tc.userAgent, "manual": tc.manual,
+				"updatedProperty": property, "envUpdated": envUpdated}
 			if got := gql.ServiceEvent.Details.Trigger; !reflect.DeepEqual(got, want) {
 				t.Errorf("GraphQL trigger = %v, want %v", got, want)
 			}
@@ -114,6 +125,12 @@ func TestDeployTriggerNamesItsAPIClient(t *testing.T) {
 			}
 			if rest.Details.Trigger["manual"] != tc.restManual {
 				t.Errorf("REST trigger.manual = %v, want %v", rest.Details.Trigger["manual"], tc.restManual)
+			}
+			if got, present := rest.Details.Trigger["updatedProperty"]; present != (property != nil) || got != property {
+				t.Errorf("REST trigger.updatedProperty = %v (present %v), want %v", got, present, property)
+			}
+			if got := rest.Details.Trigger["envUpdated"]; got != envUpdated {
+				t.Errorf("REST trigger.envUpdated = %v, want %v", got, envUpdated)
 			}
 			for _, member := range []string{"withApiKey", "userAgent"} {
 				if _, present := rest.Details.Trigger[member]; present {

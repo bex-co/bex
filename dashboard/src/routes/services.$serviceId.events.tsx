@@ -3,7 +3,6 @@ import { STRETCHED_LINK_CLASS } from "@/common/lib/stretched-link";
 import {
   aroundPlaceholder,
   PLACEHOLDER_SENTINEL,
-  withNodes,
 } from "@/common/lib/i18n-placeholder";
 import { CommitSha } from "@/features/deploys/components/commit-sha";
 import { serviceTabHead } from "@/features/services/lib/service-tab-head";
@@ -18,12 +17,16 @@ import {
   RefreshCcw,
   type LucideIcon,
 } from "lucide-react";
-import { useTranslations } from "@/common/hooks/use-translations";
+import {
+  useTranslations,
+  type Translate,
+} from "@/common/hooks/use-translations";
+import { useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
 import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-label";
-import { isViewerEmail, useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { UserAvatar } from "@/features/avatars/components/avatar";
 import { EventIcon } from "@/features/events/components/event-icon";
+import { EventDeployTrigger } from "@/features/events/components/event-deploy-trigger";
 import {
   eventIconClass,
   lifecycleStatusVariant,
@@ -110,6 +113,13 @@ import { ServiceEventsPending } from "@/features/services/components/service-eve
 
 type EventDetails = ServiceEventView["details"];
 
+const FIRST_TRIGGER_TITLES: Partial<Record<string, Parameters<Translate>[0]>> =
+  {
+    deploy_started: "services.eventsTypeFirstDeployStarted",
+    build_started: "services.eventsTypeFirstBuildStarted",
+    pipeline_minutes_exhausted: "services.eventsTypeFirstBuildBlocked",
+  };
+
 /** The titles that name their group or domain, by event type. */
 const NAMED_TITLES: Partial<
   Record<
@@ -152,57 +162,6 @@ function RouteComponent() {
   return <ServiceEventsPage serviceId={serviceId} eventTypes={et} />;
 }
 
-// ServiceEventDetails.trigger is the Trigger object (boolean flags), a
-// different shape from Deploy.trigger's plain string — derive a short label
-// from whichever flag is set, first-match-wins.
-type TriggerFlags = {
-  firstBuild?: boolean | null;
-  envUpdated?: boolean | null;
-  manual?: boolean | null;
-  deployedByRender?: boolean | null;
-  clearCache?: boolean | null;
-  rollback?: boolean | null;
-  /** bex extension — Render's trigger vocabulary has no hook flag (w4/104). */
-  deployHook?: boolean | null;
-  /** An API key or token opened the deploy (w1/260). */
-  withApiKey?: boolean | null;
-  /** The client that sent it: untrusted, shown as text only. */
-  userAgent?: string | null;
-} | null;
-
-function triggerKey(trigger: TriggerFlags): string | null {
-  if (!trigger) return null;
-  if (trigger.rollback) return "services.eventsTriggerRollback";
-  if (trigger.firstBuild) return "services.eventsTriggerFirstBuild";
-  // Before deployHook existed, a hook POST arrived as `manual` and read
-  // "Manual deploy" for a rollout nobody clicked (w4/104). It is checked ahead
-  // of manual so a server that still sets both cannot resurrect the old label.
-  if (trigger.deployHook) return "services.eventsTriggerDeployHook";
-  if (trigger.manual) return "services.eventsTriggerManual";
-  if (trigger.envUpdated) return "services.eventsTriggerEnvUpdated";
-  if (trigger.clearCache) return "services.eventsTriggerClearCache";
-  if (trigger.deployedByRender) return "services.eventsTriggerDeployedByRender";
-  return null;
-}
-
-/**
- * The client an API deploy's row names (w1/260), Render's `userAgent ?? "API"`,
- * or null when the row is not one: as on Render, a rollback, a first deploy, a
- * manual deploy or an environment change says what happened instead.
- */
-function apiClientOf(trigger: TriggerFlags): string | null {
-  if (
-    !trigger?.withApiKey ||
-    trigger.rollback ||
-    trigger.firstBuild ||
-    trigger.manual ||
-    trigger.envUpdated
-  ) {
-    return null;
-  }
-  return trigger.userAgent || "API";
-}
-
 interface ServiceEventsPageProps {
   serviceId: string;
   /** Render's `et`: the types the filter opens showing (parseEventsSearch). */
@@ -220,6 +179,7 @@ export function ServiceEventsPage(props: ServiceEventsPageProps) {
 
 function ServiceEventsFeed({ serviceId, eventTypes }: ServiceEventsPageProps) {
   const { t } = useTranslations();
+  const viewerEmail = useViewerEmail();
   // The service's createdAt bounds the history and autoDeploy words the
   // auto-deploy events; a cron job's runs have their own Runs page (w2/m360).
   const { service } = useServer(serviceId, { poll: false });
@@ -468,6 +428,8 @@ function ServiceEventsFeed({ serviceId, eventTypes }: ServiceEventsPageProps) {
                     event={event}
                     status={status}
                     serviceId={serviceId}
+                    serverRollback={rollbackOffered && !isStatic}
+                    viewerEmail={viewerEmail}
                     actions={
                       hasAction ? (
                         <DeployActions
@@ -611,12 +573,16 @@ function EventRow({
   event,
   status,
   serviceId,
+  serverRollback,
+  viewerEmail,
   actions,
 }: {
   event: ServiceEventView;
   /** The deploy's status this row shows, worked out across the feed. */
   status: string;
   serviceId: string;
+  serverRollback: boolean;
+  viewerEmail: string | null;
   /** A deploy row's Cancel/Rollback, or an Instance failed row's Debug menu. */
   actions: ReactNode;
 }) {
@@ -627,8 +593,7 @@ function EventRow({
   const timestamp = event.timestamp;
   const details = event.details;
   const factStatus = details?.status ?? "";
-  const trigger = triggerKey(details?.trigger ?? null);
-  const apiClient = apiClientOf(details?.trigger ?? null);
+  const trigger = details?.trigger;
   const deployId = details?.deployId ?? "";
   const preDeployStatus = details?.preDeployStatus ?? "";
   const preDeploy = preDeployKey(preDeployStatus);
@@ -706,8 +671,12 @@ function EventRow({
   const environmentChanged =
     type === "service_moved" && environmentFrom !== environmentTo;
   const isDeploy = type === "deploy_started" || type === "deploy_ended";
+  const firstTitle = trigger?.firstBuild
+    ? FIRST_TRIGGER_TITLES[type]
+    : undefined;
   const title =
-    namedTitle ?? t(serviceEventLabelKey(type) as Parameters<typeof t>[0]);
+    namedTitle ??
+    t(firstTitle ?? (serviceEventLabelKey(type) as Parameters<typeof t>[0]));
   // The Deploys list's own duration (w4/601), so one deploy reads the same on
   // both tabs.
   const deployDuration = formatDeployDuration(startedAt, finishedAt);
@@ -785,18 +754,20 @@ function EventRow({
           template={toDeployReasonTemplate(details?.messageTemplate)}
         />
         <SeparatedMeta>
-          {/* An API deploy's sentence names its person itself. */}
-          {apiClient ? (
-            <ApiTrigger
-              client={apiClient}
+          {trigger ? (
+            <EventDeployTrigger
+              trigger={trigger}
+              serviceId={serviceId}
+              serverRollback={serverRollback && base === "/services"}
+              usesLinkedBuild={
+                type === "deploy_started" && Boolean(details?.buildId)
+              }
               person={person}
+              viewerEmail={viewerEmail}
               avatarURL={actor.avatarURL}
             />
           ) : null}
-          {trigger ? (
-            <span>{t(trigger as Parameters<typeof t>[0])}</span>
-          ) : null}
-          {!apiClient && actor.subject ? (
+          {!trigger && actor.subject ? (
             <span className="inline-flex items-center gap-1">
               {/* Who acted, with their avatar, as Render's events feed
                   (w1/m648): a person's, never a subject's. */}
@@ -813,6 +784,9 @@ function EventRow({
           {deployId ? <DeployReference id={deployId} /> : null}
           {artifactBuildId ? <BuildReference id={artifactBuildId} /> : null}
         </SeparatedMeta>
+        {trigger?.clearCache ? (
+          <p>{t("services.eventsTriggerClearCache")}</p>
+        ) : null}
         {/* Deploy enrichment (w1/m47): commit, message, image and
             duration on one line, as a deploy row reads on the Deploys tab. */}
         {isDeploy && (commitId || commitMessage || image || deployDuration) ? (
@@ -931,62 +905,6 @@ function EventRow({
         />
       ) : null}
     </div>
-  );
-}
-
-/**
- * An API deploy's trigger in Render's sentence (w1/260): "Triggered by you via
- * <client>", "Triggered by <person> via <client>", or "Triggered via <client>"
- * when no person is known. The client is the User-Agent as sent, which can run
- * long, so the sentence wraps to at most two lines, with its full text as the
- * title: a phone still reads an ordinary client's name.
- */
-function ApiTrigger({
-  client,
-  person,
-  avatarURL,
-}: {
-  client: string;
-  person: string | null;
-  avatarURL: string | null;
-}) {
-  const { t } = useTranslations();
-  const viewerEmail = useViewerEmail();
-  const byYou = isViewerEmail(person, viewerEmail);
-  const other = byYou ? null : person;
-  const key = byYou
-    ? "services.eventsTriggerApiByYou"
-    : other
-      ? "services.eventsTriggerApiBy"
-      : "services.eventsTriggerApi";
-  return (
-    // The meta line's item, which holds its "·"; the sentence inside it wraps.
-    // The "·" keeps its width, or a wrapped line would start outside the clip.
-    <span className="inline-flex max-w-full min-w-0 before:shrink-0">
-      <span
-        className="line-clamp-2 min-w-0 whitespace-normal wrap-anywhere"
-        title={t(key, { client, user: other ?? "" })}
-      >
-        {withNodes(
-          {
-            client,
-            // The avatar and email wrap as one, never apart.
-            user: other ? (
-              <span className="inline-block max-w-full truncate align-bottom">
-                <UserAvatar
-                  email={other}
-                  imageURL={avatarURL}
-                  size="mini"
-                  className="mr-1 inline-flex align-text-bottom"
-                />
-                {other}
-              </span>
-            ) : null,
-          },
-          (values) => t(key, values),
-        )}
-      </span>
-    </span>
   );
 }
 

@@ -606,6 +606,19 @@ func FreePlanTransition(ctx context.Context) bool {
 	return marked
 }
 
+type deployUpdatedPropertyKey struct{}
+
+// WithDeployUpdatedProperty names the setting that caused the rollout.
+func WithDeployUpdatedProperty(ctx context.Context, property string) context.Context {
+	return context.WithValue(ctx, deployUpdatedPropertyKey{}, property)
+}
+
+// DeployUpdatedProperty reports the property named for a settings rollout.
+func DeployUpdatedProperty(ctx context.Context) string {
+	property, _ := ctx.Value(deployUpdatedPropertyKey{}).(string)
+	return property
+}
+
 // Domain is a row of `domains` — a BYOD custom domain attached to an app.
 // The primary domain becomes the App CR's spec.host, the rest spec.hosts.
 // ClaimState is durable DNS-verification admission (pending = Render's
@@ -3063,11 +3076,15 @@ func insertDeploy(ctx context.Context, tx pgx.Tx, d *Deploy, replacedReason stri
 	if d.Repo != "" {
 		d.Runtime = DeployRuntimeFrom(ctx)
 	}
+	var updatedProperty string
+	if d.Trigger == TriggerSettingsChange {
+		updatedProperty = DeployUpdatedProperty(ctx)
+	}
 	return tx.QueryRow(ctx,
-		`INSERT INTO deploys (id, app_id, trigger, image, repo, branch, runtime, generation, commit, commit_message, commit_author_at, triggered_by, status, overlap_pending, finished_at, cancel_reason, clear_cache, build_id, build_deploy_scope, blueprint_id, blueprint_sync_id, free_plan_transition, triggered_with_api_key, trigger_user_agent)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CASE WHEN $13 = $15 THEN clock_timestamp() END, $16, $17, NULLIF($18, ''), $19, NULLIF($20, ''), NULLIF($21, ''), $22, $23, $24)
+		`INSERT INTO deploys (id, app_id, trigger, image, repo, branch, runtime, generation, commit, commit_message, commit_author_at, triggered_by, status, overlap_pending, finished_at, cancel_reason, clear_cache, build_id, build_deploy_scope, blueprint_id, blueprint_sync_id, free_plan_transition, triggered_with_api_key, trigger_user_agent, updated_property)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CASE WHEN $13 = $15 THEN clock_timestamp() END, $16, $17, NULLIF($18, ''), $19, NULLIF($20, ''), NULLIF($21, ''), $22, $23, $24, $25)
 		 RETURNING created_at, updated_at, finished_at`,
-		d.ID, d.AppID, d.Trigger, d.Image, d.Repo, d.Branch, d.Runtime, d.Generation, d.Commit, d.CommitMessage, d.CommitAuthorAt, d.TriggeredBy, d.Status, d.OverlapPending, DeployCanceled, d.CancelReason, d.ClearCache, d.BuildID, d.BuildDeployScope, d.BlueprintID, d.BlueprintSyncID, d.FreePlanTransition, d.TriggeredWithAPIKey, d.TriggerUserAgent,
+		d.ID, d.AppID, d.Trigger, d.Image, d.Repo, d.Branch, d.Runtime, d.Generation, d.Commit, d.CommitMessage, d.CommitAuthorAt, d.TriggeredBy, d.Status, d.OverlapPending, DeployCanceled, d.CancelReason, d.ClearCache, d.BuildID, d.BuildDeployScope, d.BlueprintID, d.BlueprintSyncID, d.FreePlanTransition, d.TriggeredWithAPIKey, d.TriggerUserAgent, updatedProperty,
 	).Scan(&d.CreatedAt, &d.UpdatedAt, &d.FinishedAt)
 }
 

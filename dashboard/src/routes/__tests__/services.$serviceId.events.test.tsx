@@ -307,7 +307,11 @@ describe("ServiceEventsPage — deploy rows link to the deploy page (w9/m1/t004)
 
     renderEvents("app");
 
-    expect(await screen.findByText(/by ada@example\.com/)).toBeInTheDocument();
+    expect(
+      await screen.findByTitle(
+        "Manually triggered by ada@example.com via Dashboard",
+      ),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/usr-ada/)).not.toBeInTheDocument();
   });
 
@@ -445,7 +449,7 @@ describe("ServiceEventsPage — deploy rows link to the deploy page (w9/m1/t004)
 
     renderEvents("app");
 
-    expect(await screen.findByText("Deploy started")).toBeInTheDocument();
+    expect(await screen.findByText("First deploy started")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /^Cancel deploy / }),
     ).not.toBeInTheDocument();
@@ -1132,7 +1136,9 @@ describe("ServiceEventsPage — edge cache and pipeline minutes (w9/m345)", () =
       expect(await screen.findByText(title)).toBeInTheDocument();
     }
     expect(screen.getAllByText("by usr-cache")).toHaveLength(3);
-    expect(screen.getByText("by usr-dev")).toBeInTheDocument();
+    expect(
+      screen.getByText("Manually triggered via Dashboard"),
+    ).toBeInTheDocument();
     // The refused build links to its deploy, as the deploy rows do.
     const refused = screen
       .getByText("Pipeline minutes exhausted")
@@ -1629,97 +1635,22 @@ describe("ServiceEventsPage — failed deploys badge their own status + reason (
   });
 });
 
-// The events feed and the deploys list describe one deploy; naming its trigger
-// two different ways is a contradiction a reader has to resolve, and both of the
-// old events labels were also factually wrong (w4/100, w4/104 — both observed
-// live on 2026-09-19 against the same deploys the Deploys tab labelled
-// correctly).
-describe("ServiceEventsPage — a deploy's trigger is named the way the Deploys tab names it", () => {
-  const cases: Array<{
-    name: string;
-    trigger: Record<string, boolean>;
-    want: string;
-    notWant?: string;
-  }> = [
-    {
-      // A Settings edit — a start command, a schedule — rides Render's
-      // envUpdated flag because that is the nearest flag its vocabulary has.
-      // "Environment updated" then told the reader an environment value had
-      // changed when none had.
-      name: "a config change is a Config Change, not an environment update",
-      trigger: { envUpdated: true },
-      want: "Config Change",
-      notWant: "Environment updated",
-    },
-    {
-      // A CI system POSTing a secret URL. Nobody clicked anything.
-      name: "a deploy hook is a Deploy Hook, not a manual deploy",
-      trigger: { deployHook: true },
-      want: "Deploy Hook",
-      notWant: "Manual deploy",
-    },
-    {
-      // The regression target: an API/dashboard deploy really is manual.
-      name: "an API deploy is still a Manual deploy",
-      trigger: { manual: true },
-      want: "Manual deploy",
-    },
-    {
-      // w4/106: the flag is called firstBuild because that is Render's field
-      // name, but an `image`-runtime service has no build stage at all, so the
-      // old "First build" label asserted a step that never ran — and the
-      // Deploys tab called the same deploy "First Deploy".
-      name: "a first deploy is a First Deploy, not a First build",
-      trigger: { firstBuild: true },
-      want: "First Deploy",
-      notWant: "First build",
-    },
-  ];
-
-  for (const tc of cases) {
-    it(tc.name, async () => {
-      mockUseQuery.mockReturnValue({
-        data: {
-          serviceEvents: [
-            deployEvent({
-              type: "deploy_started",
-              details: {
-                deployId: "dep-live-001",
-                deployStatus: "",
-                preDeployStatus: "",
-                trigger: tc.trigger,
-              },
-            }),
-          ],
-        },
-        loading: false,
-        refetch: vi.fn(),
-      });
-
-      renderEvents("app");
-
-      expect(await screen.findByText(tc.want)).toBeInTheDocument();
-      if (tc.notWant) {
-        expect(screen.queryByText(tc.notWant)).not.toBeInTheDocument();
-      }
-    });
-  }
-
-  // A server that has not shipped the new flag yet still sets `manual` for a
-  // hook deploy. Checking deployHook first means the correct label wins as soon
-  // as either side is deployed, in whichever order that happens.
-  it("prefers the hook label when a server sends both flags", async () => {
+describe("ServiceEventsPage — deploy trigger sentences", () => {
+  it.each([
+    [{ envUpdated: true }, "Environment updated"],
+    [{ updatedProperty: "Plan" }, "Compute plan updated"],
+    [{ deployHook: true }, "Triggered via Deploy Hook"],
+    [{ deployHook: true, manual: true }, "Triggered via Deploy Hook"],
+    [{ manual: true }, "Manually triggered via Dashboard"],
+    [{ firstBuild: true }, "First deploy started"],
+    [{ newCommit: "abc123" }, "New commit via Auto-Deploy"],
+  ])("describes trigger %j", async (trigger, label) => {
     mockUseQuery.mockReturnValue({
       data: {
         serviceEvents: [
-          deployEvent({
-            type: "deploy_started",
-            details: {
-              deployId: "dep-live-001",
-              deployStatus: "",
-              preDeployStatus: "",
-              trigger: { manual: true, deployHook: true },
-            },
+          row("evt-trigger", "deploy_started", 12, {
+            deployId: "dep-trigger",
+            trigger,
           }),
         ],
       },
@@ -1729,8 +1660,53 @@ describe("ServiceEventsPage — a deploy's trigger is named the way the Deploys 
 
     renderEvents("app");
 
-    expect(await screen.findByText("Deploy Hook")).toBeInTheDocument();
-    expect(screen.queryByText("Manual deploy")).not.toBeInTheDocument();
+    expect(await screen.findByText(label)).toBeInTheDocument();
+  });
+
+  it("links the rollback target and preserves a separate cache line", async () => {
+    mockUseQuery.mockReturnValue({
+      data: {
+        serviceEvents: [
+          row("evt-rollback", "deploy_started", 12, {
+            deployId: "dep-new",
+            trigger: {
+              rollback: true,
+              rollbackTargetDeployId: "dep-old",
+              clearCache: true,
+            },
+          }),
+        ],
+      },
+      loading: false,
+      refetch: vi.fn(),
+    });
+    renderEvents("app");
+
+    expect(
+      await screen.findByRole("link", { name: "dep-old" }),
+    ).toHaveAttribute("href", "/services/app/deploys/dep-old");
+    expect(screen.getByText("Build cache cleared").tagName).toBe("P");
+  });
+
+  it("identifies an automatic deploy using a linked build", async () => {
+    mockUseQuery.mockReturnValue({
+      data: {
+        serviceEvents: [
+          row("evt-build-deploy", "deploy_started", 12, {
+            deployId: "dep-build",
+            buildId: "bld-new",
+            trigger: { newCommit: "abc123" },
+          }),
+        ],
+      },
+      loading: false,
+      refetch: vi.fn(),
+    });
+    renderEvents("app");
+
+    expect(
+      await screen.findByText("New Build via Auto-Deploy"),
+    ).toBeInTheDocument();
   });
 
   it("renders zero_downtime_redeploy_started with its trigger cause and zero_downtime_redeploy_ended", async () => {
@@ -1912,9 +1888,7 @@ describe("ServiceEventsPage — Render's ?et= syncs with the filter (w3/m707, w3
 
   it("shows everything for a link naming no type bex has", async () => {
     mockUseQuery.mockReturnValue(feed);
-    renderAt(
-      "/services/app/events?et=MaintenanceStarted,MaintenanceEnded",
-    );
+    renderAt("/services/app/events?et=MaintenanceStarted,MaintenanceEnded");
 
     expect(await screen.findByText("3 events")).toBeInTheDocument();
     expect(screen.getByText("Custom domain added")).toBeInTheDocument();
@@ -2385,16 +2359,49 @@ describe("ServiceEventsPage — an API deploy names its client (w1/260)", () => 
   });
 
   it.each([
-    ["a rollback", { rollback: true }, "Rollback"],
-    ["a first deploy", { firstBuild: true }, "First Deploy"],
-    ["a manual deploy", { manual: true }, "Manual deploy"],
-    ["an environment change", { envUpdated: true }, "Config Change"],
-  ])("keeps %s named by what it did", async (_, trigger, label) => {
+    [
+      { rollback: true, rollbackTargetDeployId: "dep-prior" },
+      "Rollback to dep-prior by carol@example.com",
+    ],
+    [{ manual: true }, "Manually triggered by carol@example.com via Dashboard"],
+    [{ envUpdated: true }, "Environment updated by carol@example.com"],
+    [
+      { updatedProperty: "Build Command" },
+      "Build Command updated by carol@example.com",
+    ],
+  ])("keeps trigger %j ahead of API attribution", async (trigger, label) => {
     feed(apiRow("kept", trigger, "carol@example.com"));
 
-    expect(await screen.findByText(label)).toBeInTheDocument();
-    expect(screen.getByText("by carol@example.com")).toBeInTheDocument();
+    expect(await screen.findByTitle(label)).toBeInTheDocument();
+    expect(
+      screen.queryByTitle(/Triggered by carol@example.com via render-cli/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("uses the first deploy title without a duplicate trigger", async () => {
+    feed(apiRow("first", { firstBuild: true }, VIEWER));
+
+    expect(
+      await screen.findByRole("link", { name: "First deploy started" }),
+    ).toBeInTheDocument();
     expect(screen.queryByTitle(/Triggered/)).not.toBeInTheDocument();
+  });
+
+  it("identifies the API client on a static-site rollback", async () => {
+    serverState.service = {
+      id: "app",
+      type: "static_site",
+    } as NonNullable<UseServerResult["service"]>;
+    feed(
+      apiRow("static", { rollback: true, rollbackTargetDeployId: "dep-prior" }),
+    );
+
+    expect(
+      await screen.findByTitle(`Triggered via ${AGENT}`),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "dep-prior" }),
+    ).not.toBeInTheDocument();
   });
 
   it.each(["build_started", "pipeline_minutes_exhausted"])(
@@ -2414,7 +2421,7 @@ describe("ServiceEventsPage — an API deploy names its client (w1/260)", () => 
     expect(
       await screen.findByTitle(`Triggered via ${AGENT}`),
     ).toBeInTheDocument();
-    expect(screen.getByText("Cache cleared")).toBeInTheDocument();
+    expect(screen.getByText("Build cache cleared")).toBeInTheDocument();
   });
 
   it("shows the client as text only, whatever it holds", async () => {
@@ -2443,7 +2450,7 @@ describe("ServiceEventsPage — an API deploy names its client (w1/260)", () => 
     expect(screen.queryByText(/key-client/)).not.toBeInTheDocument();
   });
 
-  it("leaves a Dashboard deploy as it read", async () => {
+  it("addresses the reader on their own Dashboard deploy", async () => {
     feed(
       apiRow(
         "dash",
@@ -2452,8 +2459,9 @@ describe("ServiceEventsPage — an API deploy names its client (w1/260)", () => 
       ),
     );
 
-    expect(await screen.findByText("Manual deploy")).toBeInTheDocument();
-    expect(screen.getByText(`by ${VIEWER}`)).toBeInTheDocument();
-    expect(screen.queryByTitle(/Triggered/)).not.toBeInTheDocument();
+    expect(
+      await screen.findByTitle("Manually triggered by you via Dashboard"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(VIEWER)).not.toBeInTheDocument();
   });
 });

@@ -200,6 +200,9 @@ query ServiceEvents(
         deployedByRender
         clearCache
         rollback
+        rollbackTargetDeployId
+        newCommit
+        updatedProperty
         deployHook
         # w1/260: an API key or token opened the deploy, and the client that
         # sent it; the feed reads "Triggered via <client>".

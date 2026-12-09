@@ -1637,6 +1637,7 @@ type DeployTrigger {
   newCommit: String
   rollback: Boolean
   rollbackTargetDeployId: String
+  updatedProperty: String
   user: EventUser
   userAgent: String
   withApiKey: Boolean

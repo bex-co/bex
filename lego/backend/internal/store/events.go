@@ -121,6 +121,8 @@ type ServiceEventRow struct {
 	// trigger, the zero values on every other.
 	TriggeredWithAPIKey bool
 	TriggerUserAgent    string
+	// UpdatedProperty names the setting that triggered this rollout, if recorded.
+	UpdatedProperty string
 	// End is the structured cause of a failed rollout (w8/m146); the ended
 	// phase of a deploy row only, attached after the page is read.
 	End DeployEnd
@@ -836,21 +838,21 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 		`SELECT id, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason,
 		        pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), failure_reason,
 		        COALESCE(build_id, ''), repo, canceled_by, canceled_with_api_key,
-		        triggered_with_api_key, trigger_user_agent
+		        triggered_with_api_key, trigger_user_agent, updated_property
 		 FROM deploys WHERE id = ANY($1)`, ids)
 	if err != nil {
 		return fmt.Errorf("read deploy end reasons: %w", err)
 	}
 	defer found.Close()
 	for found.Next() {
-		var id, failureReason, buildID, repo, userAgent string
+		var id, failureReason, buildID, repo, userAgent, updatedProperty string
 		var end, preDeployEnd DeployEnd
 		var by DeployCanceler
 		var withAPIKey bool
 		if err := found.Scan(
 			&id, &end.ExitCode, &end.OOMKilled, &end.TimedOutSeconds, &end.EvictionReason,
 			&preDeployEnd.ExitCode, &preDeployEnd.OOMKilled, &failureReason,
-			&buildID, &repo, &by.Subject, &by.APIKey, &withAPIKey, &userAgent,
+			&buildID, &repo, &by.Subject, &by.APIKey, &withAPIKey, &userAgent, &updatedProperty,
 		); err != nil {
 			return fmt.Errorf("read deploy end reasons: %w", err)
 		}
@@ -861,6 +863,7 @@ func (s *PGStore) attachDeployEnds(ctx context.Context, rows []ServiceEventRow) 
 			row := &rows[i]
 			if row.carriesDeployTrigger() {
 				row.TriggeredWithAPIKey, row.TriggerUserAgent = withAPIKey, userAgent
+				row.UpdatedProperty = updatedProperty
 			}
 			switch {
 			case row.Source == EventSourceDeploy:

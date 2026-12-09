@@ -126,7 +126,7 @@ Grouped by product area, then sorted by name.
 | `serverOwnerLimits` | query | matched | ADR018 § Identity, workspaces & account: Workspace resource-cap visibility |
 | `serverPlans` | query | matched | ADR018 § Services & lifecycle: Get service; List services |
 | `serviceDeployStartedEvent` | subscription | matched | ADR018 § Services & lifecycle: Service events / activity feed |
-| `serviceEvents` | query | matched | ADR018 § Services & lifecycle: Service events / activity feed |
+| `serviceEvents` | query | matched | ADR018 § Services & lifecycle: Service events / activity feed. See [Deploy trigger in Events](../ADR018/deploys.md) for property, commit, rollback target and attribution fields. |
 | `serviceEventsSubscription` | subscription | matched | ADR018 § Services & lifecycle: Service events / activity feed |
 | `serviceIdsForOwner` | query | matched | ADR018 § Services & lifecycle: Get service; List services |
 | `serviceInstancesUpdated` | subscription | matched | ADR018 § Services & lifecycle: List live service instances |

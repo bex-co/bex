@@ -43,6 +43,7 @@ import (
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -453,6 +454,9 @@ func (t *Tracker) Open(ctx context.Context, snapshot Snapshot, a *appv1alpha1.Ap
 	if core.PaidPlan(snapshot.spec.Tier) && !core.PaidPlan(a.Spec.Tier) {
 		ctx = store.WithFreePlanTransition(ctx)
 	}
+	if trigger == store.TriggerSettingsChange {
+		ctx = store.WithDeployUpdatedProperty(ctx, updatedProperty(snapshot.spec, a.Spec))
+	}
 	// A waiting deploy the patched App reports adopted is in flight, so this
 	// release waits behind it rather than replacing it (w8/396).
 	d, err := t.Store.CreateDeploy(store.WithAdoptedRelease(ctx, a), snapshot.appID, trigger, image, generation, commit, core.ActingSubject(ctx, t.KeyCreators), false)
@@ -463,4 +467,57 @@ func (t *Tracker) Open(ctx context.Context, snapshot Snapshot, a *appv1alpha1.Ap
 	if opened, ok := ctx.Value(openedDeployKey{}).(*string); ok {
 		*opened = d.ID
 	}
+}
+
+// updatedProperty compares only the user-facing settings that can open this
+// rollout. Internal release stamps and clone credentials are never labels.
+func updatedProperty(before, after appv1alpha1.AppSpec) string {
+	// A runtime switch can also clear commands and Dockerfile settings that
+	// the new runtime does not use. They are effects of the runtime change.
+	if before.Runtime != after.Runtime || before.Builder != after.Builder {
+		return "Runtime"
+	}
+	// Downgrading to Free drops an unsupported pre-deploy command as part
+	// of the plan change.
+	if core.PaidPlan(before.Tier) && !core.PaidPlan(after.Tier) && after.PreDeployCommand == "" {
+		before.PreDeployCommand = ""
+	}
+	startCommand := "Start Command"
+	switch {
+	case after.Image != "" || after.Runtime == "docker" || after.Builder == "dockerfile":
+		startCommand = "Docker Command"
+	case after.Type == appv1alpha1.TypeCronJob:
+		startCommand = "Command"
+	}
+	settings := []struct {
+		name    string
+		changed bool
+	}{
+		{"Plan", before.Tier != after.Tier},
+		{"Root Directory", before.RootDir != after.RootDir},
+		{"Dockerfile Path", before.DockerfilePath != after.DockerfilePath},
+		// Changing the root rebases the stored context without changing
+		// the context the user chose relative to that root.
+		{"Docker Build Context Directory", before.RootDir == after.RootDir && before.DockerContext != after.DockerContext},
+		{"Build Command", before.BuildCommand != after.BuildCommand},
+		{startCommand, before.StartCommand != after.StartCommand ||
+			(before.Command != after.Command && !appv1alpha1.CronCommandOperational(after))},
+		{"Pre-Deploy Command", before.PreDeployCommand != after.PreDeployCommand},
+		{"Publish Directory", before.PublishPath != after.PublishPath},
+		{"Port", before.Port != after.Port || before.PortMode != after.PortMode},
+		{"Health Check Path", before.HealthCheckPath != after.HealthCheckPath},
+		{"Max shutdown delay", !ptr.Equal(before.MaxShutdownDelaySeconds, after.MaxShutdownDelaySeconds)},
+		{"Disk", appv1alpha1.DiskRollsRelease(before.Disk, after.Disk)},
+	}
+	var property string
+	for _, setting := range settings {
+		if !setting.changed {
+			continue
+		}
+		if property != "" {
+			return "Settings"
+		}
+		property = setting.name
+	}
+	return property
 }

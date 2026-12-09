@@ -670,6 +670,8 @@ type Trigger struct {
 	// Render's "Commit that triggered the deploy"; empty for every other
 	// trigger.
 	NewCommit string
+	// UpdatedProperty names the service setting that caused this rollout.
+	UpdatedProperty string
 	// User is the human who triggered the deploy (w4/391), absent for
 	// git-push and deploy-hook triggers.
 	User *core.UserRef
@@ -1717,6 +1719,9 @@ func deployTrigger(r store.ServiceEventRow) *Trigger {
 	}
 	if r.Trigger == store.TriggerNewCommit {
 		t.NewCommit = r.CommitID
+	}
+	if r.Trigger == store.TriggerSettingsChange {
+		t.UpdatedProperty = r.UpdatedProperty
 	}
 	t.User = callerRef(r.Caller)
 	return t

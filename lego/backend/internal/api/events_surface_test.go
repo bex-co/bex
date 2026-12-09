@@ -123,7 +123,10 @@ type restEvent struct {
 func TestEventSurfaceParity(t *testing.T) {
 	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
-	h, srv := serverWith(t, base, Deps{EventStore: eventFixture(at)})
+	fixture := eventFixture(at)
+	fixture.rows[3].Trigger = store.TriggerSettingsChange
+	fixture.rows[3].UpdatedProperty = "Build Command"
+	h, srv := serverWith(t, base, Deps{EventStore: fixture})
 
 	// --- REST: Render's bare array of {event, cursor} -------------------------
 	res := do(t, h, "GET", "/v1/services/web/events?startTime=2026-07-01T00:00:00Z", testToken, "")
@@ -177,10 +180,9 @@ func TestEventSurfaceParity(t *testing.T) {
 		t.Errorf("deploy_ended deployStatus = %v, want succeeded", got)
 	}
 	trigger, ok := rest[3].Event.Details["trigger"].(map[string]any)
-	// w4/413: an API-triggered deploy reads manual:false on Render too; only
-	// a dashboard Manual Deploy sets manual.
-	if !ok || trigger["manual"] != false || trigger["firstBuild"] != false {
-		t.Errorf("deploy_started trigger = %v, want manual:false firstBuild:false (an API-triggered deploy)", rest[3].Event.Details["trigger"])
+	if !ok || trigger["manual"] != false || trigger["firstBuild"] != false ||
+		trigger["envUpdated"] != false || trigger["updatedProperty"] != "Build Command" {
+		t.Errorf("deploy_started trigger = %v, want Build Command in updatedProperty only", rest[3].Event.Details["trigger"])
 	}
 	// w4/391: actor is the suspender kind and the human rides in
 	// suspendedByUser {id, email}.
@@ -202,10 +204,14 @@ func TestEventSurfaceParity(t *testing.T) {
 	}
 
 	// --- GraphQL: the same events -------------------------------------------
-	gqlData := gql(t, h, `{ serviceEvents(serviceId: "web", startTime: "2026-07-01T00:00:00Z") { id type serviceId timestamp cursor details { deployId deployStatus actor fromInstances toInstances fromCount toCount trigger { manual firstBuild } } } }`)
+	gqlData := gql(t, h, `{ serviceEvents(serviceId: "web", startTime: "2026-07-01T00:00:00Z") { id type serviceId timestamp cursor details { deployId deployStatus actor fromInstances toInstances fromCount toCount trigger { manual firstBuild envUpdated updatedProperty } } } }`)
 	gqlList, ok := gqlData["serviceEvents"].([]any)
 	if !ok || len(gqlList) != 5 {
 		t.Fatalf("GraphQL serviceEvents = %v, want 5 events", gqlData["serviceEvents"])
+	}
+	gqlDetail := gqlList[3].(map[string]any)["details"].(map[string]any)
+	if got, ok := gqlDetail["trigger"].(map[string]any); !ok || got["updatedProperty"] != trigger["updatedProperty"] {
+		t.Errorf("GraphQL trigger = %v, want updatedProperty %v", got, trigger["updatedProperty"])
 	}
 	gqlAutoscaling := gqlList[4].(map[string]any)["details"].(map[string]any)
 	if gqlAutoscaling["fromInstances"] != float64(1) || gqlAutoscaling["toInstances"] != float64(3) {
@@ -226,6 +232,9 @@ func TestEventSurfaceParity(t *testing.T) {
 	mcpEvents := callListServiceEvents(t, srv, map[string]any{"serviceId": "web", "startTime": "2026-07-01T00:00:00Z"})
 	if len(mcpEvents) != 5 {
 		t.Fatalf("MCP list_service_events = %d events, want 5", len(mcpEvents))
+	}
+	if got, ok := mcpEvents[3].Event.Details["trigger"].(map[string]any); !ok || got["updatedProperty"] != trigger["updatedProperty"] {
+		t.Errorf("MCP trigger = %v, want updatedProperty %v", got, trigger["updatedProperty"])
 	}
 	for i, r := range rest {
 		if m := mcpEvents[i]; r.Event.ID != m.Event.ID || r.Event.Type != m.Event.Type ||

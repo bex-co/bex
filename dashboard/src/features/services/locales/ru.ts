@@ -5687,10 +5687,6 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Откат",
     description: "Deploy event trigger: rollback",
   },
-  "services.eventsTriggerFirstBuild": {
-    message: "Первый деплой",
-    description: "Deploy event trigger: the service's first deploy",
-  },
   "services.eventsTriggerApi": {
     message: "Запущено через {client}",
     description:
@@ -5707,26 +5703,85 @@ const ruServices: Record<string, TranslationEntry> = {
       "Deploy event trigger (w1/260): the viewer's own deploy with an API key or token ({client} stays literal)",
   },
   "services.eventsTriggerManual": {
-    message: "Ручной деплой",
-    description: "Deploy event trigger: manual",
+    message: "Запущено вручную из панели управления",
+    description: "Cause of a manual Dashboard deployment",
+  },
+  "services.eventsTriggerManualByYou": {
+    message: "Вы запустили вручную из панели управления",
+    description: "Cause of the viewer's manual Dashboard deployment",
+  },
+  "services.eventsTriggerManualBy": {
+    message: "Запущено вручную пользователем {user} из панели управления",
+    description: "Cause of a manual Dashboard deployment by {user}",
   },
   "services.eventsTriggerEnvUpdated": {
-    message: "Изменение конфигурации",
-    description:
-      "Deploy event trigger: an environment change (env var, secret file, or env-group edit); a Settings save no longer sets envUpdated (w8/m135)",
+    message: "Окружение обновлено",
+    description: "Cause of a deployment from an environment change",
+  },
+  "services.eventsTriggerEnvUpdatedByYou": {
+    message: "Вы обновили окружение",
+    description: "Cause of a deployment from the viewer's environment change",
+  },
+  "services.eventsTriggerEnvUpdatedBy": {
+    message: "Окружение обновлено пользователем {user}",
+    description: "Cause of a deployment from an environment change by {user}",
+  },
+  "services.eventsTriggerProperty": {
+    message: "Обновлён параметр «{property}»",
+    description: "The {property} setting that triggered deployment",
+  },
+  "services.eventsTriggerPropertyByYou": {
+    message: "Вы обновили параметр «{property}»",
+    description: "The {property} the viewer changed",
+  },
+  "services.eventsTriggerPropertyBy": {
+    message: "Параметр «{property}» обновлён пользователем {user}",
+    description: "The {property} that {user} changed",
+  },
+  "services.eventsTriggerRollbackTo": {
+    message: "Откат к {target}",
+    description: "The rollback destination, where {target} is a deploy ID",
+  },
+  "services.eventsTriggerRollbackToByYou": {
+    message: "Вы выполнили откат к {target}",
+    description: "The viewer's rollback to deploy {target}",
+  },
+  "services.eventsTriggerRollbackToBy": {
+    message: "Откат к {target} выполнен пользователем {user}",
+    description: "The rollback to deploy {target} by {user}",
+  },
+  "services.eventsTriggerNewCommit": {
+    message: "Автодеплой нового коммита",
+    description: "Cause of an automatic deployment from a commit",
+  },
+  "services.eventsTriggerNewBuild": {
+    message: "Автодеплой новой сборки",
+    description: "Cause of an automatic deployment using a linked build",
   },
   "services.eventsTriggerDeployHook": {
-    message: "Деплой-хук",
-    description:
-      "Deploy event trigger: a POST to the service's secret deploy-hook URL",
+    message: "Запущено через Deploy Hook",
+    description: "Cause of a deployment from a Deploy Hook",
   },
   "services.eventsTriggerClearCache": {
-    message: "Кеш очищен",
-    description: "Deploy event trigger: build-cache clear",
+    message: "Кэш сборки очищен",
+    description:
+      "Independent notice that the deployment cleared its build cache",
   },
   "services.eventsTriggerDeployedByRender": {
-    message: "Деплой платформы",
-    description: "Deploy event trigger: platform initiated",
+    message: "Платформа регулярно выполняет обслуживание без простоя.",
+    description: "Cause of a platform maintenance deployment",
+  },
+  "services.eventsTypeFirstDeployStarted": {
+    message: "Первый деплой запущен",
+    description: "Event title when the first deploy starts",
+  },
+  "services.eventsTypeFirstBuildStarted": {
+    message: "Первая сборка запущена",
+    description: "Event title when the first build starts",
+  },
+  "services.eventsTypeFirstBuildBlocked": {
+    message: "Первая сборка заблокирована",
+    description: "Event title when the first build is blocked",
   },
   "services.eventsTypeDeployStarted": {
     message: "Деплой начат",

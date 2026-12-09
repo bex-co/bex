@@ -144,7 +144,7 @@ func SpecRollsRelease(before, after AppSpec) bool {
 			continue
 		}
 		if name == "Disk" {
-			if diskRollsRelease(before.Disk, after.Disk) {
+			if DiskRollsRelease(before.Disk, after.Disk) {
 				return true
 			}
 			continue
@@ -160,9 +160,9 @@ func SpecRollsRelease(before, after AppSpec) bool {
 	return false
 }
 
-// diskRollsRelease compares only what a disk contributes to the pod template:
+// DiskRollsRelease compares only what a disk contributes to the pod template:
 // whether there is one, and where it is mounted.
-func diskRollsRelease(before, after *DiskSpec) bool {
+func DiskRollsRelease(before, after *DiskSpec) bool {
 	if (before == nil) != (after == nil) {
 		return true
 	}

@@ -363,6 +363,7 @@ type renderTrigger struct {
 	// fields (w4/690), omitted when the deploy has none.
 	RollbackTargetDeployID string `json:"rollbackTargetDeployId,omitempty"`
 	NewCommit              string `json:"newCommit,omitempty"`
+	UpdatedProperty        string `json:"updatedProperty,omitempty"`
 	// DeployHook is additive — a Render client ignores the unknown key, and
 	// every Render-named flag keeps its Render meaning. See Trigger.DeployHook.
 	DeployHook bool `json:"deployHook"`
@@ -429,6 +430,7 @@ func toRenderEvent(e Event) renderEvent {
 			DeployHook:             t.DeployHook,
 			RollbackTargetDeployID: t.RollbackTargetDeployID,
 			NewCommit:              t.NewCommit,
+			UpdatedProperty:        t.UpdatedProperty,
 			User:                   toRenderUser(t.User),
 		}
 	}

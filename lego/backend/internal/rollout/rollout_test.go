@@ -45,6 +45,8 @@ type fakeDeployStore struct {
 	adopted []int64
 	// freePlan is each CreateDeploy's store.FreePlanTransition.
 	freePlan []bool
+	// updatedProperties are the settings named by each CreateDeploy.
+	updatedProperties []string
 	// err fails every CreateDeploy.
 	err error
 }
@@ -56,6 +58,7 @@ func (f *fakeDeployStore) LatestDeployCommit(_ context.Context, _ string) (store
 func (f *fakeDeployStore) CreateDeploy(ctx context.Context, appID, trigger, image string, generation int64, commit store.CommitInfo, triggeredBy string, clearCache ...bool) (store.Deploy, error) {
 	f.adopted = append(f.adopted, store.AdoptedRelease(ctx))
 	f.freePlan = append(f.freePlan, store.FreePlanTransition(ctx))
+	f.updatedProperties = append(f.updatedProperties, store.DeployUpdatedProperty(ctx))
 	if f.err != nil {
 		return store.Deploy{}, f.err
 	}
@@ -110,6 +113,53 @@ func TestOpenNamesTheReleaseTheAppAdopted(t *testing.T) {
 	if len(ds.adopted) != 1 || ds.adopted[0] != 3 {
 		t.Fatalf("adopted releases named = %v, want [3]", ds.adopted)
 	}
+}
+
+func TestOpenRecordsTheSettingThatCausedTheRelease(t *testing.T) {
+	before := appv1alpha1.AppSpec{RootDir: "old", DockerContext: "old/context"}
+	for _, tc := range []struct {
+		name, trigger, want string
+		edit                func(*appv1alpha1.AppSpec)
+	}{
+		{"compute plan", store.TriggerSettingsChange, "Plan", func(s *appv1alpha1.AppSpec) { s.Tier = "standard" }},
+		{"root directory with rebased context", store.TriggerSettingsChange, "Root Directory", func(s *appv1alpha1.AppSpec) {
+			s.RootDir, s.DockerContext = "new", "new/context"
+		}},
+		{"start command", store.TriggerSettingsChange, "Start Command", func(s *appv1alpha1.AppSpec) { s.StartCommand = "npm start" }},
+		{"multiple settings", store.TriggerSettingsChange, "Settings", func(s *appv1alpha1.AppSpec) {
+			s.BuildCommand, s.StartCommand = "npm ci", "npm start"
+		}},
+		{"internal setting", store.TriggerSettingsChange, "", func(s *appv1alpha1.AppSpec) { s.ContainerPolicy = "render-v1" }},
+		{"environment change", store.TriggerConfigChange, "", func(s *appv1alpha1.AppSpec) { s.EnvFromSecret = "env" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds := &fakeDeployStore{}
+			a := &appv1alpha1.App{Spec: before}
+			tc.edit(&a.Spec)
+			(&Tracker{Store: ds}).Open(t.Context(), Snapshot{appID: "srv-web", generation: 1, rolls: true, spec: before}, a, tc.trigger)
+			if len(ds.updatedProperties) != 1 || ds.updatedProperties[0] != tc.want {
+				t.Fatalf("rollout properties = %q, want [%q]", ds.updatedProperties, tc.want)
+			}
+		})
+	}
+}
+
+func TestUpdatedPropertyNamesTheSettingRatherThanItsEffects(t *testing.T) {
+	t.Run("Docker cron command", func(t *testing.T) {
+		before := appv1alpha1.AppSpec{Type: appv1alpha1.TypeCronJob, Image: "test:v1"}
+		after := before
+		after.Command = "echo hello"
+		if property := updatedProperty(before, after); property != "Docker Command" {
+			t.Fatalf("updated property = %q, want Docker Command", property)
+		}
+	})
+	t.Run("downgrading to Free clears the pre-deploy command", func(t *testing.T) {
+		before := appv1alpha1.AppSpec{Tier: "starter", PreDeployCommand: "./migrate"}
+		after := appv1alpha1.AppSpec{Tier: "free"}
+		if property := updatedProperty(before, after); property != "Plan" {
+			t.Fatalf("updated property = %q, want Plan", property)
+		}
+	})
 }
 
 // w3/105: Open reports the row it opened through WithOpenedDeploy, so a verb
