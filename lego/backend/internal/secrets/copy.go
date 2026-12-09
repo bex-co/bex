@@ -22,6 +22,7 @@ import (
 	"maps"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // EnvCopier writes a service's Blueprint copies of its siblings' generated
@@ -29,7 +30,7 @@ import (
 // from what a source runs with (w4/m742).
 type EnvCopier interface {
 	CopiedEnvValues(ctx context.Context, copies []core.EnvVarCopy) (map[string]string, error)
-	WriteEnvCopies(ctx context.Context, to string, values map[string]string) error
+	WriteEnvCopies(ctx context.Context, to string, values map[string]string, companion ...core.EnvCopyApply) error
 }
 
 type envCopier struct{ service *Service }
@@ -58,8 +59,12 @@ func (c envCopier) CopiedEnvValues(ctx context.Context, copies []core.EnvVarCopy
 
 // WriteEnvCopies merges the resolved values with the receiver's environment
 // in one store write and one release patch.
-func (c envCopier) WriteEnvCopies(ctx context.Context, to string, values map[string]string) error {
+func (c envCopier) WriteEnvCopies(ctx context.Context, to string, values map[string]string, companion ...core.EnvCopyApply) error {
 	if len(values) == 0 {
+		if len(companion) != 0 {
+			_, err := companion[0](nil)
+			return err
+		}
 		return nil
 	}
 	s := c.service
@@ -108,13 +113,40 @@ func (c envCopier) WriteEnvCopies(ctx context.Context, to string, values map[str
 		return quota
 	}
 	unchanged, err := s.nothingToProject(ctx, a, envProjection, write, env)
-	if err != nil || unchanged {
+	if err != nil {
+		return err
+	}
+	if unchanged {
+		if len(companion) != 0 {
+			_, err = companion[0](nil)
+		}
 		return err
 	}
 	original := a.DeepCopy()
-	if err := s.materializeEnvEditing(holdMoved(ctx, moved), a, env, committedAt(write.version), movedEdit(moved)); err != nil {
+	rollback := func(err error) error {
 		return s.compensateEnvironment(ctx, envPatchTxn{service: service, originalApp: original, env: write}, err)
 	}
+	handled := false
+	if len(companion) != 0 {
+		handled, err = companion[0](func(next *appv1alpha1.App) error {
+			if next.UID != original.UID {
+				return core.ErrServiceReplaced
+			}
+			if err := s.projectEnv(ctx, next, env, committedAt(write.version)); err != nil {
+				return err
+			}
+			dropSpecEnvNames(next, moved)
+			return nil
+		})
+		if err != nil && !handled {
+			return rollback(err)
+		}
+	}
+	if !handled {
+		if err := s.materializeEnvEditing(holdMoved(ctx, moved), a, env, committedAt(write.version), movedEdit(moved)); err != nil {
+			return rollback(err)
+		}
+	}
 	s.RecordEnvVarWrite(ctx, a, core.AuditVerbSetEnvVars, envChanges(write, moved, env), false)
-	return nil
+	return err
 }

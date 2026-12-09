@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/secrets"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -72,10 +74,14 @@ type loggingCopier struct {
 	err error
 }
 
-func (c loggingCopier) WriteEnvCopies(_ context.Context, to string, values map[string]string) error {
+func (c loggingCopier) WriteEnvCopies(_ context.Context, to string, values map[string]string, companion ...core.EnvCopyApply) error {
 	c.log.writes++
 	for _, key := range core.SortedKeys(values) {
 		c.log.calls = append(c.log.calls, "write "+to+"."+key+"="+values[key])
+	}
+	if c.err == nil && len(companion) > 0 {
+		_, err := companion[0](nil)
+		return err
 	}
 	return c.err
 }
@@ -403,12 +409,68 @@ func TestBlueprintCopyFailureKeepsTheConsumersLiteral(t *testing.T) {
 	}
 }
 
+func TestBlueprintCopiesAndSettingsShareOneRelease(t *testing.T) {
+	svc, sec := newCopyEnvService()
+	ctx := context.Background()
+	literal := strings.Replace(generatedCopyManifest,
+		"      - key: DB_PASSWORD\n        fromService: {type: pserv, name: database, envVarKey: PASSWORD}",
+		"      - {key: DB_PASSWORD, value: old-literal}", 1)
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: literal}); err != nil {
+		t.Fatal(err)
+	}
+	mixed := strings.Replace(generatedCopyManifest, "    image: {url: nginx:1}", "    image: {url: nginx:1}\n    healthCheckPath: /ready", 1)
+	before := getApp(t, svc.Client, "consumer")
+	rec := &copyReleaseCapture{Client: svc.Client, name: before.Name, lastRestart: before.Spec.RestartedAt}
+	svc.Client = rec
+	realCopier := svc.EnvCopier
+	svc.EnvCopier = failingCopyWriter{EnvCopier: realCopier, err: errors.New("copy store unavailable")}
+	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: mixed}); err == nil {
+		t.Fatal("sync unexpectedly succeeded")
+	}
+	if after := getApp(t, svc.Client, "consumer"); len(rec.releases) != 0 || after.Spec.HealthCheckPath != before.Spec.HealthCheckPath || !hasEnv(after.Spec.Env, "DB_PASSWORD") {
+		t.Fatal("a failed copy published the consumer's pending settings")
+	}
+	svc.EnvCopier = realCopier
+	for range 2 {
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: mixed}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(rec.releases) != 1 {
+		t.Fatalf("got %d consumer releases, want one", len(rec.releases))
+	}
+	release := rec.releases[0]
+	if release.Spec.HealthCheckPath != "/ready" || release.Spec.EnvFromSecret == "" || hasEnv(release.Spec.Env, "DB_PASSWORD") {
+		t.Fatalf("the release did not carry settings and the copied binding together")
+	}
+	if got, err := sec.GetEnvVar(ctx, "consumer", "DB_PASSWORD"); err != nil || got.Value == "old-literal" || len(got.Value) != 44 {
+		t.Fatalf("consumer did not receive the generated copy: %v", err)
+	}
+}
+
+type copyReleaseCapture struct {
+	client.Client
+	name, lastRestart string
+	releases          []*appv1alpha1.App
+}
+
+func (c *copyReleaseCapture) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+	if err := c.Client.Patch(ctx, obj, patch, opts...); err != nil {
+		return err
+	}
+	if a, ok := obj.(*appv1alpha1.App); ok && a.Name == c.name && a.Spec.RestartedAt != c.lastRestart {
+		c.lastRestart = a.Spec.RestartedAt
+		c.releases = append(c.releases, a.DeepCopy())
+	}
+	return nil
+}
+
 type failingCopyWriter struct {
 	EnvCopier
 	err error
 }
 
-func (c failingCopyWriter) WriteEnvCopies(context.Context, string, map[string]string) error {
+func (c failingCopyWriter) WriteEnvCopies(context.Context, string, map[string]string, ...core.EnvCopyApply) error {
 	return c.err
 }
 

@@ -2476,7 +2476,9 @@ type CreateRequest struct {
 	waitForServices []string
 	// storeEnvKeys are Blueprint-declared keys whose value lives in the env
 	// store (copies of a sibling's generated value), never on spec.Env.
-	storeEnvKeys []string
+	storeEnvKeys       []string
+	applyCopiedEnv     func(*appv1alpha1.App) error
+	copiedEnvCommitted *bool
 	// referencePass marks the forward-reference pass's re-apply of a service
 	// the same Blueprint apply's first pass already wrote, and recorded: it
 	// only adds the references, so it records no setting change (w9/092).

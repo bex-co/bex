@@ -236,7 +236,7 @@ type EnvSeeder interface {
 // (a live copy, w4/m742) the same way.
 type EnvCopier interface {
 	CopiedEnvValues(ctx context.Context, copies []core.EnvVarCopy) (map[string]string, error)
-	WriteEnvCopies(ctx context.Context, to string, values map[string]string) error
+	WriteEnvCopies(ctx context.Context, to string, values map[string]string, companion ...core.EnvCopyApply) error
 }
 
 // BlueprintGroupingStore is the narrow store seam used by Render's canonical
@@ -1510,6 +1510,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		ref string
 	}
 	targets := make(map[string]appliedTarget, len(st.services))
+	companionUpdates := make(map[string]deferredService)
 	// Live copies read after every group the apply writes exists.
 	var groupIDs map[string]string
 	if st.copiesLive() {
@@ -1554,7 +1555,16 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		svc.req.initialSeedEnv = firstEnv[svc.req.Name]
 		svc.req.waitForServices = waitForServiceCRNames(acyclicDeps[svc.req.Name], lookupTarget)
 		seededAtCreate := created && s.CreateSecrets != nil
-		v, app, err := s.applyStackService(ctx, svc.req, svc.fields, appsByName, carriers)
+		var v AppView
+		app := appsByName[svc.req.Name]
+		if app != nil && len(svc.generatedCopies) > 0 {
+			// The sources may still need a create or seed. Hold the consumer's
+			// settings until the copied values can join the same App patch.
+			companionUpdates[svc.req.Name] = deferredService{req: svc.req, fields: svc.fields, refs: laterRefs, app: app, provisional: provisional}
+			v = s.view(app)
+		} else {
+			v, app, err = s.applyStackService(ctx, svc.req, svc.fields, appsByName, carriers)
+		}
 		if err != nil {
 			tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 			return nil, err
@@ -1573,7 +1583,7 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 		}
 		targets[svc.req.Name] = appliedTarget{ctx: verbCtx, ref: ref}
 		serviceApps[svc.req.Name] = app
-		if len(laterRefs) > 0 {
+		if _, held := companionUpdates[svc.req.Name]; len(laterRefs) > 0 && !held {
 			deferred = append(deferred, deferredService{req: svc.req, fields: svc.fields, refs: laterRefs, app: app, provisional: provisional})
 		}
 		// A service the apply created linked its fromGroup groups as it was
@@ -1615,17 +1625,16 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 				return nil, err
 			}
 		}
-		tracker.succeed(ctx, BlueprintResourceService, svc.req.Name)
+		if _, pending := companionUpdates[svc.req.Name]; !pending {
+			tracker.succeed(ctx, BlueprintResourceService, svc.req.Name)
+		}
 		views[svc.req.Name] = v
-	}
-	for _, svc := range st.services {
-		res.Services = append(res.Services, views[svc.req.Name])
 	}
 	// Every service now exists and every generateValue is minted, whatever
 	// order the file declared them in: copy each generated source value into
 	// its consumers (w1/m175). A copy a created consumer took with its first
 	// write is not read again.
-	for _, svc := range st.services {
+	for _, svc := range referencedFirst(st.services, nil) {
 		if len(svc.generatedCopies) == 0 {
 			continue
 		}
@@ -1663,13 +1672,38 @@ func (s *Service) applyStackServices(ctx context.Context, st parsedStack, appsBy
 				maps.Copy(live, generated)
 			}
 		}
-		if len(live) > 0 {
-			if err := s.EnvCopier.WriteEnvCopies(to.ctx, to.ref, live); err != nil {
+		var companion []core.EnvCopyApply
+		if pending, ok := companionUpdates[svc.req.Name]; ok {
+			if _, err := s.resolveDeferredStackService(&pending, lookupTarget); err != nil {
+				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
+				return nil, err
+			}
+			companion = append(companion, func(edit func(*appv1alpha1.App) error) (bool, error) {
+				applied := false
+				if edit != nil {
+					pending.req.applyCopiedEnv = edit
+					pending.req.copiedEnvCommitted = &applied
+				}
+				v, app, err := s.applyStackService(ctx, pending.req, pending.fields, appsByName, carriers)
+				if err == nil {
+					views[svc.req.Name], serviceApps[svc.req.Name] = v, app
+				}
+				return applied, err
+			})
+		}
+		if len(live) > 0 || len(companion) > 0 {
+			if err := s.EnvCopier.WriteEnvCopies(to.ctx, to.ref, live, companion...); err != nil {
 				err = fmt.Errorf("copying values into %q: %w", svc.req.Name, err)
 				tracker.fail(ctx, BlueprintResourceService, svc.req.Name, err)
 				return nil, err
 			}
 		}
+		if len(companion) > 0 {
+			tracker.succeed(ctx, BlueprintResourceService, svc.req.Name)
+		}
+	}
+	for _, svc := range st.services {
+		res.Services = append(res.Services, views[svc.req.Name])
 	}
 	return deferred, nil
 }
@@ -1803,31 +1837,10 @@ func (s *Service) patchDeferredStackServices(ctx context.Context, deferred []def
 		if err := requireDeployAuthority(ctx, s); err != nil {
 			return err
 		}
-		changed := false
-		for _, ref := range d.refs {
-			target := lookupTarget(ref.target)
-			if target == nil { // unreachable: deployParsedStack refused unknown targets before any write
-				err := fmt.Errorf("blueprint apply: service %q: fromService target %q has no address after the create pass", d.req.Name, ref.target)
-				tracker.fail(ctx, BlueprintResourceService, d.req.Name, err)
-				return err
-			}
-			value, written := d.provisional[ref.key]
-			env, ok := ref.env(target, s.BaseDomain)
-			if !ok && strings.HasPrefix(ref.property, platformEnvRefProperty) {
-				// A copied platform variable the created sibling lacks (a
-				// git variable on a repo-less service) copies as empty, as
-				// on Render, like the first pass materializes it (w4/m742).
-				env = appv1alpha1.EnvVar{Name: ref.key}
-				ok = true
-			}
-			switch {
-			case !ok && written:
-				d.req.Env = slices.DeleteFunc(slices.Clone(d.req.Env), func(e appv1alpha1.EnvVar) bool { return e.Name == ref.key })
-				changed = true
-			case ok && (!written || value != env.Value):
-				d.req.Env = mergeBlueprintEnv(d.req.Env, []appv1alpha1.EnvVar{env})
-				changed = true
-			}
+		changed, err := s.resolveDeferredStackService(&d, lookupTarget)
+		if err != nil {
+			tracker.fail(ctx, BlueprintResourceService, d.req.Name, err)
+			return err
 		}
 		if !changed {
 			continue
@@ -1841,6 +1854,34 @@ func (s *Service) patchDeferredStackServices(ctx context.Context, deferred []def
 		}
 	}
 	return nil
+}
+
+func (s *Service) resolveDeferredStackService(d *deferredService, lookupTarget func(string) *appv1alpha1.App) (bool, error) {
+	changed := false
+	for _, ref := range d.refs {
+		target := lookupTarget(ref.target)
+		if target == nil { // unreachable: deployParsedStack refused unknown targets before any write
+			return false, fmt.Errorf("blueprint apply: service %q: fromService target %q has no address after the create pass", d.req.Name, ref.target)
+		}
+		value, written := d.provisional[ref.key]
+		env, ok := ref.env(target, s.BaseDomain)
+		if !ok && strings.HasPrefix(ref.property, platformEnvRefProperty) {
+			// A copied platform variable the created sibling lacks (a
+			// git variable on a repo-less service) copies as empty, as
+			// on Render, like the first pass materializes it (w4/m742).
+			env = appv1alpha1.EnvVar{Name: ref.key}
+			ok = true
+		}
+		switch {
+		case !ok && written:
+			d.req.Env = slices.DeleteFunc(slices.Clone(d.req.Env), func(e appv1alpha1.EnvVar) bool { return e.Name == ref.key })
+			changed = true
+		case ok && (!written || value != env.Value):
+			d.req.Env = mergeBlueprintEnv(d.req.Env, []appv1alpha1.EnvVar{env})
+			changed = true
+		}
+	}
+	return changed, nil
 }
 
 // resolveProvisionalRefs writes each forward host/port/hostport ref (a sibling
@@ -5038,11 +5079,19 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 		}
 	}
 	if deploySpecChanged {
+		if req.applyCopiedEnv != nil {
+			if err := req.applyCopiedEnv(final); err != nil {
+				return AppView{}, err
+			}
+		}
 		if err := s.persistBlueprintIntent(ctx, existing, final.Spec); err != nil {
 			return AppView{}, fmt.Errorf("update source of truth: %w", err)
 		}
 	}
 	base := client.MergeFrom(existing.DeepCopy())
+	if req.applyCopiedEnv != nil && deploySpecChanged {
+		base = client.MergeFromWithOptions(existing.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	}
 	oldCloneSecret := existing.Spec.CloneSecret
 	if deploySpecChanged {
 		if suspendedHold {
@@ -5124,6 +5173,9 @@ func (s *Service) patchChangedStackService(ctx context.Context, req CreateReques
 	resourcemeta.Touch(existing, s.Now())
 	if err := s.Client.Patch(ctx, existing, base); err != nil {
 		return AppView{}, err
+	}
+	if req.copiedEnvCommitted != nil && deploySpecChanged {
+		*req.copiedEnvCommitted = true
 	}
 	if deploySpecChanged && existing.Spec.BuildSource != nil && oldCloneSecret != "" && existing.Spec.CloneSecret == "" {
 		if err := s.deleteCloneSecret(ctx, existing.Namespace, existing.Name); err != nil {

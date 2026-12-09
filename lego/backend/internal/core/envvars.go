@@ -16,7 +16,10 @@ limitations under the License.
 
 package core
 
-import "context"
+import (
+	"context"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
 
 // EnvVar is the neutral env-var projection the apps GraphQL surface renders
 // nested under a Service (Render dashboard shape: `service{ envVarKeys{ id key } }`).
@@ -70,6 +73,10 @@ func EnvVarsFrom(ctx context.Context) (EnvVarReader, bool) {
 	r, ok := ctx.Value(envVarReaderCtxKey{}).(EnvVarReader)
 	return r, ok && r != nil
 }
+
+// EnvCopyApply applies companion service settings with the same App patch
+// as the copied environment. It reports whether it consumed the edit.
+type EnvCopyApply func(edit func(*appv1alpha1.App) error) (bool, error)
 
 // EnvVarCopy is one Blueprint fromService.envVarKey copy of a sibling's
 // generated value: ToKey on the receiving service takes FromKey's value from
