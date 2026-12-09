@@ -118,6 +118,9 @@ type Event struct {
 	// empty for every other row.
 	RepoFrom string
 	RepoTo   string
+
+	OverlappingDeployPolicy string
+
 	// TwoFactorRequiredTo is the value a workspace admin set the two-factor
 	// requirement TO (w22/m402, migration 0261); nil for every other verb.
 	TwoFactorRequiredTo *bool
@@ -184,6 +187,8 @@ func view(r store.AuditRow) Event {
 		UserAgent:             r.UserAgent,
 		InstanceID:            r.InstanceID,
 		EnvVarKeys:            r.EnvVarKeys,
+
+		OverlappingDeployPolicy: r.OverlappingDeployPolicy,
 	}
 }
 
@@ -282,6 +287,9 @@ var renderEvents = map[string]string{
 	core.AuditVerbUpdatePaymentMethod:       "UpdateWorkspacePaymentMethodEvent",
 	core.AuditVerbViewEnvVarValues:          "ViewEnvVarValuesEvent",
 	core.AuditVerbViewConnectionInfo:        "ViewConnectionInfoEvent",
+
+	core.AuditVerbSetOverlappingDeployPolicy: "ChangeWorkspaceDeployHandlingEvent",
+	core.AuditVerbOrgUpdatePaymentMethod:     "UpdateOrgPaymentMethodEvent",
 	// A list that handed out a Postgres logical backup's download URL (w21/105).
 	core.AuditVerbDownloadDatabaseBackup: "DownloadDatabaseBackupEvent",
 

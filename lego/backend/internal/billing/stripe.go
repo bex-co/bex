@@ -143,6 +143,9 @@ type StripeConfig struct {
 	// Audit records each completed payment-method change in the workspace audit
 	// log. Nil is retained for isolated unit tests.
 	Audit core.AuditSink
+
+	OrganizationForPrimaryWorkspace func(context.Context, string) (string, error)
+
 	// Metrics is the process-local, low-cardinality operational sink. Nil keeps
 	// isolated tests and non-instrumented callers unchanged.
 	Metrics *Metrics
@@ -239,7 +242,10 @@ type StripeClient struct {
 	billingEmail          func(ctx context.Context, workspaceID string) (string, error)
 	settleWait            time.Duration
 	audit                 core.AuditSink
-	metrics               *Metrics
+
+	organizationForPrimaryWorkspace func(context.Context, string) (string, error)
+
+	metrics *Metrics
 }
 
 // NewStripe builds a StripeClient, or returns nil when SecretKey is unset — the
@@ -285,7 +291,10 @@ func NewStripe(cfg StripeConfig) *StripeClient {
 		billingEmail:          cfg.BillingEmail,
 		settleWait:            cfg.SettleWait,
 		audit:                 cfg.Audit,
-		metrics:               cfg.Metrics,
+
+		organizationForPrimaryWorkspace: cfg.OrganizationForPrimaryWorkspace,
+
+		metrics: cfg.Metrics,
 	}
 }
 

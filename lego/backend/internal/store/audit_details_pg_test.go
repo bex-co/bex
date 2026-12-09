@@ -295,6 +295,7 @@ func TestPGAuditListNamesWhatChanged(t *testing.T) {
 		{Verb: core.AuditVerbSetDisplayName, DisplayNameFrom: "api", DisplayNameTo: "Checkout API"},
 		{Verb: core.AuditVerbAddDomain, Domain: "app.example.com"},
 		{Verb: core.AuditVerbLinkService, EnvGroupID: "evg-1", EnvGroupName: "shared"},
+		{Verb: core.AuditVerbSetOverlappingDeployPolicy, OverlappingDeployPolicy: OverlapOverride},
 	} {
 		ev.Caller, ev.CallerMethod, ev.Resource, ev.Target = "usr-1", "session", core.WorkspaceObject(workspace), core.ServiceTarget("srv-1")
 		ev.Outcome, ev.At = core.AuditAllowed, at.Add(time.Duration(i)*time.Minute)
@@ -306,8 +307,8 @@ func TestPGAuditListNamesWhatChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 3 {
-		t.Fatalf("audit rows = %+v, want 3", rows)
+	if len(rows) != 4 {
+		t.Fatalf("audit rows = %+v, want 4", rows)
 	}
 	if r := rows[0]; r.DisplayNameFrom != "api" || r.DisplayNameTo != "Checkout API" {
 		t.Errorf("rename row = %+v, want both names", r)
@@ -317,6 +318,9 @@ func TestPGAuditListNamesWhatChanged(t *testing.T) {
 	}
 	if r := rows[2]; r.EnvGroupID != "evg-1" || r.EnvGroupName != "shared" {
 		t.Errorf("link row = %+v, want the group", r)
+	}
+	if r := rows[3]; r.OverlappingDeployPolicy != OverlapOverride {
+		t.Errorf("deploy policy row = %+v, want override", r)
 	}
 }
 

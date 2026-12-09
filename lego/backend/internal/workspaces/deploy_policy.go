@@ -93,7 +93,7 @@ func (s *Service) withOverlappingDeployPolicies(ctx context.Context, views []Wor
 // "wait" or "override". Admin only (can_manage on the exact workspace). It
 // applies to the next trigger; the operator follows within one projector pass.
 func (s *Service) SetOverlappingDeployPolicy(ctx context.Context, ownerID, policy string) (WorkspaceView, error) {
-	ownerID, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, ownerID)
+	ownerID, err := s.AuthorizeWorkspace(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanManage, ownerID)
 	if err != nil {
 		return WorkspaceView{}, err
 	}
@@ -105,13 +105,14 @@ func (s *Service) SetOverlappingDeployPolicy(ctx context.Context, ownerID, polic
 	if !ok {
 		return WorkspaceView{}, core.ErrWorkspacesUnavailable
 	}
-	if err := st.SetOverlappingDeployPolicy(ctx, ownerID, policy); err != nil {
-		return WorkspaceView{}, mapStoreErr(err)
-	}
 	t, err := s.Store.GetTenant(ctx, ownerID)
 	if err != nil {
 		return WorkspaceView{}, mapStoreErr(err)
 	}
+	if err := st.SetOverlappingDeployPolicy(ctx, ownerID, policy); err != nil {
+		return WorkspaceView{}, mapStoreErr(err)
+	}
+	s.RecordOverlappingDeployPolicy(ctx, ownerID, policy)
 	v := view(t, "admin")
 	v.OverlappingDeployPolicy = policy
 	return v, nil

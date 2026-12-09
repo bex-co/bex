@@ -60,7 +60,8 @@ func (s *policyStore) SetOverlappingDeployPolicy(_ context.Context, id, policy s
 func TestGraphQLWorkspaceOverlappingDeployPolicy(t *testing.T) {
 	st := &policyStore{fakeStore: newFakeStore(), policies: map[string]string{}}
 	checker := &fakeChecker{allow: true}
-	base := &core.Base{Authz: checker, Audit: &recordingAudit{}}
+	audit := &recordingAudit{}
+	base := &core.Base{Authz: checker, Audit: audit}
 	svc := &Service{Base: base, Store: st, Granter: &fakeGranter{}}
 	base.Workspace = &fakeResolver{store: st}
 	w, err := svc.Create(ctxAs("admin"), "acme", "pro")
@@ -93,6 +94,9 @@ func TestGraphQLWorkspaceOverlappingDeployPolicy(t *testing.T) {
 		got != `{"setWorkspaceOverlappingDeployPolicy":{"id":"`+w.ID+`","overlappingDeployPolicy":"override"}}` {
 		t.Fatalf("set override = %s (errors %v)", got, errs)
 	}
+	if rows := audit.verbs(core.AuditVerbSetOverlappingDeployPolicy); len(rows) != 1 || rows[0].Outcome != core.AuditAllowed || rows[0].OverlappingDeployPolicy != store.OverlapOverride {
+		t.Fatalf("successful policy audit = %+v", rows)
+	}
 	if got, _ := run(read, map[string]any{"id": w.ID}); got != `{"workspace":{"id":"`+w.ID+`","overlappingDeployPolicy":"override"}}` {
 		t.Fatalf("read after set = %s, want override", got)
 	}
@@ -100,9 +104,16 @@ func TestGraphQLWorkspaceOverlappingDeployPolicy(t *testing.T) {
 		t.Fatalf("an unknown policy: errors %v, stored %q; want refused and nothing written", errs, st.policies[w.ID])
 	}
 
+	if rows := audit.verbs(core.AuditVerbSetOverlappingDeployPolicy); len(rows) != 1 {
+		t.Fatalf("invalid policy created an audit row: %+v", rows)
+	}
+
 	checker.allow = false
 	if _, err := svc.SetOverlappingDeployPolicy(ctxAs("member"), w.ID, store.OverlapWait); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("a member's set: err = %v, want forbidden", err)
+	}
+	if rows := audit.verbs(core.AuditVerbSetOverlappingDeployPolicy); len(rows) != 2 || rows[1].Outcome != core.AuditDenied {
+		t.Fatalf("denied policy audit = %+v", rows)
 	}
 	if st.policies[w.ID] != store.OverlapOverride {
 		t.Fatalf("a denied set wrote %q", st.policies[w.ID])

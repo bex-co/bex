@@ -136,6 +136,9 @@ type AuditEvent struct {
 	// disk_snapshot_restored details.snapshotCreatedAt, w33/m753). Nil for
 	// every other verb and for pre-migration rows.
 	DiskSnapshotCreatedAt *time.Time
+
+	OverlappingDeployPolicy string
+
 	// ReadReplicasFrom/ReadReplicasTo are a managed-Postgres replica change's
 	// counts before and after it (Render's postgres_read_replicas_changed,
 	// w4/m379). Nil for every other verb.
@@ -399,7 +402,9 @@ const (
 	// (w2/067): written by the Stripe webhook that completes the Checkout
 	// Session, attributed to the member who opened it — Render's
 	// UpdateWorkspacePaymentMethodEvent.
-	AuditVerbUpdatePaymentMethod = "billing.UpdatePaymentMethod"
+	AuditVerbUpdatePaymentMethod        = "billing.UpdatePaymentMethod"
+	AuditVerbOrgUpdatePaymentMethod     = "billing.UpdateOrgPaymentMethod"
+	AuditVerbSetOverlappingDeployPolicy = "workspaces.SetOverlappingDeployPolicy"
 
 	AuditVerbJobCreate = "jobs.Create"
 	AuditVerbJobCancel = "jobs.Cancel"
@@ -1477,6 +1482,13 @@ func RecordInviteAccepted(ctx context.Context, sink AuditSink, at time.Time, wor
 func (b *Base) RecordAllowedWrite(ctx context.Context, verb, relation, workspaceID, target, targetName string) {
 	ev := b.verbAuditEvent(ctx, verb, WorkspaceObject(workspaceID), target)
 	ev.Relation, ev.TargetName = relation, targetName
+	b.recordAudit(ctx, ev)
+}
+
+func (b *Base) RecordOverlappingDeployPolicy(ctx context.Context, workspaceID, policy string) {
+	ev := b.verbAuditEvent(ctx, AuditVerbSetOverlappingDeployPolicy, WorkspaceObject(workspaceID), "")
+	ev.Relation = RelCanManage
+	ev.OverlappingDeployPolicy = policy
 	b.recordAudit(ctx, ev)
 }
 

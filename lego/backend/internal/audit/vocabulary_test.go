@@ -21,6 +21,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,6 +43,7 @@ func TestRenderEventVerbsExist(t *testing.T) {
 	synthetic := map[string]bool{
 		core.AuditVerbMaintenanceModeEnabled:    true,
 		core.AuditVerbMaintenanceModeURIUpdated: true,
+		core.AuditVerbOrgUpdatePaymentMethod:    true,
 		core.AuditVerbUpdatePaymentMethod:       true,
 		core.AuditVerbViewEnvVarValues:          true,
 		core.AuditVerbViewConnectionInfo:        true,
@@ -161,6 +163,16 @@ func TestRenderEventNamesAreInThePinnedEnum(t *testing.T) {
 	for verb, event := range renderEvents {
 		if !slices.Contains(enum, event) && !docsOnlyEvents[event] {
 			t.Errorf("renderEvents[%q] = %q, not in Render's pinned auditLog.event enum", verb, event)
+		}
+	}
+	mapped := slices.Collect(maps.Values(renderEvents))
+	for _, event := range enum {
+		if slices.Contains(mapped, event) {
+			continue
+		}
+		workspace, org := renderWorkspaceEvents[event], renderOrganizationEvents[event]
+		if workspace.nonGoal == "" && org.nonGoal == "" && workspace.notYet == "" && org.notYet == "" {
+			t.Errorf("Render audit event %q is neither mapped nor accounted for in the inventory", event)
 		}
 	}
 	for event := range docsOnlyEvents {

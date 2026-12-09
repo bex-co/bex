@@ -75,7 +75,9 @@ Every **workspace** event [render.com/docs/audit-logs](https://render.com/docs/a
 | `MoveEnvironmentResourceEvent` | `projects.MoveService`, `environments.MoveService` | recorded |
 | `ChangeEnvironmentProtectionEvent` | `environments.SetProtection` | recorded |
 | `UpdateEnvironmentIsolatedEvent` | `environments.SetNetworkIsolation` | recorded, docs only |
-| `DocumentDownloadEvent`, `SignNDAEvent` | — | non-goal: bex has no compliance-document portal |
+| `ChangeWorkspaceDeployHandlingEvent` | `workspaces.SetOverlappingDeployPolicy` | recorded after a successful save, with the policy in `metadata.overlappingDeployPolicy` |
+| `DocumentDownloadEvent`, `SignNDAEvent` | — | awaiting the compliance-document disposition in [w4/746](../../.pm/w4/blocked/746.md) |
+| `CreatePrivateLinkEvent`, `DeletePrivateLinkEvent` | — | awaiting the PrivateLink disposition in [w7/071](../../.pm/w7/blocked/071.md) |
 
 Seven enum events Render's page does not list are recorded too: `CreateSavedSearchEvent` and `DeleteSavedSearchEvent` (`projects.CreateSavedSearch` and `projects.DuplicateSavedSearch`, `projects.DeleteSavedSearch`: a project's observability view created, copied or deleted, `metadata.savedSearch` naming it, w3-routine/m507; Render's enum has no update event, so an edit records no row), `LinkBuildSourceEnvGroupEvent` and `UnlinkBuildSourceEnvGroupEvent` (`envgroups.LinkBuildSource`, `envgroups.UnlinkBuildSource`, an env group linked to or unlinked from a build source), `UpdateServiceBuildSourceEvent` (`apps.LinkBuildSource`), and `GrantOAuthAccessEvent` and `RevokeOAuthAccessEvent` (`oauth.GrantAccess`, `oauth.RevokeAccess`, a member approving or revoking an OAuth client, w4/m454 above). Where the service activity feed or webhooks read the action's own row (an env var save, an auto-deploy trigger change, a build source link), that row is kept but stored `feed_only`, which the audit log skips ([ADR006](../ADR006-bex-api.md) § Audit log).
 
@@ -98,4 +100,6 @@ Every **organization** event [render.com/docs/audit-logs](https://render.com/doc
 | `ChangeWorkspacePrivacyEvent` | `workspaces.SetWorkspacePrivacy` | recorded |
 | `CreateOrgDomainEvent`, `VerifyOrgDomainEvent`, `DeleteOrgDomainEvent`, `CreateSSOConnectionEvent`, `UpdateSSOConnectionEvent`, `DeleteSSOConnectionEvent`, `ProvisionOrganizationSCIMToken`, `RevokeOrganizationSCIMToken` | — | non-goal: SSO/SAML and SCIM (`.pm/DO_NOT_DO.md`) |
 
-The pinned enum's `ChangeOrgNameEvent` (no docs entry) is recorded too, by `workspaces.RenameOrganization`. `UpdateOrgPaymentMethodEvent` has no bex action: an org has no payment method of its own, each workspace keeps its own.
+The pinned enum's `ChangeOrgNameEvent` (no docs entry) is recorded too, by `workspaces.RenameOrganization`. `UpdateOrgPaymentMethodEvent` records a Checkout or Billing Portal payment-method update on the organization’s primary workspace. The organization and workspace rows share their actor and use separate deterministic IDs.
+
+The pinned OpenAPI guard accounts for all 87 values, with 72 mapped names, 11 recorded non-goals, and four events tied to the open PrivateLink and compliance-document dispositions.

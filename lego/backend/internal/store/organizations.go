@@ -143,6 +143,16 @@ func scanOrganization(row pgx.Row, extra ...any) (Organization, error) {
 }
 
 // GetOrganization reads one org (ErrNotFound when absent).
+// OrganizationForPrimaryWorkspace returns the organization that bills through workspaceID.
+func (s *PGStore) OrganizationForPrimaryWorkspace(ctx context.Context, workspaceID string) (string, error) {
+	var orgID string
+	err := s.Pool.QueryRow(ctx, `SELECT id FROM organizations WHERE primary_workspace_id = $1`, workspaceID).Scan(&orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return orgID, err
+}
+
 func (s *PGStore) GetOrganization(ctx context.Context, id string) (Organization, error) {
 	o, err := scanOrganization(s.Pool.QueryRow(ctx, `SELECT `+organizationColumns+organizationFrom+` WHERE o.id = $1`, id))
 	if err != nil {

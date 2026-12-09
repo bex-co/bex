@@ -32,7 +32,7 @@ import (
 // Resolves through the same List verb as REST, so the two surfaces can't
 // diverge (t007 asserts this).
 
-// auditMetadataGQLType stays deliberately closed to the `to` flag a toggle
+// auditMetadataGQLType projects the policy value or the `to` flag a toggle
 // records (maintenance mode, a workspace's two-factor or Google-login requirement): REST's richer kind-keyed target metadata (w4/m26) is not mirrored
 // here — the dashboard's one target need, the display name, ships as the
 // flat `targetName` field on AuditLog below (w10/m5, the consumer the
@@ -40,6 +40,7 @@ import (
 var auditMetadataGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "AuditLogMetadata",
 	Fields: graphql.Fields{
+		"overlappingDeployPolicy": gqlutil.OptionalStrField(func(e Event) any { return e.OverlappingDeployPolicy }),
 		"to": &graphql.Field{Type: graphql.Boolean, Resolve: gqlutil.Field(func(e Event) any {
 			switch {
 			case e.MaintenanceModeTo != nil:
@@ -133,7 +134,7 @@ var auditLogGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// other row.
 		"oauthGrantScopes": gqlutil.StrsField(func(e Event) any { return emptyListAsNil(e.OAuthGrantScopes) }),
 		"metadata": &graphql.Field{Type: auditMetadataGQLType, Resolve: gqlutil.Field(func(e Event) any {
-			if e.MaintenanceModeTo == nil && e.TwoFactorRequiredTo == nil && e.GoogleLoginRequiredTo == nil && e.Verb != core.AuditVerbMaintenanceModeURIUpdated {
+			if e.MaintenanceModeTo == nil && e.TwoFactorRequiredTo == nil && e.GoogleLoginRequiredTo == nil && e.OverlappingDeployPolicy == "" && e.Verb != core.AuditVerbMaintenanceModeURIUpdated {
 				return nil
 			}
 			return e

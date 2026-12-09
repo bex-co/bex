@@ -197,6 +197,7 @@ func renderMetadata(e Event) map[string]string {
 		"from": e.DisplayNameFrom, "to": e.DisplayNameTo, "domain": e.Domain,
 		"envGroupId": e.EnvGroupID, "envGroupName": e.EnvGroupName,
 		"repoFrom": e.RepoFrom, "repoTo": e.RepoTo,
+		"overlappingDeployPolicy": e.OverlappingDeployPolicy,
 	} {
 		if value != "" {
 			md[key] = value

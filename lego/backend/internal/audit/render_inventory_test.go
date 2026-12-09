@@ -45,6 +45,7 @@ var renderWorkspaceEvents = map[string]renderWorkspaceEvent{
 	"ChangeTeam2FAEnforcementEvent":      {verbs: []string{core.AuditVerbSetRequireTwoFactor}},
 	"LoginEvent":                         {verbs: []string{core.AuditVerbLogin}},
 	"LogoutEvent":                        {verbs: []string{core.AuditVerbLogout}},
+	"ChangeWorkspaceDeployHandlingEvent": {verbs: []string{core.AuditVerbSetOverlappingDeployPolicy}},
 	// Apps and services.
 	"CreateServerEvent":              {verbs: []string{"apps.Create"}},
 	"SuspendServiceEvent":            {verbs: []string{"apps.Suspend"}},
@@ -105,8 +106,10 @@ var renderWorkspaceEvents = map[string]renderWorkspaceEvent{
 	"ChangeEnvironmentProtectionEvent": {verbs: []string{core.AuditVerbSetEnvironmentProtection}},
 	"UpdateEnvironmentIsolatedEvent":   {verbs: []string{core.AuditVerbSetEnvironmentIsolation}},
 	// Compliance documents.
-	"DocumentDownloadEvent": {nonGoal: "bex has no compliance-document portal"},
-	"SignNDAEvent":          {nonGoal: "bex has no compliance-document portal"},
+	"DocumentDownloadEvent":  {notYet: "compliance documents disposition in w4/746"},
+	"SignNDAEvent":           {notYet: "compliance documents disposition in w4/746"},
+	"CreatePrivateLinkEvent": {notYet: "AWS PrivateLink disposition in w7/071"},
+	"DeletePrivateLinkEvent": {notYet: "AWS PrivateLink disposition in w7/071"},
 }
 
 // TestRenderWorkspaceEventsAreRecorded holds the workspace audit log to
@@ -148,6 +151,7 @@ func TestRenderWorkspaceEventsAreRecorded(t *testing.T) {
 // audit-logs lists (read 2026-11-17), the org log's inventory
 // (docs/render-artifacts/audit-logs-api.md, w7/m464, ADR115 D7).
 var renderOrganizationEvents = map[string]renderWorkspaceEvent{
+	"UpdateOrgPaymentMethodEvent": {verbs: []string{core.AuditVerbOrgUpdatePaymentMethod}},
 	// Member management.
 	"InviteToOrgEvent":                  {verbs: []string{core.AuditVerbOrgInvited}},
 	"AcceptOrgInviteEvent":              {verbs: []string{core.AuditVerbOrgInviteAccepted}},

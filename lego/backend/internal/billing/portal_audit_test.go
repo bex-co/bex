@@ -79,18 +79,29 @@ func TestPortalPaymentMethodChangeIsAuditedToTheOpener(t *testing.T) {
 	c.storeCustomer("tea-a", "cus_1")
 	audit := &paymentMethodAuditFake{}
 	c.audit = audit
+	c.organizationForPrimaryWorkspace = func(_ context.Context, workspaceID string) (string, error) {
+		if workspaceID != "tea-a" {
+			t.Fatalf("lookup workspace = %q", workspaceID)
+		}
+		return "org-a", nil
+	}
 	event := customerUpdatedEvent(t, "evt_portal", changedDefaultPM, now, metadata, "pm_new")
 	for i := 0; i < 2; i++ {
 		if err := c.RecordPortalPaymentMethodChange(context.Background(), event); err != nil {
 			t.Fatalf("delivery %d: %v", i+1, err)
 		}
 	}
-	if len(audit.events) != 2 || audit.events[0].ID == "" || audit.events[0].ID != audit.events[1].ID {
-		t.Fatalf("audits = %+v, want two deliveries carrying one derived id", audit.events)
+	if len(audit.events) != 4 || audit.events[0].ID == "" || audit.events[0].ID != audit.events[2].ID || audit.events[1].ID != audit.events[3].ID {
+		t.Fatalf("audits = %+v, want matching workspace and organization IDs across deliveries", audit.events)
 	}
-	if ev := audit.events[0]; ev.Verb != core.AuditVerbUpdatePaymentMethod || ev.Caller != "usr-member" || ev.CallerMethod != "session" ||
+	if ev := audit.events[1]; ev.Verb != core.AuditVerbUpdatePaymentMethod || ev.Caller != "usr-member" || ev.CallerMethod != "session" ||
 		ev.Resource != core.WorkspaceObject("tea-a") || ev.Outcome != core.AuditAllowed {
 		t.Fatalf("audit = %+v", ev)
+	}
+	if org := audit.events[0]; org.Verb != core.AuditVerbOrgUpdatePaymentMethod || org.Resource != core.OrganizationObject("org-a") ||
+		org.Caller != "usr-member" || org.CallerMethod != "session" || org.Outcome != core.AuditAllowed ||
+		org.ID == audit.events[1].ID {
+		t.Fatalf("organization audit = %+v", org)
 	}
 }
 

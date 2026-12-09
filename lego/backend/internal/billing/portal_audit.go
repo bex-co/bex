@@ -168,11 +168,11 @@ func checkoutBind(snapshot stripe.Customer, previous map[string]any) bool {
 }
 
 // auditPaymentMethodChange records Render's UpdateWorkspacePaymentMethodEvent
-// for both ways a card changes (Checkout and the Billing Portal). The id is
+// and, for the primary workspace, its organization counterpart. Each id is
 // derived from the Stripe object, so a redelivered webhook converges on one row;
 // a failure fails the webhook so Stripe retries. No card details are stored.
 func (c *StripeClient) auditPaymentMethodChange(ctx context.Context, rowID, workspaceID, caller, method string) error {
-	if err := c.audit.Record(ctx, core.AuditEvent{
+	workspaceEvent := core.AuditEvent{
 		ID:           rowID,
 		Caller:       caller,
 		CallerMethod: method,
@@ -180,7 +180,26 @@ func (c *StripeClient) auditPaymentMethodChange(ctx context.Context, rowID, work
 		Resource:     core.WorkspaceObject(workspaceID),
 		Outcome:      core.AuditAllowed,
 		At:           time.Now().UTC(),
-	}); err != nil {
+	}
+	if c.organizationForPrimaryWorkspace != nil {
+		orgID, err := c.organizationForPrimaryWorkspace(ctx, workspaceID)
+		if err != nil {
+			return fmt.Errorf("stripe: resolve billing organization for %s: %w", workspaceID, err)
+		}
+		if orgID != "" {
+			orgEvent := workspaceEvent
+			orgEvent.ID = ids.Derive(ids.Audit, rowID, orgID)
+			orgEvent.Verb = core.AuditVerbOrgUpdatePaymentMethod
+			orgEvent.Resource = core.OrganizationObject(orgID)
+			if batch, ok := c.audit.(core.AuditBatchSink); ok {
+				return core.RecordAuditBatch(ctx, batch, workspaceEvent, orgEvent)
+			}
+			if err := c.audit.Record(ctx, orgEvent); err != nil {
+				return fmt.Errorf("stripe: audit organization payment-method change: %w", err)
+			}
+		}
+	}
+	if err := c.audit.Record(ctx, workspaceEvent); err != nil {
 		return fmt.Errorf("stripe: audit payment-method change for %s: %w", workspaceID, err)
 	}
 	return nil

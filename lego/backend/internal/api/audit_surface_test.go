@@ -19,6 +19,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +79,64 @@ func (f auditEmails) LookupEmails(_ context.Context, subjects []string) (map[str
 		}
 	}
 	return out, nil
+}
+
+type fakeOrganizationAuditStore struct{ *fakeAuditStore }
+
+func (fakeOrganizationAuditStore) OrganizationRole(_ context.Context, orgID, _ string) (store.Organization, string, error) {
+	return store.Organization{ID: orgID}, core.OrgRoleOwner, nil
+}
+
+func TestPolicyAndOrgPaymentMethodAuditSurfaces(t *testing.T) {
+	at := time.Now().UTC()
+	st := fakeOrganizationAuditStore{&fakeAuditStore{rows: []store.AuditRow{
+		{ID: "aud-policy", WorkspaceID: "tea-a", Caller: "user-x", CallerMethod: "session",
+			Verb: core.AuditVerbSetOverlappingDeployPolicy, Resource: core.WorkspaceObject("tea-a"),
+			Outcome: string(core.AuditAllowed), At: at, OverlappingDeployPolicy: store.OverlapOverride},
+		{ID: "aud-payment", WorkspaceID: "org-a", Verb: core.AuditVerbOrgUpdatePaymentMethod,
+			Resource: core.OrganizationObject("org-a"), Outcome: string(core.AuditAllowed), At: at},
+	}}}
+	base := &core.Base{Client: fakeClient(), Namespace: "default", Authz: &fakeChecker{allow: true}}
+	h, _ := serverWith(t, base, Deps{Audit: &audit.Service{Base: base, Store: st}})
+	for _, tc := range []struct {
+		path, query, field, event, actor string
+	}{
+		{"/v1/owners/tea-a/audit-logs", `auditLogs(ownerId: "tea-a")`, "auditLogs", "ChangeWorkspaceDeployHandlingEvent", "user"},
+		{"/v1/organizations/org-a/audit-logs", `organizationAuditLogs(organizationId: "org-a")`, "organizationAuditLogs", "UpdateOrgPaymentMethodEvent", "system"},
+	} {
+		res := do(t, h, "GET", tc.path, testToken, "")
+		if res.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", tc.path, res.Code, res.Body.String())
+		}
+		var rows []struct {
+			AuditLog struct {
+				Event, Status string
+				Actor         struct{ Type string }
+				Metadata      map[string]string
+			}
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].AuditLog.Event != tc.event || rows[0].AuditLog.Actor.Type != tc.actor || rows[0].AuditLog.Status != "success" {
+			t.Fatalf("REST %s: %+v", tc.path, rows)
+		}
+		data := gql(t, h, "{ "+tc.query+" { action status metadata { overlappingDeployPolicy } } }")
+		list := data[tc.field].([]any)
+		if len(list) != 1 {
+			t.Fatalf("GraphQL %s = %v", tc.field, list)
+		}
+		event := list[0].(map[string]any)
+		if event["action"] != tc.event || event["status"] != "success" {
+			t.Errorf("GraphQL %s = %v", tc.field, event)
+		}
+		if tc.field == "auditLogs" {
+			if rows[0].AuditLog.Metadata["overlappingDeployPolicy"] != store.OverlapOverride ||
+				event["metadata"].(map[string]any)["overlappingDeployPolicy"] != store.OverlapOverride {
+				t.Errorf("workspace policy metadata: REST %v, GraphQL %v", rows[0].AuditLog.Metadata, event)
+			}
+		}
+	}
 }
 
 // TestAuditSurfaceParity is w4/m10's t007: REST's GET

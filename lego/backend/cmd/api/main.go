@@ -1308,9 +1308,12 @@ func wireStripeBilling(ctx context.Context, cfg *Config, deps *api.Deps, base *c
 			Cards:                 st,
 			Overdue:               overdue,
 			Audit:                 st,
-			Metrics:               billingMetrics,
-			HeldMeters:            held.LookupKeys,
-			AgentModelThreshold:   thresholds.Want,
+
+			OrganizationForPrimaryWorkspace: st.OrganizationForPrimaryWorkspace,
+
+			Metrics:             billingMetrics,
+			HeldMeters:          held.LookupKeys,
+			AgentModelThreshold: thresholds.Want,
 			// w6/m628: Customers are named after their workspace, the
 			// Bill-to of its invoices.
 			WorkspaceLabel: func(ctx context.Context, workspaceID string) (string, error) {

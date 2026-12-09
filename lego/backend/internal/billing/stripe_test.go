@@ -1150,7 +1150,8 @@ func TestStripeCompleteCheckoutSessionBindsDefaultsIdempotently(t *testing.T) {
 	state := &billingStateStoreFake{}
 	_ = state.UpsertBillingProviderMapping(context.Background(), store.BillingProviderMapping{WorkspaceID: "tea-a", CustomerID: "cus_1"})
 	c.state = state
-	audit := &paymentMethodAuditFake{}
+	audit := &paymentMethodAuditBatchFake{}
+	c.organizationForPrimaryWorkspace = func(context.Context, string) (string, error) { return "org-a", nil }
 	c.audit = audit
 	c.taxCode = "txcd_confirmed"
 	c.taxBehavior = "exclusive"
@@ -1185,13 +1186,28 @@ func TestStripeCompleteCheckoutSessionBindsDefaultsIdempotently(t *testing.T) {
 	}
 	// Each delivery hands the auditor the same session key — the store's
 	// conflict on it is what keeps the replay to one row (w2/067).
-	if len(audit.events) != 2 || audit.events[0].ID != audit.events[1].ID || audit.events[0].ID == "" {
-		t.Fatalf("payment-method audits = %+v, want two carrying one derived id", audit.events)
+	if audit.batches != 2 || len(audit.events) != 4 || audit.events[0].ID != audit.events[2].ID || audit.events[0].ID == "" || audit.events[1].ID != audit.events[3].ID || audit.events[1].ID == audit.events[0].ID {
+		t.Fatalf("payment-method audits = %+v, want two batches with stable distinct IDs", audit.events)
 	}
 	if ev := audit.events[0]; ev.Verb != core.AuditVerbUpdatePaymentMethod || ev.Caller != "usr-member" || ev.CallerMethod != "session" ||
 		ev.Resource != core.WorkspaceObject("tea-a") || ev.Outcome != core.AuditAllowed {
 		t.Fatalf("payment-method audit = %+v", ev)
 	}
+	if ev := audit.events[1]; ev.Verb != core.AuditVerbOrgUpdatePaymentMethod || ev.Caller != "usr-member" || ev.CallerMethod != "session" ||
+		ev.Resource != core.OrganizationObject("org-a") || ev.Outcome != core.AuditAllowed {
+		t.Fatalf("organization payment-method audit = %+v", ev)
+	}
+}
+
+type paymentMethodAuditBatchFake struct {
+	paymentMethodAuditFake
+	batches int
+}
+
+func (f *paymentMethodAuditBatchFake) RecordAll(_ context.Context, evs []core.AuditEvent) error {
+	f.batches++
+	f.events = append(f.events, evs...)
+	return f.err
 }
 
 type paymentMethodAuditFake struct {
