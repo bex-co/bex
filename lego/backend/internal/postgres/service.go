@@ -266,6 +266,11 @@ type PostgresView struct {
 	// dashboard: the default major, not the newest a new database may run
 	// (Render's versionUpgradeAvailable).
 	VersionUpgradeAvailable string `json:"-"`
+	// NextStorageIncreaseAt is when storage may next grow (RFC 3339), empty
+	// when an increase is allowed now. GraphQL only: the dashboard's storage
+	// control renders the server's cooldown from it instead of letting an
+	// edit walk into POSTGRES_STORAGE_INCREASE_TOO_SOON.
+	NextStorageIncreaseAt string `json:"-"`
 	// storage reads the database's current usage for GraphQL's storage
 	// fields (w3/m656), only when a query selects one; nil without a source.
 	storage *storageUsage
@@ -758,6 +763,13 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		}
 	}
 	certificate, certificateReason := externalCertificateState(d)
+	// The storage cooldown the dashboard renders (empty when an increase is
+	// allowed now): the same NextStorageIncrease CheckStorageIncreaseWait
+	// enforces, so the client never reimplements the wait.
+	nextIncrease := ""
+	if next := d.NextStorageIncrease(time.Now()); !next.IsZero() {
+		nextIncrease = next.UTC().Format(time.RFC3339)
+	}
 	// ipAllowList is required in Render's schema, and reads as the database's
 	// effective external access (core.EffectiveAllowList, w4/m315).
 	return PostgresView{
@@ -801,6 +813,7 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		BlueprintID:               id.BlueprintPublicID(d.Labels[core.LabelBlueprint]),
 		LastUpgradeRun:            upgradeRunOf(d),
 		VersionUpgradeAvailable:   InPlaceUpgradeTarget(),
+		NextStorageIncreaseAt:     nextIncrease,
 	}
 }
 
@@ -1831,14 +1844,11 @@ func CheckStorageIncreaseWait(d *appv1alpha1.Database, planID string, requested 
 	if requested <= DatabaseStorageBaseline(d, planID) {
 		return nil
 	}
+	next := d.NextStorageIncrease(now)
+	if next.IsZero() {
+		return nil
+	}
 	last := d.LastStorageIncrease()
-	if last.IsZero() {
-		return nil
-	}
-	next := last.Add(appv1alpha1.StorageIncreaseWait)
-	if !now.Before(next) {
-		return nil
-	}
 	return core.NewConflictError("POSTGRES_STORAGE_INCREASE_TOO_SOON",
 		fmt.Sprintf("Postgres storage was last increased at %s; it can be increased again from %s", last.UTC().Format(time.RFC3339), next.UTC().Format(time.RFC3339)),
 		map[string]any{"field": "diskSizeGB", "lastIncreaseAt": last.UTC().Format(time.RFC3339), "nextIncreaseAt": next.UTC().Format(time.RFC3339)})
