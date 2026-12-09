@@ -432,6 +432,17 @@ describe("ProjectMetricsView", () => {
     expect(requests.getByText("api")).toBeVisible();
   });
 
+  // w2/100: Render's bar chart draws its legend for a single series too.
+  it("legends Total Requests' bars when one resource served them, and still draws no legend under a line chart", () => {
+    // Every chart answers web's series alone.
+    renderView();
+    const requests = within(chart("Network Metrics", "Total Requests"));
+    expect(requests.getByText("web")).toBeVisible();
+    expect(
+      within(chart("Application Metrics", "CPU")).queryByText("web"),
+    ).toBeNull();
+  });
+
   it("groups Total Requests by Resource or Status code, Render's two", async () => {
     const user = userEvent.setup();
     renderView();

@@ -223,18 +223,20 @@ export function NetworkMetricsCard({
   const requestSeries = useMemo<BarSeriesInput[]>(
     () =>
       requests.series.map((s, i) => {
-        const label = groupBy ? groupLabel(s.labels) : undefined;
+        const group = groupBy ? groupLabel(s.labels) : "";
         // Render colors a status code by its class, and any other bar by
         // its hash of the group's value, or of its place when ungrouped.
+        // A bar with no group is "Total requests" in its tooltip and
+        // legend (w2/100).
         return {
           points: s.points,
           color:
             statusCodeHue(s.labels["STATUS_CODE"]) ??
-            seriesHue(label || `series-${i}`),
-          label,
+            seriesHue(group || `series-${i}`),
+          label: group || t("metrics.totalRequestsSeries"),
         };
       }),
-    [requests.series, groupBy],
+    [requests.series, groupBy, t],
   );
   // Window aggregate for the section title ("7,266 requests"). Points are
   // per-bucket request counts (w4/m108 t001: increase / count_over_time), so

@@ -258,7 +258,7 @@ export interface SeriesInput {
   points: ChartPoint[];
   /** A `var(--chart-N)` token — one hue per series. */
   color: string;
-  /** Tooltip/legend name; omitted for single-series charts. */
+  /** Tooltip/legend name; a series without one shows its hue alone. */
   label?: string;
 }
 

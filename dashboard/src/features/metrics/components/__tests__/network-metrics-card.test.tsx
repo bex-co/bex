@@ -914,6 +914,35 @@ describe("NetworkMetricsCard", () => {
     expect(legend("503 Service Unavailable")).toBe(unavailable);
   });
 
+  // w2/100: Render's bar chart draws its legend for one series too, and its
+  // service page names an ungrouped series "Total requests" there and in the
+  // tooltip.
+  it("legends ungrouped requests as Total requests in their bars' hue, and names them so in the tooltip", () => {
+    mockUseMetrics.mockImplementation((_resource, metric) =>
+      metric === "http_requests"
+        ? {
+            ...emptyResult(),
+            series: [
+              {
+                unit: "count",
+                labels: {},
+                points: [{ timestamp: "2026-07-06T09:00:00Z", value: 7 }],
+              },
+            ],
+          }
+        : emptyResult(),
+    );
+
+    renderCard();
+    const name = screen.getByText("Total requests");
+    expect((name.firstElementChild as HTMLElement).style.backgroundColor).toBe(
+      seriesHue("series-0"),
+    );
+
+    fireEvent.focus(screen.getByRole("graphics-symbol"));
+    expect(screen.getAllByText("Total requests")).toHaveLength(2);
+  });
+
   it("groups requests by host and legends each series with its host (w5/m140)", async () => {
     const user = userEvent.setup();
     mockUseMetrics.mockImplementation((_resource, metric, opts) => {

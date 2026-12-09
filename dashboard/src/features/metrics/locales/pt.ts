@@ -220,6 +220,11 @@ const ptMetrics: Record<string, TranslationEntry> = {
     message: "Total de requisições",
     description: "Network metrics chart section title",
   },
+  "metrics.totalRequestsSeries": {
+    message: "Total de requisições",
+    description:
+      "Name of an ungrouped Total Requests series in its tooltip and in the legend under its bars, as Render names it (w2/100)",
+  },
   "metrics.responseTimes": {
     message: "Tempos de resposta",
     description: "Network metrics chart section title",
@@ -447,6 +452,11 @@ const ptMetrics: Record<string, TranslationEntry> = {
     message: "Consultas atrasadas por bloqueios",
     description:
       "Datastore metrics panel: Render's Lock-Delayed Queries chart title — completed queries that waited a second or more on a lock (w7/m430)",
+  },
+  "metrics.queriesDelayedSeries": {
+    message: "Consultas atrasadas",
+    description:
+      "Name of the Lock-Delayed Queries series (queries a lock delayed) in its tooltip and in the legend under its bars, as Render names it (w2/100)",
   },
   "metrics.directionRead": {
     message: "Leitura",

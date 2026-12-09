@@ -84,21 +84,39 @@ describe("EmptyChart", () => {
 });
 
 describe("ChartLegend", () => {
-  it("names each labeled series, hiding itself below two entries", () => {
-    const { rerender } = render(
+  // w2/100: Render's bar chart legend draws every series, one alone too: a
+  // dot in its hue, and its name when it has one.
+  const items = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll(".mt-1 > span")).map((item) => ({
+      name: item.textContent,
+      dot: (item.firstElementChild as HTMLElement).style.backgroundColor,
+    }));
+
+  it("draws a dot in each series' hue and names each named series", () => {
+    const { container } = render(
       <ChartLegend
         entries={[
           { color: "red", label: "web-a" },
           { color: "blue", label: "web-b" },
-          { color: "green" }, // unlabeled — filtered out
+          { color: "green" },
         ]}
       />,
     );
-    expect(screen.getByText("web-a")).toBeInTheDocument();
-    expect(screen.getByText("web-b")).toBeInTheDocument();
+    expect(items(container)).toEqual([
+      { name: "web-a", dot: "red" },
+      { name: "web-b", dot: "blue" },
+      { name: "", dot: "green" },
+    ]);
+  });
 
-    rerender(<ChartLegend entries={[{ color: "red", label: "solo" }]} />);
-    expect(screen.queryByText("solo")).not.toBeInTheDocument();
+  it("draws a single series, and nothing for a chart with none", () => {
+    const { container, rerender } = render(
+      <ChartLegend entries={[{ color: "red", label: "Total requests" }]} />,
+    );
+    expect(items(container)).toEqual([{ name: "Total requests", dot: "red" }]);
+
+    rerender(<ChartLegend entries={[]} />);
+    expect(container).toBeEmptyDOMElement();
   });
 });
 

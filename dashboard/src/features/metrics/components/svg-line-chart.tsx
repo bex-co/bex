@@ -531,9 +531,9 @@ export function EmptyChart({
 }
 
 /**
- * A legend row for a multi-series chart: one colored dot + label per named
- * series. Hides itself for single-series (or unlabeled) charts. Render draws
- * one under its stacked bar charts; its line charts name a series in the
+ * The legend under a stacked bar chart, Render's `ChartLegend`: a dot in each
+ * series' hue, and its name when it has one, however many series the chart
+ * draws (w2/100). Render's line charts draw none and name a series in the
  * tooltip alone (w2/089).
  */
 export function ChartLegend({
@@ -541,13 +541,10 @@ export function ChartLegend({
 }: {
   entries: { color: string; label?: string }[];
 }) {
-  const named = entries.filter(
-    (e): e is { color: string; label: string } => !!e.label,
-  );
-  if (named.length < 2) return null;
+  if (entries.length === 0) return null;
   return (
     <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-      {named.map((e, i) => (
+      {entries.map((e, i) => (
         <span
           key={i}
           className="flex items-center gap-1.5 text-xs text-muted-foreground"

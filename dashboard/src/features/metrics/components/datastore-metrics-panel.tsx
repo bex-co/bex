@@ -171,6 +171,21 @@ function toCapacityPercent(
 }
 
 /**
+ * A one-series bar chart's bars (Transaction Volume, Lock-Delayed Queries):
+ * its series takes the name Render's page gives it, which its legend shows
+ * (w2/100). bex draws a series per instance where Render draws one, so
+ * several are named by instance.
+ */
+function toNamedSeries(
+  series: ChartSeries[],
+  hue: SeriesHue,
+  name: string,
+): LineSeriesInput[] {
+  const bars = toLineSeries(series, hue);
+  return bars.length === 1 ? [{ ...bars[0], label: name }] : bars;
+}
+
+/**
  * The two-series graphs (Network Activity, Disk Activity, Disk Operations,
  * w7/m430): each instance's read series before its write series, named by
  * direction, and by instance too once there is more than one. Read and write
@@ -514,12 +529,22 @@ function DatastoreMetrics({
     [networkActivity.series, t],
   );
   const transactionSeries = useMemo(
-    () => toLineSeries(transactionVolume.series, leadHue),
-    [transactionVolume.series],
+    () =>
+      toNamedSeries(
+        transactionVolume.series,
+        leadHue,
+        t("metrics.transactionVolumeTitle"),
+      ),
+    [transactionVolume.series, t],
   );
   const lockDelayedSeries = useMemo(
-    () => toLineSeries(lockDelayedQueries.series, lockDelayedHue),
-    [lockDelayedQueries.series],
+    () =>
+      toNamedSeries(
+        lockDelayedQueries.series,
+        lockDelayedHue,
+        t("metrics.queriesDelayedSeries"),
+      ),
+    [lockDelayedQueries.series, t],
   );
 
   const replicationLagSeries = useMemo(

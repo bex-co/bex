@@ -7,7 +7,7 @@ import {
   beforeEach,
   afterEach,
 } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n/init";
 import { PlainLink } from "@/test/mocks/router-link";
@@ -943,6 +943,35 @@ describe("DatastoreMetricsPanel", () => {
       "pg-2 · Read",
       "pg-2 · Write",
     ]);
+  });
+
+  // w2/100: Render's bar chart draws its legend for one series too, named as
+  // its database page names it; its line charts draw none.
+  it("legends a one-instance database's Transaction Volume and Lock-Delayed Queries with Render's names, and several instances by instance", async () => {
+    let instances = ["pg-1"];
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
+      perInstance(metric, instances),
+    );
+    const panel = () => <DatastoreMetricsPanel kind="database" resource="pg" />;
+    const { rerender } = render(panel());
+    expect(legend("Transaction Volume")).toEqual(["Transaction Volume"]);
+    expect(legend("Lock-Delayed Queries")).toEqual(["Queries delayed"]);
+    for (const title of ["Disk", "Active Connections", "Memory"]) {
+      expect(legend(title), title).toEqual([]);
+    }
+
+    try {
+      await act(() => i18n.changeLanguage("zh"));
+      expect(legend("事务量")).toEqual(["事务量"]);
+      expect(legend("锁延迟查询")).toEqual(["延迟的查询"]);
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
+
+    instances = ["pg-1", "pg-2"];
+    rerender(panel());
+    expect(legend("Transaction Volume")).toEqual(["pg-1", "pg-2"]);
+    expect(legend("Lock-Delayed Queries")).toEqual(["pg-1", "pg-2"]);
   });
 
   // w2/096: Render's database and Key Value pages draw their line charts

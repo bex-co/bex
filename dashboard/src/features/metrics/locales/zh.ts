@@ -190,6 +190,11 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "请求总数",
     description: "Network metrics chart section title",
   },
+  "metrics.totalRequestsSeries": {
+    message: "请求总数",
+    description:
+      "Name of an ungrouped Total Requests series in its tooltip and in the legend under its bars, as Render names it (w2/100)",
+  },
   "metrics.responseTimes": {
     message: "响应时间",
     description: "Network metrics chart section title",
@@ -403,6 +408,11 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "锁延迟查询",
     description:
       "Datastore metrics panel: Render's Lock-Delayed Queries chart title — completed queries that waited a second or more on a lock (w7/m430)",
+  },
+  "metrics.queriesDelayedSeries": {
+    message: "延迟的查询",
+    description:
+      "Name of the Lock-Delayed Queries series (queries a lock delayed) in its tooltip and in the legend under its bars, as Render names it (w2/100)",
   },
   "metrics.directionRead": {
     message: "读取",

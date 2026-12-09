@@ -190,6 +190,11 @@ const jaMetrics: Record<string, TranslationEntry> = {
     message: "リクエスト合計",
     description: "Network metrics chart section title",
   },
+  "metrics.totalRequestsSeries": {
+    message: "リクエスト合計",
+    description:
+      "Name of an ungrouped Total Requests series in its tooltip and in the legend under its bars, as Render names it (w2/100)",
+  },
   "metrics.responseTimes": {
     message: "レスポンスタイム",
     description: "Network metrics chart section title",
@@ -405,6 +410,11 @@ const jaMetrics: Record<string, TranslationEntry> = {
     message: "ロック待ちで遅れたクエリ",
     description:
       "Datastore metrics panel: Render's Lock-Delayed Queries chart title — completed queries that waited a second or more on a lock (w7/m430)",
+  },
+  "metrics.queriesDelayedSeries": {
+    message: "遅延したクエリ",
+    description:
+      "Name of the Lock-Delayed Queries series (queries a lock delayed) in its tooltip and in the legend under its bars, as Render names it (w2/100)",
   },
   "metrics.directionRead": {
     message: "読み取り",
