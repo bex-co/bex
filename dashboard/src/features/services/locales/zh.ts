@@ -6863,9 +6863,11 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "已跳过 {count} 个文件：",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedSize": {
-    message: "文件超过 10 MiB。",
-    description: "Secret-file upload: why a file was skipped — its size",
+  "services.secretFileUnreadContent": {
+    message:
+      "此文件超过 10 MiB，因此未读取其内容。请删除它，或在此处替换其内容。",
+    description:
+      "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
   },
   "services.secretFileSkippedEncoding": {
     message:

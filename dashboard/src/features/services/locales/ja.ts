@@ -7044,9 +7044,11 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "{count} 件のファイルをスキップしました:",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedSize": {
-    message: "10 MiB を超えています。",
-    description: "Secret-file upload: why a file was skipped — its size",
+  "services.secretFileUnreadContent": {
+    message:
+      "このファイルは 10 MiB を超えているため、内容は読み込まれていません。削除するか、ここで内容を置き換えてください。",
+    description:
+      "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
   },
   "services.secretFileSkippedEncoding": {
     message:

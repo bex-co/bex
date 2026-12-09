@@ -7144,9 +7144,11 @@ const deServices: Record<string, TranslationEntry> = {
     message: "{count} Dateien wurden übersprungen:",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedSize": {
-    message: "sie ist größer als 10 MiB.",
-    description: "Secret-file upload: why a file was skipped — its size",
+  "services.secretFileUnreadContent": {
+    message:
+      "Diese Datei ist größer als 10 MiB, daher wurde ihr Inhalt nicht gelesen. Entferne sie oder ersetze ihren Inhalt hier.",
+    description:
+      "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
   },
   "services.secretFileSkippedEncoding": {
     message:

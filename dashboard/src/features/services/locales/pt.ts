@@ -7165,9 +7165,11 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "{count} arquivos foram ignorados:",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedSize": {
-    message: "ele é maior que 10 MiB.",
-    description: "Secret-file upload: why a file was skipped — its size",
+  "services.secretFileUnreadContent": {
+    message:
+      "Este arquivo é maior que 10 MiB, então seu conteúdo não foi lido. Remova-o ou substitua seu conteúdo aqui.",
+    description:
+      "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
   },
   "services.secretFileSkippedEncoding": {
     message:

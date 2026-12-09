@@ -1036,14 +1036,25 @@ export function EnvironmentEditor({
     const { session } = editor;
     const decoded: SecretFileDraftRow[] = [];
     const skipped: SkippedUpload[] = [];
+    const admit = (name: string, content: string, unreadBytes?: number) =>
+      decoded.push({
+        id: `upload-file:${nextID.current++}`,
+        originalName: null,
+        name,
+        content,
+        contentChanged: true,
+        deleted: false,
+        ...(unreadBytes != null && { unreadBytes }),
+      });
     for (const file of Array.from(selected)) {
       // Render's Upload files takes the file as it is: a name that breaks the
       // rule, or contents past the 1 MiB limit, become a row the rules mark,
-      // fixed before Save (w4/792, w4/800; w4/628 skipped both). Only a file
-      // too large to read into memory is left out.
+      // fixed before Save (w4/792, w4/800; w4/628 skipped both). A file too
+      // large to read into memory is added unread: the row counts its size,
+      // so the limit rule marks it until it is removed (w4/804).
       const name = file.name;
       if (file.size > MAX_SECRET_FILE_READ_BYTES) {
-        skipped.push({ fileName: name, reason: "size" });
+        admit(name, "", file.size);
         continue;
       }
       try {
@@ -1061,14 +1072,7 @@ export function EnvironmentEditor({
           skipped.push({ fileName: name, reason: "encoding" });
           continue;
         }
-        decoded.push({
-          id: `upload-file:${nextID.current++}`,
-          originalName: null,
-          name,
-          content,
-          contentChanged: true,
-          deleted: false,
-        });
+        admit(name, content);
       } catch {
         skipped.push({ fileName: name, reason: "encoding" });
       }
@@ -1652,6 +1656,7 @@ export function EnvironmentEditor({
           name={contentRow.name || t("services.secretFileUntitled")}
           description={copy?.secretFileDialogDescription}
           content={contentRow.content}
+          unread={contentRow.unreadBytes != null}
           disabled={createDenied}
           reveal={
             contentRow.originalName && !sensitiveDenied && !createDenied
@@ -1665,6 +1670,8 @@ export function EnvironmentEditor({
             updateRow("secretFiles", contentRow.id, {
               content,
               contentChanged: contentRow.contentChanged || changed,
+              // Typed contents replace the file the upload never read.
+              ...(changed && { unreadBytes: undefined }),
             })
           }
         />
@@ -2621,7 +2628,6 @@ function EmptyCopy({
 }
 
 const SKIP_REASON_KEYS = {
-  size: "services.secretFileSkippedSize",
   encoding: "services.secretFileSkippedEncoding",
 } as const;
 

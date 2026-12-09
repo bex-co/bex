@@ -7006,9 +7006,11 @@ const koServices: Record<string, TranslationEntry> = {
     message: "파일 {count}개를 건너뛰었습니다.",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedSize": {
-    message: "10 MiB보다 큽니다.",
-    description: "Secret-file upload: why a file was skipped — its size",
+  "services.secretFileUnreadContent": {
+    message:
+      "이 파일은 10 MiB보다 커서 내용을 읽지 않았습니다. 파일을 삭제하거나 여기에서 내용을 바꾸세요.",
+    description:
+      "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
   },
   "services.secretFileSkippedEncoding": {
     message:

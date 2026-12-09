@@ -7174,9 +7174,11 @@ const esServices: Record<string, TranslationEntry> = {
     message: "Se omitieron {count} archivos:",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedSize": {
-    message: "es mayor de 10 MiB.",
-    description: "Secret-file upload: why a file was skipped — its size",
+  "services.secretFileUnreadContent": {
+    message:
+      "Este archivo es mayor de 10 MiB, así que su contenido no se leyó. Elimínalo o reemplaza su contenido aquí.",
+    description:
+      "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
   },
   "services.secretFileSkippedEncoding": {
     message:

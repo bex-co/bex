@@ -68,9 +68,10 @@ export const MAX_SECRET_FILES_TOTAL_BYTES = 1024 * 1024;
 
 /**
  * The upload path's read guard: a file larger than this is never read into
- * memory and is left out with the skipped-files notice. A smaller one over the
- * 1 MiB limit is added as a row the limit rule marks, as Render's Upload files
- * adds a file of any size and leaves it to the save (w4/800).
+ * memory. Render's Upload files adds a file of any size and leaves it to the
+ * save, so the editor adds it too, as a row holding no contents and counting
+ * the file's size (`unreadBytes`), which the limit rule marks (w4/804). A
+ * smaller one over the 1 MiB limit is read and marked the same way (w4/800).
  */
 export const MAX_SECRET_FILE_READ_BYTES = 10 * 1024 * 1024;
 
@@ -96,6 +97,13 @@ export interface SecretFileDraftRow {
   content: string | null;
   contentChanged: boolean;
   deleted: boolean;
+  /**
+   * The size of an uploaded file too large to read (MAX_SECRET_FILE_READ_BYTES):
+   * the row's `content` is empty because its contents were never read, and the
+   * limit rule counts these bytes, so Save waits until the row is removed or
+   * its contents are replaced (w4/804).
+   */
+  unreadBytes?: number;
 }
 
 export interface EnvironmentDraft {
@@ -128,7 +136,10 @@ export function isEmptyNewRow(row: EnvDraftRow | SecretFileDraftRow): boolean {
   const [name, value] =
     "originalKey" in row ? [row.key, row.value] : [row.name, row.content];
   return (
-    isNewDraftRow(row) && name.trim() === "" && (value ?? "").trim() === ""
+    isNewDraftRow(row) &&
+    name.trim() === "" &&
+    (value ?? "").trim() === "" &&
+    !("unreadBytes" in row && row.unreadBytes != null)
   );
 }
 
@@ -300,6 +311,8 @@ interface RowLens<R> {
   name: (row: R) => string;
   value: (row: R) => string | null;
   changed: (row: R) => boolean;
+  /** Bytes the row holds but the draft never read (w4/804). */
+  unreadBytes?: (row: R) => number | undefined;
 }
 
 const ENV_LENS: RowLens<EnvDraftRow> = {
@@ -314,6 +327,7 @@ const FILE_LENS: RowLens<SecretFileDraftRow> = {
   name: (row) => row.name,
   value: (row) => row.content,
   changed: (row) => row.contentChanged,
+  unreadBytes: (row) => row.unreadBytes,
 };
 
 /**
@@ -387,15 +401,20 @@ const FILES_QUOTA: MapQuota = {
 };
 
 // quotaBreach measures entries against quota: too many entries, or too many
-// bytes among the values it can see (a null value is opaque and not counted).
+// bytes among the values it can see (a null value is opaque and not counted)
+// and the files an upload added without reading them (w4/804).
 function quotaBreach(
-  entries: readonly { name: string; value: string | null }[],
+  entries: readonly {
+    name: string;
+    value: string | null;
+    unreadBytes?: number;
+  }[],
   quota: MapQuota,
 ): { tooMany: boolean; tooLarge: boolean } {
-  const knownBytes = entries.reduce((total, { name, value }) => {
+  const knownBytes = entries.reduce((total, { name, value, unreadBytes }) => {
     if (value == null) return total;
     const counted = quota.countsNames ? name.trim() + value : value;
-    return total + utf8.encode(counted).length;
+    return total + utf8.encode(counted).length + (unreadBytes ?? 0);
   }, 0);
   return {
     tooMany: entries.length > MAX_ENVIRONMENT_ENTRIES,
@@ -425,7 +444,11 @@ function flagOverLimit<R extends { id: string; deleted: boolean }>(
 ): void {
   const live = rows.filter((row) => !row.deleted);
   const { tooMany, tooLarge } = quotaBreach(
-    live.map((row) => ({ name: lens.name(row), value: lens.value(row) })),
+    live.map((row) => ({
+      name: lens.name(row),
+      value: lens.value(row),
+      unreadBytes: lens.unreadBytes?.(row),
+    })),
     quota,
   );
   if (!tooMany && !tooLarge) return;
@@ -638,12 +661,12 @@ export function environmentDraftPatch(
  * ends, so work begun in an earlier edit can tell it no longer applies.
  */
 /**
- * Why an upload left a selected file out (w4/628): a file over the read guard
- * (MAX_SECRET_FILE_READ_BYTES), or content that is not UTF-8 text (a NUL byte
- * included). A name the rules refuse, or a file over the 1 MiB limit, is no
- * reason: as on Render, the file is added and its row marked (w4/792, w4/800).
+ * Why an upload left a selected file out (w4/628): content that is not UTF-8
+ * text (a NUL byte included). A name the rules refuse, or a file of any size,
+ * is no reason: as on Render, the file is added and its row marked (w4/792,
+ * w4/800, w4/804).
  */
-export type UploadSkipReason = "size" | "encoding";
+export type UploadSkipReason = "encoding";
 
 export interface SkippedUpload {
   fileName: string;
@@ -685,9 +708,10 @@ export function editDraft(
 
 /**
  * Adds decoded uploads to the draft of the edit that started them, a name the
- * draft already holds or the name rule refuses included: as on Render, whose
- * Upload files adds a row for every file, the rules then mark the row until it
- * is renamed or removed (w4/776, w4/792; w4/628 skipped both). Reads overlap,
+ * draft already holds or the name rule refuses included, and a file too large
+ * to read: as on Render, whose Upload files adds a row for every file, the
+ * rules then mark the row until it is renamed or removed (w4/776, w4/792,
+ * w4/804; w4/628 skipped them). Reads overlap,
  * so each selection lands when its reads finish, and one that finishes after
  * its edit ended is dropped (w4/m205).
  */

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import {
   Dialog,
@@ -16,6 +16,7 @@ export function SecretFileContentDialog({
   open,
   name,
   content,
+  unread = false,
   disabled = false,
   reveal,
   description,
@@ -25,6 +26,11 @@ export function SecretFileContentDialog({
   open: boolean;
   name: string;
   content: string | null;
+  /**
+   * An uploaded file too large to read (w4/804): its contents are empty here,
+   * and the dialog says why.
+   */
+  unread?: boolean;
   disabled?: boolean;
   /** Where the file is available; omitted, the /etc/secrets sentence. */
   description?: string;
@@ -41,6 +47,7 @@ export function SecretFileContentDialog({
   const initial = content ?? revealed;
   const value = edited ?? initial ?? "";
   const loading = initial == null && !error && Boolean(reveal);
+  const unreadID = useId();
 
   // Once per opening: the caller's function is new on each of its renders, and
   // a failed read is not asked again behind the message that says it failed.
@@ -76,17 +83,25 @@ export function SecretFileContentDialog({
             {t("services.secretFileLoadingContent")}
           </div>
         ) : (
-          <Textarea
-            value={value}
-            disabled={disabled}
-            onChange={(event) => setEdited(event.target.value)}
-            // Fixed sizing (Textarea defaults to content) keeps long files
-            // scrolling inside the editor instead of growing the dialog.
-            className="field-sizing-fixed h-64 font-mono text-sm"
-            aria-label={t("services.secretFileColContent")}
-            aria-invalid={error}
-            autoFocus
-          />
+          <>
+            {unread ? (
+              <p id={unreadID} className="text-muted-foreground text-sm">
+                {t("services.secretFileUnreadContent")}
+              </p>
+            ) : null}
+            <Textarea
+              value={value}
+              disabled={disabled}
+              onChange={(event) => setEdited(event.target.value)}
+              // Fixed sizing (Textarea defaults to content) keeps long files
+              // scrolling inside the editor instead of growing the dialog.
+              className="field-sizing-fixed h-64 font-mono text-sm"
+              aria-label={t("services.secretFileColContent")}
+              aria-describedby={unread ? unreadID : undefined}
+              aria-invalid={error}
+              autoFocus
+            />
+          </>
         )}
         {error ? (
           <p className="text-destructive text-sm" role="alert">

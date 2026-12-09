@@ -7182,9 +7182,11 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "{count} файла пропущено:",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedSize": {
-    message: "размер превышает 10 МиБ.",
-    description: "Secret-file upload: why a file was skipped — its size",
+  "services.secretFileUnreadContent": {
+    message:
+      "Этот файл больше 10 МиБ, поэтому его содержимое не прочитано. Удалите файл или замените его содержимое здесь.",
+    description:
+      "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
   },
   "services.secretFileSkippedEncoding": {
     message:

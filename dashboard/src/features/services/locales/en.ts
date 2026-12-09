@@ -7053,9 +7053,11 @@ const enServices: Record<string, TranslationEntry> = {
     message: "{count} files were skipped:",
     description: "Secret-file upload: heading over the skipped files (w4/628)",
   },
-  "services.secretFileSkippedSize": {
-    message: "it is larger than 10 MiB.",
-    description: "Secret-file upload: why a file was skipped — its size",
+  "services.secretFileUnreadContent": {
+    message:
+      "This file is larger than 10 MiB, so its contents were not read. Remove it, or replace its contents here.",
+    description:
+      "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
   },
   "services.secretFileSkippedEncoding": {
     message:

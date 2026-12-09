@@ -4,6 +4,7 @@ import {
   MAX_ENVIRONMENT_MAP_BYTES,
   MAX_ENV_ENTRY_BYTES,
   MAX_SECRET_FILES_TOTAL_BYTES,
+  MAX_SECRET_FILE_READ_BYTES,
   RESERVED_PLATFORM_PORTS,
   isValidPortValue,
   admitUploadedFiles,
@@ -464,6 +465,33 @@ describe("environment draft", () => {
         "new:bad name": "invalid",
       });
     });
+
+    // w4/804: an upload too large to read is a row with no contents that
+    // counts its size, so the limit rule marks it until it goes.
+    it("counts an unread upload's size, and frees it once the row is deleted", () => {
+      const draft = createEnvironmentDraft([], ["saved.pem"]);
+      addFile(draft, "small.txt", "small");
+      addFile(draft, "large.txt", "");
+      draft.secretFiles[2].unreadBytes = MAX_SECRET_FILE_READ_BYTES + 1;
+      expect(validateEnvironmentDraft(draft).files).toEqual({
+        "new:small.txt": "limit",
+        "new:large.txt": "limit",
+      });
+
+      draft.secretFiles[2].deleted = true;
+      expect(isDraftValid(validateEnvironmentDraft(draft))).toBe(true);
+      expect(environmentDraftPatch(draft).secretFiles).toEqual([
+        { name: "small.txt", content: "small" },
+      ]);
+    });
+
+    it("never calls an unread upload an empty row, even with its name cleared", () => {
+      const draft = createEnvironmentDraft([], []);
+      addFile(draft, "", "");
+      expect(isEmptyNewRow(draft.secretFiles[0])).toBe(true);
+      draft.secretFiles[0].unreadBytes = MAX_SECRET_FILE_READ_BYTES + 1;
+      expect(isEmptyNewRow(draft.secretFiles[0])).toBe(false);
+    });
   });
 });
 
@@ -533,7 +561,7 @@ describe("admitUploadedFiles", () => {
       state,
       state.session,
       [upload("cert.pem", "new"), upload("key.pem", "k")],
-      [{ fileName: "big.bin", reason: "size" }],
+      [{ fileName: "key.p12", reason: "encoding" }],
     );
     expect(next.draft!.secretFiles.map((row) => row.name)).toEqual([
       "cert.pem",
@@ -541,7 +569,7 @@ describe("admitUploadedFiles", () => {
       "key.pem",
     ]);
     expect(next.uploadSkipped).toEqual([
-      { fileName: "big.bin", reason: "size" },
+      { fileName: "key.p12", reason: "encoding" },
     ]);
     expect(validateEnvironmentDraft(next.draft!).files).toEqual({
       "upload:cert.pem:new": "duplicate",

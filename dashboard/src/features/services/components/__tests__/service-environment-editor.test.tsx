@@ -1878,15 +1878,17 @@ describe("ServiceEnvironmentEditor skipped uploads (w4/628)", () => {
       },
     });
 
-    // A name the list holds or the rule refuses is no reason to skip: as on
-    // Render, the file is added and its row marked (w4/776, w4/792).
+    // A name the list holds or the rule refuses, or a file of any size, is no
+    // reason to skip: as on Render, the file is added and its row marked
+    // (w4/776, w4/792, w4/804).
     await waitFor(() =>
       expect(screen.getAllByDisplayValue("plain.txt")).toHaveLength(2),
     );
     expect(screen.getByDisplayValue("my key.pem")).toBeInTheDocument();
-    const notice = screen.getByText(/files were skipped/).parentElement!;
-    expect(notice).toHaveTextContent("2 files were skipped:");
-    expect(notice).toHaveTextContent("big.txt: it is larger than 10 MiB.");
+    expect(screen.getByDisplayValue("big.txt")).toBeInTheDocument();
+    const notice = screen.getByText(/file was skipped/).parentElement!;
+    expect(notice).toHaveTextContent("1 file was skipped:");
+    expect(notice).not.toHaveTextContent("big.txt");
     expect(notice).toHaveTextContent("bin.p12: it is not UTF-8 text.");
     expect(notice).not.toHaveTextContent("plain.txt");
     expect(notice).not.toHaveTextContent("my key.pem");
@@ -1945,6 +1947,103 @@ describe("ServiceEnvironmentEditor upload of a file over the 1 MiB limit (w4/800
     await user.click(saveButton);
     await waitFor(() => expect(save).toHaveBeenCalled());
     expect(save.mock.calls[0][1].secretFiles).toEqual([
+      { name: "small.txt", content: "small" },
+    ]);
+  });
+});
+
+// w4/804: Render's Upload files reads and adds a file of any size, so a file
+// over the editor's 10 MiB read guard is added too, as a row holding no
+// contents that counts its size; the upload used to skip it with the notice.
+describe("ServiceEnvironmentEditor upload of a file over the 10 MiB read guard (w4/804)", () => {
+  // An 11 MiB text file whose contents must never be read.
+  function unreadableFile(name: string) {
+    const file = new File(["x"], name, { type: "text/plain" });
+    Object.defineProperty(file, "size", { value: 11 * 1024 * 1024 });
+    const read = vi.fn(() => Promise.reject(new Error("read")));
+    for (const method of ["arrayBuffer", "text", "stream", "slice"]) {
+      Object.defineProperty(file, method, { value: read });
+    }
+    return { file, read };
+  }
+
+  async function uploadLarge(user: ReturnType<typeof userEvent.setup>) {
+    const { container } = renderEditor();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const large = unreadableFile("large.txt");
+    fireEvent.change(
+      container.querySelector<HTMLInputElement>(
+        'input[type="file"][multiple]',
+      )!,
+      { target: { files: [large.file, textFile("small.txt", "small")] } },
+    );
+    await screen.findByDisplayValue("large.txt");
+    return large;
+  }
+
+  it("adds it unread beside a small file, marks it with the limit message and saves once it is removed", async () => {
+    const user = userEvent.setup();
+    const large = await uploadLarge(user);
+
+    expect(large.read).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("large.txt")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(screen.getByDisplayValue("small.txt")).toBeInTheDocument();
+    const limit =
+      "Secret files are limited to 500 per service or group, and their combined size to 1 MiB.";
+    expect(
+      screen.getAllByRole("alert").map((alert) => alert.textContent),
+    ).toEqual([limit, limit]);
+    expect(screen.queryByText(/skipped/)).not.toBeInTheDocument();
+    const saveButton = screen.getByRole("button", { name: "Save and deploy" });
+    expect(saveButton).toBeDisabled();
+
+    // Its contents dialog says why it holds nothing; closing it unchanged
+    // keeps the row marked, never an empty file ready to save.
+    await user.click(
+      screen.getByRole("button", { name: "Edit contents of large.txt" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("textbox")).toHaveValue("");
+    expect(within(dialog).getByRole("textbox")).toHaveAccessibleDescription(
+      "This file is larger than 10 MiB, so its contents were not read. Remove it, or replace its contents here.",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(saveButton).toBeDisabled();
+    expect(screen.getAllByRole("alert")).toHaveLength(2);
+
+    await user.click(
+      screen.getByRole("button", { name: "Delete secret file large.txt" }),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(saveButton).toBeEnabled();
+    await user.click(saveButton);
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][1].secretFiles).toEqual([
+      { name: "small.txt", content: "small" },
+    ]);
+    expect(large.read).not.toHaveBeenCalled();
+  });
+
+  it("saves the contents typed in place of the unread file", async () => {
+    const user = userEvent.setup();
+    await uploadLarge(user);
+    await user.click(
+      screen.getByRole("button", { name: "Edit contents of large.txt" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByRole("textbox"), "replaced");
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const saveButton = screen.getByRole("button", { name: "Save and deploy" });
+    expect(saveButton).toBeEnabled();
+    await user.click(saveButton);
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][1].secretFiles).toEqual([
+      { name: "large.txt", content: "replaced" },
       { name: "small.txt", content: "small" },
     ]);
   });
