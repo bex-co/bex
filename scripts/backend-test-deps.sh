@@ -90,7 +90,10 @@ wait_for() { # what, probe...
 }
 
 check_postgres_disk() {
-  local report available required=$((3 * 1024 * 1024))
+  # Allow for the suite's WAL and table growth as well as the remaining image
+  # pulls and concurrent builds on the same disk. A run starting near 4 GiB
+  # filled the VM during the agent-session integration tests.
+  local report available required_mib=6144
   # Check the anonymous PGDATA volume's filesystem from inside Docker. On
   # macOS the Docker VM can be out of space while the host has room.
   if ! report=$(docker run --rm --network none --entrypoint df "$1" -Pk /var/lib/postgresql/data); then
@@ -102,8 +105,8 @@ check_postgres_disk() {
     echo "backend-test-deps: could not read available space on the Docker PGDATA volume" >&2
     return 1
   fi
-  if [ "$available" -lt "$required" ]; then
-    echo "backend-test-deps: Docker PGDATA has $((available / 1024)) MiB free, needs 3072 MiB for the backend suite" >&2
+  if [ "$available" -lt "$((required_mib * 1024))" ]; then
+    echo "backend-test-deps: Docker PGDATA has $((available / 1024)) MiB free, needs $required_mib MiB for the backend suite" >&2
     return 1
   fi
 }

@@ -641,7 +641,7 @@ chmod +x "$tmp/diskstub/docker"
 if PATH="$tmp/diskstub:$PATH" bash "$root/scripts/backend-test-deps.sh" up --check-space 2>"$tmp/disk.err"; then
   fail "the backend dependencies started without enough Docker storage"
 fi
-grep -q 'Docker PGDATA has 1 MiB free, needs 3072 MiB' "$tmp/disk.err" || fail "low disk error is missing: $(cat "$tmp/disk.err")"
+grep -q 'Docker PGDATA has 1 MiB free, needs 6144 MiB' "$tmp/disk.err" || fail "low disk error is missing: $(cat "$tmp/disk.err")"
 [ "$(wc -l <"$tmp/disk.log")" -eq 1 ] || fail "Docker ran more than its free space probe"
 
 # Local Node/Go toolchain auto-detection (w36/001): when npx, yarn, or go is
