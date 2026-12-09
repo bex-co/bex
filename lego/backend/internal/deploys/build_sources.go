@@ -487,6 +487,16 @@ func (s *Service) withBuildDeploys(ctx context.Context, builds []BuildView, read
 	if !ok {
 		return nil
 	}
+	allowed, err := s.KeyGrantAllows(ctx, core.KeyServicesView, core.KeyDeploysView)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		for i := range builds {
+			builds[i].Deploys = []BuildDeployRef{}
+		}
+		return nil
+	}
 	buildIDs := make([]string, len(builds))
 	for i, b := range builds {
 		buildIDs[i] = b.ID

@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -400,11 +401,11 @@ func TestTriggerBuildSkipsServiceRelinkedElsewhere(t *testing.T) {
 func TestBuildReadsListTheDeploysThatShipIt(t *testing.T) {
 	svc, ds, bdsID, autoID, manualID, _, _ := buildSourceScopeFixture(t)
 	ctx := context.Background()
-	// manual is a background worker named on its row and its App alike.
-	ds.links[1].Type = appv1alpha1.TypeBackgroundWorker
-	worker := getApp(t, svc.Client, store.CRName("tea-scope", "manual"))
-	worker.Labels[core.LabelServiceName], worker.Spec.Type = "manual", appv1alpha1.TypeBackgroundWorker
-	if err := svc.Client.Update(ctx, worker); err != nil {
+	// manual is a cron job named on its row and its App alike.
+	ds.links[1].Type = appv1alpha1.TypeCronJob
+	cron := getApp(t, svc.Client, store.CRName("tea-scope", "manual"))
+	cron.Labels[core.LabelServiceName], cron.Spec.Type = "manual", appv1alpha1.TypeCronJob
+	if err := svc.Client.Update(ctx, cron); err != nil {
 		t.Fatal(err)
 	}
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
@@ -436,7 +437,7 @@ func TestBuildReadsListTheDeploysThatShipIt(t *testing.T) {
 	triggered := do(`mutation { triggerBuild(buildSourceId:"` + bdsID + `", deploy:{serviceScope:"custom", serviceIds:["` + manualID + `"]}) { id ` + refFields + ` } }`)["triggerBuild"].(map[string]any)
 	chosenID := triggered["id"].(string)
 	planned := only(triggered)
-	if planned["serviceId"] != manualID || planned["serviceName"] != "manual" || planned["serviceType"] != appv1alpha1.TypeBackgroundWorker ||
+	if planned["serviceId"] != manualID || planned["serviceName"] != "manual" || planned["serviceType"] != appv1alpha1.TypeCronJob ||
 		planned["createdAt"] == nil || planned["triggerDetails"].(map[string]any)["type"] != renderTriggerAPI {
 		t.Fatalf("triggerBuild deploy = %+v", planned)
 	}
@@ -455,7 +456,7 @@ func TestBuildReadsListTheDeploysThatShipIt(t *testing.T) {
 	data := do(`{ chosen: build(buildSourceId:"` + bdsID + `", id:"` + chosenID + `") { ` + refFields + ` }
 		pushed: build(buildSourceId:"` + bdsID + `", id:"` + pushedID + `") { ` + refFields + ` }
 		builds(buildSourceId:"` + bdsID + `") { id deploys { serviceId } } }`)
-	if got := only(data["chosen"]); got["deployId"] != planned["deployId"] || got["serviceName"] != "manual" || got["serviceType"] != appv1alpha1.TypeBackgroundWorker {
+	if got := only(data["chosen"]); got["deployId"] != planned["deployId"] || got["serviceName"] != "manual" || got["serviceType"] != appv1alpha1.TypeCronJob {
 		t.Errorf("the chosen service's deploy = %+v, want %+v", got, planned)
 	}
 	fanout := only(data["pushed"])
@@ -470,6 +471,44 @@ func TestBuildReadsListTheDeploysThatShipIt(t *testing.T) {
 	}
 	if counts[chosenID] != 1 || counts[pushedID] != 1 {
 		t.Errorf("builds' deploys = %v, want one for %s and %s", counts, chosenID, pushedID)
+	}
+
+	// A scoped key can read the build itself with Build Sources read alone.
+	// Linked history names services and deploys, so both grants apply to it.
+	buildsGrant := core.KeyGrantEntry{Permission: "buildsources", Level: core.KeyLevelRead}
+	servicesGrant := core.KeyGrantEntry{Permission: "services", Level: core.KeyLevelRead}
+	deploysGrant := core.KeyGrantEntry{Permission: "deploys", Level: core.KeyLevelRead}
+	svc.KeyGrants = coretest.KeyGrants{
+		"no-services": {Grants: []core.KeyGrantEntry{buildsGrant, deploysGrant}},
+		"no-deploys":  {Grants: []core.KeyGrantEntry{buildsGrant, servicesGrant}},
+		"all-three":   {Grants: []core.KeyGrantEntry{buildsGrant, servicesGrant, deploysGrant}},
+	}
+	for _, tc := range []struct {
+		key  string
+		want int
+	}{
+		{"no-services", 0},
+		{"no-deploys", 0},
+		{"all-three", 1},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			keyCtx := core.WithIdentity(ctx, core.Identity{Subject: tc.key, ClientID: tc.key, Method: core.MethodOAuth2})
+			result := graphql.Do(graphql.Params{Schema: schema, Context: keyCtx, RequestString: `{ build(buildSourceId:"` + bdsID + `", id:"` + chosenID + `") { id deploys { deployId } } builds(buildSourceId:"` + bdsID + `") { id deploys { deployId } } }`})
+			if result.HasErrors() {
+				t.Fatal(result.Errors)
+			}
+			data := result.Data.(map[string]any)
+			build := data["build"].(map[string]any)
+			if got, ok := build["deploys"].([]any); !ok || len(got) != tc.want {
+				t.Errorf("build.deploys = %v, want %d rows", build["deploys"], tc.want)
+			}
+			for _, row := range data["builds"].([]any) {
+				entry := row.(map[string]any)
+				if got, ok := entry["deploys"].([]any); !ok || len(got) != tc.want {
+					t.Errorf("builds[%v].deploys = %v, want %d rows", entry["id"], entry["deploys"], tc.want)
+				}
+			}
+		})
 	}
 
 	// REST's and MCP's build object stays Render's.
