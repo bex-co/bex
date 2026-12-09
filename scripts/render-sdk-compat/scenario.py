@@ -274,6 +274,10 @@ def unknown_sandbox():
 def suspend():
     # v1.11.0: suspend returns once the suspension starts, and again while
     # the sandbox is suspending or suspended; the next connection resumes it.
+    # A file in /tmp is kept, as Render keeps the local filesystem while
+    # suspended (w4/m819, ADR104 D4).
+    out, code = run_command(state["id"], f"printf {run} > /tmp/sdk-compat-suspend.txt")
+    assert code == 0, (out, code)
     sandboxes.suspend(state["id"])
     sandboxes.suspend(state["id"])
     deadline = time.monotonic() + 300
@@ -283,9 +287,9 @@ def suspend():
         time.sleep(3)
     sandboxes.suspend(state["id"])
     started = time.monotonic()
-    out, code = run_command(state["id"], "printf resumed")
-    assert (out, code) == ("resumed", 0), (out, code)
-    return f"suspended, suspend again returns, exec resumed it in {time.monotonic() - started:.0f}s"
+    out, code = run_command(state["id"], "printf resumed; cat /tmp/sdk-compat-suspend.txt")
+    assert (out, code) == ("resumed" + run, 0), (out, code)
+    return f"suspended, suspend again returns, exec resumed it in {time.monotonic() - started:.0f}s with /tmp kept"
 
 
 def terminate():
@@ -335,7 +339,7 @@ def suspend_resume():
     # Opt-in (SDK_COMPAT_SUSPEND=1): idle suspension takes 300 s at least.
     box = sandboxes.create(plan="1c-2g", timeout_seconds=1800, idle_timeout_seconds=300, network_policy="deny-all", wait=True)
     created.append(box.id)
-    run_command(box.id, "printf kept > $HOME/kept.txt")
+    run_command(box.id, "printf kept > $HOME/kept.txt; printf kept > /tmp/kept.txt")
     deadline = time.monotonic() + 900
     while sandboxes.from_id(box.id).status != "suspended":
         assert time.monotonic() < deadline, "not suspended after 15 minutes"
@@ -344,7 +348,9 @@ def suspend_resume():
     with tempfile.TemporaryDirectory() as tmp:
         sandboxes.copy_from(box.id, "kept.txt", os.path.join(tmp, "kept.txt"))
         assert read(os.path.join(tmp, "kept.txt")) == "kept"
-    download = time.monotonic() - started
+        download = time.monotonic() - started
+        sandboxes.copy_from(box.id, "/tmp/kept.txt", os.path.join(tmp, "tmp-kept.txt"))
+        assert read(os.path.join(tmp, "tmp-kept.txt")) == "kept"
     out, code = run_command(box.id, "printf resumed")
     assert (out, code) == ("resumed", 0), (out, code)
     sandboxes.terminate(box.id)
@@ -575,7 +581,9 @@ def runtime_refused():
 
 
 def snapshot_create():
-    out, code = run_command(state["grouped"], f"printf {run} > $HOME/sdk-compat-marker.txt")
+    # /tmp too: a filesystem snapshot captures the local filesystem, /tmp
+    # included (w4/m819, ADR104 D4).
+    out, code = run_command(state["grouped"], f"printf {run} > $HOME/sdk-compat-marker.txt && printf {run} > /tmp/sdk-compat-marker.txt")
     assert code == 0, (out, code)
     snap = sandboxes.snapshots.create(state["grouped"], kind="filesystem", name=f"sdk-compat-{run}", wait=True)
     state["snapshot"] = snap.id
@@ -600,13 +608,13 @@ def snapshot_restore():
     for label, source in [("snapshot_id", {"snapshot_id": state["snapshot"]}), ("snapshot_name", {"snapshot_name": f"sdk-compat-{run}"})]:
         box = sandboxes.create(sandbox_group_id=state["group"], timeout_seconds=600, wait=True, **source)
         created.append(box.id)
-        out, code = run_command(box.id, "cat $HOME/sdk-compat-marker.txt")
-        assert (out, code) == (run, 0), (label, out, code)
+        out, code = run_command(box.id, "cat $HOME/sdk-compat-marker.txt /tmp/sdk-compat-marker.txt")
+        assert (out, code) == (run + run, 0), (label, out, code)
         assert box.network_policy.type == "deny-all", box.network_policy
         # The group's concurrency limit is 3 (update_group): make room again.
         sandboxes.terminate(box.id)
         created.remove(box.id)
-        said.append(f"{label}: marker back")
+        said.append(f"{label}: $HOME and /tmp markers back")
     sandboxes.snapshots.from_id(sandbox_group_id=state["group"], snapshot_id=state["snapshot"])
     return "; ".join(said) + "; the snapshot remains"
 

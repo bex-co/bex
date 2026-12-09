@@ -86,10 +86,12 @@ wait_status running || fail "sandbox never reached running" \
 # The marker must live on the container ROOTFS: the sandbox nodes run runsc
 # with overlay2=none so rootfs writes reach the committable host rw layer
 # (infra sandbox-pool bootstrap, w3/m42). /tmp is on it too since w4/m819;
-# before that gVisor mounted an internal tmpfs there, which no commit sees.
-echo "==> write marker state inside the sandbox"
+# before that gVisor mounted an internal tmpfs there, which no commit sees, so
+# the marker goes in both and both must come back.
+marker_paths="/root/m42-marker /tmp/m42-marker"
+echo "==> write marker state inside the sandbox ($marker_paths)"
 api POST "/v1/sandboxes/$sandbox_id/exec" \
-  "$(jq -cn --arg m "$marker" '{command: ("echo " + $m + " > /root/m42-marker")}')" >/dev/null
+  "$(jq -cn --arg m "$marker" --arg p "$marker_paths" '{command: ("for f in " + $p + "; do echo " + $m + " > $f; done")}')" >/dev/null
 
 echo "==> pause (rootfs snapshot)"
 api POST "/v1/sandboxes/$sandbox_id/suspend" >/dev/null
@@ -111,9 +113,11 @@ api POST "/v1/sandboxes/$sandbox_id/resume" >/dev/null
 wait_status running || fail "resume did not reach running — check resume-pull credentials" \
   "kubectl get pods -A -l batch-sandbox.sandbox.opensandbox.io/name -o wide | tail -5" \
   "kubectl get events -A --field-selector reason=Failed --sort-by=.lastTimestamp | tail -10"
-readback="$(api POST "/v1/sandboxes/$sandbox_id/exec" '{"command":"cat /root/m42-marker"}' | tr -d '\r')"
-grep -qF "$marker" <<<"$readback" \
-  || fail "marker not present after resume — rootfs did not survive the round-trip" \
-    "printf '%s\n' \"\$readback\" | tail -5"
+for path in $marker_paths; do
+  readback="$(api POST "/v1/sandboxes/$sandbox_id/exec" "$(jq -cn --arg p "$path" '{command: ("cat " + $p)}')" | tr -d '\r')"
+  grep -qF "$marker" <<<"$readback" \
+    || fail "marker $path not present after resume — rootfs did not survive the round-trip" \
+      "printf '%s\n' \"\$readback\" | tail -5"
+done
 
-echo "PASS: pause/resume round-trip preserved rootfs state (marker $marker); commit Job confined to $snapshot_ns"
+echo "PASS: pause/resume round-trip preserved rootfs state (marker $marker in $marker_paths); commit Job confined to $snapshot_ns"

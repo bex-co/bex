@@ -1,6 +1,6 @@
 # w4 · m819 — A sandbox's `/tmp` survives a filesystem snapshot and a suspension, as Render's local filesystem does
 
-**Worker:** worker4 **Goal:** a file a command writes to `/tmp` in a bex sandbox is still there in a sandbox restored from a filesystem snapshot of it, and after the sandbox suspends and resumes, as Render's docs say of the sandbox's local filesystem. Tenant isolation is unchanged: `/tmp` becomes one more directory of the gofer-backed root filesystem every other path already uses. **Status:** blocked (t001–t003 done in `bd5d55848c`; t004 waits for production's pin to carry it)
+**Worker:** worker4 **Goal:** a file a command writes to `/tmp` in a bex sandbox is still there in a sandbox restored from a filesystem snapshot of it, and after the sandbox suspends and resumes, as Render's docs say of the sandbox's local filesystem. Tenant isolation is unchanged: `/tmp` becomes one more directory of the gofer-backed root filesystem every other path already uses. **Status:** done (t001–t003 shipped in `bd5d55848c`; t004's live check passed on production pin `9ec74c2746af`, 2026-12-08)
 
 ## Tasks (in order)
 
@@ -9,11 +9,11 @@
 | [t001](done/t001.md) — **DONE** | Prove under the pinned runsc that a placeholder mount under `/tmp` keeps `/tmp` on the root filesystem, and pick its shape | 45m | — |
 | [t002](done/t002.md) — **DONE** | Every new, resumed and restored sandbox has `/tmp` on its root filesystem | 45m | t001 |
 | [t003](done/t003.md) — **DONE** | The bex-sandboxes skill and the ADRs stop saying `/tmp` is lost | 40m | t002 |
-| [t004](t004.md) | Live: on production a restored sandbox and a resumed one keep `/tmp/a.txt` | 45m | t002, t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005, t006 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t004](done/t004.md) — **DONE** | Live: on production a restored sandbox and a resumed one keep `/tmp/a.txt` | 45m | t002, t003 |
+| [t005](done/t005.md) — **DONE** | Render parity | 20m | t004 |
+| [t006](done/t006.md) — **DONE** | Simplify | 15m | t005 |
+| [t007](done/t007.md) — **DONE** | Test coverage | 30m | t005, t006 |
+| [t008](done/t008.md) — **DONE** | Closeout | 10m | t007 |
 
 Total: **8 tasks, ~4h10m**.
 
@@ -56,6 +56,59 @@ Total: **8 tasks, ~4h10m**.
 - **Agent sessions** come from the same OpenSandbox server in template mode, so their sandboxes get the mount too. The agent image's `/tmp` is the Debian image's own (`1777`), and its `TMPDIR`/`GOTMPDIR` stay on `/var/tmp`; only the Dockerfile comment's reason changed.
 - **Pack.** Regenerated with `go run ./hack/skillspack <render-oss/skills at 841f4e3> ./internal/skills/pack`, then `go run ./hack/plugins`.
 - **Ahead of later tasks.** t006: `/simplify` ran over t001–t003's code and dropped a redundant `docker pull`. t007: step 1 is done (the runsc check runs in CI with every input in its `paths`), and step 2 has no harness to extend (above). Steps 3 and 4 remain.
+
+## Unblock (2026-12-08, `/loopx w4`)
+
+- **The gate cleared by itself (verified evidence, no decision needed).** The newest `chore(deploy): pin platform images to <sha>` on `origin/main` is `4d19ff048d`, which pins `9ec74c2746af`, and `git merge-base --is-ancestor bd5d55848c 9ec74c2746af` passes. Next, as the gate said: t004's live check, then t005–t008.
+
+## Live check (t004; 2026-12-08 16:18Z to 2026-12-09 03:30Z, production pin `9ec74c2746af`)
+
+In `bex-canary` with a temporary API key (`loopx-w4-m819-live`, revoked afterwards) and a bex CLI built from this tree. Every sandbox, snapshot and image named here was disposable and has been deleted.
+
+1. **No tmpfs on `/tmp`.** In a new sandbox on the default image (`sbx-dcc2rrfr1omc73b6n2o0`), the only mount at or under `/tmp` is `none on /tmp/.bex-keep type 9p (ro,…)`, and the tmpfs mounts are `/dev/shm` and `/sys/fs/cgroup` only. `/tmp` is `1777 root`, `df /tmp` is the root filesystem, and `ls -A /tmp` is `.bex-keep`. The sandbox wrote `/tmp/a.txt`, `/root/b.txt` and `/opt/c.txt`.
+2. **Restore.** `bex sandboxes snapshots create <sbx> --kind filesystem --name m819-live-fs --wait` (`snp-dcc2rvvr1omc73b6n2q0`, 116 MB, 17 s), then `bex sandboxes create --from m819-live-fs --wait` (`sbx-dcc2s4vr1omc73b6n2r0`): `/tmp/a.txt`, `/root/b.txt` and `/opt/c.txt` all read back, with no tmpfs on `/tmp`.
+3. **Suspension.** After `bex sandboxes suspend <sbx> --wait` (3.3 s) the next `exec` booted the sandbox afresh (`up 0 min`), and `/tmp/a.txt` and `/tmp/a2.txt` (written just before the suspend) were both there. The same sandbox then sat idle-suspended for about ten hours. The next `exec` resumed it, and both files were still there.
+4. **An image whose `/tmp` a non-root process cannot write.** No public image with `/bin/sh` and no `/tmp` turned up: `busybox:1.37`, `quay.io/prometheus/busybox`, `cgr.dev/chainguard/busybox`, `registry.k8s.io/e2e-test-images/busybox`, `gcr.io/distroless/static-debian12:debug` and `tianon/toybox` all ship one. The closest was `nixery.dev/shell/util-linux` (imported as `m819-live-notmp`, `sbb-dcc2v3f9kblc73a8kc80`). It ships `/tmp` as an empty `0555` directory, so after the mount `ls -A /tmp` is `.bex-keep` and it takes the same entrypoint branch as a `/tmp` that gVisor creates `0755`. In `sbx-dcc2vfvr1omc73b6n36g`, `/tmp` was `1777`, the only mount under it was `.bex-keep`, and `setpriv --reuid=65534 --regid=65534 --clear-groups` wrote `/tmp/n`. The missing-`/tmp` case itself runs in CI under the pinned runsc (below), and `TestBaseEntrypointMakesATmpHoldingOnlyTheMountWritableByAll` fails without the entrypoint's `chmod`.
+5. **Speed.** `dd if=/dev/zero bs=1M count=1024 conv=fsync` took 1.08 s and 1.09 s into `/tmp`, and 1.02 s and 1.13 s into `/root`. The two match.
+
+- **Under the pool's pinned x86_64 runsc.** `sandbox-runsc-tmp.yml` first ran on the push whose head, `b31519c112`, carries `bd5d55848c` (run 47973649305, 2026-12-08, green). It ran runsc `e90ac895dca8` with `overlay2 = none`:
+  - with the mount, `/tmp` was `1777 root` and held `.bex-keep a.txt`;
+  - without the mount, `tmpfs` was back on `/tmp`;
+  - on a root filesystem without `/tmp`, the mount got a `755 root` `/tmp`, the entrypoint's case.
+
+## Render parity (t005, 2026-12-08)
+
+- **Walked on production** (`bex-canary`):
+  - the CLI's REST calls above;
+  - MCP `spawn_sandbox` with `snapshotName: m819-live-fs` (`sbx-dccccsf4o2hc73elpscg`), then `sandbox_exec`, which read back `/tmp/a.txt`, `/root/b.txt` and `/opt/c.txt`;
+  - Render's Python SDK 1.5.0 pointed at bex, as the bex-sandboxes skill shows it: a new sandbox wrote `/tmp/sdk.txt`, then `snapshots.create(kind="filesystem")`, `wait_until_available` and `create(snapshot_id=…)`, and both `exec` and `copy_from` returned the file;
+  - `scripts/render-sdk-compat.sh`, with t007's `/tmp` assertions, on Render's Python and TypeScript SDK 1.13.0: 49 and 46 steps passed and none failed. That includes both restores (by id and by name) and `suspend` followed by an `exec` that resumes the sandbox.
+- **Covered by shared code.** GraphQL `createSandboxSnapshot`, `createSandbox(snapshotId|snapshotName)` and `suspendSandbox` call the same `Service.CreateSnapshot`, `Service.Create` and `Service.Suspend` as REST and MCP (`lego/backend/internal/sandbox/snapshots_surfaces.go:49,186,232`, `graphql.go:297,322`, `rest.go:89`, `mcp.go:127,157`). What backs `/tmp` is set by the pod template, which no surface touches. The dashboard shows no file contents.
+- **Render's three pages, re-read 2026-12-08, say the same.** sandboxes-files.md still gives `/tmp/output.json` as a file in the sandbox's filesystem, which "a sandbox preserves … between commands and while suspended". sandboxes-snapshots.md still says both kinds capture "the sandbox's local filesystem". sandboxes-creating.md still says a suspension takes a runtime snapshot "including … local filesystem". ADR104 D4 needs no change.
+- **Filed:** [w4/806](../../806.md). `/tmp` lists bex's read-only `.bex-keep`, which Render's `/tmp` does not have. Removing it needs a bex-co/gvisor change or the user's sign-off in ADR018.
+
+## Simplify and test coverage (t006, t007; 2026-12-08)
+
+- **t006.** `/simplify` covered t001–t003's code when that code shipped (above), and the code has not changed since `bd5d55848c`. It ran again over t007's script changes and found nothing to change. The suites t002 and t003 ran still pass: `TestBaseEntrypointMakesATmpHoldingOnlyTheMountWritableByAll`, `TestTmpKeepIsTheTemplatesMount`, `internal/sandboxdir`, and `lego/cli/internal/skills/...` with packgen.
+- **t007, step 1.** `sandbox-runsc-tmp.yml`'s `paths` list all five files the check reads: the pool, the template, `scripts/lib/sandbox-pool-runsc.sh`, the check and the workflow. This was checked by hand, because `scripts/ci_test_inputs.py` registers only the suite workflows and neither runsc workflow is one.
+- **t007, step 2.** `gitops-validate.sh` has no fixture harness, so there is no test to extend. Its guard's exact `yq` expression passes on the template and returns `''` (a FAIL) on a copy with the mount deleted.
+- **t007, step 3.** `/tmp` now sits beside `$HOME` or `/root` wherever a live scenario reads files back across a capture or a suspension:
+  - the SDK replay's snapshot create-and-restore step, in `scenario.py` and `scenario.mjs`;
+  - its `suspend / exec resumes` step, in both files;
+  - the opt-in idle `suspend_resume` step, in `scenario.py`, which downloads `/tmp/kept.txt` from the suspended sandbox (its run with `SDK_COMPAT_SUSPEND=1` passed on production, 50 steps and 0 failures);
+  - `scripts/verify-sandbox-pause-resume-live.sh`, which now checks each path on its own.
+
+  `isolation-matrix.yml` reads no file back across either.
+- **t007, step 4.** Without the placeholder, production's restored and resumed sandboxes had an empty `/tmp` (w4/798, 2026-12-06). There `cat` exits 1, so each new assertion fails. The runsc check fails without the mount (t001), and the gitops guard fails as step 2 shows. `verify-sandbox-pause-resume-live.sh` needs the app cluster's kubeconfig, which this checkout cannot fetch (no `HCLOUD_TOKEN`), so it was checked with `bash -n` and shellcheck only.
+
+## Closeout (t008, 2026-12-08)
+
+Every item of the definition of done holds:
+
+1. Live check, items 1–3.
+2. Live check, item 4, and the runsc run.
+3. The `gitops-validate.sh` guard and `sandbox-runsc-tmp.yml`.
+4. t003, shipped in `bd5d55848c`.
 
 ## Source + Goal linkage
 

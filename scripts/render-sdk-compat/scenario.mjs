@@ -392,7 +392,12 @@ if (state.id) {
         return said.join("; ");
       });
       await step("snapshots.create(filesystem, wait)", async () => {
-        const { code } = await runCommand(state.grouped, `printf ${run} > $HOME/sdk-compat-marker.txt`);
+        // /tmp too: a filesystem snapshot captures the local filesystem, /tmp
+        // included (w4/m819, ADR104 D4).
+        const { code } = await runCommand(
+          state.grouped,
+          `printf ${run} > $HOME/sdk-compat-marker.txt && printf ${run} > /tmp/sdk-compat-marker.txt`,
+        );
         assert(code === 0, code);
         const snap = await sandboxes.snapshots.create({ sandboxId: state.grouped, kind: "filesystem", name: snapshotName, wait: true });
         state.snapshot = snap.id;
@@ -419,13 +424,13 @@ if (state.id) {
           ]) {
             const box = await sandboxes.create({ sandboxGroupId: group, timeoutSeconds: 600, wait: true, ...source });
             created.add(box.id);
-            const { out, code } = await runCommand(box.id, "cat $HOME/sdk-compat-marker.txt");
-            assert(out === run && code === 0, { label, out, code });
+            const { out, code } = await runCommand(box.id, "cat $HOME/sdk-compat-marker.txt /tmp/sdk-compat-marker.txt");
+            assert(out === run + run && code === 0, { label, out, code });
             assert(box.networkPolicy.type === "deny-all", box.networkPolicy);
             // The group's concurrency limit is 3 (updateGroup): make room again.
             await sandboxes.terminate(box.id);
             created.delete(box.id);
-            said.push(`${label}: marker back`);
+            said.push(`${label}: $HOME and /tmp markers back`);
           }
           await sandboxes.snapshots.get({ sandboxGroupId: group, snapshotId: state.snapshot });
           return `${said.join("; ")}; the snapshot remains`;
@@ -501,6 +506,10 @@ if (state.id) {
   await step("suspend / exec resumes", async () => {
     // v1.11.0: suspend returns once the suspension starts, and again while
     // the sandbox is suspending or suspended; the next connection resumes it.
+    // A file in /tmp is kept, as Render keeps the local filesystem while
+    // suspended (w4/m819, ADR104 D4).
+    const marked = await runCommand(state.id, `printf ${run} > /tmp/sdk-compat-suspend.txt`);
+    assert(marked.code === 0, marked);
     await sandboxes.suspend(state.id);
     await sandboxes.suspend(state.id);
     const deadline = Date.now() + 300_000;
@@ -512,9 +521,9 @@ if (state.id) {
     }
     await sandboxes.suspend(state.id);
     const started = Date.now();
-    const got = await sandboxes.exec(state.id, "printf resumed").result();
-    assert(got.stdout === "resumed" && got.exitCode === 0, got);
-    return `suspended, suspend again returns, exec resumed it in ${Math.round((Date.now() - started) / 1000)}s`;
+    const got = await sandboxes.exec(state.id, "printf resumed; cat /tmp/sdk-compat-suspend.txt").result();
+    assert(got.stdout === `resumed${run}` && got.exitCode === 0, got);
+    return `suspended, suspend again returns, exec resumed it in ${Math.round((Date.now() - started) / 1000)}s with /tmp kept`;
   });
   await step("terminate", async () => {
     await sandboxes.terminate(state.id);
