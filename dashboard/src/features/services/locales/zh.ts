@@ -6859,20 +6859,11 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "上传文件",
     description: "Stage multiple local text files",
   },
-  "services.secretFileSkippedTitle_other": {
-    message: "已跳过 {count} 个文件：",
-    description: "Secret-file upload: heading over the skipped files (w4/628)",
-  },
   "services.secretFileUnreadContent": {
     message:
       "此文件超过 10 MiB，因此未读取其内容。请删除它，或在此处替换其内容。",
     description:
       "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
-  },
-  "services.secretFileSkippedEncoding": {
-    message:
-      "内容不是 UTF-8 文本。二进制文件（密钥库、.p12、DER 证书）请以 base64 编码上传，并在启动时解码，例如 base64 -d /etc/secrets/keystore.b64 > /tmp/keystore.p12。",
-    description: "Secret-file upload: why a file was skipped — not UTF-8 text",
   },
   "services.secretFileContentRequired": {
     message: "请为此新文件添加内容。",

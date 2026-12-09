@@ -7002,20 +7002,11 @@ const koServices: Record<string, TranslationEntry> = {
     message: "파일 업로드",
     description: "Stage multiple local text files",
   },
-  "services.secretFileSkippedTitle_other": {
-    message: "파일 {count}개를 건너뛰었습니다.",
-    description: "Secret-file upload: heading over the skipped files (w4/628)",
-  },
   "services.secretFileUnreadContent": {
     message:
       "이 파일은 10 MiB보다 커서 내용을 읽지 않았습니다. 파일을 삭제하거나 여기에서 내용을 바꾸세요.",
     description:
       "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
-  },
-  "services.secretFileSkippedEncoding": {
-    message:
-      "UTF-8 텍스트가 아닙니다. 바이너리 파일(keystore, .p12, DER 인증서)은 base64로 인코딩하여 업로드하고 시작할 때 디코딩하세요. 예: base64 -d /etc/secrets/keystore.b64 > /tmp/keystore.p12.",
-    description: "Secret-file upload: why a file was skipped — not UTF-8 text",
   },
   "services.secretFileContentRequired": {
     message: "이 새 파일의 내용을 추가하세요.",

@@ -557,19 +557,14 @@ describe("admitUploadedFiles", () => {
       NO_ENVIRONMENT_EDIT,
       createEnvironmentDraft([], ["cert.pem"]),
     );
-    const next = admitUploadedFiles(
-      state,
-      state.session,
-      [upload("cert.pem", "new"), upload("key.pem", "k")],
-      [{ fileName: "key.p12", reason: "encoding" }],
-    );
+    const next = admitUploadedFiles(state, state.session, [
+      upload("cert.pem", "new"),
+      upload("key.pem", "k"),
+    ]);
     expect(next.draft!.secretFiles.map((row) => row.name)).toEqual([
       "cert.pem",
       "cert.pem",
       "key.pem",
-    ]);
-    expect(next.uploadSkipped).toEqual([
-      { fileName: "key.p12", reason: "encoding" },
     ]);
     expect(validateEnvironmentDraft(next.draft!).files).toEqual({
       "upload:cert.pem:new": "duplicate",
@@ -582,7 +577,7 @@ describe("admitUploadedFiles", () => {
       createEnvironmentDraft([], []),
     );
     expect(
-      admitUploadedFiles(state, state.session - 1, [upload("a.txt", "a")], []),
+      admitUploadedFiles(state, state.session - 1, [upload("a.txt", "a")]),
     ).toBe(state);
   });
 });

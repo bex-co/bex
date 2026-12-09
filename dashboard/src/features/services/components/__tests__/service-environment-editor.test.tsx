@@ -831,8 +831,8 @@ describe("ServiceEnvironmentEditor", () => {
     expect(await screen.findByDisplayValue("cert.pem")).toBeInTheDocument();
     expect(save).not.toHaveBeenCalled();
 
-    // A binary file (w8/029) is refused with the base64 hint, never staged
-    // with its invalid bytes replaced by U+FFFD.
+    // A binary file is added as Render's readAsText reads it, each invalid
+    // byte replaced by U+FFFD (w4/808; w8-routine/029 refused it).
     const keystore = new File(["binary"], "keystore.p12", {
       type: "application/x-pkcs12",
     });
@@ -842,10 +842,8 @@ describe("ServiceEnvironmentEditor", () => {
         .mockResolvedValue(new Uint8Array([0x30, 0x82, 0xff, 0xfe]).buffer),
     });
     await user.upload(upload!, keystore);
-    expect(
-      await screen.findByText(/upload it base64-encoded/),
-    ).toBeInTheDocument();
-    expect(screen.queryByDisplayValue("keystore.p12")).not.toBeInTheDocument();
+    expect(await screen.findByDisplayValue("keystore.p12")).toBeInTheDocument();
+    expect(save).not.toHaveBeenCalled();
   });
 
   // w4/347: "Save, rebuild, and deploy" used to save with save_only and then
@@ -1495,7 +1493,6 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
     fireEvent.change(input, { target: { files } });
   }
   const rows = (name: string) => screen.queryAllByDisplayValue(name);
-  const skippedNotice = () => screen.queryByText(/files? (was|were) skipped/);
   const saveButton = () =>
     screen.getByRole("button", { name: "Save and deploy" });
   async function edit() {
@@ -1539,7 +1536,6 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(
         'Duplicate key "dup.txt" is not allowed.',
       );
-      expect(skippedNotice()).not.toBeInTheDocument();
       expect(saveButton()).toBeDisabled();
 
       // Removing the repeat saves the copy that reached the draft first.
@@ -1564,7 +1560,7 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
     },
   );
 
-  it("keeps every distinct file from two overlapping selections without a notice", async () => {
+  it("keeps every distinct file from two overlapping selections", async () => {
     const { container } = await edit();
     const first = heldFile("one.txt", "1");
     const second = heldFile("two.txt", "2");
@@ -1574,7 +1570,6 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
     await first.land();
     await waitFor(() => expect(rows("one.txt")).toHaveLength(1));
     expect(rows("two.txt")).toHaveLength(1);
-    expect(skippedNotice()).not.toBeInTheDocument();
     expect(saveButton()).toBeEnabled();
   });
 
@@ -1601,7 +1596,6 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
       'Duplicate key "cert.pem" is not allowed.',
       'Duplicate key "twin.txt" is not allowed.',
     ]);
-    expect(skippedNotice()).not.toBeInTheDocument();
     expect(saveButton()).toBeDisabled();
   });
 
@@ -1648,7 +1642,6 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
         0,
       ),
     );
-    expect(skippedNotice()).not.toBeInTheDocument();
     expect(await savedFiles(user)).toEqual(
       expect.arrayContaining([{ name: "token.txt", content: "new-token" }]),
     );
@@ -1666,7 +1659,6 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
     await fresh.land();
     await waitFor(() => expect(rows("fresh.txt")).toHaveLength(1));
     expect(rows("late.txt")).toHaveLength(0);
-    expect(skippedNotice()).not.toBeInTheDocument();
   });
 
   it("ignores a read that finishes after the editor is gone", async () => {
@@ -1678,8 +1670,12 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("reports an unreadable file beside an accepted one from the same selection", async () => {
-    const { container } = await edit();
+  // w4/808: Render's Upload files reads every file with readAsText, which
+  // turns each byte that is not UTF-8 into U+FFFD, and adds it with no check,
+  // so a binary file is a row Save takes, altered. w8-routine/029 skipped it
+  // with a notice.
+  it("adds a file that is not UTF-8 text beside a text file from the same selection, and saves both", async () => {
+    const { user, container } = await edit();
     const good = heldFile("good.txt", "ok");
     const binary = new File(["x"], "keystore.p12");
     Object.defineProperty(binary, "arrayBuffer", {
@@ -1689,8 +1685,36 @@ describe("ServiceEnvironmentEditor overlapping file uploads (w4/m205)", () => {
     select(container, binary, good.file);
     await good.land();
     await waitFor(() => expect(rows("good.txt")).toHaveLength(1));
-    expect(rows("keystore.p12")).toHaveLength(0);
-    expect(skippedNotice()).toBeInTheDocument();
+    expect(rows("keystore.p12")).toHaveLength(1);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(saveButton()).toBeEnabled();
+    expect(await savedFiles(user)).toEqual(
+      expect.arrayContaining([
+        { name: "keystore.p12", content: "0\uFFFD\uFFFD\uFFFD" },
+        { name: "good.txt", content: "ok" },
+      ]),
+    );
+  });
+
+  // Render's loop reads the files one after another inside one try, so a file
+  // that cannot be read ends the selection: the files before it are added and
+  // the rest left out, with no message.
+  it("ends the selection at a file that cannot be read, keeping the files before it", async () => {
+    const { container } = await edit();
+    const broken = new File(["x"], "broken.txt");
+    Object.defineProperty(broken, "arrayBuffer", {
+      value: () => Promise.reject(new DOMException("gone", "NotReadableError")),
+    });
+    select(
+      container,
+      textFile("before.txt", "1"),
+      broken,
+      textFile("after.txt", "2"),
+    );
+    await waitFor(() => expect(rows("before.txt")).toHaveLength(1));
+    expect(rows("broken.txt")).toHaveLength(0);
+    expect(rows("after.txt")).toHaveLength(0);
+    expect(saveButton()).toBeEnabled();
   });
 });
 
@@ -1741,7 +1765,9 @@ describe("ServiceEnvironmentEditor uploaded file contents (w4/285)", () => {
     expect(saved[0].content.codePointAt(0)).toBe(0xfeff);
   });
 
-  it("still refuses invalid UTF-8 and NUL bytes, with or without a byte-order mark", async () => {
+  // w4/808: as Render's readAsText reads them. Each invalid byte is U+FFFD,
+  // a NUL stays, and a UTF-16 byte-order mark picks UTF-16 and is dropped.
+  it("saves invalid UTF-8, NUL bytes and UTF-16 text as Render's readAsText reads them", async () => {
     const user = userEvent.setup();
     const { container } = renderEditor();
     await user.click(await screen.findByRole("button", { name: "Edit" }));
@@ -1752,16 +1778,24 @@ describe("ServiceEnvironmentEditor uploaded file contents (w4/285)", () => {
       target: {
         files: [
           bytesFile("bad.bin", [...BOM, 0xff, 0xfe]),
-          bytesFile("nul.txt", [...BOM, 0x61, 0x00]),
-          bytesFile("good.txt", utf8("ok")),
+          bytesFile("nul.txt", [0x61, 0x00, 0x62]),
+          bytesFile("le.txt", [0xff, 0xfe, 0x6f, 0x00, 0x6b, 0x00]),
+          bytesFile("be.txt", [0xfe, 0xff, 0x00, 0x6f, 0x00, 0x6b]),
+          bytesFile("cut.der", [0x30, 0x82, 0x01]),
         ],
       },
     });
-    expect(await screen.findByDisplayValue("good.txt")).toBeInTheDocument();
-    // Each refused file is named with the base64 hint (w4/628).
-    expect(screen.getAllByText(/upload it base64-encoded/)).toHaveLength(2);
-    expect(screen.queryByDisplayValue("bad.bin")).not.toBeInTheDocument();
-    expect(screen.queryByDisplayValue("nul.txt")).not.toBeInTheDocument();
+    expect(await screen.findByDisplayValue("cut.der")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0][1].secretFiles).toEqual([
+      { name: "bad.bin", content: "\uFEFF\uFFFD\uFFFD" },
+      { name: "nul.txt", content: "a\0b" },
+      { name: "le.txt", content: "ok" },
+      { name: "be.txt", content: "ok" },
+      { name: "cut.der", content: "0\uFFFD\u0001" },
+    ]);
   });
 });
 
@@ -1845,9 +1879,10 @@ describe("ServiceEnvironmentEditor generated secret names (w4/286)", () => {
   });
 });
 
-// w4/628: an upload names each file it left out, with that file's reason.
-describe("ServiceEnvironmentEditor skipped uploads (w4/628)", () => {
-  it("names each skipped file with its own reason", async () => {
+// w4/628 named each file an upload left out. As on Render, none is left out
+// now: each becomes a row its own rules mark (w4/776, w4/792, w4/804, w4/808).
+describe("ServiceEnvironmentEditor mixed uploads (w4/628)", () => {
+  it("adds every file of a selection, each marked by its own rule", async () => {
     const { container } = renderEditor();
     await userEvent
       .setup()
@@ -1876,20 +1911,12 @@ describe("ServiceEnvironmentEditor skipped uploads (w4/628)", () => {
       },
     });
 
-    // A name the list holds or the rule refuses, or a file of any size, is no
-    // reason to skip: as on Render, the file is added and its row marked
-    // (w4/776, w4/792, w4/804).
     await waitFor(() =>
       expect(screen.getAllByDisplayValue("plain.txt")).toHaveLength(2),
     );
     expect(screen.getByDisplayValue("my key.pem")).toBeInTheDocument();
     expect(screen.getByDisplayValue("big.txt")).toBeInTheDocument();
-    const notice = screen.getByText(/file was skipped/).parentElement!;
-    expect(notice).toHaveTextContent("1 file was skipped:");
-    expect(notice).not.toHaveTextContent("big.txt");
-    expect(notice).toHaveTextContent("bin.p12: it is not UTF-8 text.");
-    expect(notice).not.toHaveTextContent("plain.txt");
-    expect(notice).not.toHaveTextContent("my key.pem");
+    expect(screen.getByDisplayValue("bin.p12")).toBeInTheDocument();
     expect(
       screen.getByText('Duplicate key "plain.txt" is not allowed.'),
     ).toBeInTheDocument();
@@ -1933,7 +1960,6 @@ describe("ServiceEnvironmentEditor upload of a file over the 1 MiB limit (w4/800
     expect(
       screen.getAllByRole("alert").map((alert) => alert.textContent),
     ).toEqual([limit, limit]);
-    expect(screen.queryByText(/skipped/)).not.toBeInTheDocument();
     const saveButton = screen.getByRole("button", { name: "Save and deploy" });
     expect(saveButton).toBeDisabled();
 
@@ -1994,7 +2020,6 @@ describe("ServiceEnvironmentEditor upload of a file over the 10 MiB read guard (
     expect(
       screen.getAllByRole("alert").map((alert) => alert.textContent),
     ).toEqual([limit, limit]);
-    expect(screen.queryByText(/skipped/)).not.toBeInTheDocument();
     const saveButton = screen.getByRole("button", { name: "Save and deploy" });
     expect(saveButton).toBeDisabled();
 
@@ -2074,7 +2099,6 @@ describe("ServiceEnvironmentEditor upload of a name the rule refuses (w4/792)", 
     expect(screen.getByRole("alert")).toHaveTextContent(
       "File names must consist of alphabetic characters, digits, '_', '-', or '.', and must start with a letter or '.'.",
     );
-    expect(screen.queryByText(/skipped/)).not.toBeInTheDocument();
     const saveButton = screen.getByRole("button", { name: "Save and deploy" });
     expect(saveButton).toBeDisabled();
 

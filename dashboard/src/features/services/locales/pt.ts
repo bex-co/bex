@@ -7152,29 +7152,11 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Enviar arquivos",
     description: "Stage multiple local text files",
   },
-  "services.secretFileSkippedTitle_one": {
-    message: "{count} arquivo foi ignorado:",
-    description:
-      "Secret-file upload: heading over the one skipped file (w4/628)",
-  },
-  "services.secretFileSkippedTitle_many": {
-    message: "{count} de arquivos foram ignorados:",
-    description: "Secret-file upload: heading over the skipped files (w4/628)",
-  },
-  "services.secretFileSkippedTitle_other": {
-    message: "{count} arquivos foram ignorados:",
-    description: "Secret-file upload: heading over the skipped files (w4/628)",
-  },
   "services.secretFileUnreadContent": {
     message:
       "Este arquivo é maior que 10 MiB, então seu conteúdo não foi lido. Remova-o ou substitua seu conteúdo aqui.",
     description:
       "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
-  },
-  "services.secretFileSkippedEncoding": {
-    message:
-      "ele não é texto UTF-8. Para um arquivo binário (keystore, .p12, certificado DER), envie-o codificado em base64 e decodifique-o na inicialização, ex.: base64 -d /etc/secrets/keystore.b64 > /tmp/keystore.p12.",
-    description: "Secret-file upload: why a file was skipped — not UTF-8 text",
   },
   "services.secretFileContentRequired": {
     message: "Adicione o conteúdo deste novo arquivo.",

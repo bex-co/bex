@@ -886,7 +886,6 @@ describe("EnvGroupEditors overlapping file uploads (w4/m205)", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       'Duplicate key "qa-0.txt" is not allowed.',
     );
-    expect(screen.queryByText(/skipped/)).not.toBeInTheDocument();
     const save = screen.getByRole("button", { name: /^Save/ });
     expect(save).toBeDisabled();
 

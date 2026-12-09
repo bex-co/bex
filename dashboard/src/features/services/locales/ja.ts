@@ -7040,20 +7040,11 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "ファイルをアップロード",
     description: "Stage multiple local text files",
   },
-  "services.secretFileSkippedTitle_other": {
-    message: "{count} 件のファイルをスキップしました:",
-    description: "Secret-file upload: heading over the skipped files (w4/628)",
-  },
   "services.secretFileUnreadContent": {
     message:
       "このファイルは 10 MiB を超えているため、内容は読み込まれていません。削除するか、ここで内容を置き換えてください。",
     description:
       "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
-  },
-  "services.secretFileSkippedEncoding": {
-    message:
-      "UTF-8 のテキストではありません。バイナリファイル（キーストア、.p12、DER 証明書）は、base64 でエンコードしてアップロードし、起動時にデコードしてください。例: base64 -d /etc/secrets/keystore.b64 > /tmp/keystore.p12",
-    description: "Secret-file upload: why a file was skipped — not UTF-8 text",
   },
   "services.secretFileContentRequired": {
     message: "この新しいファイルの内容を入力してください。",

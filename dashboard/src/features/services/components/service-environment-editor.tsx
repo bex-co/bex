@@ -104,7 +104,6 @@ import {
   MAX_SECRET_FILE_READ_BYTES,
   NO_ENVIRONMENT_EDIT,
   admitUploadedFiles,
-  type SkippedUpload,
   createEnvironmentDraft,
   editDraft,
   endEdit,
@@ -1030,49 +1029,34 @@ export function EnvironmentEditor({
     if (!selected || !draft || createDenied) return;
     const { session } = editor;
     const decoded: SecretFileDraftRow[] = [];
-    const skipped: SkippedUpload[] = [];
-    const admit = (name: string, content: string, unreadBytes?: number) =>
-      decoded.push({
-        id: `upload-file:${nextID.current++}`,
-        originalName: null,
-        name,
-        content,
-        contentChanged: true,
-        deleted: false,
-        ...(unreadBytes != null && { unreadBytes }),
-      });
-    for (const file of Array.from(selected)) {
-      // Render's Upload files takes the file as it is: a name that breaks the
-      // rule, or contents past the 1 MiB limit, become a row the rules mark,
-      // fixed before Save (w4/792, w4/800; w4/628 skipped both). A file too
-      // large to read into memory is added unread: the row counts its size,
-      // so the limit rule marks it until it is removed (w4/804).
-      const name = file.name;
-      if (file.size > MAX_SECRET_FILE_READ_BYTES) {
-        admit(name, "", file.size);
-        continue;
+    // Render's Upload files takes each file as it is: a name that breaks the
+    // rule, or contents past the 1 MiB limit, become a row the rules mark,
+    // fixed before Save (w4/792, w4/800; w4/628 skipped both). A file too
+    // large to read into memory is added unread: the row counts its size, so
+    // the limit rule marks it until it is removed (w4/804). Contents that are
+    // not UTF-8 text are added as Render's readAsText reads them (w4/808;
+    // w8-routine/029 skipped them). As Render's loop does, a file that cannot
+    // be read ends the selection, keeping the files read before it.
+    try {
+      for (const file of Array.from(selected)) {
+        const unread = file.size > MAX_SECRET_FILE_READ_BYTES;
+        const content = unread
+          ? ""
+          : decodeUploadedFile(await file.arrayBuffer());
+        decoded.push({
+          id: `upload-file:${nextID.current++}`,
+          originalName: null,
+          name: file.name,
+          content,
+          contentChanged: true,
+          deleted: false,
+          ...(unread && { unreadBytes: file.size }),
+        });
       }
-      try {
-        // Secret files travel as JSON strings, so only UTF-8 text survives:
-        // file.text() would silently swap every invalid byte for U+FFFD and
-        // save a mangled keystore (w8/029). A strict decode refuses it.
-        // ignoreBOM keeps a leading byte-order mark as content: the default
-        // drops it, so the stored file would differ from the one selected
-        // (w4/285).
-        const content = new TextDecoder("utf-8", {
-          fatal: true,
-          ignoreBOM: true,
-        }).decode(await file.arrayBuffer());
-        if (content.includes("\0")) {
-          skipped.push({ fileName: name, reason: "encoding" });
-          continue;
-        }
-        admit(name, content);
-      } catch {
-        skipped.push({ fileName: name, reason: "encoding" });
-      }
+    } catch {
+      // The rest of the selection is left out, as on Render.
     }
-    setEditor((state) => admitUploadedFiles(state, session, decoded, skipped));
+    setEditor((state) => admitUploadedFiles(state, session, decoded));
   }
 
   async function exportEnvironment(kind: "copy" | "download" | "group") {
@@ -1409,11 +1393,6 @@ export function EnvironmentEditor({
             <OidcRecommendation providers={filesOidc} />
           ) : null
         }
-        notice={
-          editor.uploadSkipped.length ? (
-            <SkippedUploadsNotice skipped={editor.uploadSkipped} />
-          ) : null
-        }
         action={
           // Read mode: the card names its own way to add a file, as Render's
           // does, instead of leaving it behind the Variables card's Edit. An
@@ -1700,7 +1679,6 @@ function EnvironmentSection({
   title,
   description,
   action,
-  notice,
   loading,
   error,
   head,
@@ -1719,7 +1697,6 @@ function EnvironmentSection({
   title: string;
   description: string;
   action?: React.ReactNode;
-  notice?: React.ReactNode;
   loading: boolean;
   /**
    * A failed read: the card says so in place of its list, with a retry,
@@ -1763,11 +1740,6 @@ function EnvironmentSection({
         ) : null}
       </CardHeader>
       <CardContent>
-        {notice ? (
-          <div className="text-destructive mb-3 text-sm" role="alert">
-            {notice}
-          </div>
-        ) : null}
         {loading ? (
           <EnvListSkeleton
             rows={skeletonRows}
@@ -2620,29 +2592,23 @@ function EmptyCopy({
   );
 }
 
-const SKIP_REASON_KEYS = {
-  encoding: "services.secretFileSkippedEncoding",
-} as const;
-
-/** Each file an upload left out, with its own reason (w4/628). */
-function SkippedUploadsNotice({
-  skipped,
-}: {
-  skipped: readonly SkippedUpload[];
-}) {
-  const { t } = useTranslations();
-  return (
-    <>
-      <p>{t("services.secretFileSkippedTitle", { count: skipped.length })}</p>
-      <ul className="mt-1 list-disc space-y-0.5 pl-5">
-        {skipped.map((skip, index) => (
-          <li key={`${skip.fileName}:${index}`}>
-            <span className="font-mono break-all">{skip.fileName}</span>
-            {": "}
-            {t(SKIP_REASON_KEYS[skip.reason])}
-          </li>
-        ))}
-      </ul>
-    </>
-  );
+/**
+ * A chosen file's text as Render's Upload files reads it, with
+ * `FileReader.readAsText` (w4/808): a UTF-16 byte-order mark selects UTF-16,
+ * any other file is UTF-8, and every byte that does not decode becomes U+FFFD,
+ * so a binary file (a keystore, a DER certificate) is added altered, as on
+ * Render. A NUL byte stays. A leading UTF-8 byte-order mark stays too, as
+ * content (w4/285), where readAsText drops it.
+ */
+function decodeUploadedFile(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const utf16 =
+    bytes[0] === 0xff && bytes[1] === 0xfe
+      ? "utf-16le"
+      : bytes[0] === 0xfe && bytes[1] === 0xff
+        ? "utf-16be"
+        : null;
+  return utf16
+    ? new TextDecoder(utf16).decode(bytes)
+    : new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
 }

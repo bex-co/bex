@@ -660,37 +660,21 @@ export function environmentDraftPatch(
  * step as it. `session` names one Edit: it moves whenever an edit starts or
  * ends, so work begun in an earlier edit can tell it no longer applies.
  */
-/**
- * Why an upload left a selected file out (w4/628): content that is not UTF-8
- * text (a NUL byte included). A name the rules refuse, or a file of any size,
- * is no reason: as on Render, the file is added and its row marked (w4/792,
- * w4/800, w4/804).
- */
-export type UploadSkipReason = "encoding";
-
-export interface SkippedUpload {
-  fileName: string;
-  reason: UploadSkipReason;
-}
-
 export interface EnvironmentEditState {
   draft: EnvironmentDraft | null;
   session: number;
-  /** The files the last upload left out, each with its reason. */
-  uploadSkipped: readonly SkippedUpload[];
 }
 
 export const NO_ENVIRONMENT_EDIT: EnvironmentEditState = {
   draft: null,
   session: 0,
-  uploadSkipped: [],
 };
 
 export function startEdit(
   state: EnvironmentEditState,
   draft: EnvironmentDraft,
 ): EnvironmentEditState {
-  return { draft, session: state.session + 1, uploadSkipped: [] };
+  return { draft, session: state.session + 1 };
 }
 
 export function endEdit(state: EnvironmentEditState): EnvironmentEditState {
@@ -707,29 +691,27 @@ export function editDraft(
 }
 
 /**
- * Adds decoded uploads to the draft of the edit that started them, a name the
- * draft already holds or the name rule refuses included, and a file too large
- * to read: as on Render, whose Upload files adds a row for every file, the
- * rules then mark the row until it is renamed or removed (w4/776, w4/792,
- * w4/804; w4/628 skipped them). Reads overlap,
- * so each selection lands when its reads finish, and one that finishes after
- * its edit ended is dropped (w4/m205).
+ * Adds decoded uploads to the draft of the edit that started them, as Render's
+ * Upload files adds a row for every file: a name the draft already holds or
+ * the name rule refuses, and a file too large to read, are rows the rules mark
+ * until they are renamed or removed (w4/776, w4/792, w4/804; w4/628 skipped
+ * them), and contents that are not UTF-8 text are added as decoded (w4/808).
+ * Reads overlap, so each selection lands when its reads finish, and one that
+ * finishes after its edit ended is dropped (w4/m205).
  */
 export function admitUploadedFiles(
   state: EnvironmentEditState,
   session: number,
   files: readonly SecretFileDraftRow[],
-  skipped: readonly SkippedUpload[],
 ): EnvironmentEditState {
-  if (!state.draft || state.session !== session) return state;
+  if (!state.draft || state.session !== session || !files.length) {
+    return state;
+  }
   return {
     ...state,
-    draft: files.length
-      ? {
-          ...state.draft,
-          secretFiles: [...state.draft.secretFiles, ...files],
-        }
-      : state.draft,
-    uploadSkipped: skipped,
+    draft: {
+      ...state.draft,
+      secretFiles: [...state.draft.secretFiles, ...files],
+    },
   };
 }

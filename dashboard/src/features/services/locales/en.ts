@@ -7044,25 +7044,11 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Upload files",
     description: "Stage multiple local text files",
   },
-  "services.secretFileSkippedTitle_one": {
-    message: "{count} file was skipped:",
-    description:
-      "Secret-file upload: heading over the one skipped file (w4/628)",
-  },
-  "services.secretFileSkippedTitle_other": {
-    message: "{count} files were skipped:",
-    description: "Secret-file upload: heading over the skipped files (w4/628)",
-  },
   "services.secretFileUnreadContent": {
     message:
       "This file is larger than 10 MiB, so its contents were not read. Remove it, or replace its contents here.",
     description:
       "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
-  },
-  "services.secretFileSkippedEncoding": {
-    message:
-      "it is not UTF-8 text. For a binary file (keystore, .p12, DER certificate), upload it base64-encoded and decode it at start, e.g. base64 -d /etc/secrets/keystore.b64 > /tmp/keystore.p12.",
-    description: "Secret-file upload: why a file was skipped — not UTF-8 text",
   },
   "services.secretFileContentRequired": {
     message: "Add contents for this new file.",

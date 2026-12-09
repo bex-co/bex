@@ -7165,33 +7165,11 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Загрузить файлы",
     description: "Stage multiple local text files",
   },
-  "services.secretFileSkippedTitle_one": {
-    message: "{count} файл пропущен:",
-    description:
-      "Secret-file upload: heading over the one skipped file (w4/628)",
-  },
-  "services.secretFileSkippedTitle_few": {
-    message: "{count} файла пропущено:",
-    description: "Secret-file upload: heading over the skipped files (w4/628)",
-  },
-  "services.secretFileSkippedTitle_many": {
-    message: "{count} файлов пропущено:",
-    description: "Secret-file upload: heading over the skipped files (w4/628)",
-  },
-  "services.secretFileSkippedTitle_other": {
-    message: "{count} файла пропущено:",
-    description: "Secret-file upload: heading over the skipped files (w4/628)",
-  },
   "services.secretFileUnreadContent": {
     message:
       "Этот файл больше 10 МиБ, поэтому его содержимое не прочитано. Удалите файл или замените его содержимое здесь.",
     description:
       "Secret-file contents dialog: an uploaded file over the 10 MiB read guard was added unread (w4/804)",
-  },
-  "services.secretFileSkippedEncoding": {
-    message:
-      "это не текст в UTF-8. Бинарный файл (keystore, .p12, сертификат DER) загрузите в кодировке base64 и декодируйте при запуске, напр. base64 -d /etc/secrets/keystore.b64 > /tmp/keystore.p12.",
-    description: "Secret-file upload: why a file was skipped — not UTF-8 text",
   },
   "services.secretFileContentRequired": {
     message: "Добавьте содержимое для этого нового файла.",
