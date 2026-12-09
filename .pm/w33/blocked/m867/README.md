@@ -26,13 +26,11 @@ On production, a multi-GB native Node Yarn cache exports in about half the compa
 
 ## Unblock (2026-12-09)
 
-[Families run 48263353845](https://github.com/bex-co/bex/actions/runs/48263353845) qualified the published AMD64 digest `sha256:a29b74521a0733573ed70b5f8995f46dc9b1fe830ebb8f38f6477bd89de0371d` and passed the ARM64 local-only smoke. The milestone pins the qualified image. The next task is the production replay after the operator rollout carries the pin.
+[Families run 48263353845](https://github.com/bex-co/bex/actions/runs/48263353845) qualified the published AMD64 digest `sha256:a29b74521a0733573ed70b5f8995f46dc9b1fe830ebb8f38f6477bd89de0371d` and passed the ARM64 local-only smoke. The milestone pinned the qualified image in `a5958c9be5`.
 
 ## Production gate
 
-The production pin must carry `a5958c9be5`. After the operator rollout, resume the suspended first-party fixture from [t003](done/t003.md) — **DONE**, replay the cold and warm builds, and delete it. The prior QA session and key were revoked during this wait.
-
-**Unblocked 2026-12-09.** Production pin `4d0e491208` carries `64966eb927d6` and includes the zstd common-image adoption `a5958c9be5`. Verify the running operator digest `sha256:c45e1e170f5de5a4141c23bc19f87c5b578cea4cf39fa767aa5b7f005b34dbbd` before replaying.
+Production pin `4d0e491208` carried `64966eb927d6` and included the zstd adoption. The replay verified the running operator digest `sha256:c45e1e170f5de5a4141c23bc19f87c5b578cea4cf39fa767aa5b7f005b34dbbd` before resuming the fixture. The cold and warm builds and cleanup are recorded in [t003](done/t003.md).
 
 ## Remaining gate
 
