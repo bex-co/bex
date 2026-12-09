@@ -15,6 +15,7 @@ Develop against `.pm/w7/dev-7/`, this worker's own isolated stack on the shared 
 
 ## Milestones
 
+- [ ] **m881** — [Deliver Managed OIDC credentials to Docker builds](m881/README.md) (7 tasks) ← promoted from [w6/244](../w6/done/244.md), 2026-12-09.
 - [ ] **m877** — **BLOCKED (authentication maintainer needs a pre-persist Kratos integration exposing authoritative proposed 2FA state without secrets for t002)** — [Keep members from disabling required 2FA](blocked/m877/README.md) (7 tasks). t001 complete, account warning and enrollment links implemented.
 - [x] **m875** — **DONE 2026-12-09** — [Show which services deployed a shared build](done/m875/README.md) (6 tasks) ← promoted from [w2/091](../w2/done/091.md), 2026-12-09.
 - [x] **m876** — **DONE 2026-12-09** — [Submit dashboard bulk moves as one operation](done/m876/README.md) (7 tasks) ← from the verified Render dashboard bulk move gap, 2026-12-09.
