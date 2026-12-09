@@ -1,6 +1,6 @@
 # w6 · m868 — Outbound bandwidth is split by traffic type on every Metrics page, services and datastores alike, as on Render
 
-**Worker:** worker6 **Goal:** a service's Outbound Bandwidth chart and its "Usage this month" show Render's traffic types, and a Postgres or Key Value Metrics page has Render's Network Metrics card, read from the egress source billing already meters. **Status:** todo (t001–t008 done; t009 Closeout checks the Definition of done on production)
+**Worker:** worker6 **Goal:** a service's Outbound Bandwidth chart and its "Usage this month" show Render's traffic types, and a Postgres or Key Value Metrics page has Render's Network Metrics card, read from the egress source billing already meters. **Status:** blocked (t001–t008 done, shipped in `0d02430e1d`; t009 checks the Definition of done on production once a pin carries it)
 
 ## Tasks (in order)
 
@@ -35,8 +35,12 @@
   - GraphQL `ENRICHED_BANDWIDTH` maps to the plain total (`lego/backend/internal/metrics/graphql.go:51`), although per-source reads exist (`bandwidth_sources.go`, REST `/v1/metrics/bandwidth-sources`). w8-routine/414 noted "the dashboard has no bandwidth-sources view"; nothing filed it.
   - `isDatastoreMetric` (`metrics/datastore.go:229-239`) has no bandwidth, so a `dpg-`/`red-` read is refused, while billing meters exactly that traffic (`lego/backend/internal/usage/service.go:1850`, `egressquery.Datastore`). `docs/ADR018/metrics.md`'s Extended metrics row gives "a datastore has no HTTP route" as the reason, which Render's docs contradict; there is no user sign-off.
   - Line numbers were read at `51b7f26979` and re-checked at `01848fa2e4`; re-find them with `grep` before editing.
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first); closes the per-type half of ADR018's Core metrics row.
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); closes the per-type half of ADR018's Core metrics row.
 - **Expected outcome:** a user can tell whether billed egress is responses to visitors or the service's own outbound calls, and sees a datastore's egress over time.
 - **Why now:** bandwidth is billed, and service-initiated traffic is what gets Free services suspended (w5/m777). The per-source data is already served on REST, so most of the work is wiring it to GraphQL, the dashboard and datastores.
 - **Left to the worker, reported under `decisions:`:** whether REST `/v1/metrics/bandwidth` answers a `dpg-`/`red-` id (Render's spec documents `resource` there as "Service ID").
 - **Render parity included:** GraphQL, the dashboard, and possibly REST/MCP change.
+
+## Parked 2026-12-09
+
+t001–t008 shipped in `0d02430e1d`. The Definition of done is checked on production (services and datastores created in bex's `bex-canary` fixture workspace and deleted afterwards, as the QA user), so the milestone waits for a production pin that carries `0d02430e1d`; `/loopx` resumes it then and t009 walks it.
