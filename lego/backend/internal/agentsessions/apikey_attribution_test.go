@@ -18,8 +18,10 @@ package agentsessions
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -514,4 +516,336 @@ func TestBackgroundWorkersEnforceKeyCeilingOnLegacyAPIKeyRows(t *testing.T) {
 	if mq2.dropped != "" || mq2.blocked == "" {
 		t.Fatalf("MessageQueue.deliver on outage: dropped=%q blocked=%q, want released/blocked", mq2.dropped, mq2.blocked)
 	}
+}
+
+func TestAPIKeyUnboundAttachmentCrossCallerAndQuotaAcrossSurfaces(t *testing.T) {
+	svc, st, fga, _ := fixture()
+	rows := &fakeAttachmentRows{rows: map[string]store.AgentAttachment{}, state: map[string]string{}}
+	svc.Store = bindingStore{fakeStore: st, rows: rows}
+	svc.Attachments = &fakeObjects{data: map[string][]byte{}}
+	svc.AttachmentRows = rows
+	svc.AttachmentCopier = &fakeCopier{}
+
+	ws := fga.members["alice"]
+	fga.members["key-alice"] = ws
+	fga.members["key-alice-2"] = ws
+	fga.members["bob"] = ws
+	fga.members["key-bob"] = ws
+	creators := coretest.KeyCreators{
+		"key-alice":   "alice",
+		"key-alice-2": "alice",
+		"key-bob":     "bob",
+	}
+	svc.KeyCreators = creators
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	schema := environmentSchema(t, svc)
+
+	aliceCtx := caller("alice")
+	keyAlice1 := apiKeyCaller("key-alice")
+	keyAlice2 := apiKeyCaller("key-alice-2")
+	bobCtx := caller("bob")
+	keyBob := apiKeyCaller("key-bob")
+
+	restReq := func(ctx context.Context, method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)
+		if body != "" {
+			req.Header.Set("Content-Type", "text/plain")
+			req.ContentLength = int64(len(body))
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	mcpClients := map[context.Context]*mcp.ClientSession{}
+	mcpCall := func(ctx context.Context, tool string, args map[string]any) *mcp.CallToolResult {
+		t.Helper()
+		client := mcpClients[ctx]
+		if client == nil {
+			client = newMCPClient(t, ctx, svc)
+			mcpClients[ctx] = client
+		}
+		res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatalf("MCP %s: %v", tool, err)
+		}
+		return res
+	}
+
+	gqlCall := func(ctx context.Context, query string) (map[string]any, string) {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: query})
+		if len(res.Errors) > 0 {
+			code, _ := res.Errors[0].Extensions["code"].(string)
+			return nil, code
+		}
+		data, _ := res.Data.(map[string]any)
+		return data, ""
+	}
+
+	uploadMCP := func(ctx context.Context, name, content string) Attachment {
+		t.Helper()
+		res := mcpCall(ctx, "upload_agent_attachment", map[string]any{
+			"ownerId":       ws,
+			"name":          name,
+			"contentBase64": base64.StdEncoding.EncodeToString([]byte(content)),
+		})
+		if res.IsError {
+			t.Fatalf("MCP upload_agent_attachment(%s): %s", name, toolText(res, 0))
+		}
+		var out Attachment
+		if err := json.Unmarshal([]byte(toolText(res, 0)), &out); err != nil {
+			t.Fatalf("decode MCP upload: %v", err)
+		}
+		return out
+	}
+
+	uploadREST := func(ctx context.Context, name, content string) Attachment {
+		t.Helper()
+		rec := restReq(ctx, http.MethodPost, "/v1/agent-attachments?ownerId="+ws+"&name="+name, content)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("REST upload(%s) = %d %s, want 201", name, rec.Code, rec.Body.String())
+		}
+		var out Attachment
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode REST upload: %v", err)
+		}
+		return out
+	}
+
+	assertCanReadAllSurfaces := func(label string, ctx context.Context, id, wantText string) {
+		t.Helper()
+		// REST GET metadata
+		rec := restReq(ctx, http.MethodGet, "/v1/agent-attachments/"+id, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s REST GET = %d %s, want 200", label, rec.Code, rec.Body.String())
+		}
+		// REST GET content redirect
+		rec = restReq(ctx, http.MethodGet, "/v1/agent-attachments/"+id+"/content", "")
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") == "" {
+			t.Fatalf("%s REST GET /content = %d loc=%q, want 302", label, rec.Code, rec.Header().Get("Location"))
+		}
+		// MCP get_agent_attachment (inline text)
+		res := mcpCall(ctx, "get_agent_attachment", map[string]any{"id": id})
+		if res.IsError || toolText(res, 1) != wantText {
+			t.Fatalf("%s MCP get_agent_attachment = isErr:%v blocks:%d text:%q, want %q", label, res.IsError, len(res.Content), toolText(res, 1), wantText)
+		}
+		// GraphQL agentAttachment
+		data, code := gqlCall(ctx, fmt.Sprintf(`{ agentAttachment(id: %q) { id name downloadUrl } }`, id))
+		if code != "" || data["agentAttachment"] == nil {
+			t.Fatalf("%s GraphQL agentAttachment = data:%v code:%q, want non-null", label, data, code)
+		}
+	}
+
+	assertNotFoundAllSurfaces := func(label string, ctx context.Context, id string) {
+		t.Helper()
+		// REST GET / content / DELETE
+		for _, tc := range []struct{ method, path string }{
+			{http.MethodGet, "/v1/agent-attachments/" + id},
+			{http.MethodGet, "/v1/agent-attachments/" + id + "/content"},
+			{http.MethodDelete, "/v1/agent-attachments/" + id},
+		} {
+			rec := restReq(ctx, tc.method, tc.path, "")
+			if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "AGENT_ATTACHMENT_NOT_FOUND") {
+				t.Fatalf("%s REST %s %s = %d %s, want 404 AGENT_ATTACHMENT_NOT_FOUND", label, tc.method, tc.path, rec.Code, rec.Body.String())
+			}
+		}
+		// MCP get / delete
+		for _, tool := range []string{"get_agent_attachment", "delete_agent_attachment"} {
+			res := mcpCall(ctx, tool, map[string]any{"id": id})
+			if !res.IsError || !strings.HasPrefix(toolText(res, 0), "AGENT_ATTACHMENT_NOT_FOUND") {
+				t.Fatalf("%s MCP %s = isErr:%v %q, want AGENT_ATTACHMENT_NOT_FOUND", label, tool, res.IsError, toolText(res, 0))
+			}
+		}
+		// GraphQL query / delete
+		if _, code := gqlCall(ctx, fmt.Sprintf(`{ agentAttachment(id: %q) { id } }`, id)); code != "AGENT_ATTACHMENT_NOT_FOUND" {
+			t.Fatalf("%s GraphQL agentAttachment code = %q, want AGENT_ATTACHMENT_NOT_FOUND", label, code)
+		}
+		if _, code := gqlCall(ctx, fmt.Sprintf(`mutation { deleteAgentAttachment(id: %q) }`, id)); code != "AGENT_ATTACHMENT_NOT_FOUND" {
+			t.Fatalf("%s GraphQL deleteAgentAttachment code = %q, want AGENT_ATTACHMENT_NOT_FOUND", label, code)
+		}
+	}
+
+	// 1. Direction 1: API key 1 uploads via MCP; human creator & sibling API key 2
+	//    can read, inline-read, bind, and delete; another member (human bob and key-bob) gets 404.
+	keyAtt1 := uploadMCP(keyAlice1, "notes-a.txt", "hello-from-a")
+	if rows.rows[keyAtt1.ID].CreatedBy != "alice" {
+		t.Fatalf("key-alice upload CreatedBy = %q, want alice", rows.rows[keyAtt1.ID].CreatedBy)
+	}
+	assertCanReadAllSurfaces("alice on key-alice upload", aliceCtx, keyAtt1.ID, "hello-from-a")
+	assertCanReadAllSurfaces("key-alice-2 on key-alice upload", keyAlice2, keyAtt1.ID, "hello-from-a")
+	assertNotFoundAllSurfaces("bob on key-alice upload", bobCtx, keyAtt1.ID)
+	assertNotFoundAllSurfaces("key-bob on key-alice upload", keyBob, keyAtt1.ID)
+
+	// Another member cannot bind alice's unbound upload.
+	bobIn := createInput()
+	bobIn.AttachmentIDs = []string{keyAtt1.ID}
+	if _, err := svc.Create(bobCtx, bobIn); codeOf(err) != "AGENT_ATTACHMENT_INVALID" {
+		t.Fatalf("Create(bob) with key-alice upload err = %v, want AGENT_ATTACHMENT_INVALID", err)
+	}
+	if _, err := svc.Create(keyBob, bobIn); codeOf(err) != "AGENT_ATTACHMENT_INVALID" {
+		t.Fatalf("Create(key-bob) with key-alice upload err = %v, want AGENT_ATTACHMENT_INVALID", err)
+	}
+
+	// Sibling key-alice-2 binds key-alice's upload in Create.
+	in1 := createInput()
+	in1.AttachmentIDs = []string{keyAtt1.ID}
+	s1, err := svc.Create(keyAlice2, in1)
+	if err != nil || rows.rows[keyAtt1.ID].SessionID != s1.ID {
+		t.Fatalf("Create(key-alice-2) binding key-alice upload = %+v / %v", s1, err)
+	}
+
+	// Human alice binds another key-alice upload in Create, then key-alice-2 binds another in Steer.
+	keyAtt2 := uploadMCP(keyAlice1, "for-human-create.txt", "bind-by-human")
+	st.now = st.now.Add(time.Second)
+	in2 := createInput()
+	in2.AttachmentIDs = []string{keyAtt2.ID}
+	s2, err := svc.Create(aliceCtx, in2)
+	if err != nil || rows.rows[keyAtt2.ID].SessionID != s2.ID {
+		t.Fatalf("Create(alice) binding key-alice upload = %+v / %v", s2, err)
+	}
+	r2 := st.rows[s2.ID]
+	r2.Phase = PhaseCompleted
+	st.rows[s2.ID] = r2
+	keyAtt3 := uploadMCP(keyAlice1, "for-sibling-steer.txt", "steer-by-sibling")
+	if _, err := svc.Steer(keyAlice2, SteerRequest{SessionID: s2.ID, Prompt: "use sibling file", AttachmentIDs: []string{keyAtt3.ID}}); err != nil || rows.rows[keyAtt3.ID].SessionID != s2.ID {
+		t.Fatalf("Steer(key-alice-2) binding key-alice upload err = %v, sessionID = %q", err, rows.rows[keyAtt3.ID].SessionID)
+	}
+
+	// Human alice deletes a key-alice upload via REST; sibling key-alice-2 deletes another via MCP.
+	keyAttDelHuman := uploadMCP(keyAlice1, "del-by-human.txt", "bye-1")
+	if rec := restReq(aliceCtx, http.MethodDelete, "/v1/agent-attachments/"+keyAttDelHuman.ID, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("REST DELETE(alice) on key-alice upload = %d %s, want 204", rec.Code, rec.Body.String())
+	}
+	assertNotFoundAllSurfaces("after human REST delete", keyAlice1, keyAttDelHuman.ID)
+
+	keyAttDelSibling := uploadMCP(keyAlice1, "del-by-sibling.txt", "bye-2")
+	if res := mcpCall(keyAlice2, "delete_agent_attachment", map[string]any{"id": keyAttDelSibling.ID}); res.IsError {
+		t.Fatalf("MCP delete(key-alice-2) on key-alice upload = %s", toolText(res, 0))
+	}
+	assertNotFoundAllSurfaces("after sibling MCP delete", aliceCtx, keyAttDelSibling.ID)
+
+	// 2. Direction 2: Human alice uploads via REST; key-alice and key-alice-2
+	//    can read, inline-read, bind, and delete; bob/key-bob get 404.
+	humanAtt1 := uploadREST(aliceCtx, "from-human.txt", "hello-from-human")
+	assertCanReadAllSurfaces("key-alice on human upload", keyAlice1, humanAtt1.ID, "hello-from-human")
+	assertCanReadAllSurfaces("key-alice-2 on human upload", keyAlice2, humanAtt1.ID, "hello-from-human")
+	assertNotFoundAllSurfaces("bob on human upload", bobCtx, humanAtt1.ID)
+	assertNotFoundAllSurfaces("key-bob on human upload", keyBob, humanAtt1.ID)
+
+	// key-alice binds human upload in Create.
+	st.now = st.now.Add(time.Second)
+	in3 := createInput()
+	in3.AttachmentIDs = []string{humanAtt1.ID}
+	s3, err := svc.Create(keyAlice1, in3)
+	if err != nil || rows.rows[humanAtt1.ID].SessionID != s3.ID {
+		t.Fatalf("Create(key-alice) binding human upload = %+v / %v", s3, err)
+	}
+	// key-alice-2 binds another human upload in Steer.
+	r3 := st.rows[s3.ID]
+	r3.Phase = PhaseCompleted
+	st.rows[s3.ID] = r3
+	humanAtt2 := uploadREST(aliceCtx, "from-human-steer.txt", "steer-from-human")
+	if _, err := svc.Steer(keyAlice2, SteerRequest{SessionID: s3.ID, Prompt: "use human file", AttachmentIDs: []string{humanAtt2.ID}}); err != nil || rows.rows[humanAtt2.ID].SessionID != s3.ID {
+		t.Fatalf("Steer(key-alice-2) binding human upload err = %v, sessionID = %q", err, rows.rows[humanAtt2.ID].SessionID)
+	}
+	// key-alice deletes a human upload via MCP; key-alice-2 deletes another via GraphQL.
+	humanAttDelKey1 := uploadREST(aliceCtx, "human-del-mcp.txt", "bye-3")
+	if res := mcpCall(keyAlice1, "delete_agent_attachment", map[string]any{"id": humanAttDelKey1.ID}); res.IsError {
+		t.Fatalf("MCP delete(key-alice) on human upload = %s", toolText(res, 0))
+	}
+	assertNotFoundAllSurfaces("after key-alice MCP delete", aliceCtx, humanAttDelKey1.ID)
+
+	humanAttDelKey2 := uploadREST(aliceCtx, "human-del-gql.txt", "bye-4")
+	if data, code := gqlCall(keyAlice2, fmt.Sprintf(`mutation { deleteAgentAttachment(id: %q) }`, humanAttDelKey2.ID)); code != "" || data["deleteAgentAttachment"] != true {
+		t.Fatalf("GraphQL delete(key-alice-2) on human upload = data:%v code:%q", data, code)
+	}
+	assertNotFoundAllSurfaces("after key-alice-2 GraphQL delete", aliceCtx, humanAttDelKey2.ID)
+
+	// 3. Shared MaxUnboundAttachmentsPerUser quota bucket across human session,
+	//    key-alice, and key-alice-2.
+	callers := []context.Context{aliceCtx, keyAlice1, keyAlice2}
+	uploaded := make([]string, 0, store.MaxUnboundAttachmentsPerUser)
+	for i := range store.MaxUnboundAttachmentsPerUser {
+		c := callers[i%len(callers)]
+		a, err := svc.UploadAttachment(c, UploadAttachmentRequest{
+			OwnerID: ws,
+			Name:    fmt.Sprintf("quota-%02d.txt", i),
+			Size:    1,
+			Body:    strings.NewReader("x"),
+		})
+		if err != nil {
+			t.Fatalf("upload %d/%d failed: %v", i+1, store.MaxUnboundAttachmentsPerUser, err)
+		}
+		uploaded = append(uploaded, a.ID)
+	}
+	for label, c := range map[string]context.Context{
+		"alice":       aliceCtx,
+		"key-alice":   keyAlice1,
+		"key-alice-2": keyAlice2,
+	} {
+		if _, err := svc.UploadAttachment(c, UploadAttachmentRequest{
+			OwnerID: ws, Name: "over-quota.txt", Size: 1, Body: strings.NewReader("x"),
+		}); !errors.Is(err, core.ErrConflict) || codeOf(err) != "AGENT_ATTACHMENT_UNBOUND_QUOTA" {
+			t.Fatalf("51st upload as %s err = %v, want 409 AGENT_ATTACHMENT_UNBOUND_QUOTA", label, err)
+		}
+	}
+	// Another workspace member still has an independent quota bucket.
+	bobAtt, err := svc.UploadAttachment(keyBob, UploadAttachmentRequest{
+		OwnerID: ws, Name: "bob-ok.txt", Size: 1, Body: strings.NewReader("b"),
+	})
+	if err != nil {
+		t.Fatalf("UploadAttachment(key-bob) while alice is at cap: %v", err)
+	}
+	// Human alice deletes a file originally uploaded by key-alice (index 1);
+	// sibling key-alice-2 can now upload one more before hitting the shared cap again.
+	if err := svc.DeleteAttachment(aliceCtx, uploaded[1]); err != nil {
+		t.Fatalf("DeleteAttachment(alice) on key-alice quota file: %v", err)
+	}
+	if _, err := svc.UploadAttachment(keyAlice2, UploadAttachmentRequest{
+		OwnerID: ws, Name: "reclaimed-slot.txt", Size: 1, Body: strings.NewReader("y"),
+	}); err != nil {
+		t.Fatalf("UploadAttachment(key-alice-2) after slot freed: %v", err)
+	}
+	if _, err := svc.UploadAttachment(aliceCtx, UploadAttachmentRequest{
+		OwnerID: ws, Name: "over-quota-again.txt", Size: 1, Body: strings.NewReader("z"),
+	}); codeOf(err) != "AGENT_ATTACHMENT_UNBOUND_QUOTA" {
+		t.Fatalf("UploadAttachment(alice) after refilling cap err = %v, want AGENT_ATTACHMENT_UNBOUND_QUOTA", err)
+	}
+
+	// 4. Legacy pre-attribution row (created_by="key-alice") remains readable and
+	//    deletable by human alice and sibling key-alice-2, and 404 to bob.
+	legacyID := ids.New(ids.AgentAttachment)
+	rows.rows[legacyID] = store.AgentAttachment{
+		ID: legacyID, WorkspaceID: ws, Direction: store.AgentAttachmentInput,
+		Name: "legacy.txt", MediaType: "text/plain", SizeBytes: 6,
+		ObjectKey: ws + "/" + legacyID, CreatedBy: "key-alice",
+	}
+	rows.state[legacyID] = "ready"
+	svc.Attachments.(*fakeObjects).data[ws+"/"+legacyID] = []byte("legacy")
+	assertCanReadAllSurfaces("alice on legacy key-alice row", aliceCtx, legacyID, "legacy")
+	assertCanReadAllSurfaces("key-alice-2 on legacy key-alice row", keyAlice2, legacyID, "legacy")
+	assertNotFoundAllSurfaces("bob on legacy key-alice row", bobCtx, legacyID)
+	if err := svc.DeleteAttachment(keyAlice2, legacyID); err != nil {
+		t.Fatalf("DeleteAttachment(key-alice-2) on legacy key-alice row: %v", err)
+	}
+
+	// 5. Key-registry outage fails closed on all unbound attachment read/delete verbs.
+	svc.KeyCreators = failingKeyCreators{err: errors.New("hydra down")}
+	if _, err := svc.GetAttachment(keyAlice1, uploaded[0]); !errors.Is(err, core.ErrAuthzUnavailable) {
+		t.Fatalf("GetAttachment on outage = %v, want ErrAuthzUnavailable", err)
+	}
+	if _, _, err := svc.AttachmentInline(keyAlice1, uploaded[0]); !errors.Is(err, core.ErrAuthzUnavailable) {
+		t.Fatalf("AttachmentInline on outage = %v, want ErrAuthzUnavailable", err)
+	}
+	if _, err := svc.AttachmentURL(keyAlice1, uploaded[0]); !errors.Is(err, core.ErrAuthzUnavailable) {
+		t.Fatalf("AttachmentURL on outage = %v, want ErrAuthzUnavailable", err)
+	}
+	if err := svc.DeleteAttachment(keyAlice1, uploaded[0]); !errors.Is(err, core.ErrAuthzUnavailable) {
+		t.Fatalf("DeleteAttachment on outage = %v, want ErrAuthzUnavailable", err)
+	}
+	_ = bobAtt
 }

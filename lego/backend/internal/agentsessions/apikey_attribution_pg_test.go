@@ -18,10 +18,14 @@ package agentsessions
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -199,5 +203,130 @@ func TestAPIKeySpawnAndFeedbackKeyCeilingPG(t *testing.T) {
 	}
 	if row.Turns != 1 {
 		t.Fatalf("legacyChild turns = %d, want 1 (CI feedback must not steer demoted creator's key)", row.Turns)
+	}
+}
+
+func TestAPIKeyUnboundAttachmentCrossCallerAndQuotaPG(t *testing.T) {
+	e := newSchedEnv(t, "apikey-attr-att")
+	e.svc.Attachments = &fakeObjects{data: map[string][]byte{}}
+	e.svc.AttachmentRows = e.pg
+	e.svc.AttachmentCopier = &fakeCopier{}
+	e.fga.roles["key-alice"] = "developer"
+	e.fga.roles["key-alice-2"] = "developer"
+	e.fga.roles["key-bob"] = "developer"
+	e.svc.KeyCreators = coretest.KeyCreators{
+		"key-alice":   "alice",
+		"key-alice-2": "alice",
+		"key-bob":     "bob",
+	}
+
+	aliceCtx := caller("alice")
+	keyAlice1 := apiKeyCaller("key-alice")
+	keyAlice2 := apiKeyCaller("key-alice-2")
+	bobCtx := caller("bob")
+	keyBob := apiKeyCaller("key-bob")
+
+	// 1. API key 1 uploads; Postgres records created_by="alice".
+	//    Human alice and sibling key-alice-2 read/inline/bind/delete; bob/key-bob get 404.
+	keyAtt1, err := e.svc.UploadAttachment(keyAlice1, UploadAttachmentRequest{
+		OwnerID: e.ws, Name: "pg-key1.txt", Size: int64(len("pg-key-body")), Body: strings.NewReader("pg-key-body"),
+	})
+	if err != nil {
+		t.Fatalf("UploadAttachment(key-alice): %v", err)
+	}
+	stored, err := e.pg.GetAgentAttachment(context.Background(), keyAtt1.ID)
+	if err != nil || stored.CreatedBy != "alice" {
+		t.Fatalf("PG GetAgentAttachment = %+v / %v, want created_by=alice", stored, err)
+	}
+	if _, data, err := e.svc.AttachmentInline(aliceCtx, keyAtt1.ID); err != nil || string(data) != "pg-key-body" {
+		t.Fatalf("AttachmentInline(alice) = %q / %v", string(data), err)
+	}
+	if _, data, err := e.svc.AttachmentInline(keyAlice2, keyAtt1.ID); err != nil || string(data) != "pg-key-body" {
+		t.Fatalf("AttachmentInline(key-alice-2) = %q / %v", string(data), err)
+	}
+	if _, err := e.svc.GetAttachment(bobCtx, keyAtt1.ID); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("GetAttachment(bob) = %v, want ErrNotFound", err)
+	}
+	if _, err := e.svc.GetAttachment(keyBob, keyAtt1.ID); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("GetAttachment(key-bob) = %v, want ErrNotFound", err)
+	}
+
+	// Sibling key-alice-2 binds key-alice's upload via real SQL bindAgentAttachments.
+	in := createInput()
+	in.OwnerID = e.ws
+	in.Branch = ""
+	in.AttachmentIDs = []string{keyAtt1.ID}
+	sess, err := e.svc.Create(keyAlice2, in)
+	if err != nil {
+		t.Fatalf("Create(key-alice-2) binding key-alice upload: %v", err)
+	}
+	bound, err := e.pg.GetAgentAttachment(context.Background(), keyAtt1.ID)
+	if err != nil || bound.SessionID != sess.ID {
+		t.Fatalf("bound attachment = %+v / %v, want sessionID=%q", bound, err, sess.ID)
+	}
+
+	// 2. Human uploads; key-alice binds via real SQL Steer and key-alice-2 deletes another.
+	if _, _, err := e.pg.FinalizeAgentSession(context.Background(), sess.ID, PhaseCompleted, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	humanAtt1, err := e.svc.UploadAttachment(aliceCtx, UploadAttachmentRequest{
+		OwnerID: e.ws, Name: "pg-human.txt", Size: int64(len("pg-human-body")), Body: strings.NewReader("pg-human-body"),
+	})
+	if err != nil {
+		t.Fatalf("UploadAttachment(alice): %v", err)
+	}
+	if _, data, err := e.svc.AttachmentInline(keyAlice1, humanAtt1.ID); err != nil || string(data) != "pg-human-body" {
+		t.Fatalf("AttachmentInline(key-alice) on human upload = %q / %v", string(data), err)
+	}
+	if _, err := e.svc.Steer(keyAlice1, SteerRequest{
+		SessionID: sess.ID, Prompt: "inspect human attachment", AttachmentIDs: []string{humanAtt1.ID},
+	}); err != nil {
+		t.Fatalf("Steer(key-alice) binding human upload: %v", err)
+	}
+	humanBound, err := e.pg.GetAgentAttachment(context.Background(), humanAtt1.ID)
+	if err != nil || humanBound.SessionID != sess.ID {
+		t.Fatalf("human bound attachment = %+v / %v, want sessionID=%q", humanBound, err, sess.ID)
+	}
+
+	humanAtt2, err := e.svc.UploadAttachment(aliceCtx, UploadAttachmentRequest{
+		OwnerID: e.ws, Name: "pg-human-del.txt", Size: 1, Body: strings.NewReader("d"),
+	})
+	if err != nil {
+		t.Fatalf("UploadAttachment(alice) del fixture: %v", err)
+	}
+	if err := e.svc.DeleteAttachment(keyAlice2, humanAtt2.ID); err != nil {
+		t.Fatalf("DeleteAttachment(key-alice-2) on human upload: %v", err)
+	}
+	if _, err := e.svc.GetAttachment(aliceCtx, humanAtt2.ID); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("GetAttachment(alice) after delete = %v, want ErrNotFound", err)
+	}
+
+	// 3. Real Postgres BeginAgentAttachment enforces one shared MaxUnboundAttachmentsPerUser
+	//    quota bucket across alice, key-alice, and key-alice-2.
+	callers := []context.Context{aliceCtx, keyAlice1, keyAlice2}
+	for i := range store.MaxUnboundAttachmentsPerUser {
+		c := callers[i%len(callers)]
+		if _, err := e.svc.UploadAttachment(c, UploadAttachmentRequest{
+			OwnerID: e.ws, Name: fmt.Sprintf("pg-quota-%02d.txt", i), Size: 1, Body: strings.NewReader("q"),
+		}); err != nil {
+			t.Fatalf("PG upload %d/%d failed: %v", i+1, store.MaxUnboundAttachmentsPerUser, err)
+		}
+	}
+	for label, c := range map[string]context.Context{
+		"alice":       aliceCtx,
+		"key-alice":   keyAlice1,
+		"key-alice-2": keyAlice2,
+	} {
+		if _, err := e.svc.UploadAttachment(c, UploadAttachmentRequest{
+			OwnerID: e.ws, Name: "pg-over.txt", Size: 1, Body: strings.NewReader("q"),
+		}); !errors.Is(err, core.ErrConflict) || codeOf(err) != "AGENT_ATTACHMENT_UNBOUND_QUOTA" {
+			t.Fatalf("PG 51st upload as %s err = %v, want 409 AGENT_ATTACHMENT_UNBOUND_QUOTA", label, err)
+		}
+	}
+	// Bob's independent quota bucket still accepts uploads.
+	if _, err := e.svc.UploadAttachment(keyBob, UploadAttachmentRequest{
+		OwnerID: e.ws, Name: "pg-bob.txt", Size: 1, Body: strings.NewReader("b"),
+	}); err != nil {
+		t.Fatalf("PG UploadAttachment(key-bob) while alice is at cap: %v", err)
 	}
 }

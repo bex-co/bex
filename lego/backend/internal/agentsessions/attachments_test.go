@@ -99,6 +99,20 @@ type fakeAttachmentRows struct {
 }
 
 func (f *fakeAttachmentRows) BeginAgentAttachment(_ context.Context, a store.AgentAttachment) error {
+	if a.SessionID == "" {
+		count := 1
+		total := a.SizeBytes
+		for id, existing := range f.rows {
+			if existing.WorkspaceID == a.WorkspaceID && existing.CreatedBy == a.CreatedBy && existing.SessionID == "" &&
+				(f.state[id] == "pending" || f.state[id] == "ready") {
+				count++
+				total += existing.SizeBytes
+			}
+		}
+		if count > store.MaxUnboundAttachmentsPerUser || total > store.MaxUnboundAttachmentBytes {
+			return store.ErrUnboundAttachmentQuota
+		}
+	}
 	a.CreatedAt = time.Now()
 	f.rows[a.ID], f.state[a.ID] = a, "pending"
 	return nil
