@@ -21,6 +21,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
+	"strings"
 	"time"
 )
 
@@ -86,6 +88,68 @@ func UnsafeOriginIP(ip net.IP) bool {
 		}
 	}
 	return false
+}
+
+// nonPublicHostSuffixes are reserved, local, and cluster-internal DNS suffixes
+// that can never name a publicly reachable origin.
+var nonPublicHostSuffixes = []string{
+	".localhost",
+	".local",
+	".internal",
+	".lan",
+	".svc",
+	".cluster.local",
+	".home.arpa",
+}
+
+// UnsafeOriginHost reports whether host (a literal hostname or IP from
+// url.URL.Hostname()) can never be a publicly accessible origin: an empty
+// host, an IP in UnsafeOriginIP (including IPv4-mapped IPv6 and zoned IPv6), a
+// single-label hostname (such as "localhost" or "bex-api"), a non-canonical
+// dotted numeric IPv4 form with an all-numeric final label (such as "127.1" or
+// "0177.0.0.1"), or a name ending in a local, internal, or cluster-internal
+// suffix. DNS names that resolve to a non-public address are caught at dial
+// time by SafeDialContext.
+func UnsafeOriginHost(host string) bool {
+	host = strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return UnsafeOriginIP(ip)
+	}
+	// Zoned IPv6 literals (e.g. fe80::1%eth0) are non-global by definition and
+	// net.ParseIP returns nil for them; catch them via netip.ParseAddr.
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if addr.Zone() != "" {
+			return true
+		}
+		return UnsafeOriginIP(net.IP(addr.AsSlice()))
+	}
+	if !strings.Contains(host, ".") {
+		return true
+	}
+	if isAllASCIIDigits(host[strings.LastIndexByte(host, '.')+1:]) {
+		return true
+	}
+	for _, suffix := range nonPublicHostSuffixes {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAllASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // UnsafeMetadataIP is the guard for an in-cluster client that MUST still reach

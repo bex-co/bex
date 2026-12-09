@@ -427,6 +427,60 @@ func TestMaintenanceURLSafety(t *testing.T) {
 	}
 }
 
+func TestMaintenanceURLRejectsNonPublicHostsBeforeFetch(t *testing.T) {
+	app := maintenanceApp("")
+	badURIs := []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://127.0.0.1:8090/healthz",
+		"http://[::1]/maint",
+		"http://[::ffff:10.0.0.1]/maint",
+		"http://localhost/maint",
+		"http://kubernetes.default.svc/api",
+		"http://kubernetes.default.svc.cluster.local/api",
+		"https://printer.local/maint",
+		"https://metadata.google.internal/computeMetadata/v1/",
+		"http://router.lan/maint",
+		"http://nas.home.arpa/maint",
+		"http://./",
+	}
+
+	c := newCustomPageCache()
+	// Saturate fetchSem to prove non-public URIs are refused before acquiring a
+	// slot (so they never return errCustomPageFetchBusy or consume shared slots).
+	for range cap(c.fetchSem) {
+		c.fetchSem <- struct{}{}
+	}
+	var originCalls atomic.Int32
+	c.origin = func(_ context.Context, _ *appv1alpha1.App, _ *url.URL, _ func(string) bool) (*http.Response, error) {
+		originCalls.Add(1)
+		return nil, errors.New("origin must not be called")
+	}
+	fetch := c.fetcher(nil)
+	policy := customPageRedirectPolicy(app, nil)
+	via := []*http.Request{httptest.NewRequest(http.MethodGet, "https://status.example.com/maintenance.html", nil)}
+
+	for _, raw := range badURIs {
+		if _, err := validateCustomPageURL(raw, app, nil); err == nil {
+			t.Errorf("validateCustomPageURL(%q) succeeded, want rejection", raw)
+		}
+		_, err := fetch(context.Background(), app, raw)
+		if err == nil {
+			t.Errorf("customPageCache.fetcher(%q) succeeded, want rejection", raw)
+		} else if errors.Is(err, errCustomPageFetchBusy) {
+			t.Errorf("customPageCache.fetcher(%q) reached fetchSem before validation", raw)
+		}
+		if err := policy(httptest.NewRequest(http.MethodGet, raw, nil), via); err == nil {
+			t.Errorf("customPageRedirectPolicy(%q) succeeded, want rejection", raw)
+		}
+	}
+	if got := originCalls.Load(); got != 0 {
+		t.Fatalf("origin was called %d times for non-public URIs, want 0", got)
+	}
+	if _, err := validateCustomPageURL("https://status.example.com/maintenance.html", app, nil); err != nil {
+		t.Errorf("validateCustomPageURL(public) = %v, want nil", err)
+	}
+}
+
 func TestMaintenanceRedirectPolicyRejectsSelfAndLongChains(t *testing.T) {
 	app := maintenanceApp("")
 	policy := customPageRedirectPolicy(app, nil)

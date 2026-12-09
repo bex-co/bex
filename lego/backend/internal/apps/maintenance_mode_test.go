@@ -1205,3 +1205,166 @@ func errString(err error) string {
 	}
 	return err.Error()
 }
+
+func TestMaintenanceModeRejectsNonPublicHostsAcrossSurfaces(t *testing.T) {
+	const wantMsg = "maintenanceMode.uri must be a publicly accessible URL, not a private, loopback, link-local or cluster-internal address"
+	badURIs := []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://127.0.0.1:8090/healthz",
+		"http://[::1]/maint",
+		"http://[::ffff:10.0.0.1]/maint",
+		"http://localhost/maint",
+		"http://kubernetes.default.svc/api",
+		"http://kubernetes.default.svc.cluster.local/api",
+		"https://printer.local/maint",
+		"https://metadata.google.internal/computeMetadata/v1/",
+		"http://router.lan/maint",
+		"http://nas.home.arpa/maint",
+		"http://bex-api/healthz",
+	}
+
+	svc, backing := newService(nil, paidWebApp("web"))
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query:    graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+		Mutation: graphql.NewObject(graphql.ObjectConfig{Name: "Mutation", Fields: svc.GraphQLMutation()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	svc.RegisterMCP(srv)
+	ctx := context.Background()
+	serverT, clientT := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+		t.Fatal(err)
+	}
+	mcpClient, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mcpClient.Close() })
+
+	// Service-level check covers every bad URI.
+	for _, uri := range badURIs {
+		_, err := svc.ConfigureMaintenanceMode(ctx, "web", MaintenanceModeView{Enabled: true, URI: uri})
+		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(errString(err), wantMsg) {
+			t.Errorf("ConfigureMaintenanceMode(%q) = %v, want ErrBadRequest containing %q", uri, err, wantMsg)
+		}
+	}
+	if got := getApp(t, backing, "web").Spec.MaintenanceMode; got != nil {
+		t.Fatalf("rejected non-public URIs mutated App: %+v", got)
+	}
+
+	// Cross-surface repro cases from w34-routine/101: metadata, loopback, cluster-internal.
+	for _, uri := range []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://127.0.0.1:8090/healthz",
+		"http://kubernetes.default.svc/api",
+	} {
+		// REST POST /v1/services?dryRun=true
+		createBody := `{"name":"qa-dry-mm","type":"web_service","image":{"imagePath":"traefik/whoami:v1.10"},"serviceDetails":{"plan":"starter","maintenanceMode":{"enabled":true,"uri":"` + uri + `"}}}`
+		rr := httptest.NewRecorder()
+		validated(t, mux).ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/v1/services?dryRun=true", strings.NewReader(createBody)))
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), wantMsg) {
+			t.Errorf("REST POST dryRun(%q) = %d %s", uri, rr.Code, rr.Body.String())
+		}
+
+		// REST PATCH /v1/services/web
+		patchBody := `{"serviceDetails":{"maintenanceMode":{"enabled":true,"uri":"` + uri + `"}}}`
+		patchRR := httptest.NewRecorder()
+		validated(t, mux).ServeHTTP(patchRR, httptest.NewRequest(http.MethodPatch, "/v1/services/web", strings.NewReader(patchBody)))
+		if patchRR.Code != http.StatusBadRequest || !strings.Contains(patchRR.Body.String(), wantMsg) {
+			t.Errorf("REST PATCH(%q) = %d %s", uri, patchRR.Code, patchRR.Body.String())
+		}
+
+		// GraphQL validateBlueprint
+		manifest := "services:\n  - type: web\n    name: qa-mm\n    plan: starter\n    runtime: image\n    image:\n      url: traefik/whoami:v1.10\n    maintenanceMode:\n      enabled: true\n      uri: " + uri + "\n"
+		gqlVal := graphql.Do(graphql.Params{
+			Schema:         schema,
+			Context:        ctx,
+			RequestString:  `query($b: String!) { validateBlueprint(bexYaml: $b) { valid errors } }`,
+			VariableValues: map[string]any{"b": manifest},
+		})
+		if len(gqlVal.Errors) > 0 {
+			t.Fatalf("GraphQL validateBlueprint(%q) graphql errors: %v", uri, gqlVal.Errors)
+		}
+		vb := gqlVal.Data.(map[string]any)["validateBlueprint"].(map[string]any)
+		if vb["valid"] != false {
+			t.Errorf("GraphQL validateBlueprint(%q) valid = %v, want false (errors=%v)", uri, vb["valid"], vb["errors"])
+		}
+		if errs, _ := vb["errors"].([]any); len(errs) == 0 || !strings.Contains(errs[0].(string), wantMsg) {
+			t.Errorf("GraphQL validateBlueprint(%q) errors = %v, want %q", uri, vb["errors"], wantMsg)
+		}
+
+		// GraphQL createService & setMaintenanceMode
+		gqlCreate := graphql.Do(graphql.Params{
+			Schema:        schema,
+			Context:       ctx,
+			RequestString: `mutation($u: String!) { createService(name:"qa-gql", type:"web_service", image:"traefik/whoami:v1.10", plan:"starter", maintenanceMode:{enabled:true, uri:$u}) { id } }`,
+			VariableValues: map[string]any{
+				"u": uri,
+			},
+		})
+		if len(gqlCreate.Errors) != 1 || !strings.Contains(gqlCreate.Errors[0].Message, wantMsg) {
+			t.Errorf("GraphQL createService(%q) errors = %+v, want %q", uri, gqlCreate.Errors, wantMsg)
+		}
+		gqlSet := graphql.Do(graphql.Params{
+			Schema:         schema,
+			Context:        ctx,
+			RequestString:  `mutation($u: String!) { setMaintenanceMode(id:"web", maintenanceMode:{enabled:true, uri:$u}) { id } }`,
+			VariableValues: map[string]any{"u": uri},
+		})
+		if len(gqlSet.Errors) != 1 || !strings.Contains(gqlSet.Errors[0].Message, wantMsg) {
+			t.Errorf("GraphQL setMaintenanceMode(%q) errors = %+v, want %q", uri, gqlSet.Errors, wantMsg)
+		}
+
+		// MCP validate_bex_yml
+		mcpVal, err := mcpClient.CallTool(ctx, &mcp.CallToolParams{
+			Name:      "validate_bex_yml",
+			Arguments: map[string]any{"bexYaml": manifest},
+		})
+		if err != nil {
+			t.Fatalf("MCP validate_bex_yml(%q): %v", uri, err)
+		}
+		rawVal, _ := json.Marshal(mcpVal.StructuredContent)
+		if strings.Contains(string(rawVal), `"valid":true`) || !strings.Contains(string(rawVal), wantMsg) {
+			t.Errorf("MCP validate_bex_yml(%q) = %s, want valid:false with %q", uri, rawVal, wantMsg)
+		}
+
+		// MCP create_web_service & update_service
+		mcpCreate, err := mcpClient.CallTool(ctx, &mcp.CallToolParams{
+			Name: "create_web_service",
+			Arguments: map[string]any{
+				"name":            "qa-mcp",
+				"runtime":         "image",
+				"image":           "traefik/whoami:v1.10",
+				"plan":            "starter",
+				"maintenanceMode": map[string]any{"enabled": true, "uri": uri},
+			},
+		})
+		if err != nil || !mcpCreate.IsError {
+			t.Errorf("MCP create_web_service(%q) = %+v, err=%v, want error", uri, mcpCreate, err)
+		}
+		mcpUpdate, err := mcpClient.CallTool(ctx, &mcp.CallToolParams{
+			Name: "update_service",
+			Arguments: map[string]any{
+				"serviceId":       "web",
+				"maintenanceMode": map[string]any{"enabled": true, "uri": uri},
+			},
+		})
+		if err != nil || !mcpUpdate.IsError {
+			t.Errorf("MCP update_service(%q) = %+v, err=%v, want error", uri, mcpUpdate, err)
+		}
+	}
+
+	// Positive control: a public HTTPS maintenance page URL is accepted.
+	const okURI = "https://status.example.com/maintenance.html"
+	if _, err := svc.ConfigureMaintenanceMode(ctx, "web", MaintenanceModeView{Enabled: true, URI: okURI}); err != nil {
+		t.Fatalf("ConfigureMaintenanceMode(%q) = %v, want nil", okURI, err)
+	}
+	if got := getApp(t, backing, "web").Spec.MaintenanceMode; got == nil || !got.Enabled || got.URI != okURI {
+		t.Fatalf("accepted public maintenanceMode = %+v", got)
+	}
+}

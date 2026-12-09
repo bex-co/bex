@@ -701,6 +701,12 @@ func validateCustomPageURL(rawURI string, app *appv1alpha1.App, platformHost fun
 		return nil, errors.New("maintenance uri must not contain credentials")
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" {
+		return nil, errors.New("maintenance uri must be an absolute HTTP(S) URL")
+	}
+	if netutil.UnsafeOriginHost(host) {
+		return nil, errors.New("maintenance uri must be a publicly accessible URL")
+	}
 	for owned := range appHosts(app) {
 		if host == owned {
 			return nil, errors.New("maintenance uri must not point to this service")

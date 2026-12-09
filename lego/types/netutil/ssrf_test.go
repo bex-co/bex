@@ -230,3 +230,63 @@ func TestWebhookDashboardVectors(t *testing.T) {
 		t.Errorf("guard error = %v; a caller tells the refusal apart with errors.Is(err, ErrBlockedAddress)", err)
 	}
 }
+
+func TestUnsafeOriginHost(t *testing.T) {
+	unsafe := []string{
+		"",
+		".",
+		"..",
+		"127.0.0.1",
+		"127.0.0.1.",
+		"169.254.169.254",
+		"10.0.0.1",
+		"172.16.0.1",
+		"192.168.1.2",
+		"100.64.0.1",
+		"::1",
+		"::ffff:10.0.0.1",
+		"::ffff:169.254.169.254",
+		"fe80::1",
+		"fe80::1%eth0",
+		"fe80::1%eth0.1",
+		"0.0.0.0",
+		"127.1",
+		"0177.0.0.1",
+		"2130706433",
+		"localhost",
+		"LOCALHOST.",
+		"app.localhost",
+		"bex-api",
+		"bex-api.",
+		"kubernetes.default.svc",
+		"Kubernetes.Default.SVC.",
+		"kubernetes.default.svc.cluster.local",
+		"printer.local",
+		"db.internal",
+		"metadata.google.internal",
+		"router.lan",
+		"nas.home.arpa",
+	}
+	for _, host := range unsafe {
+		if !netutil.UnsafeOriginHost(host) {
+			t.Errorf("UnsafeOriginHost(%q) = false; want true", host)
+		}
+	}
+
+	safe := []string{
+		"status.example.com",
+		"status.example.com.",
+		"api.example.com",
+		"service-x.onbex.co",
+		"svc.example.com",
+		"myinternal.com",
+		"203.0.114.7",
+		"8.8.8.8",
+		"2606:4700::1111",
+	}
+	for _, host := range safe {
+		if netutil.UnsafeOriginHost(host) {
+			t.Errorf("UnsafeOriginHost(%q) = true; want false", host)
+		}
+	}
+}

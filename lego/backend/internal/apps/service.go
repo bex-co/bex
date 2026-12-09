@@ -1100,6 +1100,9 @@ func (s *Service) validateMaintenanceMode(ctx context.Context, a *appv1alpha1.Ap
 	if host == "" {
 		return fmt.Errorf("%w: maintenanceMode.uri must be an absolute HTTP(S) URL", core.ErrBadRequest)
 	}
+	if netutil.UnsafeOriginHost(host) {
+		return fmt.Errorf("%w: maintenanceMode.uri must be a publicly accessible URL, not a private, loopback, link-local or cluster-internal address", core.ErrBadRequest)
+	}
 	for owned := range s.maintenanceHosts(a) {
 		if host == owned {
 			return fmt.Errorf("%w: maintenanceMode.uri cannot point to the same service", core.ErrBadRequest)
@@ -7541,23 +7544,8 @@ func validatePublicRewriteHost(i int, dest string) error {
 	if err != nil {
 		return fmt.Errorf("%w: routes[%d].destination must be a valid URL", core.ErrBadRequest, i)
 	}
-	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
-	bad := func() error {
+	if netutil.UnsafeOriginHost(parsed.Hostname()) {
 		return fmt.Errorf("%w: routes[%d].destination must be a publicly accessible URL, not a private, loopback, link-local or cluster-internal address", core.ErrBadRequest, i)
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		if netutil.UnsafeOriginIP(ip) {
-			return bad()
-		}
-		return nil
-	}
-	if !strings.Contains(host, ".") {
-		return bad()
-	}
-	for _, suffix := range []string{".localhost", ".local", ".internal", ".lan", ".svc", ".cluster.local", ".home.arpa"} {
-		if host == strings.TrimPrefix(suffix, ".") || strings.HasSuffix(host, suffix) {
-			return bad()
-		}
 	}
 	return nil
 }
