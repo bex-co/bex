@@ -37,6 +37,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { regionLabel } from "@/common/lib/region-label";
 import { isInvalidLabel, isValidLabel } from "@/common/lib/utils/resource-label";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { useWorkspaceFormVisibility } from "@/features/capabilities/hooks/use-workspace-form-visibility";
 import { useEnvGroups } from "@/features/env-groups/hooks/use-env-groups";
 import { useProjects } from "@/features/projects/hooks/use-projects";
 import { PathList } from "@/features/services/components/build-deploy-section";
@@ -127,24 +128,12 @@ export function CreateBuildSourcePage({
     allows,
     reasonKey,
   } = useCapabilities();
-  const [formScope, setFormScope] = useState<{
-    workspaceId: string;
-    generation: number;
-  } | null>(null);
-  // Keep the mounted draft through a refresh in the same access scope.
-  // Eligibility still comes from the current capability check.
-  const hasShownForm =
-    formScope !== null &&
-    formScope.workspaceId === currentWorkspaceId &&
-    formScope.generation === generation;
-  if (canCreate && currentWorkspaceId !== null && !hasShownForm) {
-    setFormScope({ workspaceId: currentWorkspaceId, generation });
-  } else if (
-    formScope &&
-    (!hasShownForm || (!canCreate && capabilitiesLoaded))
-  ) {
-    setFormScope(null);
-  }
+  const showForm = useWorkspaceFormVisibility({
+    workspaceId: currentWorkspaceId,
+    generation,
+    loaded: capabilitiesLoaded,
+    allowed: canCreate,
+  });
   const { projects } = useProjects({ poll: false });
   const { services } = useServices({ poll: false });
   const { groups: envGroups } = useEnvGroups();
@@ -303,7 +292,6 @@ export function CreateBuildSourcePage({
     />
   );
 
-  const showForm = canCreate || (hasShownForm && !capabilitiesLoaded);
   if (!showForm) {
     // The server never has the workspace's capabilities: until they are
     // read, the route's frame, which the form replaces in place (w1/247).

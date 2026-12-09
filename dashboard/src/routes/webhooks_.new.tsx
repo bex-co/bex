@@ -19,6 +19,7 @@ import { useWebhookFormFeedback } from "@/features/webhooks/hooks/use-webhook-fo
 import { hasFieldErrors } from "@/features/webhooks/lib/validation";
 import { useWebhooks } from "@/features/webhooks/hooks/use-webhooks";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { useWorkspaceFormVisibility } from "@/features/capabilities/hooks/use-workspace-form-visibility";
 import { WebhookUrlNotice } from "@/features/webhooks/components/webhook-url-notice";
 import { isUnreachableWebhookDestination } from "@/features/webhooks/lib/unreachable-destination";
 import { useWorkspace } from "@/features/workspaces/context";
@@ -48,13 +49,19 @@ export function NewWebhookPage() {
     retry: retryTypes,
   } = useWebhookEventTypes();
   const { endpoints } = useWebhooks({ poll: false });
-  const { canManage, loaded: capabilitiesLoaded } = useCapabilities();
+  const { canManage, loaded, generation, allows, denied, reasonKey } =
+    useCapabilities();
   // Webhooks start at Pro, as on Render (w8/m138); a Hobby workspace gets the
   // plan notice instead of a form that can only be refused (w4/425).
-  const { currentWorkspace } = useWorkspace();
+  const { currentWorkspace, currentWorkspaceId } = useWorkspace();
   const proPlan = proFeaturesPlan(currentWorkspace?.plan);
-  // Fail-closed: only render the create form when affirmatively allowed.
-  // Confirmed denial keeps the existing manageRequired copy.
+  const permissionDecided = loaded || denied("can_manage");
+  const showForm = useWorkspaceFormVisibility({
+    workspaceId: currentWorkspaceId,
+    generation,
+    loaded: permissionDecided,
+    allowed: canManage && proPlan,
+  });
 
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -76,16 +83,21 @@ export function NewWebhookPage() {
 
   const catalogReady = !typesLoading && !typesError && eventTypes.length > 0;
   const mutationAllowed = canManage && !busy;
+  const submitHint = !canManage
+    ? t(reasonKey("can_manage") ?? "capabilities.actionChecking")
+    : !catalogReady
+      ? t("webhooks.formUnavailableEvents")
+      : null;
 
   async function handleSubmit() {
+    if (!proPlan || !mutationAllowed || !allows("can_manage")) return;
     const valid = validate({
       name,
       url,
       selectedEventCount: checked.size,
       existingNames: endpoints.map((endpoint) => endpoint.name),
     });
-    if (!valid) return;
-    if (!catalogReady || !mutationAllowed) return;
+    if (!valid || !catalogReady) return;
     // Render's empty eventFilter is the durable "all current and future events"
     // representation. Keep partial selections explicit, but compact a checked
     // All-events picker so newly introduced event types are included automatically.
@@ -129,8 +141,8 @@ export function NewWebhookPage() {
               <p className="text-muted-foreground text-sm" role="status">
                 {t("webhooks.planGate")} <PlanBillingLink />
               </p>
-            ) : !canManage ? (
-              capabilitiesLoaded ? (
+            ) : !showForm ? (
+              permissionDecided ? (
                 <p className="text-muted-foreground text-sm" role="status">
                   {t("webhooks.manageRequired")}
                 </p>
@@ -273,19 +285,20 @@ export function NewWebhookPage() {
                     type="submit"
                     disabled={!catalogReady || !mutationAllowed}
                     aria-describedby={
-                      !catalogReady ? "webhook-create-disabled" : undefined
+                      submitHint ? "webhook-create-disabled" : undefined
                     }
                   >
                     {busy ? <Loader2 className="animate-spin" /> : null}
                     {t("webhooks.createSubmit")}
                   </Button>
                 </div>
-                {!catalogReady ? (
+                {submitHint ? (
                   <p
                     id="webhook-create-disabled"
                     className="text-muted-foreground text-right text-xs"
+                    role="status"
                   >
-                    {t("webhooks.formUnavailableEvents")}
+                    {submitHint}
                   </p>
                 ) : null}
                 {errors.form ? (

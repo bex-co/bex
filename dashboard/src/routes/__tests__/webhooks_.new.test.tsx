@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { createContext, useContext } from "react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -15,6 +16,14 @@ const create = vi.fn();
 let canManage = true;
 let mutationError: Error | null = null;
 let existingNames: string[] = [];
+const AccessOverrides = createContext<{
+  canManage?: boolean;
+  loaded?: boolean;
+  generation?: number;
+  workspaceId?: string;
+  liveGrant?: boolean;
+  previousDenial?: boolean;
+}>({});
 const clearError = vi.fn();
 vi.mock("@/features/webhooks/hooks/use-create-webhook", () => ({
   useCreateWebhook: () => ({
@@ -42,14 +51,29 @@ vi.mock("@/features/webhooks/hooks/use-webhooks", () => ({
 }));
 
 vi.mock("@/features/capabilities/hooks/use-capabilities", () => ({
-  useCapabilities: () => ({ canManage, loaded: true, denied: () => false }),
+  useCapabilities() {
+    const access = useContext(AccessOverrides);
+    const allowed = access.canManage ?? canManage;
+    return {
+      canManage: allowed,
+      loaded: access.loaded ?? true,
+      generation: access.generation ?? 1,
+      allows: () => access.liveGrant ?? allowed,
+      denied: () => access.previousDenial ?? false,
+      reasonKey: () => undefined,
+    };
+  },
 }));
 
 let workspacePlan = "pro";
 vi.mock("@/features/workspaces/context", () => ({
-  useWorkspace: () => ({
-    currentWorkspace: { id: "tea-1", plan: workspacePlan },
-  }),
+  useWorkspace() {
+    const id = useContext(AccessOverrides).workspaceId ?? "tea-1";
+    return {
+      currentWorkspaceId: id,
+      currentWorkspace: { id, plan: workspacePlan },
+    };
+  },
 }));
 
 function renderPage() {
@@ -69,7 +93,18 @@ function renderPage() {
     history: createMemoryHistory({ initialEntries: ["/"] }),
     context: { client: {} as never, session: null },
   });
-  return render(<RouterProvider router={router} />);
+  const page = (access: React.ContextType<typeof AccessOverrides>) => (
+    <AccessOverrides.Provider value={access}>
+      <RouterProvider router={router} />
+    </AccessOverrides.Provider>
+  );
+  const view = render(page({}));
+  return {
+    ...view,
+    setAccess(access: React.ContextType<typeof AccessOverrides>) {
+      view.rerender(page(access));
+    },
+  };
 }
 
 beforeEach(() => {
@@ -225,6 +260,79 @@ describe("NewWebhookPage — /webhooks/new (w1/m49/t003)", () => {
       screen.queryByRole("button", { name: "Create webhook" }),
     ).not.toBeInTheDocument();
   });
+
+  it("keeps the focused draft through a refresh and blocks a stale submission", async () => {
+    const user = userEvent.setup();
+    const { setAccess } = renderPage();
+    const name = await screen.findByLabelText("Name");
+    const submit = screen.getByRole("button", { name: "Create webhook" });
+    await user.type(name, "deploy-hook");
+    await user.type(
+      screen.getByLabelText("Destination URL"),
+      "https://example.com/hook",
+    );
+    const event = screen.getByRole("checkbox", { name: "Deploy Started" });
+    await user.click(event);
+    await user.click(name);
+    const form = submit.closest("form")!;
+
+    setAccess({ canManage: false, loaded: false });
+
+    expect(screen.getByLabelText("Name")).toBe(name);
+    expect(name).toHaveValue("deploy-hook");
+    expect(name).toHaveFocus();
+    expect(event).toBeChecked();
+    expect(submit).toBeDisabled();
+    fireEvent.submit(form);
+    expect(create).not.toHaveBeenCalled();
+
+    setAccess({ canManage: true, liveGrant: false });
+    expect(submit).toBeEnabled();
+    fireEvent.submit(form);
+    expect(create).not.toHaveBeenCalled();
+
+    setAccess({ canManage: true });
+    expect(name).toHaveFocus();
+    await user.click(submit);
+    expect(create).toHaveBeenCalledWith(
+      "deploy-hook",
+      "https://example.com/hook",
+      ["deploy_started"],
+      true,
+    );
+  });
+
+  it("keeps the refusal through a refresh after a confirmed denial", async () => {
+    const { setAccess } = renderPage();
+    await screen.findByLabelText("Name");
+
+    setAccess({ canManage: false, loaded: true });
+
+    expect(screen.getByText(/only workspace managers/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+    setAccess({ canManage: false, loaded: false, previousDenial: true });
+    expect(screen.getByText(/only workspace managers/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+  });
+
+  it.each([{ generation: 2 }, { workspaceId: "tea-2" }])(
+    "requires a fresh grant after a scope change %j",
+    async (scope) => {
+      const { setAccess } = renderPage();
+      await screen.findByLabelText("Name");
+
+      setAccess({ ...scope, canManage: false, loaded: false });
+
+      expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Create webhook" }),
+      ).not.toBeInTheDocument();
+      setAccess({ ...scope, canManage: true, loaded: true });
+      expect(
+        screen.getByRole("button", { name: "Create webhook" }),
+      ).toBeEnabled();
+    },
+  );
 
   // w4/425: the server's plan refusal names the plan in its own focused alert,
   // never "Fix the highlighted fields" with nothing highlighted.
