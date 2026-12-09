@@ -2106,10 +2106,10 @@ func (r *AppReconciler) prepareSourceBuildEnv(ctx context.Context, app *appv1alp
 	}
 	// Build Sources (TypeBuildSource) are shared bds- carriers with no single
 	// srv- service identity for Render's OIDC sub claim; exclude them so a
-	// native build source carrying an OIDC trigger env var builds normally
+	// build source carrying an OIDC trigger env var builds normally
 	// instead of waiting on an unmintable token (ADR116 D12, w2/m480).
-	if builder == build.BuilderNative && app.Spec.Type != appv1alpha1.TypeBuildSource {
-		if inputs.oidcSecret, inputs.oidc, err = r.projectBuildManagedOIDC(ctx, app, buildNs); err != nil {
+	if app.Spec.Type != appv1alpha1.TypeBuildSource {
+		if inputs.oidcSecret, inputs.oidc, err = r.projectBuildManagedOIDC(ctx, app, release, buildNs); err != nil {
 			return nil, buildInputs{}, "", err
 		}
 	}
@@ -2145,8 +2145,8 @@ type buildInputs struct {
 	envSecret, revision string
 	filesSecrets, files []string
 	fileSizes           map[string]int
-	// oidcSecret and oidc are a native build's Managed OIDC tokens
-	// (projectBuildManagedOIDC); a Dockerfile build gets none, as on Render.
+	// oidcSecret and oidc are a service build's Managed OIDC tokens
+	// (projectBuildManagedOIDC).
 	oidcSecret string
 	oidc       []appv1alpha1.ManagedOIDCProvider
 }

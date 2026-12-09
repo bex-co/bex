@@ -61,7 +61,7 @@ type oidcMounts struct {
 
 // mountsOf is the mounts st decides.
 func mountsOf(st *appv1alpha1.ManagedOIDCStatus) oidcMounts {
-	m := oidcMounts{providers: appv1alpha1.ManagedOIDCProvidersNamed(st.Mounted())}
+	m := oidcMounts{providers: st.MountedProviders()}
 	if slices.ContainsFunc(m.providers, isGCP) {
 		m.gcp = st.GCP
 	}
@@ -94,16 +94,25 @@ func (r *AppReconciler) managedOIDC(ctx context.Context, app, view *appv1alpha1.
 	}
 	decision := &appv1alpha1.ManagedOIDCStatus{Generation: gen}
 	if app.Status.ActiveRevision != releaseRevision(app) { // not yet serving: a release to decide
+		var record *runtimeConfigRecord
 		if ref := app.ActiveReleaseConfig(); ref != nil && ref.SourceGeneration > 0 && !canceledOverServed(app) {
-			selected, err := r.selectedRuntimeApp(ctx, app)
+			selected, selectedRecord, err := r.selectedRuntimeAppFrom(ctx, app)
 			if err != nil {
 				return oidcMounts{}, err
 			}
 			view = selected
+			record = selectedRecord
 		}
 		var err error
 		if decision, err = r.decideManagedOIDC(ctx, app, view, gen); err != nil {
 			return oidcMounts{}, err
+		}
+		// Restart and rollback materialize a historical template into a new
+		// generation. That template still names the selected release's files.
+		if record != nil {
+			if providers, renderFileNames := templateManagedOIDC(record.template); len(providers) > 0 {
+				decision.RenderFileNames = renderFileNames
+			}
 		}
 	}
 	app.Status.ManagedOIDC = decision
@@ -114,13 +123,14 @@ func (r *AppReconciler) managedOIDC(ctx context.Context, app, view *appv1alpha1.
 }
 
 // decideManagedOIDC is the decision of app's release gen from view, the
-// environment its workloads (or its native build) see: each provider whose
+// environment its workloads or build see: each provider whose
 // trigger view sets to a non-blank value, GCP's inputs, and whether the plan
 // label lets them be mounted.
 func (r *AppReconciler) decideManagedOIDC(ctx context.Context, app, view *appv1alpha1.App, gen int64) (*appv1alpha1.ManagedOIDCStatus, error) {
-	decision := &appv1alpha1.ManagedOIDCStatus{Generation: gen}
+	decision := &appv1alpha1.ManagedOIDCStatus{Generation: gen, RenderFileNames: true}
+	configured := r.configuredEnvReader(ctx, view)
 	for _, p := range appv1alpha1.ManagedOIDCProviders {
-		value, set, err := r.configuredEnv(ctx, view, p.Trigger)
+		value, set, err := configured(p.Trigger)
 		if err != nil {
 			return nil, err
 		}
@@ -128,7 +138,7 @@ func (r *AppReconciler) decideManagedOIDC(ctx context.Context, app, view *appv1a
 			continue
 		}
 		if isGCP(p) {
-			email, _, err := r.configuredEnv(ctx, view, appv1alpha1.GCPServiceAccountEmailEnv)
+			email, _, err := configured(appv1alpha1.GCPServiceAccountEmailEnv)
 			if err != nil {
 				return nil, err
 			}
@@ -149,8 +159,8 @@ func (r *AppReconciler) decideManagedOIDC(ctx context.Context, app, view *appv1a
 // verbatim, so its mounts, not a fresh decision, are what the pods read and
 // what bex-api must keep minting for.
 func recordManagedOIDCOf(app *appv1alpha1.App, tmpl corev1.PodTemplateSpec) {
-	names := templateManagedOIDC(tmpl)
-	st := &appv1alpha1.ManagedOIDCStatus{Generation: releaseGeneration(app), Providers: names, PlanAllowed: len(names) > 0}
+	names, renderFileNames := templateManagedOIDC(tmpl)
+	st := &appv1alpha1.ManagedOIDCStatus{Generation: releaseGeneration(app), Providers: names, PlanAllowed: len(names) > 0, RenderFileNames: renderFileNames}
 	if slices.Contains(names, appv1alpha1.ManagedOIDCGCPName) {
 		var gcp appv1alpha1.ManagedOIDCGCP
 		if json.Unmarshal([]byte(tmpl.Annotations[managedOIDCGCPAnnotation]), &gcp) == nil && gcp.WorkloadIdentityProvider != "" {
@@ -160,21 +170,26 @@ func recordManagedOIDCOf(app *appv1alpha1.App, tmpl corev1.PodTemplateSpec) {
 	app.Status.ManagedOIDC = st
 }
 
-// templateManagedOIDC is the providers tmpl's app container reads a token
-// file for.
-func templateManagedOIDC(tmpl corev1.PodTemplateSpec) []string {
+// templateManagedOIDC reads the provider and file decisions back from the
+// restored template's platform-managed Secret mount.
+func templateManagedOIDC(tmpl corev1.PodTemplateSpec) ([]string, bool) {
 	var names []string
-	for _, c := range tmpl.Spec.Containers {
-		if c.Name != appContainerName {
+	var renderFileNames bool
+	for _, volume := range tmpl.Spec.Volumes {
+		if volume.Name != managedOIDCVolumeName || volume.Secret == nil {
 			continue
 		}
 		for _, p := range appv1alpha1.ManagedOIDCProviders {
-			if slices.ContainsFunc(c.Env, func(e corev1.EnvVar) bool { return e.Name == p.FileEnv && e.Value == p.FileEnvPath() }) {
+			if slices.ContainsFunc(volume.Secret.Items, func(item corev1.KeyToPath) bool { return item.Path == p.File }) {
+				renderFileNames = true
+				names = append(names, p.Name)
+			} else if slices.ContainsFunc(volume.Secret.Items, func(item corev1.KeyToPath) bool { return item.Path == p.LegacyFile() }) {
 				names = append(names, p.Name)
 			}
 		}
+		break
 	}
-	return names
+	return names, renderFileNames
 }
 
 // managedOIDCVolume is the read-only token directory for providers, or
@@ -190,8 +205,9 @@ func managedOIDCVolume(app *appv1alpha1.App, providers []appv1alpha1.ManagedOIDC
 	}
 	var items []corev1.KeyToPath
 	for _, p := range providers {
-		for _, f := range p.Files() {
-			items = append(items, corev1.KeyToPath{Key: f, Path: f})
+		items = append(items, corev1.KeyToPath{Key: p.File, Path: p.File})
+		if p.Config != "" {
+			items = append(items, corev1.KeyToPath{Key: p.RuntimeConfigKey(), Path: p.Config})
 		}
 	}
 	vol := corev1.Volume{

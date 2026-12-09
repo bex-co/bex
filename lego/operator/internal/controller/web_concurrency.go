@@ -69,7 +69,32 @@ func (r *AppReconciler) webConcurrency(ctx context.Context, app *appv1alpha1.App
 // wins. set is false when nothing the pod reads names it. A literal that
 // references a Secret key resolves through that key.
 func (r *AppReconciler) configuredEnv(ctx context.Context, app *appv1alpha1.App, name string) (value string, set bool, err error) {
-	for _, e := range app.Spec.Env {
+	return r.configuredEnvReader(ctx, app)(name)
+}
+
+// configuredEnvReader reuses each Secret read across a single decision.
+func (r *AppReconciler) configuredEnvReader(ctx context.Context, app *appv1alpha1.App) func(string) (string, bool, error) {
+	cache := make(map[string]map[string][]byte)
+	readSecret := func(name string) (map[string][]byte, error) {
+		if data, ok := cache[name]; ok {
+			return data, nil
+		}
+		var secret corev1.Secret
+		err := r.uncachedSecretClient().Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: name}, &secret)
+		if err != nil && !apierrors.IsNotFound(err) {
+			return nil, err
+		}
+		cache[name] = secret.Data
+		return secret.Data, nil
+	}
+	sources := envFromSources(app)
+	return func(name string) (string, bool, error) {
+		return configuredEnvFrom(app.Spec.Env, sources, name, readSecret)
+	}
+}
+
+func configuredEnvFrom(literals []appv1alpha1.EnvVar, sources []corev1.EnvFromSource, name string, readSecret func(string) (map[string][]byte, error)) (string, bool, error) {
+	for _, e := range literals {
 		if e.Name != name {
 			continue
 		}
@@ -77,29 +102,22 @@ func (r *AppReconciler) configuredEnv(ctx context.Context, app *appv1alpha1.App,
 			return e.Value, true, nil
 		}
 		ref := e.ValueFrom.SecretKeyRef
-		secret := &corev1.Secret{}
-		if err := r.uncachedSecretClient().Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: ref.Name}, secret); err != nil {
-			if apierrors.IsNotFound(err) {
-				return "", true, nil
-			}
+		data, err := readSecret(ref.Name)
+		if err != nil {
 			return "", false, fmt.Errorf("%s: read Secret %s: %w", name, ref.Name, err)
 		}
-		return string(secret.Data[ref.Key]), true, nil
+		return string(data[ref.Key]), true, nil
 	}
-	for _, src := range slices.Backward(envFromSources(app)) {
+	for _, src := range slices.Backward(sources) {
 		ref := src.SecretRef
 		if ref == nil {
 			continue
 		}
-		secret := &corev1.Secret{}
-		err := r.uncachedSecretClient().Get(ctx, client.ObjectKey{Namespace: app.Namespace, Name: ref.Name}, secret)
-		if apierrors.IsNotFound(err) {
-			continue
-		}
+		data, err := readSecret(ref.Name)
 		if err != nil {
 			return "", false, fmt.Errorf("%s: read env Secret %s: %w", name, ref.Name, err)
 		}
-		if v, ok := secret.Data[name]; ok {
+		if v, ok := data[name]; ok {
 			return string(v), true, nil
 		}
 	}

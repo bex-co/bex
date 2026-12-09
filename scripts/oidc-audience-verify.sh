@@ -30,6 +30,7 @@
 #                     container through the docker host)
 #   APP_NAMESPACE     the service's namespace (default: the workspace id)
 #   OIDC_STS_IMAGE    the MinIO image (scripts/lib/oidc-sts.sh)
+#   OIDC_LEGACY_FILE_NAMES 1 checks a release recorded with the old filenames
 set -euo pipefail
 # shellcheck source=scripts/lib/oidc-sts.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/oidc-sts.sh"
@@ -54,10 +55,10 @@ namespace=${APP_NAMESPACE:-$workspace}
 # The same table as ManagedOIDCProviders in
 # lego/types/v1alpha1/managed_oidc.go; scripts/oidc-audience-verify.test.sh
 # fails when the two drift.
-providers="aws AWS_ROLE_ARN AWS_WEB_IDENTITY_TOKEN_FILE aws-token sts.amazonaws.com
-gcp GCP_WORKLOAD_IDENTITY_PROVIDER GOOGLE_APPLICATION_CREDENTIALS gcp-token - gcp-credentials.json
-anthropic ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_IDENTITY_TOKEN_FILE anthropic-token api.anthropic.com
-openai OPENAI_IDENTITY_PROVIDER_ID OPENAI_IDENTITY_TOKEN_FILE openai-token api.openai.com"
+providers="aws AWS_ROLE_ARN AWS_WEB_IDENTITY_TOKEN_FILE aws.jwt sts.amazonaws.com
+gcp GCP_WORKLOAD_IDENTITY_PROVIDER GOOGLE_APPLICATION_CREDENTIALS gcp.jwt - gcp-credentials.json
+anthropic ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_IDENTITY_TOKEN_FILE anthropic.jwt api.anthropic.com
+openai OPENAI_IDENTITY_PROVIDER_ID OPENAI_IDENTITY_TOKEN_FILE openai.jwt api.openai.com"
 
 failures=0
 pass() { echo "PASS: $*"; }
@@ -87,6 +88,9 @@ want_sub_prefix="workspace:$workspace:environment:"
 : >"$tmp/mounted"
 gcp_audience='^//iam\.googleapis\.com/projects/[0-9]+/locations/[a-z0-9-]+/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$'
 while read -r name trigger file_env file audience config <&3; do
+  if [ "${OIDC_LEGACY_FILE_NAMES:-0}" = 1 ]; then
+    file="$name-token"
+  fi
   set_to=$(in_pod "printf %s \"\${$trigger:-}\"")
   path=$(in_pod "printf %s \"\${$file_env:-}\"")
   if [ -z "${set_to//[[:space:]]/}" ]; then

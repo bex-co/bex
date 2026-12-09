@@ -45,7 +45,7 @@ const ManagedOIDCMountPath = "/var/lib/render/oidc"
 // reaches every running instance.
 func ManagedOIDCSecretName(app string) string { return app + "-oidc" }
 
-// ManagedOIDCBuildSecretName is the Secret bex-api keeps a native build's
+// ManagedOIDCBuildSecretName is the Secret bex-api keeps a build's
 // tokens in while it builds (AppStatus.BuildManagedOIDC, w2/m480), apart from
 // the running release's: a build must not change the files its served
 // release's pods read.
@@ -80,6 +80,19 @@ type ManagedOIDCProvider struct {
 // Path is the token file's path in the container.
 func (p ManagedOIDCProvider) Path() string { return ManagedOIDCMountPath + "/" + p.File }
 
+// LegacyFile is the token filename used by releases before Render's
+// documented filenames were adopted.
+func (p ManagedOIDCProvider) LegacyFile() string { return p.Name + "-token" }
+
+// RuntimeConfigKey selects the contents for the release's token path. Runtime
+// pods mount either key at Config so old and new pods can share the Secret.
+func (p ManagedOIDCProvider) RuntimeConfigKey() string {
+	if p.Config != "" && p.File != p.LegacyFile() {
+		return "gcp-credentials-jwt.json"
+	}
+	return p.Config
+}
+
 // FileEnvPath is FileEnv's value: the credential configuration's path when
 // the provider has one, else the token's.
 func (p ManagedOIDCProvider) FileEnvPath() string {
@@ -104,8 +117,8 @@ func (p ManagedOIDCProvider) Files() []string {
 // trigger is the one variable render.com/docs/oidc says Render detects for
 // the provider; its companions (the Anthropic organization, service account
 // and workspace ids, the OpenAI service account id) are read by the SDK, not
-// by the platform (docs/ADR116-managed-oidc.md D10). Render names no file in
-// its directory, so the file names are bex's.
+// by the platform (docs/ADR116-managed-oidc.md D10). The filenames are the
+// BuildKit secret IDs Render documents in render.com/docs/docker-secrets.
 //
 //   - AWS: "add the AWS_ROLE_ARN environment variable"; audience
 //     sts.amazonaws.com; Render "automatically sets an additional
@@ -126,10 +139,10 @@ func (p ManagedOIDCProvider) Files() []string {
 // The order is Render's ("AWS, GCP, Anthropic, OpenAI"). The entries are
 // literals: scripts/oidc-audience-verify.test.sh reads them.
 var ManagedOIDCProviders = []ManagedOIDCProvider{
-	{Name: "aws", Trigger: "AWS_ROLE_ARN", FileEnv: "AWS_WEB_IDENTITY_TOKEN_FILE", File: "aws-token", Audience: "sts.amazonaws.com"},
-	{Name: "gcp", Trigger: "GCP_WORKLOAD_IDENTITY_PROVIDER", FileEnv: "GOOGLE_APPLICATION_CREDENTIALS", File: "gcp-token", Config: "gcp-credentials.json"},
-	{Name: "anthropic", Trigger: "ANTHROPIC_FEDERATION_RULE_ID", FileEnv: "ANTHROPIC_IDENTITY_TOKEN_FILE", File: "anthropic-token", Audience: "api.anthropic.com"},
-	{Name: "openai", Trigger: "OPENAI_IDENTITY_PROVIDER_ID", FileEnv: "OPENAI_IDENTITY_TOKEN_FILE", File: "openai-token", Audience: "api.openai.com"},
+	{Name: "aws", Trigger: "AWS_ROLE_ARN", FileEnv: "AWS_WEB_IDENTITY_TOKEN_FILE", File: "aws.jwt", Audience: "sts.amazonaws.com"},
+	{Name: "gcp", Trigger: "GCP_WORKLOAD_IDENTITY_PROVIDER", FileEnv: "GOOGLE_APPLICATION_CREDENTIALS", File: "gcp.jwt", Config: "gcp-credentials.json"},
+	{Name: "anthropic", Trigger: "ANTHROPIC_FEDERATION_RULE_ID", FileEnv: "ANTHROPIC_IDENTITY_TOKEN_FILE", File: "anthropic.jwt", Audience: "api.anthropic.com"},
+	{Name: "openai", Trigger: "OPENAI_IDENTITY_PROVIDER_ID", FileEnv: "OPENAI_IDENTITY_TOKEN_FILE", File: "openai.jwt", Audience: "api.openai.com"},
 }
 
 // ManagedOIDCProviderNamed returns the provider called name.
@@ -168,6 +181,10 @@ type ManagedOIDCStatus struct {
 	// release was decided, so a plan change takes effect at the next deploy.
 	// +optional
 	PlanAllowed bool `json:"planAllowed,omitempty"`
+	// RenderFileNames records which token paths were selected at dispatch.
+	// Decisions persisted before this field existed use the legacy filenames.
+	// +optional
+	RenderFileNames bool `json:"renderFileNames,omitempty"`
 	// GCP is the release's Google Cloud inputs, set when its environment sets
 	// GCP_WORKLOAD_IDENTITY_PROVIDER: what the credential configuration and
 	// the token's audience are made of, or why they cannot be (Refused, and
@@ -185,7 +202,18 @@ func (s *ManagedOIDCStatus) Mounted() []string {
 	return s.Providers
 }
 
-// BuildingManagedOIDC is the native build decision whose tokens the App
+// MountedProviders resolves the files recorded in a release or build decision.
+func (s *ManagedOIDCStatus) MountedProviders() []ManagedOIDCProvider {
+	providers := ManagedOIDCProvidersNamed(s.Mounted())
+	for i := range providers {
+		if !s.RenderFileNames {
+			providers[i].File = providers[i].LegacyFile()
+		}
+	}
+	return providers
+}
+
+// BuildingManagedOIDC is the build decision whose tokens the App
 // needs now: one that mounts a provider while the App builds. A decision a
 // canceled build left behind needs none.
 func (s *AppStatus) BuildingManagedOIDC() *ManagedOIDCStatus {

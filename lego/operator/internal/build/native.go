@@ -374,7 +374,7 @@ func validateNativeOptions(o Options) error {
 	if !nativeEnvRevisionPattern.MatchString(nativeReleaseRevision(o)) {
 		return fmt.Errorf("build: release revision %q is not opaque cache metadata", o.Revision)
 	}
-	if err := validateNativeManagedOIDC(o); err != nil {
+	if err := validateManagedOIDC(o); err != nil {
 		return err
 	}
 	return validateSecretFiles(o)
@@ -1140,6 +1140,9 @@ done`},
 			},
 		},
 	}
-	withNativeOIDCPreparer(&prep, o)
+	if files := managedOIDCFiles(o); len(files) > 0 {
+		mountBuildOIDC(&prep, files)
+		prep.Args[0] += snapshotBuildOIDC(nativeOIDCDir)
+	}
 	return prep
 }

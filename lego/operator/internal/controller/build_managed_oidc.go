@@ -36,36 +36,30 @@ import (
 )
 
 // Managed OIDC at build time (docs/ADR116-managed-oidc.md D12, w2/m480).
-// render.com/docs/oidc: "OIDC is available at build time for services on any
-// native runtime"; "Currently, OIDC auth is not available at build time for
-// services that build from a Dockerfile." A native build decides its
-// providers from the environment its build command sees, with the runtime's
+// A native or Dockerfile build decides its providers from the environment the
+// build sees, with the runtime's
 // rules (decideManagedOIDC), and records the decision in
 // status.buildManagedOIDC. bex-api mints those tokens into the App's
 // <app>-oidc-build Secret, stamped with the build's generation; the operator,
-// which never sees a key, copies them next to the build Job, whose preparer
+// which never sees a signing key, copies them next to the build Job, which
 // waits for them. The served release's <app>-oidc is never touched, so a
 // build cannot change the files running instances read. When the build ends,
 // or a cancel settles it (endCanceledBuild, w9/136), the decision and both
 // Secrets go.
 
-// buildManagedOIDCSecretName is the build-namespace copy of a native build's
+// buildManagedOIDCSecretName is the build-namespace copy of a build's
 // tokens, the only Secret the build Pod reads them from.
 func buildManagedOIDCSecretName(app string) string { return build.JobName(app, "oidc") }
 
 // buildManagedOIDC is the decision of the release app is building, taken
-// once per release generation from the in-flight release's environment (the
-// one the native build projects) and written to status before the build Job
+// once per release generation from the in-flight release's environment and
+// written to status before the build Job
 // exists, so bex-api can mint while the Job is made. It is kept for the life
 // of the build: a variable saved after dispatch reaches the next deploy.
-func (r *AppReconciler) buildManagedOIDC(ctx context.Context, app *appv1alpha1.App) (*appv1alpha1.ManagedOIDCStatus, error) {
+func (r *AppReconciler) buildManagedOIDC(ctx context.Context, app, release *appv1alpha1.App) (*appv1alpha1.ManagedOIDCStatus, error) {
 	gen := releaseGeneration(app)
 	if st := app.Status.BuildManagedOIDC; st != nil && st.Generation == gen {
 		return st, nil
-	}
-	release, err := r.inFlightRelease(ctx, app)
-	if err != nil {
-		return nil, fmt.Errorf("deciding the build's Managed OIDC tokens: %w", err)
 	}
 	decision, err := r.decideManagedOIDC(ctx, app, release, gen)
 	if err != nil {
@@ -79,17 +73,17 @@ func (r *AppReconciler) buildManagedOIDC(ctx context.Context, app *appv1alpha1.A
 }
 
 // projectBuildManagedOIDC is the build-namespace Secret and the providers a
-// native build reads tokens for, ("", nil) when its decision mounts none.
+// build reads tokens for, ("", nil) when its decision mounts none.
 // The copy is written only from tokens bex-api minted for this build's
 // generation, and rewritten on every pass while the build waits, so a queued
 // build's Pod starts with a recent token; until then a copy left by an
-// earlier build is removed and the preparer waits for the Secret.
-func (r *AppReconciler) projectBuildManagedOIDC(ctx context.Context, app *appv1alpha1.App, buildNs string) (string, []appv1alpha1.ManagedOIDCProvider, error) {
-	st, err := r.buildManagedOIDC(ctx, app)
+// earlier build is removed and the build pod waits for the Secret.
+func (r *AppReconciler) projectBuildManagedOIDC(ctx context.Context, app, release *appv1alpha1.App, buildNs string) (string, []appv1alpha1.ManagedOIDCProvider, error) {
+	st, err := r.buildManagedOIDC(ctx, app, release)
 	if err != nil {
 		return "", nil, err
 	}
-	providers := appv1alpha1.ManagedOIDCProvidersNamed(st.Mounted())
+	providers := st.MountedProviders()
 	if len(providers) == 0 {
 		return "", nil, nil
 	}
@@ -101,7 +95,7 @@ func (r *AppReconciler) projectBuildManagedOIDC(ctx context.Context, app *appv1a
 	}
 	data, minted := buildTokensMinted(src, app, st.Generation, providers)
 	if !minted {
-		// bex-api has not minted this build's tokens yet: the preparer waits
+		// bex-api has not minted this build's tokens yet: the build pod waits
 		// for the copy, and one an earlier build left must not stand in.
 		return name, providers, r.removeEarlierBuildTokens(ctx, app, buildNs, st.Generation)
 	}
@@ -168,7 +162,7 @@ func ownedByApp(s *corev1.Secret, app *appv1alpha1.App) bool {
 	return slices.ContainsFunc(s.OwnerReferences, func(o metav1.OwnerReference) bool { return o.UID == app.UID })
 }
 
-// endBuildManagedOIDC ends a native build's tokens once the observed build
+// endBuildManagedOIDC ends a build's tokens once the observed build
 // is over (succeeded or failed, a timeout included). Best-effort like the
 // datastore reach: a leftover token expires within the hour, and the next
 // build's end or the App's deletion removes it. A build that never reaches a

@@ -78,6 +78,9 @@ func renderSecretFileID(name string) string {
 // checks: two files that map to one id cannot both be addressed, so the build
 // fails naming both rather than silently shadowing one of them.
 func validateDockerfileInputs(o Options) error {
+	if err := validateManagedOIDC(o); err != nil {
+		return err
+	}
 	if err := validateSecretFiles(o); err != nil {
 		return err
 	}

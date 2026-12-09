@@ -9,7 +9,7 @@
 # since, and run an image with sh and cat (as an SSH session needs).
 #
 # 1. In a running instance: AWS_ROLE_ARN is set, AWS_WEB_IDENTITY_TOKEN_FILE
-#    names /var/lib/render/oidc/aws-token, the file cannot be written, and the
+#    names /var/lib/render/oidc/aws.jwt, the file cannot be written, and the
 #    token's claims are Render's (iss <issuer base>/<tea>, aud
 #    sts.amazonaws.com, sub workspace:<tea>:environment:…:service:<srv>,
 #    exp = iat + 3600).
@@ -28,6 +28,7 @@
 #                         container through the docker host)
 #   APP_NAMESPACE         the service's namespace (default: the workspace id)
 #   OIDC_STS_IMAGE        the MinIO image (scripts/lib/oidc-sts.sh)
+#   OIDC_LEGACY_FILE_NAMES 1 checks a release recorded with the old filenames
 #   OIDC_WAIT_REFRESH     1 waits for a refresh (default), 0 skips step 3
 #   OIDC_REFRESH_TIMEOUT  seconds to wait for it (default 1800)
 #   OIDC_POLL_SECONDS     how often to look (default 30)
@@ -52,7 +53,10 @@ namespace=${APP_NAMESPACE:-$workspace}
 wait_refresh=${OIDC_WAIT_REFRESH:-1}
 refresh_timeout=${OIDC_REFRESH_TIMEOUT:-1800}
 poll=${OIDC_POLL_SECONDS:-30}
-token_path=/var/lib/render/oidc/aws-token
+token_path=/var/lib/render/oidc/aws.jwt
+if [ "${OIDC_LEGACY_FILE_NAMES:-0}" = 1 ]; then
+  token_path=/var/lib/render/oidc/aws-token
+fi
 audience=sts.amazonaws.com
 
 failures=0

@@ -34,7 +34,8 @@ case "$*" in
     echo '{"items":[{"metadata":{"name":"web-old","deletionTimestamp":"2026-11-18T00:00:00Z"},"status":{"phase":"Running"}},{"metadata":{"name":"web-abc"},"status":{"phase":"Running"}}]}' ;;
   "-n $ws exec web-old "*) echo "exec into the terminating instance" >&2; exit 1 ;;
   *'printf %s "${AWS_ROLE_ARN:-}"') printf arn:aws:iam::123456789012:role/qa ;;
-  *'printf %s "${AWS_WEB_IDENTITY_TOKEN_FILE:-}"') printf /var/lib/render/oidc/aws-token ;;
+  *'printf %s "${AWS_WEB_IDENTITY_TOKEN_FILE:-}"')
+    if [ "${OIDC_LEGACY_FILE_NAMES:-0}" = 1 ]; then printf /var/lib/render/oidc/aws-token; else printf /var/lib/render/oidc/aws.jwt; fi ;;
   *': >>"$AWS_WEB_IDENTITY_TOKEN_FILE"') [ "$TEST_MODE" = writable ] || { echo "Read-only file system" >&2; exit 1; } ;;
   *'cat "$AWS_WEB_IDENTITY_TOKEN_FILE"')
     n=$(($(cat "$TEST_DIR/reads" 2>/dev/null || echo 0) + 1))
@@ -108,6 +109,8 @@ fails_with() { ! run "$1" && grep -q "$2" "$tmp/out"; }
 
 export OIDC_ISSUER_BASE=https://oidc.bex.test
 check "a healthy service passes, across a refresh" run healthy
+legacy_pass() { OIDC_LEGACY_FILE_NAMES=1 run healthy; }
+check "a legacy service passes, across a refresh" legacy_pass
 check "the refresh is reported with both iats" grep -q 'iat 1000 -> 2200' "$tmp/out"
 check "credentials never reach the output" bash -c "! grep -q s3cret '$tmp/out'"
 check "a production issuer needs no host mapping" bash -c "! grep -q add-host '$tmp/docker-runs'"

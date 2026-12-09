@@ -70,9 +70,14 @@ func TestGCPCredentialConfigurationIsWhatGcloudWrites(t *testing.T) {
 			if inputs.Refused != "" {
 				t.Fatalf("%q refused: %s", spelling, inputs.Refused)
 			}
-			got := gcpCredentialConfiguration(inputs, gcpTokenPath(t))
+			legacyPath := "/var/lib/render/oidc/gcp-token"
+			got := gcpCredentialConfiguration(inputs, legacyPath)
 			if string(got) != string(want) {
 				t.Errorf("GCP_WORKLOAD_IDENTITY_PROVIDER=%q GCP_SERVICE_ACCOUNT_EMAIL=%q:\n%s\nwant gcloud's %s:\n%s", spelling, email, got, golden, want)
+			}
+			const renderPath = "/var/lib/render/oidc/gcp.jwt"
+			if got := gcpCredentialConfiguration(inputs, renderPath); string(got) != strings.Replace(string(want), legacyPath, renderPath, 1) {
+				t.Errorf("the configuration for %q does not use %s", spelling, renderPath)
 			}
 		}
 		impersonates := strings.Contains(string(want), "service_account_impersonation_url")

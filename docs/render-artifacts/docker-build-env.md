@@ -23,6 +23,12 @@ Captured 2026-10-17 for `w1/m178` from Render's public documentation. No live Re
 - **Path:** "If you omit `dst`, the file is at `/run/secrets/SECRET_ID`"; `dst` may name any path. The file "is available only while its instruction runs", root-only unless the mount sets `uid=`. "With `required=true`, your build fails if no secret file has the ID."
 - **Collisions:** two filenames that map to the same id (for example `a.b` and `a_b`) are not addressed by the docs. bex fails the build with a message that names both files, rather than silently dropping one. _bex decision._
 
+## Managed OIDC in Docker builds
+
+[Render’s Docker secrets docs](https://render.com/docs/docker-secrets#oidc-credentials-in-docker-builds), checked 2026-12-09, list `aws.jwt`, `anthropic.jwt`, `openai.jwt`, `gcp.jwt`, and `gcp-credentials.json` as the BuildKit IDs for an eligible service. The Dockerfile mounts a credential for the instruction that uses it and sets the SDK's file variable inside that instruction. `AWS_ROLE_ARN` is an ordinary build argument. Google Cloud needs both mounts in the same instruction because its configuration reads `/var/lib/render/oidc/gcp.jwt`.
+
+bex passes those IDs in the Dockerfile build's BuildKit session. The platform holds the file snapshot outside the source checkout. The pinned BuildKit test checks all five mounts, and a Dockerfile exchanged a disposable AWS token with the existing MinIO STS fixture. The exchange left a marker in the image, and the build log and decompressed OCI blobs contained no fixture token. [ADR116 D12](../ADR116-managed-oidc.md#d12--build-time-w2m480)
+
 ## When new values reach the build
 
 The env-vars page lists three save choices:

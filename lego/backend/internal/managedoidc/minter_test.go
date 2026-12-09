@@ -206,8 +206,8 @@ func TestAPassWritesTheTokenAWSAcceptsAndReplacesItBeforeThirtyMinutes(t *testin
 	if !ok {
 		t.Fatal("no token Secret after the first pass")
 	}
-	if len(s.Data) != 1 || len(s.Data["aws-token"]) == 0 {
-		t.Fatalf("Secret keys = %v, want exactly aws-token", s.Data)
+	if len(s.Data) != 2 || len(s.Data["aws-token"]) == 0 || string(s.Data["aws-token"]) != string(s.Data["aws.jwt"]) {
+		t.Fatalf("Secret keys = %v, want the same token under aws-token and aws.jwt", slices.Sorted(maps.Keys(s.Data)))
 	}
 	if s.Labels[appv1alpha1.LabelProtectedFromTenantMount] != appv1alpha1.ProtectedFromTenantMount {
 		t.Error("the token Secret is not protected from another service's mount")
@@ -303,7 +303,7 @@ func TestAServiceWithSeveralProvidersGetsOneTokenPerAudience(t *testing.T) {
 	f.reload(t)
 	setProviders("aws", "gcp", "anthropic", "openai")
 	s := pass()
-	if got, want := keysOf(s), []string{"anthropic-token", "aws-token", "gcp-credentials.json", "gcp-token", "openai-token"}; !slices.Equal(got, want) {
+	if got, want := keysOf(s), []string{"anthropic-token", "anthropic.jwt", "aws-token", "aws.jwt", "gcp-credentials-jwt.json", "gcp-credentials.json", "gcp-token", "gcp.jwt", "openai-token", "openai.jwt"}; !slices.Equal(got, want) {
 		t.Fatalf("a provider added at a deploy: Secret keys = %v, want %v at once", got, want)
 	}
 
@@ -336,7 +336,7 @@ func TestAServiceWithSeveralProvidersGetsOneTokenPerAudience(t *testing.T) {
 
 	setProviders("aws", "openai")
 	s = pass()
-	if got, want := keysOf(s), []string{"aws-token", "openai-token"}; !slices.Equal(got, want) {
+	if got, want := keysOf(s), []string{"aws-token", "aws.jwt", "openai-token", "openai.jwt"}; !slices.Equal(got, want) {
 		t.Fatalf("a provider dropped at a deploy: Secret keys = %v, want %v", got, want)
 	}
 	for _, name := range []string{"aws", "openai"} {
@@ -376,8 +376,14 @@ func TestAGCPReleaseGetsItsCredentialConfigurationBesideItsToken(t *testing.T) {
 		if !ok {
 			t.Fatal("no token Secret")
 		}
-		if got := slices.Sorted(maps.Keys(s.Data)); !slices.Equal(got, []string{"gcp-credentials.json", "gcp-token"}) {
+		if got := slices.Sorted(maps.Keys(s.Data)); !slices.Equal(got, []string{"gcp-credentials-jwt.json", "gcp-credentials.json", "gcp-token", "gcp.jwt"}) {
 			t.Fatalf("Secret keys = %v, want the token and its credential configuration", got)
+		}
+		if string(s.Data["gcp-credentials-jwt.json"]) != string(gcpCredentialConfiguration(gcp, "/var/lib/render/oidc/gcp.jwt")) {
+			t.Fatal("the new GCP credential configuration must name gcp.jwt")
+		}
+		if string(s.Data["gcp-token"]) != string(s.Data["gcp.jwt"]) {
+			t.Fatal("the old and new GCP credential configurations must see the same token")
 		}
 		if golden != "" {
 			want, err := os.ReadFile("testdata/" + golden)
@@ -616,7 +622,7 @@ func TestTwoReplicasNeverBothWrite(t *testing.T) {
 // one's tokens, the tokens are refreshed while the App builds, and once it
 // stops building (the build ended, or was canceled and left its decision)
 // they are no longer minted.
-func TestANativeBuildGetsItsOwnTokensWhileItBuilds(t *testing.T) {
+func TestAServiceBuildGetsItsOwnTokensWhileItBuilds(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	app := optedIn("web", srvA)
@@ -672,8 +678,8 @@ func TestANativeBuildGetsItsOwnTokensWhileItBuilds(t *testing.T) {
 		t.Fatalf("build Secret labels %v owners %+v: want protected and owned by the App", s.Labels, s.OwnerReferences)
 	}
 	runtime, ok := tokenSecret(t, cl, "web")
-	if !ok || len(runtime.Data) != 1 || len(runtime.Data["aws-token"]) == 0 {
-		t.Fatalf("the running release's Secret = %v; want its own aws-token alone, untouched by the build", runtime)
+	if !ok || len(runtime.Data) != 2 || len(runtime.Data["aws-token"]) == 0 {
+		t.Fatal("the running release's Secret must retain its own AWS credentials")
 	}
 	if _, has := runtime.Annotations[appv1alpha1.AnnotationManagedOIDCGeneration]; has {
 		t.Fatal("the running release's Secret carries a build generation")
@@ -695,10 +701,19 @@ func TestANativeBuildGetsItsOwnTokensWhileItBuilds(t *testing.T) {
 
 	// A newer build takes nothing of the last one's tokens, however young.
 	f.clock.advance(time.Minute)
-	setStatus(func(st *appv1alpha1.AppStatus) { st.BuildManagedOIDC.Generation = 5 })
+	setStatus(func(st *appv1alpha1.AppStatus) {
+		st.BuildManagedOIDC.Generation = 5
+		st.BuildManagedOIDC.RenderFileNames = true
+	})
 	pass()
 	if s, _ = buildSecret(); s.Annotations[appv1alpha1.AnnotationManagedOIDCGeneration] != "5" || issued(t, s) == first {
 		t.Fatalf("a newer build reused the last build's tokens: generation %q issued %d", s.Annotations[appv1alpha1.AnnotationManagedOIDCGeneration], issued(t, s))
+	}
+	if got, want := slices.Sorted(maps.Keys(s.Data)), []string{"aws.jwt", "gcp-credentials.json", "gcp.jwt"}; !slices.Equal(got, want) {
+		t.Fatalf("new build Secret keys = %v, want %v", got, want)
+	}
+	if string(s.Data["gcp-credentials.json"]) != string(gcpCredentialConfiguration(gcpInputs, "/var/lib/render/oidc/gcp.jwt")) {
+		t.Fatal("the build's new GCP credential configuration must name gcp.jwt")
 	}
 	second := issued(t, s)
 
@@ -718,8 +733,7 @@ func TestANativeBuildGetsItsOwnTokensWhileItBuilds(t *testing.T) {
 		t.Fatal("a decision left once the App stopped building was refreshed")
 	}
 
-	// A Dockerfile build, or a native one without a trigger, records no
-	// decision that mounts anything: nothing is written for it.
+	// A build without a trigger needs no tokens.
 	other := optedIn("dock", srvB)
 	other.Status.ManagedOIDC = nil
 	other.Status.Phase = appv1alpha1.PhaseBuilding

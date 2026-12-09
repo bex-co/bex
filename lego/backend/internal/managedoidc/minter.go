@@ -29,7 +29,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"strconv"
 	"time"
 
@@ -155,7 +154,7 @@ apps:
 }
 
 // target is one Secret of an App's tokens: the running release's, or the
-// native build's, whose generation is the release it builds, so a new build
+// build's, whose generation is the release it builds, so a new build
 // never takes an earlier build's tokens.
 type target struct {
 	secret     string
@@ -164,16 +163,15 @@ type target struct {
 }
 
 // targetsOf is the Secrets app needs tokens in now: the running release's
-// mounts (status.managedOIDC) and, while the App builds, its native build's
+// mounts (status.managedOIDC) and, while the App builds, its build's
 // (status.buildManagedOIDC, docs/ADR116-managed-oidc.md D12, w2/m480).
 func targetsOf(app *appv1alpha1.App) []target {
 	var out []target
 	if providers := appv1alpha1.ManagedOIDCProvidersNamed(app.Status.ManagedOIDC.Mounted()); len(providers) > 0 {
-		out = append(out, target{secret: appv1alpha1.ManagedOIDCSecretName(app.Name), grants: grantsOf(app.Status.ManagedOIDC, providers)})
+		out = append(out, target{secret: appv1alpha1.ManagedOIDCSecretName(app.Name), grants: grantsOf(app.Status.ManagedOIDC, providers, true)})
 	}
 	if b := app.Status.BuildingManagedOIDC(); b != nil {
-		providers := appv1alpha1.ManagedOIDCProvidersNamed(b.Mounted())
-		out = append(out, target{secret: appv1alpha1.ManagedOIDCBuildSecretName(app.Name), generation: b.Generation, grants: grantsOf(b, providers)})
+		out = append(out, target{secret: appv1alpha1.ManagedOIDCBuildSecretName(app.Name), generation: b.Generation, grants: grantsOf(b, b.MountedProviders(), false)})
 	}
 	return out
 }
@@ -192,22 +190,35 @@ func subjectOf(app *appv1alpha1.App) oidcissuer.Subject {
 // grant is one mounted provider's token audience and, for GCP, the
 // credential configuration written beside the token.
 type grant struct {
-	provider appv1alpha1.ManagedOIDCProvider
-	audience string
-	config   []byte
+	provider   string
+	audience   string
+	tokenFiles []string
+	configs    map[string][]byte
 }
 
 // grantsOf is what st's release needs written for providers. GCP's audience
 // and configuration come from the release's recorded inputs; a release that
 // mounts GCP without them (never decided so) gets an empty audience, which
 // the signer refuses, so the pass reports it instead of minting for nobody.
-func grantsOf(st *appv1alpha1.ManagedOIDCStatus, providers []appv1alpha1.ManagedOIDCProvider) []grant {
+func grantsOf(st *appv1alpha1.ManagedOIDCStatus, providers []appv1alpha1.ManagedOIDCProvider, runtime bool) []grant {
 	out := make([]grant, 0, len(providers))
 	for _, p := range providers {
-		g := grant{provider: p, audience: p.Audience}
+		g := grant{provider: p.Name, audience: p.Audience, tokenFiles: []string{p.File}}
+		// Runtime Secrets are shared across rollout and rollback. Preserve the
+		// old projections alongside the new ones using the very same tokens.
+		if runtime {
+			g.tokenFiles = append(g.tokenFiles, p.LegacyFile())
+		}
 		if p.Config != "" && st.GCP != nil && st.GCP.WorkloadIdentityProvider != "" {
 			g.audience = st.GCP.Audience()
-			g.config = gcpCredentialConfiguration(*st.GCP, p.Path())
+			if runtime {
+				g.configs = map[string][]byte{
+					p.RuntimeConfigKey(): gcpCredentialConfiguration(*st.GCP, p.Path()),
+					p.Config:             gcpCredentialConfiguration(*st.GCP, appv1alpha1.ManagedOIDCMountPath+"/"+p.LegacyFile()),
+				}
+			} else {
+				g.configs = map[string][]byte{p.Config: gcpCredentialConfiguration(*st.GCP, p.Path())}
+			}
 		}
 		out = append(out, g)
 	}
@@ -233,12 +244,13 @@ func (m *Minter) ensure(ctx context.Context, app *appv1alpha1.App, t target, now
 		for _, g := range t.grants {
 			tok, err := m.Issuer.Mint(sub, g.audience)
 			if err != nil {
-				return fmt.Errorf("mint %s token: %w", g.provider.Name, err)
+				return fmt.Errorf("mint %s token: %w", g.provider, err)
 			}
-			data[g.provider.File] = []byte(tok.Raw)
-			if g.provider.Config != "" {
-				data[g.provider.Config] = g.config
+			token := []byte(tok.Raw)
+			for _, name := range g.tokenFiles {
+				data[name] = token
 			}
+			maps.Copy(data, g.configs)
 			issued = tok.IssuedAt
 		}
 		fill(secret, app, sub, issued, data)
@@ -267,17 +279,25 @@ func freshAt(secret *corev1.Secret, sub oidcissuer.Subject, t target, now time.T
 		secret.Annotations[appv1alpha1.AnnotationManagedOIDCGeneration] != generationOf(t) {
 		return issued, false
 	}
-	var want []string
+	want := 0
 	for _, g := range t.grants {
-		if len(secret.Data[g.provider.File]) == 0 {
+		token := secret.Data[g.tokenFiles[0]]
+		if len(token) == 0 {
 			return issued, false
 		}
-		if g.provider.Config != "" && !bytes.Equal(secret.Data[g.provider.Config], g.config) {
-			return issued, false
+		for _, name := range g.tokenFiles[1:] {
+			if !bytes.Equal(secret.Data[name], token) {
+				return issued, false
+			}
 		}
-		want = append(want, g.provider.Files()...)
+		for name, config := range g.configs {
+			if held, present := secret.Data[name]; !present || !bytes.Equal(held, config) {
+				return issued, false
+			}
+		}
+		want += len(g.tokenFiles) + len(g.configs)
 	}
-	return issued, slices.Equal(slices.Sorted(maps.Keys(secret.Data)), slices.Sorted(slices.Values(want)))
+	return issued, len(secret.Data) == want
 }
 
 // generationOf is t's AnnotationManagedOIDCGeneration value: the build's

@@ -39,7 +39,7 @@ import (
 // w2/m480, docs/ADR116-managed-oidc.md D12: a native build in a Pro
 // workspace whose environment sets a trigger records its own decision, and
 // its Job reads the tokens bex-api minted for that build, copied next to it;
-// a Dockerfile build and a Hobby one get nothing, as on Render.
+// eligible Dockerfile builds get their documented secret IDs.
 var _ = Describe("Managed OIDC at build time (w2/m480)", func() {
 	ctx := context.Background()
 	const (
@@ -130,7 +130,7 @@ var _ = Describe("Managed OIDC at build time (w2/m480)", func() {
 		stale := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: buildManagedOIDCSecretName(name), Namespace: buildNS,
 			Labels:      artifactLabels(app, "managed-oidc-secret"),
 			Annotations: map[string]string{appv1alpha1.AnnotationManagedOIDCGeneration: strconv.FormatInt(gen-1, 10)}},
-			Data: map[string][]byte{"aws-token": []byte("an earlier build's token")}}
+			Data: map[string][]byte{"aws.jwt": []byte("an earlier build's token")}}
 		Expect(k8sClient.Create(ctx, stale)).To(Succeed())
 
 		// The Job waits on the copy, listing every file; only the preparer
@@ -140,7 +140,7 @@ var _ = Describe("Managed OIDC at build time (w2/m480)", func() {
 		Expect(vol).NotTo(BeNil())
 		Expect(vol.Secret.SecretName).To(Equal(buildManagedOIDCSecretName(name)))
 		Expect(vol.Secret.Items).To(Equal([]corev1.KeyToPath{
-			{Key: "aws-token", Path: "aws-token"}, {Key: "gcp-token", Path: "gcp-token"},
+			{Key: "aws.jwt", Path: "aws.jwt"}, {Key: "gcp.jwt", Path: "gcp.jwt"},
 			{Key: "gcp-credentials.json", Path: "gcp-credentials.json"}}))
 		prep := findContainer(spec.InitContainers, "prepare-native-build")
 		Expect(prep).NotTo(BeNil())
@@ -156,7 +156,7 @@ var _ = Describe("Managed OIDC at build time (w2/m480)", func() {
 			Labels:          map[string]string{appv1alpha1.LabelProtectedFromTenantMount: appv1alpha1.ProtectedFromTenantMount},
 			Annotations:     map[string]string{appv1alpha1.AnnotationManagedOIDCGeneration: strconv.FormatInt(gen+1, 10)},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "app.bex.co/v1alpha1", Kind: "App", Name: name, UID: app.UID}}},
-			Data: map[string][]byte{"aws-token": []byte("aws-jwt"), "gcp-token": []byte("gcp-jwt"), "gcp-credentials.json": []byte("{}"), "extra": []byte("x")}}
+			Data: map[string][]byte{"aws.jwt": []byte("aws-jwt"), "gcp.jwt": []byte("gcp-jwt"), "gcp-credentials.json": []byte("{}"), "extra": []byte("x")}}
 		Expect(k8sClient.Create(ctx, src)).To(Succeed())
 		passN(nn)
 		_, err = copyOf(name)
@@ -168,32 +168,38 @@ var _ = Describe("Managed OIDC at build time (w2/m480)", func() {
 		passN(nn)
 		copied, err := copyOf(name)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(copied.Data).To(Equal(map[string][]byte{"aws-token": []byte("aws-jwt"), "gcp-token": []byte("gcp-jwt"), "gcp-credentials.json": []byte("{}")}))
+		Expect(copied.Data).To(Equal(map[string][]byte{"aws.jwt": []byte("aws-jwt"), "gcp.jwt": []byte("gcp-jwt"), "gcp-credentials.json": []byte("{}")}))
 		Expect(copied.Annotations[appv1alpha1.AnnotationManagedOIDCGeneration]).To(Equal(strconv.FormatInt(gen, 10)))
 		Expect(copied.Labels[appv1alpha1.LabelProtectedFromTenantMount]).To(Equal(appv1alpha1.ProtectedFromTenantMount))
 		Expect(copied.Labels["app.bex.co/app-uid"]).To(Equal(string(app.UID)))
 
 		// A refresh reaches the copy on the next pass.
-		src.Data["aws-token"] = []byte("aws-jwt-refreshed")
+		src.Data["aws.jwt"] = []byte("aws-jwt-refreshed")
 		Expect(k8sClient.Update(ctx, src)).To(Succeed())
 		passN(nn)
 		copied, err = copyOf(name)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(copied.Data["aws-token"])).To(Equal("aws-jwt-refreshed"))
+		Expect(string(copied.Data["aws.jwt"])).To(Equal("aws-jwt-refreshed"))
 
 		raw, err := json.Marshal(jobOf(name))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(raw)).NotTo(ContainSubstring("aws-jwt"), "a token must never enter the Job spec")
 	})
 
-	It("gives a Dockerfile build, a Hobby native build and a native Build Source nothing", func() {
+	It("projects the eligible Dockerfile build but skips Hobby and Build Sources", func() {
 		nn, _ := create("oidc-docker-build", build.BuilderDockerfile, true)
 		passN(nn)
-		Expect(envtestApp(nn).Status.BuildManagedOIDC).To(BeNil(), "a Dockerfile build decides nothing")
-		Expect(tokenVolume(jobOf(nn.Name))).To(BeNil())
+		Expect(envtestApp(nn).Status.BuildManagedOIDC.Mounted()).To(Equal([]string{"aws", "gcp"}))
+		vol := tokenVolume(jobOf(nn.Name))
+		Expect(vol).NotTo(BeNil())
+		Expect(vol.Secret.Items).To(Equal([]corev1.KeyToPath{
+			{Key: "aws.jwt", Path: "aws.jwt"}, {Key: "gcp.jwt", Path: "gcp.jwt"},
+			{Key: "gcp-credentials.json", Path: "gcp-credentials.json"},
+		}))
 		raw, err := json.Marshal(jobOf(nn.Name))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(raw)).NotTo(ContainSubstring("/var/lib/render/oidc"))
+		Expect(string(raw)).To(ContainSubstring("id=aws.jwt,src=/bex/build-inputs/oidc/aws.jwt"))
 
 		hobby, _ := create("oidc-hobby-build", build.BuilderNative, false)
 		passN(hobby)
@@ -324,7 +330,7 @@ var _ = Describe("Managed OIDC tokens end with a canceled or settled native buil
 			Labels:          map[string]string{appv1alpha1.LabelProtectedFromTenantMount: appv1alpha1.ProtectedFromTenantMount},
 			Annotations:     map[string]string{appv1alpha1.AnnotationManagedOIDCGeneration: strconv.FormatInt(a.Status.BuildManagedOIDC.Generation, 10)},
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "app.bex.co/v1alpha1", Kind: "App", Name: app, UID: a.UID}}},
-			Data: map[string][]byte{"aws-token": []byte("aws-jwt")}})).To(Succeed())
+			Data: map[string][]byte{"aws.jwt": []byte("aws-jwt")}})).To(Succeed())
 		reconcileN(key, 1)
 		Expect(jobExists(app, "gen-1")).To(BeTrue(), "precondition: %s's build runs", app)
 		expectTokens(app, true)

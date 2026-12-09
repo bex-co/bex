@@ -3053,12 +3053,12 @@ type AppStatus struct {
 	// +optional
 	ManagedOIDC *ManagedOIDCStatus `json:"managedOIDC,omitempty"`
 
-	// BuildManagedOIDC is the Managed OIDC decision of the native build in
+	// BuildManagedOIDC is the Managed OIDC decision of the service build in
 	// flight (docs/ADR116-managed-oidc.md D12, w2/m480): its generation is
 	// the release being built. The operator records it before the build Job
 	// exists and clears it when the build ends; bex-api mints the tokens of
 	// Mounted() into ManagedOIDCBuildSecretName while the App builds.
-	// Dockerfile and buildpack builds never get one, as on Render.
+	// Buildpack builds and Build Sources have no build token decision.
 	// +optional
 	BuildManagedOIDC *ManagedOIDCStatus `json:"buildManagedOIDC,omitempty"`
 

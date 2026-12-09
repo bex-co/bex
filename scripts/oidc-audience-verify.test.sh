@@ -39,13 +39,13 @@ case "$TEST_MODE" in
   gcp | gcpcfg) set_triggers="AWS_ROLE_ARN GCP_WORKLOAD_IDENTITY_PROVIDER" ;;
 esac
 gcp_resource=projects/123456789012/locations/global/workloadIdentityPools/bex-pool/providers/bex-provider
-gcp_token_file=/var/lib/render/oidc/gcp-token
-[ "$TEST_MODE" != gcpcfg ] || gcp_token_file=/var/lib/render/oidc/aws-token
+gcp_token_file=/var/lib/render/oidc/gcp.jwt
+[ "$TEST_MODE" != gcpcfg ] || gcp_token_file=/var/lib/render/oidc/aws.jwt
 file_of() {
   case "$1" in
-    AWS_WEB_IDENTITY_TOKEN_FILE) echo "AWS_ROLE_ARN aws-token sts.amazonaws.com" ;;
-    ANTHROPIC_IDENTITY_TOKEN_FILE) echo "ANTHROPIC_FEDERATION_RULE_ID anthropic-token api.anthropic.com" ;;
-    OPENAI_IDENTITY_TOKEN_FILE) echo "OPENAI_IDENTITY_PROVIDER_ID openai-token api.openai.com" ;;
+    AWS_WEB_IDENTITY_TOKEN_FILE) echo "AWS_ROLE_ARN aws.jwt sts.amazonaws.com" ;;
+    ANTHROPIC_IDENTITY_TOKEN_FILE) echo "ANTHROPIC_FEDERATION_RULE_ID anthropic.jwt api.anthropic.com" ;;
+    OPENAI_IDENTITY_TOKEN_FILE) echo "OPENAI_IDENTITY_PROVIDER_ID openai.jwt api.openai.com" ;;
   esac
 }
 case "$*" in
@@ -62,7 +62,7 @@ case "$*" in
       'cat "$GOOGLE_APPLICATION_CREDENTIALS"')
         jq -n --arg aud "//iam.googleapis.com/$gcp_resource" --arg file "$gcp_token_file" \
           '{universe_domain: "googleapis.com", type: "external_account", audience: $aud, subject_token_type: "urn:ietf:params:oauth:token-type:jwt", token_url: "https://sts.googleapis.com/v1/token", credential_source: {file: $file, format: {type: "text"}}, token_info_url: "https://sts.googleapis.com/v1/introspect"}' ;;
-      'cat "/var/lib/render/oidc/gcp-token"') jwt "https://iam.googleapis.com/$gcp_resource" ;;
+      'cat "/var/lib/render/oidc/gcp.jwt"') jwt "https://iam.googleapis.com/$gcp_resource" ;;
       'printf %s "${'*'_FILE:-}"')
         read -r trigger file _ <<<"$(file_of "$var")"
         if [[ " $set_triggers " == *" $trigger "* ]] || { [ "$TEST_MODE" = stray ] && [ "$var" = OPENAI_IDENTITY_TOKEN_FILE ]; }; then
@@ -164,13 +164,13 @@ check "a file variable without its trigger fails" fails_with stray "OPENAI_IDENT
 check "a writable token file fails" fails_with writable "can write its token file"
 gcp_rp="https://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/bex-pool/providers/bex-provider"
 gcp_pass() {
-  run gcp && grep -q "PASS: gcp: GOOGLE_APPLICATION_CREDENTIALS is an external_account configuration for /var/lib/render/oidc/gcp-token" "$tmp/out" &&
+  run gcp && grep -q "PASS: gcp: GOOGLE_APPLICATION_CREDENTIALS is an external_account configuration for /var/lib/render/oidc/gcp.jwt" "$tmp/out" &&
     grep -q "PASS: gcp: the token is Render's for aud $gcp_rp" "$tmp/out" &&
     grep -q "STS for $gcp_rp refuses the aws token" "$tmp/out" && grep -q "STS for sts.amazonaws.com refuses the gcp token" "$tmp/out" &&
     lines "$tmp/docker-runs" 2 && lines "$tmp/exchanges" 4
 }
 check "GCP's token beside AWS's passes, for the audience its credential configuration names" gcp_pass
-check "a GCP configuration naming another token file fails" fails_with gcpcfg "gcp: GOOGLE_APPLICATION_CREDENTIALS is not an external_account configuration for /var/lib/render/oidc/gcp-token"
+check "a GCP configuration naming another token file fails" fails_with gcpcfg "gcp: GOOGLE_APPLICATION_CREDENTIALS is not an external_account configuration for /var/lib/render/oidc/gcp.jwt"
 check "one provider is not enough" fails_with one "1 provider token(s) mounted"
 check "a malformed workspace id is a usage error" bash -c "! bash '$script' tea-abc '$srv' 2>/dev/null"
 

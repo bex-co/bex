@@ -31,6 +31,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -755,12 +756,9 @@ func ociLayers(t *testing.T, archive string) ([]byte, []map[string][]byte) {
 	}
 	layers := make([]map[string][]byte, len(manifest.Layers))
 	for i, d := range manifest.Layers {
-		gz, err := gzip.NewReader(bytes.NewReader(blob(d)))
-		if err != nil {
-			t.Fatal(err)
-		}
+		body := openOCIBlob(t, blob(d))
 		layers[i] = map[string][]byte{}
-		lr := tar.NewReader(gz)
+		lr := tar.NewReader(body)
 		for {
 			hdr, err := lr.Next()
 			if err == io.EOF {
@@ -773,8 +771,32 @@ func ociLayers(t *testing.T, archive string) ([]byte, []map[string][]byte) {
 				t.Fatal(err)
 			}
 		}
+		_ = body.Close()
 	}
 	return blob(manifest.Config), layers
+}
+
+// openOCIBlob handles both inherited gzip layers and the zstd layers our
+// exporter generates, plus uncompressed metadata and layers.
+func openOCIBlob(t *testing.T, raw []byte) io.ReadCloser {
+	t.Helper()
+	r := bytes.NewReader(raw)
+	switch {
+	case bytes.HasPrefix(raw, []byte{0x1f, 0x8b}):
+		gz, err := gzip.NewReader(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gz
+	case bytes.HasPrefix(raw, []byte{0x28, 0xb5, 0x2f, 0xfd}):
+		z, err := zstd.NewReader(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return z.IOReadCloser()
+	default:
+		return io.NopCloser(r)
+	}
 }
 
 func TestNativeEnvironmentRejectsInvalidBase64(t *testing.T) {

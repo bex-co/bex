@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,7 +40,7 @@ import (
 const (
 	oidcTrigger  = "AWS_ROLE_ARN"
 	oidcFileEnv  = "AWS_WEB_IDENTITY_TOKEN_FILE"
-	oidcFilePath = "/var/lib/render/oidc/aws-token"
+	oidcFilePath = "/var/lib/render/oidc/aws.jwt"
 	oidcRoleARN  = "arn:aws:iam::123456789012:role/bex-qa"
 )
 
@@ -59,7 +60,7 @@ func TestWithManagedOIDCReplacesTheServicesOwnValueAndKeepsPortLast(t *testing.T
 }
 
 // TestTemplateManagedOIDCReadsWhatTheProjectionWrote: a restored template's
-// mounts are recognized from the variable the projection sets, so a cancel
+// mounts are recognized from the platform’s Secret projection, so a cancel
 // that restores a release keeps its tokens minted.
 func TestTemplateManagedOIDCReadsWhatTheProjectionWrote(t *testing.T) {
 	aws, _ := appv1alpha1.ManagedOIDCProviderNamed("aws")
@@ -67,14 +68,14 @@ func TestTemplateManagedOIDCReadsWhatTheProjectionWrote(t *testing.T) {
 	var tmpl corev1.PodTemplateSpec
 	tmpl.Spec.Containers = []corev1.Container{{Name: appContainerName, Env: []corev1.EnvVar{{Name: portEnvName, Value: "10000"}}}}
 	withManagedOIDCPod(&tmpl, app, oidcMounts{providers: []appv1alpha1.ManagedOIDCProvider{aws}})
-	if got := templateManagedOIDC(tmpl); len(got) != 1 || got[0] != "aws" {
+	if got, renderFileNames := templateManagedOIDC(tmpl); len(got) != 1 || got[0] != "aws" || !renderFileNames {
 		t.Fatalf("providers read back = %v, want [aws]", got)
 	}
 	if _, ok := tmpl.Annotations[managedOIDCGCPAnnotation]; ok {
 		t.Fatalf("a template without GCP carries the GCP inputs annotation: %v", tmpl.Annotations)
 	}
 	user := corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: appContainerName, Env: []corev1.EnvVar{{Name: oidcFileEnv, Value: "/tmp/mine"}}}}}}
-	if got := templateManagedOIDC(user); len(got) != 0 {
+	if got, renderFileNames := templateManagedOIDC(user); len(got) != 0 || renderFileNames {
 		t.Fatalf("a service's own %s is no mount: %v", oidcFileEnv, got)
 	}
 }
@@ -110,6 +111,38 @@ func TestRecordManagedOIDCOfRestoresTheTemplatesGCPInputs(t *testing.T) {
 	withManagedOIDCPod(&tmpl, app, oidcMounts{providers: []appv1alpha1.ManagedOIDCProvider{aws}})
 	if _, ok := tmpl.Annotations[managedOIDCGCPAnnotation]; ok {
 		t.Fatalf("a template that no longer mounts GCP keeps its inputs annotation: %v", tmpl.Annotations)
+	}
+}
+
+func TestExistingManagedOIDCReleaseRetainsItsCredentialPaths(t *testing.T) {
+	app := &appv1alpha1.App{ObjectMeta: metav1.ObjectMeta{Name: "legacy", Generation: 1}}
+	app.Status.ManagedOIDC = &appv1alpha1.ManagedOIDCStatus{
+		Generation: releaseGeneration(app), Providers: []string{"aws", "gcp"}, PlanAllowed: true,
+		GCP: &appv1alpha1.ManagedOIDCGCP{WorkloadIdentityProvider: "projects/123/locations/global/workloadIdentityPools/p/providers/legacy"},
+	}
+	r := &AppReconciler{}
+	mounts, err := r.managedOIDC(context.Background(), app, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: appContainerName, Env: []corev1.EnvVar{{Name: portEnvName, Value: "10000"}}}}}}
+	withManagedOIDCPod(&tmpl, app, mounts)
+	if len(tmpl.Spec.Volumes) != 1 || tmpl.Spec.Volumes[0].Secret == nil {
+		t.Fatal("the existing release lost its credential volume")
+	}
+	want := []corev1.KeyToPath{
+		{Key: "aws-token", Path: "aws-token"}, {Key: "gcp-token", Path: "gcp-token"},
+		{Key: "gcp-credentials.json", Path: "gcp-credentials.json"},
+	}
+	if got := tmpl.Spec.Volumes[0].Secret.Items; !slices.Equal(got, want) {
+		t.Fatalf("existing release mounts %v, want %v", got, want)
+	}
+	if !slices.Contains(tmpl.Spec.Containers[0].Env, corev1.EnvVar{Name: oidcFileEnv, Value: "/var/lib/render/oidc/aws-token"}) {
+		t.Fatal("the existing release lost its AWS SDK path")
+	}
+	recordManagedOIDCOf(app, tmpl)
+	if app.Status.ManagedOIDC.RenderFileNames || !slices.Equal(app.Status.ManagedOIDC.Mounted(), []string{"aws", "gcp"}) {
+		t.Fatalf("restored template did not retain its credential decision: %+v", app.Status.ManagedOIDC)
 	}
 }
 
@@ -227,7 +260,7 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 	// expectMounted checks the AWS token directory and its variable on spec.
 	expectMounted := func(spec corev1.PodSpec, app string) {
 		GinkgoHelper()
-		expectMountedProviders(spec, app, map[string]string{oidcFileEnv: "aws-token"})
+		expectMountedProviders(spec, app, map[string]string{oidcFileEnv: "aws.jwt"})
 	}
 	expectNotMounted := func(spec corev1.PodSpec) {
 		GinkgoHelper()
@@ -238,6 +271,50 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 			Expect(e.Name).NotTo(Equal(oidcFileEnv))
 		}
 	}
+
+	It("uses the selected legacy token path on Restart and rollback into new generations", func() {
+		nn := create("oidc-legacy-restart", true, func(app *appv1alpha1.App) {
+			app.Spec.Env = []appv1alpha1.EnvVar{{Name: oidcTrigger, Value: oidcRoleARN}}
+		})
+		passN(nn)
+		serveEnvtestRelease(nn, func() { passN(nn) })
+		app := envtestApp(nn)
+		generation := releaseGeneration(app)
+		legacy, err := r.readRuntimeConfigRecord(ctx, app, generation)
+		Expect(err).NotTo(HaveOccurred())
+		for i := range legacy.template.Spec.Volumes {
+			v := &legacy.template.Spec.Volumes[i]
+			if v.Name == managedOIDCVolumeName {
+				v.Secret.Items = []corev1.KeyToPath{{Key: "aws-token", Path: "aws-token"}}
+			}
+		}
+		for i := range legacy.template.Spec.Containers {
+			for j := range legacy.template.Spec.Containers[i].Env {
+				e := &legacy.template.Spec.Containers[i].Env[j]
+				if e.Name == oidcFileEnv {
+					e.Value = "/var/lib/render/oidc/aws-token"
+				}
+			}
+		}
+		Expect(r.persistRuntimeConfigRecord(ctx, app, generation, legacy)).To(Succeed())
+		image := app.Status.Image
+		for _, restart := range []bool{true, false} {
+			update(nn, func(app *appv1alpha1.App) {
+				next := app.Generation + 1
+				app.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+				app.Spec.ReleaseConfig = &appv1alpha1.ReleaseConfigReference{
+					Generation: next, SourceGeneration: generation, Image: image, PreserveGroupValues: restart,
+				}
+				metav1.SetMetaDataAnnotation(&app.ObjectMeta, appv1alpha1.AnnotationReleaseGeneration, strconv.FormatInt(next, 10))
+			})
+			passN(nn)
+			st := envtestApp(nn).Status.ManagedOIDC
+			Expect(st.Generation).To(BeNumerically(">", generation))
+			Expect(st.RenderFileNames).To(BeFalse())
+			expectMountedProviders(envtestDeployment(nn).Spec.Template.Spec, nn.Name, map[string]string{oidcFileEnv: "aws-token"})
+			serveEnvtestRelease(nn, func() { passN(nn) })
+		}
+	})
 
 	It("mounts the token in a Pro web service that sets AWS_ROLE_ARN in its own env, a linked group or a literal", func() {
 		envSecret("oidc-own-env", map[string]string{oidcTrigger: oidcRoleARN})
@@ -275,9 +352,9 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		})
 		passN(nn)
 		all := map[string]string{
-			oidcFileEnv:                     "aws-token",
-			"ANTHROPIC_IDENTITY_TOKEN_FILE": "anthropic-token",
-			"OPENAI_IDENTITY_TOKEN_FILE":    "openai-token",
+			oidcFileEnv:                     "aws.jwt",
+			"ANTHROPIC_IDENTITY_TOKEN_FILE": "anthropic.jwt",
+			"OPENAI_IDENTITY_TOKEN_FILE":    "openai.jwt",
 		}
 		expectMountedProviders(envtestDeployment(nn).Spec.Template.Spec, nn.Name, all)
 		Expect(envtestApp(nn).Status.ManagedOIDC.Mounted()).To(Equal([]string{"aws", "anthropic", "openai"}))
@@ -327,9 +404,9 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		}
 		Expect(vol).NotTo(BeNil(), "the token volume")
 		Expect(vol.Secret.Items).To(Equal([]corev1.KeyToPath{
-			{Key: "aws-token", Path: "aws-token"},
-			{Key: "gcp-token", Path: "gcp-token"},
-			{Key: "gcp-credentials.json", Path: "gcp-credentials.json"},
+			{Key: "aws.jwt", Path: "aws.jwt"},
+			{Key: "gcp.jwt", Path: "gcp.jwt"},
+			{Key: "gcp-credentials-jwt.json", Path: "gcp-credentials.json"},
 		}))
 		c := appContainerOf(spec)
 		var named []corev1.EnvVar
@@ -369,7 +446,7 @@ var _ = Describe("Managed OIDC token mounts (w2/m477)", func() {
 		tmpl = envtestDeployment(nn).Spec.Template
 		for _, v := range tmpl.Spec.Volumes {
 			if v.Name == managedOIDCVolumeName {
-				Expect(v.Secret.Items).To(Equal([]corev1.KeyToPath{{Key: "aws-token", Path: "aws-token"}}))
+				Expect(v.Secret.Items).To(Equal([]corev1.KeyToPath{{Key: "aws.jwt", Path: "aws.jwt"}}))
 			}
 		}
 		named = nil

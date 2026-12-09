@@ -761,13 +761,11 @@ type Options struct {
 	// as a build secret at all (dockerBuildSecretArgs, w4/699). An absent name
 	// counts as small.
 	NativeFileSizes map[string]int
-	// ManagedOIDCSecret names the build-namespace Secret holding a native
+	// ManagedOIDCSecret names the build-namespace Secret holding a
 	// build's Managed OIDC files, and ManagedOIDC the providers whose files
-	// it holds (docs/ADR116-managed-oidc.md D12, w2/m480). The authored build
-	// command reads each at its runtime path, /var/lib/render/oidc/<file>,
-	// through a transient BuildKit secret mount, with each provider's file
-	// variable set, as on Render, where native builds get the token and
-	// Dockerfile builds do not: every other builder ignores both. Empty = none.
+	// it holds (docs/ADR116-managed-oidc.md D12). Native build commands read the
+	// credentials at their runtime paths with platform-set file variables.
+	// Dockerfiles select the IDs in their own RUN instructions. Empty = none.
 	ManagedOIDCSecret string
 	ManagedOIDC       []appv1alpha1.ManagedOIDCProvider
 	// NativeResolverImage is bex's own image, whose /native-resolve picks the
@@ -1721,7 +1719,8 @@ func buildctlRecipeArgs(o Options, dockerfileDir string) []string {
 		if o.DockerfilePath != "" {
 			args = append(args, "--opt", "filename="+execution.KubernetesLiteral(o.DockerfilePath))
 		}
-		return append(args, dockerBuildSecretArgs(o)...)
+		args = append(args, dockerBuildSecretArgs(o)...)
+		return append(args, managedOIDCSecretArgs(o)...)
 	}
 	args := []string{
 		"--local", "dockerfile=/native",
@@ -1738,7 +1737,7 @@ func buildctlRecipeArgs(o Options, dockerfileDir string) []string {
 			args = append(args, "--secret", fmt.Sprintf("id=%s,src=%s/%s/%d", id, nativeFilePartsDir, name, p))
 		}
 	}
-	args = append(args, nativeOIDCSecretArgs(o)...)
+	args = append(args, managedOIDCSecretArgs(o)...)
 	if nativeServingInit(o) {
 		args = append(args,
 			"--local", nativeInitContext+"="+nativeInitDir,
@@ -1826,9 +1825,14 @@ fi
 	// A Dockerfile build's env vars and secret files are assembled in the
 	// container itself so no Secret-backed value enters the Job spec (w1/m178).
 	var dockerLiterals []corev1.EnvVar
+	oidcVolume := buildOIDCVolume(o)
+	usesDockerBuildInputs := o.Builder != BuilderNative && (len(o.NativeFilesSecrets) > 0 || oidcVolume != nil)
 	if o.Builder != BuilderNative {
 		dockerLiterals = BuildLiterals(o.BuildEnv)
 		buildkitScript = dockerBuildInputsScript(o, dockerLiterals) + buildkitScript
+		if oidcVolume != nil {
+			buildkitScript = snapshotBuildOIDC(dockerOIDCDir) + buildkitScript
+		}
 	} else {
 		// A native build's log reads like Render's: the command, its output,
 		// and the verdict (w4/m324). A Dockerfile build keeps BuildKit's output.
@@ -1876,18 +1880,18 @@ fi
 	}
 	if o.Builder == BuilderNative {
 		volumes = append(volumes, emptyDirVolume("native-build"))
-		if vol := nativeOIDCVolume(o); vol != nil {
-			volumes = append(volumes, *vol)
-		}
+	}
+	if oidcVolume != nil {
+		volumes = append(volumes, *oidcVolume)
 	}
 	if o.RuntimeEnvSecret != "" {
 		volumes = append(volumes, secretVolume(runtimeEnvVolume, o.RuntimeEnvSecret))
 	}
 	if len(o.NativeFilesSecrets) > 0 {
 		volumes = append(volumes, projectedSecretsVolume(secretFilesVolume, o.NativeFilesSecrets))
-		if o.Builder != BuilderNative {
-			volumes = append(volumes, emptyDirVolume(buildInputsVolume))
-		}
+	}
+	if usesDockerBuildInputs {
+		volumes = append(volumes, emptyDirVolume(buildInputsVolume))
 	}
 
 	clone := buildCloneContainer(o, gitImage)
@@ -1943,10 +1947,13 @@ fi
 			buildkit.VolumeMounts = append(buildkit.VolumeMounts, corev1.VolumeMount{Name: runtimeEnvVolume, MountPath: dockerBuildEnvMount, ReadOnly: true})
 		}
 		if len(o.NativeFilesSecrets) > 0 {
-			buildkit.VolumeMounts = append(buildkit.VolumeMounts,
-				corev1.VolumeMount{Name: secretFilesVolume, MountPath: dockerBuildFilesMount, ReadOnly: true},
-				corev1.VolumeMount{Name: buildInputsVolume, MountPath: dockerBuildInputsMount},
-			)
+			buildkit.VolumeMounts = append(buildkit.VolumeMounts, corev1.VolumeMount{Name: secretFilesVolume, MountPath: dockerBuildFilesMount, ReadOnly: true})
+		}
+		if usesDockerBuildInputs {
+			buildkit.VolumeMounts = append(buildkit.VolumeMounts, corev1.VolumeMount{Name: buildInputsVolume, MountPath: dockerBuildInputsMount})
+		}
+		if oidcVolume != nil {
+			mountBuildOIDC(&buildkit, managedOIDCFiles(o))
 		}
 	}
 	if cache != cacheOff {

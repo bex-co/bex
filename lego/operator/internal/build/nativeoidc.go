@@ -28,47 +28,40 @@ import (
 )
 
 // Managed OIDC at build time (docs/ADR116-managed-oidc.md D12, w2/m480).
-// render.com/docs/oidc: "OIDC is available at build time for services on any
-// native runtime", and "Currently, OIDC auth is not available at build time
-// for services that build from a Dockerfile." A native build whose decision
-// mounts providers reads each provider's files at the path its running
-// instances read them, /var/lib/render/oidc/<file>, with each provider's file
-// variable set. The files take the secret-file path (w4/m163): the preparer
-// copies them from their Secret into the build's scratch directory, buildctl
-// hands each to BuildKit as a secret, and only the authored build RUN mounts
-// them, so they never reach a layer, the image config, a build arg or the
-// build context. The variables are exported by the env loader after the
-// service's own values, so a value the service set itself gives way, as at
-// runtime, and the image keeps neither.
+// Both native and Dockerfile builds snapshot credentials into private scratch
+// space and supply them to BuildKit through secret inputs. Native builds
+// generate the mounts and SDK file environment for the build command.
+// Dockerfile builds expose the documented IDs and let the Dockerfile pick each
+// mount and SDK file environment (render.com/docs/docker-secrets).
 
 const (
-	// managedOIDCVolume is the build Pod's volume of the build token Secret;
-	// only the preparer mounts it, at managedOIDCPrepareMount.
+	// managedOIDCVolume is the build Pod's volume of the build token Secret.
 	managedOIDCVolume       = "managed-oidc"
 	managedOIDCPrepareMount = "/managed-oidc"
+	managedOIDCFilesEnv     = "BEX_MANAGED_OIDC_FILES"
 	// nativeOIDCDir is the preparer's snapshot of the files, beside the
 	// generated Dockerfile.
 	nativeOIDCDir = "/native/oidc"
+	dockerOIDCDir = dockerBuildInputsMount + "/oidc"
 )
 
 // nativeOIDCFileEnvPattern is a shell variable name: each provider's file
 // variable is written into the env loader as `export NAME=path`.
 var nativeOIDCFileEnvPattern = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 
-// nativeManagedOIDC is the providers whose files o's build command reads:
-// none for every builder but native, as on Render.
-func nativeManagedOIDC(o Options) []appv1alpha1.ManagedOIDCProvider {
-	if o.Builder != BuilderNative || o.ManagedOIDCSecret == "" {
+// buildManagedOIDC is the set of credential files available to a service build.
+func buildManagedOIDC(o Options) []appv1alpha1.ManagedOIDCProvider {
+	if o.ManagedOIDCSecret == "" || o.BuildOnly || o.Builder == BuilderBuildpack {
 		return nil
 	}
 	return o.ManagedOIDC
 }
 
-// nativeOIDCFiles is the Secret keys, each also its file name, that o's
+// managedOIDCFiles is the Secret keys, each also its file name, that o's
 // providers read, in provider order.
-func nativeOIDCFiles(o Options) []string {
+func managedOIDCFiles(o Options) []string {
 	var files []string
-	for _, p := range nativeManagedOIDC(o) {
+	for _, p := range buildManagedOIDC(o) {
 		files = append(files, p.Files()...)
 	}
 	return files
@@ -78,10 +71,10 @@ func nativeOIDCFiles(o Options) []string {
 // the platform's own (ManagedOIDCProviders), in the Secret-key charset.
 func nativeOIDCSecretID(file string) string { return "bex-oidc-" + file }
 
-// validateNativeManagedOIDC checks that a Secret and its providers come
+// validateManagedOIDC checks that a Secret and its providers come
 // together and that every name spliced into the Dockerfile, the buildctl
 // arguments and the loader is one the build can carry unquoted.
-func validateNativeManagedOIDC(o Options) error {
+func validateManagedOIDC(o Options) error {
 	if (o.ManagedOIDCSecret == "") != (len(o.ManagedOIDC) == 0) {
 		return fmt.Errorf("build: Managed OIDC needs both a Secret and its providers")
 	}
@@ -103,7 +96,7 @@ func validateNativeManagedOIDC(o Options) error {
 // build instead of running the command without its token.
 func nativeOIDCMounts(o Options) string {
 	var flags strings.Builder
-	for _, f := range nativeOIDCFiles(o) {
+	for _, f := range managedOIDCFiles(o) {
 		fmt.Fprintf(&flags, " --mount=type=secret,id=%s,target=%s/%s,required=true",
 			nativeOIDCSecretID(f), appv1alpha1.ManagedOIDCMountPath, f)
 	}
@@ -114,29 +107,33 @@ func nativeOIDCMounts(o Options) string {
 // variable, after the service's own values.
 func nativeOIDCExports(o Options) string {
 	var lines strings.Builder
-	for _, p := range nativeManagedOIDC(o) {
+	for _, p := range buildManagedOIDC(o) {
 		fmt.Fprintf(&lines, "export %s=%s\n", p.FileEnv, p.FileEnvPath())
 	}
 	return lines.String()
 }
 
-// nativeOIDCSecretArgs is buildctl's --secret flags for the preparer's
+// managedOIDCSecretArgs is buildctl's --secret flags for the
 // snapshot of the files.
-func nativeOIDCSecretArgs(o Options) []string {
-	files := nativeOIDCFiles(o)
+func managedOIDCSecretArgs(o Options) []string {
+	files := managedOIDCFiles(o)
 	args := make([]string, 0, 2*len(files))
 	for _, f := range files {
-		args = append(args, "--secret", "id="+nativeOIDCSecretID(f)+",src="+nativeOIDCDir+"/"+f)
+		id, dir := f, dockerOIDCDir
+		if o.Builder == BuilderNative {
+			id, dir = nativeOIDCSecretID(f), nativeOIDCDir
+		}
+		args = append(args, "--secret", "id="+id+",src="+dir+"/"+f)
 	}
 	return args
 }
 
-// nativeOIDCVolume is the build token Secret's volume, listing each file so
-// the preparer does not start before every token exists: the operator copies
+// buildOIDCVolume is the build token Secret's volume, listing each file so
+// the container does not start before every token exists: the operator copies
 // the tokens next to the Job only once bex-api has minted them for this
 // build. nil without providers.
-func nativeOIDCVolume(o Options) *corev1.Volume {
-	files := nativeOIDCFiles(o)
+func buildOIDCVolume(o Options) *corev1.Volume {
+	files := managedOIDCFiles(o)
 	if len(files) == 0 {
 		return nil
 	}
@@ -144,28 +141,27 @@ func nativeOIDCVolume(o Options) *corev1.Volume {
 	for _, f := range files {
 		items = append(items, corev1.KeyToPath{Key: f, Path: f})
 	}
-	return &corev1.Volume{
-		Name: managedOIDCVolume,
-		VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
-			SecretName: o.ManagedOIDCSecret, Items: items,
-		}},
-	}
+	volume := secretVolume(managedOIDCVolume, o.ManagedOIDCSecret)
+	volume.Secret.Items = items
+	return &volume
 }
 
-// withNativeOIDCPreparer has the preparer copy the files into the build's
-// scratch directory, the snapshot one build reads even if a refresh rewrites
-// the Secret mid-build. Without providers the preparer is unchanged.
-func withNativeOIDCPreparer(c *corev1.Container, o Options) {
-	files := nativeOIDCFiles(o)
-	if len(files) == 0 {
-		return
-	}
-	c.Env = append(c.Env, corev1.EnvVar{Name: "BEX_NATIVE_OIDC_FILES", Value: execution.KubernetesLiteral(strings.Join(files, "\n"))})
+func mountBuildOIDC(c *corev1.Container, files []string) {
+	c.Env = append(c.Env, corev1.EnvVar{Name: managedOIDCFilesEnv, Value: execution.KubernetesLiteral(strings.Join(files, "\n"))})
 	c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: managedOIDCVolume, MountPath: managedOIDCPrepareMount, ReadOnly: true})
-	c.Args[0] += `
-mkdir ` + nativeOIDCDir + `
+}
+
+// snapshotBuildOIDC fixes the file contents for one build attempt, even if the
+// Secret rotates while BuildKit is using them. Scratch stays outside the source.
+func snapshotBuildOIDC(dir string) string {
+	return `
+(
+umask 077
+mkdir -p ` + dir + `
 # Names are the platform's own, in the Secret-key charset.
-for name in $BEX_NATIVE_OIDC_FILES; do
-  cp "` + managedOIDCPrepareMount + `/$name" "` + nativeOIDCDir + `/$name"
-done`
+for name in $` + managedOIDCFilesEnv + `; do
+  cp "` + managedOIDCPrepareMount + `/$name" "` + dir + `/$name"
+done
+)
+`
 }

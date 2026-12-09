@@ -19,11 +19,9 @@ package build
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -65,8 +63,8 @@ func TestNativeBuildMountsManagedOIDCFilesForTheBuildCommandOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	df := nativeDockerfile(o)
-	want := " --mount=type=secret,id=bex-oidc-aws-token,target=/var/lib/render/oidc/aws-token,required=true" +
-		" --mount=type=secret,id=bex-oidc-gcp-token,target=/var/lib/render/oidc/gcp-token,required=true" +
+	want := " --mount=type=secret,id=bex-oidc-aws.jwt,target=/var/lib/render/oidc/aws.jwt,required=true" +
+		" --mount=type=secret,id=bex-oidc-gcp.jwt,target=/var/lib/render/oidc/gcp.jwt,required=true" +
 		" --mount=type=secret,id=bex-oidc-gcp-credentials.json,target=/var/lib/render/oidc/gcp-credentials.json,required=true" + nativeXDGCacheMount + " ["
 	if !strings.Contains(df, nativeEnvRunMount+want) {
 		t.Fatalf("authored RUN missing the token mounts %q:\n%s", want, df)
@@ -77,7 +75,7 @@ func TestNativeBuildMountsManagedOIDCFilesForTheBuildCommandOnly(t *testing.T) {
 	// The variables come after the decode loop, so the service's own value
 	// gives way, and inside the loader only, so the image keeps neither.
 	exports := "done < " + nativeEnvSecretPath + "\n" +
-		"export AWS_WEB_IDENTITY_TOKEN_FILE=/var/lib/render/oidc/aws-token\n" +
+		"export AWS_WEB_IDENTITY_TOKEN_FILE=/var/lib/render/oidc/aws.jwt\n" +
 		"export GOOGLE_APPLICATION_CREDENTIALS=/var/lib/render/oidc/gcp-credentials.json\n" + nativeEnvLoaderEOF + "\n"
 	if !strings.Contains(df, exports) {
 		t.Fatalf("env loader missing the file variables after the service's values:\n%s", df)
@@ -97,11 +95,11 @@ func TestNativeBuildMountsManagedOIDCFilesForTheBuildCommandOnly(t *testing.T) {
 	for _, item := range vol.Secret.Items {
 		keys = append(keys, item.Key+"="+item.Path)
 	}
-	if want := []string{"aws-token=aws-token", "gcp-token=gcp-token", "gcp-credentials.json=gcp-credentials.json"}; !slices.Equal(keys, want) {
+	if want := []string{"aws.jwt=aws.jwt", "gcp.jwt=gcp.jwt", "gcp-credentials.json=gcp-credentials.json"}; !slices.Equal(keys, want) {
 		t.Fatalf("token volume items = %v, want %v: the preparer waits for every file", keys, want)
 	}
 	buildkit := containerByName(spec.InitContainers, "buildkit")
-	for _, f := range []string{"aws-token", "gcp-token", "gcp-credentials.json"} {
+	for _, f := range []string{"aws.jwt", "gcp.jwt", "gcp-credentials.json"} {
 		if !containsPair(buildkit.Args, "--secret", "id=bex-oidc-"+f+",src=/native/oidc/"+f) {
 			t.Fatalf("buildctl args missing the %s secret: %v", f, buildkit.Args)
 		}
@@ -119,11 +117,34 @@ func TestNativeBuildMountsManagedOIDCFilesForTheBuildCommandOnly(t *testing.T) {
 	}
 }
 
-// Render: "Currently, OIDC auth is not available at build time for services
-// that build from a Dockerfile." A Dockerfile or buildpack build handed the
-// same decision gets no volume, no secret, no variable and no mount, and a
-// native build without one is the Job it was before.
-func TestOnlyNativeBuildsReadManagedOIDC(t *testing.T) {
+func TestDockerfileBuildExposesManagedOIDCThroughExplicitSecretMounts(t *testing.T) {
+	for _, builder := range []string{BuilderDockerfile, BuilderAuto} {
+		o := oidcBuildOptions()
+		o.Builder = builder
+		o.ManagedOIDC = appv1alpha1.ManagedOIDCProviders
+		spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
+		if vol := volumeNamed(spec, managedOIDCVolume); vol == nil || vol.Secret.SecretName != o.ManagedOIDCSecret || len(vol.Secret.Items) != 5 {
+			t.Fatalf("%s build: invalid credential volume", builder)
+		}
+		for _, c := range spec.InitContainers {
+			mounts := slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == managedOIDCVolume })
+			if mounts != (c.Name == "buildkit") {
+				t.Fatalf("%s: container %s mounts the credential Secret = %v", builder, c.Name, mounts)
+			}
+		}
+		kit := containerByName(spec.InitContainers, "buildkit")
+		for _, name := range []string{"aws.jwt", "gcp.jwt", "gcp-credentials.json", "anthropic.jwt", "openai.jwt"} {
+			if !containsPair(kit.Args, "--secret", "id="+name+",src="+dockerOIDCDir+"/"+name) {
+				t.Errorf("%s: missing BuildKit secret %s", builder, name)
+			}
+		}
+		if strings.Contains(mustJSON(t, kit), "AWS_WEB_IDENTITY_TOKEN_FILE") {
+			t.Errorf("%s: injected the SDK file variable", builder)
+		}
+	}
+}
+
+func TestBuildSourceAndBuildpackIgnoreManagedOIDC(t *testing.T) {
 	plain := nativeOptions()
 	plainJob := BuildJob(plain, plain.ImageRef())
 	withOIDC := oidcBuildOptions()
@@ -131,12 +152,13 @@ func TestOnlyNativeBuildsReadManagedOIDC(t *testing.T) {
 	if got := BuildJob(withOIDC, withOIDC.ImageRef()); !equalJSON(t, got, plainJob) {
 		t.Fatal("a native build without a decision changed its Job")
 	}
-	for _, builder := range []string{BuilderDockerfile, BuilderAuto} {
+	for _, builder := range []string{BuilderNative, BuilderDockerfile} {
 		o := oidcBuildOptions()
 		o.Builder = builder
+		o.BuildOnly = true
 		job := BuildJob(o, o.ImageRef())
 		blob := mustJSON(t, job)
-		for _, reject := range []string{managedOIDCVolume, "bld-web-oidc", "bex-oidc-", "/var/lib/render/oidc", "WEB_IDENTITY_TOKEN_FILE", "BEX_NATIVE_OIDC_FILES"} {
+		for _, reject := range []string{managedOIDCVolume, "bld-web-oidc", "bex-oidc-", "/var/lib/render/oidc", "WEB_IDENTITY_TOKEN_FILE", managedOIDCFilesEnv} {
 			if strings.Contains(blob, reject) {
 				t.Fatalf("%s build Job carries %q", builder, reject)
 			}
@@ -181,7 +203,7 @@ func TestNativePreparerSnapshotsTheManagedOIDCFiles(t *testing.T) {
 	dir := t.TempDir()
 	secret := filepath.Join(dir, "oidc-secret")
 	must(t, os.Mkdir(secret, 0o755))
-	want := map[string]string{"aws-token": "eyJ.aws.sig", "gcp-token": "eyJ.gcp.sig", "gcp-credentials.json": `{"type":"external_account"}`}
+	want := map[string]string{"aws.jwt": "eyJ.aws.sig", "gcp.jwt": "eyJ.gcp.sig", "gcp-credentials.json": `{"type":"external_account"}`}
 	for name, content := range want {
 		must(t, os.WriteFile(filepath.Join(secret, name), []byte(content), 0o644))
 	}
@@ -207,7 +229,7 @@ func TestNativePreparerSnapshotsTheManagedOIDCFiles(t *testing.T) {
 			t.Fatalf("%s snapshot = %q, %v; want %q", name, got, err, content)
 		}
 	}
-	must(t, os.Remove(filepath.Join(secret, "gcp-token")))
+	must(t, os.Remove(filepath.Join(secret, "gcp.jwt")))
 	if out, err := run(); err == nil {
 		t.Fatalf("a file missing from the Secret must fail the preparer: %s", out)
 	}
@@ -217,17 +239,16 @@ func TestNativePreparerSnapshotsTheManagedOIDCFiles(t *testing.T) {
 // runs the preparer and the exact Job buildctl arguments through the pinned
 // BuildKit image, then reads the exported image: the authored build command
 // reads each token at its runtime path, by its variable, and verifies its
-// bytes; a Dockerfile build of the same Options sees neither variable nor
-// file; and no blob of the image (config, manifest, any layer) carries a
-// token. Opt-in: needs a privileged Docker daemon and pulls the node
-// toolchain.
+// bytes. The Dockerfile reads the documented IDs through explicit mounts.
+// Neither build's image and log carry the token. Opt-in: needs a privileged
+// Docker daemon and pulls the node toolchain.
 func TestNativeManagedOIDCPinnedBuildKit(t *testing.T) {
 	if os.Getenv("BEX_BUILDKIT_INTEGRATION") == "" {
 		t.Skip("set BEX_BUILDKIT_INTEGRATION=1 to run against the pinned BuildKit image")
 	}
 	awsToken := "eyJhbGciOiJFUzI1NiJ9.bex-m480-aws-build-token-marker.c2ln"
 	gcpToken := "eyJhbGciOiJFUzI1NiJ9.bex-m480-gcp-build-token-marker.c2ln"
-	gcpConfig := `{"type":"external_account","credential_source":{"file":"/var/lib/render/oidc/gcp-token","format":{"type":"text"}}}`
+	gcpConfig := `{"type":"external_account","credential_source":{"file":"/var/lib/render/oidc/gcp.jwt","format":{"type":"text"}}}`
 	sum := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 
 	dir := t.TempDir()
@@ -235,7 +256,7 @@ func TestNativeManagedOIDCPinnedBuildKit(t *testing.T) {
 		must(t, os.Mkdir(filepath.Join(dir, sub), 0o755))
 	}
 	must(t, os.WriteFile(filepath.Join(dir, "src", "README"), []byte("fixture\n"), 0o644))
-	for name, content := range map[string]string{"aws-token": awsToken, "gcp-token": gcpToken, "gcp-credentials.json": gcpConfig} {
+	for name, content := range map[string]string{"aws.jwt": awsToken, "gcp.jwt": gcpToken, "gcp-credentials.json": gcpConfig} {
 		must(t, os.WriteFile(filepath.Join(dir, "oidc-secret", name), []byte(content), 0o644))
 	}
 	// The service set the platform's variable itself: Render says not to,
@@ -248,10 +269,10 @@ func TestNativeManagedOIDCPinnedBuildKit(t *testing.T) {
 	o.BuildEnv = nil
 	o.StartCommand = "cat oidc-verified.txt"
 	o.BuildCommand = strings.Join([]string{
-		`test "$AWS_WEB_IDENTITY_TOKEN_FILE" = /var/lib/render/oidc/aws-token`,
+		`test "$AWS_WEB_IDENTITY_TOKEN_FILE" = /var/lib/render/oidc/aws.jwt`,
 		`test "$GOOGLE_APPLICATION_CREDENTIALS" = /var/lib/render/oidc/gcp-credentials.json`,
 		`printf '%s  %s\n' ` + sum(awsToken) + ` "$AWS_WEB_IDENTITY_TOKEN_FILE" | sha256sum -c`,
-		`printf '%s  %s\n' ` + sum(gcpToken) + ` /var/lib/render/oidc/gcp-token | sha256sum -c`,
+		`printf '%s  %s\n' ` + sum(gcpToken) + ` /var/lib/render/oidc/gcp.jwt | sha256sum -c`,
 		`printf '%s  %s\n' ` + sum(gcpConfig) + ` "$GOOGLE_APPLICATION_CREDENTIALS" | sha256sum -c`,
 		`test ! -w "$AWS_WEB_IDENTITY_TOKEN_FILE" || [ "$(id -u)" = 0 ]`,
 		`echo "verified for $AWS_ROLE_ARN" > oidc-verified.txt`,
@@ -285,10 +306,8 @@ func TestNativeManagedOIDCPinnedBuildKit(t *testing.T) {
 			t.Fatalf("a token mount was committed into the RUN layer: %s", name)
 		}
 	}
-	for _, marker := range []string{awsToken, gcpToken, "bex-m480-"} {
-		if blob := ociBlobContaining(t, filepath.Join(dir, "out", "image.tar"), marker); blob != "" {
-			t.Fatalf("image blob %s carries %q", blob, marker)
-		}
+	if blob := ociBlobContaining(t, filepath.Join(dir, "out", "image.tar"), awsToken, gcpToken, "bex-m480-"); blob != "" {
+		t.Fatalf("native image blob %s carries credential material", blob)
 	}
 	// The variables are the build's alone: the image's environment, which
 	// every container started from it inherits, names no token file.
@@ -302,29 +321,65 @@ func TestNativeManagedOIDCPinnedBuildKit(t *testing.T) {
 		}
 	}
 
-	// The same Options as a Dockerfile build: BuildKit runs a RUN that would
-	// see the variable or the file, and both are absent.
+	// The Dockerfile gets its own scratch, separate from the source context.
 	docker := o
 	docker.Builder = BuilderDockerfile
 	docker.RuntimeEnvSecret = ""
+	docker.ManagedOIDC = appv1alpha1.ManagedOIDCProviders
 	ddir := t.TempDir()
-	for _, sub := range []string{"src", "native", "out"} {
-		must(t, os.Mkdir(filepath.Join(ddir, sub), 0o755))
+	for _, sub := range []string{"src", "native", "out", "inputs/oidc"} {
+		must(t, os.MkdirAll(filepath.Join(ddir, sub), 0o755))
 	}
-	must(t, os.WriteFile(filepath.Join(ddir, "src", "Dockerfile"), []byte("FROM "+nativeToolchains["node"].defaultImage()+"\n"+
-		`RUN test -z "${AWS_WEB_IDENTITY_TOKEN_FILE:-}${GOOGLE_APPLICATION_CREDENTIALS:-}" && test ! -e /var/lib/render/oidc && echo none > /oidc-none`+"\n"), 0o644))
+	files := map[string]string{
+		"aws.jwt": awsToken, "gcp.jwt": gcpToken, "gcp-credentials.json": gcpConfig,
+		"anthropic.jwt": "bex-m881-anthropic-test-marker", "openai.jwt": "bex-m881-openai-test-marker",
+	}
+	var checks []string
+	for _, name := range []string{"aws.jwt", "gcp.jwt", "gcp-credentials.json", "anthropic.jwt", "openai.jwt"} {
+		must(t, os.WriteFile(filepath.Join(dir, "oidc-secret", name), []byte(files[name]), 0o600))
+		checks = append(checks, `printf '%s  %s\n' `+sum(files[name])+` /var/lib/render/oidc/`+name+` | sha256sum -c`)
+	}
+	snapshot := strings.NewReplacer(managedOIDCPrepareMount, filepath.Join(dir, "oidc-secret"),
+		dockerOIDCDir, filepath.Join(ddir, "inputs", "oidc")).Replace(snapshotBuildOIDC(dockerOIDCDir))
+	copyFiles := exec.Command("sh", "-eu", "-c", snapshot)
+	copyFiles.Env = append(os.Environ(), managedOIDCFilesEnv+"="+strings.Join(managedOIDCFiles(docker), "\n"))
+	if out, err := copyFiles.CombinedOutput(); err != nil {
+		t.Fatalf("snapshot Dockerfile build credentials: %v: %s", err, out)
+	}
+	dockerfile := "FROM " + nativeToolchains["node"].defaultImage() + "\n" +
+		`COPY . /fixture` + "\n" +
+		`RUN test -z "${AWS_WEB_IDENTITY_TOKEN_FILE:-}${GOOGLE_APPLICATION_CREDENTIALS:-}${ANTHROPIC_IDENTITY_TOKEN_FILE:-}${OPENAI_IDENTITY_TOKEN_FILE:-}" && test ! -e /var/lib/render/oidc && test "$(ls -A /fixture)" = Dockerfile` + "\n" +
+		`RUN --mount=type=secret,id=aws.jwt,dst=/var/lib/render/oidc/aws.jwt,required=true ` +
+		`--mount=type=secret,id=gcp.jwt,dst=/var/lib/render/oidc/gcp.jwt,required=true ` +
+		`--mount=type=secret,id=gcp-credentials.json,dst=/var/lib/render/oidc/gcp-credentials.json,required=true ` +
+		`--mount=type=secret,id=anthropic.jwt,dst=/var/lib/render/oidc/anthropic.jwt,required=true ` +
+		`--mount=type=secret,id=openai.jwt,dst=/var/lib/render/oidc/openai.jwt,required=true ` +
+		strings.Join(checks, " && ") + ` && echo verified > /oidc-verified` + "\n"
+	must(t, os.WriteFile(filepath.Join(ddir, "src", "Dockerfile"), []byte(dockerfile), 0o644))
 	dlog := runJobBuildctl(t, docker, filepath.Join(ddir, "src"), filepath.Join(ddir, "native"), filepath.Join(ddir, "out"),
-		"-v", filepath.Join(ddir, "src")+":"+sourceMount+":ro") // the Job reads its Dockerfile from the checkout
+		"-v", filepath.Join(ddir, "src")+":"+sourceMount+":ro",
+		"-v", filepath.Join(ddir, "inputs")+":"+dockerBuildInputsMount+":ro")
 
-	if _, layer := lastOCILayer(t, filepath.Join(ddir, "out", "image.tar")); string(layer["oidc-none"]) != "none\n" {
-		t.Fatalf("the Dockerfile build saw a token or its variable:\n%s", dlog)
+	archive := filepath.Join(ddir, "out", "image.tar")
+	if _, layer := lastOCILayer(t, archive); string(layer["oidc-verified"]) != "verified\n" {
+		t.Fatal("the Dockerfile build did not verify its required secret mounts")
+	}
+	var markers []string
+	for name, marker := range files {
+		if bytes.Contains(dlog, []byte(marker)) {
+			t.Errorf("Docker build log contains the payload for %s", name)
+		}
+		markers = append(markers, marker)
+	}
+	if blob := ociBlobContaining(t, archive, markers...); blob != "" {
+		t.Fatalf("Docker image blob %s carries credential material", blob)
 	}
 }
 
 // ociBlobContaining is the first blob of the OCI archive (its config, a
-// manifest, or any layer, decompressed) whose bytes contain marker; "" when
+// manifest, or any layer, decompressed) whose bytes contain a marker; "" when
 // none does.
-func ociBlobContaining(t *testing.T, archive, marker string) string {
+func ociBlobContaining(t *testing.T, archive string, markers ...string) string {
 	t.Helper()
 	f, err := os.Open(archive)
 	if err != nil {
@@ -347,12 +402,15 @@ func ociBlobContaining(t *testing.T, archive, marker string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if bytes.Contains(raw, []byte(marker)) {
-			return hdr.Name
+		body := openOCIBlob(t, raw)
+		plain, err := io.ReadAll(body)
+		_ = body.Close()
+		if err != nil {
+			t.Fatal(err)
 		}
-		if gz, err := gzip.NewReader(bytes.NewReader(raw)); err == nil {
-			if plain, err := io.ReadAll(gz); err == nil && bytes.Contains(plain, []byte(marker)) {
-				return fmt.Sprintf("%s (decompressed)", hdr.Name)
+		for _, marker := range markers {
+			if bytes.Contains(plain, []byte(marker)) {
+				return hdr.Name
 			}
 		}
 	}
