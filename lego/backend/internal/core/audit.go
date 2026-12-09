@@ -1761,6 +1761,7 @@ var readVerbs = map[string]bool{
 	"github.GetClaimSelection":           true,
 	"github.ListRepos":                   true,
 	"github.ListBranches":                true,
+	"github.BranchesNamed":               true,
 	"github.ProbeRepoTree":               true,
 	"github.DetectRepoRuntime":           true,
 	"apps.NameAvailable":                 true,

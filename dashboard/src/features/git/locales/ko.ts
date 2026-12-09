@@ -206,6 +206,17 @@ const koGit: Record<string, TranslationEntry> = {
     description:
       "Accessible label for a specific account's disconnect button in the credentials menu",
   },
+  "git.branchNotFound": {
+    message:
+      "이 저장소에서 브랜치를 찾을 수 없습니다. 다른 브랜치를 선택하세요.",
+    description:
+      "Under a Branch field when the repository has no branch of that name, Render's sentence (w2/m863)",
+  },
+  "git.branchLookupFailed": {
+    message: "해당 브랜치를 확인할 수 없습니다. 다시 시도하세요.",
+    description:
+      "Under a Branch field when the branch could not be looked up, Render's sentence (w2/m863)",
+  },
 };
 
 export default koGit;

@@ -32,6 +32,32 @@ query RepoBranches($repo: String!, $ownerId: String) {
   repoBranches(repo: $repo, ownerId: $ownerId)
 }
 
+# Which of $names are branches of the repository, in its own spelling — Render's
+# gitRepoBranchesNamed (w2/m863): a typed branch and its lower-case, upper-case
+# and capitalized spellings, asked before a form saves it. Null when bex cannot
+# read the repository's branches, so the form keeps the typed name.
+query GitRepoBranchesNamed(
+  $repo: String!
+  $names: [String!]!
+  $ownerId: String
+) {
+  repoBranchesNamed(repo: $repo, names: $names, ownerId: $ownerId)
+}
+
+# Render's gitRepoRefBranches (w2/m863): which prefixes of a pasted
+# `…/tree/<ref>` link's ref are branches, so the form takes the longest.
+query GitRepoRefBranches(
+  $repo: String!
+  $refBranchNames: [String!]!
+  $ownerId: String
+) {
+  refBranches: repoBranchesNamed(
+    repo: $repo
+    names: $refBranchNames
+    ownerId: $ownerId
+  )
+}
+
 # Best-effort runtime inference for the connected-repo create wizard. Nullable
 # fields mean the directory could not be read or carried no unambiguous signal;
 # the UI then keeps its manual selection without surfacing an error.

@@ -58,6 +58,7 @@ import {
 } from "@/features/services/hooks/use-build-sources";
 import { useLinkBuildSource } from "@/features/services/hooks/use-link-build-source";
 import { useRepoBranches } from "@/features/services/hooks/use-repo-branches";
+import { useBranchCheck } from "@/features/git/hooks/use-branch-check";
 import type { RepoView } from "@/features/services/hooks/use-repos";
 import { useSetImage } from "@/features/services/hooks/use-set-image";
 import { useImageCheck } from "@/features/services/hooks/use-image-check";
@@ -407,6 +408,20 @@ function SourceEditDialog({
       ? githubRepo !== ""
       : isValidGitUrl(gitUrl) && !parseGitHubPage(gitUrl)?.file;
 
+  // Render looks a branch up before Update Source saves it (w2/m863): one
+  // that changes here, unless it is the picked repository's default.
+  const savedBranch = branch.trim() || "main";
+  const branchTarget =
+    gitTab &&
+    repoValid &&
+    (!repo ||
+      sourceRepo.trim() !== repo.trim() ||
+      savedBranch !== (currentBranch?.trim() || "main")) &&
+    savedBranch !== selectedRepo?.defaultBranch
+      ? { repo: sourceRepo.trim(), branch: savedBranch }
+      : null;
+  const branchCheck = useBranchCheck(branchTarget);
+
   const publishPathErrorKey = staticSite
     ? publishPath.trim() === ""
       ? publishTouched
@@ -431,7 +446,10 @@ function SourceEditDialog({
         (!needsStart || startCommand.trim() !== "")
       : tab === "image"
         ? isValidDockerImageRef(image) && imageCheck.status === "deployable"
-        : repoValid && publishPathValid && nativeCommandsValid;
+        : repoValid &&
+          publishPathValid &&
+          nativeCommandsValid &&
+          !branchCheck.held;
 
   // An image-backed service's repo arrives as "" (bex-api), not null, so
   // source kind is repo presence — as the tab and the card already decide it
@@ -462,7 +480,7 @@ function SourceEditDialog({
                   commandText(startCommand) !==
                     commandText(currentStartCommand ?? ""))));
 
-  const busy = repoBusy || imageBusy || linkBusy;
+  const busy = repoBusy || imageBusy || linkBusy || branchCheck.checking;
   const inlineError =
     !showError || tab === "image"
       ? null
@@ -534,6 +552,7 @@ function SourceEditDialog({
     setImageValue(imagePath ?? "");
     setCredentialId(registryCredentialId ?? "");
     setShowError(false);
+    branchCheck.reset();
   }
 
   function changeOpen(next: boolean) {
@@ -646,6 +665,14 @@ function SourceEditDialog({
 
   async function save() {
     setShowError(false);
+    let branchToSave = savedBranch;
+    if (branchTarget) {
+      const checked = await branchCheck.check(branches);
+      if (checked === null) return;
+      // The repository's own spelling is the one saved, as on Render.
+      branchToSave = checked;
+      if (checked !== branchTarget.branch) setBranch(checked);
+    }
     const result =
       tab === "build-source"
         ? await linkBuildSource(
@@ -663,7 +690,7 @@ function SourceEditDialog({
             )
           : await setRepo(serviceId, {
               repo: sourceRepo.trim(),
-              branch: branch.trim() || "main",
+              branch: branchToSave,
               deploy: true,
               ...(staticSite
                 ? {
@@ -769,7 +796,9 @@ function SourceEditDialog({
             onGitUrlChange={setGitUrl}
             // The page names its branch; a branch the user changed is kept.
             onGitHubPage={(page) => {
-              if (branch === (currentBranch || "main")) setBranch(page.branch);
+              if (page.branch && branch === (currentBranch || "main")) {
+                setBranch(page.branch);
+              }
             }}
             image={
               staticSite
@@ -822,15 +851,21 @@ function SourceEditDialog({
                 ariaLabel={t("services.buildDeployBranchLabel")}
                 className={cn(CREATE_INPUT_CLASS, "font-mono")}
               />
-              <p className="text-xs text-muted-foreground">
-                {t(
-                  repoValid
-                    ? "services.sourceBranchHint"
-                    : tab === "git"
-                      ? "services.sourceBranchLockedUrl"
-                      : "services.sourceBranchLocked",
-                )}
-              </p>
+              {branchCheck.error ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {branchCheck.error}
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {t(
+                    repoValid
+                      ? "services.sourceBranchHint"
+                      : tab === "git"
+                        ? "services.sourceBranchLockedUrl"
+                        : "services.sourceBranchLocked",
+                  )}
+                </p>
+              )}
             </div>
           )}
           {gitTab && staticSite && (

@@ -49,6 +49,16 @@ const toastSuccess = vi.hoisted(() => vi.fn());
 const toastWarning = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
 const envGroupUnlinkMock = vi.hoisted(() => vi.fn(async () => true));
+// Render's branch lookup before Settings saves a branch (w2/m863): a
+// repository bex cannot read unless a test answers otherwise.
+const checkBranchMock = vi.hoisted(() =>
+  vi.fn(
+    async (
+      _repo: string,
+      _branch: string,
+    ): Promise<{ status: string; name?: string }> => ({ status: "unchecked" }),
+  ),
+);
 // The workspace's groups still loading (w1/210).
 const envGroupsLoading = vi.hoisted(() => ({ on: false }));
 // realGroupMutations runs the real link hook over the GraphQL answer below,
@@ -320,6 +330,12 @@ vi.mock("@/features/build-sources/hooks/use-update-build-source", () => ({
     busy: updateState.busy,
     nameTaken: updateState.nameTaken,
     clearNameTaken: updateState.clearNameTaken,
+  }),
+}));
+vi.mock("@/features/git/hooks/use-branch-lookup", () => ({
+  useBranchLookup: () => ({
+    checkBranch: checkBranchMock,
+    refBranch: async () => null,
   }),
 }));
 vi.mock("@/features/build-sources/hooks/use-delete-build-source", () => ({
@@ -972,6 +988,59 @@ describe("BuildSourceSettingsTab (w2/m614/t006)", () => {
     expect(
       screen.getByRole("button", { name: "Delete Build Source" }),
     ).toBeDisabled();
+  });
+
+  // w2/m863: Render looks a branch up before it saves one, refuses one the
+  // repository lacks, and saves the repository's spelling.
+  it("refuses a branch the repository lacks, then saves the repository's spelling", async () => {
+    updateMock.mockResolvedValue({ ...GIT_SOURCE });
+    checkBranchMock
+      .mockResolvedValueOnce({ status: "missing" })
+      .mockResolvedValueOnce({ status: "found", name: "release" });
+    const user = userEvent.setup();
+    renderTab(<BuildSourceSettingsTab />);
+
+    const branch = await screen.findByLabelText("Branch");
+    await user.clear(branch);
+    await user.type(branch, "nope");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(
+      await screen.findByText(
+        "Branch not found in this repository. Choose another branch.",
+      ),
+    ).toHaveAttribute("id", "bds-settings-branch-error");
+    expect(branch).toHaveAttribute("aria-invalid", "true");
+    expect(checkBranchMock).toHaveBeenCalledWith(
+      "https://github.com/acme/shared-api",
+      "nope",
+      undefined,
+    );
+    expect(updateMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+
+    await user.clear(branch);
+    await user.type(branch, "Release");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(updateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          git: expect.objectContaining({ branch: "release" }),
+        }),
+      ),
+    );
+  });
+
+  it("looks up no branch a save leaves as it was", async () => {
+    updateMock.mockResolvedValue({ ...GIT_SOURCE, name: "renamed-api" });
+    const user = userEvent.setup();
+    renderTab(<BuildSourceSettingsTab />);
+    const nameInput = await screen.findByLabelText("Name");
+    await user.clear(nameInput);
+    await user.type(nameInput, "renamed-api");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
+    expect(checkBranchMock).not.toHaveBeenCalled();
   });
 
   it("requires sudo phrase confirmation and deletes cleanly once unlinked", async () => {

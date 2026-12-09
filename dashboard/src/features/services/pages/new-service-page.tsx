@@ -89,6 +89,8 @@ import {
 import { FreePlanNote } from "@/common/components/free-plan-note";
 import { useImageCheck } from "@/features/services/hooks/use-image-check";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
+import { useBranchCheck } from "@/features/git/hooks/use-branch-check";
+import { branchToCheck } from "@/features/git/lib/branch-lookup";
 
 /**
  * Render's service create page (render.com/web/new and its siblings, live
@@ -148,7 +150,10 @@ export function NewServicePage({
     environmentId: form.environmentId,
     onPlaced: set,
   });
-  const busy = creating || firstProject.busy;
+  // Render looks a typed branch up before it creates (w2/m863).
+  const branchTarget = branchToCheck(form);
+  const branchCheck = useBranchCheck(branchTarget);
+  const busy = creating || firstProject.busy || branchCheck.checking;
 
   // The breadcrumb's type switcher moves between the five create paths, which
   // share one layout route: the page stays mounted and the draft survives the
@@ -195,6 +200,7 @@ export function NewServicePage({
   const canSubmit =
     name.nameValid &&
     !showNameTaken &&
+    !branchCheck.held &&
     !busy &&
     !imageHeld &&
     isSubmittable(form);
@@ -236,52 +242,65 @@ export function NewServicePage({
         ? { reason: t("common.createBlockedName"), fieldId: "svc-name" }
         : showNameTaken
           ? { reason: t("common.createBlockedNameTaken"), fieldId: "svc-name" }
-          : nativeCommandsMissing(form, shape)
-            ? {
-                reason: t("services.createBlockedCommands"),
-                fieldId: shape.isNativeBuildSource
-                  ? shape.isCronType
-                    ? "svc-command"
-                    : "svc-build-source-start-command"
-                  : form.buildCommand.trim() === ""
-                    ? "svc-build-command"
-                    : shape.isCronType
-                      ? "svc-command"
-                      : "svc-start-command",
-              }
-            : shape.isCronType &&
-                (form.schedule.trim() === "" || scheduleProblem !== null)
+          : branchCheck.error && branchCheck.held
+            ? { reason: branchCheck.error, fieldId: "svc-branch" }
+            : nativeCommandsMissing(form, shape)
               ? {
-                  reason: t("services.createBlockedSchedule"),
-                  fieldId: "svc-schedule",
+                  reason: t("services.createBlockedCommands"),
+                  fieldId: shape.isNativeBuildSource
+                    ? shape.isCronType
+                      ? "svc-command"
+                      : "svc-build-source-start-command"
+                    : form.buildCommand.trim() === ""
+                      ? "svc-build-command"
+                      : shape.isCronType
+                        ? "svc-command"
+                        : "svc-start-command",
                 }
-              : shape.isStaticType && publishPathMissing
+              : shape.isCronType &&
+                  (form.schedule.trim() === "" || scheduleProblem !== null)
                 ? {
-                    reason: t("services.createBlockedPublishPath"),
-                    fieldId: "svc-publish-path",
+                    reason: t("services.createBlockedSchedule"),
+                    fieldId: "svc-schedule",
                   }
-                : portError
+                : shape.isStaticType && publishPathMissing
                   ? {
-                      reason: t("services.createBlockedPort"),
-                      fieldId: "svc-port",
+                      reason: t("services.createBlockedPublishPath"),
+                      fieldId: "svc-publish-path",
                     }
-                  : fieldErrors.diskMountPath || fieldErrors.diskSize
+                  : portError
                     ? {
-                        reason: t("services.createBlockedDisk"),
-                        fieldId: fieldErrors.diskMountPath
-                          ? "svc-disk-mount-path"
-                          : "svc-disk-size",
+                        reason: t("services.createBlockedPort"),
+                        fieldId: "svc-port",
                       }
-                    : // Waiting on the catalog is no fault of the user's.
-                      shape.showPlan && form.plan === "" && catalog.loading
-                      ? { reason: t("common.createBlockedLoadingPlans") }
-                      : { reason: t("common.createBlockedFields") };
+                    : fieldErrors.diskMountPath || fieldErrors.diskSize
+                      ? {
+                          reason: t("services.createBlockedDisk"),
+                          fieldId: fieldErrors.diskMountPath
+                            ? "svc-disk-mount-path"
+                            : "svc-disk-size",
+                        }
+                      : // Waiting on the catalog is no fault of the user's.
+                        shape.showPlan && form.plan === "" && catalog.loading
+                        ? { reason: t("common.createBlockedLoadingPlans") }
+                        : { reason: t("common.createBlockedFields") };
 
   async function handleSubmit() {
     if (!canSubmit || !envKeys.admits()) return;
+    let branch = form.branch;
+    if (branchTarget) {
+      const checked = await branchCheck.check();
+      if (checked === null) return;
+      // The repository's own spelling is the one saved, as on Render.
+      if (checked !== branchTarget.branch) {
+        branch = checked;
+        set({ branch });
+      }
+    }
     const input = (environmentId?: string) =>
       buildCreateServiceInput({
         ...form,
+        branch,
         environmentId: environmentId ?? null,
       });
     const result = await firstProject.create(
@@ -523,6 +542,7 @@ export function NewServicePage({
                       t("services.createFieldBranchPlaceholder")
                     }
                     description={t("services.createFieldBranchDescription")}
+                    error={branchCheck.error ?? undefined}
                   />
                   <CreateTextField
                     id="svc-rootdir"

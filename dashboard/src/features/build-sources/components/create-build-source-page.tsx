@@ -64,6 +64,8 @@ import {
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { CreateBuildSourceRouteSkeleton } from "@/features/build-sources/components/build-source-skeletons";
 import { useCreateBuildSource } from "@/features/build-sources/hooks/use-create-build-source";
+import { useBranchCheck } from "@/features/git/hooks/use-branch-check";
+import { branchToCheck } from "@/features/git/lib/branch-lookup";
 import {
   BUILD_SOURCE_REGIONS,
   buildCreateBuildSourceParams,
@@ -144,10 +146,15 @@ export function CreateBuildSourcePage({
   const fieldErrors = getCreateBuildSourceFieldErrors(form);
   const showNameInvalid = isInvalidLabel(form.name);
   const showNameTaken = isValidLabel(form.name) && nameTaken;
+  // Render looks a typed branch up before it creates (w2/m863).
+  const branchTarget = branchToCheck(form);
+  const branchCheck = useBranchCheck(branchTarget);
   const submittable =
     canCreate &&
     !busy &&
+    !branchCheck.checking &&
     !showNameTaken &&
+    !branchCheck.held &&
     isCreateBuildSourceSubmittable(form);
 
   const envKeys = useBlankEnvRowCheck("bds-env", form.envVars);
@@ -225,13 +232,27 @@ export function CreateBuildSourcePage({
       ? { reason: t("common.createBlockedName"), fieldId: "bds-name" }
       : showNameTaken
         ? { reason: t("common.createBlockedNameTaken"), fieldId: "bds-name" }
-        : { reason: t("common.createBlockedFields") };
+        : branchCheck.error && branchCheck.held
+          ? { reason: branchCheck.error, fieldId: "bds-branch" }
+          : { reason: t("common.createBlockedFields") };
 
   async function handleSubmit() {
     if (!submittable || currentWorkspaceId == null || !envKeys.admits()) {
       return;
     }
-    const created = await create(buildCreateBuildSourceParams(form));
+    let branch = form.branch;
+    if (branchTarget) {
+      const checked = await branchCheck.check();
+      if (checked === null) return;
+      // The repository's own spelling is the one saved, as on Render.
+      if (checked !== branchTarget.branch) {
+        branch = checked;
+        patch({ branch });
+      }
+    }
+    const created = await create(
+      buildCreateBuildSourceParams({ ...form, branch }),
+    );
     if (!created) return;
     void navigate({
       to: "/build-sources/$buildSourceId",
@@ -293,7 +314,7 @@ export function CreateBuildSourcePage({
             submitLabel={t("buildSources.createSubmit")}
             onSubmit={() => void handleSubmit()}
             canSubmit={submittable}
-            busy={busy}
+            busy={busy || branchCheck.checking}
             cancelLabel={t("common.cancel")}
             onCancel={() => void navigate({ to: "/build-sources" })}
             blocked={blocked}
@@ -503,6 +524,7 @@ export function CreateBuildSourcePage({
                   t("services.createFieldBranchPlaceholder")
                 }
                 description={t("buildSources.fieldBranchDescription")}
+                error={branchCheck.error ?? undefined}
               />
 
               <CreateField

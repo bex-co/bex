@@ -69,6 +69,17 @@ const branchesState: { branches: string[]; loading: boolean } = {
   branches: [],
   loading: false,
 };
+// Render's read of a deploy link's /tree/<ref> (w2/m863): no start of the
+// ref is a branch unless a test answers otherwise.
+const refBranch = vi.hoisted(() =>
+  vi.fn(async (_repo: string, _ref: string): Promise<string | null> => null),
+);
+vi.mock("@/features/git/hooks/use-branch-lookup", () => ({
+  useBranchLookup: () => ({
+    checkBranch: async () => ({ status: "unchecked" }),
+    refBranch,
+  }),
+}));
 vi.mock("@/features/services/hooks/use-repo-branches", () => ({
   useRepoBranches: () => branchesState,
 }));
@@ -250,6 +261,7 @@ beforeEach(() => {
   previewState.loading = false;
   previewState.error = undefined;
   create.mockClear();
+  refBranch.mockClear();
   realPreview.on = false;
   previewQuery.mockReset();
   previewQuery.mockReturnValue({
@@ -1733,6 +1745,34 @@ describe("deploy link prefill", () => {
     expect(
       await screen.findByRole("combobox", { name: /branch/i }),
     ).toHaveValue("main");
+  });
+
+  // w2/m863: as on Render, a /tree/<ref> link deploys the longest start of
+  // <ref> that is a branch, and the whole ref when none is.
+  it("deploys the longest start of a /tree/ link's ref that is a branch", async () => {
+    refBranch.mockResolvedValueOnce("feature/x");
+    renderPage(
+      "/blueprints/new?repo=https://github.com/acme/hello-go/tree/feature/x/infra",
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: /branch/i })).toHaveValue(
+        "feature/x",
+      ),
+    );
+    expect(refBranch).toHaveBeenCalledWith(
+      "https://github.com/acme/hello-go",
+      "feature/x/infra",
+    );
+  });
+
+  it("keeps a /tree/ link's whole ref when no start of it is a branch", async () => {
+    renderPage(
+      "/blueprints/new?repo=https://github.com/acme/hello-go/tree/feature/x",
+    );
+    await waitFor(() => expect(refBranch).toHaveBeenCalled());
+    expect(screen.getByRole("combobox", { name: /branch/i })).toHaveValue(
+      "feature/x",
+    );
   });
 
   it("ignores a repo that is not a clone URL", async () => {

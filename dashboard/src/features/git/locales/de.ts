@@ -211,6 +211,17 @@ const deGit: Record<string, TranslationEntry> = {
     description:
       "Accessible label for a specific account's disconnect button in the credentials menu",
   },
+  "git.branchNotFound": {
+    message:
+      "Branch in diesem Repository nicht gefunden. Wähle einen anderen Branch.",
+    description:
+      "Under a Branch field when the repository has no branch of that name, Render's sentence (w2/m863)",
+  },
+  "git.branchLookupFailed": {
+    message: "Der Branch konnte nicht geprüft werden. Versuche es erneut.",
+    description:
+      "Under a Branch field when the branch could not be looked up, Render's sentence (w2/m863)",
+  },
 };
 
 export default deGit;

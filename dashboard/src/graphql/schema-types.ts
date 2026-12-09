@@ -5430,6 +5430,7 @@ export type Query = {
   registryCredential: Maybe<RegistryCredential>;
   registryCredentials: Maybe<Array<Maybe<RegistryCredential>>>;
   repoBranches: Maybe<Array<Maybe<Scalars['String']['output']>>>;
+  repoBranchesNamed: Maybe<Array<Scalars['String']['output']>>;
   repoRuntimeDetection: Maybe<RepoRuntimeDetection>;
   repos: Maybe<Array<Maybe<Repo>>>;
   rollbackComparison: Maybe<RollbackComparison>;
@@ -6287,6 +6288,13 @@ export type QueryRegistryCredentialsArgs = {
 
 
 export type QueryRepoBranchesArgs = {
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+  repo: Scalars['String']['input'];
+};
+
+
+export type QueryRepoBranchesNamedArgs = {
+  names: Array<Scalars['String']['input']>;
   ownerId?: InputMaybe<Scalars['String']['input']>;
   repo: Scalars['String']['input'];
 };

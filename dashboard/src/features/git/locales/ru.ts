@@ -219,6 +219,16 @@ const ruGit: Record<string, TranslationEntry> = {
     description:
       "Accessible label for a specific account's disconnect button in the credentials menu",
   },
+  "git.branchNotFound": {
+    message: "Ветка не найдена в этом репозитории. Выберите другую ветку.",
+    description:
+      "Under a Branch field when the repository has no branch of that name, Render's sentence (w2/m863)",
+  },
+  "git.branchLookupFailed": {
+    message: "Не удалось проверить эту ветку. Попробуйте ещё раз.",
+    description:
+      "Under a Branch field when the branch could not be looked up, Render's sentence (w2/m863)",
+  },
 };
 
 export default ruGit;

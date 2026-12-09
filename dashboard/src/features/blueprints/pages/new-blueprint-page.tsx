@@ -29,6 +29,7 @@ import { parseDeployRepo } from "@/features/blueprints/lib/deploy-link";
 import { blueprintRepoHost } from "@/features/blueprints/lib/repo-host";
 import type { RepoView } from "@/features/services/hooks/use-repos";
 import { useRepoBranches } from "@/features/services/hooks/use-repo-branches";
+import { useBranchLookup } from "@/features/git/hooks/use-branch-lookup";
 import {
   ServiceSourcePicker,
   type SourceTab,
@@ -85,6 +86,24 @@ export function NewBlueprintPage() {
   const [branch, setBranch] = useState(
     linked ? (linked.branch ?? linkSearch.branch ?? "") : "",
   );
+  // A link's /tree/<ref> deploys the longest start of <ref> that is a branch,
+  // as Render's New Blueprint reads it (w2/m863); the whole ref when none is
+  // or the repository cannot be read. A Branch already edited is kept.
+  const { refBranch } = useBranchLookup();
+  const linkedRepo = linked?.repo;
+  const linkedBranch = linked?.branch;
+  useEffect(() => {
+    if (!linkedRepo || !linkedBranch?.includes("/")) return;
+    let live = true;
+    void refBranch(linkedRepo, linkedBranch).then((found) => {
+      if (live && found) {
+        setBranch((current) => (current === linkedBranch ? found : current));
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [linkedRepo, linkedBranch, refBranch]);
   // A Public Git Branch left behind by a tab switch, bound to its URL: the same
   // URL restores it, any other starts blank (w4/331, as w4/240 for services).
   const [gitBranchDraft, setGitBranchDraft] = useState<{

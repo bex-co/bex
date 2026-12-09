@@ -211,6 +211,16 @@ const enGit: Record<string, TranslationEntry> = {
     description:
       "Accessible label for a specific account's disconnect button in the credentials menu",
   },
+  "git.branchNotFound": {
+    message: "Branch not found in this repository. Choose another branch.",
+    description:
+      "Under a Branch field when the repository has no branch of that name, Render's sentence (w2/m863)",
+  },
+  "git.branchLookupFailed": {
+    message: "Couldn't check that branch. Try again.",
+    description:
+      "Under a Branch field when the branch could not be looked up, Render's sentence (w2/m863)",
+  },
 };
 
 export default enGit;

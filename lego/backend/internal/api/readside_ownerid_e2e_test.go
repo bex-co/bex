@@ -320,6 +320,12 @@ func (f *fakeGitHubAPIClient) AdvertisedCommit(context.Context, string, string, 
 func (f *fakeGitHubAPIClient) GetRepoCommitSHA(context.Context, string, string, string, string) (string, error) {
 	return "", nil
 }
+func (f *fakeGitHubAPIClient) AdvertisedBranches(context.Context, string, string, string) ([]string, error) {
+	return nil, nil
+}
+func (f *fakeGitHubAPIClient) GetBranch(context.Context, string, string, string, string) (string, error) {
+	return "", nil
+}
 func (f *fakeGitHubAPIClient) MintChecksToken(context.Context, int64) (github.InstallationToken, bool, error) {
 	return github.InstallationToken{}, false, nil
 }

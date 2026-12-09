@@ -138,6 +138,27 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				return branches, nil
 			},
 		},
+		// repoBranchesNamed is Render's GitRepo.branchesNamed(names) (w2/m863):
+		// which of names are branches of repo, in the repository's spelling.
+		// The dashboard asks it before it saves a typed branch
+		// (gitRepoBranchesNamed) and to read a pasted …/tree/<ref> link
+		// (gitRepoRefBranches), as Render's does. Null when bex cannot read
+		// the repository's branches, so the form keeps the typed name.
+		"repoBranchesNamed": &graphql.Field{
+			Type: graphql.NewList(graphql.NewNonNull(graphql.String)),
+			Args: graphql.FieldConfigArgument{
+				"repo":    gqlutil.ReqArg(graphql.String),
+				"names":   gqlutil.ReqArg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+				"ownerId": gqlutil.Arg(graphql.String),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				found, readable, err := s.BranchesNamed(p.Context, gqlutil.Str(p.Args, "ownerId"), gqlutil.Str(p.Args, "repo"), gqlutil.StringList(p.Args["names"]))
+				if err != nil || !readable {
+					return nil, err
+				}
+				return found, nil
+			},
+		},
 		// repoRuntimeDetection is dashboard-only repo introspection. Render has
 		// no public REST or MCP counterpart; expected GitHub failures resolve to
 		// nullable fields so service creation always retains its manual fallback.

@@ -888,6 +888,18 @@ func (c *Client) AdvertisedCommit(ctx context.Context, token, owner, repo, ref s
 	return advertisedRefCommit(answer.body, ref), nil
 }
 
+// AdvertisedBranches is every branch owner/repo's Git smart-HTTP
+// advertisement on github.com names, read as AdvertisedCommit reads it: one
+// request answers for every branch (w2/m863). ErrRepoNotFoundOrNoAccess: an
+// answer no clone gets past. errAdvertisementTooLarge: an advertisement past
+// its size bound. Any other error: no answer.
+func (c *Client) AdvertisedBranches(ctx context.Context, token, owner, repo string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, publicCommitResolveTimeout)
+	defer cancel()
+	client := &http.Client{Transport: c.httpClient.Transport, CheckRedirect: publicGitRedirect}
+	return advertisedBranches(getGitAdvertisement(ctx, client, githubAdvertisementURL(c.gitBaseURL, owner, repo), token))
+}
+
 // ghRepo is GitHub's wire shape; mapped to the exported Repo.
 type ghRepo struct {
 	ID            int64  `json:"id"`
@@ -1168,36 +1180,50 @@ func (c *Client) GetFileContents(ctx context.Context, token, owner, repo, path, 
 	return FileContents{Contents: string(body)}, nil
 }
 
-// GetRepoCommitSHA resolves the HEAD commit SHA for a branch using the branch
-// info endpoint. Used by the blueprint fetcher to stamp the commitID on each
-// sync run when we already hold the file contents.
-func (c *Client) GetRepoCommitSHA(ctx context.Context, token, owner, repo, branch string) (string, error) {
+// branchInfo is the part of GitHub's get-branch answer bex reads.
+type branchInfo struct {
+	Name   string `json:"name"`
+	Commit struct {
+		SHA string `json:"sha"`
+	} `json:"commit"`
+}
+
+// getBranch reads one branch through the branch info endpoint. A branch the
+// repository lacks is GitHub's 404 "Branch not found" (classifyBlueprintCommitLookup).
+func (c *Client) getBranch(ctx context.Context, token, owner, repo, branch string) (branchInfo, error) {
 	url := fmt.Sprintf("%s/repos/%s/%s/branches/%s", c.baseURL, owner, repo, neturl.PathEscape(branch))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return "", err
+		return branchInfo{}, err
 	}
 	setTokenAuth(req, token)
 	req.Header.Set("Accept", acceptHeader)
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("github: get branch: %w", err)
+		return branchInfo{}, fmt.Errorf("github: get branch: %w", err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return "", fmt.Errorf("github: get branch: read response: %w", err)
+		return branchInfo{}, fmt.Errorf("github: get branch: read response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", newAPIError(resp, body)
+		return branchInfo{}, newAPIError(resp, body)
 	}
-	var out struct {
-		Commit struct {
-			SHA string `json:"sha"`
-		} `json:"commit"`
-	}
+	var out branchInfo
 	if err := json.Unmarshal(body, &out); err != nil {
-		return "", fmt.Errorf("github: decode branch response: %w", err)
+		return branchInfo{}, fmt.Errorf("github: decode branch response: %w", err)
+	}
+	return out, nil
+}
+
+// GetRepoCommitSHA resolves the HEAD commit SHA for a branch using the branch
+// info endpoint. Used by the blueprint fetcher to stamp the commitID on each
+// sync run when we already hold the file contents.
+func (c *Client) GetRepoCommitSHA(ctx context.Context, token, owner, repo, branch string) (string, error) {
+	out, err := c.getBranch(ctx, token, owner, repo, branch)
+	if err != nil {
+		return "", err
 	}
 	// An empty or malformed commit ID is an actionable error, never provenance
 	// (w8/m36 t002): only the validated SHA below may be stamped on a sync run.
@@ -1205,6 +1231,20 @@ func (c *Client) GetRepoCommitSHA(ctx context.Context, token, owner, repo, branc
 		return "", fmt.Errorf("github: branch %q returned an empty or malformed commit id", branch)
 	}
 	return out.Commit.SHA, nil
+}
+
+// GetBranch answers the name of owner/repo's branch as the repository spells
+// it, the branch info endpoint's own answer (w2/m863). A branch the repository
+// lacks is GitHub's 404 "Branch not found".
+func (c *Client) GetBranch(ctx context.Context, token, owner, repo, branch string) (string, error) {
+	out, err := c.getBranch(ctx, token, owner, repo, branch)
+	if err != nil {
+		return "", err
+	}
+	if out.Name == "" {
+		return "", fmt.Errorf("github: branch %q answered no name", branch)
+	}
+	return out.Name, nil
 }
 
 // nextLink extracts the rel="next" URL from a GitHub `Link` header, or "".

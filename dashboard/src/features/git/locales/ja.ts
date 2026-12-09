@@ -207,6 +207,17 @@ const jaGit: Record<string, TranslationEntry> = {
     description:
       "Accessible label for a specific account's disconnect button in the credentials menu",
   },
+  "git.branchNotFound": {
+    message:
+      "このリポジトリにブランチが見つかりません。別のブランチを選択してください。",
+    description:
+      "Under a Branch field when the repository has no branch of that name, Render's sentence (w2/m863)",
+  },
+  "git.branchLookupFailed": {
+    message: "そのブランチを確認できませんでした。もう一度お試しください。",
+    description:
+      "Under a Branch field when the branch could not be looked up, Render's sentence (w2/m863)",
+  },
 };
 
 export default jaGit;

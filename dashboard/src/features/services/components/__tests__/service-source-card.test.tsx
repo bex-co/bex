@@ -13,28 +13,23 @@ import zh from "@/features/services/locales/zh";
 import { ServiceSourceCard } from "@/features/services/components/service-source-card";
 import { SettingsSectionSkeleton } from "@/features/services/components/service-settings-skeleton";
 import type { SourceMutationResult } from "@/features/services/hooks/use-source-mutation";
+import type { BranchCheck } from "@/features/git/lib/branch-lookup";
 
 const navigate = vi.fn();
 let currentBase: "/services" | "/static" = "/services";
 
-const setImage = vi.fn(
-  async (): Promise<SourceMutationResult> => ({
-    ok: true,
-    deployId: "dep-img-1",
-  }),
-);
-const setRepo = vi.fn(
-  async (): Promise<SourceMutationResult> => ({
-    ok: true,
-    deployId: "dep-git-1",
-  }),
-);
-const linkBuildSource = vi.fn(
-  async (): Promise<SourceMutationResult> => ({
-    ok: true,
-    deployId: "dep-bds-1",
-  }),
-);
+const setImage = vi.fn(async (): Promise<SourceMutationResult> => ({
+  ok: true,
+  deployId: "dep-img-1",
+}));
+const setRepo = vi.fn(async (): Promise<SourceMutationResult> => ({
+  ok: true,
+  deployId: "dep-git-1",
+}));
+const linkBuildSource = vi.fn(async (): Promise<SourceMutationResult> => ({
+  ok: true,
+  deployId: "dep-bds-1",
+}));
 let repoLastError: string | null = null;
 let imageLastError: string | null = null;
 let linkLastError: string | null = null;
@@ -141,6 +136,16 @@ vi.mock("@/features/services/hooks/use-repos", () => ({
     refetch: vi.fn(),
   }),
 }));
+// Render's branch lookup before Update Source saves (w2/m863): a repository
+// bex cannot read unless a test answers otherwise.
+const checkBranch = vi.fn(
+  async (_repo: string, _branch: string): Promise<BranchCheck> => ({
+    status: "unchecked",
+  }),
+);
+vi.mock("@/features/git/hooks/use-branch-lookup", () => ({
+  useBranchLookup: () => ({ checkBranch, refBranch: async () => null }),
+}));
 vi.mock("@/features/services/hooks/use-repo-branches", () => ({
   useRepoBranches: () => ({ branches: ["main", "release"], loading: false }),
 }));
@@ -199,6 +204,7 @@ beforeEach(() => {
   navigate.mockClear();
   setImage.mockClear();
   setRepo.mockClear();
+  checkBranch.mockClear();
   linkBuildSource.mockClear();
   repoLastError = null;
   imageLastError = null;
@@ -1155,6 +1161,110 @@ describe("ServiceSourceCard", () => {
 // w4/275: bex-api sends an image-backed service's repo as "", which the
 // dirty check read as a repository, so an untouched image draft enabled
 // Connect and re-saved the same image.
+// Render looks a branch up before Update Source saves it, and saves the
+// repository's spelling (w2/m863).
+describe("ServiceSourceCard — the Branch check (w2/m863)", () => {
+  const NOT_FOUND =
+    "Branch not found in this repository. Choose another branch.";
+  const FAILED = "Couldn't check that branch. Try again.";
+  const props = {
+    serviceId: "srv-1",
+    serviceType: "web_service",
+    repo: "https://github.com/acme/api",
+    branch: "main",
+    runtime: "docker",
+    imagePath: null,
+    registryCredentialId: null,
+    buildSourceId: null,
+    startCommand: null,
+  };
+
+  async function typeBranch(
+    user: ReturnType<typeof userEvent.setup>,
+    value: string,
+  ) {
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const branch = screen.getByRole("combobox", { name: "Branch" });
+    await user.clear(branch);
+    await user.type(branch, value);
+    return branch;
+  }
+
+  it("refuses a branch the repository lacks with Render's sentence, and holds Deploy until it changes", async () => {
+    checkBranch.mockResolvedValueOnce({ status: "missing" });
+    const user = userEvent.setup();
+    render(<ServiceSourceCard {...props} />);
+    const branch = await typeBranch(user, "nope");
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+
+    expect(await screen.findByText(NOT_FOUND)).toBeInTheDocument();
+    // The branches the combobox already listed answer first.
+    expect(checkBranch).toHaveBeenCalledWith(
+      "https://github.com/acme/api",
+      "nope",
+      ["main", "release"],
+    );
+    expect(setRepo).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Deploy" })).toBeDisabled();
+
+    await user.type(branch, "s");
+    expect(screen.queryByText(NOT_FOUND)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Deploy" })).toBeEnabled();
+  });
+
+  it("deploys the repository's spelling of a typed branch", async () => {
+    checkBranch.mockResolvedValueOnce({ status: "found", name: "release" });
+    const user = userEvent.setup();
+    render(<ServiceSourceCard {...props} />);
+    await typeBranch(user, "Release");
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+
+    await waitFor(() =>
+      expect(setRepo).toHaveBeenCalledWith("srv-1", {
+        repo: "https://github.com/acme/api",
+        branch: "release",
+        runtime: "docker",
+        deploy: true,
+      }),
+    );
+  });
+
+  it("says a failed lookup, and lets Deploy try again", async () => {
+    checkBranch
+      .mockResolvedValueOnce({ status: "failed" })
+      .mockResolvedValueOnce({ status: "found", name: "dev" });
+    const user = userEvent.setup();
+    render(<ServiceSourceCard {...props} />);
+    await typeBranch(user, "dev");
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+
+    expect(await screen.findByText(FAILED)).toBeInTheDocument();
+    expect(setRepo).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+    await waitFor(() =>
+      expect(setRepo).toHaveBeenCalledWith(
+        "srv-1",
+        expect.objectContaining({ branch: "dev" }),
+      ),
+    );
+  });
+
+  it("keeps a typed branch when the repository cannot be read", async () => {
+    const user = userEvent.setup();
+    render(<ServiceSourceCard {...props} />);
+    await typeBranch(user, "feature/x");
+    await user.click(screen.getByRole("button", { name: "Deploy" }));
+
+    await waitFor(() =>
+      expect(setRepo).toHaveBeenCalledWith(
+        "srv-1",
+        expect.objectContaining({ branch: "feature/x" }),
+      ),
+    );
+    expect(checkBranch).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("ServiceSourceCard — unchanged image source (w4/275)", () => {
   const card = (repo: string | null) => (
     <ServiceSourceCard

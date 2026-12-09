@@ -2983,6 +2983,7 @@ type Query {
   registryCredential(id: String!, ownerId: String): RegistryCredential
   registryCredentials(ownerId: String): [RegistryCredential]
   repoBranches(ownerId: String, repo: String!): [String]
+  repoBranchesNamed(names: [String!]!, ownerId: String, repo: String!): [String!]
   repoRuntimeDetection(branch: String!, ownerId: String, repo: String!, rootDir: String): RepoRuntimeDetection
   repos(ownerId: String): [Repo]
   rollbackComparison(deployId: String!, serviceId: String!): RollbackComparison

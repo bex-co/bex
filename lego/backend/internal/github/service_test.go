@@ -334,6 +334,18 @@ type fakeClient struct {
 	branchCommits  []Commit
 	listCommitsErr error
 	gotListCommits [][5]string
+	// Branch lookup seams (w2/m863): advertisedBranches answers
+	// AdvertisedBranches, or advertisedBranchesErr fails it;
+	// gotAdvertisedBranches records each token it was read with. branchNamed
+	// answers GetBranch per name (the repository's spelling), a name it
+	// lacks being GitHub's 404 "Branch not found" unless getBranchErr fails
+	// every read; gotBranchNames records each name asked.
+	advertisedBranches    []string
+	advertisedBranchesErr error
+	gotAdvertisedBranches []string
+	branchNamed           map[string]string
+	getBranchErr          error
+	gotBranchNames        []string
 }
 
 func (c *fakeClient) InstallURL() string { return "https://github.com/apps/bex/installations/new" }
@@ -420,6 +432,22 @@ func (c *fakeClient) ListCommits(_ context.Context, token, owner, repo, branch s
 func (c *fakeClient) AdvertisedCommit(_ context.Context, token, _, _, ref string) (string, error) {
 	c.gotAdvertised = append(c.gotAdvertised, [2]string{token, ref})
 	return c.advertised[ref], c.advertiseErr
+}
+
+func (c *fakeClient) AdvertisedBranches(_ context.Context, token, _, _ string) ([]string, error) {
+	c.gotAdvertisedBranches = append(c.gotAdvertisedBranches, token)
+	return c.advertisedBranches, c.advertisedBranchesErr
+}
+
+func (c *fakeClient) GetBranch(_ context.Context, _, _, _, branch string) (string, error) {
+	c.gotBranchNames = append(c.gotBranchNames, branch)
+	if c.getBranchErr != nil {
+		return "", c.getBranchErr
+	}
+	if name, ok := c.branchNamed[branch]; ok {
+		return name, nil
+	}
+	return "", &APIError{Status: http.StatusNotFound, Body: `{"message":"Branch not found"}`}
 }
 
 func (c *fakeClient) GetFileContents(_ context.Context, _, _, _, path, ref string) (FileContents, error) {
@@ -673,6 +701,7 @@ func TestAuthzGatesRepoReadsAtDeveloperAndWritesAtAdmin(t *testing.T) {
 		"ListBranches":      func(s *Service) error { _, err := s.ListBranches(ctx, "", repo); return err },
 		"ProbeRepoTree":     func(s *Service) error { _, err := s.ProbeRepoTree(ctx, "", repo, "main", ""); return err },
 		"DetectRepoRuntime": func(s *Service) error { _, err := s.DetectRepoRuntime(ctx, "", repo, "main", ""); return err },
+		"BranchesNamed":     func(s *Service) error { _, _, err := s.BranchesNamed(ctx, "", repo, []string{"main"}); return err },
 	}
 
 	viewer := newService(allowChecker{core.RelCanView: true})
@@ -687,7 +716,7 @@ func TestAuthzGatesRepoReadsAtDeveloperAndWritesAtAdmin(t *testing.T) {
 			t.Errorf("viewer %s = %v, want Forbidden", name, err)
 		}
 	}
-	if fc := viewer.GitHub.(*fakeClient); fc.gotBranchRepo != nil {
+	if fc := viewer.GitHub.(*fakeClient); fc.gotBranchRepo != nil || fc.gotAdvertisedBranches != nil {
 		t.Error("a refused read must not reach GitHub")
 	}
 

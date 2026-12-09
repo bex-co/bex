@@ -37,6 +37,8 @@ import { useGitConnection } from "@/features/git/hooks/use-git-connection";
 import { useOnGitConnectionsChange } from "@/features/git/hooks/use-on-git-connections-change";
 import { useConnectGitAccount } from "@/features/git/hooks/use-connect-git";
 import { GitCredentialsMenu } from "@/features/git/components/git-credentials-menu";
+import { useBranchLookup } from "@/features/git/hooks/use-branch-lookup";
+import { splitRef } from "@/features/git/lib/branch-lookup";
 import { RegistryCredentialSelect } from "@/features/services/components/registry-credential-select";
 import { ImageCheckIcon } from "@/features/services/components/image-check-icon";
 import {
@@ -281,7 +283,11 @@ export function ServiceSourcePicker({
   /**
    * A pasted GitHub folder page leaves its repository in the field and hands
    * its branch and folder here when the field loses focus, and a file page is
-   * refused (w4/576). Without it the field takes the URL as typed.
+   * refused (w4/576). As on Render, the branch is the longest start of the
+   * page's path that is a branch of the repository, and the folder the rest
+   * (w2/m863); when none is, both are empty and the repository's default
+   * branch deploys. A repository bex cannot read splits at the first segment.
+   * Without it the field takes the URL as typed.
    */
   onGitHubPage?: (page: GitHubPage) => void;
   image?: ImageSourceOption;
@@ -312,6 +318,7 @@ export function ServiceSourcePicker({
   // In-place connect runs in a new tab so the create form survives (w8/m31),
   // through the single connect entry and its account chooser (ADR078 §3b).
   const { connect, busy: connecting } = useConnectGitAccount({ newTab: true });
+  const { refBranch } = useBranchLookup();
   const [repoSearch, setRepoSearch] = useState("");
   const [credentialsOpen, setCredentialsOpen] = useState(false);
   // An account connected in the other tab, or disconnected from the menu.
@@ -673,10 +680,24 @@ export function ServiceSourcePicker({
               value={gitUrl}
               onChange={(e) => onGitUrlChange(e.target.value)}
               onBlur={() => {
-                const page = onGitHubPage && parseGitHubPage(gitUrl);
-                if (!page || page.file) return;
+                const fill = onGitHubPage;
+                const page = fill && parseGitHubPage(gitUrl);
+                if (!fill || !page || page.file) return;
                 onGitUrlChange(page.repo);
-                onGitHubPage(page);
+                const ref = page.rootDir
+                  ? `${page.branch}/${page.rootDir}`
+                  : page.branch;
+                void refBranch(page.repo, ref).then((branch) =>
+                  fill(
+                    branch === null
+                      ? page
+                      : {
+                          ...page,
+                          branch,
+                          rootDir: branch ? splitRef(ref, branch).rest : "",
+                        },
+                  ),
+                );
               }}
               placeholder={t("services.createPublicUrlPlaceholder")}
               autoComplete="off"

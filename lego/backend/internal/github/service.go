@@ -85,8 +85,10 @@ type APIClient interface {
 	GetCommit(ctx context.Context, token, owner, repo, ref string) (Commit, error)
 	ListCommits(ctx context.Context, token, owner, repo, branch string, n int) ([]Commit, error)
 	AdvertisedCommit(ctx context.Context, token, owner, repo, ref string) (string, error)
+	AdvertisedBranches(ctx context.Context, token, owner, repo string) ([]string, error)
 	GetFileContents(ctx context.Context, token, owner, repo, path, ref string) (FileContents, error)
 	GetRepoCommitSHA(ctx context.Context, token, owner, repo, branch string) (string, error)
+	GetBranch(ctx context.Context, token, owner, repo, branch string) (string, error)
 	MintChecksToken(ctx context.Context, installationID int64) (InstallationToken, bool, error)
 	ListCheckRuns(ctx context.Context, token, owner, repo, sha string) ([]CheckRun, error)
 }

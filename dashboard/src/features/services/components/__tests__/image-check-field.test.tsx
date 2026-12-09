@@ -22,6 +22,14 @@ import type { ImageCheck } from "@/features/services/hooks/use-image-check";
 // label, Settings' description, the sentence for a reference the field
 // refuses, and Settings' Git-repository hint are Render's words too.
 
+// The repository reads behind Branch fields (w2/m863): the tests here run
+// without an Apollo client, so no branch is looked up.
+vi.mock("@/features/git/hooks/use-branch-lookup", () => ({
+  useBranchLookup: () => ({
+    checkBranch: async () => ({ status: "unchecked" }),
+    refBranch: async () => null,
+  }),
+}));
 vi.mock("@/features/services/hooks/use-repos", () => ({
   useRepos: () => ({
     repos: [],

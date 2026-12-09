@@ -352,6 +352,38 @@ func (s *Service) readPublicGitCommit(ctx context.Context, endpoint, ref string)
 	return advertisedRefCommit(answer.body, ref)
 }
 
+// errAdvertisementTooLarge is an advertisement past maxPublicGitAdvertisement,
+// whose branches cannot all be read (oversizedPublicGitHead).
+var errAdvertisementTooLarge = errors.New("github: git advertisement exceeds its size bound")
+
+// advertisedBranches is every branch one advertisement read names (w2/m863).
+// ErrRepoNotFoundOrNoAccess: an answer no clone gets past (publicGitRefused).
+// errAdvertisementTooLarge: past the size bound. Any other error: the host
+// gave no answer, or one that is not an advertisement bex can read.
+func advertisedBranches(answer publicGitAnswer, err error) ([]string, error) {
+	switch {
+	case publicGitRefused(answer, err):
+		return nil, ErrRepoNotFoundOrNoAccess
+	case err != nil:
+		return nil, fmt.Errorf("github: git advertisement: %w", err)
+	case !answer.advertisement():
+		return nil, fmt.Errorf("github: git advertisement answered status %d", answer.status)
+	case len(answer.body) > maxPublicGitAdvertisement:
+		return nil, errAdvertisementTooLarge
+	}
+	refs, _, ok := parsePublicGitAdvertisement(answer.body)
+	if !ok {
+		return nil, errors.New("github: git advertisement is malformed")
+	}
+	branches := []string{}
+	for name := range refs {
+		if branch, ok := strings.CutPrefix(name, "refs/heads/"); ok {
+			branches = append(branches, branch)
+		}
+	}
+	return branches, nil
+}
+
 // advertisedRefCommit is the commit an upload-pack advertisement names for
 // ref, "" when it names none or is malformed. Past the size bound only HEAD's
 // branch is readable (oversizedPublicGitHead).

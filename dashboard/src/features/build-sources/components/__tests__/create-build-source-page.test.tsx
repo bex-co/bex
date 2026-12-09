@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
@@ -89,6 +89,22 @@ vi.mock("@/features/services/hooks/use-services", () => ({
 }));
 vi.mock("@/features/env-groups/hooks/use-env-groups", () => ({
   useEnvGroups: () => ({ groups: envGroupsState.groups, loading: false }),
+}));
+// Render's branch lookup before a create (w2/m863): a repository bex cannot
+// read unless a test answers otherwise.
+const branchLookup = vi.hoisted(() => ({
+  checkBranch: vi.fn(
+    async (
+      _repo: string,
+      _branch: string,
+    ): Promise<{ status: string; name?: string }> => ({ status: "unchecked" }),
+  ),
+}));
+vi.mock("@/features/git/hooks/use-branch-lookup", () => ({
+  useBranchLookup: () => ({
+    checkBranch: branchLookup.checkBranch,
+    refBranch: async () => null,
+  }),
 }));
 vi.mock("@/features/services/hooks/use-repos", () => ({
   useRepos: () => ({
@@ -223,6 +239,55 @@ describe("CreateBuildSourcePage", () => {
       serviceIds: ["srv-web"],
     });
     expect(router.state.location.pathname).toBe("/build-sources/bds-new");
+  });
+
+  // w2/m863: Render looks a typed branch up before it creates, refuses one
+  // the repository lacks, and saves the repository's spelling.
+  it("refuses a branch the repository lacks, then creates with the repository's spelling", async () => {
+    mockCreate.mockResolvedValue({ id: "bds-new", name: "my-api" });
+    branchLookup.checkBranch
+      .mockResolvedValueOnce({ status: "missing" })
+      .mockResolvedValueOnce({ status: "found", name: "dev" });
+    const user = userEvent.setup();
+    renderWizard(<CreateBuildSourcePage />);
+    await screen.findByRole("heading", { name: "New Build Source" });
+    await user.click(screen.getByRole("tab", { name: /Public Git/i }));
+    await user.type(
+      screen.getByLabelText("Repository URL"),
+      "https://github.com/acme/my-api",
+    );
+    await user.type(screen.getByLabelText(/Build Command/i), "npm run build");
+    const branch = screen.getByLabelText(/^Branch/);
+    await user.type(branch, "nope");
+    await user.click(
+      screen.getByRole("button", { name: "Create Build Source" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Branch not found in this repository. Choose another branch.",
+    );
+    expect(branchLookup.checkBranch).toHaveBeenCalledWith(
+      "https://github.com/acme/my-api",
+      "nope",
+      undefined,
+    );
+    expect(mockCreate).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Create Build Source" }),
+    ).toBeDisabled();
+
+    await user.clear(branch);
+    await user.type(branch, "Dev");
+    await user.click(
+      screen.getByRole("button", { name: "Create Build Source" }),
+    );
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          git: expect.objectContaining({ branch: "dev" }),
+        }),
+      ),
+    );
   });
 
   // w4/776: Render's create form refuses a variable row with no key beside

@@ -40,6 +40,7 @@ import type { RepoView } from "@/features/services/hooks/use-repos";
 import type { RegistryCredentialView } from "@/features/registry-credentials/types";
 import type { UseCreateServiceResult } from "@/features/services/hooks/use-create-service";
 import type { EnvGroupView } from "@/features/env-groups/types";
+import type { BranchCheck } from "@/features/git/lib/branch-lookup";
 
 // The form tells Apollo's cache about its create (useFirstProject); its reads
 // are mocked below.
@@ -93,6 +94,20 @@ vi.mock("@/features/services/hooks/use-instance-types", () => ({
 
 vi.mock("@/features/services/hooks/use-repo-runtime-detection", () => ({
   useRepoRuntimeDetection: () => null,
+}));
+
+// Render's branch reads (w2/m863): a repository bex cannot read unless a test
+// answers otherwise.
+const checkBranch = vi.fn(
+  async (_repo: string, _branch: string): Promise<BranchCheck> => ({
+    status: "unchecked",
+  }),
+);
+const refBranch = vi.fn(
+  async (_repo: string, _ref: string): Promise<string | null> => null,
+);
+vi.mock("@/features/git/hooks/use-branch-lookup", () => ({
+  useBranchLookup: () => ({ checkBranch, refBranch }),
 }));
 
 const create = vi.fn();
@@ -482,6 +497,8 @@ beforeEach(() => {
   ];
   connectionState.loading = false;
   connectGit.mockReset();
+  checkBranch.mockClear();
+  refBranch.mockClear();
   create.mockReset();
   create.mockResolvedValue({
     id: "srv-abc123",
@@ -2315,6 +2332,172 @@ describe("NewServicePage", () => {
 // swaps to the real cards in place. The pixel match is a browser measurement
 // (compiled CSS: 258/562px Web, 176/480px Private, identical to the ready
 // grid); this pins the slots per type.
+// Render looks a typed branch up before it creates, takes the repository's
+// spelling, and reads a pasted folder page by its longest real branch
+// (w2/m863).
+describe("NewServicePage Branch check (w2/m863)", () => {
+  const NOT_FOUND =
+    "Branch not found in this repository. Choose another branch.";
+  const FAILED = "Couldn't check that branch. Try again.";
+
+  it("refuses a branch the repository lacks with Render's sentence and holds Deploy until it changes", async () => {
+    checkBranch.mockResolvedValueOnce({ status: "missing" });
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    const branch = screen.getByLabelText(/^Branch/);
+    await user.clear(branch);
+    await user.type(branch, "nope");
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(NOT_FOUND);
+    expect(checkBranch).toHaveBeenCalledWith(REPO.cloneUrl, "nope", undefined);
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /^Deploy / })).toBeDisabled();
+
+    await user.type(branch, "s");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Deploy / })).toBeEnabled();
+  });
+
+  it("creates with the repository's spelling of a typed branch", async () => {
+    checkBranch.mockResolvedValueOnce({ status: "found", name: "Release" });
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    await user.clear(screen.getByLabelText(/^Branch/));
+    await user.type(screen.getByLabelText(/^Branch/), "release");
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ repo: REPO.cloneUrl, branch: "Release" }),
+      ),
+    );
+    expect(checkBranch).toHaveBeenCalledWith(
+      REPO.cloneUrl,
+      "release",
+      undefined,
+    );
+  });
+
+  it("says a failed lookup, and lets Deploy try again", async () => {
+    checkBranch
+      .mockResolvedValueOnce({ status: "failed" })
+      .mockResolvedValueOnce({ status: "found", name: "dev" });
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    await user.clear(screen.getByLabelText(/^Branch/));
+    await user.type(screen.getByLabelText(/^Branch/), "dev");
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(FAILED);
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /^Deploy / })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ branch: "dev" }),
+      ),
+    );
+  });
+
+  it("looks up no branch when the picked repository's default deploys", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    const branch = screen.getByLabelText(/^Branch/);
+    await user.clear(branch);
+    await user.type(branch, "main");
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ branch: "main" }),
+      ),
+    );
+    expect(checkBranch).not.toHaveBeenCalled();
+  });
+
+  it("keeps a typed branch when the repository cannot be read", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await pickRepo(user);
+    const branch = screen.getByLabelText(/^Branch/);
+    await user.clear(branch);
+    await user.type(branch, "feature/x");
+    await user.click(screen.getByRole("button", { name: /^Deploy / }));
+    await waitFor(() =>
+      expect(create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ branch: "feature/x" }),
+      ),
+    );
+    expect(checkBranch).toHaveBeenCalledWith(
+      REPO.cloneUrl,
+      "feature/x",
+      undefined,
+    );
+  });
+
+  it("fills Branch with the longest real branch of a pasted folder page, and the folder with the rest", async () => {
+    refBranch.mockResolvedValueOnce("feature/x");
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("tab", { name: /Public Git URL/i }),
+    );
+    const url = screen.getByPlaceholderText("https://github.com/you/your-repo");
+    await user.click(url);
+    await user.paste("https://github.com/acme/app/tree/feature/x/web/api");
+    await user.tab();
+
+    expect(url).toHaveValue("https://github.com/acme/app");
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Branch/)).toHaveValue("feature/x"),
+    );
+    expect(screen.getByLabelText(/^Root Directory/)).toHaveValue("web/api");
+    expect(refBranch).toHaveBeenCalledWith(
+      "https://github.com/acme/app",
+      "feature/x/web/api",
+    );
+  });
+
+  it("leaves Branch and Root Directory empty when no start of the page's path is a branch, so the default branch deploys", async () => {
+    refBranch.mockResolvedValueOnce("");
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("tab", { name: /Public Git URL/i }),
+    );
+    const url = screen.getByPlaceholderText("https://github.com/you/your-repo");
+    await user.click(url);
+    await user.paste("https://github.com/acme/app/tree/feature/x/web");
+    await user.tab();
+
+    await waitFor(() => expect(refBranch).toHaveBeenCalled());
+    expect(url).toHaveValue("https://github.com/acme/app");
+    expect(screen.getByLabelText(/^Branch/)).toHaveValue("");
+    expect(screen.getByLabelText(/^Root Directory/)).toHaveValue("");
+  });
+
+  it("splits at the first segment when the repository cannot be read", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(
+      await screen.findByRole("tab", { name: /Public Git URL/i }),
+    );
+    const url = screen.getByPlaceholderText("https://github.com/you/your-repo");
+    await user.click(url);
+    await user.paste("https://github.com/acme/app/tree/feature/x/web");
+    await user.tab();
+
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Branch/)).toHaveValue("feature"),
+    );
+    expect(screen.getByLabelText(/^Root Directory/)).toHaveValue("x/web");
+  });
+});
+
 describe("NewServicePage plan region while the catalog loads (w4/329)", () => {
   // The ready list shows CREATE_PLAN_ROWS plans and "Show all plans" (every
   // ladder is longer than that plus one), so the preview draws those rows and

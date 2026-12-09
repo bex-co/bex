@@ -506,10 +506,10 @@ Render's External URL warning in the same editor ("This variable references an E
 | `gitlabConnectCredentialMutation` | mutation | non-goal | DO_NOT_DO: GitLab git-provider integration |
 | `gitRepo` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app) |
 | `gitRepoBranch` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app) |
-| `gitRepoBranchesNamed` | query | partial | Render's new-service forms and Settings Branch editors look a typed branch up, take the repository's spelling and refuse one it lacks. bex refuses it on Blueprint Settings (`w3-routine/m679`); `w2/m863` owns the rest |
+| `gitRepoBranchesNamed` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app). bex's GraphQL `repoBranchesNamed(repo, names)` answers it, and every Branch field looks a typed branch up before it saves (`w2/m863`) |
 | `gitRepoBranchSearch` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app) |
 | `gitRepoDirectory` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app) |
-| `gitRepoRefBranches` | query | partial | New Blueprint asks which prefixes of a linked `…/tree/<ref>` URL are branches and takes the longest. bex takes everything after `/tree/` there, and the first segment in the new-service form (`w2/m863`) |
+| `gitRepoRefBranches` | query | matched | ADR018 § Deployment sources & IaC: Git connections (GitHub / GitLab app). bex reads a pasted or linked `…/tree/<ref>` the same way through `repoBranchesNamed`, taking the longest prefix that is a branch (`w2/m863`) |
 | `registryCredential` | query | matched | ADR018 § Deployment sources & IaC: Registry credentials (private images) |
 | `registryCredentials` | query | matched | ADR018 § Deployment sources & IaC: Registry credentials (private images) |
 | `removeUserCredential` | mutation | non-goal | DO_NOT_DO #GIT-WORKSPACE-OWNED: Git access stays workspace-owned (ADR078); no per-member Git credentials |

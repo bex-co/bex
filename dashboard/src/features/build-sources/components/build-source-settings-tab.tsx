@@ -58,6 +58,7 @@ import {
 import { useBuildSourceDetailContext } from "@/features/build-sources/components/build-source-detail-context";
 import { useDeleteBuildSource } from "@/features/build-sources/hooks/use-delete-build-source";
 import { useUpdateBuildSource } from "@/features/build-sources/hooks/use-update-build-source";
+import { useBranchCheck } from "@/features/git/hooks/use-branch-check";
 import { buildSourceSudoDeletePhrase } from "@/features/build-sources/lib/build-status";
 import type { BuildSourceView } from "@/features/build-sources/types";
 import type { UpdateBuildSourceMutationVariables } from "@/graphql/definitions";
@@ -172,9 +173,23 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
     );
   }, [draft, isGit, source]);
 
+  // Render looks a branch up before it saves one (w2/m863): a branch, or the
+  // repository it names, that this save changes.
+  const branchTarget =
+    isGit &&
+    gitRepoValid &&
+    draft.branch.trim() !== "" &&
+    (draft.repoUrl.trim() !== (source.git?.repoUrl ?? "").trim() ||
+      draft.branch.trim() !== (source.git?.branch ?? "").trim())
+      ? { repo: draft.repoUrl.trim(), branch: draft.branch.trim() }
+      : null;
+  const branchCheck = useBranchCheck(branchTarget);
+  const branchError = branchCheck.error;
+
   const valid =
     isValidLabel(draft.name) &&
     !showNameTaken &&
+    !branchCheck.held &&
     gitRepoValid &&
     imageValid &&
     !rootDirErr &&
@@ -182,7 +197,8 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
     !dockerContextErr &&
     !buildFilterInvalid;
 
-  const canSave = canCreate && dirty && valid && !saving;
+  const canSave =
+    canCreate && dirty && valid && !saving && !branchCheck.checking;
 
   const patternError = (value: string) => {
     const reason = buildFilterPatternError(value);
@@ -201,13 +217,21 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
     };
 
     if (isGit) {
+      let branch = draft.branch.trim();
+      if (branchTarget) {
+        const checked = await branchCheck.check();
+        if (checked === null) return;
+        // The repository's own spelling is the one saved, as on Render.
+        branch = checked;
+        if (checked !== branchTarget.branch) patch({ branch: checked });
+      }
       const paths = draft.buildFilterPaths.map((p) => p.trim()).filter(Boolean);
       const ignoredPaths = draft.buildFilterIgnored
         .map((p) => p.trim())
         .filter(Boolean);
       variables.git = {
         repoUrl: draft.repoUrl.trim(),
-        branch: draft.branch.trim(),
+        branch,
         runtime: draft.runtime,
         rootDir: draft.rootDir.trim(),
         ...(isDocker
@@ -383,7 +407,22 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
                       onChange={(e) => patch({ branch: e.target.value })}
                       className="font-mono"
                       autoComplete="off"
+                      aria-invalid={branchError !== null || undefined}
+                      aria-describedby={
+                        branchError !== null
+                          ? "bds-settings-branch-error"
+                          : undefined
+                      }
                     />
+                    {branchError !== null ? (
+                      <p
+                        id="bds-settings-branch-error"
+                        role="alert"
+                        className="text-destructive text-xs"
+                      >
+                        {branchError}
+                      </p>
+                    ) : null}
                   </div>
 
                   <div className="space-y-2">
@@ -621,12 +660,12 @@ function BuildSourceSettingsForm({ source }: { source: BuildSourceView }) {
               ) : null}
               <PermissionTooltip reason={createReason}>
                 <Button type="submit" size="sm" disabled={!canSave}>
-                  {saving ? (
+                  {saving || branchCheck.checking ? (
                     <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                   ) : (
                     <Save className="size-4" aria-hidden="true" />
                   )}
-                  {saving
+                  {saving || branchCheck.checking
                     ? t("buildSources.settingsSaving")
                     : t("buildSources.settingsSaveButton")}
                 </Button>

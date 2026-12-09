@@ -638,6 +638,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Query.registryCredentials":                                         {core.KeyWorkspaceRegistry},
 	"GQL Query.isDeployableImage":                                           {core.KeyWorkspaceRegistry},
 	"GQL Query.repoBranches":                                                {core.KeyGitView},
+	"GQL Query.repoBranchesNamed":                                           {core.KeyGitView},
 	"GQL Query.repoRuntimeDetection":                                        {core.KeyGitView},
 	"GQL Query.repos":                                                       {core.KeyGitView},
 	"GQL Query.routerAvailable":                                             {core.KeyNoGrant},
