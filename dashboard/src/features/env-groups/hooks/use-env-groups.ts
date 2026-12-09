@@ -589,23 +589,12 @@ export function useEnvGroupEnvironmentPatch(groupId: string, refetch: Refetch) {
         throw new Error("environment group patch returned no revision");
       }
       await bestEffortRefetch(refetch);
-      const failedServiceIds = (saved.failedServiceIds ?? []).filter(nonNull);
-      let affectedServiceIds = (saved.affectedServiceIds ?? []).filter(nonNull);
-      // The editor reads affected as "services a deploy started for", but the
-      // API's set also names the services a deploy or a rebuild leaves for
-      // their next deploy: Auto-Deploy off, suspended, a build source
-      // (w4/224, w4/m740).
-      if (saveMode !== "save_only") {
-        const notStarted = new Set([
-          ...(saved.pendingServiceIds ?? []).filter(nonNull),
-          ...failedServiceIds,
-        ]);
-        affectedServiceIds =
-          saved.rolledOut === false
-            ? []
-            : affectedServiceIds.filter((id) => !notStarted.has(id));
-      }
-      return { ...saved, affectedServiceIds, failedServiceIds };
+      // Only a refused deploy changes the editor's toast, which names the
+      // choice whatever each linked service did, as Render's does (w4/805).
+      return {
+        ...saved,
+        failedServiceIds: (saved.failedServiceIds ?? []).filter(nonNull),
+      };
     },
     [groupId, mutate, refetch],
   );

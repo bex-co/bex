@@ -172,7 +172,6 @@ function GitBuildSourceEnvironment({
           const { refreshFailed, rolledOut, rolloutError, buildId } =
             await save(buildSourceId, patch, rebuild ? "rebuild" : "save_only");
           return {
-            rolledOut,
             rolloutFailed: rebuild && !rolledOut,
             rolloutError,
             refreshFailed,

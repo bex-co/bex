@@ -378,9 +378,6 @@ export function ServiceEnvironmentEditor({
           choice === "only" ? "save_only" : choice,
         );
         return {
-          // A deploying save that changed nothing rolls nothing out; saying a
-          // deploy started would be false (w4/216).
-          rolledOut,
           // A rebuild that did not start, or a deploy that a suspend landing
           // first kept from starting, keeps the save and says why (w4/793).
           rolloutFailed:
@@ -437,11 +434,9 @@ export interface EnvironmentEditorProps {
     choice: SaveChoice,
     baseRevision: string | undefined,
   ) => Promise<{
-    /** An environment group's: the services whose deploy started. */
-    affectedServiceIds?: readonly string[];
+    /** An environment group's: the linked services whose deploy was refused. */
     failedServiceIds?: readonly string[];
-    /** A service's or build source's: the deploy or build it asked for started. */
-    rolledOut?: boolean | null;
+    /** A service's or build source's: the deploy or build it asked for was refused. */
     rolloutFailed?: boolean;
     /** Why bex-api did not start it, when it gave a reason (w4/793, w4/801). */
     rolloutError?: string | null;
@@ -1152,24 +1147,22 @@ export function EnvironmentEditor({
     if (result.refreshFailed) {
       toast.warning(t("services.environmentSavedRefreshFailed"));
     }
-    // Render's toast (`Rce`, a group's `Lt`): what was updated for this
-    // kind, then what the choice started, or a warning kept until dismissed
-    // when bex-api refused it. Render offers no retry (w4/793, w4/801).
+    // Render's toast (`Jce`, a group's `Lt`): what was updated for this
+    // kind, then what the choice's label says it starts, whatever the server
+    // started (w4/805), or a warning kept until dismissed when bex-api
+    // refused it. Render offers no retry (w4/793, w4/801).
     const title = t(updatedTitle(patch, saveTarget));
-    const group = saveTarget?.kind === "envGroup";
     const triggers =
       choices.find((option) => option.id === mode)?.triggers ?? null;
-    const named = group && triggers ? "linkedDeploys" : triggers;
-    const started = group
-      ? Boolean(result.affectedServiceIds?.length)
-      : result.rolledOut;
+    const named =
+      saveTarget?.kind === "envGroup" && triggers ? "linkedDeploys" : triggers;
     if (
       choice !== "only" &&
       (result.rolloutFailed || result.failedServiceIds?.length)
     ) {
       toastChange(t, title, named, result.rolloutError ?? "");
     } else if (!result.refreshFailed) {
-      toastChange(t, title, started ? named : null, null);
+      toastChange(t, title, named, null);
     }
   }
 

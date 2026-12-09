@@ -1091,18 +1091,22 @@ describe("useEnvGroupEnvironmentPatch", () => {
   });
 });
 
-// w4/224: the editor reads the returned affected list as "services a deploy
-// started for"; services the fan-out left for their next deploy (pending:
-// Auto-Deploy off, suspended, a build source) and failed ones must not count,
-// while the raw failure list stays intact. A rebuild leaves the same services
-// pending since w4/m740, so it counts the same way (w4/801).
-describe("useEnvGroupEnvironmentPatch deployed-service set (w4/224)", () => {
-  async function saveWith(
-    saveMode: "deploy" | "rebuild",
-    saved: Record<string, unknown>,
-  ) {
+// w4/805: the editor names a deploying choice whatever each linked service
+// did, as Render's `Lt` does, so only a refused deploy reaches it. The hook
+// reads bex-api's nullable failure list as a list of ids.
+describe("useEnvGroupEnvironmentPatch failure list (w4/805)", () => {
+  it.each([
+    ["no failure", [], []],
+    ["a null list", null, []],
+    ["a refused deploy", ["bad", null], ["bad"]],
+  ] as const)("%s", async (_name, failed, expected) => {
     const mutate = vi.fn().mockResolvedValue({
-      data: { patchEnvGroupEnvironment: { revision: "egr1_next", ...saved } },
+      data: {
+        patchEnvGroupEnvironment: {
+          revision: "egr1_next",
+          failedServiceIds: failed,
+        },
+      },
     });
     mockUseMutation.mockImplementation(() => [mutate, { loading: false }]);
     const { result } = renderHook(() =>
@@ -1112,32 +1116,10 @@ describe("useEnvGroupEnvironmentPatch deployed-service set (w4/224)", () => {
     await act(async () => {
       out = await result.current.save(
         { envVars: [{ key: "A", value: "1" }], secretFiles: [] },
-        saveMode,
+        "deploy",
         "egr1_base",
       );
     });
-    return out!;
-  }
-
-  describe.each(["deploy", "rebuild"] as const)("%s", (saveMode) => {
-    it.each([
-      ["all skipped", ["off"], ["off"], [], true, []],
-      ["mixed", ["on", "off"], ["off"], [], true, ["on"]],
-      ["no links", [], null, null, true, []],
-      ["null lists", null, null, null, true, []],
-      ["genuine failure", ["on", "bad"], [], ["bad"], false, []],
-    ] as const)(
-      "%s",
-      async (_name, affected, pending, failed, rolledOut, deployed) => {
-        const out = await saveWith(saveMode, {
-          affectedServiceIds: affected,
-          pendingServiceIds: pending,
-          failedServiceIds: failed,
-          rolledOut,
-        });
-        expect(out.affectedServiceIds).toEqual(deployed);
-        expect(out.failedServiceIds).toEqual(failed ?? []);
-      },
-    );
+    expect(out!.failedServiceIds).toEqual(expected);
   });
 });

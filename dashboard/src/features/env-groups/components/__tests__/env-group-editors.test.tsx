@@ -633,11 +633,13 @@ describe("EnvGroupEditors draft base revision (w4/m161)", () => {
   });
 });
 
-// w4/224: Save and deploy on a group whose only linked service has Auto-Deploy
-// off saves the value but deliberately starts no release. The API still names
-// that service as affected (its copy of the group did change) and reports it in
-// pendingServiceIds; the toast must not claim a deployment started.
-describe("EnvGroupEditors deploy feedback with Auto-Deploy-off links (w4/224)", () => {
+// w4/805: Render's group save (`Lt`) adds "Triggering a deploy for each linked
+// resource." to either deploying choice once the save stood, whatever the
+// server started. bex-api still names the linked services it left for their
+// next deploy (Auto-Deploy off, suspended, a build source) in
+// pendingServiceIds, but the toast reads as Render's: w4/224 had it say the
+// title alone when no deploy started.
+describe("EnvGroupEditors deploying save that started no deploy (w4/805)", () => {
   const result = (
     affected: string[] | null,
     pending: string[] | null,
@@ -656,46 +658,51 @@ describe("EnvGroupEditors deploy feedback with Auto-Deploy-off links (w4/224)", 
     },
   });
 
-  async function saveAndDeploy() {
-    const user = userEvent.setup();
-    renderEditors({ ...GROUP, revision: "egr1_A" });
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
-    await replaceSavedValue(
-      user,
-      screen.getByRole("textbox", { name: "Value for FOO" }),
-      "changed",
-    );
-    await chooseSave(user, "Save and deploy");
-    await waitFor(() => expect(toastSuccess).toHaveBeenCalledTimes(1));
-  }
-
   beforeEach(() => {
     sessionStorage.clear();
   });
 
-  it("does not announce a deployment when every linked service was skipped", async () => {
-    mutate.mockResolvedValueOnce(result(["off"], ["off"]));
-    await saveAndDeploy();
-    expect(toastSuccess).toHaveBeenCalledWith(UPDATED_VARS, {
-      description: undefined,
-    });
-  });
-
-  it("still announces the deployment when an Auto-Deploy-on service rolled", async () => {
-    mutate.mockResolvedValueOnce(result(["on", "off"], ["off"]));
-    await saveAndDeploy();
-    expect(toastSuccess).toHaveBeenCalledWith(UPDATED_VARS, {
-      description: TRIGGERING,
-    });
-  });
-
-  it("treats null result lists as no linked services", async () => {
-    mutate.mockResolvedValueOnce(result(null, null, null));
-    await saveAndDeploy();
-    expect(toastSuccess).toHaveBeenCalledWith(UPDATED_VARS, {
-      description: undefined,
-    });
-  });
+  describe.each(["Save, rebuild, and deploy", "Save and deploy"])(
+    "%s",
+    (choice) => {
+      it.each<[string, string[] | null, string[] | null, string[] | null]>([
+        [
+          "every linked service waits for its next deploy",
+          ["off"],
+          ["off"],
+          [],
+        ],
+        [
+          "one linked service deploys and one waits",
+          ["on", "off"],
+          ["off"],
+          [],
+        ],
+        ["the group has no linked service", [], [], []],
+        ["the answer's lists are null", null, null, null],
+      ])(
+        "names the deploy when %s",
+        async (_case, affected, pending, failed) => {
+          mutate.mockResolvedValueOnce(result(affected, pending, failed));
+          const user = userEvent.setup();
+          renderEditors({ ...GROUP, revision: "egr1_A" });
+          await user.click(await screen.findByRole("button", { name: "Edit" }));
+          await replaceSavedValue(
+            user,
+            screen.getByRole("textbox", { name: "Value for FOO" }),
+            "changed",
+          );
+          await chooseSave(user, choice);
+          await waitFor(() =>
+            expect(toastSuccess).toHaveBeenCalledWith(UPDATED_VARS, {
+              description: TRIGGERING,
+            }),
+          );
+          expect(toastWarning).not.toHaveBeenCalled();
+        },
+      );
+    },
+  );
 });
 
 // w4/801: Render's group save (`Lt`) toasts "Updated <environment

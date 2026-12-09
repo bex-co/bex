@@ -492,14 +492,12 @@ describe("ServiceEnvironmentEditor", () => {
   });
 
   // w4/216: a deploying save that changed nothing returns rolledOut: false
-  // and starts no release, but the toast said a deployment had started. The
-  // toast is Render's (w4/793): "Triggering a deploy." only when one started.
-  it.each([
-    [false, undefined],
-    [true, "Triggering a deploy."],
-  ])(
-    "Save and deploy with rolledOut %s reports what happened",
-    async (rolledOut, description) => {
+  // and starts no release. Render's toast (`Rce`) follows the choice once the
+  // save stood, whatever the server started, so it reads "Triggering a
+  // deploy." either way (w4/805), and nothing more is triggered.
+  it.each([false, true])(
+    "Save and deploy with rolledOut %s reads Render's toast for the choice",
+    async (rolledOut) => {
       save.mockResolvedValue({
         envVarKeys: [],
         secretFileNames: [],
@@ -517,7 +515,7 @@ describe("ServiceEnvironmentEditor", () => {
       await waitFor(() =>
         expect(toastSuccess).toHaveBeenCalledWith(
           "Updated environment variables for this web service.",
-          { description },
+          { description: "Triggering a deploy." },
         ),
       );
       expect(trigger).not.toHaveBeenCalled();
