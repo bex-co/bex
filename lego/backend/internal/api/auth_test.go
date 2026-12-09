@@ -221,7 +221,7 @@ func (callbackGitHubClient) AdvertisedCommit(context.Context, string, string, st
 func (callbackGitHubClient) GetRepoCommitSHA(context.Context, string, string, string, string) (string, error) {
 	return "", nil
 }
-func (callbackGitHubClient) AdvertisedBranches(context.Context, string, string, string) ([]string, error) {
+func (callbackGitHubClient) AdvertisedBranchesNamed(context.Context, string, string, string, []string) ([]string, error) {
 	return nil, nil
 }
 func (callbackGitHubClient) GetBranch(context.Context, string, string, string, string) (string, error) {

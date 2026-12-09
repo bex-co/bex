@@ -334,8 +334,9 @@ type fakeClient struct {
 	branchCommits  []Commit
 	listCommitsErr error
 	gotListCommits [][5]string
-	// Branch lookup seams (w2/m863): advertisedBranches answers
-	// AdvertisedBranches, or advertisedBranchesErr fails it;
+	// Branch lookup seams (w2/m863): advertisedBranches are the branches
+	// AdvertisedBranchesNamed finds names among, or advertisedBranchesErr
+	// fails it;
 	// gotAdvertisedBranches records each token it was read with. branchNamed
 	// answers GetBranch per name (the repository's spelling), a name it
 	// lacks being GitHub's 404 "Branch not found" unless getBranchErr fails
@@ -434,9 +435,12 @@ func (c *fakeClient) AdvertisedCommit(_ context.Context, token, _, _, ref string
 	return c.advertised[ref], c.advertiseErr
 }
 
-func (c *fakeClient) AdvertisedBranches(_ context.Context, token, _, _ string) ([]string, error) {
+func (c *fakeClient) AdvertisedBranchesNamed(_ context.Context, token, _, _ string, names []string) ([]string, error) {
 	c.gotAdvertisedBranches = append(c.gotAdvertisedBranches, token)
-	return c.advertisedBranches, c.advertisedBranchesErr
+	if c.advertisedBranchesErr != nil {
+		return nil, c.advertisedBranchesErr
+	}
+	return branchesAmong(c.advertisedBranches, names), nil
 }
 
 func (c *fakeClient) GetBranch(_ context.Context, _, _, _, branch string) (string, error) {

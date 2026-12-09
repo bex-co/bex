@@ -20,11 +20,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/graphql-go/graphql"
 
@@ -37,14 +41,73 @@ import (
 const branchHead = "3cf8c293cf8c293cf8c293cf8c293cf8c293cf8c"
 
 // branchAdvertisement is a repository's advertisement naming branches, a tag
-// and a pull request ref.
+// and a pull request ref, sorted as Git sends them.
 func branchAdvertisement(branches ...string) string {
 	records := []string{branchHead + " HEAD\x00symref=HEAD:refs/heads/main multi_ack\n"}
-	for _, branch := range branches {
+	for _, branch := range slices.Sorted(slices.Values(branches)) {
 		records = append(records, branchHead+" refs/heads/"+branch+"\n")
 	}
 	records = append(records, branchHead+" refs/pull/1/head\n", branchHead+" refs/tags/v1\n")
 	return gitAdvertisement(records...)
+}
+
+// refStream serves n generated ref records as pkt-lines, one at a time, so a
+// test can stream megabytes of advertisement without holding them.
+type refStream struct {
+	ref     func(i int) string
+	i, n    int
+	pending []byte
+}
+
+func (r *refStream) Read(p []byte) (int, error) {
+	for len(r.pending) == 0 {
+		if r.i == r.n {
+			return 0, io.EOF
+		}
+		r.pending = []byte(gitPacket(branchHead + " " + r.ref(r.i) + "\n"))
+		r.i++
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	return n, nil
+}
+
+// refs is n refs named by format and their index, which sorts them.
+func refs(format string, n int) *refStream {
+	return &refStream{ref: func(i int) string { return fmt.Sprintf(format, i) }, n: n}
+}
+
+// endless is more refs of format than any read gets through.
+const endless = 1 << 30
+
+// largeAdvertisement streams an advertisement of HEAD, then parts, then a
+// flush, counting the bytes read of it.
+type largeAdvertisement struct {
+	io.Reader
+	read int
+}
+
+func newLargeAdvertisement(parts ...io.Reader) *largeAdvertisement {
+	head := strings.NewReader(gitPacket("# service=git-upload-pack\n") + "0000" + gitPacket(branchHead+" HEAD\x00symref=HEAD:refs/heads/main multi_ack\n"))
+	return &largeAdvertisement{Reader: io.MultiReader(append(append([]io.Reader{head}, parts...), strings.NewReader("0000"))...)}
+}
+
+func (a *largeAdvertisement) Read(p []byte) (int, error) {
+	n, err := a.Reader.Read(p)
+	a.read += n
+	return n, err
+}
+
+func headRecords(branches ...string) io.Reader {
+	var records strings.Builder
+	for _, branch := range branches {
+		records.WriteString(gitPacket(branchHead + " refs/heads/" + branch + "\n"))
+	}
+	return strings.NewReader(records.String())
+}
+
+func streamResponse(body io.Reader) *http.Response {
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {publicGitAdvertisementType}}, Body: io.NopCloser(body)}
 }
 
 // anonymousGit answers every anonymous advertisement read with resp and
@@ -114,15 +177,15 @@ func TestBranchesNamedKeepsTheTypedNameWhenItCannotReadTheRepository(t *testing.
 		t.Errorf("private repository read anonymously = %q,%v,%v, want unreadable", got, readable, err)
 	}
 
-	// A public advertisement past its bound: asking branch by branch
-	// anonymously would spend the shared 60 requests an hour.
+	// A public repository whose branches run past the bound: asking branch
+	// by branch anonymously would spend the shared 60 requests an hour.
 	cl = &fakeClient{}
 	big := commitService(cl, false)
 	big.publicGitHTTPClient = anonymousGit(func() (*http.Response, error) {
-		return gitResponse(http.StatusOK, branchAdvertisement("main")+strings.Repeat("0", maxPublicGitAdvertisement)), nil
+		return streamResponse(newLargeAdvertisement(refs("refs/heads/b%010d", endless))), nil
 	}, &read)
 	if got, readable, err := big.BranchesNamed(ctx, "", "https://github.com/octo/huge", []string{"main"}); err != nil || readable || got != nil {
-		t.Errorf("oversized public advertisement = %q,%v,%v, want unreadable", got, readable, err)
+		t.Errorf("branches past the bound = %q,%v,%v, want unreadable", got, readable, err)
 	}
 	if len(cl.gotBranchNames) != 0 {
 		t.Errorf("anonymous branch reads %v, want none", cl.gotBranchNames)
@@ -202,16 +265,192 @@ func TestBranchesNamedReadsAnotherHostsAdvertisement(t *testing.T) {
 	if len(read) != 1 || read[0] != "https://gitlab.com/octo/app/info/refs?service=git-upload-pack" {
 		t.Errorf("reads %v, want gitlab.com's advertisement once", read)
 	}
+}
 
-	// An outage at another host never holds a save.
-	for _, resp := range []func() (*http.Response, error){
-		func() (*http.Response, error) { return gitResponse(http.StatusServiceUnavailable, ""), nil },
-		func() (*http.Response, error) { return nil, errors.New("connection reset") },
-	} {
+// Render's branch lookup fails, and its form says "Couldn't check that
+// branch. Try again.", when its Git provider gives no answer (w2/092).
+// Render deploys from gitlab.com and bitbucket.org; on a host it does not
+// deploy from, an outage never holds a save.
+func TestBranchesNamedFailsWhenGitLabOrBitbucketGivesNoAnswer(t *testing.T) {
+	ctx := context.Background()
+	outages := map[string]func() (*http.Response, error){
+		"503": func() (*http.Response, error) { return gitResponse(http.StatusServiceUnavailable, ""), nil },
+		"429": func() (*http.Response, error) { return gitResponse(http.StatusTooManyRequests, ""), nil },
+		"rate limited": func() (*http.Response, error) {
+			resp := gitResponse(http.StatusForbidden, "")
+			resp.Header.Set("Retry-After", "60")
+			return resp, nil
+		},
+		"reset": func() (*http.Response, error) { return nil, errors.New("connection reset") },
+		"cut off": func() (*http.Response, error) {
+			return streamResponse(io.MultiReader(strings.NewReader(gitPacket("# service=git-upload-pack\n")+"0000"), refs("refs/environments/%06d", 100))), nil
+		},
+	}
+	answers := map[string]func() (*http.Response, error){
+		"no such repository": func() (*http.Response, error) { return gitResponse(http.StatusNotFound, "Not Found"), nil },
+		"sign-in page": func() (*http.Response, error) {
+			return gitResponse(http.StatusUnauthorized, "HTTP Basic: Access denied"), nil
+		},
+		"malformed": func() (*http.Response, error) {
+			return gitResponse(http.StatusOK, "0000"+gitPacket("hello\n")+"0000"), nil
+		},
+		"dumb refs": func() (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(branchHead + "\trefs/heads/main\n"))}, nil
+		},
+		// The host was sending its advertisement when the read's time ran
+		// out, as gitlab-org/gitlab's sometimes does: bex's bound, no outage.
+		"too slow to read": func() (*http.Response, error) {
+			return streamResponse(io.MultiReader(strings.NewReader(gitPacket("# service=git-upload-pack\n")+"0000"), refs("refs/environments/%06d", 100), iotest.ErrReader(os.ErrDeadlineExceeded))), nil
+		},
+	}
+	var read []string
+	for name, resp := range outages {
+		svc := commitService(&fakeClient{}, false)
+		svc.publicGitHTTPClient = anonymousGit(resp, &read)
+		for _, host := range []string{"gitlab.com", "bitbucket.org"} {
+			got, readable, err := svc.BranchesNamed(ctx, "", "https://"+host+"/octo/app", []string{"main"})
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != CodeGitHostUnavailable || coded.Params["host"] != host || !errors.Is(err, core.ErrUnavailable) || readable || got != nil {
+				t.Errorf("%s at %s = %q,%v,%v, want %s naming the host", name, host, got, readable, err, CodeGitHostUnavailable)
+			}
+		}
+		if got, readable, err := svc.BranchesNamed(ctx, "", "https://git.example.org/octo/app", []string{"main"}); err != nil || readable || got != nil {
+			t.Errorf("%s at a host Render does not deploy from = %q,%v,%v, want unreadable", name, got, readable, err)
+		}
+	}
+	for name, resp := range answers {
+		svc := commitService(&fakeClient{}, false)
 		svc.publicGitHTTPClient = anonymousGit(resp, &read)
 		if got, readable, err := svc.BranchesNamed(ctx, "", "https://gitlab.com/octo/app", []string{"main"}); err != nil || readable || got != nil {
-			t.Errorf("another host's outage = %q,%v,%v, want unreadable", got, readable, err)
+			t.Errorf("%s = %q,%v,%v, want unreadable: the host answered", name, got, readable, err)
 		}
+	}
+}
+
+// A large repository's branches are read up to the last of them (w2/092):
+// GitHub sends them before refs/pull/, GitLab after refs/environments/ and
+// before refs/merge-requests/, both past the 1 MiB an advertisement read
+// keeps.
+func TestBranchesNamedReadsALargeRepositorysBranches(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, repo string
+		branches   func() []io.Reader // the refs up to the last branch
+		rest       string             // the refs after it, endlessly
+	}{{
+		name: "kubernetes/kubernetes",
+		repo: "https://github.com/octo/large",
+		branches: func() []io.Reader {
+			return []io.Reader{headRecords("feature-x", "main", "release-1.0")}
+		},
+		rest: "refs/pull/%010d/head",
+	}, {
+		name: "gitlab-org/gitlab-runner",
+		repo: "https://gitlab.com/octo/large",
+		branches: func() []io.Reader {
+			return []io.Reader{refs("refs/environments/%010d", 50_000), headRecords("feature-x", "main", "release-1.0")}
+		},
+		rest: "refs/merge-requests/%010d/head",
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			upToBranches := newLargeAdvertisement(tc.branches()...)
+			if _, err := io.Copy(io.Discard, upToBranches); err != nil {
+				t.Fatal(err)
+			}
+			var bodies []*largeAdvertisement
+			var read []string
+			svc := commitService(&fakeClient{}, false)
+			svc.publicGitHTTPClient = anonymousGit(func() (*http.Response, error) {
+				bodies = append(bodies, newLargeAdvertisement(append(tc.branches(), refs(tc.rest, endless))...))
+				return streamResponse(bodies[len(bodies)-1]), nil
+			}, &read)
+			got, readable, err := svc.BranchesNamed(ctx, "", tc.repo, []string{"Main", "main", "MAIN", "nope"})
+			if err != nil || !readable || !slices.Equal(got, []string{"main"}) {
+				t.Fatalf("BranchesNamed = %q,%v,%v, want [main]", got, readable, err)
+			}
+			// The read stops at the first ref past the branches.
+			if n := bodies[0].read; n < upToBranches.read || n > upToBranches.read+1024 {
+				t.Errorf("read %d bytes, want the %d up to the last branch and one ref past it", n, upToBranches.read)
+			}
+			// A missing branch is an answer: the form refuses it.
+			if got, readable, err := svc.BranchesNamed(ctx, "", tc.repo, []string{"release"}); err != nil || !readable || len(got) != 0 {
+				t.Errorf("a missing branch = %q,%v,%v, want []", got, readable, err)
+			}
+		})
+	}
+}
+
+// The read's time bound is a bound like maxBranchScan once the host is
+// sending its advertisement, and no answer before it is.
+func TestAdvertisedBranchesNamedTimeBound(t *testing.T) {
+	stall := make(chan struct{})
+	defer close(stall)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/silent/info/refs" {
+			select {
+			case <-stall:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		w.Header().Set("Content-Type", publicGitAdvertisementType)
+		fmt.Fprint(w, gitPacket("# service=git-upload-pack\n")+"0000"+gitPacket(branchHead+" HEAD\x00multi_ack\n"))
+		w.(http.Flusher).Flush()
+		select {
+		case <-stall:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	names := []string{"main"}
+
+	timed := &http.Client{Timeout: 200 * time.Millisecond}
+	if _, err := advertisedBranchesNamed(context.Background(), timed, srv.URL+"/large/info/refs", "", names); !errors.Is(err, errAdvertisementTooLarge) {
+		t.Errorf("the client's timeout mid-advertisement = %v, want errAdvertisementTooLarge", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := advertisedBranchesNamed(ctx, srv.Client(), srv.URL+"/large/info/refs", "", names); !errors.Is(err, errAdvertisementTooLarge) {
+		t.Errorf("the deadline mid-advertisement = %v, want errAdvertisementTooLarge", err)
+	}
+	if _, err := advertisedBranchesNamed(context.Background(), timed, srv.URL+"/silent/info/refs", "", names); err == nil || hostAnsweredBranches(err) {
+		t.Errorf("a host that sends nothing = %v, want no answer", err)
+	}
+}
+
+func TestScanAdvertisedBranches(t *testing.T) {
+	head := branchHead + " HEAD\x00symref=HEAD:refs/heads/main multi_ack\n"
+	for _, tc := range []struct {
+		name string
+		body string
+		want []string
+		err  error
+	}{
+		{"a version 1 preamble", gitPacket("# service=git-upload-pack\n") + "0000" + gitPacket("version 1\n") + gitPacket(branchHead+" refs/heads/main\x00multi_ack\n") + "0000", []string{"main"}, nil},
+		{"an empty repository", gitAdvertisement(strings.Repeat("0", 40) + " capabilities^{}\x00multi_ack\n"), []string{}, nil},
+		{"peeled tags before the branches", gitAdvertisement(head, branchHead+" refs/archive/v1^{}\n", branchHead+" refs/heads/main\n"), []string{"main"}, nil},
+		{"a SHA-256 repository", gitAdvertisement(strings.Repeat("d", 64)+" HEAD\x00object-format=sha256\n", strings.Repeat("d", 64)+" refs/heads/main\n"), []string{"main"}, nil},
+		{"refs out of order", gitAdvertisement(head, branchHead+" refs/heads/x\n", branchHead+" refs/heads/main\n"), nil, errAdvertisementUnreadable},
+		{"a record with no commit", gitAdvertisement(head, "main refs/heads/main\n"), nil, errAdvertisementUnreadable},
+		{"no service header", "0000" + gitPacket(head) + "0000", nil, errAdvertisementUnreadable},
+		{"bad framing", gitPacket("# service=git-upload-pack\n") + "0000" + "zzzz", nil, errAdvertisementUnreadable},
+	} {
+		got, err := scanAdvertisedBranches(strings.NewReader(tc.body), []string{"main", "x"})
+		if !errors.Is(err, tc.err) || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: scan = %q,%v, want %q,%v", tc.name, got, err, tc.want, tc.err)
+		}
+	}
+
+	// A stream cut off before its flush gave no complete answer.
+	for _, body := range []string{"", gitPacket("# service=git-upload-pack\n") + "0000" + gitPacket(head), gitAdvertisement(head)[:60]} {
+		if _, err := scanAdvertisedBranches(strings.NewReader(body), []string{"main"}); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("scan(%q) = %v, want ErrUnexpectedEOF", body, err)
+		}
+	}
+
+	// Branches past the bound.
+	if _, err := scanAdvertisedBranches(newLargeAdvertisement(refs("refs/heads/b%010d", endless)), []string{"main"}); !errors.Is(err, errAdvertisementTooLarge) {
+		t.Errorf("branches past the bound = %v, want errAdvertisementTooLarge", err)
 	}
 }
 
@@ -232,7 +471,7 @@ func TestBranchesNamedAsksAboutTwentyNamesAtMost(t *testing.T) {
 	}
 }
 
-func TestClientAdvertisedBranches(t *testing.T) {
+func TestClientAdvertisedBranchesNamed(t *testing.T) {
 	keyPEM, _ := testKeyPEM(t)
 	status := http.StatusOK
 	body := branchAdvertisement("main", "feature/x")
@@ -255,21 +494,17 @@ func TestClientAdvertisedBranches(t *testing.T) {
 	c.gitBaseURL = srv.URL
 	ctx := context.Background()
 
-	got, err := c.AdvertisedBranches(ctx, "ghs_tok", "octo", "app")
-	slices.Sort(got)
-	if err != nil || !slices.Equal(got, []string{"feature/x", "main"}) || !slices.Equal(gotAuth, []string{"ghs_tok"}) {
-		t.Fatalf("AdvertisedBranches = %q,%v with credentials %q, want [feature/x main] through the token", got, err, gotAuth)
+	names := []string{"main", "feature", "feature/x"}
+	got, err := c.AdvertisedBranchesNamed(ctx, "ghs_tok", "octo", "app", names)
+	if err != nil || !slices.Equal(got, []string{"main", "feature/x"}) || !slices.Equal(gotAuth, []string{"ghs_tok"}) {
+		t.Fatalf("AdvertisedBranchesNamed = %q,%v with credentials %q, want [main feature/x] through the token", got, err, gotAuth)
 	}
 	status = http.StatusNotFound
-	if _, err := c.AdvertisedBranches(ctx, "ghs_tok", "octo", "app"); !errors.Is(err, ErrRepoNotFoundOrNoAccess) {
+	if _, err := c.AdvertisedBranchesNamed(ctx, "ghs_tok", "octo", "app", names); !errors.Is(err, ErrRepoNotFoundOrNoAccess) {
 		t.Errorf("a refused read = %v, want ErrRepoNotFoundOrNoAccess", err)
 	}
-	status, body = http.StatusOK, branchAdvertisement("main")+strings.Repeat("0", maxPublicGitAdvertisement)
-	if _, err := c.AdvertisedBranches(ctx, "ghs_tok", "octo", "app"); !errors.Is(err, errAdvertisementTooLarge) {
-		t.Errorf("an oversized read = %v, want errAdvertisementTooLarge", err)
-	}
 	status = http.StatusBadGateway
-	if _, err := c.AdvertisedBranches(ctx, "ghs_tok", "octo", "app"); err == nil || errors.Is(err, ErrRepoNotFoundOrNoAccess) {
+	if _, err := c.AdvertisedBranchesNamed(ctx, "ghs_tok", "octo", "app", names); err == nil || hostAnsweredBranches(err) {
 		t.Errorf("a 502 = %v, want no answer", err)
 	}
 }

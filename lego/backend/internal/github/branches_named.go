@@ -31,6 +31,10 @@ import (
 // first 20 segments.
 const maxBranchesNamed = 20
 
+// CodeGitHostUnavailable is a branch lookup gitlab.com or bitbucket.org gave
+// no answer to: a 503 the caller can retry, as GitHub's is (w2/092).
+const CodeGitHostUnavailable = "GIT_HOST_UNAVAILABLE"
+
 // BranchesNamed answers which of names are branches of repoURL, each in the
 // repository's own spelling: Render's GitRepo.branchesNamed(names) (w2/m863).
 // Render's dashboard asks it before it saves a typed branch, with the name and
@@ -40,17 +44,21 @@ const maxBranchesNamed = 20
 //
 // One read of the repository's Git advertisement, the request a clone's
 // discovery makes, answers every name: through the workspace's connection for
-// the repository's GitHub account, else anonymously. When a GitHub
-// advertisement is past its size bound, a connected repository is asked branch
-// by branch instead.
+// the repository's GitHub account, else anonymously. The read stops at the
+// last branch (scanAdvertisedBranches), so a large repository answers too
+// (w2/092). A connected repository whose branches run past what one read
+// gets through (errAdvertisementTooLarge) is asked branch by branch instead.
 //
 // readable=false: bex cannot read the repository's branches, so a form keeps
-// the typed name as before. That is a repository GitHub does not show bex, a
-// URL that names no Git repository, a public GitHub advertisement past its
-// bound, and any answer from another host but a readable advertisement: an
-// outage at someone else's Git host never holds a save, as it never refuses
-// a create (publicGitDefaultBranch). A non-nil error is a GitHub read that
-// gave no answer and may answer when tried again.
+// the typed name as before. That is a repository its host does not show bex,
+// a URL that names no Git repository, an answer bex cannot read, an
+// advertisement whose branches run past what one read gets through (but a
+// connected GitHub repository's), and any failed read on a host Render does
+// not deploy from: an outage there never holds a save, as it never refuses a
+// create (publicGitDefaultBranch). A non-nil error is a read of GitHub,
+// gitlab.com or bitbucket.org that gave no answer and may answer when tried
+// again, which Render's form reports as "Couldn't check that branch. Try
+// again."
 func (s *Service) BranchesNamed(ctx context.Context, ownerID, repoURL string, names []string) (found []string, readable bool, err error) {
 	ctx = core.WithWorkspace(ctx, ownerID)
 	if err := s.Authorize(ctx, repoReadRelation); err != nil {
@@ -66,11 +74,25 @@ func (s *Service) BranchesNamed(ctx context.Context, ownerID, repoURL string, na
 	if !ok {
 		return nil, false, nil
 	}
-	branches, err := advertisedBranches(s.getPublicGitAdvertisement(ctx, endpoint))
-	if err != nil {
+	found, err = advertisedBranchesNamed(ctx, s.anonymousGitClient(publicGitRedirect), endpoint, "", names)
+	if err == nil {
+		return found, true, nil
+	}
+	src, srcErr := parsePublicBlueprintSource(repoURL)
+	if srcErr != nil || hostAnsweredBranches(err) {
 		return nil, false, nil
 	}
-	return branchesAmong(branches, names), true, nil
+	log.Printf("github: branches of %s had no answer: %v", endpoint, err)
+	return nil, false, core.NewUnavailableError(CodeGitHostUnavailable,
+		fmt.Sprintf("Could not reach %s to check the repository. Try again in a few minutes.", src.host),
+		map[string]any{"host": src.host})
+}
+
+// hostAnsweredBranches reports whether a failed branch read still had the
+// host's answer: a repository it does not show, or an advertisement bex does
+// not read. Anything else is a host that gave no answer.
+func hostAnsweredBranches(err error) bool {
+	return errors.Is(err, ErrRepoNotFoundOrNoAccess) || errors.Is(err, errAdvertisementTooLarge) || errors.Is(err, errAdvertisementUnreadable)
 }
 
 // githubBranchesNamed is BranchesNamed for a github.com repository.
@@ -85,16 +107,16 @@ func (s *Service) githubBranchesNamed(ctx context.Context, owner, repo string, n
 			token = ""
 		}
 	}
-	var branches []string
+	var found []string
 	var err error
 	if token == "" {
-		branches, err = advertisedBranches(s.getPublicGitAdvertisement(ctx, githubPublicAdvertisementURL(owner, repo)))
+		found, err = advertisedBranchesNamed(ctx, s.anonymousGitClient(publicGitRedirect), githubPublicAdvertisementURL(owner, repo), "", names)
 	} else {
-		branches, err = s.GitHub.AdvertisedBranches(ctx, token, owner, repo)
+		found, err = s.GitHub.AdvertisedBranchesNamed(ctx, token, owner, repo, names)
 	}
 	switch {
 	case err == nil:
-		return branchesAmong(branches, names), true, nil
+		return found, true, nil
 	case errors.Is(err, ErrRepoNotFoundOrNoAccess):
 		return nil, false, nil
 	case errors.Is(err, errAdvertisementTooLarge) && token != "":

@@ -143,7 +143,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		// The dashboard asks it before it saves a typed branch
 		// (gitRepoBranchesNamed) and to read a pasted …/tree/<ref> link
 		// (gitRepoRefBranches), as Render's does. Null when bex cannot read
-		// the repository's branches, so the form keeps the typed name.
+		// the repository's branches, so the form keeps the typed name; an
+		// error when GitHub, gitlab.com or bitbucket.org gave no answer, which
+		// the form reports as Render's does (w2/092).
 		"repoBranchesNamed": &graphql.Field{
 			Type: graphql.NewList(graphql.NewNonNull(graphql.String)),
 			Args: graphql.FieldConfigArgument{

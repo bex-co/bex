@@ -888,16 +888,15 @@ func (c *Client) AdvertisedCommit(ctx context.Context, token, owner, repo, ref s
 	return advertisedRefCommit(answer.body, ref), nil
 }
 
-// AdvertisedBranches is every branch owner/repo's Git smart-HTTP
-// advertisement on github.com names, read as AdvertisedCommit reads it: one
-// request answers for every branch (w2/m863). ErrRepoNotFoundOrNoAccess: an
-// answer no clone gets past. errAdvertisementTooLarge: an advertisement past
-// its size bound. Any other error: no answer.
-func (c *Client) AdvertisedBranches(ctx context.Context, token, owner, repo string) ([]string, error) {
+// AdvertisedBranchesNamed answers which of names are branches of owner/repo
+// on github.com, from its Git smart-HTTP advertisement read as
+// AdvertisedCommit reads it: one request answers for every name (w2/m863),
+// and the read stops past the branches (advertisedBranchesNamed).
+func (c *Client) AdvertisedBranchesNamed(ctx context.Context, token, owner, repo string, names []string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, publicCommitResolveTimeout)
 	defer cancel()
 	client := &http.Client{Transport: c.httpClient.Transport, CheckRedirect: publicGitRedirect}
-	return advertisedBranches(getGitAdvertisement(ctx, client, githubAdvertisementURL(c.gitBaseURL, owner, repo), token))
+	return advertisedBranchesNamed(ctx, client, githubAdvertisementURL(c.gitBaseURL, owner, repo), token, names)
 }
 
 // ghRepo is GitHub's wire shape; mapped to the exported Repo.

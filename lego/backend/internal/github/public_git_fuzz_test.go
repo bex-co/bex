@@ -18,6 +18,7 @@ package github
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -99,6 +100,30 @@ func FuzzParsePublicGitAdvertisement(f *testing.F) {
 		}
 		if head != "" && !validPublicGitRef(head) {
 			t.Fatalf("accepted HEAD symref %q", head)
+		}
+	})
+}
+
+// FuzzScanAdvertisedBranches drives the streaming branch scan with arbitrary
+// host-supplied bytes (w2/092). It reads packets by a length it takes from the
+// stream itself, so it must never panic, and it may answer only names it was
+// asked, each once.
+func FuzzScanAdvertisedBranches(f *testing.F) {
+	publicGitFuzzSeeds(f)
+	f.Add(gitAdvertisement(testCommitA+" HEAD\x00symref=HEAD:refs/heads/main\n", testCommitA+" refs/environments/1\n", testCommitA+" refs/heads/main\n", testCommitA+" refs/pull/1/head\n"))
+	f.Fuzz(func(t *testing.T, data string) {
+		names := []string{"main", "Main", "feature/x"}
+		found, err := scanAdvertisedBranches(strings.NewReader(data), names)
+		if err != nil {
+			if found != nil {
+				t.Fatalf("scan(%q) = %q with error %v", data, found, err)
+			}
+			return
+		}
+		for i, branch := range found {
+			if !slices.Contains(names, branch) || slices.Contains(found[:i], branch) {
+				t.Fatalf("scan(%q) = %q, want each of %q at most once", data, found, names)
+			}
 		}
 	})
 }

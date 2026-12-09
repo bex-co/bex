@@ -17,6 +17,7 @@ limitations under the License.
 package github
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -27,6 +28,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -313,9 +315,21 @@ func (s *Service) getPublicGitAdvertisement(ctx context.Context, endpoint string
 // x-access-token user when token is set, else anonymously. The caller's
 // client must drop the credential on any redirect (publicGitRedirect).
 func getGitAdvertisement(ctx context.Context, client *http.Client, endpoint, token string) (publicGitAnswer, error) {
+	answer, body, err := openGitAdvertisement(ctx, client, endpoint, token)
+	if body != nil {
+		defer func() { _ = body.Close() }()
+		answer.body, err = io.ReadAll(io.LimitReader(body, maxPublicGitAdvertisement+1))
+	}
+	return answer, err
+}
+
+// openGitAdvertisement makes getGitAdvertisement's request. An
+// advertisement's body is returned unread, for the caller to read and close;
+// any other answer's is read here and body is nil.
+func openGitAdvertisement(ctx context.Context, client *http.Client, endpoint, token string) (answer publicGitAnswer, body io.ReadCloser, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return publicGitAnswer{}, err
+		return publicGitAnswer{}, nil, err
 	}
 	req.Header.Set("Accept", publicGitAdvertisementType)
 	if token != "" {
@@ -325,11 +339,14 @@ func getGitAdvertisement(ctx context.Context, client *http.Client, endpoint, tok
 	// refs directly. Protocolv2 would require a second ls-refs operation.
 	response, err := client.Do(req)
 	if err != nil {
-		return publicGitAnswer{}, err
+		return publicGitAnswer{}, nil, err
+	}
+	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	answer = publicGitAnswer{status: response.StatusCode, media: media}
+	if answer.advertisement() {
+		return answer, response.Body, nil
 	}
 	defer func() { _ = response.Body.Close() }()
-	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	answer := publicGitAnswer{status: response.StatusCode, media: media}
 	switch response.StatusCode {
 	case http.StatusOK:
 		answer.body, err = io.ReadAll(io.LimitReader(response.Body, maxPublicGitAdvertisement+1))
@@ -341,7 +358,7 @@ func getGitAdvertisement(ctx context.Context, client *http.Client, endpoint, tok
 			strings.TrimSpace(response.Header.Get("Retry-After")) != "" ||
 			rateLimitBody(string(errBody))
 	}
-	return answer, err
+	return answer, nil, err
 }
 
 func (s *Service) readPublicGitCommit(ctx context.Context, endpoint, ref string) string {
@@ -352,36 +369,153 @@ func (s *Service) readPublicGitCommit(ctx context.Context, endpoint, ref string)
 	return advertisedRefCommit(answer.body, ref)
 }
 
-// errAdvertisementTooLarge is an advertisement past maxPublicGitAdvertisement,
-// whose branches cannot all be read (oversizedPublicGitHead).
-var errAdvertisementTooLarge = errors.New("github: git advertisement exceeds its size bound")
+// maxBranchScan bounds the bytes a branch lookup reads of one advertisement
+// (scanAdvertisedBranches). gitlab-org/gitlab's last branch is 15 MB into its
+// 83 MB, behind 115,000 refs/environments/ (2026-12-09).
+const maxBranchScan = 32 << 20
 
-// advertisedBranches is every branch one advertisement read names (w2/m863).
+// errAdvertisementTooLarge is an advertisement whose branches run past what
+// one read gets through: maxBranchScan bytes, or the read's time bound.
+var errAdvertisementTooLarge = errors.New("github: git advertisement's branches exceed their size bound")
+
+// errAdvertisementUnreadable is a host's answer that names no branches bex
+// can read: a malformed advertisement, or dumb-HTTP refs. The host answered,
+// so it is no outage.
+var errAdvertisementUnreadable = errors.New("github: git advertisement is not one bex reads")
+
+// advertisedBranchesNamed answers which of names are branches of the
+// repository at endpoint, in the order asked, from one discovery read
+// (getGitAdvertisement's) as it streams in (w2/m863, w2/092).
 // ErrRepoNotFoundOrNoAccess: an answer no clone gets past (publicGitRefused).
-// errAdvertisementTooLarge: past the size bound. Any other error: the host
-// gave no answer, or one that is not an advertisement bex can read.
-func advertisedBranches(answer publicGitAnswer, err error) ([]string, error) {
+// errAdvertisementTooLarge, errAdvertisementUnreadable: as they say. Any other
+// error: the host gave no complete answer.
+func advertisedBranchesNamed(ctx context.Context, client *http.Client, endpoint, token string, names []string) ([]string, error) {
+	answer, body, err := openGitAdvertisement(ctx, client, endpoint, token)
+	if body != nil {
+		defer func() { _ = body.Close() }()
+		return scanAdvertisedBranches(body, names)
+	}
 	switch {
 	case publicGitRefused(answer, err):
 		return nil, ErrRepoNotFoundOrNoAccess
 	case err != nil:
 		return nil, fmt.Errorf("github: git advertisement: %w", err)
-	case !answer.advertisement():
-		return nil, fmt.Errorf("github: git advertisement answered status %d", answer.status)
-	case len(answer.body) > maxPublicGitAdvertisement:
-		return nil, errAdvertisementTooLarge
+	case answer.status == http.StatusOK:
+		return nil, errAdvertisementUnreadable
 	}
-	refs, _, ok := parsePublicGitAdvertisement(answer.body)
-	if !ok {
-		return nil, errors.New("github: git advertisement is malformed")
+	return nil, fmt.Errorf("github: git advertisement answered status %d", answer.status)
+}
+
+// scanAdvertisedBranches answers which of names are branches from an
+// upload-pack advertisement, reading it a packet at a time. Git sends the refs
+// sorted ("The stream MUST be sorted by name according to the C locale
+// ordering", https://git-scm.com/docs/gitprotocol-pack), so every branch
+// comes before the first ref that sorts past refs/heads/ and the read stops
+// there: GitHub's refs/pull/ and GitLab's refs/merge-requests/ and
+// refs/pipelines/ are never read, however many there are. A ref out of that
+// order is an advertisement bex does not read.
+func scanAdvertisedBranches(body io.Reader, names []string) ([]string, error) {
+	in := gitPacketReader{r: bufio.NewReaderSize(body, 64<<10), budget: maxBranchScan}
+	header, flush, err := in.next()
+	if err != nil {
+		return nil, err
 	}
-	branches := []string{}
-	for name := range refs {
-		if branch, ok := strings.CutPrefix(name, "refs/heads/"); ok {
-			branches = append(branches, branch)
+	if flush || string(bytes.TrimSuffix(header, []byte{'\n'})) != "# service=git-upload-pack" {
+		return nil, errAdvertisementUnreadable
+	}
+	if _, flush, err = in.next(); err != nil {
+		return nil, err
+	} else if !flush {
+		return nil, errAdvertisementUnreadable
+	}
+	want := uniqueBranchNames(names)
+	matched := []string{}
+	previous := ""
+	for records := 0; ; records++ {
+		payload, flush, err := in.next()
+		if err != nil {
+			return nil, err
+		}
+		if flush {
+			break
+		}
+		line := strings.TrimSuffix(string(payload), "\n")
+		if records == 0 && line == "version 1" {
+			continue
+		}
+		record, _, _ := strings.Cut(line, "\x00")
+		hash, name, ok := strings.Cut(record, " ")
+		if !ok || !core.ValidCommitSHA(hash) {
+			return nil, errAdvertisementUnreadable
+		}
+		// HEAD comes first; a peeled tag follows its tag, and an empty
+		// repository advertises only capabilities^{}.
+		if name == "HEAD" || strings.HasSuffix(name, "^{}") {
+			continue
+		}
+		if name < previous {
+			return nil, errAdvertisementUnreadable
+		}
+		previous = name
+		if branch, isBranch := strings.CutPrefix(name, "refs/heads/"); isBranch {
+			if slices.Contains(want, branch) {
+				matched = append(matched, branch)
+			}
+		} else if name > "refs/heads/" {
+			break
 		}
 	}
-	return branches, nil
+	return branchesAmong(matched, want), nil
+}
+
+// gitPacketReader reads pkt-lines from a stream, at most budget bytes of it.
+type gitPacketReader struct {
+	r      *bufio.Reader
+	budget int
+	buf    [maxPublicGitPacket]byte
+}
+
+// next is the stream's next packet, framed as publicGitPacket frames one: its
+// payload, or flush for "0000". errAdvertisementTooLarge: the packet ends
+// past the budget. errAdvertisementUnreadable: framing Git never sends. Any
+// other error: the stream failed or ended before its last flush.
+func (p *gitPacketReader) next() (payload []byte, flush bool, err error) {
+	var header [4]byte
+	if _, err := io.ReadFull(p.r, header[:]); err != nil {
+		return nil, false, gitStreamError(err)
+	}
+	size, ok := pktLineSize(header[:])
+	switch {
+	case !ok:
+		return nil, false, errAdvertisementUnreadable
+	case max(size, 4) > p.budget:
+		return nil, false, errAdvertisementTooLarge
+	case size == 0:
+		p.budget -= 4
+		return nil, true, nil
+	}
+	p.budget -= size
+	if _, err := io.ReadFull(p.r, p.buf[:size-4]); err != nil {
+		return nil, false, gitStreamError(err)
+	}
+	return p.buf[:size-4], false, nil
+}
+
+// gitStreamError is a read that failed mid-advertisement. The host was
+// sending it, so running out of the read's time bound is
+// errAdvertisementTooLarge, as running out of maxBranchScan is:
+// gitlab-org/gitlab's 15 MB up to its last branch took 2 to 6 s from one
+// host (2026-12-09). An advertisement that ends early was cut off, never sent
+// that way.
+func gitStreamError(err error) error {
+	var netErr net.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout():
+		return fmt.Errorf("%w: %w", errAdvertisementTooLarge, err)
+	case errors.Is(err, io.EOF):
+		err = io.ErrUnexpectedEOF
+	}
+	return fmt.Errorf("github: git advertisement: %w", err)
 }
 
 // advertisedRefCommit is the commit an upload-pack advertisement names for
@@ -405,22 +539,29 @@ func publicGitPacket(data []byte) (payload, rest []byte, flush, ok bool) {
 	if len(data) < 4 {
 		return nil, nil, false, false
 	}
-	for _, c := range data[:4] {
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-			return nil, nil, false, false
-		}
-	}
-	size, err := strconv.ParseUint(string(data[:4]), 16, 16)
-	if err != nil {
+	size, ok := pktLineSize(data[:4])
+	if !ok || size > len(data) {
 		return nil, nil, false, false
 	}
 	if size == 0 {
 		return nil, data[4:], true, true
 	}
-	if size < 4 || size > maxPublicGitPacket || int(size) > len(data) {
-		return nil, nil, false, false
-	}
 	return data[4:size], data[size:], false, true
+}
+
+// pktLineSize reads a pkt-line's four-hex-digit length, which counts the
+// header itself: 0 for a flush, else 4 to maxPublicGitPacket.
+func pktLineSize(header []byte) (int, bool) {
+	for _, c := range header {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return 0, false
+		}
+	}
+	size, err := strconv.ParseUint(string(header), 16, 16)
+	if err != nil || (size != 0 && (size < 4 || size > maxPublicGitPacket)) {
+		return 0, false
+	}
+	return int(size), true
 }
 
 func parsePublicGitAdvertisement(data []byte) (map[string]string, string, bool) {
