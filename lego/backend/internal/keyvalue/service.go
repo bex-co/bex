@@ -1556,16 +1556,19 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 			return KeyValueView{}, err
 		}
 	}
+	candidate := kv.DeepCopy()
+	patch.apply(candidate)
+	if apiequality.Semantic.DeepEqual(kv.Spec, candidate.Spec) {
+		return s.view(kv), nil
+	}
 	// A move onto the free plan runs the one-free check again under the tenant
 	// lock with the write, as setPlan does: the pre-check above stays the dry
 	// run's whole answer, and the recheck below closes the race for the write.
-	plan := kv.Spec.Plan
-	if patch.Plan != nil {
-		plan = tiers.Valkey.CanonicalID(*patch.Plan)
-	}
+	plan := candidate.Spec.Plan
 	claimsFree := !dryRun && plan == core.FreePlanID && kv.Spec.Plan != core.FreePlanID
 	var before appv1alpha1.KeyValueSpec
 	var view KeyValueView
+	var changed bool
 	err = core.WithFreeSlotLock(ctx, s.Workspace, kv.Labels[core.LabelTenant], claimsFree, func() error {
 		if claimsFree {
 			if err := s.refuseSecondFreeKeyValue(ctx, kv.Labels[core.LabelTenant], kv.Name); err != nil {
@@ -1573,15 +1576,13 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 			}
 		}
 		var err error
-		view, err = s.patchKeyValueLocked(ctx, kv, func(kv *appv1alpha1.KeyValue) {
-			read := kv.DeepCopy()
+		view, changed, err = s.patchKeyValueLocked(ctx, kv, func(kv *appv1alpha1.KeyValue) {
+			before = *kv.Spec.DeepCopy()
 			patch.apply(kv)
-			markRestartFree(read, kv)
-			before = read.Spec
 		}, dryRun)
 		return err
 	})
-	if err != nil || dryRun {
+	if err != nil || dryRun || !changed {
 		return view, err
 	}
 	s.recordUpdateEffects(ctx, kv, before)
@@ -1591,24 +1592,33 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 // patchKeyValueLocked is patchKeyValueObj against the resourceVersion kv was
 // read at. The restart-free mark names the generation after that read, so a
 // write that raced in between must not take it: on a conflict kv is re-read
-// and mutate runs again.
-func (s *Service) patchKeyValueLocked(ctx context.Context, kv *appv1alpha1.KeyValue, mutate func(kv *appv1alpha1.KeyValue), dryRun bool) (KeyValueView, error) {
+// and mutate runs again. If the re-read already matches the desired spec, it
+// returns (view, false, nil) without issuing a no-op patch or bumping
+// updatedAt.
+func (s *Service) patchKeyValueLocked(ctx context.Context, kv *appv1alpha1.KeyValue, mutate func(kv *appv1alpha1.KeyValue), dryRun bool) (KeyValueView, bool, error) {
 	for attempt := 1; ; attempt++ {
-		patch := client.MergeFromWithOptions(kv.DeepCopy(), client.MergeFromWithOptimisticLock{})
+		before := kv.DeepCopy()
+		patch := client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
 		mutate(kv)
-		resourcemeta.Touch(kv, s.Now())
+		if apiequality.Semantic.DeepEqual(before.Spec, kv.Spec) {
+			return s.view(before), false, nil
+		}
+		if !dryRun {
+			markRestartFree(before, kv)
+			resourcemeta.Touch(kv, s.Now())
+		}
 		err := s.PatchObject(ctx, kv, patch, dryRun)
 		if err == nil {
-			return s.view(kv), nil
+			return s.view(kv), true, nil
 		}
 		if !apierrors.IsConflict(err) {
-			return KeyValueView{}, err
+			return KeyValueView{}, false, err
 		}
 		if attempt == lockedPatchAttempts {
-			return KeyValueView{}, fmt.Errorf("%w: too many concurrent updates to key value %q; retry", core.ErrConflict, kv.Name)
+			return KeyValueView{}, false, fmt.Errorf("%w: too many concurrent updates to key value %q; retry", core.ErrConflict, kv.Name)
 		}
 		if err := s.Client.Get(ctx, client.ObjectKeyFromObject(kv), kv); err != nil {
-			return KeyValueView{}, err
+			return KeyValueView{}, false, err
 		}
 	}
 }
@@ -1621,8 +1631,8 @@ const lockedPatchAttempts = 3
 // operator rebuilds the Valkey server args from it and the StatefulSet rolls
 // its single pod to pick it up. An eviction-policy change restarts nothing
 // (the operator applies it with CONFIG SET, w4/m330), so like a rename or an
-// ip-allow-list write it keeps the generic KeyValueUpdated row, which is also
-// what an idempotent PATCH records.
+// ip-allow-list write it keeps the generic KeyValueUpdated row. No-op PATCHes
+// short-circuit in updateKeyValue before patching or calling this helper.
 func (s *Service) recordUpdateEffects(ctx context.Context, kv *appv1alpha1.KeyValue, before appv1alpha1.KeyValueSpec) {
 	recorded := false
 	if before.Plan != kv.Spec.Plan {

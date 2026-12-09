@@ -215,18 +215,26 @@ func TestKeyValueConfigChangeProjectsConfigRestart(t *testing.T) {
 		}
 	})
 
-	t.Run("idempotent set is not a restart", func(t *testing.T) {
+	t.Run("idempotent set short-circuits and combined unchanged config is not a restart", func(t *testing.T) {
 		kv := newStore()
 		svc, _ := newService(kv)
 		sink := &webhookAuditSink{}
 		svc.Audit = sink
 
-		same := "allkeys_lru"
-		if _, err := svc.UpdateKeyValue(context.Background(), kv.Name, KeyValuePatch{MaxmemoryPolicy: &same}); err != nil {
+		samePolicy := "allkeys_lru"
+		sameMode := "off"
+		if _, err := svc.UpdateKeyValue(context.Background(), kv.Name, KeyValuePatch{MaxmemoryPolicy: &samePolicy, PersistenceMode: &sameMode}); err != nil {
 			t.Fatalf("idempotent UpdateKeyValue: %v", err)
 		}
-		if got := sink.events[len(sink.events)-1].Verb; got != core.AuditVerbKeyValueUpdated {
-			t.Fatalf("idempotent config set recorded %q, want the generic %s", got, core.AuditVerbKeyValueUpdated)
+		if len(sink.events) != 0 {
+			t.Fatalf("no-op config set recorded %+v, want none", sink.events)
+		}
+		renamed := "cache-2"
+		if _, err := svc.UpdateKeyValue(context.Background(), kv.Name, KeyValuePatch{Name: &renamed, MaxmemoryPolicy: &samePolicy, PersistenceMode: &sameMode}); err != nil {
+			t.Fatalf("rename with unchanged config: %v", err)
+		}
+		if len(sink.events) != 1 || sink.events[0].Verb != core.AuditVerbKeyValueUpdated {
+			t.Fatalf("rename with unchanged config recorded %+v, want one %s", sink.events, core.AuditVerbKeyValueUpdated)
 		}
 	})
 }
