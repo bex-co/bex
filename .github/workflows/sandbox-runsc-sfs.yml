@@ -1,0 +1,70 @@
+name: sandbox runsc (shared filesystems)
+
+# w6/m888 (ADR104 § Shared filesystems): sandboxes that mount one shared
+# filesystem must see each other's files, exclude each other with flock(2) and
+# fcntl(2) locks as Render documents ("file locks coordinate access across
+# sandboxes"), hit EDQUOT at the quota, and leave the data behind them. Stock
+# gVisor keeps file locks inside one sandbox, so this needs bex's runsc
+# (release-20260622.0-bex.4 on). This runs two sandboxes under the exact runsc
+# the sandbox pool installs (URL + pinned digests from sandbox-pool.yaml) over
+# the production path (an XFS store with project quotas, exported by the
+# kernel's NFS server, NFS-mounted on the host, bind-mounted into each
+# sandbox), so a
+# gVisor bump or a runsc_config change that loses any of it turns red before
+# the pool rolls onto it. A manual run can try a candidate runsc before it is
+# pinned. The pool's runsc is x86_64 only, hence ubuntu-latest.
+# Run locally on Linux x86_64 with: bash scripts/sandbox-runsc-sfs-check.sh
+# Manual only until the pool pins release-20260622.0-bex.4 (w6/m888 t002): the
+# pool's bex.3 fails the lock checks by design. The pin's commit adds the
+# pull_request and push triggers the PTY and /tmp checks have.
+on:
+  workflow_dispatch:
+    inputs:
+      runsc_url:
+        description: "A candidate runsc to check instead of the pool's (x86_64); empty for the pool's"
+        required: false
+        default: ""
+      runsc_sha512:
+        description: "The candidate's SHA-512 (required with runsc_url)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-runsc-sfs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  sfs:
+    # Public-repo safety (github-actions-validate.sh rule 7): fork PR heads never run this job.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            infra/clusterapi/overlays/hetzner-caph
+            scripts
+      - name: install the NFS server and client and XFS tools
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            nfs-kernel-server nfs-common xfsprogs
+      - name: the pool's runsc shares a filesystem between sandboxes with locks, quota and lasting data
+        env:
+          RUNSC_URL: ${{ inputs.runsc_url }}
+          RUNSC_SHA512: ${{ inputs.runsc_sha512 }}
+        run: |
+          args=()
+          if [ -n "${RUNSC_URL:-}" ]; then
+            [ -n "${RUNSC_SHA512:-}" ] || { echo "runsc_sha512 is required with runsc_url" >&2; exit 2; }
+            wget -q -T 60 -O "$RUNNER_TEMP/runsc" "$RUNSC_URL"
+            echo "$RUNSC_SHA512  $RUNNER_TEMP/runsc" | sha512sum -c -
+            chmod a+rx "$RUNNER_TEMP/runsc"
+            args=(--runsc "$RUNNER_TEMP/runsc")
+          fi
+          bash scripts/sandbox-runsc-sfs-check.sh "${args[@]}"
