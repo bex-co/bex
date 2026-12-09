@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ import (
 	"time"
 
 	"github.com/graphql-go/graphql"
+	"github.com/graphql-go/graphql/language/visitor"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -255,12 +257,14 @@ func TestGraphQLBatchCostsATokenPerMember(t *testing.T) {
 	}
 }
 
-// The batches here kept graphql-go's validation busy for half a minute or
-// more per request: their members' costs added up, one token each. A
-// batch's members now draw on one validation budget; the members past it
-// are refused before graphql-go reads them, in their own result slots.
-func TestGraphQLBatchValidationIsBounded(t *testing.T) {
-	srv, _ := scopedKeyServer(t)
+type batchValidationCase struct {
+	name    string
+	docs    []string
+	refused int
+	want    string
+}
+
+func batchValidationCases() []batchValidationCase {
 	// An invalid argument value nested 9 deep, of about n bytes: graphql-go
 	// prints it twice to name it, at about 16 µs a byte.
 	invalidValue := func(n int) string {
@@ -279,13 +283,7 @@ func TestGraphQLBatchValidationIsBounded(t *testing.T) {
 	// A response name repeated 10 times at each of three levels, the leaves
 	// with a variable argument: 2.8 s alone.
 	overlap := "query($v: Int) { " + strings.Repeat("__schema { "+strings.Repeat("types { "+strings.Repeat("name(a: $v) ", 10)+"} ", 10)+"} ", 10) + "}"
-	for _, tc := range []struct {
-		name string
-		docs []string
-		// refused is how many members the budget refuses, with this message.
-		refused int
-		want    string
-	}{{
+	return []batchValidationCase{{
 		name:    "32 invalid 4 KB values",
 		docs:    repeat(32, invalidValue(4000)),
 		refused: 30,
@@ -300,28 +298,47 @@ func TestGraphQLBatchValidationIsBounded(t *testing.T) {
 		docs:    repeat(9, overlap),
 		refused: 9,
 		want:    "query rejected: the request's fields that share a response name compare more than 1024 bytes of argument values",
-	}} {
+	}}
+}
+
+// Each batch draws on one validation budget. Count the documents that actually
+// reach graphql-go and verify that every refusal keeps its own result slot.
+func TestGraphQLBatchValidationIsBounded(t *testing.T) {
+	for _, tc := range batchValidationCases() {
 		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := scopedKeyServer(t)
+			validated := 0
+			srv.gqlValidationRules = append(slices.Clone(graphqlValidationRules), func(*graphql.ValidationContext) *graphql.ValidationRuleInstance {
+				validated++
+				return &graphql.ValidationRuleInstance{VisitorOpts: &visitor.VisitorOptions{}}
+			})
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(graphqlBatch(tc.docs...)))
-			start := time.Now()
-			finishesWithin(t, tc.name, func() { srv.serveGraphQL(rec, req) })
-			// About 0.4 s on a laptop for the slowest; the slack is for CI.
-			if took := time.Since(start); took > 2*time.Second {
-				t.Errorf("took %v, want about a second at most", took)
+			srv.serveGraphQL(rec, req)
+			if want := len(tc.docs) - tc.refused; validated != want {
+				t.Errorf("schema validated %d members, want %d", validated, want)
 			}
 			var results []wireResult
 			if err := json.Unmarshal(rec.Body.Bytes(), &results); err != nil || len(results) != len(tc.docs) {
 				t.Fatalf("%d results (%v), want one per member", len(results), err)
 			}
-			refused := 0
-			for _, r := range results {
-				if len(r.Errors) > 0 && r.Errors[0].Message == tc.want {
-					refused++
+			for i, r := range results {
+				refused := len(r.Errors) > 0 && r.Errors[0].Message == tc.want
+				if want := i >= len(results)-tc.refused; refused != want {
+					t.Errorf("member %d refused by the expected budget: %t, want %t", i, refused, want)
 				}
 			}
-			if refused != tc.refused {
-				t.Errorf("%d members refused with %q, want %d", refused, tc.want, tc.refused)
+		})
+	}
+}
+
+func BenchmarkGraphQLBatchValidation(b *testing.B) {
+	for _, tc := range batchValidationCases() {
+		b.Run(tc.name, func(b *testing.B) {
+			srv, _ := scopedKeyServer(b)
+			body := graphqlBatch(tc.docs...)
+			for b.Loop() {
+				srv.serveGraphQL(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(body)))
 			}
 		})
 	}

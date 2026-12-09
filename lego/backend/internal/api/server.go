@@ -371,6 +371,9 @@ type Server struct {
 	OriginMetrics *OriginMetrics
 
 	schema graphql.Schema
+	// gqlValidationRules can append observation rules in tests. Nil uses the
+	// standard server rules.
+	gqlValidationRules []graphql.ValidationRuleFn
 	// gqlBudget overrides gqlExecTimeout in tests; zero means gqlExecTimeout.
 	gqlBudget time.Duration
 	// requestBudget overrides core.RequestBudget in tests; zero means it.

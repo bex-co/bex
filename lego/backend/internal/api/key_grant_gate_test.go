@@ -73,7 +73,7 @@ func grantOf(entries ...string) core.KeyGrant {
 	return core.KeyGrantFromEntries(entries)
 }
 
-func scopedKeyServer(t *testing.T) (*Server, *grantStore) {
+func scopedKeyServer(t testing.TB) (*Server, *grantStore) {
 	t.Helper()
 	grants := &grantStore{grants: map[string]core.KeyGrant{}}
 	base := &core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default", KeyGrants: grants}

@@ -40,10 +40,14 @@ import (
 // graphqlValidationRules, and the errors are located afterwards (see
 // parseGraphQL).
 func (s *Server) runGraphQL(ctx context.Context, body graphqlRequestBody, doc *ast.Document, parseErr error) *graphql.Result {
+	rules := s.gqlValidationRules
+	if rules == nil {
+		rules = graphqlValidationRules
+	}
 	var result *graphql.Result
 	if parseErr != nil {
 		result = &graphql.Result{Errors: gqlerrors.FormatErrors(parseErr)}
-	} else if v := graphql.ValidateDocument(&s.schema, doc, graphqlValidationRules); !v.IsValid {
+	} else if v := graphql.ValidateDocument(&s.schema, doc, rules); !v.IsValid {
 		result = &graphql.Result{Errors: v.Errors}
 	} else {
 		result = graphql.Execute(graphql.ExecuteParams{
