@@ -148,7 +148,7 @@ export function ConnectGithubCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+        <CardTitle as="h3" className="flex items-center gap-2">
           <GithubIcon className="size-4" />
           {t("git.title")}
         </CardTitle>

@@ -82,7 +82,7 @@ export function SSHKeysPanel() {
   return (
     <Card id="ssh-public-keys" className={SECTION_NAVIGATION_TARGET_CLASS}>
       <CardHeader>
-        <CardTitle>{t("sshKeys.title")}</CardTitle>
+        <CardTitle as="h3">{t("sshKeys.title")}</CardTitle>
         <CardDescription>{t("sshKeys.description")}</CardDescription>
         <CardAction>
           <Dialog open={open} onOpenChange={setOpen}>

@@ -90,7 +90,7 @@ export function ApiKeysPanelSkeleton() {
   return (
     <Card aria-hidden="true" data-testid="api-keys-panel-skeleton">
       <CardHeader>
-        <CardTitle>{t("apiKeys.title")}</CardTitle>
+        <CardTitle as="h3">{t("apiKeys.title")}</CardTitle>
         <CardDescription>
           {t("apiKeys.description")}{" "}
           <span className="underline underline-offset-4">

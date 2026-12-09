@@ -20,7 +20,7 @@ export function ConnectedAgentsPanelSkeleton() {
   return (
     <Card aria-hidden="true" data-testid="connected-agents-panel-skeleton">
       <CardHeader>
-        <CardTitle>{t("connectedAgents.title")}</CardTitle>
+        <CardTitle as="h3">{t("connectedAgents.title")}</CardTitle>
         <CardDescription>{t("connectedAgents.description")}</CardDescription>
       </CardHeader>
       <CardContent>

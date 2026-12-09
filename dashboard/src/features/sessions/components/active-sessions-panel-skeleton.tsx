@@ -51,7 +51,7 @@ export function ActiveSessionsPanelSkeleton() {
   return (
     <Card aria-hidden="true" data-testid="active-sessions-panel-skeleton">
       <CardHeader>
-        <CardTitle>{t("activeSessions.title")}</CardTitle>
+        <CardTitle as="h3">{t("activeSessions.title")}</CardTitle>
         <CardDescription>{t("activeSessions.description")}</CardDescription>
         <CardAction>
           <ReservedButton variant="outline" size="sm">

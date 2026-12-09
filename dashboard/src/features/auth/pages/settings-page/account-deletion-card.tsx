@@ -92,7 +92,7 @@ export function AccountDeletionCard() {
     return (
       <Card className="border-destructive/50">
         <CardHeader>
-          <CardTitle className="text-destructive">
+          <CardTitle as="h3" className="text-destructive">
             {t("auth.deleteAccountTitle")}
           </CardTitle>
           <CardDescription>
@@ -167,7 +167,7 @@ export function AccountDeletionCard() {
   return (
     <Card className="border-destructive/50">
       <CardHeader>
-        <CardTitle className="text-destructive">
+        <CardTitle as="h3" className="text-destructive">
           {t("auth.deleteAccountTitle")}
         </CardTitle>
         <CardDescription>{t("auth.deleteAccountDescription")}</CardDescription>
@@ -175,17 +175,17 @@ export function AccountDeletionCard() {
       <CardContent className="space-y-5">
         {preview.delete.length > 0 ? (
           <div className="space-y-2">
-            <h3 className="text-sm font-semibold">
+            <h4 className="text-sm font-semibold">
               {t("auth.deleteAccountWillDelete")}
-            </h3>
+            </h4>
             <WorkspaceList rows={preview.delete} />
           </div>
         ) : null}
         {preview.leave.length > 0 ? (
           <div className="space-y-2">
-            <h3 className="text-sm font-semibold">
+            <h4 className="text-sm font-semibold">
               {t("auth.deleteAccountWillLeave")}
-            </h3>
+            </h4>
             <WorkspaceList rows={preview.leave} />
           </div>
         ) : null}

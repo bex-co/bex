@@ -37,7 +37,7 @@ export function ConnectedAgentsPanel() {
   return (
     <Card id="cli-tokens" className={SECTION_NAVIGATION_TARGET_CLASS}>
       <CardHeader>
-        <CardTitle>{t("connectedAgents.title")}</CardTitle>
+        <CardTitle as="h3">{t("connectedAgents.title")}</CardTitle>
         <CardDescription>{t("connectedAgents.description")}</CardDescription>
       </CardHeader>
       <CardContent>

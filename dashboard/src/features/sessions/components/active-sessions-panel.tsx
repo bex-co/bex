@@ -45,7 +45,7 @@ export function ActiveSessionsPanel() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t("activeSessions.title")}</CardTitle>
+        <CardTitle as="h3">{t("activeSessions.title")}</CardTitle>
         <CardDescription>{t("activeSessions.description")}</CardDescription>
         <CardAction>
           <ConfirmDialog

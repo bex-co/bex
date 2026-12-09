@@ -22,7 +22,7 @@ export function SSHKeysPanelSkeleton() {
   return (
     <Card aria-hidden="true" data-testid="ssh-keys-panel-skeleton">
       <CardHeader>
-        <CardTitle>{t("sshKeys.title")}</CardTitle>
+        <CardTitle as="h3">{t("sshKeys.title")}</CardTitle>
         <CardDescription>{t("sshKeys.description")}</CardDescription>
         <CardAction>
           <ReservedButton variant="outline" size="sm">

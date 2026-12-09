@@ -59,7 +59,7 @@ export function ApiKeysPanel() {
   return (
     <Card id="api-keys" className={SECTION_NAVIGATION_TARGET_CLASS}>
       <CardHeader>
-        <CardTitle>{t("apiKeys.title")}</CardTitle>
+        <CardTitle as="h3">{t("apiKeys.title")}</CardTitle>
         <CardDescription>
           {t("apiKeys.description")}{" "}
           <a
