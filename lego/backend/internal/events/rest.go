@@ -540,7 +540,9 @@ func toRenderEvent(e Event) renderEvent {
 	case TypeDiskSnapshotRestored:
 		d.DiskID = e.Details.DiskID
 		d.DiskInstanceID, d.InstanceID = d.InstanceID, ""
-		d.SnapshotCreatedAt = formatTime(e.Details.SnapshotCreatedAt)
+		if at := e.Details.SnapshotCreatedAt; at != nil && !at.IsZero() {
+			d.SnapshotCreatedAt = at.UTC().Format(time.RFC3339)
+		}
 	case TypeDiskDeleted:
 		d.DiskID = e.Details.DiskID
 	case TypeDiskCreated:

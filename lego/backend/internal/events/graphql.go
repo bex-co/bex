@@ -176,17 +176,12 @@ var eventDetailsGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"triggeredByUser": &graphql.Field{
 			Type: graphql.String, Resolve: gqlutil.Field(func(d Details) any { return d.TriggeredByUser }),
 		},
-		"reasonCode": gqlutil.StrField(func(d Details) any { return d.ReasonCode }),
-		"instanceId": gqlutil.StrField(func(d Details) any { return d.InstanceID }),
-		"snapshotCreatedAt": gqlutil.StrField(func(d Details) any {
-			if d.SnapshotCreatedAt == nil {
-				return nil
-			}
-			return formatTime(d.SnapshotCreatedAt)
-		}),
-		"commitUrl":     gqlutil.StrField(func(d Details) any { return d.CommitURL }),
-		"fromInstances": gqlutil.IntField(func(d Details) any { return d.render.FromInstances }),
-		"toInstances":   gqlutil.IntField(func(d Details) any { return d.render.ToInstances }),
+		"reasonCode":        gqlutil.StrField(func(d Details) any { return d.ReasonCode }),
+		"instanceId":        gqlutil.StrField(func(d Details) any { return d.InstanceID }),
+		"snapshotCreatedAt": gqlutil.TimeField(func(d Details) any { return d.SnapshotCreatedAt }),
+		"commitUrl":         gqlutil.StrField(func(d Details) any { return d.CommitURL }),
+		"fromInstances":     gqlutil.IntField(func(d Details) any { return d.render.FromInstances }),
+		"toInstances":       gqlutil.IntField(func(d Details) any { return d.render.ToInstances }),
 		// Legacy aliases kept for existing GraphQL/mobile clients; prefer
 		// fromInstances/toInstances, which match Render's REST/MCP names for
 		// both autoscaling_* and instance_count_changed.
