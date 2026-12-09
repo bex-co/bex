@@ -274,6 +274,29 @@ func s3CacheCheckScript(o Options) string {
 		s3CacheDownloading
 }
 
+// Two CLI processes share the native restore's memory limit. Keep their
+// transfer queues bounded and select the client that honors those bounds.
+const s3CacheDualRestoreConfig = `if ! AWS_CONFIG_FILE=$(mktemp); then
+  bex_outcome ` + CacheError + `
+  bex_xdg ` + CacheError + `
+  exit 0
+fi
+export AWS_CONFIG_FILE
+trap 'rm -f "$AWS_CONFIG_FILE"' EXIT
+if ! cat > "$AWS_CONFIG_FILE" <<'BEX_AWS_CONFIG'
+[default]
+s3 =
+    preferred_transfer_client = classic
+    max_concurrent_requests = 4
+    max_queue_size = 32
+BEX_AWS_CONFIG
+then
+  bex_outcome ` + CacheError + `
+  bex_xdg ` + CacheError + `
+  exit 0
+fi
+`
+
 // s3CacheRestoreScript is cache-restore's script, run after the clone. It
 // consumes cacheProbeFile left by cache-check (falling back to listing and
 // printing "==> Downloading cache..." itself if the probe file is absent),
@@ -294,7 +317,7 @@ func s3CacheRestoreScript(o Options) string {
 			"fi\n" +
 			"(\n" + s3CacheRestoreLayer + ")\n" + s3CacheRestored
 	}
-	return s3CachePrelude + "bex_t0=$(date +%s)\n" + xdgCacheOutcome +
+	return s3CachePrelude + "bex_t0=$(date +%s)\n" + xdgCacheOutcome + s3CacheDualRestoreConfig +
 		"if [ -f " + cacheProbeFile + " ]; then\n" +
 		"  read -r bex_layer_rc bex_xdg_rc bex_xdg_bytes < " + cacheProbeFile + "\n" +
 		"  rm -f " + cacheProbeFile + "\n" +
@@ -374,6 +397,11 @@ func s3CacheCheckContainer(o Options) corev1.Container {
 func s3CacheRestoreContainer(o Options) corev1.Container {
 	c := s3CachePhase(o, cacheRestorePhase, s3CacheRestoreScript(o),
 		corev1.VolumeMount{Name: cacheInVolume, MountPath: cacheInMount})
+	if o.xdgCache() {
+		// Only the dual restore needs the headroom for two CLI processes.
+		// This init limit is below the buildkit phase's limit.
+		c.Resources.Limits[corev1.ResourceMemory] = resource.MustParse("1Gi")
+	}
 	return withXDGCache(c, o, corev1.VolumeMount{Name: xdgInVolume, MountPath: xdgInMount})
 }
 

@@ -300,7 +300,9 @@ func TestXDGCacheArchiveRoundTripsBesideTheLayout(t *testing.T) {
 		t.Fatalf("stored archive = %q, %v", stored, err)
 	}
 
-	out, err := r.run(restore)
+	config := filepath.Join(r.dir, "expected-aws-config")
+	writeFile(t, config, "[default]\ns3 =\n    preferred_transfer_client = classic\n    max_concurrent_requests = 4\n    max_queue_size = 32\n")
+	out, err := r.run(restore, "FAKE_S3_CONFIG_WANT="+config)
 	if err != nil {
 		t.Fatalf("restore: %v\n%s", err, out)
 	}

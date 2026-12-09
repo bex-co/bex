@@ -461,6 +461,8 @@ Applied to `block-eden-mono`'s split, this makes the image's part about 50 s and
 
 **Archive format update (w33/m867).** Native builds prefer `zstd -T2 -1` when available, with the existing pigz or gzip fallback on older bases. Restore reads the header to select the decoder. The existing S3 object key, `xdg-cache.tar.gz`, can hold either format, so the new base restores old gzip caches directly. The cache size bound and oversize skip marker are unchanged.
 
+**Native S3 restore memory (w33/019).** The layer and archive downloads remain parallel under the restore deadline. For the native S3 restore, each AWS CLI process uses the classic transfer client with four concurrent requests and a 32-entry queue. The restore init container has a 1 GiB memory limit and keeps its 128 MiB request. BuildKit still determines the pod's effective init memory limit. The local replay used the pinned CLI and the production object sizes. It reproduced a cgroup OOM kill at 512 MiB with the old settings and restored both objects without OOM kills with the new settings.
+
 ### D4 — Registry hardening for the build path
 
 - Skopeo pushes (image and, per D3, cache) run with `--retry-times 3`. Whole-blob retry, not chunked-upload resume — resume is unreliable across the registry ecosystem and nobody ships it.

@@ -436,6 +436,9 @@ shift
 cmd=$1
 shift
 echo "$cmd $*" >> "$FAKE_S3_LOG"
+if [ -n "$FAKE_S3_CONFIG_WANT" ]; then
+  cmp -s "$FAKE_S3_CONFIG_WANT" "$AWS_CONFIG_FILE" || exit 64
+fi
 [ "$FAKE_S3_FAIL" = "$cmd" ] && exit "${FAKE_S3_FAIL_RC:-1}"
 if [ "${FAKE_S3_HOLD:-}" = "$cmd" ]; then
   : > "$FAKE_S3_HOLD_AT.held"

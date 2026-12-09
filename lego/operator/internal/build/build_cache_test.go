@@ -636,3 +636,36 @@ func TestBuildCacheSkipImportPurgesAndStillExports(t *testing.T) {
 		t.Fatalf("purge args = %v", purge.Args)
 	}
 }
+
+func TestNativeS3CacheRestoreHasMemoryHeadroomForBothTransfers(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts Options
+		want string
+	}{
+		{"native S3", xdgOpts(), "1Gi"},
+		{"Dockerfile S3", s3CacheOpts(), "512Mi"},
+		{"registry", cacheOpts(), "512Mi"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := BuildJob(tc.opts, tc.opts.ImageRef()).Spec.Template.Spec
+			restore := cachePhaseIn(&spec, cacheRestorePhase)
+			limit := restore.Resources.Limits[corev1.ResourceMemory]
+			if !limit.Equal(resource.MustParse(tc.want)) {
+				t.Errorf("restore memory limit = %s, want %s", limit.String(), tc.want)
+			}
+			request := restore.Resources.Requests[corev1.ResourceMemory]
+			if !request.Equal(resource.MustParse("128Mi")) {
+				t.Errorf("restore memory request = %s, want 128Mi", request.String())
+			}
+			buildkitLimit := cachePhaseIn(&spec, "buildkit").Resources.Limits[corev1.ResourceMemory]
+			if limit.Cmp(buildkitLimit) >= 0 {
+				t.Errorf("cache restore limit controls pod init memory: %s >= buildkit %s", limit.String(), buildkitLimit.String())
+			}
+			saveLimit := cachePhaseIn(&spec, cacheSavePhase).Resources.Limits[corev1.ResourceMemory]
+			if !saveLimit.Equal(resource.MustParse("512Mi")) {
+				t.Errorf("cache-save memory limit = %s, want 512Mi", saveLimit.String())
+			}
+		})
+	}
+}
