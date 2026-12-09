@@ -1,6 +1,6 @@
 # w2 · m879 — GraphQL errors' `extensions.code` is Render's HTTP status
 
-**Worker:** worker2 **Goal:** A client built against Render's dashboard API tells bex's forbidden, not found, rate-limited and unavailable GraphQL errors apart by `extensions.code`, as it does Render's, while bex's dashboard and mobile app show every refusal as they do today. **Status:** todo (t001, t002 done)
+**Worker:** worker2 **Goal:** A client built against Render's dashboard API tells bex's forbidden, not found, rate-limited and unavailable GraphQL errors apart by `extensions.code`, as it does Render's, while bex's dashboard and mobile app show every refusal as they do today. **Status:** blocked (t001, t002 done; t003 waits for the owner's mobile release)
 
 ## Tasks (in order)
 
@@ -21,7 +21,13 @@ On production, a forbidden GraphQL read answers `extensions.code: 403` with `err
 
 ## Source + Goal linkage
 
-- **Source.** [w2/094](../done/094.md), found by [w2/087](../done/087.md)'s Render parity check on 2026-12-08 and promoted by `/loopx w2` on 2026-12-09. Render's evidence: its public dashboard bundle (`errors-DdfrP68_.js`, read without sign-in on 2026-12-08), recorded in [ADR018 § API contract](../../../docs/ADR018/api-contract.md) and [resource-not-found.md](../../../docs/render-artifacts/resource-not-found.md).
-- **Goal linkage.** [Render parity first](../../../docs/ADR008-vision.md#render-parity-first) for the GraphQL error shape. Render parity is included: the change is on GraphQL and the dashboard and mobile app read it.
+- **Source.** [w2/094](../../done/094.md), found by [w2/087](../../done/087.md)'s Render parity check on 2026-12-08 and promoted by `/loopx w2` on 2026-12-09. Render's evidence: its public dashboard bundle (`errors-DdfrP68_.js`, read without sign-in on 2026-12-08), recorded in [ADR018 § API contract](../../../../docs/ADR018/api-contract.md) and [resource-not-found.md](../../../../docs/render-artifacts/resource-not-found.md).
+- **Goal linkage.** [Render parity first](../../../../docs/ADR008-vision.md#render-parity-first) for the GraphQL error shape. Render parity is included: the change is on GraphQL and the dashboard and mobile app read it.
 - **Expected outcome.** `extensions.code` is a number on every coded GraphQL error, as on Render, and `errorCode` carries the string bex's own clients read.
 - **Why now.** w2/087 added `errorCode` beside `code`, so the clients can move to it first. Installed mobile builds (`bex-mobile/v0.3.1`, 2026-10-06, TestFlight and the Play internal track) read the string from `code`, so the server change waits for a mobile release that reads `errorCode`; the dashboard ships with bex and only needs to move first.
+
+## Parked 2026-12-09
+
+- **Shipped:** t001 in `98aa972352` (the dashboard reads the code from `errorCode` through `graphQLErrorCode`; ESLint refuses a direct `extensions.code` read) and t002 in `bf75b4b705` (the mobile classifiers read `errorCode` first). Both read today's string `code` and Render's shape alike, so nothing changes until t004.
+- **Gate (t003):** no `bex-mobile/*` tag contains `bf75b4b705` (`git tag --contains bf75b4b705 -l 'bex-mobile/*'` is empty; the newest is `v0.3.1`, 2026-10-06), and a worker does not cut a mobile release unasked. The owner runs `/release mobile` from a commit containing `bf75b4b705`. Then t003 names the tag and its green `release (bex mobile)` run, and t004 to t008 follow in order.
+- **Partly done:** t007's dashboard and mobile halves (see t007).
