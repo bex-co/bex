@@ -307,6 +307,7 @@ export const zh = {
       noActiveRun: "当前没有可取消的进行中任务。",
       noEligibleRollbackTarget: "没有符合条件的历史部署可供回滚。",
       billingBlocked: "请先处理账单问题，再执行该操作（请前往网页端）。",
+      noSuccessfulBuild: "尚未检测到成功的构建。请等待首次部署上线。",
       unavailable: "服务器暂时无法确认该操作，请重试。",
       generic: "服务器当前不允许该操作，请重试。",
     },

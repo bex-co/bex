@@ -329,6 +329,8 @@ export const de = {
         "Kein früheres Deployment kommt als Rollback-Ziel infrage.",
       billingBlocked:
         "Die Abrechnung braucht Aufmerksamkeit, bevor diese Aktion ausgeführt werden kann. Löse das im Dashboard.",
+      noSuccessfulBuild:
+        "Noch kein erfolgreicher Build erkannt. Warte, bis das erste Deployment live ist.",
       unavailable:
         "Der Server konnte diese Aktion gerade nicht bestätigen. Versuche es erneut.",
       generic:

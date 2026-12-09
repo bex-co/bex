@@ -329,6 +329,8 @@ export const es = {
         "Ningún despliegue anterior es apto como destino de reversión.",
       billingBlocked:
         "La facturación requiere atención antes de poder ejecutar esta acción. Resuélvelo en el panel.",
+      noSuccessfulBuild:
+        "Aún no se detectó ninguna compilación exitosa. Espera a que el primer despliegue se publique.",
       unavailable:
         "El servidor no pudo confirmar esta acción en este momento. Inténtalo de nuevo.",
       generic:

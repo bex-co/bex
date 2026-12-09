@@ -316,6 +316,8 @@ export const ko = {
       noEligibleRollbackTarget: "롤백 대상이 될 수 있는 이전 배포가 없습니다.",
       billingBlocked:
         "이 작업을 실행하기 전에 결제 문제를 해결해야 합니다. 대시보드에서 해결하세요.",
+      noSuccessfulBuild:
+        "아직 성공한 빌드가 감지되지 않았습니다. 첫 번째 배포가 라이브 상태가 될 때까지 기다리세요.",
       unavailable:
         "서버가 지금 이 작업을 확인하지 못했습니다. 다시 시도하세요.",
       generic: "서버가 지금 이 작업을 허용하지 않습니다. 다시 시도하세요.",

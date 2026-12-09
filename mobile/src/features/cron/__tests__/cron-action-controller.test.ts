@@ -311,6 +311,45 @@ describe("CronActionController", () => {
     }
   });
 
+  // TriggerCronRun's deterministic 409 refusals prove nothing committed (the
+  // verb writes no intent on these paths), so they stay rejected like the
+  // other cron conflict codes instead of forcing an authoritative refresh.
+  it("rejects the verb's no-build and active-run conflicts instead of going ambiguous", async () => {
+    for (const code of ["CRON_NO_SUCCESSFUL_BUILD", "CRON_RUN_ACTIVE"]) {
+      for (const extensions of [{ code }, { code: 409, errorCode: code }]) {
+        const transport = new FakeTransport();
+        transport.runError = { graphQLErrors: [{ extensions }] };
+        const result = await new CronActionController(transport).execute(
+          runRequest(
+            `confirm-verb-conflict-${code}-${String(extensions.code)}`,
+          ),
+        );
+        expect(result.outcome).toBe("rejected");
+        if (result.outcome === "rejected") {
+          expect(result.refreshRequired).toBe(true);
+          expect((result.error as { statusCode?: number }).statusCode).toBe(
+            409,
+          );
+        }
+      }
+    }
+  });
+
+  it("names the missing first build when the gate blocks on no_successful_build", async () => {
+    const transport = new FakeTransport();
+    const result = await new CronActionController(transport).execute({
+      ...runRequest("confirm-no-build-gate"),
+      server: { outcome: "allowed", precondition: "no_successful_build" },
+    });
+    expect(result.outcome).toBe("rejected");
+    if (result.outcome === "rejected") {
+      expect(
+        (result.error as Error).message.includes("successful deploy"),
+      ).toBe(true);
+    }
+    expect(transport.runCalls).toEqual([]);
+  });
+
   it("keeps payment required deterministic but separate from cron conflicts", async () => {
     // bex-api names it payment_info_required under errorCode, as Render does,
     // beside PAYMENT_REQUIRED under code and, once w2/m879 lands, 402 (w2/095).

@@ -103,6 +103,7 @@ describe("resource-action policy (w6/m141/t001)", () => {
       "no_active_run",
       "no_eligible_rollback_target",
       "billing_blocked",
+      "no_successful_build",
       "unavailable",
       "",
     ] as const) {
@@ -145,6 +146,7 @@ describe("resource-action policy (w6/m141/t001)", () => {
       "no_active_run",
       "no_eligible_rollback_target",
       "billing_blocked",
+      "no_successful_build",
       "unavailable",
     ] as const;
     for (const precondition of preconditions) {
