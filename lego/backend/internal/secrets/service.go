@@ -728,52 +728,53 @@ func (s *Service) SetEnvVars(ctx context.Context, service string, vars []EnvVarV
 	if err := envMapWithinQuota(env); err != nil {
 		return nil, err
 	}
-	// A whole-set replace decides every variable, a Blueprint-declared one too,
-	// so every spec.Env variable moves into the store with it, inside this
-	// write: what the request names is stored and the rest is replaced away
-	// with the literal (see retained.go).
-	moved := specEnv(a)
-	if err := s.resolveManifestRefs(ctx, a, moved); err != nil {
+	held := specEnv(a)
+	if err := s.resolveManifestRefs(ctx, a, held); err != nil {
 		return nil, err
 	}
-	// Render's PUT replaces the whole set, last writer wins; the CAS write is
-	// what lets a failed projection's restore tell a later write apart.
-	_, envWrite, err := s.updateMapCAS(ctx, envPath(service), func(current map[string]string) bool {
-		// A move is a change even when the stored map ends up as it was: the App
-		// loses an env entry.
-		if len(moved) == 0 && maps.Equal(current, env) {
+	declared := declaredByBlueprint(a)
+	var moved map[string]string
+	// Render's PUT replaces the whole set, last writer wins. Preserve each
+	// Blueprint entry whose effective value matches the replacement.
+	stored, envWrite, err := s.updateMapCAS(ctx, envPath(service), func(current map[string]string) bool {
+		next := core.CloneStringMap(env)
+		moved = preserveUnchangedBlueprintEnv(current, next, held, declared)
+		if len(moved) == 0 && maps.Equal(current, next) {
 			return false
 		}
 		clear(current)
-		maps.Copy(current, env)
+		maps.Copy(current, next)
 		return true
 	})
 	if err != nil {
 		return nil, err
 	}
-	unchanged, err := s.nothingToProject(ctx, a, envProjection, envWrite, env)
+	invalid := dropInvalidSpecEnv(a.DeepCopy(), func(string) bool { return true })
+	if !envWrite.changed && len(held) > 0 && !invalid {
+		return envVarViews(env, "", declared), nil
+	}
+	unchanged, err := s.nothingToProject(ctx, a, envProjection, envWrite, stored)
 	if err != nil {
 		return nil, err
 	}
 	// Clearing invalid-name debris from spec.Env is a change of the App even when
 	// the store's map is as it was.
-	if unchanged && !dropInvalidSpecEnv(a.DeepCopy(), func(string) bool { return true }) {
+	if unchanged && !invalid {
 		return envVarViews(env, "", declaredByBlueprint(a)), nil
 	}
 	original := a.DeepCopy()
 	// A whole-set replace also clears invalid-name debris from spec.Env, or
 	// `PUT []` answered [] while the list still showed it (w8/027).
-	if err := s.materializeEnvEditing(holdMoved(ctx, moved), a, env, committedAt(envWrite.version), func(a *appv1alpha1.App) error {
+	if err := s.materializeEnvEditing(holdMoved(ctx, moved), a, stored, committedAt(envWrite.version), func(a *appv1alpha1.App) error {
 		dropSpecEnvNames(a, moved)
 		dropInvalidSpecEnv(a, func(string) bool { return true })
 		return nil
 	}); err != nil {
 		return nil, s.compensateEnvironment(ctx, envPatchTxn{service: service, originalApp: original, env: envWrite}, err)
 	}
-	s.RecordEnvVarWrite(ctx, a, core.AuditVerbSetEnvVars, envChanges(envWrite, moved, env), false)
-	// The replace moved every spec.Env variable, so the store's set is the
-	// service's whole set. A name the Blueprint declares is still its: the
-	// next sync writes the file's value back.
+	s.RecordEnvVarWrite(ctx, a, core.AuditVerbSetEnvVars, envChanges(envWrite, moved, stored), false)
+	// The requested set contains the effective values, including variables
+	// that remain on spec.Env.
 	return envVarViews(env, "", declaredByBlueprint(a)), nil
 }
 
@@ -829,6 +830,9 @@ func (s *Service) SetEnvVar(ctx context.Context, service, key string, write EnvV
 	// App patch below strips spec.Env: on an App whose last sync recorded no
 	// declaration, the pre-write spec.Env is what still names it declared.
 	owned := declaredByBlueprint(a)
+	if held, ok := moved[key]; ok && owned[key] && held == value {
+		return EnvVarView{Key: key, Value: value, ManagedBy: core.ManagedByBlueprint}, nil
+	}
 	// Round-11 #6: enforce the aggregate quota inside the CAS mutate so it is
 	// re-checked against the fresh map on every retry; a quota breach mutates
 	// nothing (changed=false) and surfaces after the loop.

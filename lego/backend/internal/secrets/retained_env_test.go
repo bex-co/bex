@@ -627,3 +627,64 @@ func TestARetainedLiteralSaveLandsFirstTryOnTheWire(t *testing.T) {
 		}
 	})
 }
+
+func TestSameValueBlueprintSavesKeepTheLiteralAndStoreRevision(t *testing.T) {
+	ctx := context.Background()
+	for _, method := range []string{"single", "replace", "sparse", "compare and set", "mixed sparse"} {
+		t.Run(method, func(t *testing.T) {
+			kv := newVersionedFakeSecretStore()
+			// The stored copy is shadowed by the Blueprint's effective value.
+			kv.m[envPath("bp")] = map[string]string{"KEEPME": "old-store-value"}
+			kv.versions[envPath("bp")] = 3
+			svc := newService(kv, retainedApp("bp"))
+			counting := &patchCountingClient{Client: svc.Client}
+			svc.Client = counting
+			listed, err := svc.EnvVarValue(ctx, "bp", "KEEPME")
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch method {
+			case "single":
+				_, err = svc.SetEnvVar(ctx, "bp", "KEEPME", EnvVarWrite{Value: "1"})
+			case "replace":
+				_, err = svc.SetEnvVars(ctx, "bp", []EnvVarView{{Key: "KEEPME", Value: "1"}, {Key: "MESSAGE", Value: "new"}})
+			default:
+				patch := EnvironmentPatch{
+					SaveMode: SaveModeOnly,
+					EnvVars:  []EnvVarPatch{{Key: "KEEPME", Value: "1", ValueSet: true}},
+				}
+				if method == "compare and set" {
+					patch.ExpectedEnvRevision = &listed.Revision
+				}
+				if method == "mixed sparse" {
+					patch.EnvVars = append(patch.EnvVars, EnvVarPatch{Key: "MESSAGE", Value: "new", ValueSet: true})
+				}
+				var result EnvironmentPatchResult
+				result, err = svc.PatchEnvironment(ctx, "bp", patch)
+				if err == nil && method == "compare and set" && (result.Revision == nil || *result.Revision != listed.Revision) {
+					t.Fatalf("same-value CAS did not return its original revision: %+v", result)
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := uint64(0)
+			wantSpec := map[string]string{"KEEPME": "1", "MESSAGE": "hello from bex"}
+			wantStore := map[string]string{"KEEPME": "old-store-value"}
+			if method == "replace" || method == "mixed sparse" {
+				want = 1
+				delete(wantSpec, "MESSAGE")
+				wantStore["MESSAGE"] = "new"
+			}
+			if got := specEnvNames(getApp(t, svc.Client, "bp")); !maps.Equal(got, wantSpec) {
+				t.Errorf("spec.Env = %v, want %v", got, wantSpec)
+			}
+			if got := kv.m[envPath("bp")]; !maps.Equal(got, wantStore) {
+				t.Errorf("store = %v, want %v", got, wantStore)
+			}
+			if got := kv.versions[envPath("bp")]; got != 3+want || uint64(counting.patches) != want {
+				t.Errorf("revision = %d and App patches = %d, want %d and %d", got, counting.patches, 3+want, want)
+			}
+		})
+	}
+}

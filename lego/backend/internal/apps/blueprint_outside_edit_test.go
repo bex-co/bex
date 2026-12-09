@@ -154,3 +154,46 @@ func TestASyncThatNoLongerDeclaresAVariableKeepsItsOutsideValue(t *testing.T) {
 		t.Errorf("after a sync that no longer declares it MESSAGE = %+v, want the outside value, no longer the Blueprint's", got)
 	}
 }
+
+func TestSavingABlueprintValueKeepsThePlanAtNoChanges(t *testing.T) {
+	svc, sec := disconnectEnvService(t)
+	ctx := ownershipCtx()
+	bp, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/acme/a", Branch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"single", "replace", "sparse", "compare and set"} {
+		t.Run(method, func(t *testing.T) {
+			listed := webEnv(t, sec)
+			switch method {
+			case "single":
+				_, err = sec.SetEnvVar(ctx, "web", "KEEPME", secrets.EnvVarWrite{Value: "1"})
+			case "replace":
+				_, err = sec.SetEnvVars(ctx, "web", []secrets.EnvVarView{{Key: "MESSAGE", Value: "hi"}, {Key: "KEEPME", Value: "1"}})
+			default:
+				patch := secrets.EnvironmentPatch{
+					SaveMode: secrets.SaveModeOnly,
+					EnvVars:  []secrets.EnvVarPatch{{Key: "KEEPME", Value: "1", ValueSet: true}},
+				}
+				if method == "compare and set" {
+					current, readErr := sec.EnvVarValue(ctx, "web", "KEEPME")
+					if readErr != nil {
+						t.Fatal(readErr)
+					}
+					patch.ExpectedEnvRevision = &current.Revision
+				}
+				_, err = sec.PatchEnvironment(ctx, "web", patch)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := webEnv(t, sec)["KEEPME"]; got.Revision != listed["KEEPME"].Revision {
+				t.Errorf("revision changed from %q to %q", listed["KEEPME"].Revision, got.Revision)
+			}
+			plan, err := svc.PlanBlueprint(ctx, bp.ID, "tea-a")
+			if err != nil || plan.PlanningOutcome != PlanningNoChanges {
+				t.Fatalf("PlanBlueprint = %+v, %v; want no_changes", plan, err)
+			}
+		})
+	}
+}

@@ -368,13 +368,19 @@ func (s *Service) patchEnvironmentCAS(ctx context.Context, service string, a *ap
 	if err := applyEnvPatch(env, patch.EnvVars); err != nil {
 		return EnvironmentPatchResult{}, err
 	}
+	result := environmentPatchResult(env, nil, false)
+	held := moved
+	moved = preserveUnchangedBlueprintEnv(oldEnv, env, held, declaredByBlueprint(a))
+	if len(held) != 0 && len(moved) == 0 && maps.Equal(oldEnv, env) {
+		result.Revision = new(expected.String())
+		return result, nil
+	}
 	if err := patchWithinQuota(oldEnv, env, envQuota); err != nil {
 		return EnvironmentPatchResult{}, err
 	}
 	// A moved literal is a change even when the store already held its value:
 	// the App loses an env entry.
 	envChanged := !maps.Equal(oldEnv, env) || len(moved) > 0
-	result := environmentPatchResult(env, nil, false)
 
 	newVersion, putErr := versionedStore.PutCAS(ctx, envPath(service), env, expected.store)
 	if putErr != nil {
@@ -390,7 +396,7 @@ func (s *Service) patchEnvironmentCAS(ctx context.Context, service string, a *ap
 		cas:         true,
 		moved:       moved,
 	}
-	// A compare-and-set of an unchanged value still advances the opaque
+	// A compare-and-set of an unchanged stored value still advances the opaque
 	// revision, which is what makes two submissions from one observed revision
 	// resolve to exactly one success and one conflict. Claim the derived Secret
 	// for that new source version as well, but do not persist an App change or
@@ -422,36 +428,36 @@ func (s *Service) patchEnvironmentCAS(ctx context.Context, service string, a *ap
 // closing the lost-update race; only patchEnvironmentCAS exposes revisions.
 func (s *Service) patchEnvironmentSparse(ctx context.Context, service string, a *appv1alpha1.App, patch EnvironmentPatch) (EnvironmentPatchResult, error) {
 	var applyErr error
-	// A spec.Env variable the patch names, or every one when it replaces the
-	// set, moves into the store inside this write (see retained.go).
-	moved := movedForPatch(a, patch)
-	if err := s.resolveManifestRefs(ctx, a, moved); err != nil {
+	held := movedForPatch(a, patch)
+	if err := s.resolveManifestRefs(ctx, a, held); err != nil {
 		return EnvironmentPatchResult{}, err
 	}
-
-	// Each mutate checks the quota on the map it is about to write, so the check
-	// re-runs against the latest committed map on every CAS retry (ADR066 #6).
-	// A refused map is not written: the mutate reports "unchanged".
+	declared := declaredByBlueprint(a)
+	var moved, effective map[string]string
+	// Recompute the patch and quota against the latest map on each CAS retry.
 	env, envWrite, err := s.updateMapCAS(ctx, envPath(service), func(current map[string]string) bool {
-		// The moved literals are what the service holds, so the patch decides
-		// them like any stored variable: edits, renames and deletes meet them,
-		// and the quota compares against them.
-		maps.Copy(current, moved)
 		before := core.CloneStringMap(current)
+		maps.Copy(before, held)
+		effective = core.CloneStringMap(before)
 		if patch.Replace {
-			clear(current)
+			clear(effective)
 		}
-		if err := applyEnvPatch(current, patch.EnvVars); err != nil {
+		if err := applyEnvPatch(effective, patch.EnvVars); err != nil {
 			applyErr = err
 			return false
 		}
-		if err := patchWithinQuota(before, current, envQuota); err != nil {
+		if err := patchWithinQuota(before, effective, envQuota); err != nil {
 			applyErr = err
 			return false
 		}
-		// A move is a change even when the stored map ends up as it was (a
-		// delete of the moved name): the App loses an env entry.
-		return len(moved) > 0 || !maps.Equal(before, current)
+		next := core.CloneStringMap(effective)
+		moved = preserveUnchangedBlueprintEnv(current, next, held, declared)
+		if len(moved) == 0 && maps.Equal(current, next) {
+			return false
+		}
+		clear(current)
+		maps.Copy(current, next)
+		return true
 	})
 	if err != nil {
 		return EnvironmentPatchResult{}, err
@@ -495,7 +501,7 @@ func (s *Service) patchEnvironmentSparse(ctx context.Context, service string, a 
 		return EnvironmentPatchResult{}, undoEnv(applyErr)
 	}
 
-	result := environmentPatchResult(env, files, false)
+	result := environmentPatchResult(effective, files, false)
 	if !envWrite.changed && !filesWrite.changed && !(patch.clampNonBuildableRebuild && patch.SaveMode == SaveModeDeploy) {
 		return result, nil
 	}

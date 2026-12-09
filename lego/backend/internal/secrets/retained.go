@@ -18,6 +18,7 @@ package secrets
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -176,6 +177,24 @@ func movedForPatch(a *appv1alpha1.App, patch EnvironmentPatch) map[string]string
 		keys[i] = strings.TrimSpace(key)
 	}
 	return specEnvNamed(a, keys...)
+}
+
+// preserveUnchangedBlueprintEnv leaves a matching Blueprint entry in spec.Env
+// and restores its previous store entry, if any, beneath it.
+func preserveUnchangedBlueprintEnv(previous, desired, held map[string]string, declared map[string]bool) map[string]string {
+	moved := maps.Clone(held)
+	for key, value := range held {
+		if next, ok := desired[key]; !declared[key] || !ok || next != value {
+			continue
+		}
+		delete(moved, key)
+		if stored, ok := previous[key]; ok {
+			desired[key] = stored
+		} else {
+			delete(desired, key)
+		}
+	}
+	return moved
 }
 
 // movedEdit is the App edit a verb's write makes inside its own locked patch:
