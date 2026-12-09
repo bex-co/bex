@@ -1,6 +1,6 @@
 # w6 · m868 — Outbound bandwidth is split by traffic type on every Metrics page, services and datastores alike, as on Render
 
-**Worker:** worker6 **Goal:** a service's Outbound Bandwidth chart and its "Usage this month" show Render's traffic types, and a Postgres or Key Value Metrics page has Render's Network Metrics card, read from the egress source billing already meters. **Status:** blocked (t001–t008 done, shipped in `0d02430e1d`; t009 checks the Definition of done on production once a pin carries it)
+**Worker:** worker6 **Goal:** a service's Outbound Bandwidth chart and its "Usage this month" show Render's traffic types, and a Postgres or Key Value Metrics page has Render's Network Metrics card, read from the egress source billing already meters. **Status:** done
 
 ## Tasks (in order)
 
@@ -14,7 +14,7 @@
 | t006 | [Render parity](done/t006.md) — **DONE** | 20m | t005 |
 | t007 | [Simplify](done/t007.md) — **DONE** | 20m | t006 |
 | t008 | [Test coverage](done/t008.md) — **DONE** | 45m | t006 |
-| t009 | [Closeout](t009.md) | 10m | t007, t008 |
+| t009 | [Closeout](done/t009.md) — **DONE** | 10m | t007, t008 |
 
 ## Definition of done
 
@@ -44,3 +44,25 @@
 ## Parked 2026-12-09
 
 t001–t008 shipped in `0d02430e1d`. The Definition of done is checked on production (services and datastores created in bex's `bex-canary` fixture workspace and deleted afterwards, as the QA user), so the milestone waits for a production pin that carries `0d02430e1d`; `/loopx` resumes it then and t009 walks it.
+
+## Unblocked 2026-12-09
+
+- **Affected:** w6/m868 t009.
+- **Source:** verified evidence. The newest deploy pin on `origin/main` (`4d0e491208`, `chore(deploy): pin platform images to 64966eb927d6`) carries `0d02430e1d`: `git merge-base --is-ancestor 0d02430e1d 64966eb927d6` holds.
+- **Remaining gates:** none.
+- **Next:** t009 checks the Definition of done on production as the QA user in bex's `bex-canary` fixture workspace, with a disposable web service, Postgres and Key Value deleted afterwards, then closes the milestone.
+
+## Closeout evidence (2026-12-09)
+
+Checked on production pin `64966eb927d6`, which carries `0d02430e1d`, as the QA user in bex's `bex-canary` fixture workspace: the dashboard at 1440 px, and REST and GraphQL with a run-minted API key, revoked afterwards. All three resources were created for the check and deleted afterwards.
+
+- **Services.** Web service `qa-20261209-m868-web` (`srv-dcco9c5hltsc73842va0`; Starter, Oregon; a `python:3.12-alpine` image that serves 512 KiB on `/big` and POSTs 1 MiB to `speed.cloudflare.com/__up` every 20 s), fetched from outside every ~6 s for ~15 minutes.
+  - Outbound Bandwidth drew three named lines, HTTP Responses, Service-Initiated and WebSocket Responses (the tooltip, in Render's order). HTTP and Service-Initiated carried the traffic.
+  - The chart's own read (`ENRICHED_BANDWIDTH`, 16:28:43.674Z–16:58:43.674Z, 60 s) summed to 116,935,371.18 bytes over its three series. REST `GET /v1/metrics/bandwidth` for the same window answered 116,935,371.18 bytes.
+  - Over 16:40–16:58Z, GraphQL `ENRICHED_BANDWIDTH` (http 55,525,703 + websocket 0 + nat 56,777,256), `BANDWIDTH` and REST each read 112,302,959 bytes.
+- **Usage this month** read 107 MiB, with HTTP Responses 56 MiB, Websocket Responses 0 B, Service-Initiated 51 MiB and Service-Initiated (Private Link) 0 B under it. `monthToDateBandwidth` answered 55.50 + 0 + 51.28 + 0 = 106.78 MiB, its total.
+- **Datastores.** Postgres `qa-20261209-m868-pg` (`dpg-dcco9cduleqs73959200`) and Key Value `qa-20261209-m868-kv` (`red-dcco9cluleqs73959210`), both Free in Oregon. About 10 MiB was read back through the Postgres's public proxy with `psql` and about 5 MiB through the Key Value's with `redis-cli`.
+  - Both Metrics pages showed a Network Metrics card with Outbound Bandwidth and Usage this month: 10 MiB on the Postgres and 5 MiB on the Key Value, all Service-Initiated.
+  - The Postgres's `monthToDateBandwidth` read 10.162 MiB (0.00992 GB). After the 17:51Z rollup metered 16:00–17:00Z, the billing page's Charges listed its Bandwidth as 0.00992 GB (`usage` `egress_bytes` quantity `0.00992`).
+- **Tests:** `lego/backend/internal/metrics/traffic_source_test.go` (the per-type split on GraphQL, a datastore on every surface, `TestDatastoreBandwidthIsTheMeteredEgressOnPrometheus` against the usage meter) and the dashboard's `network-metrics-card`, `datastore-metrics-panel` and `use-metrics` tests.
+- **Records:** `docs/ADR018/metrics.md` describes what bex draws and no longer gives "a datastore has no HTTP route" as a reason.
