@@ -86,6 +86,9 @@ func buildFailureMessage(v buildFaultView, obs build.Observation) string {
 	}
 	switch obs.Fault {
 	case build.FaultInfra:
+		if obs.MemoryPressureEvicted {
+			return obs.Message
+		}
 		if obs.PlatformFetch != nil {
 			return platformFetchMessage(*obs.PlatformFetch)
 		}

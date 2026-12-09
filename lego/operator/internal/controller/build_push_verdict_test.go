@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,6 +66,43 @@ func writeBuildPod(t *testing.T, cl client.Client, job *batchv1.Job, status core
 	pod.Status = status
 	if err := cl.Status().Update(ctx, pod); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRepeatedBuildNodeMemoryEvictionsReportInfrastructureFailure(t *testing.T) {
+	ctx := context.Background()
+	app := activeApp("tea-memory-eviction")
+	app.UID = "uid-web"
+	r, cl, nn := lifecycleFixture(t, app)
+	prior := buildingReleaseTwo(t, r, cl, nn)
+	job := ownBuildJob(t, cl, nn)
+	job.UID = "memory-eviction-build"
+	if err := cl.Update(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"attempt-a", "attempt-b"} {
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(name), Namespace: job.Namespace,
+				Labels:          map[string]string{"job-name": job.Name},
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))}},
+			Spec: *job.Spec.Template.Spec.DeepCopy(),
+		}
+		if err := cl.Create(ctx, pod); err != nil {
+			t.Fatal(err)
+		}
+		pod.Status = corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted", Message: "The node was low on resource: memory. "}
+		if err := cl.Status().Update(ctx, pod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _ = r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+	live := liveApp(t, cl, nn)
+	verdict := meta.FindStatusCondition(live.Status.Conditions, appv1alpha1.ConditionBuild)
+	if verdict == nil || verdict.Reason != appv1alpha1.ReasonBuildFailedInfrastructure || !strings.Contains(verdict.Message, "ran low on memory") {
+		t.Fatalf("build condition = %+v, want an infrastructure memory-pressure failure", verdict)
+	}
+	if image := liveDeployment(t, cl, nn).Spec.Template.Spec.Containers[0].Image; image != prior {
+		t.Fatalf("serving image = %q, want prior image %q", image, prior)
 	}
 }
 

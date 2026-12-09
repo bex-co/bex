@@ -41,6 +41,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/bex-co/bex/lego/operator/internal/execution"
 	"github.com/bex-co/bex/lego/operator/internal/identity"
@@ -903,6 +904,8 @@ type Observation struct {
 	// tenant reads Render's out-of-memory sentence instead of the step's tail.
 	OOMKilled   bool
 	MemoryLimit string
+	// MemoryPressureEvicted distinguishes exhausted node-pressure retries from a container OOM.
+	MemoryPressureEvicted bool
 	// Fault attributes a PhaseFailed build (docs/ADR060 D2). Empty for
 	// non-terminal phases.
 	Fault Fault
@@ -1062,7 +1065,72 @@ func cloneWritesLines(job *batchv1.Job) bool {
 	return false
 }
 
-// observeBuildJob reads the build Job cur's current state, without waiting.
+const (
+	firstMemoryEvictionAnnotation  = "app.bex.co/build-first-memory-eviction"
+	memoryEvictionsEndedAnnotation = "app.bex.co/build-memory-evictions-ended-at"
+	memoryEvictionsMessage         = "Build stopped after two attempts were evicted because the build node ran low on memory."
+)
+
+func memoryPressureEviction(pod *corev1.Pod) bool {
+	if pod.Status.Phase != corev1.PodFailed || pod.Status.Reason != "Evicted" {
+		return false
+	}
+	memoryMessage := func(message string) bool {
+		return strings.HasPrefix(message, "The node was low on resource: memory.") ||
+			strings.HasPrefix(message, "The node had condition: MemoryPressure.")
+	}
+	return memoryMessage(pod.Status.Message) || slices.ContainsFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool {
+		return c.Type == corev1.DisruptionTarget && c.Status == corev1.ConditionTrue &&
+			c.Reason == corev1.PodReasonTerminationByKubelet && memoryMessage(c.Message)
+	})
+}
+
+// stopAfterRepeatedMemoryEviction preserves the first attempt's UID across
+// pod GC and controller restarts. Once a distinct second attempt is evicted,
+// stop replacements and let the Job controller end the build and apply its TTL.
+func stopAfterRepeatedMemoryEviction(ctx context.Context, cl client.Client, job *batchv1.Job, pods []corev1.Pod) time.Time {
+	prior := job.Annotations[firstMemoryEvictionAnnotation]
+	first := prior
+	var finished time.Time
+	for i := range pods {
+		pod := &pods[i]
+		if pod.UID == "" || !metav1.IsControlledBy(pod, job) || !memoryPressureEviction(pod) {
+			continue
+		}
+		switch {
+		case first == "":
+			first = string(pod.UID)
+		case first != string(pod.UID):
+			finished = time.Now().UTC()
+		}
+		if !finished.IsZero() {
+			break
+		}
+	}
+	if first == prior && finished.IsZero() {
+		return time.Time{}
+	}
+	patch := job.DeepCopy()
+	metav1.SetMetaDataAnnotation(&patch.ObjectMeta, firstMemoryEvictionAnnotation, first)
+	if !finished.IsZero() {
+		metav1.SetMetaDataAnnotation(&patch.ObjectMeta, memoryEvictionsEndedAnnotation, finished.Format(time.RFC3339Nano))
+		patch.Spec.Parallelism = new(int32(0))
+		patch.Spec.ActiveDeadlineSeconds = new(int64(1))
+	}
+	if err := cl.Patch(ctx, patch, client.MergeFromWithOptions(job, client.MergeFromWithOptimisticLock{})); err != nil {
+		logf.FromContext(ctx).Error(err, "record build node memory-pressure eviction", "job", job.Name)
+		return time.Time{}
+	}
+	return finished
+}
+
+func memoryEvictionFailure(job *batchv1.Job, finished time.Time) Observation {
+	start, _ := jobRunWindow(job)
+	return Observation{Phase: PhaseFailed, Fault: FaultInfra, Message: memoryEvictionsMessage, MemoryPressureEvicted: true,
+		StartedAt: start, FinishedAt: finished, RunSeconds: windowSeconds(start, finished)}
+}
+
+// observeBuildJob reads the build Job's current state, without waiting.
 func observeBuildJob(ctx context.Context, o Options, cur *batchv1.Job, image string) Observation {
 	// A build has succeeded once its image is in the registry (w33/m569): an
 	// attempt's image phase exited 0. cache-save may still be storing the layer
@@ -1075,6 +1143,9 @@ func observeBuildJob(ctx context.Context, o Options, cur *batchv1.Job, image str
 		start, _ := jobRunWindow(cur)
 		return Observation{Phase: PhaseSucceeded, Image: image, RunSeconds: windowSeconds(start, pushedAt),
 			StartedAt: start, FinishedAt: pushedAt}
+	}
+	if finish, err := time.Parse(time.RFC3339Nano, cur.Annotations[memoryEvictionsEndedAnnotation]); err == nil {
+		return memoryEvictionFailure(cur, finish)
 	}
 	switch {
 	case execution.JobHasCondition(cur, batchv1.JobComplete):
@@ -1110,6 +1181,11 @@ func observeBuildJob(ctx context.Context, o Options, cur *batchv1.Job, image str
 			obs.Fault = FaultTenant
 		}
 		return obs
+	}
+	if podsErr == nil && !execution.JobHasCondition(cur, batchv1.JobFailureTarget) {
+		if finished := stopAfterRepeatedMemoryEviction(ctx, o.Client, cur, pods); !finished.IsZero() {
+			return memoryEvictionFailure(cur, finished)
+		}
 	}
 	if queued, reason := buildQueued(pods, podsErr); queued {
 		return Observation{Phase: PhaseWaiting, Message: reason}
@@ -1917,6 +1993,15 @@ fi
 	}
 	execution.HardenPod(&podSpec)
 	execution.TolerateBuildPool(&podSpec)
+	podSpec.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+		PreferredDuringSchedulingIgnoredDuringExecution: []corev1.PreferredSchedulingTerm{{
+			Weight: 100,
+			Preference: corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{
+				Key: "nodepool", Operator: corev1.NodeSelectorOpIn, Values: []string{"bex-tenant-lg"},
+			}}},
+		}},
+	}}
+
 	podSpec.SecurityContext.FSGroup = new(int64(0))
 	// No safe-to-evict pin: buildPodFailurePolicy absorbs eviction rather than
 	// preventing it, so pinning would only block node consolidation.

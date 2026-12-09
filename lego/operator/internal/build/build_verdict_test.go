@@ -24,6 +24,8 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -78,6 +80,75 @@ func observe(t *testing.T, o Options, objs ...client.Object) Observation {
 		t.Fatalf("EnsureBuild: %v", err)
 	}
 	return obs
+}
+
+func TestBuildJobPrefersLargerNodesWithoutRequiringThem(t *testing.T) {
+	spec := BuildJob(cacheOpts(), "example.test/build:1").Spec.Template.Spec
+	if spec.Affinity == nil || spec.Affinity.NodeAffinity == nil || spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
+		t.Fatalf("expected soft node affinity, got %+v", spec.Affinity)
+	}
+	terms := spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution
+	if len(terms) != 1 || terms[0].Weight != 100 || len(terms[0].Preference.MatchExpressions) != 1 {
+		t.Fatalf("unexpected node preference %+v", terms)
+	}
+	expr := terms[0].Preference.MatchExpressions[0]
+	if expr.Key != "nodepool" || expr.Operator != corev1.NodeSelectorOpIn || len(expr.Values) != 1 || expr.Values[0] != "bex-tenant-lg" {
+		t.Fatalf("unexpected node pool %+v", expr)
+	}
+}
+
+func TestBuildRemembersMemoryEvictionsAcrossPodCleanup(t *testing.T) {
+	ctx := context.Background()
+	o := cacheOpts()
+	job := verdictJob(o)
+	job.UID = "build-job"
+	pod := func(name, message string) *corev1.Pod {
+		p := verdictPod(job)
+		p.Name, p.UID = name, types.UID(name)
+		p.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(job, batchv1.SchemeGroupVersion.WithKind("Job"))}
+		p.Status = corev1.PodStatus{Phase: corev1.PodFailed, Reason: "Evicted", Message: message}
+		return p
+	}
+	const memory = "The node was low on resource: memory. Threshold quantity: 100Mi"
+	first, second := pod("first", memory), pod("second", memory)
+	drain := pod("drain", "The node is shutting down")
+	disk := pod("disk", "The node was low on resource: ephemeral-storage. Container build used memory.")
+	o.Client = fakeClient(job, first, drain, disk)
+	observe := func() Observation {
+		t.Helper()
+		out, err := EnsureBuild(ctx, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for range 2 {
+		if out := observe(); out.Phase == PhaseFailed {
+			t.Fatalf("one memory eviction must not stop the build: %+v", out)
+		}
+	}
+	if err := o.Client.Delete(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Client.Create(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	failed := observe()
+	if failed.Phase != PhaseFailed || failed.Fault != FaultInfra || failed.Message != memoryEvictionsMessage {
+		t.Fatalf("second eviction: %+v", failed)
+	}
+	if err := o.Client.Get(ctx, client.ObjectKeyFromObject(job), job); err != nil {
+		t.Fatal(err)
+	}
+	if job.Spec.Parallelism == nil || *job.Spec.Parallelism != 0 || job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != 1 {
+		t.Fatalf("failed build can still replace pods: %+v", job.Spec)
+	}
+	if err := o.Client.Delete(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if out := observe(); out.Phase != PhaseFailed || !out.FinishedAt.Equal(failed.FinishedAt) {
+		t.Fatalf("a later reconcile lost the terminal verdict: %+v", out)
+	}
 }
 
 func TestABuildSucceedsAtItsImagePushWhileCacheSaveRuns(t *testing.T) {
