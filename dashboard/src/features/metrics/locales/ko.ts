@@ -462,13 +462,51 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "경로",
     description: "Network-card filter label for the request Path",
   },
-  "metrics.pathPlaceholder": {
-    message: "경로…",
-    description: "Placeholder for the free-text Path filter input",
+  "metrics.statusCodeSearch": {
+    message: "상태 코드 검색",
+    description: "Placeholder of the Status Code filter's search box (w6/m870)",
   },
-  "metrics.pathClear": {
-    message: "경로 필터 지우기",
-    description: "Accessible label for the button that clears the Path filter",
+  "metrics.statusCodeMostCommon": {
+    message: "가장 흔한 항목",
+    description:
+      "Caption over the Status Code filter's options, Render's (w6/m870)",
+  },
+  "metrics.hostSearch": {
+    message: "호스트 검색",
+    description: "Placeholder of the Host filter's search box (w6/m870)",
+  },
+  "metrics.pathAll": {
+    message: "전체",
+    description: "Path filter button value while no path is picked (w6/m870)",
+  },
+  "metrics.pathNoRecent": {
+    message: "최근 검색 없음",
+    description:
+      "What the Path filter's menu says with no recent or suggested path to list (w6/m870)",
+  },
+  "metrics.filterNoResults": {
+    message: "결과 없음",
+    description:
+      "A Network-card filter menu with nothing matching its search box (w6/m870)",
+  },
+  "metrics.filtersReset": {
+    message: "재설정",
+    description:
+      "Button clearing the Status Code, Host and Path filters at once (w6/m870)",
+  },
+  "metrics.emptyNewServiceTitle": {
+    message: "표시할 활동이 없습니다",
+    description:
+      "A service Metrics chart with no data when the service was created under 30 minutes ago, Render's (w6/m870)",
+  },
+  "metrics.emptyNewServiceBody": {
+    message: "필터와 일치하는 새 활동이 여기에 표시됩니다.",
+    description: "Line under metrics.emptyNewServiceTitle (w6/m870)",
+  },
+  "metrics.emptySuspended": {
+    message: "일시 중지된 서비스에서는 메트릭을 사용할 수 없습니다",
+    description:
+      "A service Metrics chart with no data while the service is manually suspended, Render's (w6/m870)",
   },
   "metrics.hostPathStoreUnavailable": {
     message: "호스트 및 경로 필터와 호스트별 분석에는 로그 저장소가 필요합니다",
@@ -690,7 +728,7 @@ const koMetrics: Record<string, TranslationEntry> = {
   "metrics.diskUsageTitle": {
     message: "디스크 사용량",
     description:
-      "Project Service Metrics page: the Disk Usage chart's title in Application Metrics and Postgres Metrics, as Render titles it (w2/m853)",
+      "The Disk Usage chart's title in Application Metrics and Postgres Metrics on the project Service Metrics page (w2/m853) and on a service's Metrics page with a disk (w6/m870), as Render titles it",
   },
   "metrics.postgresMetricsTitle": {
     message: "Postgres 메트릭",
@@ -716,11 +754,6 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "필터",
     description:
       "Placeholder of the Filter box atop the Resource type menu on a project's Service Metrics page (Render's Filter, w2/090)",
-  },
-  "metrics.projectResourceTypeNoResults": {
-    message: "결과 없음",
-    description:
-      "Resource type menu on a project's Service Metrics page when no type left unpicked matches the Filter box (Render's No results, w2/090)",
   },
   "metrics.projectFilterAll": {
     message: "전체",

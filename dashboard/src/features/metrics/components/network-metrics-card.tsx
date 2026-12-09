@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { RotateCcw } from "lucide-react";
+import { Button } from "@/common/components/ui/button";
 import {
   Card,
   CardContent,
@@ -14,7 +15,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/common/components/ui/select.tsx";
-import { Input } from "@/common/components/ui/input.tsx";
 import { useLogLabelValues } from "@/features/logs/hooks/use-log-label-values";
 import {
   SvgBarChart,
@@ -36,6 +36,9 @@ import {
   type UseMetricsOptions,
 } from "@/features/metrics/hooks/use-metrics";
 import { useMetricsFilterValues } from "@/features/metrics/hooks/use-metrics-filter-values";
+import { useMetricsPathSuggestions } from "@/features/metrics/hooks/use-metrics-path-suggestions";
+import { MetricsMultiSelect } from "@/features/metrics/components/metrics-multi-select";
+import { formatStatusCode } from "@/features/metrics/lib/status-code";
 import { OutboundBandwidth } from "@/features/metrics/components/outbound-bandwidth";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/context";
@@ -62,15 +65,16 @@ interface NetworkMetricsCardProps {
   /** Controlled Response Times Percentile (URL `l`, w3/161); defaults to local state. */
   percentile?: string;
   onPercentileChange?: (percentile: string) => void;
-  /** Controlled Status Code filter (URL `s`, w3/161); defaults to local state. */
-  statusCode?: string;
-  onStatusCodeChange?: (statusCode: string) => void;
-  /** Controlled Host filter (URL `h`, w3/161); defaults to local state. */
-  host?: string;
-  onHostChange?: (host: string) => void;
-  /** Controlled Path filter (URL `p`, w3/161); defaults to local state. */
-  path?: string;
-  onPathChange?: (path: string) => void;
+  /**
+   * Controlled Status Code, Host and Path filters (URL `s`, `h`, `p`, w3/161),
+   * several values each (w6/m870); each defaults to local state.
+   */
+  statusCodes?: readonly string[];
+  onStatusCodesChange?: (statusCodes: string[]) => void;
+  hosts?: readonly string[];
+  onHostsChange?: (hosts: string[]) => void;
+  paths?: readonly string[];
+  onPathsChange?: (paths: string[]) => void;
 }
 
 const GROUP_BY_ALL = "all";
@@ -86,22 +90,17 @@ const PERCENTILES = [
   { value: "0.99", label: "p99" },
 ];
 const DEFAULT_QUANTILE = 0.9; // Render defaults to p90
+// A filter button's width: a long host or path truncates, and on a phone the
+// buttons share the row.
+const FILTER_CLASS =
+  "max-w-72 min-w-32 max-sm:min-w-0 max-sm:flex-1 max-[24rem]:basis-full";
 // The percentile "All" overlay reads these three at once (Render's p50/p90/p99).
 const PERCENTILE_ALL = "all";
 const ALL_QUANTILES = [0.5, 0.9, 0.99];
 
-// Render's Status Code dropdown offers the class presets plus the codes the
-// App has actually returned (discovered via metricsFilters). "all" is the
-// no-filter sentinel — Radix Select can't represent an empty-string value.
-const STATUS_CODE_ALL = "all";
+// The Status Code filter offers the class presets plus the codes the App has
+// actually returned (discovered via metricsFilters).
 const STATUS_CODE_CLASSES = ["2xx", "4xx", "5xx"];
-
-// Render's Host filter (w5/m58). Discovered from the App's request-log hosts via
-// the logs label-values read — the same source the Logs tab uses — so it lists
-// only hosts the App actually serves. "all" is the no-filter sentinel. Path has
-// no dropdown: `path` is a high-cardinality line field, not a discoverable
-// label, so (like the Logs tab) it is a free-text filter, not a fabricated list.
-const HOST_ALL = "all";
 
 /**
  * Render's "Network Metrics" card: Total Requests, Response Times, Outbound
@@ -109,13 +108,14 @@ const HOST_ALL = "all";
  * The Status Code, Host, and Path filters sit in the card header and the
  * Percentile picker on the Response Times section (Render's placement, captured
  * live 2026-07-17, w5/m42; Host/Path added w5/m58) — all alter only this card,
- * so their state lives here. Status Code / Host / Path apply to requests +
- * latency; bandwidth is deliberately left unfiltered because its composed HTTP,
- * WebSocket, and direct-public sources share no such label. Host/Path are served
- * from the request-log store (Loki) — the only backend with a per-request
- * host/path axis; with no store wired those two sections show an explicit
- * "needs the log store" state (via MetricSection), never a silent unfiltered
- * chart.
+ * so their state lives here. Each filter is Render's multi-select, its values
+ * ORed, with a Reset beside them (w6/m870). Status Code / Host / Path apply to
+ * requests + latency; bandwidth is deliberately left unfiltered because its
+ * composed HTTP, WebSocket, and direct-public sources share no such label.
+ * Host/Path are served from the request-log store (Loki) — the only backend
+ * with a per-request host/path axis; with no store wired those two sections
+ * show an explicit "needs the log store" state (via MetricSection), never a
+ * silent unfiltered chart.
  */
 export function NetworkMetricsCard({
   resource,
@@ -126,12 +126,12 @@ export function NetworkMetricsCard({
   onGroupByChange,
   percentile: percentileProp,
   onPercentileChange,
-  statusCode: statusCodeProp,
-  onStatusCodeChange,
-  host: hostProp,
-  onHostChange,
-  path: pathProp,
-  onPathChange,
+  statusCodes: statusCodesProp,
+  onStatusCodesChange,
+  hosts: hostsProp,
+  onHostsChange,
+  paths: pathsProp,
+  onPathsChange,
 }: NetworkMetricsCardProps) {
   const { t } = useTranslations();
   // Render puts Group by on the Total Requests chart itself (not the page
@@ -147,9 +147,9 @@ export function NetworkMetricsCard({
   const percentile = percentileProp ?? localPercentile;
   const setPercentile = onPercentileChange ?? setLocalPercentile;
   const isAllPercentiles = percentile === PERCENTILE_ALL;
-  const [localStatusCode, setLocalStatusCode] = useState(""); // "" = all
-  const statusCode = statusCodeProp ?? localStatusCode;
-  const setStatusCode = onStatusCodeChange ?? setLocalStatusCode;
+  const [localStatusCodes, setLocalStatusCodes] = useState<string[]>([]);
+  const statusCodes = statusCodesProp ?? localStatusCodes;
+  const setStatusCodes = onStatusCodesChange ?? setLocalStatusCodes;
   // This card is mounted for every App, so it owns refreshing the shared
   // discovery query (w4/m224); the Application card observes it.
   const discoveredStatusCodes = useMetricsFilterValues(
@@ -159,33 +159,39 @@ export function NetworkMetricsCard({
       poll: true,
     },
   );
-  // Host: a dropdown discovered from the App's request-log hosts. Path: free
-  // text (not discoverable) committed on Enter/blur, cleared with the × button.
-  const [localHost, setLocalHost] = useState(""); // "" = all
-  const host = hostProp ?? localHost;
-  const setHost = onHostChange ?? setLocalHost;
+  // Host: discovered from the App's request-log hosts via the logs
+  // label-values read, the source the Logs tab uses, so it lists only hosts
+  // the App actually serves (w5/m58).
+  const [localHosts, setLocalHosts] = useState<string[]>([]);
+  const hosts = hostsProp ?? localHosts;
+  const setHosts = onHostsChange ?? setLocalHosts;
   const discoveredHosts = useLogLabelValues(resource, "host", {
     skip: !servesRequests,
   });
-  const [localPath, setLocalPath] = useState(""); // committed value driving the query
-  const path = pathProp ?? localPath;
-  const setPath = onPathChange ?? setLocalPath;
-  const [pathInput, setPathInput] = useState(path);
-  const [syncedPath, setSyncedPath] = useState(path);
-  if (syncedPath !== path) {
-    setSyncedPath(path);
-    setPathInput(path);
+  // Path: Render's picker lists the paths picked this visit as its recent
+  // searches, under the App's recent paths matching the box, read once the
+  // menu first opens (w6/m870).
+  const [localPaths, setLocalPaths] = useState<string[]>([]);
+  const paths = pathsProp ?? localPaths;
+  const setPaths = onPathsChange ?? setLocalPaths;
+  const [recentPaths, setRecentPaths] = useState<readonly string[]>(paths);
+  const unlistedPaths = paths.filter((p) => !recentPaths.includes(p));
+  if (unlistedPaths.length > 0) {
+    setRecentPaths([...recentPaths, ...unlistedPaths]);
   }
-  const commitPath = (raw: string) => {
-    const trimmed = raw.trim();
-    if (trimmed !== path) setPath(trimmed);
+  const [pathSearch, setPathSearch] = useState("");
+  const [pathMenuOpened, setPathMenuOpened] = useState(false);
+  const pathSuggestions = useMetricsPathSuggestions(resource, pathSearch, {
+    skip: !servesRequests || !pathMenuOpened,
+  });
+  const filtered =
+    statusCodes.length > 0 || hosts.length > 0 || paths.length > 0;
+  const resetFilters = () => {
+    setStatusCodes([]);
+    setHosts([]);
+    setPaths([]);
   };
-  const queryOpts = {
-    ...window,
-    statusCode: statusCode || undefined,
-    host: host || undefined,
-    path: path || undefined,
-  };
+  const queryOpts = { ...window, statusCodes, hosts, paths };
   const requests = useMetrics(resource, "http_requests", {
     ...queryOpts,
     groupBy,
@@ -203,18 +209,16 @@ export function NetworkMetricsCard({
       : { quantile: Number(percentile) }),
   });
 
-  // An exact code or host stays selectable while chosen (including from a
-  // deep link before discovery loads), even when a later discovery answer
-  // omits it, so a refresh never silently changes the request filter.
+  // A picked code or host is listed with the picked ones whether or not
+  // discovery still returns it, so a refresh never silently changes the
+  // request filter (w4/m224).
   const statusCodeOptions = [
     ...STATUS_CODE_CLASSES,
-    ...[...new Set([...discoveredStatusCodes, statusCode])]
-      .filter((c) => c !== "" && !STATUS_CODE_CLASSES.includes(c))
+    ...discoveredStatusCodes
+      .filter((c) => !STATUS_CODE_CLASSES.includes(c))
       .sort(),
   ];
-  const hostOptions = [...new Set([...discoveredHosts, host])]
-    .filter((h) => h !== "")
-    .sort();
+  const hostOptions = [...discoveredHosts].sort();
 
   const requestSeries = useMemo<BarSeriesInput[]>(
     () =>
@@ -275,94 +279,57 @@ export function NetworkMetricsCard({
           )}
         </div>
         {servesRequests && (
-          // One left-aligned row from the card's content edge; on a phone the
-          // two selects share a line and the path field takes the next.
+          // One left-aligned row from the card's content edge, wrapping on a
+          // phone. Render's Reset shows while any filter is set.
           <div className="flex flex-wrap items-center gap-2">
-            <Select
-              value={statusCode === "" ? STATUS_CODE_ALL : statusCode}
-              onValueChange={(v) =>
-                setStatusCode(v === STATUS_CODE_ALL ? "" : v)
-              }
-            >
-              <SelectTrigger
-                size="sm"
-                className="min-w-36 max-sm:min-w-0 max-sm:flex-1 max-[24rem]:basis-full"
-                aria-label={t("metrics.statusCode")}
-              >
-                <span className="text-muted-foreground">
-                  {t("metrics.statusCode")}
-                </span>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={STATUS_CODE_ALL}>
-                  {t("metrics.statusCodeAll")}
-                </SelectItem>
-                {statusCodeOptions.map((code) => (
-                  <SelectItem key={code} value={code}>
-                    {code}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select
-              value={host === "" ? HOST_ALL : host}
-              onValueChange={(v) => setHost(v === HOST_ALL ? "" : v)}
-            >
-              <SelectTrigger
-                size="sm"
-                className="min-w-36 max-w-72 max-sm:min-w-0 max-sm:flex-1 max-[24rem]:basis-full"
-                aria-label={t("metrics.host")}
-                title={host || undefined}
-              >
-                <span className="text-muted-foreground">
-                  {t("metrics.host")}
-                </span>
-                {/* The select value is a flex box, whose bare text never takes
-                    an ellipsis, so a long host needs its own truncating span. */}
-                <SelectValue>
-                  {host === "" ? (
-                    t("metrics.hostAll")
-                  ) : (
-                    <span className="truncate">{host}</span>
-                  )}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={HOST_ALL}>{t("metrics.hostAll")}</SelectItem>
-                {hostOptions.map((h) => (
-                  <SelectItem key={h} value={h}>
-                    {h}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <div className="relative max-sm:basis-full">
-              <Input
-                value={pathInput}
-                onChange={(e) => setPathInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") commitPath(pathInput);
-                }}
-                onBlur={() => commitPath(pathInput)}
-                placeholder={t("metrics.pathPlaceholder")}
-                aria-label={t("metrics.path")}
-                className="h-8 w-40 pr-7 max-sm:w-full"
-              />
-              {path !== "" && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPath("");
-                    setPathInput("");
-                  }}
-                  aria-label={t("metrics.pathClear")}
-                  className="absolute inset-y-0 right-1 flex items-center text-muted-foreground hover:text-foreground"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
+            <MetricsMultiSelect
+              mono
+              label={t("metrics.statusCode")}
+              value={statusCodes}
+              onChange={setStatusCodes}
+              options={statusCodeOptions}
+              allLabel={t("metrics.statusCodeAll")}
+              filterPlaceholder={t("metrics.statusCodeSearch")}
+              caption={t("metrics.statusCodeMostCommon")}
+              emptyText={t("metrics.filterNoResults")}
+              formatOption={formatStatusCode}
+              className={FILTER_CLASS}
+            />
+            <MetricsMultiSelect
+              mono
+              label={t("metrics.host")}
+              value={hosts}
+              onChange={setHosts}
+              options={hostOptions}
+              allLabel={t("metrics.hostAll")}
+              filterPlaceholder={t("metrics.hostSearch")}
+              emptyText={t("metrics.filterNoResults")}
+              className={FILTER_CLASS}
+            />
+            <MetricsMultiSelect
+              mono
+              allowCustom
+              label={t("metrics.path")}
+              value={paths}
+              onChange={setPaths}
+              options={recentPaths}
+              suggestions={pathSuggestions}
+              allLabel={t("metrics.pathAll")}
+              // Render's own example pattern, not a sentence.
+              filterPlaceholder="/api/*"
+              emptyText={t("metrics.pathNoRecent")}
+              onSearch={setPathSearch}
+              onOpenChange={(open) => {
+                if (open) setPathMenuOpened(true);
+              }}
+              className={FILTER_CLASS}
+            />
+            {filtered && (
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                {t("metrics.filtersReset")}
+                <RotateCcw />
+              </Button>
+            )}
           </div>
         )}
       </CardHeader>
@@ -489,10 +456,13 @@ export function NetworkMetricsCard({
 
 /**
  * The grouped series' display name: its status code, method or host label,
- * which GraphQL names as Render's GraphQL does (w3/080, w3/087).
+ * which GraphQL names as Render's GraphQL does (w3/080, w3/087). A status
+ * code reads with its reason phrase, as Render's legend names it (w6/m870).
  */
 function groupLabel(labels: Record<string, string>): string {
-  return labels["STATUS_CODE"] ?? labels["METHOD"] ?? labels["HOST"] ?? "";
+  const code = labels["STATUS_CODE"];
+  if (code !== undefined) return formatStatusCode(code);
+  return labels["METHOD"] ?? labels["HOST"] ?? "";
 }
 
 /** "0.9" → "p90": an overlaid latency line's name (percentile "All"). */

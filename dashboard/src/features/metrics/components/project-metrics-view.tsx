@@ -1,6 +1,5 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { Check, ChevronDown, X } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import {
   Card,
@@ -9,19 +8,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/common/components/ui/card";
-import {
-  Command,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-  CommandSeparator,
-} from "@/common/components/ui/command";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/common/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -41,6 +27,7 @@ import {
   deriveServiceType,
 } from "@/features/services/lib/service-type";
 import { MetricSection } from "@/features/metrics/components/metric-section";
+import { MetricsMultiSelect } from "@/features/metrics/components/metrics-multi-select";
 import { MetricUnavailable } from "@/features/metrics/components/metric-unavailable";
 import { RangeSelect } from "@/features/metrics/components/range-select";
 import { SvgBarChart } from "@/features/metrics/components/svg-bar-chart";
@@ -603,10 +590,7 @@ const ALL_ENVIRONMENTS = "all";
 /**
  * The toolbar's Resource type, Render's multi-select (its metrics chunk's
  * `Xe`): Services, Cron jobs, Postgres and Key Value, All while none is
- * picked. Its button names the one type picked, or how many. Its menu has a
- * Filter box over the list, and lists Clear filters and the types picked
- * first, then the others the filter matches, or No results; Clear filters
- * picks none and closes it.
+ * picked.
  */
 function ResourceTypeSelect({
   value,
@@ -616,94 +600,17 @@ function ResourceTypeSelect({
   onChange: (value: ProjectResourceType[]) => void;
 }) {
   const { t } = useTranslations();
-  const [open, setOpen] = useState(false);
-  const [filter, setFilter] = useState("");
-  const label = t("metrics.projectResourceType");
-  const typeLabel = (type: ProjectResourceType) =>
-    t(RESOURCE_TYPE_LABEL_KEYS[type]);
-  const picked =
-    value.length === 0
-      ? t("metrics.projectFilterAll")
-      : value.length === 1
-        ? typeLabel(value[0])
-        : String(value.length);
-  const needle = filter.trim().toLowerCase();
-  const others = PROJECT_RESOURCE_TYPES.filter(
-    (type) =>
-      !value.includes(type) && typeLabel(type).toLowerCase().includes(needle),
-  );
-  const toggle = (type: ProjectResourceType) =>
-    onChange(
-      value.includes(type)
-        ? value.filter((other) => other !== type)
-        : [...value, type],
-    );
-  const option = (type: ProjectResourceType) => {
-    const checked = value.includes(type);
-    return (
-      <CommandItem
-        key={type}
-        value={type}
-        aria-checked={checked}
-        onSelect={() => toggle(type)}
-      >
-        <Check className={checked ? undefined : "invisible"} />
-        {typeLabel(type)}
-      </CommandItem>
-    );
-  };
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          className="justify-between gap-2 font-normal"
-          aria-label={`${label}: ${picked}`}
-        >
-          <span className="text-muted-foreground">{label}</span>
-          <span className="min-w-0 truncate">{picked}</span>
-          <ChevronDown className="opacity-50" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" aria-label={label} className="w-64 p-0">
-        <Command shouldFilter={false} label={label}>
-          <CommandInput
-            value={filter}
-            onValueChange={setFilter}
-            placeholder={t("metrics.projectResourceTypeFilter")}
-          />
-          <CommandList label={label}>
-            {value.length > 0 ? (
-              <>
-                <CommandGroup>
-                  <CommandItem
-                    // Not a type: the menu's own action.
-                    value={"\u0000clear"}
-                    onSelect={() => {
-                      onChange([]);
-                      setOpen(false);
-                    }}
-                  >
-                    <X />
-                    {t("logs.clearFilters")}
-                  </CommandItem>
-                  {value.map(option)}
-                </CommandGroup>
-                <CommandSeparator />
-              </>
-            ) : null}
-            {others.length > 0 ? (
-              <CommandGroup>{others.map(option)}</CommandGroup>
-            ) : (
-              <p className="px-3 py-2 text-center text-sm">
-                {t("metrics.projectResourceTypeNoResults")}
-              </p>
-            )}
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
+    <MetricsMultiSelect
+      label={t("metrics.projectResourceType")}
+      value={value}
+      onChange={onChange}
+      options={PROJECT_RESOURCE_TYPES}
+      allLabel={t("metrics.projectFilterAll")}
+      filterPlaceholder={t("metrics.projectResourceTypeFilter")}
+      emptyText={t("metrics.filterNoResults")}
+      formatOption={(type) => t(RESOURCE_TYPE_LABEL_KEYS[type])}
+    />
   );
 }
 

@@ -15,7 +15,11 @@ import { summarizeLimits } from "@/features/metrics/lib/limit-summary";
 import { useMetrics } from "@/features/metrics/hooks/use-metrics";
 import { useMetricsFilterValues } from "@/features/metrics/hooks/use-metrics-filter-values";
 import { useServiceInstances } from "@/features/services/hooks/use-service-instances";
+import { useDatastoreMetrics } from "@/features/metrics/hooks/use-datastore-metrics";
 
+vi.mock("@/features/metrics/hooks/use-datastore-metrics", () => ({
+  useDatastoreMetrics: vi.fn(),
+}));
 vi.mock("@/features/metrics/hooks/use-metrics", () => ({
   useMetrics: vi.fn(),
 }));
@@ -34,6 +38,7 @@ vi.mock("@/features/services/hooks/use-service-instances", () => ({
 const mockUseMetrics = vi.mocked(useMetrics);
 const mockFilterValues = vi.mocked(useMetricsFilterValues);
 const mockUseServiceInstances = vi.mocked(useServiceInstances);
+const mockUseDatastoreMetrics = vi.mocked(useDatastoreMetrics);
 
 // The page-level resolved live window, passed down by the route.
 const WINDOW = {
@@ -143,7 +148,12 @@ describe("ApplicationMetricsCard", () => {
   // around the render — the service-detail-header test's harness pattern.
   function renderCard(
     resource = "app",
-    { runsInstances = true, scalable = true, shellEligible = false } = {},
+    {
+      runsInstances = true,
+      scalable = true,
+      shellEligible = false,
+      diskSizeGB = undefined as number | undefined,
+    } = {},
   ) {
     const rootRoute = createRootRoute();
     const indexRoute = createRoute({
@@ -156,6 +166,7 @@ describe("ApplicationMetricsCard", () => {
           runsInstances={runsInstances}
           scalable={scalable}
           shellEligible={shellEligible}
+          diskSizeGB={diskSizeGB}
         />
       ),
     });
@@ -331,6 +342,52 @@ describe("ApplicationMetricsCard", () => {
 
     expect(await screen.findByText("Limits vary")).toBeInTheDocument();
     expect(await screen.findByText("50.0%")).toBeInTheDocument();
+  });
+
+  // w6/m870: Render's Application card draws Disk Usage for a service with a
+  // disk, "Limit" linking to its Disks page beside the disk's size.
+  it("draws Disk Usage under Total Instances for a service with a disk, from the Disk tab's read", async () => {
+    mockUseMetrics.mockReturnValue(emptyResult());
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
+      metric === "disk"
+        ? seriesResult("bytes", [1024 ** 3, 2 * 1024 ** 3], "web-abc12")
+        : seriesResult("bytes", [10 * 1024 ** 3]),
+    );
+
+    renderCard("web", { diskSizeGB: 10 });
+
+    const titles = (
+      await screen.findAllByText(/^(Total Instances|Disk Usage)$/)
+    ).map((el) => el.textContent);
+    expect(titles).toEqual(["Total Instances", "Disk Usage"]);
+    const section =
+      screen.getByText("Disk Usage").parentElement!.parentElement!;
+    expect(
+      within(section).getByRole("link", { name: "Limit" }),
+    ).toHaveAttribute("href", "/services/web/disk");
+    expect(section).toHaveTextContent("Limit 10 GB");
+    expect(
+      within(section).getByRole("img", { name: /2 data points/ }),
+    ).toBeInTheDocument();
+    for (const metric of ["disk", "disk_capacity"]) {
+      expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
+        "service",
+        "web",
+        metric,
+        WINDOW,
+      );
+    }
+  });
+
+  it("draws no Disk Usage, and reads no disk, for a service without one", async () => {
+    mockUseMetrics.mockReturnValue(emptyResult());
+    mockUseDatastoreMetrics.mockReset();
+
+    renderCard("web");
+
+    expect(await screen.findByText("Total Instances")).toBeInTheDocument();
+    expect(screen.queryByText("Disk Usage")).toBeNull();
+    expect(mockUseDatastoreMetrics).not.toHaveBeenCalled();
   });
 
   it("links Total Instances to the Compute page's Manual Scaling section (w5/m42, w6/m483)", async () => {

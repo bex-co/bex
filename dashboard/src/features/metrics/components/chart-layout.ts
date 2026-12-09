@@ -182,6 +182,18 @@ export function useEventLane() {
   return useContext(EventLaneContext);
 }
 
+/**
+ * What an empty chart says on a page that knows why it has no data: a service
+ * Metrics page's suspended or just-created service, in Render's words
+ * (w6/m870). Null keeps the default "no data in range".
+ */
+export interface ChartEmptyState {
+  title: string;
+  body?: string;
+}
+
+export const ChartEmptyContext = createContext<ChartEmptyState | null>(null);
+
 // Tick labels are end-anchored TICK_LABEL_GAP left of the plot, at the
 // 11px axis font (real pixels: the chart draws in its measured box), and
 // keep TICK_INSET clear of the canvas edge.

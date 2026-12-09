@@ -16,7 +16,9 @@ export const FREE_PLAN_MEMORY_BYTES = 512 * 1024 ** 2;
 /** What a Metrics page's shape is decided from: the service, null until it
  *  loads. */
 type MetricsPageService =
-  { type: string; plan?: string | null } | null | undefined;
+  | { type: string; plan?: string | null }
+  | null
+  | undefined;
 
 /**
  * Whether a service's Metrics page is Render's Free one (w4/m728): its
@@ -60,4 +62,35 @@ export function hasBandwidthOnlyMetrics(service: MetricsPageService): boolean {
     service != null &&
     (isStaticSiteType(service.type) || showsFreeMetricsCard(service))
   );
+}
+
+/** Render's "No activity to show" window after a service is created. */
+const NEW_SERVICE_MS = 30 * 60 * 1000;
+
+/**
+ * Why a service's Metrics charts have no data, when the page can tell, in
+ * Render's order (its `ServiceMetrics` `renderEmpty`, read 2026-12-09,
+ * w6/m870): a service created under 30 minutes ago has `new`, Render's "No
+ * activity to show"; else a manually suspended one (Render's `User`
+ * suspender) has `suspended`, "Metrics aren't available for suspended
+ * services". Render's `CronJobMetrics` has the first only. Null keeps the
+ * default empty state.
+ */
+export function serviceMetricsEmptyKind(
+  service:
+    | {
+        type: string;
+        createdAt?: string | null;
+        manuallySuspended?: boolean;
+      }
+    | null
+    | undefined,
+  nowMs: number,
+): "new" | "suspended" | null {
+  if (service == null) return null;
+  const createdMs = service.createdAt ? Date.parse(service.createdAt) : NaN;
+  if (nowMs - createdMs < NEW_SERVICE_MS) return "new";
+  return service.manuallySuspended && !isCronType(service.type)
+    ? "suspended"
+    : null;
 }

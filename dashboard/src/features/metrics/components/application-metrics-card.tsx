@@ -33,6 +33,7 @@ import {
   type UseMetricsResult,
 } from "@/features/metrics/hooks/use-metrics";
 import { useMetricsFilterValues } from "@/features/metrics/hooks/use-metrics-filter-values";
+import { useDatastoreMetrics } from "@/features/metrics/hooks/use-datastore-metrics";
 import { useServiceInstances } from "@/features/services/hooks/use-service-instances";
 import {
   serviceInstanceLogsHref,
@@ -65,6 +66,12 @@ interface ApplicationMetricsCardProps {
   /** The service's Shell can open (`Boolean(service.sshAddress)`), so Memory
    *  and CPU instance charts offer SSH into instance (w4/717). */
   shellEligible?: boolean;
+  /**
+   * The persistent disk's size in GB, null or omitted without a disk: a
+   * service with one draws Disk Usage under Total Instances, as Render's
+   * Application card does (w6/m870).
+   */
+  diskSizeGB?: number | null;
   /** Controlled Percentage/Total mode (URL `u`, w3/161); defaults to local state. */
   percentage?: boolean;
   onPercentageChange?: (percentage: boolean) => void;
@@ -77,8 +84,9 @@ interface ApplicationMetricsCardProps {
 }
 
 /**
- * Render's "Application Metrics" card: Memory, CPU, Total Instances as
- * stepped history charts over the selected range — one line per instance
+ * Render's "Application Metrics" card: Memory, CPU, Total Instances, and Disk
+ * Usage for a service with a disk (w6/m870), as stepped history charts over
+ * the selected range — one line per instance
  * (cAdvisor via Prometheus, or a single current point on the metrics-server
  * fallback; docs/ADR010-observability.md). The Percentage/Total tabs sit in
  * the card header (Render's placement, captured live 2026-07-17, w5/m42) —
@@ -109,6 +117,7 @@ export function ApplicationMetricsCard({
   runsInstances,
   scalable,
   shellEligible = false,
+  diskSizeGB = null,
   percentage: percentageProp,
   onPercentageChange,
   aggregateMethod: aggregateMethodProp,
@@ -444,6 +453,14 @@ export function ApplicationMetricsCard({
             markersServiceId={resource}
           />
         </MetricSection>
+        {diskSizeGB != null ? (
+          <DiskUsageSection
+            serviceId={resource}
+            sizeGB={diskSizeGB}
+            window={window}
+            markers={markers}
+          />
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -529,26 +546,9 @@ function ResourceSection({
     ? "percentage"
     : (result.series[0]?.unit ?? limitUnit);
 
-  // An instance's line takes the hue its id picks, so it keeps it on Memory
-  // and CPU (w2/089, Render's `cn`); an aggregate has no instance to key by.
-  const series = useMemo<LineSeriesInput[]>(
-    () =>
-      result.series.map((s, i) => {
-        const instance = s.labels["INSTANCE"];
-        return {
-          points: s.points,
-          color: instance === undefined ? seriesColor(i) : seriesHue(instance),
-          label: instance,
-        };
-      }),
-    [result.series],
-  );
+  const series = useMemo(() => instanceLines(result.series), [result.series]);
 
-  // Raw lines from several instances have no one "latest" value — the first
-  // series is often a retired instance (w4/258) — so the header shows a value
-  // only when exactly one series has points: one instance, or an aggregate.
-  const withPoints = series.filter((s) => s.points.length > 0);
-  const usageValue = withPoints.length === 1 ? latestValue(withPoints) : null;
+  const usageValue = soleLatestValue(series);
 
   // The Total tab's dashed reference line is only truthful for a uniform
   // limit; mixed limits have no one applicable value, so the line is omitted
@@ -623,6 +623,95 @@ function ResourceSection({
       )}
     </MetricSection>
   );
+}
+
+/**
+ * Render's Disk Usage chart for a service with a persistent disk (w6/m870):
+ * the Disk tab's read of the same disk (ADR082 D6), its capacity the
+ * reference line, and "Limit" beside the title linking to the Disk tab, with
+ * the disk's size, as Render's links it to the service's Disks page.
+ */
+function DiskUsageSection({
+  serviceId,
+  sizeGB,
+  window,
+  markers,
+}: {
+  serviceId: string;
+  sizeGB: number;
+  window: UseMetricsOptions;
+  markers?: ChartEventMarker[];
+}) {
+  const { t } = useTranslations();
+  const disk = useDatastoreMetrics("service", serviceId, "disk", window);
+  const capacity = useDatastoreMetrics(
+    "service",
+    serviceId,
+    "disk_capacity",
+    window,
+  );
+  const series = useMemo(() => instanceLines(disk.series), [disk.series]);
+  return (
+    <MetricSection
+      eventLane
+      title={t("metrics.diskUsageTitle")}
+      result={disk}
+      headerExtra={
+        <div className="flex items-baseline gap-2">
+          <span className="text-xs text-muted-foreground">
+            <Link
+              to="/services/$serviceId/disk"
+              params={{ serviceId }}
+              className={`underline underline-offset-2 hover:text-foreground ${TOUCH_LINK_CLASS}`}
+            >
+              {t("metrics.limitLink")}
+            </Link>{" "}
+            {sizeGB} GB
+          </span>
+          <LatestValue
+            result={disk}
+            unit="bytes"
+            value={soleLatestValue(series)}
+          />
+        </div>
+      }
+    >
+      <SvgLineChart
+        unit={disk.series[0]?.unit ?? "bytes"}
+        series={series}
+        referenceValue={latestValue(capacity.series) ?? undefined}
+        markers={markers}
+        markersServiceId={serviceId}
+      />
+    </MetricSection>
+  );
+}
+
+/**
+ * One line per series, named by its instance. An instance's line takes the hue
+ * its id picks, so it keeps it on every chart (w2/089, Render's `cn`); an
+ * aggregate has no instance to key by.
+ */
+function instanceLines(series: UseMetricsResult["series"]): LineSeriesInput[] {
+  return series.map((s, i) => {
+    const instance = s.labels["INSTANCE"];
+    return {
+      points: s.points,
+      color: instance === undefined ? seriesColor(i) : seriesHue(instance),
+      label: instance,
+    };
+  });
+}
+
+/**
+ * The header's latest value. Raw lines from several instances have no one
+ * "latest" value — the first series is often a retired instance (w4/258) — so
+ * it is read only when exactly one series has points: one instance, or an
+ * aggregate.
+ */
+function soleLatestValue(series: LineSeriesInput[]): number | null {
+  const withPoints = series.filter((s) => s.points.length > 0);
+  return withPoints.length === 1 ? latestValue(withPoints) : null;
 }
 
 /** The latest observed value beside a section title ("…" while first loading). */

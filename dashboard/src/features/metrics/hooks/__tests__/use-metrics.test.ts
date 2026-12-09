@@ -47,7 +47,7 @@ describe("useMetrics", () => {
     );
   });
 
-  it("sends the status-code filter as a STATUS_CODE filters entry and group-by as aggregateBy", () => {
+  it("sends the status codes as one STATUS_CODE filters entry and group-by as aggregateBy", () => {
     mockUseQuery.mockReturnValue({
       data: undefined,
       loading: true,
@@ -56,7 +56,7 @@ describe("useMetrics", () => {
 
     renderHook(() =>
       useMetrics("app", "http_requests", {
-        statusCode: "5xx",
+        statusCodes: ["5xx", "404"],
         groupBy: "status",
       }),
     );
@@ -68,7 +68,7 @@ describe("useMetrics", () => {
           query: expect.objectContaining({
             filters: [
               { field: "RESOURCE", values: ["app"] },
-              { field: "STATUS_CODE", values: ["5xx"] },
+              { field: "STATUS_CODE", values: ["5xx", "404"] },
             ],
             aggregateBy: ["STATUS_CODE"],
           }),
@@ -302,7 +302,7 @@ describe("useMetrics", () => {
     expect(result.current.error).toBe(otherError);
   });
 
-  it("sends host and path as HOST/PATH filters entries alongside RESOURCE (w5/m58)", () => {
+  it("sends hosts and paths as one HOST and one PATH filters entry alongside RESOURCE, and none for an empty list (w5/m58, w6/m870)", () => {
     mockUseQuery.mockReturnValue({
       data: undefined,
       loading: true,
@@ -311,8 +311,9 @@ describe("useMetrics", () => {
 
     renderHook(() =>
       useMetrics("app", "http_requests", {
-        host: "web.onbex.co",
-        path: "/api",
+        statusCodes: [],
+        hosts: ["web.onbex.co"],
+        paths: ["/api", "/health"],
       }),
     );
 
@@ -324,7 +325,7 @@ describe("useMetrics", () => {
             filters: [
               { field: "RESOURCE", values: ["app"] },
               { field: "HOST", values: ["web.onbex.co"] },
-              { field: "PATH", values: ["/api"] },
+              { field: "PATH", values: ["/api", "/health"] },
             ],
           }),
         }),
@@ -341,7 +342,7 @@ describe("useMetrics", () => {
     });
 
     const { result } = renderHook(() =>
-      useMetrics("app", "http_requests", { host: "web.onbex.co" }),
+      useMetrics("app", "http_requests", { hosts: ["web.onbex.co"] }),
     );
 
     expect(result.current.storeUnavailable).toBe(true);

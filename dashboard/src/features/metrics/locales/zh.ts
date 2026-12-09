@@ -458,13 +458,51 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "路径",
     description: "Network-card filter label for the request Path",
   },
-  "metrics.pathPlaceholder": {
-    message: "路径…",
-    description: "Placeholder for the free-text Path filter input",
+  "metrics.statusCodeSearch": {
+    message: "搜索状态码",
+    description: "Placeholder of the Status Code filter's search box (w6/m870)",
   },
-  "metrics.pathClear": {
-    message: "清除路径筛选",
-    description: "Accessible label for the button that clears the Path filter",
+  "metrics.statusCodeMostCommon": {
+    message: "最常见",
+    description:
+      "Caption over the Status Code filter's options, Render's (w6/m870)",
+  },
+  "metrics.hostSearch": {
+    message: "搜索主机",
+    description: "Placeholder of the Host filter's search box (w6/m870)",
+  },
+  "metrics.pathAll": {
+    message: "全部",
+    description: "Path filter button value while no path is picked (w6/m870)",
+  },
+  "metrics.pathNoRecent": {
+    message: "没有最近的搜索",
+    description:
+      "What the Path filter's menu says with no recent or suggested path to list (w6/m870)",
+  },
+  "metrics.filterNoResults": {
+    message: "无结果",
+    description:
+      "A Network-card filter menu with nothing matching its search box (w6/m870)",
+  },
+  "metrics.filtersReset": {
+    message: "重置",
+    description:
+      "Button clearing the Status Code, Host and Path filters at once (w6/m870)",
+  },
+  "metrics.emptyNewServiceTitle": {
+    message: "暂无活动",
+    description:
+      "A service Metrics chart with no data when the service was created under 30 minutes ago, Render's (w6/m870)",
+  },
+  "metrics.emptyNewServiceBody": {
+    message: "符合筛选条件的新活动将显示在这里。",
+    description: "Line under metrics.emptyNewServiceTitle (w6/m870)",
+  },
+  "metrics.emptySuspended": {
+    message: "已暂停的服务不提供指标",
+    description:
+      "A service Metrics chart with no data while the service is manually suspended, Render's (w6/m870)",
   },
   "metrics.hostPathStoreUnavailable": {
     message: "主机和路径筛选及按主机分组需要日志存储",
@@ -684,7 +722,7 @@ const zhMetrics: Record<string, TranslationEntry> = {
   "metrics.diskUsageTitle": {
     message: "磁盘用量",
     description:
-      "Project Service Metrics page: the Disk Usage chart's title in Application Metrics and Postgres Metrics, as Render titles it (w2/m853)",
+      "The Disk Usage chart's title in Application Metrics and Postgres Metrics on the project Service Metrics page (w2/m853) and on a service's Metrics page with a disk (w6/m870), as Render titles it",
   },
   "metrics.postgresMetricsTitle": {
     message: "Postgres 指标",
@@ -710,11 +748,6 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "筛选",
     description:
       "Placeholder of the Filter box atop the Resource type menu on a project's Service Metrics page (Render's Filter, w2/090)",
-  },
-  "metrics.projectResourceTypeNoResults": {
-    message: "无结果",
-    description:
-      "Resource type menu on a project's Service Metrics page when no type left unpicked matches the Filter box (Render's No results, w2/090)",
   },
   "metrics.projectFilterAll": {
     message: "全部",

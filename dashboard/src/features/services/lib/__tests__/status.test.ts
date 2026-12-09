@@ -562,17 +562,26 @@ describe("toServiceView", () => {
   });
 
   // w6/m548: a service with a disk keeps the default shutdown delay, so
-  // Settings reads whether it has one; a list node does not select it.
-  it("reads whether a server node has a disk", () => {
-    expect(toServiceView(server()).hasDisk).toBe(false);
+  // Settings reads whether it has one, and its Metrics page its size
+  // (w6/m870); a list node does not select it.
+  it("reads whether a server node has a disk, and its size", () => {
+    expect(toServiceView(server())).toMatchObject({
+      hasDisk: false,
+      diskSizeGB: null,
+    });
     expect(
       toServiceView(
         server({
-          disk: { __typename: "ServiceDisk", mountPath: "/var/data" },
+          disk: {
+            __typename: "ServiceDisk",
+            mountPath: "/var/data",
+            sizeGB: 10,
+          },
         }),
-      ).hasDisk,
-    ).toBe(true);
+      ),
+    ).toMatchObject({ hasDisk: true, diskSizeGB: 10 });
     expect(toServiceView(node()).hasDisk).toBeUndefined();
+    expect(toServiceView(node()).diskSizeGB).toBeUndefined();
   });
 
   it("maps a build-from-git server node's source and build settings", () => {

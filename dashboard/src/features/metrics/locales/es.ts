@@ -506,13 +506,51 @@ const esMetrics: Record<string, TranslationEntry> = {
     message: "Ruta",
     description: "Network-card filter label for the request Path",
   },
-  "metrics.pathPlaceholder": {
-    message: "Ruta…",
-    description: "Placeholder for the free-text Path filter input",
+  "metrics.statusCodeSearch": {
+    message: "Buscar códigos de estado",
+    description: "Placeholder of the Status Code filter's search box (w6/m870)",
   },
-  "metrics.pathClear": {
-    message: "Borrar filtro de ruta",
-    description: "Accessible label for the button that clears the Path filter",
+  "metrics.statusCodeMostCommon": {
+    message: "Más comunes",
+    description:
+      "Caption over the Status Code filter's options, Render's (w6/m870)",
+  },
+  "metrics.hostSearch": {
+    message: "Buscar hosts",
+    description: "Placeholder of the Host filter's search box (w6/m870)",
+  },
+  "metrics.pathAll": {
+    message: "Todas",
+    description: "Path filter button value while no path is picked (w6/m870)",
+  },
+  "metrics.pathNoRecent": {
+    message: "No hay búsquedas recientes",
+    description:
+      "What the Path filter's menu says with no recent or suggested path to list (w6/m870)",
+  },
+  "metrics.filterNoResults": {
+    message: "Sin resultados",
+    description:
+      "A Network-card filter menu with nothing matching its search box (w6/m870)",
+  },
+  "metrics.filtersReset": {
+    message: "Restablecer",
+    description:
+      "Button clearing the Status Code, Host and Path filters at once (w6/m870)",
+  },
+  "metrics.emptyNewServiceTitle": {
+    message: "No hay actividad para mostrar",
+    description:
+      "A service Metrics chart with no data when the service was created under 30 minutes ago, Render's (w6/m870)",
+  },
+  "metrics.emptyNewServiceBody": {
+    message: "La nueva actividad que coincida con tus filtros aparecerá aquí.",
+    description: "Line under metrics.emptyNewServiceTitle (w6/m870)",
+  },
+  "metrics.emptySuspended": {
+    message: "Las métricas no están disponibles para los servicios suspendidos",
+    description:
+      "A service Metrics chart with no data while the service is manually suspended, Render's (w6/m870)",
   },
   "metrics.hostPathStoreUnavailable": {
     message:
@@ -769,7 +807,7 @@ const esMetrics: Record<string, TranslationEntry> = {
   "metrics.diskUsageTitle": {
     message: "Uso de disco",
     description:
-      "Project Service Metrics page: the Disk Usage chart's title in Application Metrics and Postgres Metrics, as Render titles it (w2/m853)",
+      "The Disk Usage chart's title in Application Metrics and Postgres Metrics on the project Service Metrics page (w2/m853) and on a service's Metrics page with a disk (w6/m870), as Render titles it",
   },
   "metrics.postgresMetricsTitle": {
     message: "Métricas de Postgres",
@@ -795,11 +833,6 @@ const esMetrics: Record<string, TranslationEntry> = {
     message: "Filtrar",
     description:
       "Placeholder of the Filter box atop the Resource type menu on a project's Service Metrics page (Render's Filter, w2/090)",
-  },
-  "metrics.projectResourceTypeNoResults": {
-    message: "Sin resultados",
-    description:
-      "Resource type menu on a project's Service Metrics page when no type left unpicked matches the Filter box (Render's No results, w2/090)",
   },
   "metrics.projectFilterAll": {
     message: "Todos",

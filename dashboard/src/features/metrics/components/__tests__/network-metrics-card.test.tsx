@@ -45,6 +45,22 @@ vi.mock("@/features/metrics/hooks/use-metrics-filter-values", () => ({
 vi.mock("@/features/logs/hooks/use-log-label-values", () => ({
   useLogLabelValues: () => ["web.onbex.co", "www.example.com"],
 }));
+// The Path picker's suggestions read (Apollo), stubbed at the hook boundary:
+// what it was asked for, and what it answers (w6/m870).
+const pathSuggestions = vi.hoisted(() => ({
+  paths: ["/api/users", "/health"],
+  calls: [] as { text: string; skip: boolean | undefined }[],
+}));
+vi.mock("@/features/metrics/hooks/use-metrics-path-suggestions", () => ({
+  useMetricsPathSuggestions: (
+    _resource: string,
+    text: string,
+    options?: { skip?: boolean },
+  ) => {
+    pathSuggestions.calls.push({ text, skip: options?.skip });
+    return options?.skip ? [] : pathSuggestions.paths;
+  },
+}));
 
 const mockUseMetrics = vi.mocked(useMetrics);
 const mockUseMonthToDateBandwidth = vi.mocked(useMonthToDateBandwidth);
@@ -109,6 +125,18 @@ function latestOptions(metric: string) {
   return mockUseMetrics.mock.calls.filter(([, m]) => m === metric).at(-1)?.[2];
 }
 
+/** A Network filter button's accessible name: its label, then its value. */
+function filterName(label: string) {
+  return new RegExp(`^${label}: `);
+}
+
+/** The options a filter's open menu lists, in order. */
+function optionNames(label: string) {
+  return within(screen.getByRole("listbox", { name: label }))
+    .queryAllByRole("option")
+    .map((option) => option.textContent);
+}
+
 function renderCard() {
   return render(
     <NetworkMetricsCard resource="beancount-cms" window={WINDOW} />,
@@ -119,6 +147,8 @@ describe("NetworkMetricsCard", () => {
   beforeEach(() => {
     discovery.codes = ["404"];
     discovery.options = [];
+    pathSuggestions.paths = ["/api/users", "/health"];
+    pathSuggestions.calls = [];
     mockUseMetrics.mockReset();
     mockUseMonthToDateBandwidth.mockReset();
     mockUseMonthToDateBandwidth.mockReturnValue({
@@ -145,12 +175,11 @@ describe("NetworkMetricsCard", () => {
     expect(screen.getByText("Outbound Bandwidth")).toBeInTheDocument();
     expect(screen.queryByText("Total Requests")).not.toBeInTheDocument();
     expect(screen.queryByText("Response Times")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("combobox", { name: "Status Code" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("combobox", { name: "Host" }),
-    ).not.toBeInTheDocument();
+    for (const name of ["Status Code", "Host", "Path"]) {
+      expect(
+        screen.queryByRole("button", { name: filterName(name) }),
+      ).toBeNull();
+    }
     expect(latestOptions("http_requests")).toMatchObject({ skip: true });
     expect(latestOptions("http_latency")).toMatchObject({ skip: true });
     expect(latestOptions("bandwidth")?.skip).toBeUndefined();
@@ -186,8 +215,14 @@ describe("NetworkMetricsCard", () => {
 
     renderCard();
 
-    for (const name of ["Status Code", "Host", "Group by", "Percentile"]) {
-      const trigger = screen.getByRole("combobox", { name });
+    for (const trigger of [
+      ...["Status Code", "Host", "Path"].map((name) =>
+        screen.getByRole("button", { name: filterName(name) }),
+      ),
+      ...["Group by", "Percentile"].map((name) =>
+        screen.getByRole("combobox", { name }),
+      ),
+    ]) {
       expect(trigger.className).not.toMatch(/(^|\s)w-(36|40)(\s|$)/);
     }
   });
@@ -200,8 +235,7 @@ describe("NetworkMetricsCard", () => {
     const user = userEvent.setup();
 
     renderCard();
-    const trigger = screen.getByRole("combobox", { name: "Host" });
-    expect(trigger).toHaveTextContent("All");
+    const trigger = screen.getByRole("button", { name: "Host: All" });
     expect(trigger).not.toHaveAttribute("title");
 
     await user.click(trigger);
@@ -397,42 +431,57 @@ describe("NetworkMetricsCard", () => {
     }
   });
 
-  it("applies its header Status Code filter to requests and latency but never bandwidth (no code label on the bytes counter)", async () => {
+  it("ORs several picked status codes on requests and latency but never bandwidth (no code label on the bytes counter, w6/m870)", async () => {
     const user = userEvent.setup();
     mockUseMetrics.mockReturnValue(emptyResult());
 
     renderCard();
-    await user.click(screen.getByLabelText("Status Code"));
+    await user.click(screen.getByRole("button", { name: "Status Code: All" }));
     await user.click(screen.getByRole("option", { name: "5xx" }));
+    await user.click(screen.getByRole("option", { name: "404 Not Found" }));
 
-    expect(mockUseMetrics).toHaveBeenCalledWith(
-      "beancount-cms",
-      "http_requests",
-      expect.objectContaining({ statusCode: "5xx" }),
-    );
-    expect(mockUseMetrics).toHaveBeenCalledWith(
-      "beancount-cms",
-      "http_latency",
-      expect.objectContaining({ statusCode: "5xx" }),
-    );
-    const bandwidthCalls = mockUseMetrics.mock.calls.filter(
-      ([, metric]) => metric === "bandwidth",
-    );
-    for (const call of bandwidthCalls) {
-      expect(call[2]).not.toHaveProperty("statusCode");
+    for (const metric of ["http_requests", "http_latency"]) {
+      expect(latestOptions(metric)?.statusCodes, metric).toEqual([
+        "5xx",
+        "404",
+      ]);
     }
+    for (const call of mockUseMetrics.mock.calls) {
+      if (call[1] === "bandwidth")
+        expect(call[2]).not.toHaveProperty("statusCodes");
+    }
+    // Two picked read as their count, as Render's button does.
+    expect(
+      screen.getByRole("button", { name: "Status Code: 2" }),
+    ).toBeInTheDocument();
+    // Picking a value again drops it.
+    await user.click(screen.getByRole("option", { name: "5xx" }));
+    expect(latestOptions("http_requests")?.statusCodes).toEqual(["404"]);
   });
 
-  it("offers the discovered status codes alongside the class presets", async () => {
+  it("lists the class presets and the discovered codes, named as Render names them, under Most common", async () => {
     const user = userEvent.setup();
     mockUseMetrics.mockReturnValue(emptyResult());
 
     renderCard();
-    await user.click(screen.getByLabelText("Status Code"));
+    await user.click(screen.getByRole("button", { name: "Status Code: All" }));
 
-    for (const code of ["All", "2xx", "4xx", "5xx", "404"]) {
-      expect(screen.getByRole("option", { name: code })).toBeInTheDocument();
-    }
+    expect(optionNames("Status Code")).toEqual([
+      "2xx",
+      "4xx",
+      "5xx",
+      "404 Not Found",
+    ]);
+    expect(screen.getByText("Most common")).toBeInTheDocument();
+    // Its search box narrows the list, and says so when nothing matches.
+    const search = screen.getByPlaceholderText("Search status codes");
+    await user.type(search, "found");
+    expect(optionNames("Status Code")).toEqual(["404 Not Found"]);
+    await user.clear(search);
+    await user.type(search, "418");
+    expect(optionNames("Status Code")).toEqual([]);
+    expect(screen.getByText("No results")).toBeInTheDocument();
+    expect(screen.queryByText("Most common")).toBeNull();
   });
 
   // w4/m224: this always-mounted card owns refreshing the shared discovery,
@@ -443,85 +492,123 @@ describe("NetworkMetricsCard", () => {
     const view = renderCard();
     expect(discovery.options).toContainEqual({ poll: true });
 
-    await user.click(screen.getByLabelText("Status Code"));
-    await user.click(screen.getByRole("option", { name: "404" }));
+    await user.click(screen.getByRole("button", { name: "Status Code: All" }));
+    await user.click(screen.getByRole("option", { name: "404 Not Found" }));
+    await user.keyboard("{Escape}");
     discovery.codes = [];
     view.rerender(
       <NetworkMetricsCard resource="beancount-cms" window={WINDOW} />,
     );
-    const requestCalls = mockUseMetrics.mock.calls.filter(
-      ([, metric]) => metric === "http_requests",
+    expect(latestOptions("http_requests")).toMatchObject({
+      statusCodes: ["404"],
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Status Code: 404 Not Found" }),
     );
-    expect(requestCalls.at(-1)?.[2]).toMatchObject({ statusCode: "404" });
-    await user.click(screen.getByLabelText("Status Code"));
-    expect(screen.getByRole("option", { name: "404" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "404 Not Found" }),
+    ).toHaveAttribute("aria-checked", "true");
   });
 
-  it("populates the Host dropdown from the App's discovered request-log hosts (w5/m58)", async () => {
+  it("populates the Host filter from the App's discovered request-log hosts (w5/m58)", async () => {
     const user = userEvent.setup();
     mockUseMetrics.mockReturnValue(emptyResult());
 
     renderCard();
-    await user.click(screen.getByLabelText("Host"));
+    await user.click(screen.getByRole("button", { name: "Host: All" }));
 
-    for (const host of ["All", "web.onbex.co", "www.example.com"]) {
-      expect(screen.getByRole("option", { name: host })).toBeInTheDocument();
-    }
+    expect(optionNames("Host")).toEqual(["web.onbex.co", "www.example.com"]);
+    await user.type(screen.getByPlaceholderText("Search hosts"), "www");
+    expect(optionNames("Host")).toEqual(["www.example.com"]);
   });
 
-  it("applies its Host filter to requests and latency but never bandwidth (w5/m58)", async () => {
+  it("ORs several picked hosts on requests and latency but never bandwidth (w5/m58, w6/m870)", async () => {
     const user = userEvent.setup();
     mockUseMetrics.mockReturnValue(emptyResult());
 
     renderCard();
-    await user.click(screen.getByLabelText("Host"));
+    await user.click(screen.getByRole("button", { name: "Host: All" }));
     await user.click(screen.getByRole("option", { name: "web.onbex.co" }));
+    await user.click(screen.getByRole("option", { name: "www.example.com" }));
 
-    expect(mockUseMetrics).toHaveBeenCalledWith(
-      "beancount-cms",
-      "http_requests",
-      expect.objectContaining({ host: "web.onbex.co" }),
-    );
-    expect(mockUseMetrics).toHaveBeenCalledWith(
-      "beancount-cms",
-      "http_latency",
-      expect.objectContaining({ host: "web.onbex.co" }),
-    );
-    const bandwidthCalls = mockUseMetrics.mock.calls.filter(
-      ([, metric]) => metric === "bandwidth",
-    );
-    for (const call of bandwidthCalls) {
-      expect(call[2]).not.toHaveProperty("host");
+    for (const metric of ["http_requests", "http_latency"]) {
+      expect(latestOptions(metric)?.hosts, metric).toEqual([
+        "web.onbex.co",
+        "www.example.com",
+      ]);
+    }
+    for (const call of mockUseMetrics.mock.calls) {
+      if (call[1] === "bandwidth") expect(call[2]).not.toHaveProperty("hosts");
     }
   });
 
-  it("applies the free-text Path filter to requests and latency on Enter, and clears it (w5/m58)", async () => {
+  it("suggests the App's paths once the Path menu opens and takes a typed pattern such as /api/* (w6/m870)", async () => {
     const user = userEvent.setup();
     mockUseMetrics.mockReturnValue(emptyResult());
 
     renderCard();
-    await user.type(screen.getByLabelText("Path"), "/api{Enter}");
+    // Nothing is asked before the menu first opens.
+    expect(pathSuggestions.calls.every((call) => call.skip)).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Path: All" }));
+    expect(pathSuggestions.calls.at(-1)).toEqual({ text: "", skip: false });
+    expect(optionNames("Path")).toEqual(["/api/users", "/health"]);
 
-    expect(mockUseMetrics).toHaveBeenCalledWith(
-      "beancount-cms",
-      "http_requests",
-      expect.objectContaining({ path: "/api" }),
-    );
-    expect(mockUseMetrics).toHaveBeenCalledWith(
-      "beancount-cms",
-      "http_latency",
-      expect.objectContaining({ path: "/api" }),
-    );
-
-    // The × button clears the active filter (path back to undefined). The
-    // click first blurs the input, which re-commits "/api", so judge the
-    // query the card settles on, not the first render after the click.
-    mockUseMetrics.mockClear();
-    await user.click(screen.getByLabelText("Clear path filter"));
+    // Enter on text no listed path matches picks the text itself, and the
+    // suggestions are asked for what was typed.
+    await user.type(screen.getByPlaceholderText("/api/*"), "/api/*");
+    expect(pathSuggestions.calls.at(-1)?.text).toBe("/api/*");
+    await user.keyboard("{Enter}");
+    await user.click(screen.getByRole("option", { name: "/health" }));
     for (const metric of ["http_requests", "http_latency"]) {
-      expect(latestOptions(metric), metric).toBeDefined();
-      expect(latestOptions(metric)?.path, metric).toBeUndefined();
+      expect(latestOptions(metric)?.paths, metric).toEqual([
+        "/api/*",
+        "/health",
+      ]);
     }
+
+    // Clear filters picks none and closes the menu. Both paths stay listed as
+    // recent searches, after the suggestions they are not among.
+    await user.click(screen.getByRole("option", { name: "Clear filters" }));
+    expect(latestOptions("http_requests")?.paths).toEqual([]);
+    expect(screen.queryByRole("listbox", { name: "Path" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Path: All" }));
+    expect(optionNames("Path")).toEqual(["/api/users", "/api/*", "/health"]);
+  });
+
+  it("reads Render's No recent searches with nothing to suggest", async () => {
+    const user = userEvent.setup();
+    mockUseMetrics.mockReturnValue(emptyResult());
+    pathSuggestions.paths = [];
+
+    renderCard();
+    await user.click(screen.getByRole("button", { name: "Path: All" }));
+
+    expect(screen.getByText("No recent searches")).toBeInTheDocument();
+  });
+
+  it("offers Reset while any filter is set, and Reset clears all three (w6/m870)", async () => {
+    const user = userEvent.setup();
+    mockUseMetrics.mockReturnValue(emptyResult());
+
+    renderCard();
+    expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Status Code: All" }));
+    await user.click(screen.getByRole("option", { name: "5xx" }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Host: All" }));
+    await user.click(screen.getByRole("option", { name: "web.onbex.co" }));
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    expect(latestOptions("http_requests")).toMatchObject({
+      statusCodes: [],
+      hosts: [],
+      paths: [],
+    });
+    expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Status Code: All" }),
+    ).toBeInTheDocument();
   });
 
   it("shows the store-unavailable state on the request sections when a host/path filter hits no log store (w5/m58)", () => {
@@ -739,7 +826,7 @@ describe("NetworkMetricsCard", () => {
     ).toBeInTheDocument();
   });
 
-  it("groups requests by status code and legends each series with its GraphQL STATUS_CODE label (w3/080)", async () => {
+  it("groups requests by status code and legends each series with its GraphQL STATUS_CODE label, named as Render names it (w3/080, w6/m870)", async () => {
     const user = userEvent.setup();
     mockUseMetrics.mockImplementation((_resource, metric, opts) => {
       if (
@@ -781,8 +868,8 @@ describe("NetworkMetricsCard", () => {
       "http_requests",
       expect.objectContaining({ groupBy: "status" }),
     );
-    expect(screen.getByText("201")).toBeInTheDocument();
-    expect(screen.getByText("503")).toBeInTheDocument();
+    expect(screen.getByText("201 Created")).toBeInTheDocument();
+    expect(screen.getByText("503 Service Unavailable")).toBeInTheDocument();
   });
 
   // w2/096: Render's Total Requests colors a status code by its class.

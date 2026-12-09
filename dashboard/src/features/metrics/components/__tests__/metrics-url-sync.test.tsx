@@ -60,6 +60,9 @@ vi.mock("@/features/services/hooks/use-service-instances", () => ({
 vi.mock("@/features/events/hooks/use-service-events", () => ({
   useServiceEvents: vi.fn(() => ({ events: [] })),
 }));
+vi.mock("@/features/metrics/hooks/use-metrics-path-suggestions", () => ({
+  useMetricsPathSuggestions: vi.fn(() => []),
+}));
 vi.mock("@/features/metrics/hooks/use-metrics-retention", () => ({
   useMetricsRetentionBound: vi.fn(() => undefined),
 }));
@@ -102,6 +105,13 @@ function latestMetricCall(
   return mockUseMetrics.mock.calls
     .filter(([, m, opts]) => m === metric && (!predicate || predicate(opts)))
     .at(-1)?.[2];
+}
+
+/** Opens a Network filter's menu by its label, whatever it holds. */
+async function openFilter(label: string) {
+  await userEvent.click(
+    screen.getByRole("button", { name: new RegExp(`^${label}: `) }),
+  );
 }
 
 async function pickSelectOption(comboboxName: string, optionName: string) {
@@ -192,7 +202,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
 
   it("opens both cards in the URL's full filter state and writes Render keys back on change", async () => {
     const router = await mountMetricsRoute(
-      `/services/srv-1/metrics?i=my-app-${SUFFIX_A}&t=1764237600000,1764241200000&u=total&a=avg&r=status_code&l=p99&s=5xx&h=api.example.com&p=%2Fhealth&ares=60&m=cpu`,
+      `/services/srv-1/metrics?i=my-app-${SUFFIX_A}&t=1764237600000,1764241200000&u=total&a=avg&r=status_code&l=p99&s=500,502&h=api.example.com&p=%2Fhealth,%2Fapi%2F*&ares=60&m=cpu`,
     );
 
     // Application card opened in Total, Avg, and filtered to srv-1-<SUFFIX_A>.
@@ -231,26 +241,33 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       ),
     ).toMatchObject({ skip: true });
 
-    // Network card opened with status 5xx, deep-linked host (even absent from
-    // discovery), path /health, groupBy status, percentile p99.
+    // Network card opened with every comma value Render's link carries
+    // (w6/m870): statuses 500 and 502, the deep-linked host (even absent from
+    // discovery), paths /health and /api/*, groupBy status, percentile p99.
     expect(latestMetricCall("http_requests")).toMatchObject({
-      statusCode: "5xx",
-      host: "api.example.com",
-      path: "/health",
+      statusCodes: ["500", "502"],
+      hosts: ["api.example.com"],
+      paths: ["/health", "/api/*"],
       groupBy: "status",
     });
     expect(latestMetricCall("http_latency")).toMatchObject({
-      statusCode: "5xx",
-      host: "api.example.com",
-      path: "/health",
+      statusCodes: ["500", "502"],
+      hosts: ["api.example.com"],
+      paths: ["/health", "/api/*"],
       quantile: 0.99,
     });
-    expect(screen.getByRole("textbox", { name: "Path" })).toHaveValue(
-      "/health",
-    );
-    expect(screen.getByRole("combobox", { name: "Host" })).toHaveTextContent(
-      "api.example.com",
-    );
+    expect(
+      screen.getByRole("button", { name: "Host: api.example.com" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Path: 2" })).toBeInTheDocument();
+    await openFilter("Status Code");
+    for (const code of ["500 Internal Server Error", "502 Bad Gateway"]) {
+      expect(screen.getByRole("option", { name: code })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+    }
+    await userEvent.keyboard("{Escape}");
 
     // Switching Total → Percentage drops `u` and tombstones (`t`, `ares`, `m`),
     // while keeping every other active key intact.
@@ -264,9 +281,9 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
         a: "avg",
         r: "status_code",
         l: "p99",
-        s: "5xx",
+        s: "500,502",
         h: "api.example.com",
-        p: "/health",
+        p: "/health,/api/*",
       });
     });
 
@@ -300,23 +317,52 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       expect(router.state.location.search.a).toBeUndefined();
     });
 
-    // Status code, Host, Group by, and Percentile all write back and clear defaults.
-    await pickSelectOption("Status Code", "404");
+    // Status code, Host and Path write each value picked back as a comma
+    // list, and Clear filters removes the key.
+    await openFilter("Status Code");
+    await userEvent.click(
+      screen.getByRole("option", { name: "404 Not Found" }),
+    );
     await waitFor(() => {
-      expect(router.state.location.search.s).toBe("404");
+      expect(router.state.location.search.s).toBe("500,502,404");
     });
-    await pickSelectOption("Status Code", "All");
+    await userEvent.click(
+      screen.getByRole("option", { name: "Clear filters" }),
+    );
     await waitFor(() => {
       expect(router.state.location.search.s).toBeUndefined();
     });
 
-    await pickSelectOption("Host", "web.onbex.co");
+    await openFilter("Host");
+    await userEvent.click(screen.getByRole("option", { name: "web.onbex.co" }));
     await waitFor(() => {
-      expect(router.state.location.search.h).toBe("web.onbex.co");
+      expect(router.state.location.search.h).toBe(
+        "api.example.com,web.onbex.co",
+      );
     });
-    await pickSelectOption("Host", "All");
+    await userEvent.click(
+      screen.getByRole("option", { name: "Clear filters" }),
+    );
     await waitFor(() => {
       expect(router.state.location.search.h).toBeUndefined();
+    });
+
+    await openFilter("Path");
+    await userEvent.type(screen.getByPlaceholderText("/api/*"), "/API/v2");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(router.state.location.search.p).toBe("/health,/api/*,/API/v2");
+    });
+    await userEvent.keyboard("{Escape}");
+
+    // Reset clears all three at once.
+    await openFilter("Status Code");
+    await userEvent.click(screen.getByRole("option", { name: "5xx" }));
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() => {
+      expect(router.state.location.search.s).toBeUndefined();
+      expect(router.state.location.search.p).toBeUndefined();
     });
 
     await pickSelectOption("Group by", "Host");
@@ -337,20 +383,6 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       expect(router.state.location.search.l).toBeUndefined();
     });
 
-    // Changing path updates `p`; clearing removes `p`.
-    const pathInput = screen.getByRole("textbox", { name: "Path" });
-    await userEvent.clear(pathInput);
-    await userEvent.type(pathInput, "/API/v2{Enter}");
-    await waitFor(() => {
-      expect(router.state.location.search.p).toBe("/API/v2");
-    });
-    await userEvent.click(
-      screen.getByRole("button", { name: "Clear path filter" }),
-    );
-    await waitFor(() => {
-      expect(router.state.location.search.p).toBeUndefined();
-    });
-
     // Changing the time range preserves sibling filters instead of wiping them.
     await userEvent.click(screen.getByRole("tab", { name: "Total" }));
     await waitFor(() => {
@@ -364,17 +396,15 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       });
     });
 
-    // External URL updates (e.g. Back/Forward) re-sync the Path input.
+    // External URL updates (e.g. Back/Forward) re-sync the Path filter.
     await router.navigate({
       to: "/services/$serviceId/metrics",
       params: { serviceId: "srv-1" },
       search: { p: "/from-history" } as never,
     });
-    await waitFor(() => {
-      expect(screen.getByRole("textbox", { name: "Path" })).toHaveValue(
-        "/from-history",
-      );
-    });
+    expect(
+      await screen.findByRole("button", { name: "Path: /from-history" }),
+    ).toBeInTheDocument();
   });
 
   it("ignores unhonourable values and opens both cards on defaults", async () => {
@@ -390,9 +420,9 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       "true",
     );
     expect(latestMetricCall("http_requests")).toMatchObject({
-      statusCode: undefined,
-      host: undefined,
-      path: undefined,
+      statusCodes: [],
+      hosts: [],
+      paths: [],
       groupBy: undefined,
     });
     expect(latestMetricCall("http_latency")).toMatchObject({
@@ -419,9 +449,7 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
 
     const picker = await screen.findByRole("combobox", { name: "Time range" });
     expect(picker).toHaveTextContent("Last 12 hours");
-    expect(
-      screen.queryByRole("textbox", { name: "Path" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Path: / })).toBeNull();
     expect(screen.queryByText("Total Requests")).not.toBeInTheDocument();
     expect(screen.queryByText("Response Times")).not.toBeInTheDocument();
     expect(latestMetricCall("http_requests")).toMatchObject({ skip: true });

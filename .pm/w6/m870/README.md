@@ -1,20 +1,20 @@
 # w6 · m870 — A service's Metrics page filters on several status codes, hosts and paths, draws Disk Usage, and reads Render's empty states
 
-**Worker:** worker6 **Goal:** the per-service Metrics page takes Render's multi-value request filters with path suggestions, so a Render Metrics link keeps every filter, draws Disk Usage for a service with a disk, and shows Render's empty states. **Status:** todo
+**Worker:** worker6 **Goal:** the per-service Metrics page takes Render's multi-value request filters with path suggestions, so a Render Metrics link keeps every filter, draws Disk Usage for a service with a disk, and shows Render's empty states. **Status:** todo (t001–t009 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [GraphQL metrics takes several STATUS_CODE, HOST and PATH values, ORed as on REST](t001.md) | 45m | — |
-| t002 | [The status code, host and path filters are multi-selects whose URL keeps every value](t002.md) | 1h30m | t001 |
-| t003 | [The Path filter suggests the service's paths and takes patterns like /api/*](t003.md) | 45m | t002 |
-| t004 | [A service with a disk draws Disk Usage on its Metrics page](t004.md) | 1h15m | — |
-| t005 | [A suspended or just-created service's Metrics page reads Render's empty states](t005.md) | 30m | — |
-| t006 | [ADR018 and the metrics-page capture say what the page draws](t006.md) | 15m | t003, t004, t005 |
-| t007 | [Render parity](t007.md) | 20m | t006 |
-| t008 | [Simplify](t008.md) | 20m | t007 |
-| t009 | [Test coverage](t009.md) | 45m | t007 |
+| t001 | [GraphQL metrics takes several STATUS_CODE, HOST and PATH values, ORed as on REST](done/t001.md) — **DONE** | 45m | — |
+| t002 | [The status code, host and path filters are multi-selects whose URL keeps every value](done/t002.md) — **DONE** | 1h30m | t001 |
+| t003 | [The Path filter suggests the service's paths and takes patterns like /api/*](done/t003.md) — **DONE** | 45m | t002 |
+| t004 | [A service with a disk draws Disk Usage on its Metrics page](done/t004.md) — **DONE** | 1h15m | — |
+| t005 | [A suspended or just-created service's Metrics page reads Render's empty states](done/t005.md) — **DONE** | 30m | — |
+| t006 | [ADR018 and the metrics-page capture say what the page draws](done/t006.md) — **DONE** | 15m | t003, t004, t005 |
+| t007 | [Render parity](done/t007.md) — **DONE** | 20m | t006 |
+| t008 | [Simplify](done/t008.md) — **DONE** | 20m | t007 |
+| t009 | [Test coverage](done/t009.md) — **DONE** | 45m | t007 |
 | t010 | [Closeout](t010.md) | 10m | t008, t009 |
 
 ## Definition of done
@@ -23,6 +23,13 @@
 - **Disk Usage:** a service with a persistent disk shows Disk Usage with "Size N GB" on its Metrics page.
 - **Empty states:** a suspended service reads "Metrics aren't available for suspended services", and a service created less than 30 minutes ago reads "No activity to show", in all 8 locales.
 - **Tests:** dashboard tests cover each; a backend test covers several GraphQL filter values.
+
+## Implementation notes (2026-12-09)
+
+- **t001 was already met:** w34/010 (`ffc0499035`) and w4/401 had made GraphQL keep and OR every `STATUS_CODE`, `HOST` and `PATH` value; the milestone's "refuses several STATUS_CODE values" premise was stale. The backend is unchanged.
+- **"Limit", not "Size":** Render's bundle draws Disk Usage with a "Limit" link to the service's Disks page and then the size (`${sizeGB} GB`); the Definition of done's "Size N GB" paraphrased it. bex reads "Limit 10 GB", the link going to the Disk tab.
+- **Suspended means manually suspended:** Render's predicate is its `User` suspender, so a billing- or crash-loop-suspended service keeps the ordinary empty chart, and a cron job's page has only "No activity to show".
+- **Not built here:** Render's third empty state, "No data captured in the last …", is [w6/259](../259.md).
 
 ## Source + Goal linkage
 

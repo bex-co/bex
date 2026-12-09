@@ -316,6 +316,12 @@ export interface ServiceView {
    */
   hasDisk?: boolean;
   /**
+   * The persistent disk's size in GB, which the Metrics page's Disk Usage
+   * chart reads beside its title (w6/m870); null without a disk. Optional:
+   * only the by-id read selects the disk.
+   */
+  diskSizeGB?: number | null;
+  /**
    * Render's Pre-Deploy Command (`spec.preDeployCommand`, w1/m33): a command run
    * to completion against the new image before it serves traffic (typically a DB
    * migration). null/empty means no pre-deploy step; null when not selected (list
@@ -469,7 +475,12 @@ export type LifecycleAction = "suspend" | "resume" | "restart";
 
 /** A resolved service-type key (i18n label) + the badge variant it renders as. */
 export type ServiceTypeKey =
-  "web" | "private" | "worker" | "cron" | "static" | "unknown";
+  | "web"
+  | "private"
+  | "worker"
+  | "cron"
+  | "static"
+  | "unknown";
 
 /**
  * One env-var key on a sensitive-config list. Values are fetched individually
@@ -615,7 +626,10 @@ export type ServiceStatusKey =
   | "unknown";
 
 export type ServiceBadgeVariant =
-  "default" | "secondary" | "outline" | "destructive";
+  | "default"
+  | "secondary"
+  | "outline"
+  | "destructive";
 
 export interface ServiceStatus {
   key: ServiceStatusKey;

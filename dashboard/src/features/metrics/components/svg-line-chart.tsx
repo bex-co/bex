@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useContext, useMemo, useState } from "react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatAxisTime, formatTimeOfDay } from "@/common/lib/format";
 import {
@@ -7,6 +7,7 @@ import {
 } from "@/features/metrics/lib/format";
 import {
   CHART_FRAME_STYLE,
+  ChartEmptyContext,
   axisLeftPad,
   axisTimeTicks,
   chartFrameStyle,
@@ -183,7 +184,8 @@ export function SvgLineChart({
         active.rows.find((r) => Boolean(r.label)))
       : undefined;
   const hasInstanceSeries = Boolean(
-    instanceActions && series.some((s) => Boolean(s.label) && s.points.length > 0),
+    instanceActions &&
+      series.some((s) => Boolean(s.label) && s.points.length > 0),
   );
   const tooltipHint =
     activeLabeledRow?.label && instanceActions
@@ -206,7 +208,9 @@ export function SvgLineChart({
       <svg
         ref={svgRef}
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-        className={hasInstanceSeries ? "block w-full cursor-pointer" : "block w-full"}
+        className={
+          hasInstanceSeries ? "block w-full cursor-pointer" : "block w-full"
+        }
         style={CHART_FRAME_STYLE}
         role="img"
         aria-label={t("metrics.lineChartLabel", { count: frames.length })}
@@ -257,14 +261,18 @@ export function SvgLineChart({
             setActiveFrame(next);
             const rows = frames[next]?.rows ?? [];
             if (!rows.some((r) => r.label === activeSeries)) {
-              setActiveSeries(rows.find((r) => Boolean(r.label))?.label ?? null);
+              setActiveSeries(
+                rows.find((r) => Boolean(r.label))?.label ?? null,
+              );
             }
           } else if (e.key === "ArrowLeft") {
             const next = Math.max(0, (activeFrame ?? frames.length) - 1);
             setActiveFrame(next);
             const rows = frames[next]?.rows ?? [];
             if (!rows.some((r) => r.label === activeSeries)) {
-              setActiveSeries(rows.find((r) => Boolean(r.label))?.label ?? null);
+              setActiveSeries(
+                rows.find((r) => Boolean(r.label))?.label ?? null,
+              );
             }
           } else if (
             hasInstanceSeries &&
@@ -385,7 +393,8 @@ export function SvgLineChart({
                 cx={xForT(active.time)}
                 cy={yFor(row.value)}
                 r={
-                  activeLabeledRow?.label && row.label === activeLabeledRow.label
+                  activeLabeledRow?.label &&
+                  row.label === activeLabeledRow.label
                     ? 5
                     : 4
                 }
@@ -488,11 +497,19 @@ export function EmptyChart({
 }: {
   /** Overrides the chart's responsive ratio with a fixed height. */
   height?: number;
-  /** Defaults to the localized "no data in range" copy when omitted. */
+  /**
+   * Defaults to the page's ChartEmptyContext, else the localized "no data in
+   * range" copy.
+   */
   message?: string;
 }) {
   const { t } = useTranslations();
   const lane = useEventLane();
+  const pageEmpty = useContext(ChartEmptyContext);
+  const empty =
+    message !== undefined
+      ? { title: message }
+      : (pageEmpty ?? { title: t("metrics.chartEmpty") });
   return (
     <>
       {lane && <EventLaneSlot />}
@@ -500,7 +517,14 @@ export function EmptyChart({
         className="flex w-full items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground"
         style={chartFrameStyle(height)}
       >
-        {message ?? t("metrics.chartEmpty")}
+        {empty.body ? (
+          <div className="flex flex-col items-center gap-1 px-4 text-center">
+            <span>{empty.title}</span>
+            <span className="text-xs">{empty.body}</span>
+          </div>
+        ) : (
+          empty.title
+        )}
       </div>
     </>
   );

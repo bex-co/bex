@@ -22,6 +22,8 @@ const MAX_SELECTED_INSTANCES = 32;
 const MAX_HOST_PATTERN_BYTES = 512;
 const MAX_PATH_PATTERN_BYTES = 512;
 const MAX_PATH_WILDCARDS = 8;
+// maxStatusCodeFilters (source.go), maxHostFilters and maxPathFilters (service.go).
+const MAX_FILTER_VALUES = 64;
 
 // Exact Render status-filter grammar (lego/backend/internal/metrics/source.go
 // `normalizeStatusCodeFilter`): 1xx..5xx or 100..599.
@@ -53,7 +55,8 @@ function countAsterisks(s: string): number {
  * - Time range: bex's `range`/`rangeStart`/`rangeEnd` plus Render's inbound `t`.
  * - Non-default card state written back in Render's exact short keys:
  *   `i` (instances), `u` (unit), `a` (app aggregation), `r` (request group by),
- *   `l` (response percentile), `s` (status code), `h` (host), `p` (path).
+ *   `l` (response percentile), and the comma lists `s` (status codes), `h`
+ *   (hosts) and `p` (paths, w6/m870).
  * - Render keys bex has no control for (`ares`, `rres`, `m`) are tombstoned so
  *   raw query values never linger on writes.
  */
@@ -133,45 +136,60 @@ function parseInstancesParam(value: unknown): string | undefined {
   return out.length > 0 ? out.join(",") : undefined;
 }
 
-/** Validates a status-code filter value; takes the first valid comma-separated entry. */
+/**
+ * Keeps every valid comma-separated entry of a filter param, in order and
+ * without repeats, capped at the backend's list limit: Render writes `s`, `h`
+ * and `p` as comma lists and splits them on `,` (w6/m870).
+ */
+function parseListParam(
+  value: unknown,
+  normalize: (part: string) => string | undefined,
+): string | undefined {
+  const raw = str(value);
+  if (!raw) return undefined;
+  const out: string[] = [];
+  for (const part of raw.split(",")) {
+    const normalized = normalize(part);
+    if (normalized === undefined || out.includes(normalized)) continue;
+    out.push(normalized);
+    if (out.length >= MAX_FILTER_VALUES) break;
+  }
+  return out.length > 0 ? out.join(",") : undefined;
+}
+
+/** Validates a status-code filter param, keeping every valid comma-separated code or class. */
 export function parseStatusCodeParam(value: unknown): string | undefined {
-  const raw = str(value);
-  if (!raw) return undefined;
-  for (const part of raw.split(",")) {
+  return parseListParam(value, (part) => {
     const normalized = part.trim().toLowerCase();
-    if (STATUS_CODE_PATTERN.test(normalized)) return normalized;
-  }
-  return undefined;
+    return STATUS_CODE_PATTERN.test(normalized) ? normalized : undefined;
+  });
 }
 
-/** Validates a host filter value; takes the first valid comma-separated entry. */
+/** Validates a host filter param, keeping every valid comma-separated host. */
 export function parseHostParam(value: unknown): string | undefined {
-  const raw = str(value);
-  if (!raw) return undefined;
-  for (const part of raw.split(",")) {
+  return parseListParam(value, (part) => {
     const normalized = part.trim().toLowerCase();
-    if (normalized !== "" && utf8Bytes(normalized) <= MAX_HOST_PATTERN_BYTES) {
-      return normalized;
-    }
-  }
-  return undefined;
+    return normalized !== "" && utf8Bytes(normalized) <= MAX_HOST_PATTERN_BYTES
+      ? normalized
+      : undefined;
+  });
 }
 
-/** Validates a path filter value; takes the first valid comma-separated entry (case-preserving). */
+/** Validates a path filter param, keeping every valid comma-separated path (case-preserving). */
 export function parsePathParam(value: unknown): string | undefined {
-  const raw = str(value);
-  if (!raw) return undefined;
-  for (const part of raw.split(",")) {
+  return parseListParam(value, (part) => {
     const trimmed = part.trim();
-    if (
-      trimmed !== "" &&
+    return trimmed !== "" &&
       utf8Bytes(trimmed) <= MAX_PATH_PATTERN_BYTES &&
       countAsterisks(trimmed) <= MAX_PATH_WILDCARDS
-    ) {
-      return trimmed;
-    }
-  }
-  return undefined;
+      ? trimmed
+      : undefined;
+  });
+}
+
+/** A validated `s`, `h` or `p` param as the values its filter selects. */
+export function filterValuesFromParam(param: string | undefined): string[] {
+  return param ? param.split(",") : [];
 }
 
 export function parseServiceMetricsSearch(

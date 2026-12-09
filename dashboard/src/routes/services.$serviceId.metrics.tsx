@@ -19,6 +19,7 @@ import {
   CLEARED_SERVICE_METRICS_SEARCH,
   appAggregateFromSearch,
   appAggregateToParam,
+  filterValuesFromParam,
   groupByFromSearch,
   groupByToParam,
   instancesFromSearch,
@@ -37,9 +38,15 @@ import {
 import { toChartEventMarkers } from "@/features/metrics/lib/chart-events";
 import {
   hasBandwidthOnlyMetrics,
+  serviceMetricsEmptyKind,
   showsFreeMetricsCard,
   showsRequestMetrics,
 } from "@/features/metrics/lib/free-plan";
+import {
+  ChartEmptyContext,
+  type ChartEmptyState,
+} from "@/features/metrics/components/chart-layout";
+import { useTranslations } from "@/common/hooks/use-translations";
 import { EventTimeline } from "@/features/events/components/event-timeline";
 import type { EventTimelineFilter } from "@/features/events/lib/timeline";
 import { useServiceEvents } from "@/features/events/hooks/use-service-events";
@@ -203,39 +210,56 @@ function ServiceMetrics({
   // forces a refetch by changing startTime/endTime; Apollo's poll timer would
   // just be a second, redundant schedule.
   const window = { ...useLiveRange(range), pollIntervalMs: 0 };
+  // What every empty chart on the page says for a just-created or suspended
+  // service, as Render's do (w6/m870).
+  const { t } = useTranslations();
+  const emptyKind = serviceMetricsEmptyKind(service, openedAtMs);
+  const chartEmpty = useMemo<ChartEmptyState | null>(
+    () =>
+      emptyKind === "new"
+        ? {
+            title: t("metrics.emptyNewServiceTitle"),
+            body: t("metrics.emptyNewServiceBody"),
+          }
+        : emptyKind === "suspended"
+          ? { title: t("metrics.emptySuspended") }
+          : null,
+    [emptyKind, t],
+  );
 
   // Render's cron job Metrics page (`CronJobMetrics`, read from its public
   // bundle 2026-11-25) is the range picker and Network Metrics → Outbound
   // Bandwidth: no Application card, no event timeline or its toggle, and no
   // event markers on the chart, so no event read either (w3/103).
-  if (service != null && isCron(service)) {
-    return (
-      <>
-        <MetricsFilters
-          resource={serviceId}
+  return (
+    <ChartEmptyContext value={chartEmpty}>
+      {service != null && isCron(service) ? (
+        <>
+          <MetricsFilters
+            resource={serviceId}
+            range={range}
+            onRangeChange={setRange}
+          />
+          <NetworkMetricsCard
+            key={`network:${serviceId}`}
+            resource={serviceId}
+            window={window}
+            servesRequests={false}
+          />
+        </>
+      ) : (
+        <ServiceMetricsCharts
+          serviceId={serviceId}
+          service={service}
           range={range}
           onRangeChange={setRange}
-        />
-        <NetworkMetricsCard
-          key={`network:${serviceId}`}
-          resource={serviceId}
+          presets={presets}
+          search={search}
+          onSearchChange={updateSearch}
           window={window}
-          servesRequests={false}
         />
-      </>
-    );
-  }
-  return (
-    <ServiceMetricsCharts
-      serviceId={serviceId}
-      service={service}
-      range={range}
-      onRangeChange={setRange}
-      presets={presets}
-      search={search}
-      onSearchChange={updateSearch}
-      window={window}
-    />
+      )}
+    </ChartEmptyContext>
   );
 }
 
@@ -341,6 +365,7 @@ function ServiceMetricsCharts({
           runsInstances={runsInstances(service)}
           scalable={supportsScaling(service)}
           shellEligible={shellEligible}
+          diskSizeGB={service?.diskSizeGB}
           percentage={percentageFromSearch(search.u)}
           onPercentageChange={(percentage) =>
             onSearchChange({ u: unitToParam(percentage) })
@@ -370,14 +395,19 @@ function ServiceMetricsCharts({
         onPercentileChange={(percentile) =>
           onSearchChange({ l: percentileToParam(percentile) })
         }
-        statusCode={search.s ?? ""}
-        onStatusCodeChange={(statusCode) =>
-          onSearchChange({ s: parseStatusCodeParam(statusCode) })
+        // Render's comma lists, read as each filter's values (w6/m870).
+        statusCodes={filterValuesFromParam(search.s)}
+        onStatusCodesChange={(codes) =>
+          onSearchChange({ s: parseStatusCodeParam(codes.join(",")) })
         }
-        host={search.h ?? ""}
-        onHostChange={(host) => onSearchChange({ h: parseHostParam(host) })}
-        path={search.p ?? ""}
-        onPathChange={(path) => onSearchChange({ p: parsePathParam(path) })}
+        hosts={filterValuesFromParam(search.h)}
+        onHostsChange={(next) =>
+          onSearchChange({ h: parseHostParam(next.join(",")) })
+        }
+        paths={filterValuesFromParam(search.p)}
+        onPathsChange={(next) =>
+          onSearchChange({ p: parsePathParam(next.join(",")) })
+        }
       />
       {free && <FreeApplicationMetricsCard serviceId={serviceId} />}
     </>

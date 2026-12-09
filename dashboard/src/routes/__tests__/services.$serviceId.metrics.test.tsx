@@ -30,32 +30,42 @@ vi.mock("@/features/metrics/components/application-metrics-card", () => ({
   ApplicationMetricsCard: ({
     runsInstances,
     shellEligible,
+    diskSizeGB,
   }: {
     runsInstances: boolean;
     shellEligible?: boolean;
+    diskSizeGB?: number | null;
   }) => (
     <p>
       application card{runsInstances ? "" : " (parked)"}
       {shellEligible ? " (shell)" : ""}
+      {diskSizeGB != null ? ` (disk ${diskSizeGB} GB)` : ""}
     </p>
   ),
 }));
-vi.mock("@/features/metrics/components/network-metrics-card", () => ({
-  NetworkMetricsCard: ({
-    servesRequests,
-    markers,
-  }: {
-    servesRequests?: boolean;
-    markers?: unknown[];
-  }) => (
-    <p
-      data-serves-requests={String(servesRequests)}
-      data-markers={markers ? "yes" : "no"}
-    >
-      network card
-    </p>
-  ),
-}));
+// It draws one real empty chart, so the page's empty state shows through.
+vi.mock("@/features/metrics/components/network-metrics-card", async () => {
+  const { EmptyChart } = await import(
+    "@/features/metrics/components/svg-line-chart"
+  );
+  return {
+    NetworkMetricsCard: ({
+      servesRequests,
+      markers,
+    }: {
+      servesRequests?: boolean;
+      markers?: unknown[];
+    }) => (
+      <div
+        data-serves-requests={String(servesRequests)}
+        data-markers={markers ? "yes" : "no"}
+      >
+        network card
+        <EmptyChart />
+      </div>
+    ),
+  };
+});
 vi.mock("@/features/metrics/components/free-application-metrics-card", () => ({
   FreeApplicationMetricsCard: ({ serviceId }: { serviceId: string }) => (
     <p>free card {serviceId}</p>
@@ -684,5 +694,91 @@ describe("the Metrics route's pending frame on Free (w4/m728)", () => {
       "application-metrics",
       "network-metrics",
     ]);
+  });
+});
+
+// w6/m870: Render's ServiceMetrics renderEmpty, in its order: a service
+// created under 30 minutes ago has no activity to show yet, else a manually
+// suspended one has no metrics; Render's CronJobMetrics has the first only.
+describe("ServiceMetricsPage empty charts (w6/m870)", () => {
+  const minutesAgo = (minutes: number) =>
+    new Date(Date.now() - minutes * 60_000).toISOString();
+  const service = (overrides: Partial<ServiceView>) =>
+    ({
+      id: "srv-1",
+      type: "web_service",
+      suspended: false,
+      phase: "Running",
+      createdAt: minutesAgo(24 * 60),
+      ...overrides,
+    }) as ServiceView;
+
+  beforeEach(() => {
+    vi.mocked(useCapabilities).mockReturnValue(viewerCapabilities());
+  });
+
+  it("reads No activity to show for a service created under 30 minutes ago", () => {
+    serverState.service = service({ createdAt: minutesAgo(10) });
+    render(<ServiceMetricsPage serviceId="srv-1" />);
+
+    expect(screen.getByText("No activity to show")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "New activity that matches your filters will appear here.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("reads that metrics aren't available for a manually suspended service, new or not first", () => {
+    serverState.service = service({
+      suspended: true,
+      manuallySuspended: true,
+      phase: "Suspended",
+    });
+    const view = render(<ServiceMetricsPage serviceId="srv-1" />);
+    expect(
+      screen.getByText("Metrics aren't available for suspended services"),
+    ).toBeInTheDocument();
+    view.unmount();
+
+    serverState.service = service({
+      suspended: true,
+      manuallySuspended: true,
+      createdAt: minutesAgo(5),
+    });
+    render(<ServiceMetricsPage serviceId="srv-1" />);
+    expect(screen.getByText("No activity to show")).toBeInTheDocument();
+  });
+
+  it("keeps the ordinary empty chart for an older running service, and a cron job's for suspension", () => {
+    serverState.service = service({});
+    const view = render(<ServiceMetricsPage serviceId="srv-1" />);
+    expect(screen.getByText("No data in range")).toBeInTheDocument();
+    view.unmount();
+
+    serverState.service = service({
+      type: "cron_job",
+      suspended: true,
+      manuallySuspended: true,
+    });
+    const cron = render(<ServiceMetricsPage serviceId="srv-1" />);
+    expect(screen.getByText("No data in range")).toBeInTheDocument();
+    cron.unmount();
+
+    serverState.service = service({
+      type: "cron_job",
+      createdAt: minutesAgo(1),
+    });
+    render(<ServiceMetricsPage serviceId="srv-1" />);
+    expect(screen.getByText("No activity to show")).toBeInTheDocument();
+  });
+
+  it("names the disk's size to the Application card", () => {
+    serverState.service = service({ hasDisk: true, diskSizeGB: 10 });
+    render(<ServiceMetricsPage serviceId="srv-1" />);
+
+    expect(
+      screen.getByText("application card (disk 10 GB)"),
+    ).toBeInTheDocument();
   });
 });

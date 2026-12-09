@@ -54,10 +54,11 @@ export interface UseMetricsOptions {
   /** Public instance ids (m87) to keep; omit for all instances (w5/m89). */
   instances?: string[];
   /**
-   * Render's toolbar Status Code filter: a class ("2xx"/"5xx") or exact code
-   * ("500"), sent as a STATUS_CODE filters entry alongside RESOURCE.
+   * Render's Network-card Status Code filter: classes ("2xx"/"5xx") and exact
+   * codes ("500"), sent as one STATUS_CODE filters entry alongside RESOURCE,
+   * whose values bex-api ORs as Render does (w6/m870).
    */
-  statusCode?: string;
+  statusCodes?: readonly string[];
   /**
    * Render's per-chart "Group by": breaks the series out per status code,
    * method or request host, sent as aggregateBy (the captured vocabulary —
@@ -67,15 +68,16 @@ export interface UseMetricsOptions {
    */
   groupBy?: "status" | "method" | "host";
   /**
-   * Render's Network-card Host / Path filters (w5/m58). Sent as HOST / PATH
-   * filters entries alongside RESOURCE; they apply only to http_requests /
-   * http_latency. Traefik's Prometheus counters carry no host/path axis, so
-   * bex-api serves a host/path-filtered read from the request-log store (Loki)
-   * instead — with no store wired the read reports storeUnavailable (503), never
-   * a silently-unfiltered result.
+   * Render's Network-card Host / Path filters (w5/m58), several values each
+   * (w6/m870). Sent as HOST / PATH filters entries alongside RESOURCE, each
+   * ORing its values; they apply only to http_requests / http_latency.
+   * Traefik's Prometheus counters carry no host/path axis, so bex-api serves a
+   * host/path-filtered read from the request-log store (Loki) instead — with
+   * no store wired the read reports storeUnavailable (503), never a
+   * silently-unfiltered result.
    */
-  host?: string;
-  path?: string;
+  hosts?: readonly string[];
+  paths?: readonly string[];
   /**
    * Bandwidth split by traffic type (w6/m868): Render's ENRICHED_BANDWIDTH,
    * the name its Outbound Bandwidth chart reads, one series per type, each
@@ -143,10 +145,10 @@ export function useMetrics(
     aggregateMax,
     aggregateMethod,
     instances,
-    statusCode,
+    statusCodes,
     groupBy,
-    host,
-    path,
+    hosts,
+    paths,
     percentage,
     byTrafficType,
     skip = false,
@@ -157,14 +159,10 @@ export function useMetrics(
       query: {
         filters: [
           { field: "RESOURCE", values: [resource] },
-          ...(statusCode
-            ? [{ field: "STATUS_CODE", values: [statusCode] }]
-            : []),
-          ...(host ? [{ field: "HOST", values: [host] }] : []),
-          ...(path ? [{ field: "PATH", values: [path] }] : []),
-          ...(instances && instances.length > 0
-            ? [{ field: "INSTANCE", values: instances }]
-            : []),
+          ...listFilter("STATUS_CODE", statusCodes),
+          ...listFilter("HOST", hosts),
+          ...listFilter("PATH", paths),
+          ...listFilter("INSTANCE", instances),
         ],
         name:
           byTrafficType && metric === "bandwidth"
@@ -233,4 +231,9 @@ export function useMetrics(
     error: unavailable || storeUnavailable || throttled ? undefined : error,
     degradedSources,
   };
+}
+
+/** One filters entry carrying every value, or none when there are none. */
+function listFilter(field: string, values: readonly string[] | undefined) {
+  return values && values.length > 0 ? [{ field, values: [...values] }] : [];
 }

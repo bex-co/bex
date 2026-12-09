@@ -253,6 +253,7 @@ export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
         ? (s.maxShutdownDelaySeconds ?? null)
         : null,
     hasDisk: "disk" in s ? s.disk != null : undefined,
+    diskSizeGB: "disk" in s ? (s.disk?.sizeGB ?? null) : undefined,
     preDeployCommand:
       "preDeployCommand" in s ? (s.preDeployCommand ?? null) : null,
     publishPath: "publishPath" in s ? (s.publishPath ?? null) : null,

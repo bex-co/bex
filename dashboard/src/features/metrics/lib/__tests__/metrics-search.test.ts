@@ -10,6 +10,7 @@ import {
   instancesFromSearch,
   instancesToParam,
   mergeServiceMetricsSearch,
+  filterValuesFromParam,
   parseHostParam,
   parsePathParam,
   parseServiceMetricsSearch,
@@ -95,12 +96,30 @@ describe("parseServiceMetricsSearch (w3/161)", () => {
     }
   });
 
-  it("takes the first valid entry from comma-separated s, h, and p", () => {
-    expect(parseStatusCodeParam("bogus, 4XX, 500")).toBe("4xx");
-    expect(parseHostParam(" , API.Example.com , other.example.com")).toBe(
-      "api.example.com",
+  // w6/m870: Render writes s, h and p as comma lists and splits them on ",".
+  it("keeps every valid comma-separated s, h and p entry, once each, in order", () => {
+    expect(parseStatusCodeParam("bogus, 4XX, 500,502, 500")).toBe(
+      "4xx,500,502",
     );
-    expect(parsePathParam(" , /Health , /metrics")).toBe("/Health");
+    expect(
+      parseHostParam(" , API.Example.com , other.example.com,api.example.com"),
+    ).toBe("api.example.com,other.example.com");
+    expect(parsePathParam(" , /Health , /metrics,/api/*")).toBe(
+      "/Health,/metrics,/api/*",
+    );
+    expect(parseServiceMetricsSearch({ s: "500,502" }).s).toBe("500,502");
+    expect(filterValuesFromParam("500,502")).toEqual(["500", "502"]);
+    expect(filterValuesFromParam(undefined)).toEqual([]);
+    // Nothing valid in the list leaves the filter off.
+    expect(parseStatusCodeParam("bogus,600")).toBeUndefined();
+    expect(parsePathParam(" , ")).toBeUndefined();
+  });
+
+  it("caps a filter list at the API's 64 values", () => {
+    const codes = Array.from({ length: 70 }, (_, i) => String(200 + i));
+    expect(parseStatusCodeParam(codes.join(","))?.split(",")).toEqual(
+      codes.slice(0, 64),
+    );
   });
 
   it("ignores malformed or unhonourable values without error", () => {
