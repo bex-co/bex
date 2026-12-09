@@ -29,11 +29,12 @@ export interface SavedSearchMutations {
   /** The header's Duplicate: the copy. Throws the refusal. */
   duplicate: (id: string) => Promise<SavedSearch>;
   /**
-   * The header's trash button: the views left. Throws the refusal.
-   * `onDeleted` runs once bex-api has deleted the view, before it leaves the
-   * list, so a page showing it can step aside first.
+   * The header's trash button: the view the list held after it, else the
+   * one before it, else null, Render's landing for a deleted view (w2/098).
+   * Throws the refusal. `onDeleted` runs once bex-api has deleted the view,
+   * before it leaves the list, so a page showing it can step aside first.
    */
-  remove: (id: string, onDeleted?: () => void) => Promise<SavedSearch[]>;
+  remove: (id: string, onDeleted?: () => void) => Promise<SavedSearch | null>;
   busy: SavedSearchBusy | null;
 }
 
@@ -98,27 +99,30 @@ export function useSavedSearchMutations(
 
   const remove = useCallback(
     async (id: string, onDeleted?: () => void) => {
-      let left: SavedSearch[] = [];
+      let neighbour: SavedSearch | null = null;
       await deleteMutation({
         variables: { id },
         update: (cache) => {
           onDeleted?.();
           cache.updateQuery(
             { query: SavedSearchesDocument, variables: { projectId } },
-            (data) =>
-              data && {
+            (data) => {
+              if (!data) return data;
+              const views = data.savedSearches;
+              const at = views.findIndex((view) => view.id === id);
+              if (at !== -1) neighbour = views[at + 1] ?? views[at - 1] ?? null;
+              return {
                 ...data,
-                savedSearches: (left = data.savedSearches.filter(
-                  (view) => view.id !== id,
-                )),
-              },
+                savedSearches: views.filter((view) => view.id !== id),
+              };
+            },
           );
           cache.evict({
             id: cache.identify({ __typename: "SavedSearch", id }),
           });
         },
       });
-      return left;
+      return neighbour;
     },
     [deleteMutation, projectId],
   );

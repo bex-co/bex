@@ -490,24 +490,15 @@ const ruLogs: Record<string, TranslationEntry> = {
     description:
       "Confirm button of the delete-view confirmation, Render's plain `Delete` (w2/093)",
   },
-  "logs.viewDeleted": {
-    message: "{name} удалено",
-    description:
-      "Toast after an observability view was deleted; name is the view's name",
-  },
   "logs.deleteViewFailed": {
     message: "При удалении этого представления что-то пошло не так.",
     description:
       "Inline error in the delete-view confirmation when deleting failed without a server reason (Render's words, w2/086)",
   },
-  "logs.viewDuplicated": {
-    message: "{name} создано",
-    description: "Toast after a view was duplicated; name is the copy's name",
-  },
   "logs.duplicateViewFailed": {
-    message: "Не удалось дублировать представление",
+    message: "Не удалось дублировать это представление. Повторить?",
     description:
-      "Toast when duplicating an observability view failed without a server reason",
+      "Toast when duplicating an observability view failed without a server reason, Render's sentence (w2/098)",
   },
   "logs.editViewTitle": {
     message: "Изменить представление",

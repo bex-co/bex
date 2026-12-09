@@ -444,24 +444,15 @@ const jaLogs: Record<string, TranslationEntry> = {
     description:
       "Confirm button of the delete-view confirmation, Render's plain `Delete` (w2/093)",
   },
-  "logs.viewDeleted": {
-    message: "{name} を削除しました",
-    description:
-      "Toast after an observability view was deleted; name is the view's name",
-  },
   "logs.deleteViewFailed": {
     message: "このビューの削除中に問題が発生しました。",
     description:
       "Inline error in the delete-view confirmation when deleting failed without a server reason (Render's words, w2/086)",
   },
-  "logs.viewDuplicated": {
-    message: "{name} を作成しました",
-    description: "Toast after a view was duplicated; name is the copy's name",
-  },
   "logs.duplicateViewFailed": {
-    message: "ビューを複製できませんでした",
+    message: "このビューを複製できませんでした。もう一度お試しください。",
     description:
-      "Toast when duplicating an observability view failed without a server reason",
+      "Toast when duplicating an observability view failed without a server reason, Render's sentence (w2/098)",
   },
   "logs.editViewTitle": {
     message: "ビューを編集",

@@ -433,24 +433,15 @@ const zhLogs: Record<string, TranslationEntry> = {
     description:
       "Confirm button of the delete-view confirmation, Render's plain `Delete` (w2/093)",
   },
-  "logs.viewDeleted": {
-    message: "已删除 {name}",
-    description:
-      "Toast after an observability view was deleted; name is the view's name",
-  },
   "logs.deleteViewFailed": {
     message: "删除此视图时出错。",
     description:
       "Inline error in the delete-view confirmation when deleting failed without a server reason (Render's words, w2/086)",
   },
-  "logs.viewDuplicated": {
-    message: "已创建 {name}",
-    description: "Toast after a view was duplicated; name is the copy's name",
-  },
   "logs.duplicateViewFailed": {
-    message: "无法复制视图",
+    message: "无法复制此视图，要重试吗？",
     description:
-      "Toast when duplicating an observability view failed without a server reason",
+      "Toast when duplicating an observability view failed without a server reason, Render's sentence (w2/098)",
   },
   "logs.editViewTitle": {
     message: "编辑视图",

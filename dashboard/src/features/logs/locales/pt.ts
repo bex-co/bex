@@ -476,24 +476,15 @@ const ptLogs: Record<string, TranslationEntry> = {
     description:
       "Confirm button of the delete-view confirmation, Render's plain `Delete` (w2/093)",
   },
-  "logs.viewDeleted": {
-    message: "{name} foi excluída",
-    description:
-      "Toast after an observability view was deleted; name is the view's name",
-  },
   "logs.deleteViewFailed": {
     message: "Algo deu errado ao excluir esta visualização.",
     description:
       "Inline error in the delete-view confirmation when deleting failed without a server reason (Render's words, w2/086)",
   },
-  "logs.viewDuplicated": {
-    message: "{name} foi criada",
-    description: "Toast after a view was duplicated; name is the copy's name",
-  },
   "logs.duplicateViewFailed": {
-    message: "Não foi possível duplicar a visualização",
+    message: "Não foi possível duplicar esta visualização. Tentar novamente?",
     description:
-      "Toast when duplicating an observability view failed without a server reason",
+      "Toast when duplicating an observability view failed without a server reason, Render's sentence (w2/098)",
   },
   "logs.editViewTitle": {
     message: "Editar visualização",

@@ -11,10 +11,13 @@ import { mockCapabilities } from "@/test/mocks/capabilities";
 // A view's header buttons (w3/m507): Edit view, Duplicate and the trash
 // button, on every view, the defaults too. Duplicate opens the copy; Delete
 // confirms with Render's plain "Delete view" dialog, no typed phrase (w2/093),
-// and lands on the first remaining view, or the overview; a failed delete
-// says why inside the confirmation, in
-// Render's words when the server gave none (w2/086). A member who may not
-// edit sees them disabled.
+// and lands, replacing the history entry, on the sidebar's neighbouring view,
+// or the overview; neither toasts its success (w2/098). A failed delete says
+// why inside the confirmation, in Render's words when the server gave none
+// (w2/086). A member who may not edit sees them disabled.
+
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toasts }));
 
 const mutations = {
   create: vi.fn(),
@@ -27,9 +30,11 @@ vi.mock("@/features/projects/hooks/use-saved-search-mutations", () => ({
   useSavedSearchMutations: () => mutations,
 }));
 const opened: unknown[] = [];
+const openedWith: unknown[] = [];
 vi.mock("../../hooks/use-open-view", () => ({
-  useOpenView: () => async (view: unknown) => {
+  useOpenView: () => async (view: unknown, options?: unknown) => {
     opened.push(view ?? null);
+    openedWith.push(options ?? {});
   },
 }));
 vi.mock("../edit-view-dialog", () => ({
@@ -68,6 +73,9 @@ function renderActions() {
 
 beforeEach(() => {
   opened.length = 0;
+  openedWith.length = 0;
+  toasts.success.mockReset();
+  toasts.error.mockReset();
   mutations.duplicate.mockReset();
   mutations.remove.mockReset();
   vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
@@ -83,11 +91,11 @@ describe("ObservabilityViewActions", () => {
     );
   });
 
-  it("duplicates the view and opens the copy", async () => {
+  it("duplicates the view and opens the copy, with no toast", async () => {
     const user = userEvent.setup();
     const copy = view(
       "svs-copy",
-      "Application Logs (copy)",
+      "Application Logs copy",
       SavedSearchType.ApplicationLogs,
     );
     mutations.duplicate.mockResolvedValue(copy);
@@ -95,11 +103,39 @@ describe("ObservabilityViewActions", () => {
     await user.click(screen.getByRole("button", { name: "Duplicate" }));
     expect(mutations.duplicate).toHaveBeenCalledWith("svs-app");
     await waitFor(() => expect(opened).toEqual([copy]));
+    expect(toasts.success).not.toHaveBeenCalled();
+    expect(toasts.error).not.toHaveBeenCalled();
   });
 
-  it("deletes the view behind Render's plain confirmation, then opens the first view left", async () => {
+  it.each([
+    [
+      "in Render's words when bex-api gave no reason",
+      new Error("Failed to fetch"),
+      "Couldn't duplicate this view. Try again?",
+    ],
+    [
+      "with bex-api's reason when it gave one",
+      new CombinedGraphQLErrors({
+        errors: [
+          {
+            message:
+              "conflict: a project keeps at most 100 views; delete one first",
+          },
+        ],
+      }),
+      "A project keeps at most 100 views; delete one first",
+    ],
+  ])("toasts a failed Duplicate %s", async (_, failure, said) => {
     const user = userEvent.setup();
-    const metrics = view("svs-met", "Service Metrics", SavedSearchType.Metrics);
+    mutations.duplicate.mockRejectedValue(failure);
+    renderActions();
+    await user.click(screen.getByRole("button", { name: "Duplicate" }));
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith(said));
+    expect(opened).toEqual([]);
+  });
+
+  it("deletes the view behind Render's plain confirmation, then opens the sidebar's neighbouring view with no toast", async () => {
+    const user = userEvent.setup();
     const requests = view(
       "svs-req",
       "Request Logs",
@@ -108,7 +144,7 @@ describe("ObservabilityViewActions", () => {
     mutations.remove.mockImplementation(
       async (_id: string, onDeleted?: () => void) => {
         onDeleted?.();
-        return [metrics, requests];
+        return requests;
       },
     );
     const { onLeaving } = renderActions();
@@ -129,19 +165,23 @@ describe("ObservabilityViewActions", () => {
     // The page steps aside once bex-api has deleted the view, then takes
     // the next view's state back.
     expect(onLeaving.mock.calls[0]).toEqual(["svs-app"]);
-    // The first remaining view opens, Service Metrics too (w3/m508).
-    await waitFor(() => expect(opened).toEqual([metrics]));
+    // The view the sidebar listed beside it opens in place of the deleted
+    // view's history entry, as Render's page does.
+    await waitFor(() => expect(opened).toEqual([requests]));
+    expect(openedWith).toEqual([{ replace: true }]);
     await waitFor(() => expect(onLeaving).toHaveBeenLastCalledWith(null));
+    expect(toasts.success).not.toHaveBeenCalled();
   });
 
   it("lands on the project's overview when no view is left", async () => {
     const user = userEvent.setup();
-    mutations.remove.mockResolvedValue([]);
+    mutations.remove.mockResolvedValue(null);
     renderActions();
     await user.click(screen.getByRole("button", { name: "Delete view" }));
     const confirm = screen.getByRole("alertdialog");
     await user.click(within(confirm).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(opened).toEqual([null]));
+    expect(openedWith).toEqual([{ replace: true }]);
   });
 
   it.each([

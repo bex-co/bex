@@ -241,8 +241,8 @@ func (s *Service) UpdateSavedSearch(ctx context.Context, id string, edit SavedSe
 }
 
 // DuplicateSavedSearch copies a view, a default one too, under the first
-// free name of "<name> (copy)", "<name> (copy 2)", …, for a caller who may
-// edit its project, and records CreateSavedSearchEvent for the copy.
+// free name of "<name> copy", "<name> copy 2", … (Render's), for a caller who
+// may edit its project, and records CreateSavedSearchEvent for the copy.
 func (s *Service) DuplicateSavedSearch(ctx context.Context, id string) (SavedSearchView, error) {
 	st, row, err := s.authorizedSavedSearch(ctx, core.RelCanCreate, id)
 	if err != nil {
@@ -295,16 +295,18 @@ func requiredName(name string) (string, error) {
 	return name, nil
 }
 
-// copyName is the first of "<name> (copy)", "<name> (copy 2)", … that taken
-// does not hold, the name cut so the whole stays within a label's length. A
-// project holds at most store.MaxSavedSearchesPerProject views, so one more
-// candidate than that always finds a free name.
+// copyName is the first of "<name> copy", "<name> copy 2", "<name> copy 3", …
+// that taken does not hold, as Render's Duplicate names a view's copy
+// (SavedViewFiltersModal, re-read 2026-12-09), the name cut so the whole stays
+// within a label's length. A project holds at most
+// store.MaxSavedSearchesPerProject views, so one more candidate than that
+// always finds a free name.
 func copyName(name string, taken map[string]bool) string {
 	var candidate string
 	for n := 1; n <= store.MaxSavedSearchesPerProject+1; n++ {
-		suffix := " (copy)"
+		suffix := " copy"
 		if n > 1 {
-			suffix = fmt.Sprintf(" (copy %d)", n)
+			suffix = fmt.Sprintf(" copy %d", n)
 		}
 		base := []rune(name)
 		if room := core.MaxLabelLength - utf8.RuneCountInString(suffix); len(base) > room {

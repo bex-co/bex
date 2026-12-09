@@ -15,12 +15,15 @@ import { ViewActionButtons } from "./observability-view-header";
  * A view's header buttons (w3/m507), Render's three, which every view has,
  * the defaults too: **Edit view** opens the modal, **Duplicate** copies the
  * view and opens the copy, and the trash button deletes the view after
- * Render's plain "Delete view" confirmation, with no typed phrase (w2/093),
- * and lands on the project's first remaining view, or its overview when none
- * is left. A delete that fails says why inside the confirmation, which stays
- * open, as Render's does (w2/086). A member who may not edit the project sees
- * them disabled with the reason (docs/ADR018/surface-pins-and-corrections.md,
- * Role-aware dashboard controls); bex-api refuses them too.
+ * Render's plain "Delete view" confirmation, with no typed phrase (w2/093).
+ * As on Render (w2/098), neither shows a success toast, a failed Duplicate
+ * toasts Render's sentence unless bex-api gave a reason, and a delete lands,
+ * in place of the current history entry, on the view the sidebar lists below
+ * it, else the one above it, else the project's overview. A delete that fails
+ * says why inside the confirmation, which stays open, as Render's does
+ * (w2/086). A member who may not edit the project sees them disabled with the
+ * reason (docs/ADR018/surface-pins-and-corrections.md, Role-aware dashboard
+ * controls); bex-api refuses them too.
  */
 export function ObservabilityViewActions({
   projectId,
@@ -48,9 +51,7 @@ export function ObservabilityViewActions({
 
   async function duplicateView() {
     try {
-      const copy = await duplicate(view.id);
-      toast.success(t("logs.viewDuplicated", { name: copy.name }));
-      await openView(copy);
+      await openView(await duplicate(view.id));
     } catch (err) {
       toast.error(mutationErrorMessage(err, t("logs.duplicateViewFailed")));
     }
@@ -58,16 +59,15 @@ export function ObservabilityViewActions({
 
   async function deleteView() {
     setDeleteError(null);
-    let left: SavedSearch[];
+    let next: SavedSearch | null;
     try {
-      left = await remove(view.id, () => onLeaving(view.id));
+      next = await remove(view.id, () => onLeaving(view.id));
     } catch (err) {
       setDeleteError(mutationErrorMessage(err, t("logs.deleteViewFailed")));
       return;
     }
-    toast.success(t("logs.viewDeleted", { name: view.name }));
     try {
-      await openView(left[0] ?? null);
+      await openView(next, { replace: true });
     } finally {
       onLeaving(null);
     }

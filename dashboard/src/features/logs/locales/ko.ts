@@ -443,24 +443,15 @@ const koLogs: Record<string, TranslationEntry> = {
     description:
       "Confirm button of the delete-view confirmation, Render's plain `Delete` (w2/093)",
   },
-  "logs.viewDeleted": {
-    message: "{name}을(를) 삭제했습니다",
-    description:
-      "Toast after an observability view was deleted; name is the view's name",
-  },
   "logs.deleteViewFailed": {
     message: "이 보기를 삭제하는 중 문제가 발생했습니다.",
     description:
       "Inline error in the delete-view confirmation when deleting failed without a server reason (Render's words, w2/086)",
   },
-  "logs.viewDuplicated": {
-    message: "{name}을(를) 만들었습니다",
-    description: "Toast after a view was duplicated; name is the copy's name",
-  },
   "logs.duplicateViewFailed": {
-    message: "보기를 복제할 수 없습니다",
+    message: "이 보기를 복제할 수 없습니다. 다시 시도하시겠습니까?",
     description:
-      "Toast when duplicating an observability view failed without a server reason",
+      "Toast when duplicating an observability view failed without a server reason, Render's sentence (w2/098)",
   },
   "logs.editViewTitle": {
     message: "보기 편집",

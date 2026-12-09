@@ -328,20 +328,20 @@ func TestProjectEditorManagesViews(t *testing.T) {
 	}
 
 	copied, err := svc.DuplicateSavedSearch(ctx, created.ID)
-	if err != nil || copied.Name != "Checkout (copy)" || copied.Type != savedsearch.TypeApplicationLogs ||
+	if err != nil || copied.Name != "Checkout copy" || copied.Type != savedsearch.TypeApplicationLogs ||
 		string(copied.Filters) != string(edited.Filters) || copied.ID == created.ID {
 		t.Fatalf("duplicate %+v (%s), %v", copied, copied.Filters, err)
 	}
 	second, err := svc.DuplicateSavedSearch(ctx, created.ID)
-	if err != nil || second.Name != "Checkout (copy 2)" {
+	if err != nil || second.Name != "Checkout copy 2" {
 		t.Fatalf("second duplicate %+v, %v", second, err)
 	}
 	defaultCopy, err := svc.DuplicateSavedSearch(ctx, "svs-prj-own-"+savedsearch.TypeRequestLogs)
-	if err != nil || defaultCopy.Name != "Request Logs (copy)" || defaultCopy.Type != savedsearch.TypeRequestLogs {
+	if err != nil || defaultCopy.Name != "Request Logs copy" || defaultCopy.Type != savedsearch.TypeRequestLogs {
 		t.Fatalf("a default view's duplicate %+v, %v", defaultCopy, err)
 	}
 
-	want := []string{"Application Logs", "Request Logs", "Service Metrics", "Checkout", "API requests", "Checkout (copy)", "Checkout (copy 2)", "Request Logs (copy)"}
+	want := []string{"Application Logs", "Request Logs", "Service Metrics", "Checkout", "API requests", "Checkout copy", "Checkout copy 2", "Request Logs copy"}
 	if got := viewNames(t, svc, ownProject.ID); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("views = %q, want %q", got, want)
 	}
@@ -525,12 +525,12 @@ func TestViewWritesRefuseByName(t *testing.T) {
 func TestCopyNameFitsALabel(t *testing.T) {
 	long := strings.Repeat("é", core.MaxLabelLength)
 	got := copyName(long, map[string]bool{})
-	if utf8.RuneCountInString(got) != core.MaxLabelLength || !strings.HasSuffix(got, " (copy)") {
+	if utf8.RuneCountInString(got) != core.MaxLabelLength || !strings.HasSuffix(got, " copy") {
 		t.Fatalf("copy of a %d-rune name = %q (%d runes)", core.MaxLabelLength, got, utf8.RuneCountInString(got))
 	}
-	taken := map[string]bool{"Logs (copy)": true, "Logs (copy 2)": true}
-	if got := copyName("Logs", taken); got != "Logs (copy 3)" {
-		t.Fatalf("copyName = %q, want Logs (copy 3)", got)
+	taken := map[string]bool{"Logs copy": true, "Logs copy 2": true}
+	if got := copyName("Logs", taken); got != "Logs copy 3" {
+		t.Fatalf("copyName = %q, want Logs copy 3", got)
 	}
 }
 
@@ -571,7 +571,7 @@ func TestViewWritesRecordRendersEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantRow("duplicate", "projects.DuplicateSavedSearch", copied.ID, "Errors only (copy)")
+	wantRow("duplicate", "projects.DuplicateSavedSearch", copied.ID, "Errors only copy")
 
 	if _, err := svc.CreateSavedSearch(ctx, ownProject.ID, savedsearch.TypeApplicationLogs, "Errors only", nil); err == nil {
 		t.Fatal("a taken name was created")
@@ -626,7 +626,7 @@ func TestSavedSearchMutationsOverGraphQL(t *testing.T) {
 		t.Fatalf("updateSavedSearch = %s, %v", got, res.Errors)
 	}
 	res = do(`mutation { duplicateSavedSearch(id: "svs-new-1") { id name type } }`, nil)
-	if got, _ := json.Marshal(res.Data); len(res.Errors) > 0 || string(got) != `{"duplicateSavedSearch":{"id":"svs-new-2","name":"Server errors (copy)","type":"REQUEST_LOGS"}}` {
+	if got, _ := json.Marshal(res.Data); len(res.Errors) > 0 || string(got) != `{"duplicateSavedSearch":{"id":"svs-new-2","name":"Server errors copy","type":"REQUEST_LOGS"}}` {
 		t.Fatalf("duplicateSavedSearch = %s, %v", got, res.Errors)
 	}
 	res = do(`mutation { deleteSavedSearch(id: "svs-new-2") }`, nil)

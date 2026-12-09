@@ -16,7 +16,8 @@ import { useSavedSearchMutations } from "../use-saved-search-mutations";
 
 // Writing a project's views (w3/m507) keeps the one SavedSearches list the
 // sidebar and the view page read in step: a new or duplicated view joins its
-// end, an edit is seen through the normalized cache, a deleted view leaves.
+// end, an edit is seen through the normalized cache, a deleted view leaves,
+// naming the view the sidebar listed below it, else above it (w2/098).
 
 const empty = { filters: [], version: 1 };
 const view = (
@@ -31,7 +32,13 @@ const LEVEL_ERROR = {
   version: 1,
 };
 
-function setup(mocks: MockLink.MockedResponse[]) {
+function setup(
+  mocks: MockLink.MockedResponse[],
+  savedSearches = [
+    view("svs-app", "Application Logs"),
+    view("svs-req", "Request Logs", SavedSearchType.RequestLogs),
+  ],
+) {
   const client = new ApolloClient({
     cache: new InMemoryCache(),
     link: new MockLink(mocks),
@@ -39,12 +46,7 @@ function setup(mocks: MockLink.MockedResponse[]) {
   client.writeQuery({
     query: SavedSearchesDocument,
     variables: { projectId: "prj-1" },
-    data: {
-      savedSearches: [
-        view("svs-app", "Application Logs"),
-        view("svs-req", "Request Logs", SavedSearchType.RequestLogs),
-      ],
-    },
+    data: { savedSearches },
   });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <ApolloProvider client={client}>{children}</ApolloProvider>
@@ -93,7 +95,7 @@ describe("useSavedSearchMutations", () => {
           data: {
             duplicateSavedSearch: view(
               "svs-copy",
-              "Errors (copy)",
+              "Errors copy",
               undefined,
               LEVEL_ERROR,
             ),
@@ -119,7 +121,7 @@ describe("useSavedSearchMutations", () => {
       "Application Logs",
       "Request Logs",
       "Errors",
-      "Errors (copy)",
+      "Errors copy",
     ]);
     expect(hook.result.current.busy).toBeNull();
   });
@@ -155,12 +157,41 @@ describe("useSavedSearchMutations", () => {
     });
     expect(names()).toEqual(["All logs", "Request Logs"]);
 
-    let left: { id: string }[] = [];
+    let next: { id: string } | null = null;
     await act(async () => {
-      left = await hook.result.current.remove("svs-app");
+      next = await hook.result.current.remove("svs-app");
     });
-    expect(left.map((v) => v.id)).toEqual(["svs-req"]);
+    expect(next).toMatchObject({ id: "svs-req" });
     expect(names()).toEqual(["Request Logs"]);
+  });
+
+  it("names the view below a deleted one, else the one above, else none", async () => {
+    const deleted = (id: string) => ({
+      request: { query: DeleteSavedSearchDocument, variables: { id } },
+      result: { data: { deleteSavedSearch: id } },
+    });
+    const { hook, names } = setup(
+      [deleted("svs-req"), deleted("svs-met"), deleted("svs-app")],
+      [
+        view("svs-app", "Application Logs"),
+        view("svs-req", "Request Logs", SavedSearchType.RequestLogs),
+        view("svs-met", "Service Metrics", SavedSearchType.Metrics),
+      ],
+    );
+    const remove = async (id: string) => {
+      let next: { id: string } | null = null;
+      await act(async () => {
+        next = await hook.result.current.remove(id);
+      });
+      return next;
+    };
+    // A middle view: the one below it, not the list's first.
+    expect(await remove("svs-req")).toMatchObject({ id: "svs-met" });
+    // The last view: the one above it.
+    expect(await remove("svs-met")).toMatchObject({ id: "svs-app" });
+    // The only view: none, so the page lands on the project's overview.
+    expect(await remove("svs-app")).toBeNull();
+    expect(names()).toEqual([]);
   });
 
   it("throws a refusal and leaves the list as it was", async () => {
