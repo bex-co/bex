@@ -25,7 +25,10 @@ import { DatastoreNetworkMetricsCard } from "@/features/metrics/components/outbo
 import { RangeSelect } from "@/features/metrics/components/range-select";
 import {
   CHART_FRAME_STYLE,
-  seriesColor,
+  LEAD_HUE,
+  READ_HUE,
+  WRITE_HUE,
+  seriesHue,
 } from "@/features/metrics/components/chart-layout";
 import { useDatastoreMetrics } from "@/features/metrics/hooks/use-datastore-metrics";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
@@ -46,11 +49,50 @@ import {
 import { latestValue } from "@/features/metrics/lib/series";
 import type { ChartSeries, DatastoreKind } from "@/features/metrics/types";
 
-/** Maps a ChartSeries list onto the line chart's per-instance input shape. */
-function toLineSeries(series: ChartSeries[]): LineSeriesInput[] {
+/** A chart's hue for its i-th series. */
+type SeriesHue = (s: ChartSeries, i: number) => string;
+
+// The hues Render's database and Key Value pages give each chart (w2/096):
+// a fixed hue where the page passes one, else Render's hash of the series'
+// key: the name the page gives it, its instance, or its place (`series-<i>`)
+// on a chart that keys by neither.
+const fixedHue =
+  (hue: string): SeriesHue =>
+  () =>
+    hue;
+const leadHue = fixedHue(LEAD_HUE);
+const placeHue: SeriesHue = (_s, i) => seriesHue(`series-${i}`);
+const instanceHue: SeriesHue = (s, i) =>
+  seriesHue(s.labels["INSTANCE"] ?? `series-${i}`);
+// Render names the one series of each that bex draws: Memory's working set,
+// Lock-Delayed Queries' count.
+const memoryHue = fixedHue(seriesHue("Working set"));
+const lockDelayedHue = fixedHue(seriesHue("Queries delayed"));
+
+/** A two-series graph's read and write hues. */
+interface DirectionHues {
+  read: string;
+  write: string;
+}
+// Render's database page passes read and write fixed hues. Its Key Value page
+// passes none, so its Disk Activity hashes the two names, to one hue.
+const DATABASE_DIRECTION_HUES: DirectionHues = {
+  read: READ_HUE,
+  write: WRITE_HUE,
+};
+const KEY_VALUE_DIRECTION_HUES: DirectionHues = {
+  read: seriesHue("Read throughput"),
+  write: seriesHue("Write throughput"),
+};
+
+/** Maps a ChartSeries list onto the charts' per-instance input shape. */
+function toLineSeries(
+  series: ChartSeries[],
+  hue: SeriesHue,
+): LineSeriesInput[] {
   return series.map((s, i) => ({
     points: s.points,
-    color: seriesColor(i),
+    color: hue(s, i),
     label: s.labels["INSTANCE"],
   }));
 }
@@ -58,11 +100,13 @@ function toLineSeries(series: ChartSeries[]): LineSeriesInput[] {
 /**
  * The two-series graphs (Network Activity, Disk Activity, Disk Operations,
  * w7/m430): each instance's read series before its write series, named by
- * direction, and by instance too once there is more than one.
+ * direction, and by instance too once there is more than one. Read and write
+ * keep their hues on every instance.
  */
 function toDirectionSeries(
   series: ChartSeries[],
   t: Translate,
+  hues: DirectionHues = DATABASE_DIRECTION_HUES,
 ): LineSeriesInput[] {
   const instances = new Set(series.map((s) => s.labels["INSTANCE"]));
   const rank = (s: ChartSeries) => (s.labels["direction"] === "write" ? 1 : 0);
@@ -73,13 +117,13 @@ function toDirectionSeries(
           b.labels["INSTANCE"] ?? "",
         ) || rank(a) - rank(b),
     )
-    .map((s, i) => {
+    .map((s) => {
       const direction = t(
         rank(s) ? "metrics.directionWrite" : "metrics.directionRead",
       );
       return {
         points: s.points,
-        color: seriesColor(i),
+        color: rank(s) ? hues.write : hues.read,
         label:
           instances.size > 1
             ? t("metrics.seriesInstanceDirection", {
@@ -295,18 +339,25 @@ function DatastoreMetrics({
     { ...live, skip: !isDatabase },
   );
 
-  const diskSeries = useMemo(() => toLineSeries(disk.series), [disk.series]);
+  // A service's Disk Usage keys each line by its instance on Render.
+  const diskSeries = useMemo(
+    () => toLineSeries(disk.series, isDatastore ? placeHue : instanceHue),
+    [disk.series, isDatastore],
+  );
   const diskCapacityValue = latestValue(diskCapacity.series);
 
   const connectionSeries = useMemo(
-    () => toLineSeries(connections.series),
+    () => toLineSeries(connections.series, leadHue),
     [connections.series],
   );
 
-  const cpuSeries = useMemo(() => toLineSeries(cpu.series), [cpu.series]);
+  const cpuSeries = useMemo(
+    () => toLineSeries(cpu.series, placeHue),
+    [cpu.series],
+  );
   const cpuLimitValue = latestValue(cpuLimit.series);
   const memorySeries = useMemo(
-    () => toLineSeries(memory.series),
+    () => toLineSeries(memory.series, memoryHue),
     [memory.series],
   );
   const memoryLimitValue = latestValue(memoryLimit.series);
@@ -327,13 +378,18 @@ function DatastoreMetrics({
   );
 
   const kvConnectionSeries = useMemo(
-    () => toLineSeries(kvConnections.series),
+    () => toLineSeries(kvConnections.series, instanceHue),
     [kvConnections.series],
   );
 
   const diskActivitySeries = useMemo(
-    () => toDirectionSeries(diskActivity.series, t),
-    [diskActivity.series, t],
+    () =>
+      toDirectionSeries(
+        diskActivity.series,
+        t,
+        isKeyValue ? KEY_VALUE_DIRECTION_HUES : DATABASE_DIRECTION_HUES,
+      ),
+    [diskActivity.series, t, isKeyValue],
   );
   const diskOperationSeries = useMemo(
     () => toDirectionSeries(diskOperations.series, t),
@@ -344,16 +400,16 @@ function DatastoreMetrics({
     [networkActivity.series, t],
   );
   const transactionSeries = useMemo(
-    () => toLineSeries(transactionVolume.series),
+    () => toLineSeries(transactionVolume.series, leadHue),
     [transactionVolume.series],
   );
   const lockDelayedSeries = useMemo(
-    () => toLineSeries(lockDelayedQueries.series),
+    () => toLineSeries(lockDelayedQueries.series, lockDelayedHue),
     [lockDelayedQueries.series],
   );
 
   const replicationLagSeries = useMemo(
-    () => toLineSeries(replicationLag.series),
+    () => toLineSeries(replicationLag.series, leadHue),
     [replicationLag.series],
   );
 
@@ -414,7 +470,6 @@ function DatastoreMetrics({
                 series={diskSeries}
                 referenceValue={diskCapacityValue ?? undefined}
               />
-              <ChartLegend entries={diskSeries} />
             </MetricSection>
 
             <MetricSection
@@ -425,7 +480,6 @@ function DatastoreMetrics({
                 unit={diskActivity.series[0]?.unit ?? "bytes"}
                 series={diskActivitySeries}
               />
-              <ChartLegend entries={diskActivitySeries} />
             </MetricSection>
           </>
         )}
@@ -435,7 +489,9 @@ function DatastoreMetrics({
             title={t("metrics.diskOperationsTitle")}
             result={diskOperations}
           >
-            <SvgLineChart
+            {/* Render draws its per-bucket counts as bars, with a legend
+                (w2/096); its line charts have none. */}
+            <SvgBarChart
               unit={diskOperations.series[0]?.unit ?? "count"}
               series={diskOperationSeries}
             />
@@ -455,7 +511,6 @@ function DatastoreMetrics({
                 series={cpuSeries}
                 referenceValue={cpuLimitValue ?? undefined}
               />
-              <ChartLegend entries={cpuSeries} />
             </MetricSection>
 
             <MetricSection
@@ -468,7 +523,6 @@ function DatastoreMetrics({
                 series={memorySeries}
                 referenceValue={memoryLimitValue ?? undefined}
               />
-              <ChartLegend entries={memorySeries} />
             </MetricSection>
           </>
         )}
@@ -484,7 +538,6 @@ function DatastoreMetrics({
                 unit={connections.series[0]?.unit ?? "count"}
                 series={connectionSeries}
               />
-              <ChartLegend entries={connectionSeries} />
             </MetricSection>
 
             <MetricSection
@@ -495,14 +548,13 @@ function DatastoreMetrics({
                 unit={networkActivity.series[0]?.unit ?? "bytes"}
                 series={networkSeries}
               />
-              <ChartLegend entries={networkSeries} />
             </MetricSection>
 
             <MetricSection
               title={t("metrics.transactionVolumeTitle")}
               result={transactionVolume}
             >
-              <SvgLineChart
+              <SvgBarChart
                 unit={transactionVolume.series[0]?.unit ?? "count"}
                 series={transactionSeries}
               />
@@ -522,13 +574,10 @@ function DatastoreMetrics({
                 // error-vs-empty distinction the shared seam gained (w9/m86).
                 <MetricError />
               ) : (
-                <>
-                  <SvgLineChart
-                    unit={replicationLag.series[0]?.unit ?? "seconds"}
-                    series={replicationLagSeries}
-                  />
-                  <ChartLegend entries={replicationLagSeries} />
-                </>
+                <SvgLineChart
+                  unit={replicationLag.series[0]?.unit ?? "seconds"}
+                  series={replicationLagSeries}
+                />
               )}
             </div>
 
@@ -557,7 +606,6 @@ function DatastoreMetrics({
               unit={kvConnections.series[0]?.unit ?? "count"}
               series={kvConnectionSeries}
             />
-            <ChartLegend entries={kvConnectionSeries} />
           </MetricSection>
         )}
       </CardContent>

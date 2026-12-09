@@ -257,6 +257,10 @@ export function seriesColor(i: number, startAt = 0): string {
   return CHART_SERIES_COLORS[(startAt + i) % CHART_SERIES_COLORS.length];
 }
 
+/** `count` hues named `--series-<name>-1`… in each theme of style.css. */
+const hues = (name: string, count: number) =>
+  Array.from({ length: count }, (_, i) => `var(--series-${name}-${i + 1})`);
+
 // Render's chart series palette, one `--series-N` per hue in each theme
 // (style.css), in Render's order from its palette's fifth hue on.
 const SERIES_HUES = Array.from(
@@ -265,21 +269,70 @@ const SERIES_HUES = Array.from(
 );
 
 /**
- * A series' hue from its key (a resource's id, an instance's, a status code),
- * so one resource keeps its hue on every chart (w2/089). This is Render's
- * hash over Render's palette (`cn` in its chart chunk, `src-*.js`, read
- * 2026-12-09). Render hashes over the palette from its fifth hue while a
- * chart draws five series or fewer and over all of it past that; bex keeps
- * the first rule on every chart, so a hue never depends on how many lines a
- * chart draws.
+ * Render's hash of a series key (`cn` in its chart chunk, `src-*.js`, read
+ * 2026-12-09) picking one of `palette`. Render never picks a palette's last
+ * hue, so each palette here holds only the hues it can pick.
  */
-export function seriesHue(key: string): string {
+function hashPick(key: string, palette: string[]): string {
   let hash = 0;
   for (let i = 0; i < key.length; i++) {
     hash += Math.imul(key.charCodeAt(i), 31) ** (key.length - i + 1);
     hash |= 0;
   }
-  return SERIES_HUES[Math.abs(hash) % SERIES_HUES.length];
+  return palette[Math.abs(hash) % palette.length];
+}
+
+/**
+ * A series' hue from its key (a resource's id, an instance's, a status code),
+ * so one resource keeps its hue on every chart (w2/089). This is Render's
+ * hash over Render's palette. Render hashes over the palette from its fifth
+ * hue while a chart draws five series or fewer and over all of it past that;
+ * bex keeps the first rule on every chart, so a hue never depends on how many
+ * lines a chart draws.
+ */
+export function seriesHue(key: string): string {
+  return hashPick(key, SERIES_HUES);
+}
+
+// The fixed hues Render's metrics pages pass their charts (`getSeriesColor`,
+// read 2026-12-09, w2/096): its palette's first four hues (`BASE[0]` to
+// `BASE[3]`), and a database's read and write (`BLUE[3]`, `YELLOW[3]`).
+const BASE_HUES = hues("base", 4);
+/** A database's single-series charts: Render's `BASE[0]`. */
+export const LEAD_HUE = BASE_HUES[0];
+/** A datastore's read series: Render's `BLUE[3]`. */
+export const READ_HUE = "var(--series-read)";
+/** A datastore's write series: Render's `YELLOW[3]`. */
+export const WRITE_HUE = "var(--series-write)";
+
+/**
+ * Response Times' hue for a percentile, as Render's service page passes it:
+ * p99, p90, p75 and p50 take the palette's first four hues, so a percentile
+ * keeps its hue whichever percentiles are read. Undefined for any other.
+ */
+export function percentileHue(quantile: number): string | undefined {
+  const i = [0.99, 0.9, 0.75, 0.5].indexOf(quantile);
+  return i < 0 ? undefined : BASE_HUES[i];
+}
+
+// A status class's shades (Render's GRAY, GREEN, BLUE, YELLOW and RED), as
+// many as its hash can pick from each.
+const STATUS_CLASS_HUES: Record<string, string[]> = {
+  "1": hues("1xx", 5),
+  "2": hues("2xx", 5),
+  "3": hues("3xx", 4),
+  "4": hues("4xx", 3),
+  "5": hues("5xx", 5),
+};
+
+/**
+ * Total Requests' hue for a status code, as Render's service page passes it:
+ * its class's color (1xx gray, 2xx green, 3xx blue, 4xx yellow, 5xx red), the
+ * shade Render's hash of the code picks. Undefined for no code or no class.
+ */
+export function statusCodeHue(code: string | undefined): string | undefined {
+  const shades = STATUS_CLASS_HUES[code?.charAt(0) ?? ""];
+  return code && shades ? hashPick(code, shades) : undefined;
 }
 
 /** One frame per distinct sample time: every series' value observed then. */

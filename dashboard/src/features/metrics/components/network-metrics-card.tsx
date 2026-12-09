@@ -26,7 +26,11 @@ import {
   type LineSeriesInput,
 } from "@/features/metrics/components/svg-line-chart";
 import { MetricSection } from "@/features/metrics/components/metric-section";
-import { seriesColor } from "@/features/metrics/components/chart-layout";
+import {
+  percentileHue,
+  seriesHue,
+  statusCodeHue,
+} from "@/features/metrics/components/chart-layout";
 import {
   useMetrics,
   type UseMetricsOptions,
@@ -214,11 +218,18 @@ export function NetworkMetricsCard({
 
   const requestSeries = useMemo<BarSeriesInput[]>(
     () =>
-      requests.series.map((s, i) => ({
-        points: s.points,
-        color: seriesColor(i, 3), // this chart's base hue is chart-4
-        label: groupBy ? groupLabel(s.labels) : undefined,
-      })),
+      requests.series.map((s, i) => {
+        const label = groupBy ? groupLabel(s.labels) : undefined;
+        // Render colors a status code by its class, and any other bar by
+        // its hash of the group's value, or of its place when ungrouped.
+        return {
+          points: s.points,
+          color:
+            statusCodeHue(s.labels["STATUS_CODE"]) ??
+            seriesHue(label || `series-${i}`),
+          label,
+        };
+      }),
     [requests.series, groupBy],
   );
   // Window aggregate for the section title ("7,266 requests"). Points are
@@ -237,17 +248,20 @@ export function NetworkMetricsCard({
   );
   const latencySeries = useMemo<LineSeriesInput[]>(() => {
     // "All": one line per quantile, named by its `quantile` label (p50/p90/p99).
+    // A percentile takes Render's hue for it in either mode (w2/096).
+    const hue = (quantile: string | undefined) =>
+      percentileHue(Number(quantile)) ?? seriesHue(percentileLabel(quantile));
     if (isAllPercentiles) {
-      return latency.series.map((s, i) => ({
+      return latency.series.map((s) => ({
         points: s.points,
-        color: seriesColor(i),
+        color: hue(s.labels["quantile"]),
         label: percentileLabel(s.labels["quantile"]),
       }));
     }
     return [
-      { points: latency.series[0]?.points ?? [], color: "var(--chart-5)" },
+      { points: latency.series[0]?.points ?? [], color: hue(percentile) },
     ];
-  }, [latency.series, isAllPercentiles]);
+  }, [latency.series, isAllPercentiles, percentile]);
 
   return (
     <Card>

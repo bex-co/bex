@@ -5,6 +5,7 @@ import { NetworkMetricsCard } from "../network-metrics-card";
 import { useMetrics } from "@/features/metrics/hooks/use-metrics";
 import { useMonthToDateBandwidth } from "@/features/metrics/hooks/use-month-to-date-bandwidth";
 import { formatMegabytes } from "@/features/metrics/lib/format";
+import { percentileHue, seriesHue } from "../chart-layout";
 
 // Radix Select uses the Pointer Capture API jsdom doesn't implement — same
 // polyfill the log-filter-bar and create-wizard select tests carry.
@@ -300,6 +301,54 @@ describe("NetworkMetricsCard", () => {
     for (const label of ["p50", "p90", "p99"]) {
       expect(screen.getByText(label)).toBeVisible();
     }
+  });
+
+  // w2/096: Render's Response Times passes p99, p90, p75 and p50 the
+  // palette's first four hues, so a percentile's line keeps its hue whether it
+  // is read alone or with the others.
+  it("draws a percentile in one hue whichever percentiles are read", async () => {
+    const user = userEvent.setup();
+    mockUseMetrics.mockImplementation((_resource, metric, opts) => {
+      if (metric !== "http_latency") return emptyResult();
+      const quantiles =
+        opts && "quantiles" in opts && opts.quantiles
+          ? opts.quantiles
+          : [opts && "quantile" in opts ? opts.quantile : 0.9];
+      return {
+        ...emptyResult(),
+        series: quantiles.map((q) => ({
+          unit: "seconds",
+          labels: (opts && "quantiles" in opts
+            ? { quantile: String(q) }
+            : {}) as Record<string, string>,
+          points: [{ timestamp: "2026-07-06T09:00:00Z", value: Number(q) }],
+        })),
+      };
+    });
+    const strokes = () =>
+      [
+        ...screen
+          .getByRole("img", { name: /^Line chart/ })
+          .querySelectorAll("path[stroke]"),
+      ]
+        .map((path) => path.getAttribute("stroke"))
+        .filter((stroke) => stroke !== "none");
+
+    renderCard();
+    // Render's default, p90.
+    expect(strokes()).toEqual([percentileHue(0.9)]);
+    await user.click(screen.getByLabelText("Percentile"));
+    await user.click(screen.getByRole("option", { name: "p99" }));
+    const p99 = strokes();
+    expect(p99).toEqual(["var(--series-base-1)"]);
+
+    await user.click(screen.getByLabelText("Percentile"));
+    await user.click(screen.getByRole("option", { name: "All" }));
+    expect(strokes()).toEqual([
+      "var(--series-base-4)", // p50
+      "var(--series-base-2)", // p90
+      ...p99,
+    ]);
   });
 
   // w4/241: a five-minute custom range resolves to a 3s step; a 3s byte bucket
@@ -734,6 +783,47 @@ describe("NetworkMetricsCard", () => {
     );
     expect(screen.getByText("201")).toBeInTheDocument();
     expect(screen.getByText("503")).toBeInTheDocument();
+  });
+
+  // w2/096: Render's Total Requests colors a status code by its class.
+  it("draws a 2xx bar green and a 5xx bar red, and an ungrouped bar in its place's hue", async () => {
+    const user = userEvent.setup();
+    mockUseMetrics.mockImplementation((_resource, metric, opts) => {
+      if (metric !== "http_requests") return emptyResult();
+      const codes =
+        opts && "groupBy" in opts && opts.groupBy === "status"
+          ? ["200", "503", "404"]
+          : [undefined];
+      return {
+        ...emptyResult(),
+        series: codes.map((code) => ({
+          unit: "count",
+          labels: (code ? { STATUS_CODE: code } : {}) as Record<string, string>,
+          points: [{ timestamp: "2026-07-06T09:00:00Z", value: 2 }],
+        })),
+      };
+    });
+    const fills = () =>
+      [
+        ...screen
+          .getByRole("img", { name: /^Bar chart/ })
+          .querySelectorAll("path[fill]"),
+      ].map((path) => path.getAttribute("fill"));
+
+    renderCard();
+    expect(fills()).toEqual([seriesHue("series-0")]);
+
+    await user.click(screen.getByLabelText("Group by"));
+    await user.click(screen.getByRole("option", { name: "Status code" }));
+    const [ok, unavailable, notFound] = fills();
+    expect(ok).toMatch(/^var\(--series-2xx-\d\)$/);
+    expect(unavailable).toMatch(/^var\(--series-5xx-\d\)$/);
+    expect(notFound).toMatch(/^var\(--series-4xx-\d\)$/);
+    // The legend under the bars shows the same hues.
+    const legend = (code: string) =>
+      (screen.getByText(code).firstElementChild as HTMLElement).style
+        .backgroundColor;
+    expect(legend("503")).toBe(unavailable);
   });
 
   it("groups requests by host and legends each series with its host (w5/m140)", async () => {

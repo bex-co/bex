@@ -7,12 +7,13 @@ import {
   beforeEach,
   afterEach,
 } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n/init";
 import { PlainLink } from "@/test/mocks/router-link";
 import { a11yViolations } from "@/test/axe";
 import { DatastoreMetricsPanel } from "../datastore-metrics-panel";
+import { LEAD_HUE, READ_HUE, WRITE_HUE, seriesHue } from "../chart-layout";
 import { DatastoreMetricsSkeleton } from "@/common/components/route-skeletons";
 import { useDatastoreMetrics } from "@/features/metrics/hooks/use-datastore-metrics";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
@@ -129,6 +130,67 @@ function directionResult(
       })),
     ),
   };
+}
+
+/** Every instance's series of a metric, read and write too for a two-series graph. */
+function perInstance(
+  metric: string,
+  instances: string[],
+): ReturnType<typeof useDatastoreMetrics> {
+  if (metric.endsWith("_limit") || metric === "disk_capacity") {
+    return emptyResult();
+  }
+  const directions = [
+    "disk_activity",
+    "disk_operations",
+    "network_activity",
+  ].includes(metric)
+    ? ["read", "write"]
+    : [undefined];
+  return {
+    ...emptyResult(),
+    series: instances.flatMap((instance) =>
+      directions.map((direction) => ({
+        unit: "count",
+        labels: {
+          INSTANCE: instance,
+          ...(direction ? { direction } : {}),
+        } as Record<string, string>,
+        points: [4, 5].map((value, i) => ({
+          timestamp: new Date(1_751_800_000_000 + i * 60_000).toISOString(),
+          value,
+        })),
+      })),
+    ),
+  };
+}
+
+/** A chart's section, from its title down to its chart and legend. */
+function section(title: string): HTMLElement {
+  return screen.getByText(title, { selector: "div.text-sm" }).closest(".mb-2")!
+    .parentElement!;
+}
+
+/** The colored names under a section's chart, when it has a legend. */
+function legend(title: string): string[] {
+  return Array.from(section(title).querySelectorAll(".mt-1 > span")).map(
+    (el) => el.textContent ?? "",
+  );
+}
+
+/** The hue of each line a section's line chart draws. */
+function strokes(title: string): (string | null)[] {
+  return Array.from(section(title).querySelectorAll("svg path[stroke]"))
+    .map((path) => path.getAttribute("stroke"))
+    .filter((stroke) => stroke !== "none");
+}
+
+/** The hue of each bar segment of a section's first time bucket. */
+function firstBarFills(title: string): (string | null)[] {
+  const bucket = section(title).querySelector("svg g:has(> path[fill])")!;
+  return Array.from(bucket.querySelectorAll("path[fill]")).map((path) =>
+    path.getAttribute("fill"),
+  );
 }
 
 function headings(container: HTMLElement) {
@@ -528,8 +590,12 @@ describe("DatastoreMetricsPanel", () => {
       "replication_lag",
       expect.objectContaining({ skip: false }),
     );
-    expect(screen.getByText("pg-r-a-1")).toBeInTheDocument();
-    expect(screen.getByText("pg-r-b-1")).toBeInTheDocument();
+    // Named in the tooltip, as Render's line charts name a series (w2/096).
+    fireEvent.keyDown(within(section("Replication Lag")).getByRole("img"), {
+      key: "ArrowRight",
+    });
+    expect(screen.getByText("pg-r-a-1")).toBeVisible();
+    expect(screen.getByText("pg-r-b-1")).toBeVisible();
   });
 
   it("renders the unavailable state when Prometheus isn't wired for a live HA instance", () => {
@@ -715,28 +781,133 @@ describe("DatastoreMetricsPanel", () => {
   it("draws the two-series graphs as Read and Write, per instance once there are several", () => {
     let instances = ["pg-1"];
     mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
-      metric === "disk_activity"
-        ? directionResult("bytes", instances)
+      metric === "disk_operations"
+        ? directionResult("count", instances)
         : emptyResult(),
     );
     const { rerender } = render(
       <DatastoreMetricsPanel kind="database" resource="pg" />,
     );
-    // One instance: the legend names only the direction, read first.
-    const legend = () =>
-      Array.from(document.querySelectorAll(".mt-1 > span")).map(
-        (el) => el.textContent,
-      );
-    expect(legend()).toEqual(["Read", "Write"]);
+    // One instance: Disk Operations' legend names only the direction, read
+    // first.
+    expect(legend("Disk Operations")).toEqual(["Read", "Write"]);
 
     instances = ["pg-2", "pg-1"];
     rerender(<DatastoreMetricsPanel kind="database" resource="pg" />);
-    expect(legend()).toEqual([
+    expect(legend("Disk Operations")).toEqual([
       "pg-1 · Read",
       "pg-1 · Write",
       "pg-2 · Read",
       "pg-2 · Write",
     ]);
+  });
+
+  // w2/096: Render's database and Key Value pages draw their line charts
+  // (`Gr`) with no legend, naming each series in the tooltip, and their
+  // per-bucket counts as stacked bars (`ri`) with one.
+  it.each([
+    [
+      "database",
+      [
+        "Disk",
+        "Disk Activity",
+        "CPU",
+        "Memory",
+        "Active Connections",
+        "Network Activity",
+        "Replication Lag",
+      ],
+      ["Disk Operations", "Transaction Volume", "Lock-Delayed Queries"],
+    ],
+    [
+      "keyvalue",
+      ["Disk", "Disk Activity", "CPU", "Memory", "Active Connections"],
+      [],
+    ],
+    ["service", ["Disk", "Disk Activity"], ["Disk Operations"]],
+  ] as const)(
+    "draws a %s's line charts with no legend and its bar charts with one",
+    (kind, lines, bars) => {
+      mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
+        perInstance(metric, ["pg-1", "pg-2"]),
+      );
+      render(
+        <DatastoreMetricsPanel
+          kind={kind}
+          resource="pg"
+          highAvailabilityEnabled
+        />,
+      );
+
+      for (const title of lines) {
+        const chart = within(section(title)).getByRole("img");
+        expect(chart, title).toHaveAccessibleName(/^Line chart/);
+        expect(legend(title), title).toEqual([]);
+      }
+      for (const title of bars) {
+        const chart = within(section(title)).getByRole("img");
+        expect(chart, title).toHaveAccessibleName(/^Bar chart/);
+        expect(legend(title), title).not.toEqual([]);
+      }
+      // The tooltip names each line instead.
+      fireEvent.keyDown(within(section("Disk")).getByRole("img"), {
+        key: "ArrowRight",
+      });
+      expect(within(section("Disk")).getByText("pg-2")).toBeVisible();
+    },
+  );
+
+  it("gives a database's charts Render's hues: read and write, its single-series hue, and its hash of each key", () => {
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
+      perInstance(metric, ["pg-1", "pg-2"]),
+    );
+    render(
+      <DatastoreMetricsPanel
+        kind="database"
+        resource="pg"
+        highAvailabilityEnabled
+      />,
+    );
+
+    const readWrite = [READ_HUE, WRITE_HUE, READ_HUE, WRITE_HUE];
+    expect(strokes("Disk Activity")).toEqual(readWrite);
+    expect(strokes("Network Activity")).toEqual(readWrite);
+    expect(firstBarFills("Disk Operations")).toEqual(readWrite);
+    expect(strokes("Active Connections")).toEqual([LEAD_HUE, LEAD_HUE]);
+    expect(strokes("Replication Lag")).toEqual([LEAD_HUE, LEAD_HUE]);
+    expect(firstBarFills("Transaction Volume")).toEqual([LEAD_HUE, LEAD_HUE]);
+    // No fixed hue: Render keys CPU and Disk by place, Memory and
+    // Lock-Delayed Queries by the name it gives the series.
+    const byPlace = [seriesHue("series-0"), seriesHue("series-1")];
+    expect(strokes("CPU")).toEqual(byPlace);
+    expect(strokes("Disk")).toEqual(byPlace);
+    expect(strokes("Memory")).toEqual(Array(2).fill(seriesHue("Working set")));
+    expect(firstBarFills("Lock-Delayed Queries")).toEqual(
+      Array(2).fill(seriesHue("Queries delayed")),
+    );
+  });
+
+  it("gives a Key Value's charts the hues its keys hash to, as Render's page passes none", () => {
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
+      perInstance(metric, ["red-1", "red-2"]),
+    );
+    const byInstance = [seriesHue("red-1"), seriesHue("red-2")];
+    const { unmount } = render(
+      <DatastoreMetricsPanel kind="keyvalue" resource="red" />,
+    );
+    expect(strokes("Active Connections")).toEqual(byInstance);
+    const [read, write] = [
+      seriesHue("Read throughput"),
+      seriesHue("Write throughput"),
+    ];
+    expect(strokes("Disk Activity")).toEqual([read, write, read, write]);
+    expect(strokes("Memory")).toEqual(Array(2).fill(seriesHue("Working set")));
+    unmount();
+
+    // A service's Disk tab keys Disk Usage by instance.
+
+    render(<DatastoreMetricsPanel kind="service" resource="srv" />);
+    expect(strokes("Disk")).toEqual(byInstance);
   });
 
   it("says Lock-Delayed Queries needs the log store, not that the read failed", () => {
