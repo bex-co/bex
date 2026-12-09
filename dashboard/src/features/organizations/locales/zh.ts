@@ -528,12 +528,12 @@ const zhOrganizations: Record<string, TranslationEntry> = {
       "The Summary tab: the row counting members who would need to sign in again (Render's words, SSO included)",
   },
   "organizations.loginMethodImpactApiKeys": {
-    message: "API 密钥将被停用",
+    message: "API 密钥将被<critical>停用</critical>",
     description:
       "The Summary tab: the row counting API keys that would stop working (Render's)",
   },
   "organizations.loginMethodImpactSshKeys": {
-    message: "SSH 密钥将被停用",
+    message: "SSH 密钥将被<critical>停用</critical>",
     description:
       "The Summary tab: the row counting SSH keys that would stop working (bex's, beside Render's API keys row)",
   },
@@ -548,12 +548,13 @@ const zhOrganizations: Record<string, TranslationEntry> = {
       "The Members tab: the sentence over the table (Render's words, as Render writes them)",
   },
   "organizations.loginMethodImpactApiKeysIntro": {
-    message: "这些 API 密钥将被停用，直到其所有者通过 SSO 重新验证身份。",
+    message:
+      "这些 API 密钥将被<critical>停用</critical>，直到其所有者通过 SSO 重新验证身份。",
     description: "The API keys tab: the sentence over the table (Render's)",
   },
   "organizations.loginMethodImpactSshKeysIntro": {
     message:
-      "这些 SSH 密钥将被停用，直到其所有者使用要求的方式登录并重新添加它们。",
+      "这些 SSH 密钥将被<critical>停用</critical>，直到其所有者使用要求的方式登录并重新添加它们。",
     description: "The SSH keys tab: the sentence over the table (bex's)",
   },
   "organizations.loginMethodImpactColEmail": {
@@ -592,6 +593,11 @@ const zhOrganizations: Record<string, TranslationEntry> = {
     message: "你的组织中的成员将不再被要求以{label}作为登录方式。",
     description:
       "The allow-any dialog's description; {label} is the saved selection's name (Render's)",
+  },
+  "organizations.securityCloseModal": {
+    message: "关闭对话框",
+    description:
+      "Accessible label of the corner close button in organization Security dialogs",
   },
   "organizations.loginMethodSignInTitle": {
     message: "使用 {label} 登录",

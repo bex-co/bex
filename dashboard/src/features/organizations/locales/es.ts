@@ -544,12 +544,12 @@ const esOrganizations: Record<string, TranslationEntry> = {
       "The Summary tab: the row counting members who would need to sign in again (Render's words, SSO included)",
   },
   "organizations.loginMethodImpactApiKeys": {
-    message: "Las claves de API se desactivarán",
+    message: "Las claves de API <critical>se desactivarán</critical>",
     description:
       "The Summary tab: the row counting API keys that would stop working (Render's)",
   },
   "organizations.loginMethodImpactSshKeys": {
-    message: "Las claves SSH se desactivarán",
+    message: "Las claves SSH <critical>se desactivarán</critical>",
     description:
       "The Summary tab: the row counting SSH keys that would stop working (bex's, beside Render's API keys row)",
   },
@@ -567,12 +567,12 @@ const esOrganizations: Record<string, TranslationEntry> = {
   },
   "organizations.loginMethodImpactApiKeysIntro": {
     message:
-      "Estas claves de API estarán desactivadas hasta que su propietario vuelva a autenticarse con SSO.",
+      "Estas claves de API estarán <critical>desactivadas</critical> hasta que su propietario vuelva a autenticarse con SSO.",
     description: "The API keys tab: the sentence over the table (Render's)",
   },
   "organizations.loginMethodImpactSshKeysIntro": {
     message:
-      "Estas claves SSH estarán desactivadas hasta que su propietario inicie sesión con un método exigido y vuelva a añadirlas.",
+      "Estas claves SSH estarán <critical>desactivadas</critical> hasta que su propietario inicie sesión con un método exigido y vuelva a añadirlas.",
     description: "The SSH keys tab: the sentence over the table (bex's)",
   },
   "organizations.loginMethodImpactColEmail": {
@@ -612,6 +612,11 @@ const esOrganizations: Record<string, TranslationEntry> = {
       "Los miembros de tu organización ya no tendrán que iniciar sesión con {label}.",
     description:
       "The allow-any dialog's description; {label} is the saved selection's name (Render's)",
+  },
+  "organizations.securityCloseModal": {
+    message: "Cerrar diálogo",
+    description:
+      "Accessible label of the corner close button in organization Security dialogs",
   },
   "organizations.loginMethodSignInTitle": {
     message: "Iniciar sesión con {label}",

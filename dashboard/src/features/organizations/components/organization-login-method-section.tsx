@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Loader2, TriangleAlert } from "lucide-react";
+import { Trans } from "react-i18next";
 import { Badge } from "@/common/components/ui/badge";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { SudoCommandField } from "@/common/components/sudo-command-field";
@@ -39,6 +40,15 @@ import {
   SecuritySettingForm,
 } from "@/features/organizations/components/organization-settings-frame";
 import type { Organization } from "@/features/organizations/types";
+import { SortableTableHead } from "@/features/projects/components/sortable-table-head";
+import {
+  compareNullable,
+  compareText,
+  nextSortState,
+  parseTimestamp,
+  type SortDirection,
+  type SortState,
+} from "@/features/projects/lib/resource-sort";
 
 /**
  * Org Settings -> Security -> "Enforce Login Method" (w1/m792), Render's
@@ -91,6 +101,7 @@ export function OrganizationLoginMethodSection({
         description={t("organizations.loginMethodSignInBody", {
           label: google,
         })}
+        closeButtonLabel={t("organizations.securityCloseModal")}
       />
     </>
   );
@@ -144,6 +155,7 @@ function SudoConfirmDialog({
         </>
       }
       cancelLabel={t("common.close")}
+      closeButtonLabel={t("organizations.securityCloseModal")}
       confirmDisabled={submitting || !sudoCommandMatches(typed, phrase)}
       closeOnConfirm={false}
       onCancel={close}
@@ -249,6 +261,38 @@ function LoginMethodImpact({
   check: EnforcedLoginCheck;
 }) {
   const { t } = useTranslations();
+  const [memberDirection, setMemberDirection] =
+    useState<SortDirection>("ascending");
+  const [apiKeySort, setApiKeySort] = useState<SortState<ApiKeySortColumn>>({
+    key: "ownerEmail",
+    direction: "ascending",
+  });
+  const members = useMemo(
+    () =>
+      [...check.usersToReauth].sort((a, b) =>
+        compareNullable(a.email, b.email, memberDirection, compareText),
+      ),
+    [check.usersToReauth, memberDirection],
+  );
+  const apiKeys = useMemo(
+    () =>
+      [...check.disabledApiTokens].sort((a, b) =>
+        apiKeySort.key === "ownerEmail"
+          ? compareNullable(
+              a.ownerEmail,
+              b.ownerEmail,
+              apiKeySort.direction,
+              compareText,
+            )
+          : compareNullable(
+              parseTimestamp(a.lastUsed),
+              parseTimestamp(b.lastUsed),
+              apiKeySort.direction,
+              (left, right) => left - right,
+            ),
+      ),
+    [check.disabledApiTokens, apiKeySort],
+  );
   const label = t(SELECTION_LABEL_KEYS[selection]);
   // A key's owner reads with their avatar when they are listed too.
   const avatars = new Map(
@@ -307,12 +351,18 @@ function LoginMethodImpact({
             ) : null}
             {check.disabledApiTokens.length > 0 ? (
               <ImpactRow count={check.disabledApiTokens.length} critical>
-                {t("organizations.loginMethodImpactApiKeys")}
+                <Trans
+                  i18nKey="organizations.loginMethodImpactApiKeys"
+                  components={DISABLED_EMPHASIS}
+                />
               </ImpactRow>
             ) : null}
             {check.disabledSshKeys.length > 0 ? (
               <ImpactRow count={check.disabledSshKeys.length} critical>
-                {t("organizations.loginMethodImpactSshKeys")}
+                <Trans
+                  i18nKey="organizations.loginMethodImpactSshKeys"
+                  components={DISABLED_EMPHASIS}
+                />
               </ImpactRow>
             ) : null}
           </ul>
@@ -327,43 +377,64 @@ function LoginMethodImpact({
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>
-                  {t("organizations.loginMethodImpactColEmail")}
-                </TableHead>
+                <SortableTableHead
+                  label={t("organizations.loginMethodImpactColEmail")}
+                  sortDirection={memberDirection}
+                  onSort={() =>
+                    setMemberDirection((direction) =>
+                      direction === "ascending" ? "descending" : "ascending",
+                    )
+                  }
+                />
               </TableRow>
             </TableHeader>
             <TableBody>
-              {[...check.usersToReauth]
-                .sort((a, b) => a.email.localeCompare(b.email))
-                .map((user) => (
-                  <TableRow key={user.id}>
-                    <TableCell className={OWNER_CELL}>
-                      <LoginRequirementMember member={user} size="medium" />
-                    </TableCell>
-                  </TableRow>
-                ))}
+              {members.map((user) => (
+                <TableRow key={user.id}>
+                  <TableCell className={OWNER_CELL}>
+                    <LoginRequirementMember member={user} size="medium" />
+                  </TableCell>
+                </TableRow>
+              ))}
             </TableBody>
           </Table>
         </div>
       </TabsContent>
       <TabsContent value="api-keys" className="space-y-4">
         <p className="text-sm">
-          {t("organizations.loginMethodImpactApiKeysIntro")}
+          <Trans
+            i18nKey="organizations.loginMethodImpactApiKeysIntro"
+            components={DISABLED_EMPHASIS}
+          />
         </p>
         <div className="max-h-64 overflow-auto">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>
-                  {t("organizations.loginMethodImpactColApiKeyOwner")}
-                </TableHead>
-                <TableHead>
-                  {t("organizations.loginMethodImpactColLastUsed")}
-                </TableHead>
+                <SortableTableHead
+                  label={t("organizations.loginMethodImpactColApiKeyOwner")}
+                  sortDirection={
+                    apiKeySort.key === "ownerEmail"
+                      ? apiKeySort.direction
+                      : null
+                  }
+                  onSort={() =>
+                    setApiKeySort((sort) => nextSortState(sort, "ownerEmail"))
+                  }
+                />
+                <SortableTableHead
+                  label={t("organizations.loginMethodImpactColLastUsed")}
+                  sortDirection={
+                    apiKeySort.key === "lastUsed" ? apiKeySort.direction : null
+                  }
+                  onSort={() =>
+                    setApiKeySort((sort) => nextSortState(sort, "lastUsed"))
+                  }
+                />
               </TableRow>
             </TableHeader>
             <TableBody>
-              {check.disabledApiTokens.map((key) => (
+              {apiKeys.map((key) => (
                 <TableRow key={key.id}>
                   <KeyOwnerCell email={key.ownerEmail} avatars={avatars} />
                   <TableCell>
@@ -378,7 +449,10 @@ function LoginMethodImpact({
       </TabsContent>
       <TabsContent value="ssh-keys" className="space-y-4">
         <p className="text-sm">
-          {t("organizations.loginMethodImpactSshKeysIntro")}
+          <Trans
+            i18nKey="organizations.loginMethodImpactSshKeysIntro"
+            components={DISABLED_EMPHASIS}
+          />
         </p>
         <div className="max-h-64 overflow-auto">
           <Table>
@@ -410,6 +484,10 @@ function LoginMethodImpact({
 }
 
 const IMPACT_TAB = "h-8";
+const DISABLED_EMPHASIS = {
+  critical: <strong className="text-destructive font-semibold" />,
+};
+type ApiKeySortColumn = "ownerEmail" | "lastUsed";
 
 /** An owner's cell takes what the table's other column leaves and its email
  *  truncates, so "Last used" and the key's name stay in view at 390 px. */

@@ -92,11 +92,13 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  closeButtonLabel,
   onOpenAutoFocus,
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
+  closeButtonLabel?: string;
 }) {
   const { t } = useTranslations();
   // The control that opened the dialog: most callers control `open` and
@@ -145,7 +147,9 @@ function DialogContent({
             className="ring-offset-background dark:ring-offset-popover focus-visible:ring-ring focus-visible:ring-offset-2 data-[state=open]:bg-accent data-[state=open]:text-muted-foreground absolute top-4 right-4 rounded-xs opacity-70 transition-opacity after:absolute after:-inset-3.5 after:content-[''] hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-[3px] focus:outline-hidden disabled:pointer-events-none cursor-pointer [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
           >
             <XIcon />
-            <span className="sr-only">{t("common.close")}</span>
+            <span className="sr-only">
+              {closeButtonLabel ?? t("common.close")}
+            </span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>

@@ -541,12 +541,12 @@ const ptOrganizations: Record<string, TranslationEntry> = {
       "The Summary tab: the row counting members who would need to sign in again (Render's words, SSO included)",
   },
   "organizations.loginMethodImpactApiKeys": {
-    message: "As chaves de API serão desativadas",
+    message: "As chaves de API serão <critical>desativadas</critical>",
     description:
       "The Summary tab: the row counting API keys that would stop working (Render's)",
   },
   "organizations.loginMethodImpactSshKeys": {
-    message: "As chaves SSH serão desativadas",
+    message: "As chaves SSH serão <critical>desativadas</critical>",
     description:
       "The Summary tab: the row counting SSH keys that would stop working (bex's, beside Render's API keys row)",
   },
@@ -564,12 +564,12 @@ const ptOrganizations: Record<string, TranslationEntry> = {
   },
   "organizations.loginMethodImpactApiKeysIntro": {
     message:
-      "Essas chaves de API ficarão desativadas até que o dono se autentique novamente com SSO.",
+      "Essas chaves de API ficarão <critical>desativadas</critical> até que o dono se autentique novamente com SSO.",
     description: "The API keys tab: the sentence over the table (Render's)",
   },
   "organizations.loginMethodImpactSshKeysIntro": {
     message:
-      "Essas chaves SSH ficarão desativadas até que o dono entre com um método exigido e as adicione novamente.",
+      "Essas chaves SSH ficarão <critical>desativadas</critical> até que o dono entre com um método exigido e as adicione novamente.",
     description: "The SSH keys tab: the sentence over the table (bex's)",
   },
   "organizations.loginMethodImpactColEmail": {
@@ -609,6 +609,11 @@ const ptOrganizations: Record<string, TranslationEntry> = {
       "Os membros da sua organização não precisarão mais entrar com {label}.",
     description:
       "The allow-any dialog's description; {label} is the saved selection's name (Render's)",
+  },
+  "organizations.securityCloseModal": {
+    message: "Fechar caixa de diálogo",
+    description:
+      "Accessible label of the corner close button in organization Security dialogs",
   },
   "organizations.loginMethodSignInTitle": {
     message: "Entrar com {label}",

@@ -43,6 +43,7 @@ export function OrganizationTwoFactorSection({
         // loading state, and Close usable.
         confirmLabel={t("organizations.twoFactorEnforceTitle")}
         cancelLabel={t("common.close")}
+        closeButtonLabel={t("organizations.securityCloseModal")}
         destructive={false}
         closeOnConfirm={false}
         onCancel={section.cancel}
@@ -56,6 +57,7 @@ export function OrganizationTwoFactorSection({
         }}
         title={t("organizations.twoFactorNeededTitle")}
         description={t("organizations.twoFactorNeededBody")}
+        closeButtonLabel={t("organizations.securityCloseModal")}
       />
     </>
   );

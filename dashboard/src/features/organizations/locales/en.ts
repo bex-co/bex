@@ -541,12 +541,12 @@ const enOrganizations: Record<string, TranslationEntry> = {
       "The Summary tab: the row counting members who would need to sign in again (Render's words, SSO included)",
   },
   "organizations.loginMethodImpactApiKeys": {
-    message: "API keys will be disabled",
+    message: "API keys will be <critical>disabled</critical>",
     description:
       "The Summary tab: the row counting API keys that would stop working (Render's)",
   },
   "organizations.loginMethodImpactSshKeys": {
-    message: "SSH keys will be disabled",
+    message: "SSH keys will be <critical>disabled</critical>",
     description:
       "The Summary tab: the row counting SSH keys that would stop working (bex's, beside Render's API keys row)",
   },
@@ -564,12 +564,12 @@ const enOrganizations: Record<string, TranslationEntry> = {
   },
   "organizations.loginMethodImpactApiKeysIntro": {
     message:
-      "These API keys will be disabled until the owner re-authenticates using SSO.",
+      "These API keys will be <critical>disabled</critical> until the owner re-authenticates using SSO.",
     description: "The API keys tab: the sentence over the table (Render's)",
   },
   "organizations.loginMethodImpactSshKeysIntro": {
     message:
-      "These SSH keys will be disabled until their owner signs in with a required method and adds them again.",
+      "These SSH keys will be <critical>disabled</critical> until their owner signs in with a required method and adds them again.",
     description: "The SSH keys tab: the sentence over the table (bex's)",
   },
   "organizations.loginMethodImpactColEmail": {
@@ -609,6 +609,11 @@ const enOrganizations: Record<string, TranslationEntry> = {
       "Members in your organization will no longer be required to sign in with {label}.",
     description:
       "The allow-any dialog's description; {label} is the saved selection's name (Render's)",
+  },
+  "organizations.securityCloseModal": {
+    message: "Close modal",
+    description:
+      "Accessible label of the corner close button in organization Security dialogs",
   },
   "organizations.loginMethodSignInTitle": {
     message: "Sign in with {label}",

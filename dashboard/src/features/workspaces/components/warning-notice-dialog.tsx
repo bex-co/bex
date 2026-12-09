@@ -12,15 +12,15 @@ import {
 /**
  * Render's small warning dialog in its Workspace Settings Security section: a
  * critical warning icon, then a heading and a sentence, centred and balanced,
- * over a footer of buttons, and no corner close: the footer has Close. The
- * reminder limit (w1/m647) and the precondition before turning a login
- * requirement on (w1/m755) are both drawn with it.
+ * over a footer of buttons. The reminder limit (w1/m647) and the
+ * precondition before turning a login requirement on (w1/m755) both use it.
  */
 export function WarningNoticeDialog({
   open,
   onOpenChange,
   title,
   description,
+  closeButtonLabel,
   children,
   footer,
 }: {
@@ -28,13 +28,18 @@ export function WarningNoticeDialog({
   onOpenChange: (next: boolean) => void;
   title: string;
   description: string;
+  closeButtonLabel?: string;
   /** Anything between the sentence and the footer, such as a failure line. */
   children?: ReactNode;
   footer: ReactNode;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-sm" showCloseButton={false}>
+      <DialogContent
+        className="sm:max-w-sm"
+        showCloseButton={closeButtonLabel !== undefined}
+        closeButtonLabel={closeButtonLabel}
+      >
         <DialogHeader className="items-center text-center text-balance sm:text-center">
           <TriangleAlert
             aria-hidden="true"

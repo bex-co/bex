@@ -541,12 +541,12 @@ const deOrganizations: Record<string, TranslationEntry> = {
       "The Summary tab: the row counting members who would need to sign in again (Render's words, SSO included)",
   },
   "organizations.loginMethodImpactApiKeys": {
-    message: "API-Schlüssel werden deaktiviert",
+    message: "API-Schlüssel werden <critical>deaktiviert</critical>",
     description:
       "The Summary tab: the row counting API keys that would stop working (Render's)",
   },
   "organizations.loginMethodImpactSshKeys": {
-    message: "SSH-Schlüssel werden deaktiviert",
+    message: "SSH-Schlüssel werden <critical>deaktiviert</critical>",
     description:
       "The Summary tab: the row counting SSH keys that would stop working (bex's, beside Render's API keys row)",
   },
@@ -564,12 +564,12 @@ const deOrganizations: Record<string, TranslationEntry> = {
   },
   "organizations.loginMethodImpactApiKeysIntro": {
     message:
-      "Diese API-Schlüssel bleiben deaktiviert, bis ihr Besitzer sich erneut per SSO authentifiziert.",
+      "Diese API-Schlüssel bleiben <critical>deaktiviert</critical>, bis ihr Besitzer sich erneut per SSO authentifiziert.",
     description: "The API keys tab: the sentence over the table (Render's)",
   },
   "organizations.loginMethodImpactSshKeysIntro": {
     message:
-      "Diese SSH-Schlüssel bleiben deaktiviert, bis ihr Besitzer sich mit einer erforderlichen Methode anmeldet und sie erneut hinzufügt.",
+      "Diese SSH-Schlüssel bleiben <critical>deaktiviert</critical>, bis ihr Besitzer sich mit einer erforderlichen Methode anmeldet und sie erneut hinzufügt.",
     description: "The SSH keys tab: the sentence over the table (bex's)",
   },
   "organizations.loginMethodImpactColEmail": {
@@ -609,6 +609,11 @@ const deOrganizations: Record<string, TranslationEntry> = {
       "Mitglieder deiner Organisation müssen sich nicht mehr mit {label} anmelden.",
     description:
       "The allow-any dialog's description; {label} is the saved selection's name (Render's)",
+  },
+  "organizations.securityCloseModal": {
+    message: "Dialog schließen",
+    description:
+      "Accessible label of the corner close button in organization Security dialogs",
   },
   "organizations.loginMethodSignInTitle": {
     message: "Mit {label} anmelden",

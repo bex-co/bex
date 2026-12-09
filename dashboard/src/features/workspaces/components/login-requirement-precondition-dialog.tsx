@@ -22,6 +22,7 @@ export function LoginRequirementPreconditionDialog({
   onOpenChange,
   title,
   description,
+  closeButtonLabel,
 }: {
   requirement: WorkspaceLoginRequirement;
   open: boolean;
@@ -30,6 +31,7 @@ export function LoginRequirementPreconditionDialog({
    *  workspace's. */
   title?: string;
   description?: string;
+  closeButtonLabel?: string;
 }) {
   const { t } = useTranslations();
   const setting = LOGIN_REQUIREMENT_SETTINGS[requirement];
@@ -40,6 +42,7 @@ export function LoginRequirementPreconditionDialog({
       onOpenChange={onOpenChange}
       title={title ?? t(setting.preconditionTitleKey)}
       description={description ?? t(setting.preconditionBodyKey)}
+      closeButtonLabel={closeButtonLabel}
       footer={
         <>
           <Button

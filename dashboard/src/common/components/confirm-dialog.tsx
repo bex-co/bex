@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { X } from "lucide-react";
 
 import {
   AlertDialog,
@@ -62,6 +63,8 @@ export interface ConfirmDialogProps {
   confirmLabel: ReactNode;
   /** Cancel label; defaults to the shared `common.cancel`. */
   cancelLabel?: string;
+  /** Accessible label for an optional corner dismissal button. */
+  closeButtonLabel?: string;
   onConfirm: () => void;
   /**
    * Runs when the user dismisses via Cancel. Some sites need it — a navigation
@@ -124,6 +127,7 @@ export function ConfirmDialog({
   description,
   confirmLabel,
   cancelLabel,
+  closeButtonLabel,
   onConfirm,
   onCancel,
   destructive = true,
@@ -182,8 +186,24 @@ export function ConfirmDialog({
       className={contentClassName}
       onCloseAutoFocus={handleCloseAutoFocus}
     >
+      {closeButtonLabel && (
+        <AlertDialogCancel
+          aria-label={closeButtonLabel}
+          variant="ghost"
+          size="icon"
+          className="absolute end-2 top-2 size-11 text-muted-foreground"
+          disabled={pending}
+          onClick={onCancel}
+        >
+          <X aria-hidden="true" />
+        </AlertDialogCancel>
+      )}
       <AlertDialogHeader>
-        <AlertDialogTitle>{title}</AlertDialogTitle>
+        <AlertDialogTitle
+          className={closeButtonLabel ? "pe-8 max-sm:ps-8" : undefined}
+        >
+          {title}
+        </AlertDialogTitle>
         <AlertDialogDescription>{description}</AlertDialogDescription>
       </AlertDialogHeader>
       {children}

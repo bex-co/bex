@@ -540,12 +540,12 @@ const jaOrganizations: Record<string, TranslationEntry> = {
       "The Summary tab: the row counting members who would need to sign in again (Render's words, SSO included)",
   },
   "organizations.loginMethodImpactApiKeys": {
-    message: "API キーが無効になります",
+    message: "API キーが<critical>無効</critical>になります",
     description:
       "The Summary tab: the row counting API keys that would stop working (Render's)",
   },
   "organizations.loginMethodImpactSshKeys": {
-    message: "SSH キーが無効になります",
+    message: "SSH キーが<critical>無効</critical>になります",
     description:
       "The Summary tab: the row counting SSH keys that would stop working (bex's, beside Render's API keys row)",
   },
@@ -563,12 +563,12 @@ const jaOrganizations: Record<string, TranslationEntry> = {
   },
   "organizations.loginMethodImpactApiKeysIntro": {
     message:
-      "これらの API キーは、所有者が SSO で再認証するまで無効になります。",
+      "これらの API キーは、所有者が SSO で再認証するまで<critical>無効</critical>になります。",
     description: "The API keys tab: the sentence over the table (Render's)",
   },
   "organizations.loginMethodImpactSshKeysIntro": {
     message:
-      "これらの SSH キーは、所有者が必須の方法でログインして再度追加するまで無効になります。",
+      "これらの SSH キーは、所有者が必須の方法でログインして再度追加するまで<critical>無効</critical>になります。",
     description: "The SSH keys tab: the sentence over the table (bex's)",
   },
   "organizations.loginMethodImpactColEmail": {
@@ -608,6 +608,11 @@ const jaOrganizations: Record<string, TranslationEntry> = {
       "組織のメンバーは、ログイン方法として{label}を使用する必要がなくなります。",
     description:
       "The allow-any dialog's description; {label} is the saved selection's name (Render's)",
+  },
+  "organizations.securityCloseModal": {
+    message: "ダイアログを閉じる",
+    description:
+      "Accessible label of the corner close button in organization Security dialogs",
   },
   "organizations.loginMethodSignInTitle": {
     message: "{label} でログイン",

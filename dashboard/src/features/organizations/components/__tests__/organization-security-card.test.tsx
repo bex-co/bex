@@ -184,7 +184,10 @@ describe("OrganizationSecurityCard: Enforce Login Method (w1/m792)", () => {
       within(dialog).getByRole("button", { name: "Sign in with Google" }),
     );
     expect(startGoogleSignIn).toHaveBeenCalled();
-    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(within(dialog).getByRole("button", { name: "Close" })).toBeEnabled();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Close modal" }),
+    );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(checkbox("Sign in with Google")).not.toBeChecked();
     expect(sentVariables(sent, "UpdateOrgAllowedLoginMethods")).toEqual([]);
@@ -237,7 +240,7 @@ describe("OrganizationSecurityCard: Enforce Login Method (w1/m792)", () => {
     expect(checkbox("Sign in with Google")).toBeDisabled();
   });
 
-  it("lists who requiring email and password would affect, through Render's tabs", async () => {
+  it("shows disabled keys and sorts the members and API keys affected by requiring email and password", async () => {
     const { user, sent } = await renderCard(
       "OWNER",
       {},
@@ -253,6 +256,13 @@ describe("OrganizationSecurityCard: Enforce Login Method (w1/m792)", () => {
                 role: "MEMBER",
                 avatarDownload: null,
               },
+              {
+                __typename: "EnforcedLoginCheckUser",
+                id: "usr-alice",
+                email: "alice@example.com",
+                role: "MEMBER",
+                avatarDownload: null,
+              },
             ],
             disabledApiTokens: [
               {
@@ -261,6 +271,20 @@ describe("OrganizationSecurityCard: Enforce Login Method (w1/m792)", () => {
                 ownerEmail: "carol@example.com",
                 lastUsed: null,
                 name: "carol-ci",
+              },
+              {
+                __typename: "EnforcedLoginCheckAPIToken",
+                id: "rnd_alice",
+                ownerEmail: "alice@example.com",
+                lastUsed: "2026-12-03T12:00:00Z",
+                name: "alice-ci",
+              },
+              {
+                __typename: "EnforcedLoginCheckAPIToken",
+                id: "rnd_bob",
+                ownerEmail: "bob@example.com",
+                lastUsed: "2026-12-01T12:00:00Z",
+                name: "bob-ci",
               },
             ],
           },
@@ -273,7 +297,9 @@ describe("OrganizationSecurityCard: Enforce Login Method (w1/m792)", () => {
     const dialog = await screen.findByRole("alertdialog", {
       name: "Require email and password",
     });
-    await within(dialog).findByRole("tab", { name: "Members (1)" });
+    const modal = within(dialog);
+    const members = await modal.findByRole("tab", { name: "Members (2)" });
+    const apiKeys = modal.getByRole("tab", { name: "API keys (3)" });
     expect(dialog).toHaveTextContent(
       "Requiring email and password will cause some members to lose access to your organization. Their API keys will also be disabled, causing disruption to services that rely on them.",
     );
@@ -281,18 +307,57 @@ describe("OrganizationSecurityCard: Enforce Login Method (w1/m792)", () => {
       within(dialog)
         .getAllByRole("tab")
         .map((tab) => tab.textContent),
-    ).toEqual(["Summary", "Members (1)", "API keys (1)"]);
+    ).toEqual(["Summary", "Members (2)", "API keys (3)"]);
     expect(dialog).toHaveTextContent("Impact of enforcing email and password");
     expect(dialog).toHaveTextContent(
       "API calls using these API keys will fail while they are disabled.",
     );
-    await user.click(within(dialog).getByRole("tab", { name: "Members (1)" }));
-    expect(within(dialog).getByText("carol@example.com")).toBeInTheDocument();
+    expect(modal.getByText("disabled", { selector: "strong" })).toHaveClass(
+      "font-semibold",
+      "text-destructive",
+    );
+    const listedEmails = () =>
+      within(modal.getByRole("table"))
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => within(row).getByText(/@example\.com$/).textContent);
+
+    await user.click(members);
+    expect(listedEmails()).toEqual(["alice@example.com", "carol@example.com"]);
+    await user.click(modal.getByRole("button", { name: "Email" }));
+    expect(modal.getByRole("columnheader", { name: "Email" })).toHaveAttribute(
+      "aria-sort",
+      "descending",
+    );
+    expect(listedEmails()).toEqual(["carol@example.com", "alice@example.com"]);
+
+    await user.click(apiKeys);
+    expect(modal.getByText("disabled", { selector: "strong" })).toHaveClass(
+      "font-semibold",
+      "text-destructive",
+    );
+    await user.click(modal.getByRole("button", { name: "API key owner" }));
+    expect(listedEmails()).toEqual([
+      "carol@example.com",
+      "bob@example.com",
+      "alice@example.com",
+    ]);
+    await user.click(modal.getByRole("button", { name: "Last used" }));
+    expect(listedEmails()).toEqual([
+      "bob@example.com",
+      "alice@example.com",
+      "carol@example.com",
+    ]);
+    await user.click(modal.getByRole("button", { name: "Last used" }));
+    expect(listedEmails()).toEqual([
+      "alice@example.com",
+      "bob@example.com",
+      "carol@example.com",
+    ]);
     expect(sentVariables(sent, "EnforcedLoginCheck")).toEqual([
       { organizationId: "org-1", loginTypes: ["PASSWORD"] },
     ]);
-    // Close puts the saved selection back.
-    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await user.click(modal.getByRole("button", { name: "Close modal" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(checkbox("Email and password")).not.toBeChecked();
   });
@@ -313,6 +378,9 @@ describe("OrganizationSecurityCard: Enforce Login Method (w1/m792)", () => {
     const dialog = await screen.findByRole("alertdialog", {
       name: "Allow any login method",
     });
+    expect(
+      within(dialog).getByRole("button", { name: "Close modal" }),
+    ).toBeEnabled();
     expect(dialog).toHaveTextContent(
       "Members in your organization will no longer be required to sign in with email and password.",
     );
@@ -482,6 +550,9 @@ describe("OrganizationSecurityCard: Enforce Two-Factor Authentication (w1/m792)"
     const dialog = await screen.findByRole("alertdialog", {
       name: "Enforce two-factor authentication",
     });
+    expect(
+      within(dialog).getByRole("button", { name: "Close modal" }),
+    ).toBeEnabled();
     expect(dialog).toHaveTextContent(
       "Members will lose access to your organization and its resources until they enable two-factor authentication.",
     );
@@ -510,6 +581,9 @@ describe("OrganizationSecurityCard: Enforce Two-Factor Authentication (w1/m792)"
     const dialog = await screen.findByRole("dialog", {
       name: "You do not have two-factor authentication enabled",
     });
+    expect(
+      within(dialog).getByRole("button", { name: "Close modal" }),
+    ).toBeEnabled();
     expect(
       within(dialog).getByRole("link", { name: "Go to settings" }),
     ).toHaveAttribute("href", "/settings#security");

@@ -535,12 +535,12 @@ const koOrganizations: Record<string, TranslationEntry> = {
       "The Summary tab: the row counting members who would need to sign in again (Render's words, SSO included)",
   },
   "organizations.loginMethodImpactApiKeys": {
-    message: "API 키가 비활성화됩니다",
+    message: "API 키가 <critical>비활성화됩니다</critical>",
     description:
       "The Summary tab: the row counting API keys that would stop working (Render's)",
   },
   "organizations.loginMethodImpactSshKeys": {
-    message: "SSH 키가 비활성화됩니다",
+    message: "SSH 키가 <critical>비활성화됩니다</critical>",
     description:
       "The Summary tab: the row counting SSH keys that would stop working (bex's, beside Render's API keys row)",
   },
@@ -556,12 +556,13 @@ const koOrganizations: Record<string, TranslationEntry> = {
       "The Members tab: the sentence over the table (Render's words, as Render writes them)",
   },
   "organizations.loginMethodImpactApiKeysIntro": {
-    message: "이 API 키는 소유자가 SSO로 다시 인증할 때까지 비활성화됩니다.",
+    message:
+      "이 API 키는 소유자가 SSO로 다시 인증할 때까지 <critical>비활성화됩니다</critical>.",
     description: "The API keys tab: the sentence over the table (Render's)",
   },
   "organizations.loginMethodImpactSshKeysIntro": {
     message:
-      "이 SSH 키는 소유자가 필수 방법으로 로그인한 후 다시 추가할 때까지 비활성화됩니다.",
+      "이 SSH 키는 소유자가 필수 방법으로 로그인한 후 다시 추가할 때까지 <critical>비활성화됩니다</critical>.",
     description: "The SSH keys tab: the sentence over the table (bex's)",
   },
   "organizations.loginMethodImpactColEmail": {
@@ -600,6 +601,11 @@ const koOrganizations: Record<string, TranslationEntry> = {
     message: "조직의 멤버는 더 이상 {label} 로그인을 사용하지 않아도 됩니다.",
     description:
       "The allow-any dialog's description; {label} is the saved selection's name (Render's)",
+  },
+  "organizations.securityCloseModal": {
+    message: "대화 상자 닫기",
+    description:
+      "Accessible label of the corner close button in organization Security dialogs",
   },
   "organizations.loginMethodSignInTitle": {
     message: "{label}로 로그인",

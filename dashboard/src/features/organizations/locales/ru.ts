@@ -542,12 +542,12 @@ const ruOrganizations: Record<string, TranslationEntry> = {
       "The Summary tab: the row counting members who would need to sign in again (Render's words, SSO included)",
   },
   "organizations.loginMethodImpactApiKeys": {
-    message: "API-ключи будут отключены",
+    message: "API-ключи будут <critical>отключены</critical>",
     description:
       "The Summary tab: the row counting API keys that would stop working (Render's)",
   },
   "organizations.loginMethodImpactSshKeys": {
-    message: "SSH-ключи будут отключены",
+    message: "SSH-ключи будут <critical>отключены</critical>",
     description:
       "The Summary tab: the row counting SSH keys that would stop working (bex's, beside Render's API keys row)",
   },
@@ -565,12 +565,12 @@ const ruOrganizations: Record<string, TranslationEntry> = {
   },
   "organizations.loginMethodImpactApiKeysIntro": {
     message:
-      "Эти API-ключи будут отключены, пока владелец не пройдёт повторную аутентификацию через SSO.",
+      "Эти API-ключи будут <critical>отключены</critical>, пока владелец не пройдёт повторную аутентификацию через SSO.",
     description: "The API keys tab: the sentence over the table (Render's)",
   },
   "organizations.loginMethodImpactSshKeysIntro": {
     message:
-      "Эти SSH-ключи будут отключены, пока их владелец не войдёт обязательным способом и не добавит их снова.",
+      "Эти SSH-ключи будут <critical>отключены</critical>, пока их владелец не войдёт обязательным способом и не добавит их снова.",
     description: "The SSH keys tab: the sentence over the table (bex's)",
   },
   "organizations.loginMethodImpactColEmail": {
@@ -610,6 +610,11 @@ const ruOrganizations: Record<string, TranslationEntry> = {
       "Участникам вашей организации больше не нужно будет использовать для входа «{label}».",
     description:
       "The allow-any dialog's description; {label} is the saved selection's name (Render's)",
+  },
+  "organizations.securityCloseModal": {
+    message: "Закрыть диалог",
+    description:
+      "Accessible label of the corner close button in organization Security dialogs",
   },
   "organizations.loginMethodSignInTitle": {
     message: "Войти через {label}",
