@@ -54,7 +54,8 @@ const rendersBuildSuccessful = "\x1b[32;1m==>\x1b[0;22m \x1b[1mBuild successful 
 // A script's printf of shellLine writes Render's bytes, the variables and
 // commands in its text expanded as the echo before it did.
 func TestShellLinePrintsRendersBytes(t *testing.T) {
-	script := cacheSizeFunc + `bex_t0=$(( $(date +%s) - 7 ))
+	script := cacheSizeFunc + `date() { printf '%s\n' 107; }
+bex_t0=100
 bex_bytes=160000000
 ` + shellLine(renderlog.BuildShell, `Downloaded $(bex_size "$bex_bytes") in $(( $(date +%s) - bex_t0 ))s. Extraction took 0s.`)
 	out, err := exec.Command("sh", "-c", script).Output()
