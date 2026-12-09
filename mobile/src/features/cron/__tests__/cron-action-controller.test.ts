@@ -283,6 +283,34 @@ describe("CronActionController", () => {
     expect(arbitrary.outcome).toBe("unknown");
   });
 
+  // w2/m879: bex-api answers a coded error's HTTP status under `code` and the
+  // code under `errorCode`; each refusal keeps the outcome its code decides.
+  it("reads errorCode beside a status as the string code", async () => {
+    const refusals: Array<[string, number, "rejected" | "unknown", boolean]> = [
+      ["CRON_SUSPENDED", 409, "rejected", true],
+      ["CRON_RUN_NOT_FOUND", 404, "rejected", true],
+      ["CRON_RUN_TERMINAL", 409, "rejected", true],
+      ["BILLING_ENFORCED", 409, "rejected", true],
+      ["FORBIDDEN", 403, "rejected", false],
+      ["PAYMENT_REQUIRED", 402, "rejected", false],
+      ["BAD_REQUEST", 400, "unknown", true],
+      ["INTERNAL", 500, "unknown", true],
+    ];
+    for (const [code, status, outcome, refreshRequired] of refusals) {
+      for (const extensions of [{ code }, { code: status, errorCode: code }]) {
+        const transport = new FakeTransport();
+        transport.runError = { graphQLErrors: [{ extensions }] };
+        const result = await new CronActionController(transport).execute(
+          runRequest(`confirm-${code}-${String(extensions.code)}`),
+        );
+        expect(result.outcome).toBe(outcome);
+        if (result.outcome !== "accepted") {
+          expect(result.refreshRequired).toBe(refreshRequired);
+        }
+      }
+    }
+  });
+
   it("keeps payment required deterministic but separate from cron conflicts", async () => {
     const transport = new FakeTransport();
     transport.runError = { extensions: { code: "PAYMENT_REQUIRED" } };

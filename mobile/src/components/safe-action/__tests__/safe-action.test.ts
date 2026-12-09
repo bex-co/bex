@@ -139,6 +139,38 @@ describe("safe actions", () => {
     );
   });
 
+  // w2/m879: bex-api answers a coded error's HTTP status under `code` and the
+  // code under `errorCode`; each refusal keeps its string code's outcome.
+  it("classifies a status beside errorCode as the string code", () => {
+    const refusals: Array<
+      [string, number, ReturnType<typeof classifySafeActionFailure>]
+    > = [
+      ["FORBIDDEN", 403, "authorization-denied"],
+      ["CONFLICT", 409, "conflict"],
+      ["QUERY_TIMEOUT", 503, "timeout-unknown"],
+      ["AUDIT_STORE_UNAVAILABLE", 503, "audit-unavailable"],
+      ["BILLING_ENFORCED", 409, "failed"],
+      ["NOT_FOUND", 404, "failed"],
+    ];
+    for (const [code, status, outcome] of refusals) {
+      expect(
+        classifySafeActionFailure({
+          graphQLErrors: [{ message: "refused", extensions: { code } }],
+        }),
+      ).toBe(outcome);
+      expect(
+        classifySafeActionFailure({
+          errors: [
+            {
+              message: "refused",
+              extensions: { code: status, errorCode: code },
+            },
+          ],
+        }),
+      ).toBe(outcome);
+    }
+  });
+
   it("cancels in-flight work without presenting a failure or success", async () => {
     const executor = new SafeActionExecutor();
     const intent = confirmSafeAction(

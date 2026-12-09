@@ -387,7 +387,11 @@ function errorFacts(error: unknown): CronErrorFacts {
     if (!value || typeof value !== "object" || seen.has(value)) return;
     seen.add(value);
     const record = value as Record<string, unknown>;
-    for (const candidate of [record.statusCode, record.status, record.code]) {
+    // A GraphQL error's numeric `code` beside its `errorCode` is the status
+    // that code already decides (w2/m879), so the code is read instead.
+    const code =
+      typeof record.errorCode === "string" ? record.errorCode : record.code;
+    for (const candidate of [record.statusCode, record.status, code]) {
       if (typeof candidate === "number") statuses.add(candidate);
       if (typeof candidate === "string") {
         if (/^\d{3}$/.test(candidate)) statuses.add(Number(candidate));

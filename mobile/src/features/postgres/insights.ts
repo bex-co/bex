@@ -1,3 +1,5 @@
+import { errorCodeOf } from "../../common/apollo/error-code";
+
 export const POSTGRES_INSIGHT_STALE_AFTER_MS = 65_000;
 
 export type PostgresInsightFailure = "source-unavailable" | "transport-error";
@@ -45,9 +47,8 @@ export function postgresInsightFailure(
     if (typeof record.message === "string") {
       messages.add(record.message.trim().toLowerCase());
     }
-    if (typeof record.code === "string") {
-      codes.add(record.code.trim().toUpperCase());
-    }
+    const code = errorCodeOf(record);
+    if (code !== null) codes.add(code.trim().toUpperCase());
     for (const nested of [
       record.cause,
       record.networkError,

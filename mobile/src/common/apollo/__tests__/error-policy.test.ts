@@ -18,7 +18,32 @@ describe("Apollo error policy", () => {
         }),
       ),
     ).toBe(true);
+    // w2/m879: the HTTP status under `code`, the code under `errorCode`.
+    expect(
+      isUnauthorized(
+        new CombinedGraphQLErrors({
+          errors: [
+            {
+              message: "no",
+              extensions: { code: 401, errorCode: "UNAUTHENTICATED" },
+            },
+          ],
+        }),
+      ),
+    ).toBe(true);
     expect(isUnauthorized(serverError(403))).toBe(false);
+    expect(
+      isUnauthorized(
+        new CombinedGraphQLErrors({
+          errors: [
+            {
+              message: "no",
+              extensions: { code: 403, errorCode: "FORBIDDEN" },
+            },
+          ],
+        }),
+      ),
+    ).toBe(false);
   });
 
   it("retries only bounded transient HTTP/network classes", () => {

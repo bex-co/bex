@@ -85,6 +85,17 @@ describe("Postgres mobile insights", () => {
         graphQLErrors: [{ extensions: { code: "METRICS_UNAVAILABLE" } }],
       }),
     ).toBe("source-unavailable");
+    // w2/m879: the HTTP status under `code`, the code under `errorCode`.
+    expect(
+      postgresInsightFailure({
+        errors: [
+          {
+            message: "unavailable",
+            extensions: { code: 503, errorCode: "METRICS_UNAVAILABLE" },
+          },
+        ],
+      }),
+    ).toBe("source-unavailable");
     expect(postgresInsightFailure(new Error("Network request failed"))).toBe(
       "transport-error",
     );

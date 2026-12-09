@@ -1,13 +1,13 @@
 # w2 · m879 — GraphQL errors' `extensions.code` is Render's HTTP status
 
-**Worker:** worker2 **Goal:** A client built against Render's dashboard API tells bex's forbidden, not found, rate-limited and unavailable GraphQL errors apart by `extensions.code`, as it does Render's, while bex's dashboard and mobile app show every refusal as they do today. **Status:** todo (t001 done)
+**Worker:** worker2 **Goal:** A client built against Render's dashboard API tells bex's forbidden, not found, rate-limited and unavailable GraphQL errors apart by `extensions.code`, as it does Render's, while bex's dashboard and mobile app show every refusal as they do today. **Status:** todo (t001, t002 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | [`t001`](done/t001.md) | The dashboard reads a GraphQL error's code from `errorCode` — **DONE** | 1h | — |
-| [`t002`](t002.md) | The mobile app reads a GraphQL error's code from `errorCode` | 45m | — |
+| [`t002`](done/t002.md) | The mobile app reads a GraphQL error's code from `errorCode` — **DONE** | 45m | — |
 | [`t003`](t003.md) | A released mobile build reads `errorCode` | 15m | `t002` |
 | [`t004`](t004.md) | bex-api answers `extensions.code` as the error's HTTP status | 2h | `t001`, `t003` |
 | [`t005`](t005.md) | Render parity | 45m | `t004` |

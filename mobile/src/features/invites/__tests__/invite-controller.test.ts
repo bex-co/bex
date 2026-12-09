@@ -297,4 +297,42 @@ describe("invite error classifier", () => {
     );
     expect(classifyInviteAcceptanceError({ status: 429 })).toBe("unavailable");
   });
+
+  // w2/m879: bex-api answers a coded error's HTTP status under `code`, as
+  // Render's does, and the code under `errorCode`. Each refusal keeps the
+  // outcome its string code decides, a status the classifier reads included.
+  it("classifies a status beside errorCode as the string code", () => {
+    const refusals: Array<
+      [string, number, ReturnType<typeof classifyInviteAcceptanceError>]
+    > = [
+      ["INVITE_INVALID", 404, "invalid"],
+      ["INVITE_EXPIRED", 400, "expired"],
+      ["INVITE_ALREADY_ACCEPTED", 400, "already-accepted"],
+      ["INVITE_PLAN_LIMIT", 400, "plan-limit"],
+      ["FORBIDDEN", 403, "authorization"],
+      ["NOT_FOUND", 404, "failed"],
+      ["INTERNAL", 500, "failed"],
+    ];
+    for (const [code, status, outcome] of refusals) {
+      expect(
+        classifyInviteAcceptanceError({
+          graphQLErrors: [{ extensions: { code } }],
+        }),
+      ).toBe(outcome);
+      expect(
+        classifyInviteAcceptanceError({
+          errors: [{ extensions: { code: status, errorCode: code } }],
+        }),
+      ).toBe(outcome);
+    }
+    expect(
+      classifyInviteAcceptanceError({
+        errors: [{ extensions: { code: 429, errorCode: "rate_limited" } }],
+      }),
+    ).toBe(
+      classifyInviteAcceptanceError({
+        errors: [{ extensions: { code: "RATE_LIMITED" } }],
+      }),
+    );
+  });
 });

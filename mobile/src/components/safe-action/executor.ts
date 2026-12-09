@@ -1,3 +1,4 @@
+import { errorCodeOf } from "../../common/apollo/error-code";
 import { safeActionOperationKey, type SafeActionIntent } from "./model";
 
 export type SafeActionAuditStatus =
@@ -112,9 +113,8 @@ function collectErrorFacts(error: unknown): ErrorFacts {
     if (typeof record.message === "string") {
       facts.messages.add(record.message.toLowerCase());
     }
-    if (typeof record.code === "string") {
-      facts.codes.add(record.code.toUpperCase());
-    }
+    const code = errorCodeOf(record);
+    if (code !== null) facts.codes.add(code.toUpperCase());
     for (const key of ["status", "statusCode"]) {
       if (typeof record[key] === "number") facts.statuses.add(record[key]);
     }

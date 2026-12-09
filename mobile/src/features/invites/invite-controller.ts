@@ -1,3 +1,4 @@
+import { errorCodeOf } from "../../common/apollo/error-code";
 import {
   isValidInviteSubject,
   parseInviteToken,
@@ -295,9 +296,8 @@ function errorFacts(error: unknown): {
     if (!value || typeof value !== "object" || seen.has(value)) return;
     seen.add(value);
     const record = value as Record<string, unknown>;
-    if (typeof record.code === "string") {
-      facts.codes.add(record.code.toUpperCase());
-    }
+    const code = errorCodeOf(record);
+    if (code !== null) facts.codes.add(code.toUpperCase());
     if (typeof record.name === "string") facts.names.add(record.name);
     for (const key of ["status", "statusCode"] as const) {
       const raw = record[key];
