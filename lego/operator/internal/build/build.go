@@ -1830,9 +1830,6 @@ fi
 	if o.Builder != BuilderNative {
 		dockerLiterals = BuildLiterals(o.BuildEnv)
 		buildkitScript = dockerBuildInputsScript(o, dockerLiterals) + buildkitScript
-		if oidcVolume != nil {
-			buildkitScript = snapshotBuildOIDC(dockerOIDCDir) + buildkitScript
-		}
 	} else {
 		// A native build's log reads like Render's: the command, its output,
 		// and the verdict (w4/m324). A Dockerfile build keeps BuildKit's output.

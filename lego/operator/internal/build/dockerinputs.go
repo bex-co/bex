@@ -152,10 +152,14 @@ func dockerOversizedSecretNotice(o Options) string {
 // for a literal, %?. also drops printenv's own final newline. Empty when the
 // build has no env or files, so such a Job is unchanged.
 func dockerBuildInputsScript(o Options, literals []corev1.EnvVar) string {
-	if o.RuntimeEnvSecret == "" && len(literals) == 0 && len(o.NativeFiles) == 0 {
-		return ""
+	var snapshot string
+	if len(managedOIDCFiles(o)) > 0 {
+		snapshot = snapshotBuildOIDC(dockerOIDCDir)
 	}
-	return dockerOversizedSecretNotice(o) + `umask 077
+	if o.RuntimeEnvSecret == "" && len(literals) == 0 && len(o.NativeFiles) == 0 {
+		return snapshot
+	}
+	return snapshot + dockerOversizedSecretNotice(o) + `umask 077
 if [ -d ` + dockerBuildEnvMount + ` ]; then
   for path in ` + dockerBuildEnvMount + `/* ` + dockerBuildEnvMount + `/.[!.]*; do
     [ -f "$path" ] || continue

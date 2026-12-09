@@ -133,6 +133,9 @@ func TestDockerfileBuildExposesManagedOIDCThroughExplicitSecretMounts(t *testing
 			}
 		}
 		kit := containerByName(spec.InitContainers, "buildkit")
+		if !strings.Contains(kit.Command[3], snapshotBuildOIDC(dockerOIDCDir)) {
+			t.Errorf("%s: BuildKit command does not prepare its credential snapshot", builder)
+		}
 		for _, name := range []string{"aws.jwt", "gcp.jwt", "gcp-credentials.json", "anthropic.jwt", "openai.jwt"} {
 			if !containsPair(kit.Args, "--secret", "id="+name+",src="+dockerOIDCDir+"/"+name) {
 				t.Errorf("%s: missing BuildKit secret %s", builder, name)
@@ -334,13 +337,13 @@ func TestNativeManagedOIDCPinnedBuildKit(t *testing.T) {
 		"aws.jwt": awsToken, "gcp.jwt": gcpToken, "gcp-credentials.json": gcpConfig,
 		"anthropic.jwt": "bex-m881-anthropic-test-marker", "openai.jwt": "bex-m881-openai-test-marker",
 	}
-	var checks []string
+	checks := make([]string, 0, len(files))
 	for _, name := range []string{"aws.jwt", "gcp.jwt", "gcp-credentials.json", "anthropic.jwt", "openai.jwt"} {
 		must(t, os.WriteFile(filepath.Join(dir, "oidc-secret", name), []byte(files[name]), 0o600))
 		checks = append(checks, `printf '%s  %s\n' `+sum(files[name])+` /var/lib/render/oidc/`+name+` | sha256sum -c`)
 	}
 	snapshot := strings.NewReplacer(managedOIDCPrepareMount, filepath.Join(dir, "oidc-secret"),
-		dockerOIDCDir, filepath.Join(ddir, "inputs", "oidc")).Replace(snapshotBuildOIDC(dockerOIDCDir))
+		dockerOIDCDir, filepath.Join(ddir, "inputs", "oidc")).Replace(dockerBuildInputsScript(docker, nil))
 	copyFiles := exec.Command("sh", "-eu", "-c", snapshot)
 	copyFiles.Env = append(os.Environ(), managedOIDCFilesEnv+"="+strings.Join(managedOIDCFiles(docker), "\n"))
 	if out, err := copyFiles.CombinedOutput(); err != nil {
@@ -364,7 +367,7 @@ func TestNativeManagedOIDCPinnedBuildKit(t *testing.T) {
 	if _, layer := lastOCILayer(t, archive); string(layer["oidc-verified"]) != "verified\n" {
 		t.Fatal("the Dockerfile build did not verify its required secret mounts")
 	}
-	var markers []string
+	markers := make([]string, 0, len(files))
 	for name, marker := range files {
 		if bytes.Contains(dlog, []byte(marker)) {
 			t.Errorf("Docker build log contains the payload for %s", name)
