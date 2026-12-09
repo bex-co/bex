@@ -208,8 +208,29 @@ func artifactIdentityOf(spec appv1alpha1.AppSpec) artifactIdentityInput {
 }
 
 // releaseFingerprintOf is the release identity of spec's release inputs run
-// on the artifact the artifact fingerprint names.
+// on the artifact the artifact fingerprint names. A native cron's command is
+// operational from release-v2 on (appv1alpha1.CronCommandOperational,
+// w10/m866): each run reads it, so editing it opens no release. A release-v1
+// fingerprint keeps it, as the operators that stored one computed it.
 func releaseFingerprintOf(spec appv1alpha1.AppSpec, version, cacheProfile, artifact string) string {
+	if version == releaseIdentityVersion && appv1alpha1.CronCommandOperational(spec) {
+		spec.Command = ""
+	}
+	return releaseInputsFingerprint(spec, version, cacheProfile, artifact)
+}
+
+// commandReleaseFingerprint is the release-v2 fingerprint an operator before
+// w10/m866 computed for spec, with a native cron's command in it, on the
+// artifact built names: spec's own artifact when built is "".
+func commandReleaseFingerprint(spec appv1alpha1.AppSpec, built string) string {
+	if built == "" {
+		built = identityFingerprint("artifact-v1", artifactIdentityOf(spec))
+	}
+	return releaseInputsFingerprint(spec, releaseIdentityVersion, "", built)
+}
+
+// releaseInputsFingerprint fingerprints every release input spec carries.
+func releaseInputsFingerprint(spec appv1alpha1.AppSpec, version, cacheProfile, artifact string) string {
 	serviceType := spec.Type
 	if serviceType == "" {
 		serviceType = appv1alpha1.TypeWebService
@@ -301,11 +322,23 @@ func selectedSettingsFingerprint(runtime appv1alpha1.AppSpec, built string) stri
 func recordedSettingsMatch(rec appv1alpha1.ReleaseRecordSpec, spec appv1alpha1.AppSpec) bool {
 	fp := rec.SettingsFingerprint
 	if fp == releaseSettingsFingerprint(spec) || fp == selectedSettingsFingerprint(spec, buildSettingsFingerprint(spec)) ||
-		cacheProfileFingerprint(fp, settingsIdentitySpec(spec)) {
+		cacheProfileFingerprint(fp, settingsIdentitySpec(spec)) || commandSettingsFingerprint(fp, spec) {
 		return true
 	}
 	return rec.HealthCheckPath != nil && *rec.HealthCheckPath == spec.HealthCheckPath &&
 		fp == legacyReleaseFingerprint(settingsIdentitySpec(spec))
+}
+
+// commandSettingsFingerprint reports whether fp is a settings fingerprint an
+// operator before w10/m866 recorded for spec's saved settings, a native cron's
+// command in it: as a release built from them names them, or as one that runs
+// them on their own build does. Only a saved command can have been in it.
+func commandSettingsFingerprint(fp string, spec appv1alpha1.AppSpec) bool {
+	if spec.Command == "" || !appv1alpha1.CronCommandOperational(spec) {
+		return false
+	}
+	settings := settingsIdentitySpec(spec)
+	return fp == commandReleaseFingerprint(settings, "") || fp == commandReleaseFingerprint(settings, buildSettingsFingerprint(spec))
 }
 
 func releaseDisk(disk *appv1alpha1.DiskSpec) *releaseDiskIdentity {
@@ -332,7 +365,51 @@ func (r *AppReconciler) adoptOlderReleaseIdentity(ctx context.Context, app *appv
 	if err := r.adoptLegacyReleaseIdentity(ctx, app); err != nil {
 		return err
 	}
-	return r.adoptCacheProfileReleaseIdentity(ctx, app)
+	if err := r.adoptCacheProfileReleaseIdentity(ctx, app); err != nil {
+		return err
+	}
+	return r.adoptCronCommandReleaseIdentity(ctx, app)
+}
+
+// adoptCronCommandReleaseIdentity rebases a status fingerprint an operator
+// before w10/m866 computed for a native cron with its command in it
+// (commandReleaseFingerprint) onto today's, in memory like
+// adoptCacheProfileReleaseIdentity, so the operator release that makes the
+// command operational opens no release and snapshots no saved-only value for
+// a cron that has one. The fingerprint is matched against the saved spec, and
+// else against the spec its release was adopted with, which covers a
+// release-relevant save still waiting for a deploy (pendingReleaseView) or a
+// release held through its build; that record is read once per fingerprint.
+// Anything that matches neither is left to normal classification.
+func (r *AppReconciler) adoptCronCommandReleaseIdentity(ctx context.Context, app *appv1alpha1.App) error {
+	fp := app.Status.ReleaseFingerprint
+	if !appv1alpha1.CronCommandOperational(app.Spec) || !strings.HasPrefix(fp, releaseIdentityVersion+":") {
+		return nil
+	}
+	desired := desiredAppReleaseIdentity(app.Spec).release
+	if fp == desired {
+		return nil
+	}
+	if app.Spec.Command != "" && fp == commandReleaseFingerprint(app.Spec, "") {
+		app.Status.ReleaseFingerprint = desired
+		return nil
+	}
+	if app.Status.ReleaseGeneration <= 0 {
+		return nil
+	}
+	if checked, ok := r.cronCommandRecordChecked.Load(app.UID); ok && checked == fp {
+		return nil
+	}
+	adopted, err := r.adoptedReleaseSpec(ctx, app, app.Status.ReleaseGeneration)
+	if err != nil {
+		return err
+	}
+	if adopted != nil && adopted.Command != "" && appv1alpha1.CronCommandOperational(*adopted) &&
+		fp == commandReleaseFingerprint(*adopted, "") {
+		app.Status.ReleaseFingerprint = desiredAppReleaseIdentity(*adopted).release
+	}
+	r.cronCommandRecordChecked.Store(app.UID, app.Status.ReleaseFingerprint)
+	return nil
 }
 
 // cacheProfileFingerprint reports whether fp is the release-v2 fingerprint an

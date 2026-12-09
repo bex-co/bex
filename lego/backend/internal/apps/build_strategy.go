@@ -414,15 +414,25 @@ func targetBuildStrategy(spec appv1alpha1.AppSpec, targetRuntime string) string 
 }
 
 // setStartCommandForStrategy is Render's runtime-specific start command write:
-// a container cron calls it its command, every other runtime-backed type, a
-// native cron included, spec.startCommand. A native cron's write also drops
-// any command override, which would otherwise keep running in its place; a
-// blank one drops only the override, as the native build needs its start
-// command (w8/m69).
+// a container cron calls it its command, every other runtime-backed type
+// spec.startCommand. A native cron built from its repository writes its
+// command, which each run reads (appv1alpha1.CronCommandOperational): Render's
+// dashboard saves a native cron's Command without a build
+// (updateCronJobCommand), so the next run uses it, on the values the cron's
+// last successful deploy carried (w10/m866). It runs in Bash, as its native
+// image's entrypoint arguments (w8/350), and its build keeps the start command
+// it bakes in; a blank one clears it, so runs fall back to that start command.
+// A cron that becomes native in the same write, or has no start command for
+// its build, takes spec.startCommand and drops the command, which would
+// otherwise keep running in its place (w8/m69).
 func setStartCommandForStrategy(spec *appv1alpha1.AppSpec, command, strategy string) {
 	if spec.Type == appv1alpha1.TypeCronJob {
 		if !nativeBuild(strategy) {
 			setCronCommandForStrategy(spec, command, strategy)
+			return
+		}
+		if appv1alpha1.CronCommandOperational(*spec) && nativeBuild(buildStrategy(*spec)) && spec.StartCommand != "" {
+			spec.Command = commandText(command)
 			return
 		}
 		spec.Command = ""

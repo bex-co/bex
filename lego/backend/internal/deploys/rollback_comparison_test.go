@@ -401,6 +401,33 @@ func TestRollbackComparisonFollowsTheServiceType(t *testing.T) {
 	}
 }
 
+// A native cron's runs read its saved command whatever release serves
+// (w10/m866), so a rollback lists the target's start command only when no
+// command is saved, and never the target's recorded command.
+func TestRollbackComparisonOfANativeCronKeepsItsSavedCommand(t *testing.T) {
+	for saved, want := range map[string]string{"node edited.js": "node edited.js", "": "node main.js"} {
+		f := newComparisonFixture(t)
+		app := getApp(t, f.svc.Client, "web")
+		app.Spec.Type, app.Spec.Runtime, app.Spec.Command = appv1alpha1.TypeCronJob, "node", saved
+		app.Spec.Repo, app.Spec.Image = "https://github.com/acme/jobs", ""
+		if err := f.svc.Client.Update(context.Background(), app); err != nil {
+			t.Fatal(err)
+		}
+		cron, _ := json.Marshal(appv1alpha1.ReleaseRecordSpec{Version: 1, StartCommand: "node main.js", Command: new("node old.js")})
+		rec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: appv1alpha1.ReleaseRecordName("web", 1)}, Data: map[string][]byte{appv1alpha1.ReleaseRecordSpecKey: cron}}
+		if err := f.svc.Client.Update(context.Background(), rec); err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.svc.RollbackComparison(context.Background(), "web", f.target.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := got.Deploy.Snapshot; s == nil || s.RunCommand != want || s.DockerCommand != "" {
+			t.Errorf("saved command %q: snapshot = %+v, want runCommand %q", saved, s, want)
+		}
+	}
+}
+
 // A static site compares the environment its builds read (w1/m660): the env
 // var, secret file and environment group lists a service's comparison has,
 // names only, and none of a service's commands, health check, instance count

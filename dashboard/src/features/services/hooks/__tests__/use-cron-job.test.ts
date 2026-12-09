@@ -303,7 +303,7 @@ describe("useCronJob protected retry preserves an explicit clear", () => {
   });
 });
 
-describe("useCronJob setStartCommand (w8/m69)", () => {
+describe("useCronJob setStartCommand (w8/m69, w10/m866)", () => {
   function mutations() {
     const cron = vi.fn().mockResolvedValue({});
     const start = vi.fn().mockResolvedValue({});
@@ -315,7 +315,9 @@ describe("useCronJob setStartCommand (w8/m69)", () => {
     return { cron, start };
   }
 
-  it("sets the start command, then publishes like every cron save", async () => {
+  // A native cron's command reaches the next run with no deploy, as Render's
+  // updateCronJobCommand, so the toast says so rather than naming a deploy.
+  it("sets the command, then publishes saying the next run uses it", async () => {
     const { cron, start } = mutations();
     const { result } = renderHook(() => useCronJob());
     let ok: boolean | undefined;
@@ -332,7 +334,7 @@ describe("useCronJob setStartCommand (w8/m69)", () => {
       expect.objectContaining({ variables: { id: "nightly" } }),
     );
     expect(toastSuccess).toHaveBeenCalledWith("Cron job settings saved.", {
-      description: undefined,
+      description: "The next run uses the new command.",
     });
   });
 

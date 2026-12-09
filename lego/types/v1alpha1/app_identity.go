@@ -51,7 +51,7 @@ var AppSpecIdentityClasses = map[string]SpecIdentityClass{
 	"DisplayName":                 IdentityOperational,
 	"Type":                        IdentityRelease,
 	"Schedule":                    IdentityOperational,
-	"Command":                     IdentityRelease,
+	"Command":                     IdentityRelease, // operational for a native cron: CronCommandOperational
 	"RunAt":                       IdentityOperational,
 	"CancelRun":                   IdentityOperational,
 	"CancelRuns":                  IdentityOperational,
@@ -130,13 +130,17 @@ var AppSpecIdentityClasses = map[string]SpecIdentityClass{
 // Disk is compared through the same mount-path-only projection the operator's
 // release fingerprint uses: growing a disk resizes the live volume online, and
 // recording that as a deploy would imply an outage that never happens.
+//
+// A native cron's command is compared the same way the fingerprint reads it:
+// not at all (CronCommandOperational), so a command edit opens no deploy.
 func SpecRollsRelease(before, after AppSpec) bool {
 	beforeValue := reflect.ValueOf(before)
 	afterValue := reflect.ValueOf(after)
 	specType := beforeValue.Type()
+	commandOperational := CronCommandOperational(before) && CronCommandOperational(after)
 	for i := range specType.NumField() {
 		name := specType.Field(i).Name
-		if AppSpecIdentityClasses[name] == IdentityOperational {
+		if AppSpecIdentityClasses[name] == IdentityOperational || (name == "Command" && commandOperational) {
 			continue
 		}
 		if name == "Disk" {
@@ -163,4 +167,28 @@ func diskRollsRelease(before, after *DiskSpec) bool {
 		return true
 	}
 	return before != nil && before.MountPath != after.MountPath
+}
+
+// CronCommandOperational reports whether spec is a cron job whose command
+// (spec.command) each run reads, so that changing it is operational, like its
+// schedule, rather than release identity: a cron built from its own
+// repository by a native runtime, which the operator's effectiveBuilder
+// resolves to the native builder. Render's dashboard saves such a cron's
+// Command with updateCronJobCommand, which starts no build, and since
+// 2026-12-07 every run uses the environment its last successful deploy
+// carried, so the edit reaches the next run and nothing saved but not deployed
+// does (docs/render-artifacts/cron-runs.md, w10/m866). A Docker or
+// prebuilt-image cron's Docker Command starts a build on Render
+// (updateCronJobDockerCommand), so its command stays release identity.
+func CronCommandOperational(spec AppSpec) bool {
+	if spec.Type != TypeCronJob || spec.Repo == "" {
+		return false
+	}
+	switch spec.Runtime {
+	case "docker":
+		return false
+	case "elixir", "go", "node", "python", "ruby", "rust":
+		return true
+	}
+	return spec.Builder == "native"
 }

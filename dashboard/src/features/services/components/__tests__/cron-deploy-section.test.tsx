@@ -378,7 +378,9 @@ describe("CronDeploySection on a native-runtime cron (w8/m69)", () => {
     expect(updateCronJob).not.toHaveBeenCalled();
   });
 
-  it("moves an unchanged override into the start command", async () => {
+  // The command a native cron runs is the one each run reads (w10/m866), so
+  // an untouched one has nothing to save, as an untouched start command.
+  it("offers no save for an untouched command", async () => {
     const user = userEvent.setup();
     renderCron({
       schedule: "0 6 * * *",
@@ -388,10 +390,8 @@ describe("CronDeploySection on a native-runtime cron (w8/m69)", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "Edit command" }));
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-
-    expect(setStartCommand).toHaveBeenCalledWith("nightly", BASH);
-    expect(updateCronJob).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    expect(setStartCommand).not.toHaveBeenCalled();
   });
 
   it("offers no save for an untouched start command", async () => {

@@ -380,6 +380,9 @@ type AppReconciler struct {
 	// record was last checked against (adoptCacheProfileReleaseIdentity), so
 	// a save held for a deploy reads the record once, not every pass.
 	cacheProfileRecordChecked sync.Map // App UID -> fingerprint
+	// cronCommandRecordChecked is cacheProfileRecordChecked for
+	// adoptCronCommandReleaseIdentity's record read.
+	cronCommandRecordChecked sync.Map // App UID -> fingerprint
 	// metricsFailureLogged rate-limits the autoscaler's failed-read log line
 	// (w4/m364).
 	metricsFailureLogged sync.Map // "<ns>/<name>" -> time.Time of the last log
@@ -9109,7 +9112,11 @@ func (r *AppReconciler) holdPendingCronArtifact(ctx context.Context, app *appv1a
 	if err := r.Get(ctx, client.ObjectKey{Name: appv1alpha1.CronJobName(app.Name), Namespace: app.Namespace}, &prior); err != nil {
 		return true, buildHalt, client.IgnoreNotFound(err)
 	}
-	res, err := r.convergeCronRuntime(ctx, app, prior.Spec.JobTemplate.Spec.Template)
+	tmpl := prior.Spec.JobTemplate.Spec.Template
+	if err := r.carrySavedCronCommand(ctx, app, &tmpl); err != nil {
+		return true, ctrl.Result{}, err
+	}
+	res, err := r.convergeCronRuntime(ctx, app, tmpl)
 	if err != nil {
 		return true, res, err
 	}
@@ -9126,6 +9133,29 @@ func (r *AppReconciler) holdPendingCronArtifact(ctx context.Context, app *appv1a
 	}
 	r.settlePriorRelease(ctx, app, failed, app.Spec.Suspended)
 	return true, res, nil
+}
+
+// carrySavedCronCommand puts a native cron's saved command into tmpl, the
+// served CronJob's template that runs while the next release builds: each run
+// reads the command (appv1alpha1.CronCommandOperational, w10/m866), so an
+// edit reaches the next run now, and the release being built carries it too.
+// Only a template the served release launched through its native image's
+// entrypoint takes it, as bash arguments (w8/350); an empty command leaves the
+// served release's own.
+func (r *AppReconciler) carrySavedCronCommand(ctx context.Context, app *appv1alpha1.App, tmpl *corev1.PodTemplateSpec) error {
+	if !appv1alpha1.CronCommandOperational(app.Spec) || app.Spec.Command == "" {
+		return nil
+	}
+	launch, err := r.servedLaunch(ctx, app)
+	if err != nil || (launch != launchNativeArgs && launch != launchImage) {
+		return err
+	}
+	for i := range tmpl.Spec.Containers {
+		if c := &tmpl.Spec.Containers[i]; c.Name == appContainerName && len(c.Command) == 0 {
+			c.Args = nativeStartArgs(app.Spec.Command)
+		}
+	}
+	return nil
 }
 
 // settleHeldRuntime converges a held release's serving runtime and, while it is

@@ -184,9 +184,25 @@ func TestSelectedReleaseKeepsItsRecordedLaunch(t *testing.T) {
 	t.Run("a selected cron Command takes precedence", func(t *testing.T) {
 		rec := m202Record(m202Command, m202Native, shellCommand(m202Explicit))
 		rec.spec.Command = new(m202Explicit)
-		app := projectionApp(func(a *appv1alpha1.App) { a.Spec = gitSaved; a.Spec.Type = appv1alpha1.TypeCronJob })
+		app := projectionApp(func(a *appv1alpha1.App) { a.Spec = imageSaved; a.Spec.Type = appv1alpha1.TypeCronJob })
 		got := (&AppReconciler{}).cronPodSpec(rec.projectRuntimeApp(app, 9), m202Native, 0, nil, rec.launch(app), "").Spec.Containers[0].Command
 		if want := shellCommand(m202Explicit); !slices.Equal(got, want) {
+			t.Errorf("cron command = %q, want %q", got, want)
+		}
+	})
+
+	// A native cron's runs read its saved command whatever release serves
+	// (w10/m866), launched as the selected artifact launched.
+	t.Run("a native cron's saved command takes precedence", func(t *testing.T) {
+		rec := m202Record(m202Command, m202Native, shellCommand(m202Explicit))
+		rec.spec.Command = new(m202Explicit)
+		const saved = "node edited.js"
+		app := projectionApp(func(a *appv1alpha1.App) {
+			a.Spec = gitSaved
+			a.Spec.Type, a.Spec.Command = appv1alpha1.TypeCronJob, saved
+		})
+		got := (&AppReconciler{}).cronPodSpec(rec.projectRuntimeApp(app, 9), m202Native, 0, nil, rec.launch(app), "").Spec.Containers[0].Command
+		if want := shellCommand(saved); !slices.Equal(got, want) {
 			t.Errorf("cron command = %q, want %q", got, want)
 		}
 	})

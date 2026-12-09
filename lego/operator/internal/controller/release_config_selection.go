@@ -393,10 +393,15 @@ func (r *AppReconciler) heldReleaseRecord(ctx context.Context, app *appv1alpha1.
 	return rec, nil
 }
 
+// projectRuntimeApp is app running the release rec records. A native cron
+// keeps its saved command, which each run reads whatever release serves
+// (appv1alpha1.CronCommandOperational, w10/m866): a Restart or rollback
+// brings back the build, environment and start command of the release it
+// selects, and a command edit still reaches the next run.
 func (rec *runtimeConfigRecord) projectRuntimeApp(app *appv1alpha1.App, generation int64) *appv1alpha1.App {
 	effectiveApp := app.DeepCopy()
 	effectiveApp.Spec.StartCommand = rec.spec.StartCommand
-	if rec.spec.Command != nil {
+	if rec.spec.Command != nil && !appv1alpha1.CronCommandOperational(app.Spec) {
 		effectiveApp.Spec.Command = *rec.spec.Command
 	}
 	if rec.spec.HealthCheckPath != nil {

@@ -384,7 +384,15 @@ func recordedSnapshot(a *appv1alpha1.App, spec appv1alpha1.ReleaseRecordSpec, pr
 	}
 	command := spec.StartCommand
 	cron := a.Spec.Type == appv1alpha1.TypeCronJob
-	if cron && spec.Command != nil && *spec.Command != "" {
+	switch {
+	case appv1alpha1.CronCommandOperational(a.Spec):
+		// A native cron's runs read its saved command whatever release
+		// serves (w10/m866): the rollback brings back the start command it
+		// falls back to.
+		if a.Spec.Command != "" {
+			command = a.Spec.Command
+		}
+	case cron && spec.Command != nil && *spec.Command != "":
 		command = *spec.Command
 	}
 	// The start command is Render's Docker Command for a Dockerfile build and

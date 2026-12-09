@@ -63,10 +63,14 @@ func TestNativeCronCreateKeepsTheStartCommand(t *testing.T) {
 	}
 }
 
-// A native cron's start command update replaces what runs, whether the cron
-// holds the native role or a legacy duplicate override; a blank one drops only
-// the override. REST, GraphQL and MCP share the setter.
-func TestNativeCronStartCommandUpdateKeepsTheNativeRole(t *testing.T) {
+// A native cron's command update replaces what its runs execute, whether the
+// cron holds only the native start command or a legacy duplicate command: the
+// write lands in its command, which each run reads, so the next run uses it
+// without a build (Render's updateCronJobCommand, w10/m866), in Bash under the
+// native image's entrypoint (w8/350). The build keeps its start command, and a
+// blank write clears the command so runs fall back to it. REST, GraphQL and
+// MCP share the setter, and a read reports what runs.
+func TestNativeCronStartCommandUpdateReachesTheNextRun(t *testing.T) {
 	fixtures := map[string]func() *appv1alpha1.App{
 		"native role": func() *appv1alpha1.App { return nativeCron("nightly") },
 		"legacy duplicate": func() *appv1alpha1.App {
@@ -96,7 +100,13 @@ func TestNativeCronStartCommandUpdateKeepsTheNativeRole(t *testing.T) {
 			t.Run(fixture+"/"+write, func(t *testing.T) {
 				svc, cl := newService(nil, app())
 				apply(t, svc, bashCronCommand)
-				assertNativeCronStart(t, getApp(t, cl, "nightly").Spec, bashCronCommand)
+				got := getApp(t, cl, "nightly")
+				if got.Spec.Command != bashCronCommand || got.Spec.StartCommand != "node job.js" {
+					t.Errorf("command %q beside start %q, want %q beside the build's node job.js", got.Spec.Command, got.Spec.StartCommand, bashCronCommand)
+				}
+				if read := nativeStartCommandFromRead(t, getServiceBody(t, got)); read != bashCronCommand {
+					t.Errorf("read startCommand = %q, want %q", read, bashCronCommand)
+				}
 
 				svc, cl = newService(nil, app())
 				apply(t, svc, "")

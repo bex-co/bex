@@ -37,7 +37,10 @@ export interface UseCronJobResult {
     /** What the save changes, which the success toast names (w4/593). */
     changed: "schedule" | "command",
   ) => Promise<boolean>;
-  /** A native cron's Command save (w8/m69), refreshed like updateCronJob. */
+  /**
+   * A native cron's Command save (w8/m69), refreshed like updateCronJob. It
+   * deploys nothing: the next run uses it (w10/m866).
+   */
   setStartCommand: (id: string, command: string) => Promise<boolean>;
   busy: boolean;
   /**
@@ -152,7 +155,8 @@ export function useCronJob(): UseCronJobResult {
   // Changing the command changes what the job runs, which a protected
   // environment guards; rescheduling alone does not (w4/m126).
   // The toast names what the save changes in product terms (w4/593): a
-  // command change rolls a deploy, a reschedule only moves the next run.
+  // container cron's command change rolls a deploy, as Render's Docker
+  // Command save starts a build; a reschedule only moves the next run.
   const updateCronJob = useCallback(
     (
       id: string,
@@ -173,12 +177,18 @@ export function useCronJob(): UseCronJobResult {
     [mutateCron, save, t],
   );
 
+  // A native cron's command is read by each run: the save deploys nothing,
+  // and the next run uses it with the values of the last deploy, as Render's
+  // updateCronJobCommand (w10/m866).
   const setStartCommand = useCallback(
     (id: string, command: string) =>
-      save(id, (confirm) =>
-        mutateStartCommand({ variables: { id, command, confirm } }),
+      save(
+        id,
+        (confirm) =>
+          mutateStartCommand({ variables: { id, command, confirm } }),
+        t("services.cronNativeCommandSaved"),
       ),
-    [mutateStartCommand, save],
+    [mutateStartCommand, save, t],
   );
 
   return { updateCronJob, setStartCommand, busy, staleId };

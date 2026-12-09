@@ -1,26 +1,26 @@
 # w10 · m866 — A cron job's runs use only what its last successful deploy carried, and a command edit reaches the next run without a deploy, as on Render (2026-12-07)
 
-**Worker:** worker10 **Goal:** environment variables, secret files and env group values saved with "Save only" reach a cron job's runs only through its next successful deploy, whatever starts the run (its schedule, Trigger Run or a command edit), and editing a cron job's command applies to the next run without opening a deploy, as Render's 2026-12-07 change made it. **Status:** todo
+**Worker:** worker10 **Goal:** environment variables, secret files and env group values saved with "Save only" reach a cron job's runs only through its next successful deploy, whatever starts the run (its schedule, Trigger Run or a command edit), and editing a cron job's command applies to the next run without opening a deploy, as Render's 2026-12-07 change made it. **Status:** todo (t001–t004, t006–t008 done; t005 and t009 wait for production)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Record Render's cron contract of 2026-12-07 in `docs/render-artifacts/cron-runs.md` and ADR038: the changelog, the docs paragraph, each command mutation's response shape and Render's REST and MCP treatment of a command change | 45m | — |
-| [t002](t002.md) | Operator: a command-only change keeps the served release's config snapshot and mints no new release generation | 2h | t001 |
-| [t003](t003.md) | Backend: a cron command change on GraphQL, REST and MCP reaches the next run as t001 records, with no deploy row and no `undeployedChanges` | 1h30m | t002 |
-| [t004](t004.md) | Dashboard: the command-save toast says the next run uses the new command, in eight locales | 40m | t003 |
+| [t001](done/t001.md) | Record Render's cron contract of 2026-12-07 in `docs/render-artifacts/cron-runs.md` and ADR038: the changelog, the docs paragraph, each command mutation's response shape and Render's REST and MCP treatment of a command change — **DONE** | 45m | — |
+| [t002](done/t002.md) | Operator: a command-only change keeps the served release's config snapshot and mints no new release generation — **DONE** | 2h | t001 |
+| [t003](done/t003.md) | Backend: a cron command change on GraphQL, REST and MCP reaches the next run as t001 records, with no deploy row and no `undeployedChanges` — **DONE** | 1h30m | t002 |
+| [t004](done/t004.md) | Dashboard: the command-save toast says the next run uses the new command, in eight locales — **DONE** | 40m | t003 |
 | [t005](t005.md) | Live check on `dev-10`, then on production with a disposable cron job in `bex-canary` | 1h | t004 |
-| [t006](t006.md) | Render parity | 30m | t005 |
-| [t007](t007.md) | Simplify | 20m | t006 |
-| [t008](t008.md) | Test coverage | 45m | t006, t007 |
+| [t006](done/t006.md) | Render parity — **DONE** | 30m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006, t007 |
 | [t009](t009.md) | Closeout | 15m | t008 |
 
 ## Definition of done
 
 1. On production, in a disposable cron job (in `bex-canary`, deleted afterwards) that has a successful deploy, a variable, a secret file and an env group value each changed with **Save only** are absent from (a) the next scheduled run, (b) a Trigger Run and (c) a run after a command edit; after **Save and apply on next run** (or any successful deploy) the next run reads the new values.
 2. Editing the cron job's command (the field Render's `updateCronJobCommand` changes, as t001 maps it) opens no deploy row and emits no `deploy_started` on GraphQL; the next run executes the new command. REST `PATCH /v1/services/{id}` and MCP `update_service` do what t001 records for Render's REST and MCP, and read the same on all three surfaces.
-3. The dashboard's command-save toast no longer says a deploy applies the command, in all eight locales.
+3. The dashboard's command-save toast no longer says a deploy applies a native cron's command, in all eight locales. (Amended 2026-12-08 by t001: a Docker or image cron's Docker Command save still deploys, as Render's `updateCronJobDockerCommand` builds, so its toast keeps naming the deploy.)
 4. `docs/render-artifacts/cron-runs.md`, `docs/ADR038-cron-jobs.md` and the Cron job row of [`docs/ADR018/services-lifecycle.md`](../../../docs/ADR018/services-lifecycle.md) record the rule; `docs/render-artifacts/render-changelog.md`'s 2026-12-07 row and `docs/render-artifacts/docs-pages.md`'s `cronjobs` row read `matched` with this milestone named.
 5. `make test lint` (operator), `go test ./...` (backend) and `yarn lint && yarn test` (dashboard) pass.
 
@@ -34,3 +34,10 @@
 - **Expected outcome:** a value saved but not yet deployed (a new secret, a staging URL) never reaches a production cron run because someone edited the command, and a command edit takes effect at the next run without a deploy, as on Render.
 - **Why now:** Render changed the rule on 2026-12-07, and bex's command-edit path is exactly the old behavior Render removed: today a Save-only secret goes live on the next command edit. The 2026-12-14 drift run will also report the changelog entry and the `cronjobs` page until this lands.
 - **Render parity task included:** the milestone changes what the REST, GraphQL and MCP surfaces and the dashboard do on a cron command save.
+
+## Progress (2026-12-08)
+
+- **Triage: work.** Render's bundle (`cronjob-C8t_DPZ1.js`, read 2026-12-08) answers a native cron's `updateCronJobCommand` with `...cronJobFields` only, while bex's native cron Command save (`SetCommands` into `spec.startCommand`, a build input of a native cron, `release_identity.go:182`) rebuilt the cron and opened a `settings_change` deploy whose snapshot carried every Save-only value into later runs. The premise did not hold for a Docker or image cron: Render's `updateCronJobDockerCommand` answers `build { id }` and its dashboard opens that deploy, so bex keeps deploying there (t001).
+- **Shipped (t001–t004, t006–t008):** a native cron's command is operational (`appv1alpha1.CronCommandOperational`): out of the release-v2 fingerprint and `SpecRollsRelease`, written to `spec.command` by every surface, read by each run whatever release serves (held template, view, Restart and rollback), and older fingerprints adopted so the upgrade opens no release. REST and MCP apply it at the next run by recommendation (Render's Update Service says only that nothing deploys). Dashboard toast "The next run uses the new command." in eight locales. Docs: `docs/render-artifacts/cron-runs.md`, ADR038, the ADR018 Cron job and Env vars rows.
+- **Left (t005, t009):** `dev-10` could not run the check: the shared local cluster's API was unreachable on 2026-12-08 (`scripts/dev-env.sh 10 status`: connection refused, no default StorageClass), and a `dev-N` stack reuses the shared cluster's operator, so it cannot run this operator change anyway; the operator half is covered by the reconcile tests. The production check (DoD 1–3 with a disposable cron job in `bex-canary`) waits for a production pin carrying the code commit; then t009 turns the 2026-12-07 row of `docs/render-artifacts/render-changelog.md` and the `cronjobs` row of `docs/render-artifacts/docs-pages.md` `matched` (w6/m864 files them).
+

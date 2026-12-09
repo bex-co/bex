@@ -34,7 +34,8 @@ import (
 // suspend, autoscaling, domains, the clone Secret) keep following the saved
 // spec. So does Disk, whose lifecycle (attach, detach, PVC cleanup) must never
 // follow an older release; a remount since adoption fails heldReleaseView's
-// identity check instead.
+// identity check instead. So does a native cron's command, which each run
+// reads (appv1alpha1.CronCommandOperational, w10/m866).
 func releaseView(saved, adopted appv1alpha1.AppSpec) appv1alpha1.AppSpec {
 	view := saved
 	to, from := reflect.ValueOf(&view).Elem(), reflect.ValueOf(adopted)
@@ -44,6 +45,9 @@ func releaseView(saved, adopted appv1alpha1.AppSpec) appv1alpha1.AppSpec {
 		}
 	}
 	view.Disk = saved.Disk
+	if appv1alpha1.CronCommandOperational(saved) && appv1alpha1.CronCommandOperational(adopted) {
+		view.Command = saved.Command
+	}
 	return view
 }
 

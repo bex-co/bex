@@ -38,12 +38,12 @@ export interface CronDeploySectionProps {
  * service with no HTTP traffic to serve or idle on. `updateCronJob` patches both
  * fields, so saving one row carries the other's persisted value unchanged.
  *
- * A native-runtime cron runs its start command, which the generated image's
- * Bash CMD carries; `command` is an override that replaces that CMD and runs
- * under /bin/sh, where Bash syntax fails (w8/m69). Its Command row therefore
- * shows what runs (the override when set, else the start command) and saves
- * through setStartCommand, which also drops the override. A container cron
- * (Dockerfile or prebuilt image) runs `command` and saves it via updateCronJob.
+ * A native-runtime cron runs its command when it has one, in Bash under its
+ * image's entrypoint (w8/350), and otherwise the start command its build
+ * carries. Its Command row shows what runs and saves through setStartCommand,
+ * which the next run uses with no deploy (w10/m866). A container cron
+ * (Dockerfile or prebuilt image) runs `command` and saves it via
+ * updateCronJob, which deploys it, as Render's Docker Command save builds.
  */
 export function CronDeploySection({
   serviceId,
@@ -146,8 +146,6 @@ export function CronDeploySection({
                     : null
               : undefined
           }
-          // Saving a native override unchanged moves it into the start command.
-          dirty={native && hasCommand ? () => true : undefined}
           onSave={(value) =>
             native
               ? setStartCommand(serviceId, value)
