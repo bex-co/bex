@@ -1,0 +1,121 @@
+diff --git a/internal/runtime/internal/controller/exports_order_test.go b/internal/runtime/internal/controller/exports_order_test.go
+new file mode 100644
+index 0000000..4b76f7e
+--- /dev/null
++++ b/internal/runtime/internal/controller/exports_order_test.go
+@@ -0,0 +1,56 @@
++package controller
++
++import (
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/grafana/alloy/internal/component"
++	"github.com/stretchr/testify/require"
++)
++
++type targetsExports struct {
++	Targets []string `alloy:"targets,attr"`
++}
++
++type fakeExportsNode struct {
++	mut     sync.Mutex
++	exports component.Exports
++}
++
++func (n *fakeExportsNode) ID() ComponentID { return ComponentID{"local", "file_match", "pods"} }
++
++func (n *fakeExportsNode) Exports() component.Exports {
++	n.mut.Lock()
++	defer n.mut.Unlock()
++	return n.exports
++}
++
++func (n *fakeExportsNode) set(e component.Exports) {
++	n.mut.Lock()
++	defer n.mut.Unlock()
++	n.exports = e
++}
++
++// bex w6/243: an evaluation caching a component's exports while another
++// goroutine holds the cache lock must store the exports current once it gets
++// the lock, never the ones it saw before waiting: nothing re-caches them
++// unless they change again.
++func TestCacheNodeExportsStoresExportsCurrentUnderTheLock(t *testing.T) {
++	vc := newValueCache()
++	node := &fakeExportsNode{exports: targetsExports{}}
++
++	vc.mut.Lock() // another evaluation is copying the scope
++	done := make(chan error)
++	go func() { done <- vc.CacheNodeExports(node) }()
++	time.Sleep(100 * time.Millisecond) // let it reach the lock
++
++	// The component swept a new file meanwhile; the controller cached and
++	// queued its dependants on that change before this write lands.
++	node.set(targetsExports{Targets: []string{"/var/log/pods/ns_pod_uid/app/0.log"}})
++	vc.mut.Unlock()
++	require.NoError(t, <-done)
++
++	exports := vc.GetContext().Variables["local"].(map[string]any)["file_match"].(map[string]any)["pods"]
++	require.Equal(t, targetsExports{Targets: []string{"/var/log/pods/ns_pod_uid/app/0.log"}}, exports)
++}
+diff --git a/internal/runtime/internal/controller/loader.go b/internal/runtime/internal/controller/loader.go
+index 3dd7c1b..9c607ac 100644
+--- a/internal/runtime/internal/controller/loader.go
++++ b/internal/runtime/internal/controller/loader.go
+@@ -754,7 +754,7 @@ func (l *Loader) EvaluateDependants(ctx context.Context, updatedNodes []*QueuedN
+ 		switch parentNode := parent.Node.(type) {
+ 		case ComponentNode:
+ 			// Make sure we're in-sync with the current exports of parent.
+-			err := l.cache.CacheExports(parentNode.ID(), parentNode.Exports())
++			err := l.cache.CacheNodeExports(parentNode)
+ 			if err != nil {
+ 				level.Error(l.log).Log("msg", "failed to cache exports during evaluation", "err", err)
+ 			}
+@@ -900,7 +900,7 @@ func (l *Loader) postEvaluate(logger log.Logger, bn BlockNode, err error) error
+ 	case ComponentNode:
+ 		// Always update the cached exports, since that it might change when a component gets re-evaluated.
+ 		// We also want to cache it in case of an error
+-		err2 := l.cache.CacheExports(c.ID(), c.Exports())
++		err2 := l.cache.CacheNodeExports(c)
+ 		if err2 != nil {
+ 			if err != nil {
+ 				level.Error(logger).Log("msg", "evaluation and exports caching failed", "eval err", err, "caching err", err2)
+diff --git a/internal/runtime/internal/controller/value_cache.go b/internal/runtime/internal/controller/value_cache.go
+index 759b6c6..ea3ebe3 100644
+--- a/internal/runtime/internal/controller/value_cache.go
++++ b/internal/runtime/internal/controller/value_cache.go
+@@ -49,7 +49,32 @@ func (vc *valueCache) UpdateScopeVariables(variables map[string]any) {
+ func (vc *valueCache) CacheExports(id ComponentID, exports component.Exports) error {
+ 	vc.mut.Lock()
+ 	defer vc.mut.Unlock()
++	return vc.cacheExportsLocked(id, exports)
++}
++
++// exportsNode is the part of a ComponentNode CacheNodeExports reads.
++type exportsNode interface {
++	ID() ComponentID
++	Exports() component.Exports
++}
++
++// CacheNodeExports caches n's exports as they are once the cache lock is held.
++//
++// bex: CacheExports(n.ID(), n.Exports()) read them before waiting for the
++// lock, so an evaluation that read a component's old exports could store them
++// after the controller had cached the new ones and queued the dependants. The
++// component's later exports were equal to the new ones, so it never queued
++// them again, and every dependant evaluated from then on read the old value
++// until the exports changed once more: a local.file_match swept a log file
++// every 250 ms and its loki.source.file never tailed it (bex w6/243).
++func (vc *valueCache) CacheNodeExports(n exportsNode) error {
++	vc.mut.Lock()
++	defer vc.mut.Unlock()
++	return vc.cacheExportsLocked(n.ID(), n.Exports())
++}
+ 
++// cacheExportsLocked stores exports under id. vc.mut must be held.
++func (vc *valueCache) cacheExportsLocked(id ComponentID, exports component.Exports) error {
+ 	variables := vc.scope.Variables
+ 	// Build nested maps.
+ 	for i := 0; i < len(id)-1; i++ {

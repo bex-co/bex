@@ -1,4 +1,5 @@
-# Grafana Alloy v1.11.3 with three carried patches, w4/m199, w3/m758 and w32/128.
+# Grafana Alloy v1.11.3 with four carried patches, w4/m199, w3/m758, w32/128
+# and w6/243.
 #
 # v1.11.3, not the chart-default v1.11.2 (w4/m174): v1.11.2's loki.source.file
 # re-applies its readers on every target change through a temporary drain
@@ -55,6 +56,22 @@
 # what their 250 ms sync_period already does (deploy/gitops/base/log-shipper.yaml,
 # DISCOVERY SWEEP).
 #
+# Upstream's controller caches a component's exports for its dependants to read
+# with CacheExports(n.ID(), n.Exports()): the exports are read before the cache
+# lock is taken, and every evaluation copies the whole cache under that lock.
+# An evaluation that read a component's old exports could then store them after
+# the controller had cached the new ones and queued the dependants, and nothing
+# corrected it: the component's later exports equalled the new ones, so it never
+# queued them again. A local.file_match swept a file every 250 ms while its
+# loki.source.file kept the old target list until the pipeline's files changed
+# again. At startup, when every component evaluates at once, CI caught one
+# pipeline of six never tailing a file in 90 s (scripts/test_log_shipper.py
+# FileDiscoveryTest, 7 runs in 3 days); on a node whose Postgres or Key Value
+# pods do not change, that pipeline would ship nothing until one did.
+# patches/controller-exports-cache-order.patch reads the exports under the
+# lock, with a test that an evaluation held at the lock stores the exports
+# current when it gets it. Upstream main still reads them first (2026-12-09).
+#
 # Mirrors upstream's Dockerfile (same build image, UI build, GO_TAGS and
 # release flags) and swaps only /bin/alloy inside the official v1.11.3 image,
 # so the runtime filesystem, user and entrypoint are unchanged.
@@ -79,10 +96,11 @@ RUN git init -q alloy \
     && git fetch -q --depth 1 origin "${ALLOY_COMMIT}" \
     && git checkout -q FETCH_HEAD
 COPY patches/cri-first-chunk-timestamp.patch patches/limit-entry-timestamp.patch \
-     patches/discovery-update-frequency.patch /tmp/
+     patches/discovery-update-frequency.patch patches/controller-exports-cache-order.patch /tmp/
 RUN cd alloy && git apply --stat --apply /tmp/cri-first-chunk-timestamp.patch \
     && git apply --stat --apply /tmp/limit-entry-timestamp.patch \
-    && git apply --stat --apply /tmp/discovery-update-frequency.patch
+    && git apply --stat --apply /tmp/discovery-update-frequency.patch \
+    && git apply --stat --apply /tmp/controller-exports-cache-order.patch
 COPY --from=linecap linewindow-shared.json /src/alloy/internal/component/loki/process/stages/testdata/
 
 FROM --platform=$BUILDPLATFORM grafana/alloy-build-image:v0.1.21@sha256:36b1e621f32f46aa1de58843b885f0885faabe7b29468462d36a60bea1245e33 AS ui-build
@@ -95,17 +113,19 @@ COPY --from=source /src/alloy /src/alloy
 COPY --from=ui-build /ui/build /src/alloy/internal/web/ui/build
 WORKDIR /src/alloy
 # The carried behavior must hold before a binary is produced, and upstream's
-# own limit and discovery tests with the new argument unset and the new batch.
+# own limit, discovery and controller tests with the new argument unset, the
+# new batch and the new cache order.
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     go test ./internal/component/loki/process/stages/ -run 'TestCRI|TestNewCri|TestLimit' -count=1 \
-    && go test ./internal/component/discovery/ -count=1
+    && go test ./internal/component/discovery/ -count=1 \
+    && go test ./internal/runtime/internal/controller/ -count=1
 ARG TARGETOS
 ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
-    RELEASE_BUILD=1 VERSION=v1.11.3-bex-cri-first-ts-limit-entry-window-discovery-250ms \
+    RELEASE_BUILD=1 VERSION=v1.11.3-bex-cri-first-ts-limit-entry-window-discovery-250ms-exports-cache \
     GO_TAGS="netgo builtinassets promtail_journal_enabled" \
     make alloy
 
