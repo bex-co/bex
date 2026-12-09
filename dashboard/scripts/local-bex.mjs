@@ -623,7 +623,8 @@ let failDeployOnce = process.env.LOCAL_BEX_FAIL_DEPLOY_ONCE === "1";
 // root-level redirect can be reviewed locally (ADR075 D7 rev. 2026-08-29).
 const paymentWall = process.env.LOCAL_BEX_PAYMENT_WALL === "1";
 // LOCAL_BEX_CREATE_PAYMENT_REQUIRED=1: a paid plan's service, Postgres or Key
-// Value create is refused for payment (PAYMENT_REQUIRED), its dry run too, as
+// Value create is refused for payment (PAYMENT_REQUIRED, errorCode
+// payment_info_required as Render's, w2/095), its dry run too, as
 // bex-api's billing gate refuses it, until the payment dialog's checkout adds
 // a payment method (w1/192). The sign-up wall stays away, as for a member who
 // cannot manage billing.
@@ -633,7 +634,7 @@ function requirePlanBilling(plan) {
   if (createPaymentRequired && plan && plan !== "free") {
     throw codedError(
       "Payment information is required for paid plans. Call create_billing_checkout_session to add a payment method, then retry.",
-      { code: "PAYMENT_REQUIRED" },
+      { code: "PAYMENT_REQUIRED", errorCode: "payment_info_required" },
     );
   }
 }

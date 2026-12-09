@@ -247,9 +247,7 @@ describe("/billing/update-plan", () => {
     expect(
       screen.queryByRole("heading", { name: "Payment method" }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByText("Payment method").tagName,
-    ).toBe("DIV");
+    expect(screen.getByText("Payment method").tagName).toBe("DIV");
     expect(
       screen
         .getAllByRole("heading")
@@ -352,7 +350,7 @@ describe("/billing/update-plan", () => {
   });
 
   it("keeps the page with Render's card message when bex-api wants a payment method", async () => {
-    mutate.mockRejectedValue(codedGraphQLError("PAYMENT_REQUIRED"));
+    mutate.mockRejectedValue(codedGraphQLError("payment_info_required"));
     const user = userEvent.setup();
     const router = await renderAt("/billing/update-plan?plan=professional");
 
@@ -490,9 +488,7 @@ describe("/billing/update-plan-confirm", () => {
     expect(
       screen.queryByRole("heading", { name: "Payment method" }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.getByText("Payment method").tagName,
-    ).toBe("DIV");
+    expect(screen.getByText("Payment method").tagName).toBe("DIV");
     expect(
       screen
         .getAllByRole("heading")

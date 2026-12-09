@@ -394,7 +394,10 @@ describe("SessionTerminalSheet", () => {
         errors: [
           {
             message: "add a payment method to start compute",
-            extensions: { code: "PAYMENT_REQUIRED" },
+            extensions: {
+              code: "PAYMENT_REQUIRED",
+              errorCode: "payment_info_required",
+            },
           },
         ],
       }),

@@ -243,6 +243,12 @@ func (m *memoryDomainClaimStore) AddDomainClaim(_ context.Context, appID, host, 
 	return claim, true, nil
 }
 
+// DomainOwner mirrors PGStore's: the app whose claim holds host.
+func (m *memoryDomainClaimStore) DomainOwner(_ context.Context, host string) (string, bool, error) {
+	claim, ok := m.claims[host]
+	return claim.AppID, ok, nil
+}
+
 func (m *memoryDomainClaimStore) GetDomainClaim(_ context.Context, appID, host string) (store.Domain, error) {
 	claim, ok := m.claims[host]
 	if !ok || claim.AppID != appID {

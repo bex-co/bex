@@ -179,7 +179,12 @@ export function SandboxLogViewer({
 }) {
   return (
     <LogsGate>
-      <DatastoreLogs {...props} kind="sandbox" resource={group} sandbox={sandbox} />
+      <DatastoreLogs
+        {...props}
+        kind="sandbox"
+        resource={group}
+        sandbox={sandbox}
+      />
     </LogsGate>
   );
 }
@@ -380,7 +385,7 @@ function DatastoreLogs({
     resetKey: reader,
     createEventSource,
   });
-  const refusal = classifyRefusal(history.error, "LOGS_UNAVAILABLE");
+  const refusal = classifyRefusal(history.error, "logs_unavailable");
   const discovered = useLogLabelValues(resource, "instance", {
     skip: isSandbox,
   });

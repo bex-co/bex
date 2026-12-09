@@ -1075,6 +1075,9 @@ describe("LOCAL_BEX_CREATE_PAYMENT_REQUIRED", () => {
       for (const operation of ["CreateService", "CreateKeyValue"]) {
         const answer = await create(operation, "starter", dryRun);
         expect(answer.errors[0].extensions.code).toBe("PAYMENT_REQUIRED");
+        expect(answer.errors[0].extensions.errorCode).toBe(
+          "payment_info_required",
+        );
       }
     }
     expect(

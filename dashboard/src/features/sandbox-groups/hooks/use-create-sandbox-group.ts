@@ -10,6 +10,7 @@ import {
   graphQLErrorExtensions,
   hasGraphQLErrorCode,
   isNotFoundError,
+  isPaymentRequiredError,
   mutationErrorMessage,
 } from "@/common/lib/graphql-error";
 import { PROTECTED_PLACEMENT_CODE } from "@/features/environments/lib/placement";
@@ -23,7 +24,6 @@ const NAME_TAKEN = "SANDBOX_GROUP_NAME_TAKEN";
 const NAME_INVALID = "SANDBOX_GROUP_NAME_INVALID";
 /** Render's own `errorCode`: the workspace is at its sandbox group limit. */
 const LIMIT_REACHED = "sandbox_group_limit_reached";
-const PAYMENT_REQUIRED = "PAYMENT_REQUIRED";
 
 export type SandboxGroup = NonNullable<
   CreateSandboxGroupMutation["createSandboxGroup"]
@@ -82,7 +82,10 @@ export function useCreateSandboxGroup(): UseCreateSandboxGroupResult {
       // Never sent with a null ownerId, which bex-api would silently route to
       // the caller's default workspace (mirrors useCreateApiKey).
       if (currentWorkspaceId == null) {
-        setRefusal({ kind: "generic", message: t("sandboxGroups.createError") });
+        setRefusal({
+          kind: "generic",
+          message: t("sandboxGroups.createError"),
+        });
         return null;
       }
       setBusy(true);
@@ -156,7 +159,7 @@ function inlineRefusal(
       message: t("sandboxGroups.errorLimitReachedGeneric"),
     };
   }
-  if (hasGraphQLErrorCode(err, PAYMENT_REQUIRED)) {
+  if (isPaymentRequiredError(err)) {
     return {
       kind: "payment",
       message: t("sandboxGroups.errorPaymentRequired"),

@@ -23,6 +23,7 @@ limitations under the License.
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -296,12 +297,24 @@ func (e *CodedError) Extensions() map[string]any {
 }
 
 // CodeExtensions is a coded GraphQL error's extensions: the code under
-// `code`, which bex's dashboard, mobile app and other clients read, and again
-// under `errorCode`, where Render's dashboard reads it (its errors helper
-// checks `graphQLErrors[].extensions.errorCode` against its code list,
-// w2/087). REST and MCP carry the code their own way and never read this.
+// `code`, which installed mobile builds read, and again under `errorCode`,
+// where Render's dashboard reads it (its errors helper checks
+// `graphQLErrors[].extensions.errorCode` against its code list, w2/087), and
+// so do bex's dashboard and mobile source. A refusal Render's list names is
+// spelled there as Render spells it (renderErrorCodes). REST and MCP carry the
+// code their own way and never read this.
 func CodeExtensions(code string) map[string]any {
-	return map[string]any{"code": code, "errorCode": code}
+	return map[string]any{"code": code, "errorCode": cmp.Or(renderErrorCodes[code], code)}
+}
+
+// renderErrorCodes is Render's spelling, on its dashboard's errorCode list, of
+// a bex refusal it names otherwise (w2/095). Only GraphQL's errorCode takes
+// it: code, REST bodies and MCP text keep bex's.
+var renderErrorCodes = map[string]string{
+	PaymentRequiredCode:    "payment_info_required",
+	"CUSTOM_DOMAIN_IN_USE": "domain_name_conflict", // apps.errDomainInUse
+	"LOGS_UNAVAILABLE":     "logs_unavailable",     // ErrLogsUnavailable
+	"RATE_LIMITED":         "rate_limited",         // the rate limiter's 429, a sandbox field's budget
 }
 
 // Compile-time assertion: *CodedError satisfies gqlerrors.ExtendedError.

@@ -5,7 +5,7 @@ import { ApolloProvider } from "@apollo/client/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { ProjectsDocument } from "@/graphql/definitions";
-import { hasGraphQLErrorCode } from "@/common/lib/graphql-error";
+import { isPaymentRequiredError } from "@/common/lib/graphql-error";
 import {
   PaymentRequiredContext,
   type PaymentRequiredContextValue,
@@ -41,7 +41,7 @@ const gate: PaymentRequiredContextValue = {
     try {
       return await action();
     } catch (error) {
-      if (!hasGraphQLErrorCode(error, "PAYMENT_REQUIRED")) throw error;
+      if (!isPaymentRequiredError(error)) throw error;
     }
     server.log.push("PaymentDialog");
     if (dialog === "close") throw new PaymentOnboardingCancelledError();

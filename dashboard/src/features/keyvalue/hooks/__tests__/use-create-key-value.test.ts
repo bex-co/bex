@@ -264,7 +264,7 @@ describe("useCreateKeyValue dryRun", () => {
   });
 
   it("hands its refusal back, and shows nothing", async () => {
-    const refusal = codedGraphQLError("PAYMENT_REQUIRED");
+    const refusal = codedGraphQLError("payment_info_required");
     mockUseMutation.mockReturnValue([vi.fn().mockRejectedValue(refusal)]);
     const { result } = renderHook(() => useCreateKeyValue());
     await act(async () => {

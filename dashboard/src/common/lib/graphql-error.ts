@@ -263,6 +263,15 @@ export function isThrottledError(err: unknown): boolean {
 }
 
 /**
+ * True when bex-api refused a paid action until the workspace has a payment
+ * method. Its `errorCode` is Render's `payment_info_required` (w2/095); bex's
+ * own `PAYMENT_REQUIRED` stays in REST bodies and MCP text.
+ */
+export function isPaymentRequiredError(err: unknown): boolean {
+  return hasGraphQLErrorCode(err, "payment_info_required");
+}
+
+/**
  * True when a create mutation failed because the name is already taken in
  * scope (a workspace, a project, …) — keyed on the backend's stable
  * code `CONFLICT` (`core.NewConflictError`, w6/m49) rather than

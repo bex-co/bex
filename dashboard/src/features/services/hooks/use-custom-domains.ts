@@ -86,7 +86,8 @@ function mapRaw(raw: RawDomain): CustomDomainView | null {
 // tells them *why* the add was refused rather than a generic failure. The two
 // refusals with their own localized line are keyed on bex-api's codes (w5/m118),
 // never its English: a host another service serves (409 CUSTOM_DOMAIN_IN_USE,
-// Render's "already exists on another site") and a reserved platform host (400
+// Render's "already exists on another site", whose errorCode is Render's
+// domain_name_conflict, w2/095) and a reserved platform host (400
 // CUSTOM_DOMAIN_RESERVED), and the service's own platform subdomain (400
 // CUSTOM_DOMAIN_OWN_PLATFORM_HOST, w4/558). Every other refusal falls through to the server's own
 // reason (shared `refusalReason`), e.g. "wildcard hostnames are not allowed",
@@ -97,7 +98,7 @@ export function classifyAddError(error: unknown): {
   key?: string;
   detail?: string;
 } {
-  if (hasGraphQLErrorCode(error, "CUSTOM_DOMAIN_IN_USE"))
+  if (hasGraphQLErrorCode(error, "domain_name_conflict"))
     return { key: "services.domainAddConflict" };
   if (hasGraphQLErrorCode(error, "CUSTOM_DOMAIN_RESERVED"))
     return { key: "services.domainAddReserved" };

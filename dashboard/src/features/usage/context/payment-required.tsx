@@ -22,7 +22,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/common/components/ui/dialog";
-import { hasGraphQLErrorCode } from "@/common/lib/graphql-error";
+import { isPaymentRequiredError } from "@/common/lib/graphql-error";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { BillingOnboardingView } from "../components/billing-onboarding";
@@ -97,7 +97,7 @@ export function PaymentRequiredProvider({
       try {
         return await action();
       } catch (error) {
-        if (!hasGraphQLErrorCode(error, "PAYMENT_REQUIRED")) throw error;
+        if (!isPaymentRequiredError(error)) throw error;
       }
 
       if (!currentWorkspaceId) {
@@ -129,7 +129,7 @@ export function PaymentRequiredProvider({
       pending.resolve(result);
     } catch (error) {
       if (pendingRef.current !== pending) return;
-      if (!hasGraphQLErrorCode(error, "PAYMENT_REQUIRED")) {
+      if (!isPaymentRequiredError(error)) {
         pendingRef.current = null;
         setOpen(false);
         setRetrying(false);

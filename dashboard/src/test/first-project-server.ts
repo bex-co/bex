@@ -61,7 +61,7 @@ export class FirstProjectServer {
     this.log.push("DryRun");
     if (this.paymentRequired) {
       throw codedGraphQLError(
-        "PAYMENT_REQUIRED",
+        "payment_info_required",
         {},
         "payment required: add a payment method to continue",
       );

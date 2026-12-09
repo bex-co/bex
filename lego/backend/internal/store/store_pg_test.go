@@ -2266,7 +2266,7 @@ func assertProjectionJoin(ctx context.Context, t *testing.T, s *PGStore, app App
 // assertDomainUniqueness exercises w7/m6's cross-app collision guard against
 // real Postgres. domains.host is globally UNIQUE, so AddDomain is idempotent only
 // for the SAME app; a different app claiming a registered host must surface
-// ErrConflict rather than being silently swallowed (the domainOwner check that
+// ErrConflict rather than being silently swallowed (the DomainOwner check that
 // distinguishes the two conflict cases). Creates its own apps and deletes them so
 // the domains table is clean again for assertDeleteCascades' count==0.
 func assertDomainUniqueness(ctx context.Context, t *testing.T, s *PGStore, tenantID string) {
@@ -2350,6 +2350,13 @@ func assertDomainUniqueness(ctx context.Context, t *testing.T, s *PGStore, tenan
 	// (Render's "already exists on another site"), not swallowed.
 	if err := s.AddDomain(ctx, a2.ID, "shared.example.com", ""); !errors.Is(err, ErrConflict) {
 		t.Errorf("cross-app AddDomain => ErrConflict, got %v", err)
+	}
+	// The refused add's holder is the app that keeps the host (w2/095).
+	if owner, ok, err := s.DomainOwner(ctx, "shared.example.com"); err != nil || !ok || owner != a1.ID {
+		t.Errorf("DomainOwner(shared) = %q %v %v, want %s", owner, ok, err, a1.ID)
+	}
+	if owner, ok, err := s.DomainOwner(ctx, "unclaimed.example.com"); err != nil || ok {
+		t.Errorf("DomainOwner(unclaimed) = %q %v %v, want none", owner, ok, err)
 	}
 }
 

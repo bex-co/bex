@@ -42,6 +42,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/renderenv"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -1623,9 +1624,96 @@ func errNoPublicIngress(serviceType string) error {
 // errDomainInUse is the cross-App collision rejection — Render's "this domain
 // already exists on another site" (core.ErrConflict => 409), coded
 // CUSTOM_DOMAIN_IN_USE. Built in one place so the service-level guard and the
-// store-race backstop word it identically.
-func errDomainInUse() error {
+// store-race backstop word it identically. GraphQL's errorCode spells it
+// domain_name_conflict, as Render's does (core.CodeExtensions, w2/095).
+func errDomainInUse() *core.CodedError {
 	return core.NewConflictError("CUSTOM_DOMAIN_IN_USE", "this domain already exists on another site", nil)
+}
+
+// domainInUse is errDomainInUse for a host owner may not add. When the service
+// holding it is in owner's own workspace, GraphQL names it as Render's does
+// under extensions.domainConflict, which Render's Add Custom Domain dialog
+// links ("This domain is already in use on <service>", w2/095). A holder in
+// another workspace stays unnamed (hostClaimedElsewhere).
+func (s *Service) domainInUse(ctx context.Context, owner *appv1alpha1.App, host string) error {
+	refusal := errDomainInUse()
+	holder := s.workspaceDomainHolder(ctx, owner, host)
+	if holder == nil {
+		return refusal
+	}
+	return &domainConflictError{refusal: refusal, conflict: map[string]any{
+		"serviceId":          core.AppPublicID(holder),
+		"serviceName":        core.DisplayedAppName(holder),
+		"userFacingTypeSlug": renderenv.ServiceTypeOf(holder.Spec.Type),
+	}}
+}
+
+// domainConflictError adds domainConflict to a refusal's GraphQL extensions.
+// REST and MCP find the plain refusal inside it and answer as before.
+type domainConflictError struct {
+	refusal  *core.CodedError
+	conflict map[string]any
+}
+
+func (e *domainConflictError) Error() string { return e.refusal.Error() }
+func (e *domainConflictError) Unwrap() error { return e.refusal }
+
+func (e *domainConflictError) Extensions() map[string]any {
+	ext := e.refusal.Extensions()
+	ext["domainConflict"] = e.conflict
+	return ext
+}
+
+// domainOwnerStore names the App whose stored claim holds a host (PGStore),
+// pending or verified.
+type domainOwnerStore interface {
+	DomainOwner(ctx context.Context, host string) (appID string, ok bool, err error)
+}
+
+// workspaceDomainHolder is the service other than owner, in owner's own
+// workspace, that stores host or its www<->apex sibling in its spec or holds
+// a stored claim on one; nil when there is none or the lookup fails, since the
+// refusal stands without it.
+func (s *Service) workspaceDomainHolder(ctx context.Context, owner *appv1alpha1.App, host string) *appv1alpha1.App {
+	hosts := []string{host}
+	if sibling := wwwSibling(host); sibling != "" {
+		hosts = append(hosts, sibling)
+	}
+	var claimants []string
+	if owners, ok := s.Store.(domainOwnerStore); ok {
+		for _, h := range hosts {
+			if appID, held, err := owners.DomainOwner(ctx, h); err == nil && held {
+				claimants = append(claimants, appID)
+			}
+		}
+	}
+	opts := []client.ListOption{client.InNamespace(cmp.Or(owner.Namespace, s.Namespace))}
+	if tenantID := owner.Labels[core.LabelTenant]; tenantID != "" {
+		opts = append(opts, client.MatchingLabels{core.LabelTenant: tenantID})
+	}
+	var list appv1alpha1.AppList
+	if err := s.Client.List(ctx, &list, opts...); err != nil {
+		return nil
+	}
+	list.Items = core.ServiceApps(list.Items)
+	workspace, self := s.claimWorkspace(owner), appClaimIdentity(owner)
+	for i := range list.Items {
+		app := &list.Items[i]
+		if appClaimIdentity(app) == self || claimWorkspaceOf(app.Labels, app.Namespace) != workspace {
+			continue
+		}
+		if slices.Contains(claimants, managedAppID(app)) || slices.ContainsFunc(hosts, func(h string) bool { return storesHost(app, h) }) {
+			return app
+		}
+	}
+	return nil
+}
+
+// storesHost reports whether app's spec stores host, normalized as the claim
+// index normalizes it.
+func storesHost(app *appv1alpha1.App, host string) bool {
+	return normalizeHostname(app.Spec.Host) == host ||
+		slices.ContainsFunc(app.Spec.Hosts, func(h string) bool { return normalizeHostname(h) == host })
 }
 
 // workspaceDomainCounter is the store seam behind the per-workspace
@@ -2181,7 +2269,7 @@ func (s *Service) addOne(ctx context.Context, appName, hostname, redirectForName
 		}
 		claim, created, err := claims.AddDomainClaim(ctx, appID, hostname, redirectForName)
 		if errors.Is(err, store.ErrConflict) {
-			return DomainView{}, false, errDomainInUse()
+			return DomainView{}, false, s.domainInUse(ctx, app, hostname)
 		}
 		if err != nil {
 			return DomainView{}, false, fmt.Errorf("create domain claim: %w", err)
@@ -2216,7 +2304,7 @@ func (s *Service) addOne(ctx context.Context, appName, hostname, redirectForName
 		if id := managedAppID(app); id != "" {
 			if err := s.Store.AddDomain(ctx, id, hostname, redirectForName); err != nil {
 				if !present && errors.Is(err, store.ErrConflict) { // lost a race to another App's add
-					return DomainView{}, false, errDomainInUse()
+					return DomainView{}, false, s.domainInUse(ctx, app, hostname)
 				}
 				return DomainView{}, false, fmt.Errorf("update source of truth: %w", err)
 			}
@@ -2249,7 +2337,7 @@ func (s *Service) refuseNewHostClaim(ctx context.Context, app *appv1alpha1.App, 
 	if claimed, err := s.hostClaimedElsewhere(ctx, app, hostname); err != nil {
 		return err
 	} else if claimed {
-		return errDomainInUse()
+		return s.domainInUse(ctx, app, hostname)
 	}
 	if requireTraffic {
 		return s.requireDomainTraffic(ctx, app, hostname)

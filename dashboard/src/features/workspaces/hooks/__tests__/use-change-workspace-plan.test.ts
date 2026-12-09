@@ -69,7 +69,7 @@ describe("useChangeWorkspacePlan (w3/m708)", () => {
 
   it("says Render's card message when bex-api wants a payment method", async () => {
     mockUseMutation.mockReturnValue([
-      vi.fn().mockRejectedValue(codedGraphQLError("PAYMENT_REQUIRED")),
+      vi.fn().mockRejectedValue(codedGraphQLError("payment_info_required")),
     ]);
     const { result } = hook();
 
@@ -114,7 +114,11 @@ describe("useChangeWorkspacePlan (w3/m708)", () => {
         codedGraphQLError("ORGANIZATION_DOWNGRADE_BLOCKED", {
           preconditions: [
             { kind: "secondary_workspaces", items: ["beta"] },
-            { kind: "member_limit", items: ["dev@example.com:developer"], limit: 1 },
+            {
+              kind: "member_limit",
+              items: ["dev@example.com:developer"],
+              limit: 1,
+            },
             { kind: "member_roles", items: ["vic@example.com:viewer", 7] },
             { kind: "inbound_ip_rules" },
             "not a precondition",

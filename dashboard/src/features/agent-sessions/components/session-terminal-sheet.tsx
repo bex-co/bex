@@ -236,7 +236,7 @@ function terminalErrorMessage(err: unknown, t: Translate): string {
 
 /** Admission's refusals of a start that are not the session's own codes. */
 const START_REFUSALS = [
-  "PAYMENT_REQUIRED",
+  "payment_info_required",
   "BILLING_ENFORCED",
   "BILLING_BALANCE_DUE",
 ];

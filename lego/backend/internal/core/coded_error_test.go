@@ -21,6 +21,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -82,6 +83,36 @@ func TestCodedErrorCarriesRendersErrorCodeOnGraphQLOnly(t *testing.T) {
 	}
 	if got := MCPError(err).Error(); got != "multiple_regions: the queried resources span more than one region (frankfurt, oregon)" {
 		t.Fatalf("MCP text = %q", got)
+	}
+}
+
+// A refusal Render's errorCode list names spells errorCode as Render does
+// (w2/095): Render's dashboard accepts a code only from its list. code, REST's
+// body and MCP's text keep bex's spelling, which installed mobile builds and
+// MCP agents read.
+func TestErrorCodeSpellsARefusalAsRendersListNamesIt(t *testing.T) {
+	for _, c := range []struct {
+		err             *CodedError
+		code, errorCode string
+	}{
+		{NewPaymentRequiredError(), "PAYMENT_REQUIRED", "payment_info_required"},
+		{ErrLogsUnavailable.(*CodedError), "LOGS_UNAVAILABLE", "logs_unavailable"},
+		{NewConflictError("CUSTOM_DOMAIN_IN_USE", "this domain already exists on another site", nil), "CUSTOM_DOMAIN_IN_USE", "domain_name_conflict"},
+		{NewTooManyRequestsError("RATE_LIMITED", "rate limit exceeded", nil), "RATE_LIMITED", "rate_limited"},
+		{NewBadRequestError("too_many_resources", "too many resources", nil), "too_many_resources", "too_many_resources"},
+	} {
+		if ext := c.err.Extensions(); ext["code"] != c.code || ext["errorCode"] != c.errorCode {
+			t.Errorf("%s: GraphQL extensions = %v, want code %s and errorCode %s", c.code, ext, c.code, c.errorCode)
+		}
+		rec := httptest.NewRecorder()
+		WriteErr(rec, c.err)
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["code"] != c.code {
+			t.Errorf("%s: REST body = %s, want bex's code", c.code, rec.Body)
+		}
+		if got := MCPError(c.err).Error(); !strings.HasPrefix(got, c.code+": ") {
+			t.Errorf("%s: MCP text = %q, want bex's code", c.code, got)
+		}
 	}
 }
 

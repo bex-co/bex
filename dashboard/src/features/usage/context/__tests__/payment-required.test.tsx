@@ -86,7 +86,10 @@ function paymentRequiredError() {
     errors: [
       {
         message: "Payment information is required for paid plans.",
-        extensions: { code: "PAYMENT_REQUIRED" },
+        extensions: {
+          code: "PAYMENT_REQUIRED",
+          errorCode: "payment_info_required",
+        },
       },
     ],
   });

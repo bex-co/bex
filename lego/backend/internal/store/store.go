@@ -2190,7 +2190,7 @@ func (s *PGStore) AddDomain(ctx context.Context, appID, host, redirectForName st
 	}
 	err = classify("domain", err)
 	if errors.Is(err, ErrConflict) {
-		if owner, ok, e := s.domainOwner(ctx, host); e == nil && ok && owner == appID {
+		if owner, ok, e := s.DomainOwner(ctx, host); e == nil && ok && owner == appID {
 			_, e = s.Pool.Exec(ctx,
 				`UPDATE domains SET redirect_for_name = $3 WHERE app_id = $1 AND host = $2`,
 				appID, host, redirect)
@@ -2201,9 +2201,11 @@ func (s *PGStore) AddDomain(ctx context.Context, appID, host, redirectForName st
 	return err
 }
 
-// domainOwner returns the app id that owns host, or ok=false if the host is
-// unclaimed. Backs AddDomain's same-app-vs-cross-app conflict decision.
-func (s *PGStore) domainOwner(ctx context.Context, host string) (string, bool, error) {
+// DomainOwner returns the app id that owns host, or ok=false if the host is
+// unclaimed. Backs AddDomain's same-app-vs-cross-app conflict decision, and
+// names the service a refused add links when it is in the caller's own
+// workspace (apps.domainInUse, w2/095).
+func (s *PGStore) DomainOwner(ctx context.Context, host string) (string, bool, error) {
 	var appID string
 	err := s.Pool.QueryRow(ctx, `SELECT app_id FROM domains WHERE host = $1`, host).Scan(&appID)
 	if errors.Is(err, pgx.ErrNoRows) {

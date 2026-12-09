@@ -312,17 +312,25 @@ describe("CronActionController", () => {
   });
 
   it("keeps payment required deterministic but separate from cron conflicts", async () => {
-    const transport = new FakeTransport();
-    transport.runError = { extensions: { code: "PAYMENT_REQUIRED" } };
-    const result = await new CronActionController(transport).execute(
-      runRequest("confirm-payment-required"),
-    );
-    expect(result.outcome).toBe("rejected");
-    if (result.outcome === "rejected") {
-      expect(result.refreshRequired).toBe(false);
-      expect((result.error as { statusCode?: number }).statusCode).toBe(
-        undefined,
+    // bex-api names it payment_info_required under errorCode, as Render does,
+    // beside PAYMENT_REQUIRED under code and, once w2/m879 lands, 402 (w2/095).
+    for (const extensions of [
+      { code: "PAYMENT_REQUIRED" },
+      { code: "PAYMENT_REQUIRED", errorCode: "payment_info_required" },
+      { code: 402, errorCode: "payment_info_required" },
+    ]) {
+      const transport = new FakeTransport();
+      transport.runError = { extensions };
+      const result = await new CronActionController(transport).execute(
+        runRequest(`confirm-payment-required-${String(extensions.code)}`),
       );
+      expect(result.outcome).toBe("rejected");
+      if (result.outcome === "rejected") {
+        expect(result.refreshRequired).toBe(false);
+        expect((result.error as { statusCode?: number }).statusCode).toBe(
+          undefined,
+        );
+      }
     }
   });
 

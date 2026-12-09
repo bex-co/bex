@@ -120,7 +120,7 @@ describe("useCreateSandboxGroup", () => {
   });
 
   it("shows Render's payment method required message inline", async () => {
-    mutate.mockRejectedValue(codedGraphQLError("PAYMENT_REQUIRED"));
+    mutate.mockRejectedValue(codedGraphQLError("payment_info_required"));
     const { result } = renderHook(() => useCreateSandboxGroup());
 
     expect(await createCi(result)).toBeNull();

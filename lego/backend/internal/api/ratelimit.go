@@ -260,9 +260,9 @@ func writeTooManyRequests(w http.ResponseWriter, r *http.Request, retryAfterSeco
 			"data": nil,
 			"errors": []map[string]any{{
 				"message": "rate limit exceeded",
-				// Render's dashboard names this refusal rate_limited in
-				// errorCode (w2/087); code keeps bex's spelling.
-				"extensions": map[string]string{"code": "RATE_LIMITED", "errorCode": "rate_limited"},
+				// errorCode spells it rate_limited, as Render's dashboard
+				// does (w2/087); code keeps bex's spelling.
+				"extensions": core.CodeExtensions("RATE_LIMITED"),
 			}},
 		})
 		return

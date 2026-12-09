@@ -136,7 +136,7 @@ describe("DatastoreLogViewer", () => {
     );
     expect(screen.getByText("No database logs yet")).toBeInTheDocument();
 
-    state.error = codedGraphQLError("LOGS_UNAVAILABLE");
+    state.error = codedGraphQLError("logs_unavailable");
     rerender(<DatastoreLogViewer kind="databases" resource="dpg-example" />);
     expect(
       screen.getByText("Database logs aren't configured"),
@@ -747,7 +747,9 @@ describe("DatastoreLogsSkeleton stream status parity (w3/173)", () => {
   }
 
   function hasPendingStatusLine(root: HTMLElement): boolean {
-    const status = root.querySelector('[data-skeleton-region="log-lines"] [role="status"]');
+    const status = root.querySelector(
+      '[data-skeleton-region="log-lines"] [role="status"]',
+    );
     expect(status).not.toBeNull();
     return status!.children.length === 2;
   }

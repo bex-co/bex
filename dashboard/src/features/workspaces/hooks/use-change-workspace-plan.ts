@@ -6,6 +6,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import {
   graphQLErrorExtensions,
   hasGraphQLErrorCode,
+  isPaymentRequiredError,
   mutationErrorMessage,
 } from "@/common/lib/graphql-error";
 import type { PlanChangeBlocker } from "@/features/workspaces/hooks/use-plan-change-blockers";
@@ -97,7 +98,7 @@ export function useChangeWorkspacePlan(
                 preconditions: refusedPreconditions(blocked),
               }
             : {
-                error: hasGraphQLErrorCode(err, "PAYMENT_REQUIRED")
+                error: isPaymentRequiredError(err)
                   ? t("workspaces.updatePlanPaymentRequired")
                   : hasGraphQLErrorCode(err, "ORGANIZATION_PLAN_ON_PRIMARY")
                     ? t("workspaces.orgPlanOnPrimaryError")

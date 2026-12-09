@@ -13,7 +13,7 @@ describe("classifyAddError", () => {
     expect(
       classifyAddError(
         coded(
-          "CUSTOM_DOMAIN_IN_USE",
+          "domain_name_conflict",
           "this domain already exists on another site",
         ),
       ),
@@ -48,7 +48,7 @@ describe("classifyAddError", () => {
       ),
     ).toEqual({ detail: "Host already exists on another site" });
     expect(
-      classifyAddError(coded("CUSTOM_DOMAIN_IN_USE", "reworded upstream")),
+      classifyAddError(coded("domain_name_conflict", "reworded upstream")),
     ).toEqual({ key: "services.domainAddConflict" });
   });
 

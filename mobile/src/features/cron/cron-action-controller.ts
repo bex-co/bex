@@ -440,6 +440,8 @@ function isDeterministicRejection({
     codes.has("CRON_RUN_NOT_FOUND") ||
     codes.has("CRON_RUN_TERMINAL") ||
     codes.has("BILLING_ENFORCED") ||
-    codes.has("PAYMENT_REQUIRED")
+    codes.has("PAYMENT_REQUIRED") ||
+    // bex-api's errorCode for PAYMENT_REQUIRED, Render's spelling (w2/095).
+    codes.has("PAYMENT_INFO_REQUIRED")
   );
 }
