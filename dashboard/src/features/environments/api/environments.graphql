@@ -69,6 +69,18 @@ mutation DeleteEnvironment($id: String!) {
   deleteEnvironment(id: $id)
 }
 
+mutation MoveEnvironmentResources(
+  $environmentId: String!
+  $resourceIds: [String!]!
+) {
+  moveEnvironmentResources(
+    environmentId: $environmentId
+    resourceIds: $resourceIds
+  ) {
+    id
+  }
+}
+
 mutation SetEnvironmentServices($id: String!, $serviceIds: [String!]!) {
   setEnvironmentServices(id: $id, serviceIds: $serviceIds) {
     ...EnvironmentFields

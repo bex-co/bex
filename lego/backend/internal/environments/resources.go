@@ -133,6 +133,10 @@ func (s *Service) requireSandboxGroups(ctx context.Context, workspaceID string, 
 // a reversal fails too, the answer is ENVIRONMENT_MEMBERSHIP_PARTIAL naming
 // the members that may still be changed.
 func (s *Service) ChangeResources(ctx context.Context, id string, resourceIDs []string, add bool) (EnvironmentView, error) {
+	return s.changeResources(ctx, id, resourceIDs, add, true)
+}
+
+func (s *Service) changeResources(ctx context.Context, id string, resourceIDs []string, add, includeMembership bool) (EnvironmentView, error) {
 	// Write authorization and existence first (w31/360): a Viewer or non-Admin
 	// Developer on an ACL-bearing environment learns nothing about id format
 	// rules or sandbox group existence, and deferred allowed-write auditing
@@ -217,6 +221,9 @@ func (s *Service) ChangeResources(ctx context.Context, id string, resourceIDs []
 	}
 	if len(want.sandboxGroups)+len(want.databases)+len(want.keyValues)+len(want.envGroups) > 0 {
 		s.RecordAllowedWrite(ctx, "environments.ChangeResources", core.RelCanCreate, e.TenantID, environmentTarget(e), e.Name)
+	}
+	if !includeMembership {
+		return newView(e), nil
 	}
 	return s.toFullView(writeCtx, e)
 }

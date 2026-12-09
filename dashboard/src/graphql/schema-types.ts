@@ -2798,6 +2798,7 @@ export type Mutation = {
   linkEnvGroup: Maybe<EnvGroupLinkResult>;
   markPushNotificationRead: Scalars['Boolean']['output'];
   moveEnvGroup: Maybe<EnvGroup>;
+  moveEnvironmentResources: Maybe<Environment>;
   /** Moves a pending message to a place in the queue (1 runs next; past the end is last) and returns the queue. Send now is interruptAgentSession, then a move to 1. */
   moveQueuedAgentSessionMessage: Array<AgentSessionQueuedMessage>;
   patchEnvGroupEnvironment: Maybe<EnvGroupEnvironmentPatchResult>;
@@ -3773,6 +3774,12 @@ export type MutationMoveEnvGroupArgs = {
   confirm?: InputMaybe<Scalars['String']['input']>;
   environmentId: Scalars['String']['input'];
   id: Scalars['String']['input'];
+};
+
+
+export type MutationMoveEnvironmentResourcesArgs = {
+  environmentId: Scalars['String']['input'];
+  resourceIds: Array<Scalars['String']['input']>;
 };
 
 

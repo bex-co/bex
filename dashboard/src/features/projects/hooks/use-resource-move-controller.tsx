@@ -114,23 +114,31 @@ export function useResourceMoveController({
           key: resourceSelectionKey(row),
           row,
         }));
-        const outcome = await moveServices(environment.id, candidates);
+        const outcome = created
+          ? await moveServices(environment.id, candidates, "created")
+          : await moveServices(environment.id, candidates);
         void router?.invalidate?.().catch(() => undefined);
 
         const movedRows = outcome.moved.map((candidate) => candidate.row);
         if (movedRows.length > 0) {
           onMoved?.(movedRows);
-          toast.success(
-            <MovedToast
-              rows={movedRows}
-              project={project}
-              environment={environment}
-              created={created}
-            />,
-          );
+          if (!outcome.failure) {
+            toast.success(
+              <MovedToast
+                rows={movedRows}
+                project={project}
+                environment={environment}
+                created={created}
+              />,
+            );
+          }
         }
-        for (const reason of new Set(outcome.refused.values())) {
-          toast.error(reason);
+        if (outcome.failure) {
+          toast.error(outcome.failure);
+        } else {
+          for (const reason of new Set(outcome.refused.values())) {
+            toast.error(reason);
+          }
         }
       } catch (error) {
         toast.error(

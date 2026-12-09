@@ -360,9 +360,11 @@ describe("OverflowMovePanel inline Create new project & Create new environment (
     );
 
     await waitFor(() =>
-      expect(moveServices).toHaveBeenCalledWith("evm-new-prod", [
-        { key: "service:srv-web", row: web },
-      ]),
+      expect(moveServices).toHaveBeenCalledWith(
+        "evm-new-prod",
+        [{ key: "service:srv-web", row: web }],
+        "created",
+      ),
     );
     expect(toast.success).toHaveBeenCalledOnce();
     const said = renderToastNode();
@@ -402,9 +404,11 @@ describe("OverflowMovePanel inline Create new project & Create new environment (
     );
 
     await waitFor(() =>
-      expect(moveServices).toHaveBeenCalledWith("evm-qa", [
-        { key: "service:srv-web", row: web },
-      ]),
+      expect(moveServices).toHaveBeenCalledWith(
+        "evm-qa",
+        [{ key: "service:srv-web", row: web }],
+        "created",
+      ),
     );
     expect(toast.success).toHaveBeenCalledOnce();
     const said = renderToastNode();

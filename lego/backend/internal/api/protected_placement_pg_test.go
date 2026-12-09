@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -152,6 +153,30 @@ func TestProtectedEnvironmentPlacementNeedsAnAdminOnEverySurfacePG(t *testing.T)
 	placement, err := st.GetAppPlacements(ctx, []string{stagedID})
 	if err != nil || ids.EnvironmentPublicID(placement[stagedID].EnvironmentID) != prod {
 		t.Fatalf("a refused move-out changed placement: %+v %v", placement, err)
+	}
+
+	loose := request(http.MethodPost, "/v1/services", serviceBody("web-loose", ""), http.StatusCreated)
+	looseID := loose["service"].(map[string]any)["id"].(string)
+	batchMove := fmt.Sprintf(`mutation { moveEnvironmentResources(environmentId: %q, resourceIds: [%q, %q, %q]) { id serviceIds envGroupIds } }`,
+		staging, looseID, stagedID, groupID)
+	refused.onGraphQL(t, handler, batchMove)
+	placement, err = st.GetAppPlacements(ctx, []string{stagedID, looseID})
+	if err != nil || ids.EnvironmentPublicID(placement[stagedID].EnvironmentID) != prod || placement[looseID].EnvironmentID != "" {
+		t.Fatalf("a refused batch changed placement: %+v %v", placement, err)
+	}
+	production := gql(t, handler, fmt.Sprintf(`{ environment(id: %q) { envGroupIds } }`, prod))["environment"].(map[string]any)
+	if !slices.Contains(production["envGroupIds"].([]any), any(groupID)) {
+		t.Fatalf("a refused batch moved the group out of production: %+v", production)
+	}
+
+	role.admin = true
+	destination := gql(t, handler, batchMove)["moveEnvironmentResources"].(map[string]any)
+	if !slices.Contains(destination["envGroupIds"].([]any), any(groupID)) {
+		t.Fatalf("a successful batch did not move the group: %+v", destination)
+	}
+	placement, err = st.GetAppPlacements(ctx, []string{stagedID, looseID})
+	if err != nil || ids.EnvironmentPublicID(placement[stagedID].EnvironmentID) != staging || ids.EnvironmentPublicID(placement[looseID].EnvironmentID) != staging {
+		t.Fatalf("a successful batch did not move both services: %+v %v", placement, err)
 	}
 }
 

@@ -352,6 +352,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.linkEnvGroup":                                             {core.KeyEnvGroupsManage, core.KeyEnvGroupsValues, core.KeyServicesManage},
 	"GQL Mutation.markPushNotificationRead":                                 {core.KeyNoGrant},
 	"GQL Mutation.moveEnvGroup":                                             {core.KeyProjectsMove},
+	"GQL Mutation.moveEnvironmentResources":                                 {core.KeyProjectsMove},
 	"GQL Mutation.moveQueuedAgentSessionMessage":                            {core.KeyAgentsManage},
 	"GQL Mutation.patchEnvGroupEnvironment":                                 {core.KeyEnvGroupsValuesSet},
 	"GQL Mutation.patchServiceEnvironment":                                  {core.KeyServicesEnvSet},

@@ -2356,6 +2356,7 @@ type Mutation {
   linkEnvGroup(deployMode: DeployMode, id: String!, serviceId: String!): EnvGroupLinkResult
   markPushNotificationRead(id: String!, ownerId: String): Boolean!
   moveEnvGroup(confirm: String, environmentId: String!, id: String!): EnvGroup
+  moveEnvironmentResources(environmentId: String!, resourceIds: [String!]!): Environment
   moveQueuedAgentSessionMessage(id: String!, messageId: String!, position: Int!): [AgentSessionQueuedMessage!]!
   patchEnvGroupEnvironment(envVars: [EnvGroupVarPatchInput!], expectedRevision: String, id: String!, saveMode: String!, secretFiles: [EnvGroupSecretFilePatchInput!]): EnvGroupEnvironmentPatchResult
   patchServiceEnvironment(envVars: [EnvironmentEnvVarPatchInput!], expectedEnvRevision: String, saveMode: String!, secretFiles: [EnvironmentSecretFilePatchInput!], serviceId: String!): EnvironmentPatchResult!

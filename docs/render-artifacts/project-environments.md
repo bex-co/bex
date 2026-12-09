@@ -197,10 +197,11 @@ Since w2/m814 (2026-12-07), the previous w1/m764 differences are closed:
 - **Workspace fallback and ungrouped toast.** Unknown workspace names render `No project`, and ungrouping from an unknown project toasts `Moved <name> to be ungrouped.`.
 - **Env groups left behind.** A service that an env group in its environment links is refused with Render's words (`Cannot move service with linked environment groups. Consider creating a new service instead.`, w1/191).
 
+- **One batch for an existing destination.** The selection toolbar and Move Services dialog send the selected resource IDs and destination in a single GraphQL mutation. Validation refusals keep the entire selection in place. If a write stops partway, the dashboard rechecks persisted placement and retains the rows that still need to move. [w7/m876](../../.pm/w7/done/m876/README.md)
+
 Remaining differences:
 
 - **Who may move.** Move is disabled with the role's reason for a role without `can_create`, which bex-api checks. A non-Admin can neither move a resource out of a protected environment nor into one (w3-routine/m281): Move, or that environment, is disabled with the reason. Render reads each environment's `moveEnvironmentResources` permission.
-- **Per-resource bulk outcomes.** Bulk moves run through `useMoveServices` (grouping by source environment and retrying around linked-env-group refusals), deselecting moved rows and leaving refused rows selected for a one-click retry, whereas Render's dashboard sends one mutation and handles one result. [w7/m876](../../.pm/w7/m876/README.md) owns the dashboard batch path for an existing destination.
 
 ## What bex does (w1/191)
 

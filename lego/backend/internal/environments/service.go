@@ -2568,8 +2568,7 @@ func (s *Service) toFullView(ctx context.Context, e store.Environment) (Environm
 	return s.view(ctx, e, sids)
 }
 
-// newView is the memberless view of e — the shape a brand-new environment id
-// has, before anything can possibly reference it.
+// newView projects an environment's metadata without loading members.
 func newView(e store.Environment) EnvironmentView {
 	return toView(e, nil, nil, nil, nil)
 }

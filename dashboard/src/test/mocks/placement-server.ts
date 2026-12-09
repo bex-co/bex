@@ -22,9 +22,10 @@ interface Environment extends Members {
  *  nothing, `lost` applies it, and `after` applies it to only that many of the
  *  arriving ids; the last two then fail. */
 export type Interception =
-  { error: Error } | { lost: true } | { after: number };
+  { error: Error } | { lost: true } | { after: number; reply?: Error };
 
-const isWrite = (op: string) => op.startsWith("Set");
+const isWrite = (op: string) =>
+  op.startsWith("Set") || op === "MoveEnvironmentResources";
 
 const WRITES: Record<string, { on: "environment" | "project"; field: Field }> =
   {
@@ -58,6 +59,7 @@ export function placementServer() {
     { name: string; environmentId: string | null; serviceLinks: string[] }
   > = {};
   const sandboxGroups: Record<string, string | null> = {};
+  const ungrouped = blank();
   const log: Array<{ op: string; vars: Record<string, unknown> }> = [];
   const held: Array<{ op: string; go: () => void }> = [];
   const server = {
@@ -65,6 +67,7 @@ export function placementServer() {
     environments,
     envGroups,
     sandboxGroups,
+    ungrouped,
     log,
     /**
      * Operations kept waiting until `release`. A held write has not been
@@ -108,7 +111,11 @@ export function placementServer() {
         .filter(({ op }) => isWrite(op))
         .map(({ op, vars }) => [
           op,
-          vars.serviceIds ?? vars.databaseIds ?? vars.keyValueIds ?? vars.id,
+          vars.resourceIds ??
+            vars.serviceIds ??
+            vars.databaseIds ??
+            vars.keyValueIds ??
+            vars.id,
         ]),
     client: () =>
       new ApolloClient({ link, cache: new InMemoryCache(apolloCacheConfig) }),
@@ -231,6 +238,32 @@ export function placementServer() {
   function write(op: string, vars: Record<string, unknown>, after?: number) {
     const id = vars.id as string;
     const root = `${op[0].toLowerCase()}${op.slice(1)}`;
+    if (op === "MoveEnvironmentResources") {
+      const targetId = vars.environmentId as string;
+      const target = environments[targetId];
+      const added = blank();
+      const holders = [...Object.values(projects), ungrouped];
+      for (const resource of (vars.resourceIds as string[]).slice(0, after)) {
+        if (Object.hasOwn(sandboxGroups, resource)) {
+          sandboxGroups[resource] = targetId;
+          continue;
+        }
+        const field = FIELDS.find((field) =>
+          holders.some((holder) => holder[field].includes(resource)),
+        );
+        if (field === undefined)
+          throw new Error(`unknown resource ${resource}`);
+        added[field].push(resource);
+      }
+      for (const field of FIELDS) {
+        if (added[field].length === 0) continue;
+        replace("environment", field, targetId, [
+          ...new Set([...target[field], ...added[field]]),
+        ]);
+        without(ungrouped, field, added[field]);
+      }
+      return { [root]: { __typename: "Environment", id: targetId } };
+    }
     if (op === "SetSandboxGroupEnvironment") {
       sandboxGroups[id] = vars.environmentId as string | null;
       return { [root]: sandboxGroupAnswer(id) };
@@ -293,7 +326,10 @@ export function placementServer() {
             return;
           }
           if (failure) {
-            subscriber.error(new Error("Failed to fetch"));
+            subscriber.error(
+              ("reply" in failure ? failure.reply : undefined) ??
+                new Error("Failed to fetch"),
+            );
             return;
           }
           subscriber.next({ data });

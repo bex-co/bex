@@ -2,20 +2,31 @@ import { useCallback } from "react";
 import type { ApolloClient } from "@apollo/client";
 import { useApolloClient } from "@apollo/client/react";
 import {
+  MoveEnvironmentResourcesDocument,
   SetEnvironmentDatabasesDocument,
   SetEnvironmentKeyValuesDocument,
   SetEnvironmentServicesDocument,
   SetSandboxGroupEnvironmentDocument,
 } from "@/graphql/definitions";
-import { useTranslations } from "@/common/hooks/use-translations";
-import { isForbiddenError } from "@/common/lib/graphql-error";
+import {
+  useTranslations,
+  type Translate,
+} from "@/common/hooks/use-translations";
+import {
+  graphQLErrorCodes,
+  isForbiddenError,
+  isNotFoundError,
+} from "@/common/lib/graphql-error";
 import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import type { EnvironmentView } from "@/features/environments/hooks/use-environments";
 import { inEnvironment } from "@/features/environments/lib/link-id";
 import {
   aclBearing,
+  ENV_GROUP_MOVE_LINKED_SERVICES_CODE,
   placementErrorMessage,
+  PROTECTED_PLACEMENT_CODE,
+  SERVICE_MOVE_LINKED_ENV_GROUPS_CODE,
   servicesHeldByEnvGroups,
 } from "@/features/environments/lib/placement";
 import { environmentMemberIds } from "@/features/environments/lib/unread-resources";
@@ -38,22 +49,14 @@ export interface MoveOutcome {
   moved: MoveCandidate[];
   /** Why each of the others did not move, by candidate key. */
   refused: ReadonlyMap<string, string>;
+  /** One refusal reason for a batch, including an interrupted batch. */
+  failure?: string;
 }
 
 /**
- * Moves resources into one environment with bex-api's membership writes, and
- * answers for each one whether it moved: Move Services' write, and each row
- * menu's Move (w1/m764). A write replaces a whole member list, so a move first
- * reads where everything is now, and throws with nothing written when it
- * cannot.
- *
- * A refusal depends on the environment a resource leaves (a protected one, for
- * example, needs an Admin), so each kind is written once per environment it
- * comes from, and a refusal holds back only the resources that share it. A
- * service an env group in its environment links is the one refusal that names
- * its services (w1/191): those stay, and the rest of their write is sent
- * again without them. Sandbox groups are written one at a time. What is here
- * in the read afterwards has moved, whatever its write answered.
+ * An existing destination accepts a multi-resource selection in one batch.
+ * Single moves and moves after creating a destination keep the existing
+ * membership writes and their per-resource outcomes.
  */
 export function useMoveServices() {
   const { t } = useTranslations();
@@ -66,7 +69,11 @@ export function useMoveServices() {
     async (
       targetId: string,
       selection: readonly MoveCandidate[],
+      destination: "existing" | "created" = "existing",
     ): Promise<MoveOutcome> => {
+      if (destination === "existing" && selection.length > 1) {
+        return moveBatch(client, ownerId, targetId, selection, t);
+      }
       const before = await readPlacement(client, ownerId);
       const target = environmentIn(before, targetId);
       const environmentOf = rowEnvironment(before.environments);
@@ -167,6 +174,57 @@ export function useMoveServices() {
     },
     [client, notAdmin, ownerId, t],
   );
+}
+
+const BATCH_VALIDATION_CODES = new Set([
+  "BAD_REQUEST",
+  "FORBIDDEN",
+  PROTECTED_PLACEMENT_CODE,
+  SERVICE_MOVE_LINKED_ENV_GROUPS_CODE,
+  ENV_GROUP_MOVE_LINKED_SERVICES_CODE,
+]);
+
+async function moveBatch(
+  client: ApolloClient,
+  ownerId: string,
+  targetId: string,
+  selection: readonly MoveCandidate[],
+  t: Translate,
+): Promise<MoveOutcome> {
+  const rows = selection.map(({ row }) => row);
+  try {
+    await client.mutate({
+      mutation: MoveEnvironmentResourcesDocument,
+      variables: {
+        environmentId: targetId,
+        resourceIds: rows.map(({ id }) => id),
+      },
+    });
+  } catch (error) {
+    const validationRefusal =
+      isNotFoundError(error) ||
+      graphQLErrorCodes(error).some((code) => BATCH_VALIDATION_CODES.has(code));
+    const placement = validationRefusal
+      ? null
+      : await rereadPlacement(client, ownerId, rows, t);
+    const moved: MoveCandidate[] = [];
+    const refused = new Map<string, string>();
+    const reason = placementErrorMessage(
+      error,
+      t("environments.moveFailed", { count: selection.length }),
+      t,
+    );
+    for (const candidate of selection) {
+      if (inEnvironment(placement?.(candidate.row)?.id, targetId)) {
+        moved.push(candidate);
+      } else {
+        refused.set(candidate.key, reason);
+      }
+    }
+    return { moved, refused, failure: refused.size > 0 ? reason : undefined };
+  }
+  await rereadPlacement(client, ownerId, rows, t);
+  return { moved: [...selection], refused: new Map() };
 }
 
 function environmentIn(

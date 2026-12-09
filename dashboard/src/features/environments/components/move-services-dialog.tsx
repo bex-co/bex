@@ -70,10 +70,8 @@ export interface MoveServicesDialogProps {
  * Render's Move Services modal (w1/m685), which an environment's empty state
  * and New menu open: the workspace's resources outside this environment, from
  * any project or none, to pick from and move in. As on Render, a click outside
- * does not close it, and one toast says what moved. A resource whose move was
- * refused stays chosen, with its reason, while the others go; Render refuses
- * the whole selection with one message. A service an env group in its
- * environment links is refused with Render's words for it (w1/191).
+ * does not close it, and one toast says what moved. A validation refusal keeps
+ * the whole selection available with one message.
  */
 export function MoveServicesDialog({
   open,
@@ -210,7 +208,8 @@ function MoveServicesForm({
       const outcome = await move(environment.id, chosen);
       setChosenKeys([...outcome.refused.keys()]);
       setRefused(outcome.refused);
-      if (outcome.moved.length > 0) {
+      setFailure(outcome.failure ?? null);
+      if (outcome.moved.length > 0 && !outcome.failure) {
         toast.success(
           <MovedToast
             rows={outcome.moved.map(({ row }) => row)}
@@ -221,7 +220,6 @@ function MoveServicesForm({
       }
       done = outcome.refused.size === 0;
     } catch {
-      // Only the read before the first write throws: nothing was written.
       setFailure(t("environments.moveFailed", { count: chosen.length }));
     }
     // The button that had the focus was disabled during the move, so the focus
@@ -282,6 +280,7 @@ function MoveServicesForm({
           loading={placement === null || unread.pending.some(isMovable)}
           describedBy={failed ? errorId : undefined}
           onChange={(next) => {
+            if (failure !== null) setRefused(new Map());
             setFailure(null);
             setChosenKeys(next.map(({ key }) => key));
           }}

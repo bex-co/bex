@@ -19,6 +19,10 @@ import type { ReactNode } from "react";
 import { EnvironmentsDocument } from "@/graphql/definitions";
 import { EnvironmentsPanel } from "@/features/environments/components/environments-panel";
 import type { ProjectResourceCatalog } from "@/features/projects/lib/resource-filter";
+import {
+  resourceSelectionKey,
+  type ResourceRow,
+} from "@/features/projects/types";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useEnvironments } from "@/features/environments/hooks/use-environments";
 import { codedGraphQLError } from "@/test/mocks/apollo";
@@ -55,12 +59,30 @@ vi.mock("@/features/environments/components/environment-menu", () => ({
   EnvironmentMenu: () => null,
 }));
 vi.mock("@/features/projects/components/resource-table", () => ({
-  ResourceTable: ({ rows }: { rows: Array<{ id: string }> }) => (
-    <ul>
-      {rows.map((row) => (
-        <li key={row.id}>{row.id}</li>
-      ))}
-    </ul>
+  ResourceTable: ({
+    rows,
+    onSelectedKeysChange,
+  }: {
+    rows: ResourceRow[];
+    onSelectedKeysChange?: (keys: Set<string>) => void;
+  }) => (
+    <>
+      {onSelectedKeysChange ? (
+        <button
+          type="button"
+          onClick={() =>
+            onSelectedKeysChange(new Set(rows.map(resourceSelectionKey)))
+          }
+        >
+          Select table resources
+        </button>
+      ) : null}
+      <ul>
+        {rows.map((row) => (
+          <li key={row.id}>{row.id}</li>
+        ))}
+      </ul>
+    </>
   ),
 }));
 
@@ -84,6 +106,7 @@ beforeEach(() => {
     databaseIds: ["ops-db", "log-db"],
   });
   server.sandboxGroups.agents = null;
+  server.ungrouped.serviceIds = ["site", "app 10", "app 9"];
 });
 
 async function renderProject(catalog?: ProjectResourceCatalog) {
@@ -434,6 +457,42 @@ describe("the Move Services modal", () => {
 });
 
 describe("moving", () => {
+  it("the bulk toolbar keeps a refused batch selected and submits one write on each attempt", async () => {
+    const user = setupUser();
+    await renderProject();
+    const source = within(screen.getByRole("region", { name: "production" }));
+    await user.click(
+      source.getByRole("button", { name: "Select table resources" }),
+    );
+    const submitFromToolbar = async () => {
+      await user.click(source.getByRole("button", { name: "Move" }));
+      await user.click(await screen.findByRole("button", { name: "shop" }));
+      await user.click(screen.getByRole("button", { name: "staging" }));
+      await user.click(screen.getByRole("button", { name: "Move 2 services" }));
+    };
+    server.intercept = (op) =>
+      op === "MoveEnvironmentResources"
+        ? { error: codedGraphQLError("PROTECTED_ENVIRONMENT_ADMIN_REQUIRED") }
+        : undefined;
+    await submitFromToolbar();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce());
+    expect(source.getByText("Selected: 2")).toBeVisible();
+    expect(rows("staging")).toEqual(["api"]);
+    expect(rows("production")).toEqual(["web", "main-db"]);
+    expect(server.writes()).toEqual([
+      ["MoveEnvironmentResources", ["web", "main-db"]],
+    ]);
+
+    server.intercept = () => undefined;
+    await submitFromToolbar();
+    await waitFor(() =>
+      expect(rows("staging")).toEqual(["api", "web", "main-db"]),
+    );
+    expect(rows("production")).toEqual([]);
+    expect(server.writes()).toHaveLength(2);
+    expect(toast.success).toHaveBeenCalledOnce();
+  });
+
   it("lands resources of two projects here and takes them out of their sections", async () => {
     const user = setupUser();
     await renderProject();
@@ -459,8 +518,14 @@ describe("moving", () => {
     ]);
     expect(rows("production")).toEqual(["main-db"]);
     expect(screen.getByLabelText("ops")).toHaveTextContent("worker log-db");
-    // It read where everything is before it wrote anything.
-    expect(server.log[before].op).toBe("EnvGroupScopeIndex");
+    expect(server.log[before]).toEqual({
+      op: "MoveEnvironmentResources",
+      vars: {
+        environmentId: "staging",
+        resourceIds: ["web", "cron", "ops-db", "agents", "loose-kv"],
+      },
+    });
+    expect(server.writes()).toHaveLength(1);
 
     expect(toast.success).toHaveBeenCalledOnce();
     const said = successText();
@@ -559,14 +624,14 @@ describe("a move that does not all go through", () => {
   /** Refuses any write that takes one of `members` out of where it is. */
   function refuse(members: string[], code: string) {
     server.intercept = (_op, vars) =>
-      [vars.serviceIds, vars.databaseIds]
+      [vars.resourceIds, vars.serviceIds, vars.databaseIds]
         .flat()
         .some((id) => members.includes(id as string))
         ? { error: codedGraphQLError(code) }
         : undefined;
   }
 
-  it("keeps a protected environment's resource chosen with its reason, and moves the rest", async () => {
+  it("keeps the entire selection in place when a protected source refuses the batch", async () => {
     const user = setupUser();
     server.environments.production.protectedStatus = "protected";
     await renderProject();
@@ -581,37 +646,37 @@ describe("a move that does not all go through", () => {
       "Only an admin can create resources in a protected environment or move them into or out of it.";
     expect(
       [...alert.querySelectorAll("p")].map((line) => line.textContent),
-    ).toEqual([`web: ${reason}`, `main-db: ${reason}`]);
-    expect(chips()).toEqual(["web", "main-db"]);
-    expect(submit()).toHaveTextContent("Move 2 services");
-    expect(search()).toHaveAccessibleDescription(/web: Only an admin/);
+    ).toEqual([`Error: ${reason}`]);
+    expect(chips()).toEqual(["web", "cron", "main-db", "site"]);
+    expect(submit()).toHaveTextContent("Move 4 services");
+    expect(search()).toHaveAccessibleDescription(/Only an admin/);
     expect(search()).toHaveFocus();
-    // The two that could move did, and their own toast says so.
-    expect(rows("staging")).toEqual(["api", "cron", "site"]);
+    expect(rows("staging")).toEqual(["api"]);
     expect(rows("production")).toEqual(["web", "main-db"]);
-    const said = successText();
-    await waitFor(() =>
-      expect(said).toHaveTextContent("Moved 2 services into"),
-    );
+    expect(server.environments.ops.serviceIds).toEqual(["cron", "worker"]);
+    expect(server.writes()).toEqual([
+      ["MoveEnvironmentResources", ["web", "cron", "main-db", "site"]],
+    ]);
+    expect(toast.success).not.toHaveBeenCalled();
 
-    // Taking one out takes its reason with it, and the other can be retried.
+    // An explicit change to the selection allows the remaining batch to be retried.
     await user.click(
       within(modal()).getByRole("button", { name: "Remove web" }),
     );
-    expect(modal()).not.toHaveTextContent("web: ");
-    expect(search()).toBeInvalid();
     await user.click(
       within(modal()).getByRole("button", { name: "Remove main-db" }),
     );
     expect(within(modal()).queryByRole("alert")).not.toBeInTheDocument();
     expect(search()).toBeValid();
-    await choose(user, "main-db");
-    server.intercept = () => undefined;
     await user.click(submit());
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );
-    expect(rows("staging")).toEqual(["api", "cron", "site", "main-db"]);
+    expect(rows("staging")).toEqual(["api", "cron", "site"]);
+    expect(server.writes().at(-1)).toEqual([
+      "MoveEnvironmentResources",
+      ["cron", "site"],
+    ]);
   });
 
   it("tells a non-Admin that an isolated environment needs one, and an Admin what bex-api said", async () => {
@@ -651,7 +716,7 @@ describe("a move that does not all go through", () => {
     const user = setupUser();
     await renderProject();
     await open(user);
-    await choose(user, "cron", "site");
+    await choose(user, "cron");
     server.intercept = (op) =>
       op === "EnvGroupScopeIndex"
         ? { error: new Error("Failed to fetch") }
@@ -659,11 +724,11 @@ describe("a move that does not all go through", () => {
     await user.click(submit());
     expect(
       await within(modal()).findByText(
-        "Error: Couldn't move services. Please try again in a bit. Sorry!",
+        "Error: Couldn't move service. Please try again in a bit. Sorry!",
       ),
     ).toBeVisible();
     expect(server.writes()).toEqual([]);
-    expect(chips()).toEqual(["cron", "site"]);
+    expect(chips()).toEqual(["cron"]);
     expect(toast.success).not.toHaveBeenCalled();
   });
 
@@ -682,31 +747,50 @@ describe("a move that does not all go through", () => {
     expect(rows("staging")).toEqual(["api", "cron"]);
   });
 
-  // Each write replaces the whole list, so adding the next resources to the
-  // list from before would take out what a half-finished write had placed.
-  it("does not take out what a half-finished write placed", async () => {
+  it("completes a batch whose answer was lost when the refresh confirms every placement", async () => {
+    const user = setupUser();
+    await renderProject();
+    await open(user);
+    await choose(user, "cron", "main-db");
+    server.intercept = (op) =>
+      op === "MoveEnvironmentResources" ? { lost: true } : undefined;
+    await user.click(submit());
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(rows("staging")).toEqual(["api", "cron", "main-db"]);
+    expect(server.writes()).toEqual([["MoveEnvironmentResources", ["cron", "main-db"]]]);
+    expect(toast.success).toHaveBeenCalledOnce();
+  });
+
+  it("refreshes actual placement after a partial write and only keeps unmoved rows chosen", async () => {
     const user = setupUser();
     await renderProject();
     await open(user);
     await choose(user, "ops-db", "log-db", "main-db");
-    let failed = false;
-    server.intercept = (op) => {
-      if (op !== "SetEnvironmentDatabases" || failed) return undefined;
-      failed = true;
-      return { after: 1 };
-    };
+    server.intercept = (op) =>
+      op === "MoveEnvironmentResources"
+        ? {
+            after: 1,
+            reply: codedGraphQLError(
+              "ENVIRONMENT_MEMBERSHIP_PARTIAL",
+              { changedIds: ["ops-db"], failedId: "log-db" },
+              "Only part of this change was applied before it failed. Reload to see the current placement before trying again.",
+            ),
+          }
+        : undefined;
     await user.click(submit());
     expect(
       await within(modal()).findByText(
-        "log-db: Couldn't move service. Please try again in a bit. Sorry!",
+        "Error: Only part of this change was applied before it failed. Reload to see the current placement before trying again.",
       ),
     ).toBeVisible();
-    expect(chips()).toEqual(["log-db"]);
-    expect(server.environments.staging.databaseIds).toEqual([
-      "ops-db",
-      "main-db",
-    ]);
+    expect(chips()).toEqual(["log-db", "main-db"]);
+    expect(rows("staging")).toEqual(["api", "ops-db"]);
+    expect(server.environments.staging.databaseIds).toEqual(["ops-db"]);
     expect(server.environments.ops.databaseIds).toEqual(["log-db"]);
+    expect(server.environments.production.databaseIds).toEqual(["main-db"]);
+    expect(server.writes()).toHaveLength(1);
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("warns when it cannot read the result, and Try again only reads", async () => {
@@ -746,7 +830,9 @@ describe("a service an env group in its environment links (w1/191)", () => {
   // as Render's server refuses moving it.
   beforeEach(() => {
     server.intercept = (_op, vars) =>
-      (vars.serviceIds as string[] | undefined)?.includes("cron")
+      ((vars.resourceIds ?? vars.serviceIds) as string[] | undefined)?.includes(
+        "cron",
+      )
         ? {
             error: codedGraphQLError("SERVICE_MOVE_LINKED_ENV_GROUPS", {
               serviceIds: ["cron"],
@@ -756,7 +842,7 @@ describe("a service an env group in its environment links (w1/191)", () => {
         : undefined;
   });
 
-  it("asks nothing first, keeps it chosen with Render's words, and moves the rest of its write", async () => {
+  it("uses Render's linked-group message and keeps the full selection without retrying", async () => {
     const user = setupUser();
     await renderProject();
     await open(user);
@@ -767,17 +853,15 @@ describe("a service an env group in its environment links (w1/191)", () => {
     expect(
       [...alert.querySelectorAll("p")].map((line) => line.textContent),
     ).toEqual([
-      "cron: Cannot move service with linked environment groups. Consider creating a new service instead.",
+      "Error: Cannot move service with linked environment groups. Consider creating a new service instead.",
     ]);
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(chips()).toEqual(["cron"]);
-    // worker shared cron's write and went through without it.
-    expect(rows("staging")).toEqual(["api", "worker"]);
-    await waitFor(() =>
-      expect(screen.getByLabelText("ops")).toHaveTextContent(
-        /^cron ops-db log-db$/,
-      ),
+    expect(chips()).toEqual(["cron", "worker"]);
+    expect(rows("staging")).toEqual(["api"]);
+    expect(screen.getByLabelText("ops")).toHaveTextContent(
+      /^cron worker ops-db log-db$/,
     );
+    expect(server.writes()).toHaveLength(1);
   });
 });
 

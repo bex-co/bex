@@ -176,12 +176,20 @@ func TestMembershipPreflightAcrossSurfacesPG(t *testing.T) {
 	if strings.Contains(rec.Body.String(), unknownDB) {
 		t.Fatalf("mixed-kind POST /resources echoed untrusted id %q: %s", unknownDB, rec.Body.String())
 	}
+	batchQuery, _ := json.Marshal(map[string]string{"query": fmt.Sprintf(
+		`mutation { moveEnvironmentResources(environmentId: %q, resourceIds: [%q, %q]) { id } }`,
+		productionID, looseRow.ID, unknownDB,
+	)})
+	batch := do(t, handler, http.MethodPost, "/graphql", testToken, string(batchQuery))
+	if !strings.Contains(batch.Body.String(), "FORBIDDEN") || strings.Contains(batch.Body.String(), unknownDB) {
+		t.Fatalf("mixed GraphQL move = %s, want FORBIDDEN without the unknown id", batch.Body.String())
+	}
 	if got, err := st.GetApp(ctx, looseRow.ID); err != nil || got.EnvironmentID != "" {
-		t.Fatalf("loose service mutated after refused mixed-kind POST: err=%v env=%q", err, got.EnvironmentID)
+		t.Fatalf("loose service mutated after a refused mixed move: err=%v env=%q", err, got.EnvironmentID)
 	}
 	for _, ev := range auditSink.events {
 		if ev.Outcome == core.AuditAllowed {
-			t.Fatalf("refused mixed-kind POST /resources emitted AuditAllowed row: %+v", ev)
+			t.Fatalf("refused mixed move emitted AuditAllowed row: %+v", ev)
 		}
 	}
 

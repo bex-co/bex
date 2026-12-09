@@ -129,6 +129,7 @@ var classifiedOps = map[string]string{
 	"GQL Mutation.linkEnvGroup":                                             core.OpClassSensitive,
 	"GQL Mutation.markPushNotificationRead":                                 core.OpClassWrite,
 	"GQL Mutation.moveEnvGroup":                                             core.OpClassWrite,
+	"GQL Mutation.moveEnvironmentResources":                                 core.OpClassWrite,
 	"GQL Mutation.moveQueuedAgentSessionMessage":                            core.OpClassWrite,
 	"GQL Mutation.patchEnvGroupEnvironment":                                 core.OpClassWrite,
 	"GQL Mutation.patchServiceEnvironment":                                  core.OpClassWrite,
