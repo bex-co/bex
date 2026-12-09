@@ -85,7 +85,7 @@ In `bex-canary` with a temporary API key (`loopx-w4-m819-live`, revoked afterwar
   - `scripts/render-sdk-compat.sh`, with t007's `/tmp` assertions, on Render's Python and TypeScript SDK 1.13.0: 49 and 46 steps passed and none failed. That includes both restores (by id and by name) and `suspend` followed by an `exec` that resumes the sandbox.
 - **Covered by shared code.** GraphQL `createSandboxSnapshot`, `createSandbox(snapshotId|snapshotName)` and `suspendSandbox` call the same `Service.CreateSnapshot`, `Service.Create` and `Service.Suspend` as REST and MCP (`lego/backend/internal/sandbox/snapshots_surfaces.go:49,186,232`, `graphql.go:297,322`, `rest.go:89`, `mcp.go:127,157`). What backs `/tmp` is set by the pod template, which no surface touches. The dashboard shows no file contents.
 - **Render's three pages, re-read 2026-12-08, say the same.** sandboxes-files.md still gives `/tmp/output.json` as a file in the sandbox's filesystem, which "a sandbox preserves … between commands and while suspended". sandboxes-snapshots.md still says both kinds capture "the sandbox's local filesystem". sandboxes-creating.md still says a suspension takes a runtime snapshot "including … local filesystem". ADR104 D4 needs no change.
-- **Filed:** [w4/806](../../806.md). `/tmp` lists bex's read-only `.bex-keep`, which Render's `/tmp` does not have. Removing it needs a bex-co/gvisor change or the user's sign-off in ADR018.
+- **Filed:** [w4/806](../../blocked/806.md). `/tmp` lists bex's read-only `.bex-keep`, which Render's `/tmp` does not have. Removing it needs a bex-co/gvisor change or the user's sign-off in ADR018.
 
 ## Simplify and test coverage (t006, t007; 2026-12-08)
 
