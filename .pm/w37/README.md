@@ -9,4 +9,4 @@
 
 ## Inbox
 
-- [ ] **001** — [Measure Render’s slow-upload cutoff against bex](001.md) (~45m active) ← /pm-brainstorm for w37
+- [ ] **001** — **BLOCKED (needs an authorized disposable Render upload endpoint with origin byte counts, or access to a Render test workspace from the user)** — [Measure Render’s slow-upload cutoff against bex](blocked/001.md) (~45m active) ← /pm-brainstorm for w37
