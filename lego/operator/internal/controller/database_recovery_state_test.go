@@ -25,6 +25,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -132,6 +133,30 @@ func TestARecoveryReadsRecoveringThenCreatingThenReady(t *testing.T) {
 	}
 
 	setClusterStatus(t, cl, req, "Cluster in healthy state", 1, 0)
+	got = reconcileDB(t, r, cl, req)
+	if got.Status.Phase != appv1alpha1.DBPhaseProvisioning || got.Status.Provisioned {
+		t.Fatalf("healthy before Service endpoints: phase %q Ready %s provisioned %v, want Provisioning", got.Status.Phase, readyReason(got), got.Status.Provisioned)
+	}
+	endpoint := &discoveryv1.EndpointSlice{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "dpg-copy-rw-slice", Namespace: req.Namespace,
+			Labels: map[string]string{discoveryv1.LabelServiceName: "dpg-copy-rw"},
+		},
+		AddressType: discoveryv1.AddressTypeIPv4,
+		Endpoints: []discoveryv1.Endpoint{{
+			Addresses:  []string{"192.0.2.10"},
+			Conditions: discoveryv1.EndpointConditions{Ready: new(false)},
+		}},
+	}
+	createAll(t, cl, endpoint)
+	got = reconcileDB(t, r, cl, req)
+	if got.Status.Provisioned {
+		t.Fatalf("an unready Service endpoint provisioned the database: Ready %s", readyReason(got))
+	}
+	endpoint.Endpoints[0].Conditions.Ready = new(true)
+	if err := cl.Update(t.Context(), endpoint); err != nil {
+		t.Fatal(err)
+	}
 	got = reconcileDB(t, r, cl, req)
 	if got.Status.Phase != appv1alpha1.DBPhaseReady || !got.Status.Provisioned || readyReason(got) != "True/"+appv1alpha1.ReasonProvisioned {
 		t.Fatalf("healthy: phase %q Ready %s provisioned %v, want the first Ready", got.Status.Phase, readyReason(got), got.Status.Provisioned)

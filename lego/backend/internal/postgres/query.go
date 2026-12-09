@@ -37,6 +37,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgerrcode"
@@ -440,6 +441,19 @@ func queryFrontend(maxBodyLen int) pgconn.BuildFrontendFunc {
 	}
 }
 
+// mapQueryConnectError exposes only stable categories, since a driver error
+// can carry connection details. These failures happened before any SQL ran.
+func mapQueryConnectError(err error) error {
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return core.Unavailable("database connection was refused; retry the query")
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == pgerrcode.CannotConnectNow {
+		return core.Unavailable("database is starting up; retry the query")
+	}
+	return errQueryConnClose
+}
+
 func runSQLQuery(ctx context.Context, connString, sql string, lim queryLimits, readOnly bool) (QueryResult, error) {
 	cfg, err := buildQueryConnConfig(connString, lim, readOnly)
 	if err != nil {
@@ -453,7 +467,7 @@ func runSQLQuery(ctx context.Context, connString, sql string, lim queryLimits, r
 
 	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
-		return QueryResult{}, errQueryConnClose
+		return QueryResult{}, mapQueryConnectError(err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
 	registerQueryCodecs(conn.TypeMap())

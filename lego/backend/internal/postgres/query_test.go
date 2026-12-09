@@ -24,11 +24,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -417,6 +419,49 @@ func TestExecuteQueryErrorSurfacesRESTAndGraphQL(t *testing.T) {
 	}
 	if !strings.Contains(gqlResult.Errors[0].Message, `column "nosuchcol" does not exist`) {
 		t.Fatalf("GraphQL error missing Message: %v", gqlResult.Errors)
+	}
+}
+
+func TestExecuteQueryUnavailableWhenDatabaseRefusesConnection(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	svc, _ := newService()
+	seedDatabaseAt(t, svc, "starting-db", "postgres://test@"+addr+"/postgres")
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/postgres/starting-db/query", strings.NewReader(`{"sql":"SELECT 1"}`)))
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "database connection was refused; retry the query") {
+		t.Fatalf("REST query => %d: %s", rec.Code, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), addr) {
+		t.Fatalf("REST returned an internal address: %s", rec.Body)
+	}
+}
+
+func TestQueryConnectErrorsClassifyOnlyTemporaryFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want error
+	}{
+		{"socket refused", &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, core.ErrUnavailable},
+		{"postgres starting", &pgconn.PgError{Code: pgerrcode.CannotConnectNow, Message: "internal detail"}, core.ErrUnavailable},
+		{"password rejected", &pgconn.PgError{Code: pgerrcode.InvalidPassword, Message: "internal detail"}, errQueryConnClose},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := mapQueryConnectError(fmt.Errorf("driver: %w", tc.err))
+			if !errors.Is(err, tc.want) || strings.Contains(err.Error(), "internal detail") {
+				t.Fatalf("unexpected query error: %v", err)
+			}
+		})
 	}
 }
 

@@ -17,8 +17,62 @@ limitations under the License.
 package controller
 
 import (
+	"cmp"
+	"context"
+	"time"
+
+	discoveryv1 "k8s.io/api/discovery/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
+
+func (r *DatabaseReconciler) settleDatabaseReady(ctx context.Context, db *appv1alpha1.Database, exportRequeue time.Duration) (ctrl.Result, error) {
+	if db.Spec.Recovery != nil && !db.Status.Provisioned {
+		ready, err := r.recoveryEndpointReady(ctx, db)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if !ready {
+			return r.settleDatabaseProvisioning(ctx, db, string(appv1alpha1.DBPhaseProvisioning),
+				"waiting for the restored Postgres primary's read-write Service endpoint", soonerRequeue(3*time.Second, exportRequeue))
+		}
+	}
+
+	// A running database is reconciled periodically, so only log the transition.
+	wasReady := db.Status.Phase == appv1alpha1.DBPhaseReady
+	db.Status.Phase = appv1alpha1.DBPhaseReady
+	db.Status.Provisioned = true
+	meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
+		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: appv1alpha1.ReasonProvisioned,
+		Message: "postgres ready", ObservedGeneration: db.Generation,
+	})
+	if err := updateStatusIfChanged(ctx, r.Client, db); err != nil {
+		return ctrl.Result{}, err
+	}
+	if !wasReady {
+		logf.FromContext(ctx).Info("database ready", "name", db.Name, "host", db.Status.Host)
+	}
+	return ctrl.Result{RequeueAfter: max(0, exportRequeue)}, nil
+}
+
+func (r *DatabaseReconciler) settleDatabaseProvisioning(ctx context.Context, db *appv1alpha1.Database, reason, message string, requeue time.Duration) (ctrl.Result, error) {
+	db.Status.Phase = appv1alpha1.DBPhaseProvisioning
+	meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
+		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reason,
+		Message: message, ObservedGeneration: db.Generation,
+	})
+	if err := updateStatusIfChanged(ctx, r.Client, db); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: requeue}, nil
+}
 
 const (
 	// cnpgProbeQuery is CNPG's readiness strategy that connects from the
@@ -29,6 +83,26 @@ const (
 	// start the probe's backend.
 	singleInstanceReadinessTimeoutSeconds int64 = 30
 )
+
+// A CNPG instance can be healthy before Kubernetes publishes it on the Service
+// in the application connection URI. Wait for that route before first Ready.
+func (r *DatabaseReconciler) recoveryEndpointReady(ctx context.Context, db *appv1alpha1.Database) (bool, error) {
+	reader := cmp.Or(r.EndpointReader, client.Reader(r.Client))
+	var slices discoveryv1.EndpointSliceList
+	if err := reader.List(ctx, &slices, client.InNamespace(db.Namespace), client.MatchingLabels{
+		discoveryv1.LabelServiceName: db.Name + "-" + cnpgReadWrite,
+	}); err != nil {
+		return false, err
+	}
+	for _, slice := range slices.Items {
+		for _, endpoint := range slice.Endpoints {
+			if len(endpoint.Addresses) > 0 && ptr.Deref(endpoint.Conditions.Ready, false) && !ptr.Deref(endpoint.Conditions.Terminating, false) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
 
 // singleInstanceReadiness is the readiness probe of a Cluster with one
 // instance (w8/298, ADR009 § Readiness under load). CNPG's default strategy

@@ -718,7 +718,8 @@ func setupDatastoreReconcilers(mgr ctrl.Manager, uncachedClient client.Client, a
 		// Datastore Secrets live beside their CR in the workspace's own
 		// namespace (ADR043 D8), which the manager's single-namespace Secret
 		// informer does not cover — see the field's doc.
-		SecretClient: uncachedClient,
+		SecretClient:   uncachedClient,
+		EndpointReader: mgr.GetAPIReader(),
 		// The GitOps-installed ObjectStore + S3 credential live here; the
 		// operator projects them into each tenant namespace (ADR043 D8.4).
 		BackupSourceNamespace: appsNamespace,

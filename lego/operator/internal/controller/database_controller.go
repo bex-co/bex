@@ -1024,6 +1024,9 @@ type DatabaseReconciler struct {
 	// manager's Secret informer cannot simply be widened. Nil falls back to the
 	// cached client.
 	SecretClient client.Client
+	// EndpointReader reads the primary Service's EndpointSlices on demand at
+	// a recovery's first Ready transition, without starting another informer.
+	EndpointReader client.Reader
 	// FinalizerOverrunAfter overrides finalizerOverrunAfter — the window past
 	// which a still-running Database finalization is surfaced as DeletionStalled
 	// (w8/012). Zero uses the package default; tests set a tiny duration.
@@ -1040,6 +1043,7 @@ func (r *DatabaseReconciler) secretClient() client.Client {
 // +kubebuilder:rbac:groups=app.bex.co,resources=databases,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=app.bex.co,resources=databases/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=app.bex.co,resources=databases/finalizers,verbs=update
+// +kubebuilder:rbac:groups=discovery.k8s.io,resources=endpointslices,verbs=list
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters;backups;scheduledbackups;poolers;databases;publications;subscriptions,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=postgresql.cnpg.io,resources=clusters/status,verbs=patch
 // +kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;patch
@@ -2022,37 +2026,11 @@ func (r *DatabaseReconciler) reconcileDatabaseReadiness(
 		return r.failFirstReady(ctx, db, extensionsFailure, exportRequeue)
 	}
 	if healthy && !extensionsHeld {
-		// The disk sample requeues a running database every few minutes
-		// (applyDiskUsage), so only the transition is logged.
-		wasReady := db.Status.Phase == appv1alpha1.DBPhaseReady
-		db.Status.Phase = appv1alpha1.DBPhaseReady
-		db.Status.Provisioned = true
-		meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
-			Type: appv1alpha1.ConditionReady, Status: metav1.ConditionTrue, Reason: appv1alpha1.ReasonProvisioned,
-			Message: "postgres ready", ObservedGeneration: db.Generation,
-		})
-		if err := updateStatusIfChanged(ctx, r.Client, db); err != nil {
-			return ctrl.Result{}, err
-		}
-		if !wasReady {
-			logf.FromContext(ctx).Info("database ready", "name", db.Name, "host", db.Status.Host)
-		}
-		if exportRequeue > 0 {
-			return ctrl.Result{RequeueAfter: exportRequeue}, nil
-		}
-		return ctrl.Result{}, nil
+		return r.settleDatabaseReady(ctx, db, exportRequeue)
 	}
 
 	reason, message, requeue := pendingReadiness(restarting, healthy, primaryHealthy)
-	db.Status.Phase = appv1alpha1.DBPhaseProvisioning
-	meta.SetStatusCondition(&db.Status.Conditions, metav1.Condition{
-		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reason,
-		Message: message, ObservedGeneration: db.Generation,
-	})
-	if err := updateStatusIfChanged(ctx, r.Client, db); err != nil {
-		return ctrl.Result{}, err
-	}
-	return ctrl.Result{RequeueAfter: soonerRequeue(requeue, exportRequeue)}, nil
+	return r.settleDatabaseProvisioning(ctx, db, reason, message, soonerRequeue(requeue, exportRequeue))
 }
 
 // pendingReadiness is the Ready condition's reason and message, and the
