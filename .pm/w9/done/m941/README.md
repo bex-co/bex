@@ -54,7 +54,7 @@ On production, as the QA user in `bex-canary`, with a disposable sandbox:
 
 ## Closure (2026-12-10, `/loopx w9`): duplicate of w22/m939
 
-- **Verdict: duplicate, closed without shipping.** On 2026-12-10 the same `/pm-brainstorm` aspect, sandbox public ports, was filed into w22 (m937–m939, 058 and 059, committed `500b19b924`) and into w9 (m940–m942 and 150). [w22/m939](../../../w22/blocked/m939/README.md) is the open owner of these verbs. Its edge, [w22/m937](../../../w22/blocked/m937/README.md), shipped first in `3450fa6372`, and [m940](../m940/README.md) closed as its duplicate. Two workers building one REST, GraphQL and MCP surface would collide file for file (`notoffered.go`, `rest.go`, `graphql.go`, `mcp.go`, `ports.go`). On `origin/main@4912804363`, `lego/backend/internal/sandbox/notoffered.go:86-99` still answers `SANDBOX_PORTS_UNSUPPORTED`, so w22 has not shipped the verbs yet. It does own each one:
+- **Verdict: duplicate, closed without shipping.** On 2026-12-10 the same `/pm-brainstorm` aspect, sandbox public ports, was filed into w22 (m937–m939, 058 and 059, committed `500b19b924`) and into w9 (m940–m942 and 150). [w22/m939](../../../w22/blocked/m939/README.md) is the open owner of these verbs. Its edge, [w22/m937](../../../w22/done/m937/README.md), shipped first in `3450fa6372`, and [m940](../m940/README.md) closed as its duplicate. Two workers building one REST, GraphQL and MCP surface would collide file for file (`notoffered.go`, `rest.go`, `graphql.go`, `mcp.go`, `ports.go`). On `origin/main@4912804363`, `lego/backend/internal/sandbox/notoffered.go:86-99` still answers `SANDBOX_PORTS_UNSUPPORTED`, so w22 has not shipped the verbs yet. It does own each one:
 
   | m941 task | w22 owner |
   | --- | --- |
