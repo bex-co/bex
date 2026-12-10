@@ -4,6 +4,8 @@
 
 ## Milestones
 
+- [ ] **m894** — [Verify CLI compatibility at Render v2.42.0](m894/README.md) (6 tasks) ← promoted from [w6/249](../w6/done/249.md), [w6/252](../w6/done/252.md) 2026-12-09
+
 - [ ] **m867** — [Compress native build caches with zstd](blocked/m867/README.md) (6 tasks) ← promoted from [w33/017](done/017.md) 2026-12-09 — **BLOCKED (product owner to accept the measured 26–31% export improvement or scope the next archive-solve optimization to reach roughly 50%)**. t001–t005 done, including live zstd format and warm restore.
 
 - [x] **m435** — [A Blueprint's `initialDeployHook` runs once after the service's first successful deploy, beside `preDeployCommand`, as Render documents](done/m435/README.md) (11 tasks) ← from `/pm-brainstorm` for one aspect of render parity (Blueprints), 2026-11-16, item 1; the hook's failure rule is the proposal's choice, Render documents none — **DONE 2026-11-17**: shipped in `d098bb097` and `c513acc1b`. The definition of done was replayed on production on pin `58ef086ab21d` in `bex-canary`: the first deploy runs `preDeployCommand`, goes live, then runs the hook once, and the hook's file on the disk is served by the instance. Later deploys and re-syncs never run it. A failing hook leaves the deploy live and retries after the next one. The `afterFirstDeployCommand` alias behaves the same, and declaring both spellings is refused. Fixtures were deleted. Item 5 has no subject: none of production's 29 Apps declares a hook. t007, the local walk, was closed as superseded by that replay on the user's decision ("approve", 2026-11-17), not walked
