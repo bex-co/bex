@@ -814,19 +814,7 @@ function AddDomainButton({
                   role="alert"
                   className="text-destructive text-xs"
                 >
-                  {"holder" in addError ? (
-                    <DomainHeldBy holder={addError.holder} />
-                  ) : (
-                    <>
-                      {addError.message}
-                      {addError.billing && (
-                        <>
-                          {" "}
-                          <PlanBillingLink />
-                        </>
-                      )}
-                    </>
-                  )}
+                  <AddDomainRefusal refusal={addError} />
                 </p>
               ) : null}
             </div>
@@ -845,6 +833,23 @@ function AddDomainButton({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Why the add was refused: the service holding the domain, or the line to
+ *  show, followed by the Billing link when billing refused it (w33/m919). */
+function AddDomainRefusal({ refusal }: { refusal: AddDomainError }) {
+  if ("holder" in refusal) return <DomainHeldBy holder={refusal.holder} />;
+  return (
+    <>
+      {refusal.message}
+      {refusal.billing && (
+        <>
+          {" "}
+          <PlanBillingLink />
+        </>
+      )}
+    </>
   );
 }
 
