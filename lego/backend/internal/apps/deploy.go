@@ -4286,6 +4286,7 @@ func parseService(overrides blueprintParseOverrides, a bexService) (CreateReques
 		Headers:                 a.Headers,
 		blueprintBuildSource:    strings.TrimSpace(a.BuildSource),
 		startIsDockerCommand:    a.DockerCommand != "",
+		blueprintLiterals:       se.literals,
 	}, se, nil
 }
 
@@ -4930,6 +4931,55 @@ func declaresBlueprintDomains(fields map[string]BlueprintField) bool {
 	return fields == nil || setsDomains || setsDomain
 }
 
+// dropStoreHeldEnv leaves out of want.Env each declared plain literal the
+// service already runs with from its env store (w8-routine/439). A variable
+// set through the dashboard, CLI, API or MCP lives in the store, while a sync
+// writes the file's literals to spec.Env, so an existing service the file
+// described exactly planned an envVars update, and approving it rebuilt and
+// redeployed the service with the values it had. A literal spec.Env carries is
+// left to the merge, which compares it there and wins at runtime, as before.
+//
+// The plan's probe and the sync's apply both call it, so the plan names what
+// the sync writes; the sync still records the name as declared
+// (stampBlueprintEnv), so it reads as the Blueprint's wherever its value lives.
+// When the store cannot say for this caller (EnvStoreHeld unwired, no store, a
+// caller who may not read the values), every literal stays a change, as before.
+func (s *Service) dropStoreHeldEnv(ctx context.Context, current *appv1alpha1.App, want *appv1alpha1.AppSpec, literals map[string]string, fields map[string]BlueprintField) error {
+	if _, declared := fields["envVars"]; s == nil || s.EnvStoreHeld == nil || current == nil || !declared {
+		return nil
+	}
+	candidates := map[string]string{}
+	for _, item := range want.Env {
+		if value, literal := literals[item.Name]; literal && item.ValueFrom == nil && item.Value == value &&
+			!slices.ContainsFunc(current.Spec.Env, func(live appv1alpha1.EnvVar) bool { return live.Name == item.Name }) {
+			candidates[item.Name] = value
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	verbCtx, ref := stackServiceTarget(ctx, current)
+	if core.IsBuildSource(current) {
+		verbCtx = core.WithBuildSources(verbCtx)
+	}
+	held, err := s.EnvStoreHeld(verbCtx, ref, candidates)
+	switch {
+	case errors.Is(err, core.ErrForbidden), errors.Is(err, core.ErrSecretsUnavailable):
+		return nil
+	case err != nil:
+		return err
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	// A clone: want.Env can share its array with the request's Env, whose
+	// names the sync still records as declared.
+	want.Env = slices.DeleteFunc(slices.Clone(want.Env), func(item appv1alpha1.EnvVar) bool {
+		return held[item.Name] && item.ValueFrom == nil
+	})
+	return nil
+}
+
 // updateStackService re-applies a stack service to its existing App.
 func (s *Service) updateStackService(ctx context.Context, req CreateRequest, fields map[string]BlueprintField, desired appv1alpha1.AppSpec, existing *appv1alpha1.App) (AppView, error) {
 	if !changesBlueprintDomains(fields) {
@@ -4955,6 +5005,9 @@ func (s *Service) updateStackServiceIntent(ctx context.Context, req CreateReques
 			core.ErrBadRequest, req.Name)
 	}
 	if err := s.resolveBlueprintSwitchBranch(ctx, req, fields, existing, &desired); err != nil {
+		return AppView{}, err
+	}
+	if err := s.dropStoreHeldEnv(ctx, existing, &desired, req.blueprintLiterals, fields); err != nil {
 		return AppView{}, err
 	}
 	markHookRan, initialHookChanged := initialDeployHookState(req, existing, &desired)

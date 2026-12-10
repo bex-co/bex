@@ -1503,6 +1503,9 @@ func NewServer(base *core.Base, d Deps) *Server {
 	// Environment deletes call the normal service delete (w4/m264); the apps
 	// service is built after environments, so the seam is closed here.
 	environmentsSvc.Services = appsSvc
+	if d.Secrets != nil {
+		appsSvc.EnvStoreHeld = secrets.BlueprintEnvHeld(secretsSvc)
+	}
 	if envGroupApplier != nil {
 		appsSvc.EnvGroupPlacements = envgroups.GroupPlacements(envGroupsSvc)
 		appsSvc.EnvGroupWritesOwed = envgroups.GroupWritesOwed(envGroupsSvc)

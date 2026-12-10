@@ -338,6 +338,13 @@ type Service struct {
 	// apply has minted it (w1/m175). nil => such a manifest is rejected before
 	// any write.
 	EnvCopier EnvCopier
+	// EnvStoreHeld reports which of a service's declared Blueprint literals its
+	// env store already holds with the same value, by name and never by value,
+	// so the plan and the sync leave out what the service already runs with
+	// (dropStoreHeldEnv, w8-routine/439). core.ErrForbidden means the caller may
+	// not read the service's values. The composition root wires
+	// secrets.BlueprintEnvHeld; nil compares spec.Env alone, as before.
+	EnvStoreHeld func(ctx context.Context, service string, literals map[string]string) (map[string]bool, error)
 	// EnvNames lists a service's mutable-store env var NAMES for Blueprint
 	// generation (w8/m22) — never values. nil ⇒ those vars are omitted from
 	// generated manifests.
@@ -2503,7 +2510,11 @@ type CreateRequest struct {
 	waitForServices []string
 	// storeEnvKeys are Blueprint-declared keys whose value lives in the env
 	// store (copies of a sibling's generated value), never on spec.Env.
-	storeEnvKeys       []string
+	storeEnvKeys []string
+	// blueprintLiterals are the entry's plain `value:` env vars, by name: the
+	// only ones dropStoreHeldEnv may find already in the env store. A resolved
+	// reference rides Env as a literal too, but is not one of them.
+	blueprintLiterals  map[string]string
 	applyCopiedEnv     func(*appv1alpha1.App) error
 	copiedEnvCommitted *bool
 	// referencePass marks the forward-reference pass's re-apply of a service

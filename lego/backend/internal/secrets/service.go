@@ -1007,6 +1007,38 @@ func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[
 	return nil
 }
 
+// BlueprintEnvHeld is the Blueprint plan's and sync's seam onto a service's env
+// store (w8-routine/439): of the declared literals given, the names the store
+// already holds with that same value. A variable set through the dashboard,
+// CLI, API or MCP lives here, never on spec.Env, so a file that describes the
+// service exactly has nothing to write for it. It answers names only, never a
+// value, and records no view. It needs the access a value read needs
+// (can_view_sensitive, the Admin role in a protected environment, a scoped
+// key's services_env grant): a caller refused gets core.ErrForbidden, so a plan
+// cannot test guesses of a value its caller may not read. A function, not a
+// Service method, so the verb sweeps do not take it for a verb.
+func BlueprintEnvHeld(s *Service) func(ctx context.Context, service string, literals map[string]string) (map[string]bool, error) {
+	return func(ctx context.Context, service string, literals map[string]string) (map[string]bool, error) {
+		if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
+			return nil, err
+		}
+		env, _, _, err := s.readAuthorizedEnvAs(ctx, AuditVerbBlueprintEnvHeld, service)
+		if err != nil {
+			return nil, err
+		}
+		held := map[string]bool{}
+		for key, value := range literals {
+			if stored, ok := env[key]; ok && stored == value {
+				held[key] = true
+			}
+		}
+		return held, nil
+	}
+}
+
+// AuditVerbBlueprintEnvHeld is the audit verb of BlueprintEnvHeld's check.
+const AuditVerbBlueprintEnvHeld = "secrets.BlueprintEnvHeld"
+
 // --- core.EnvVarReader: the seam apps' GraphQL uses to nest env vars ------------
 
 // EnvVarKeys lists a service's env-var keys only (value empty), the Render

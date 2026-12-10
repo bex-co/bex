@@ -729,6 +729,9 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			}
 			r.service.pruneUnpairableSiblings(&want, r.service.ownPlatformHost(r.services[resource.Name]))
 		}
+		if err := r.service.dropStoreHeldEnv(ctx, r.services[resource.Name], &want, svc.req.blueprintLiterals, svc.fields); err != nil {
+			return BlueprintPlanAction{}, err
+		}
 		probe := *served.DeepCopy()
 		changed, err := ApplyBlueprintServiceSpec(&probe, want, svc.fields)
 		if err != nil {

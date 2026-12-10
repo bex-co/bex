@@ -542,6 +542,9 @@ func (r *blueprintActionResolver) planBlueprintBuildSource(ctx context.Context, 
 		return BlueprintPlanAction{}, err
 	}
 	b.svc.req.buildSource.shape(&want)
+	if err := r.service.dropStoreHeldEnv(ctx, current, &want, b.svc.req.blueprintLiterals, b.svc.fields); err != nil {
+		return BlueprintPlanAction{}, err
+	}
 	probe := *current.Spec.DeepCopy()
 	changed, err := ApplyBlueprintServiceSpec(&probe, want, b.svc.fields)
 	if err != nil {
