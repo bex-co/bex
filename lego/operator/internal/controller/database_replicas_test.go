@@ -190,6 +190,34 @@ func TestReadReplicaClusterSpec(t *testing.T) {
 	}
 }
 
+// TestReadReplicaNamesThePrimarysDatabase (w6/m871): a replica's bootstrap
+// names the application database and owner its copy of the primary holds, so
+// its metrics exporter connects to a database that exists. Left out, CNPG
+// defaulted both to `app` and every default query failed on the replica, so
+// it reported no replication lag.
+func TestReadReplicaNamesThePrimarysDatabase(t *testing.T) {
+	db := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: replicaDB, Namespace: "tea-a"},
+		Spec: appv1alpha1.DatabaseSpec{Plan: "basic-1gb", ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}}}}
+	plan, _ := resolvePlan(db.Spec)
+	for _, tc := range []struct {
+		name    string
+		primary clusterParams
+	}{
+		{"initdb", clusterParams{plan: plan, storageGB: 10, dbname: "dpg_x", owner: "dpg_x_user"}},
+		{"restored", clusterParams{plan: plan, storageGB: 10, dbname: "dpg_x", owner: "dpg_x_user",
+			store: &testStore, recovery: &appv1alpha1.DatabaseRecovery{SourceDatabase: "dpg-source"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := readReplicaClusterSpec(db, "a", cnpgClusterSpec(tc.primary), nil)
+			got, _, _ := unstructured.NestedMap(spec, "bootstrap", "pg_basebackup")
+			want := map[string]any{"source": readReplicaSourceName, bootstrapDatabase: "dpg_x", bootstrapOwner: "dpg_x_user"}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("bootstrap.pg_basebackup = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 // TestReadReplicaSourceSettles: a replica is cloned only from a primary that
 // serves and runs the major its spec names.
 func TestReadReplicaSourceSettles(t *testing.T) {

@@ -42,13 +42,14 @@ import (
 // Stale read-replica detection (w4/m511, ADR009 § Stale read-replica detection).
 //
 // A CNPG replica Cluster whose WAL streaming stops keeps reporting
-// phase="Cluster in healthy state" and Ready=True while serving stale reads,
-// and CNPG's :9187/metrics pg_replication query fails on replica clusters
-// because bootstrap.pg_basebackup leaves the application database name
-// defaulted to "app". The operator therefore polls the replica instance
-// manager's native HTTPS status endpoint (https://<pod-ip>:8000/pg/status),
-// admitted by every tenant namespace's allow-operator-probe-ingress policy and
-// verified against the Cluster's own serverCASecret.
+// phase="Cluster in healthy state" and Ready=True while serving stale reads.
+// The operator polls the replica instance manager's native HTTPS status
+// endpoint (https://<pod-ip>:8000/pg/status), admitted by every tenant
+// namespace's allow-operator-probe-ingress policy and verified against the
+// Cluster's own serverCASecret, so the signal needs neither Prometheus nor
+// SQL. (CNPG's :9187/metrics pg_replication query also failed on replica
+// clusters until w6/m871 named the primary's database in their bootstrap:
+// readReplicaBasebackup.)
 const (
 	// readReplicaStaleAfter is how long a ready read replica must stay
 	// non-syncing before Database.status.readReplicaStatuses[].syncing flips

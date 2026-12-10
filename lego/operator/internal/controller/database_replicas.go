@@ -125,6 +125,25 @@ func readReplicaPublicNames(db *appv1alpha1.Database, domain, replica string) []
 	return names
 }
 
+// readReplicaBasebackup clones the primary and names the application database
+// and owner the copy holds: the primary's own, from initdb or, for a restored
+// database, recovery. Left out, CNPG defaults both to `app`, which no bex
+// primary has. A replica creates neither, but its metrics exporter connects to
+// the application database for every default query, so each failed with
+// `database "app" does not exist` and a replica reported no replication lag,
+// connections or transactions (w6/m871).
+func readReplicaBasebackup(primary map[string]any) map[string]any {
+	basebackup := map[string]any{"source": readReplicaSourceName}
+	for _, method := range []string{"initdb", "recovery"} {
+		for _, key := range []string{bootstrapDatabase, bootstrapOwner} {
+			if name, _, _ := unstructured.NestedString(primary, "bootstrap", method, key); name != "" {
+				basebackup[key] = name
+			}
+		}
+	}
+	return basebackup
+}
+
 // readReplicaClusterSpec is the CNPG Cluster .spec of one replica: a single
 // instance with the primary's image, plan, storage, PostgreSQL settings and
 // labels, cloned with pg_basebackup and streaming from the primary's -rw
@@ -158,7 +177,7 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary ma
 		"probes":            map[string]any{"readiness": singleInstanceReadiness()},
 		"priorityClassName": appv1alpha1.DatastorePriorityClassName,
 		"certificates":      certificates,
-		"bootstrap":         map[string]any{"pg_basebackup": map[string]any{"source": readReplicaSourceName}},
+		"bootstrap":         map[string]any{"pg_basebackup": readReplicaBasebackup(primary)},
 		"replica":           map[string]any{"enabled": true, "source": readReplicaSourceName},
 		"externalClusters": []any{map[string]any{
 			"name":                 readReplicaSourceName,

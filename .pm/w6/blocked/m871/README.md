@@ -1,6 +1,6 @@
 # w6 · m871 — Postgres and Key Value Metrics pages split memory as Render does, tell read replicas apart, and switch between value and percentage
 
-**Worker:** worker6 **Goal:** a datastore's Metrics page shows Render's memory breakdown and Value/Percentage switch, and each Postgres read replica can be queried and told apart in metrics on every surface. **Status:** blocked (t001–t007 done, shipped in `18007fdc0c`; t008 checks the Definition of done on production once a pin carries it)
+**Worker:** worker6 **Goal:** a datastore's Metrics page shows Render's memory breakdown and Value/Percentage switch, and each Postgres read replica can be queried and told apart in metrics on every surface. **Status:** blocked (t001–t007 done, shipped in `18007fdc0c`; t009 done; t008 checks the Definition of done on production once a pin carries it)
 
 ## Tasks (in order)
 
@@ -13,7 +13,8 @@
 | t005 | [Render parity](done/t005.md) — **DONE** | 20m | t004 |
 | t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
 | t007 | [Test coverage](done/t007.md) — **DONE** | 45m | t005 |
-| t008 | [Closeout](t008.md) | 10m | t006, t007 |
+| t009 | [A read replica's metrics exporter reads its primary's database](done/t009.md) — **DONE** | 30m | t007 |
+| t008 | [Closeout](t008.md) | 10m | t006, t007, t009 |
 
 ## Definition of done
 
