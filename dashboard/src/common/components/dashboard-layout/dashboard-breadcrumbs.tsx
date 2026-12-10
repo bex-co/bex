@@ -201,20 +201,19 @@ function ServiceBreadcrumbs({
   const cachedName = useCachedServiceName(serviceId);
   const name = service?.name ?? (pending ? cachedName : null) ?? serviceId;
   const { services } = useServices({ poll: false });
-  const { projects } = useProjects({ poll: false });
+  const placement = placementOf(service, loading);
+  const { projectId, environmentId, projects, environments } =
+    usePlacementLists(placement);
   const resolvedServiceId = service?.id ?? serviceId;
-  const project = projects.find((item) =>
-    item.serviceIds.includes(resolvedServiceId),
-  );
+  const project = projects.find((item) => item.id === projectId);
+  // A list read before this service was created does not hold it yet: it is
+  // still its own switcher's entry.
   const projectServices = project
-    ? services.filter((item) => project.serviceIds.includes(item.id))
+    ? services.filter(
+        (item) =>
+          item.id === resolvedServiceId || project.serviceIds.includes(item.id),
+      )
     : services;
-  const { environments } = useEnvironments(project?.id ?? null, {
-    poll: false,
-  });
-  const environment = environments.find((item) =>
-    item.serviceIds.includes(resolvedServiceId),
-  );
 
   return (
     <nav
@@ -226,9 +225,14 @@ function ServiceBreadcrumbs({
           ("s… › P… › ed…"), which named nothing. The service crumb keeps its
           switcher; project and environment return from `lg` up. */}
       <div className="hidden lg:contents">
-        {project ? (
+        {placement === undefined ? (
           <>
-            <ProjectMenu currentId={project.id} projects={projects} />
+            <PendingCrumb />
+            <BreadcrumbSeparator />
+          </>
+        ) : projectId ? (
+          <>
+            <ProjectMenu currentId={projectId} projects={projects} />
             <BreadcrumbSeparator />
           </>
         ) : (
@@ -241,11 +245,11 @@ function ServiceBreadcrumbs({
             <BreadcrumbSeparator />
           </>
         )}
-        {project && environment ? (
+        {projectId && environmentId ? (
           <>
             <EnvironmentMenu
-              projectId={project.id}
-              currentId={environment.id}
+              projectId={projectId}
+              currentId={environmentId}
               environments={environments}
             />
             <BreadcrumbSeparator />
@@ -527,29 +531,72 @@ function CreateTypeBreadcrumbs({
 // second timer drifting beside it (as ServiceBreadcrumbs does with useServer).
 function DatabaseBreadcrumbs({ id }: { id: string }) {
   const { t } = useTranslations();
-  const { database } = useDatabase(id, { poll: false });
+  const { database, loading } = useDatabase(id, { poll: false });
   return (
     <DatastoreBreadcrumbs
-      id={database?.id || id}
       name={database?.name || id}
+      placement={placementOf(database, loading)}
       icon={Database}
       typeLabel={t("databases.resourceType")}
-      belongsTo={(ids) => ids.databaseIds}
     />
   );
 }
 
 function KeyValueBreadcrumbs({ id }: { id: string }) {
   const { t } = useTranslations();
-  const { keyValue } = useKeyValue(id, { poll: false });
+  const { keyValue, loading } = useKeyValue(id, { poll: false });
   return (
     <DatastoreBreadcrumbs
-      id={keyValue?.id || id}
       name={keyValue?.name || id}
+      placement={placementOf(keyValue, loading)}
       icon={KeyRound}
       typeLabel={t("keyvalue.resourceType")}
-      belongsTo={(ids) => ids.keyValueIds}
     />
+  );
+}
+
+/**
+ * Where a service, Postgres or Key Value sits, as its own detail read says:
+ * `undefined` while that read is pending, null ids for a resource in no
+ * project. The `Projects` and `Environments` lists only name these ids and
+ * offer the switchers: a list read before the resource was created does not
+ * hold it, and the trail must not wait for one to refresh (w3-routine/234).
+ */
+type Placement =
+  | { projectId: string | null; environmentId: string | null }
+  | undefined;
+
+function placementOf(
+  resource: { projectId?: string | null; environmentId?: string | null } | null,
+  loading: boolean,
+): Placement {
+  if (resource) {
+    return {
+      projectId: resource.projectId ?? null,
+      environmentId: resource.environmentId ?? null,
+    };
+  }
+  // A read that settled with nothing (a deleted id) places it nowhere.
+  return loading ? undefined : { projectId: null, environmentId: null };
+}
+
+/** The placement's ids, and the lists that name them and fill the switchers. */
+function usePlacementLists(placement: Placement) {
+  const projectId = placement?.projectId ?? null;
+  const environmentId = projectId ? (placement?.environmentId ?? null) : null;
+  const { projects } = useProjects({ poll: false });
+  const { environments } = useEnvironments(environmentId ? projectId : null, {
+    poll: false,
+  });
+  return { projectId, environmentId, projects, environments };
+}
+
+/** The crumb that will name a resource's project once its read settles. */
+function PendingCrumb() {
+  return (
+    <span className="flex items-center px-2">
+      <CrumbName name={undefined} />
+    </span>
   );
 }
 
@@ -559,45 +606,42 @@ function KeyValueBreadcrumbs({ id }: { id: string }) {
  * crumb, but the leaf is its name either way, not the raw id (w4/144).
  */
 function DatastoreBreadcrumbs({
-  id,
   name,
+  placement,
   icon: Icon,
   typeLabel,
-  belongsTo,
 }: {
-  id: string;
   name: string;
+  placement: Placement;
   icon: LucideIcon;
   typeLabel: string;
-  belongsTo: (owner: {
-    databaseIds: string[];
-    keyValueIds: string[];
-  }) => string[];
 }) {
   const { t } = useTranslations();
-  const { projects } = useProjects({ poll: false });
-  const project = projects.find((item) => belongsTo(item).includes(id));
-  const { environments } = useEnvironments(project?.id ?? null, {
-    poll: false,
-  });
-  const environment = environments.find((item) => belongsTo(item).includes(id));
+  const { projectId, environmentId, projects, environments } =
+    usePlacementLists(placement);
+  const ungrouped = placement !== undefined && !projectId;
 
   return (
     <nav
       aria-label={t("common.topbarBreadcrumbs")}
       className="flex min-w-0 items-center gap-0.5"
     >
-      {project ? (
+      {placement === undefined ? (
+        <div className="hidden sm:contents">
+          <PendingCrumb />
+          <BreadcrumbSeparator />
+        </div>
+      ) : projectId ? (
         <>
           <div className="hidden sm:contents">
-            <ProjectMenu currentId={project.id} projects={projects} />
+            <ProjectMenu currentId={projectId} projects={projects} />
             <BreadcrumbSeparator />
           </div>
-          {environment ? (
+          {environmentId ? (
             <>
               <EnvironmentMenu
-                projectId={project.id}
-                currentId={environment.id}
+                projectId={projectId}
+                currentId={environmentId}
                 environments={environments}
               />
               <BreadcrumbSeparator />
@@ -614,9 +658,9 @@ function DatastoreBreadcrumbs({
         </>
       )}
       <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm font-medium">
-        {project ? (
+        {ungrouped ? null : (
           <Icon className="size-4 shrink-0 text-muted-foreground" />
-        ) : null}
+        )}
         <span className="max-w-48 truncate">{name}</span>
       </span>
     </nav>
@@ -722,7 +766,9 @@ function BlueprintBreadcrumbs({ id }: { id: string }) {
     : requestedId;
   const current =
     blueprint ??
-    blueprints.find((item) => canonicalBlueprintLinkId(item.id) === currentId) ??
+    blueprints.find(
+      (item) => canonicalBlueprintLinkId(item.id) === currentId,
+    ) ??
     null;
   const items =
     current &&
@@ -1409,9 +1455,9 @@ const PAGE_DEFINITIONS: PageDefinition[] = [
 ];
 
 /** Detail routes whose breadcrumb trails their resource id (the leaf, in order). */
-const DETAIL_ID_PARAMS = [
-  "agentSessionId",
-] as const satisfies ReadonlyArray<keyof DashboardParams>;
+const DETAIL_ID_PARAMS = ["agentSessionId"] as const satisfies ReadonlyArray<
+  keyof DashboardParams
+>;
 
 function PageBreadcrumb({
   pathname,

@@ -13,6 +13,14 @@ export interface KeyValueView {
   name: string;
   /** The owning workspace (`tea-…`); detail query only (w4/641). */
   ownerId?: string | null;
+  /**
+   * The project and environment the store sits in (w3-routine/234). Three
+   * readings, never collapsed: `undefined` = not selected (list rows),
+   * `null` = in no project or environment, a string = that id. Detail query
+   * only.
+   */
+  projectId?: string | null;
+  environmentId?: string | null;
   /** Render's keyValueStatus enum, verbatim (available/creating/unavailable). */
   status: string;
   /** Plan spelling from the tiers catalog (e.g. "free"), or null. */

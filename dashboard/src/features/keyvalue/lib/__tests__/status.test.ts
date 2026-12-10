@@ -103,6 +103,8 @@ describe("toKeyValueViews", () => {
       id: "kv1",
       name: "kv1",
       ownerId: "tea-2",
+      projectId: null,
+      environmentId: null,
       plan: "starter",
       version: "8",
       status: "available",
@@ -121,6 +123,9 @@ describe("toKeyValueViews", () => {
       inMemory: true,
     });
     expect(v.ownerId).toBe("tea-2");
+    // A store in no project reads null, not "not selected" (w3-routine/234).
+    expect(v.projectId).toBeNull();
+    expect(v.environmentId).toBeNull();
     expect(v.inMemory).toBe(true);
   });
 });

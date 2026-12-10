@@ -32,6 +32,8 @@ export function toKeyValueView(
     id: d.id ?? "",
     name: d.name ?? d.id ?? "",
     ownerId: "ownerId" in d ? d.ownerId || null : undefined,
+    projectId: "projectId" in d ? d.projectId || null : undefined,
+    environmentId: "environmentId" in d ? d.environmentId || null : undefined,
     status: d.status ?? "",
     plan: d.plan ?? null,
     version: d.version ?? null,

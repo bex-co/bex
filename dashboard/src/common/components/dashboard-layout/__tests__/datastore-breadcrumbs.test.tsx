@@ -7,21 +7,32 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardBreadcrumbs } from "../dashboard-breadcrumbs";
 
 // w4/144: a Postgres or Key Value page showed only "Key Value red-…" even when
 // the store sat in a project and environment.
-const detail = vi.hoisted(() => ({
-  database: { id: "dpg-main", name: "primary-db" },
-  keyValue: { id: "red-cache", name: "session-cache" },
+type Detail = {
+  id: string;
+  name: string;
+  projectId?: string | null;
+  environmentId?: string | null;
+};
+
+const state = vi.hoisted(() => ({
+  database: null as Detail | null,
+  keyValue: null as Detail | null,
+  loading: false,
+  // What the workspace's Projects and Environments lists say each holds.
+  listedDatabaseIds: [] as string[],
+  listedKeyValueIds: [] as string[],
 }));
 
 vi.mock("@/features/databases/hooks/use-database", () => ({
-  useDatabase: () => ({ database: detail.database }),
+  useDatabase: () => ({ database: state.database, loading: state.loading }),
 }));
 vi.mock("@/features/keyvalue/hooks/use-key-value", () => ({
-  useKeyValue: () => ({ keyValue: detail.keyValue }),
+  useKeyValue: () => ({ keyValue: state.keyValue, loading: state.loading }),
 }));
 
 vi.mock("@/features/projects/hooks/use-projects", () => ({
@@ -32,8 +43,8 @@ vi.mock("@/features/projects/hooks/use-projects", () => ({
         name: "Storefront",
         ownerId: "tea-one",
         serviceIds: [],
-        databaseIds: ["dpg-main"],
-        keyValueIds: [],
+        databaseIds: state.listedDatabaseIds,
+        keyValueIds: state.listedKeyValueIds,
       },
     ],
     loading: false,
@@ -51,8 +62,8 @@ vi.mock("@/features/environments/hooks/use-environments", () => ({
             projectId: "prj-storefront",
             name: "Staging",
             serviceIds: [],
-            databaseIds: ["dpg-main"],
-            keyValueIds: [],
+            databaseIds: state.listedDatabaseIds,
+            keyValueIds: state.listedKeyValueIds,
           },
         ]
       : [],
@@ -61,6 +72,24 @@ vi.mock("@/features/environments/hooks/use-environments", () => ({
     refetch: vi.fn(),
   }),
 }));
+
+beforeEach(() => {
+  state.database = {
+    id: "dpg-main",
+    name: "primary-db",
+    projectId: "prj-storefront",
+    environmentId: "env-staging",
+  };
+  state.keyValue = {
+    id: "red-cache",
+    name: "session-cache",
+    projectId: null,
+    environmentId: null,
+  };
+  state.loading = false;
+  state.listedDatabaseIds = ["dpg-main"];
+  state.listedKeyValueIds = [];
+});
 
 function renderAt(pathname: string) {
   const root = createRootRoute({ component: () => <Outlet /> });
@@ -139,4 +168,66 @@ describe("datastore breadcrumbs (w4/144)", () => {
       expect(nav).not.toHaveTextContent("red-cache");
     },
   );
+});
+
+// w3-routine/234: right after a create into an environment, the Projects list
+// cached before the create does not hold the new store's id. The store's own
+// read does, and the trail follows it.
+describe("datastore placement from the store's own read (w3-routine/234)", () => {
+  it("places a new Postgres the cached lists do not hold yet", async () => {
+    state.listedDatabaseIds = [];
+    renderAt("/databases/dpg-main");
+
+    const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
+    expect(
+      screen.getByRole("button", { name: /Storefront/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Staging/ })).toBeInTheDocument();
+    expect(nav).toHaveTextContent("primary-db");
+    expect(nav).not.toHaveTextContent("Database");
+  });
+
+  it("places a new Key Value the cached lists do not hold yet", async () => {
+    state.keyValue = {
+      id: "red-cache",
+      name: "session-cache",
+      projectId: "prj-storefront",
+      environmentId: "env-staging",
+    };
+    renderAt("/keyvalue/red-cache");
+
+    const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
+    expect(
+      screen.getByRole("button", { name: /Storefront/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Staging/ })).toBeInTheDocument();
+    expect(nav).toHaveTextContent("session-cache");
+    expect(nav).not.toHaveTextContent("Key Value");
+  });
+
+  it("keeps the type crumb for a store its read puts in no project, whatever the lists say", async () => {
+    state.database = {
+      id: "dpg-main",
+      name: "primary-db",
+      projectId: null,
+      environmentId: null,
+    };
+    renderAt("/databases/dpg-main");
+
+    const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
+    expect(nav).toHaveTextContent("Database");
+    expect(nav).toHaveTextContent("primary-db");
+    expect(screen.queryByRole("button", { name: /Storefront/ })).toBeNull();
+  });
+
+  it("draws a placeholder, not the type crumb, while the store's read is pending", async () => {
+    state.keyValue = null;
+    state.loading = true;
+    renderAt("/keyvalue/red-cache");
+
+    const nav = await screen.findByRole("navigation", { name: "Breadcrumbs" });
+    expect(nav).not.toHaveTextContent("Key Value");
+    expect(nav.querySelector('[data-slot="skeleton"]')).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /Storefront/ })).toBeNull();
+  });
 });

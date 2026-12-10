@@ -79,6 +79,8 @@ export function toDatabaseDetailView(
   return {
     ...toDatabaseView(d),
     ownerId: d.ownerId || null,
+    projectId: "projectId" in d ? d.projectId || null : undefined,
+    environmentId: "environmentId" in d ? d.environmentId || null : undefined,
     statusReason: d.statusReason || null,
     statusReasonCode: d.statusReasonCode || null,
     databaseName: d.databaseName ?? null,

@@ -90,6 +90,8 @@ describe("toDatabaseDetailView", () => {
       statusReason: null,
       statusReasonCode: null,
       ownerId: "tea-1",
+      projectId: "prj-1",
+      environmentId: "evm-1",
       id: "db1",
       name: "db1",
       plan: "free",
@@ -118,6 +120,9 @@ describe("toDatabaseDetailView", () => {
       nextStorageIncreaseAt: null,
     });
     expect(d.ownerId).toBe("tea-1");
+    // The placement the topbar trail reads (w3-routine/234).
+    expect(d.projectId).toBe("prj-1");
+    expect(d.environmentId).toBe("evm-1");
     expect(d.databaseName).toBe("db1");
     expect(d.databaseUser).toBe("db1_user");
     expect(d.externalHost).toBe("db1.db.bex.co");
@@ -135,6 +140,8 @@ describe("toDatabaseDetailView", () => {
       statusReason: null,
       statusReasonCode: null,
       ownerId: "tea-1",
+      projectId: null,
+      environmentId: null,
       id: "db3",
       name: "db3",
       plan: "free",
@@ -173,6 +180,8 @@ describe("toDatabaseDetailView", () => {
       statusReason: null,
       statusReasonCode: null,
       ownerId: "tea-1",
+      projectId: null,
+      environmentId: null,
       id: "db2",
       name: "db2",
       plan: "free",
@@ -212,6 +221,8 @@ describe("toDatabaseDetailView", () => {
       statusReason: "The connection pooler could not be provisioned.",
       statusReasonCode: "PoolerFailed",
       ownerId: "tea-1",
+      projectId: null,
+      environmentId: null,
       id: "db4",
       name: "db4",
       plan: "free",
@@ -253,6 +264,8 @@ describe("toDatabaseDetailView", () => {
       statusReason: null,
       statusReasonCode: null,
       ownerId: "tea-1",
+      projectId: null,
+      environmentId: null,
       id: "db5",
       name: "db5",
       plan: "basic-1gb",
@@ -428,6 +441,8 @@ describe("toDatabaseDetailView high availability (w2/059)", () => {
       statusReason: null,
       statusReasonCode: null,
       ownerId: "tea-1",
+      projectId: null,
+      environmentId: null,
       id: "db",
       name: "db",
       plan: "1c-2g",

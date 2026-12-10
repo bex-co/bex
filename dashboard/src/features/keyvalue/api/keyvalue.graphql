@@ -34,6 +34,11 @@ query KeyValue($id: String!) {
     name
     # The owning workspace, which the detail page makes the selection (w4/641).
     ownerId
+    # Its placement, which the topbar's Project › Environment trail reads: a
+    # store created into an environment is in no Projects list cached before
+    # the create (w3-routine/234). Null for a store in no project.
+    projectId
+    environmentId
     plan
     version
     status

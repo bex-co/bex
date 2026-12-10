@@ -188,6 +188,7 @@ export function toServiceView(s: ServiceNode | ServerNode): ServiceView {
     servingImage: "servingImage" in s ? (s.servingImage ?? null) : null,
     // Absent selection stays undefined (unresolved), never null (workspace).
     environmentId: "environmentId" in s ? (s.environmentId ?? null) : undefined,
+    projectId: "projectId" in s ? (s.projectId ?? null) : undefined,
     createdAt: s.createdAt ?? null,
     updatedAt: "updatedAt" in s ? (s.updatedAt ?? null) : null,
     region: "region" in s ? s.region || null : null,

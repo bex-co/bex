@@ -24,6 +24,9 @@ const mocks = vi.hoisted(() => ({
     id: "srv-api",
     name: "storefront-api",
     type: "web_service",
+    // The trail places the service by its own read (w3-routine/234).
+    projectId: "prj-storefront",
+    environmentId: "env-production",
   },
   services: [
     { id: "srv-api", name: "storefront-api", type: "web_service" },
@@ -211,6 +214,8 @@ beforeEach(() => {
   mocks.service.name = "storefront-api";
   mocks.serverLoading = false;
   mocks.cachedName = null;
+  mocks.projects[0].serviceIds = ["srv-api", "srv-worker"];
+  mocks.environments[0].serviceIds = ["srv-api"];
 });
 
 describe("dashboard topbar navigation", () => {
@@ -259,6 +264,41 @@ describe("dashboard topbar navigation", () => {
     expect(
       screen.getByRole("menuitem", { name: "All resources" }),
     ).toHaveAttribute("href", "/");
+  });
+
+  // w3-routine/234: lists read before the service was created do not hold
+  // it. The trail is placed by the service's own read, which does, and the
+  // service stays in its own switcher.
+  it("places a service the cached Projects and Environments lists do not hold yet", async () => {
+    const user = userEvent.setup();
+    mocks.projects[0].serviceIds = ["srv-worker"];
+    mocks.environments[0].serviceIds = [];
+    render(
+      <RouterProvider
+        router={buildRouter("/services/srv-api/settings", DashboardBreadcrumbs)}
+      />,
+    );
+
+    expect(
+      await screen.findByRole("button", { name: /Storefront/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Production/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Projects" }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /storefront-api/ }));
+    expect(
+      await screen.findByRole("menuitem", { name: /storefront-api/ }),
+    ).toHaveAttribute("href", "/services/srv-api");
+    expect(
+      screen.getByRole("menuitem", { name: /queue-worker/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: /billing-api/ }),
+    ).not.toBeInTheDocument();
   });
 
   // w3/119: the header's frame names the service from the list cache while
