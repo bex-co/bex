@@ -116,6 +116,7 @@ query BlueprintSync($id: String!, $syncId: String!, $ownerId: String) {
         to
       }
       message
+      associate
     }
     actionStates {
       state
@@ -241,6 +242,7 @@ query BlueprintPreview(
             to
           }
           message
+          associate
         }
       }
       estimatedPricing {

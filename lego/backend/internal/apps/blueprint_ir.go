@@ -100,6 +100,11 @@ const (
 	BlueprintPlanNoop   BlueprintPlanOperation = "noop"
 	BlueprintPlanError  BlueprintPlanOperation = "error"
 	BlueprintPlanDetach BlueprintPlanOperation = "detach"
+	// BlueprintPlanAssociate brings an existing resource that matches the
+	// file, and that no Blueprint manages, under this one: Render's Capture*
+	// actions, "Associate <type> <name> with this Blueprint" (w36/m950). The
+	// apply claims and labels it and changes nothing else.
+	BlueprintPlanAssociate BlueprintPlanOperation = "associate"
 )
 
 // BlueprintFieldChange carries the changed field path and optional safe
@@ -126,6 +131,10 @@ type BlueprintPlanAction struct {
 	Project       string                 `json:"project,omitempty"`
 	ChangedFields []BlueprintFieldChange `json:"changedFields,omitempty"`
 	Message       string                 `json:"message,omitempty"`
+	// Associate is set on an update of a resource no Blueprint manages yet:
+	// the apply brings it under this one too, so the sync's page reads Render's
+	// Associate sentence beside the update's (w36/m950).
+	Associate bool `json:"associate,omitempty"`
 }
 
 // BlueprintPlan is the shared planning result. It is intentionally distinct

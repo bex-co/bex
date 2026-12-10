@@ -66,9 +66,11 @@ func TestBlueprintCronCommandSerializedReapply(t *testing.T) {
 				if len(actions) != 1 {
 					t.Fatalf("plan actions = %+v, want one action", actions)
 				}
+				// DeployStack registers no Blueprint, so validate associates
+				// the unchanged service and changes nothing else (w36/m950).
 				action := actions[0]
-				if action.Kind != BlueprintResourceService || action.ResourceID != firstID || action.Operation != BlueprintPlanNoop || len(action.ChangedFields) != 0 {
-					t.Errorf("plan action = %+v, want noop for %q", action, firstID)
+				if action.Kind != BlueprintResourceService || action.ResourceID != firstID || action.Operation != BlueprintPlanAssociate || len(action.ChangedFields) != 0 {
+					t.Errorf("plan action = %+v, want associate for %q", action, firstID)
 				}
 				if got := apply(manifest); got != firstID {
 					t.Errorf("unchanged apply replaced service: %q -> %q", firstID, got)

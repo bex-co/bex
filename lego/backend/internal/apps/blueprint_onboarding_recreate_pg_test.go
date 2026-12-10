@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -146,12 +147,14 @@ func TestRecreatedBlueprintRecreatesDeletedServicePG(t *testing.T) {
 	}
 }
 
-// TestNoChangesFirstPlanLeavesCreatedPG: a re-created Blueprint whose
-// resources still match its file plans no_changes, leaves `created` for
-// in_sync, and syncs; approve says there is nothing to approve on this
-// connection (w2/m256 t014).
-func TestNoChangesFirstPlanLeavesCreatedPG(t *testing.T) {
-	svc, st, _, ctx, wsID := newRecreatePGService(t)
+// TestReCreatedBlueprintPlansTheAssociationOfItsResourcesPG replays
+// w34-routine/447 on real Postgres: a re-created Blueprint whose resources
+// still match its file plans one `associate` action instead of settling
+// no_changes with nothing claimed. Approve writes the durable claim and the
+// label, the Blueprint lists the service, a second Blueprint naming it fails
+// its plan, and the next plan finds no changes (w36/m950).
+func TestReCreatedBlueprintPlansTheAssociationOfItsResourcesPG(t *testing.T) {
+	svc, st, pool, ctx, wsID := newRecreatePGService(t)
 	repo := "https://github.com/acme/nochanges-" + wsID
 	req := RenderCreateBlueprintRequest{Name: "qa-bp", OwnerID: wsID, Source: RenderBlueprintSource{Repo: repo}}
 	first, err := svc.CreatePlannedBlueprint(ctx, req)
@@ -169,19 +172,49 @@ func TestNoChangesFirstPlanLeavesCreatedPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.PlanningOutcome != PlanningNoChanges || again.Sync != nil || again.Blueprint.Status != store.BlueprintStatusInSync {
-		t.Fatalf("re-create = %s sync=%v status %q, want no_changes, no sync, in_sync", again.PlanningOutcome, again.Sync, again.Blueprint.Status)
+	if again.PlanningOutcome != PlanningPlanned || plannedActions(again) != "associate service api" || again.Blueprint.Status != store.BlueprintStatusCreated {
+		t.Fatalf("re-create = %s %q status %q, want planned associate service api, created", again.PlanningOutcome, plannedActions(again), again.Blueprint.Status)
 	}
-	b, err := st.GetBlueprint(ctx, again.Blueprint.ID, wsID)
+	bpID := ids.BlueprintStorageID(again.Blueprint.ID)
+	claimed := func() (owner string) {
+		t.Helper()
+		err := pool.QueryRow(ctx, `SELECT blueprint_id FROM blueprint_resource_claims WHERE tenant_id = $1 AND kind = 'service' AND name = 'api'`, wsID).Scan(&owner)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal(err)
+		}
+		return owner
+	}
+	if owner := claimed(); owner != "" {
+		t.Fatalf("the plan claimed api for %s before approval", owner)
+	}
+	if _, err := svc.ApproveBlueprint(ctx, again.Blueprint.ID, wsID, again.Sync.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if owner := claimed(); owner != bpID {
+		t.Fatalf("api claimed by %q after approval, want %s", owner, bpID)
+	}
+	if label := getTenantApp(t, svc.Client, wsID, "api").Labels[core.LabelBlueprint]; label != bpID {
+		t.Fatalf("api labelled %q, want %s", label, bpID)
+	}
+	b, err := st.GetBlueprint(ctx, bpID, wsID)
 	if err != nil || b.Status != store.BlueprintStatusInSync || b.LastSyncAt == nil || b.Manifest != recreateManifest {
 		t.Fatalf("stored = %+v err=%v, want in_sync with last_sync_at and the planned file", b, err)
 	}
+	read, err := svc.GetBlueprintByID(ctx, again.Blueprint.ID, wsID)
+	if err != nil || len(read.Resources) != 1 || read.Resources[0].Name != "api" {
+		t.Fatalf("get_blueprint resources = %+v err=%v, want api", read.Resources, err)
+	}
+	req.Name = "qa-bp-2"
+	second, err := svc.CreatePlannedBlueprint(ctx, req)
+	if err != nil || second.PlanningOutcome != PlanningFailed || len(second.Notices) != 1 || !strings.Contains(second.Notices[0].Message, again.Blueprint.ID) {
+		t.Fatalf("a second Blueprint over api = %s %+v err=%v, want a failed plan naming %s", second.PlanningOutcome, second.Notices, err, again.Blueprint.ID)
+	}
+	replanned, err := svc.PlanBlueprint(ctx, again.Blueprint.ID, wsID)
+	if err != nil || replanned.PlanningOutcome != PlanningNoChanges {
+		t.Fatalf("re-plan = %+v err=%v, want no_changes", replanned, err)
+	}
 	_, err = svc.ApproveBlueprint(ctx, again.Blueprint.ID, wsID, "", nil)
 	assertNoChangesToApprove(t, err)
-	res, err := svc.SyncBlueprint(ctx, again.Blueprint.ID, wsID, "", "", nil)
-	if err != nil || res.Blueprint.Status != store.BlueprintStatusInSync {
-		t.Fatalf("manual sync = %+v err=%v, want in_sync", res.Blueprint, err)
-	}
 }
 
 // TestCreateAfterADeleteWhosePlanFailsLeavesOnlyTheDeletedRowPG: on real

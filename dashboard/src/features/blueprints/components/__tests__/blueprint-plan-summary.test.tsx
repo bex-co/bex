@@ -144,6 +144,40 @@ describe("BlueprintPlanSummary operations", () => {
     ]);
   });
 
+  // w36/m950: an existing resource no Blueprint manages is associated, and
+  // counts as a change, since approving the plan brings it under this one.
+  it("labels associations after updates, and an update that also associates", () => {
+    render(
+      <BlueprintPlanSummary
+        plan={{
+          ...plan,
+          totalActions: 3,
+          actions: [
+            action("associate", "cache", { kind: "key_value" }),
+            action("update", "api", {
+              associate: true,
+              changedFields: [{ path: "plan" }],
+            }),
+            action("noop", "db", { kind: "postgres" }),
+          ],
+        }}
+        pricing={null}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Blueprint file parsed successfully — 2 resources will change.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByRole("listitem").map((row) => row.textContent),
+    ).toEqual([
+      "UpdateAssociateapiServiceChanges: plan",
+      "AssociatecacheKey Value",
+      "No changedbPostgres",
+    ]);
+  });
+
   // w8/376: an env group plans as an update only when a declared variable
   // differs, so its row reads like any other update.
   it("lists an env group's changed variables, and shows a refused action's reason", () => {

@@ -231,6 +231,7 @@ function toPlanAction(a: PlanActionLike): BlueprintPlanAction {
         }))
       : null,
     message: a.message,
+    associate: a.associate === true,
   };
 }
 

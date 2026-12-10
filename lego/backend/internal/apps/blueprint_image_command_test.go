@@ -39,9 +39,10 @@ func TestBlueprintImageDockerCommandIsTheStartCommand(t *testing.T) {
 	if app.Spec.Image != "nginx:1.27" || app.Spec.StartCommand != command {
 		t.Fatalf("image service spec = image %q, startCommand %q; want nginx:1.27, %q", app.Spec.Image, app.Spec.StartCommand, command)
 	}
+	// The service no Blueprint manages is associated, unchanged (w36/m950).
 	actions := planActionsForTest(ctx, t, svc, manifest)
-	if len(actions) != 1 || actions[0].Operation != BlueprintPlanNoop {
-		t.Fatalf("re-plan = %+v, want one noop", actions)
+	if len(actions) != 1 || actions[0].Operation != BlueprintPlanAssociate || len(actions[0].ChangedFields) != 0 {
+		t.Fatalf("re-plan = %+v, want one associate with no change", actions)
 	}
 
 	out, err := svc.GenerateBlueprint(ctx, GenerateBlueprintRequest{ServiceIDs: []string{result.Services[0].ID}})

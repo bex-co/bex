@@ -85,11 +85,12 @@ func TestBlueprintSourceSwitchListsOnlyTheFieldsItChanges(t *testing.T) {
 	}
 }
 
-// The settled source plans nothing.
+// The settled source plans no change: the service DeployStack made is only
+// associated with the Blueprint the preview is for (w36/m950).
 func TestBlueprintSettledSourcePlansNoChange(t *testing.T) {
 	for _, manifest := range []string{attributionImage, attributionGit} {
-		if action := previewChangedFields(t, manifest, manifest); action.Operation != BlueprintPlanNoop || len(action.ChangedFields) != 0 {
-			t.Errorf("unchanged manifest planned %s %v, want noop", action.Operation, fieldPaths(action.ChangedFields))
+		if action := previewChangedFields(t, manifest, manifest); action.Operation != BlueprintPlanAssociate || len(action.ChangedFields) != 0 {
+			t.Errorf("unchanged manifest planned %s %v, want associate alone", action.Operation, fieldPaths(action.ChangedFields))
 		}
 	}
 }

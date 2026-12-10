@@ -363,6 +363,11 @@ const enBlueprints: Record<string, TranslationEntry> = {
     message: "Update",
     description: "Plan row badge: an existing resource will be changed",
   },
+  "blueprints.previewOpAssociate": {
+    message: "Associate",
+    description:
+      "Plan row badge: an existing resource no Blueprint manages will be associated with this one (w36/m950)",
+  },
   "blueprints.previewOpNoop": {
     message: "No change",
     description: "Plan row badge: the resource already matches the file",
@@ -1126,6 +1131,11 @@ const enBlueprints: Record<string, TranslationEntry> = {
     message: "Stop managing {kind} {name}",
     description:
       "A sync's planned action: stop managing a resource the file no longer names; {kind}, {name} (w3/m678)",
+  },
+  "blueprints.syncActionAssociate": {
+    message: "Associate {kind} {name} with this Blueprint",
+    description:
+      "A sync's planned action: bring an existing resource no Blueprint manages under this one, Render's Capture* sentence; {kind} is its kind label, {name} its name (w36/m950)",
   },
   "blueprints.syncActionError": {
     message: "Can't apply {kind} {name}",

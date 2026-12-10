@@ -191,6 +191,9 @@ export interface SyncActionDisplayRow {
  * Expand planned actions into Render's one-row-per-changed-field list (`sSe`
  * `aSe` splitting): multi-field updates become one row per changed field,
  * dropping redundant `project` when `environment` already names `project / env`.
+ * An update that also associates the resource with the Blueprint reads
+ * Render's Associate sentence first, as Render plans the capture beside the
+ * update (w36/m950).
  */
 export function expandSyncActionRows(
   actions: readonly BlueprintSyncAction[],
@@ -198,6 +201,16 @@ export function expandSyncActionRows(
   const rows: SyncActionDisplayRow[] = [];
   actions.forEach((syncAction, actionIndex) => {
     const { action } = syncAction;
+    if (action.operation === "update" && action.associate) {
+      rows.push({
+        key: `${action.kind}:${action.name}:${actionIndex}:associate`,
+        syncAction: {
+          ...syncAction,
+          action: { ...action, operation: "associate" },
+        },
+        showErrorReason: false,
+      });
+    }
     if (action.operation !== "update") {
       rows.push({
         key: `${action.kind}:${action.name}:${actionIndex}`,

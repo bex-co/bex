@@ -1054,6 +1054,18 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.preflightBlueprintOwnership(ctx, req, st, snap); err != nil {
 		return StackResult{}, err
 	}
+	// A deploy with repo registers a Blueprint that owns what it wrote
+	// (upsertBlueprint below), so a resource another Blueprint manages is
+	// refused before any write, as a sync refuses it (w36/m950).
+	if req.Repo != "" && req.BlueprintID == "" {
+		registered, err := s.deployRegistration(ctx, req)
+		if err != nil {
+			return StackResult{}, err
+		}
+		if err := s.refuseUnconfirmedTakeover(ctx, registered, req.Confirm, st, snap); err != nil {
+			return StackResult{}, err
+		}
+	}
 	if err := s.validateBlueprintBuildSources(ctx, st, snap); err != nil {
 		return StackResult{}, err
 	}
@@ -1221,9 +1233,12 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	// Auto-register a blueprint row when called with a repo (w2/m15): lets
 	// list_blueprints surface it and sync_blueprint re-apply it later without
 	// the caller needing to register it separately. Blueprint sync/create
-	// already admitted the row — skip the unfenced upsert on those paths.
+	// already admitted the row — skip the unfenced upsert on those paths. The
+	// Blueprint it registers owns what the deploy wrote, as any Blueprint
+	// owns what it applied, so the stamp below claims and labels it and its
+	// read lists it (w36/m950, w34-routine/310).
 	if req.Repo != "" && req.BlueprintID == "" {
-		s.upsertBlueprint(ctx, req)
+		req.BlueprintID = s.upsertBlueprint(ctx, req)
 	}
 	if err := s.requireBlueprintExecution(ctx, req); err != nil {
 		return res, err

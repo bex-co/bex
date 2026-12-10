@@ -1299,6 +1299,9 @@ var blueprintPlanActionGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"project":       gqlutil.StrField(func(a BlueprintPlanAction) any { return a.Project }),
 		"changedFields": gqlutil.Typed(graphql.NewList(blueprintPlanFieldChangeGQLType), func(a BlueprintPlanAction) any { return a.ChangedFields }),
 		"message":       gqlutil.StrField(func(a BlueprintPlanAction) any { return a.Message }),
+		// associate: an update that also brings the resource under the
+		// Blueprint (w36/m950).
+		"associate": gqlutil.BoolField(func(a BlueprintPlanAction) any { return a.Associate }),
 	},
 })
 

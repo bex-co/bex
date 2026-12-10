@@ -283,8 +283,10 @@ func TestBlueprintDiskPreservesRestoreSnapshot(t *testing.T) {
 	if err != nil || !v.Valid || v.Plan == nil || len(v.Plan.Actions) != 1 {
 		t.Fatalf("ValidateBlueprint(unchanged) = valid:%v plan:%+v err:%v", v.Valid, v.Plan, err)
 	}
-	if v.Plan.Actions[0].Operation != BlueprintPlanNoop {
-		t.Fatalf("plan operation = %q, want %q when only RestoreSnapshot differs", v.Plan.Actions[0].Operation, BlueprintPlanNoop)
+	// No Blueprint manages the service DeployStack made, so the plan
+	// associates it and changes nothing (w36/m950).
+	if action := v.Plan.Actions[0]; action.Operation != BlueprintPlanAssociate || len(action.ChangedFields) != 0 {
+		t.Fatalf("plan = %s %v, want %q alone when only RestoreSnapshot differs", action.Operation, action.ChangedFields, BlueprintPlanAssociate)
 	}
 
 	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: templateSmallDisk(5)}); err != nil {

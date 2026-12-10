@@ -214,7 +214,7 @@ func TestAWaitingReplanNotApprovedWithin24HoursIsGone(t *testing.T) {
 // leaves the no-changes plan as the newest, so approve gives w32/071's
 // sentence.
 func TestAWaitingPlanBehindANoChangesPlanExpiresToNoChanges(t *testing.T) {
-	svc, _, ctx := newOnboardingService(t, recreateManifest)
+	svc, st, ctx := newOnboardingService(t, recreateManifest)
 	elapse := expiryClock(svc)
 	res, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{Name: "s", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/a/app"}})
 	if err != nil || res.PlanningOutcome != PlanningPlanned {
@@ -223,6 +223,7 @@ func TestAWaitingPlanBehindANoChangesPlanExpiresToNoChanges(t *testing.T) {
 	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: recreateManifest}); err != nil {
 		t.Fatal(err)
 	}
+	claimForBlueprint(t, st, res.Blueprint.ID, "api")
 	if plan, err := svc.PlanBlueprint(ctx, res.Blueprint.ID, "tea-a"); err != nil || plan.PlanningOutcome != PlanningNoChanges {
 		t.Fatalf("plan = %+v err=%v, want no_changes", plan, err)
 	}

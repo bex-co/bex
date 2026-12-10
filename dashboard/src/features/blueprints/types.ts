@@ -123,6 +123,9 @@ export interface BlueprintPlanAction {
   project?: string | null;
   changedFields: BlueprintFieldChange[] | null;
   message: string | null;
+  /** An update of a resource no Blueprint manages yet, which the sync also
+   *  associates with this one (w36/m950). */
+  associate?: boolean;
 }
 
 /** One priced row of the estimated-pricing projection (w8/m18). */

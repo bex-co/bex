@@ -422,10 +422,15 @@ func (s *Service) recordFailedPlan(ctx context.Context, plans blueprintPlanStore
 }
 
 // planChangesAnything reports whether approving the plan would change a
-// resource.
+// resource, or bring an existing one under the Blueprint: a plan of
+// associations alone waits for approval like any other (w36/m950).
 func planChangesAnything(actions []BlueprintPlanAction) bool {
 	return slices.ContainsFunc(actions, func(a BlueprintPlanAction) bool {
-		return a.Operation == BlueprintPlanCreate || a.Operation == BlueprintPlanUpdate || a.Operation == BlueprintPlanDetach
+		switch a.Operation {
+		case BlueprintPlanCreate, BlueprintPlanUpdate, BlueprintPlanDetach, BlueprintPlanAssociate:
+			return true
+		}
+		return false
 	})
 }
 

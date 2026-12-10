@@ -1563,9 +1563,16 @@ func TestResolveBlueprintResourcesUsesNormalizedAllLocationIR(t *testing.T) {
 		&appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: "dpg-orders", Namespace: "tea-test", Labels: labels}, Spec: appv1alpha1.DatabaseSpec{Name: "orders"}},
 		&appv1alpha1.KeyValue{ObjectMeta: metav1.ObjectMeta{Name: "red-cache", Namespace: "tea-test", Labels: labels}, Spec: appv1alpha1.KeyValueSpec{Name: "cache"}},
 	}
+	// The Blueprint applied the env group, so it is listed: one it never
+	// applied is not its own (w36/m950).
+	fs := newFakeBlueprintStore()
+	if err := fs.RecordBlueprintEnvGroupClaims(context.Background(), "tea-test", "", map[string]string{"shared": "evg-shared"}); err != nil {
+		t.Fatal(err)
+	}
 	svc := &Service{
-		Base:      &core.Base{Client: fakeClient(objects...), Namespace: "default"},
-		EnvGroups: newFakeEnvGroups("shared"),
+		Base:       &core.Base{Client: fakeClient(objects...), Namespace: "default"},
+		EnvGroups:  newFakeEnvGroups("shared"),
+		Blueprints: fs,
 	}
 	manifest := `
 envVarGroups:

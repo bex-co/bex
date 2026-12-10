@@ -335,4 +335,92 @@ describe("BlueprintSyncActions (w3/m719)", () => {
       "Update database legacy-db plan",
     ]);
   });
+
+  it("words Render's Associate sentence for each kind, linking the existing resource (w36/m950)", () => {
+    render(
+      <BlueprintSyncActions
+        state="created"
+        actionsRecorded
+        hasErrors={false}
+        actions={[
+          makeAction({
+            operation: "associate",
+            kind: "service",
+            serviceType: "web_service",
+            name: "web",
+            resourceId: "srv-web",
+          }),
+          makeAction({
+            operation: "associate",
+            kind: "postgres",
+            name: "db",
+            resourceId: "dpg-1",
+          }),
+          makeAction({
+            operation: "associate",
+            kind: "key_value",
+            name: "kv",
+            resourceId: "red-1",
+          }),
+          makeAction({
+            operation: "associate",
+            kind: "build_source",
+            name: "src",
+            resourceId: "bsr-1",
+          }),
+          makeAction({
+            operation: "associate",
+            kind: "env_var_group",
+            name: "shared",
+            resourceId: "evg-1",
+          }),
+        ]}
+      />,
+    );
+
+    const items = screen.getAllByRole("listitem").map((el) => el.textContent);
+    expect(items).toEqual([
+      "Associate web service web with this Blueprint",
+      "Associate database db with this Blueprint",
+      "Associate Key Value kv with this Blueprint",
+      "Associate build source src with this Blueprint",
+      "Associate environment group shared with this Blueprint",
+    ]);
+    for (const [name, href] of [
+      ["web", "/services/srv-web"],
+      ["db", "/databases/dpg-1"],
+      ["kv", "/keyvalue/red-1"],
+      ["src", "/build-sources/bsr-1"],
+      ["shared", "/env-groups/evg-1"],
+    ]) {
+      expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
+    }
+  });
+
+  it("reads an update that also associates its resource as the association, then the update (w36/m950)", () => {
+    render(
+      <BlueprintSyncActions
+        state="created"
+        actionsRecorded
+        hasErrors={false}
+        actions={[
+          makeAction({
+            operation: "update",
+            associate: true,
+            kind: "service",
+            serviceType: "web_service",
+            name: "api",
+            resourceId: "srv-api",
+            changedFields: [{ path: "plan", from: "free", to: "starter" }],
+          }),
+        ]}
+      />,
+    );
+
+    const items = screen.getAllByRole("listitem").map((el) => el.textContent);
+    expect(items).toEqual([
+      "Associate web service api with this Blueprint",
+      "Update web service api plan to starter",
+    ]);
+  });
 });

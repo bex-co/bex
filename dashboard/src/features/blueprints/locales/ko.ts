@@ -337,6 +337,11 @@ const koBlueprints: Record<string, TranslationEntry> = {
     message: "업데이트",
     description: "Plan row badge: an existing resource will be changed",
   },
+  "blueprints.previewOpAssociate": {
+    message: "연결",
+    description:
+      "Plan row badge: an existing resource no Blueprint manages will be associated with this one (w36/m950)",
+  },
   "blueprints.previewOpNoop": {
     message: "변경 없음",
     description: "Plan row badge: the resource already matches the file",
@@ -1080,6 +1085,11 @@ const koBlueprints: Record<string, TranslationEntry> = {
     message: "{kind} {name} 관리 중지",
     description:
       "A sync's planned action: stop managing a resource the file no longer names; {kind}, {name} (w3/m678)",
+  },
+  "blueprints.syncActionAssociate": {
+    message: "{kind} {name}을(를) 이 Blueprint에 연결",
+    description:
+      "A sync's planned action: bring an existing resource no Blueprint manages under this one, Render's Capture* sentence; {kind} is its kind label, {name} its name (w36/m950)",
   },
   "blueprints.syncActionError": {
     message: "{kind} {name} 적용 불가",

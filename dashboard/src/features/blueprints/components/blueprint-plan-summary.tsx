@@ -34,14 +34,22 @@ function PlanGroup({ label, names }: { label: string; names: string[] }) {
 }
 
 // The backend's per-resource classification (w6/m125, w4/m133) in the order a
-// reviewer reads it: what will be provisioned, what will change, what cannot
-// apply, then what is already in place. Detach has its own alert below.
-const OPERATION_ORDER = ["create", "update", "error", "noop"] as const;
+// reviewer reads it: what will be provisioned, what will change, what comes
+// under this Blueprint unchanged (w36/m950), what cannot apply, then what is
+// already in place. Detach has its own alert below.
+const OPERATION_ORDER = [
+  "create",
+  "update",
+  "associate",
+  "error",
+  "noop",
+] as const;
 type ListedOperation = (typeof OPERATION_ORDER)[number];
 
 const OPERATION_LABEL: Record<ListedOperation, keyof typeof en> = {
   create: "blueprints.previewOpCreate",
   update: "blueprints.previewOpUpdate",
+  associate: "blueprints.previewOpAssociate",
   error: "blueprints.previewOpError",
   noop: "blueprints.previewOpNoop",
 };
@@ -52,6 +60,7 @@ const OPERATION_VARIANT: Record<
 > = {
   create: "default",
   update: "secondary",
+  associate: "secondary",
   error: "destructive",
   noop: "outline",
 };
@@ -77,6 +86,11 @@ function PlanActionRow({
         <Badge variant={OPERATION_VARIANT[operation]} className="text-xs">
           {t(OPERATION_LABEL[operation])}
         </Badge>
+        {operation === "update" && action.associate && (
+          <Badge variant={OPERATION_VARIANT.associate} className="text-xs">
+            {t(OPERATION_LABEL.associate)}
+          </Badge>
+        )}
         <span className="text-sm font-medium">
           {action.displayName || action.name}
         </span>

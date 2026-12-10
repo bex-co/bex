@@ -129,9 +129,11 @@ func TestPlannedBlueprintOnAnUnreachableRepoIsCreatedWithoutAutoSync(t *testing.
 	}
 }
 
-// A created Blueprint whose first plan finds nothing to change leaves created
-// for paused when its auto-sync is off, as an approved sync does, not in_sync
-// (w32/069).
+// A created Blueprint whose plan finds nothing to change leaves created for
+// paused when its auto-sync is off, as an approved sync does, not in_sync
+// (w32/069). Its plan finds nothing only over resources it already manages
+// (w36/m950): the service its waiting first plan creates appears some other
+// way, already the Blueprint's.
 func TestNoChangesFirstPlanOfAManualBlueprintSettlesPaused(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -143,24 +145,21 @@ func TestNoChangesFirstPlanOfAManualBlueprintSettlesPaused(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, st, ctx := newOnboardingService(t, recreateManifest)
-			req := RenderCreateBlueprintRequest{Name: "qa-bp", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/a/app"}}
-			first, err := svc.CreatePlannedBlueprint(ctx, req)
-			if err != nil {
+			req := RenderCreateBlueprintRequest{Name: "qa-bp", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/a/app"}, AutoSync: &tc.autoSync}
+			created, err := svc.CreatePlannedBlueprint(ctx, req)
+			if err != nil || created.PlanningOutcome != PlanningPlanned {
+				t.Fatalf("create = %+v err=%v, want planned", created, err)
+			}
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: recreateManifest}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := svc.ApproveBlueprint(ctx, first.Blueprint.ID, "tea-a", "", nil); err != nil {
-				t.Fatal(err)
-			}
-			if err := svc.DisconnectBlueprint(ctx, first.Blueprint.ID, "tea-a"); err != nil {
-				t.Fatal(err)
-			}
-			req.AutoSync = &tc.autoSync
-			again, err := svc.CreatePlannedBlueprint(ctx, req)
+			claimForBlueprint(t, st, created.Blueprint.ID, "api")
+			again, err := svc.PlanBlueprint(ctx, created.Blueprint.ID, "tea-a")
 			if err != nil || again.PlanningOutcome != PlanningNoChanges {
-				t.Fatalf("re-create = %+v err=%v, want no_changes", again, err)
+				t.Fatalf("plan = %+v err=%v, want no_changes", again, err)
 			}
-			if got := st.blueprints[ids.BlueprintStorageID(again.Blueprint.ID)].Status; got != tc.want || again.Blueprint.Status != tc.want {
-				t.Errorf("status stored %q, answered %q; want %q", got, again.Blueprint.Status, tc.want)
+			if got := st.blueprints[ids.BlueprintStorageID(created.Blueprint.ID)].Status; got != tc.want {
+				t.Errorf("status stored %q; want %q", got, tc.want)
 			}
 		})
 	}

@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -30,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -107,6 +109,17 @@ func releaseAppFinalizer(t *testing.T, ctx context.Context, cl client.Client, ke
 	}
 	controllerutil.RemoveFinalizer(a, "app.bex.co/finalizer")
 	if err := cl.Update(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// claimForBlueprint makes the workspace's service name the Blueprint bpID's,
+// as an apply that wrote it would: a plan finds no changes for a `created`
+// Blueprint only over resources it already manages, since one that no
+// Blueprint manages is associated (w36/m950).
+func claimForBlueprint(t *testing.T, st *fakeBlueprintStore, bpID, name string) {
+	t.Helper()
+	if err := st.ClaimBlueprintResource(context.Background(), "tea-a", store.BlueprintClaimService, name, ids.BlueprintStorageID(bpID), ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -223,12 +236,17 @@ func TestBlueprintSyncRecreatesADeletedService(t *testing.T) {
 	}
 }
 
-// w2/m256 t014: a re-created Blueprint whose first plan finds nothing to
-// change (its resources already match the file) is in sync — Render needs no
-// approval for no_changes — so a manual sync runs it. The earlier
-// connection's applied plan does not answer for the new connection.
-func TestNoChangesFirstPlanLeavesCreated(t *testing.T) {
+// w36/m950 (w34-routine/447): a re-created Blueprint whose resources still
+// match its file, left to no Blueprint by the disconnect, plans Render's
+// association of each ("Associate web service api with this Blueprint") and
+// waits for approval, where it used to settle no_changes with nothing
+// claimed. Approve claims and labels the service and opens no deploy; the
+// Blueprint then lists it, a second Blueprint naming it is refused, and its
+// next plan finds no changes.
+func TestReCreatedBlueprintPlansTheAssociationOfItsResources(t *testing.T) {
 	svc, st, ctx := newOnboardingService(t, recreateManifest)
+	rec := &recordingStore{}
+	svc.Store = rec
 	req := RenderCreateBlueprintRequest{Name: "qa-bp", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/a/app"}}
 	first, err := svc.CreatePlannedBlueprint(ctx, req)
 	if err != nil {
@@ -240,33 +258,54 @@ func TestNoChangesFirstPlanLeavesCreated(t *testing.T) {
 	if err := svc.DisconnectBlueprint(ctx, first.Blueprint.ID, "tea-a"); err != nil {
 		t.Fatal(err)
 	}
+	before := getTenantApp(t, svc.Client, "tea-a", "api")
+	creates, deploys := len(rec.appCreates), len(rec.deployCalls)
 
 	again, err := svc.CreatePlannedBlueprint(ctx, req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.PlanningOutcome != PlanningNoChanges || again.Sync != nil {
-		t.Fatalf("re-create = %s sync=%v, want no_changes with no sync", again.PlanningOutcome, again.Sync)
+	if again.PlanningOutcome != PlanningPlanned || plannedActions(again) != "associate service api" || again.Blueprint.Status != store.BlueprintStatusCreated {
+		t.Fatalf("re-create = %s %q status %q, want planned associate service api, created", again.PlanningOutcome, plannedActions(again), again.Blueprint.Status)
 	}
-	if again.Blueprint.Status != store.BlueprintStatusInSync || again.Blueprint.LastSync == nil {
-		t.Fatalf("re-created blueprint = %+v, want in_sync with a last sync time", again.Blueprint)
+	if action := again.Sync.Actions[0]; action.ResourceID == "" || len(action.ChangedFields) != 0 {
+		t.Fatalf("association = %+v, want the service's id and no changed field", action)
 	}
-	stored := st.blueprints[ids.BlueprintStorageID(again.Blueprint.ID)]
-	if stored.Status != store.BlueprintStatusInSync || stored.Manifest != recreateManifest {
-		t.Fatalf("stored = status %q manifest %q, want in_sync with the planned file", stored.Status, stored.Manifest)
+	bpID := ids.BlueprintStorageID(again.Blueprint.ID)
+	if owner := st.claims[claimKey("tea-a", store.BlueprintClaimService, "api")]; owner != "" {
+		t.Fatalf("the plan claimed api for %q before approval", owner)
 	}
-	// Nothing to approve on this connection, said without the earlier one's
-	// sync: its plan found no changes (w32/071).
-	_, err = svc.ApproveBlueprint(ctx, again.Blueprint.ID, "tea-a", "", nil)
-	assertNoChangesToApprove(t, err)
-	if strings.Contains(err.Error(), first.Sync.ID) {
-		t.Fatalf("approve = %v names the earlier connection's sync", err)
+
+	approved, err := svc.ApproveBlueprint(ctx, again.Blueprint.ID, "tea-a", again.Sync.ID, nil)
+	if err != nil || approved.ID != again.Sync.ID || approved.State != store.BlueprintSyncStateSuccess {
+		t.Fatalf("approve = %+v err=%v, want the association applied", approved, err)
 	}
-	if got, err := svc.PlannedSync(ctx, again.Blueprint.ID, "tea-a"); err != nil || got != nil {
-		t.Fatalf("planned sync = %+v err=%v, want none", got, err)
+	if len(rec.appCreates) != creates || len(rec.deployCalls) != deploys {
+		t.Errorf("the association created %d services and opened %d deploys, want none", len(rec.appCreates)-creates, len(rec.deployCalls)-deploys)
 	}
-	if _, err := svc.SyncBlueprint(ctx, again.Blueprint.ID, "tea-a", "", "", nil); err != nil {
-		t.Fatalf("a manual sync of the in-sync Blueprint: %v", err)
+	after := getTenantApp(t, svc.Client, "tea-a", "api")
+	if owner := st.claims[claimKey("tea-a", store.BlueprintClaimService, "api")]; owner != bpID || after.Labels[core.LabelBlueprint] != bpID {
+		t.Fatalf("api claimed by %q, labelled %q; want both %q", owner, after.Labels[core.LabelBlueprint], bpID)
+	}
+	if after.Generation != before.Generation || after.Spec.RestartedAt != before.Spec.RestartedAt || !reflect.DeepEqual(after.Spec, before.Spec) {
+		t.Errorf("the association changed api: generation %d -> %d, spec %+v -> %+v", before.Generation, after.Generation, before.Spec, after.Spec)
+	}
+	read, err := svc.GetBlueprintByID(ctx, again.Blueprint.ID, "tea-a")
+	if err != nil || len(read.Resources) != 1 || read.Resources[0].Name != "api" || read.Status != store.BlueprintStatusInSync {
+		t.Fatalf("get_blueprint = status %q resources %+v err=%v, want in_sync listing api", read.Status, read.Resources, err)
+	}
+	if page, err := svc.GetBlueprintSync(ctx, again.Blueprint.ID, "tea-a", again.Sync.ID); err != nil || len(page.ActionStates) != 1 || page.ActionStates[0].State != store.BlueprintSyncStateSuccess {
+		t.Fatalf("sync page = %+v %+v err=%v, want the association succeeded", page.Actions, page.ActionStates, err)
+	}
+
+	req.Name = "qa-bp-2"
+	second, err := svc.CreatePlannedBlueprint(ctx, req)
+	if err != nil || second.PlanningOutcome != PlanningFailed || len(second.Notices) != 1 || !strings.Contains(second.Notices[0].Message, again.Blueprint.ID) {
+		t.Fatalf("a second Blueprint over api = %s %+v err=%v, want a failed plan naming %s", second.PlanningOutcome, second.Notices, err, again.Blueprint.ID)
+	}
+	replanned, err := svc.PlanBlueprint(ctx, again.Blueprint.ID, "tea-a")
+	if err != nil || replanned.PlanningOutcome != PlanningNoChanges {
+		t.Fatalf("re-plan of the associated Blueprint = %+v err=%v, want no_changes", replanned, err)
 	}
 }
 

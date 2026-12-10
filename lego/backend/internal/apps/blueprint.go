@@ -26,7 +26,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"net/http"
 	"path"
 	"regexp"
@@ -2588,14 +2587,16 @@ func (s *Service) datastoreGroupingRefs(ctx context.Context, tenantID string) (m
 }
 
 // upsertBlueprint auto-registers a blueprint row after a successful deployStack
-// call. Called from deploy.go when req.Repo is non-empty.
-func (s *Service) upsertBlueprint(ctx context.Context, req DeployRequest) {
+// call and returns its id, "" when none was registered. Called from deploy.go
+// when req.Repo is non-empty; the caller then stamps the Blueprint's ownership
+// of what the deploy wrote (w36/m950).
+func (s *Service) upsertBlueprint(ctx context.Context, req DeployRequest) string {
 	if s.Blueprints == nil || req.Repo == "" {
-		return
+		return ""
 	}
 	tenantID := s.resolveTenantID(ctx)
 	if tenantID == "" {
-		return
+		return ""
 	}
 	branch := req.Branch
 	if branch == "" {
@@ -2621,7 +2622,7 @@ func (s *Service) upsertBlueprint(ctx context.Context, req DeployRequest) {
 		Status:   status,
 	})
 	if err != nil || b.ID == "" || b.Status == "disconnected" {
-		return
+		return ""
 	}
 	// The deploy that reached here just applied this manifest, so the row's
 	// in_sync claim has exactly one justification — record it (w4/368):
@@ -2639,6 +2640,37 @@ func (s *Service) upsertBlueprint(ctx context.Context, req DeployRequest) {
 	}); err == nil {
 		_, _ = s.Blueprints.UpdateBlueprint(ctx, b.ID, tenantID, nil, nil, nil, nil, nil, &now)
 	}
+	return b.ID
+}
+
+// deployRegistration is the live Blueprint upsertBlueprint would record a
+// deploy with repo under, "" when it would register a new one: the oldest
+// live, unsuffixed Blueprint of the same repository and branch, as the
+// store's upsert picks it.
+func (s *Service) deployRegistration(ctx context.Context, req DeployRequest) (string, error) {
+	tenantID := s.resolveTenantID(ctx)
+	if s.Blueprints == nil || tenantID == "" {
+		return "", nil
+	}
+	blueprints, err := s.Blueprints.ListBlueprints(ctx, tenantID)
+	if err != nil {
+		return "", err
+	}
+	branch := cmp.Or(req.Branch, appv1alpha1.DefaultBranch)
+	var match *store.Blueprint
+	for i := range blueprints {
+		b := &blueprints[i]
+		if b.Repo != req.Repo || b.Branch != branch || b.ResourceSuffix != "" {
+			continue
+		}
+		if match == nil || b.CreatedAt.Before(match.CreatedAt) || (b.CreatedAt.Equal(match.CreatedAt) && b.ID < match.ID) {
+			match = b
+		}
+	}
+	if match == nil {
+		return "", nil
+	}
+	return match.ID, nil
 }
 
 // blueprintScope scopes ctx to the workspace that owns Blueprint bpID and
@@ -2784,17 +2816,20 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 			}
 		}
 	}
-	envGroupByName := map[string]string{}
-	if declared[BlueprintResourceEnvVarGroup] && s.EnvGroups != nil {
+	// The env groups b applied are its claims (w8/382), each listed under the
+	// name it has now: one renamed outside the file stays b's until the next
+	// sync names it back, and a same-named group b never applied is not b's
+	// (w36/m950, w34-routine/312).
+	var envGroupClaims map[string]string
+	envGroupNames := map[string]string{}
+	if declared[BlueprintResourceEnvVarGroup] && s.EnvGroups != nil && s.Blueprints != nil {
 		if groups, err := s.EnvGroups.GroupIDsByName(ctx); err == nil {
-			maps.Copy(envGroupByName, groups)
-		}
-		// A group b applied stays b's under a name given outside the file,
-		// until the next sync names it back (w8/382).
-		if s.Blueprints != nil {
-			if claims, err := s.Blueprints.BlueprintEnvGroupClaims(ctx, tenantID, b.ID); err == nil {
-				maps.Copy(envGroupByName, claims)
+			for name, groupID := range groups {
+				envGroupNames[groupID] = name
 			}
+		}
+		if claims, err := s.Blueprints.BlueprintEnvGroupClaims(ctx, tenantID, b.ID); err == nil {
+			envGroupClaims = claims
 		}
 	}
 
@@ -2840,11 +2875,12 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 			}
 			resources = append(resources, BlueprintResource{ID: kv.Name, Name: resource.Name, Type: string(BlueprintResourceKeyValue)})
 		case BlueprintResourceEnvVarGroup:
-			groupID, ok := envGroupByName[resource.Name]
-			if !ok {
+			groupID := envGroupClaims[resource.Name]
+			name, live := envGroupNames[groupID]
+			if groupID == "" || !live {
 				continue
 			}
-			resources = append(resources, BlueprintResource{ID: groupID, Name: resource.Name, Type: "environment_group"})
+			resources = append(resources, BlueprintResource{ID: groupID, Name: name, Type: "environment_group"})
 		case BlueprintResourceBuildSource:
 			carrier := resolveBlueprintBuildSourceCarrier(b.ID, resource.Name, buildSourceByName, declaredBuildSources)
 			if carrier == nil || !owned(store.BlueprintClaimBuildSource, resource.Name, carrier.Labels[core.LabelBlueprint]) {

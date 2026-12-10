@@ -1266,6 +1266,7 @@ export type BlueprintNotice = {
 
 export type BlueprintPlanAction = {
   __typename: 'BlueprintPlanAction';
+  associate: Maybe<Scalars['Boolean']['output']>;
   buildSource: Maybe<Scalars['String']['output']>;
   changedFields: Maybe<Array<Maybe<BlueprintPlanFieldChange>>>;
   displayName: Maybe<Scalars['String']['output']>;

@@ -109,9 +109,10 @@ func TestANoChangesReplanLeavesTheWaitingPlanForApprove(t *testing.T) {
 }
 
 // Sequence 1 on a Blueprint still `created`: its first plan waits, the
-// service it creates appears some other way, and the re-plan finds no
-// changes. The Blueprint leaves `created` as any no-changes plan takes it
-// (w2/m256 t014), and approve still applies the waiting first plan.
+// service it creates appears some other way, already the Blueprint's, and the
+// re-plan finds no changes. The Blueprint leaves `created` as any no-changes
+// plan takes it (w2/m256 t014), and approve still applies the waiting first
+// plan.
 func TestANoChangesReplanOfACreatedBlueprintLeavesItsFirstPlanForApprove(t *testing.T) {
 	svc, st, ctx := newOnboardingService(t, recreateManifest)
 	res, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{Name: "s", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/a/app"}})
@@ -121,6 +122,7 @@ func TestANoChangesReplanOfACreatedBlueprintLeavesItsFirstPlanForApprove(t *test
 	if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: recreateManifest}); err != nil {
 		t.Fatal(err)
 	}
+	claimForBlueprint(t, st, res.Blueprint.ID, "api")
 	plan, err := svc.PlanBlueprint(ctx, res.Blueprint.ID, "tea-a")
 	if err != nil || plan.PlanningOutcome != PlanningNoChanges {
 		t.Fatalf("plan = %+v err=%v, want no_changes", plan, err)

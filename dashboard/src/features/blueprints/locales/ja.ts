@@ -337,6 +337,11 @@ const jaBlueprints: Record<string, TranslationEntry> = {
     message: "更新",
     description: "Plan row badge: an existing resource will be changed",
   },
+  "blueprints.previewOpAssociate": {
+    message: "関連付け",
+    description:
+      "Plan row badge: an existing resource no Blueprint manages will be associated with this one (w36/m950)",
+  },
   "blueprints.previewOpNoop": {
     message: "変更なし",
     description: "Plan row badge: the resource already matches the file",
@@ -1080,6 +1085,11 @@ const jaBlueprints: Record<string, TranslationEntry> = {
     message: "{kind} {name} の管理を停止",
     description:
       "A sync's planned action: stop managing a resource the file no longer names; {kind}, {name} (w3/m678)",
+  },
+  "blueprints.syncActionAssociate": {
+    message: "{kind} {name} をこの Blueprint に関連付け",
+    description:
+      "A sync's planned action: bring an existing resource no Blueprint manages under this one, Render's Capture* sentence; {kind} is its kind label, {name} its name (w36/m950)",
   },
   "blueprints.syncActionError": {
     message: "{kind} {name} を適用できません",

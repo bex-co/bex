@@ -70,6 +70,7 @@ func (s *Service) blueprintActionPlan(ctx context.Context, ir BlueprintIR, st pa
 	if err != nil {
 		return BlueprintPlan{}, false, err
 	}
+	resolver.blueprintID = blueprintID
 	if err := resolver.followRenamedEnvGroups(ctx, blueprintID); err != nil {
 		return BlueprintPlan{}, false, err
 	}
@@ -136,6 +137,13 @@ type blueprintActionResolver struct {
 	// one free store slot cannot take, judged on the whole file
 	// (blueprintFreeKeyValueRefusals).
 	freeKeyValueRefusals map[string]error
+	// blueprintID is the Blueprint the plan is for, "" for one not created
+	// yet; owners and envGroupClaims, read once, say which existing
+	// resources it already manages (associates).
+	blueprintID    string
+	owners         map[store.BlueprintResourceKey]string
+	envGroupClaims map[string]string
+	ownersLoaded   bool
 }
 
 func newBlueprintActionResolver(ctx context.Context, s *Service, parsed parsedStack, snap *workspaceSnapshot) (*blueprintActionResolver, error) {
@@ -448,7 +456,87 @@ func checkBlueprintScalingPlanGate(want appv1alpha1.AppSpec, current *appv1alpha
 	return nil
 }
 
+// PlanBlueprintResource plans one declaration against what exists now. An
+// existing resource no Blueprint manages yet is associated with this one, as
+// Render's plan captures it ("Associate <type> <name> with this Blueprint"):
+// on its own when nothing else changes, beside the update when something does
+// (w36/m950).
 func (r *blueprintActionResolver) PlanBlueprintResource(ctx context.Context, resource BlueprintResourceIR, current BlueprintCurrentResource, exists bool) (BlueprintPlanAction, error) {
+	action, err := r.planBlueprintResource(ctx, resource, current, exists)
+	if err != nil || !exists || (action.Operation != BlueprintPlanNoop && action.Operation != BlueprintPlanUpdate) {
+		return action, err
+	}
+	associates, err := r.associates(ctx, resource.Kind, resource.Name)
+	if err != nil || !associates {
+		return action, err
+	}
+	if action.Operation == BlueprintPlanNoop {
+		action.Operation = BlueprintPlanAssociate
+	} else {
+		action.Associate = true
+	}
+	return action, nil
+}
+
+// associates reports whether applying the plan brings the existing resource
+// kind/name under this Blueprint: no Blueprint's claim or label ties it to one
+// (the apply's claim then takes it, stampBlueprintOwnership). One another
+// Blueprint manages is the ownership check's to refuse, not this plan's to
+// associate. Env groups are not exclusive (blueprint_env_group_claims), so a
+// group is associated whenever this Blueprint has not applied it. Without a
+// Blueprint store nothing can manage a resource, so nothing is associated.
+func (r *blueprintActionResolver) associates(ctx context.Context, kind BlueprintResourceKind, name string) (bool, error) {
+	if r.service == nil || r.service.Blueprints == nil {
+		return false, nil
+	}
+	if !r.ownersLoaded {
+		tenantID := r.service.blueprintTenantID(ctx)
+		if r.snap != nil && r.snap.tenantID != "" {
+			tenantID = r.snap.tenantID
+		}
+		r.owners = r.service.blueprintResourceOwners(ctx, tenantID)
+		if r.blueprintID != "" && len(r.parsed.envGroups) > 0 {
+			claims, err := r.service.Blueprints.BlueprintEnvGroupClaims(ctx, tenantID, r.blueprintID)
+			if err != nil {
+				return false, fmt.Errorf("reading the Blueprint's env group claims: %w", err)
+			}
+			r.envGroupClaims = claims
+		}
+		r.ownersLoaded = true
+	}
+	var claimKind store.BlueprintClaimKind
+	var labels map[string]string
+	switch kind {
+	case BlueprintResourceEnvVarGroup:
+		claimed, ok := r.envGroupClaims[name]
+		return !ok || claimed != r.envGroups[name], nil
+	case BlueprintResourceService:
+		claimKind = store.BlueprintClaimService
+		if app := r.services[name]; app != nil {
+			labels = app.Labels
+		}
+	case BlueprintResourcePostgres:
+		claimKind = store.BlueprintClaimDatabase
+		if database := r.databases[name]; database != nil {
+			labels = database.Labels
+		}
+	case BlueprintResourceKeyValue:
+		claimKind = store.BlueprintClaimKeyValue
+		if keyValue := r.keyValues[name]; keyValue != nil {
+			labels = keyValue.Labels
+		}
+	case BlueprintResourceBuildSource:
+		claimKind = store.BlueprintClaimBuildSource
+		if carrier := r.buildSources[name]; carrier != nil {
+			labels = carrier.Labels
+		}
+	default:
+		return false, nil
+	}
+	return blueprintResourceOwner(r.owners, claimKind, name, labels[core.LabelBlueprint]) == "", nil
+}
+
+func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, resource BlueprintResourceIR, current BlueprintCurrentResource, exists bool) (BlueprintPlanAction, error) {
 	action := BlueprintPlanAction{Kind: resource.Kind, Name: resource.Name, SourcePath: resource.SourcePath, ResourceID: current.ID}
 	if !exists {
 		if resource.Kind == BlueprintResourcePostgres {

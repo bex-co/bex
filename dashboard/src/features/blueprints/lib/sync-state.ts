@@ -28,11 +28,13 @@ export const SYNC_STATE_LABEL: Record<string, keyof typeof en> = {
 /**
  * The sentence each operation a sync changes something with reads as. A
  * plan's unchanged resources (noop) are not actions, as Render's plan has
- * none for them.
+ * none for them. An existing resource no Blueprint manages is associated with
+ * this one, Render's Capture* sentence (w36/m950).
  */
 export const SYNC_ACTION_SENTENCE: Record<string, keyof typeof en> = {
   create: "blueprints.syncActionCreate",
   update: "blueprints.syncActionUpdate",
+  associate: "blueprints.syncActionAssociate",
   detach: "blueprints.syncActionDetach",
   error: "blueprints.syncActionError",
 };
