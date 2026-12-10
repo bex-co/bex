@@ -37,6 +37,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage/publichost"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxhost"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -1530,9 +1531,10 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 	// whose Ingress and slug Service keep the bare slug until they are gone. The
 	// ledger holds that slug too, unless the predecessor was deleted before
 	// migration 0278 recorded it. A name with the shape of a public bucket's host
-	// (pub-<xid>) would take that bucket's host (ADR112 D4), so it takes a
-	// suffix too, as a taken subdomain does.
-	if a.ObjectName != "" || publichost.Reserved(a.Name) {
+	// (pub-<xid>) would take that bucket's host (ADR112 D4), and one with the
+	// shape of a sandbox port's host (sbx-<xid>--<port>) that port's public URL
+	// (w22/m937), so either takes a suffix too, as a taken subdomain does.
+	if a.ObjectName != "" || publichost.Reserved(a.Name) || sandboxhost.Reserved(a.Name) {
 		a.Slug = suffixedSlug(a.Name)
 	}
 	for attempt := 0; ; attempt++ {

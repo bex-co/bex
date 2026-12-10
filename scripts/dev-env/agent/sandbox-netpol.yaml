@@ -7,6 +7,7 @@
 # CLUSTER-WIDE CILIUM policies instead:
 #     sandbox-agent-driver-ingress   gateway -> sandbox :8787
 #     sandbox-execd-ingress          gateway -> sandbox execd
+#     sandbox-ports-ingress          sandbox-ports edge -> a sandbox's own ports
 #     the DNS/FQDN/SNI egress allowlist
 # The CAPD mock runs CALICO, and deploy/gitops/overlays/local deletes every one
 # of those CiliumNetworkPolicy/CiliumClusterwideNetworkPolicy objects because the
@@ -15,10 +16,11 @@
 # reach the model proxy, and the gateway cannot dial its driver — the agent
 # session fails before its first turn.
 #
-# These portable NetworkPolicies are the local stand-in for exactly those three
+# These portable NetworkPolicies are the local stand-in for exactly those
 # Cilium rules and nothing more. They are deliberately NARROWER than a blanket
 # allow: egress is restricted to kube-dns and to the gateway Pod on its two
-# broker ports, ingress to the gateway Pod on the driver port.
+# broker ports, ingress to the gateway Pod on the driver port and to the
+# sandbox-ports edge on every port but execd's.
 #
 # IMPORTANT — these objects intentionally carry NO `app.bex.co/managed-by` label.
 # pruneManagedNetworkPolicies() lists only labelled policies, so an unlabelled one
@@ -109,3 +111,38 @@ spec:
       ports:
         - protocol: TCP
           port: 8787
+---
+# Public sandbox ports (w22/m937, ADR104 § Ports and public URLs): the
+# sandbox-ports edge dialing a Render sandbox's own ports, every TCP port but
+# execd's 44772. Production grants this with the cluster-wide Cilium
+# `sandbox-ports-ingress` policy, which also checks the edge's ServiceAccount.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dev-local-sandbox-ports-ingress
+  namespace: __SANDBOX_NS__
+spec:
+  podSelector:
+    matchLabels:
+      app.bex.co/regime: sandbox
+    matchExpressions:
+      - key: bex.co/sandbox-id
+        operator: Exists
+      - key: bex.co/agent-session
+        operator: DoesNotExist
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bex-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bex-sandbox-ports
+      ports:
+        - protocol: TCP
+          port: 1
+          endPort: 44771
+        - protocol: TCP
+          port: 44773
+          endPort: 65535

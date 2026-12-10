@@ -624,6 +624,30 @@ spec:
                   - source_labels: [__name__]
                     regex: bex_s3gw_.*
                     action: keep
+              # The sandbox ports edge (w22/m937, ADR104 § Ports and public
+              # URLs): requests by result (forwarded, not_exposed, not_running,
+              # unavailable, no_listener), open requests and WebSockets, and
+              # those a hide or a suspend ended. No sandbox, workspace, host or
+              # port is a label. One target per pod, as for objectgw above.
+              - job_name: bex-sandbox-ports
+                scrape_interval: 15s
+                kubernetes_sd_configs:
+                  - role: pod
+                    namespaces:
+                      names: [bex-system]
+                relabel_configs:
+                  - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+                    action: keep
+                    regex: bex-sandbox-ports
+                  - source_labels: [__meta_kubernetes_pod_ip]
+                    target_label: __address__
+                    replacement: ${1}:9090
+                  - source_labels: [__meta_kubernetes_pod_name]
+                    target_label: pod
+                metric_relabel_configs:
+                  - source_labels: [__name__]
+                    regex: bex_sandbox_ports_.*
+                    action: keep
               # Stripe Billing operations expose only account-wide gauges and
               # bounded operation/result labels. No workspace, provider object,
               # invoice, transaction, payment, or secret value is a label.

@@ -1,0 +1,55 @@
+# Public sandbox port hosts (w22/m937, docs/ADR104-sandbox-render-parity.md
+# § Ports and public URLs): <sandboxId>--<port>.<base domain> goes to the
+# sandbox-ports edge, the shape of Render's
+# https://{SANDBOX_ID}--{PORT_NUMBER}.onrender.run.
+#
+# An IngressRoute for the reason config/objectgw/ingressroute.yaml gives: one
+# HostRegexp covers every sandbox port with no per-port object. The host is ONE
+# label under the shared platform suffix, so the existing wildcard certificate
+# covers it (docs/ADR093-onbex-wildcard-tls.md): `tls: {}` names no Secret.
+#
+# The label is "sbx-" and a 20-character xid ([0-9a-v], lego/backend/internal/id),
+# "--", and a port with no leading zero (lego/backend/internal/sandboxhost). The
+# suffix is "." + BEX_BASE_DOMAIN with its dots escaped (scripts/gitops-validate.sh
+# checks it still names the prod suffix).
+#
+# Precedence: priority 10000, above every App route and the platform-host
+# fallback, as the pub- routes. Service slugs of that exact shape are suffixed
+# at create (sandboxhost.Reserved), and custom domains under the base domain are
+# refused, so no service host is shadowed.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: sandbox-ports-public
+  namespace: bex-system
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      priority: 10000
+      match: HostRegexp(`^sbx-[0-9a-v]{20}--[1-9][0-9]{0,4}\.onbex\.co$`)
+      services:
+        - name: sandbox-ports # kustomize rewrites to bex-sandbox-ports (namePrefix)
+          port: 8080
+  tls: {}
+---
+# Plain HTTP redirects to HTTPS, as for every platform and App host; the
+# Middleware is the platform-host fallback's (see config/objectgw).
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: sandbox-ports-public-http
+  namespace: bex-system
+spec:
+  entryPoints:
+    - web
+  routes:
+    - kind: Rule
+      priority: 10000
+      match: HostRegexp(`^sbx-[0-9a-v]{20}--[1-9][0-9]{0,4}\.onbex\.co$`)
+      middlewares:
+        - name: platform-host-fallback-https # kustomize rewrites to bex-platform-host-fallback-https
+      services:
+        - name: sandbox-ports
+          port: 8080

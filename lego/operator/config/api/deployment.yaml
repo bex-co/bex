@@ -517,6 +517,12 @@ spec:
                   optional: true
             - name: BEX_SANDBOX_EXEC_URL
               value: http://bex-ssh-gateway.bex-system.svc:8081/sandbox-exec
+            # The sandbox ports edge's resolve verb (w22/m937, docs/ADR104 §
+            # Ports and public URLs): a listener of its own so Cilium's
+            # sandbox-ports-resolver-ingress admits the edge's identity to it
+            # and nothing else (deploy/gitops/base/tenant-node-egress.yaml).
+            - name: BEX_SANDBOX_PORTS_RESOLVE_ADDR
+              value: ":8095"
             # Sandbox group credential broker wiring (w2/m535, ADR122 D6).
             # bex-api injects HTTPS_PROXY and the public-only Sandbox Broker CA
             # certificate (fetched from ssh-gateway's internal :8081 listener)
@@ -715,6 +721,10 @@ spec:
             # bex-api's tenant API (:8091) — only listens when BEX_CP_DB_URI is set.
             - name: internal
               containerPort: 8091
+            # The sandbox ports edge's resolve verb; Cilium admits only the
+            # edge (sandbox-ports-resolver-ingress).
+            - name: sandbox-ports
+              containerPort: 8095
           livenessProbe:
             httpGet:
               path: /healthz

@@ -23,6 +23,7 @@ import (
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage/publichost"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxhost"
 )
 
 // TestPGAServiceCannotTakeAPublicBucketsHost: a service whose name has the shape
@@ -77,6 +78,19 @@ func TestPGAServiceCannotTakeAPublicBucketsHost(t *testing.T) {
 	for _, name := range []string{"pub-site", "pub-" + strings.Repeat("z", 20), "pub-" + strings.Repeat("0", 19), "pub", "xpub-" + strings.Repeat("0", 20)} {
 		if app := create(name); app.Slug != name {
 			t.Errorf("service %q got slug %q, want its own name: only the exact shape of a bucket host is reserved", name, app.Slug)
+		}
+	}
+
+	// <sbx-id>--<port>.<base domain> is a sandbox port's public URL (w22/m937),
+	// so a service of that exact name gets a suffixed slug, and one that only
+	// starts with sbx- keeps its own.
+	portLabel, _ := sandboxhost.Label(ids.New(ids.Sandbox), 8080)
+	if port := create(portLabel); port.Name != portLabel || !strings.HasPrefix(port.Slug, portLabel+"-") || sandboxhost.Reserved(port.Slug) {
+		t.Errorf("service %q got name %q and slug %q, want its name kept and a suffixed slug: the bare name is a sandbox port's host", portLabel, port.Name, port.Slug)
+	}
+	for _, name := range []string{"sbx-site", portLabel + "x", strings.Replace(portLabel, "--", "-", 1)} {
+		if app := create(name); app.Slug != name {
+			t.Errorf("service %q got slug %q, want its own name: only the exact shape of a sandbox port host is reserved", name, app.Slug)
 		}
 	}
 }

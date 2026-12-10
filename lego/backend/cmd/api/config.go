@@ -294,6 +294,11 @@ type Config struct {
 	SandboxBrokerURL        string
 	SandboxBrokerCACertPath string
 	SandboxBrokerCACertURL  string
+	// SandboxPortsResolveAddr (BEX_SANDBOX_PORTS_RESOLVE_ADDR) is the listener
+	// the sandbox-ports edge asks where a public sandbox port goes (w22/m937,
+	// ADR104 § Ports and public URLs). It is a port of its own so the Cilium
+	// policy that admits only the edge's identity covers it and nothing else.
+	SandboxPortsResolveAddr string
 
 	ShellTicketSecret      string
 	ShellWSURL             string
@@ -692,6 +697,9 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 		cfg.AgentSessionImage = p.str("BEX_AGENT_SESSION_IMAGE", "ghcr.io/bex-co/bex-agent-sandbox@sha256:4faafb4ad14e6d76be076fecffe1b02c06d21ec23d9ce1bba780da2af37c698a")
 		cfg.AgentSetupRegistries = getenv("BEX_AGENT_SETUP_REGISTRIES")
 		cfg.SandboxExecURL = getenv("BEX_SANDBOX_EXEC_URL")
+		// The sandbox-ports edge's resolve listener (w22/m937): unset, no
+		// listener and no public sandbox port serves.
+		cfg.SandboxPortsResolveAddr = strings.TrimSpace(getenv("BEX_SANDBOX_PORTS_RESOLVE_ADDR"))
 		brokerURL, err := sandbox.ValidateBrokerProxyURL(getenv("BEX_SANDBOX_BROKER_URL"))
 		p.err(err)
 		cfg.SandboxBrokerURL = brokerURL

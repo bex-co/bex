@@ -1,0 +1,12 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: sandbox-ports
+  namespace: bex-system
+spec:
+  # A voluntary eviction waits until the other replica serves, as for objectgw.
+  # Scaling to zero (the kill switch) leaves no pod for the budget to protect.
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: bex-sandbox-ports

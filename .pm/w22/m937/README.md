@@ -1,19 +1,19 @@
 # w22 · m937 — A sandbox port reaches the internet at `https://<sandboxId>--<port>.<domain>` over HTTP and WebSocket, and nothing else in the sandbox Pod does
 
-**Worker:** worker22 **Goal:** the data plane of Render's sandbox public URLs: a proxy, a route and a policy that serve an exposed port at its own HTTPS URL and keep every other port, Pod and identity out. **Status:** todo
+**Worker:** worker22 **Goal:** the data plane of Render's sandbox public URLs: a proxy, a route and a policy that serve an exposed port at its own HTTPS URL and keep every other port, Pod and identity out. **Status:** in progress (t001–t003 and t005–t008 done; t004's isolation leg runs on production once the edge is deployed, then t009)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | ADR104 § Ports and public URLs: host format, domain setting, the proxy, the policy shape and Render's documented behaviors | 1h | — |
-| [t002](t002.md) | The `sandbox-ports` proxy: host to sandbox, HTTP and WebSocket to the Pod's port, 404 and 503 as ADR104 says | 2h | t001 |
-| [t003](t003.md) | Route, certificate and name reservation: the sandbox host pattern outranks the platform-host fallback and no App can take it | 45m | t002 |
+| [t001](done/t001.md) | ADR104 § Ports and public URLs: host format, domain setting, the proxy, the policy shape and Render's documented behaviors — **DONE** | 1h | — |
+| [t002](done/t002.md) | The `sandbox-ports` proxy: host to sandbox, HTTP and WebSocket to the Pod's port, 404 and 503 as ADR104 says — **DONE** | 2h | t001 |
+| [t003](done/t003.md) | Route, certificate and name reservation: the sandbox host pattern outranks the platform-host fallback and no App can take it — **DONE** | 45m | t002 |
 | [t004](t004.md) | Policy: only the proxy reaches a sandbox port, never `44772` or an agent port, proved by an isolation-matrix leg | 1h | t002 |
-| [t005](t005.md) | Hide and suspend at the edge: open connections close within 5 s, a suspended sandbox's URLs answer 503 and serve again on resume | 45m | t003, t004 |
-| [t006](t006.md) | dev-N end to end: an HTTP server and a WebSocket echo answer at their public URLs over TLS; 503, 404 and the reserved ports hold | 45m | t005 |
-| [t007](t007.md) | Simplify | 20m | t006 |
-| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t005](done/t005.md) | Hide and suspend at the edge: open connections close within 5 s, a suspended sandbox's URLs answer 503 and serve again on resume — **DONE** | 45m | t003, t004 |
+| [t006](done/t006.md) | dev-N end to end: an HTTP server and a WebSocket echo answer at their public URLs over TLS; 503, 404 and the reserved ports hold — **DONE** | 45m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 30m | t006 |
 | [t009](t009.md) | Closeout | 10m | t008 |
 
 Total: **9 tasks, ~7h15m**.

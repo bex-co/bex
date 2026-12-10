@@ -497,6 +497,9 @@ type Deps struct {
 	// SandboxRecords keeps each sandbox's record past its end (w3/m318); nil
 	// answers an ended sandbox as not found.
 	SandboxRecords sandbox.RecordStore
+	// SandboxExposedPorts is the exposed set the sandbox-ports edge serves
+	// (w22/m937); nil exposes nothing.
+	SandboxExposedPorts sandbox.ExposedPortStore
 	// SandboxLifecycle holds each sandbox's lifecycle events, the timeline of
 	// the dashboard's sandbox drawer (w1/m658); nil records none.
 	SandboxLifecycle sandbox.LifecycleStore
@@ -1757,6 +1760,7 @@ func sandboxService(base *core.Base, d Deps, resolver core.EnvironmentResolver, 
 		Activity:        d.SandboxActivity,
 		Names:           d.SandboxNames,
 		Records:         d.SandboxRecords,
+		ExposedPorts:    d.SandboxExposedPorts,
 		Lifecycle:       d.SandboxLifecycle,
 		BilledUsage:     d.SandboxBilledUsage,
 		Executions:      d.SandboxExecutions,

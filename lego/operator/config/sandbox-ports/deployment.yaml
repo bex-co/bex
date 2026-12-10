@@ -1,0 +1,101 @@
+# sandbox-ports: the edge that serves a sandbox's exposed ports at
+# https://<sandboxId>--<port>.<base domain>, HTTP and WebSocket, with no
+# credential, as Render serves https://{SANDBOX_ID}--{PORT_NUMBER}.onrender.run
+# (w22/m937, docs/ADR104-sandbox-render-parity.md § Ports and public URLs).
+# Same image as the manager, its own entrypoint. It asks bex-api's :8095
+# listener where each host goes and forwards to the sandbox Pod; it answers
+# 404 for a port that is not exposed and 503 while the sandbox is not running.
+# The kill switch is this Deployment's replica count: at zero every sandbox
+# port host stops answering and nothing else changes.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sandbox-ports
+  namespace: bex-system
+  labels:
+    app.kubernetes.io/name: bex-sandbox-ports
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: bex-sandbox-ports
+  template:
+    metadata:
+      labels:
+        # Half of the Cilium identity sandbox-ports-ingress,
+        # sandbox-ports-resolver-ingress and sandbox-ports-edge-egress match
+        # (with the namespace and the ServiceAccount).
+        app.kubernetes.io/name: bex-sandbox-ports
+    spec:
+      serviceAccountName: sandbox-ports
+      # The edge never calls the Kubernetes API.
+      automountServiceAccountToken: false
+      # Preferred, not required: on three platform nodes a required rule
+      # strands the rollout surge pod (the w2/029 bex-api lesson).
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: bex-sandbox-ports
+      # An internet-facing server in privileged-PSS bex-system: this per-pod
+      # context is its only hardening (the objectgw rationale, w7/m58).
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        bex.co/pool: platform
+      tolerations:
+        - key: bex.co/platform
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      # Open WebSockets are cut at the stop; clients reconnect to the other
+      # replica. The grace covers the binary's own 25 s drain.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: sandbox-ports
+          image: controller:latest # overridden by kustomize; same image as the manager, different entrypoint
+          command: ["/sandbox-ports"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9090
+          # No secret and no BEX_BASE_DOMAIN: the route's HostRegexp decides
+          # which hosts arrive, and bex-api decides where they go. The resolve
+          # URL defaults to bex-api's :8095 Service port in the binary.
+          env:
+            - name: GOMEMLIMIT
+              value: 200MiB
+          # Not a probe on :8080: every host there is a sandbox's. /readyz
+          # turns 503 on SIGTERM, before the public listener closes, so
+          # Traefik stops routing here first; /healthz stays 200 meanwhile.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            initialDelaySeconds: 2
+            periodSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 10
+            failureThreshold: 3

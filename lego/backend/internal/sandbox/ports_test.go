@@ -1,0 +1,277 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxhost"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+)
+
+// exposedSet is the store's exposed set: "<sandbox>:<port>" -> workspace.
+type exposedSet map[string]string
+
+func (e exposedSet) ExposedSandboxPortWorkspace(_ context.Context, sandboxID string, port int) (string, error) {
+	if ws, ok := e[sandboxID+":"+strconv.Itoa(port)]; ok {
+		return ws, nil
+	}
+	return "", store.ErrNotFound
+}
+
+// untouchedActivity fails a test that records activity: a public URL request
+// must never move a sandbox's idle deadline.
+type untouchedActivity struct{ t *testing.T }
+
+func (a untouchedActivity) TouchSandboxActivity(context.Context, string, string, time.Time) (*time.Time, error) {
+	a.t.Error("a port resolve recorded sandbox activity")
+	return nil, nil
+}
+func (a untouchedActivity) ClaimSandboxIdleSuspend(context.Context, string, string, time.Time, time.Time, time.Time, time.Time) (bool, error) {
+	return false, nil
+}
+func (a untouchedActivity) ClearSandboxSuspendClaim(context.Context, string, string) error {
+	return nil
+}
+func (a untouchedActivity) PruneSandboxActivity(context.Context, string, []string) error { return nil }
+
+const (
+	portsWS    = "tea-d4mvfo6vpot3h9ff1aaa"
+	portsSbx   = "sbx-d4mvfo6vpot3h9ff1bbb"
+	portsAgent = "sbx-d4mvfo6vpot3h9ff1ccc"
+	portsOther = "sbx-d4mvfo6vpot3h9ff1ddd"
+)
+
+type portsFixture struct {
+	svc   *Service
+	mu    sync.Mutex
+	state map[string]string // public id -> OpenSandbox state
+	posts []string          // every non-GET OpenSandbox call (a resume would be one)
+}
+
+func (f *portsFixture) setState(id, state string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.state[id] = state
+}
+
+func portPod(name, sandboxID, ip string, ready bool, extra map[string]string) *corev1.Pod {
+	labels := map[string]string{metadataPublicID: sandboxID, metadataRegime: metadataSandboxRegime}
+	for k, v := range extra {
+		labels[k] = v
+	}
+	readiness := corev1.ConditionFalse
+	if ready {
+		readiness = corev1.ConditionTrue
+	}
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: store.SandboxNamespace(portsWS), Labels: labels},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: ip,
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: readiness}}},
+	}
+}
+
+// newPortsFixture serves one workspace whose sandbox exposes 8080 and 6080 and
+// execd's port, an agent session's sandbox that claims a port, and a sandbox
+// of another workspace that an exposed row wrongly names.
+func newPortsFixture(t *testing.T, pods ...client.Object) *portsFixture {
+	t.Helper()
+	f := &portsFixture{state: map[string]string{portsSbx: "Running", portsAgent: "Running", portsOther: "Running"}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			f.mu.Lock()
+			f.posts = append(f.posts, r.Method+" "+r.URL.Path)
+			f.mu.Unlock()
+			http.Error(w, "no", http.StatusMethodNotAllowed)
+			return
+		}
+		if r.Header.Get(tenantKeyHeader) != "key-"+portsWS || r.URL.Path != "/sandboxes" {
+			http.NotFound(w, r)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		var rows []osSandbox
+		for id, state := range f.state {
+			row := osSandbox{ID: "os-" + id, Metadata: map[string]string{
+				metadataOwner: "usr-a", metadataWorkspace: portsWS, metadataRegime: metadataSandboxRegime,
+				metadataNetworkPolicy: string(NetworkPolicyDenyAll), metadataPublicID: id,
+			}}
+			switch id {
+			case portsAgent:
+				row.Metadata[agentsession.LabelSession] = "ags-a"
+			case portsOther:
+				row.Metadata[metadataWorkspace] = "tea-d4mvfo6vpot3h9ff1eee"
+			}
+			row.Status.State = state
+			rows = append(rows, row)
+		}
+		_ = json.NewEncoder(w).Encode(rows)
+	}))
+	t.Cleanup(srv.Close)
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	f.svc = &Service{
+		Base:   &core.Base{Namespace: "default"},
+		Client: NewClient(srv.URL),
+		Keys:   &byIDKeys{keys: map[string]string{portsWS: "key-" + portsWS}},
+		ExposedPorts: exposedSet{
+			portsSbx + ":8080": portsWS, portsSbx + ":6080": portsWS,
+			portsSbx + ":" + strconv.Itoa(sandboxhost.ExecdPort): portsWS,
+			portsAgent + ":8080": portsWS, portsOther + ":8080": portsWS,
+		},
+		Pods:     fake.NewClientBuilder().WithScheme(scheme).WithObjects(pods...).Build(),
+		Activity: untouchedActivity{t},
+	}
+	return f
+}
+
+func resolveOverHTTP(t *testing.T, svc *Service, sandboxID string, port int) (int, sandboxhost.Target) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	svc.PortResolveHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, sandboxhost.ResolvePath(sandboxID, port), nil))
+	var target sandboxhost.Target
+	if rec.Code == http.StatusOK {
+		if err := json.Unmarshal(rec.Body.Bytes(), &target); err != nil {
+			t.Fatalf("resolve body %q: %v", rec.Body.String(), err)
+		}
+	}
+	return rec.Code, target
+}
+
+// A running sandbox's exposed port resolves to its ready pod, over the verb
+// the edge calls, and the resolve neither records activity nor resumes.
+func TestResolvePortServesARunningSandboxsReadyPod(t *testing.T) {
+	f := newPortsFixture(t,
+		portPod("os-sbx-0", portsSbx, "10.0.0.7", true, nil),
+		portPod("os-other-0", portsOther, "10.0.0.9", true, nil))
+	for _, port := range []int{8080, 6080} {
+		code, target := resolveOverHTTP(t, f.svc, portsSbx, port)
+		if code != http.StatusOK || !target.Serves() || target.PodIP != "10.0.0.7" || target.Workspace != portsWS {
+			t.Fatalf("port %d = %d %+v, want the ready pod of %s", port, code, target, portsWS)
+		}
+	}
+	if len(f.posts) != 0 {
+		t.Fatalf("a resolve wrote to OpenSandbox: %v", f.posts)
+	}
+}
+
+// Every host that serves nothing is one 404: a port not in the set, an
+// unknown sandbox, execd's port even when the set names it, an agent
+// session's sandbox, a sandbox whose workspace is not the set's, and a host
+// that is not a sandbox port at all.
+func TestResolvePortNotFoundCases(t *testing.T) {
+	f := newPortsFixture(t, portPod("os-sbx-0", portsSbx, "10.0.0.7", true, nil))
+	for _, tc := range []struct {
+		name    string
+		sandbox string
+		port    int
+	}{
+		{"port not exposed", portsSbx, 3000},
+		{"unknown sandbox", "sbx-d4mvfo6vpot3h9ff1fff", 8080},
+		{"execd", portsSbx, sandboxhost.ExecdPort},
+		{"agent session", portsAgent, 8080},
+		{"another workspace", portsOther, 8080},
+		{"port out of range", portsSbx, 65536},
+		{"not an sbx id", "sbg-d4mvfo6vpot3h9ff1bbb", 8080},
+	} {
+		if _, err := f.svc.resolvePort(context.Background(), tc.sandbox, tc.port); !errors.Is(err, errPortNotExposed) {
+			t.Errorf("%s: err = %v, want errPortNotExposed", tc.name, err)
+		}
+		if code, _ := resolveOverHTTP(t, f.svc, tc.sandbox, tc.port); code != http.StatusNotFound {
+			t.Errorf("%s: verb answered %d, want 404", tc.name, code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	f.svc.PortResolveHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/sandbox-ports/"+portsSbx+"/http", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("a non-numeric port answered %d", rec.Code)
+	}
+}
+
+// A sandbox that is not running gets no address, so the edge answers 503:
+// suspended, resuming, and suspending, whose frozen pod still reads Running
+// and Ready while the pause commits its disk.
+func TestResolvePortGivesNoAddressUnlessTheSandboxRuns(t *testing.T) {
+	f := newPortsFixture(t, portPod("os-sbx-0", portsSbx, "10.0.0.7", true, nil))
+	for state, want := range map[string]Status{
+		"Paused": StatusSuspended, "Pausing": StatusSuspending, "Resuming": StatusResuming, "Pending": StatusCreating,
+	} {
+		f.setState(portsSbx, state)
+		code, target := resolveOverHTTP(t, f.svc, portsSbx, 8080)
+		if code != http.StatusOK || target.Serves() || target.PodIP != "" || target.Status != string(want) {
+			t.Fatalf("%s: %d %+v, want status %s and no address", state, code, target, want)
+		}
+	}
+	if len(f.posts) != 0 {
+		t.Fatalf("a resolve of a suspended sandbox wrote to OpenSandbox (a resume?): %v", f.posts)
+	}
+}
+
+// A running sandbox whose pod is not ready, is ending, or is an agent
+// session's gets no address.
+func TestResolvePortSkipsPodsThatCannotServe(t *testing.T) {
+	ending := portPod("os-sbx-0", portsSbx, "10.0.0.7", true, nil)
+	now := metav1.Now()
+	ending.DeletionTimestamp, ending.Finalizers = &now, []string{"test"}
+	for name, pod := range map[string]*corev1.Pod{
+		"not ready": portPod("os-sbx-0", portsSbx, "10.0.0.7", false, nil),
+		"ending":    ending,
+		"no ip":     portPod("os-sbx-0", portsSbx, "", true, nil),
+		"agent":     portPod("os-sbx-0", portsSbx, "10.0.0.7", true, map[string]string{agentsession.LabelSession: "ags-a"}),
+	} {
+		f := newPortsFixture(t, pod)
+		target, err := f.svc.resolvePort(context.Background(), portsSbx, 8080)
+		if err != nil || target.Serves() || target.Status != string(StatusRunning) {
+			t.Errorf("%s: %+v, %v; want running with no address", name, target, err)
+		}
+	}
+}
+
+// A read that fails is a 503 from the verb, never a 404 that would tell the
+// edge the port is gone.
+func TestResolvePortReadFailureIsUnavailable(t *testing.T) {
+	f := newPortsFixture(t)
+	f.svc.ExposedPorts = failingPorts{}
+	if code, _ := resolveOverHTTP(t, f.svc, portsSbx, 8080); code != http.StatusServiceUnavailable {
+		t.Fatalf("a failed store read answered %d, want 503", code)
+	}
+}
+
+type failingPorts struct{}
+
+func (failingPorts) ExposedSandboxPortWorkspace(context.Context, string, int) (string, error) {
+	return "", errors.New("connection refused")
+}

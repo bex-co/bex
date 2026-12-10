@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: sandbox-ports
+  namespace: bex-system
+  labels:
+    app.kubernetes.io/name: bex-sandbox-ports
+spec:
+  selector:
+    app.kubernetes.io/name: bex-sandbox-ports
+  ports:
+    # Public sandbox port traffic, reached only through Traefik
+    # (ingressroute.yaml).
+    - name: http
+      port: 8080
+      targetPort: 8080
+    # Internal: /healthz and the Prometheus /metrics scrape.
+    - name: metrics
+      port: 9090
+      targetPort: 9090

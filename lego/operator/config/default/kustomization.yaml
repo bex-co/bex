@@ -45,6 +45,11 @@ resources:
 # 503 (still Ready) until the control plane's database and the
 # bex-system/bex-object-storage Secret exist.
 - ../s3gw
+# The sandbox ports edge (w22/m937, docs/ADR104-sandbox-render-parity.md
+# § Ports and public URLs): serves <sandboxId>--<port>.<base domain>. Same image
+# as the manager, different entrypoint (/sandbox-ports); it holds no secret and
+# asks bex-api's :8095 listener where each host goes.
+- ../sandbox-ports
 # The Postgres SNI front-door (w1/m29): handles the PostgreSQL SSLRequest preamble
 # so standard preamble-mode clients can connect to external managed databases.
 - ../pg-sni-proxy

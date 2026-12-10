@@ -180,6 +180,9 @@ type Service struct {
 	// w10/m497): bex-tenant-sandbox-api's pods get/list there, and the
 	// namespace's ResourceQuotas. nil names every timeout's cause unknown.
 	Pods client.Reader
+	// ExposedPorts reads the exposed set the sandbox-ports edge serves
+	// (w22/m937); nil exposes nothing.
+	ExposedPorts ExposedPortStore
 	// RateLimits holds Render's per-user, per-operation rate limits
 	// (w22/m443). nil limits nothing, as BEX_RATE_LIMIT=0 asks.
 	RateLimits *RateLimits

@@ -2,10 +2,10 @@
 # lego/). One image, several entrypoints — the manager (operator module,
 # mechanism), the wake activator, the static-site origin server, the Postgres
 # SNI proxy (operator module too), bex-api, the isolated SSH gateway, and the
-# read-only public object-storage gateway and the S3 API (backend module, business logic),
-# all sharing the types module (the CRD contract). Each non-default Deployment
-# overrides command (/api, /activator, /staticserver, /pg-sni-proxy,
-# /ssh-gateway, /objectgw, /s3gw), and the Key Value backup CronJob's encrypt stage runs
+# read-only public object-storage gateway, the S3 API and the sandbox ports edge
+# (backend module, business logic), all sharing the types module (the CRD
+# contract). Each non-default Deployment overrides command (/api, /activator,
+# /staticserver, /pg-sni-proxy, /ssh-gateway, /objectgw, /s3gw, /sandbox-ports), and the Key Value backup CronJob's encrypt stage runs
 # /backup-encrypt out of this same image (w7/m85 — it used to download the age
 # release into an alpine container standing next to the plaintext RDB).
 # The builder runs on the build host's own platform and cross-compiles: every
@@ -70,6 +70,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build cd backend  && CGO_ENABLED=0
 RUN --mount=type=cache,target=/root/.cache/go-build cd backend  && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/ssh-gateway ./cmd/ssh-gateway
 RUN --mount=type=cache,target=/root/.cache/go-build cd backend  && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/objectgw ./cmd/objectgw
 RUN --mount=type=cache,target=/root/.cache/go-build cd backend  && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/s3gw ./cmd/s3gw
+RUN --mount=type=cache,target=/root/.cache/go-build cd backend  && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/sandbox-ports ./cmd/sandbox-ports
 
 # Use distroless as minimal base image to package the binaries
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
@@ -105,6 +106,7 @@ COPY --from=builder /workspace/static-variants /static-variants
 COPY --from=builder /workspace/ssh-gateway /ssh-gateway
 COPY --from=builder /workspace/objectgw /objectgw
 COPY --from=builder /workspace/s3gw /s3gw
+COPY --from=builder /workspace/sandbox-ports /sandbox-ports
 USER 65532:65532
 
 # Default entrypoint is the operator; the api Deployment sets command: ["/api"].

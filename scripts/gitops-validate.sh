@@ -2563,6 +2563,42 @@ if [ -f "$EGRESS" ]; then
   [ "$exec_gateway_deny_keys" = $'k8s:app.kubernetes.io/name\nk8s:io.cilium.k8s.policy.serviceaccount\nk8s:io.kubernetes.pod.namespace' ] \
     || { echo "FAIL: sandbox exec-gateway deny complement drifted: '$exec_gateway_deny_keys'" >&2; fail=1; }
 
+  # Public sandbox ports (w22/m937): the edge reaches /v1/sandboxes Pods on every
+  # TCP port but execd's 44772 and no agent-session Pod, and bex-api's :8095
+  # resolve verb admits the edge alone. Each side is pinned by exact identity.
+  sandbox_ports_ingress="$(yq -N -o=json -I=0 \
+    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-ports-ingress")' "$EGRESS" | jq -cS '
+      {"selector": .spec.endpointSelector, "rules": (.spec.ingress | length), "denies": (.spec.ingressDeny | length),
+       "from": .spec.ingress[0].fromEndpoints, "ports": .spec.ingress[0].toPorts}')"
+  [ "$sandbox_ports_ingress" = '{"denies":0,"from":[{"matchLabels":{"k8s:app.kubernetes.io/name":"bex-sandbox-ports","k8s:io.cilium.k8s.policy.serviceaccount":"bex-sandbox-ports","k8s:io.kubernetes.pod.namespace":"bex-system"}}],"ports":[{"ports":[{"endPort":44771,"port":"1","protocol":"TCP"},{"endPort":65535,"port":"44773","protocol":"TCP"}]}],"rules":1,"selector":{"matchExpressions":[{"key":"bex.co/sandbox-id","operator":"Exists"},{"key":"bex.co/agent-session","operator":"DoesNotExist"}],"matchLabels":{"app.bex.co/regime":"sandbox"}}}' ] \
+    || { echo "FAIL: sandbox-ports ingress is '$sandbox_ports_ingress': only the edge, only /v1/sandboxes Pods, every TCP port but 44772" >&2; fail=1; }
+  sandbox_ports_egress="$(yq -N -o=json -I=0 \
+    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-ports-edge-egress")' "$EGRESS" | jq -cS '
+      {"selector": .spec.endpointSelector.matchLabels, "rules": (.spec.egress | length),
+       "sandbox": .spec.egress[2], "api": .spec.egress[1]}')"
+  [ "$sandbox_ports_egress" = '{"api":{"toEndpoints":[{"matchLabels":{"k8s:app.kubernetes.io/name":"bex-api","k8s:io.cilium.k8s.policy.serviceaccount":"bex-api","k8s:io.kubernetes.pod.namespace":"bex-system"}}],"toPorts":[{"ports":[{"port":"8095","protocol":"TCP"}]}]},"rules":3,"sandbox":{"toEndpoints":[{"matchExpressions":[{"key":"k8s:bex.co/sandbox-id","operator":"Exists"},{"key":"k8s:bex.co/agent-session","operator":"DoesNotExist"}],"matchLabels":{"k8s:app.bex.co/regime":"sandbox"}}],"toPorts":[{"ports":[{"endPort":44771,"port":"1","protocol":"TCP"},{"endPort":65535,"port":"44773","protocol":"TCP"}]}]},"selector":{"k8s:app.kubernetes.io/name":"bex-sandbox-ports","k8s:io.cilium.k8s.policy.serviceaccount":"bex-sandbox-ports","k8s:io.kubernetes.pod.namespace":"bex-system"}}' ] \
+    || { echo "FAIL: sandbox-ports edge egress is '$sandbox_ports_egress': DNS, bex-api :8095, and /v1/sandboxes Pods but 44772, nothing else" >&2; fail=1; }
+  resolver_ingress="$(yq -N \
+    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-ports-resolver-ingress") |
+      [.spec.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace",
+       .spec.endpointSelector.matchLabels."k8s:io.cilium.k8s.policy.serviceaccount",
+       .spec.endpointSelector.matchLabels."k8s:app.kubernetes.io/name",
+       (.spec.ingressDeny | length | tostring),
+       ([.spec.ingressDeny[].toPorts[0].ports[0].port] | unique | join(",")),
+       .spec.ingress[0].fromEndpoints[0].matchLabels."k8s:io.kubernetes.pod.namespace",
+       .spec.ingress[0].fromEndpoints[0].matchLabels."k8s:io.cilium.k8s.policy.serviceaccount",
+       .spec.ingress[0].fromEndpoints[0].matchLabels."k8s:app.kubernetes.io/name",
+       .spec.ingress[0].toPorts[0].ports[0].protocol,
+       .spec.ingress[0].toPorts[0].ports[0].port] | join(":")' \
+    "$EGRESS" | tr -d '\n')"
+  [ "$resolver_ingress" = "bex-system:bex-api:bex-api:4:8095:bex-system:bex-sandbox-ports:bex-sandbox-ports:TCP:8095" ] \
+    || { echo "FAIL: sandbox-ports resolver ingress identity is '$resolver_ingress'" >&2; fail=1; }
+  resolver_deny_values="$(yq -N \
+    'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "sandbox-ports-resolver-ingress") |
+      .spec.ingressDeny[].fromEndpoints[]?.matchExpressions[]? | .key + "=" + (.values | join(","))' "$EGRESS" | sort | paste -sd' ' -)"
+  [ "$resolver_deny_values" = "k8s:app.kubernetes.io/name=bex-sandbox-ports k8s:io.cilium.k8s.policy.serviceaccount=bex-sandbox-ports k8s:io.kubernetes.pod.namespace=bex-system" ] \
+    || { echo "FAIL: sandbox-ports resolver deny complement drifted: '$resolver_deny_values'" >&2; fail=1; }
+
   credential_gateway_ingress="$(yq -N \
     'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "agent-credential-gateway-ingress") |
       [.spec.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace",
@@ -2707,6 +2743,9 @@ if [ -f "$EGRESS" ]; then
        .metadata.name == "opensandbox-server-ingress" or
        .metadata.name == "sandbox-exec-gateway-ingress" or
        .metadata.name == "agent-credential-gateway-ingress" or
+       .metadata.name == "sandbox-ports-ingress" or
+       .metadata.name == "sandbox-ports-resolver-ingress" or
+       .metadata.name == "sandbox-ports-edge-egress" or
        .metadata.name == "opensandbox-server-egress" or
        .metadata.name == "opensandbox-controller-egress")) |
       .metadata.name' - | tr '\n' ' ')"
@@ -3979,6 +4018,60 @@ for render in "$tmp/bex-operator-prod.yaml" "$tmp/bex-operator-default.yaml"; do
   s3_bindings="$(yq -N 'select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding") | .subjects[]? | select(.kind == "ServiceAccount" and .name == "bex-s3gw") | .name' "$render" | grep -c . || true)"
   [ "$s3_bindings" = "0" ] || {
     echo "FAIL: bex-s3gw ServiceAccount is bound to a Role in $render_name; it needs no Kubernetes API access" >&2
+    fail=1
+  }
+done
+# The sandbox ports edge (w22/m937, docs/ADR104-sandbox-render-parity.md § Ports
+# and public URLs) fronts tenant sandbox processes from the internet. Pinned in
+# both renders: no secret and no Kubernetes API access, a /readyz readiness probe
+# on the internal listener, the identity the Cilium policies name, and the two
+# sbx-<xid>--<port> routes on the prod suffix above every App route. bex-api's
+# resolve listener (:8095) must be on, on the port those policies confine.
+echo "==> sandbox-ports: secretless edge, no API access, sbx- routes match the base domain, bex-api :8095 resolve"
+for render in "$tmp/bex-operator-prod.yaml" "$tmp/bex-operator-default.yaml"; do
+  render_name="$(basename "$render")"
+  sp_shape="$(yq -N -o=json -I=0 'select(.kind == "Deployment" and .metadata.name == "bex-sandbox-ports")' "$render" | jq -cS '
+    .spec.template.spec.containers[0] as $c |
+    {"command": $c.command,
+     "envNames": ([$c.env[]?.name] | sort),
+     "envFrom": $c.envFrom,
+     "readiness": $c.readinessProbe.httpGet,
+     "automount": .spec.template.spec.automountServiceAccountToken,
+     "serviceAccount": .spec.template.spec.serviceAccountName,
+     "identity": .spec.template.metadata.labels["app.kubernetes.io/name"]}')"
+  want_sp='{"automount":false,"command":["/sandbox-ports"],"envFrom":null,"envNames":["GOMEMLIMIT"],"identity":"bex-sandbox-ports","readiness":{"path":"/readyz","port":"metrics"},"serviceAccount":"bex-sandbox-ports"}'
+  [ "$sp_shape" = "$want_sp" ] || {
+    echo "FAIL: bex-sandbox-ports Deployment in $render_name is '$sp_shape', want exactly one $want_sp" >&2
+    echo "      the identity (namespace + ServiceAccount + app.kubernetes.io/name) is what deploy/gitops/base/tenant-node-egress.yaml sandbox-ports-* admit" >&2
+    fail=1
+  }
+  sp_bindings="$(yq -N 'select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding") | .subjects[]? | select(.kind == "ServiceAccount" and .name == "bex-sandbox-ports") | .name' "$render" | grep -c . || true)"
+  [ "$sp_bindings" = "0" ] || {
+    echo "FAIL: bex-sandbox-ports ServiceAccount is bound to a Role in $render_name; it needs no Kubernetes API access" >&2
+    fail=1
+  }
+  sp_routes="$(yq -N -o=json -I=0 '
+    select(.kind == "IngressRoute" and (.metadata.name | test("^bex-sandbox-ports-public"))) |
+    {"name": .metadata.name, "entryPoints": .spec.entryPoints,
+     "match": .spec.routes[0].match, "highPriority": (.spec.routes[0].priority >= 1000),
+     "services": [.spec.routes[0].services[] | .name + ":" + (.port | tostring)],
+     "middlewares": [.spec.routes[0].middlewares[]?.name], "tls": .spec.tls}' "$render" | jq -cS . | sort | tr '\n' ' ')"
+  want_sp_match="HostRegexp(\`^sbx-[0-9a-v]{20}--[1-9][0-9]{0,4}\\.${objectgw_domain//./\\.}\$\`)"
+  want_sp_routes="$(jq -cnS --arg m "$want_sp_match" '{"name":"bex-sandbox-ports-public","entryPoints":["websecure"],"match":$m,"highPriority":true,"services":["bex-sandbox-ports:8080"],"middlewares":[],"tls":{}}')"
+  want_sp_routes_http="$(jq -cnS --arg m "$want_sp_match" '{"name":"bex-sandbox-ports-public-http","entryPoints":["web"],"match":$m,"highPriority":true,"services":["bex-sandbox-ports:8080"],"middlewares":["bex-platform-host-fallback-https"],"tls":null}')"
+  [ "$sp_routes" = "$(printf '%s\n%s\n' "$want_sp_routes" "$want_sp_routes_http" | sort | tr '\n' ' ')" ] || {
+    echo "FAIL: sbx- IngressRoutes in $render_name are $sp_routes, want match '$want_sp_match' on websecure (tls: {}) and web (redirect middleware), priority >= 1000, service bex-sandbox-ports:8080" >&2
+    echo "      the host suffix is BEX_BASE_DOMAIN ('$objectgw_domain'); keep lego/operator/config/sandbox-ports/ingressroute.yaml in sync with it" >&2
+    fail=1
+  }
+  sp_resolve="$(yq -N -o=json -I=0 'select(.kind == "Deployment" and .metadata.name == "bex-api")' "$render" | jq -cS '
+    .spec.template.spec.containers[0] as $c |
+    {"addr": ([$c.env[]? | select(.name == "BEX_SANDBOX_PORTS_RESOLVE_ADDR") | .value] | .[0]),
+     "port": ([$c.ports[]? | select(.name == "sandbox-ports") | .containerPort] | .[0])}')"
+  sp_service="$(yq -N -o=json -I=0 'select(.kind == "Service" and .metadata.name == "bex-api")' "$render" | jq -c '[.spec.ports[] | select(.name == "sandbox-ports") | [.port, .targetPort]] | .[0]')"
+  [ "$sp_resolve" = '{"addr":":8095","port":8095}' ] && [ "$sp_service" = '[8095,"sandbox-ports"]' ] || {
+    echo "FAIL: bex-api in $render_name must listen for the sandbox ports edge on :8095 (BEX_SANDBOX_PORTS_RESOLVE_ADDR, container port sandbox-ports, Service port 8095); got $sp_resolve and $sp_service" >&2
+    echo "      sandbox-ports-resolver-ingress confines exactly TCP 8095 to the edge, and the edge dials bex-api:8095" >&2
     fail=1
   }
 done

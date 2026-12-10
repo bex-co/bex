@@ -27,6 +27,11 @@ set -euo pipefail
 # image of the session is left in the registry. It stores one image of the
 # agent sandbox's disk in the registry for the minutes the probe takes.
 #
+# Where the sandbox-ports edge is deployed (w22/m937), the matrix proves its
+# identity reaches a sandbox's user port and bex-api's :8095 resolve verb and
+# nothing else of the platform or execd, and that no other identity, a label
+# spoof included, reaches either.
+#
 # Render's sandbox groups (w22/m311) are probed over REST with the same principals:
 # the first group made in workspace A is its default and a duplicate name is
 # refused; the group list and its sandboxGroupId filter place each sandbox in its
@@ -95,6 +100,8 @@ gateway_allowed_pod="${run_id}-gateway-allowed"
 execd_spoof_pod="${run_id}-execd-spoof"
 execd_allowed_pod="${run_id}-execd-allowed"
 controller_probe_pod="${run_id}-controller"
+ports_spoof_pod="${run_id}-ports-spoof"
+ports_allowed_pod="${run_id}-ports-allowed"
 peer_service="${run_id}-peer"
 session_label="${run_id}-agent-session"
 session_pod="${run_id}-session"
@@ -172,6 +179,8 @@ cleanup() {
   kubectl -n opensandbox-system delete pod "$execd_spoof_pod" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl -n opensandbox-system delete pod "$execd_allowed_pod" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl -n opensandbox-system delete pod "$controller_probe_pod" --ignore-not-found --wait=false >/dev/null 2>&1
+  kubectl -n bex-system delete pod "$ports_spoof_pod" --ignore-not-found --wait=false >/dev/null 2>&1
+  kubectl -n bex-system delete pod "$ports_allowed_pod" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl -n "$namespace_a" delete service "$peer_service" --ignore-not-found >/dev/null 2>&1
   kubectl -n "$namespace_a" delete ciliumnetworkpolicy -l "bex.co/agent-session=$session_label" --ignore-not-found >/dev/null 2>&1
   kubectl -n "$namespace_a" delete ciliumnetworkpolicy -l "$hold_selector" --ignore-not-found >/dev/null 2>&1
@@ -1215,6 +1224,43 @@ expect_allowed "bex-api namespace + ServiceAccount + workload identity" \
   kubectl -n bex-system exec "$platform_allowed_pod" -- python3 -c "$python_tcp_probe" "$lifecycle_ip" 8077
 expect_allowed "bex-api identity to sandbox exec gateway" \
   kubectl -n bex-system exec "$platform_allowed_pod" -- python3 -c "$python_tcp_probe" "$exec_gateway_ip" 8081
+
+# Public sandbox ports (w22/m937, ADR104 § Ports and public URLs): the
+# sandbox-ports edge alone reaches a /v1/sandboxes Pod's own ports, never execd,
+# and bex-api's :8095 resolve verb admits the edge alone. The leg runs wherever
+# the edge is deployed, and then every policy that confines it must hold.
+if kubectl -n bex-system get deployment bex-sandbox-ports >/dev/null 2>&1; then
+  echo "==> sandbox-ports edge reaches sandbox user ports only, and alone"
+  ports_overrides() { # <serviceAccount or ""> <pod name>
+    local sa=""
+    [ -n "$1" ] && sa='"serviceAccountName":"'"$1"'",'
+    printf '%s' '{"spec":{'"$sa"'"automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"'"$2"'","image":"'"$python_image"'","command":["sleep","300"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}'
+  }
+  kubectl -n bex-system run "$ports_spoof_pod" --image "$python_image" --restart Never \
+    --labels "app.kubernetes.io/name=bex-sandbox-ports" --overrides="$(ports_overrides "" "$ports_spoof_pod")" >/dev/null
+  kubectl -n bex-system run "$ports_allowed_pod" --image "$python_image" --restart Never \
+    --labels "app.kubernetes.io/name=bex-sandbox-ports" --overrides="$(ports_overrides bex-sandbox-ports "$ports_allowed_pod")" >/dev/null
+  kubectl -n bex-system wait --for=condition=Ready "pod/$ports_spoof_pod" "pod/$ports_allowed_pod" --timeout=180s >/dev/null
+  exec_ports() { kubectl -n bex-system exec "$ports_allowed_pod" -- python3 -c "$python_tcp_probe" "$@"; }
+  expect_allowed "sandbox-ports edge identity to a sandbox's user port" exec_ports "$pod_b_ip" 18080
+  expect_denied "sandbox-ports edge identity to execd" exec_ports "$pod_a_ip" 44772
+  expect_allowed "sandbox-ports edge identity to bex-api's resolve verb" exec_ports "$bex_cp_ip" 8095
+  expect_denied "sandbox-ports edge identity to bex-api's control-plane port" exec_ports "$bex_cp_ip" 8091
+  expect_denied "sandbox-ports edge identity to the lifecycle server" exec_ports "$lifecycle_ip" 8077
+  expect_denied "sandbox-ports edge identity to the sandbox exec gateway" exec_ports "$exec_gateway_ip" 8081
+  if [ "$verify_agent_driver" = 1 ]; then
+    expect_denied "sandbox-ports edge identity to an agent session's driver" exec_ports "$pod_agent_ip" 8787
+  fi
+  expect_denied "sandbox-ports label spoof on the default ServiceAccount to a sandbox's user port" \
+    kubectl -n bex-system exec "$ports_spoof_pod" -- python3 -c "$python_tcp_probe" "$pod_b_ip" 18080
+  expect_denied "sandbox-ports label spoof on the default ServiceAccount to bex-api's resolve verb" \
+    kubectl -n bex-system exec "$ports_spoof_pod" -- python3 -c "$python_tcp_probe" "$bex_cp_ip" 8095
+  expect_denied "bex-api identity to its own resolve verb" \
+    kubectl -n bex-system exec "$platform_allowed_pod" -- python3 -c "$python_tcp_probe" "$bex_cp_ip" 8095
+  expect_denied "a sandbox to bex-api's resolve verb" exec_a /tmp/m35-netprobe tcp "$bex_cp_ip" 8095
+else
+  echo "SKIP: sandbox-ports edge not deployed here (no bex-system/bex-sandbox-ports Deployment)"
+fi
 
 kubectl -n opensandbox-system run "$execd_spoof_pod" --image "$python_image" --restart Never \
   --labels "app.kubernetes.io/name=opensandbox-server" \

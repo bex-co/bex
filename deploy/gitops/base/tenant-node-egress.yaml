@@ -453,6 +453,44 @@ spec:
             - port: "8787"
               protocol: TCP
 ---
+# Public sandbox ports (w22/m937, docs/ADR104-sandbox-render-parity.md § Ports
+# and public URLs): the sandbox-ports edge serves a /v1/sandboxes sandbox's
+# exposed ports at https://<sandboxId>--<port>.<base domain>. The edge is the
+# one identity this adds to a sandbox Pod's ingress, on every TCP port a
+# process may expose: all but execd's 44772, which stays opensandbox-server's
+# alone (sandbox-execd-ingress). Only Render sandboxes' Pods are selected (an
+# immutable bex.co/sandbox-id, sandbox-pod-admission.yaml); agent-session Pods
+# are not, so their driver (8787) and every other port stay closed to it. Which port of which
+# sandbox the edge forwards to is bex-api's answer from the exposed set; this
+# bounds what a compromised edge could reach to these ports of these Pods.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: sandbox-ports-ingress
+spec:
+  endpointSelector:
+    matchLabels:
+      app.bex.co/regime: sandbox
+    matchExpressions:
+      - key: bex.co/sandbox-id
+        operator: Exists
+      - key: bex.co/agent-session
+        operator: DoesNotExist
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: bex-system
+            k8s:io.cilium.k8s.policy.serviceaccount: bex-sandbox-ports
+            k8s:app.kubernetes.io/name: bex-sandbox-ports
+      toPorts:
+        - ports:
+            - port: "1"
+              endPort: 44771
+              protocol: TCP
+            - port: "44773"
+              endPort: 65535
+              protocol: TCP
+---
 # Authenticate the lifecycle API's one inbound caller by Cilium identity, not a
 # user-spoofable Kubernetes Pod label alone. bex-api is the only ServiceAccount
 # admitted on TCP 8077; tenant, sandbox, and other bex-system Pods stay denied.
@@ -537,6 +575,119 @@ spec:
       toPorts:
         - ports:
             - port: "8081"
+              protocol: TCP
+---
+# The resolve verb the sandbox-ports edge asks (w22/m937): bex-api's :8095
+# answers where a public sandbox port goes (workspace, state, Pod address). The
+# shared platform ingress policy admits all of bex-system, Traefik and
+# monitoring to bex-api; these denies are the complement of the edge's exact
+# namespace + ServiceAccount + workload identity on TCP 8095, as for the exec
+# gateway's 8081 above.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: sandbox-ports-resolver-ingress
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: bex-system
+      k8s:io.cilium.k8s.policy.serviceaccount: bex-api
+      k8s:app.kubernetes.io/name: bex-api
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - key: k8s:io.kubernetes.pod.namespace
+              operator: NotIn
+              values: [bex-system]
+      toPorts:
+        - ports:
+            - port: "8095"
+              protocol: TCP
+    - fromEndpoints:
+        - matchExpressions:
+            - key: k8s:io.cilium.k8s.policy.serviceaccount
+              operator: NotIn
+              values: [bex-sandbox-ports]
+      toPorts:
+        - ports:
+            - port: "8095"
+              protocol: TCP
+    - fromEndpoints:
+        - matchExpressions:
+            - key: k8s:app.kubernetes.io/name
+              operator: NotIn
+              values: [bex-sandbox-ports]
+      toPorts:
+        - ports:
+            - port: "8095"
+              protocol: TCP
+    - fromEntities:
+        - world
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "8095"
+              protocol: TCP
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: bex-system
+            k8s:io.cilium.k8s.policy.serviceaccount: bex-sandbox-ports
+            k8s:app.kubernetes.io/name: bex-sandbox-ports
+      toPorts:
+        - ports:
+            - port: "8095"
+              protocol: TCP
+---
+# The sandbox-ports edge faces the internet and forwards to sandbox Pods, so
+# its egress is exactly its two peers and DNS: bex-api's resolve verb, and the
+# exposable ports of /v1/sandboxes Pods (the mirror of sandbox-ports-ingress).
+# A compromised edge reaches no other platform service, no agent-session Pod
+# and no execd.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: sandbox-ports-edge-egress
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:io.kubernetes.pod.namespace: bex-system
+      k8s:io.cilium.k8s.policy.serviceaccount: bex-sandbox-ports
+      k8s:app.kubernetes.io/name: bex-sandbox-ports
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: bex-system
+            k8s:io.cilium.k8s.policy.serviceaccount: bex-api
+            k8s:app.kubernetes.io/name: bex-api
+      toPorts:
+        - ports:
+            - port: "8095"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            k8s:app.bex.co/regime: sandbox
+          matchExpressions:
+            - key: k8s:bex.co/sandbox-id
+              operator: Exists
+            - key: k8s:bex.co/agent-session
+              operator: DoesNotExist
+      toPorts:
+        - ports:
+            - port: "1"
+              endPort: 44771
+              protocol: TCP
+            - port: "44773"
+              endPort: 65535
               protocol: TCP
 ---
 # Agent Git/model credential hops and the full-tier egress proxy (:8085,

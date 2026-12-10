@@ -625,6 +625,9 @@ func main() {
 			// snapshots' images reaped (w32/m285).
 			go srv.Sandbox.RunSnapshotSweeper(ctx)
 		}
+		if cfg.SandboxPortsResolveAddr != "" {
+			startSandboxPortsResolver(ctx, cfg.SandboxPortsResolveAddr, srv.Sandbox.PortResolveHandler(), ready)
+		}
 	}
 	// codex round-8 #9: the signed git webhook durably claims each processed
 	// delivery body so a captured (body, signature) pair cannot be replayed into
@@ -1722,6 +1725,20 @@ func settingsGuardHandler(cfg *Config, st *store.PGStore, identities workspaces.
 	return h
 }
 
+// startSandboxPortsResolver serves the resolve verb the sandbox-ports edge
+// calls (w22/m937, ADR104 § Ports and public URLs) on a listener of its own:
+// the Cilium policy sandbox-ports-resolver-ingress admits only the edge's
+// identity to this port, and nothing else is served on it.
+func startSandboxPortsResolver(ctx context.Context, addr string, h http.Handler, ready *serve.Readiness) {
+	srv := newHTTPServer(addr, h)
+	log.Printf("bex-api sandbox-ports resolve verb on %s", addr)
+	go func() {
+		if err := serve.UntilShutdown(ctx, srv, serve.Options{Readiness: ready, DrainWindow: drainWindow}); err != nil {
+			log.Fatalf("bex-api sandbox-ports resolver: %v", err)
+		}
+	}()
+}
+
 // startOpsRoleServer starts the cluster-internal listener with ONLY the ADR088
 // ops-role verb (and the identity-claims verb beside it) mounted — the control-plane-less shape (local dev / e2e
 // without BEX_CP_DB_URI). With the control plane on, the verb instead shares
@@ -1929,6 +1946,7 @@ func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.C
 			deps.SandboxActivity = st
 			deps.SandboxNames = st
 			deps.SandboxRecords = st
+			deps.SandboxExposedPorts = st
 			deps.SandboxExecutions = st
 			deps.SandboxLifecycle = st
 			// A sandbox's Cost in its drawer, from its billed rows (w1/m759).

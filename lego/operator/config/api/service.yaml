@@ -29,3 +29,8 @@ spec:
     - name: internal
       port: 8091
       targetPort: internal
+    # The sandbox ports edge's resolve verb (w22/m937); Cilium admits only
+    # the edge's identity (sandbox-ports-resolver-ingress).
+    - name: sandbox-ports
+      port: 8095
+      targetPort: sandbox-ports
