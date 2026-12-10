@@ -106,7 +106,7 @@ Render's OpenAPI specification states: _"Avoid overlapping credential configurat
 
 bex resolves overlapping matches deterministically by **lexicographical ascending `credentialId`** (the same order `GET .../credentials` returns). The first enabled credential matching `(domain, method, path)` is injected; no second credential is applied to the same request.
 
-**Render documents an order since 2026-12-10.** render.com/docs/sandboxes-brokered-credentials § Credential matching (read 2026-12-10, `w22/m958`): "If multiple enabled credentials match a request, Render _currently_ applies whichever matching credential was created earliest. _Render does not guarantee this behavior and might change it without notice._" Aligning bex's broker with it is [w22/065](../.pm/w22/065.md).
+**Render documents an order since 2026-12-10.** render.com/docs/sandboxes-brokered-credentials § Credential matching (read 2026-12-10, `w22/m958`): "If multiple enabled credentials match a request, Render _currently_ applies whichever matching credential was created earliest. _Render does not guarantee this behavior and might change it without notice._" Aligning bex's broker with it is [w22/065](../.pm/w22/blocked/065.md).
 
 ### D6 — Pod-bound outbound HTTPS broker data plane (`w2/m534`–`m535`)
 
@@ -125,7 +125,7 @@ Runtime credential injection (implemented in `w2/m534` and wired to sandbox Pods
 ## Open divergences awaiting user sign-off
 
 1. **Proxy-based interception (`HTTPS_PROXY` + Sandbox Broker CA) vs Render's Firecracker transparent TCP-443 interception (`w2/m534`–`m535`):** clients inside a bex sandbox that ignore standard `HTTPS_PROXY`/`HTTP_PROXY` environment variables or pin specific upstream TLS root certificates will not receive injected credentials. Recorded in [ADR018](ADR018-render-parity.md) as a divergence awaiting user sign-off; closing it without proxy env vars would require transparent TPROXY/eBPF interception on the gVisor node pool.
-2. **Overlap tie-breaking order (D5):** Render's OpenAPI says only that multiple matching credentials are not combined. bex selects the lexicographically smallest matching `credentialId`. Since 2026-12-10 Render's docs say it currently applies the earliest-created match, so bex aligns to it in [w22/065](../.pm/w22/065.md).
+2. **Overlap tie-breaking order (D5):** Render's OpenAPI says only that multiple matching credentials are not combined. bex selects the lexicographically smallest matching `credentialId`. Since 2026-12-10 Render's docs say it currently applies the earliest-created match, so bex aligns to it in [w22/065](../.pm/w22/blocked/065.md).
 3. **Write-only OpenBao secret storage (D3):** secret values live in OpenBao under `tenants/<ws>/sandbox-groups/<sbg>/credentials/<sha256(id)>/<fingerprint>` rather than Postgres; this is an internal custody choice with no customer-visible API divergence, recorded here for transparency.
 
 ## Consequences
