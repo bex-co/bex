@@ -93,6 +93,7 @@ Not explicitly demonstrated in Render's docs, but implied by the general behavio
 | Add apex → auto-add www | ✅ auto-added, redirects to apex | ✅ mirrored: auto-add `www.<host>` as a second entry in `spec.hosts[]` |
 | Add www → auto-add apex | ✅ auto-added, redirects to www | ✅ mirrored: auto-add the apex as a second entry in `spec.hosts[]` |
 | Sibling redirect (3xx) | ✅ 301; HTTPS; path/query preserved | ✅ mirrored by w6/m30: a per-sibling Traefik `RedirectRegex` middleware + dedicated TLS-bearing Ingress redirects to the explicitly added canonical host |
+| Add one half when the other is already served directly | The docs describe creating the missing partner as a redirect and leave this existing-partner case unspecified | The pre-existing partner stays direct. The response lists only the host just added, and deleting it preserves the other host (w33/m918). |
 | Re-adding the already-auto-added sibling | (not documented; Render's UI shows it as already present) | makes the sibling explicit: clears its redirect so both hosts serve directly, without adding a duplicate |
 | Delete one half of a pair | undocumented as of 2026-08-28 | **bex-defined:** deleting the canonical/direct claim also removes its generated redirecting sibling; deleting the generated sibling preserves the canonical claim; two explicitly claimed direct siblings are independent |
 | Non-www subdomain pairing (`app.example.com`) | none | none — mirrored (no sibling, no redirect) |

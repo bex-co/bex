@@ -238,8 +238,10 @@ func (m *memoryDomainClaimStore) AddDomainClaim(_ context.Context, appID, host, 
 		if existing.AppID != appID {
 			return store.Domain{}, false, store.ErrConflict
 		}
-		existing.RedirectForName = redirect
-		m.claims[host] = existing
+		if redirect == "" {
+			existing.RedirectForName = ""
+			m.claims[host] = existing
+		}
 		return existing, false, nil
 	}
 	if other, ok := m.claims[partner]; ok && other.AppID != appID &&
@@ -381,6 +383,7 @@ func (m *memoryDomainClaimStore) ReplaceDomainClaims(_ context.Context, appID st
 			return nil, err
 		}
 		claim.Primary = declaration.Primary
+		claim.RedirectForName = declaration.RedirectForName
 		m.claims[declaration.Host] = claim
 	}
 	for host, claim := range m.claims {
@@ -4145,4 +4148,93 @@ func TestSplitDomainPartnerStaysUnverifiedAcrossSurfaces(t *testing.T) {
 	}
 	assertVerificationReasonOnEverySurface(t, svc, "web", www, "unverified",
 		"The matching www or apex domain is already verified on another service.")
+}
+
+func TestDomainPairingPreservesExistingPartnerOnSameService(t *testing.T) {
+	for _, managed := range []bool{false, true} {
+		for _, original := range []string{"example.com", "www.example.com"} {
+			t.Run(fmt.Sprintf("managed=%t/%s", managed, original), func(t *testing.T) {
+				ctx := t.Context()
+				var st IntentStore
+				app := sampleApp("web")
+				if managed {
+					app = managedApp("web", "srv-1")
+					st = newMemoryDomainClaimStore()
+				}
+				svc, _ := newService(st, app)
+				svc.DomainTraffic = allowDomainTraffic{}
+				sibling := wwwSibling(original)
+				if _, err := svc.AddDomain(ctx, "web", original); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := svc.VerifyDomain(ctx, "web", original); err != nil {
+					t.Fatal(err)
+				}
+				if err := svc.DeleteDomain(ctx, "web", sibling); err != nil {
+					t.Fatal(err)
+				}
+				if _, paired, err := svc.addDomainPair(ctx, "web", sibling); err != nil || paired != nil {
+					t.Fatalf("add other half = paired %v, err %v", paired, err)
+				}
+				for _, host := range []string{original, sibling} {
+					got, err := svc.GetDomain(ctx, "web", host)
+					if err != nil || got.RedirectForName != "" {
+						t.Fatalf("%s should serve directly after add, got redirect %q, %v", host, got.RedirectForName, err)
+					}
+				}
+				if err := svc.DeleteDomain(ctx, "web", sibling); err != nil {
+					t.Fatal(err)
+				}
+				got, err := svc.GetDomain(ctx, "web", original)
+				if err != nil || got.RedirectForName != "" || got.VerificationStatus != "verified" {
+					t.Fatalf("original should still serve after delete: %+v, %v", got, err)
+				}
+			})
+		}
+	}
+}
+
+func TestDomainPairingReturnsOnlyNewPartnerOnWire(t *testing.T) {
+	ctx := t.Context()
+	svc, _ := newService(newMemoryDomainClaimStore(), managedApp("web", "srv-1"))
+	svc.DomainTraffic = allowDomainTraffic{}
+	keepDirect := func(apex string) {
+		t.Helper()
+		if _, err := svc.AddDomain(ctx, "web", "www."+apex); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.DeleteDomain(ctx, "web", apex); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keepDirect("rest-pair.example")
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	req := httptest.NewRequest(http.MethodPost, "/v1/services/web/custom-domains", strings.NewReader(`{"name":"rest-pair.example"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(rec, req)
+	var domains []renderCustomDomain
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &domains) != nil ||
+		len(domains) != 1 || domains[0].Name != "rest-pair.example" {
+		t.Fatalf("REST should return only the added apex: %d %s", rec.Code, rec.Body.String())
+	}
+	keepDirect("mcp-pair.example")
+	call, cleanup := appsMCPClient(t, svc)
+	defer cleanup()
+	created := call("add_custom_domain", map[string]any{"serviceId": "web", "name": "mcp-pair.example"})
+	if _, ok := created["pairedDomain"]; ok {
+		t.Fatalf("MCP announced a pre-existing partner: %v", created)
+	}
+	for _, host := range []string{"www.rest-pair.example", "www.mcp-pair.example"} {
+		out := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: ctx, RequestString: fmt.Sprintf(
+			`{ customDomain(id:"web", name:%q) { name redirectForName } }`, host)})
+		if len(out.Errors) != 0 {
+			t.Fatal(out.Errors)
+		}
+		domain := out.Data.(map[string]any)["customDomain"].(map[string]any)
+		if got := domain["redirectForName"]; got != nil && got != "" {
+			t.Errorf("GraphQL %s became a redirect: %v", host, got)
+		}
+	}
 }

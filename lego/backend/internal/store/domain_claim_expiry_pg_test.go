@@ -486,3 +486,33 @@ func TestDomainHostsClaimedExceptMatchesReplace(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneratedDomainPartnerPreservesExistingClaim(t *testing.T) {
+	f := newClaimExpiryFixture(t, "owner")
+	ctx := t.Context()
+	appID := f.apps["owner"]
+	const apex, www = "direct-partner.example", "www.direct-partner.example"
+	direct, _, err := f.s.AddDomainClaim(ctx, appID, www, "", apex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct, _, err = f.s.PromoteDomainClaim(ctx, appID, direct.ID, time.Now(), apex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.s.AddDomainClaim(ctx, appID, apex, "", www); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the store path when the first read saw no partner but an
+	// explicit claim was written before the auto-pair insert.
+	after, created, err := f.s.AddDomainClaim(ctx, appID, www, apex, apex)
+	if err != nil || created || after.ID != direct.ID || after.RedirectForName != "" || after.ClaimState != "verified" {
+		t.Fatalf("generated add changed the direct claim: %+v, created=%t, %v", after, created, err)
+	}
+	if err := f.s.RemoveDomain(ctx, appID, apex); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.s.GetDomainClaim(ctx, appID, www); err != nil || got.ID != direct.ID {
+		t.Fatalf("deleting a newly added apex deleted the direct www: %+v, %v", got, err)
+	}
+}

@@ -2229,7 +2229,9 @@ func (s *Service) addDomainPair(ctx context.Context, appName, hostname string) (
 
 // addOne adds a single host, with no sibling pairing of its own — AddDomain
 // calls it once for the primary host and, on a fresh add, once more for the
-// sibling. added reports whether this call actually wrote a new host (false
+// sibling. A non-empty redirectForName marks the generated partner and only
+// applies when this call creates the host. added reports whether this call
+// actually wrote a new host (false
 // for the idempotent already-present path), so AddDomain knows whether pairing
 // applies. Authorization runs BEFORE hostname canonicalization/validation — a
 // denied caller must get ErrForbidden, never input-validation feedback. For
@@ -2284,7 +2286,7 @@ func (s *Service) addOne(ctx context.Context, appName, hostname, redirectForName
 		if getErr != nil && !newClaim {
 			return DomainView{}, false, getErr
 		}
-		if !newClaim && existing.RedirectForName == redirectForName {
+		if !newClaim && (redirectForName != "" || existing.RedirectForName == redirectForName) {
 			return s.domainClaimView(ctx, app, existing, s.platformHost(app)), false, nil
 		}
 		if newClaim {
@@ -2317,9 +2319,8 @@ func (s *Service) addOne(ctx context.Context, appName, hostname, redirectForName
 		}
 		return s.domainClaimView(ctx, app, claim, s.platformHost(app)), created, nil
 	}
-	present := slices.Contains(app.Spec.Hosts, hostname)
-	// Already served with the redirect the caller asked for: nothing to write.
-	if present && app.Spec.HostRedirects[hostname] == redirectForName {
+	present := app.Spec.Host == hostname || slices.Contains(app.Spec.Hosts, hostname)
+	if present && (redirectForName != "" || app.Spec.HostRedirects[hostname] == redirectForName) {
 		return s.domainView(ctx, app, hostname, s.platformHost(app)), false, nil
 	}
 	// Claim checks apply only to a host this App doesn't already serve; a host

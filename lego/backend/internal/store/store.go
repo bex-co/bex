@@ -1889,7 +1889,8 @@ func scanDomainClaim(row rowScanner) (Domain, error) {
 }
 
 // AddDomainClaim creates one globally-unique pending claim. A same-App retry
-// returns the exact existing row, updating only redirect intent; a claim
+// returns the exact existing row, clearing redirect intent on an explicit
+// add and preserving it for generated partners. A claim
 // owned by another App remains a conflict until expiry, including a www/apex
 // partner the caller passes.
 func (s *PGStore) AddDomainClaim(ctx context.Context, appID, host, redirectForName, partner string) (Domain, bool, error) {
@@ -1911,7 +1912,8 @@ func (s *PGStore) AddDomainClaim(ctx context.Context, appID, host, redirectForNa
 		// DNS here. 48h bounds the reservation while keeping a fresh pending
 		// claim conflicting during its setup window. Verified rows are never
 		// reclaimed.
-		if _, err := tx.Exec(ctx, `DELETE FROM domains WHERE host = $1 AND `+expiredPendingClaim, host); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM domains WHERE host = $1 AND `+expiredPendingClaim+
+			` AND ($3::bool OR app_id <> $2)`, host, appID, redirectForName == ""); err != nil {
 			return err
 		}
 		var insertErr error
@@ -1931,22 +1933,25 @@ func (s *PGStore) AddDomainClaim(ctx context.Context, appID, host, redirectForNa
 		if !errors.Is(insertErr, pgx.ErrNoRows) {
 			return insertErr
 		}
-		var owner string
-		var claimState string
-		var createdAt time.Time
-		if err := tx.QueryRow(ctx, `SELECT app_id, claim_state, created_at FROM domains WHERE host = $1 FOR UPDATE`, host).Scan(&owner, &claimState, &createdAt); err != nil {
+		existing, err := scanDomainClaim(tx.QueryRow(ctx,
+			`SELECT `+domainClaimColumns+` FROM domains WHERE host = $1 FOR UPDATE`, host))
+		if err != nil {
 			return err
 		}
-		if owner != appID {
+		if existing.AppID != appID {
 			// Expired pending owned by another app was already deleted above;
 			// a remaining row here is either verified (never reclaim) or fresh
 			// pending within the proof window — both remain conflicts.
 			return ErrConflict
 		}
-		d, insertErr = scanDomainClaim(tx.QueryRow(ctx,
-			`UPDATE domains SET redirect_for_name = $3 WHERE app_id = $1 AND host = $2 RETURNING `+domainClaimColumns,
-			appID, host, redirect))
-		return insertErr
+		d = existing
+		if redirectForName != "" || existing.RedirectForName == "" {
+			return nil
+		}
+		d, err = scanDomainClaim(tx.QueryRow(ctx,
+			`UPDATE domains SET redirect_for_name = NULL WHERE app_id = $1 AND host = $2 RETURNING `+domainClaimColumns,
+			appID, host))
+		return err
 	})
 	if err != nil {
 		return Domain{}, false, classify("domain", err)
