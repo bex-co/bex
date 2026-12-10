@@ -5010,9 +5010,11 @@ func (s *Service) updateStackServiceIntent(ctx context.Context, req CreateReques
 		}
 	}
 	if final.Spec.MaintenanceMode != nil {
+		// A service already on Free keeps a page URL it stored before the
+		// rule; a paid service the sync moves to Free does not (w5/m931).
 		nextMode := maintenanceModeView(final.Spec.MaintenanceMode)
 		preservedLegacyFree := !nextMode.Enabled &&
-			(final.Spec.Tier == "" || final.Spec.Tier == "free") &&
+			(existing.Spec.Tier == "" || existing.Spec.Tier == "free") &&
 			maintenanceModeView(existing.Spec.MaintenanceMode) == nextMode
 		if !preservedLegacyFree {
 			if err := s.validateMaintenanceMode(ctx, final, nextMode); err != nil {

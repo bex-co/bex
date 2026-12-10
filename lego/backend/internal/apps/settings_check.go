@@ -643,6 +643,24 @@ func (s *Service) requireAutoscalingPlan(ctx context.Context, tenantID string, n
 	return s.RequireBillingMutation(ctx, tenantID)
 }
 
+// freePlanMaintenanceError refuses a move to tier while the service holds a
+// Maintenance Mode setting Free cannot have: Render offers Maintenance Mode,
+// its custom page included, only on paid web services
+// (render.com/docs/maintenance-mode), as validateMaintenanceEligibility does.
+// Maintenance mode turned on, and a custom page URL stored with it off, each
+// stop a move to Free with the way out (w5/m931).
+func freePlanMaintenanceError(tier string, mode *appv1alpha1.MaintenanceModeSpec) error {
+	switch {
+	case tier != "free" || mode == nil:
+		return nil
+	case mode.Enabled:
+		return fmt.Errorf("%w: disable maintenance mode before changing to the free plan", core.ErrBadRequest)
+	case strings.TrimSpace(mode.URI) != "":
+		return fmt.Errorf("%w: clear the custom maintenance page URL (maintenanceMode.uri) before changing to the free plan", core.ErrBadRequest)
+	}
+	return nil
+}
+
 // checkPlan resolves the requested Render plan to its tier and runs every
 // policy gate SetPlan owes — type, disk, billing, Free instance hours,
 // maintenance and downgrade.
@@ -683,8 +701,8 @@ func (s *Service) checkPlan(ctx context.Context, a *appv1alpha1.App, plan string
 	if err := s.requireFreeHoursLeft(ctx, a.Labels[core.LabelTenant], next, a); err != nil {
 		return "", err
 	}
-	if tier == "free" && a.Spec.MaintenanceMode != nil && a.Spec.MaintenanceMode.Enabled {
-		return "", fmt.Errorf("%w: disable maintenance mode before changing to the free plan", core.ErrBadRequest)
+	if err := freePlanMaintenanceError(tier, a.Spec.MaintenanceMode); err != nil {
+		return "", err
 	}
 	if err := planDowngradeError(a, tier, plan); err != nil {
 		return "", err

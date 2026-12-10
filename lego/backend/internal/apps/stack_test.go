@@ -1108,7 +1108,10 @@ func TestDeployStackInitialHookSkippedWhenAlreadyRan(t *testing.T) {
 			},
 		},
 		Spec: appv1alpha1.AppSpec{
-			Image:            "nginx:1.26",
+			Image: "nginx:1.26",
+			// The plan bex-api's create gives a service when none is asked
+			// for; an empty tier is Free, which has no pre-deploy command.
+			Tier:             core.DefaultPaidComputeTier(),
 			PreDeployCommand: "npm run db:migrate",
 		},
 	}

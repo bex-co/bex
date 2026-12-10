@@ -427,7 +427,7 @@ func (r *blueprintActionResolver) ResolveBlueprintResource(ctx context.Context, 
 // checkBlueprintServicePlanGates runs the plan admission a Blueprint's service
 // write meets on every create and update, in the plan, validate
 // (validateBlueprintService) and the apply (applyStackService) alike: the
-// Scale-workspace inbound-rules gate, the merged-plan scaling/instance-cap gate
+// Scale-workspace inbound-rules gate, the merged-plan gate on Free's limits
 // below, the Pro-workspace autoscaling gate, and the Free instance hours a
 // new Free web service needs (w4/m725). Each degrades open where its input
 // is missing, exactly as the write path does, so the verdicts agree there
@@ -441,7 +441,7 @@ func (s *Service) checkBlueprintServicePlanGates(ctx context.Context, want appv1
 	if err := s.requireServiceInboundRules(ctx, tenantID, want, current); err != nil {
 		return err
 	}
-	if err := checkBlueprintScalingPlanGate(want, current, fields); err != nil {
+	if err := checkBlueprintKeptPlanGate(want, current, fields); err != nil {
 		return err
 	}
 	if err := s.requireAutoscalingPlan(ctx, tenantID, want.Autoscaling, current, "scaling"); err != nil {
@@ -463,32 +463,32 @@ func blueprintKeptTier(declared string, current *appv1alpha1.App, fields map[str
 	return current.Spec.Tier
 }
 
-// checkBlueprintScalingPlanGate judges the instance count and the scaling
-// block a Blueprint update leaves against the service's merged target plan
-// (the file's declared plan, or current.Spec.Tier when the file omits plan).
+// checkBlueprintKeptPlanGate judges each plan-gated field a Blueprint update
+// declares (the instance count, the scaling block, the pre-deploy command and
+// Maintenance Mode) against the service's merged target plan: the file's
+// declared plan, or current.Spec.Tier when the file omits plan.
 //
 // The create-equivalent want alone cannot judge an update: an omitted plan
 // reads as the paid default there, so a file that omits plan while setting
-// numInstances > 1 or scaling on an existing free service bypassed
-// specFromCreate's free-plan checks and stored an over-cap count or active
-// autoscaling on Free. Unlike save-only PATCH/Scale/SetAutoscaling (w6/m795),
-// a Blueprint sync deploys spec changes (AnnotationReleaseGeneration +
-// recordBlueprintRedeploy), so upgrading plan: free -> starter together with
-// numInstances or scaling in one render.yaml commit stays allowed while the
-// operator's clampReplicas and autoscalingEnabled keep holding Free via
-// App.RunningTier() until the paid release serves. A create (current nil,
-// judged by specFromCreate already) and updates that declare neither
-// numInstances nor scaling skip this gate.
-func checkBlueprintScalingPlanGate(want appv1alpha1.AppSpec, current *appv1alpha1.App, fields map[string]BlueprintField) error {
+// numInstances > 1, scaling, a preDeployCommand or maintenanceMode on an
+// existing free service bypassed specFromCreate's free-plan checks and stored
+// an over-cap count, active autoscaling, a paid-only command or a paid-only
+// maintenance page on Free (w5/m931). Each is refused with the sentence an
+// explicit plan: free gets, so its error lands on the same field. Unlike
+// save-only PATCH/Scale/SetAutoscaling (w6/m795), a Blueprint sync deploys
+// spec changes (AnnotationReleaseGeneration + recordBlueprintRedeploy), so
+// upgrading plan: free -> starter together with numInstances or scaling in
+// one render.yaml commit stays allowed while the operator's clampReplicas and
+// autoscalingEnabled keep holding Free via App.RunningTier() until the paid
+// release serves. A create (current nil, judged by specFromCreate already)
+// and updates that declare none of these fields skip this gate.
+func checkBlueprintKeptPlanGate(want appv1alpha1.AppSpec, current *appv1alpha1.App, fields map[string]BlueprintField) error {
 	if current == nil {
 		return nil
 	}
 	declared := func(name string) bool {
 		_, ok := fields[name]
 		return ok
-	}
-	if !declared("numInstances") && !declared("scaling") {
-		return nil
 	}
 	tier := blueprintKeptTier(want.Tier, current, fields)
 	if declared("numInstances") {
@@ -498,6 +498,17 @@ func checkBlueprintScalingPlanGate(want appv1alpha1.AppSpec, current *appv1alpha
 	}
 	if declared("scaling") && autoscalingOn(want.Autoscaling) && !core.PaidPlan(tier) {
 		return fmt.Errorf("%w: autoscaling requires a paid compute plan", core.ErrBadRequest)
+	}
+	if declared("preDeployCommand") {
+		if err := checkPreDeployPlan(tier, want.PreDeployCommand); err != nil {
+			return err
+		}
+	}
+	if declared("maintenanceMode") && want.MaintenanceMode != nil {
+		mode := maintenanceModeView(want.MaintenanceMode)
+		if err := validateMaintenanceEligibility(effectiveType(want.Type), tier, &mode); err != nil {
+			return err
+		}
 	}
 	return nil
 }

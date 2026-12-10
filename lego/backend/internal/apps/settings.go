@@ -120,13 +120,15 @@ type ServicePatch struct {
 }
 
 // maintenanceBeforePlan reports whether the maintenance write must run BEFORE
-// the plan write: a simultaneous downgrade to free must disable maintenance
-// first; every other combination applies the plan first so validation sees
-// the final plan. Both REST and MCP fills arm MaintenanceBeforeFreeDowngrade
-// (w1/073); the flag is how the table row is owned, not a per-surface switch.
+// the plan write: a simultaneous downgrade to free must turn maintenance off
+// and clear its custom page URL first (freePlanMaintenanceError); every other
+// combination applies the plan first so validation sees the final plan, which
+// refuses a write that keeps a URL on Free (w5/m931). Both REST and MCP fills
+// arm MaintenanceBeforeFreeDowngrade (w1/073); the flag is how the table row
+// is owned, not a per-surface switch.
 func (p ServicePatch) maintenanceBeforePlan() bool {
 	return p.MaintenanceBeforeFreeDowngrade &&
-		p.MaintenanceMode != nil && !p.MaintenanceMode.Enabled &&
+		p.MaintenanceMode != nil && !p.MaintenanceMode.Enabled && strings.TrimSpace(p.MaintenanceMode.URI) == "" &&
 		p.Plan != nil && *p.Plan == "free"
 }
 

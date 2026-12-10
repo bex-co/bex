@@ -478,8 +478,14 @@ func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alp
 	if delay := a.Spec.ShutdownDelaySeconds(); delay != nil {
 		entry["maxShutdownDelaySeconds"] = *delay
 	}
+	// A Free web service can hold a custom page URL saved before the move to
+	// Free refused one (w5/m931). Its plan cannot declare it, so the export
+	// leaves maintenanceMode out, which a re-apply reads as keeping the live
+	// setting; the service read still reports it.
 	if m := a.Spec.MaintenanceMode; m != nil {
-		entry["maintenanceMode"] = maintenanceModeView(m)
+		if view := maintenanceModeView(m); validateMaintenanceEligibility(svcType, a.Spec.Tier, &view) == nil {
+			entry["maintenanceMode"] = view
+		}
 	}
 	if disk := serviceDiskView(a.Spec.Disk); disk != nil {
 		entry["disk"] = disk
