@@ -22,6 +22,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
 // A create that asks for a port at a public URL or for a shared filesystem
@@ -77,5 +79,30 @@ func TestCreateRefusesPortsAndSharedFilesystemsAndTakesAnEmptyList(t *testing.T)
 	}
 	if sent.Image.URI != "node:20" {
 		t.Fatalf("the runtime was asked for %+v, want the node template's sandbox", sent)
+	}
+}
+
+// w34-routine/431: a create that asks for a sandbox port or a shared
+// filesystem is authorized first, like every other create field. In a
+// workspace the caller cannot create in it is a 403 with a denied audit row,
+// not the named 400, which only the workspace's own members get.
+func TestCreateFieldRefusalsComeAfterAuthorization(t *testing.T) {
+	for _, field := range []string{`"exposedPorts":[8080]`, `"sharedFilesystems":[{"name":"data","mountPath":"/data"}]`} {
+		f := newSharedFilesystemFixture(t)
+		rec := f.serve(http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-b",`+field+`}`)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("create in tea-b with %s = %d %s, want 403 before the field is read", field, rec.Code, rec.Body)
+		}
+		f.audit.mu.Lock()
+		events := append([]core.AuditEvent(nil), f.audit.events...)
+		f.audit.mu.Unlock()
+		if len(events) != 1 || events[0].Outcome != core.AuditDenied || events[0].Resource != core.WorkspaceObject("tea-b") {
+			t.Fatalf("audit rows for %s = %+v, want one denied create on tea-b", field, events)
+		}
+		rec = f.serve(http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a",`+field+`}`)
+		if _, code, _ := errorBody(t, rec); rec.Code != http.StatusBadRequest ||
+			(code != CodeSandboxPortsUnsupported && code != CodeSharedFilesystemsUnsupported) {
+			t.Fatalf("create in tea-a with %s = %d %s, want the named 400", field, rec.Code, rec.Body)
+		}
 	}
 }

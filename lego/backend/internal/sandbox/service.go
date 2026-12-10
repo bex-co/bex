@@ -22,6 +22,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -309,6 +310,11 @@ type CreateRequest struct {
 	// wherever the request leaves them out.
 	SnapshotID   string
 	SnapshotName string
+	// ExposedPorts and SharedFilesystems are Render's `--expose-ports` and
+	// `--shared-filesystem` (CLI v2.40). create refuses either by name once
+	// the caller is authorized (refuseNotOfferedCreateFields; w34-routine/431).
+	ExposedPorts      []json.RawMessage
+	SharedFilesystems []json.RawMessage
 }
 
 func (s *Service) enabled() bool { return s.Client != nil }
@@ -883,6 +889,9 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (Sandbox, error
 func (s *Service) create(ctx context.Context, req CreateRequest, started time.Time) (Sandbox, error) {
 	ctx = core.WithWorkspace(ctx, req.OwnerID)
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
+		return Sandbox{}, err
+	}
+	if err := refuseNotOfferedCreateFields(req.ExposedPorts, req.SharedFilesystems); err != nil {
 		return Sandbox{}, err
 	}
 	if !s.enabled() {

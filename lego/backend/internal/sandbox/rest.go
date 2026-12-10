@@ -63,9 +63,9 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			BuildName string `json:"buildName"`
 			// Render CLI v2.36 / SDK v1.8 `--name`.
 			Name string `json:"name"`
-			// Render CLI v2.40 `--expose-ports` and `--shared-filesystem`, both
-			// early access on Render: declared to be refused by name
-			// (refuseNotOfferedCreateFields).
+			// Render CLI v2.40 `--expose-ports` and `--shared-filesystem`:
+			// declared so that create refuses them by name after
+			// authorization (refuseNotOfferedCreateFields).
 			ExposedPorts      []json.RawMessage `json:"exposedPorts"`
 			SharedFilesystems []json.RawMessage `json:"sharedFilesystems"`
 		}
@@ -74,10 +74,6 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		r = r.WithContext(core.WithStrictJSONDecoding(r.Context()))
 		if err := core.DecodeJSON(r, &body); err != nil && !errors.Is(err, io.EOF) {
 			core.WriteErrStatus(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		if err := refuseNotOfferedCreateFields(body.ExposedPorts, body.SharedFilesystems); err != nil {
-			core.WriteErr(w, err)
 			return
 		}
 		// The Render CLI sends ownerId in the BODY; the query param is the REST
@@ -101,6 +97,8 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			BuildName:          body.BuildName,
 			SnapshotID:         body.SnapshotID,
 			SnapshotName:       body.SnapshotName,
+			ExposedPorts:       body.ExposedPorts,
+			SharedFilesystems:  body.SharedFilesystems,
 		})
 		if err != nil {
 			core.WriteErr(w, err)
