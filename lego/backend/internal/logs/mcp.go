@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -123,15 +122,20 @@ var errNoLogResource = core.BadRequestSentence("required parameter not present: 
 // namesNoResource reports a call that names neither a non-blank resource nor
 // the project scope bex reads in its place.
 func (f logFilters) namesNoResource() bool {
-	if strings.TrimSpace(f.Project) != "" || strings.TrimSpace(f.Environment) != "" || strings.TrimSpace(f.Region) != "" {
-		return false
-	}
-	for _, r := range f.Resource {
-		if strings.TrimSpace(r) != "" {
-			return false
-		}
-	}
-	return true
+	sc := f.scope()
+	return sc.Project == "" && sc.Environment == "" && sc.Region == "" && len(sc.Resources) == 0
+}
+
+// scope is the resources the call names, each value trimmed, so a padded id
+// reads its resource and a blank project, environment or region is absent
+// (w37/m923), as namesNoResource reads them.
+func (f logFilters) scope() savedsearch.ScopeRequest {
+	return savedsearch.ScopeRequest{
+		Project:     f.Project,
+		Environment: f.Environment,
+		Region:      f.Region,
+		Resources:   f.Resource,
+	}.Trimmed()
 }
 
 // RegisterMCP adds the list_logs + list_log_label_values tools to the shared MCP server.
@@ -175,12 +179,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			q.Limit = *in.Limit
 		}
 		ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbQueryLogs))
-		resolved, err := s.resolveLogScope(ctx, savedsearch.ScopeRequest{
-			Project:     in.Project,
-			Environment: in.Environment,
-			Region:      in.Region,
-			Resources:   in.Resource,
-		}, &q, nil)
+		resolved, err := s.resolveLogScope(ctx, in.scope(), &q, nil)
 		if err != nil {
 			return nil, renderLogList{}, err
 		}
@@ -230,12 +229,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			return nil, nil, err
 		}
 		ctx = core.WithRequestMemo(core.WithAuditVerb(ctx, AuditVerbLogLabelValues))
-		resolved, err := s.resolveLogScope(ctx, savedsearch.ScopeRequest{
-			Project:     in.Project,
-			Environment: in.Environment,
-			Region:      in.Region,
-			Resources:   in.Resource,
-		}, &q, nil)
+		resolved, err := s.resolveLogScope(ctx, in.scope(), &q, nil)
 		if err != nil {
 			return nil, nil, err
 		}

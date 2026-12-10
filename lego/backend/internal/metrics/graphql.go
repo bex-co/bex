@@ -602,7 +602,7 @@ func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery) ([]Qua
 		}
 		return out, nil
 	}
-	if err := s.checkNamedRegions(ctx, resolved, q.Start, q.End); err != nil {
+	if resolved.IDs, err = s.namedResources(ctx, resolved, q.Start, q.End); err != nil {
 		return nil, err
 	}
 	isBandwidth := q.Metric == MetricBandwidth
@@ -739,7 +739,7 @@ func seriesGroupLabel(groupBy string) string {
 // PROJECT or ENVIRONMENT scope (w2/m852).
 func scopeFromGQLFilters(filters map[string][]string, rawDoc any) (savedsearch.ScopeRequest, error) {
 	single := func(field string) (string, error) {
-		vals := nonBlankStrings(filters[field])
+		vals := savedsearch.NonBlank(filters[field])
 		if len(vals) > 1 {
 			return "", fmt.Errorf("%w: filters.%s accepts at most one value", core.ErrBadRequest, field)
 		}
@@ -760,11 +760,11 @@ func scopeFromGQLFilters(filters map[string][]string, rawDoc any) (savedsearch.S
 	if err != nil {
 		return savedsearch.ScopeRequest{}, err
 	}
-	resources := nonBlankStrings(filters[filterFieldResource])
+	resources := savedsearch.NonBlank(filters[filterFieldResource])
 	if len(resources) == 0 && project == "" && env == "" {
 		return savedsearch.ScopeRequest{}, fmt.Errorf("%w: filters must include a RESOURCE, PROJECT, or ENVIRONMENT entry", core.ErrBadRequest)
 	}
-	narrow, err := gqlScopeNarrowing(env, nonBlankStrings(filters[filterFieldResourceType]), rawDoc)
+	narrow, err := gqlScopeNarrowing(env, savedsearch.NonBlank(filters[filterFieldResourceType]), rawDoc)
 	if err != nil {
 		return savedsearch.ScopeRequest{}, err
 	}
@@ -885,7 +885,7 @@ func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 	}
 
 	if q.Metric == MetricReplicationLag || q.Metric == MetricReplicationApplyLag {
-		if custom := nonBlankStrings(filters["CUSTOM"]); len(custom) > 0 {
+		if custom := savedsearch.NonBlank(filters["CUSTOM"]); len(custom) > 0 {
 			// Render's replica Metrics page sends the parent RESOURCE and
 			// "<replica-id>-.*" as CUSTOM. Interpret it as an exact replica
 			// selector rather than running an arbitrary pattern over names.
@@ -1137,7 +1137,7 @@ func metricsPathFilterSuggestionsQueryFromArgs(raw any) (PathFilterSuggestionsQu
 	if !ok {
 		return PathFilterSuggestionsQuery{}, fmt.Errorf("%w: query is required", core.ErrBadRequest)
 	}
-	serviceIDs := nonBlankStrings(gqlutil.StringList(input["serviceIDs"]))
+	serviceIDs := savedsearch.NonBlank(gqlutil.StringList(input["serviceIDs"]))
 	if len(serviceIDs) == 0 {
 		return PathFilterSuggestionsQuery{}, fmt.Errorf("%w: serviceIDs must include at least one service", core.ErrBadRequest)
 	}

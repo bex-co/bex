@@ -1834,7 +1834,7 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 		return nil, err
 	}
 
-	resources := nonBlankStrings(q.Resources)
+	resources := savedsearch.NonBlank(q.Resources)
 	if len(resources) == 0 && strings.TrimSpace(q.App) != "" {
 		resources = []string{q.App}
 	}
@@ -2220,16 +2220,6 @@ func normalizePathFilters(paths []string) ([]string, error) {
 	return out, nil
 }
 
-func nonBlankStrings(values []string) []string {
-	out := make([]string, 0, len(values))
-	for _, raw := range values {
-		if strings.TrimSpace(raw) != "" {
-			out = append(out, raw)
-		}
-	}
-	return out
-}
-
 // PathFilterSuggestions derives distinct HTTP path filter suggestions for one
 // or more authorized services from the most recent 5,000 matching Traefik
 // access-log lines in Loki within each workspace plan's metrics retention
@@ -2240,7 +2230,7 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
 		return nil, err
 	}
-	apps := nonBlankStrings(q.Apps)
+	apps := savedsearch.NonBlank(q.Apps)
 	if len(apps) == 0 {
 		// Authorize before rejecting an empty selection so the reflection
 		// authz sweep (which invokes every verb with zero-valued args) observes

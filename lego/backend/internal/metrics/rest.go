@@ -23,6 +23,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -109,22 +110,20 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/metrics/bandwidth-sources", s.bandwidthSources)
 }
 
-// requestedResources is Render's `resource` list plus its `service` alias.
-// Empty values are dropped: a present-but-empty `resource=` names no resource,
-// so the callers' count checks must answer it like a missing parameter (the
-// "resource is required" 400) instead of letting an empty id flow into lookup
-// and surface as a 500 (w4/370).
-func requestedResources(v url.Values) []string {
-	return nonBlankStrings(append(append([]string{}, v["resource"]...), v["service"]...))
-}
-
+// metricScopeFromQuery is Render's resource/project/environment/region scope,
+// with `service` an alias of `resource`, each value trimmed
+// (ScopeRequest.Trimmed, w37/m923). A blank resource is dropped: a
+// present-but-empty `resource=` names no resource, so the callers' count
+// checks must answer it like a missing parameter (the "resource is required"
+// 400) instead of letting an empty id flow into lookup and surface as a 500
+// (w4/370).
 func metricScopeFromQuery(v url.Values) savedsearch.ScopeRequest {
 	return savedsearch.ScopeRequest{
 		Project:     v.Get("project"),
 		Environment: v.Get("environment"),
 		Region:      v.Get("region"),
-		Resources:   requestedResources(v),
-	}
+		Resources:   slices.Concat(v["resource"], v["service"]),
+	}.Trimmed()
 }
 
 // datastoreKindFor infers a datastore metric's kind from the resource id's
@@ -431,7 +430,7 @@ func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric str
 		core.WriteJSON(w, http.StatusOK, toRenderMetrics(nil))
 		return
 	}
-	if err := s.checkNamedRegions(r.Context(), resolved, q.Start, q.End); err != nil {
+	if resolved.IDs, err = s.namedResources(r.Context(), resolved, q.Start, q.End); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -515,7 +514,7 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 		core.WriteJSON(w, http.StatusOK, toRenderMetrics(nil))
 		return
 	}
-	if err := s.checkNamedDatastoreRegions(r.Context(), resolved, base.Kind, base.Start, base.End, metricFor); err != nil {
+	if resolved.IDs, err = s.namedDatastoreResources(r.Context(), resolved, base.Kind, base.Start, base.End, metricFor); err != nil {
 		core.WriteErr(w, err)
 		return
 	}

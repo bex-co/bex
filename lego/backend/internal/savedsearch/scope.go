@@ -38,7 +38,7 @@ const TooManyResourcesCode = "too_many_resources"
 // MultipleRegionsCode is Render's structured 400 error code when a project or
 // environment query names no `region` and its resources are in more than one
 // (pinned OpenAPI, list-logs and 400MetricsBadRequest: "provide `region` to
-// query one"), or the resources a query names are (CheckRegions).
+// query one"), or the resources a query names are (ResolveNamed).
 const MultipleRegionsCode = "multiple_regions"
 
 // ScopeLister resolves the resources of a project or an environment to a caller
@@ -59,6 +59,30 @@ type ScopeRequest struct {
 	// RESOURCE_TYPE filter and filterDocument, as Render's project Service
 	// Metrics page sends them (w2/m852). It needs a project or environment.
 	Narrow func(Resource) bool
+}
+
+// Trimmed is r as a read takes it (w37/m923): each value without the spaces
+// around it, and no resource that is only spaces, so a padded id names its
+// resource and a blank project, environment or region is absent, as the MCP
+// tools' own checks for a call that names nothing already read them (w9/m801).
+func (r ScopeRequest) Trimmed() ScopeRequest {
+	r.Project = strings.TrimSpace(r.Project)
+	r.Environment = strings.TrimSpace(r.Environment)
+	r.Region = strings.TrimSpace(r.Region)
+	r.Resources = NonBlank(r.Resources)
+	return r
+}
+
+// NonBlank is values without the spaces around each and without the blank
+// ones, in order.
+func NonBlank(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // ScopePolicy parametrizes ResolveScope for logs vs metrics vs bandwidth-sources.
@@ -100,7 +124,7 @@ type ResolvedScope struct {
 //   - When neither `project` nor `environment` is set, at least one `resource`
 //     is required; raw length is checked against MaxResources before deduping.
 //     The named resources are returned unread: their regions are checked by
-//     the read, once it has authorized the caller on each (CheckRegions).
+//     the read, once it has authorized the caller on each (ResolveNamed).
 //   - When `project` or `environment` is set, explicit `resource` IDs narrow
 //     the scope and every named resource must belong to that scope (else 400).
 //     When `resource` is omitted, policy.Keep filters out resource kinds the
@@ -243,66 +267,72 @@ func OneRegion(resources []Resource, region string) ([]Resource, error) {
 	return resources, checkOneRegion(resources)
 }
 
-// maxConcurrentRegionReads bounds how many resources CheckRegions authorizes
+// maxConcurrentRegionReads bounds how many resources ResolveNamed authorizes
 // at once, as a logs page reads them.
 const maxConcurrentRegionReads = 8
 
-// CheckRegions is Render's 400 `multiple_regions` for a read of resources
-// named with `resource` and no `project` or `environment` that are in more
-// than one region (w8/428): Render's logs read "all resources must be in the
-// same region", and its metrics answer `multiple_regions` when "the queried
-// resources span more than one region". regionOf authorizes the caller on one
-// resource as its read would and answers the region it reads back. A refusal
-// is the answer, the first in ids' order as a read's is, so the 400 never
-// names the region of a resource the caller may not read. Fewer than two ids
-// read nothing.
-func CheckRegions(ctx context.Context, ids []string, regionOf func(context.Context, string) (string, error)) error {
-	return CheckResourceRegions(ctx, ids, func(ctx context.Context, id string) (string, bool, error) {
-		r, err := regionOf(ctx, id)
-		return r, true, err
-	})
+// Named is one resource a read names, as the read's own authorization of it
+// answers: the id it resolves to, whichever form the caller named it by (a
+// service's srv- id or its name), and the region it reads back. Regional is
+// false for a regionless resource (a global static site, an image-backed
+// Build Source), which never adds a region (w9/m800).
+type Named struct {
+	ID       string
+	Region   string
+	Regional bool
 }
 
-// CheckResourceRegions is CheckRegions for callers whose named resources may
-// include regionless ones (global static sites, image-backed Build Sources).
-// regionOf authorizes each resource and returns regional=false for regionless
-// resources so they never contribute a synthetic default region to
-// multiple_regions, while preserving empty-string unstamped regional semantics
-// in CheckRegions and SameRegion (w9/m800).
-func CheckResourceRegions(ctx context.Context, ids []string, regionOf func(context.Context, string) (region string, regional bool, err error)) error {
-	if len(ids) < 2 {
-		return nil
-	}
-	type result struct {
-		region   string
-		regional bool
-		err      error
-	}
-	results := make([]result, len(ids))
+// NamedApp is what a service a read names resolves to: its own id, and its
+// region unless it has none.
+func NamedApp(app *appv1alpha1.App) Named {
+	return Named{ID: core.AppPublicID(app), Region: resourcemeta.ResourceRegion(app), Regional: !core.IsRegionlessApp(app)}
+}
+
+// ResolveNamed is the resources a read names with `resource` and no `project`
+// or `environment`, as the read is to read them. resolve authorizes the caller
+// on one as its read would and answers what it resolves to.
+//
+// Each resource is answered once, by its id, in the order first named
+// (w37/m923): a service named by its id and by its name is one resource, so
+// its lines and series are read once and a `limit` holds.
+//
+// They must be in one region, or the answer is Render's 400
+// `multiple_regions` (w8/428): Render's logs read "all resources must be in
+// the same region", and its metrics answer `multiple_regions` when "the
+// queried resources span more than one region". A refusal is the answer, the
+// first in names' order as a read's is, so the 400 never names the region of
+// a resource the caller may not read.
+func ResolveNamed(ctx context.Context, names []string, resolve func(context.Context, string) (Named, error)) ([]string, error) {
+	resolved := make([]Named, len(names))
+	errs := make([]error, len(names))
 	var g errgroup.Group
 	g.SetLimit(maxConcurrentRegionReads)
-	for i, id := range ids {
+	for i, name := range names {
 		g.Go(func() error {
-			r, ok, err := regionOf(ctx, id)
-			results[i] = result{region: r, regional: ok, err: err}
+			resolved[i], errs[i] = resolve(ctx, name)
 			return nil
 		})
 	}
 	_ = g.Wait() // each resource keeps its own error
-	regions := make([]string, 0, len(ids))
-	for _, res := range results {
-		if res.err != nil {
-			return res.err
+	ids := make([]string, 0, len(names))
+	regions := make([]string, 0, len(names))
+	for i, r := range resolved {
+		if errs[i] != nil {
+			return nil, errs[i]
 		}
-		if res.regional {
-			regions = append(regions, res.region)
+		ids = append(ids, r.ID)
+		if r.Regional {
+			regions = append(regions, r.Region)
 		}
 	}
-	return SameRegion(regions)
+	if err := SameRegion(regions); err != nil {
+		return nil, err
+	}
+	return Distinct(ids), nil
 }
 
-// SameRegion is CheckRegions over the regions of named resources a read has
-// already authorized.
+// SameRegion is ResolveNamed's region check over the regions of named
+// resources a read has already authorized.
 func SameRegion(regions []string) error {
 	return oneRegion(regions, "name resources in one region")
 }

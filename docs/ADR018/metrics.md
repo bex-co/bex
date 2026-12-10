@@ -26,6 +26,16 @@ This is the Metrics part of the [Render parity matrix](../ADR018-render-parity.m
 
 Still parked: the window, plan and percentile checks of MCP `get_metrics` on an empty scope, and GraphQL `metrics`' percentile check on one, are [w34-routine/033](../../.pm/w34-routine/blocked/033.md)'s finished fix, which waits in w34-routine.
 
+### A resource named twice
+
+**Core and extended metrics (w37/m923, 2026-12-10).** Render's metrics endpoints take resource ids, and several `resource` values "are ORed together" (pinned `lego/backend/internal/api/openapi/render-public-api-1.json`), so a resource named twice is one resource. bex also takes a service's name, a bex extension. Until this milestone, a read that named a service by its srv- id and by its name read the service once per form. Every series came back twice, and `GET /v1/metrics/bandwidth-sources` answered eight series instead of four, the second set labelled with the name ([w34-routine/414](../../.pm/w34-routine/done/414.md)). Now a read that names resources with no `project` or `environment` resolves each one to its id while it authorizes it (`savedsearch.ResolveNamed`), and reads each id once. A service named both ways reads as it does when named by its id alone, which is Render's answer:
+
+- REST `/v1/metrics/*`, the datastore-shaped `disk-usage` with `kind=service` included, `/v1/metrics/bandwidth-sources`, GraphQL `metrics` and MCP `get_metrics` answer one set of series per service, each labelled with its srv- id.
+- A service named only by its name is labelled with its id on bandwidth-sources, as Render's own example labels `srv-abc123`, and MCP `get_metrics` names it by its id in `resourceId`.
+- The filter reads (`/v1/metrics/filters/*`, GraphQL `metricsFilters` and `metricsPathFilterSuggestions`) already read each service once.
+
+Every surface reads a scope value trimmed ([w34-routine/541](../../.pm/w34-routine/done/541.md)): REST, MCP `get_metrics` and GraphQL's filters. A padded id names its resource, a blank entry is dropped, and a blank `project`, `environment` or `region` is absent. Before, MCP answered `NOT_FOUND`, `project not found` or `region requires project or environment`. Render mints ids without spaces, so this changes no answer to a Render-shaped call. It makes the read agree with bex's own check for a call that names nothing (w9/m801). Tests: `lego/backend/internal/metrics/named_twice_test.go`, and `TestResolveNamed` and `TestScopeRequestTrimmed` in `lego/backend/internal/savedsearch/scope_test.go`.
+
 ### Outbound bandwidth units and resolution
 
 The [Render service metrics guide](https://render.com/docs/service-metrics#outbound-bandwidth) specifies hourly outbound bandwidth points for services and datastores. The public dashboard bundle read on 2026-12-09 (`index-DPzq91A4.js`) uses 1,048,576 bytes per `MB`. The bandwidth chart formats its GraphQL sample values in that unit, matching its month-to-date figures.

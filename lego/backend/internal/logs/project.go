@@ -307,8 +307,11 @@ func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequ
 		return savedsearch.ResolvedScope{}, err
 	}
 	if !resolved.Scoped {
+		if resolved.IDs, err = s.resolveNamedResources(ctx, resolved.IDs, *q); err != nil {
+			return savedsearch.ResolvedScope{}, err
+		}
 		q.mixedResources = hasMixedLogResources(resolved.IDs)
-		return resolved, s.checkNamedRegions(ctx, resolved.IDs, *q)
+		return resolved, nil
 	}
 	q.projectScope = len(req.Resources) == 0
 	q.mixedResources = hasMixedLogResources(resolved.IDs)
@@ -330,27 +333,31 @@ func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequ
 	return resolved, nil
 }
 
-// checkNamedRegions is Render's `multiple_regions` for resources named with
-// no project, which Render's logs read only "in the same region" (w8/428):
-// each is authorized as its read authorizes it before its region is read
-// (savedsearch.CheckRegions). A sandbox group's read is not checked, nor a
-// `sandbox` filter, which checkSandboxResources refuses on any other.
-func (s *Service) checkNamedRegions(ctx context.Context, resources []string, q LogQuery) error {
-	if len(q.Sandbox) > 0 || slices.ContainsFunc(resources, isSandboxGroupResource) {
-		return nil
+// resolveNamedResources is the resources a read names with no project, each
+// once by its id (savedsearch.ResolveNamed): a service named by its srv- id
+// and by its name is read once, its tail takes one slot, and a `limit` holds
+// (w37/m923). Each is authorized as its read authorizes it before its region
+// is read, for Render's `multiple_regions`, since its logs read only "in the
+// same region" (w8/428). One resource is read as named: its lines carry its
+// id either way. A sandbox group's read is not resolved, nor a `sandbox`
+// filter, which checkSandboxResources refuses on any other: a group is named
+// only by its sbg- id.
+func (s *Service) resolveNamedResources(ctx context.Context, resources []string, q LogQuery) ([]string, error) {
+	if len(resources) < 2 || len(q.Sandbox) > 0 || slices.ContainsFunc(resources, isSandboxGroupResource) {
+		return resources, nil
 	}
 	if core.CurrentVerb(ctx) == "" {
 		ctx = core.WithAuditVerb(ctx, AuditVerbQueryLogs)
 	}
-	return savedsearch.CheckResourceRegions(ctx, resources, func(ctx context.Context, id string) (string, bool, error) {
+	return savedsearch.ResolveNamed(ctx, resources, func(ctx context.Context, id string) (savedsearch.Named, error) {
 		owner, err := s.authorizeLogOwner(ctx, id)
 		if err != nil {
-			return "", false, err
+			return savedsearch.Named{}, err
 		}
-		if app, ok := owner.(*appv1alpha1.App); ok && core.IsRegionlessApp(app) {
-			return "", false, nil
+		if app, ok := owner.(*appv1alpha1.App); ok {
+			return savedsearch.NamedApp(app), nil
 		}
-		return resourcemeta.ResourceRegion(owner), true, nil
+		return savedsearch.Named{ID: id, Region: resourcemeta.ResourceRegion(owner), Regional: true}, nil
 	})
 }
 

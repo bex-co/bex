@@ -190,7 +190,7 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
-	if err := s.checkNamedRegions(r.Context(), resolved, q.Start, q.End); err != nil {
+	if resolved.IDs, err = s.namedResources(r.Context(), resolved, q.Start, q.End); err != nil {
 		core.WriteErr(w, err)
 		return
 	}

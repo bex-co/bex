@@ -1002,7 +1002,7 @@ func parseLogParams(r *http.Request) (savedsearch.ScopeRequest, LogQuery, error)
 		Environment: v.Get("environment"),
 		Region:      v.Get("region"),
 		Resources:   v["resource"],
-	}
+	}.Trimmed()
 	q, err := parseLogQuery(v)
 	if err != nil {
 		return savedsearch.ScopeRequest{}, LogQuery{}, err

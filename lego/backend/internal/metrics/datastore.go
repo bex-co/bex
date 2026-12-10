@@ -29,6 +29,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -446,48 +447,46 @@ const AuditVerbDatastoreMetrics = "metrics.DatastoreMetrics"
 // authorization before filter validation like metricsInWindow judges the App
 // before judging its filters.
 func (s *Service) authorizeDatastoreResource(ctx context.Context, kind, resource string) error {
-	_, _, err := s.authorizeDatastoreResourceRegion(ctx, kind, resource)
+	_, err := s.authorizeDatastoreResourceRegion(ctx, kind, resource)
 	return err
 }
 
 // authorizeDatastoreResourceRegion mirrors DatastoreMetrics' authorization
 // switch (including the service branch answering against the App with no
-// deleting check, and the unknown-kind bare-authorize fallback) and returns
-// the resource's Render region plus regional=false for regionless apps
-// (global static sites, image-backed Build Sources). It names
+// deleting check, and the unknown-kind bare-authorize fallback) and answers
+// what resource resolves to: its id (a service's own, whichever form of its
+// name resource is), and its Render region, regional=false for regionless
+// apps (global static sites, image-backed Build Sources). It names
 // AuditVerbDatastoreMetrics through the ...As entry points so the recorded
 // verb matches DatastoreMetrics.
-func (s *Service) authorizeDatastoreResourceRegion(ctx context.Context, kind, resource string) (string, bool, error) {
+func (s *Service) authorizeDatastoreResourceRegion(ctx context.Context, kind, resource string) (savedsearch.Named, error) {
 	switch kind {
 	case DatastoreDatabase:
 		db, err := s.AuthorizeDatabaseAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, postgresName(resource))
 		if err != nil {
-			return "", false, err
+			return savedsearch.Named{}, err
 		}
 		if _, err := postgresTargetOf(db, resource); err != nil {
-			return "", false, err
+			return savedsearch.Named{}, err
 		}
-		return resourcemeta.ResourceRegion(db), true, nil
+		return savedsearch.Named{ID: resource, Region: resourcemeta.ResourceRegion(db), Regional: true}, nil
 	case DatastoreKeyValue:
 		kv, err := s.AuthorizeKeyValueAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
 		if err != nil {
-			return "", false, err
+			return savedsearch.Named{}, err
 		}
 		if err := core.NotFoundIfDeleting(kv); err != nil {
-			return "", false, err
+			return savedsearch.Named{}, err
 		}
-		return resourcemeta.ResourceRegion(kv), true, nil
+		return savedsearch.Named{ID: resource, Region: resourcemeta.ResourceRegion(kv), Regional: true}, nil
 	case DatastoreService:
 		app, err := s.AuthorizeAppAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, resource)
 		if err != nil {
-			return "", false, err
+			return savedsearch.Named{}, err
 		}
-		if core.IsRegionlessApp(app) {
-			return "", false, nil
-		}
-		return resourcemeta.ResourceRegion(app), true, nil
+		return savedsearch.NamedApp(app), nil
 	default:
-		return "", false, s.AuthorizeAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity)
+		return savedsearch.Named{}, s.AuthorizeAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity)
 	}
 }
 

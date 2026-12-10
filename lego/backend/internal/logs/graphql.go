@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/graphql-go/graphql"
 
@@ -335,6 +336,8 @@ func logScopeFromGQL(p graphql.ResolveParams, resource string) (savedsearch.Scop
 	project, _ := p.Args["project"].(string)
 	env, _ := p.Args["environment"].(string)
 	region, _ := p.Args["region"].(string)
+	// Read trimmed, as REST and MCP read them (ScopeRequest.Trimmed, w37/m923).
+	project, env, region = strings.TrimSpace(project), strings.TrimSpace(env), strings.TrimSpace(region)
 	hasDoc := p.Args["filterDocument"] != nil
 	if hasDoc && project == "" {
 		return savedsearch.ScopeRequest{}, false, fmt.Errorf("%w: filterDocument applies to a project read", core.ErrBadRequest)
@@ -378,7 +381,7 @@ func logListResult(page logPage) map[string]any {
 // the same contract the REST adapter enforces.
 func logQueryFromArgs(args map[string]any) (LogQuery, error) {
 	resource, _ := args["resource"].(string)
-	q := LogQuery{App: resource}
+	q := LogQuery{App: strings.TrimSpace(resource)} // trimmed, as REST and MCP read it (w37/m923)
 	if t, ok := args["type"].(string); ok {
 		types, err := NormalizeTypes([]string{t})
 		if err != nil {

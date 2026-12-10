@@ -17,6 +17,7 @@ limitations under the License.
 package savedsearch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -308,46 +309,61 @@ func TestOneRegion(t *testing.T) {
 	}
 }
 
-// TestCheckRegions (w8/428): resources named with no project are read in one
-// region. Each is authorized before its region counts: the first refusal in
-// the list's order is the answer, never a 400 naming a region.
-func TestCheckRegions(t *testing.T) {
+// TestResolveNamed (w8/428, w37/m923): resources named with no project are
+// read in one region, each once by the id it resolves to. Each is authorized
+// before its region counts: the first refusal in the list's order is the
+// answer, never a 400 naming a region.
+func TestResolveNamed(t *testing.T) {
 	regions := map[string]string{"srv-unstamped": "", "srv-ore": "oregon", "srv-fra": "frankfurt", "dpg-fra": "frankfurt"}
+	// A service's name resolves to its id, as AuthorizeApp resolves it.
+	aliases := map[string]string{"web-fra": "srv-fra", "web-ore": "srv-ore"}
 	refused := map[string]error{"srv-hidden": core.NotFound("service"), "srv-forbidden": core.ErrForbidden}
 	var mu sync.Mutex
 	var read []string
-	regionOf := func(_ context.Context, id string) (string, error) {
+	resolve := func(_ context.Context, name string) (Named, error) {
 		mu.Lock()
-		read = append(read, id)
+		read = append(read, name)
 		mu.Unlock()
-		if err := refused[id]; err != nil {
-			return "", err
+		if err := refused[name]; err != nil {
+			return Named{}, err
 		}
-		return regions[id], nil
+		id := cmp.Or(aliases[name], name)
+		return Named{ID: id, Region: regions[id], Regional: true}, nil
 	}
-	check := func(ids ...string) error {
+	resolveNamed := func(names ...string) ([]string, error) {
 		read = nil
-		return CheckRegions(context.Background(), ids, regionOf)
+		return ResolveNamed(context.Background(), names, resolve)
 	}
 
-	for _, ids := range [][]string{
-		{"srv-unstamped", "srv-ore"},
-		{"srv-fra", "dpg-fra", "srv-fra"},
+	for _, tc := range []struct {
+		names, want []string
+	}{
+		{[]string{"srv-unstamped", "srv-ore"}, []string{"srv-unstamped", "srv-ore"}},
+		{[]string{"srv-fra", "dpg-fra", "srv-fra"}, []string{"srv-fra", "dpg-fra"}},
+		// A service named by its id and its name is one resource, in the
+		// place it was first named, under its id.
+		{[]string{"srv-fra", "web-fra"}, []string{"srv-fra"}},
+		{[]string{"web-fra", "dpg-fra", "srv-fra"}, []string{"srv-fra", "dpg-fra"}},
+		{[]string{"web-ore"}, []string{"srv-ore"}},
 	} {
-		if err := check(ids...); err != nil {
-			t.Errorf("%v in one region = %v", ids, err)
+		got, err := resolveNamed(tc.names...)
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("ResolveNamed(%v) = %v, %v; want %v", tc.names, got, err, tc.want)
+		}
+		if len(read) != len(tc.names) {
+			t.Errorf("ResolveNamed(%v) authorized %v, want every name", tc.names, read)
 		}
 	}
-	// One resource reads nothing: its read authorizes it.
-	if err := check("srv-hidden"); err != nil || len(read) != 0 {
-		t.Errorf("one resource = %v after reading %v, want no read", err, read)
-	}
 
-	err := check("srv-unstamped", "dpg-fra")
+	_, err := resolveNamed("srv-unstamped", "dpg-fra")
 	var coded *core.CodedError
 	if !errors.As(err, &coded) || coded.Code != MultipleRegionsCode || !errors.Is(err, core.ErrBadRequest) ||
 		!slices.Equal(coded.Params["regions"].([]string), []string{"frankfurt", "oregon"}) {
 		t.Errorf("an unstamped and a frankfurt resource = %v, want 400 %s naming frankfurt and oregon", err, MultipleRegionsCode)
+	}
+	// The name of an oregon service beside a frankfurt one is in two regions.
+	if _, err := resolveNamed("srv-fra", "web-ore"); !errors.As(err, &coded) || coded.Code != MultipleRegionsCode {
+		t.Errorf("a frankfurt id and an oregon name = %v, want %s", err, MultipleRegionsCode)
 	}
 
 	for _, tc := range []struct {
@@ -357,8 +373,9 @@ func TestCheckRegions(t *testing.T) {
 		{[]string{"srv-fra", "srv-hidden", "srv-ore"}, core.ErrNotFound},
 		{[]string{"srv-ore", "srv-forbidden", "srv-hidden"}, core.ErrForbidden},
 		{[]string{"srv-hidden", "srv-forbidden"}, core.ErrNotFound},
+		{[]string{"srv-fra", "web-fra", "srv-forbidden"}, core.ErrForbidden},
 	} {
-		if err := check(tc.ids...); !errors.Is(err, tc.want) {
+		if _, err := resolveNamed(tc.ids...); !errors.Is(err, tc.want) {
 			t.Errorf("%v = %v, want the first refusal %v", tc.ids, err, tc.want)
 		}
 	}
@@ -371,10 +388,23 @@ func TestCheckRegions(t *testing.T) {
 	}
 }
 
+// TestScopeRequestTrimmed (w37/m923, w34-routine/541): a padded value names
+// what it pads, and a blank one is absent.
+func TestScopeRequestTrimmed(t *testing.T) {
+	got := ScopeRequest{Project: " prj-1 ", Environment: "   ", Region: "\toregon\n", Resources: []string{" srv-x ", "  ", "", "dpg-y"}}.Trimmed()
+	want := ScopeRequest{Project: "prj-1", Region: "oregon", Resources: []string{"srv-x", "dpg-y"}}
+	if got.Project != want.Project || got.Environment != want.Environment || got.Region != want.Region || !slices.Equal(got.Resources, want.Resources) {
+		t.Errorf("Trimmed() = %+v, want %+v", got, want)
+	}
+	if got := (ScopeRequest{Resources: []string{" "}}).Trimmed(); len(got.Resources) != 0 {
+		t.Errorf("Trimmed() of a blank resource = %q, want none", got.Resources)
+	}
+}
+
 // TestRegionlessStaticSiteScopeAndRegions pins w9/m800/t003 (w31/494, w31/501):
 // unstamped global static sites never trigger multiple_regions or synthesize an
 // oregon region in Regions(), stay in scope when narrowing a project by region,
-// and CheckResourceRegions ignores regional=false entries while preserving
+// and ResolveNamed ignores regional=false entries while preserving
 // authorization error ordering and genuine multi-region refusals.
 func TestRegionlessStaticSiteScopeAndRegions(t *testing.T) {
 	lister := stubScopeLister{
@@ -421,30 +451,30 @@ func TestRegionlessStaticSiteScopeAndRegions(t *testing.T) {
 		t.Errorf("ResolveScope(static_site + oregon + frankfurt) = %v, want %s(frankfurt, oregon)", err, MultipleRegionsCode)
 	}
 
-	// CheckResourceRegions: regionless + frankfurt succeeds; regionless + oregon + frankfurt fails; authz error wins.
-	lookup := func(_ context.Context, id string) (string, bool, error) {
+	// ResolveNamed: regionless + frankfurt succeeds; regionless + oregon + frankfurt fails; authz error wins.
+	lookup := func(_ context.Context, id string) (Named, error) {
 		switch id {
 		case "srv-site", "bds-img":
-			return "", false, nil
+			return Named{ID: id}, nil
 		case "srv-fra":
-			return "frankfurt", true, nil
+			return Named{ID: id, Region: "frankfurt", Regional: true}, nil
 		case "srv-ore":
-			return "oregon", true, nil
+			return Named{ID: id, Region: "oregon", Regional: true}, nil
 		default:
-			return "", false, core.ErrForbidden
+			return Named{}, core.ErrForbidden
 		}
 	}
-	if err := CheckResourceRegions(context.Background(), []string{"srv-site", "srv-fra"}, lookup); err != nil {
-		t.Errorf("CheckResourceRegions(site, fra) = %v, want nil", err)
+	if _, err := ResolveNamed(context.Background(), []string{"srv-site", "srv-fra"}, lookup); err != nil {
+		t.Errorf("ResolveNamed(site, fra) = %v, want nil", err)
 	}
-	if err := CheckResourceRegions(context.Background(), []string{"bds-img", "srv-fra"}, lookup); err != nil {
-		t.Errorf("CheckResourceRegions(bds-img, fra) = %v, want nil", err)
+	if _, err := ResolveNamed(context.Background(), []string{"bds-img", "srv-fra"}, lookup); err != nil {
+		t.Errorf("ResolveNamed(bds-img, fra) = %v, want nil", err)
 	}
-	if err := CheckResourceRegions(context.Background(), []string{"srv-site", "srv-ore", "srv-fra"}, lookup); !errors.As(err, &coded) || coded.Code != MultipleRegionsCode {
-		t.Errorf("CheckResourceRegions(site, ore, fra) = %v, want %s", err, MultipleRegionsCode)
+	if _, err := ResolveNamed(context.Background(), []string{"srv-site", "srv-ore", "srv-fra"}, lookup); !errors.As(err, &coded) || coded.Code != MultipleRegionsCode {
+		t.Errorf("ResolveNamed(site, ore, fra) = %v, want %s", err, MultipleRegionsCode)
 	}
-	if err := CheckResourceRegions(context.Background(), []string{"srv-site", "srv-forbidden"}, lookup); !errors.Is(err, core.ErrForbidden) {
-		t.Errorf("CheckResourceRegions(site, forbidden) = %v, want ErrForbidden", err)
+	if _, err := ResolveNamed(context.Background(), []string{"srv-site", "srv-forbidden"}, lookup); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("ResolveNamed(site, forbidden) = %v, want ErrForbidden", err)
 	}
 }
 

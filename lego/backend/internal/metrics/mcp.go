@@ -295,13 +295,20 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.NonNullProps("resolution", "httpLatencyQuantile"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getMetricsArgs) (*mcp.CallToolResult, any, error) {
-		var explicit []string
-		if id := strings.TrimSpace(in.ResourceID); id != "" {
-			explicit = []string{id}
-		} else {
-			explicit = nonBlankStrings(in.Resource)
+		// Each value is read trimmed, and a blank one is absent (w9/m801,
+		// w37/m923): the checks below and the read take the same scope.
+		scopeReq := savedsearch.ScopeRequest{
+			Project:     in.Project,
+			Environment: in.Environment,
+			Region:      in.Region,
+			Resources:   in.Resource,
 		}
-		byScope := strings.TrimSpace(in.Project) != "" || strings.TrimSpace(in.Environment) != "" || strings.TrimSpace(in.Region) != ""
+		if strings.TrimSpace(in.ResourceID) != "" {
+			scopeReq.Resources = []string{in.ResourceID}
+		}
+		scopeReq = scopeReq.Trimmed()
+		explicit := scopeReq.Resources
+		byScope := scopeReq.Project != "" || scopeReq.Environment != "" || scopeReq.Region != ""
 		if len(explicit) == 0 && !byScope {
 			return nil, nil, errNoResourceID
 		}
@@ -312,12 +319,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if byScope && len(explicit) == 0 {
 			keep = unionMetricResourcePredicate(in.MetricTypes)
 		}
-		resolved, err := s.resolveMetricScope(ctx, savedsearch.ScopeRequest{
-			Project:     in.Project,
-			Environment: in.Environment,
-			Region:      in.Region,
-			Resources:   explicit,
-		}, maxMetricResources, keep)
+		resolved, err := s.resolveMetricScope(ctx, scopeReq, maxMetricResources, keep)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -393,7 +395,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err := checkFanOut(max(len(explicit), len(resources)), len(in.MetricTypes), quantileFan); err != nil {
 			return nil, nil, err
 		}
-		if err := s.checkNamedRegions(ctx, resolved, q.Start, q.End); err != nil {
+		if resources, err = s.namedResources(ctx, resolved, q.Start, q.End); err != nil {
 			return nil, nil, err
 		}
 		skipUnreadable := scoped && len(explicit) == 0
