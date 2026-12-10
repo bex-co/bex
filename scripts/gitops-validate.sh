@@ -3384,6 +3384,11 @@ for required_probe in \
   'digest-pinned execd or unexpectedly gained an egress sidecar' \
   'bex-api label spoof on the default ServiceAccount' \
   'bex-api namespace + ServiceAccount + workload identity' \
+  'sandbox-ports edge identity to a sandbox'"'"'s user port' \
+  'sandbox-ports edge identity to execd' \
+  'sandbox-ports label spoof on the default ServiceAccount to a sandbox'"'"'s user port' \
+  'a same-workspace App to a sandbox'"'"'s user port' \
+  'Traefik'"'"'s namespace and ServiceAccount to a sandbox'"'"'s user port' \
   'lifecycle-server DNS exfiltration' \
   'controller DNS exfiltration' \
   'NamespaceReconciler admission boundary' \

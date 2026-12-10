@@ -30,7 +30,8 @@ set -euo pipefail
 # Where the sandbox-ports edge is deployed (w22/m937), the matrix proves its
 # identity reaches a sandbox's user port and bex-api's :8095 resolve verb and
 # nothing else of the platform or execd, and that no other identity, a label
-# spoof included, reaches either.
+# spoof included, reaches either. A same-workspace App and Traefik's identity,
+# the internet's only way in, reach no sandbox port without the edge.
 #
 # Render's sandbox groups (w22/m311) are probed over REST with the same principals:
 # the first group made in workspace A is its default and a duplicate name is
@@ -102,6 +103,7 @@ execd_allowed_pod="${run_id}-execd-allowed"
 controller_probe_pod="${run_id}-controller"
 ports_spoof_pod="${run_id}-ports-spoof"
 ports_allowed_pod="${run_id}-ports-allowed"
+ports_traefik_pod="${run_id}-ports-traefik"
 peer_service="${run_id}-peer"
 session_label="${run_id}-agent-session"
 session_pod="${run_id}-session"
@@ -181,6 +183,7 @@ cleanup() {
   kubectl -n opensandbox-system delete pod "$controller_probe_pod" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl -n bex-system delete pod "$ports_spoof_pod" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl -n bex-system delete pod "$ports_allowed_pod" --ignore-not-found --wait=false >/dev/null 2>&1
+  kubectl -n traefik delete pod "$ports_traefik_pod" --ignore-not-found --wait=false >/dev/null 2>&1
   kubectl -n "$namespace_a" delete service "$peer_service" --ignore-not-found >/dev/null 2>&1
   kubectl -n "$namespace_a" delete ciliumnetworkpolicy -l "bex.co/agent-session=$session_label" --ignore-not-found >/dev/null 2>&1
   kubectl -n "$namespace_a" delete ciliumnetworkpolicy -l "$hold_selector" --ignore-not-found >/dev/null 2>&1
@@ -1240,7 +1243,13 @@ if kubectl -n bex-system get deployment bex-sandbox-ports >/dev/null 2>&1; then
     --labels "app.kubernetes.io/name=bex-sandbox-ports" --overrides="$(ports_overrides "" "$ports_spoof_pod")" >/dev/null
   kubectl -n bex-system run "$ports_allowed_pod" --image "$python_image" --restart Never \
     --labels "app.kubernetes.io/name=bex-sandbox-ports" --overrides="$(ports_overrides bex-sandbox-ports "$ports_allowed_pod")" >/dev/null
+  # The internet enters the cluster only through Traefik, so Traefik's
+  # namespace and ServiceAccount stand in for a visitor who skips the edge.
+  # The fixture label keeps the pod out of Traefik's Service and its budget.
+  kubectl -n traefik run "$ports_traefik_pod" --image "$python_image" --restart Never \
+    --labels "app.bex.co/m35-fixture=$run_id" --overrides="$(ports_overrides traefik "$ports_traefik_pod")" >/dev/null
   kubectl -n bex-system wait --for=condition=Ready "pod/$ports_spoof_pod" "pod/$ports_allowed_pod" --timeout=180s >/dev/null
+  kubectl -n traefik wait --for=condition=Ready "pod/$ports_traefik_pod" --timeout=180s >/dev/null
   exec_ports() { kubectl -n bex-system exec "$ports_allowed_pod" -- python3 -c "$python_tcp_probe" "$@"; }
   expect_allowed "sandbox-ports edge identity to a sandbox's user port" exec_ports "$pod_b_ip" 18080
   expect_denied "sandbox-ports edge identity to execd" exec_ports "$pod_a_ip" 44772
@@ -1258,6 +1267,10 @@ if kubectl -n bex-system get deployment bex-sandbox-ports >/dev/null 2>&1; then
   expect_denied "bex-api identity to its own resolve verb" \
     kubectl -n bex-system exec "$platform_allowed_pod" -- python3 -c "$python_tcp_probe" "$bex_cp_ip" 8095
   expect_denied "a sandbox to bex-api's resolve verb" exec_a /tmp/m35-netprobe tcp "$bex_cp_ip" 8095
+  expect_denied "a same-workspace App to a sandbox's user port" \
+    kubectl -n "$BEX_WORKSPACE_A" exec "$hosting_pod" -- python3 -c "$python_tcp_probe" "$pod_b_ip" 18080
+  expect_denied "Traefik's namespace and ServiceAccount to a sandbox's user port" \
+    kubectl -n traefik exec "$ports_traefik_pod" -- python3 -c "$python_tcp_probe" "$pod_b_ip" 18080
 else
   echo "SKIP: sandbox-ports edge not deployed here (no bex-system/bex-sandbox-ports Deployment)"
 fi
