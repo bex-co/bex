@@ -71,4 +71,4 @@ On production, as the QA user in `bex-canary`, with a disposable sandbox:
   - **The pack rule.** [w9/150](../../150.md) adds a packgen rule saying bex does not offer exposed ports "until w9/m941 (whose t004 removes the rule)". Filed as [154](../../blocked/154.md).
 - **Checked and left alone:**
   - t001 said to record no audit event, because Render's `auditLog.event` enum has no port event. w22/m939 t002 writes audit rows, which is safe: `renderEvents` in `lego/backend/internal/audit/service.go` is an allowlist, so a port verb is listed only for `includeBexEvents=true`.
-  - [m942](../../m942/README.md) depends on t001 and t005 here. Its own worker triages it.
+  - [m942](../m942/README.md) depends on t001 and t005 here. Its own worker triages it.
