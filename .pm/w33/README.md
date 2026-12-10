@@ -43,7 +43,7 @@
 
 - [ ] **m959** — [A Blueprint follows its Postgres and Key Value through a rename outside the file](blocked/m959/README.md) (9 tasks) ← `/pm-brainstorm one aspect of render parity to w33` (what a Blueprint manages, item 1), 2026-12-10; reproduced on `origin/main` `d3d1bc4c3e`: after a rename outside the file the next sync creates a second, billed database and Key Value — **BLOCKED (pin must carry `a7fe075b98`, then t005 replays the definition of done in `bex-canary` with disposable free datastores)**. t001–t004 and t006–t008 done: each datastore claim records its id, so a renamed Postgres or Key Value stays listed under its live name and the next sync renames it back.
 
-- [ ] **m960** — [Dropping an env var from `render.yaml` stops the Blueprint managing it](m960/README.md) (8 tasks) ← transferred from w34-routine/548, same brainstorm, item 3; reproduced on `origin/main` `d3d1bc4c3e`
+- [ ] **m960** — [Dropping an env var from `render.yaml` stops the Blueprint managing it](blocked/m960/README.md) (8 tasks) ← transferred from w34-routine/548, same brainstorm, item 3; reproduced on `origin/main` `d3d1bc4c3e` — **BLOCKED (pin must carry `9c29d1dc96`, then t004 replays the definition of done in `bex-canary` with a disposable Blueprint and deletes it)**. t001–t003 and t005–t007 done: a file that drops a variable plans an `envVars` update, and its sync rewrites `bex.co/blueprint-env` so every surface lists the variable as an ordinary one, value kept.
 
 ## Inbox
 

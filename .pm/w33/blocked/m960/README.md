@@ -1,6 +1,6 @@
 # w33 · m960 — Dropping an env var from `render.yaml` stops the Blueprint managing it
 
-**Worker:** worker33 **Goal:** a variable removed from a service's `envVars` in the file stays on the service with its value, as on Render, and from the next sync on is an ordinary variable: not Blueprint-managed on any surface, editable and removable. **Status:** todo (t001–t003, t005–t007 done; t004 replays the definition of done on production)
+**Worker:** worker33 **Goal:** a variable removed from a service's `envVars` in the file stays on the service with its value, as on Render, and from the next sync on is an ordinary variable: not Blueprint-managed on any surface, editable and removable. **Status:** blocked (t001–t003, t005–t007 done in `9c29d1dc96`; t004 replays the definition of done on production once its pin carries that commit)
 
 ## Tasks (in order)
 
@@ -30,7 +30,7 @@ A Blueprint-managed service declares `KEEP` and `DROP`; the file then drops `DRO
 
 - **Source:** [QA finding w34-routine/548](source.md), transferred by `/pm-brainstorm one aspect of render parity to w33` (what a Blueprint manages), item 3, 2026-12-10, re-verified on `origin/main` `d3d1bc4c3e` with a throwaway test on the onboarding harness: after the file drops `DROP`, the plan reads `no_changes` and the service still carries `bex.co/blueprint-env: "DROP,KEEP"`, so `secrets.declaredByBlueprint` keeps reporting `DROP` as `managedBy: blueprint`. The finding's `409 ENV_VAR_MANIFEST_MANAGED` lock no longer exists (env-var writes were reworked by w33/m803 and w33/016); the stale ownership record remains.
   - Cause: `PlanBlueprintResource` (`lego/backend/internal/apps/blueprint_state_plan.go`) asks only whether applying the spec changes `App.Spec`, and `mergeBlueprintEnv` deliberately keeps undeclared literals, so a shrinking declared set is never a change.
-- **Goal linkage:** [Render parity first](../../../docs/ADR008-vision.md#render-parity-first). Render ([infrastructure-as-code](https://render.com/docs/infrastructure-as-code), read 2026-12-10): removing a definition from the file leaves "the now-unmanaged resource" in place, and an adopted resource "retains any existing environment variable values that aren't overwritten by the Blueprint". The [ADR018 row](../../../docs/ADR018/deployment-sources-iac.md) "Blueprint / `render.yaml` IaC".
+- **Goal linkage:** [Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). Render ([infrastructure-as-code](https://render.com/docs/infrastructure-as-code), read 2026-12-10): removing a definition from the file leaves "the now-unmanaged resource" in place, and an adopted resource "retains any existing environment variable values that aren't overwritten by the Blueprint". The [ADR018 row](../../../../docs/ADR018/deployment-sources-iac.md) "Blueprint / `render.yaml` IaC".
 - **Expected outcome:** a variable the file no longer mentions behaves like any variable the customer set by hand.
 - **Why now:** today it stays Blueprint-owned for good: every surface keeps reporting it as managed, and the whole-set write's Blueprint rules keep treating it as the file's.
 - **Render parity:** included, because env-var reads and writes on REST, GraphQL, MCP and the dashboard change.
