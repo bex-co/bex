@@ -4,6 +4,8 @@
 
 ## Milestones
 
+- [ ] **m897** — [Count removed-domain traffic in its original hour](m897/README.md) (6 tasks) ← promoted from [w6/258](../w6/done/258.md) 2026-12-09
+
 - [ ] **m896** — [Show Postgres replica apply lag beside replay lag](blocked/m896/README.md) (7 tasks) ← promoted from [w6/260](../w6/done/260.md) 2026-12-09 — **BLOCKED (w6/m871 owner to verify distinct production replay metrics for two read replicas)**. t001–t006 done; t007 checks the new collector and both views on production.
 
 - [x] **m895** — [Match Render’s outbound bandwidth chart](done/m895/README.md) (7 tasks) ← promoted from [w6/256](../w6/done/256.md), [w6/257](../w6/done/257.md) 2026-12-09 — **DONE 2026-12-09**. GraphQL reports MB, and the three chart surfaces share completed UTC-hour points.
