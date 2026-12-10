@@ -12,10 +12,14 @@ Reads RENDER_API_KEY (a bex bearer token), RENDER_WORKSPACE_ID, BEX_API_URL
 (the bare origin; the SDK appends /v1 itself) and, optionally,
 SDK_COMPAT_IMAGE (a public linux/amd64 Alpine image to import, whose WORKDIR
 is SDK_COMPAT_IMAGE_WORKDIR) and SDK_COMPAT_SUSPEND (set to also wait out an
-idle suspension, about six minutes, and resume).
+idle suspension, about six minutes, and resume). The audit-log steps page
+both audit-log lists over the run's window (w22/m903); the organization's
+needs SDK_COMPAT_ORG_ID and SDK_COMPAT_ORG_API_KEY, one of that
+organization's audit-log keys, and is skipped without them.
 """
 
 import asyncio
+import datetime
 import os
 import secrets
 import sys
@@ -44,6 +48,7 @@ from render.sandbox import (
     SnapshotNotFoundError,
     SnapshotNotReadyError,
 )
+from render.public_api.api.audit_logs import list_organization_audit_logs, list_owner_audit_logs
 from render.public_api.api.projects_environments import create_project, delete_project
 from render.public_api.api.sandboxes import (
     create_sandbox_group_credential,
@@ -73,6 +78,8 @@ created = []
 groups = []
 projects = []
 run = secrets.token_hex(3)
+# The audit-log steps read the rows from here on, with a margin for clock skew.
+started = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=1)
 # The imported image has a WORKDIR it holds, so its sandbox shows where a
 # custom image's commands start (w3/m761): caddy's is /srv, on Alpine.
 image_source = os.environ.get("SDK_COMPAT_IMAGE", "docker.io/library/caddy:2-alpine")
@@ -807,6 +814,7 @@ def credentials_round_trip():
     assert deleted_again.status_code == 202, (deleted_again.status_code, deleted_again.content[:200])
     after = list_sandbox_group_credentials.sync_detailed(group_id, client=sandboxes.client)
     assert after.status_code == 200 and after.parsed == [], (after.status_code, after.parsed)
+    state["credentials"] = True
     return "create/list/get/update/versions/restore/delete (202), zero secret leakage"
 
 
@@ -835,6 +843,48 @@ def credentials_client():
     said = raises(CredentialNotFoundError, lambda: creds.from_id(sandbox_group_id=group_id, credential_id=cred_id))
     raises(CredentialNotFoundError, lambda: creds.list_versions(sandbox_group_id=group_id, credential_id=cred_id))
     return f"create/from_id/list/update/list_versions/restore/delete; {said}"
+
+
+# --- audit logs (w22/m903) --------------------------------------------------
+
+credential_events = [
+    "CreateSandboxCredentialEvent",
+    "UpdateSandboxCredentialEvent",
+    "RestoreSandboxCredentialEvent",
+    "DeleteSandboxCredentialEvent",
+]
+
+
+def audit_events(list_call, owner_id, client):
+    """Every event one audit-log list holds since the run started, paged to
+    its end. The SDK parses each row's event as its closed AuditLogEvent enum,
+    so a row outside it raises ValueError here."""
+    events, cursor = [], None
+    for _ in range(50):
+        resp = list_call.sync_detailed(owner_id, client=client, start_time=started, cursor=cursor, limit=100)
+        assert resp.status_code == 200, (resp.status_code, resp.content[:200])
+        events += [item.audit_log.event.value for item in resp.parsed]
+        if len(resp.parsed) < 100:
+            return events
+        cursor = resp.parsed[-1].cursor
+    raise AssertionError("more than 50 pages of audit log since the run started")
+
+
+def audit_owner():
+    events = audit_events(list_owner_audit_logs, owner, sandboxes.client)
+    detail = f"{len(events)} rows, {len(set(events))} events"
+    if state.get("credentials"):
+        missing = [e for e in credential_events if e not in events]
+        assert not missing, (missing, sorted(set(events)))
+        detail += ", the credential round trip's four among them"
+    return detail
+
+
+def audit_organization():
+    org_id, key = os.environ.get("SDK_COMPAT_ORG_ID"), os.environ.get("SDK_COMPAT_ORG_API_KEY")
+    client = Render(token=key, base_url=os.environ["BEX_API_URL"]).sandboxes.client
+    events = audit_events(list_organization_audit_logs, org_id, client)
+    return f"{len(events)} rows, {len(set(events))} events"
 
 
 def delete_group():
@@ -931,6 +981,12 @@ if "id" in state:
     step("copy_to / copy_from after terminate", copy_after_terminate)
     step("suspend after terminate", suspend_after_terminate)
 step("async client core", lambda: asyncio.run(async_core()))
+step("list_owner_audit_logs over the run", audit_owner)
+if os.environ.get("SDK_COMPAT_ORG_ID") and os.environ.get("SDK_COMPAT_ORG_API_KEY"):
+    step("list_organization_audit_logs over the run", audit_organization)
+else:
+    print("SKIP list_organization_audit_logs over the run: set SDK_COMPAT_ORG_ID and SDK_COMPAT_ORG_API_KEY "
+          "(one of the organization's audit-log keys) to read the organization's log", flush=True)
 if os.environ.get("SDK_COMPAT_SUSPEND"):
     step("copy_from and exec resume a suspended sandbox", suspend_resume)
 for leftover in created:

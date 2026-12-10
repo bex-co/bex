@@ -21,6 +21,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -214,6 +215,47 @@ func TestFilterOfIsTheOneTranslator(t *testing.T) {
 	}
 	if f.Direction != core.DirectionForward || f.Cursor != "aud-7" || f.Limit != 42 {
 		t.Errorf("filter = %+v, want direction/cursor/limit carried through", f)
+	}
+}
+
+// TestRESTListsOnlyRendersEventsUnlessAsked is w22/m903: Render's SDKs read
+// auditLog.event as a closed enum and raise on a page holding any other
+// value, so REST asks the store for only the verbs renderEvents maps, inside
+// the query so a page stays full and its cursor exact. includeBexEvents=true
+// reads every row, false is the default spelled out, any other value is a
+// named 400 that reads nothing, and GraphQL, bex's own dialect, reads every
+// row whatever REST does.
+func TestRESTListsOnlyRendersEventsUnlessAsked(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"", renderEventVerbs},
+		{"includeBexEvents=false", renderEventVerbs},
+		{"includeBexEvents=true", nil},
+	} {
+		fs, mux, _ := filterHarness(t)
+		if rec := getAuditREST(t, mux, tc.query); rec.Code != http.StatusOK {
+			t.Fatalf("?%s = %d %s", tc.query, rec.Code, rec.Body.String())
+		}
+		if got := fs.filter().Verbs; (got == nil) != (tc.want == nil) || !slices.Equal(got, tc.want) {
+			t.Errorf("?%s asked the store for verbs %v, want %v", tc.query, got, tc.want)
+		}
+	}
+	for _, bad := range []string{"yes", "1", "TRUE"} {
+		fs, mux, _ := filterHarness(t)
+		rec := getAuditREST(t, mux, "includeBexEvents="+bad)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "includeBexEvents must be true or false") {
+			t.Errorf("includeBexEvents=%s = %d %s, want a 400 naming the parameter", bad, rec.Code, rec.Body.String())
+		}
+		assertStoreNotQueried(t, fs)
+	}
+	fs, _, schema := filterHarness(t)
+	if err := queryAuditGraphQL(t, schema, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := fs.filter().Verbs; got != nil {
+		t.Errorf("GraphQL asked the store for verbs %v, want every row", got)
 	}
 }
 

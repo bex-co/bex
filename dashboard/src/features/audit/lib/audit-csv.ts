@@ -62,7 +62,8 @@ export function ownerAuditLogsPath(ownerId: string): string {
  * `ownerAuditLogsPath`, or an organization's, w7/m464), newest first, from
  * Render's REST list paged by its cursor: both answer `auditLogWithCursor`
  * rows to the same parameters. The session cookie authorizes it, as it does
- * GraphQL.
+ * GraphQL. The lists answer only Render's events unless asked for bex's own
+ * (w22/m903), so the export asks, and its file keeps every row the log holds.
  */
 export async function fetchAuditLogRange(
   path: string,
@@ -78,6 +79,7 @@ export async function fetchAuditLogRange(
       startTime,
       endTime,
       limit: String(EXPORT_PAGE_SIZE),
+      includeBexEvents: "true",
     });
     if (cursor) query.set("cursor", cursor);
     const response = await fetch(`${config.apiBaseUrl}${path}?${query}`, {

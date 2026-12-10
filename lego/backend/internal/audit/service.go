@@ -28,6 +28,8 @@ package audit
 import (
 	"context"
 	"log"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -205,7 +207,8 @@ const (
 // exists — the lifecycle verbs plus the ip-allow-list and service-rename
 // writes; every other verb passes through renderEvent as bex's own
 // "<feature>.<Verb>" event value — a documented extension, never a guessed
-// mapping onto a Render name whose semantics might not match. The SINGLE
+// mapping onto a Render name whose semantics might not match, which REST
+// lists only for includeBexEvents=true (Filter.RenderEventsOnly). The SINGLE
 // source of this vocabulary, consumed by both the REST and GraphQL fragments
 // (the events feed's eventTypes and webhooks' verbEvents are its snake_case
 // siblings for their own surfaces); TestRenderEventVerbsExist guards the
@@ -350,6 +353,13 @@ var renderEvents = map[string]string{
 	"projects.CreateSavedSearch":    "CreateSavedSearchEvent",
 	"projects.DuplicateSavedSearch": "CreateSavedSearchEvent",
 	"projects.DeleteSavedSearch":    "DeleteSavedSearchEvent",
+
+	// A sandbox group credential's create, update, delete and restore
+	// (w22/m903), Render's names since render-sdk v1.14.0 (sdkOnlyEvents).
+	"sandbox.CreateGroupCredential":  "CreateSandboxCredentialEvent",
+	"sandbox.UpdateGroupCredential":  "UpdateSandboxCredentialEvent",
+	"sandbox.DeleteGroupCredential":  "DeleteSandboxCredentialEvent",
+	"sandbox.RestoreGroupCredential": "RestoreSandboxCredentialEvent",
 }
 
 // docsOnlyEvents are Render events render.com/docs/audit-logs (read
@@ -363,6 +373,21 @@ var docsOnlyEvents = map[string]bool{
 	"DeleteCustomDomainEvent":        true,
 	"UpdateEnvironmentIsolatedEvent": true,
 }
+
+// sdkOnlyEvents are Render events the AuditLogEvent enum of Render's own SDK
+// carries (render-oss/sdk python/v1.14.0, 2026-12-08) and the pinned OpenAPI
+// enum does not yet; the re-pin of Render's 2026-12-09 OpenAPI (w2/m910)
+// removes them from here.
+var sdkOnlyEvents = map[string]bool{
+	"CreateSandboxCredentialEvent":  true,
+	"UpdateSandboxCredentialEvent":  true,
+	"DeleteSandboxCredentialEvent":  true,
+	"RestoreSandboxCredentialEvent": true,
+}
+
+// renderEventVerbs are renderEvents' keys: the verbs whose rows read as one of
+// Render's events, the rows a Render-vocabulary list asks the store for.
+var renderEventVerbs = slices.Sorted(maps.Keys(renderEvents))
 
 // legacyVerbOperatorRevokeGrant is the verb the operator's revoke-oauth-grant
 // recorded before w4/m454 gave it RevokeOAuthAccessEvent's own.
@@ -400,6 +425,12 @@ type Filter struct {
 	// core.ErrLimitNotPositive documents between the two limit policies. The
 	// deploys/jobs lists reject for exactly the opposite reason.
 	Limit int
+	// RenderEventsOnly keeps only the rows whose verb renderEvents maps onto
+	// one of Render's events (w22/m903). REST sets it unless the caller asks
+	// for includeBexEvents=true, because Render's SDKs read the event as a
+	// closed enum and refuse a page holding any other name; GraphQL, bex's
+	// own dialect, reads every row.
+	RenderEventsOnly bool
 }
 
 // FilterOf builds a Filter from the params in the string form every adapter
@@ -472,10 +503,14 @@ func (s *Service) list(ctx context.Context, key string, visibleFrom time.Time, f
 	if s.Store == nil {
 		return nil, core.ErrAuditUnavailable
 	}
-	rows, err := s.Store.ListAuditEvents(ctx, key, store.AuditFilter{
+	storeFilter := store.AuditFilter{
 		Since: filter.Since, Until: filter.Until, Cursor: filter.Cursor, Limit: filter.Limit,
 		OldestFirst: oldestFirst,
-	})
+	}
+	if filter.RenderEventsOnly {
+		storeFilter.Verbs = renderEventVerbs
+	}
+	rows, err := s.Store.ListAuditEvents(ctx, key, storeFilter)
 	if err != nil {
 		return nil, err
 	}

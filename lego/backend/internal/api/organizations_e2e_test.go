@@ -354,8 +354,10 @@ func TestOrganizationsE2E(t *testing.T) {
 	e.refused(alice, fmt.Sprintf(`mutation { deleteWorkspace(id: %q, confirmation: %q) }`, acme.ID, workspaces.DeleteConfirmation(acme.Label())), core.CodeOrganizationPrimaryHasWorkspaces)
 
 	// The org log is the Owner's: it lists the org's events, and no
-	// workspace log carries them. REST and GraphQL list the same rows.
-	status, raw := restRaw(t, e.srv, alice, http.MethodGet, "/v1/organizations/"+orgID+"/audit-logs?limit=100")
+	// workspace log carries them. REST asked for bex's own events too and
+	// GraphQL list the same rows; REST's default lists the Render events among
+	// them (w22/m903).
+	status, raw := restRaw(t, e.srv, alice, http.MethodGet, "/v1/organizations/"+orgID+"/audit-logs?limit=100&includeBexEvents=true")
 	if status != http.StatusOK {
 		t.Fatalf("org audit log = %d %s", status, raw)
 	}
@@ -379,12 +381,27 @@ func TestOrganizationsE2E(t *testing.T) {
 		}
 	}
 	gqlRows := e.ok(alice, fmt.Sprintf(`{ organizationAuditLogs(organizationId: %q, limit: 100) { id action } }`, orgID))["organizationAuditLogs"].([]any)
-	var gqlIDs []string
+	var gqlIDs, renderIDs []string
 	for _, r := range gqlRows {
 		gqlIDs = append(gqlIDs, r.(map[string]any)["id"].(string))
+		if !strings.Contains(r.(map[string]any)["action"].(string), ".") {
+			renderIDs = append(renderIDs, r.(map[string]any)["id"].(string))
+		}
 	}
 	if !slices.Equal(restIDs, gqlIDs) {
 		t.Fatalf("org log rows differ: REST %v, GraphQL %v", restIDs, gqlIDs)
+	}
+	status, raw = restRaw(t, e.srv, alice, http.MethodGet, "/v1/organizations/"+orgID+"/audit-logs?limit=100")
+	rows = nil
+	if err := json.Unmarshal(raw, &rows); status != http.StatusOK || err != nil {
+		t.Fatalf("org audit log = %d %s (%v)", status, raw, err)
+	}
+	var defaultIDs []string
+	for _, r := range rows {
+		defaultIDs = append(defaultIDs, r.AuditLog.ID)
+	}
+	if len(renderIDs) == len(gqlIDs) || !slices.Equal(defaultIDs, renderIDs) {
+		t.Fatalf("REST's default org log = %v, want only the Render events %v of %v", defaultIDs, renderIDs, gqlIDs)
 	}
 	for _, who := range []core.Identity{bob, carol} {
 		if status, _ := restRaw(t, e.srv, who, http.MethodGet, "/v1/organizations/"+orgID+"/audit-logs"); status != http.StatusForbidden {

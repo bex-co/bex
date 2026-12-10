@@ -133,8 +133,9 @@ func serviceMethods(t *testing.T, dir string) map[string]bool {
 // so a mapping is never a guessed Render name (w2/067 added
 // UpdateWorkspacePaymentMethodEvent this way). The one exception is an event
 // render.com/docs/audit-logs documents that the enum has not caught up with
-// (docsOnlyEvents, w9/m449), which must then not be in the enum either, so the
-// exception lapses the day the enum carries it.
+// (docsOnlyEvents, w9/m449), or one Render's SDK enum carries ahead of the
+// pinned OpenAPI (sdkOnlyEvents, w22/m903). Neither may then be in the enum
+// either, so each exception lapses the day the enum carries it.
 func TestRenderEventNamesAreInThePinnedEnum(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "api", "openapi", "render-public-api-1.json"))
 	if err != nil {
@@ -161,7 +162,7 @@ func TestRenderEventNamesAreInThePinnedEnum(t *testing.T) {
 		t.Fatal("pinned auditLog.event enum not found")
 	}
 	for verb, event := range renderEvents {
-		if !slices.Contains(enum, event) && !docsOnlyEvents[event] {
+		if !slices.Contains(enum, event) && !docsOnlyEvents[event] && !sdkOnlyEvents[event] {
 			t.Errorf("renderEvents[%q] = %q, not in Render's pinned auditLog.event enum", verb, event)
 		}
 	}
@@ -178,6 +179,14 @@ func TestRenderEventNamesAreInThePinnedEnum(t *testing.T) {
 	for event := range docsOnlyEvents {
 		if slices.Contains(enum, event) {
 			t.Errorf("docsOnlyEvents lists %q, which the pinned enum now carries: drop it from docsOnlyEvents", event)
+		}
+	}
+	for event := range sdkOnlyEvents {
+		if slices.Contains(enum, event) {
+			t.Errorf("sdkOnlyEvents lists %q, which the pinned enum now carries: drop it from sdkOnlyEvents", event)
+		}
+		if !slices.Contains(mapped, event) {
+			t.Errorf("sdkOnlyEvents lists %q, which renderEvents maps no verb onto", event)
 		}
 	}
 }

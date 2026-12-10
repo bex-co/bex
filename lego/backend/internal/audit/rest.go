@@ -19,6 +19,7 @@ package audit
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -351,6 +352,10 @@ func (s *Service) resolveActors(ctx context.Context, events []Event) error {
 // (see Filter.Limit), so an unparseable one falls through to the store's real
 // default page. Contrast deploys and jobs, whose stores read <=0 as absent and
 // answer with the MAX page — which is why they reject instead.
+//
+// includeBexEvents is bex's one addition (w22/m903): the list answers only
+// Render's events unless it is true, and a value other than true or false is
+// a named 400.
 func filterFromQuery(q url.Values) (Filter, error) {
 	limit := 0
 	if v := q.Get("limit"); v != "" {
@@ -358,7 +363,18 @@ func filterFromQuery(q url.Values) (Filter, error) {
 			limit = n
 		}
 	}
-	return FilterOf(q.Get("startTime"), q.Get("endTime"), q.Get("direction"), q.Get("cursor"), limit)
+	f, err := FilterOf(q.Get("startTime"), q.Get("endTime"), q.Get("direction"), q.Get("cursor"), limit)
+	if err != nil {
+		return Filter{}, err
+	}
+	switch q.Get("includeBexEvents") {
+	case "", "false":
+		f.RenderEventsOnly = true
+	case "true":
+	default:
+		return Filter{}, fmt.Errorf("%w: includeBexEvents must be true or false", core.ErrBadRequest)
+	}
+	return f, nil
 }
 
 // RegisterREST mounts GET /v1/owners/{ownerId}/audit-logs. Store unconfigured

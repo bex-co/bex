@@ -1,20 +1,20 @@
 # w22 · m903 — Render's Python SDK reads a bex audit log: Render's event names for sandbox credentials, and REST lists only Render's vocabulary unless asked
 
-**Worker:** worker22 **Goal:** an unmodified `render-sdk==1.14.0` pages a bex workspace's and an organization's audit log to the end without raising, the four sandbox credential verbs read as Render's events, and bex's own event names stay one opt-in parameter away. **Status:** todo
+**Worker:** worker22 **Goal:** an unmodified `render-sdk==1.14.0` pages a bex workspace's and an organization's audit log to the end without raising, the four sandbox credential verbs read as Render's events, and bex's own event names stay one opt-in parameter away. **Status:** todo (t001–t004, t006–t009 done; t005's production walk and t010 open)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Reproduce the Python SDK's `ValueError` on both audit-log lists on `dev-N` with an unmodified `render-sdk==1.14.0` | 30m | — |
-| [t002](t002.md) | Map the four sandbox credential verbs to Render's `Create/Update/Delete/RestoreSandboxCredentialEvent`, with an SDK-only exception beside `docsOnlyEvents` | 45m | — |
-| [t003](t003.md) | REST owner and org audit-log lists return only Render's vocabulary by default, filtered in the store query; `includeBexEvents=true` returns today's rows | 2h | t002 |
-| [t004](t004.md) | The dashboard's two CSV exports send `includeBexEvents=true`, so their files do not change | 30m | t003 |
+| [t001](done/t001.md) | Reproduce the Python SDK's `ValueError` on both audit-log lists on `dev-N` with an unmodified `render-sdk==1.14.0` — **DONE** | 30m | — |
+| [t002](done/t002.md) | Map the four sandbox credential verbs to Render's `Create/Update/Delete/RestoreSandboxCredentialEvent`, with an SDK-only exception beside `docsOnlyEvents` — **DONE** | 45m | — |
+| [t003](done/t003.md) | REST owner and org audit-log lists return only Render's vocabulary by default, filtered in the store query; `includeBexEvents=true` returns today's rows — **DONE** | 2h | t002 |
+| [t004](done/t004.md) | The dashboard's two CSV exports send `includeBexEvents=true`, so their files do not change — **DONE** | 30m | t003 |
 | [t005](t005.md) | `render-sdk-compat.sh` walks both audit-log lists and a credential create, update, delete and restore | 1h | t003, w22/052 |
-| [t006](t006.md) | `docs/render-artifacts/audit-logs-api.md` and ADR018's Audit logs row describe the default and the opt-in | 30m | t005 |
-| [t007](t007.md) | Render parity | 30m | t004, t006 |
-| [t008](t008.md) | Simplify | 20m | t007 |
-| [t009](t009.md) | Test coverage | 45m | t007 |
+| [t006](done/t006.md) | `docs/render-artifacts/audit-logs-api.md` and ADR018's Audit logs row describe the default and the opt-in — **DONE** | 30m | t005 |
+| [t007](done/t007.md) | Render parity — **DONE** | 30m | t004, t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007 |
 | [t010](t010.md) | Closeout | 10m | t009 |
 
 Total: **10 tasks, ~7h**.

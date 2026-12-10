@@ -78,14 +78,15 @@ func TestObjectRoutesWriteAuditRowsTheAuditLogReadsPG(t *testing.T) {
 		t.Fatalf("Render delete = %d %s", rec.Code, rec.Body)
 	}
 
-	// Read through the unvalidated handler: the pinned response schema's event
-	// enum has no object or bucket event, and bex reports its own verb for those
-	// (docs/render-artifacts/audit-logs-api.md).
+	// Read through the unvalidated handler and with includeBexEvents=true: the
+	// pinned response schema's event enum has no object or bucket event, bex
+	// reports its own verb for those, and REST lists bex's own events only when
+	// asked (docs/render-artifacts/audit-logs-api.md, w22/m903).
 	plain, err := srv.Handler()
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := do(t, plain, http.MethodGet, "/v1/owners/"+owner.ID+"/audit-logs?limit=100", testToken, "")
+	rec := do(t, plain, http.MethodGet, "/v1/owners/"+owner.ID+"/audit-logs?limit=100&includeBexEvents=true", testToken, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("audit log = %d %s", rec.Code, rec.Body)
 	}

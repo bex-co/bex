@@ -318,6 +318,12 @@ var renderQueryExtensions = map[string]map[string]struct{}{
 	"get-http-requests":  {"percentage": {}, "aggregateAllMethod": {}},
 	"get-http-latency":   {"percentage": {}, "aggregateAllMethod": {}},
 	"get-bandwidth":      {"percentage": {}, "aggregateAllMethod": {}},
+
+	// The audit-log lists answer only Render's events, the closed enum its
+	// SDKs read, unless includeBexEvents=true asks for bex's own rows beside
+	// them (w22/m903); the dashboard's CSV exports send it.
+	"list-owner-audit-logs":        {"includeBexEvents": {}},
+	"list-organization-audit-logs": {"includeBexEvents": {}},
 }
 
 // These are deliberate bex body extensions on Render-shaped operations. The

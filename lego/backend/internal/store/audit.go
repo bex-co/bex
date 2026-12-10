@@ -122,13 +122,16 @@ type AuditRow struct {
 // DefaultAuditPageSize). OldestFirst flips the order (Render's
 // direction=forward, w4/013) — note a cursor's meaning follows the direction
 // it is paged under: the same row id resumes strictly older rows backward and
-// strictly newer rows forward.
+// strictly newer rows forward. Verbs, when non-nil, keeps only the rows whose
+// verb is one of them, inside the query so Limit and Cursor keep their meaning
+// (w22/m903); nil reads every verb.
 type AuditFilter struct {
 	Since       time.Time
 	Until       time.Time
 	Cursor      string
 	Limit       int
 	OldestFirst bool
+	Verbs       []string
 }
 
 // workspaceOf extracts the tenant component of an OpenFGA workspace object
@@ -280,6 +283,10 @@ func (s *PGStore) ListAuditEvents(ctx context.Context, workspaceID string, filte
 	if !filter.Until.IsZero() {
 		args = append(args, filter.Until)
 		query += fmt.Sprintf(" AND at <= $%d", len(args))
+	}
+	if filter.Verbs != nil {
+		args = append(args, filter.Verbs)
+		query += fmt.Sprintf(" AND verb = ANY($%d)", len(args))
 	}
 	query, args = pageKeyset(query, args, "audit_events", "at", filter.Cursor, limit, filter.OldestFirst)
 

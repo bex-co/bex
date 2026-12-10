@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func (f *fakeAuditStore) ListAuditEvents(_ context.Context, workspaceID string, 
 	f.gotFilter = filter
 	var out []store.AuditRow
 	for _, r := range f.rows {
-		if r.WorkspaceID == workspaceID {
+		if r.WorkspaceID == workspaceID && (filter.Verbs == nil || slices.Contains(filter.Verbs, r.Verb)) {
 			out = append(out, r)
 		}
 	}
@@ -135,6 +136,75 @@ func TestPolicyAndOrgPaymentMethodAuditSurfaces(t *testing.T) {
 				event["metadata"].(map[string]any)["overlappingDeployPolicy"] != store.OverlapOverride {
 				t.Errorf("workspace policy metadata: REST %v, GraphQL %v", rows[0].AuditLog.Metadata, event)
 			}
+		}
+	}
+}
+
+// TestAuditListsAnswerRendersEventsUnlessAsked is w22/m903 through the
+// composed server, whose OpenAPI gate refuses a query parameter Render's
+// operation does not declare and whose responses are validated against the
+// pinned schema: both REST lists answer only Render's events,
+// includeBexEvents=true adds bex's own rows (read through the unvalidated
+// handler, as they are outside Render's enum by design), any other value is a
+// 400 naming it, and GraphQL reads every row.
+func TestAuditListsAnswerRendersEventsUnlessAsked(t *testing.T) {
+	at := time.Now().UTC()
+	st := fakeOrganizationAuditStore{&fakeAuditStore{rows: []store.AuditRow{
+		{ID: "aud-create", WorkspaceID: "tea-a", Verb: "apps.Create", Resource: core.WorkspaceObject("tea-a"), Outcome: string(core.AuditAllowed), At: at},
+		{ID: "aud-resend", WorkspaceID: "tea-a", Verb: "members.ResendInvite", Resource: core.WorkspaceObject("tea-a"), Outcome: string(core.AuditAllowed), At: at.Add(-time.Second)},
+		{ID: "aud-org-invite", WorkspaceID: "org-a", Verb: core.AuditVerbOrgInvited, Resource: core.OrganizationObject("org-a"), Outcome: string(core.AuditAllowed), At: at},
+		{ID: "aud-org-revoke", WorkspaceID: "org-a", Verb: "members.RevokeOrganizationInvite", Resource: core.OrganizationObject("org-a"), Outcome: string(core.AuditAllowed), At: at.Add(-time.Second)},
+	}}}
+	base := &core.Base{Client: fakeClient(), Namespace: "default", Authz: &fakeChecker{allow: true}}
+	h, srv := serverWith(t, base, Deps{Audit: &audit.Service{Base: base, Store: st}})
+	plain, err := srv.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := func(h http.Handler, path string) []string {
+		t.Helper()
+		res := do(t, h, "GET", path, testToken, "")
+		if res.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", path, res.Code, res.Body.String())
+		}
+		var rows []struct{ AuditLog struct{ Event string } }
+		if err := json.Unmarshal(res.Body.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, row := range rows {
+			out = append(out, row.AuditLog.Event)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		path, gqlQuery, gqlField string
+		render, withBex          []string
+	}{
+		{"/v1/owners/tea-a/audit-logs", `{ auditLogs(ownerId: "tea-a") { action } }`, "auditLogs",
+			[]string{"CreateServerEvent"}, []string{"CreateServerEvent", "members.ResendInvite"}},
+		{"/v1/organizations/org-a/audit-logs", `{ organizationAuditLogs(organizationId: "org-a") { action } }`, "organizationAuditLogs",
+			[]string{"InviteToOrgEvent"}, []string{"InviteToOrgEvent", "members.RevokeOrganizationInvite"}},
+	} {
+		if got := events(h, tc.path); !slices.Equal(got, tc.render) {
+			t.Errorf("GET %s = %v, want Render's events %v", tc.path, got, tc.render)
+		}
+		if got := events(h, tc.path+"?includeBexEvents=false"); !slices.Equal(got, tc.render) {
+			t.Errorf("GET %s?includeBexEvents=false = %v, want %v", tc.path, got, tc.render)
+		}
+		if got := events(plain, tc.path+"?includeBexEvents=true"); !slices.Equal(got, tc.withBex) {
+			t.Errorf("GET %s?includeBexEvents=true = %v, want %v", tc.path, got, tc.withBex)
+		}
+		if res := do(t, h, "GET", tc.path+"?includeBexEvents=yes", testToken, ""); res.Code != http.StatusBadRequest ||
+			!strings.Contains(res.Body.String(), "includeBexEvents must be true or false") {
+			t.Errorf("GET %s?includeBexEvents=yes = %d %s, want a 400 naming the parameter", tc.path, res.Code, res.Body.String())
+		}
+		var actions []string
+		for _, row := range gql(t, h, tc.gqlQuery)[tc.gqlField].([]any) {
+			actions = append(actions, row.(map[string]any)["action"].(string))
+		}
+		if !slices.Equal(actions, tc.withBex) {
+			t.Errorf("GraphQL %s actions = %v, want every row %v", tc.gqlField, actions, tc.withBex)
 		}
 	}
 }

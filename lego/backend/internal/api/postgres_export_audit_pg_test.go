@@ -98,8 +98,9 @@ func TestAPostgresExportDownloadIsOneAuditRowOnEverySurfacePG(t *testing.T) {
 	srv.Postgres.ExportSigner = signer // the production signer reads the object store's credentials from the cluster
 	handler := buildHandler(t, srv)
 	// The audit log is read through the handler that does not validate the event
-	// against Render's pinned enum: a denial reports bex's own verb, as the object
-	// routes' rows do (docs/render-artifacts/audit-logs-api.md).
+	// against Render's pinned enum, with includeBexEvents=true: a denial reports
+	// bex's own verb, as the object routes' rows do, which REST lists only when
+	// asked (docs/render-artifacts/audit-logs-api.md, w22/m903).
 	plain, err := srv.Handler()
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +117,7 @@ func TestAPostgresExportDownloadIsOneAuditRowOnEverySurfacePG(t *testing.T) {
 		was := checker.deny
 		checker.deny = false
 		defer func() { checker.deny = was }()
-		rec := do(t, plain, http.MethodGet, "/v1/owners/"+owner.ID+"/audit-logs?limit=1000", testToken, "")
+		rec := do(t, plain, http.MethodGet, "/v1/owners/"+owner.ID+"/audit-logs?limit=1000&includeBexEvents=true", testToken, "")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("audit log = %d %s", rec.Code, rec.Body)
 		}

@@ -253,6 +253,7 @@ describe("OrganizationSettingsPage (w7/m464)", () => {
       startTime: "2026-11-01T00:00:00Z",
       endTime: "2026-11-10T23:59:59.999999Z",
       limit: "1000",
+      includeBexEvents: "true",
     });
     const blob = (createObjectURL.mock.calls[0] as unknown as [Blob])[0];
     expect(await blob.text()).toBe(

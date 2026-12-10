@@ -145,10 +145,13 @@ describe("fetchAuditLogRange", () => {
       url(0).startsWith(`${config.apiBaseUrl}/v1/owners/tea-1/audit-logs?`),
     ).toBe(true);
     const first = new URL(url(0), "http://api.invalid");
+    // includeBexEvents keeps bex's own events in the file: the list answers
+    // only Render's without it (w22/m903).
     expect(Object.fromEntries(first.searchParams)).toEqual({
       startTime: "2026-11-01T00:00:00Z",
       endTime: "2026-11-10T23:59:59.999999Z",
       limit: "1000",
+      includeBexEvents: "true",
     });
     expect(fetch.mock.calls[0][1]).toMatchObject({
       credentials: "include",
@@ -156,6 +159,7 @@ describe("fetchAuditLogRange", () => {
     });
     const second = new URL(url(1), "http://api.invalid");
     expect(second.searchParams.get("cursor")).toBe("aud-999");
+    expect(second.searchParams.get("includeBexEvents")).toBe("true");
   });
 
   it("fails on a refused read instead of writing a partial file", async () => {

@@ -105,6 +105,12 @@ var renderWorkspaceEvents = map[string]renderWorkspaceEvent{
 	}},
 	"ChangeEnvironmentProtectionEvent": {verbs: []string{core.AuditVerbSetEnvironmentProtection}},
 	"UpdateEnvironmentIsolatedEvent":   {verbs: []string{core.AuditVerbSetEnvironmentIsolation}},
+	// Sandbox group credentials (w22/m903): Render's names since render-sdk
+	// v1.14.0 and its OpenAPI of 2026-12-09, not yet on the docs page.
+	"CreateSandboxCredentialEvent":  {verbs: []string{"sandbox.CreateGroupCredential"}},
+	"UpdateSandboxCredentialEvent":  {verbs: []string{"sandbox.UpdateGroupCredential"}},
+	"DeleteSandboxCredentialEvent":  {verbs: []string{"sandbox.DeleteGroupCredential"}},
+	"RestoreSandboxCredentialEvent": {verbs: []string{"sandbox.RestoreGroupCredential"}},
 	// Compliance documents.
 	"DocumentDownloadEvent":  {notYet: "compliance documents disposition in w4/746"},
 	"SignNDAEvent":           {notYet: "compliance documents disposition in w4/746"},

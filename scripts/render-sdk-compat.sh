@@ -23,11 +23,18 @@ set -euo pipefail
 #   SDK_COMPAT_SUSPEND=1                also wait out an idle suspension (~6 min)
 #                                       and resume through the Python SDK
 #   SDK_COMPAT_TRACE=1                  print each failure's traceback
+#   SDK_COMPAT_ORG_ID, SDK_COMPAT_ORG_API_KEY
+#                                       the organization the workspace belongs
+#                                       to and one of its audit-log keys: the
+#                                       Python leg also pages that
+#                                       organization's audit log (skipped
+#                                       without them)
 #
 # Walks every sandbox method of both SDKs and every typed error bex can raise
 # (see the scenario files): creates short-lived deny-all sandboxes, two sandbox
 # groups, two imported images, snapshots, credentials and a project with two
-# environments, and removes them all at the end.
+# environments, and removes them all at the end. The Python leg then pages the
+# workspace's audit log over the run, which the TypeScript SDK has no call for.
 
 cd "$(dirname "$0")/.."
 : "${BEX_API_URL:?set BEX_API_URL to the bex-api origin}"

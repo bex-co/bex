@@ -18,7 +18,9 @@ package audit
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
@@ -916,6 +918,51 @@ func TestRESTAnswersRendersWorkspaceEventNames(t *testing.T) {
 		Target: core.ServiceTarget("srv-1"), EnvVarKeys: []string{"A", "B"}})
 	if row.Metadata["envVarKeys"] != "A,B" || row.Metadata["service"] != "srv-1" {
 		t.Errorf("env var row metadata = %v, want envVarKeys A,B on service srv-1", row.Metadata)
+	}
+}
+
+// TestSandboxCredentialRowsReadAsRendersEvents is w22/m903: a sandbox group
+// credential's create, update, delete and restore read as the four events
+// render-sdk v1.14.0's enum added, on REST's rows and GraphQL's action alike.
+func TestSandboxCredentialRowsReadAsRendersEvents(t *testing.T) {
+	want := map[string]string{
+		"aud-1": "CreateSandboxCredentialEvent",
+		"aud-2": "UpdateSandboxCredentialEvent",
+		"aud-3": "DeleteSandboxCredentialEvent",
+		"aud-4": "RestoreSandboxCredentialEvent",
+	}
+	fs, mux, schema := filterHarness(t)
+	for id, verb := range map[string]string{
+		"aud-1": "sandbox.CreateGroupCredential", "aud-2": "sandbox.UpdateGroupCredential",
+		"aud-3": "sandbox.DeleteGroupCredential", "aud-4": "sandbox.RestoreGroupCredential",
+	} {
+		fs.listRows = append(fs.listRows, store.AuditRow{ID: id, WorkspaceID: "tea-owner", Verb: verb, Outcome: string(core.AuditAllowed)})
+	}
+	rec := getAuditREST(t, mux, "")
+	var rows []auditLogWithCursor
+	if err := json.Unmarshal(rec.Body.Bytes(), &rows); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("REST = %d %s (%v)", rec.Code, rec.Body.String(), err)
+	}
+	if !slices.Contains(fs.filter().Verbs, "sandbox.CreateGroupCredential") {
+		t.Errorf("REST's default asked for verbs %v, without the credential verbs", fs.filter().Verbs)
+	}
+	got := map[string]string{}
+	for _, row := range rows {
+		got[row.AuditLog.ID] = row.AuditLog.Event
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("REST events = %v, want %v", got, want)
+	}
+	res := graphql.Do(graphql.Params{Schema: schema, RequestString: `{ auditLogs(ownerId:"tea-owner") { id action } }`, Context: auditCtx()})
+	if len(res.Errors) > 0 {
+		t.Fatalf("gql: %v", res.Errors)
+	}
+	got = map[string]string{}
+	for _, row := range res.Data.(map[string]any)["auditLogs"].([]any) {
+		got[row.(map[string]any)["id"].(string)] = row.(map[string]any)["action"].(string)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("GraphQL actions = %v, want %v", got, want)
 	}
 }
 
