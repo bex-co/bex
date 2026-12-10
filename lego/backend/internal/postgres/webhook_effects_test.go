@@ -286,7 +286,8 @@ func wantBoolDetail(field string, read func(core.AuditEvent) *bool, want bool) f
 
 // A PATCH that touches only fields Render's datastore vocabulary has no name
 // for must keep recording the generic update row — the pre-t003 behavior for
-// rename, ip-allow-list, and parameter overrides.
+// rename and parameter overrides (an ip-allow-list change records its own
+// verb since w8-routine/433).
 func TestPostgresUnnamedFieldsStillRecordTheGenericUpdate(t *testing.T) {
 	db := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: "dpg-rename", Namespace: "default"},

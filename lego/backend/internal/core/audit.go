@@ -556,13 +556,19 @@ const (
 	AuditVerbKeyValueCreated            = "keyvalue.CreateKeyValue"
 	AuditVerbKeyValuePlanChanged        = "keyvalue.SetPlan"
 	AuditVerbKeyValueUpdated            = "keyvalue.UpdateKeyValue"
+	// A datastore write that changed the inbound IP rules in effect
+	// (core.AllowListChanged): Render's UpdateIPAllowListEvent, recorded once
+	// the write lands whichever entry point made it, the PATCH, PUT
+	// …/ip-allow-list, GraphQL or MCP (w8-routine/433).
+	AuditVerbPostgresIPAllowListChanged = "postgres.SetIPAllowList"
+	AuditVerbKeyValueIPAllowListChanged = "keyvalue.SetIPAllowList"
 	// Field-level datastore configuration effects (w3/m82). Like the
 	// maintenance-mode pair these are fixed vocabulary recorded only after the
 	// PATCH that changed the field succeeds — so one atomic UpdatePostgres can
 	// emit more than one of them — and each carries the value it set as a typed
 	// scalar. The generic AuditVerbPostgresUpdated / AuditVerbKeyValueUpdated
 	// rows remain for the fields Render's event vocabulary has no name for
-	// (rename, ip-allow-list, parameter overrides).
+	// (rename, parameter overrides).
 	AuditVerbPostgresHAChanged       = "postgres.SetHighAvailability"
 	AuditVerbPostgresPoolerChanged   = "postgres.SetPooler"
 	AuditVerbPostgresDiskSizeChanged = "postgres.SetDiskSize"
@@ -643,6 +649,7 @@ const (
 	DatabaseReadReplicasChanged
 	DatabaseDiskAutoscalingChanged
 	DatabaseVersionChanged
+	DatabaseIPAllowListChanged
 )
 
 var databaseAuditVerbs = map[DatabaseAuditEffect]string{
@@ -656,6 +663,7 @@ var databaseAuditVerbs = map[DatabaseAuditEffect]string{
 	DatabaseReadReplicasChanged:    AuditVerbPostgresReadReplicasChanged,
 	DatabaseDiskAutoscalingChanged: AuditVerbPostgresDiskAutoscalingChanged,
 	DatabaseVersionChanged:         AuditVerbPostgresVersionChanged,
+	DatabaseIPAllowListChanged:     AuditVerbPostgresIPAllowListChanged,
 }
 
 // KeyValueAuditEffect is the closed successful-write vocabulary for Key Value.
@@ -665,12 +673,14 @@ const (
 	KeyValuePlanChanged KeyValueAuditEffect = iota
 	KeyValueUpdated
 	KeyValueCreated
+	KeyValueIPAllowListChanged
 )
 
 var keyValueAuditVerbs = map[KeyValueAuditEffect]string{
-	KeyValuePlanChanged: AuditVerbKeyValuePlanChanged,
-	KeyValueUpdated:     AuditVerbKeyValueUpdated,
-	KeyValueCreated:     AuditVerbKeyValueCreated,
+	KeyValuePlanChanged:        AuditVerbKeyValuePlanChanged,
+	KeyValueUpdated:            AuditVerbKeyValueUpdated,
+	KeyValueCreated:            AuditVerbKeyValueCreated,
+	KeyValueIPAllowListChanged: AuditVerbKeyValueIPAllowListChanged,
 }
 
 // WithDeferredAllowedWriteAudit keeps denied authorization attempts visible

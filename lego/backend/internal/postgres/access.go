@@ -58,9 +58,11 @@ func (s *Service) GetIPAllowList(ctx context.Context, name string) ([]core.IPAll
 // entries written without descriptions clear any stored ones. Every entry's
 // CIDR must be valid (a bad one is a 400 before any write). A nonempty list
 // enables external access for its sources; an empty list disables external
-// access. The internal path is unaffected.
+// access. The internal path is unaffected. It calls the unexported helper, not
+// UpdatePostgres, so a refusal's audit row names this verb (core.callerVerb
+// stops at the first exported method).
 func (s *Service) SetIPAllowList(ctx context.Context, name string, entries []core.IPAllowListEntry) (PostgresView, error) {
-	return s.UpdatePostgres(ctx, name, PostgresPatch{IPAllowList: &entries})
+	return s.updatePostgres(ctx, name, PostgresPatch{IPAllowList: &entries}, false)
 }
 
 // --- Postgres users ---

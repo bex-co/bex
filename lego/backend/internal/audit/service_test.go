@@ -909,9 +909,19 @@ func TestRESTAnswersRendersWorkspaceEventNames(t *testing.T) {
 		core.AuditVerbSetEnvironmentProtection:  "ChangeEnvironmentProtectionEvent",
 		core.AuditVerbSetEnvironmentIsolation:   "UpdateEnvironmentIsolatedEvent",
 		core.AuditVerbSetEnvironmentIPAllowList: "UpdateIPAllowListEvent",
+		// w8-routine/433: a datastore's allow-list change.
+		core.AuditVerbPostgresIPAllowListChanged: "UpdateIPAllowListEvent",
+		core.AuditVerbKeyValueIPAllowListChanged: "UpdateIPAllowListEvent",
 	} {
 		if got := toRenderAuditLog(Event{Verb: verb, Outcome: string(core.AuditAllowed)}).Event; got != want {
 			t.Errorf("%s answers %q, want %q", verb, got, want)
+		}
+	}
+	for _, target := range []string{core.DatabaseTarget("dpg-1"), core.KeyValueTarget("red-1")} {
+		row := toRenderAuditLog(Event{Verb: core.AuditVerbKeyValueIPAllowListChanged, Outcome: string(core.AuditAllowed), Target: target, TargetName: "store"})
+		kind, id, _ := core.SplitTarget(target)
+		if row.Metadata[kind] != id || row.Metadata["targetName"] != "store" {
+			t.Errorf("allow-list row metadata = %v, want %s %s named store", row.Metadata, kind, id)
 		}
 	}
 	row := toRenderAuditLog(Event{Verb: core.AuditVerbUpdateEnvVars, Outcome: string(core.AuditAllowed),

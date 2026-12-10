@@ -151,7 +151,14 @@ func AllowListPatchChanges(public bool, list []appv1alpha1.IPAllowEntry, patchLi
 	if patchPublic != nil {
 		nextPublic = *patchPublic
 	}
-	return !slices.Equal(EffectiveAllowList(public, list), EffectiveAllowList(nextPublic, nextList))
+	return AllowListChanged(public, list, nextPublic, nextList)
+}
+
+// AllowListChanged reports whether a datastore's rules in effect
+// (EffectiveAllowList) differ between two states: what a write that changed
+// them records as Render's UpdateIPAllowListEvent (w8-routine/433).
+func AllowListChanged(fromPublic bool, from []appv1alpha1.IPAllowEntry, toPublic bool, to []appv1alpha1.IPAllowEntry) bool {
+	return !slices.Equal(EffectiveAllowList(fromPublic, from), EffectiveAllowList(toPublic, to))
 }
 
 // AllowListCIDRs projects entries down to their CIDR strings — the

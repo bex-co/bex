@@ -39,6 +39,12 @@ import (
 // mapped verb must name a real method on its feature package's *Service,
 // except the synthetic verbs core emits by constant (maintenance, payment
 // method, the secret-view reads, w4/m321, and the backup download, w21/105).
+//
+// A method that only returns another exported verb of its *Service is dead the
+// same way: callerVerb stops at the first exported method, so its rows carry
+// the sibling's name. postgres.SetIPAllowList and keyvalue.SetIPAllowList were
+// such delegations until w8-routine/433, and no UpdateIPAllowListEvent was
+// ever recorded for a datastore.
 func TestRenderEventVerbsExist(t *testing.T) {
 	synthetic := map[string]bool{
 		core.AuditVerbMaintenanceModeEnabled:    true,
@@ -82,7 +88,7 @@ func TestRenderEventVerbsExist(t *testing.T) {
 		core.AuditVerbOrgMemberAdded:    true,
 		core.AuditVerbOrgInviteAccepted: true,
 	}
-	methodsByPkg := map[string]map[string]bool{}
+	methodsByPkg := map[string]map[string]*ast.FuncDecl{}
 	for verb := range renderEvents {
 		if synthetic[verb] {
 			continue
@@ -95,22 +101,56 @@ func TestRenderEventVerbsExist(t *testing.T) {
 		if methodsByPkg[pkg] == nil {
 			methodsByPkg[pkg] = serviceMethods(t, filepath.Join("..", pkg))
 		}
-		if !methodsByPkg[pkg][method] {
+		fn := methodsByPkg[pkg][method]
+		if fn == nil {
 			t.Errorf("renderEvents maps %q, but %s has no *Service method %s — "+
 				"the verb was renamed or removed and the Render event name is now dead", verb, pkg, method)
+			continue
+		}
+		if sibling := exportedDelegate(fn, methodsByPkg[pkg]); sibling != "" {
+			t.Errorf("renderEvents maps %q, but %s.%s only returns %s.%s, so every row it causes is recorded as %s.%s "+
+				"and the Render event is never recorded — call an unexported helper, or record the verb once the write lands",
+				verb, pkg, method, pkg, sibling, pkg, sibling)
 		}
 	}
 }
 
-// serviceMethods parses a sibling feature package and returns the names of
-// every method declared on its *Service receiver.
-func serviceMethods(t *testing.T, dir string) map[string]bool {
+// exportedDelegate is the exported sibling verb fn's whole body returns
+// (`return s.Sibling(…)`), or "" when fn does more than delegate.
+func exportedDelegate(fn *ast.FuncDecl, methods map[string]*ast.FuncDecl) string {
+	if fn.Body == nil || len(fn.Body.List) != 1 || len(fn.Recv.List[0].Names) == 0 {
+		return ""
+	}
+	ret, ok := fn.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != 1 {
+		return ""
+	}
+	call, ok := ret.Results[0].(*ast.CallExpr)
+	if !ok {
+		return ""
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	if recv, ok := sel.X.(*ast.Ident); !ok || recv.Name != fn.Recv.List[0].Names[0].Name {
+		return ""
+	}
+	if name := sel.Sel.Name; ast.IsExported(name) && name != fn.Name.Name && methods[name] != nil {
+		return name
+	}
+	return ""
+}
+
+// serviceMethods parses a sibling feature package and returns every method
+// declared on its *Service receiver, by name.
+func serviceMethods(t *testing.T, dir string) map[string]*ast.FuncDecl {
 	t.Helper()
 	pkgs, err := parser.ParseDir(token.NewFileSet(), dir, nil, 0)
 	if err != nil {
 		t.Fatalf("parse %s: %v", dir, err)
 	}
-	out := map[string]bool{}
+	out := map[string]*ast.FuncDecl{}
 	for _, pkg := range pkgs {
 		for _, file := range pkg.Files {
 			for _, decl := range file.Decls {
@@ -120,7 +160,7 @@ func serviceMethods(t *testing.T, dir string) map[string]bool {
 				}
 				if star, ok := fn.Recv.List[0].Type.(*ast.StarExpr); ok {
 					if ident, ok := star.X.(*ast.Ident); ok && ident.Name == "Service" {
-						out[fn.Name.Name] = true
+						out[fn.Name.Name] = fn
 					}
 				}
 			}

@@ -2242,13 +2242,13 @@ func (s *Service) checkUpdateFields(ctx context.Context, d *appv1alpha1.Database
 // recordUpdateEffects records what a successful PATCH actually changed, one
 // fixed verb per field whose change Render's datastore event vocabulary names
 // (plan, high availability, the connection pooler, disk size, read replicas,
-// disk autoscaling, the version an upgrade starts toward) — the
-// maintenance-mode shape, where one atomic write emits
-// a row per field effect rather than a single undifferentiated Update. Fields
-// Render has no name for (rename, ip-allow-list, parameter overrides) keep the
-// generic DatabaseUpdated row, which is also what an idempotent PATCH records:
-// the caller made a call, and the audit trail says so without claiming a
-// configuration change that did not happen.
+// disk autoscaling, the version an upgrade starts toward, the inbound IP
+// rules in effect, w8-routine/433) — the maintenance-mode shape, where one
+// atomic write emits a row per field effect rather than a single
+// undifferentiated Update. Fields Render has no name for (rename, parameter
+// overrides) keep the generic DatabaseUpdated row: the caller made a call,
+// and the audit trail says so without claiming a configuration change that
+// did not happen. An idempotent PATCH records nothing (updatePostgres).
 func (s *Service) recordUpdateEffects(ctx context.Context, d *appv1alpha1.Database, before appv1alpha1.DatabaseSpec) {
 	recorded := false
 	if before.Plan != d.Spec.Plan {
@@ -2284,6 +2284,10 @@ func (s *Service) recordUpdateEffects(ctx context.Context, d *appv1alpha1.Databa
 	}
 	if before.Version != d.Spec.Version {
 		s.RecordDatabaseEffect(ctx, d, core.DatabaseVersionChanged)
+		recorded = true
+	}
+	if core.AllowListChanged(before.Public, before.IPAllowList, d.Spec.Public, d.Spec.IPAllowList) {
+		s.RecordDatabaseEffect(ctx, d, core.DatabaseIPAllowListChanged)
 		recorded = true
 	}
 	if !recorded {

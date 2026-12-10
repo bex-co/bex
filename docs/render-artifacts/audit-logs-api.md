@@ -67,7 +67,7 @@ Every **workspace** event [render.com/docs/audit-logs](https://render.com/docs/a
 | `UpdateAutoDeployEvent` | `apps.SetAutoDeploy` | recorded, docs only |
 | `UpdateAutoDeployTriggerEvent` | `apps.SetAutoDeployTrigger`, `apps.SetBuildFilter` | recorded, docs only |
 | `CreateCustomDomainEvent`, `DeleteCustomDomainEvent` | `apps.AddDomain`, `apps.DeleteDomain` | recorded, docs only |
-| `UpdateIPAllowListEvent` | `apps.SetIPAllowList`, `postgres.SetIPAllowList`, `keyvalue.SetIPAllowList`, `workspaces.SetIPAllowList`, `environments.SetIPAllowList` | recorded |
+| `UpdateIPAllowListEvent` | `apps.SetIPAllowList`, `postgres.SetIPAllowList`, `keyvalue.SetIPAllowList`, `workspaces.SetIPAllowList`, `environments.SetIPAllowList` | recorded; a Postgres or Key Value write that changes the rules in effect (REST `PATCH` or `PUT …/ip-allow-list`, GraphQL, MCP) records one row once it lands, with `metadata.database` or `metadata.keyvalue` and `targetName`, and an unchanged list or a dry run records none (w8-routine/433) |
 | `CreatePostgresEvent`, `DeletePostgresEvent` | `postgres.CreatePostgres`, `postgres.DeletePostgres` | recorded |
 | `SuspendPostgresEvent`, `ResumePostgresEvent` | `postgres.Suspend`, `postgres.Resume` | recorded |
 | `DownloadDatabaseBackupEvent` | `postgres.DownloadDatabaseBackup` | recorded |

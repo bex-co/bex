@@ -1237,7 +1237,9 @@ func (s *Service) SetIPAllowList(ctx context.Context, name string, entries []cor
 	// Routed through the shared patch so this dedicated route cannot drift from
 	// PATCH /v1/key-value/{id}: before w4/m116 it wrote Spec.IPAllowList itself
 	// and so was the one allowlist entry point that never published the store.
-	return s.UpdateKeyValue(ctx, name, KeyValuePatch{IPAllowList: &entries})
+	// The unexported helper, not UpdateKeyValue, so a refusal's audit row names
+	// this verb (core.callerVerb stops at the first exported method).
+	return s.updateKeyValue(ctx, name, KeyValuePatch{IPAllowList: &entries}, false)
 }
 
 // SetPlan changes the managed key-value store's instance type (spec.plan).
@@ -1629,9 +1631,10 @@ const lockedPatchAttempts = 3
 // postgres.recordUpdateEffects mirror. A plan change is Render's plan_changed;
 // a persistence-setting change is key_value_config_restart, because the
 // operator rebuilds the Valkey server args from it and the StatefulSet rolls
-// its single pod to pick it up. An eviction-policy change restarts nothing
-// (the operator applies it with CONFIG SET, w4/m330), so like a rename or an
-// ip-allow-list write it keeps the generic KeyValueUpdated row. No-op PATCHes
+// its single pod to pick it up. A change to the inbound rules in effect is
+// Render's UpdateIPAllowListEvent (w8-routine/433). An eviction-policy change
+// restarts nothing (the operator applies it with CONFIG SET, w4/m330), so like
+// a rename it keeps the generic KeyValueUpdated row. No-op PATCHes
 // short-circuit in updateKeyValue before patching or calling this helper.
 func (s *Service) recordUpdateEffects(ctx context.Context, kv *appv1alpha1.KeyValue, before appv1alpha1.KeyValueSpec) {
 	recorded := false
@@ -1643,6 +1646,10 @@ func (s *Service) recordUpdateEffects(ctx context.Context, kv *appv1alpha1.KeyVa
 		// Render-shaped (underscore) spellings, matching what every read surface
 		// reports for these fields.
 		s.RecordKeyValueConfigChanged(ctx, kv, crdToRender(kv.Spec.MaxmemoryPolicy), crdToRender(kv.Spec.PersistenceMode))
+		recorded = true
+	}
+	if core.AllowListChanged(before.Public, before.IPAllowList, kv.Spec.Public, kv.Spec.IPAllowList) {
+		s.RecordKeyValueEffect(ctx, kv, core.KeyValueIPAllowListChanged)
 		recorded = true
 	}
 	if !recorded {
