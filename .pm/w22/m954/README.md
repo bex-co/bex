@@ -1,0 +1,41 @@
+# w22 · m954 — A bex sandbox serves port 44772 like any other port, as on Render: sandbox Pods stop running OpenSandbox's execd, and the reservation goes
+
+**Worker:** worker22 **Goal:** every port from 1 to 65535 of a Render sandbox on bex is the user's: a server the user runs on 44772 binds it, `ports expose` takes it, and its public URL serves it, as on Render. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | Prove nothing bex runs reaches execd: an inventory of every caller, and a dev-N run with execd killed | 45m | — |
+| [t002](t002.md) | Sandbox Pods stop running execd: bex's execd image installs a command runner that listens on nothing, pinned in `sandbox-cluster.toml` | 1h | t001 |
+| [t003](t003.md) | bex-api and the edge stop refusing 44772, except for a Pod that still runs execd | 1h | t002 |
+| [t004](t004.md) | Cilium: the execd ingress and the server's 44772 egress go, the edge reaches every TCP port of a new Pod; validators, the dev-env policy and the isolation matrix follow | 1h | t003 |
+| [t005](t005.md) | Walk it with the unmodified Render CLI on dev-N and on production; ADR104, ADR042, ADR018 and the checklist follow | 45m | t004 |
+| [t006](t006.md) | Render parity | 30m | t005 |
+| [t007](t007.md) | Simplify | 20m | t006 |
+| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t009](t009.md) | Closeout | 10m | t008 |
+
+Total: **9 tasks, ~6h**.
+
+## Definition of done
+
+1. A sandbox created after this milestone runs no process listening on 44772 (or on any port the user did not start), and every exec, file copy, suspend, resume, snapshot and agent-session flow works as before (t001's matrix, re-run on the new image).
+2. `sandboxes ports expose <sandbox> 44772` with the unmodified Render CLI v2.43.0 answers 200 with the URL, a create with `exposedPorts` naming 44772 succeeds, and REST, GraphQL and MCP agree; `go test ./...` in `lego/backend` passes.
+3. A server the user runs on 44772 in a new sandbox is served at `https://<sandboxId>--44772.<domain>` on dev-N and on production (the latter once the production pin carries this milestone and w22/m939's commits).
+4. A Pod created before t002 that still runs execd never has execd served: its 44772 URL answers as a port nothing of the user's listens on, and the isolation matrix proves the edge cannot reach that execd.
+5. ADR018's ports row loses its "Differs: 44772" sentence and its ◐ for this reason, ADR104 § Reserved ports names no reserved port for `/v1/sandboxes` Pods, and ADR042's flow table drops the execd row.
+
+## Source + Goal linkage
+
+- **Source:** promoted from inbox note [w22/062](../done/062.md) (found by w22/m939 t007, 2026-12-10): on dev-10 the unmodified Render CLI v2.43.0's `sandboxes ports expose <sandbox> 44772` printed `Error: received response code 400: port 44772 is reserved for the sandbox's command runner: expose another port`. The note offered moving execd off the user's ports or the user's sign-off on the reservation. No sign-off exists, and none is needed to reach Render's behavior, so this milestone takes the parity option ([AGENTS.md](../../../AGENTS.md) Rules: a divergence stands only with the user's sign-off, and parity work is never parked on an optional decision).
+- **Findings at promotion (2026-12-10):**
+  - The refusal lives in three places: `validatePort` (`lego/backend/internal/sandbox/exposed_ports.go`), `resolvePort` (`internal/sandbox/ports.go`) and the edge (`internal/sandboxports/proxy.go`), all keyed on `sandboxhost.ExecdPort`.
+  - bex-api calls only the OpenSandbox server's lifecycle routes (`internal/sandbox/client.go`: create, get, list, pause, resume, metadata, renew, delete, snapshots). Commands and file copies run through `bex-ssh-gateway` and `pods/exec` (`exec.go`'s `GatewayURL` and `FileGatewayURL`), not through execd.
+  - The OpenSandbox server 0.2.2's Kubernetes provider makes no HTTP call to execd. Its only path there is its `/sandboxes/{id}/proxy/{port}` route (`opensandbox_server/api/proxy.py`), which bex-api never calls.
+  - execd v1.0.16 listens on TCP only: `--port`, default 44772, with no Unix-socket option (`components/execd/pkg/flag/parser.go`). Moving it to another port would only reserve that port instead, so the parity fix is to stop starting it.
+  - OpenSandbox's `bootstrap.sh` (v1.0.16) starts it as `$EXECD &`, with `EXECD=/opt/opensandbox/execd` set by the server, before it runs the user's command. The `execd-installer` init container copies `./execd` out of `execd_image`, and bex builds that image itself (`deploy/opensandbox/execd.Dockerfile`).
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); ADR104 § Ports and public URLs (Reserved ports); ADR018's ports row ([render-operation-omissions.md](../../../docs/ADR018/render-operation-omissions.md)).
+- **Expected outcome:** code written against Render's docs that serves on 44772 runs on bex unchanged, and one less daemon runs in every sandbox, with one less inbound flow into it.
+- **Why now:** w22/m939 made the ports API live; 44772 is its one recorded drift, and ADR018's row stays ◐ until it goes. The production walk (t005) waits for the production pin to carry w22/m939 (`5cce7315d4`) as well as this milestone.
+- **Render parity task:** included (t006). The REST, GraphQL and MCP answers for 44772 change, and the URL behavior changes at the edge. The dashboard is `—` on both sides, because Render's dashboard has no sandbox port operation (w22/m939).
