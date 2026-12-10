@@ -29,7 +29,18 @@ The code landed in `cd8d159c5a`. One CloudNativePG query reports all three gauge
 
 An isolated PostgreSQL 17 fixture read 1 for activity. After disconnect, lag and retained WAL grew to 5,626,384 bytes. After reconnect, lag fell to 2,608 bytes and retained WAL to 2,784. PostgreSQL then invalidated the slot at its test WAL cap. Lag still read 89,843,144 bytes and retained WAL became unavailable. PostgreSQL 16 showed the same sequence. Mutations prove the SQL check detects physical and temporary slots and the metrics tests detect loss of the retained-WAL gap, the slot label and the single-ID rule. The operator test also catches a change that adopts an unowned ConfigMap.
 
-The live operator and API walk requires the production pin to carry `cd8d159c5a` and dev-7 workers to reach their control-plane endpoint. After GitOps sync, record the tenant slot gauges and head-series change in t004.
+Production pin `f1bb378f3af3` served the three slot gauges for disposable `bex-canary` database `dpg-dcdf2qptffis73eah3ag`. Its publisher retained WAL under the configured 2 GiB cap. The client used a logical `pgoutput` slot on the writable primary.
+
+| Phase | UTC | Active | Lag bytes | Retained WAL bytes |
+| --- | --- | ---: | ---: | ---: |
+| Connected | 2026-12-10T18:40:21Z | 1 | 0 | 56 |
+| Client stopped | 2026-12-10T18:41:31Z | 0 | 9,458,768 | 9,458,824 |
+| Client resumed | 2026-12-10T18:42:37Z | 1 | 0 | 92,032 |
+| Slot invalidated | 2026-12-10T18:50:08Z | 0 | 2,170,671,008 | Series ended |
+
+The managed database refused a temporary cap change through `ALTER SYSTEM`. The invalidation check used the configured cap and advanced the disposable instance's WAL by 2,170,670,864 bytes. SQL reported `wal_status=lost`. Windows covering earlier samples still returned their retained-WAL history. A window after invalidation returned no retained-WAL series. The lag and retained-WAL queries agreed across REST, GraphQL and MCP on ten points for each series before invalidation. The fixture was deleted at 2026-12-10T18:51:18Z.
+
+At 2026-12-10T18:11:32+00:00, the production scrape had zero series for all three slot gauges and 135,942 head series across all jobs. At 2026-12-10T18:41:13+00:00, each slot gauge had one series, and the aggregate head count was 150,114. The dev-7 check remains open because both workers report `Unknown`.
 
 ## Source + Goal linkage
 

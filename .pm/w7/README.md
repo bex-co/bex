@@ -16,7 +16,7 @@ Develop against `.pm/w7/dev-7/`, this worker's own isolated stack on the shared 
 ## Milestones
 
 - [ ] **m905** — [Database size and transaction ID exhaustion metrics, as Render's API serves them](blocked/m905/README.md) **BLOCKED (dev-7 worker networking and authentication)**. The production size and exhaustion walk passed on `f1bb378f3af3`. t001, t003, t004, t007 and t008 are done.
-- [ ] **m906** — [Logical replication slot metrics: active, lag and retained WAL, as on Render](blocked/m906/README.md) (8 tasks). **BLOCKED (pin must carry `cd8d159c5a` for production and dev-7 networking must recover for the local walk)**. t001–t003 are done.
+- [ ] **m906** — [Logical replication slot metrics: active, lag and retained WAL, as on Render](blocked/m906/README.md) (8 tasks). **BLOCKED (dev-7 worker networking)**. The production slot client transitions and invalidation passed on `f1bb378f3af3`. t001–t003 are done.
 - [ ] **m907** — [Postgres load by wait event, as Render's `/metrics/postgres-load` serves it](blocked/m907/README.md) **BLOCKED (pin must carry `e1694a6d51` for production and dev-7 networking must recover for the local walk)**. t001–t003 are done.
 - [ ] **m908** — [The Postgres Metrics page draws Database Size, Transaction Exhaustion and the Replication Slot charts, as Render's does](blocked/m908/README.md) **BLOCKED (pin must carry `ca84cd6a13` for production and dev-7 needs Ready workers for the managed walk)**. t001–t003 are done.
 - [x] **m881** — [Deliver Managed OIDC credentials to Docker builds](done/m881/README.md) — **DONE 2026-12-09**. Pinned BuildKit and the disposable MinIO STS fixture verified the five secret IDs, and legacy paths survived refresh, Restart and rollback.
