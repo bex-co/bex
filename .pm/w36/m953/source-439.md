@@ -1,6 +1,6 @@
 # 439 — `apps.approvalEnvVarValues` (`BLUEPRINT_MANUAL_ENV_VAR_UNKNOWN`) echoes arbitrary untrusted `serviceType`, `serviceName`, and `key` values verbatim across MCP `approve_blueprint`, REST `POST /v1/blueprints/{id}/approve`, and GraphQL `approveBlueprint`
 
-Why: `apps.approvalEnvVarValues` ([lego/backend/internal/apps/blueprint_onboarding.go:709-714](../../lego/backend/internal/apps/blueprint_onboarding.go#L709-L714)) validates caller-supplied `manualEnvVars` entries against the planned sync's required variables and formats unknown entries via `fmt.Sprintf("manualEnvVars names %s %q key %q, which this sync does not require", v.ServiceType, v.ServiceName, v.Key)`. Because `manualEnvVars` carries secret values during Blueprint approval and any misplaced secret placed in `serviceType`, `serviceName`, or `key` bypasses `mcpArgumentValueRedaction`, arbitrary caller strings are echoed verbatim across MCP `approve_blueprint` (a shared Render MCP tool), REST `POST /v1/blueprints/{id}/approve`, and GraphQL `approveBlueprint`.
+Why: `apps.approvalEnvVarValues` ([lego/backend/internal/apps/blueprint_onboarding.go:709-714](../../../lego/backend/internal/apps/blueprint_onboarding.go#L709-L714)) validates caller-supplied `manualEnvVars` entries against the planned sync's required variables and formats unknown entries via `fmt.Sprintf("manualEnvVars names %s %q key %q, which this sync does not require", v.ServiceType, v.ServiceName, v.Key)`. Because `manualEnvVars` carries secret values during Blueprint approval and any misplaced secret placed in `serviceType`, `serviceName`, or `key` bypasses `mcpArgumentValueRedaction`, arbitrary caller strings are echoed verbatim across MCP `approve_blueprint` (a shared Render MCP tool), REST `POST /v1/blueprints/{id}/approve`, and GraphQL `approveBlueprint`.
 
 ### Unknown `manualEnvVars` entries echo arbitrary `serviceType`, `serviceName`, and `key` strings verbatim across MCP, REST, and GraphQL
 
@@ -34,7 +34,7 @@ Why: `apps.approvalEnvVarValues` ([lego/backend/internal/apps/blueprint_onboardi
   - `POST /graphql` `approveBlueprint` (`rndr-id: 829c1da8-7e6f-6800`) → `200`, `errors[0]`: `{"message":"manualEnvVars names SECRET_TYPE_e4b9 \"SECRET_SVC_e4b9\" key \"SECRET_KEY_e4b9\", which this sync does not require","extensions":{"code":"BLUEPRINT_MANUAL_ENV_VAR_UNKNOWN"}}`
 - **Attribution:** server (`lego/backend/internal/apps`)
 - **Root cause:**
-  - [lego/backend/internal/apps/blueprint_onboarding.go:709-714](../../lego/backend/internal/apps/blueprint_onboarding.go#L709-L714):
+  - [lego/backend/internal/apps/blueprint_onboarding.go:709-714](../../../lego/backend/internal/apps/blueprint_onboarding.go#L709-L714):
     ```go
     for _, v := range supplied {
         k := id(v)
@@ -45,7 +45,7 @@ Why: `apps.approvalEnvVarValues` ([lego/backend/internal/apps/blueprint_onboardi
     ```
   - Unlike `:715-717` (which only runs once `k` matched an expected server-side entry in `want`), `:711-714` runs on arbitrary untrusted caller input and echoes all three strings verbatim.
 - **Fix:**
-  - In [lego/backend/internal/apps/blueprint_onboarding.go:709-714](../../lego/backend/internal/apps/blueprint_onboarding.go#L709-L714), index the loop (`for i, v := range supplied`) and return a value-free coded error such as `core.NewBadRequestError("BLUEPRINT_MANUAL_ENV_VAR_UNKNOWN", fmt.Sprintf("manualEnvVars[%d] is not required by this sync", i), map[string]any{"index": i})`.
+  - In [lego/backend/internal/apps/blueprint_onboarding.go:709-714](../../../lego/backend/internal/apps/blueprint_onboarding.go#L709-L714), index the loop (`for i, v := range supplied`) and return a value-free coded error such as `core.NewBadRequestError("BLUEPRINT_MANUAL_ENV_VAR_UNKNOWN", fmt.Sprintf("manualEnvVars[%d] is not required by this sync", i), map[string]any{"index": i})`.
   - Surface impact: fixes MCP `approve_blueprint`, REST `POST /v1/blueprints/{id}/approve`, and GraphQL `approveBlueprint` through the single shared `approvalEnvVarValues` helper.
 - **Blast radius:** `lego/backend/internal/apps/blueprint_onboarding.go` and any unit tests in `lego/backend/internal/apps/` asserting the old `manualEnvVars names ...` wording.
 - **Regression checks:**
@@ -57,4 +57,4 @@ Why: `apps.approvalEnvVarValues` ([lego/backend/internal/apps/blueprint_onboardi
 
 ## Scope note (2026-12-08)
 
-Commit `e8112ee476` ([`w9/m797`](../w9/done/m797/README.md)) added `PropItemEnum` on MCP `approve_blueprint` `manualEnvVars[].serviceType` (`lego/backend/internal/apps/blueprint_onboarding.go:1204-1207`). Remaining open here: `approvalEnvVarValues` (`blueprint_onboarding.go:726-731`) still echoes `serviceName` and `key` on MCP and all three fields on REST and GraphQL.
+Commit `e8112ee476` ([`w9/m797`](../../w9/done/m797/README.md)) added `PropItemEnum` on MCP `approve_blueprint` `manualEnvVars[].serviceType` (`lego/backend/internal/apps/blueprint_onboarding.go:1204-1207`). Remaining open here: `approvalEnvVarValues` (`blueprint_onboarding.go:726-731`) still echoes `serviceName` and `key` on MCP and all three fields on REST and GraphQL.

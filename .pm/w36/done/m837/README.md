@@ -25,7 +25,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm` (Build Sources Render parity) 2026-12-07; absorbs [`w34-routine/065`](../../../w34-routine/done/065.md), [`284`](../../../w34-routine/done/284.md), [`295`](../../../w34-routine/done/295.md), [`311`](../../../w34-routine/done/311.md), [`314`](../../../w34-routine/done/314.md), [`315`](../../../w34-routine/done/315.md) and the build-source slice of [`w34-routine/312`](../../../w34-routine/312.md).
+- **Source:** `/pm-brainstorm` (Build Sources Render parity) 2026-12-07; absorbs [`w34-routine/065`](../../../w34-routine/done/065.md), [`284`](../../../w34-routine/done/284.md), [`295`](../../../w34-routine/done/295.md), [`311`](../../../w34-routine/done/311.md), [`314`](../../../w34-routine/done/314.md), [`315`](../../../w34-routine/done/315.md) and the build-source slice of [`w34-routine/312`](../../m950/source-312.md).
 - **Goal linkage:** Render parity first (`docs/ADR008-vision.md#render-parity-first`) and Render Blueprint / CLI `ea blueprints` compatibility ([ADR049](../../../../docs/ADR049-render-yaml-parity.md), [ADR097](../../../../docs/ADR097-build-sources.md)).
 - **Expected outcome:** `render.yaml` manifests using `buildSources` behave identically to services across regional placement, manual secrets, detachments, `create_new` isolation, quota preflight, scoped keys, and export.
 - **Why now:** All seven Blueprint `buildSources` defects are live on `main` and cause silent region drops, failed `sync: false` onboarding, orphaned claims, and `create_new` name collisions.

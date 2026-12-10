@@ -21,6 +21,10 @@
 - [x] **m893** — [Make HTTP request log validation and eligibility consistent](done/m893/README.md) (6 tasks) ← from the w36 Render parity brainstorm
 - [x] **m921** — [Scoped API keys see environment names and values only with Render's values permissions](done/m921/README.md) (6 tasks, ~2h45m) ← from `/pm-brainstorm one aspect of render parity for w36` 2026-12-09 (environment variables, secret files and environment groups), item 1, filed by `/pmx 1,2,3 to w36`; absorbs w34-routine/254, 249, 403
 - [x] **m922** — [A `render.yaml` that ungroups or renames an env group plans and syncs as Render says](done/m922/README.md) (6 tasks, ~2h40m) ← same brainstorm, item 3; absorbs w34-routine/317, 305
+- [ ] **m950** — [Adopting existing resources plans Render's "Associate … with this Blueprint", and the Blueprint then manages and lists them](m950/README.md) (8 tasks, ~4h15m) ← from `/pm-brainstorm one aspect of render parity for w36` 2026-12-10 (Blueprints / `render.yaml`), re-verified at `origin/main` `933fe620c7` and filed by `/pm`, item 1; absorbs w34-routine/304, 447, 310, 312
+- [ ] **m951** — [What Blueprint validation passes, the apply does not refuse after it has written](m951/README.md) (8 tasks, ~4h30m) ← same brainstorm, item 2; absorbs w34-routine/300, 299, 419, 282 (338 went to w5/m931)
+- [ ] **m952** — [A Blueprint plan lists, and its sync applies, every change the file declares, with every error](m952/README.md) (9 tasks, ~4h) ← same brainstorm, item 3; absorbs w34-routine/307, 420, 445, 288; run after m950
+- [ ] **m953** — [A sync's page and Approve answer only for the plan Render would approve, in sanitized words](m953/README.md) (7 tasks, ~2h40m) ← same brainstorm, item 5; absorbs w34-routine/245, 528, 330, 439, 448
 
 ## Inbox
 
@@ -30,3 +34,4 @@
 - [x] **004** — [Accept `--session` after subcommands in `scripts/loopx-guard.py` and document non-Claude harness usage in `/loopx`](done/004.md) (~35m) ← from `w36` Build Sources retrospective 2026-12-07
 - [x] **005** — [The dashboard saves secret files up to Render's 1 MB limit: GraphQL reads a body as large as its route allows](done/005.md) (~30m) ← same brainstorm, item 2; transferred from w34-routine/227
 - [x] **006** — [A values-write-only key learns no variable or file name from an environment patch's answer](done/006.md) (~45m) ← from w36/m921's Render parity task (t003), 2026-12-10
+- [ ] **007** — [Generate Blueprint exports a repeated selection once, and keeps Auto-Deploy off on a build-source service](007.md) (~40m) ← same Blueprints brainstorm, item 4 (sub-hour once w34-routine/397 went to w5/m931); transferred from w34-routine/135, 292
