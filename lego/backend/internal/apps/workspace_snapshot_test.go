@@ -44,7 +44,11 @@ func (c *preWriteLists) List(ctx context.Context, list client.ObjectList, opts .
 }
 
 func (c *preWriteLists) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
-	c.wrote.Store(true)
+	// A dry run is admission's answer, not a write: a preview of the creates
+	// the apply makes them (previewStackCreates) before its first write.
+	if options := (&client.CreateOptions{}).ApplyOptions(opts); len(options.DryRun) == 0 {
+		c.wrote.Store(true)
+	}
 	return c.Client.Create(ctx, obj, opts...)
 }
 

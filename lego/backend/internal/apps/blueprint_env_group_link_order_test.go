@@ -18,6 +18,9 @@ package apps
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -288,5 +291,220 @@ func TestBlueprintPlanRefusesBuildSourceLinkStrandingAGroupMove(t *testing.T) {
 	}
 	if !strings.Contains(v.Errors[0].Error, "mono") {
 		t.Fatalf("refusal = %q, want it to name the stranding build source", v.Errors[0].Error)
+	}
+}
+
+// linkScopeState is what a refused apply must leave as it found: the
+// workspace's Apps, its projects and environments, and its env groups with
+// their environments and links.
+func linkScopeState(t *testing.T, svc *Service, groups *orderedEnvGroups, st *blueprintGroupingTestStore) string {
+	t.Helper()
+	var apps appv1alpha1.AppList
+	if err := svc.Client.List(context.Background(), &apps); err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(apps.Items))
+	for _, a := range apps.Items {
+		names = append(names, a.Name+"@"+a.Labels[core.LabelEnvironment])
+	}
+	slices.Sort(names)
+	groupNames, err := groups.GroupNames(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("apps=%v projects=%d environments=%d groups=%v placed=%v links=%v",
+		names, len(st.projects), len(st.environments), groupNames, groups.environments, groups.links)
+}
+
+// A fromGroup link to a group scoped to another environment is refused by
+// validate, located at the fromGroup entry with the apply's code, and by the
+// apply before its first write, whether the group is one the file creates or
+// one that exists and stays where it is (w34-routine/299). Render: a group
+// scoped to an environment links only that environment's services.
+func TestBlueprintRefusesAFromGroupLinkAcrossEnvironments(t *testing.T) {
+	const newGroupInProduction = `      - name: production
+        envVarGroups:
+          - name: prod-cfg
+            envVars:
+              - {key: MODE, value: live}
+`
+	for _, tc := range []struct {
+		name, manifest, linker, group, path string
+	}{
+		{"a new group, from a top-level service", `projects:
+  - name: shop
+    environments:
+` + newGroupInProduction + `services:
+  - name: api
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    plan: starter
+    envVars:
+      - {key: A, value: b}
+      - {fromGroup: prod-cfg}
+`, "api", "prod-cfg", "services[0].envVars[1]"},
+		{"a new group, from a service staying in another environment", `projects:
+  - name: shop
+    environments:
+      - name: staging
+        services:
+          - name: web
+            type: web
+            runtime: image
+            image: {url: nginx:1}
+            plan: starter
+            envVars:
+              - {fromGroup: prod-cfg}
+` + newGroupInProduction, "web", "prod-cfg", "projects[0].environments[0].services[0].envVars[0]"},
+		{"an existing group the file leaves out, from a top-level service", `services:
+  - name: api
+    type: web
+    runtime: image
+    image: {url: nginx:1}
+    plan: starter
+    envVars:
+      - {fromGroup: cfg}
+`, "api", "cfg", "services[0].envVars[0]"},
+		{"an existing group declared at the top level, from a service in another environment", `projects:
+  - name: shop
+    environments:
+      - name: production
+        services:
+          - name: api
+            type: web
+            runtime: image
+            image: {url: nginx:1}
+            plan: starter
+            envVars:
+              - {fromGroup: cfg}
+envVarGroups:
+  - name: cfg
+    envVars:
+      - {key: LOG_LEVEL, value: info}
+`, "api", "cfg", "projects[0].environments[0].services[0].envVars[0]"},
+		{"an existing group re-declared where it is, from a service in another environment", `projects:
+  - name: shop
+    environments:
+      - name: staging
+        envVarGroups:
+          - name: cfg
+            envVars:
+              - {key: LOG_LEVEL, value: info}
+      - name: production
+        services:
+          - name: api
+            type: web
+            runtime: image
+            image: {url: nginx:1}
+            plan: starter
+            envVars:
+              - {fromGroup: cfg}
+`, "api", "cfg", "projects[0].environments[1].services[0].envVars[0]"},
+		{"a new group, from a build source", `projects:
+  - name: shop
+    buildSources:
+      - name: mono
+        git:
+          repo: https://github.com/acme/mono
+          runtime: docker
+          envVars:
+            - {fromGroup: prod-cfg}
+    environments:
+` + newGroupInProduction, "mono", "prod-cfg", "projects[0].buildSources[0].git.envVars[0]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, ctx, groups, st := linkOrderService(t)
+			v, err := svc.ValidateBlueprint(ctx, "tea-a", tc.manifest, "")
+			if err != nil {
+				t.Fatalf("validate: %v", err)
+			}
+			if v.Valid || len(v.Errors) != 1 {
+				t.Fatalf("validate = valid=%v errors=%+v, want one refusal", v.Valid, v.Errors)
+			}
+			got := v.Errors[0]
+			if got.Code != "ENV_GROUP_SERVICE_ENVIRONMENT_MISMATCH" {
+				t.Fatalf("refusal = %+v, want the apply's ENV_GROUP_SERVICE_ENVIRONMENT_MISMATCH", got)
+			}
+			want := fmt.Sprintf("linking env group %q to %q", tc.group, tc.linker)
+			if !strings.Contains(got.Error, want) || got.Path == nil || *got.Path != tc.path {
+				t.Fatalf("refusal = %q at %v, want %q at %s", got.Error, derefPath(got.Path), want, tc.path)
+			}
+			before := linkScopeState(t, svc, groups, st)
+			calls := len(groups.calls)
+			_, err = svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: tc.manifest})
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != "ENV_GROUP_SERVICE_ENVIRONMENT_MISMATCH" {
+				t.Fatalf("DeployStack = %v, want the same refusal", err)
+			}
+			if after := linkScopeState(t, svc, groups, st); after != before || len(groups.calls) != calls {
+				t.Fatalf("the refused apply wrote:\n before %s\n after  %s\n calls %v", before, after, groups.calls[calls:])
+			}
+		})
+	}
+}
+
+// A group with no environment links anywhere, and a group scoped to an
+// environment links that environment's services: both still validate and
+// apply.
+func TestBlueprintFromGroupLinkInScopeStillApplies(t *testing.T) {
+	for _, tc := range []struct{ name, manifest string }{
+		{"a new workspace group, from a service in an environment", `projects:
+  - name: shop
+    environments:
+      - name: production
+        services:
+          - name: api
+            type: web
+            runtime: image
+            image: {url: nginx:1}
+            plan: starter
+            envVars:
+              - {fromGroup: shared}
+envVarGroups:
+  - name: shared
+    envVars:
+      - {key: MODE, value: live}
+`},
+		{"an existing group, from a new service beside it", `projects:
+  - name: shop
+    environments:
+      - name: staging
+        services:
+          - name: api
+            type: web
+            runtime: image
+            image: {url: nginx:1}
+            plan: starter
+            envVars:
+              - {fromGroup: cfg}
+`},
+		{"a new group, from a new service beside it", `projects:
+  - name: shop
+    environments:
+      - name: production
+        services:
+          - name: api
+            type: web
+            runtime: image
+            image: {url: nginx:1}
+            plan: starter
+            envVars:
+              - {fromGroup: prod-cfg}
+        envVarGroups:
+          - name: prod-cfg
+            envVars:
+              - {key: MODE, value: live}
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, ctx, _, _ := linkOrderService(t)
+			if v, err := svc.ValidateBlueprint(ctx, "tea-a", tc.manifest, ""); err != nil || !v.Valid {
+				t.Fatalf("validate = %+v, %v; want valid", v, err)
+			}
+			if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: tc.manifest}); err != nil {
+				t.Fatalf("DeployStack: %v", err)
+			}
+		})
 	}
 }

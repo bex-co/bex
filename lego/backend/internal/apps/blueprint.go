@@ -1048,6 +1048,8 @@ func blueprintResourceValidationErrors(source *BlueprintSource, ir BlueprintIR, 
 			pointer := resource.SourcePath + strings.ReplaceAll(blueprintErrorField(msg), ".", "/")
 			if i, ok := blueprintEnvEntryIndex(resource, problem.err, msg); ok {
 				pointer = fmt.Sprintf("%s/envVars/%d", resource.SourcePath, i) + blueprintEnvRefField(resource, i, msg)
+			} else if link, ok := blueprintFromGroupEntry(resource, problem.err); ok {
+				pointer = resource.SourcePath + link
 			} else if i, ok := blueprintDomainIndex(resource, msg); ok {
 				pointer = fmt.Sprintf("%s/domains/%d", resource.SourcePath, i)
 			} else if rule, ok := blueprintStaticRulePointer(resource, msg); ok {
@@ -1130,6 +1132,26 @@ func blueprintEnvEntryIndex(resource BlueprintResourceIR, err error, msg string)
 		}
 	}
 	return blueprintEnvVarIndex(resource, msg)
+}
+
+// blueprintFromGroupEntry is the envVars entry, a service's or a build
+// source's git.envVars, that links the group a fromGroupEntryError names.
+func blueprintFromGroupEntry(resource BlueprintResourceIR, err error) (string, bool) {
+	var link *fromGroupEntryError
+	if !errors.As(err, &link) {
+		return "", false
+	}
+	list, prefix := resource.Fields["envVars"].Value, "/envVars"
+	if git, ok := resource.Fields["git"].Value.(map[string]any); ok {
+		list, prefix = git["envVars"], "/git/envVars"
+	}
+	envVars, _ := list.([]any)
+	for i, raw := range envVars {
+		if env, _ := raw.(map[string]any); env["fromGroup"] == link.group {
+			return fmt.Sprintf("%s/%d", prefix, i), true
+		}
+	}
+	return "", false
 }
 
 var blueprintEnvKeyRE = regexp.MustCompile(`envVars\["([^"]+)"\]`)
@@ -1615,6 +1637,9 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 		return BlueprintView{}, err
 	}
 	if err := s.validateBlueprintServices(core.WithRequestMemo(ctx), checked, preflight); err != nil {
+		return BlueprintView{}, err
+	}
+	if err := s.refuseStackCreates(ctx, checked, plan.Actions, preflight); err != nil {
 		return BlueprintView{}, err
 	}
 	// One manager per resource, asked before anything is recorded: the apply
@@ -2278,6 +2303,9 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 		} else {
 			deployReq.plannedActions = planned
 		}
+		// The creates are previewed on the plan made now, an approved one's
+		// included: what exists may have changed since it was approved.
+		deployReq.currentActions = planned
 		stack, applyErr = s.deployParsedStack(ctx, deployReq, *prepared, snap)
 	}
 
@@ -2981,6 +3009,11 @@ func blueprintErrorPath(ir BlueprintIR, message string) string {
 }
 
 func blueprintErrorField(message string) string {
+	// The checksPass gate's refusal names a repository and an image, but the
+	// field the author changes is the trigger (requireChecksPermitted).
+	if strings.Contains(message, "autoDeployTrigger") {
+		return ".autoDeployTrigger"
+	}
 	if strings.Contains(message, "health check path") {
 		return ".healthCheckPath"
 	}

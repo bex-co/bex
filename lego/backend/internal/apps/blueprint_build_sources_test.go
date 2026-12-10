@@ -756,6 +756,42 @@ func TestBlueprintLinkedCommandRefusalsNameTheirField(t *testing.T) {
 	}
 }
 
+// w34-routine/300: a new service linking a workspace image build source with
+// a startCommand is refused by validate and by the apply before its first
+// write: the file's env group used to be created first and left behind.
+func TestBlueprintLinkedCommandRefusalWritesNothing(t *testing.T) {
+	const manifest = `envVarGroups:
+  - name: orphan
+    envVars:
+      - {key: ORPHAN, value: leaked}
+services:
+  - type: web
+    name: web
+    plan: free
+    buildSource: img
+    startCommand: echo should-be-refused
+`
+	svc, _, ctx := newBuildSourceService(t)
+	ctx = core.WithWorkspace(ctx, "tea-a")
+	groups := newFakeEnvGroups()
+	svc.EnvGroups = groups
+	if _, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{OwnerID: "tea-a", Name: "img", Image: &BuildSourceImage{ImageURL: "ghcr.io/traefik/whoami:latest"}}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := svc.ValidateBlueprint(ctx, "tea-a", manifest, "")
+	if err != nil || v.Valid || len(v.Errors) != 1 || v.Errors[0].Code != "BUILD_SOURCE_COMMAND_INCOMPATIBLE" {
+		t.Fatalf("validate = %+v, %v; want one BUILD_SOURCE_COMMAND_INCOMPATIBLE", v.Errors, err)
+	}
+	_, err = svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: manifest})
+	var c *core.CodedError
+	if !errors.As(err, &c) || c.Code != "BUILD_SOURCE_COMMAND_INCOMPATIBLE" {
+		t.Fatalf("DeployStack = %v, want BUILD_SOURCE_COMMAND_INCOMPATIBLE", err)
+	}
+	if len(groups.applied) != 0 {
+		t.Fatalf("the refused apply wrote env groups %v", groups.applied)
+	}
+}
+
 // w36/m837 t001: buildSources[].git.region threads through parse, cross-region
 // link validation, apply, region-immutability checks, and generate_blueprint
 // round-trips.

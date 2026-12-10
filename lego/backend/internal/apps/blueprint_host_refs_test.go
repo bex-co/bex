@@ -751,7 +751,9 @@ func TestBlueprintRefusesPrivateAddressOfFreeServices(t *testing.T) {
 		doc := fmt.Sprintf(`services:
   - {type: web, name: consumer, runtime: image, image: {url: nginx:1.27}, plan: starter, envVars: [{key: UPSTREAM, fromService: {type: web, name: %s, property: %s}}]}
 `, target, property)
-		if declared {
+		if declared && plan == "" {
+			doc += fmt.Sprintf("  - {type: web, name: %s, runtime: image, image: {url: nginx:1.27}}\n", target)
+		} else if declared {
 			doc += fmt.Sprintf("  - {type: web, name: %s, runtime: image, image: {url: nginx:1.27}, plan: %s}\n", target, plan)
 		}
 		return doc
@@ -770,6 +772,15 @@ func TestBlueprintRefusesPrivateAddressOfFreeServices(t *testing.T) {
 		{"declared starter host", "host", "starter", "dec", true, false},
 		{"existing free host", "host", "", "ex-free", false, true},
 		{"existing paid host", "host", "", "ex-paid", false, false},
+		// Render keeps an existing service's plan when its entry leaves plan
+		// out, so a re-declared Free web service still receives no private
+		// traffic (w34-routine/419).
+		{"existing free re-declared without plan host", "host", "", "ex-free", true, true},
+		{"existing free re-declared without plan hostport", "hostport", "", "ex-free", true, true},
+		{"existing free re-declared without plan port only", "port", "", "ex-free", true, false},
+		{"existing free re-declared on starter host", "host", "starter", "ex-free", true, false},
+		{"existing paid re-declared without plan host", "host", "", "ex-paid", true, false},
+		{"new declared without plan host", "host", "", "dec", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := workspaceValidator(t, free.DeepCopy(), paid.DeepCopy())

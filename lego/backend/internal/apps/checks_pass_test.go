@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -370,5 +371,118 @@ services:
 	})
 	if err != nil || req.AutoDeploy != nil || req.AutoDeployChecksPass != nil {
 		t.Errorf("image parse = autoDeploy %v checksPass %v, %v; want both dropped", req.AutoDeploy, req.AutoDeployChecksPass, err)
+	}
+}
+
+// w34-routine/282: every write that turns checksPass on checks the gate
+// before it writes anything.
+
+// A multi-field PATCH that turns checksPass on for a repository without
+// Checks: read writes none of its fields, and its dry run refuses as it does;
+// with the permission, the dry run previews the trigger the PATCH sets.
+func TestServicePatchRefusesChecksPassBeforeAnyField(t *testing.T) {
+	renamed, rootDir, on := "renamed", "server", true
+	patch := ServicePatch{DisplayName: &renamed, RootDir: &rootDir, AutoDeploy: &on, AutoDeployChecksPass: &on}
+	svc, cl := newService(nil, autoDeployApp("api", checksRepo))
+	before := getApp(t, cl, "api")
+	if _, err := svc.ApplyServicePatchDryRun(context.Background(), "api", patch); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "Checks: read") {
+		t.Fatalf("dry run = %v, want the refusal naming Checks: read", err)
+	}
+	if _, err := svc.ApplyServicePatch(context.Background(), "api", patch); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "Checks: read") {
+		t.Fatalf("PATCH = %v, want the refusal naming Checks: read", err)
+	}
+	after := getApp(t, cl, "api")
+	if after.ResourceVersion != before.ResourceVersion || after.Spec.DisplayName != before.Spec.DisplayName || after.Spec.RootDir != before.Spec.RootDir {
+		t.Fatalf("the refused PATCH wrote: displayName %q rootDir %q (resourceVersion %s -> %s)",
+			after.Spec.DisplayName, after.Spec.RootDir, before.ResourceVersion, after.ResourceVersion)
+	}
+
+	svc.Checks = &fakeChecks{permitted: true}
+	preview, err := svc.ApplyServicePatchDryRun(context.Background(), "api", patch)
+	if err != nil || preview.AutoDeployTrigger != "checksPass" {
+		t.Fatalf("permitted dry run = trigger %q, %v; want checksPass", preview.AutoDeployTrigger, err)
+	}
+	if _, err := svc.ApplyServicePatch(context.Background(), "api", patch); err != nil {
+		t.Fatalf("permitted PATCH: %v", err)
+	}
+	if got := getApp(t, cl, "api").Spec; got.AutoDeployTrigger != checksPassTrigger || got.RootDir != rootDir {
+		t.Fatalf("stored = trigger %q rootDir %q, want checksPass and %q", got.AutoDeployTrigger, got.RootDir, rootDir)
+	}
+}
+
+// A dry-run create refuses checksPass on a repository without Checks: read,
+// as the create itself does, before anything is written.
+func TestCreateDryRunRefusesChecksPassAsTheCreateDoes(t *testing.T) {
+	on := true
+	req := CreateRequest{Name: "api", Repo: checksRepo, Branch: "main", Runtime: "docker", AutoDeploy: &on, AutoDeployChecksPass: &on}
+	svc, cl := newService(nil)
+	for _, dryRun := range []bool{true, false} {
+		req.DryRun = dryRun
+		if _, err := svc.Create(context.Background(), req); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "Checks: read") {
+			t.Fatalf("create (dryRun %v) = %v, want the refusal naming Checks: read", dryRun, err)
+		}
+	}
+	var apps appv1alpha1.AppList
+	if err := cl.List(context.Background(), &apps); err != nil || len(apps.Items) != 0 {
+		t.Fatalf("Apps after the refused creates = %d (%v), want none", len(apps.Items), err)
+	}
+	svc.Checks = &fakeChecks{permitted: true}
+	req.DryRun = true
+	if view, err := svc.Create(context.Background(), req); err != nil || view.AutoDeployTrigger != "checksPass" {
+		t.Fatalf("permitted dry run = trigger %q, %v; want checksPass", view.AutoDeployTrigger, err)
+	}
+}
+
+// A Blueprint that turns checksPass on for an existing service is refused at
+// validate, at its autoDeployTrigger, and by the apply before it writes; a
+// service already on checksPass is not asked again, as the sync does not ask.
+func TestBlueprintChecksPassOnAnExistingServiceIsRefusedBeforeTheApply(t *testing.T) {
+	const manifest = `envVarGroups:
+  - name: shared
+    envVars:
+      - {key: A, value: b}
+services:
+  - name: api
+    type: web
+    runtime: docker
+    repo: https://github.com/x/app
+    branch: main
+    plan: starter
+    autoDeployTrigger: checksPass
+`
+	existing := func(trigger string) *appv1alpha1.App {
+		a := &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "default", Labels: map[string]string{core.LabelTenant: connOwner, core.LabelServiceName: "api"}},
+			Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Tier: "starter", Repo: checksRepo, Branch: "main", Builder: "docker", AutoDeploy: true, AutoDeployTrigger: trigger},
+		}
+		return a
+	}
+
+	svc := workspaceValidator(t, existing(""))
+	groups := newFakeEnvGroups()
+	svc.EnvGroups = groups
+	v, err := svc.ValidateBlueprint(ownershipCtx(), connOwner, manifest, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Valid || len(v.Errors) != 1 || !strings.Contains(v.Errors[0].Error, "Checks: read") || derefPath(v.Errors[0].Path) != "services[0].autoDeployTrigger" {
+		t.Fatalf("validate = %+v, want one refusal naming Checks: read at services[0].autoDeployTrigger", v)
+	}
+	if _, err := svc.DeployStack(ownershipCtx(), DeployRequest{OwnerID: connOwner, Manifest: manifest}); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "Checks: read") {
+		t.Fatalf("DeployStack = %v, want the same refusal", err)
+	}
+	if len(groups.applied) != 0 {
+		t.Fatalf("the refused apply wrote env groups %v", groups.applied)
+	}
+
+	svc.Checks = &fakeChecks{permitted: true}
+	if v, err := svc.ValidateBlueprint(ownershipCtx(), connOwner, manifest, ""); err != nil || !v.Valid {
+		t.Fatalf("permitted validate = %+v, %v; want valid", v.Errors, err)
+	}
+
+	gated := workspaceValidator(t, existing(checksPassTrigger))
+	gated.EnvGroups = newFakeEnvGroups()
+	if v, err := gated.ValidateBlueprint(ownershipCtx(), connOwner, manifest, ""); err != nil || !v.Valid {
+		t.Fatalf("validate of a service already on checksPass = %+v, %v; want valid", v.Errors, err)
 	}
 }

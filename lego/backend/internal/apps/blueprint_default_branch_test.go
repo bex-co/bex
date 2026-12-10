@@ -135,8 +135,10 @@ func TestCreateBlueprintBuildsTheRepositoryDefaultBranch(t *testing.T) {
 			if _, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{Repo: containingRepo, Branch: containingBranch}); err != nil {
 				t.Fatalf("CreateBlueprint: %v", err)
 			}
-			if gh.validateCalls != tc.lookups {
-				t.Errorf("repository lookups = %d, want %d", gh.validateCalls, tc.lookups)
+			// The preview of the create before admission (w36/m951) and the
+			// apply each resolve the branch, as a sync's plan and apply do.
+			if gh.validateCalls != 2*tc.lookups {
+				t.Errorf("repository lookups = %d, want %d", gh.validateCalls, 2*tc.lookups)
 			}
 			if got := oneApp(t, svc.Client).Spec; got.Repo != declaredRepo || got.Branch != tc.branch || got.BuildCommit != tc.commit {
 				t.Errorf("created source = (%q, %q) at %q, want (%q, %q) at %q", got.Repo, got.Branch, got.BuildCommit, declaredRepo, tc.branch, tc.commit)

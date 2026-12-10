@@ -169,6 +169,10 @@ type DeployRequest struct {
 	// plannedActions is the admitted sync's stored plan_actions slice, so
 	// deployParsedStack records action_states parallel to it (w3/136).
 	plannedActions []BlueprintPlanAction
+	// currentActions is the current-state plan the caller made for this
+	// apply, whose creates deployParsedStack previews before its first write
+	// (refuseStackCreates); nil when the caller previewed them itself.
+	currentActions []BlueprintPlanAction
 	// Confirm, when set, arms a direct-deploy-override on an EXISTING member
 	// service of a protectedStatus=protected Environment (w6/m19,
 	// apps/protection.go's requireUnprotected) — the phrase
@@ -970,9 +974,11 @@ func (s *Service) deployStack(ctx context.Context, req DeployRequest) (StackResu
 		return StackResult{}, err
 	}
 	snap := s.newWorkspaceSnapshot(ctx)
-	if _, _, err := s.blueprintActionPlan(ctx, ir, st, "", snap); err != nil {
+	plan, _, err := s.blueprintActionPlan(ctx, ir, st, "", snap)
+	if err != nil {
 		return StackResult{}, err
 	}
+	req.currentActions = plan.Actions
 	return s.deployParsedStack(ctx, req, st, snap)
 }
 
@@ -1110,6 +1116,13 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	// move for a create and miss the protected environment it leaves.
 	ctx, err = s.requireBlueprintPlacement(ctx, st, snap, envGroupRenames)
 	if err != nil {
+		return StackResult{}, err
+	}
+	// A create validate refuses (a name another service holds, the count
+	// cap, admission) is refused here as validate words it, not by its own
+	// create after the groupings, groups, datastores and build sources below
+	// were written (w34-routine/300).
+	if err := s.refuseStackCreates(ctx, st, req.currentActions, snap); err != nil {
 		return StackResult{}, err
 	}
 	if err := s.requireBlueprintExecution(ctx, req); err != nil {
@@ -2558,7 +2571,27 @@ func (s *Service) validateBlueprintService(ctx context.Context, svc parsedServic
 	if err := s.previewBlueprintHosts(ctx, svc.req.Name, desired, appsByName[svc.req.Name], svc.fields); err != nil {
 		return fmt.Errorf("service %q: %w", svc.req.Name, err)
 	}
+	if err := s.previewBlueprintChecksPass(ctx, svc, desired, appsByName[svc.req.Name]); err != nil {
+		return fmt.Errorf("service %q: %w", svc.req.Name, err)
+	}
 	return nil
+}
+
+// previewBlueprintChecksPass runs, read-only, the checksPass gate the sync
+// runs on an existing service the file turns it on for
+// (patchChangedStackService), which refused a repository bex cannot read
+// checks on only after the stack's earlier writes (w34-routine/282). A new
+// service's is its create's plan's (planNewApp), which validate and the
+// apply's preflight preview; current is nil for one.
+func (s *Service) previewBlueprintChecksPass(ctx context.Context, svc parsedService, desired appv1alpha1.AppSpec, current *appv1alpha1.App) error {
+	if current == nil || checksGated(current.Spec) {
+		return nil
+	}
+	probe := current.DeepCopy()
+	if _, err := ApplyBlueprintServiceSpec(&probe.Spec, desired, svc.fields); err != nil || !checksGated(probe.Spec) {
+		return nil // a field the apply refuses is the plan's to report
+	}
+	return s.requireChecksPermitted(ctx, probe)
 }
 
 // previewBlueprintHosts runs the custom-domain gate apply enforces (reserved

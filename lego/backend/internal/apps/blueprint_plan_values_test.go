@@ -219,6 +219,8 @@ services:
 	k8sUpdate := fakeClient(existingApp, existingDB, existingKV)
 	svcUpdate := &Service{
 		Base: &core.Base{Client: k8sUpdate, Namespace: tenantID, Workspace: ws, Authz: allowView},
+		// The update turns checksPass on, which validate gates as the sync does.
+		Checks: &fakeChecks{permitted: true},
 	}
 	updateManifest := `
 databases:

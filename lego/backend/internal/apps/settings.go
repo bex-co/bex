@@ -368,13 +368,19 @@ var servicePatchTable = []servicePatchOp{
 	{
 		fields:  []string{"AutoDeploy", "AutoDeployChecksPass"},
 		present: func(p ServicePatch) bool { return p.AutoDeploy != nil },
-		check: func(_ context.Context, _ *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
+		check: func(ctx context.Context, s *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
 			// The source row runs first, so probe already carries a repo this
 			// same PATCH switches to.
 			if *p.AutoDeploy && prebuiltImageSource(probe.Spec) {
 				return errPrebuiltImageField("autoDeploy")
 			}
-			probe.Spec.AutoDeploy = *p.AutoDeploy
+			// The apply's checksPass gate runs here, before any row writes
+			// (w34-routine/282).
+			trigger, err := s.gatedAutoDeployTrigger(ctx, probe, *p.AutoDeploy, p.AutoDeployChecksPass)
+			if err != nil {
+				return err
+			}
+			probe.Spec.AutoDeploy, probe.Spec.AutoDeployTrigger = *p.AutoDeploy, trigger
 			return nil
 		},
 		apply: func(ctx context.Context, s *Service, id string, p ServicePatch) (AppView, error) {

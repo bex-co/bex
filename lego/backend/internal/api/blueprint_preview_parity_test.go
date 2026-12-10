@@ -202,7 +202,9 @@ func TestBlueprintPreviewAnswersExactlyTheApply(t *testing.T) {
 
 // TestBlueprintPreviewAnswersTheStackWideCountCap covers the gate that judges a
 // Blueprint as a whole (w5/m126): the count cap across the resources it
-// creates, which no single create's dry-run can see.
+// creates, which no single create's dry-run can see. The apply runs the same
+// preview before its first write, so it refuses with no create made
+// (w36/m951); it used to create the first service and refuse the second.
 func TestBlueprintPreviewAnswersTheStackWideCountCap(t *testing.T) {
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "dana", Method: "session"})
 	f := newParityFixture(&fakeChecker{allow: true}, false)
@@ -248,8 +250,8 @@ func TestBlueprintPreviewAnswersTheStackWideCountCap(t *testing.T) {
 		t.Fatalf("preview persisted %d writes", f.adm.persisted)
 	}
 	_, applyErr := f.apps.DeployStack(ctx, apps.DeployRequest{OwnerID: "tea-a", Manifest: three})
-	if applyErr == nil || f.adm.persisted != 1 {
-		t.Fatalf("apply = %v after %d creates; want the second create refused", applyErr, f.adm.persisted)
+	if applyErr == nil || f.adm.persisted != 0 {
+		t.Fatalf("apply = %v after %d creates; want the second create refused before the first is made", applyErr, f.adm.persisted)
 	}
 	if got.Valid || len(got.Errors) != 1 {
 		t.Fatalf("preview = valid %v, errors %+v; want the apply's refusal: %v", got.Valid, got.Errors, applyErr)

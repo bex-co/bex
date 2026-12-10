@@ -3101,8 +3101,9 @@ func suffixedObjectName(objectName, tenantID, name string) string {
 // checks come in the order the writes meet them — the service row (a name
 // another service was created or is displayed as), the custom-domain gate,
 // the domain claims (a host some service claims, verified or still pending),
-// the registry credential, the create-time secrets — and end in admission of
-// the App the create writes: its schema and CEL rules, and the plan's cap.
+// the registry credential, the checksPass gate, the create-time secrets — and
+// end in admission of the App the create writes: its schema and CEL rules, and
+// the plan's cap.
 // The writes keep their own constraints as the backstop for a race.
 func (s *Service) planNewApp(ctx context.Context, req CreateRequest, a *appv1alpha1.App, tenantID string, seed createSeed) error {
 	managed := s.Store != nil && tenantID != ""
@@ -3151,6 +3152,11 @@ func (s *Service) planNewApp(ctx context.Context, req CreateRequest, a *appv1alp
 	}
 	if err := s.validateExternalRegistryCredential(ctx, a); err != nil {
 		return err
+	}
+	if checksGated(a.Spec) {
+		if err := s.requireChecksPermitted(ctx, a); err != nil {
+			return err
+		}
 	}
 	if s.CreateSecrets != nil && !seed.empty() {
 		if err := s.CreateSecrets.CheckCreateSecrets(seed.files, seed.env); err != nil {
@@ -6799,14 +6805,9 @@ func (s *Service) setAutoDeployFetched(ctx context.Context, a *appv1alpha1.App, 
 		return AppView{}, errPrebuiltImageField("autoDeploy")
 	}
 	fromTrigger := renderAutoDeployTrigger(a.Spec)
-	trigger := a.Spec.AutoDeployTrigger
-	if checksPass != nil {
-		trigger = createAutoDeployTrigger(true, checksPass)
-	}
-	if enabled && trigger == checksPassTrigger && !checksGated(a.Spec) {
-		if err := s.requireChecksPermitted(ctx, a); err != nil {
-			return AppView{}, err
-		}
+	trigger, err := s.gatedAutoDeployTrigger(ctx, a, enabled, checksPass)
+	if err != nil {
+		return AppView{}, err
 	}
 	result, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
 		a.Spec.AutoDeploy = enabled
@@ -6820,6 +6821,22 @@ func (s *Service) setAutoDeployFetched(ctx context.Context, a *appv1alpha1.App, 
 	}
 	s.recordAutoDeployChange(ctx, a, fromTrigger, result.AutoDeployTrigger)
 	return result, nil
+}
+
+// gatedAutoDeployTrigger is the trigger an auto-deploy write of enabled and
+// checksPass leaves on a: checksPass when it asks for it, else a's own.
+// Turning checksPass on first proves the gate can work on a's repository.
+func (s *Service) gatedAutoDeployTrigger(ctx context.Context, a *appv1alpha1.App, enabled bool, checksPass *bool) (string, error) {
+	trigger := a.Spec.AutoDeployTrigger
+	if checksPass != nil {
+		trigger = createAutoDeployTrigger(true, checksPass)
+	}
+	if enabled && trigger == checksPassTrigger && !checksGated(a.Spec) {
+		if err := s.requireChecksPermitted(ctx, a); err != nil {
+			return "", err
+		}
+	}
+	return trigger, nil
 }
 
 // recordAutoDeployChange records a setting change that moved a's auto-deploy

@@ -41,10 +41,6 @@ import (
 // are the resources the apply creates. A refusal comes back located at its
 // resource; any other failure (a store or cluster read) is returned.
 func (s *Service) previewStackCreates(ctx context.Context, st parsedStack, plan BlueprintPlan, snap *workspaceSnapshot) (blueprintResourceErrors, error) {
-	ctx, err := s.withStackWorkspaceIPLayer(ctx)
-	if err != nil {
-		return nil, err
-	}
 	creates := map[BlueprintResourceKind]map[string]bool{}
 	for _, action := range plan.Actions {
 		if action.Operation != BlueprintPlanCreate {
@@ -54,6 +50,13 @@ func (s *Service) previewStackCreates(ctx context.Context, st parsedStack, plan 
 			creates[action.Kind] = map[string]bool{}
 		}
 		creates[action.Kind][action.Name] = true
+	}
+	if len(creates) == 0 {
+		return nil, nil
+	}
+	ctx, err := s.withStackWorkspaceIPLayer(ctx)
+	if err != nil {
+		return nil, err
 	}
 	// planned is each kind's creates in the order the apply makes them.
 	planned := map[BlueprintResourceKind][]string{}
@@ -182,6 +185,24 @@ func (s *Service) previewStackCreates(ctx context.Context, st parsedStack, plan 
 		return nil, err
 	}
 	return append(append(refused, overCap...), overBuildSources...), nil
+}
+
+// refuseStackCreates is previewStackCreates as an apply's preflight, run on
+// the apply's own current-state plan (actions) before its first write, so a
+// create validate refuses writes nothing: it was refused by its own create,
+// after the stack's projects, environments, env groups, datastores and build
+// sources were written (w34-routine/300). st comes with its registry
+// credentials resolved, as validate's does. The preview writes nothing, so
+// its questions share one memo, as validate's do; the apply asks its own.
+func (s *Service) refuseStackCreates(ctx context.Context, st parsedStack, actions []BlueprintPlanAction, snap *workspaceSnapshot) error {
+	refused, err := s.previewStackCreates(core.WithRequestMemo(ctx), st, BlueprintPlan{Actions: actions}, snap)
+	if err != nil {
+		return err
+	}
+	if len(refused) > 0 {
+		return refused
+	}
+	return nil
 }
 
 // previewBuildSourceCeiling refuses the first planned build source create past

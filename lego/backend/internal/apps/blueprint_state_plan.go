@@ -78,6 +78,9 @@ func (s *Service) blueprintActionPlan(ctx context.Context, ir BlueprintIR, st pa
 	if err != nil {
 		return BlueprintPlan{}, false, err
 	}
+	if err := resolver.refuseMisscopedGroupLinks(ctx); err != nil {
+		return BlueprintPlan{}, false, err
+	}
 	// The apply writes the environments before any resource placed in them.
 	environments, err := resolver.planEnvironments(ctx)
 	if err != nil {
@@ -414,6 +417,19 @@ func (s *Service) checkBlueprintServicePlanGates(ctx context.Context, want appv1
 	return s.requireFreeHoursLeft(ctx, tenantID, want, current)
 }
 
+// blueprintKeptTier is the compute tier a declared service runs on after the
+// apply: the one its entry declares, or, when the entry leaves plan out, the
+// one an existing service keeps (Render: "Render retains the current compute
+// plan for an existing service"). declared is the tier the entry's spec
+// reads, the create default when plan is omitted; current is nil for a
+// service the apply creates.
+func blueprintKeptTier(declared string, current *appv1alpha1.App, fields map[string]BlueprintField) string {
+	if _, planned := fields["plan"]; planned || current == nil {
+		return declared
+	}
+	return current.Spec.Tier
+}
+
 // checkBlueprintScalingPlanGate judges the instance count and the scaling
 // block a Blueprint update leaves against the service's merged target plan
 // (the file's declared plan, or current.Spec.Tier when the file omits plan).
@@ -441,10 +457,7 @@ func checkBlueprintScalingPlanGate(want appv1alpha1.AppSpec, current *appv1alpha
 	if !declared("numInstances") && !declared("scaling") {
 		return nil
 	}
-	tier := current.Spec.Tier
-	if declared("plan") {
-		tier = want.Tier
-	}
+	tier := blueprintKeptTier(want.Tier, current, fields)
 	if declared("numInstances") {
 		if err := checkInstanceCap(tier, want.Replicas); err != nil {
 			return err
@@ -1298,6 +1311,112 @@ func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context
 		nil,
 	)}}
 }
+
+// refuseMisscopedGroupLinks refuses each fromGroup link the file declares,
+// from a service or a build source, to an env group scoped to an environment
+// the linker is not in once the apply is done, as the apply's link refuses it
+// with Render's ENV_GROUP_SERVICE_ENVIRONMENT_MISMATCH: "a group scoped to an
+// environment links only that environment's services" (validate passed such a
+// file, and the apply wrote its projects, environments, groups and services
+// before the link failed, w34-routine/299). A group the file creates is judged
+// where the file places it, an existing one where it stays: a group the file
+// moves is its move's to judge (refuseStrandedEnvGroupMove), and a name no
+// group has is the existence check's (preflightBlueprintEnv). A carrier never
+// has an environment. It reads where groups are, never their values; without
+// the group placements the link is left to the apply's guard.
+func (r *blueprintActionResolver) refuseMisscopedGroupLinks(ctx context.Context) error {
+	if r.service == nil || r.service.EnvGroupPlacements == nil {
+		return nil
+	}
+	if !slices.ContainsFunc(r.parsed.envDeclarations(), func(d parsedService) bool { return len(d.groupLinks) > 0 }) {
+		return nil
+	}
+	if _, scoped := r.service.Tenant(ctx); r.service.BlueprintGroups == nil || !scoped {
+		return nil
+	}
+	placements, err := r.service.blueprintEnvironmentPlacements(ctx, r.snap, r.parsed.groupings)
+	if err != nil {
+		return err
+	}
+	groupEnvironments, err := r.service.EnvGroupPlacements(ctx)
+	if err != nil {
+		return err
+	}
+	// groupToken is where the apply leaves the group the file links as name,
+	// "" when this check does not judge it.
+	groupToken := func(name string) string {
+		current, placed := groupEnvironments[r.liveEnvGroupName(name)]
+		current = ids.EnvironmentStorageID(current)
+		stays := envMoveToken("", false, placements.targets, current)
+		group, declared := parsedBlueprintEnvGroup(r.parsed, name)
+		if !declared {
+			if !placed {
+				return ""
+			}
+			return stays
+		}
+		token := envMoveToken(group.grouping, group.ungrouped, placements.targets, current)
+		if _, exists := r.envGroups[name]; exists && token != stays {
+			return "" // moved by the file
+		}
+		return token
+	}
+	var refused blueprintResourceErrors
+	check := func(kind BlueprintResourceKind, linker string, links []string, live *appv1alpha1.App, grouping string, ungrouped bool) error {
+		var current string
+		if live != nil {
+			var err error
+			if current, err = r.storedEnvironment(ctx, live); err != nil {
+				return err
+			}
+		}
+		token := envMoveToken(grouping, ungrouped, placements.targets, ids.EnvironmentStorageID(current))
+		for _, g := range links {
+			if group := groupToken(g); group != "" && group != "none" && group != token {
+				refused = append(refused, blueprintResourceError{kind: kind, name: linker, err: &fromGroupEntryError{group: g, err: core.NewBadRequestError(
+					"ENV_GROUP_SERVICE_ENVIRONMENT_MISMATCH",
+					fmt.Sprintf("linking env group %q to %q: linked services must have the same Environment scope as the environment group", g, linker),
+					nil,
+				)}})
+			}
+		}
+		return nil
+	}
+	for _, svc := range r.parsed.services {
+		if len(svc.groupLinks) == 0 {
+			continue
+		}
+		if err := check(BlueprintResourceService, svc.req.Name, svc.groupLinks, r.services[svc.req.Name], svc.grouping, svc.ungrouped); err != nil {
+			return err
+		}
+	}
+	for _, b := range r.parsed.buildSources {
+		if len(b.svc.groupLinks) == 0 {
+			continue
+		}
+		carriers, err := r.carrierApps(ctx)
+		if err != nil {
+			return err
+		}
+		if err := check(BlueprintResourceBuildSource, b.name, b.svc.groupLinks, carriers[b.name], "", false); err != nil {
+			return err
+		}
+	}
+	if len(refused) > 0 {
+		return refused
+	}
+	return nil
+}
+
+// fromGroupEntryError ties a refusal to the envVars entry whose fromGroup
+// names group, where validation locates it.
+type fromGroupEntryError struct {
+	group string
+	err   error
+}
+
+func (e *fromGroupEntryError) Error() string { return e.err.Error() }
+func (e *fromGroupEntryError) Unwrap() error { return e.err }
 
 // carrierApps is the workspace's build-source carriers by name for the link
 // scan: the resolver loads them only when the file declares or links build

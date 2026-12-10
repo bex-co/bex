@@ -111,15 +111,30 @@ func checksVerdict(runs []github.CheckRun) checksState {
 
 // requireChecksPermitted refuses checksPass for a service whose commits bex
 // cannot gate on: an image service has none, and a repository reached without
-// Checks: read would wait forever without saying so.
+// Checks: read would wait forever without saying so. Every write that turns
+// checksPass on runs it before its first write: a create's plan (planNewApp,
+// which a dry run and a Blueprint's preview of its creates share), a PATCH's
+// preflight, and a Blueprint's validation of an existing service
+// (previewBlueprintChecksPass, w36/m951). A
+// read-only Blueprint validation that does not know the repository the file
+// sits in has no repository to ask about for a service that builds from it
+// (blueprintReadSpec), so the create or sync that knows it judges it.
 func (s *Service) requireChecksPermitted(ctx context.Context, a *appv1alpha1.App) error {
+	if unresolved, _ := ctx.Value(unresolvedRepoKey{}).(bool); unresolved && a.Spec.Repo == "" && a.Spec.Image == "" && a.Spec.BuildSource == nil {
+		return nil
+	}
 	if a.Spec.Repo == "" {
 		return fmt.Errorf("%w: autoDeployTrigger %q needs a Git repository; a prebuilt image has no commits to check", core.ErrBadRequest, checksPassTrigger)
 	}
 	permitted := false
 	if s.Checks != nil {
+		// A PATCH's preflight and its write, or a validation's checks, ask
+		// once per repository.
+		workspace := s.AppWorkspace(ctx, a)
 		var err error
-		if permitted, err = s.Checks.ChecksPermitted(ctx, s.AppWorkspace(ctx, a), a.Spec.Repo); err != nil {
+		if permitted, err = core.Memoized(ctx, "apps:checks-permitted:"+workspace+"\x00"+a.Spec.Repo, func() (bool, error) {
+			return s.Checks.ChecksPermitted(ctx, workspace, a.Spec.Repo)
+		}); err != nil {
 			return fmt.Errorf("checking GitHub checks access: %w", err)
 		}
 	}

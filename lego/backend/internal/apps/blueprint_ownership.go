@@ -779,7 +779,7 @@ func (s *Service) validateWorkspaceReferences(ctx context.Context, source *Bluep
 			}
 		}
 	}
-	if !st.hasUndeclaredHostRefs() {
+	if !st.hasWorkspaceHostRefs() {
 		return out
 	}
 	// A read failure leaves the check to the apply, as above.
@@ -798,25 +798,52 @@ func (s *Service) validateWorkspaceReferences(ctx context.Context, source *Bluep
 // address (a static site's host is its public hostname, w8/303) —
 // classifyRef's declared-sibling rules applied to the App's actual kind.
 // Render's spec allows a reference to any existing workspace service
-// (w4/m742). Each refusal is at its authored envVars entry. Validate reports
-// them all (w8/026); the apply refuses the first before any write (w4/206).
+// (w4/m742). A declared sibling was checked by classifyRef against its
+// declared plan; one whose entry leaves plan out and that exists already
+// keeps the plan it runs on, so a Free web service still receives no private
+// traffic (keptPlanHostTargetError). Each refusal is at its authored envVars
+// entry. Validate reports them all (w8/026); the apply refuses the first
+// before any write (w4/206).
 func hostReferenceProblems(st parsedStack, existing map[string]*appv1alpha1.App) blueprintResourceErrors {
-	declared := make(map[string]bool, len(st.services))
+	declared := make(map[string]parsedService, len(st.services))
 	for _, svc := range st.services {
-		declared[svc.req.Name] = true
+		declared[svc.req.Name] = svc
 	}
 	var refused blueprintResourceErrors
 	for _, svc := range st.services {
 		for _, ref := range svc.hostRefs {
-			if declared[ref.target] {
-				continue // classifyRef checked the declared sibling
+			var err error
+			if target, ok := declared[ref.target]; ok {
+				err = keptPlanHostTargetError(svc.req.Name, ref, target, existing[ref.target])
+			} else {
+				err = existingHostTargetError(svc.req.Name, ref, existing[ref.target])
 			}
-			if err := existingHostTargetError(svc.req.Name, ref, existing[ref.target]); err != nil {
+			if err != nil {
 				refused = append(refused, blueprintResourceError{kind: BlueprintResourceService, name: svc.req.Name, err: atEnvEntry(ref.index, err)})
 			}
 		}
 	}
 	return refused
+}
+
+// keptPlanHostTargetError refuses a private-address reference to a declared
+// sibling that already exists on a plan receiving no private traffic and
+// whose entry leaves plan out: Render keeps an existing service's plan, so
+// the reference fails as it does against plan: free (w34-routine/419). live is nil for a sibling the apply creates, which takes
+// the create default.
+func keptPlanHostTargetError(service string, ref hostRef, target parsedService, live *appv1alpha1.App) error {
+	if live == nil || !keptPlanHostRef(service, ref, target) || !live.Spec.InternallyAddressable() || live.Spec.ReceivesPrivateTraffic() {
+		return nil
+	}
+	return serviceRefFreePlan(service, ref.key, ref.property, ref.target)
+}
+
+// keptPlanHostRef reports service's reference to a private address of a
+// declared sibling, target, whose entry leaves plan out: an existing sibling
+// answers it on the plan it keeps (blueprintKeptTier).
+func keptPlanHostRef(service string, ref hostRef, target parsedService) bool {
+	_, planned := target.fields["plan"]
+	return !planned && ref.target != service && refersToPrivateAddress(ref.property)
 }
 
 // existingHostTargetError is the refusal of a host reference to target, an
