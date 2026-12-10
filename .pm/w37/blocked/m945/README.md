@@ -1,6 +1,6 @@
 # w37 · m945 — A call naming one workspace and a resource in another gets Render's answer, not not-found
 
-**Worker:** worker37 **Goal:** an MCP call that names one workspace and a resource the caller can see in another is told so in Render's words, so the agent asks instead of concluding the resource does not exist. **Status:** todo (t001, t002, t004–t006 done; t003's live check runs on production once a pin carries the code)
+**Worker:** worker37 **Goal:** an MCP call that names one workspace and a resource the caller can see in another is told so in Render's words, so the agent asks instead of concluding the resource does not exist. **Status:** blocked (pin must carry `80958ef674`, then t003's live check on production; t001, t002, t004–t006 done)
 
 ## Tasks (in order)
 
@@ -23,7 +23,7 @@
 ## Source + Goal linkage
 
 - **Source:** /pm-brainstorm one aspect of render parity for w37 (the MCP server's workspace and access contract), 2026-12-09, item 3. `render-oss/render-mcp-server` `pkg/validate/workspace.go` and `pkg/workspace/tools.go` `validateResourceWorkspace`; bex's not-found (`lego/backend/internal/projects/named_workspace_test.go:33`).
-- **Goal linkage:** [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR006](../../../docs/ADR006-bex-api.md) (one Core, three adapters; the MCP adapter tracks Render's official server) and the MCP column of [ADR018](../../../docs/ADR018-render-parity.md).
+- **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR006](../../../../docs/ADR006-bex-api.md) (one Core, three adapters; the MCP adapter tracks Render's official server) and the MCP column of [ADR018](../../../../docs/ADR018-render-parity.md).
 - **Expected outcome:** an agent that names the wrong workspace is told to confirm with the user, instead of concluding the resource is gone and perhaps recreating it elsewhere.
 - **Why now:** it shares w37/m943's code path (`mcpBindCallWorkspace`), so it lands right after it; no ledger row records the difference or a sign-off.
 - **Render parity:** included (MCP).
