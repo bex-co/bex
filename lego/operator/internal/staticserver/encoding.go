@@ -273,6 +273,14 @@ func rangeRead(r *http.Request, size int64) bool {
 	return ok
 }
 
+// ifRangeAllows reports whether r's If-Range, if any, lets its Range apply:
+// a single value matching the response's strong tag or Last-Modified, as the
+// edgecache sibling reads it.
+func ifRangeAllows(r *http.Request, etag, lastModified string) bool {
+	vals := r.Header.Values("If-Range")
+	return len(vals) == 0 || len(vals) == 1 && byterange.IfRangeMatches(vals[0], etag, lastModified)
+}
+
 // ranged reports whether a Range addresses out.
 func (h *Handler) encodeBody(r *http.Request, hdr http.Header, site Site, servedPath string, obj Object, gzipOK bool) (out Object, ranged bool, release func()) {
 	class := encodingCandidate(hdr)
@@ -459,10 +467,18 @@ type fileResponseWriter struct {
 	bodyless bool
 	// unframed records a 200 sent without Content-Length.
 	unframed bool
+	// refuseEmpty answers ServeContent's 200 for a live Range on an empty
+	// body with the edge's empty 416 (serveObject).
+	refuseEmpty bool
 }
 
 func (w *fileResponseWriter) WriteHeader(code int) {
 	hdr := w.Header()
+	if code == http.StatusOK && w.refuseEmpty {
+		code = http.StatusRequestedRangeNotSatisfiable
+		hdr.Set("Content-Range", "bytes */0")
+		hdr.Del("Accept-Ranges")
+	}
 	if !w.ranged || code == http.StatusPartialContent {
 		hdr.Del("Accept-Ranges")
 	}
