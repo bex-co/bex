@@ -139,10 +139,11 @@ func validateSharedFilesystemMounts(mounts []SandboxSharedFilesystem) ([]Sandbox
 }
 
 // cleanMountPath is Render's mount path rule: absolute, not `/`, and not a
-// system directory or inside one. bex also refuses the runtime's own mounts
-// and control characters, which no mount point can hold. The path is cleaned
-// first (path.Clean), so `/data/` mounts at /data and no `..` reaches a
-// refused directory.
+// system directory, inside one, or above one (a mount over a directory hides
+// it, as mounting the directory itself or inside it would). bex also refuses
+// the runtime's own mounts, over them included, and control characters, which
+// no mount point can hold. The path is cleaned first (path.Clean), so `/data/`
+// mounts at /data and no `..` reaches a refused directory.
 func cleanMountPath(raw string) (string, error) {
 	refuse := func(reason string) error {
 		return mountRefusal(CodeSharedFilesystemMountInvalid,
@@ -163,10 +164,16 @@ func cleanMountPath(raw string) (string, error) {
 		if within(clean, dir) {
 			return "", refuse(fmt.Sprintf("must not be the system directory %s or inside it; mount it elsewhere, such as /data", dir))
 		}
+		if within(dir, clean) {
+			return "", refuse(fmt.Sprintf("must not be above the system directory %s, which it would hide; mount it elsewhere, such as /data", dir))
+		}
 	}
 	for _, dir := range runtimeMounts {
 		if within(clean, dir) {
 			return "", refuse(fmt.Sprintf("must not be %s or inside it, where the sandbox runtime keeps its own files", dir))
+		}
+		if within(dir, clean) {
+			return "", refuse(fmt.Sprintf("must not be above %s, which would hide the sandbox runtime's own files there", dir))
 		}
 	}
 	return clean, nil

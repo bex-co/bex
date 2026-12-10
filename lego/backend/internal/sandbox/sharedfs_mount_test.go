@@ -397,9 +397,9 @@ func countCalls(calls []string, prefix string) int {
 // A sharedFilesystems Render's rule refuses is a 400 that names the field and
 // the CLI's flag, before any filesystem is made, the store is called or
 // OpenSandbox is asked: more than one entry, a name outside the name rule, or
-// a mount path that is relative, `/`, a system directory or inside one, or
-// where the runtime keeps its own files. A path is judged once cleaned, so
-// `..` reaches no refused directory.
+// a mount path that is relative, `/`, a system directory, inside one or above
+// one, or where the runtime keeps its own files, inside it or above it. A
+// path is judged once cleaned, so `..` reaches no refused directory.
 func TestSandboxCreateRefusesSharedFilesystemsTheRuleRefuses(t *testing.T) {
 	for name, tc := range map[string]struct{ mounts, code string }{
 		"two entries":             {`[{"name":"a","mountPath":"/a"},{"name":"b","mountPath":"/b"}]`, CodeSharedFilesystemMountInvalid},
@@ -421,7 +421,11 @@ func TestSandboxCreateRefusesSharedFilesystemsTheRuleRefuses(t *testing.T) {
 		"/etc through ..":         {`[{"name":"data","mountPath":"/data/../etc"}]`, CodeSharedFilesystemMountInvalid},
 		"the runtime's own files": {`[{"name":"data","mountPath":"/opt/opensandbox"}]`, CodeSharedFilesystemMountInvalid},
 		"inside the runtime's":    {`[{"name":"data","mountPath":"/opt/opensandbox/bin"}]`, CodeSharedFilesystemMountInvalid},
+		"above the runtime's":     {`[{"name":"data","mountPath":"/opt"}]`, CodeSharedFilesystemMountInvalid},
 		"the /tmp keeper":         {`[{"name":"data","mountPath":"/tmp/.bex-keep"}]`, CodeSharedFilesystemMountInvalid},
+		"above the /tmp keeper":   {`[{"name":"data","mountPath":"/tmp"}]`, CodeSharedFilesystemMountInvalid},
+		"above /var/run":          {`[{"name":"data","mountPath":"/var"}]`, CodeSharedFilesystemMountInvalid},
+		"above, uncleaned":        {`[{"name":"data","mountPath":"/x/../../tmp"}]`, CodeSharedFilesystemMountInvalid},
 		"a control character":     {`[{"name":"data","mountPath":"/da\nta"}]`, CodeSharedFilesystemMountInvalid},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -457,7 +461,7 @@ func TestSandboxCreateRefusesSharedFilesystemsTheRuleRefuses(t *testing.T) {
 // The mount paths Render's rule allows are mounted cleaned: a trailing slash,
 // a doubled one and a `..` that stays out of refused directories fold away,
 // and a path that only starts like a system directory, or sits beside the
-// runtime's own files, is not inside one.
+// runtime's own files rather than above them, is neither inside nor above one.
 func TestSharedFilesystemMountPathsTheRuleAllows(t *testing.T) {
 	for raw, want := range map[string]string{
 		"/data":            "/data",
@@ -467,7 +471,6 @@ func TestSharedFilesystemMountPathsTheRuleAllows(t *testing.T) {
 		"/procfs":          "/procfs",
 		"/usrdata":         "/usrdata",
 		"/opt/data":        "/opt/data",
-		"/opt":             "/opt",
 		"/tmp/work":        "/tmp/work",
 		"/var/lib/data":    "/var/lib/data",
 		"/home/user/cache": "/home/user/cache",
