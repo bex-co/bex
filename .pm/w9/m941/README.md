@@ -1,6 +1,6 @@
 # w9 · m941 — Sandbox ports on every surface: `exposedPorts` at create, and expose, list, get and hide over REST, GraphQL and MCP, as on Render
 
-**Worker:** worker9 **Goal:** Render's sandbox ports contract works on bex in every workspace, backed by [m940](../m940/README.md)'s data path:
+**Worker:** worker9 **Goal:** Render's sandbox ports contract works on bex in every workspace, backed by [m940](../done/m940/README.md)'s data path:
 
 - REST serves `GET /v1/sandboxes/{id}/ports` and `GET|PUT|DELETE /v1/sandboxes/{id}/ports/{port}`.
 - A create accepts `exposedPorts`, and sandbox reads carry it.
