@@ -68,6 +68,7 @@ on:
       - "lego/cli/internal/skills/skills.go"
       - "lego/cli/internal/skills/pack/skills/**"
       - "lego/.dockerignore"
+      - "lego/go.work"
       - ".github/workflows/backend-test.yml"
   push:
     branches: [main]
@@ -127,6 +128,7 @@ on:
       - "lego/cli/internal/skills/skills.go"
       - "lego/cli/internal/skills/pack/skills/**"
       - "lego/.dockerignore"
+      - "lego/go.work"
       - ".github/workflows/backend-test.yml"
   workflow_call: {}
 

@@ -18,6 +18,7 @@ package main
 
 import (
 	"fmt"
+	"go/version"
 	"os"
 	"regexp"
 	"slices"
@@ -135,5 +136,33 @@ func TestRendersCurrentPythonDefaultIsBaked(t *testing.T) {
 	choice, err := toolchains.ResolvePython(current.From, nil, func(string) ([]byte, bool) { return nil, false })
 	if err != nil || choice.Exact != "" || choice.Version() != current.Version {
 		t.Fatalf("a session created %s runs %+v (%v), want the baked %s", current.From, choice, err, current.Version)
+	}
+}
+
+var (
+	workspaceGo = regexp.MustCompile(`(?m)^go (\S+)$`)
+	imageGo     = regexp.MustCompile(`(?m)^FROM golang:(\S+?)-bookworm@sha256:[0-9a-f]{64} AS go-toolchain$`)
+)
+
+// The go-deps stage builds the workspace's dependencies with the image's own
+// Go under GOTOOLCHAIN=local, and a session builds with it too, so it must
+// satisfy lego/go.work's go line. 4899696a82 raised that line to 1.27.5 while
+// the image stayed on 1.27.4, and every agent image build failed with "go.work
+// requires go >= 1.27.5 (running go 1.27.4; GOTOOLCHAIN=local)".
+func TestAgentImageGoSatisfiesTheWorkspace(t *testing.T) {
+	dockerfile, err := os.ReadFile(agentDockerfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := os.ReadFile("../../../go.work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, need := imageGo.FindSubmatch(dockerfile), workspaceGo.FindSubmatch(work)
+	if image == nil || need == nil {
+		t.Fatalf("cannot read the go-toolchain stage's Go (%q) or go.work's go line (%q)", image, need)
+	}
+	if have, want := "go"+string(image[1]), "go"+string(need[1]); !version.IsValid(have) || version.Compare(have, want) < 0 {
+		t.Fatalf("the agent image's go-toolchain stage ships %s; lego/go.work requires %s", have, want)
 	}
 }
