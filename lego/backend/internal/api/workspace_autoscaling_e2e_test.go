@@ -193,7 +193,7 @@ func TestWorkspaceDowngradeDisablesAutoscaling(t *testing.T) {
 			for _, a := range apps {
 				checkStored(a, false)
 				wantTargets = append(wantTargets, core.ServiceTarget(core.AppPublicID(a)))
-				verifyDowngradeAutoscalingReads(t, e, owner, core.AppPublicID(a))
+				verifyDowngradeAutoscalingReads(t, e, owner, workspace.ID, core.AppPublicID(a))
 			}
 			slices.Sort(targets)
 			slices.Sort(wantTargets)
@@ -229,7 +229,7 @@ func TestWorkspaceDowngradeDisablesAutoscaling(t *testing.T) {
 	}
 }
 
-func verifyDowngradeAutoscalingReads(t *testing.T, e *orgE2E, owner core.Identity, serviceID string) {
+func verifyDowngradeAutoscalingReads(t *testing.T, e *orgE2E, owner core.Identity, workspaceID, serviceID string) {
 	t.Helper()
 	path := "/v1/services/" + serviceID
 	status, service := restDo(t, e.srv, owner, http.MethodGet, path)
@@ -250,7 +250,8 @@ func verifyDowngradeAutoscalingReads(t *testing.T, e *orgE2E, owner core.Identit
 		t.Fatalf("GraphQL autoscaling = %v", got)
 	}
 	var mcp map[string]any
-	res := mcpCall(t, e.srv, owner, "get_autoscaling", map[string]any{"serviceId": serviceID})
+	// The owner belongs to several workspaces, so MCP calls name this one (w37/m943).
+	res := mcpCall(t, e.srv, owner, "get_autoscaling", map[string]any{"serviceId": serviceID, "workspaceId": workspaceID})
 	if res.IsError || json.Unmarshal([]byte(mcpText(res)), &mcp) != nil || !reflect.DeepEqual(mcp, want) {
 		t.Fatalf("MCP autoscaling = %q", mcpText(res))
 	}
@@ -270,7 +271,7 @@ func verifyDowngradeAutoscalingReads(t *testing.T, e *orgE2E, owner core.Identit
 	}
 	mcpList := callTool[struct {
 		Events []restEvent `json:"events"`
-	}](t, mcpSessionIdentity(t, e.srv, owner), "list_service_events", map[string]any{"serviceId": serviceID, "startTime": start, "type": eventType})
+	}](t, mcpSessionIdentity(t, e.srv, owner), "list_service_events", map[string]any{"serviceId": serviceID, "workspaceId": workspaceID, "startTime": start, "type": eventType})
 	if !reflect.DeepEqual(mcpList.Events, restEvents) {
 		t.Fatalf("MCP service events = %+v, want %+v", mcpList.Events, restEvents)
 	}

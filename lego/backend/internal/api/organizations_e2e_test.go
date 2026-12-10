@@ -916,9 +916,14 @@ func TestOrganizationsMCPWorkspaceToolsE2E(t *testing.T) {
 		t.Fatalf("MCP set_workspace_privacy as developer = %q (error %v), want %q", mcpText(res), res.IsError, wantForbidden)
 	}
 
-	// 5. Standalone workspace refusal on MCP set_workspace_privacy (with
-	// omitted workspaceId, resolving alice's default personal Hobby workspace).
-	e.mcpRefused(alice, "set_workspace_privacy", map[string]any{"privacy": "public"}, core.CodeOrganizationWorkspaceRequired)
+	// 5. Standalone workspace refusal on MCP set_workspace_privacy in alice's
+	// personal Hobby workspace. She belongs to two, so the call names it: an
+	// omitted workspaceId is refused before the tool runs (w37/m943).
+	personal, ok := e.tenants.Tenant(ctx, alice)
+	if !ok {
+		t.Fatal("alice has no personal workspace")
+	}
+	e.mcpRefused(alice, "set_workspace_privacy", map[string]any{"workspaceId": personal, "privacy": "public"}, core.CodeOrganizationWorkspaceRequired)
 
 	// 6. Flip sec back to invite_only via MCP, then positive MCP
 	// join_workspace_as_admin: dave (org Owner, not yet in sec) joins as admin.
