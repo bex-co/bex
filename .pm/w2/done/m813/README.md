@@ -26,7 +26,7 @@ Total: **7 tasks, about 4h10m**.
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm one aspect of render parity to w2` (2026-12-06), verified at `HEAD` `d446abdd13`; promotes and absorbs [w31/023](../../../w31/done/023.md), [w31/058](../../../w31/done/058.md), [w31/137](../../../w31/done/137.md), and [w31/253](../../../w31/done/253.md), and covers the `projects`/`environments`/`envgroups` portions of [w34-routine/122](../../../w34-routine/122.md) (which remains open for `members.Service.{RevokeInvite,ResendInvite}`).
+- **Source:** `/pm-brainstorm one aspect of render parity to w2` (2026-12-06), verified at `HEAD` `d446abdd13`; promotes and absorbs [w31/023](../../../w31/done/023.md), [w31/058](../../../w31/done/058.md), [w31/137](../../../w31/done/137.md), and [w31/253](../../../w31/done/253.md), and covers the `projects`/`environments`/`envgroups` portions of [w34-routine/122](../../../w34-routine/done/122.md) (which remains open for `members.Service.{RevokeInvite,ResendInvite}`).
 - **Goal linkage:** ADR008 § Render parity first ([docs/ADR018/deployment-sources-iac.md](../../../../docs/ADR018/deployment-sources-iac.md) § Projects & environments) and ADR006 "one Core, three adapters" ([docs/ADR006-bex-api.md](../../../../docs/ADR006-bex-api.md)).
 - **Expected outcome:** Project reads carry `environmentIds` uniformly across REST, GraphQL, and MCP; audit logs and `updatedAt` stay accurate on refused/no-op calls; sandbox groups ungroup over MCP with `null`; and project-scoped observability lookups enforce `KeyProjectsView`.
 - **Why now:** All five drifts are verified live at `d446abdd13`, forcing extra MCP round trips after `create_project(environmentName)`, breaking `set_sandbox_group_environment(null)`, and polluting workspace audit logs.
