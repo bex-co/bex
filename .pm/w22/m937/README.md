@@ -1,0 +1,39 @@
+# w22 · m937 — A sandbox port reaches the internet at `https://<sandboxId>--<port>.<domain>` over HTTP and WebSocket, and nothing else in the sandbox Pod does
+
+**Worker:** worker22 **Goal:** the data plane of Render's sandbox public URLs: a proxy, a route and a policy that serve an exposed port at its own HTTPS URL and keep every other port, Pod and identity out. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | ADR104 § Ports and public URLs: host format, domain setting, the proxy, the policy shape and Render's documented behaviors | 1h | — |
+| [t002](t002.md) | The `sandbox-ports` proxy: host to sandbox, HTTP and WebSocket to the Pod's port, 404 and 503 as ADR104 says | 2h | t001 |
+| [t003](t003.md) | Route, certificate and name reservation: the sandbox host pattern outranks the platform-host fallback and no App can take it | 45m | t002 |
+| [t004](t004.md) | Policy: only the proxy reaches a sandbox port, never `44772` or an agent port, proved by an isolation-matrix leg | 1h | t002 |
+| [t005](t005.md) | Hide and suspend at the edge: open connections close within 5 s, a suspended sandbox's URLs answer 503 and serve again on resume | 45m | t003, t004 |
+| [t006](t006.md) | dev-N end to end: an HTTP server and a WebSocket echo answer at their public URLs over TLS; 503, 404 and the reserved ports hold | 45m | t005 |
+| [t007](t007.md) | Simplify | 20m | t006 |
+| [t008](t008.md) | Test coverage | 30m | t006 |
+| [t009](t009.md) | Closeout | 10m | t008 |
+
+Total: **9 tasks, ~7h15m**.
+
+## Definition of done
+
+On dev-N, with ports exposed through a test-only store write:
+
+1. A sandbox's `python3 -m http.server 8080` and a WebSocket echo on 6080 answer at `https://<sandboxId>--8080.<domain>` and `…--6080.<domain>` with a valid certificate.
+2. After a suspend both answer 503; after resume both serve again.
+3. After 6080 is hidden its open connection closes within 5 s and its URL answers 404.
+4. The sandbox's last activity does not move because of these requests.
+5. The new isolation-matrix leg passes: no App, peer sandbox or internet client reaches a sandbox port directly, and the edge never reaches `44772` or an agent port.
+6. ADR104 § Ports and public URLs records the design and the run.
+
+## Source + Goal linkage
+
+- **Source:** `/pm-brainstorm one aspect of render parity to w22` (2026-12-10), verified the same day, item 2. ADR018's row "Render sandbox ports at a public URL" ([render-operation-omissions.md](../../../docs/ADR018/render-operation-omissions.md)) says it "becomes a gap with an owner when Render's docs drop the limitation or its OpenAPI carries the operations". On 2026-12-10 render.com/docs/sandboxes § Beta limitations dropped "Sandboxes do not yet provide public URLs" and its early-access callout now covers only private networking and credential brokering. The other half has not fired: Render's public OpenAPI (sha256 `909eb0a01beb…`, 275 operations) has no ports operation and the changelog has no entry, and the generated SDK client (render-oss/sdk `ede1be76`) still describes `exposedPorts` as "present when the workspace can use sandbox ingress" and its 404 as "the workspace can't use sandbox ingress", while the SDK CHANGELOG's v1.12.0 entries read "Private alpha".
+- **Render:** Render (render.com/docs/sandboxes-creating § Ports and public URLs, read 2026-12-10, hash `e15e0e3cc9ac`): a sandbox exposes up to 10 ports, each at `https://{SANDBOX_ID}--{PORT_NUMBER}.onrender.run`, HTTP and WebSocket, unauthenticated; requests to a URL do not reset the idle timeout or resume a suspended sandbox; every URL of a suspended sandbox answers 503; a snapshot restore does not keep the source's ports; a suspended sandbox keeps them on resume; `ports.hide` closes the port's open connections; an expose on a suspended sandbox takes effect when it resumes (sandboxes-sdk-typescript, hash `fa1b7b738d9d`).
+- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); [ADR104](../../../docs/ADR104-sandbox-render-parity.md)'s gap for sandbox ports (filed by [w22/058](../058.md)); ADR042's isolation invariants.
+- **Expected outcome:** the edge that w22/m939 turns on exists and is proved on a real cluster.
+- **Why now:** the parity trigger fired on 2026-12-10, and the Render CLI (v2.40.0+) and SDKs (v1.12.0+) bex pins already send these calls; the data plane is the longest and most security-sensitive part, so it goes first.
+- **Render parity task:** omitted. This milestone changes no REST, GraphQL, MCP or dashboard surface; w22/m939's parity task checks the URL behaviors this ships.
