@@ -1,6 +1,6 @@
 # w35 · m920 — `GET /v1/environments` supports `updatedBefore`/`updatedAfter` via `updated_at`
 
-**Worker:** worker35 **Goal:** API clients, sync jobs, and SDKs can poll environments by update time like every other list endpoint. **Status:** todo
+**Worker:** worker35 **Goal:** API clients, sync jobs, and SDKs can poll environments by update time like every other list endpoint. **Status:** done 2026-12-09
 
 ## Tasks (in order)
 
@@ -26,3 +26,9 @@
 - **Expected outcome:** `environments` stops being the lone list endpoint refusing Render's standard update-time filters.
 - **Why now:** Surfaced by the 2026-12-08 Render-parity audit as an unowned verified gap; every other list endpoint (`projects`, `services`, `postgres`, `key-value`, `env-groups`, `disks`, `build-sources`) already supports these filters.
 - **Render parity task:** Included (`t003`) because this milestone changes the REST list contract.
+
+## Evidence
+
+- The [Render REST reference](https://api-docs.render.com/reference/list-environments) documents both update-time query parameters. bex reuses the shared exclusive time-window matcher and the timestamp already stored by migration 0019.
+- REST tests cover differing create/update order, combined windows, exclusive bounds, an empty window, and a malformed update time. Real Postgres tests verify timestamp persistence at creation and advancement on rename and ACL edits.
+- Focused environment and store tests, Go lint, and `bash scripts/ship-gates.sh origin/main` passed.
