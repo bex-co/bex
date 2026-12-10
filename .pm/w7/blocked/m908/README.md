@@ -7,23 +7,23 @@
 | id   | title | est | depends_on |
 | ---- | ----- | --- | ---------- |
 | [t001](done/t001.md) | Render's four charts as a contract in `metrics-page.md` — **DONE** | 30m | w7/m905/t004, w7/m906/t003 |
-| t002 | GraphQL `DATABASE_INDEXES_SIZE` for Database Size's second line | 60m | t001 |
-| t003 | Dashboard: the four charts, the chart picker and every locale | 90m | t002 |
+| [t002](done/t002.md) | GraphQL `DATABASE_INDEXES_SIZE` for Database Size's second line — **DONE** | 60m | t001 |
+| [t003](done/t003.md) | Dashboard: the four charts, the chart picker and every locale — **DONE** | 90m | t002 |
 | t004 | Walk on dev-7 at 1440 and 390 wide, with and without logical slots | 45m | t003 |
 | t005 | Render parity | 30m | t004 |
 | t006 | Simplify | 20m | t005 |
 | t007 | Test coverage | 45m | t005 |
 | t008 | Closeout | 15m | t007 |
 
-## Candidate and remaining checks
+## Implementation and live checks
 
-The implementation is preserved locally in `loopx/w7/m908-candidate` at `f7f6cca761`. GraphQL and Prometheus fixture tests cover index bytes, labels, read replicas, and the GraphQL-only response. Isolated PostgreSQL 16 measured 294,912 index bytes across an ordinary table, partition and materialized view. A fresh database returned zero. Maintenance and template databases returned no series. The operator suite, operator lint, GitOps and dashboard lint passed. The dashboard suite passed all 16,246 tests on the candidate.
+The dashboard charts and GraphQL index-size query reached main in `ca84cd6a13`. The rebased candidate passed the real-dependency backend suite, the dashboard lint and tests, GitOps validation and the focused operator tests of monitoring and read replicas. The disposable Postgres data and compilation files used RAM-backed storage during verification.
 
-Chromium with synthetic API data verified the four charts and their loading, empty and populated states. Each plot stayed at 950 by 200 px at 1440 px and 316 by 140 px at 390 px. The fixture drew the default 10% forced-vacuum line and both Database Size series. Mutations caught removal of the slot empty text, dashed limit, picker keywords, gauge step floor and pending frame.
+Isolated PostgreSQL 16 measured 294,912 index bytes across an ordinary table, partition and materialized view. A fresh database returned zero. Maintenance and template databases returned no series. Both named replica and primary measurements use the same GraphQL label contract.
 
-The landing gate's real backend suite repeatedly lost its dependencies when OrbStack stopped. Its 2026-12-10T12:57:22Z log records host-backed virtual disk writes failing with `StorageFull` and `No space left on device`, followed by guest BTRFS write errors and forced shutdown. The last run used the pinned PostgreSQL 17 image with the test data on tmpfs and Go build output on a temporary RAM volume. The full backend suite still requires a stable Docker runtime and enough host storage. The managed dev-7 walk also needs a working Kubernetes API, worker networking and authentication.
+Chromium with synthetic API data verified the four charts through loading, empty and populated states. Each plot stayed at 950 by 200 px at 1440 px and 316 by 140 px at 390 px. The fixture drew the default 10% forced-vacuum line and both Database Size series. Mutations caught removal of the slot empty text, dashed limit, picker keywords, gauge step floor and pending frame.
 
-The candidate shows all four charts to every workspace and keeps the slot charts visible when empty. The actual Render bundle gates them and removes the slot choices when its lag series is empty. The rollout decision remains open. Production before deployment had 133,090 head series and zero index-size series at 2026-12-10T12:21:27Z. After landing, compare the new gauge and head series and complete the managed and production checks.
+The w7/m908 charts are available to every workspace and keep both slot charts visible when empty. Render gates the new charts and requires a lag series for the two slot choices. The rollout decision remains open. The dev-7 walk needs Ready worker nodes and local authentication. At 2026-12-10T12:21:27Z production had 133,090 head series and zero index-size series. The production pin must carry `ca84cd6a13` to compare the new gauge and head series and finish closeout.
 
 ## Definition of done
 
