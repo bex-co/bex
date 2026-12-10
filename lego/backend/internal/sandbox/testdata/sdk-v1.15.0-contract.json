@@ -1,5 +1,5 @@
 {
-  "_comment": "Render's Python SDK v1.14.0 and TypeScript SDK v1.15.0 sandbox contract (w22/052; w3/182 read v1.13.0, w22/m445 t001 froze v1.10.0): which API error code each SDK turns into a named error class, how they read a sandbox that never existed and one that has ended, what an image's failureCode is read from, the requests of the calls v1.9.0 to v1.14.0 added, how exec's result() reads a stream, how often a wait reads the sandbox, the sandbox ports calls bex serves (ports), the alpha calls bex refuses by name, and what the regenerated REST clients added since v1.13.0 (generated). Read from the SDKs' source at the commits below on 2026-12-09 (v1.13.0 was read on 2026-12-04 and re-verified 2026-12-06). sdk_compat_test.go drives bex into the situation behind every code (or reads its reason in cannotOccurOnBex), replays the requests against bex-api's REST routes and spends a wait's reads from the read rate class; file_not_found is answered by the ssh-gateway's file gateway and pinned in internal/sshgateway/sandboxfiles; the notOffered requests and the ports calls go through bex-api's composed server in internal/api (sdk_not_offered_contract_test.go, sdk_ports_contract_test.go). Paths are relative to the API base (bex serves them under /v1); $OWNER, $GROUP, $SANDBOX, $EXEC, $IMAGE, $SOURCE and $ENV stand for the workspace, a group, a sandbox, a command run (exe-…), an image, the reference an import names and an environment, and $PORT a port number. The group environment calls are in group-environment-contract.json (w22/m603 t001), not repeated here. To regenerate: clone render-oss/sdk at the two tags and re-read the files named in each SDK's source; the two languages release separately, so each SDK names its own tag.",
+  "_comment": "Render's Python SDK v1.14.0 and TypeScript SDK v1.15.0 sandbox contract (w22/052; w3/182 read v1.13.0, w22/m445 t001 froze v1.10.0): which API error code each SDK turns into a named error class, how they read a sandbox that never existed and one that has ended, what an image's failureCode is read from, the requests of the calls v1.9.0 to v1.14.0 added, how exec's result() reads a stream, how often a wait reads the sandbox, the sandbox ports calls bex serves (ports), the calls bex refuses by name, and what the regenerated REST clients added since v1.13.0 (generated). Read from the SDKs' source at the commits below on 2026-12-09 (v1.13.0 was read on 2026-12-04 and re-verified 2026-12-06). sdk_compat_test.go drives bex into the situation behind every code (or reads its reason in cannotOccurOnBex), replays the requests against bex-api's REST routes and spends a wait's reads from the read rate class; file_not_found is answered by the ssh-gateway's file gateway and pinned in internal/sshgateway/sandboxfiles; the notOffered requests and the ports calls go through bex-api's composed server in internal/api (sdk_not_offered_contract_test.go, sdk_ports_contract_test.go). Paths are relative to the API base (bex serves them under /v1); $OWNER, $GROUP, $SANDBOX, $EXEC, $IMAGE, $SOURCE and $ENV stand for the workspace, a group, a sandbox, a command run (exe-…), an image, the reference an import names and an environment, and $PORT a port number. The group environment calls are in group-environment-contract.json (w22/m603 t001), not repeated here. To regenerate: clone render-oss/sdk at the two tags and re-read the files named in each SDK's source; the two languages release separately, so each SDK names its own tag.",
   "sdks": {
     "typescript": {
       "package": "@renderinc/sdk",
@@ -362,6 +362,17 @@
       "reads": "a plain array of sharedFilesystem, no cursor",
       "note": "served since w6/m888 t003 (was refused by name)"
     },
+    "create(sharedFilesystems)": {
+      "method": "POST",
+      "path": "/sandboxes",
+      "body": {
+        "ownerId": "$OWNER",
+        "sharedFilesystems": [{ "name": "data", "mountPath": "/data" }]
+      },
+      "success": [201],
+      "reads": "the sandbox (sandboxDetailResponse) with sharedFilesystems: [{name, mountPath}], absent when there are none; get and list read it too. The first sandbox to use a name creates the filesystem",
+      "note": "served since w6/m888 t004 (was refused by name); both SDKs send the field only when the caller gives it, and the API takes at most one"
+    },
     "stopSandboxExecution": {
       "sdk": "python",
       "method": "POST",
@@ -505,20 +516,8 @@
     ]
   },
   "notOffered": {
-    "_comment": "Calls of an alpha feature (shared filesystems, v1.13.0) bex does not offer whole (ADR104 § Out of scope): the shared-filesystem list and create are served since w6/m888 (requests), and a sandbox create that mounts one is still refused. Render keeps them outside its public OpenAPI. bex-api refuses each by name, never with the router's bare answer: the create field with 400 and the sentence alone (create-sandbox is a Render operation, whose errors carry only Render's codes, w8/411). The run operations sync and session of the generated clients' connect-sandbox-run (generated.runOperations) are not offered either (w22/053): each is refused by name with 400 and the sentence alone, once the caller is authorized and before any sandbox is read; neither SDK's exec sends them. Both SDKs raise a ClientError that carries the message. Sandbox ports, refused here from w3/182, are served since w22/m939 (ports).",
+    "_comment": "The alpha shared-filesystem calls of v1.13.0 (list, create, and a sandbox create that mounts one) are served since w6/m888 (requests). The run operations sync and session of the generated clients' connect-sandbox-run (generated.runOperations) are not offered either (w22/053): each is refused by name with 400 and the sentence alone, once the caller is authorized and before any sandbox is read; neither SDK's exec sends them. Both SDKs raise a ClientError that carries the message. Sandbox ports, refused here from w3/182, are served since w22/m939 (ports).",
     "requests": {
-      "create(sharedFilesystems)": {
-        "method": "POST",
-        "path": "/sandboxes",
-        "body": {
-          "ownerId": "$OWNER",
-          "sharedFilesystems": [{ "name": "data", "mountPath": "/data" }]
-        },
-        "refusal": {
-          "status": 400,
-          "message": "shared filesystems are not available on bex yet: create the sandbox without sharedFilesystems (--shared-filesystem)"
-        }
-      },
       "runs.sync": {
         "method": "POST",
         "path": "/sandboxes/$SANDBOX/runs/sync/token?ownerId=$OWNER",

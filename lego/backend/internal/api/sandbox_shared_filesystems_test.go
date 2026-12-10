@@ -17,11 +17,15 @@ limitations under the License.
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -80,6 +84,104 @@ func servedSharedFilesystem(t *testing.T, raw []byte, owner, name string) sandbo
 		t.Fatalf("shared filesystem = %s, want an sfs- id, ownerId %s, name %s, region oregon and createdAt", raw, owner, name)
 	}
 	return fs
+}
+
+// servedMounts is bex-api's composed server with shared filesystems served
+// end to end (w6/m888 t007): the filesystems and the sandbox records in
+// memory, a store agent and an OpenSandbox runtime of its own, which record
+// what they are asked.
+type servedMounts struct {
+	handler http.Handler
+	mu      sync.Mutex
+	agent   []string          // "<workspace>/<sfs id>" of each agent PUT
+	creates []json.RawMessage // each OpenSandbox create's body
+}
+
+func newServedMounts(t *testing.T) *servedMounts {
+	t.Helper()
+	s := &servedMounts{}
+	runtime := fakeOpenSandboxServer(t)
+	recording := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/sandboxes" {
+			body, _ := io.ReadAll(r.Body)
+			s.mu.Lock()
+			s.creates = append(s.creates, body)
+			s.mu.Unlock()
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		runtime.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(recording.Close)
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, id, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/workspaces/"), "/filesystems/")
+		if r.Method != http.MethodPut || !ok {
+			http.NotFound(w, r)
+			return
+		}
+		s.mu.Lock()
+		s.agent = append(s.agent, ws+"/"+id)
+		s.mu.Unlock()
+		_, _ = fmt.Fprintf(w, `{"workspaceId":%q,"id":%q,"usedBytes":0,"limitBytes":107374182400}`, ws, id)
+	}))
+	t.Cleanup(agent.Close)
+	records := newConformSandboxStore("tea-bex")
+	s.handler, _ = serverWith(t, &core.Base{
+		Client: fakeClient(sampleApp("web")), Namespace: "default",
+		Workspace: fakeWorkspace{"client-1": "tea-bex"}, Authz: &fakeChecker{allow: true},
+	}, Deps{
+		SandboxClient:                sandbox.NewClient(recording.URL),
+		SandboxTemplates:             map[string]sandbox.Template{"base": {Image: "alpine:3", Entrypoint: []string{"sh"}, CPU: "1", Memory: "2Gi"}},
+		SandboxDefaultTemplate:       "base",
+		SandboxDefaultPlan:           sandbox.Plan1C2G,
+		SandboxGroups:                records,
+		SandboxRecords:               records,
+		SandboxSharedFilesystems:     &memSharedFilesystems{},
+		SandboxSharedFilesystemAgent: sandbox.NewSharedFilesystemAgent(agent.URL),
+	})
+	return s
+}
+
+// mountedVolumes waits for the OpenSandbox create of the sandbox stamped
+// publicID, which runs after the create answers, and returns the subPath and
+// mountPath of each volume it asked for.
+func (s *servedMounts) mountedVolumes(t *testing.T, publicID string) []string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s.mu.Lock()
+		creates := slices.Clone(s.creates)
+		s.mu.Unlock()
+		for _, raw := range creates {
+			var body struct {
+				Metadata map[string]string `json:"metadata"`
+				Volumes  []struct {
+					MountPath string `json:"mountPath"`
+					SubPath   string `json:"subPath"`
+					PVC       struct {
+						ClaimName string `json:"claimName"`
+					} `json:"pvc"`
+				} `json:"volumes"`
+			}
+			if json.Unmarshal(raw, &body) != nil || body.Metadata["bex.co/sandbox-id"] != publicID {
+				continue
+			}
+			var out []string
+			for _, v := range body.Volumes {
+				out = append(out, v.PVC.ClaimName+":"+v.SubPath+"@"+v.MountPath)
+			}
+			return out
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("OpenSandbox was never asked to create %s", publicID)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (s *servedMounts) agentCalls() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.agent)
 }
 
 // sharedFilesystemKeyServer is bex-api with sandboxes wired (over a runtime

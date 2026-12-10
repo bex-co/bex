@@ -25,19 +25,19 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
-// w3/182: the SDK v1.13.0 call of a sandbox create that mounts a shared
-// filesystem (alpha on Render), as internal/sandbox/testdata/sdk-v1.15.0-contract.json
-// records it (unchanged since v1.13.0), goes through the composed server and
-// gets the refusal the contract names: a sentence saying the feature is not
-// offered, which both SDKs raise as a ClientError carrying it. The
-// shared-filesystem list and create are served since w6/m888
-// (TestSDKSharedFilesystemListAndCreateAreServed), and sandbox ports since
-// w22/m939 (TestSDKPortsCallsAreServed). w22/053 added the run operations
-// `sync` and `session` of the generated clients' connect-sandbox-run. The
-// pinned enum admits both operations to the service, which refuses them
-// before reading or resuming the sandbox.
+// w22/053: the run operations `sync` and `session` of the generated clients'
+// connect-sandbox-run, as internal/sandbox/testdata/sdk-v1.15.0-contract.json
+// records them, go through the composed server and each gets the refusal the
+// contract names: a sentence saying the operation is not offered, which both
+// SDKs raise as a ClientError carrying it. The pinned enum admits both
+// operations to the service, which refuses them before reading or resuming the
+// sandbox. Shared filesystems are served since w6/m888
+// (TestSDKSharedFilesystemCallsAreServed), and sandbox ports since w22/m939
+// (TestSDKPortsCallsAreServed).
 //
 // Every refusal is a refused input of an operation bex serves (a create
 // field, a run operation), so it answers 400 on its own route: bex mounts no
@@ -104,11 +104,14 @@ func TestRenderRunOperationRejectsValueOutsidePinnedEnum(t *testing.T) {
 	}
 }
 
-// w6/m888 t003: the SDK v1.13.0 sharedFilesystems.create() and list()
-// requests the contract records go through the composed server: create answers
-// 201 with Render's SharedFilesystem, the same create again 200 with the same
-// id (both statuses the SDK accepts), and list a plain array holding it.
-func TestSDKSharedFilesystemListAndCreateAreServed(t *testing.T) {
+// w6/m888 t003, t004, t007: the SDK v1.13.0 sharedFilesystems.create() and
+// list() requests and a sandbox create that mounts one, as the contract
+// records them, go through the composed server: create answers 201 with
+// Render's SharedFilesystem, the same create again 200 with the same id (both
+// statuses the SDK accepts), list a plain array holding it, and the sandbox
+// create 201 with the mount, which the store's agent provisioned and
+// OpenSandbox was asked to mount, and which a read of the sandbox answers.
+func TestSDKSharedFilesystemCallsAreServed(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.15.0-contract.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -123,14 +126,23 @@ func TestSDKSharedFilesystemListAndCreateAreServed(t *testing.T) {
 		Requests struct {
 			Create request `json:"sharedFilesystems.create"`
 			List   request `json:"sharedFilesystems.list"`
+			Mount  request `json:"create(sharedFilesystems)"`
 		} `json:"requests"`
+		NotOffered struct {
+			Requests map[string]json.RawMessage `json:"requests"`
+		} `json:"notOffered"`
 	}
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	create, list := c.Requests.Create, c.Requests.List
-	if create.Method != http.MethodPost || list.Method != http.MethodGet {
-		t.Fatalf("the contract has no served sharedFilesystems.create and list: %+v %+v", create, list)
+	create, list, mount := c.Requests.Create, c.Requests.List, c.Requests.Mount
+	if create.Method != http.MethodPost || list.Method != http.MethodGet || mount.Method != http.MethodPost {
+		t.Fatalf("the contract has no served sharedFilesystems.create, list and create(sharedFilesystems): %+v %+v %+v", create, list, mount)
+	}
+	for name := range c.NotOffered.Requests {
+		if strings.Contains(strings.ToLower(name), "sharedfilesystem") {
+			t.Errorf("the contract still refuses %s", name)
+		}
 	}
 	bind := strings.NewReplacer("$OWNER", "tea-bex").Replace
 	var body struct {
@@ -139,14 +151,14 @@ func TestSDKSharedFilesystemListAndCreateAreServed(t *testing.T) {
 	if err := json.Unmarshal(create.Body, &body); err != nil {
 		t.Fatal(err)
 	}
-	handler := notOfferedServer(t)
+	served := newServedMounts(t)
 	send := func(r request) *httptest.ResponseRecorder {
 		t.Helper()
 		payload := ""
 		if len(r.Body) > 0 {
 			payload = bind(string(r.Body))
 		}
-		rec := do(t, handler, r.Method, "/v1"+bind(r.Path), testToken, payload)
+		rec := do(t, served.handler, r.Method, "/v1"+bind(r.Path), testToken, payload)
 		if !slices.Contains(r.Success, rec.Code) {
 			t.Fatalf("%s %s = %d %s, which the SDK does not accept (%v)", r.Method, r.Path, rec.Code, rec.Body, r.Success)
 		}
@@ -169,5 +181,32 @@ func TestSDKSharedFilesystemListAndCreateAreServed(t *testing.T) {
 	}
 	if got := servedSharedFilesystem(t, items[0], "tea-bex", body.Name); got != created {
 		t.Fatalf("listed %+v, want %+v", got, created)
+	}
+
+	var mounts struct {
+		SharedFilesystems []sandbox.SandboxSharedFilesystem `json:"sharedFilesystems"`
+	}
+	if err := json.Unmarshal(mount.Body, &mounts); err != nil || len(mounts.SharedFilesystems) != 1 {
+		t.Fatalf("the contract's create(sharedFilesystems) body %s mounts no filesystem", mount.Body)
+	}
+	want := mounts.SharedFilesystems[0]
+	sandboxAnswer := send(mount)
+	var box struct {
+		ID                string                            `json:"id"`
+		SharedFilesystems []sandbox.SandboxSharedFilesystem `json:"sharedFilesystems"`
+	}
+	if err := json.Unmarshal(sandboxAnswer.Body.Bytes(), &box); err != nil || !slices.Equal(box.SharedFilesystems, mounts.SharedFilesystems) {
+		t.Fatalf("create(sharedFilesystems) = %s, want sharedFilesystems %+v", sandboxAnswer.Body, mounts.SharedFilesystems)
+	}
+	if got := served.agentCalls(); !slices.Equal(got, []string{"tea-bex/" + created.ID}) {
+		t.Fatalf("store agent calls = %v, want one for the filesystem %s", got, created.ID)
+	}
+	if got := served.mountedVolumes(t, box.ID); !slices.Equal(got, []string{"shared-filesystems:" + created.ID + "@" + want.MountPath}) {
+		t.Fatalf("OpenSandbox was asked for volumes %v, want %s's directory at %s", got, created.ID, want.MountPath)
+	}
+	read := do(t, served.handler, http.MethodGet, "/v1/sandboxes/"+box.ID+"?ownerId=tea-bex", testToken, "")
+	box.SharedFilesystems = nil
+	if err := json.Unmarshal(read.Body.Bytes(), &box); err != nil || read.Code != http.StatusOK || !slices.Equal(box.SharedFilesystems, mounts.SharedFilesystems) {
+		t.Fatalf("get after the create = %d %s, want sharedFilesystems %+v", read.Code, read.Body, mounts.SharedFilesystems)
 	}
 }

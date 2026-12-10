@@ -1840,6 +1840,11 @@ func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.C
 			}
 			deps.SandboxBroker = broker
 		}
+		// Shared filesystems (w6/m888 t004): the store's agent makes a
+		// filesystem's directory and quota before a pod that mounts it starts.
+		if cfg.SFSAgentURL != "" {
+			deps.SandboxSharedFilesystemAgent = sandbox.NewSharedFilesystemAgent(cfg.SFSAgentURL)
+		}
 		deps.AgentRegistryHosts = egress.RegistryDomains()
 		// `render ea sandbox exec` (m33): bex-api authorizes can_operate and mints a
 		// signed ticket, then reverse-proxies the SSE stream from the isolated SSH
@@ -1949,12 +1954,14 @@ func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.C
 				}
 			}
 			go deps.SandboxMeter.Run(ctx)
-			// The orphan sweep deletes the registry images of workspaces whose row is
-			// gone, so it is for the control plane that owns the registry alone: with
-			// another identity on the same registry it would see its neighbour's
-			// workspaces as gone (ADR043 D9 scopes every prune the same way).
-			if registryReaper != nil && (cfg.CPIdentity == "" || cfg.CPIdentity == store.DefaultControlPlaneIdentity) {
-				go (&sandbox.OrphanSweeper{Reaper: registryReaper, Workspaces: st, Metrics: deps.SandboxMeter.StorageMetrics}).Run(ctx)
+			// The orphan sweep deletes the registry images, and the shared
+			// filesystem store's data (w6/m888 t006), of workspaces whose row is
+			// gone, so it is for the control plane that owns the registry and the
+			// store alone: with another identity on the same ones it would see its
+			// neighbour's workspaces as gone (ADR043 D9 scopes every prune the
+			// same way).
+			if (registryReaper != nil || deps.SandboxSharedFilesystemAgent != nil) && (cfg.CPIdentity == "" || cfg.CPIdentity == store.DefaultControlPlaneIdentity) {
+				go (&sandbox.OrphanSweeper{Reaper: registryReaper, SharedFilesystems: deps.SandboxSharedFilesystemAgent, Workspaces: st, Metrics: deps.SandboxMeter.StorageMetrics}).Run(ctx)
 			}
 			// Idle suspension (w2/m278): exec/file activity is recorded in the
 			// store; the sweeper itself starts once the Service exists.
@@ -1981,7 +1988,8 @@ func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.C
 			// purge deletes the images of the workspace's suspended sandboxes with the
 			// meter's reaper (w22/017), listed from rows the cascade is about to drop.
 			deps.WorkspacePreCascadePurgers = append(deps.WorkspacePreCascadePurgers,
-				&sandbox.WorkspacePurger{Client: deps.SandboxClient, Keys: st, Images: deps.SandboxImages, AgentBuilds: st, AgentRetained: st, Reaper: deps.SandboxMeter.Reaper, Storage: st, Snapshots: deps.SandboxSnapshots, Credentials: st, CredentialVault: sandbox.NewCredentialVault(deps.Secrets)})
+				&sandbox.WorkspacePurger{Client: deps.SandboxClient, Keys: st, Images: deps.SandboxImages, AgentBuilds: st, AgentRetained: st, Reaper: deps.SandboxMeter.Reaper, Storage: st, Snapshots: deps.SandboxSnapshots, Credentials: st, CredentialVault: sandbox.NewCredentialVault(deps.Secrets),
+					SharedFilesystems: deps.SandboxSharedFilesystemAgent})
 		}
 	}
 }

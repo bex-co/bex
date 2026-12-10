@@ -50,6 +50,9 @@ type pendingCreate struct {
 	ws, id, groupID string
 	name            *string
 	policy          *NetworkPolicy
+	// mounts are the shared filesystems the sandbox mounts (w6/m888), which
+	// its record keeps.
+	mounts []store.SandboxSharedFilesystemMount
 	// creating is the sandbox's view while its create runs: the answer, and
 	// what its record holds.
 	creating Sandbox
@@ -83,6 +86,19 @@ func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publ
 	if err != nil {
 		return nil, err
 	}
+	// Once the payment and billing gates have passed, and before anything
+	// else is held: the shared filesystem is resolved (created when the
+	// workspace has none by its name) and its directory is made on the store
+	// before OpenSandbox is asked, so the pod's first write is under its
+	// quota. A filesystem stays when the create fails after this, as one
+	// POST /v1/shared-filesystems made would.
+	if p.mounts, spec.volumes, err = s.resolveSharedFilesystemMounts(ctx, ws, req.SharedFilesystems); err != nil {
+		return nil, err
+	}
+	if len(p.mounts) > 0 {
+		// At most one (maxSharedFilesystemMounts).
+		spec.metadata[metadataSharedFilesystem] = p.mounts[0].SharedFilesystemID
+	}
 	p.createSpec = spec
 	if req.Name != "" {
 		if err := s.Names.SetSandboxName(ctx, ws, publicID, req.Name); err != nil {
@@ -105,11 +121,12 @@ func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publ
 }
 
 // createdView is the sandbox's public read shape from raw, with what its
-// create holds outside OpenSandbox: its group, its name and an allow-list's
-// rules.
+// create holds outside OpenSandbox: its group, its name, its shared
+// filesystems and an allow-list's rules.
 func (s *Service) createdView(p *pendingCreate, raw osSandbox) Sandbox {
 	box := s.sandboxView(raw, p.ws)
 	box.SandboxGroupID, box.Name = p.groupID, p.name
+	box.sharedFilesystems = mountViews(p.mounts)
 	if p.policy.Default == NetworkPolicyAllowList {
 		box.NetworkPolicy = p.policy
 	}
@@ -137,7 +154,7 @@ func (s *Service) createNow(ctx context.Context, p *pendingCreate) (Sandbox, err
 // answerCreate records the sandbox creating, starts its create and answers
 // it.
 func (s *Service) answerCreate(ctx context.Context, p *pendingCreate) (Sandbox, error) {
-	if err := s.recordCreating(ctx, p.ws, p.creating); err != nil {
+	if err := s.recordCreating(ctx, p.ws, p.creating, p.mounts); err != nil {
 		s.dropHolds(ctx, p.ws, p.creating)
 		s.releaseSlot(ctx, p.ws, p.id)
 		return Sandbox{}, err

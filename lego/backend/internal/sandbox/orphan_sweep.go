@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -55,6 +56,10 @@ const (
 	orphanCatalogPages    = 20
 	orphanMaxRepositories = 100
 	orphanSweepBudget     = 2 * time.Minute
+
+	// orphanMaxSharedFilesystemWorkspaces bounds the workspaces whose shared
+	// filesystem data one round deletes; the rest wait for the next round.
+	orphanMaxSharedFilesystemWorkspaces = 20
 )
 
 // OrphanSweeper deletes the images a deleted workspace left in the registry
@@ -79,9 +84,19 @@ const (
 // It belongs to the control plane that owns the registry: with several control
 // planes on one registry each would see the others' workspaces as gone, so the
 // composition root runs it for the default identity only (ADR043 D9).
+//
+// A second, separate step does the same for the shared filesystem store
+// (w6/m888 t006): it lists the workspaces the store holds data of and deletes
+// the data of each that has no row, under the same rules: a failed list or
+// workspace read deletes nothing, a workspace that exists or is being created
+// is never touched, and a round deletes at most
+// orphanMaxSharedFilesystemWorkspaces. Either step runs without the other.
 type OrphanSweeper struct {
-	Reaper     *RegistryReaper
-	Workspaces WorkspaceLookup
+	Reaper *RegistryReaper
+	// SharedFilesystems is the shared filesystem store's agent; nil skips that
+	// step.
+	SharedFilesystems *SharedFilesystemAgent
+	Workspaces        WorkspaceLookup
 	// Metrics, when set, counts the repositories reaped and the failures.
 	Metrics *StorageMetrics
 	// Interval is the pause between rounds on this replica (default
@@ -92,8 +107,8 @@ type OrphanSweeper struct {
 
 	// The bounds, and the pace of Run's check, with the constants as defaults:
 	// fields so the tests can shrink them.
-	pageSize, maxPages, maxRepositories int
-	tick                                time.Duration
+	pageSize, maxPages, maxRepositories, maxSharedFilesystemWorkspaces int
+	tick                                                               time.Duration
 
 	mu   sync.Mutex
 	last time.Time // when the last round started
@@ -141,21 +156,77 @@ func (s *OrphanSweeper) due() bool {
 	return true
 }
 
-// Sweep runs one round if one is due.
+// Sweep runs one round if one is due: the registry step, then the shared
+// filesystem step, each on its own.
 func (s *OrphanSweeper) Sweep(ctx context.Context) {
-	if s == nil || s.Reaper == nil || s.Workspaces == nil || !s.due() {
+	if s == nil || s.Workspaces == nil || (s.Reaper == nil && s.SharedFilesystems == nil) || !s.due() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, orphanSweepBudget)
 	defer cancel()
-	reaped, err := s.round(ctx)
+	if s.Reaper != nil {
+		reaped, err := s.round(ctx)
+		if err != nil {
+			s.Metrics.orphanSweepFailed()
+			log.Printf("sandbox orphan sweep: round skipped, nothing deleted: %v", err)
+		}
+		if reaped > 0 {
+			log.Printf("sandbox orphan sweep: deleted the images of %d repositories of deleted workspaces", reaped)
+		}
+	}
+	if s.SharedFilesystems != nil {
+		deleted, err := s.sweepSharedFilesystems(ctx)
+		if err != nil {
+			s.Metrics.orphanSweepFailed()
+			log.Printf("sandbox orphan sweep: shared filesystem step skipped, nothing deleted: %v", err)
+		}
+		if deleted > 0 {
+			log.Printf("sandbox orphan sweep: deleted the shared filesystems of %d deleted workspaces", deleted)
+		}
+	}
+}
+
+// sweepSharedFilesystems deletes the store's data of every workspace it holds
+// that has no row, the store's agent's list being the only record of data a
+// deleted workspace left (a purge that failed before the cascade, a workspace
+// deleted before the purge deleted it). An id that is not a workspace's is
+// not this sweep's.
+func (s *OrphanSweeper) sweepSharedFilesystems(ctx context.Context) (int, error) {
+	listed, err := s.SharedFilesystems.ListWorkspaces(ctx)
 	if err != nil {
-		s.Metrics.orphanSweepFailed()
-		log.Printf("sandbox orphan sweep: round skipped, nothing deleted: %v", err)
+		return 0, fmt.Errorf("list the store's workspaces: %w", err)
 	}
-	if reaped > 0 {
-		log.Printf("sandbox orphan sweep: deleted the images of %d repositories of deleted workspaces", reaped)
+	candidates := slices.DeleteFunc(listed, func(id string) bool { return !ids.Is(ids.Workspace, id) })
+	if len(candidates) == 0 {
+		return 0, nil
 	}
+	slices.Sort(candidates)
+	candidates = slices.Compact(candidates)
+	exist, err := s.Workspaces.ExistingWorkspaceIDs(ctx, candidates)
+	if err != nil {
+		return 0, fmt.Errorf("look up the workspaces: %w", err)
+	}
+	deleted, consecutive := 0, 0
+	for _, workspaceID := range candidates {
+		if exist[workspaceID] {
+			continue
+		}
+		if err := s.SharedFilesystems.DeleteWorkspace(ctx, workspaceID); err != nil {
+			s.Metrics.orphanSweepFailed()
+			log.Printf("sandbox orphan sweep: delete the shared filesystems of %s (the workspace is gone): %v", workspaceID, err)
+			if consecutive++; consecutive >= storageRegistryFailures {
+				return deleted, nil
+			}
+			continue
+		}
+		consecutive = 0
+		deleted++
+		log.Printf("sandbox orphan sweep: deleted the shared filesystems of %s (the workspace no longer exists)", workspaceID)
+		if deleted >= cmp.Or(s.maxSharedFilesystemWorkspaces, orphanMaxSharedFilesystemWorkspaces) {
+			return deleted, nil
+		}
+	}
+	return deleted, nil
 }
 
 // orphanRepository is a repository under a workspace's sandbox namespace.

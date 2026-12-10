@@ -239,10 +239,15 @@ func (s *Service) afterSuspend(ctx context.Context, raw osSandbox) {
 // the call, so the reconcile never reads a resumed sandbox's timeout from an
 // older start, and ensures the immutable bex.co/sandbox-group label is present
 // (w2/m535) even for sandboxes suspended before it was stamped at create.
-// A failed stamp refuses the resume.
+// A sandbox that mounts a shared filesystem has its directory made on the
+// store first (w6/m888 t005): the resumed pod mounts it again from the
+// BatchSandbox's spec. A failed stamp or store call refuses the resume.
 func (s *Service) beforeResume(ctx context.Context, key string, raw osSandbox, groupID string) error {
 	if !idleTracked(raw) || mapOpenSandboxStatus(raw.Status.State) != StatusSuspended {
 		return nil
+	}
+	if err := s.ensureMountedSharedFilesystem(ctx, raw); err != nil {
+		return err
 	}
 	patch := map[string]string{metadataResumedAt: stampMetadataTime(s.Now())}
 	if raw.Metadata[metadataSandboxGroup] == "" && groupID != "" {

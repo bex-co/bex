@@ -408,3 +408,92 @@ func TestSandboxRecordCreatesInFlightPG(t *testing.T) {
 		t.Fatal("a terminated record ended again as errored")
 	}
 }
+
+// w6/m888 t004: the shared filesystems a sandbox mounts are written with its
+// record at create and read back by sandbox id, for a live record and an
+// ended one alike: the ending write, which carries none, keeps them. A record
+// that mounts none, an id with no record and another workspace's record are
+// absent, and the column holds SQL NULL for a sandbox that mounts none.
+func TestSandboxSharedFilesystemMountsPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-sfs-mounts").ID
+	other := lifecycleTenant(t, st, "sandbox-sfs-mounts-other").ID
+	fs, _, err := st.EnsureSharedFilesystem(ctx, ws, SandboxGroupRegion, "agent-data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Now().UnixNano()
+	mounted, plain, missing := fmt.Sprintf("sbx-m%d", stamp), fmt.Sprintf("sbx-p%d", stamp), fmt.Sprintf("sbx-x%d", stamp)
+	mounts := []SandboxSharedFilesystemMount{{SharedFilesystemID: fs.ID, Name: fs.Name, MountPath: "/data"}}
+	until := time.Now().Add(time.Hour)
+	if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: ws, SandboxID: mounted, Owner: "usr-1", View: []byte(`{}`), CreatingUntil: &until, SharedFilesystems: mounts}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: ws, SandboxID: plain, Owner: "usr-1", View: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	// The same sandbox id in another workspace, mounting nothing.
+	if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: other, SandboxID: mounted, Owner: "usr-2", View: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+
+	read := func(workspaceID string) map[string][]SandboxSharedFilesystemMount {
+		t.Helper()
+		got, err := st.SandboxSharedFilesystems(ctx, workspaceID, []string{mounted, plain, missing})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := read(ws); len(got) != 1 || !slices.Equal(got[mounted], mounts) {
+		t.Fatalf("mounts = %+v, want only %s's %+v", got, mounted, mounts)
+	}
+	if got := read(other); len(got) != 0 {
+		t.Fatalf("another workspace's mounts = %+v, want none", got)
+	}
+	var isNull bool
+	if err := st.Pool.QueryRow(ctx, `SELECT shared_filesystems IS NULL FROM sandbox_records WHERE workspace_id = $1 AND sandbox_id = $2`, ws, plain).Scan(&isNull); err != nil || !isNull {
+		t.Fatalf("a record that mounts none holds shared_filesystems IS NULL = %v (err %v), want true", isNull, err)
+	}
+
+	ended := time.Now().UTC()
+	if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: ws, SandboxID: mounted, Owner: "usr-1", View: []byte(`{}`), TerminatedAt: &ended}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(ws); !slices.Equal(got[mounted], mounts) {
+		t.Fatalf("mounts after the end = %+v, want the ones written at create %+v", got, mounts)
+	}
+	if got, err := st.SandboxSharedFilesystems(ctx, ws, nil); err != nil || len(got) != 0 {
+		t.Fatalf("mounts of no sandbox = %+v (err %v), want none", got, err)
+	}
+}
+
+// w6/m888 t006: a workspace's shared filesystems and the mounts its sandboxes'
+// records keep go with its tenant row (migrations 0392 and 0224 cascade), so
+// a deleted workspace leaves no row naming a filesystem; the store's data is
+// the purge's and the orphan sweep's (internal/sandbox).
+func TestSharedFilesystemsGoWithTheirWorkspacePG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sfs-cascade").ID
+	fs, _, err := st.EnsureSharedFilesystem(ctx, ws, SandboxGroupRegion, "agent-data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandboxID := fmt.Sprintf("sbx-c%d", time.Now().UnixNano())
+	mounts := []SandboxSharedFilesystemMount{{SharedFilesystemID: fs.ID, Name: fs.Name, MountPath: "/data"}}
+	if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: ws, SandboxID: sandboxID, Owner: "usr-1", View: []byte(`{}`), SharedFilesystems: mounts}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteTenant(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := st.Pool.QueryRow(ctx, `SELECT count(*) FROM shared_filesystems WHERE workspace_id = $1 OR id = $2`, ws, fs.ID).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("shared filesystem rows left after the workspace's delete = %d (err %v), want none", left, err)
+	}
+	if got, err := st.SandboxSharedFilesystems(ctx, ws, []string{sandboxID}); err != nil || len(got) != 0 {
+		t.Fatalf("mounts left after the workspace's delete = %+v (err %v), want none", got, err)
+	}
+}

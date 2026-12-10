@@ -51,6 +51,9 @@ type RecordStore interface {
 	FailSandboxCreate(ctx context.Context, workspaceID, sandboxID string, at time.Time) (bool, error)
 	ClearSandboxCreate(ctx context.Context, workspaceID, sandboxID string) error
 	EndErroredSandbox(ctx context.Context, workspaceID, sandboxID string, at time.Time) (bool, error)
+	// The shared filesystems each sandbox mounts, written with its record at
+	// create (w6/m888 t004).
+	SandboxSharedFilesystems(ctx context.Context, workspaceID string, sandboxIDs []string) (map[string][]store.SandboxSharedFilesystemMount, error)
 }
 
 // CodeSandboxNotRunning is the 409 a connect-token mint (and the exec and file
@@ -87,10 +90,11 @@ func endedLive(raw osSandbox) bool {
 // recordCreating writes the record of a sandbox whose create answered before
 // its pod runs (w22/m791): its creating view, its lifetime deadline,
 // createdAt + timeoutSeconds (none for a sandbox without a timeout), and until
-// when its create may run. Unlike the other record writes it fails the
-// create: the record is what answers for the sandbox until OpenSandbox lists
-// it, and what settles it if this replica stops.
-func (s *Service) recordCreating(ctx context.Context, ws string, box Sandbox) error {
+// when its create may run, with the shared filesystems it mounts. Unlike the
+// other record writes it fails the create: the record is what answers for the
+// sandbox until OpenSandbox lists it, and what settles it if this replica
+// stops.
+func (s *Service) recordCreating(ctx context.Context, ws string, box Sandbox, mounts []store.SandboxSharedFilesystemMount) error {
 	view, err := json.Marshal(box)
 	if err != nil {
 		return fmt.Errorf("encode sandbox record %s: %w", box.ID, err)
@@ -105,6 +109,7 @@ func (s *Service) recordCreating(ctx context.Context, ws string, box Sandbox) er
 	defer cancel()
 	return s.Records.RecordSandbox(writeCtx, store.SandboxRecord{
 		WorkspaceID: ws, SandboxID: box.ID, Owner: box.Owner, View: view, ExpiresAt: expiresAt, CreatingUntil: &until,
+		SharedFilesystems: mounts,
 	})
 }
 

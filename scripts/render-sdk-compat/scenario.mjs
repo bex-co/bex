@@ -5,6 +5,9 @@
 // w22/052).
 // Prints `PASS <step>` / `FAIL <step>: <error>`; exits with the failure count.
 // Every sandbox, group, image and project it creates is removed at the end.
+// The shared filesystem it mounts (sharedFsName) stays: Render has no delete,
+// so every run reuses the one name in the fixture workspace, and removes the
+// files it wrote there.
 // Reads RENDER_API_KEY,
 // RENDER_WORKSPACE_ID, BEX_API_URL (bare origin) and, optionally,
 // SDK_COMPAT_IMAGE (a public linux/amd64 Alpine image to import, whose
@@ -44,6 +47,9 @@ const imageName = `sdk-compat-${run}`;
 const denyAll = { type: "deny-all" };
 const missingSandbox = "sbx-d0000000000000000000";
 const missingImage = "sbb-d0000000000000000000";
+// The fixture workspace's one shared filesystem (w6/m888): an SFS cannot be
+// deleted, so every run, of either SDK, mounts this name.
+const sharedFsName = "sdk-compat-sfs";
 let failures = 0;
 const created = new Set();
 const groups = new Set();
@@ -730,6 +736,49 @@ if (state.id) {
     const said = await raises(ClientError, () => sandboxes.suspend(state.id), "sandbox_not_running");
     assert(/ 409 /.test(said), said);
     return said;
+  });
+}
+// Shared filesystems (w6/m888, alpha on Render).
+await step("sharedFilesystems.create twice / list", async () => {
+  // create is idempotent by name: 201 the first time ever, 200 with the same
+  // filesystem after, and the SDK returns it either way.
+  const first = await render.sharedFilesystems.create({ name: sharedFsName });
+  const again = await render.sharedFilesystems.create({ name: sharedFsName });
+  assert(first.id === again.id && first.id.startsWith("sfs-") && first.name === sharedFsName, { first, again });
+  const listed = (await render.sharedFilesystems.list()).map((fs) => fs.id);
+  assert(listed.includes(first.id), listed);
+  state.sfs = first.id;
+  return `${first.id} in ${first.region}, the same id twice, listed`;
+});
+if (state.sfs) {
+  await step("create({ sharedFilesystems }) / two sandboxes share a file", async () => {
+    // Two sandboxes mount the filesystem at different paths: a file one
+    // writes, the other reads.
+    const boxes = [];
+    for (const mountPath of ["/data", "/shared"]) {
+      const box = await sandboxes.create({
+        plan: "1c-2g",
+        timeoutSeconds: 900,
+        networkPolicy: denyAll,
+        sharedFilesystems: [{ name: sharedFsName, mountPath }],
+        wait: true,
+      });
+      created.add(box.id);
+      boxes.push(box);
+    }
+    const [a, b] = boxes;
+    const got = await sandboxes.get(a.id);
+    const mounts = (got.sharedFilesystems ?? []).map((m) => `${m.name}:${m.mountPath}`);
+    assert(mounts.length === 1 && mounts[0] === `${sharedFsName}:/data`, got.sharedFilesystems);
+    const wrote = await runCommand(a.id, `printf ${run} > /data/sdk-compat-ts-${run}.txt`);
+    assert(wrote.code === 0, wrote);
+    const read = await runCommand(b.id, `cat /shared/sdk-compat-ts-${run}.txt && rm /shared/sdk-compat-ts-${run}.txt`);
+    assert(read.out === run && read.code === 0, read);
+    for (const box of boxes) {
+      await sandboxes.terminate(box.id);
+      created.delete(box.id);
+    }
+    return "a file one sandbox wrote, the other read";
   });
 }
 for (const id of created) {

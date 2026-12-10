@@ -436,6 +436,11 @@ func TestOrphanSweepAgainstTheWorkspacesTablePG(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.registry.add(ns(midDelete)+"os-1-sandbox", "snap-gen3") // an image a pause committed after the purge
+	// The shared filesystem store holds data of every one of them (w6/m888
+	// t006), and its step answers to the same table.
+	agent, client := newSFSAgent(t, nil)
+	agent.hold(live, midDelete, creating, deleted, never)
+	f.sweeper.SharedFilesystems = client
 
 	f.sweeper.Sweep(ctx)
 
@@ -447,5 +452,9 @@ func TestOrphanSweepAgainstTheWorkspacesTablePG(t *testing.T) {
 		if !goes && len(left) == 0 {
 			t.Errorf("%s lost its images though its workspace exists or is being created", repo)
 		}
+	}
+	calls, _ := agent.recorded()
+	if got, want := deleteCalls(calls), sortedCopy([]string{"DELETE " + deleted, "DELETE " + never}); !slices.Equal(got, want) {
+		t.Errorf("shared filesystem deletes = %v, want only the gone workspaces' %v", got, want)
 	}
 }

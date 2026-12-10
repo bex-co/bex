@@ -7,7 +7,9 @@ lego/backend/internal/sandbox/testdata/sdk-v1.15.0-contract.json; w22/033,
 w22/052).
 Each step prints `PASS <step>` or `FAIL <step>: <error>`; the exit status is
 the number of failed steps. Every sandbox, group, image and project it creates
-is removed at the end.
+is removed at the end. The shared filesystem it mounts (SHARED_FS_NAME) stays:
+Render has no delete, so every run reuses the one name in the fixture
+workspace, and removes the files it wrote there.
 Reads RENDER_API_KEY (a bex bearer token), RENDER_WORKSPACE_ID, BEX_API_URL
 (the bare origin; the SDK appends /v1 itself) and, optionally,
 SDK_COMPAT_IMAGE (a public linux/amd64 Alpine image to import, whose WORKDIR
@@ -53,6 +55,7 @@ from render.sandbox import (
     SandboxFileNotFoundError,
     SandboxGroupDefaultNotDeletableError,
     SandboxNotFoundError,
+    SharedFilesystemMount,
     SnapshotNotFoundError,
     SnapshotNotReadyError,
 )
@@ -96,6 +99,9 @@ image_name = f"sdk-compat-{run}"
 missing_snapshot = "snp-d0000000000000000000"
 missing_sandbox = "sbx-d0000000000000000000"
 missing_image = "sbb-d0000000000000000000"
+# The fixture workspace's one shared filesystem (w6/m888): an SFS cannot be
+# deleted, so every run, of either SDK, mounts this name.
+SHARED_FS_NAME = "sdk-compat-sfs"
 
 
 def step(name, fn):
@@ -1061,6 +1067,49 @@ def delete_group():
     return f"{len(gone)} group sandboxes terminated"
 
 
+# --- shared filesystems (w6/m888, alpha on Render) ------------------------
+
+
+def shared_filesystem_create_list():
+    # create is idempotent by name: 201 the first time ever, 200 with the same
+    # filesystem after, and the SDK returns it either way.
+    first = render.shared_filesystems.create(SHARED_FS_NAME, owner_id=owner)
+    again = render.shared_filesystems.create(SHARED_FS_NAME, owner_id=owner)
+    assert first.id == again.id and first.id.startswith("sfs-"), (first, again)
+    assert (first.name, first.owner_id) == (SHARED_FS_NAME, owner), first
+    listed = [fs.id for fs in render.shared_filesystems.list(owner_id=owner)]
+    assert first.id in listed, listed
+    state["sfs"] = first.id
+    return f"{first.id} in {first.region}, the same id twice, listed"
+
+
+def shared_filesystem_mounts():
+    # Two sandboxes mount the filesystem at different paths: a file one writes,
+    # the other reads.
+    boxes = []
+    for path in ("/data", "/shared"):
+        box = sandboxes.create(
+            plan="1c-2g",
+            timeout_seconds=900,
+            network_policy="deny-all",
+            shared_filesystems=[SharedFilesystemMount(name=SHARED_FS_NAME, mount_path=path)],
+            wait=True,
+        )
+        created.append(box.id)
+        boxes.append(box)
+    a, b = boxes
+    got = sandboxes.from_id(a.id)
+    assert [(m.name, m.mount_path) for m in got.shared_filesystems] == [(SHARED_FS_NAME, "/data")], got.shared_filesystems
+    out, code = run_command(a.id, f"printf {run} > /data/sdk-compat-py-{run}.txt")
+    assert code == 0, (out, code)
+    out, code = run_command(b.id, f"cat /shared/sdk-compat-py-{run}.txt && rm /shared/sdk-compat-py-{run}.txt")
+    assert (out, code) == (run, 0), (out, code)
+    for box in boxes:
+        sandboxes.terminate(box.id)
+        created.remove(box.id)
+    return "a file one sandbox wrote, the other read"
+
+
 # --- the async client -----------------------------------------------------
 
 
@@ -1155,6 +1204,9 @@ if "id" in state:
     step("copy_to / copy_from after terminate", copy_after_terminate)
     step("suspend after terminate", suspend_after_terminate)
 step("async client core", lambda: asyncio.run(async_core()))
+step("shared_filesystems.create twice / list", shared_filesystem_create_list)
+if "sfs" in state:
+    step("create(shared_filesystems) / two sandboxes share a file", shared_filesystem_mounts)
 step("list_owner_audit_logs over the run", audit_owner)
 if os.environ.get("SDK_COMPAT_ORG_ID") and os.environ.get("SDK_COMPAT_ORG_API_KEY"):
     step("list_organization_audit_logs over the run", audit_organization)

@@ -37,7 +37,7 @@ Total: **9 tasks, ~4h45m**.
 - **Board state at filing:**
   - The four audit events are mapped by [w22/m903](../../w22/done/m903/README.md) t002. It was filed while Render's live spec still had 267 operations, so it planned an `sdkOnlyEvents` exception; a note on that task records that the published enum now carries them.
   - The `session` run operation is [w22/053](../../w22/done/053.md)'s. Its trigger, Render documenting the operation, has fired: `connect-sandbox-run` now describes `session`. A note on 053 records it.
-  - `snapshot_mount_mismatch` is emitted once [w6/m888](../../w6/blocked/m888/README.md)'s create path lands.
+  - `snapshot_mount_mismatch` is emitted once [w6/m888](../../w6/m888/README.md)'s create path lands.
   - The eight new operations are owned by [w2/m911](../m911/README.md) (database size, transaction ID exhaustion and its limit), [w2/m912](../m912/README.md) (replication slots), [w2/m913](../m913/README.md) (Postgres load) and [w2/m914](../m914/README.md) (link services).
 - **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); ADR006's Render-compatible REST; [ADR018 § Render operation omissions](../../../docs/ADR018/render-operation-omissions.md) and [§ Surface pins and corrections](../../../docs/ADR018/surface-pins-and-corrections.md); the [Metrics](../../../docs/ADR018/metrics.md) row "Extended metrics … replication-lag".
 - **Expected outcome:** the weekly `render-schema-drift.yml` run on 2026-12-14 passes the OpenAPI checks, and a Render client reading replica lag finds each replica's ID where Render puts it.

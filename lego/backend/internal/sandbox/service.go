@@ -22,7 +22,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -249,6 +248,11 @@ type Service struct {
 	// SharedFilesystems holds Render's shared filesystems (w6/m888); nil
 	// (store off) answers their routes 503.
 	SharedFilesystems SharedFilesystemStore
+	// SharedFilesystemAgent makes a shared filesystem's directory and quota on
+	// the store before a pod that mounts it starts (BEX_SFS_AGENT_URL,
+	// w6/m888 t004). nil refuses a create that mounts one with 503
+	// SHARED_FILESYSTEMS_UNAVAILABLE; the shared-filesystem routes need none.
+	SharedFilesystemAgent *SharedFilesystemAgent
 	// Credentials holds sandbox group credential metadata & version history
 	// (w2/m532, ADR122); CredentialVault holds their write-only secret values
 	// in OpenBao. Either nil answers the credential routes 503.
@@ -324,10 +328,11 @@ type CreateRequest struct {
 	// ExposedPorts is Render's `exposedPorts` (CLI `--expose-ports`): the
 	// ports to serve at public URLs from the start (w22/m939).
 	ExposedPorts []PortRequest
-	// SharedFilesystems is Render's `--shared-filesystem` (CLI v2.40), which
-	// create refuses by name once the caller is authorized
-	// (refuseNotOfferedCreateFields; w34-routine/431).
-	SharedFilesystems []json.RawMessage
+	// SharedFilesystems is Render's `--shared-filesystem` (w6/m888 t004): at
+	// most one shared filesystem to mount, by name, created when the
+	// workspace has none by it. A create from a snapshot mounts only these,
+	// never its source's.
+	SharedFilesystems []SandboxSharedFilesystem
 }
 
 func (s *Service) enabled() bool { return s.Client != nil }
@@ -904,9 +909,6 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return Sandbox{}, err
 	}
-	if err := refuseNotOfferedCreateFields(req.SharedFilesystems); err != nil {
-		return Sandbox{}, err
-	}
 	ports, err := createPorts(req.ExposedPorts)
 	if err != nil {
 		return Sandbox{}, err
@@ -916,8 +918,18 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 			portsUnavailableMessage+": create the sandbox without exposedPorts (--expose-ports)",
 			map[string]any{"field": "exposedPorts", "flag": "--expose-ports"})
 	}
+	mounts, err := validateSharedFilesystemMounts(req.SharedFilesystems)
+	if err != nil {
+		return Sandbox{}, err
+	}
+	req.SharedFilesystems = mounts
 	if !s.enabled() {
 		return Sandbox{}, core.ErrSandboxesUnavailable
+	}
+	if len(mounts) > 0 {
+		if err := s.requireSharedFilesystemMounts(); err != nil {
+			return Sandbox{}, err
+		}
 	}
 	ws := s.WorkspaceOrDefault(ctx)
 	// A snapshot's source sets what the request leaves out, so it is resolved
@@ -1098,6 +1110,8 @@ type createSpec struct {
 	// timeout is the lifetime in Render's semantics (resolveTimeout).
 	timeout       int
 	env, metadata map[string]string
+	// volumes are the sandbox's storage mounts: its shared filesystem, if any.
+	volumes []osVolume
 }
 
 // resolveCreate applies the payment and billing gates and builds the create's
@@ -1148,7 +1162,7 @@ func (s *Service) resolveCreate(ctx context.Context, workspace, template string,
 // pod runs, and names the cause of a pod that did not become ready in time.
 func (s *Service) startSandbox(ctx context.Context, workspace string, spec createSpec, poolFull func()) (osSandbox, error) {
 	watch := s.watchStart(ctx, workspace, startSelector(spec.metadata), poolFull)
-	raw, err := s.Client.Create(ctx, spec.key, spec.image, spec.entrypoint, spec.limits, openSandboxTimeout(spec.timeout), spec.env, spec.metadata)
+	raw, err := s.Client.Create(ctx, spec.key, spec.image, spec.entrypoint, spec.limits, openSandboxTimeout(spec.timeout), spec.env, spec.metadata, spec.volumes...)
 	if err != nil {
 		if errors.Is(err, errPodReadyTimeout) {
 			return osSandbox{}, s.podReadyTimeoutError(ctx, spec.key, workspace, spec.cpu, spec.mem, watch.cause(ctx))
@@ -1971,6 +1985,9 @@ func (s *Service) listFilteredRules(ctx context.Context, status []string, name, 
 		// Render's exact-match name filter; names are not unique.
 		out = core.Filter(out, func(box Sandbox) bool { return box.Name != nil && *box.Name == name })
 	}
+	if out, err = s.withSharedFilesystems(ctx, s.WorkspaceOrDefault(ctx), out); err != nil {
+		return nil, err
+	}
 	slices.SortFunc(out, newestFirst)
 	return out, nil
 }
@@ -1999,7 +2016,16 @@ func (s *Service) Get(ctx context.Context, id string) (Sandbox, error) {
 	if err != nil {
 		return Sandbox{}, err
 	}
-	return s.withExposedPorts(ctx, box)
+	box, err = s.withExposedPorts(ctx, box)
+	if err != nil {
+		return Sandbox{}, err
+	}
+	// The sandbox's own workspace: the one getLive scoped the read to.
+	out, err := s.withSharedFilesystems(ctx, box.Workspace, []Sandbox{box})
+	if err != nil {
+		return Sandbox{}, err
+	}
+	return out[0], nil
 }
 
 // getLive is Get, with the live sandbox it read: nil for one still being

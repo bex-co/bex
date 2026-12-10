@@ -193,6 +193,39 @@ type createRequest struct {
 	Env              map[string]string `json:"env,omitempty"`
 	Metadata         map[string]string `json:"metadata,omitempty"`
 	Timeout          int               `json:"timeout,omitempty"`
+	// Volumes are the sandbox's storage mounts: a shared filesystem
+	// (sharedFilesystemVolume, w6/m888). The server adds each to the pod spec
+	// of the BatchSandbox it creates, on the `sandbox` container only
+	// (services/k8s/volume_helper.py apply_volumes_to_pod_spec, 0.2.2), so a
+	// resumed sandbox's pod, which the controller rebuilds from that spec,
+	// mounts it again.
+	Volumes []osVolume `json:"volumes,omitempty"`
+}
+
+// osVolume is one entry of the OpenSandbox 0.2.2 create request's `volumes`
+// (api/schema.py Volume): a name unique in the sandbox (a DNS label), exactly
+// one backend, and where it is mounted.
+type osVolume struct {
+	Name      string `json:"name"`
+	PVC       *osPVC `json:"pvc,omitempty"`
+	MountPath string `json:"mountPath"`
+	ReadOnly  bool   `json:"readOnly"`
+	SubPath   string `json:"subPath,omitempty"`
+}
+
+// osPVC is the `pvc` backend (api/schema.py PVC): a PersistentVolumeClaim of
+// the sandbox's namespace, which the server creates from the provisioning
+// hints when createIfNotExists is set and the claim does not exist yet
+// (services/k8s/kubernetes_service.py _ensure_pvc_volumes). A claim it
+// creates with deleteOnSandboxTermination false carries no owner label, so no
+// sandbox's end deletes it.
+type osPVC struct {
+	ClaimName                  string   `json:"claimName"`
+	CreateIfNotExists          bool     `json:"createIfNotExists"`
+	DeleteOnSandboxTermination bool     `json:"deleteOnSandboxTermination"`
+	StorageClass               string   `json:"storageClass,omitempty"`
+	Storage                    string   `json:"storage,omitempty"`
+	AccessModes                []string `json:"accessModes,omitempty"`
 }
 
 type osImageSpec struct {
@@ -358,8 +391,9 @@ func serverErrorCode(body []byte) string {
 }
 
 // Create starts a sandbox from a resolved template image and returns its id and
-// mapped status. tenantKey scopes it to the caller's `<ws>-sandbox` namespace.
-func (c *Client) Create(ctx context.Context, tenantKey, image string, entrypoint []string, limits osResourceLimits, timeout int, env, metadata map[string]string) (osSandbox, error) {
+// mapped status. tenantKey scopes it to the caller's `<ws>-sandbox` namespace;
+// volumes are its storage mounts, none for most sandboxes.
+func (c *Client) Create(ctx context.Context, tenantKey, image string, entrypoint []string, limits osResourceLimits, timeout int, env, metadata map[string]string, volumes ...osVolume) (osSandbox, error) {
 	// Overcommit: request a fraction of the limit so bursty, mostly-idle sandboxes
 	// pack the node instead of each reserving its full limit at schedule time
 	// (which capped a node at ~2 sandboxes and produced "Insufficient cpu/memory"
@@ -373,6 +407,7 @@ func (c *Client) Create(ctx context.Context, tenantKey, image string, entrypoint
 		Env:              env,
 		Metadata:         metadata,
 		Timeout:          timeout,
+		Volumes:          volumes,
 	})
 	if err != nil {
 		if ctx.Err() == nil && connectionEnded(err) {

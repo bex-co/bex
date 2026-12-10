@@ -1,8 +1,53 @@
 {
-  "_comment": "What bex-api answers the Render CLI commands and flags of shared filesystems, which Render keeps in early access and bex does not offer whole (v2.40.0, w3/m747; v2.41.0 added shared-filesystems create, w8/m783; ADR104 § Out of scope). Sandbox ports, refused here from w3/m747, are served since w22/m939 (sandbox-ports-contract.json). lego/cli/sandbox_not_offered_contract_test.go runs each pinned command against these answers, compares the request it sends and checks the line it prints; lego/backend/internal/api/sandbox_not_offered_contract_test.go sends each request through bex-api's composed server, which must answer the status and the refusal. `body` is the part of the request body the refusal depends on: the client sends at least these fields, and bex-api is sent exactly these. `routes` are requests the client's generated code can build but no command sends. A refusal's `code` is written only where REST writes one: on a route of its own bex-api keeps its code, on Render's create-sandbox it writes only Render's errorCode values (w8/411). Ids are fixtures.",
+  "_comment": "What bex-api answers the Render CLI commands of shared filesystems, alpha on Render (v2.40.0, w3/m747; v2.41.0 added shared-filesystems create, w8/m783), which bex refused by name until w6/m888 served them (t003, t004): `served` holds those commands, the request each sends and bex-api's answer. Sandbox ports, once refused here too, are served since w22/m939 (sandbox_ports_contract_test.go). lego/cli/sandbox_not_offered_contract_test.go runs each pinned command against these answers, compares the request it sends and checks what it prints; lego/backend/internal/api/sandbox_not_offered_contract_test.go sends each request through bex-api's composed server, which must answer the status, and for a served command every field of the answer, ids and times aside. `body` is the part of the request body the answer depends on: the client sends at least these fields, and bex-api is sent exactly these. `routes` are requests the client's generated code can build but no command sends. A refusal's `code` is written only where REST writes one: on a route of its own bex-api keeps its code, on Render's create-sandbox it writes only Render's errorCode values (w8/411). Ids and times are fixtures.",
   "workspace": "tea-bex",
   "sandbox": "sbx-daoco4pjg4r481aljit0",
-  "commands": {
+  "served": {
+    "shared-filesystems create": {
+      "args": ["shared-filesystems", "create", "--name", "data"],
+      "request": {
+        "method": "POST",
+        "path": "/v1/shared-filesystems",
+        "body": {
+          "ownerId": "tea-bex",
+          "name": "data"
+        },
+        "status": 201
+      },
+      "again": 200,
+      "answer": {
+        "id": "sfs-d0aco4pjg4r481aljit0",
+        "ownerId": "tea-bex",
+        "name": "data",
+        "region": "oregon",
+        "createdAt": "2026-12-09T12:00:00Z"
+      },
+      "prints": [
+        "ID:      sfs-d0aco4pjg4r481aljit0",
+        "Name:    data",
+        "Region:  oregon",
+        "Created: 2026-12-09T12:00:00Z"
+      ]
+    },
+    "sfs list": {
+      "args": ["sfs", "list"],
+      "request": {
+        "method": "GET",
+        "path": "/v1/shared-filesystems",
+        "query": "ownerId=tea-bex",
+        "status": 200
+      },
+      "answer": [
+        {
+          "id": "sfs-d0aco4pjg4r481aljit0",
+          "ownerId": "tea-bex",
+          "name": "data",
+          "region": "oregon",
+          "createdAt": "2026-12-09T12:00:00Z"
+        }
+      ],
+      "prints": ["sfs-d0aco4pjg4r481aljit0", "data", "oregon"]
+    },
     "sandboxes create --shared-filesystem": {
       "args": ["sandboxes", "create", "--shared-filesystem", "data:/data"],
       "request": {
@@ -10,42 +55,42 @@
         "path": "/v1/sandboxes",
         "body": {
           "ownerId": "tea-bex",
-          "sharedFilesystems": [{ "name": "data", "mountPath": "/data" }]
+          "sharedFilesystems": [
+            {
+              "name": "data",
+              "mountPath": "/data"
+            }
+          ]
         },
-        "status": 400
+        "status": 201
       },
-      "refusal": {
-        "id": "bad_request",
-        "message": "shared filesystems are not available on bex yet: create the sandbox without sharedFilesystems (--shared-filesystem)"
-      }
-    },
-    "shared-filesystems create": {
-      "args": ["shared-filesystems", "create", "--name", "data"],
-      "request": {
-        "method": "POST",
-        "path": "/v1/shared-filesystems",
-        "body": { "ownerId": "tea-bex", "name": "data" },
-        "status": 404
+      "answer": {
+        "id": "sbx-daoco4pjg4r481aljit0",
+        "name": null,
+        "plan": "1c-2g",
+        "status": "creating",
+        "region": "oregon",
+        "timeoutSeconds": 86400,
+        "idleTimeoutSeconds": 900,
+        "networkPolicy": {
+          "type": "allow-all",
+          "default": "allow-all"
+        },
+        "createdAt": "2026-12-09T12:00:00Z",
+        "terminatedAt": null,
+        "sandboxGroupId": "sbg-daoco4pjg4r481aljit0",
+        "sharedFilesystems": [
+          {
+            "name": "data",
+            "mountPath": "/data"
+          }
+        ]
       },
-      "refusal": {
-        "id": "not_found",
-        "code": "SHARED_FILESYSTEMS_UNSUPPORTED",
-        "message": "shared filesystems are not available on bex yet"
-      }
-    },
-    "shared-filesystems list": {
-      "args": ["shared-filesystems", "list"],
-      "request": {
-        "method": "GET",
-        "path": "/v1/shared-filesystems",
-        "query": "ownerId=tea-bex",
-        "status": 404
-      },
-      "refusal": {
-        "id": "not_found",
-        "code": "SHARED_FILESYSTEMS_UNSUPPORTED",
-        "message": "shared filesystems are not available on bex yet"
-      }
+      "prints": [
+        "ID:      sbx-daoco4pjg4r481aljit0",
+        "Status:  creating",
+        "Shared FS: data at /data"
+      ]
     }
   }
 }

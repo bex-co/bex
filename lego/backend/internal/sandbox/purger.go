@@ -73,6 +73,10 @@ type WorkspacePurger struct {
 	// credential secrets from OpenBao pre-cascade (w2/m532, ADR122 D3).
 	Credentials     CredentialSecretRefStore
 	CredentialVault *CredentialVault
+	// SharedFilesystems deletes the workspace's shared filesystems' data from
+	// the store (w6/m888 t006); nil (BEX_SFS_AGENT_URL unset) has none to
+	// delete. Their rows go with the tenant row (migration 0392's cascade).
+	SharedFilesystems *SharedFilesystemAgent
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 }
@@ -107,12 +111,16 @@ type AgentRetainedImages interface {
 //
 // The suspended sandboxes' images go last, after the sandboxes are ended, so a
 // pause cannot commit a new image behind the delete; whatever still lands after
-// it is the orphan sweep's.
+// it is the orphan sweep's. So does the shared filesystems' data, so no sandbox
+// still writes to it.
 func (p *WorkspacePurger) PurgeWorkspace(ctx context.Context, tenantID string) error {
 	if err := p.purgeImages(ctx, tenantID); err != nil {
 		return err
 	}
 	if err := p.terminateSandboxes(ctx, tenantID); err != nil {
+		return err
+	}
+	if err := p.purgeSharedFilesystems(ctx, tenantID); err != nil {
 		return err
 	}
 	if err := p.purgeSandboxImages(ctx, tenantID); err != nil {
@@ -122,6 +130,20 @@ func (p *WorkspacePurger) PurgeWorkspace(ctx context.Context, tenantID string) e
 		return err
 	}
 	return p.purgeCredentialSecrets(ctx, tenantID)
+}
+
+// purgeSharedFilesystems deletes the data of every shared filesystem of the
+// workspace (w6/m888 t006): the agent removes the workspace's tree from the
+// store, quotas included, and answers a repeat as done. It is asked whether
+// or not the workspace ever mounted one, since a filesystem made by its own
+// create has nothing on the store and the delete is then a no-op. A failure
+// fails the purge, so the workspace's delete is retried; the orphan sweep
+// finds whatever is left once the workspace's row is gone.
+func (p *WorkspacePurger) purgeSharedFilesystems(ctx context.Context, tenantID string) error {
+	if p.SharedFilesystems == nil {
+		return nil
+	}
+	return p.SharedFilesystems.DeleteWorkspace(ctx, tenantID)
 }
 
 func (p *WorkspacePurger) purgeCredentialSecrets(ctx context.Context, tenantID string) error {

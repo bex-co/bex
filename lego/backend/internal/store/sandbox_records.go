@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -50,6 +51,19 @@ type SandboxRecord struct {
 	// Errored marks a record whose create failed after its answer: it reads
 	// `errored`, not `terminated`.
 	Errored bool
+	// SharedFilesystems are the shared filesystems the sandbox mounts (w6/m888,
+	// migration 0398), written with the record at create and never changed
+	// after; none for a sandbox that mounts none. RecordSandbox writes them;
+	// SandboxSharedFilesystems reads them back.
+	SharedFilesystems []SandboxSharedFilesystemMount
+}
+
+// SandboxSharedFilesystemMount is one shared filesystem a sandbox mounts: the
+// filesystem's id and name and where in the sandbox it is mounted.
+type SandboxSharedFilesystemMount struct {
+	SharedFilesystemID string `json:"id"`
+	Name               string `json:"name"`
+	MountPath          string `json:"mountPath"`
 }
 
 // RecordSandbox writes a sandbox's record: a live one at create, an ended one
@@ -57,13 +71,54 @@ type SandboxRecord struct {
 // end, keeping the view written at create, since nothing about a sandbox
 // changes after it; the view is written when no record exists (a sandbox
 // created before records did). The first end wins, and an ended record never
-// becomes live again.
+// becomes live again. The shared filesystems are written with the record, so
+// an ending write, which carries none, keeps the ones written at create.
 func (s *PGStore) RecordSandbox(ctx context.Context, r SandboxRecord) error {
+	var mounts any // SQL NULL for a sandbox that mounts none
+	if len(r.SharedFilesystems) > 0 {
+		raw, err := json.Marshal(r.SharedFilesystems)
+		if err != nil {
+			return fmt.Errorf("encode the shared filesystems of sandbox %s: %w", r.SandboxID, err)
+		}
+		mounts = raw
+	}
 	_, err := s.Pool.Exec(ctx, `
-		INSERT INTO sandbox_records (workspace_id, sandbox_id, owner, view, terminated_at, expires_at, creating_until) VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO sandbox_records (workspace_id, sandbox_id, owner, view, terminated_at, expires_at, creating_until, shared_filesystems) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (workspace_id, sandbox_id) DO UPDATE SET terminated_at = EXCLUDED.terminated_at
-		WHERE sandbox_records.terminated_at IS NULL`, r.WorkspaceID, r.SandboxID, r.Owner, r.View, r.TerminatedAt, r.ExpiresAt, r.CreatingUntil)
+		WHERE sandbox_records.terminated_at IS NULL`, r.WorkspaceID, r.SandboxID, r.Owner, r.View, r.TerminatedAt, r.ExpiresAt, r.CreatingUntil, mounts)
 	return classify("sandbox record", err)
+}
+
+// SandboxSharedFilesystems returns, by sandbox id, the shared filesystems the
+// records of sandboxIDs in workspaceID mount, live or ended. A sandbox that
+// mounts none, or has no record, is absent from the map.
+func (s *PGStore) SandboxSharedFilesystems(ctx context.Context, workspaceID string, sandboxIDs []string) (map[string][]SandboxSharedFilesystemMount, error) {
+	out := map[string][]SandboxSharedFilesystemMount{}
+	if len(sandboxIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT sandbox_id, shared_filesystems FROM sandbox_records
+		WHERE workspace_id = $1 AND sandbox_id = ANY($2::text[]) AND shared_filesystems IS NOT NULL`, workspaceID, sandboxIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		var mounts []SandboxSharedFilesystemMount
+		if err := json.Unmarshal(raw, &mounts); err != nil {
+			return nil, fmt.Errorf("read the shared filesystems of sandbox %s: %w", id, err)
+		}
+		if len(mounts) > 0 {
+			out[id] = mounts
+		}
+	}
+	return out, rows.Err()
 }
 
 // SettleSandboxCreate marks a creating record's create as settled: its sandbox

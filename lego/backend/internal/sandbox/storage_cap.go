@@ -79,6 +79,14 @@ func (s *Service) storageLimitError(used, adding int64, verb string) error {
 // registry, and refusing on every outage would cost more than it saves. An
 // import's own size is checked where the build is recorded
 // (store.CreateSandboxBuild).
+//
+// Shared filesystems do not count toward this cap (w6/m888 t006): their bytes
+// live on the shared filesystem store, not in the registry this cap bounds,
+// and Render holds them only to their own limits, 100 GB per filesystem and
+// 200 GB per workspace, which the store's quotas enforce (a write past either
+// fails with ENOSPC). A suspend commits the root filesystem alone, never a
+// mount, so a full shared filesystem neither refuses a suspend nor grows what
+// one retains.
 func (s *Service) storageFull(ctx context.Context, workspace string) (int64, bool) {
 	if s.MaxStorageBytes <= 0 || s.Storage == nil {
 		return 0, false

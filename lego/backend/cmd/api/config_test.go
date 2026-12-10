@@ -1084,6 +1084,26 @@ func TestLoadConfigSandboxBroker(t *testing.T) {
 	}
 }
 
+// w6/m888 t004: BEX_SFS_AGENT_URL names the shared filesystem store's agent.
+// Unset, it is off (a create that mounts a shared filesystem answers 503); a
+// value that is not an http(s) URL refuses startup.
+func TestLoadConfigSharedFilesystemAgent(t *testing.T) {
+	sandboxes := "http://opensandbox.opensandbox-system.svc:8077"
+	cfg, _, err := loadFor(t, map[string]string{"BEX_OPENSANDBOX_URL": sandboxes})
+	if err != nil || cfg.SFSAgentURL != "" {
+		t.Fatalf("unset agent = (%q, %v), want off", cfg.SFSAgentURL, err)
+	}
+	cfg, _, err = loadFor(t, map[string]string{"BEX_OPENSANDBOX_URL": sandboxes, "BEX_SFS_AGENT_URL": " http://sfs-store.bex-sfs.svc:8080 "})
+	if err != nil || cfg.SFSAgentURL != "http://sfs-store.bex-sfs.svc:8080" {
+		t.Fatalf("agent = (%q, %v), want http://sfs-store.bex-sfs.svc:8080", cfg.SFSAgentURL, err)
+	}
+	for _, bad := range []string{"sfs-store:8080", "ftp://sfs-store", "http://"} {
+		if _, _, err := loadFor(t, map[string]string{"BEX_OPENSANDBOX_URL": sandboxes, "BEX_SFS_AGENT_URL": bad}); err == nil || !strings.Contains(err.Error(), "BEX_SFS_AGENT_URL") {
+			t.Errorf("BEX_SFS_AGENT_URL=%q err = %v, want a BEX_SFS_AGENT_URL refusal", bad, err)
+		}
+	}
+}
+
 // w22/m447: the default sandbox image is bex's own, pinned by digest, and the
 // one ADR104 D2 "Image" names, so the default cannot change without the
 // design record saying so. A deployment may still override it.

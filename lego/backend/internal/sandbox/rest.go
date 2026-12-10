@@ -18,7 +18,6 @@ package sandbox
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -65,9 +64,8 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			Name string `json:"name"`
 			// Render CLI v2.40 `--expose-ports` (w22/m939).
 			ExposedPorts []PortRequest `json:"exposedPorts"`
-			// `--shared-filesystem`: declared so that create refuses it by
-			// name after authorization (refuseNotOfferedCreateFields).
-			SharedFilesystems []json.RawMessage `json:"sharedFilesystems"`
+			// `--shared-filesystem NAME:MOUNT_PATH` (w6/m888 t004).
+			SharedFilesystems []SandboxSharedFilesystem `json:"sharedFilesystems"`
 		}
 		// A missing/empty body is fine — template+plan fall back to defaults —
 		// but malformed or unknown nested policy fields must never be ignored.
@@ -104,7 +102,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
-		core.WriteJSON(w, http.StatusCreated, sb)
+		core.WriteJSON(w, http.StatusCreated, restView(sb))
 	})
 	s.handle(mux, "GET /v1/sandboxes", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
@@ -125,7 +123,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		out = core.Page(out, after, limit, func(sb Sandbox) string { return sb.ID })
 		envelopes := make([]SandboxEnvelope, 0, len(out))
 		for _, sb := range out {
-			envelopes = append(envelopes, SandboxEnvelope{Sandbox: sb, Cursor: sb.ID})
+			envelopes = append(envelopes, SandboxEnvelope{Sandbox: restView(sb), Cursor: sb.ID})
 		}
 		core.WriteJSON(w, http.StatusOK, envelopes)
 	})
@@ -136,7 +134,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			core.WriteErr(w, err)
 			return
 		}
-		core.WriteJSON(w, http.StatusOK, sb)
+		core.WriteJSON(w, http.StatusOK, restView(sb))
 	})
 	// Render's execution history (w32/m298): newest first, `cursor`/`limit`.
 	s.handle(mux, "GET /v1/sandboxes/{id}/execs", func(w http.ResponseWriter, r *http.Request) {

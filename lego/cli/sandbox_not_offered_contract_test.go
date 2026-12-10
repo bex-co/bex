@@ -29,24 +29,24 @@ import (
 )
 
 // notOfferedContract mirrors lego/cli/testdata/sandbox-not-offered-contract.json:
-// the commands and flags of shared filesystems (v2.40.0, and v2.41.0's
-// shared-filesystems create), which bex does not offer whole, each with the
-// request the pinned client sends and the refusal bex-api answers
-// (lego/backend/internal/api/sandbox_not_offered_contract_test.go). Sandbox
-// ports are served since w22/m939 (sandbox_ports_contract_test.go).
+// the shared-filesystem commands (v2.40.0, v2.41.0's create), which bex
+// refused by name until w6/m888 served them, each with its request and
+// bex-api's answer (lego/backend/internal/api/sandbox_not_offered_contract_test.go).
+// Sandbox ports are served since w22/m939 (sandbox_ports_contract_test.go).
 type notOfferedContract struct {
-	Commands map[string]struct {
+	Served map[string]struct {
 		Args    []string        `json:"args"`
 		Request contractRequest `json:"request"`
-		Refusal contractRefusal `json:"refusal"`
-	} `json:"commands"`
+		// Again is the status of the same request sent a second time, where
+		// it differs (a create that finds what the first made: 200).
+		Again  int             `json:"again"`
+		Answer json.RawMessage `json:"answer"`
+		Prints []string        `json:"prints"`
+	} `json:"served"`
 }
 
-// Each command reaches bex-api with the contract's request, prints bex-api's
-// sentence, which names the feature, and exits non-zero. The client adds the
-// status and, when the answer has one, the code. A flag is never dropped: the
-// create carries it, and nothing is created.
-func TestPinnedSharedFilesystemCommandsPrintBexRefusals(t *testing.T) {
+func loadNotOfferedContract(t *testing.T) notOfferedContract {
+	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "sandbox-not-offered-contract.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -55,47 +55,94 @@ func TestPinnedSharedFilesystemCommandsPrintBexRefusals(t *testing.T) {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Commands) != 3 {
-		t.Fatalf("the contract has %d commands, want v2.40.0's list and create flag and v2.41.0's create", len(c.Commands))
+	return c
+}
+
+// w6/m888 t007: the pinned shared-filesystem commands read bex-api's answers.
+// `shared-filesystems create` sends the contract's request and prints the
+// filesystem, the first time (201) and again (200, the one the workspace
+// has); `sfs list` prints it in its table; and `sandboxes create
+// --shared-filesystem` sends the mount and prints it. Each succeeds with one
+// request and prints no error.
+func TestPinnedSharedFilesystemCommandsReadBexAnswers(t *testing.T) {
+	c := loadNotOfferedContract(t)
+	if len(c.Served) != 3 {
+		t.Fatalf("the contract has %d served commands, want shared-filesystems create, sfs list and sandboxes create --shared-filesystem", len(c.Served))
 	}
-	for name, tc := range c.Commands {
+	for name, tc := range c.Served {
 		t.Run(name, func(t *testing.T) {
+			statuses := []int{tc.Request.Status}
+			if tc.Again != 0 {
+				statuses = append(statuses, tc.Again)
+			}
 			var seen []contractRequest
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				sent, _ := io.ReadAll(r.Body)
 				var body map[string]any
 				_ = json.Unmarshal(sent, &body)
 				seen = append(seen, contractRequest{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Body: body})
+				if r.Method != tc.Request.Method || r.URL.Path != tc.Request.Path {
+					http.NotFound(w, r)
+					return
+				}
 				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(tc.Request.Status)
-				_ = json.NewEncoder(w).Encode(tc.Refusal)
+				w.WriteHeader(statuses[min(len(seen), len(statuses))-1])
+				_, _ = w.Write(tc.Answer)
 			}))
 			t.Cleanup(srv.Close)
 
-			stdout, stderr, err := runBexAgainst(t, srv.URL, append(tc.Args, "-o", "text")...)
-			if err == nil {
-				t.Fatalf("bex %v succeeded on a %d:\n%s", tc.Args, tc.Request.Status, stdout)
-			}
-			line := tc.Refusal.printed(tc.Request.Status)
-			if !strings.Contains(stderr, line) {
-				t.Errorf("stderr = %q, want the line %q", stderr, line)
-			}
-			if stdout != "" {
-				t.Errorf("stdout = %q, want nothing", stdout)
-			}
-
-			if len(seen) != 1 {
-				t.Fatalf("the client made %d requests, want one: %+v", len(seen), seen)
-			}
-			got := seen[0]
-			if got.Method != tc.Request.Method || got.Path != tc.Request.Path || !sameQuery(got.Query, tc.Request.Query) {
-				t.Errorf("request = %s %s?%s, want %s %s?%s", got.Method, got.Path, got.Query, tc.Request.Method, tc.Request.Path, tc.Request.Query)
-			}
-			for field, want := range tc.Request.Body {
-				if !reflect.DeepEqual(got.Body[field], want) {
-					t.Errorf("request body %s = %v, want %v", field, got.Body[field], want)
+			for run, status := range statuses {
+				stdout, stderr, err := runBexAgainst(t, srv.URL, append(tc.Args, "-o", "text")...)
+				if err != nil || strings.Contains(stderr, "Error") {
+					t.Fatalf("bex %v on a %d = %v\nstdout: %s\nstderr: %s", tc.Args, status, err, stdout, stderr)
+				}
+				for _, line := range tc.Prints {
+					if !strings.Contains(stdout, line) {
+						t.Errorf("bex %v on a %d printed %q, want %q in it", tc.Args, status, stdout, line)
+					}
+				}
+				if len(seen) != run+1 {
+					t.Fatalf("the client made %d requests by run %d, want one a run: %+v", len(seen), run+1, seen)
+				}
+				got := seen[run]
+				if got.Method != tc.Request.Method || got.Path != tc.Request.Path || !sameQuery(got.Query, tc.Request.Query) {
+					t.Errorf("request = %s %s?%s, want %s %s?%s", got.Method, got.Path, got.Query, tc.Request.Method, tc.Request.Path, tc.Request.Query)
+				}
+				for field, want := range tc.Request.Body {
+					if !reflect.DeepEqual(got.Body[field], want) {
+						t.Errorf("request body %s = %v, want %v", field, got.Body[field], want)
+					}
 				}
 			}
 		})
+	}
+}
+
+// w6/m888 t007: the shared-filesystem help says bex, never render, wherever
+// it names a command or the workspace.
+func TestPinnedSharedFilesystemHelpUsesBexBranding(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"shared-filesystems", "--help"}, "bex shared-filesystems create --name NAME"},
+		{[]string{"sfs", "create", "--help"}, "bex shared-filesystems create --name data"},
+		{[]string{"sfs", "list", "--help"}, "bex shared-filesystems list"},
+		{[]string{"sandboxes", "create", "--help"}, "bex sandboxes create --shared-filesystem data:/data"},
+	} {
+		stdout, stderr, err := runBexAgainst(t, srv.URL, tc.args...)
+		if err != nil {
+			t.Fatalf("%v failed: %v\n%s", tc.args, err, stderr)
+		}
+		for _, leak := range []string{"render shared-filesystems", "render sfs", "render sandboxes", "Render workspace"} {
+			if strings.Contains(stdout+stderr, leak) {
+				t.Errorf("%v help leaked %q:\n%s", tc.args, leak, stdout)
+			}
+		}
+		if !strings.Contains(stdout, tc.want) {
+			t.Errorf("%v help lacks %q:\n%s", tc.args, tc.want, stdout)
+		}
 	}
 }

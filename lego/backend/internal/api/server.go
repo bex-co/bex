@@ -519,6 +519,10 @@ type Deps struct {
 	// SandboxSharedFilesystems holds Render's shared filesystems (w6/m888);
 	// nil (store off) answers their routes 503.
 	SandboxSharedFilesystems sandbox.SharedFilesystemStore
+	// SandboxSharedFilesystemAgent is the shared filesystem store's agent
+	// (BEX_SFS_AGENT_URL, w6/m888 t004); nil refuses a sandbox create that
+	// mounts a shared filesystem with 503 SHARED_FILESYSTEMS_UNAVAILABLE.
+	SandboxSharedFilesystemAgent *sandbox.SharedFilesystemAgent
 	// SandboxImages imports Render's sandbox images into the sandbox registry
 	// (w2/m358); nil answers the image routes 503.
 	SandboxImages *sandbox.Images
@@ -1774,20 +1778,21 @@ func sandboxService(base *core.Base, d Deps, resolver core.EnvironmentResolver, 
 		UserIDs:         userIDLookup(d.SandboxExecutions),
 		Emails:          identityEmailLookup{d.Identities},
 
-		Groups:              d.SandboxGroups,
-		SharedFilesystems:   d.SandboxSharedFilesystems,
-		Environments:        resolver,
-		Protection:          protection,
-		Images:              d.SandboxImages,
-		Snapshots:           d.SandboxSnapshots,
-		Credentials:         d.SandboxCredentials,
-		CredentialVault:     sandbox.NewCredentialVault(d.Secrets),
-		Broker:              d.SandboxBroker,
-		MaxGroups:           d.SandboxMaxGroups,
-		MaxGroupConcurrency: d.SandboxMaxGroupConcurrency,
-		MaxActive:           d.SandboxMaxActive,
-		Storage:             d.SandboxStorage,
-		MaxStorageBytes:     d.SandboxMaxStorageBytes,
+		Groups:                d.SandboxGroups,
+		SharedFilesystems:     d.SandboxSharedFilesystems,
+		SharedFilesystemAgent: d.SandboxSharedFilesystemAgent,
+		Environments:          resolver,
+		Protection:            protection,
+		Images:                d.SandboxImages,
+		Snapshots:             d.SandboxSnapshots,
+		Credentials:           d.SandboxCredentials,
+		CredentialVault:       sandbox.NewCredentialVault(d.Secrets),
+		Broker:                d.SandboxBroker,
+		MaxGroups:             d.SandboxMaxGroups,
+		MaxGroupConcurrency:   d.SandboxMaxGroupConcurrency,
+		MaxActive:             d.SandboxMaxActive,
+		Storage:               d.SandboxStorage,
+		MaxStorageBytes:       d.SandboxMaxStorageBytes,
 
 		// The pod-ready timeout's cause (ADR047 § w10/m497): the Kubernetes
 		// client reads the create's pod through bex-tenant-sandbox-api.

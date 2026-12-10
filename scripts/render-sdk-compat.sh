@@ -33,8 +33,12 @@ set -euo pipefail
 # Walks every sandbox method of both SDKs and every typed error bex can raise
 # (see the scenario files): creates short-lived deny-all sandboxes, two sandbox
 # groups, two imported images, snapshots, credentials and a project with two
-# environments, and removes them all at the end. The Python leg then pages the
-# workspace's audit log over the run, which the TypeScript SDK has no call for.
+# environments, and removes them all at the end. It also creates the shared
+# filesystem `sdk-compat-sfs` twice, lists it, and mounts it in two sandboxes
+# that share a file (w6/m888). A shared filesystem cannot be deleted, so that
+# one stays in the fixture workspace and every run reuses it; use a disposable
+# workspace for RENDER_WORKSPACE_ID. The Python leg then pages the workspace's
+# audit log over the run, which the TypeScript SDK has no call for.
 
 cd "$(dirname "$0")/.."
 : "${BEX_API_URL:?set BEX_API_URL to the bex-api origin}"

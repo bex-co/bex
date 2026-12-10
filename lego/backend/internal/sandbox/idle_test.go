@@ -54,6 +54,7 @@ type fakeBox struct {
 	image       string     // the create's image URI
 	env         map[string]string
 	entrypoint  []string
+	volumes     []osVolume // the create's storage mounts (w6/m888)
 }
 
 // fakeOpenSandbox is a stateful OpenSandbox lifecycle server for the idle
@@ -218,7 +219,7 @@ func (f *fakeOpenSandbox) create(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.nextID++
 	id := fmt.Sprintf("os-new-%d", f.nextID)
-	f.boxes[id] = &fakeBox{state: "Running", metadata: maps.Clone(body.Metadata), created: time.Now(), image: body.Image.URI, env: maps.Clone(body.Env), entrypoint: slices.Clone(body.Entrypoint)}
+	f.boxes[id] = &fakeBox{state: "Running", metadata: maps.Clone(body.Metadata), created: time.Now(), image: body.Image.URI, env: maps.Clone(body.Env), entrypoint: slices.Clone(body.Entrypoint), volumes: slices.Clone(body.Volumes)}
 	f.calls = append(f.calls, "create "+id)
 	lost := f.createLost
 	if ready != nil {

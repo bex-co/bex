@@ -18,45 +18,18 @@ package api
 
 import (
 	"encoding/json"
-	"maps"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
-
-// notOfferedRequest is one request of lego/cli/testdata/sandbox-not-offered-contract.json
-// with the refusal the pinned Render CLI is given for it.
-type notOfferedRequest struct {
-	Request struct {
-		Method string         `json:"method"`
-		Path   string         `json:"path"`
-		Query  string         `json:"query"`
-		Body   map[string]any `json:"body"`
-		Status int            `json:"status"`
-	} `json:"request"`
-	Refusal map[string]string `json:"refusal"`
-}
-
-// send is the request as the pinned client sends it, with token as its bearer
-// ("" for none), to path in place of its own.
-func (r notOfferedRequest) send(t *testing.T, handler http.Handler, path, token string) *httptest.ResponseRecorder {
-	t.Helper()
-	if r.Request.Query != "" {
-		path += "?" + r.Request.Query
-	}
-	body := ""
-	if r.Request.Body != nil {
-		raw, _ := json.Marshal(r.Request.Body)
-		body = string(raw)
-	}
-	return do(t, handler, r.Request.Method, path, token, body)
-}
 
 // notOfferedServer is bex-api's composed server (auth gate, scope gate, Render
 // request validator, strict decoding) over a sandbox runtime that fails the
@@ -89,122 +62,157 @@ func notOfferedServer(t *testing.T) http.Handler {
 	return handler
 }
 
-// w3/m747 t004, t005: the request Render CLI v2.40.0 sends for a sandbox
-// create that mounts a shared filesystem, early access on Render and not
-// offered by bex, goes through the composed server (auth gate, scope gate,
-// Render request validator, strict decoding) and gets the refusal the
-// contract records, which lego/cli/sandbox_not_offered_contract_test.go
-// proves the pinned client prints. Before, the create answered `unknown field
-// "sharedFilesystems"`. Sandbox ports, refused here from w3/m747, are served
-// since w22/m939 (sandbox_ports_contract_test.go).
-//
-// The refusal reads no sandbox: the runtime is never asked, and a caller with
-// no credential gets the 401 every route gives.
-//
-// w6/m888 t003 serves `shared-filesystems create` and `list`
-// (TestPinnedCLISharedFilesystemCommandsAreServed). The contract still records
-// their old refusal, which lego/cli's test prints, until t007 rewrites it; a
-// sandbox create that mounts one stays refused here.
-func TestPinnedCLISharedFilesystemMountIsRefusedByName(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "cli", "testdata", "sandbox-not-offered-contract.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var c struct {
-		Sandbox  string                       `json:"sandbox"`
-		Commands map[string]notOfferedRequest `json:"commands"`
-	}
-	if err := json.Unmarshal(raw, &c); err != nil {
-		t.Fatal(err)
-	}
-	requests := maps.Clone(c.Commands)
-	maps.DeleteFunc(requests, func(_ string, r notOfferedRequest) bool { return r.Request.Path == "/v1/shared-filesystems" })
-	// The one refused create field.
-	if len(requests) != 1 {
-		t.Fatalf("the contract has %d refused requests, want the one refused create field", len(requests))
-	}
-	handler := notOfferedServer(t)
-
-	otherSandbox := "sbx-" + strings.Repeat("z", 20)
-	for name, tc := range requests {
-		t.Run(name, func(t *testing.T) {
-			rec := tc.send(t, handler, tc.Request.Path, testToken)
-			var got map[string]any
-			_ = json.Unmarshal(rec.Body.Bytes(), &got)
-			if rec.Code != tc.Request.Status {
-				t.Fatalf("= %d %s, the pinned CLI was given %d", rec.Code, rec.Body, tc.Request.Status)
-			}
-			// The CLI prints the code it is given, so one the contract does
-			// not carry must not be written.
-			for _, key := range []string{"id", "code", "message"} {
-				if text, _ := got[key].(string); text != tc.Refusal[key] {
-					t.Errorf("%s = %q, the pinned CLI was given %q (%s)", key, text, tc.Refusal[key], rec.Body)
-				}
-			}
-			if strings.Contains(rec.Body.String(), "unknown field") {
-				t.Errorf("the refusal leaks the decoder's words: %s", rec.Body)
-			}
-
-			if anonymous := tc.send(t, handler, tc.Request.Path, ""); anonymous.Code != http.StatusUnauthorized {
-				t.Errorf("with no credential = %d %s, want 401", anonymous.Code, anonymous.Body)
-			}
-			if other := strings.ReplaceAll(tc.Request.Path, c.Sandbox, otherSandbox); other != tc.Request.Path {
-				if again := tc.send(t, handler, other, testToken); again.Code != rec.Code || again.Body.String() != rec.Body.String() {
-					t.Errorf("another sandbox id = %d %s, want the same answer as %d %s", again.Code, again.Body, rec.Code, rec.Body)
-				}
-			}
-		})
-	}
+// servedCommand is one of the contract's served commands: the request the
+// pinned client sends and bex-api's answer, which lego/cli's test feeds the
+// client.
+type servedCommand struct {
+	Request struct {
+		Method string         `json:"method"`
+		Path   string         `json:"path"`
+		Query  string         `json:"query"`
+		Body   map[string]any `json:"body"`
+		Status int            `json:"status"`
+	} `json:"request"`
+	Again  int             `json:"again"`
+	Answer json.RawMessage `json:"answer"`
 }
 
-// w6/m888 t003: the pinned CLI's own `shared-filesystems create --name data`
-// and `shared-filesystems list` requests, as the contract records them, are
-// served through the composed server: the create answers 201 with Render's
-// SharedFilesystem, the same create again 200 with the same id, and the list a
-// plain array holding it. Neither reads a sandbox, and each needs a credential.
+// send is the request as the pinned client sends it, with token as its bearer.
+func (r servedCommand) send(t *testing.T, handler http.Handler, token string) *httptest.ResponseRecorder {
+	t.Helper()
+	path := r.Request.Path
+	if r.Request.Query != "" {
+		path += "?" + r.Request.Query
+	}
+	body := ""
+	if r.Request.Body != nil {
+		raw, _ := json.Marshal(r.Request.Body)
+		body = string(raw)
+	}
+	return do(t, handler, r.Request.Method, path, token, body)
+}
+
+// matchesAnswer checks bex-api's answer against the one the contract feeds
+// the pinned client: every field the contract records is there, with the same
+// value, except those that differ by run (ids and times), which only have to
+// be there. Arrays are compared item by item.
+func matchesAnswer(t *testing.T, what string, got []byte, recorded json.RawMessage, varies ...string) {
+	t.Helper()
+	var want, have any
+	if err := json.Unmarshal(recorded, &want); err != nil {
+		t.Fatalf("%s: the contract's answer: %v", what, err)
+	}
+	if err := json.Unmarshal(got, &have); err != nil {
+		t.Fatalf("%s: bex-api answered %s: %v", what, got, err)
+	}
+	var match func(path string, want, have any)
+	match = func(path string, want, have any) {
+		switch w := want.(type) {
+		case map[string]any:
+			h, ok := have.(map[string]any)
+			if !ok {
+				t.Errorf("%s%s = %v, want an object", what, path, have)
+				return
+			}
+			for key, value := range w {
+				got, present := h[key]
+				if !present {
+					t.Errorf("%s%s lacks %q, which the contract's answer has", what, path, key)
+					continue
+				}
+				if slices.Contains(varies, key) {
+					continue
+				}
+				match(path+"."+key, value, got)
+			}
+		case []any:
+			h, ok := have.([]any)
+			if !ok || len(h) != len(w) {
+				t.Errorf("%s%s = %v, want %d items", what, path, have, len(w))
+				return
+			}
+			for i := range w {
+				match(fmt.Sprintf("%s[%d]", path, i), w[i], h[i])
+			}
+		default:
+			if !reflect.DeepEqual(want, have) {
+				t.Errorf("%s%s = %v, the contract's answer has %v", what, path, have, want)
+			}
+		}
+	}
+	match("", want, have)
+}
+
+// w6/m888 t003, t004, t007: the pinned CLI's own `shared-filesystems create
+// --name data`, `sfs list` and `sandboxes create --shared-filesystem
+// data:/data` requests, as the contract records them, are served through the
+// composed server: the create answers 201, then 200 with the same id; the
+// list a plain array holding it; and the sandbox create 201 with the mount,
+// which the store's agent provisioned and OpenSandbox was asked to mount.
+// Each answer carries every field of the one lego/cli's test feeds the pinned
+// client, with the same values, ids and times aside. Each needs a credential.
 func TestPinnedCLISharedFilesystemCommandsAreServed(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "cli", "testdata", "sandbox-not-offered-contract.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var c struct {
-		Workspace string                       `json:"workspace"`
-		Commands  map[string]notOfferedRequest `json:"commands"`
+		Workspace string                   `json:"workspace"`
+		Served    map[string]servedCommand `json:"served"`
 	}
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	create, list := c.Commands["shared-filesystems create"], c.Commands["shared-filesystems list"]
-	if create.Request.Method != http.MethodPost || list.Request.Method != http.MethodGet {
-		t.Fatalf("the contract has no shared-filesystems create and list: %+v %+v", create, list)
+	create, list, mount := c.Served["shared-filesystems create"], c.Served["sfs list"], c.Served["sandboxes create --shared-filesystem"]
+	if create.Request.Method != http.MethodPost || list.Request.Method != http.MethodGet || mount.Request.Method != http.MethodPost {
+		t.Fatalf("the contract serves no shared-filesystems create, sfs list and sandboxes create --shared-filesystem: %+v", c.Served)
 	}
 	name, _ := create.Request.Body["name"].(string)
-	handler := notOfferedServer(t)
+	served := newServedMounts(t)
 
-	first := create.send(t, handler, create.Request.Path, testToken)
-	if first.Code != http.StatusCreated {
+	first := create.send(t, served.handler, testToken)
+	if first.Code != create.Request.Status || first.Code != http.StatusCreated {
 		t.Fatalf("create = %d %s, want 201", first.Code, first.Body)
 	}
 	created := servedSharedFilesystem(t, first.Body.Bytes(), c.Workspace, name)
-	again := create.send(t, handler, create.Request.Path, testToken)
-	if again.Code != http.StatusOK {
+	matchesAnswer(t, "create", first.Body.Bytes(), create.Answer, "id", "createdAt")
+	again := create.send(t, served.handler, testToken)
+	if again.Code != create.Again || again.Code != http.StatusOK {
 		t.Fatalf("the same create again = %d %s, want 200", again.Code, again.Body)
 	}
 	if same := servedSharedFilesystem(t, again.Body.Bytes(), c.Workspace, name); same != created {
 		t.Fatalf("the same create again = %+v, want %+v unchanged", same, created)
 	}
 
-	listed := list.send(t, handler, list.Request.Path, testToken)
+	listed := list.send(t, served.handler, testToken)
 	var items []json.RawMessage
-	if err := json.Unmarshal(listed.Body.Bytes(), &items); err != nil || listed.Code != http.StatusOK || len(items) != 1 {
+	if err := json.Unmarshal(listed.Body.Bytes(), &items); err != nil || listed.Code != list.Request.Status || len(items) != 1 {
 		t.Fatalf("list = %d %s, want 200 and a plain array of one", listed.Code, listed.Body)
 	}
 	if got := servedSharedFilesystem(t, items[0], c.Workspace, name); got != created {
 		t.Fatalf("listed %+v, want %+v", got, created)
 	}
-	for _, tc := range []notOfferedRequest{create, list} {
-		if anonymous := tc.send(t, handler, tc.Request.Path, ""); anonymous.Code != http.StatusUnauthorized {
-			t.Errorf("%s with no credential = %d %s, want 401", tc.Request.Method, anonymous.Code, anonymous.Body)
+	matchesAnswer(t, "list", listed.Body.Bytes(), list.Answer, "id", "createdAt")
+
+	sandboxAnswer := mount.send(t, served.handler, testToken)
+	if sandboxAnswer.Code != mount.Request.Status || sandboxAnswer.Code != http.StatusCreated {
+		t.Fatalf("sandboxes create --shared-filesystem = %d %s, want 201", sandboxAnswer.Code, sandboxAnswer.Body)
+	}
+	matchesAnswer(t, "sandboxes create", sandboxAnswer.Body.Bytes(), mount.Answer, "id", "createdAt", "sandboxGroupId")
+	var box struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(sandboxAnswer.Body.Bytes(), &box)
+	if got := served.agentCalls(); !slices.Equal(got, []string{c.Workspace + "/" + created.ID}) {
+		t.Fatalf("store agent calls = %v, want one for %s", got, created.ID)
+	}
+	if got := served.mountedVolumes(t, box.ID); !slices.Equal(got, []string{"shared-filesystems:" + created.ID + "@/data"}) {
+		t.Fatalf("OpenSandbox was asked for volumes %v, want %s's directory at /data", got, created.ID)
+	}
+
+	for _, tc := range []servedCommand{create, list, mount} {
+		if anonymous := tc.send(t, served.handler, ""); anonymous.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s with no credential = %d %s, want 401", tc.Request.Method, tc.Request.Path, anonymous.Code, anonymous.Body)
 		}
 	}
 }

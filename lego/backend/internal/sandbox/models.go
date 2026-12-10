@@ -202,6 +202,24 @@ type Sandbox struct {
 	// details are what the dashboard's sandbox drawer reads (w1/m658), on
 	// GraphQL alone.
 	details sandboxDetails
+	// sharedFilesystems are the shared filesystems the sandbox mounts
+	// (w6/m888), which REST answers (RESTSandbox). GraphQL and MCP do not
+	// carry them yet (w6/m888 t010 decides), so they are not part of this
+	// type's own wire shape.
+	sharedFilesystems []SandboxSharedFilesystem
+}
+
+// RESTSandbox is a sandbox as Render's REST API answers it: the sandbox and
+// its shared filesystems, "Absent when there are none" (pinned CLI
+// sandboxes_gen.go Sandbox.sharedFilesystems, omitempty).
+type RESTSandbox struct {
+	Sandbox
+	SharedFilesystems []SandboxSharedFilesystem `json:"sharedFilesystems,omitempty"`
+}
+
+// restView is box's REST answer.
+func restView(box Sandbox) RESTSandbox {
+	return RESTSandbox{Sandbox: box, SharedFilesystems: box.sharedFilesystems}
 }
 
 // NetworkPolicy mirrors Render's per-sandbox outbound posture (w32/m283,
@@ -256,8 +274,8 @@ const (
 // a cursor-paginated array of `{ sandbox, cursor }` items, not a bare array
 // (docs/render-artifacts/ea-sandbox.md — `ea sandbox list`).
 type SandboxEnvelope struct {
-	Sandbox Sandbox `json:"sandbox"`
-	Cursor  string  `json:"cursor"`
+	Sandbox RESTSandbox `json:"sandbox"`
+	Cursor  string      `json:"cursor"`
 }
 
 // mapOpenSandboxStatus maps an OpenSandbox lifecycle state string onto the

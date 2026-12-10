@@ -304,6 +304,13 @@ type Config struct {
 	// ports verbs print a port's URL. The edge's route serves the same one.
 	SandboxPortsDomain string
 
+	// SFSAgentURL is the shared filesystem store's agent
+	// (BEX_SFS_AGENT_URL, w6/m888 t004; production
+	// http://sfs-store.bex-sfs.svc:8080). Unset, a sandbox create that mounts
+	// a shared filesystem answers 503 SHARED_FILESYSTEMS_UNAVAILABLE and
+	// everything else works.
+	SFSAgentURL string
+
 	ShellTicketSecret      string
 	ShellWSURL             string
 	AgentSessionGatewayURL string
@@ -716,6 +723,12 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 		if cfg.SandboxBrokerCACertURL != "" {
 			if u, parseErr := url.Parse(cfg.SandboxBrokerCACertURL); parseErr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 				p.err(fmt.Errorf("BEX_SANDBOX_BROKER_CA_CERT_URL=%q must be a valid http(s) URL", cfg.SandboxBrokerCACertURL))
+			}
+		}
+		cfg.SFSAgentURL = strings.TrimSpace(getenv("BEX_SFS_AGENT_URL"))
+		if cfg.SFSAgentURL != "" {
+			if u, parseErr := url.Parse(cfg.SFSAgentURL); parseErr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				p.err(fmt.Errorf("BEX_SFS_AGENT_URL=%q must be a valid http(s) URL", cfg.SFSAgentURL))
 			}
 		}
 		if cfg.SandboxBrokerURL != "" && cfg.SandboxBrokerCACertPath == "" && cfg.SandboxBrokerCACertURL == "" && cfg.SandboxExecURL != "" {

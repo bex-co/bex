@@ -573,6 +573,10 @@ func (s *conformSandboxStore) PruneSandboxExecutions(context.Context, string, []
 func (s *conformSandboxStore) RecordSandbox(_ context.Context, r store.SandboxRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if prev, ok := s.records[r.SandboxID]; ok && len(r.SharedFilesystems) == 0 {
+		// As the store does: the mounts are written at create and kept.
+		r.SharedFilesystems = prev.SharedFilesystems
+	}
 	s.records[r.SandboxID] = r
 	return nil
 }
@@ -706,6 +710,17 @@ func (s *conformSandboxStore) ClearSandboxCreate(_ context.Context, _, sandboxID
 }
 func (s *conformSandboxStore) EndErroredSandbox(context.Context, string, string, time.Time) (bool, error) {
 	return false, nil
+}
+func (s *conformSandboxStore) SandboxSharedFilesystems(_ context.Context, ws string, sandboxIDs []string) (map[string][]store.SandboxSharedFilesystemMount, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := map[string][]store.SandboxSharedFilesystemMount{}
+	for _, id := range sandboxIDs {
+		if r, ok := s.records[id]; ok && r.WorkspaceID == ws && len(r.SharedFilesystems) > 0 {
+			out[id] = r.SharedFilesystems
+		}
+	}
+	return out, nil
 }
 func (s *conformSandboxStore) RecordedSandboxWorkspaces(context.Context, string, time.Time) ([]string, error) {
 	return nil, nil

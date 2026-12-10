@@ -34,24 +34,46 @@ import (
 )
 
 // fakeRecords is an in-memory RecordStore holding the ended records the paths
-// under test write; the store's own semantics are pinned on Postgres
-// (TestSandboxRecordsPG). It holds no create in flight.
+// under test write, and the shared filesystems any record was written with;
+// the store's own semantics are pinned on Postgres (TestSandboxRecordsPG). It
+// holds no create in flight.
 type fakeRecords struct {
-	mu    sync.Mutex
-	ended map[string]store.SandboxRecord
+	mu     sync.Mutex
+	ended  map[string]store.SandboxRecord
+	mounts map[string][]store.SandboxSharedFilesystemMount
 }
 
 func (f *fakeRecords) RecordSandbox(_ context.Context, r store.SandboxRecord) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(r.SharedFilesystems) > 0 {
+		if f.mounts == nil {
+			f.mounts = map[string][]store.SandboxSharedFilesystemMount{}
+		}
+		if _, written := f.mounts[r.SandboxID]; !written {
+			f.mounts[r.SandboxID] = r.SharedFilesystems
+		}
+	}
 	if r.TerminatedAt == nil {
 		return nil
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	if f.ended == nil {
 		f.ended = map[string]store.SandboxRecord{}
 	}
 	f.ended[r.SandboxID] = r
 	return nil
+}
+
+func (f *fakeRecords) SandboxSharedFilesystems(_ context.Context, _ string, sandboxIDs []string) (map[string][]store.SandboxSharedFilesystemMount, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string][]store.SandboxSharedFilesystemMount{}
+	for _, id := range sandboxIDs {
+		if mounts, ok := f.mounts[id]; ok {
+			out[id] = mounts
+		}
+	}
+	return out, nil
 }
 func (f *fakeRecords) SetSandboxExpiry(context.Context, string, string, *time.Time) error { return nil }
 func (f *fakeRecords) EndAbsentSandboxes(context.Context, string, []string, time.Time) error {
