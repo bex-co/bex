@@ -1820,6 +1820,10 @@ var readVerbs = map[string]bool{
 	"apikeys.PermissionCatalog":          true,
 	"sshkeys.List":                       true,
 	"workspaces.WorkspaceCreationPolicy": true,
+	// w37/m947: reading a creation attempt (Query.workspaceCreationAttempt,
+	// polled while its payment setup is pending). The creation's rows are
+	// Prepare's and Finalize's.
+	"workspaces.ResumeWorkspaceCreation": true,
 	"workspaces.PlanChangeBlockers":      true, // w3/m708: the plan page's blockers
 	"workspaces.PlanChangeEffects":       true, // w3/165: the downgrade confirmation's effects
 	"github.GetClaimSelection":           true,
@@ -2008,14 +2012,17 @@ func unexportedHelperMethod(name, short string) bool {
 
 // emit records one audit event for an authorize call: a write relation's
 // success and denial alike, a read relation's denial only —
-// authorizeAndAudit filters before calling. A sink error is logged and
-// swallowed, never returned: audit recording must never fail the verb it's
-// recording.
+// authorizeAndAudit filters before calling. A denial is written at once; a
+// success waits in the call's HeldWrites, when it has one, for the write to
+// land (w37/m947). A sink error is logged and swallowed, never returned: audit
+// recording must never fail the verb it's recording.
 func (b *Base) emit(ctx context.Context, verb, relation, resource, target string, authzErr error) {
 	ev := b.verbAuditEvent(ctx, verb, resource, target)
 	ev.Relation = relation
 	if authzErr != nil {
 		ev.Outcome = AuditDenied
+	} else if b.hold(ctx, ev) {
+		return
 	}
 	b.recordAudit(ctx, ev)
 }

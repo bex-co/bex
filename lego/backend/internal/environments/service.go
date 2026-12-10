@@ -1427,8 +1427,9 @@ func (s *Service) deleteEnvironment(ctx context.Context, e store.Environment, de
 		return err
 	}
 	// A failure leaves the environment row, so a retry finishes the teardown.
+	// A service deleted before it keeps its row (core.RunHeld).
 	for _, name := range doomed {
-		if err := s.Services.Delete(ctx, name); err != nil && !errors.Is(err, core.ErrNotFound) {
+		if err := core.RunHeld(ctx, func(ctx context.Context) error { return s.Services.Delete(ctx, name) }); err != nil && !errors.Is(err, core.ErrNotFound) {
 			return err
 		}
 	}
@@ -1487,8 +1488,10 @@ func (s *Service) deleteSandboxGroups(ctx context.Context, workspaceID, kind, id
 		return err
 	}
 	wsCtx := core.WithWorkspace(ctx, workspaceID)
+	// Each group's delete keeps its own row when this delete fails later.
+	deleteGroup := core.HeldVerb(s.SandboxGroupDeleter.DeleteGroup)
 	for _, groupID := range groupIDs {
-		err := s.SandboxGroupDeleter.DeleteGroup(wsCtx, groupID)
+		err := deleteGroup(wsCtx, groupID)
 		if err == nil || errors.Is(err, core.ErrNotFound) {
 			continue
 		}
@@ -1539,8 +1542,10 @@ func (s *Service) deleteDatastores(ctx context.Context, postgresIDs, keyValueIDs
 	return nil
 }
 
+// deleteMemberIDs runs each delete under a held-rows buffer of its own, so a
+// datastore deleted before a later failure keeps its row (core.HeldVerb).
 func deleteMemberIDs(ctx context.Context, ids []string, del func(context.Context, string) error) error {
-	fn := ignoreNotFound(del)
+	fn := ignoreNotFound(core.HeldVerb(del))
 	for _, id := range ids {
 		if err := fn(ctx, id); err != nil {
 			return err

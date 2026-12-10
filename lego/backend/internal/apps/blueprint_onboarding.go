@@ -1151,7 +1151,8 @@ func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArg
 		in.Path = &clean
 	}
 	// The edit right is checked even when nothing changes: a no-op answer must
-	// not tell a read-only member the update succeeded.
+	// not tell a read-only member the update succeeded. This check's row is
+	// the call's one row, an edit's and a no-op's alike (w37/m947).
 	owner := core.NamedWorkspace(ctx)
 	// Named, not derived: the tool's closure is the caller, and its name
 	// ("apps.registerOnboardingMCP.func5") would be the verb recorded.
@@ -1172,7 +1173,9 @@ func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArg
 	if !changed {
 		return mcputil.WithWarning(out, blueprintUpdateNoOpNotice), out, nil
 	}
-	updated, err := s.UpdateBlueprint(ctx, bpID, owner, UpdateBlueprintRequest{
+	// UpdateBlueprint authorizes the same edit again; its row would be the
+	// call's second (w34-routine/120).
+	updated, err := s.UpdateBlueprint(core.WithDeferredAllowedWriteAudit(ctx), bpID, owner, UpdateBlueprintRequest{
 		Name: in.Name, AutoSync: in.AutoSync, Path: in.Path, Branch: in.Branch})
 	if err != nil {
 		return nil, updateBlueprintResult{}, err

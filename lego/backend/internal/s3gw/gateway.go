@@ -127,7 +127,13 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request) {
 		record("unauthenticated", true, e)
 		return
 	}
+	// The operation's allowed audit row waits for its answer: written when the
+	// operation succeeded, dropped when it was refused after authorization (a
+	// missing bucket, a bad key, the quota), as on every other surface (w37/m947).
+	var held *core.HeldWrites
+	rq.ctx, held = core.WithHeldWrites(rq.ctx)
 	e = g.dispatch(rq)
+	held.Settle(e == nil && cw.status < http.StatusBadRequest)
 	if e != nil {
 		writeError(cw, r, e)
 	}

@@ -1118,9 +1118,11 @@ func (s *Service) RemoveMember(ctx context.Context, ownerID, userID string) erro
 
 // memberSubject authorizes a member mutation, then resolves userId to the
 // identity subject. Whether the subject belongs to this workspace is the
-// members service's check.
+// members service's check. Its allowed row is deferred: the members verb it
+// hands to records the one row of the change, Render's ChangeMemberRoleEvent
+// or RemoveMemberEvent, once it lands (w37/m947); a denial is still recorded.
 func (s *Service) memberSubject(ctx context.Context, ownerID, userID string) (string, string, error) {
-	ownerID, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, ownerID)
+	ownerID, err := s.AuthorizeWorkspace(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanManage, ownerID)
 	if err != nil {
 		return "", "", err
 	}

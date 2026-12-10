@@ -262,3 +262,49 @@ type defaultGroupProjectStore struct{ *fakeProjectStore }
 func (defaultGroupProjectStore) DeleteProject(context.Context, string) error {
 	return store.ErrContainsDefaultSandboxGroup
 }
+
+// authorizingServiceDeleter deletes a service the way a verb that records its
+// allowed row at authorization does: the row names apps.Delete.
+type authorizingServiceDeleter struct {
+	base    *core.Base
+	deleted []string
+}
+
+func (d *authorizingServiceDeleter) Delete(ctx context.Context, name string) error {
+	if err := d.base.AuthorizeTargetAs(ctx, "apps.Delete", core.RelCanCreate, core.ServiceTarget(name)); err != nil {
+		return err
+	}
+	d.deleted = append(d.deleted, name)
+	return nil
+}
+
+// projectDeleteFails is a store whose project delete fails after the
+// project's services are gone.
+type projectDeleteFails struct{ *fakeProjectStore }
+
+func (projectDeleteFails) DeleteProject(context.Context, string) error {
+	return errors.New("the store is unavailable")
+}
+
+// w37/m947 definition of done 3: under a request's held-rows buffer, a project
+// delete that fails after it deleted one of its services drops its own row
+// but keeps that service's (Render's DeleteServerEvent): the service is gone.
+func TestAFailedProjectDeleteKeepsTheRowOfTheServiceItDeleted(t *testing.T) {
+	st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a"})
+	st.services["prj-1"] = []string{"srv-a"}
+	sink := &auditCaptureSink{}
+	base := &core.Base{Authz: allowChecker{}, Audit: sink}
+	del := &authorizingServiceDeleter{base: base}
+	svc := &Service{Base: base, Store: projectDeleteFails{st}, Services: del}
+
+	ctx, held := core.WithHeldWrites(ctxAs("user-a"))
+	err := svc.Delete(ctx, "prj-1")
+	held.Settle(err == nil)
+	if err == nil || len(del.deleted) != 1 {
+		t.Fatalf("delete = %v after deleting %v, want a failure after srv-a went", err, del.deleted)
+	}
+	allowed := sink.allowed()
+	if len(allowed) != 1 || allowed[0].Verb != "apps.Delete" || allowed[0].Target != core.ServiceTarget("srv-a") {
+		t.Fatalf("allowed rows = %+v, want only srv-a's apps.Delete", allowed)
+	}
+}

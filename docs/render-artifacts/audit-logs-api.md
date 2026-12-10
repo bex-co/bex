@@ -24,7 +24,7 @@ Both members required. `auditLog` (all six fields **required**):
 | `id` | string | example `aud-123456789` |
 | `timestamp` | string (date-time) | ISO 8601 |
 | `event` | string, closed enum | PascalCase `…Event` names, e.g. `CreateServerEvent`, `SuspendServiceEvent`, `UpdateIPAllowListEvent` — 75 values in the capture, including org/team/SSO/SCIM events bex has no counterpart for |
-| `status` | string, enum `success\|error` | binary |
+| `status` | string, enum `success\|error` | binary; whether "the event's associated action succeeded" ([render.com/docs/audit-logs](https://render.com/docs/audit-logs), read 2026-12-10): bex writes a `success` row only once its write landed, on every surface (w37/m947) |
 | `actor` | object | `{type (required, enum user\|rest_api\|system), email?, id?}` — example id `usr-123456789` |
 | `metadata` | object, `additionalProperties: string` | free string map; spec example `{"service": "srv-123456789", "field": "env_vars"}` |
 

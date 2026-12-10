@@ -1,20 +1,20 @@
 # w37 · m947 — A refused write never reads `success` in the audit log, as Render's `status` means
 
-**Worker:** worker37 **Goal:** An audit row reads `success` only for an action that happened. Every write verb's allowed row waits until its write lands, by construction, so Render's REST audit log, the CSV export, and the events and webhooks built from audit rows report only what happened. **Status:** todo
+**Worker:** worker37 **Goal:** An audit row reads `success` only for an action that happened. Every write verb's allowed row waits until its write lands, by construction, so Render's REST audit log, the CSV export, and the events and webhooks built from audit rows report only what happened. **Status:** todo (t001–t004 and t007–t009 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Inventory the write verbs that record their allowed row before a guard can still refuse](t001.md) | 45m | — |
-| t002 | [Hold each allowed-write row until its verb succeeds](t002.md) | 90m | t001 |
-| t003 | [REST, GraphQL, MCP and the S3 gateway write held rows on success and drop them on refusal](t003.md) | 75m | t002 |
-| t004 | [A guard test drives every inventoried verb to a refusal on each surface](t004.md) | 60m | t003 |
+| t001 | [Inventory the write verbs that record their allowed row before a guard can still refuse](done/t001.md) — **DONE** | 45m | — |
+| t002 | [Hold each allowed-write row until its verb succeeds](done/t002.md) — **DONE** | 90m | t001 |
+| t003 | [REST, GraphQL, MCP and the S3 gateway write held rows on success and drop them on refusal](done/t003.md) — **DONE** | 75m | t002 |
+| t004 | [A guard test drives every inventoried verb to a refusal on each surface](done/t004.md) — **DONE** | 60m | t003 |
 | t005 | [Ledger, ADR006 and the absorbed notes](t005.md) | 30m | t004 |
 | t006 | [Live check on dev-37](t006.md) | 30m | t005 |
-| t007 | [Render parity](t007.md) | 30m | t006 |
-| t008 | [Simplify](t008.md) | 20m | t007 |
-| t009 | [Test coverage](t009.md) | 45m | t007 |
+| t007 | [Render parity](done/t007.md) — **DONE** | 30m | t006 |
+| t008 | [Simplify](done/t008.md) — **DONE** | 20m | t007 |
+| t009 | [Test coverage](done/t009.md) — **DONE** | 45m | t007 |
 | t010 | [Closeout](t010.md) | 15m | t009 |
 
 ## Definition of done

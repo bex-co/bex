@@ -394,3 +394,46 @@ func TestRenderMemberMutationsResolveTheListedUserID(t *testing.T) {
 		t.Fatalf("remove: %v %v", err, members.removed)
 	}
 }
+
+// w37/m947 (w34-routine/198): Render's member mutations record one row, the
+// members service's ChangeMemberRoleEvent or RemoveMemberEvent, once the change
+// lands. The workspaces wrapper's own authorization adds no allowed row on
+// success or on a refusal; a caller it denies still leaves the denied row.
+func TestMemberMutationsRecordOnlyTheMembersRow(t *testing.T) {
+	st := newFakeStore()
+	members := &fakeMembers{roles: map[string]string{}}
+	sink := &orgAuditSink{}
+	authz := &fakeChecker{allow: true}
+	svc := &Service{Base: &core.Base{Authz: authz, Audit: sink}, Store: st, Members: members}
+	w, err := svc.Create(ctxAs("user-a"), "acme", "hobby")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := svc.ListMembers(ctxAs("user-a"), w.ID)
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("list: %+v %v", listed, err)
+	}
+	userID := ids.UserPublicID(listed[0].OwnerID)
+	sink.events = nil
+
+	if _, err := svc.UpdateMember(ctxAs("user-a"), w.ID, userID, "DEVELOPER"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RemoveMember(ctxAs("user-a"), w.ID, userID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateMember(ctxAs("user-a"), w.ID, "own-00000000000000000099", "ADMIN"); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("unknown userId: %v, want ErrNotFound", err)
+	}
+	if len(sink.events) != 0 {
+		t.Fatalf("the wrapper recorded %+v, want no row of its own", sink.events)
+	}
+
+	authz.allow = false
+	if err := svc.RemoveMember(ctxAs("user-a"), w.ID, userID); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("denied remove: %v, want ErrForbidden", err)
+	}
+	if len(sink.events) != 1 || sink.events[0].Outcome != core.AuditDenied || sink.events[0].Verb != "workspaces.RemoveMember" {
+		t.Fatalf("denied remove recorded %+v, want its denied row", sink.events)
+	}
+}

@@ -1032,7 +1032,9 @@ func (b *Base) authorizeAndAudit(ctx context.Context, relation, object, target, 
 // suppressible by recordDenial. An allowed row is skipped only for a read verb
 // (readVerbs) or under the caller's own WithDeferredAllowedWriteAudit (a verb
 // that records its one row once the mutation lands, RecordAllowedWrite or a
-// typed recorder — denials stay visible either way).
+// typed recorder — denials stay visible either way). An allowed row that is
+// recorded waits in the call's HeldWrites, when it has one, until the call
+// answered: written once its write landed, dropped when it was refused.
 //
 // recorded, when set, is AuthorizeWorkspaceOrRecorded's second decision, asked
 // only after OpenFGA refused (admitRecorded).

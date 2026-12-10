@@ -224,12 +224,18 @@ func TestRenderBlueprintMCPTools(t *testing.T) {
 			t.Fatalf("no-op update_blueprint(%v) recorded %d audit rows, want 1 (authz only, no redundant UpdateBlueprint write)", args, gotAudit)
 		}
 	}
+	beforeRenameAudit := len(sink.events)
 	renamedRes, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "update_blueprint",
 		Arguments: map[string]any{"blueprintId": id, "name": "  stack  ", "autoSync": false},
 	})
 	if err != nil || renamedRes.IsError {
 		t.Fatalf("rename update_blueprint: err=%v res=%+v", err, renamedRes)
+	}
+	// One edit, one row: the tool's own check, not UpdateBlueprint's second
+	// authorization of the same edit (w34-routine/120, w37/m947).
+	if gotAudit := len(sink.events) - beforeRenameAudit; gotAudit != 1 {
+		t.Fatalf("rename update_blueprint recorded %d audit rows, want 1", gotAudit)
 	}
 	rendertest.AssertRenderMCPResult(t, "update_blueprint", renamedRes)
 	if len(renamedRes.Content) != 1 {

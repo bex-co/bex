@@ -274,9 +274,6 @@ func TestTheAuditedReadAllowlistIsPinned(t *testing.T) {
 // readsThatWrite are the reads that may record a success row because they also
 // write, each with the verb it records.
 var readsThatWrite = map[string]string{
-	// Resuming a workspace creation mints its Stripe Customer and SetupIntent
-	// when the attempt has none yet.
-	"graphql workspaceCreationAttempt": "workspaces.ResumeWorkspaceCreation",
 	// Render's avatarPresignedUpload is a query that mints an upload slot; a
 	// workspace's avatar is decided on can_manage, so its success is recorded
 	// (w1/m648). The sweep draws the avatarType enum's first value, which

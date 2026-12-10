@@ -840,8 +840,11 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 			return err
 		}
 	}
+	// Each child's delete runs under a held-rows buffer of its own: a service,
+	// datastore or build source deleted before a later failure keeps its row,
+	// while the project delete's own row waits for the project (w37/m947).
 	for _, svc := range doomed {
-		if err := s.Services.Delete(ctx, svc); err != nil && !errors.Is(err, core.ErrNotFound) {
+		if err := core.RunHeld(ctx, func(ctx context.Context) error { return s.Services.Delete(ctx, svc) }); err != nil && !errors.Is(err, core.ErrNotFound) {
 			return err
 		}
 	}
@@ -854,10 +857,10 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 		{idx: s.keyValues(), members: doomedKeyValues},
 	}
 	if deleteServices && s.PostgresDeleter != nil {
-		kinds[0].del = s.PostgresDeleter.DeletePostgres
+		kinds[0].del = core.HeldVerb(s.PostgresDeleter.DeletePostgres)
 	}
 	if deleteServices && s.KeyValueDeleter != nil {
-		kinds[1].del = s.KeyValueDeleter.DeleteKeyValue
+		kinds[1].del = core.HeldVerb(s.KeyValueDeleter.DeleteKeyValue)
 	}
 	for _, k := range kinds {
 		if k.idx == nil {
@@ -884,8 +887,9 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 		}
 	}
 	if bdsDel := s.buildSourceDeleter(); len(doomedBuildSources) > 0 && bdsDel != nil {
+		deleteBuildSource := core.HeldVerb(bdsDel.DeleteBuildSource)
 		for _, bdsID := range doomedBuildSources {
-			if err := bdsDel.DeleteBuildSource(ctx, bdsID); err != nil && !errors.Is(err, core.ErrNotFound) {
+			if err := deleteBuildSource(ctx, bdsID); err != nil && !errors.Is(err, core.ErrNotFound) {
 				return err
 			}
 		}

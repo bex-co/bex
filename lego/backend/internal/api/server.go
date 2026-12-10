@@ -1919,8 +1919,10 @@ func (m serverMuxes) corsRoutes() corsRoutes {
 func (s *Server) wrapMuxes(m serverMuxes) http.Handler {
 	// The route recorder is outermost so the telemetry label is a registered
 	// pattern of the product mux even when CORS answers a preflight itself.
+	// Outside it, every request runs under a held-rows buffer, so no route can
+	// be mounted where a refused write still records `success` (w37/m947).
 	api := withGzip(withSecurityHeaders(s.TrustedProxies, withCORS(s.CORSOrigin, m.corsRoutes())))
-	return recordRoutePattern(m.root, s.withBareOIDCIssuerHost(m.root, api))
+	return withHeldAuditRows(recordRoutePattern(m.root, s.withBareOIDCIssuerHost(m.root, api)))
 }
 
 // withBareOIDCIssuerHost hands a request the root mux routes to the Managed
@@ -2320,6 +2322,19 @@ func (s *Server) restHandler(extra ...restRegistrar) *http.ServeMux {
 // newSchema merges every feature's GraphQL fragments into the single root Query
 // and Mutation objects — the one schema the /graphql handler serves.
 func (s *Server) newSchema() (graphql.Schema, error) {
+	schema, err := s.composeSchema()
+	if err != nil {
+		return schema, err
+	}
+	// Each root field settles its own audit rows: a refused mutation in a
+	// document leaves no `success` row, a sibling that wrote keeps its own.
+	holdAuditRowsPerRootField(&schema)
+	return schema, nil
+}
+
+// composeSchema is newSchema without the held audit rows: the schema the
+// held-rows guard drives as its control.
+func (s *Server) composeSchema() (graphql.Schema, error) {
 	query := graphql.Fields{}
 	mutation := graphql.Fields{}
 	var types []graphql.Type
@@ -2768,6 +2783,9 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 	// Outside the workspace and scope gate, as the REST limiter is: a Render
 	// tool call spends its row whether or not the gate then refuses it.
 	srv.AddReceivingMiddleware(s.mcpRenderRateLimits)
+	// A tool call's allowed audit rows wait for its result: written when it
+	// succeeded, dropped when it was refused or answered isError (w37/m947).
+	srv.AddReceivingMiddleware(mcpHeldAuditRows)
 	// Added last => outermost (the SDK wraps the current handler), so a call the
 	// workspace/scope gate above refuses is still timed, as denied.
 	if s.OriginMetrics != nil {
