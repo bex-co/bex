@@ -1581,7 +1581,21 @@ func sourceOnly(row store.Deploy) bool {
 }
 
 // sourceOnlyTriggers open deploys that change nothing but the source to build.
-var sourceOnlyTriggers = []string{store.TriggerAPI, store.TriggerDeployHook, store.TriggerNewCommit, store.TriggerDeployedByRender}
+// Manual joins api: the dashboard's Manual Deploy takes the same params, and a
+// manual row that overrides the image is still excluded by selectsImage above —
+// as is any restart that re-runs a selected release. What stays out is what
+// changes saved settings or restores an artifact: config and settings changes,
+// blueprint syncs, resumes, and rollbacks. A manual deploy of a specific commit
+// also turns auto-deploy off, but that write already landed in the App either
+// way — refusing the survivor does not revert it, it only kills the deploy
+// ahead too — so it is no reason to leave manual out. Restart joins for its
+// commit-pinned fallback only: a selected restart carries its image and is
+// excluded above, while the fallback rebuilds the live commit from source like
+// any other trigger here. Both causes postdate the survivor fix (w8/m117) as
+// trigger strings (manual split out in w4/413); the allowlist never caught up,
+// so canceling a queued Manual Deploy or commit-pinned Restart ended the
+// in-flight deploy it was waiting behind.
+var sourceOnlyTriggers = []string{store.TriggerAPI, store.TriggerManual, store.TriggerDeployHook, store.TriggerNewCommit, store.TriggerDeployedByRender, store.TriggerRestart}
 
 // Rollback creates a fresh deploy restoring a previously-live deploy's exact
 // image (Render's POST .../rollback {deployId}, w2/m10) — never a history

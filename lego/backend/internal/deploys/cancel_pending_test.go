@@ -64,6 +64,8 @@ func TestCancelOfThePendingDeployLeavesTheOlderOneRunning(t *testing.T) {
 	}{
 		"a duplicate deploy":                                        {repoApp(), store.TriggerCreate, "", store.TriggerAPI, false, false, "2", "1", "aaa"},
 		"a pushed commit":                                           {repoApp(), store.TriggerAPI, "", store.TriggerNewCommit, false, false, "2", "1", "aaa"},
+		"a manual deploy":                                           {repoApp(), store.TriggerAPI, "", store.TriggerManual, false, false, "2", "1", "aaa"},
+		"a restart of the live commit":                              {repoApp(), store.TriggerAPI, "", store.TriggerRestart, false, false, "2", "1", "aaa"},
 		"the older deploy itself":                                   {repoApp(), store.TriggerCreate, "", store.TriggerAPI, true, false, "1", "", "bbb"},
 		"a configuration change":                                    {repoApp(), store.TriggerCreate, "", store.TriggerConfigChange, false, false, "2", "", "bbb"},
 		"a blueprint sync":                                          {repoApp(), store.TriggerCreate, "", store.TriggerBlueprintSync, false, false, "2", "", "bbb"},
