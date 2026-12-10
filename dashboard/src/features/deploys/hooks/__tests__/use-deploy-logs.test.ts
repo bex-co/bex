@@ -4,6 +4,9 @@ import { useDeployLogs } from "@/features/deploys/hooks/use-deploy-logs";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import type { EventSourceLike } from "@/features/logs/hooks/use-live-logs";
 
+vi.mock("@/features/workspaces/context/hooks", async () =>
+  (await import("@/test/mocks/workspace")).mockWorkspaceContext(),
+);
 const mockUseQuery = vi.fn();
 const mockClientQuery = vi.fn();
 vi.mock("@apollo/client/react", () => ({

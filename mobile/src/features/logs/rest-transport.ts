@@ -38,6 +38,7 @@ export const defaultMaxStreamBytes = 32 * 1024 * 1024;
 export class RestLogTransport implements LogTransport {
   constructor(
     private readonly apiOrigin: string,
+    private readonly ownerId: string,
     private readonly credentials: LogCredentials,
     private readonly fetchImpl: FetchLike = fetch,
     private readonly maxStreamBytes: number = defaultMaxStreamBytes,
@@ -92,7 +93,7 @@ export class RestLogTransport implements LogTransport {
     signal.throwIfAborted();
     assertCurrentAccess("can_view_logs");
     return this.fetchImpl(
-      `${this.apiOrigin}/v1/logs?${buildLogQuery(filters)}`,
+      `${this.apiOrigin}/v1/logs?${buildLogQuery(filters, this.ownerId)}`,
       {
         method: "GET",
         headers: { Authorization: `Bearer ${accessToken}` },
@@ -111,7 +112,7 @@ export class RestLogTransport implements LogTransport {
     assertCurrentAccess("can_view_logs");
     let refreshing = false;
     return openXHRStream(
-      `${this.apiOrigin}/v1/logs/subscribe?${buildLogQuery(filters)}`,
+      `${this.apiOrigin}/v1/logs/subscribe?${buildLogQuery(filters, this.ownerId)}`,
       accessToken,
       {
         ...callbacks,

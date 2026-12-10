@@ -49,6 +49,9 @@ import {
   viewerCapabilities,
 } from "@/test/mocks/capabilities";
 
+vi.mock("@/features/workspaces/context/hooks", async () =>
+  (await import("@/test/mocks/workspace")).mockWorkspaceContext(),
+);
 // Options ends with Theme Settings, a router Link (w3/m528): render it as
 // its anchor, with no router around the component.
 vi.mock("@tanstack/react-router", async (importOriginal) => ({

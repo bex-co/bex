@@ -27,6 +27,9 @@ import {
   LogThemeContext,
 } from "@/test/log-theme";
 
+vi.mock("@/features/workspaces/context/hooks", async () =>
+  (await import("@/test/mocks/workspace")).mockWorkspaceContext(),
+);
 // A project observability view's explorer (w3/m505): the history and the tail
 // read the view's scope, each line names its resource, and every state reads
 // differently — none says "no logs" for a read that failed.

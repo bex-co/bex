@@ -12,6 +12,7 @@ const EMPTY_FILTERS = {
 describe("subscribeUrl build-source scoping (w2/m614/t004)", () => {
   it("appends build=bld-… alongside resource=bds-… and type=build when provided", () => {
     const url = subscribeUrl({
+      ownerId: "tea-a",
       resource: "bds-abc123",
       build: "bld-xyz789",
       type: "build",
@@ -30,6 +31,7 @@ describe("subscribeUrl build-source scoping (w2/m614/t004)", () => {
 
   it("omits build parameter when not provided", () => {
     const url = subscribeUrl({
+      ownerId: "tea-a",
       resource: "srv-abc123",
       type: "app",
       text: "",

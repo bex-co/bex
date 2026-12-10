@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { config } from "@/config/config";
+import { useWorkspace } from "@/features/workspaces/context/hooks";
 import { fromRenderLog, LogIdentity, type RenderLog } from "../lib/map";
 import {
   LOG_TYPE_ALL,
@@ -51,6 +52,7 @@ const defaultCreateEventSource: EventSourceFactory = (url) =>
 // (w4/m237); over app lines they keep live tail off in the viewer
 // (docs/ADR010-observability.md).
 export function subscribeUrl(opts: {
+  ownerId: string;
   resource: string;
   /** A project view's scope (w3/m505): sent instead of `resource`; bex-api
    *  resolves the view's resources and follows them all. */
@@ -67,6 +69,7 @@ export function subscribeUrl(opts: {
   requestFilters: RequestLogFilters;
 }): string {
   const {
+    ownerId,
     resource,
     project,
     build,
@@ -86,6 +89,7 @@ export function subscribeUrl(opts: {
         }
       : { resource },
   );
+  params.set("ownerId", ownerId);
   if (project?.region) params.set("region", project.region);
   if (build) params.set("build", build);
   if (sandbox) params.set("sandbox", sandbox);
@@ -220,8 +224,10 @@ export function useLiveLogs({
   retryDelayMs = 0,
   createEventSource = defaultCreateEventSource,
 }: UseLiveLogsOptions): UseLiveLogsResult {
+  const { currentWorkspaceId } = useWorkspace();
   // Status while the stream should be live but hasn't opened yet vs. paused.
-  const pendingStatus: LiveStatus = enabled ? "connecting" : "idle";
+  const pendingStatus: LiveStatus =
+    enabled && currentWorkspaceId ? "connecting" : "idle";
   const [status, setStatus] = useState<LiveStatus>(pendingStatus);
   // Bumped to reopen a terminated stream (retryDelayMs); deliberately NOT part
   // of subKey below — a retry continues the same subscription, so the buffer
@@ -250,7 +256,7 @@ export function useLiveLogs({
     host: filterHost,
   } = requestFilters;
   const scopeKey = project ? JSON.stringify(project) : resource;
-  const subKey = `${scopeKey}|${build ?? ""}|${sandbox ?? ""}|${type}|${text}|${textMode}|${instance}|${readerKey}|${filterLevel}|${filterMethod}|${filterStatusCode}|${filterPath}|${filterHost}`;
+  const subKey = `${currentWorkspaceId}|${scopeKey}|${build ?? ""}|${sandbox ?? ""}|${type}|${text}|${textMode}|${instance}|${readerKey}|${filterLevel}|${filterMethod}|${filterStatusCode}|${filterPath}|${filterHost}`;
   const [buffer, setBuffer] = useState<{ key: string; lines: LogLine[] }>({
     key: subKey,
     lines: [],
@@ -295,7 +301,7 @@ export function useLiveLogs({
   });
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !currentWorkspaceId) return;
 
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     // Frames received since the last flush; a short timer (same pattern as
@@ -304,6 +310,7 @@ export function useLiveLogs({
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
     const es = createEventSource(
       subscribeUrl({
+        ownerId: currentWorkspaceId,
         resource,
         project,
         build,
@@ -399,6 +406,7 @@ export function useLiveLogs({
       es.close();
     };
   }, [
+    currentWorkspaceId,
     resource,
     project,
     build,
@@ -429,7 +437,7 @@ export function useLiveLogs({
  *  structured filters, shared by an explorer's tail and its paused watch. */
 export type LogSubscription = Omit<
   Parameters<typeof subscribeUrl>[0],
-  "startTime"
+  "startTime" | "ownerId"
 >;
 
 export interface UseNewLogsWatchOptions {
@@ -463,7 +471,14 @@ export function useNewLogsWatch({
   resetKey,
   createEventSource = defaultCreateEventSource,
 }: UseNewLogsWatchOptions): { available: boolean; dismiss: () => void } {
-  const url = subscribeUrl({ ...subscription, startTime: since });
+  const { currentWorkspaceId } = useWorkspace();
+  const url = currentWorkspaceId
+    ? subscribeUrl({
+        ...subscription,
+        ownerId: currentWorkspaceId,
+        startTime: since,
+      })
+    : null;
   const key = JSON.stringify([enabled, resetKey, url]);
   const [watch, setWatch] = useState({ key, found: false, dismissed: false });
   let current = watch;
@@ -475,7 +490,7 @@ export function useNewLogsWatch({
   const sinceMs = Date.parse(since);
 
   useEffect(() => {
-    if (!enabled || found || dismissed) return;
+    if (!enabled || !url || found || dismissed) return;
     let es: EventSourceLike;
     try {
       es = createEventSource(url);

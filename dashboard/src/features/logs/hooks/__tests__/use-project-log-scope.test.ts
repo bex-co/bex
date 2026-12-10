@@ -5,6 +5,9 @@ import { subscribeUrl, useLiveLogs } from "../use-live-logs";
 import { EMPTY_LOG_FILTERS, type ProjectLogScope } from "../../types";
 import { FakeEventSource } from "@/test/mocks/event-source";
 
+vi.mock("@/features/workspaces/context/hooks", async () =>
+  (await import("@/test/mocks/workspace")).mockWorkspaceContext(),
+);
 // A project observability view's read (w3/m505): the history query and the
 // tail name the project and the view's filter document instead of a resource,
 // and the server's resource list and per-line resource reach the viewer.
@@ -279,8 +282,9 @@ describe("useLiveLogs with a project scope", () => {
     ).toBe(false);
   });
 
-  it("keeps a resource tail's URL unchanged", () => {
+  it("includes the resource and owner in a service tail URL", () => {
     const url = subscribeUrl({
+      ownerId: "tea-a",
       resource: "srv-web",
       type: "all",
       text: "",
@@ -295,6 +299,6 @@ describe("useLiveLogs with a project scope", () => {
         host: "",
       },
     });
-    expect(url).toMatch(/\/v1\/logs\/subscribe\?resource=srv-web$/);
+    expect(url).toMatch(/\/v1\/logs\/subscribe\?resource=srv-web&ownerId=tea-a$/);
   });
 });

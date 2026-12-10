@@ -51,6 +51,7 @@ describe("RestLogTransport history", () => {
     let requests = 0;
     const transport = new RestLogTransport(
       "https://api.bex.co",
+      "tea-a",
       {
         getAccessToken: () =>
           new Promise((resolve) => {
@@ -85,6 +86,7 @@ describe("RestLogTransport history", () => {
     let refreshes = 0;
     const transport = new RestLogTransport(
       "https://api.bex.co",
+      "tea-a",
       {
         getAccessToken: async () => token,
         forceRefresh: async () => {
@@ -115,7 +117,7 @@ describe("RestLogTransport history", () => {
       "Bearer new-token",
     ]);
     expect(requests[0].url).toBe(
-      "https://api.bex.co/v1/logs?resource=srv-1&type=app",
+      "https://api.bex.co/v1/logs?resource=srv-1&ownerId=tea-a&type=app",
     );
   });
 
@@ -123,6 +125,7 @@ describe("RestLogTransport history", () => {
     const urls: string[] = [];
     const transport = new RestLogTransport(
       "https://api.bex.co",
+      "tea-a",
       {
         getAccessToken: async () => "token",
         forceRefresh: async () => undefined,
@@ -153,6 +156,7 @@ describe("RestLogTransport history", () => {
     );
     const subUrl = new URL(FakeXHR.last!.url!);
     expect(subUrl.pathname).toBe("/v1/logs/subscribe");
+    expect(subUrl.searchParams.get("ownerId")).toBe("tea-a");
     expect(subUrl.searchParams.get("text")).toBe("==> Deploying...");
     expect(subUrl.searchParams.get("textMode")).toBe("display");
     connection.close();
@@ -161,6 +165,7 @@ describe("RestLogTransport history", () => {
   it("does not collapse a store-only 503 into a generic network error", async () => {
     const transport = new RestLogTransport(
       "https://api.bex.co",
+      "tea-a",
       {
         getAccessToken: async () => "token",
         forceRefresh: async () => undefined,
@@ -201,7 +206,7 @@ describe("RestLogTransport live tail bounds (round-9 #11)", () => {
   it("does not open a stream after its credential wait is canceled", async () => {
     let resolveToken!: (token: string) => void;
     const controller = new AbortController();
-    const transport = new RestLogTransport("https://api.bex.co", {
+    const transport = new RestLogTransport("https://api.bex.co", "tea-a", {
       getAccessToken: () =>
         new Promise((resolve) => {
           resolveToken = resolve;
@@ -230,7 +235,7 @@ describe("RestLogTransport live tail bounds (round-9 #11)", () => {
 
   it("ignores queued progress after a boundary abort closes the stream", async () => {
     const controller = new AbortController();
-    const transport = new RestLogTransport("https://api.bex.co", {
+    const transport = new RestLogTransport("https://api.bex.co", "tea-a", {
       getAccessToken: async () => "synthetic-token",
       forceRefresh: async () => undefined,
     });
@@ -256,6 +261,7 @@ describe("RestLogTransport live tail bounds (round-9 #11)", () => {
   it("recycles the stream when the cumulative response budget is exceeded", async () => {
     const transport = new RestLogTransport(
       "https://api.bex.co",
+      "tea-a",
       {
         getAccessToken: async () => "token",
         forceRefresh: async () => undefined,

@@ -10,9 +10,10 @@ const repeatedKeys = [
   "path",
 ] as const;
 
-export function buildLogQuery(filters: LogFilters): string {
+export function buildLogQuery(filters: LogFilters, ownerId: string): string {
   const params = new URLSearchParams();
   params.append("resource", filters.resource);
+  params.append("ownerId", ownerId);
   if (filters.text) {
     params.append("text", filters.text);
     if (filters.textMode) params.append("textMode", filters.textMode);

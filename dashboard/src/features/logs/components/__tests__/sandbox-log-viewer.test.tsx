@@ -16,6 +16,9 @@ import {
   viewerCapabilities,
 } from "@/test/mocks/capabilities";
 
+vi.mock("@/features/workspaces/context/hooks", async () =>
+  (await import("@/test/mocks/workspace")).mockWorkspaceContext(),
+);
 // A sandbox's Logs tab (w1/m757): the explorer over the sandbox's group
 // narrowed to the sandbox, Render's `resource=<sbg-…>&sandbox=<sbx-…>`.
 

@@ -8,6 +8,10 @@ import {
 } from "../use-live-logs";
 import { FakeEventSource } from "@/test/mocks/event-source";
 
+const workspace = vi.hoisted(() => ({ id: "tea-test" as string | null }));
+vi.mock("@/features/workspaces/context/hooks", () => ({
+  useWorkspace: () => ({ currentWorkspaceId: workspace.id }),
+}));
 // The last stream the factory handed out — the effect creates it internally.
 let last: FakeEventSource | null = null;
 const factory = (url: string) => {
@@ -49,6 +53,7 @@ const flush = () => {
 describe("useLiveLogs", () => {
   beforeEach(() => {
     last = null;
+    workspace.id = "tea-test";
     vi.useFakeTimers();
   });
 
@@ -68,6 +73,9 @@ describe("useLiveLogs", () => {
     const { result } = renderHook(() => useLiveLogs(baseOpts()));
     expect(result.current.status).toBe("connecting");
     expect(last?.url).toContain("/v1/logs/subscribe?resource=web");
+    expect(
+      new URL(last!.url, "http://localhost").searchParams.get("ownerId"),
+    ).toBe("tea-test");
 
     act(() => last!.open());
     expect(result.current.status).toBe("open");
@@ -76,6 +84,22 @@ describe("useLiveLogs", () => {
     act(() => last!.frame(renderLog("02")));
     flush();
     expect(result.current.lines.map((l) => l.message)).toEqual(["01", "02"]);
+  });
+
+  it("waits for the workspace and reconnects when it changes", () => {
+    workspace.id = null;
+    const { rerender } = renderHook(() => useLiveLogs(baseOpts()));
+    expect(last).toBeNull();
+
+    workspace.id = "tea-a";
+    rerender();
+    const first = last;
+    expect(first?.url).toContain("ownerId=tea-a");
+
+    workspace.id = "tea-b";
+    rerender();
+    expect(first?.closed).toBe(true);
+    expect(last?.url).toContain("ownerId=tea-b");
   });
 
   it("batches a burst of frames into one state flush", () => {

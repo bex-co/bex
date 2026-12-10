@@ -47,6 +47,9 @@ import {
   LogThemeContext,
 } from "@/test/log-theme";
 
+vi.mock("@/features/workspaces/context/hooks", async () =>
+  (await import("@/test/mocks/workspace")).mockWorkspaceContext(),
+);
 // Drive the viewer's states by stubbing its data layer, mirroring the
 // services.$serviceId routing test's approach.
 const historyState: UseLogHistoryResult = {
