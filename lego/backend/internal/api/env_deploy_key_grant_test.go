@@ -846,4 +846,22 @@ func TestEnvGroupSingleItemWritesRequireDeploysRun(t *testing.T) {
 	if got := h.app(t, h.repoSrvID).Spec.RestartedAt; got == "" || got == beforeRestart {
 		t.Fatalf("set var with deploys_run left linked service release stamp at %q (was %q)", got, beforeRestart)
 	}
+
+	// A group with no linked service rolls nothing, so env_group_values alone
+	// still writes it on every surface: deploys.run guards the roll, not the
+	// write (as a NO_DEPLOY link needs no deploys.run).
+	seedCtx := core.WithIdentity(context.Background(), core.Identity{Subject: "seed-human", Method: core.MethodSession})
+	bare, err := h.srv.EnvGroups.CreateEnvGroup(seedCtx, envgroups.CreateEnvGroupRequest{Name: "unlinked-single-item-eg", OwnerID: "tea-a"})
+	if err != nil {
+		t.Fatalf("seed unlinked group: %v", err)
+	}
+	if st, b := restAs(t, h.srv, egOnly, http.MethodPut, "/v1/env-groups/"+bare.ID+"/env-vars/QA_EG_BARE", `{"value":"v1"}`); st != http.StatusOK {
+		t.Errorf("REST set var on an unlinked group without deploys_run = %d %v, want 200", st, b)
+	}
+	if out := graphqlDo(t, h.srv, egOnly, `mutation { setEnvGroupSecretFile(id: "`+bare.ID+`", name: "QA_EG_BARE_F", content: "c1") }`); graphqlCode(out) != "" {
+		t.Errorf("GQL set file on an unlinked group without deploys_run = %v, want success", out)
+	}
+	if res := mcpCall(t, h.srv, egOnly, "delete_env_group_var", map[string]any{"id": bare.ID, "key": "QA_EG_BARE"}); res.IsError {
+		t.Errorf("MCP delete var on an unlinked group without deploys_run = %q, want success", mcpText(res))
+	}
 }

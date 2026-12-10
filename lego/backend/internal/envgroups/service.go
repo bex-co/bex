@@ -1180,20 +1180,30 @@ func (s *Service) requireDeleteEnvGroupKeyGrants(ctx context.Context, g store.En
 
 // --- group contents (env vars) ------------------------------------------------
 
+// requireSingleItemRollGrant refuses a scoped API key without deploys.run when
+// a single-item or replace-all group write would roll services: those verbs
+// always save in SaveModeDeploy, so every linked service rolls once the write
+// changes the group (w34-routine/078, as PatchEnvironment's deploy mode). A
+// group with no linked service rolls nothing, so env_group_values alone still
+// writes it, as a NO_DEPLOY link needs no deploys.run.
+func (s *Service) requireSingleItemRollGrant(ctx context.Context, g store.EnvGroup) error {
+	if len(g.ServiceLinks) == 0 {
+		return nil
+	}
+	return s.RequireKeyGrant(ctx, core.KeyDeploysRun)
+}
+
 // SetEnvGroupVars replaces the group's whole env set, re-materializes the group's
 // env Secret, and rolls every linked service when the set changed. Manage scope.
 func (s *Service) SetEnvGroupVars(ctx context.Context, gid string, vars []EnvVarView) ([]EnvVarView, error) {
-	// A replace-all always rolls the linked services (SaveModeDeploy below),
-	// so a scoped key without deploys.run is refused before any lookup or
-	// write, as PatchEnvironment is (w34-routine/078).
-	if err := s.RequireKeyGrant(ctx, core.KeyDeploysRun); err != nil {
-		return nil, err
-	}
 	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+		return nil, err
+	}
+	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
 		return nil, err
 	}
 	desired := make(map[string]EnvVarView, len(vars))
@@ -1325,17 +1335,14 @@ func (s *Service) SetEnvGroupVarInput(ctx context.Context, gid string, input Env
 }
 
 func (s *Service) setEnvGroupVar(ctx context.Context, verb, gid string, input EnvVarView) (EnvVarView, error) {
-	// A single-var write rolls the linked services when it changes the group
-	// (SaveModeDeploy below), so a scoped key without deploys.run is refused
-	// before any lookup or write, as PatchEnvironment is (w34-routine/078).
-	if err := s.RequireKeyGrant(ctx, core.KeyDeploysRun); err != nil {
-		return EnvVarView{}, err
-	}
 	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return EnvVarView{}, err
 	}
 	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+		return EnvVarView{}, err
+	}
+	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
 		return EnvVarView{}, err
 	}
 	key := strings.TrimSpace(input.Key)
@@ -1358,17 +1365,14 @@ func (s *Service) setEnvGroupVar(ctx context.Context, verb, gid string, input En
 // DeleteEnvGroupVar removes one variable and rolls every linked service. Manage
 // scope.
 func (s *Service) DeleteEnvGroupVar(ctx context.Context, gid, key string) error {
-	// A delete rolls the linked services (SaveModeDeploy below), so a scoped
-	// key without deploys.run is refused before any lookup or write, as
-	// PatchEnvironment is (w34-routine/078).
-	if err := s.RequireKeyGrant(ctx, core.KeyDeploysRun); err != nil {
-		return err
-	}
 	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return err
 	}
 	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+		return err
+	}
+	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
 		return err
 	}
 	if !slices.Contains(g.EnvKeys, key) {
@@ -1392,17 +1396,14 @@ func (s *Service) DeleteEnvGroupVar(ctx context.Context, gid, key string) error 
 // the group's files Secret, and rolls every linked service when the file
 // changed. Manage scope.
 func (s *Service) SetEnvGroupFile(ctx context.Context, gid, name, content string) (SecretFileView, error) {
-	// A file write rolls the linked services when it changes the group
-	// (SaveModeDeploy below), so a scoped key without deploys.run is refused
-	// before any lookup or write, as PatchEnvironment is (w34-routine/078).
-	if err := s.RequireKeyGrant(ctx, core.KeyDeploysRun); err != nil {
-		return SecretFileView{}, err
-	}
 	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return SecretFileView{}, err
 	}
 	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+		return SecretFileView{}, err
+	}
+	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
 		return SecretFileView{}, err
 	}
 	name = strings.TrimSpace(name)
@@ -1424,17 +1425,14 @@ func (s *Service) SetEnvGroupFile(ctx context.Context, gid, name, content string
 // DeleteEnvGroupFile removes one group secret file (re-materializing the reduced
 // set) and rolls linked services. Manage scope.
 func (s *Service) DeleteEnvGroupFile(ctx context.Context, gid, name string) error {
-	// A delete rolls the linked services (SaveModeDeploy below), so a scoped
-	// key without deploys.run is refused before any lookup or write, as
-	// PatchEnvironment is (w34-routine/078).
-	if err := s.RequireKeyGrant(ctx, core.KeyDeploysRun); err != nil {
-		return err
-	}
 	g, err := s.authorizeGroup(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, gid)
 	if err != nil {
 		return err
 	}
 	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+		return err
+	}
+	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
 		return err
 	}
 	if !slices.Contains(g.FileNames, name) {
