@@ -1,4 +1,4 @@
-# w35 · m918 — `GET /v1/environments` supports `updatedBefore`/`updatedAfter` via `updated_at`
+# w35 · m920 — `GET /v1/environments` supports `updatedBefore`/`updatedAfter` via `updated_at`
 
 **Worker:** worker35 **Goal:** API clients, sync jobs, and SDKs can poll environments by update time like every other list endpoint. **Status:** todo
 
