@@ -3,7 +3,8 @@
 # stubbed: a healthy issuer passes, and each failure the script exists to catch
 # (a token another workspace's issuer accepts, a claim off Render's template,
 # discovery drifting from Render's, a malformed id answering, an edge refusing
-# Python's urllib or Perl's LWP) fails it.
+# Python's urllib or Perl's LWP, the API's wrappers answering OPTIONS and adding
+# their headers) fails it.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -41,17 +42,31 @@ jq -cn --arg iss "$OIDC_ISSUER_BASE/tea-d98210cbbpdc73dcrkvg" --arg sub "$sub" \
 EOF
 cat >"$tmp/bin/curl" <<'EOF'
 #!/usr/bin/env bash
-out="" url="" agent=curl/8.5.0
+out="" url="" agent=curl/8.5.0 method=GET
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift 2 ;;
     -A) agent=$2; shift 2 ;;
+    -X) method=$2; shift 2 ;;
     -sS | -D) shift ;;
     -) shift ;;
     *) url=$1; shift ;;
   esac
 done
-json() { printf 'HTTP/2 200\r\ncontent-type: application/json\r\ncache-control: public, max-age=300\r\n\r\n'; printf '%s' "$1" >"$out"; }
+# Every answer carries the edge's own headers, which the comparison leaves out.
+edge='date: Thu, 10 Dec 2026 16:00:00 GMT\r\nserver: cloudflare\r\ncf-ray: 0-SJC\r\n'
+api=""
+case "$TEST_MODE:$url" in
+  *:"$RENDER_OIDC_BASE"*) edge="${edge}x-render-origin-server: Render\r\n" ;;
+  # The API's wrappers around the issuer host (w8-routine/436).
+  wrapped:*) api='content-security-policy: default-src none\r\nvary: Origin\r\n' ;;
+esac
+reply() { # reply <status> <headers> <body>
+  printf "HTTP/2 %s\r\n${api}${2}${edge}\r\n" "$1"
+  printf '%s' "$3" >"$out"
+}
+json() { reply 200 'content-type: application/json\r\ncache-control: public, max-age=300\r\nvary: Accept-Encoding\r\n' "$1"; }
+not_found() { reply 404 'content-type: text/plain; charset=utf-8\r\nvary: Accept-Encoding\r\nx-content-type-options: nosniff\r\n' $'404 page not found\n'; }
 discovery() {
   local iss=$1
   printf '{"issuer":"%s","jwks_uri":"%s/.well-known/jwks.json","response_types_supported":["id_token"],"subject_types_supported":["public"],"id_token_signing_alg_values_supported":["ES256"]}\n' "$iss" "$iss"
@@ -64,7 +79,21 @@ case "$TEST_MODE:$url:$agent" in
     printf 'error code: 1010' >"$out"
     exit 0 ;;
 esac
+path=${url#"$RENDER_OIDC_BASE"}
+path=${path#"$OIDC_ISSUER_BASE"}
+if [ "$method" != GET ]; then
+  if [ "$method" = OPTIONS ] && [ -n "$api" ]; then
+    reply 204 'vary: Access-Control-Request-Method\r\n' ""
+    exit 0
+  fi
+  case "$path" in
+    /tea-*/.well-known/openid-configuration | /tea-*/.well-known/jwks.json | /healthz) reply 405 'allow: GET\r\ncontent-length: 0\r\n' "" ;;
+    *) not_found ;;
+  esac
+  exit 0
+fi
 case "$url" in
+  */healthz) reply 200 'content-length: 0\r\n' "" ;;
   "$RENDER_OIDC_BASE/tea-c0000000000000000000/.well-known/openid-configuration") json "$(discovery "$RENDER_OIDC_BASE/tea-c0000000000000000000")" ;;
   "$RENDER_OIDC_BASE/tea-c0000000000000000000/.well-known/jwks.json") json "$jwks" ;;
   "$OIDC_ISSUER_BASE/tea-d98210cbbpdc73dcrkvg/.well-known/openid-configuration")
@@ -76,9 +105,8 @@ case "$url" in
   "$OIDC_ISSUER_BASE/tea-d98210cbbpdc73dcrkvg/.well-known/jwks.json") json "$jwks" ;;
   "$OIDC_ISSUER_BASE/tea-abc/.well-known/openid-configuration")
     if [ "$TEST_MODE" = malformed ]; then json "$(discovery "$OIDC_ISSUER_BASE/tea-abc")"; exit 0; fi
-    printf 'HTTP/2 404\r\ncontent-type: text/plain; charset=utf-8\r\n\r\n'; printf '404 page not found\n' >"$out" ;;
-  *)
-    printf 'HTTP/2 404\r\ncontent-type: text/plain; charset=utf-8\r\n\r\n'; printf '404 page not found\n' >"$out" ;;
+    not_found ;;
+  *) not_found ;;
 esac
 EOF
 chmod +x "$tmp/bin/"*
@@ -110,6 +138,12 @@ for agent in Python-urllib/3.12 libwww-perl/6.77; do
   }
 done
 
+grep -qF "PASS: OPTIONS /TEA/.well-known/jwks.json answers as Render's (405 [allow,content-length] allow=GET vary=)" "$tmp/out" || {
+  cat "$tmp/out" >&2
+  echo "FAIL: a healthy issuer's OPTIONS was not compared with Render's, edge headers left out" >&2
+  exit 1
+}
+
 expect_failure() { # expect_failure <mode> <message fragment>
   if run "$1"; then
     cat "$tmp/out" >&2
@@ -132,6 +166,15 @@ grep -qF "User-Agent libwww-perl/6.77: discovery|jwks 403" "$tmp/out" || {
   echo "FAIL: mode bic did not name libwww-perl's refusal" >&2
   exit 1
 }
+expect_failure wrapped "FAIL: OPTIONS /TEA/.well-known/jwks.json answers 204"
+for fragment in "GET /TEA/.well-known/jwks.json answers 200 [cache-control,content-security-policy,content-type,vary] allow= vary=origin,accept-encoding, Render's 200 [cache-control,content-type,vary] allow= vary=accept-encoding" \
+  "FAIL: OPTIONS / answers 204" "FAIL: POST /TEA/.well-known/openid-configuration answers 405 [allow,content-length,content-security-policy,vary]"; do
+  grep -qF "$fragment" "$tmp/out" || {
+    cat "$tmp/out" >&2
+    echo "FAIL: mode wrapped did not name: $fragment" >&2
+    exit 1
+  }
+done
 
 if bash "$script" tea-abc "$srv" >/dev/null 2>&1; then
   echo "FAIL: a malformed workspace argument was accepted" >&2

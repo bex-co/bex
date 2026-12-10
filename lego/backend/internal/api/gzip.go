@@ -42,6 +42,18 @@ var gzipWriterPool = sync.Pool{
 // `200`/`202`/`204`/`304`/`HEAD` responses never carry `Content-Encoding: gzip`
 // or an empty 23-byte gzip frame (w34-routine/421, w22/033).
 func withGzip(next http.Handler) http.Handler {
+	return gzipHandler(next, false)
+}
+
+// withGzipVaryOnCompress is withGzip naming Accept-Encoding in Vary only on a
+// response it compresses, as Render's Managed OIDC issuer does: its bodiless
+// 405 and health check carry no Vary, its documents and 404 do (probed
+// 2026-12-10, w8-routine/436).
+func withGzipVaryOnCompress(next http.Handler) http.Handler {
+	return gzipHandler(next, true)
+}
+
+func gzipHandler(next http.Handler, varyOnCompress bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead || !clientAcceptsGzip(r) {
 			next.ServeHTTP(w, r)
@@ -49,8 +61,10 @@ func withGzip(next http.Handler) http.Handler {
 		}
 		// Advertise that the representation varies by Accept-Encoding so shared
 		// caches don't hand a gzip body to an identity-only client.
-		w.Header().Add("Vary", "Accept-Encoding")
-		gw := &gzipResponseWriter{ResponseWriter: w}
+		if !varyOnCompress {
+			w.Header().Add("Vary", "Accept-Encoding")
+		}
+		gw := &gzipResponseWriter{ResponseWriter: w, varyOnCompress: varyOnCompress}
 		defer gw.close()
 		next.ServeHTTP(gw, r)
 	})
@@ -75,11 +89,12 @@ func statusForbidsBody(code int) bool {
 
 type gzipResponseWriter struct {
 	http.ResponseWriter
-	gz          *gzip.Writer
-	status      int
-	decided     bool
-	compress    bool
-	wroteHeader bool
+	gz             *gzip.Writer
+	status         int
+	decided        bool
+	compress       bool
+	wroteHeader    bool
+	varyOnCompress bool
 }
 
 // decide runs once, at the first non-empty Write, and chooses whether to
@@ -101,6 +116,9 @@ func (g *gzipResponseWriter) decide() {
 	// wrong on the wire.
 	h.Del("Content-Length")
 	h.Set("Content-Encoding", "gzip")
+	if g.varyOnCompress {
+		h.Add("Vary", "Accept-Encoding")
+	}
 	gz := gzipWriterPool.Get().(*gzip.Writer)
 	gz.Reset(g.ResponseWriter)
 	g.gz = gz

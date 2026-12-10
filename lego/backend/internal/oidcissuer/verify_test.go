@@ -238,17 +238,22 @@ func TestDocumentsAnswerAsRendersDo(t *testing.T) {
 		"/", "/" + wsA, "/" + wsA + "/", "/" + wsA + "/.well-known/openid-configuration/",
 		"/tea-abc/.well-known/openid-configuration", "/tea-d0000000000000000001/.well-known/jwks.json",
 		"/TEA-c0000000000000000000/.well-known/jwks.json", "/" + srvA + "/.well-known/jwks.json",
-		"/" + wsA + "/.well-known/oauth-authorization-server", "/healthz",
+		"/" + wsA + "/.well-known/oauth-authorization-server", "/healthz/", "/HEALTHZ",
 	} {
 		if a := get(t, h, http.MethodGet, path); a.status != http.StatusNotFound || a.body != "404 page not found\n" ||
 			a.header.Get("Content-Type") != "text/plain; charset=utf-8" || a.header.Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("GET %s = %d %q %v, want Go's 404", path, a.status, a.body, a.header)
 		}
 	}
-	// A document's path with another method is a 405 even for a malformed id,
-	// and a path of no document's shape stays a 404, as on Render.
-	for _, method := range []string{http.MethodPost, http.MethodHead, http.MethodPut} {
-		for _, path := range []string{"/" + wsA + "/.well-known/jwks.json", "/tea-abc/.well-known/openid-configuration"} {
+	// Render's issuer host answers its health check with an empty 200 and no
+	// Content-Type (probed 2026-12-10, w8-routine/436).
+	if a := get(t, h, http.MethodGet, "/healthz"); a.status != http.StatusOK || a.body != "" || len(a.header) != 0 {
+		t.Errorf("GET /healthz = %d %q %v, want an empty 200 with no header", a.status, a.body, a.header)
+	}
+	// A document's path or /healthz with another method is a 405 even for a
+	// malformed id, and a path of no document's shape stays a 404, as on Render.
+	for _, method := range []string{http.MethodPost, http.MethodHead, http.MethodPut, http.MethodOptions} {
+		for _, path := range []string{"/" + wsA + "/.well-known/jwks.json", "/tea-abc/.well-known/openid-configuration", "/healthz"} {
 			if a := get(t, h, method, path); a.status != http.StatusMethodNotAllowed || a.body != "" || a.header.Get("Allow") != "GET" {
 				t.Errorf("%s %s = %d %q %v, want 405 Allow: GET with no body", method, path, a.status, a.body, a.header)
 			}

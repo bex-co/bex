@@ -107,6 +107,21 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 	return rl.middlewareWith(rl.Operations, next)
 }
 
+// QuietMiddleware is Middleware for an unauthenticated host whose Render
+// counterpart names no budget, the Managed OIDC issuer (w8-routine/436): it
+// spends the caller's bucket and refuses with the same 429, but an admitted
+// request's answer carries no RateLimit headers.
+func (rl *RateLimiter) QuietMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		states, wait, _ := core.TakeRateLimitBuckets(r.Context(), rl.clock(), 1, rl.generalBuckets(r, "")...)
+		if wait > 0 {
+			writeTooManyRequests(w, r, core.SetRateLimitRefusal(w.Header(), wait, states...))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // middlewareWith is Middleware with ops in place of rl.Operations: the REST
 // mount adds Render's per-endpoint rows to the sandbox classes (w8/410).
 func (rl *RateLimiter) middlewareWith(ops OperationLimits, next http.Handler) http.Handler {

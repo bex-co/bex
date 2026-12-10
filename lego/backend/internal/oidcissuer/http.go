@@ -42,19 +42,24 @@ type discovery struct {
 }
 
 // ServeHTTP answers the issuer host: every workspace's discovery document and
-// JWKS, and Go's 404 for anything else, Render's answers byte for byte. Any
-// well-formed workspace id answers; nothing checks that it exists.
+// JWKS, an empty 200 at /healthz (probed 2026-12-10, w8-routine/436), and
+// Go's 404 for anything else, Render's answers byte for byte. Any well-formed
+// workspace id answers; nothing checks that it exists.
 func (i *Issuer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Render's order: a path of a document's shape with another method is a
 	// 405 whatever the id; only a GET has its id checked.
+	health := r.URL.Path == "/healthz"
 	workspace, document, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
-	if workspace == "" || (document != discoveryDocument && document != jwksDocument) {
+	if !health && (workspace == "" || (document != discoveryDocument && document != jwksDocument)) {
 		http.NotFound(w, r)
 		return
 	}
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
 		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if health {
 		return
 	}
 	if !id.Is(id.Workspace, workspace) {

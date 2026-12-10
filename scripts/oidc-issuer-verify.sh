@@ -15,7 +15,9 @@
 # 4. Compares the discovery document, the JWKS members and both documents'
 #    headers with Render's live ones, also as Python's urllib (PyJWT's
 #    PyJWKClient) and Perl's LWP, whose User-Agents an edge's browser check
-#    can refuse (w8-routine/435).
+#    can refuse (w8-routine/435). Then compares the status, header names and
+#    Allow and Vary of GET, OPTIONS and POST answers, the edge's own headers
+#    left out (w8-routine/436).
 # 5. Requires Go's 404 for malformed workspace ids and the host root.
 #
 # Exits 0 only when every check passes. Environment:
@@ -78,6 +80,21 @@ fetch() {
     END { print s " " t " " c }' <<<"$headers"
 }
 
+# answer <method> <url> prints "<status> [<header names>] allow=<…> vary=<…>",
+# leaving out the headers the edge adds to every answer (Cloudflare's, and
+# Render's X-Render-Origin-Server).
+answer() {
+  local headers names
+  headers=$(curl -sS -X "$1" -D - -o /dev/null "$2" | tr -d '\r') || {
+    echo "000"
+    return
+  }
+  names=$(awk -F: 'NF > 1 { n = tolower($1); if (n !~ /^(date|server|alt-svc|nel|report-to|rndr-id|x-render-origin-server|cf-.*)$/) print n }' <<<"$headers" | sort -u | paste -sd, -)
+  echo "$(awk 'toupper($1) ~ /^HTTP\// { s = $2 } END { print s }' <<<"$headers") [$names]" \
+    "allow=$(awk -F': *' 'tolower($1) == "allow" { print $2 }' <<<"$headers" | paste -sd, -)" \
+    "vary=$(awk -F': *' 'tolower($1) == "vary" { print tolower($2) }' <<<"$headers" | paste -sd, -)"
+}
+
 # documents <issuer> <user agent> <body file> prints the discovery and JWKS
 # fetch lines joined by "|"; the body file keeps the JWKS answer.
 documents() {
@@ -137,6 +154,20 @@ for agent in Python-urllib/3.12 libwww-perl/6.77; do
     pass "User-Agent $agent gets Render's answers (discovery|jwks: $bex_ua)"
   else
     fail "User-Agent $agent: discovery|jwks $bex_ua vs Render's $ren_ua: $(head -c 200 "$tmp/ua.json")"
+  fi
+done
+# Render's issuer answers OPTIONS with its own 405 or 404, and sends no CORS,
+# security-header or RateLimit header (w8-routine/436). TEA is the workspace.
+for probe in "GET /TEA/.well-known/openid-configuration" "GET /TEA/.well-known/jwks.json" \
+  "OPTIONS /TEA/.well-known/jwks.json" "OPTIONS /tea-abc/.well-known/jwks.json" "OPTIONS /" \
+  "POST /TEA/.well-known/openid-configuration" "GET /healthz"; do
+  method=${probe%% *} path=${probe#* }
+  bex_answer=$(answer "$method" "$base${path/TEA/$workspace}")
+  ren_answer=$(answer "$method" "$render${path/TEA/$render_workspace}")
+  if [ "$bex_answer" = "$ren_answer" ]; then
+    pass "$probe answers as Render's ($bex_answer)"
+  else
+    fail "$probe answers $bex_answer, Render's $ren_answer"
   fi
 done
 shape='{keys: keys_unsorted, response_types_supported, subject_types_supported, id_token_signing_alg_values_supported}'
