@@ -484,6 +484,42 @@ const esLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorers (w4/m884, Render's words): last line of the body under logs.retentionEmptyTitle",
   },
+  "logs.rangeEmptyTitle": {
+    message: "No hay logs para mostrar",
+    description:
+      "Log explorers (w4/819, Render's words): title of the empty state on Live tail or a custom range with no lines and no search",
+  },
+  "logs.rangeEmptyLive": {
+    message:
+      "Las nuevas entradas de log que coincidan con tu búsqueda aparecerán aquí.",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on Live tail, and on a custom range that has not ended",
+  },
+  "logs.rangeEmptyEnded": {
+    message: "No se encontraron logs en el intervalo de tiempo seleccionado.",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on a custom range that has ended",
+  },
+  "logs.rangeEmptyExpired": {
+    message: "El intervalo de tiempo está fuera de tu {link}",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on a custom range that ended before the workspace plan's log window; link is a link to the logging docs whose text is logs.rangeEmptyExpiredLink",
+  },
+  "logs.rangeEmptyExpiredLink": {
+    message: "periodo de retención de logs.",
+    description:
+      "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpired, opening the logging docs; Render's link text ends with the sentence's full stop",
+  },
+  "logs.rangeEmptyExpiredUpgrade": {
+    message: "Considera {link}.",
+    description:
+      "Log explorers (w4/819, Render's words): sentence after logs.rangeEmptyExpired on a plan with a longer-keeping plan above it; link is a link to the plan page whose text is logs.rangeEmptyExpiredUpgradeLink",
+  },
+  "logs.rangeEmptyExpiredUpgradeLink": {
+    message: "mejorar tu workspace",
+    description:
+      "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpiredUpgrade, opening the plan page",
+  },
   "logs.openInMetrics": {
     message: "Abrir en métricas",
     description:

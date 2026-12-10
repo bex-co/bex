@@ -79,10 +79,14 @@ vi.mock("../../hooks/use-log-label-values", () => ({
   },
 }));
 const retentionSpy = vi.fn();
+// The plan's log window: unbounded, unless a test sets one (w4/819).
+const retention: {
+  bound: { maxSpanSeconds: number; upgradePlan?: string } | undefined;
+} = { bound: undefined };
 vi.mock("../../hooks/use-log-retention", () => ({
   useLogRetentionBound: (resource: string) => {
     retentionSpy(resource);
-    return undefined;
+    return retention.bound;
   },
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -179,6 +183,7 @@ beforeEach(() => {
   useHistorySpy.mockReset();
   useLiveLogsSpy.mockReset();
   retentionSpy.mockReset();
+  retention.bound = undefined;
 });
 
 describe("ProjectLogViewer", () => {
@@ -761,5 +766,57 @@ describe("ProjectLogViewer newest log (w4/m884)", () => {
     await user.click(screen.getByRole("option", { name: /Custom/ }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Open in metrics" })).toBeNull();
+  });
+});
+
+// w4/819: a project's views read Render's words for an empty Live tail or
+// custom range (`Logs-*.js` `Ft`, read 2026-12-10), as its project views pass
+// no copy of their own.
+describe("ProjectLogViewer Live tail and custom range empty states (w4/819)", () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const DAY_MS = 24 * HOUR_MS;
+  const customEnding = (endMs: number): LogRange => ({
+    id: "custom",
+    startTime: new Date(endMs - HOUR_MS).toISOString(),
+    endTime: new Date(endMs).toISOString(),
+    resolutionSeconds: 30,
+  });
+
+  it("reads Render's Live tail words on Live tail", () => {
+    historyState.resources = resources;
+    viewer(LOG_TYPE_APP, LIVE_TAIL);
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "New log entries that match your search parameters will appear here.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No logs in this range")).toBeNull();
+  });
+
+  it("reads Render's ended words on a custom range that has ended", () => {
+    historyState.resources = resources;
+    viewer(LOG_TYPE_REQUEST, customEnding(Date.now() - HOUR_MS));
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
+    expect(
+      screen.getByText("No logs were found in the selected time range."),
+    ).toBeInTheDocument();
+  });
+
+  it("says a custom range before the plan's window is outside the retention period, with no upgrade on the longest", () => {
+    historyState.resources = resources;
+    retention.bound = { maxSpanSeconds: 30 * 24 * 60 * 60 };
+    viewer(LOG_TYPE_APP, customEnding(Date.now() - 31 * DAY_MS));
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "log retention period." }).parentElement,
+    ).toHaveTextContent(
+      /^The time range is outside your log retention period\.$/,
+    );
+    expect(
+      screen.queryByRole("link", { name: "upgrading your workspace" }),
+    ).toBeNull();
+    // The plan is any of the view's resources', as the picker reads it.
+    expect(retentionSpy).toHaveBeenLastCalledWith("srv-web");
   });
 });

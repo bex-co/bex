@@ -11,6 +11,13 @@ import { LogRetentionDocument } from "@/graphql/definitions";
 
 const DAY_SECONDS = 24 * 60 * 60;
 
+/** A log explorer's range bound, with the plan above the workspace's that
+ *  keeps logs longer, none on the longest window: an empty custom range
+ *  before the window suggests it (w4/819). */
+export interface LogRangeBound extends RangeBound {
+  upgradePlan?: string;
+}
+
 /**
  * The range bound a resource's log viewer applies (w9/m389): how far back its
  * workspace plan keeps logs, read from bex-api's `logRetention` — the same
@@ -25,7 +32,9 @@ const DAY_SECONDS = 24 * 60 * 60;
  * `resource` asks nothing: a project view before its first page names one
  * (every resource of a project shares its workspace's plan, w3/m505).
  */
-export function useLogRetentionBound(resource: string): RangeBound | undefined {
+export function useLogRetentionBound(
+  resource: string,
+): LogRangeBound | undefined {
   const { t } = useTranslations();
   const retention = useLogRetention(resource);
   return useMemo(() => {
@@ -51,6 +60,7 @@ export function useLogRetentionBound(resource: string): RangeBound | undefined {
         ? Date.parse(retention.visibleFrom)
         : undefined,
       hint,
+      upgradePlan: retention.upgradePlan ?? undefined,
     };
   }, [retention, t]);
 }

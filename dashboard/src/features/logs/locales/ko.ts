@@ -433,6 +433,41 @@ const koLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorers (w4/m884, Render's words): last line of the body under logs.retentionEmptyTitle",
   },
+  "logs.rangeEmptyTitle": {
+    message: "표시할 로그가 없습니다",
+    description:
+      "Log explorers (w4/819, Render's words): title of the empty state on Live tail or a custom range with no lines and no search",
+  },
+  "logs.rangeEmptyLive": {
+    message: "검색 조건에 맞는 새 로그 항목이 여기에 표시됩니다.",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on Live tail, and on a custom range that has not ended",
+  },
+  "logs.rangeEmptyEnded": {
+    message: "선택한 시간 범위에서 로그를 찾지 못했습니다.",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on a custom range that has ended",
+  },
+  "logs.rangeEmptyExpired": {
+    message: "이 시간 범위는 {link}을 벗어났습니다.",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on a custom range that ended before the workspace plan's log window; link is a link to the logging docs whose text is logs.rangeEmptyExpiredLink",
+  },
+  "logs.rangeEmptyExpiredLink": {
+    message: "로그 보존 기간",
+    description:
+      "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpired, opening the logging docs; Render's link text ends with the sentence's full stop",
+  },
+  "logs.rangeEmptyExpiredUpgrade": {
+    message: "{link}를 고려해 보세요.",
+    description:
+      "Log explorers (w4/819, Render's words): sentence after logs.rangeEmptyExpired on a plan with a longer-keeping plan above it; link is a link to the plan page whose text is logs.rangeEmptyExpiredUpgradeLink",
+  },
+  "logs.rangeEmptyExpiredUpgradeLink": {
+    message: "워크스페이스 업그레이드",
+    description:
+      "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpiredUpgrade, opening the plan page",
+  },
   "logs.openInMetrics": {
     message: "메트릭에서 열기",
     description:

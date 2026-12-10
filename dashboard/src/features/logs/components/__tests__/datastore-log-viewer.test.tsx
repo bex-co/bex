@@ -41,7 +41,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
-import { LIVE_TAIL } from "../../lib/log-range";
+import { LIVE_TAIL, type LogRange } from "../../lib/log-range";
 import {
   LOGS_REASON,
   billingCapabilities,
@@ -81,7 +81,9 @@ vi.mock("../../hooks/use-log-history", () => ({
 }));
 // The plan's log window (w9/m389) is its own query; the reader tests keep the
 // picker unbounded, and the bound test sets one.
-const retention: { bound: RangeBound | undefined } = { bound: undefined };
+const retention: {
+  bound: (RangeBound & { upgradePlan?: string }) | undefined;
+} = { bound: undefined };
 vi.mock("../../hooks/use-log-retention", () => ({
   useLogRetentionBound: () => retention.bound,
 }));
@@ -913,4 +915,131 @@ describe("DatastoreLogViewer newest log and Open in metrics (w4/m884)", () => {
       );
     },
   );
+});
+
+// w4/819: a Postgres's and a Key Value's Logs read Render's words for an
+// empty Live tail or custom range (`Logs-*.js` `Ft`, read 2026-12-10), as
+// its datastore explorers pass no copy of their own.
+describe("DatastoreLogViewer Live tail and custom range empty states (w4/819)", () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const DAY_MS = 24 * HOUR_MS;
+  const customEnding = (endMs: number): LogRange => ({
+    id: "custom",
+    startTime: new Date(endMs - HOUR_MS).toISOString(),
+    endTime: new Date(endMs).toISOString(),
+    resolutionSeconds: 30,
+  });
+  const stream = (url: string) => new FakeEventSource(url);
+  afterEach(() => {
+    retention.bound = undefined;
+  });
+  const KINDS = [
+    ["databases", "dpg-example", "No database logs yet"],
+    ["keyvalue", "red-example", "No log lines"],
+  ] as const;
+
+  it.each(KINDS)(
+    "reads Render's Live tail and ended words on a %s tab",
+    (kind, resource, ownTitle) => {
+      render(
+        <DatastoreLogViewer
+          createEventSource={stream}
+          kind={kind}
+          resource={resource}
+          range={LIVE_TAIL}
+        />,
+      );
+      expect(screen.getByText("No logs to show")).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "New log entries that match your search parameters will appear here.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(ownTitle)).toBeNull();
+      cleanup();
+
+      render(
+        <DatastoreLogViewer
+          createEventSource={stream}
+          kind={kind}
+          resource={resource}
+          range={customEnding(Date.now() - HOUR_MS)}
+        />,
+      );
+      expect(screen.getByText("No logs to show")).toBeInTheDocument();
+      expect(
+        screen.getByText("No logs were found in the selected time range."),
+      ).toBeInTheDocument();
+      cleanup();
+
+      render(
+        <DatastoreLogViewer
+          createEventSource={stream}
+          kind={kind}
+          resource={resource}
+          range={customEnding(Date.now() + HOUR_MS)}
+        />,
+      );
+      expect(
+        screen.getByText(
+          "New log entries that match your search parameters will appear here.",
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it.each(KINDS)(
+    "says a %s custom range before the plan's window is outside the retention period",
+    (kind, resource) => {
+      retention.bound = {
+        maxSpanSeconds: 14 * 24 * 60 * 60,
+        upgradePlan: "scale",
+      };
+      render(
+        <DatastoreLogViewer
+          createEventSource={stream}
+          kind={kind}
+          resource={resource}
+          range={customEnding(Date.now() - 15 * DAY_MS)}
+        />,
+      );
+      expect(screen.getByText("No logs to show")).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "log retention period." })
+          .parentElement,
+      ).toHaveTextContent(
+        "The time range is outside your log retention period. Consider upgrading your workspace.",
+      );
+      expect(
+        screen.getByRole("link", { name: "upgrading your workspace" }),
+      ).toHaveAttribute("href", "/billing/update-plan");
+    },
+  );
+
+  it("keeps a search's No matching logs, and a host's own copy", () => {
+    render(
+      <DatastoreLogViewer
+        createEventSource={stream}
+        kind="databases"
+        resource="dpg-example"
+        range={LIVE_TAIL}
+        filters={{ text: "checkpoint", instance: "", level: "" }}
+      />,
+    );
+    expect(screen.getByText("No matching logs")).toBeInTheDocument();
+    expect(screen.queryByText("No logs to show")).toBeNull();
+    cleanup();
+
+    render(
+      <DatastoreLogViewer
+        createEventSource={stream}
+        kind="databases"
+        resource="dpg-example"
+        range={customEnding(Date.now() - HOUR_MS)}
+        emptyBody="No upgrade logs yet."
+      />,
+    );
+    expect(screen.getByText("No upgrade logs yet.")).toBeInTheDocument();
+    expect(screen.queryByText("No logs to show")).toBeNull();
+  });
 });

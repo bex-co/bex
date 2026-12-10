@@ -508,6 +508,41 @@ const ruLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorers (w4/m884, Render's words): last line of the body under logs.retentionEmptyTitle",
   },
+  "logs.rangeEmptyTitle": {
+    message: "Нет логов для показа",
+    description:
+      "Log explorers (w4/819, Render's words): title of the empty state on Live tail or a custom range with no lines and no search",
+  },
+  "logs.rangeEmptyLive": {
+    message: "Здесь появятся новые записи логов, подходящие под ваш поиск.",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on Live tail, and on a custom range that has not ended",
+  },
+  "logs.rangeEmptyEnded": {
+    message: "В выбранном периоде логи не найдены.",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on a custom range that has ended",
+  },
+  "logs.rangeEmptyExpired": {
+    message: "Этот период выходит за пределы {link}",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on a custom range that ended before the workspace plan's log window; link is a link to the logging docs whose text is logs.rangeEmptyExpiredLink",
+  },
+  "logs.rangeEmptyExpiredLink": {
+    message: "срока хранения логов.",
+    description:
+      "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpired, opening the logging docs; Render's link text ends with the sentence's full stop",
+  },
+  "logs.rangeEmptyExpiredUpgrade": {
+    message: "Рассмотрите {link}.",
+    description:
+      "Log explorers (w4/819, Render's words): sentence after logs.rangeEmptyExpired on a plan with a longer-keeping plan above it; link is a link to the plan page whose text is logs.rangeEmptyExpiredUpgradeLink",
+  },
+  "logs.rangeEmptyExpiredUpgradeLink": {
+    message: "повышение тарифа рабочего пространства",
+    description:
+      "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpiredUpgrade, opening the plan page",
+  },
   "logs.openInMetrics": {
     message: "Открыть в метриках",
     description:

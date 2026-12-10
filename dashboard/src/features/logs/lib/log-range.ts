@@ -6,6 +6,7 @@ import {
   parseRangeSearch,
   rangeToSearch,
   type CustomRange,
+  type RangeBound,
   type RangePreset,
   type RangePresetID,
   type RangeSearch,
@@ -85,6 +86,26 @@ export const LIVE_TAIL_HISTORY = parseRangePreset("4h")!;
 /** The window an explorer's history reads for its range. */
 export function historyRange(range: LogRange): RangeSelection {
   return isLiveTail(range) ? LIVE_TAIL_HISTORY : range;
+}
+
+/**
+ * What Render's explorer says when Live tail or a custom range shows no line
+ * and nothing is searched (its dashboard bundle's `Logs-*.js` `Ft`, read
+ * 2026-12-10; w4/819). `expired`: a custom range that ended before the plan's
+ * window, its `maxSpanSeconds` back from now (Render's `Dt`, the plan's days
+ * alone). `ended`: one that ended before now (Render's `Et`). `live`: Live
+ * tail, and a custom range still running. A preset has its own state
+ * (w4/m884), so it has none here.
+ */
+export function emptyRangeWords(
+  range: LogRange,
+  bound: RangeBound | undefined,
+  nowMs: number,
+): "live" | "ended" | "expired" | undefined {
+  if (isPresetRange(range)) return undefined;
+  const endMs = logRangeEndMs(range);
+  if (bound && endMs < nowMs - bound.maxSpanSeconds * 1000) return "expired";
+  return endMs < nowMs ? "ended" : "live";
 }
 
 /** The shared range keys, with Live tail as a `range` value. */

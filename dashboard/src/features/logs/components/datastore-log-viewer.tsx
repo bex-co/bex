@@ -468,13 +468,12 @@ function DatastoreLogs({
         reason="empty"
         filtered={searched}
         emptyTitle={copy.emptyTitle}
-        emptyBody={
-          isSandbox && live
-            ? t("sandboxGroupPages.logsEmptyBodyLive")
-            : copy.emptyBody
-        }
+        emptyBody={copy.emptyBody}
         pages={history}
         newest={{ answer: newest, onJump: setRange }}
+        // Live tail and a custom range read Render's words for their range
+        // (w4/819); a viewer embedded with its own copy keeps it.
+        window={emptyBody ? undefined : { range, bound: rangeBound }}
       />
     );
   } else {

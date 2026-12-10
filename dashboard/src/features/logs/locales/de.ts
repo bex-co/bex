@@ -459,6 +459,41 @@ const deLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorers (w4/m884, Render's words): last line of the body under logs.retentionEmptyTitle",
   },
+  "logs.rangeEmptyTitle": {
+    message: "Keine Logs vorhanden",
+    description:
+      "Log explorers (w4/819, Render's words): title of the empty state on Live tail or a custom range with no lines and no search",
+  },
+  "logs.rangeEmptyLive": {
+    message: "Neue Logeinträge, die zu deiner Suche passen, erscheinen hier.",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on Live tail, and on a custom range that has not ended",
+  },
+  "logs.rangeEmptyEnded": {
+    message: "Im ausgewählten Zeitraum wurden keine Logs gefunden.",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on a custom range that has ended",
+  },
+  "logs.rangeEmptyExpired": {
+    message: "Der Zeitraum liegt außerhalb deiner {link}",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on a custom range that ended before the workspace plan's log window; link is a link to the logging docs whose text is logs.rangeEmptyExpiredLink",
+  },
+  "logs.rangeEmptyExpiredLink": {
+    message: "Log-Aufbewahrungsdauer.",
+    description:
+      "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpired, opening the logging docs; Render's link text ends with the sentence's full stop",
+  },
+  "logs.rangeEmptyExpiredUpgrade": {
+    message: "Erwäge {link}.",
+    description:
+      "Log explorers (w4/819, Render's words): sentence after logs.rangeEmptyExpired on a plan with a longer-keeping plan above it; link is a link to the plan page whose text is logs.rangeEmptyExpiredUpgradeLink",
+  },
+  "logs.rangeEmptyExpiredUpgradeLink": {
+    message: "ein Upgrade deines Workspace",
+    description:
+      "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpiredUpgrade, opening the plan page",
+  },
   "logs.openInMetrics": {
     message: "In Metriken öffnen",
     description:

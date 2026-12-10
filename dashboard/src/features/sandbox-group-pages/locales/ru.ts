@@ -574,10 +574,6 @@ const ru: Record<string, TranslationEntry> = {
     description:
       "Sandbox Logs tab: empty-state body for a range that has ended, Render's",
   },
-  "sandboxGroupPages.logsEmptyBodyLive": {
-    message: "Здесь появятся новые записи логов, подходящие под ваш поиск.",
-    description: "Sandbox Logs tab: empty-state body on Live tail, Render's",
-  },
   "sandboxGroupPages.logsUnavailableTitle": {
     message: "Логи недоступны",
     description: "Sandbox Logs tab: title when the log store is not available",

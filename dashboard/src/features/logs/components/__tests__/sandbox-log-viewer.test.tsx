@@ -46,8 +46,12 @@ vi.mock("../../hooks/use-log-history", () => ({
     return state;
   },
 }));
+// The plan's log window: unbounded, unless a test sets one (w4/819).
+const retention: {
+  bound: { maxSpanSeconds: number; upgradePlan?: string } | undefined;
+} = { bound: undefined };
 vi.mock("../../hooks/use-log-retention", () => ({
-  useLogRetentionBound: () => undefined,
+  useLogRetentionBound: () => retention.bound,
 }));
 const labelValues = vi.fn((..._args: unknown[]) => [] as string[]);
 vi.mock("../../hooks/use-log-label-values", () => ({
@@ -81,6 +85,7 @@ beforeEach(() => {
   state.loading = false;
   state.error = undefined;
   useHistorySpy.mockReset();
+  retention.bound = undefined;
   labelValues.mockClear();
   vi.mocked(useCapabilities).mockReturnValue(contributorCapabilities());
 });
@@ -134,6 +139,48 @@ describe("SandboxLogViewer", () => {
         "New log entries that match your search parameters will appear here.",
       ),
     ).toBeVisible();
+  });
+
+  // w4/819: Render's sandbox explorer is its shared one, so a custom range
+  // reads by where it ends, as every explorer's does.
+  it("reads a custom range still running as Live tail, and one before the plan's window as outside the retention period", () => {
+    const HOUR_MS = 60 * 60 * 1000;
+    const { rerender } = render(
+      <SandboxLogViewer
+        group={GROUP}
+        sandbox={SANDBOX}
+        range={{
+          id: "custom",
+          startTime: new Date(Date.now() - HOUR_MS).toISOString(),
+          endTime: new Date(Date.now() + HOUR_MS).toISOString(),
+          resolutionSeconds: 30,
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "New log entries that match your search parameters will appear here.",
+      ),
+    ).toBeVisible();
+
+    retention.bound = { maxSpanSeconds: 7 * 24 * 60 * 60, upgradePlan: "pro" };
+    rerender(
+      <SandboxLogViewer
+        group={GROUP}
+        sandbox={SANDBOX}
+        range={{
+          id: "custom",
+          startTime: new Date(Date.now() - 9 * 24 * HOUR_MS).toISOString(),
+          endTime: new Date(Date.now() - 8 * 24 * HOUR_MS).toISOString(),
+          resolutionSeconds: 30,
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("link", { name: "log retention period." }).parentElement,
+    ).toHaveTextContent(
+      "The time range is outside your log retention period. Consider upgrading your workspace.",
+    );
   });
 
   it("names a failed read in Render's words, and a refused one", () => {

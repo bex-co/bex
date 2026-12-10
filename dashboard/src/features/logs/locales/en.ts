@@ -456,6 +456,42 @@ const enLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorers (w4/m884, Render's words): last line of the body under logs.retentionEmptyTitle",
   },
+  "logs.rangeEmptyTitle": {
+    message: "No logs to show",
+    description:
+      "Log explorers (w4/819, Render's words): title of the empty state on Live tail or a custom range with no lines and no search",
+  },
+  "logs.rangeEmptyLive": {
+    message:
+      "New log entries that match your search parameters will appear here.",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on Live tail, and on a custom range that has not ended",
+  },
+  "logs.rangeEmptyEnded": {
+    message: "No logs were found in the selected time range.",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on a custom range that has ended",
+  },
+  "logs.rangeEmptyExpired": {
+    message: "The time range is outside your {link}",
+    description:
+      "Log explorers (w4/819, Render's words): body under logs.rangeEmptyTitle on a custom range that ended before the workspace plan's log window; link is a link to the logging docs whose text is logs.rangeEmptyExpiredLink",
+  },
+  "logs.rangeEmptyExpiredLink": {
+    message: "log retention period.",
+    description:
+      "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpired, opening the logging docs; Render's link text ends with the sentence's full stop",
+  },
+  "logs.rangeEmptyExpiredUpgrade": {
+    message: "Consider {link}.",
+    description:
+      "Log explorers (w4/819, Render's words): sentence after logs.rangeEmptyExpired on a plan with a longer-keeping plan above it; link is a link to the plan page whose text is logs.rangeEmptyExpiredUpgradeLink",
+  },
+  "logs.rangeEmptyExpiredUpgradeLink": {
+    message: "upgrading your workspace",
+    description:
+      "Log explorers (w4/819, Render's words): the link text inside logs.rangeEmptyExpiredUpgrade, opening the plan page",
+  },
   "logs.openInMetrics": {
     message: "Open in metrics",
     description:

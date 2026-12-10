@@ -1404,22 +1404,16 @@ describe("LogViewer explorer controls (w3/m509)", () => {
 
 // Live tail is a range (w3/m537): what picks it, and where it cannot run.
 describe("LogViewer Live tail range (w3/m537)", () => {
-  it("picks Live tail from the empty state's Switch to Live Tail", () => {
+  it("tails on Live tail only", () => {
     render(<Viewer resource="web" />);
     expect(useLiveLogsSpy.mock.calls.at(-1)?.[0]).toMatchObject({
       enabled: false,
     });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Switch to Live Tail" }),
-    );
-    expect(rangePicker()).toHaveTextContent("Live tail");
+    cleanup();
+    render(<Viewer resource="web" initial={LIVE_TAIL} />);
     expect(useLiveLogsSpy.mock.calls.at(-1)?.[0]).toMatchObject({
       enabled: true,
     });
-    // On Live tail the empty state offers no switch to it.
-    expect(
-      screen.queryByRole("button", { name: "Switch to Live Tail" }),
-    ).toBeNull();
   });
 
   it("reads Last hour, with Live tail disabled and its reason, where the tail cannot follow the filters", async () => {
@@ -1910,6 +1904,130 @@ describe("LogViewer newest-log empty state (w4/m884)", () => {
     ];
     render(<Viewer resource="web" />);
     expect(newestAsked()?.[1]).toMatchObject({ skip: true });
+  });
+});
+
+// w4/819: on Live tail and a custom range, the empty explorer reads
+// Render's words for its range (`Logs-*.js` `Ft`, read 2026-12-10), with no
+// button: Render's has neither Switch to Live Tail nor Last 24 hours.
+describe("LogViewer Live tail and custom range empty states (w4/819)", () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const DAY_MS = 24 * HOUR_MS;
+  const customEnding = (endMs: number): LogRange => ({
+    id: "custom",
+    startTime: new Date(endMs - HOUR_MS).toISOString(),
+    endTime: new Date(endMs).toISOString(),
+    resolutionSeconds: 30,
+  });
+  const hobby: RangeBound & { upgradePlan?: string } = {
+    maxSpanSeconds: 7 * 24 * 60 * 60,
+    upgradePlan: "pro",
+  };
+  const noButton = () =>
+    expect(
+      screen.queryAllByRole("button", { name: /Live Tail|Last 24 hours|Jump/ }),
+    ).toEqual([]);
+  afterEach(() => {
+    retention.bound = undefined;
+  });
+
+  it("reads Render's Live tail words on Live tail", () => {
+    render(<Viewer resource="web" initial={LIVE_TAIL} />);
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "New log entries that match your search parameters will appear here.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No logs in this time range")).toBeNull();
+    noButton();
+  });
+
+  it("reads Render's ended words on a custom range that has ended, and its Live tail words on one still running", () => {
+    render(
+      <Viewer resource="web" initial={customEnding(Date.now() - HOUR_MS)} />,
+    );
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
+    expect(
+      screen.getByText("No logs were found in the selected time range."),
+    ).toBeInTheDocument();
+    noButton();
+    cleanup();
+
+    render(
+      <Viewer resource="web" initial={customEnding(Date.now() + HOUR_MS)} />,
+    );
+    expect(
+      screen.getByText(
+        "New log entries that match your search parameters will appear here.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("says a custom range before the plan's window is outside the retention period, with the plan page below the longest", () => {
+    retention.bound = hobby;
+    render(
+      <Viewer resource="web" initial={customEnding(Date.now() - 8 * DAY_MS)} />,
+    );
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
+    const docs = screen.getByRole("link", { name: "log retention period." });
+    expect(docs).toHaveAttribute(
+      "href",
+      "https://bex.co/docs/platform/logging",
+    );
+    expect(docs).toHaveAttribute("target", "_blank");
+    expect(docs.parentElement).toHaveTextContent(
+      "The time range is outside your log retention period. Consider upgrading your workspace.",
+    );
+    expect(
+      screen.getByRole("link", { name: "upgrading your workspace" }),
+    ).toHaveAttribute("href", "/billing/update-plan");
+    // Log streams are a non-goal (ADR018 § Logs): no suggestion of one.
+    expect(screen.queryByText(/log stream/)).toBeNull();
+    noButton();
+    cleanup();
+
+    retention.bound = { maxSpanSeconds: 30 * 24 * 60 * 60 };
+    render(
+      <Viewer
+        resource="web"
+        initial={customEnding(Date.now() - 31 * DAY_MS)}
+      />,
+    );
+    expect(
+      screen.getByRole("link", { name: "log retention period." }).parentElement,
+    ).toHaveTextContent(
+      /^The time range is outside your log retention period\.$/,
+    );
+    expect(
+      screen.queryByRole("link", { name: "upgrading your workspace" }),
+    ).toBeNull();
+  });
+
+  it("keeps No matching logs for a search, whatever the range", () => {
+    retention.bound = hobby;
+    for (const initial of [
+      LIVE_TAIL,
+      customEnding(Date.now() - HOUR_MS),
+      customEnding(Date.now() - 8 * DAY_MS),
+    ]) {
+      render(
+        <Viewer
+          resource="web"
+          initial={initial}
+          urlFilters={{ ...EMPTY_LOG_FILTERS, text: "zzz_no_such_term" }}
+        />,
+      );
+      expect(screen.getByText("No matching logs")).toBeInTheDocument();
+      expect(screen.queryByText("No logs to show")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("offers no button on a preset range where the newest line is unknown", () => {
+    render(<Viewer resource="web" initial={DEFAULT_LOG_RANGE} />);
+    expect(screen.getByText("No logs in this time range")).toBeInTheDocument();
+    noButton();
   });
 });
 

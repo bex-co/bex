@@ -48,7 +48,7 @@ function Probe({ resource }: { resource: string }) {
   return (
     <p data-testid="probe">
       {bound
-        ? `${bound.maxSpanSeconds}|${bound.notBeforeMs ?? "-"}|${bound.hint}`
+        ? `${bound.maxSpanSeconds}|${bound.notBeforeMs ?? "-"}|${bound.upgradePlan ?? "-"}|${bound.hint}`
         : "unbounded"}
     </p>
   );
@@ -80,7 +80,7 @@ describe("useLogRetentionBound", () => {
     mount(client(HOBBY, seen), "dpg-x");
     await waitFor(() => expect(probe()).not.toBe("unbounded"));
     expect(probe()).toBe(
-      `${7 * 24 * 60 * 60}|-|Logs are kept for 7 days on the Hobby plan. Upgrade to Pro to keep 14 days.`,
+      `${7 * 24 * 60 * 60}|-|pro|Logs are kept for 7 days on the Hobby plan. Upgrade to Pro to keep 14 days.`,
     );
     expect(seen[0]).toEqual({ resource: "dpg-x" });
   });
@@ -113,7 +113,9 @@ describe("useLogRetentionBound", () => {
       }),
     );
     await waitFor(() => expect(probe()).not.toBe("unbounded"));
-    expect(probe()).toMatch(/\|Logs are kept for 30 days on the Scale plan\.$/);
+    expect(probe()).toMatch(
+      /\|-\|Logs are kept for 30 days on the Scale plan\.$/,
+    );
   });
 
   it("reads again when the tab regains focus", async () => {

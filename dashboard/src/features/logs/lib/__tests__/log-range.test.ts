@@ -4,6 +4,7 @@ import {
   LIVE_TAIL,
   LIVE_TAIL_HISTORY,
   LOG_RANGE_PRESETS,
+  emptyRangeWords,
   historyRange,
   isPresetRange,
   logRangeEndMs,
@@ -154,5 +155,56 @@ describe("a datastore Logs tab's range", () => {
         contextLine: undefined,
       },
     ]);
+  });
+});
+
+// w4/819: Render's explorer (`Logs-*.js` `Ft`, read 2026-12-10) words an
+// empty Live tail or custom range by where its end falls: before the plan's
+// window (its days alone, Render's `Dt`), before now (`Et`), or still ahead.
+describe("emptyRangeWords", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const now = Date.parse("2026-12-10T12:00:00.000Z");
+  const hobby = { maxSpanSeconds: 7 * 24 * 60 * 60 };
+  const ending = (endMs: number) => {
+    const range = makeCustomRange(
+      new Date(endMs - 60 * 60 * 1000).toISOString(),
+      new Date(endMs).toISOString(),
+    );
+    if (typeof range === "string") throw new Error(range);
+    return range;
+  };
+
+  it("reads Live tail as live, whatever the plan", () => {
+    expect(emptyRangeWords(LIVE_TAIL, undefined, now)).toBe("live");
+    expect(emptyRangeWords(LIVE_TAIL, hobby, now)).toBe("live");
+  });
+
+  it("leaves a preset to its own state", () => {
+    expect(emptyRangeWords(DEFAULT_LOG_RANGE, hobby, now)).toBeUndefined();
+  });
+
+  it("reads a custom range by where its end falls", () => {
+    expect(emptyRangeWords(ending(now + 60_000), hobby, now)).toBe("live");
+    expect(emptyRangeWords(ending(now - 60_000), hobby, now)).toBe("ended");
+    // Ending inside the window, though it starts before it.
+    expect(emptyRangeWords(ending(now - 7 * DAY_MS + 60_000), hobby, now)).toBe(
+      "ended",
+    );
+    expect(emptyRangeWords(ending(now - 7 * DAY_MS - 60_000), hobby, now)).toBe(
+      "expired",
+    );
+  });
+
+  it("reads no range as expired where no plan applies", () => {
+    expect(emptyRangeWords(ending(now - 90 * DAY_MS), undefined, now)).toBe(
+      "ended",
+    );
+  });
+
+  it("counts the plan's days alone, as Render's does, not a kept upgrade floor", () => {
+    const upgraded = { ...hobby, notBeforeMs: now - DAY_MS };
+    expect(emptyRangeWords(ending(now - 3 * DAY_MS), upgraded, now)).toBe(
+      "ended",
+    );
   });
 });

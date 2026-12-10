@@ -23,7 +23,13 @@ import { LogPanelState } from "./log-panel-state";
 import { LogTruncationNotice } from "./log-truncation-notice";
 import { UpdatePlanLink } from "./update-plan-link";
 import type { UseLogHistoryResult } from "../hooks/use-log-history";
+import type { LogRangeBound } from "../hooks/use-log-retention";
 import type { MostRecentLog } from "../hooks/use-most-recent-log";
+import {
+  emptyRangeWords,
+  isPresetRange,
+  type LogRange,
+} from "../lib/log-range";
 import { jumpRange } from "../lib/most-recent-log";
 
 /** An empty explorer's newest line (useMostRecentLog), and the range picker
@@ -33,7 +39,19 @@ export interface NewestLog {
   onJump: (range: RangePreset) => void;
 }
 
+/** An explorer's range and the plan's window it is bounded by
+ *  (useLogRetentionBound; none where no plan applies). */
+export interface EmptyWindow {
+  range: LogRange;
+  bound: LogRangeBound | undefined;
+}
+
 const DAY_SECONDS = 24 * 60 * 60;
+
+/** Where an empty range before the plan's window says how long logs are
+ *  kept: bex's logging docs, as Render's opens its logging docs' retention
+ *  section. */
+const LOG_RETENTION_DOCS_URL = "https://bex.co/docs/platform/logging";
 
 /**
  * A log view with no lines to show: its search timed out, failed, matched
@@ -65,7 +83,7 @@ export function LogEmptyState(
           UseLogHistoryResult,
           "hasMore" | "loadingOlder" | "loadOlder"
         >;
-        /** The way forward in the panel: Turn on Live, Clear filters. */
+        /** The way forward in the panel: Clear filters. */
         action?: ReactNode;
         /**
          * On a preset range with nothing searched, the newest line in the
@@ -73,6 +91,12 @@ export function LogEmptyState(
          * Render's state takes the place of the copy and the action above.
          */
         newest?: NewestLog;
+        /**
+         * The explorer's range (w4/819): on Live tail or a custom range with
+         * nothing searched, Render's words for that range take the place of
+         * the copy and the action above.
+         */
+        window?: EmptyWindow;
       }
   ),
 ) {
@@ -138,11 +162,17 @@ export function LogEmptyState(
       const body = props.filtered
         ? t("logs.emptyFilteredBody")
         : props.emptyBody;
+      const ranged =
+        !props.filtered && props.window && !isPresetRange(props.window.range)
+          ? props.window
+          : undefined;
       const newest =
         !props.filtered && props.newest && newestShown(props.newest.answer)
           ? props.newest
           : undefined;
-      const empty = newest ? (
+      const empty = ranged ? (
+        <RangeEmptyState fillViewport={fill} {...ranged} />
+      ) : newest ? (
         <NewestLogState fillViewport={fill} {...newest} />
       ) : fill !== undefined ? (
         <LogPanelState
@@ -288,5 +318,76 @@ function NewestLogState({
       description={body}
       action={action}
     />
+  );
+}
+
+/**
+ * Render's empty explorer on Live tail or a custom range with nothing
+ * searched (its dashboard bundle's `Logs-*.js` `Ft`, read 2026-12-10; w4/819),
+ * with no button: _No logs to show_ and "New log entries that match your
+ * search parameters will appear here." on Live tail and a custom range still
+ * running, "No logs were found in the selected time range." once it has
+ * ended, and "The time range is outside your log retention period." for one
+ * that ended before the plan's window. There Render also suggests a log
+ * stream, or a log stream or upgrading below its top plan; log streams are a
+ * non-goal (ADR018 § Logs: Log streams), so bex suggests upgrading alone,
+ * below the plan that keeps logs longest. Render's link opens its logging
+ * docs' retention section; bex's opens its logging docs page.
+ */
+function RangeEmptyState({
+  fillViewport,
+  range,
+  bound,
+}: EmptyWindow & { fillViewport?: LogPanelFill }) {
+  const { t } = useTranslations();
+  const now = useNow();
+  const words = emptyRangeWords(range, bound, now);
+  const title = t("logs.rangeEmptyTitle");
+  let body: ReactNode;
+  if (words === "expired") {
+    const docs = (
+      <a
+        href={LOG_RETENTION_DOCS_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="underline underline-offset-2"
+      >
+        {t("logs.rangeEmptyExpiredLink")}
+      </a>
+    );
+    const upgrade = bound?.upgradePlan
+      ? withNodes(
+          {
+            link: (
+              <UpdatePlanLink>
+                {t("logs.rangeEmptyExpiredUpgradeLink")}
+              </UpdatePlanLink>
+            ),
+          },
+          (values) => t("logs.rangeEmptyExpiredUpgrade", values),
+        )
+      : null;
+    body = (
+      <>
+        {withNodes({ link: docs }, (values) =>
+          t("logs.rangeEmptyExpired", values),
+        )}
+        {upgrade ? <> {upgrade}</> : null}
+      </>
+    );
+  } else {
+    body = t(
+      words === "ended" ? "logs.rangeEmptyEnded" : "logs.rangeEmptyLive",
+    );
+  }
+  return fillViewport !== undefined ? (
+    <LogPanelState
+      fillViewport={fillViewport}
+      icon={Clock}
+      title={title}
+      body={body}
+    />
+  ) : (
+    <EmptyState iconName="Clock" title={title} description={body} />
   );
 }

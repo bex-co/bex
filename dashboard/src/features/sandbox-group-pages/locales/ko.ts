@@ -445,10 +445,6 @@ const ko: Record<string, TranslationEntry> = {
     description:
       "Sandbox Logs tab: empty-state body for a range that has ended, Render's",
   },
-  "sandboxGroupPages.logsEmptyBodyLive": {
-    message: "검색 조건에 맞는 새 로그 항목이 여기에 표시됩니다.",
-    description: "Sandbox Logs tab: empty-state body on Live tail, Render's",
-  },
   "sandboxGroupPages.logsUnavailableTitle": {
     message: "로그를 사용할 수 없습니다",
     description: "Sandbox Logs tab: title when the log store is not available",

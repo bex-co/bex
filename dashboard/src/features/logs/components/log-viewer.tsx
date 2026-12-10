@@ -23,7 +23,10 @@ import { LogEmptyState } from "./log-empty-state";
 import { useOpenDocked } from "../hooks/use-open-docked";
 import { Button } from "@/common/components/ui/button";
 import { useLogHistory } from "../hooks/use-log-history";
-import { useRequestLogsLocked } from "../hooks/use-log-retention";
+import {
+  useLogRetentionBound,
+  useRequestLogsLocked,
+} from "../hooks/use-log-retention";
 import { useMostRecentLog } from "../hooks/use-most-recent-log";
 import {
   useLiveLogs,
@@ -61,7 +64,6 @@ import {
 } from "./log-toolbar-layout";
 import { LogTruncationNotice } from "./log-truncation-notice";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
-import { RANGE_PRESETS } from "@/features/metrics/lib/range";
 import {
   DEFAULT_LOG_RANGE,
   LIVE_TAIL,
@@ -357,7 +359,7 @@ export function LogViewer({
     [filtered, contextHref, shell],
   );
   // On a preset range, a new line brings up Render's "New logs in Live
-  // Tail" (w3/m528), and it and the empty state pick Live tail (w3/m537).
+  // Tail" (w3/m528), whose click picks Live tail (w3/m537).
   const pickLiveTail = () => onRangeChange(LIVE_TAIL);
   const watch = useNewLogsWatch({
     enabled: isPresetRange(range) && liveSupported && !planRefused,
@@ -385,6 +387,8 @@ export function LogViewer({
       skip: !emptyRange || searched || !isPresetRange(range),
     },
   );
+  // The plan's window, which an empty custom range before it names (w4/819).
+  const rangeBound = useLogRetentionBound(resource);
 
   // One body per state (store-unavailable / error / loading-first / empty /
   // list) — resolved to a single node so the render stays flat.
@@ -445,6 +449,7 @@ export function LogViewer({
         emptyBody={t("logs.emptyBodyRange")}
         pages={history}
         newest={{ answer: newest, onJump: onRangeChange }}
+        window={{ range, bound: rangeBound }}
         action={
           searched ? (
             <Button
@@ -456,27 +461,7 @@ export function LogViewer({
             >
               {t("logs.clearFilters")}
             </Button>
-          ) : (
-            <>
-              {!live && liveSupported ? (
-                <Button variant="outline" size="sm" onClick={pickLiveTail}>
-                  {t("logs.switchToLiveTail")}
-                </Button>
-              ) : null}
-              {/* The longer range the copy suggests, when there is one to
-                  widen to. */}
-              {isPresetRange(range) &&
-              range.spanSeconds < DAY_RANGE.spanSeconds ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onRangeChange(DAY_RANGE)}
-                >
-                  {t("metrics.rangeLast24Hours")}
-                </Button>
-              ) : null}
-            </>
-          )
+          ) : undefined
         }
       />
     );
@@ -590,9 +575,6 @@ export function LogViewer({
     </LogThemeFrame>
   );
 }
-
-// The range the empty state widens to.
-const DAY_RANGE = RANGE_PRESETS.find((preset) => preset.id === "24h")!;
 
 // How long a free-text draft waits before it reaches the queries and the URL,
 // so a keystroke doesn't refetch history and reopen the stream.

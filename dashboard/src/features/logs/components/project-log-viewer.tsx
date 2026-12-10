@@ -362,6 +362,9 @@ export function ProjectLogViewer({
         emptyBody={t("logs.projectEmptyBody")}
         pages={history}
         newest={{ answer: newest, onJump: onRangeChange }}
+        // Live tail and a custom range read Render's words for their range
+        // (w4/819), as its project views do.
+        window={{ range, bound: rangeBound }}
       />
     );
   } else {

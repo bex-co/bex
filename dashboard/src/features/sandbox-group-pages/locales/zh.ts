@@ -440,10 +440,6 @@ const zh: Record<string, TranslationEntry> = {
     description:
       "Sandbox Logs tab: empty-state body for a range that has ended, Render's",
   },
-  "sandboxGroupPages.logsEmptyBodyLive": {
-    message: "符合搜索条件的新日志条目将显示在这里。",
-    description: "Sandbox Logs tab: empty-state body on Live tail, Render's",
-  },
   "sandboxGroupPages.logsUnavailableTitle": {
     message: "日志不可用",
     description: "Sandbox Logs tab: title when the log store is not available",
