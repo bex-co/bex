@@ -45,7 +45,7 @@
 
 - [ ] **023** — [Record the user's sign-off, or a Render capture, for the four custom-domain rules bex defined itself](023.md) (~30m; needs the user's answer) ← same brainstorm, item 5
 
-- [ ] **021** — [Show the detected port after a successful web deploy](blocked/021.md) — **BLOCKED (pin must carry `02787536484a3698ab0639cbe378fa04e26c6a16`)**. Implementation and source tests complete. Production log replay remains.
+- [x] **021** — [Show the detected port after a successful web deploy](done/021.md). Production replay on `58b9a011d998` confirmed one port and docs pair 300 seconds after the live line across CLI, GraphQL and MCP.
 
 - [x] [020](done/020.md) — Mixed MCP metrics requests. **CLOSED 2026-12-09** as a duplicate of [w37/m897](../w37/done/m897/README.md).
 
