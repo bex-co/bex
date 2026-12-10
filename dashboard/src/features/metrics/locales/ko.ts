@@ -386,6 +386,19 @@ const koMetrics: Record<string, TranslationEntry> = {
     description:
       "Datastore CPU/memory/connections chart header annotation showing the instance's configured limit (a Key Value's connection limit is its plan's)",
   },
+  "metrics.replicationReplayLine": {
+    message: "{replica} 재생 지연",
+    description: "Replica replay lag tooltip",
+  },
+  "metrics.replicationApplyLine": {
+    message: "{replica} 적용 지연",
+    description: "Replica apply lag tooltip",
+  },
+  "metrics.replicationLagApplyHint": {
+    message:
+      "적용 지연은 복제본의 쿼리가 복제를 지연하고 있음을 나타낼 수 있습니다.",
+    description: "Replication Lag chart explanation",
+  },
   "metrics.replicationLagTitle": {
     message: "복제 지연",
     description:

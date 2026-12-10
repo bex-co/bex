@@ -76,6 +76,10 @@ const (
 	// only: a Postgres without one answers no series (not a fake zero), and
 	// the HA standby never has one (w6/m871).
 	MetricReplicationLag = "replication_lag"
+
+	// MetricReplicationApplyLag estimates apply acknowledgement delay after
+	// the replica flushes WAL, from the primary's replication telemetry.
+	MetricReplicationApplyLag = "replication_apply_lag"
 	// MetricKVMemory/MetricKVConnections are a managed Key Value (Valkey)
 	// instance's used-memory bytes and connected-client count (w5/011, the
 	// redis_exporter sidecar the operator attaches). KeyValue-only — the
@@ -153,7 +157,9 @@ type ReplicationLagRequest struct {
 	Namespace string
 	// Clusters are the read replicas' CNPG clusters to read: every replica's
 	// on a Postgres's read, the one replica's on a replica's (w6/m871).
-	Clusters   []string
+	Clusters []string
+	// Primary identifies the sender for apply lag; replay lag reads the replicas.
+	Primary    string
 	Start, End time.Time
 	Resolution time.Duration
 }
@@ -245,7 +251,7 @@ func datastoreLimitMetric(metric string) (string, bool) {
 
 func isDatastoreMetric(metric string) bool {
 	switch metric {
-	case MetricDiskCapacity, MetricDisk, MetricDBConnections, MetricReplicationLag,
+	case MetricDiskCapacity, MetricDisk, MetricDBConnections, MetricReplicationLag, MetricReplicationApplyLag,
 		MetricKVMemory, MetricKVConnections,
 		MetricNetworkActivity, MetricTransactionVolume, MetricDiskActivity, MetricDiskOperations,
 		MetricLockDelayedQueries,
@@ -567,7 +573,7 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		// Render's Key Value Metrics page has Disk Activity and none of the
 		// database-activity graphs.
 		switch q.Metric {
-		case MetricDBConnections, MetricReplicationLag, MetricNetworkActivity, MetricTransactionVolume, MetricLockDelayedQueries:
+		case MetricDBConnections, MetricReplicationLag, MetricReplicationApplyLag, MetricNetworkActivity, MetricTransactionVolume, MetricLockDelayedQueries:
 			return nil, fmt.Errorf("%w: metric %q is Postgres-only, not valid for a key-value resource", core.ErrBadRequest, q.Metric)
 		case MetricDiskOperations:
 			return nil, fmt.Errorf("%w: metric %q is not valid for a key-value resource; its disk graph is disk_activity", core.ErrBadRequest, q.Metric)
@@ -675,7 +681,7 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		series, err = s.DBConnections(ctx, DBConnectionsRequest{
 			Namespace: namespace, Cluster: resource, Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
-	case MetricReplicationLag:
+	case MetricReplicationLag, MetricReplicationApplyLag:
 		// Read replicas only, as Render's chart (w6/m871): a Postgres without
 		// one answers empty (nil) rather than querying Prometheus, and the HA
 		// standby, which shares the primary's cluster, has no line.
@@ -686,9 +692,13 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		if s.ReplicationLag == nil {
 			return nil, core.ErrMetricsUnavailable
 		}
-		series, err = s.ReplicationLag(ctx, ReplicationLagRequest{
+		request := ReplicationLagRequest{
 			Namespace: namespace, Clusters: slices.Sorted(maps.Keys(replicas)), Start: q.Start, End: q.End, Resolution: q.Resolution,
-		})
+		}
+		if q.Metric == MetricReplicationApplyLag {
+			request.Primary = pg.db.Name
+		}
+		series, err = s.ReplicationLag(ctx, request)
 		labelReplicas(series, replicas)
 	case MetricKVMemory, MetricKVConnections:
 		if s.KeyValueStats == nil {
@@ -863,6 +873,10 @@ func errReplicaBandwidth(primary string) error {
 // "<cluster>-<n>" (w6/m871).
 func labelReplicas(series []MetricSeries, clusters map[string]string) {
 	for i := range series {
+		if cluster := series[i].Labels[LabelReplica]; cluster != "" {
+			series[i].SetLabel(LabelReplica, clusters[cluster])
+			continue
+		}
 		pod := series[i].Labels["instance"]
 		if cut := strings.LastIndexByte(pod, '-'); cut > 0 {
 			if name, ok := clusters[pod[:cut]]; ok {

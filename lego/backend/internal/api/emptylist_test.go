@@ -99,6 +99,7 @@ var emptyListCases = []emptyListCase{
 	{route: "GET /v1/metrics/bandwidth", path: "/v1/metrics/bandwidth?resource=web", withApp: true},
 	{route: "GET /v1/metrics/active-connections", path: "/v1/metrics/active-connections?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/db-connections", path: "/v1/metrics/db-connections?resource=pg1", withApp: true},
+	{route: "GET /v1/metrics/replication-apply-lag", path: "/v1/metrics/replication-apply-lag?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/replication-lag", path: "/v1/metrics/replication-lag?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/disk-usage", path: "/v1/metrics/disk-usage?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/disk", path: "/v1/metrics/disk?resource=pg1", withApp: true},

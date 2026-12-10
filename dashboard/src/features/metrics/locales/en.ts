@@ -404,6 +404,19 @@ const enMetrics: Record<string, TranslationEntry> = {
     description:
       "Datastore CPU/memory/connections chart header annotation showing the instance's configured limit (a Key Value's connection limit is its plan's)",
   },
+  "metrics.replicationReplayLine": {
+    message: "{replica} replay lag",
+    description: "Replica replay lag tooltip",
+  },
+  "metrics.replicationApplyLine": {
+    message: "{replica} apply lag",
+    description: "Replica apply lag tooltip",
+  },
+  "metrics.replicationLagApplyHint": {
+    message:
+      "Apply lag can indicate that queries on a replica are delaying replication.",
+    description: "Replication Lag chart explanation",
+  },
   "metrics.replicationLagTitle": {
     message: "Replication Lag",
     description:

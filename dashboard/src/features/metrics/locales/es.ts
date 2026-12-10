@@ -429,6 +429,19 @@ const esMetrics: Record<string, TranslationEntry> = {
     description:
       "Datastore CPU/memory/connections chart header annotation showing the instance's configured limit (a Key Value's connection limit is its plan's)",
   },
+  "metrics.replicationReplayLine": {
+    message: "{replica}: retraso de reproducción",
+    description: "Replica replay lag tooltip",
+  },
+  "metrics.replicationApplyLine": {
+    message: "{replica}: retraso de aplicación",
+    description: "Replica apply lag tooltip",
+  },
+  "metrics.replicationLagApplyHint": {
+    message:
+      "El retraso de aplicación puede indicar que las consultas en una réplica demoran la replicación.",
+    description: "Replication Lag chart explanation",
+  },
   "metrics.replicationLagTitle": {
     message: "Retraso de replicación",
     description:

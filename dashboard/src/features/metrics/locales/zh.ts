@@ -383,6 +383,18 @@ const zhMetrics: Record<string, TranslationEntry> = {
     description:
       "Datastore metrics panel: Key Value used-memory chart section title",
   },
+  "metrics.replicationReplayLine": {
+    message: "{replica} 回放延迟",
+    description: "Replica replay lag tooltip",
+  },
+  "metrics.replicationApplyLine": {
+    message: "{replica} 应用延迟",
+    description: "Replica apply lag tooltip",
+  },
+  "metrics.replicationLagApplyHint": {
+    message: "应用延迟可能表示副本上的查询正在阻碍复制。",
+    description: "Replication Lag chart explanation",
+  },
   "metrics.replicationLagTitle": {
     message: "复制延迟",
     description:

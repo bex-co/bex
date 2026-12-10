@@ -147,6 +147,9 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary ma
 		certificates["serverAltDNSNames"] = stringsAsAny(publicNames)
 	}
 	replication := db.Name + "-replication"
+	connection := libpqParameters(fmt.Sprintf("%s-rw.%s.svc", db.Name, db.Namespace), "streaming_replica", "postgres", "verify-ca")
+	// The external replica's sender reports this name in pg_stat_replication.
+	connection["application_name"] = appv1alpha1.ReadReplicaClusterName(db.Name, replica)
 	spec := map[string]any{
 		"instances": int64(1),
 		// One instance: no disruption budget, and a readiness check load
@@ -159,7 +162,7 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary ma
 		"replica":           map[string]any{"enabled": true, "source": readReplicaSourceName},
 		"externalClusters": []any{map[string]any{
 			"name":                 readReplicaSourceName,
-			"connectionParameters": libpqParameters(fmt.Sprintf("%s-rw.%s.svc", db.Name, db.Namespace), "streaming_replica", "postgres", "verify-ca"),
+			"connectionParameters": connection,
 			"sslKey":               map[string]any{"name": replication, "key": corev1.TLSPrivateKeyKey},
 			"sslCert":              map[string]any{"name": replication, "key": corev1.TLSCertKey},
 			"sslRootCert":          map[string]any{"name": serverCA, "key": "ca.crt"},

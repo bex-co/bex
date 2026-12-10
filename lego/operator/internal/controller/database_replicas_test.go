@@ -149,6 +149,7 @@ func TestReadReplicaClusterSpec(t *testing.T) {
 		"name": readReplicaSourceName,
 		"connectionParameters": map[string]any{
 			"host": replicaDB + "-rw.tea-a.svc", "user": "streaming_replica", "dbname": "postgres", "sslmode": "verify-ca",
+			"application_name": appv1alpha1.ReadReplicaClusterName(replicaDB, "a"),
 		},
 		"sslKey":      map[string]any{"name": replicaDB + "-replication", "key": "tls.key"},
 		"sslCert":     map[string]any{"name": replicaDB + "-replication", "key": "tls.crt"},

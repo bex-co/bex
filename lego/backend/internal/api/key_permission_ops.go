@@ -1143,6 +1143,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST GET /v1/metrics/memory-rss":                                                  {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/memory-target":                                               {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/network-activity":                                            {core.KeyMonitoringMetrics},
+	"REST GET /v1/metrics/replication-apply-lag":                                       {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/replication-lag":                                             {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/transaction-volume":                                          {core.KeyMonitoringMetrics},
 	"REST GET /v1/notification-device-subscriptions":                                   {core.KeyNoGrant},

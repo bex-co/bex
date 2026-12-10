@@ -54,12 +54,13 @@ var metricPaths = map[string]string{
 // datastoreMetricPaths maps a bex-extension path segment to the datastore
 // metric id (w3/m10) — the Database/KeyValue-scoped sibling of metricPaths.
 var datastoreMetricPaths = map[string]string{
-	"disk":            MetricDisk,
-	"disk-capacity":   MetricDiskCapacity,
-	"db-connections":  MetricDBConnections,
-	"replication-lag": MetricReplicationLag,
-	"kv-memory":       MetricKVMemory,      // key-value only
-	"kv-connections":  MetricKVConnections, // key-value only
+	"disk":                  MetricDisk,
+	"disk-capacity":         MetricDiskCapacity,
+	"db-connections":        MetricDBConnections,
+	"replication-lag":       MetricReplicationLag,
+	"replication-apply-lag": MetricReplicationApplyLag,
+	"kv-memory":             MetricKVMemory,      // key-value only
+	"kv-connections":        MetricKVConnections, // key-value only
 	// The Memory chart's resident set and page cache beside memory's
 	// working set (w6/m871), for a Postgres or Key Value.
 	"memory-rss":   MetricMemoryRSS,

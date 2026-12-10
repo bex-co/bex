@@ -516,25 +516,35 @@ describe("DatastoreMetricsPanel", () => {
     );
   });
 
-  it("charts one Replication Lag line per read replica, named and hued by its replica", () => {
+  it("charts replay and apply lag for each replica on the primary and selected replica views", () => {
     const lag = (replica: string, value: number) => ({
       unit: "seconds",
       labels: { INSTANCE: `pg-${replica}-1`, replica },
       points: [{ timestamp: new Date(1_751_800_000_000).toISOString(), value }],
     });
-    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) =>
-      metric === "replication_lag"
-        ? { ...emptyResult(), series: [lag("east", 0.2), lag("west", 0.8)] }
-        : emptyResult(),
-    );
+    mockUseDatastoreMetrics.mockImplementation((_kind, resource, metric) => {
+      if (metric !== "replication_lag" && metric !== "replication_apply_lag") {
+        return emptyResult();
+      }
+      const replay = metric === "replication_lag";
+      const west = lag("west", replay ? 0.8 : 0.1);
+      return {
+        ...emptyResult(),
+        series:
+          resource === "pg" ? [lag("east", replay ? 0.2 : 0.05), west] : [west],
+      };
+    });
 
-    render(
+    const panel = (replica?: string) => (
       <DatastoreMetricsPanel
         kind="database"
         resource="pg"
         readReplicas={REPLICAS}
-      />,
+        replica={replica}
+        onReplicaChange={() => {}}
+      />
     );
+    const { rerender } = render(panel());
 
     expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
       "database",
@@ -545,13 +555,32 @@ describe("DatastoreMetricsPanel", () => {
     expect(strokes("Replication Lag")).toEqual([
       seriesHue("east"),
       seriesHue("west"),
+      seriesHue("apply-east"),
+      seriesHue("apply-west"),
     ]);
     // Named in the tooltip, as Render's line charts name a series (w2/096).
     fireEvent.keyDown(within(section("Replication Lag")).getByRole("img"), {
       key: "ArrowRight",
     });
-    expect(within(section("Replication Lag")).getByText("east")).toBeVisible();
-    expect(within(section("Replication Lag")).getByText("west")).toBeVisible();
+    for (const name of [
+      "east replay lag",
+      "west replay lag",
+      "east apply lag",
+      "west apply lag",
+    ]) {
+      expect(within(section("Replication Lag")).getByText(name)).toBeVisible();
+    }
+    rerender(panel("west"));
+    expect(strokes("Replication Lag")).toEqual([
+      seriesHue("west"),
+      seriesHue("apply-west"),
+    ]);
+    expect(mockUseDatastoreMetrics).toHaveBeenCalledWith(
+      "database",
+      "pg-ro-west",
+      "replication_apply_lag",
+      expect.objectContaining({ skip: false }),
+    );
   });
 
   it("renders the unavailable state when Prometheus isn't wired for a database with a read replica", () => {
@@ -1096,6 +1125,8 @@ describe("DatastoreMetricsPanel", () => {
     expect(strokes("Replication Lag")).toEqual([
       seriesHue("series-0"),
       seriesHue("series-1"),
+      seriesHue("apply-0"),
+      seriesHue("apply-1"),
     ]);
     expect(firstBarFills("Transaction Volume")).toEqual([LEAD_HUE, LEAD_HUE]);
     // No fixed hue: Render keys CPU and Disk by place, Memory and
@@ -1187,7 +1218,7 @@ describe("DatastoreMetricsPanel", () => {
       const windows = readWindows();
       // Every metric a Postgres page reads, Memory's three lines (w6/m871)
       // included.
-      expect(windows.size).toBe(16);
+      expect(windows.size).toBe(17);
       for (const [metric, window] of windows) {
         expect([metric, window]).toEqual([
           metric,

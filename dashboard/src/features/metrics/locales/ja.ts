@@ -385,6 +385,19 @@ const jaMetrics: Record<string, TranslationEntry> = {
     description:
       "Datastore CPU/memory/connections chart header annotation showing the instance's configured limit (a Key Value's connection limit is its plan's)",
   },
+  "metrics.replicationReplayLine": {
+    message: "{replica} の再生遅延",
+    description: "Replica replay lag tooltip",
+  },
+  "metrics.replicationApplyLine": {
+    message: "{replica} の適用遅延",
+    description: "Replica apply lag tooltip",
+  },
+  "metrics.replicationLagApplyHint": {
+    message:
+      "適用遅延は、レプリカ上のクエリがレプリケーションを遅らせていることを示す場合があります。",
+    description: "Replication Lag chart explanation",
+  },
   "metrics.replicationLagTitle": {
     message: "レプリケーション遅延",
     description:

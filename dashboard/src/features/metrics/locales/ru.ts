@@ -447,6 +447,19 @@ const ruMetrics: Record<string, TranslationEntry> = {
     description:
       "Datastore CPU/memory/connections chart header annotation showing the instance's configured limit (a Key Value's connection limit is its plan's)",
   },
+  "metrics.replicationReplayLine": {
+    message: "{replica}: задержка воспроизведения",
+    description: "Replica replay lag tooltip",
+  },
+  "metrics.replicationApplyLine": {
+    message: "{replica}: задержка применения",
+    description: "Replica apply lag tooltip",
+  },
+  "metrics.replicationLagApplyHint": {
+    message:
+      "Задержка применения может указывать на то, что запросы на реплике замедляют репликацию.",
+    description: "Replication Lag chart explanation",
+  },
   "metrics.replicationLagTitle": {
     message: "Задержка репликации",
     description:

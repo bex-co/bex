@@ -928,6 +928,7 @@ var classifiedOps = map[string]string{
 	"REST GET /v1/metrics/memory-rss":                                                  core.OpClassRead,
 	"REST GET /v1/metrics/memory-target":                                               core.OpClassRead,
 	"REST GET /v1/metrics/network-activity":                                            core.OpClassRead,
+	"REST GET /v1/metrics/replication-apply-lag":                                       core.OpClassRead,
 	"REST GET /v1/metrics/replication-lag":                                             core.OpClassRead,
 	"REST GET /v1/metrics/transaction-volume":                                          core.OpClassRead,
 	"REST GET /v1/notification-device-subscriptions":                                   core.OpClassRead,

@@ -410,6 +410,19 @@ const deMetrics: Record<string, TranslationEntry> = {
     description:
       "Datastore CPU/memory/connections chart header annotation showing the instance's configured limit (a Key Value's connection limit is its plan's)",
   },
+  "metrics.replicationReplayLine": {
+    message: "{replica}: Wiedergabeverzögerung",
+    description: "Replica replay lag tooltip",
+  },
+  "metrics.replicationApplyLine": {
+    message: "{replica}: Anwendungsverzögerung",
+    description: "Replica apply lag tooltip",
+  },
+  "metrics.replicationLagApplyHint": {
+    message:
+      "Eine Anwendungsverzögerung kann darauf hindeuten, dass Abfragen am Replikat die Replikation verzögern.",
+    description: "Replication Lag chart explanation",
+  },
   "metrics.replicationLagTitle": {
     message: "Replikationsverzögerung",
     description:

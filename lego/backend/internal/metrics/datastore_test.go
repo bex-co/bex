@@ -422,6 +422,84 @@ func TestReplicationLagServedForNonHAWithReadReplicasAcrossSurfaces(t *testing.T
 	}
 }
 
+func TestReplicationApplyLagScopesBothReplicaViewsAcrossSurfaces(t *testing.T) {
+	const dbID = "dpg-nonhareplica00000000"
+	db := sampleDatabase(dbID, false)
+	db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: "a"}, {Name: "b"}}
+	replicaA := core.ReadReplicaID(dbID, "a")
+	clusterA := appv1alpha1.ReadReplicaClusterName(dbID, "a")
+	clusterB := appv1alpha1.ReadReplicaClusterName(dbID, "b")
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query().Get("query")
+		if !strings.Contains(query, `namespace="default",cnpg_io_cluster="`+dbID+`",usename="streaming_replica",application_name=~"`) ||
+			!strings.Contains(query, "replay_lag_seconds") || !strings.Contains(query, " - cnpg_pg_stat_replication_flush_lag_seconds") ||
+			!strings.Contains(query, clusterA) {
+			t.Errorf("unexpected Prometheus query: %s", query)
+		}
+		points := []string{fmt.Sprintf(`{"metric":{"application_name":%q},"values":[[%d,"4.1"]]}`, clusterA, fixedClock().Unix())}
+		if strings.Contains(query, clusterB) {
+			points = append(points, fmt.Sprintf(`{"metric":{"application_name":%q},"values":[[%d,"0.02"]]}`, clusterB, fixedClock().Unix()))
+		}
+		fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[%s]}}`, strings.Join(points, ","))
+	}))
+	t.Cleanup(ts.Close)
+	svc := newService(nil, nil, db)
+	svc.ReplicationLag = NewPrometheusReplicationLagSource(ts.URL, ts.Client())
+	for resource, count := range map[string]int{dbID: 2, replicaA: 1} {
+		rec := serveREST(svc, "/v1/metrics/replication-apply-lag?resource="+resource)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("REST apply lag for %s: %d %s", resource, rec.Code, rec.Body.String())
+		}
+		series := seriesFrom(t, rec.Body.Bytes())
+		if len(series) != count || series[0].Unit != unitSeconds || series[0].Values[0].Value != 4.1 ||
+			labelValue(series[0].Labels, LabelReplica) != "a" || labelValue(series[0].Labels, LabelResource) != resource {
+			t.Errorf("REST apply lag for %s: %+v", resource, series)
+		}
+	}
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := graphql.Do(graphql.Params{
+		Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(`{
+			primary: datastoreMetrics(query: {kind: "database", resource: %q, name: "DATABASE_REPLICATION_APPLY_LAG"}) {
+				unit labels { field value } values { value }
+			}
+			replica: metrics(query: {name: "DATABASE_REPLICATION_APPLY_LAG", filters: [
+				{field: "RESOURCE", values: [%q]}, {field: "CUSTOM", values: [%q]}
+			]}) { series { unit labels { field value } values { value } } }
+		}`, dbID, dbID, replicaA+"-.*"),
+	})
+	if len(res.Errors) != 0 {
+		t.Fatalf("GraphQL apply lag: %v", res.Errors)
+	}
+	data := res.Data.(map[string]any)
+	primary := data["primary"].([]any)
+	replica := data["replica"].(map[string]any)["series"].([]any)
+	if len(primary) != 2 || gqlLabel(primary[1], LabelReplica) != "b" ||
+		len(replica) != 1 || gqlLabel(replica[0], "CUSTOM") != replicaA || gqlLabel(replica[0], "HOST") != replicaA ||
+		replica[0].(map[string]any)["values"].([]any)[0].(map[string]any)["value"] != 4.1 {
+		t.Errorf("GraphQL apply lag: %+v", data)
+	}
+	cs := mcpSession(t, svc)
+	mcpRes, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "get_datastore_metrics", Arguments: map[string]any{
+			"resourceId": replicaA, "metricTypes": []string{MetricReplicationApplyLag},
+		},
+	})
+	if err != nil || mcpRes.IsError {
+		t.Fatalf("MCP apply lag: result=%+v err=%v", mcpRes, err)
+	}
+	var out datastoreMetricsResult
+	b, _ := json.Marshal(mcpRes.StructuredContent)
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Series) != 1 || out.Series[0].Labels[LabelReplica] != "a" || out.Series[0].Points[0].Value != 4.1 {
+		t.Errorf("MCP apply lag: %+v", out)
+	}
+}
+
 // gqlLabel is a GraphQL series' label value by field, "" when it has none.
 func gqlLabel(series any, field string) string {
 	for _, l := range series.(map[string]any)["labels"].([]any) {

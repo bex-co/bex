@@ -75,7 +75,7 @@ func keepMetricResource(metric string) func(savedsearch.Resource) bool {
 			return r.Type != savedsearch.KindPostgres && r.Type != savedsearch.KindKeyValue
 		case MetricDisk, MetricDiskCapacity:
 			return r.Type != appv1alpha1.TypeStaticSite
-		case MetricDBConnections, MetricNetworkActivity, MetricTransactionVolume, MetricLockDelayedQueries, MetricReplicationLag:
+		case MetricDBConnections, MetricNetworkActivity, MetricTransactionVolume, MetricLockDelayedQueries, MetricReplicationLag, MetricReplicationApplyLag:
 			return r.Type == savedsearch.KindPostgres
 		case MetricKVMemory, MetricKVConnections:
 			return r.Type == savedsearch.KindKeyValue

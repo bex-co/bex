@@ -1004,8 +1004,18 @@ spec:
                   # its own databases: postgres and the templates hold the
                   # instance manager's and this exporter's queries.
                   - source_labels: [__name__]
-                    regex: cnpg_backends_total|cnpg_pg_replication_.*|cnpg_collector_pg_wal_archive_status|cnpg_pg_stat_archiver_seconds_since_last_archival|cnpg_pg_stat_database_xact_(commit|rollback)
+                    regex: cnpg_backends_total|cnpg_pg_replication_.*|cnpg_pg_stat_replication_(replay|flush)_lag_seconds|cnpg_collector_pg_wal_archive_status|cnpg_pg_stat_archiver_seconds_since_last_archival|cnpg_pg_stat_database_xact_(commit|rollback)
                     action: keep
+                  # Keep sender lag only for bex-managed read replicas.
+                  - source_labels: [__name__, usename, application_name]
+                    regex: cnpg_pg_stat_replication_(replay|flush)_lag_seconds;streaming_replica;dpg-[0-9a-z]+-r-[0-9a-f]{10}
+                    target_label: __tmp_read_replica
+                    replacement: "1"
+                  - source_labels: [__name__, __tmp_read_replica]
+                    regex: cnpg_pg_stat_replication_(replay|flush)_lag_seconds;
+                    action: drop
+                  - regex: __tmp_read_replica
+                    action: labeldrop
                   - source_labels: [__name__, pod]
                     regex: cnpg_pg_stat_database_xact_(commit|rollback);dpg-[0-9a-z]+(-r-[0-9a-f]{10})?-[0-9]+
                     target_label: __tmp_tenant_xact

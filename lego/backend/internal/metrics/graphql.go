@@ -42,15 +42,17 @@ import (
 // reads, is bandwidth split by traffic type (w6/m868);
 // BANDWIDTH, the project page's, is the total.
 var renderMetricNames = map[string]string{
-	"MEMORY":             MetricMemory,
-	"MEMORY_LIMIT":       MetricMemoryLimit,
-	"CPU":                MetricCPU,
-	"CPU_LIMIT":          MetricCPULimit,
-	"INSTANCES":          MetricInstanceCount,
-	"HTTP_REQUESTS":      MetricHTTPRequests,
-	"HTTP_LATENCY":       MetricHTTPLatency,
-	"ENRICHED_BANDWIDTH": MetricBandwidth,
-	"BANDWIDTH":          MetricBandwidth,
+	"MEMORY":                         MetricMemory,
+	"MEMORY_LIMIT":                   MetricMemoryLimit,
+	"CPU":                            MetricCPU,
+	"CPU_LIMIT":                      MetricCPULimit,
+	"INSTANCES":                      MetricInstanceCount,
+	"HTTP_REQUESTS":                  MetricHTTPRequests,
+	"HTTP_LATENCY":                   MetricHTTPLatency,
+	"ENRICHED_BANDWIDTH":             MetricBandwidth,
+	"REPLICATION_LAG":                MetricReplicationLag,
+	"DATABASE_REPLICATION_APPLY_LAG": MetricReplicationApplyLag,
+	"BANDWIDTH":                      MetricBandwidth,
 	// Render's project Service Metrics page reads these per resource kind
 	// (w2/m852): a Postgres's backends or a Key Value's clients, as REST's
 	// /metrics/active-connections and MCP's active_connections read them, and
@@ -68,14 +70,15 @@ var renderMetricNames = map[string]string{
 // the limits are the series Render's metrics API scopes to a datastore id
 // (w1/m180); a Key Value's MEMORY is its used memory, as it always was.
 var datastoreMetricNames = map[string]string{
-	"DISK":            MetricDisk,
-	"DISK_CAPACITY":   MetricDiskCapacity,
-	"DB_CONNECTIONS":  MetricDBConnections,
-	"REPLICATION_LAG": MetricReplicationLag,
-	"CPU":             MetricCPU,
-	"CPU_LIMIT":       MetricCPULimit,
-	"MEMORY":          MetricMemory,
-	"MEMORY_LIMIT":    MetricMemoryLimit,
+	"DISK":                           MetricDisk,
+	"DISK_CAPACITY":                  MetricDiskCapacity,
+	"DB_CONNECTIONS":                 MetricDBConnections,
+	"REPLICATION_LAG":                MetricReplicationLag,
+	"DATABASE_REPLICATION_APPLY_LAG": MetricReplicationApplyLag,
+	"CPU":                            MetricCPU,
+	"CPU_LIMIT":                      MetricCPULimit,
+	"MEMORY":                         MetricMemory,
+	"MEMORY_LIMIT":                   MetricMemoryLimit,
 	// Render's names for the Memory chart's other two lines (w6/m871).
 	"MEMORY_RSS":   MetricMemoryRSS,
 	"MEMORY_CACHE": MetricMemoryCache,
@@ -654,6 +657,22 @@ func (s *Service) readGraphQLResource(ctx context.Context, q MetricQuery, res st
 		series, err = s.activeConnections(ctx, q, res)
 	case q.Metric == MetricDisk:
 		series, err = s.diskUsage(ctx, q, res)
+	case q.Metric == MetricReplicationLag || q.Metric == MetricReplicationApplyLag:
+		series, err = s.DatastoreMetrics(ctx, DatastoreMetricQuery{
+			Kind: datastoreKindFor(res), Resource: res, Metric: q.Metric,
+			Start: q.Start, End: q.End, Resolution: q.Resolution,
+		})
+		for i := range series {
+			if replica := series[i].Labels[LabelReplica]; replica != "" {
+				id := core.ReadReplicaID(postgresName(series[i].Labels[LabelResource]), replica)
+				series[i].SetLabel("CUSTOM", id)
+				host := series[i].Labels["instance"]
+				if host == "" {
+					host = id
+				}
+				series[i].SetLabel("HOST", host)
+			}
+		}
 	case isDatastoreResource(res):
 		series, err = s.datastoreAppMetric(ctx, q, res)
 	default:
@@ -860,6 +879,19 @@ func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 		return gqlMetricsQuery{}, err
 	}
 
+	if q.Metric == MetricReplicationLag || q.Metric == MetricReplicationApplyLag {
+		if custom := nonBlankStrings(filters["CUSTOM"]); len(custom) > 0 {
+			// Render's replica Metrics page sends the parent RESOURCE and
+			// "<replica-id>-.*" as CUSTOM. Interpret it as an exact replica
+			// selector rather than running an arbitrary pattern over names.
+			replica, ok := strings.CutSuffix(custom[0], "-.*")
+			primary, _, isReplica := core.SplitReadReplicaID(replica)
+			if len(custom) != 1 || len(scopeReq.Resources) != 1 || !ok || !isReplica || scopeReq.Resources[0] != primary {
+				return gqlMetricsQuery{}, fmt.Errorf("%w: CUSTOM replication filter must select a replica of its RESOURCE", core.ErrBadRequest)
+			}
+			scopeReq.Resources[0] = replica
+		}
+	}
 	if q.Start, q.End, q.Resolution, err = windowFromInput(input); err != nil {
 		return gqlMetricsQuery{}, err
 	}

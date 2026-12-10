@@ -42,6 +42,7 @@ export const DATASTORE_METRIC_IDS = [
   "disk_capacity",
   "db_connections",
   "replication_lag",
+  "replication_apply_lag",
   "kv_connections",
   // The datastore's own container (w1/m180). A Key Value's memory is its
   // used-memory series (bex-api resolves MEMORY per kind).
@@ -77,6 +78,7 @@ export const RENDER_DATASTORE_METRIC_NAMES: Record<DatastoreMetricId, string> =
     disk_capacity: "DISK_CAPACITY",
     db_connections: "DB_CONNECTIONS",
     replication_lag: "REPLICATION_LAG",
+    replication_apply_lag: "DATABASE_REPLICATION_APPLY_LAG",
     kv_connections: "CONNECTIONS",
     cpu: "CPU",
     cpu_limit: "CPU_LIMIT",

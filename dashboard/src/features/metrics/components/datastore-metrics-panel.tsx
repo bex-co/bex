@@ -405,6 +405,10 @@ function DatastoreMetrics({
     ...live,
     skip: replicas.length === 0,
   });
+  const applyLag = useDatastoreMetrics(kind, target, "replication_apply_lag", {
+    ...live,
+    skip: replicas.length === 0,
+  });
   // Key Value only: connected-clients count (w5/011).
   const kvConnections = useDatastoreMetrics(kind, target, "kv_connections", {
     ...live,
@@ -559,14 +563,33 @@ function DatastoreMetrics({
     [lockDelayedQueries.series, t],
   );
 
+  const lag = {
+    ...replicationLag,
+    series: [...replicationLag.series, ...applyLag.series],
+    loading: replicationLag.loading || applyLag.loading,
+    unavailable:
+      (replicationLag.unavailable || applyLag.unavailable) &&
+      replicationLag.series.length + applyLag.series.length === 0,
+    throttled: replicationLag.throttled || applyLag.throttled,
+    error: replicationLag.error ?? applyLag.error,
+  };
   const replicationLagSeries = useMemo(
-    () =>
-      toLineSeries(
-        replicationLag.series,
-        replicaHue,
-        (s) => s.labels[REPLICA_LABEL],
+    () => [
+      ...toLineSeries(replicationLag.series, replicaHue, (s) =>
+        t("metrics.replicationReplayLine", {
+          replica: s.labels[REPLICA_LABEL],
+        }),
       ),
-    [replicationLag.series],
+      ...toLineSeries(
+        applyLag.series,
+        (s, i) => seriesHue(`apply-${s.labels[REPLICA_LABEL] ?? i}`),
+        (s) =>
+          t("metrics.replicationApplyLine", {
+            replica: s.labels[REPLICA_LABEL],
+          }),
+      ),
+    ],
+    [replicationLag.series, applyLag.series, t],
   );
 
   const panel = (
@@ -762,17 +785,16 @@ function DatastoreMetrics({
               <ChartLegend entries={transactionSeries} />
             </MetricSection>
 
-            {/* Render shows Replication Lag only with a read replica,
-                one line per replica (w6/m871). */}
+            {/* Replication Lag appears only when the database has a read replica. */}
             {replicas.length > 0 ? (
               <MetricSection
                 title={t("metrics.replicationLagTitle")}
-                result={replicationLag}
+                result={lag}
               >
-                <SvgLineChart
-                  unit={replicationLag.series[0]?.unit ?? "seconds"}
-                  series={replicationLagSeries}
-                />
+                <SvgLineChart unit="seconds" series={replicationLagSeries} />
+                <p className="text-muted-foreground mt-2 text-xs">
+                  {t("metrics.replicationLagApplyHint")}
+                </p>
               </MetricSection>
             ) : null}
 

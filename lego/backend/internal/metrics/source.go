@@ -892,6 +892,15 @@ func NewPrometheusReplicationLagSource(base string, hc *http.Client) Replication
 	}
 	base = strings.TrimRight(base, "/")
 	return func(ctx context.Context, req ReplicationLagRequest) ([]MetricSeries, error) {
+		if req.Primary != "" {
+			q := promReplicationApplyLagQuery(req.Namespace, req.Primary, req.Clusters)
+			series, err := promQueryRange(ctx, hc, base, q, req.Start, req.End, stepSeconds(req.Resolution))
+			for i := range series {
+				series[i].Labels = map[string]string{LabelReplica: series[i].Labels["application_name"]}
+				series[i].Unit = unitSeconds
+			}
+			return series, err
+		}
 		q := promReplicationLagQuery(req.Namespace, req.Clusters)
 		return promInstanceQuery(ctx, hc, base, q, "", unitSeconds, req.Start, req.End, stepSeconds(req.Resolution))
 	}
@@ -904,6 +913,18 @@ func promReplicationLagQuery(namespace string, clusters []string) string {
 	}
 	matchers := fmt.Sprintf(`namespace=%q,cnpg_io_cluster=~%q`, namespace, strings.Join(quoted, "|"))
 	return fmt.Sprintf(`max by (pod) (cnpg_pg_replication_lag{%s} and on (pod) cnpg_pg_replication_in_recovery{%s} == 1)`, matchers, matchers)
+}
+
+// Both sender-side lag samples have identical labels, so subtract before
+// consolidating reconnecting senders. The two intervals are observations of
+// recent WAL acknowledgements and can be reported at different instants.
+func promReplicationApplyLagQuery(namespace, primary string, clusters []string) string {
+	quoted := make([]string, len(clusters))
+	for i, cluster := range clusters {
+		quoted[i] = egressquery.RegexEscape(cluster)
+	}
+	matchers := fmt.Sprintf(`namespace=%q,cnpg_io_cluster=%q,usename="streaming_replica",application_name=~%q`, namespace, primary, strings.Join(quoted, "|"))
+	return fmt.Sprintf(`max by (application_name) (clamp_min(cnpg_pg_stat_replication_replay_lag_seconds{%s} - cnpg_pg_stat_replication_flush_lag_seconds{%s}, 0))`, matchers, matchers)
 }
 
 // --- Filter-value discovery: Prometheus's label-values API ---
