@@ -7,7 +7,7 @@
 - Errors are Render's: `port_limit_exceeded` with `limit` and `usage`, and `port_not_exposed`.
 - GraphQL and MCP offer the same.
 
-**Status:** done (closed 2026-12-10 as a duplicate of [w22/m939](../../../w22/blocked/m939/README.md), with [w22/058](../../../w22/058.md) for the ledgers; nothing shipped here, and what w22 does not cover is [152](../../blocked/152.md), [153](../../blocked/153.md) and [154](../../blocked/154.md))
+**Status:** done (closed 2026-12-10 as a duplicate of [w22/m939](../../../w22/blocked/m939/README.md), with [w22/058](../../../w22/done/058.md) for the ledgers; nothing shipped here, and what w22 does not cover is [152](../../blocked/152.md), [153](../../blocked/153.md) and [154](../../blocked/154.md))
 
 ## Tasks (in order)
 
@@ -61,7 +61,7 @@ On production, as the QA user in `bex-canary`, with a disposable sandbox:
   | t001 REST routes, `exposedPorts` on create and reads, `port_limit_exceeded` with `limit` and `usage`, `port_not_exposed`, the refusals go | w22/m939 t002 (validation, limit, idempotency) and t003 (the routes, `SANDBOX_PORTS_UNSUPPORTED` retired, `port_limit_exceeded` through `renderErrorCodes`). Authorize-before-validate is already fixed by w34-routine/431's `1fd7bfffd4`. |
   | t002 lifecycle: restore without ports, resume keeps them, terminate frees them | w22/m939 t002 step 4; the 503 and the resume on the edge shipped in `3450fa6372` |
   | t003 GraphQL and MCP, key levels | w22/m939 t004, and t002 step 5 (Sandboxes write) |
-  | t004 ledgers: ADR018, ADR104, docs-pages, CLI checklist | [w22/058](../../../w22/058.md), and w22/m939 t005 and t007. **w9/150's pack rule is not covered:** [154](../../blocked/154.md) |
+  | t004 ledgers: ADR018, ADR104, docs-pages, CLI checklist | [w22/058](../../../w22/done/058.md), and w22/m939 t005 and t007. **w9/150's pack rule is not covered:** [154](../../blocked/154.md) |
   | t005 production walk | w22/m939 t006 (both SDKs on production: create with ports, list, get, expose, hide, the limit and not-exposed classes, a restore without ports, the URL over HTTP and WebSocket). **The lines it leaves out:** [153](../../blocked/153.md) |
   | t006–t009 parity, simplify, coverage, closeout | w22/m939 t007–t010 |
 

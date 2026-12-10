@@ -5,7 +5,7 @@
 - the pinned Render CLI v2.43.0: `sandboxes create --expose-ports` and `sandboxes ports expose|hide|list`;
 - Render's SDKs at TypeScript v1.15.0 and Python v1.14.0: `exposePorts`, `sandboxes.ports.*` and `SandboxPortLimitExceededError`.
 
-**Status:** done (closed 2026-12-10 as a duplicate of [w22/m939](../../../w22/blocked/m939/README.md), with [w22/058](../../../w22/058.md) for the ledgers; nothing shipped here, and what w22 does not cover is [155](../../blocked/155.md) and [156](../../blocked/156.md))
+**Status:** done (closed 2026-12-10 as a duplicate of [w22/m939](../../../w22/blocked/m939/README.md), with [w22/058](../../../w22/done/058.md) for the ledgers; nothing shipped here, and what w22 does not cover is [155](../../blocked/155.md) and [156](../../blocked/156.md))
 
 ## Tasks (in order)
 
@@ -48,7 +48,7 @@
   | t002 step 3: both scenarios walk a create with ports, `expose`, `get`, `list`, `hide`, the limit and not-exposed errors, and the URL over HTTP and WebSocket | w22/m939 t006 |
   | t001's backend half: the ports requests of `TestPinnedCLIPortsAndASharedFilesystemMountAreRefusedByName` | w22/m939 t003, whose `go test ./...` in `lego/backend` cannot pass until that test changes: it counts `sandbox.NotOfferedRoutes` and expects each ports refusal |
   | t003: the SDK walk on production and its counts in ADR104 | w22/m939 t006 (ADR104 D9 and the checklist's § Render SDK) |
-  | t003: the checklist's ports rows | w22/m939 t005 (`[x]` from its CLI walk on dev-N) and [w22/058](../../../w22/058.md) (their reasons until then) |
+  | t003: the checklist's ports rows | w22/m939 t005 (`[x]` from its CLI walk on dev-N) and [w22/058](../../../w22/done/058.md) (their reasons until then) |
   | t004–t006: simplify, coverage, closeout | w22/m939 t008–t010 |
 
 - **What w22 does not cover, kept as w9 notes:**
