@@ -509,6 +509,9 @@ type Deps struct {
 	// (w22/m311); nil (store off) serves no group route, refuses a create that
 	// names a group and enforces no concurrency limit.
 	SandboxGroups sandbox.GroupStore
+	// SandboxSharedFilesystems holds Render's shared filesystems (w6/m888);
+	// nil (store off) answers their routes 503.
+	SandboxSharedFilesystems sandbox.SharedFilesystemStore
 	// SandboxImages imports Render's sandbox images into the sandbox registry
 	// (w2/m358); nil answers the image routes 503.
 	SandboxImages *sandbox.Images
@@ -1755,6 +1758,7 @@ func sandboxService(base *core.Base, d Deps, resolver core.EnvironmentResolver, 
 		Emails:          identityEmailLookup{d.Identities},
 
 		Groups:              d.SandboxGroups,
+		SharedFilesystems:   d.SandboxSharedFilesystems,
 		Environments:        resolver,
 		Protection:          protection,
 		Images:              d.SandboxImages,
@@ -2252,8 +2256,8 @@ func mountNotOffered(mux *http.ServeMux, routes map[string]core.NotOffered) {
 }
 
 // notOfferedRefusals maps every not-offered Render route pattern to its named
-// 404: sandbox ports at a public URL and shared filesystems, both early
-// access on Render (sandbox.NotOfferedRoutes, w3/m747).
+// 404: sandbox ports at a public URL, early access on Render
+// (sandbox.NotOfferedRoutes, w3/m747).
 var notOfferedRefusals = maps.Clone(sandbox.NotOfferedRoutes)
 
 // notOfferedRoutes are answered before the Render request gate runs: a body

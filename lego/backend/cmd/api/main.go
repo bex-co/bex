@@ -1934,6 +1934,8 @@ func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.C
 			deps.SandboxBilledUsage = st
 			// Sandbox groups and their concurrency limits (w22/m311).
 			deps.SandboxGroups = st
+			// Render's shared filesystems (w6/m888).
+			deps.SandboxSharedFilesystems = st
 			// Sandbox group credentials (w2/m532, ADR122).
 			deps.SandboxCredentials = st
 			// Workspace-delete sandbox teardown (w1/m61): stop the workspace's

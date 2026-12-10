@@ -101,7 +101,10 @@ const (
 // mounted: registration panics (handle, limitedFields, addTool).
 //
 // A group's brokered credentials (ADR122) are sandbox group resources: their
-// reads and writes take those two rows.
+// reads and writes take those two rows. Render's table has no row for shared
+// filesystems (w6/m888), which sandboxes mount as they do a group's images, so
+// bex assigns their list to the read row and their create to the group-write
+// row.
 var rateClasses = map[string]RateClass{
 	"REST POST /v1/sandboxes":                              RateClassCreate,
 	"REST POST /v1/sandboxes/{id}/resume":                  RateClassCreate,
@@ -126,6 +129,7 @@ var rateClasses = map[string]RateClass{
 	"REST GET /v1/sandbox-groups/{sandboxGroupId}/credentials":                         RateClassRead,
 	"REST GET /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}":          RateClassRead,
 	"REST GET /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}/versions": RateClassRead,
+	"REST GET /v1/shared-filesystems":                                                  RateClassRead,
 
 	"REST POST /v1/sandbox-groups":                                                     RateClassGroupWrite,
 	"REST PATCH /v1/sandbox-groups/{sandboxGroupId}":                                   RateClassGroupWrite,
@@ -138,6 +142,7 @@ var rateClasses = map[string]RateClass{
 	"REST PATCH /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}":        RateClassGroupWrite,
 	"REST DELETE /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}":       RateClassGroupWrite,
 	"REST POST /v1/sandbox-groups/{sandboxGroupId}/credentials/{credentialId}/restore": RateClassGroupWrite,
+	"REST POST /v1/shared-filesystems":                                                 RateClassGroupWrite,
 
 	"GQL Mutation.createSandbox":                 RateClassCreate,
 	"GQL Mutation.suspendSandbox":                RateClassTerminate,

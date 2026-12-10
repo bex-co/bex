@@ -234,6 +234,9 @@ type Service struct {
 	// snapshotId or snapshotName (w32/m285); nil answers the snapshot routes
 	// 503. It needs Images, whose registry holds the snapshots too.
 	Snapshots *Snapshots
+	// SharedFilesystems holds Render's shared filesystems (w6/m888); nil
+	// (store off) answers their routes 503.
+	SharedFilesystems SharedFilesystemStore
 	// Credentials holds sandbox group credential metadata & version history
 	// (w2/m532, ADR122); CredentialVault holds their write-only secret values
 	// in OpenBao. Either nil answers the credential routes 503.

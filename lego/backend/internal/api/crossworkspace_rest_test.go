@@ -164,6 +164,13 @@ var callerScopedRoutes = map[string]bool{
 	// workspace by ownerId and gates on can_create there. The by-id routes are
 	// in the wildcard deny matrix.
 	"GET /v1/sandbox-groups": true,
+	// Shared filesystems (w6/m888): the list and the create name their
+	// workspace by ownerId (required) and gate on can_view and can_create of
+	// that exact workspace, so a non-member ownerId is denied
+	// (sandbox.TestSharedFilesystemsInAForeignWorkspaceAreForbiddenAndAudited).
+	// No route takes an sfs- id.
+	"GET /v1/shared-filesystems":  true,
+	"POST /v1/shared-filesystems": true,
 	// Caller/workspace-scoped readiness projection (w11/m6 t001): scoped by
 	// ownerId like the list route, addresses no session by path; its own
 	// Authorize denies non-member callers (TestCapabilitiesProjection).

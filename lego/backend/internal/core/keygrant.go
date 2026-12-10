@@ -72,6 +72,9 @@ const (
 	KeySandboxesFiles       KeyAction = "sandboxes.files"
 	KeySandboxesCredentials KeyAction = "sandboxes.credentials"
 
+	KeySharedFilesystemsView   KeyAction = "sharedfilesystems.view"
+	KeySharedFilesystemsCreate KeyAction = "sharedfilesystems.create"
+
 	KeyDeploysView     KeyAction = "deploys.view"
 	KeyDeploysRun      KeyAction = "deploys.run"
 	KeyDeploysRollback KeyAction = "deploys.rollback"
@@ -205,6 +208,9 @@ var KeyActions = []KeyActionInfo{
 	{KeySandboxesFiles, "Upload and download files", false},
 	{KeySandboxesCredentials, "Create, update, and delete credentials", false},
 
+	{KeySharedFilesystemsView, "List shared filesystems", false},
+	{KeySharedFilesystemsCreate, "Create shared filesystems", false},
+
 	{KeyDeploysView, "View deploys, their status, and history", false},
 	{KeyDeploysRun, "Trigger and cancel deploys", false},
 	{KeyDeploysRollback, "Trigger rollbacks", false},
@@ -301,6 +307,15 @@ var KeyPermissionCatalog = []KeyArea{
 		}},
 		{ID: "sandbox_credentials", Name: "Manage sandbox credentials", Levels: []KeyPermissionLevel{
 			lvl(KeyLevelWrite, rels(RelCanCreate), KeySandboxesCredentials),
+		}},
+	}},
+	// Render's Shared filesystems area (w6/m888, render.com/docs/api-keys
+	// re-read 2026-12-09): one permission, List at Read and at Read & write,
+	// Create at Read & write only.
+	{ID: "shared_filesystems", Name: "Shared filesystems", Permissions: []KeyPermission{
+		{ID: "shared_filesystems", Name: "Shared filesystems", Levels: []KeyPermissionLevel{
+			lvl(KeyLevelRead, rels(RelCanView), KeySharedFilesystemsView),
+			lvl(KeyLevelReadWrite, rels(RelCanView, RelCanCreate), KeySharedFilesystemsView, KeySharedFilesystemsCreate),
 		}},
 	}},
 	{ID: "deploys", Name: "Deploys", Permissions: []KeyPermission{

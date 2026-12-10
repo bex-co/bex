@@ -254,6 +254,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	s.registerImageREST(mux)
 	s.registerSnapshotREST(mux)
 	s.registerCredentialREST(mux)
+	s.registerSharedFilesystemREST(mux)
 }
 
 func (s *Service) lifecycleREST(w http.ResponseWriter, r *http.Request, status int, op func(ctx context.Context, id string) error) {

@@ -462,7 +462,8 @@ func TestEveryLiveSandboxOperationHasARateClass(t *testing.T) {
 			}
 			_, path, _ := strings.Cut(name, " ")
 			return path == "/v1/sandboxes" || strings.HasPrefix(path, "/v1/sandboxes/") ||
-				path == "/v1/sandbox-groups" || strings.HasPrefix(path, "/v1/sandbox-groups/")
+				path == "/v1/sandbox-groups" || strings.HasPrefix(path, "/v1/sandbox-groups/") ||
+				path == "/v1/shared-filesystems"
 		}
 		return strings.Contains(strings.ToLower(name), "sandbox")
 	}

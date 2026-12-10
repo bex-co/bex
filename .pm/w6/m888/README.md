@@ -1,6 +1,6 @@
 # w6 · m888 — Every workspace creates, lists and mounts shared filesystems in its sandboxes, as on Render's public alpha
 
-**Worker:** worker6 **Goal:** bex serves Render's shared-filesystem contract in every workspace: `GET`/`POST /v1/shared-filesystems`, `sharedFilesystems` on a sandbox create, and the Shared filesystems API-key area. A read-write-many store under the sandbox pool's gVisor backs it, so the pinned Render CLI and SDK v1.13.0 work unmodified, as they do against Render. **Status:** in progress (t001 done)
+**Worker:** worker6 **Goal:** bex serves Render's shared-filesystem contract in every workspace: `GET`/`POST /v1/shared-filesystems`, `sharedFilesystems` on a sandbox create, and the Shared filesystems API-key area. A read-write-many store under the sandbox pool's gVisor backs it, so the pinned Render CLI and SDK v1.13.0 work unmodified, as they do against Render. **Status:** in progress (t001, t003 done)
 
 ## Tasks (in order)
 
@@ -8,7 +8,7 @@
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------- | ----- | ---------------- |
 | t001 | [Pick the read-write-many backend and prove it under the sandbox pool's gVisor, file locks included](done/t001.md) — **DONE**                           | 2h    | —                |
 | t002 | [Run the backend on the sandbox pool, one store per workspace, reachable only from that workspace's sandboxes](t002.md)                 | 2h    | t001             |
-| t003 | [`GET`/`POST /v1/shared-filesystems` and the Shared filesystems key area](t003.md)                                                      | 1h30m | t001             |
+| t003 | [`GET`/`POST /v1/shared-filesystems` and the Shared filesystems key area](done/t003.md) — **DONE**                                                      | 1h30m | t001             |
 | t004 | [`sharedFilesystems` on a sandbox create mounts it, creates an unknown name, allows one, and authorizes first](t004.md)                  | 2h    | t002, t003       |
 | t005 | [The mount survives suspend and resume, outlives every sandbox, and no snapshot captures or reverts it](t005.md)                        | 1h30m | t004             |
 | t006 | [100 GB per filesystem and 200 GB per workspace, no usage line, a gauge, and the workspace purge deletes the data](t006.md)             | 1h15m | t004             |

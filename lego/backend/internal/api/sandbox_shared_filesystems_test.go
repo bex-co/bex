@@ -1,0 +1,182 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/sandbox"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+)
+
+// memSharedFilesystems is sandbox.SharedFilesystemStore over a slice, keyed
+// as the table's unique key is (workspace, name).
+type memSharedFilesystems struct {
+	mu   sync.Mutex
+	rows []store.SharedFilesystem
+}
+
+func (m *memSharedFilesystems) EnsureSharedFilesystem(_ context.Context, workspaceID, region, name string) (store.SharedFilesystem, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, fs := range m.rows {
+		if fs.WorkspaceID == workspaceID && fs.Name == name {
+			return fs, false, nil
+		}
+	}
+	fs := store.SharedFilesystem{ID: ids.New(ids.SharedFilesystem), WorkspaceID: workspaceID, Name: name, Region: region, CreatedAt: time.Now().UTC()}
+	m.rows = append(m.rows, fs)
+	return fs, true, nil
+}
+
+func (m *memSharedFilesystems) SharedFilesystems(_ context.Context, workspaceID string) ([]store.SharedFilesystem, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []store.SharedFilesystem{}
+	for i := len(m.rows) - 1; i >= 0; i-- {
+		if m.rows[i].WorkspaceID == workspaceID {
+			out = append(out, m.rows[i])
+		}
+	}
+	return out, nil
+}
+
+// sfsID is Render's shared filesystem id: sfs- and 20 characters.
+var sfsID = regexp.MustCompile(`^sfs-[0-9a-v]{20}$`)
+
+// servedSharedFilesystem reads a create's or a list item's body as Render's
+// SharedFilesystem and checks its shape.
+func servedSharedFilesystem(t *testing.T, raw []byte, owner, name string) sandbox.SharedFilesystem {
+	t.Helper()
+	var fs sandbox.SharedFilesystem
+	if err := json.Unmarshal(raw, &fs); err != nil {
+		t.Fatalf("body %s is not a shared filesystem: %v", raw, err)
+	}
+	if !sfsID.MatchString(fs.ID) || fs.OwnerID != owner || fs.Name != name || fs.Region != "oregon" || fs.CreatedAt.IsZero() {
+		t.Fatalf("shared filesystem = %s, want an sfs- id, ownerId %s, name %s, region oregon and createdAt", raw, owner, name)
+	}
+	return fs
+}
+
+// sharedFilesystemKeyServer is bex-api with sandboxes wired (over a runtime
+// that fails the test when asked: neither route reads a sandbox), shared
+// filesystems in memory, scoped key grants the test edits, and an audit sink.
+func sharedFilesystemKeyServer(t *testing.T) (*Server, *grantStore, *fakeAuditSink) {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("a shared-filesystem request reached the sandbox runtime: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(upstream.Close)
+	grants := &grantStore{grants: map[string]core.KeyGrant{}}
+	sink := &fakeAuditSink{}
+	base := &core.Base{
+		Client: fakeClient(sampleApp("web")), Namespace: "default", KeyGrants: grants, Audit: sink,
+		Workspace: fakeWorkspace{"key-sfs": "tea-bex"}, Authz: &fakeChecker{allow: true},
+	}
+	srv := NewServer(base, Deps{
+		SandboxClient:            sandbox.NewClient(upstream.URL),
+		SandboxSharedFilesystems: &memSharedFilesystems{},
+	})
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+	return srv, grants, sink
+}
+
+// w6/m888 t003: Render's "Shared filesystems" key permission gates both
+// operations, and nothing else does. A Read key lists and is refused the
+// create; Read & write creates (201, then 200 with the same id); a key with
+// neither level, even one with Sandboxes Read & write, is refused both. Each
+// refusal is Render's 403 naming the permission, and writes one denied audit
+// row naming the operation.
+func TestSharedFilesystemsNeedTheirOwnKeyPermission(t *testing.T) {
+	srv, grants, sink := sharedFilesystemKeyServer(t)
+	key := keyOf("key-sfs")
+	const list, create = "/v1/shared-filesystems?ownerId=tea-bex", `{"ownerId":"tea-bex","name":"data"}`
+	denials := func() []core.AuditEvent {
+		var out []core.AuditEvent
+		for _, ev := range auditOfVerb(sink.events, core.AuditVerbScopeClass) {
+			if ev.Outcome == core.AuditDenied {
+				out = append(out, ev)
+			}
+		}
+		return out
+	}
+	refused := func(t *testing.T, method, path, body, op, action string) {
+		t.Helper()
+		before := len(denials())
+		status, got := restAs(t, srv, key, method, path, body)
+		if !grantRefused(status, got) {
+			t.Fatalf("%s %s = %d %v, want 403 %s", method, path, status, got, core.KeyPermissionDeniedCode)
+		}
+		if msg, _ := got["message"].(string); !strings.Contains(msg, action) {
+			t.Errorf("refusal %v does not name %q", got, action)
+		}
+		rows := denials()
+		if len(rows) != before+1 || !strings.Contains(rows[len(rows)-1].Target, op) {
+			t.Fatalf("denied audit rows = %+v, want one more naming %s", rows, op)
+		}
+	}
+
+	grants.set(key.Subject, grantOf("sandboxes:read_write", "sandbox_execution:execute", "sandbox_credentials:write"))
+	refused(t, http.MethodGet, list, "", "REST GET /v1/shared-filesystems", "List shared filesystems")
+	refused(t, http.MethodPost, "/v1/shared-filesystems", create, "REST POST /v1/shared-filesystems", "Create shared filesystems")
+
+	grants.set(key.Subject, grantOf("shared_filesystems:read"))
+	refused(t, http.MethodPost, "/v1/shared-filesystems", create, "REST POST /v1/shared-filesystems", "Create shared filesystems")
+	status, body := restAs(t, srv, key, http.MethodGet, list, "")
+	if status != http.StatusOK {
+		t.Fatalf("Read key list = %d %v, want 200", status, body)
+	}
+
+	grants.set(key.Subject, grantOf("shared_filesystems:read_write"))
+	before := len(denials())
+	first, firstBody := restAs(t, srv, key, http.MethodPost, "/v1/shared-filesystems", create)
+	again, againBody := restAs(t, srv, key, http.MethodPost, "/v1/shared-filesystems", create)
+	if first != http.StatusCreated || again != http.StatusOK || firstBody["id"] != againBody["id"] {
+		t.Fatalf("Read & write key creates = %d %v then %d %v, want 201 then 200 with the same id", first, firstBody, again, againBody)
+	}
+	if len(denials()) != before {
+		t.Fatalf("an allowed create wrote a denial: %+v", denials())
+	}
+
+	grants.set(key.Subject, grantOf("shared_filesystems:read"))
+	req := httptest.NewRequest(http.MethodGet, list, nil).WithContext(core.WithIdentity(context.Background(), key))
+	rec := httptest.NewRecorder()
+	mux := srv.restHandler()
+	srv.withScopeClassREST(mux, mux).ServeHTTP(rec, req)
+	var items []json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &items); err != nil || rec.Code != http.StatusOK || len(items) != 1 {
+		t.Fatalf("Read key list = %d %s, want a plain array with the one filesystem", rec.Code, rec.Body)
+	}
+	if fs := servedSharedFilesystem(t, items[0], "tea-bex", "data"); fs.ID != firstBody["id"] {
+		t.Fatalf("listed %s, want the created %v", fs.ID, firstBody["id"])
+	}
+}

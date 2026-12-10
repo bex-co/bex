@@ -301,9 +301,8 @@ func InvalidSnapshotNameError(field string) error {
 // exactly once (`invalid_owner_id`), as the group list does, and a cursor is a
 // well-formed `snp-` id.
 func ValidateSnapshotListQuery(q url.Values) error {
-	if owners := q["ownerId"]; len(owners) != 1 || owners[0] == "" {
-		return core.NewBadRequestError(CodeInvalidOwnerID, "ownerId is required exactly once",
-			map[string]any{"field": "ownerId"})
+	if _, err := requireOwnerID(q["ownerId"]); err != nil {
+		return err
 	}
 	return validateListCursor(q, ids.SandboxSnapshot)
 }

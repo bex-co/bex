@@ -141,7 +141,6 @@ var neverEmptyArrayRoutes = map[string]string{
 	"GET /v1/notification-settings/owners/{ownerId}":     "Render's owner notification settings: an id, booleans and a level; no array (w3/m271)",
 	"GET /v1/sandboxes/{id}/ports":                       "answers 404 SANDBOX_PORTS_UNSUPPORTED, never a list (CLI v2.40, w3/m747)",
 	"GET /v1/sandboxes/{id}/ports/{port}":                "answers 404 SANDBOX_PORTS_UNSUPPORTED (CLI v2.40, w3/m747)",
-	"GET /v1/shared-filesystems":                         "answers 404 SHARED_FILESYSTEMS_UNSUPPORTED, never a list (CLI v2.40, w3/m747)",
 }
 
 // unreachableArrayRoutes are array routes this DB-less harness cannot drive to

@@ -53,6 +53,11 @@ var rendersTables = []struct {
 	{"Sandboxes", "Manage sandbox credentials", map[KeyLevel][]string{
 		KeyLevelWrite: {"Create, update, and delete credentials"},
 	}},
+	// Added on Render's page by 2026-12-09 (w6/m888), after Sandboxes.
+	{"Shared filesystems", "Shared filesystems", map[KeyLevel][]string{
+		KeyLevelRead:      {"List shared filesystems"},
+		KeyLevelReadWrite: {"List shared filesystems", "Create shared filesystems"},
+	}},
 	// Render's Deploys table shares Read and Run columns across both rows, so
 	// "Deployment information" marks View deploys under Read only while "Run
 	// deployments" owns Run (w34-routine/093: no phantom deploys:run duplicate).

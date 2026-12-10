@@ -269,6 +269,7 @@ var idKindRouting = map[string]struct{ family, why string }{
 	ids.SandboxGroup.Prefix():             {"sandbox-groups", ""},
 	ids.SandboxBuild.Prefix():             {"", "an imported image is addressed under its sandbox group"},
 	ids.SandboxSnapshot.Prefix():          {"", "a snapshot is addressed under its sandbox group, or captured under its sandbox"},
+	ids.SharedFilesystem.Prefix():         {"", "a shared filesystem is listed and created under the ownerId its route names, and a sandbox mounts it by name; no route takes its id (w6/m888)"},
 	ids.StaticRoute.Prefix():              {"", "a derived rule listed under its static site; no per-rule verb yet"},
 	ids.StaticHeader.Prefix():             {"", "a derived rule listed under its static site; no per-rule verb yet"},
 	ids.AgentModelRequest.Prefix():        {"", "gateway-internal usage-report idempotency key, no API"},

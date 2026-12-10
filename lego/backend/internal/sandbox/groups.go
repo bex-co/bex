@@ -254,9 +254,8 @@ func validateGroupID(id string) error {
 // end of list. The `limit` bounds are the gate's own schema check, which
 // answers invalid_limit.
 func ValidateGroupListQuery(q url.Values) error {
-	if owners := q["ownerId"]; len(owners) != 1 || owners[0] == "" {
-		return core.NewBadRequestError(CodeInvalidOwnerID, "ownerId is required exactly once",
-			map[string]any{"field": "ownerId"})
+	if _, err := requireOwnerID(q["ownerId"]); err != nil {
+		return err
 	}
 	return validateListCursor(q, ids.SandboxGroup)
 }

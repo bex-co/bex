@@ -345,10 +345,25 @@
       "reads": "status: running ends the wait; errored, terminated, suspending and suspended end it with SandboxNotRunningError",
       "note": "the read create({wait: true}) / create(wait=True) and waitUntilRunning / wait_until_running repeat. Since v1.13.0 the delay after a read is intervalMs until fixedPeriodMs have passed since the wait began, then doubles after each read up to maxIntervalMs, and the wait gives up after timeoutMs. v1.12.0 began at 250 ms and doubled at once. A refused read ends the wait: TypeScript throws SandboxCreateWaitError with the refusal as its cause, and a 429 is Python's RateLimitError"
     },
+    "sharedFilesystems.create": {
+      "method": "POST",
+      "path": "/shared-filesystems",
+      "body": { "ownerId": "$OWNER", "name": "data" },
+      "success": [201, 200],
+      "reads": "the filesystem (sharedFilesystem): id, ownerId, name, region, createdAt. 201 creates it; 200 returns the one the workspace already has under that name in that region and changes nothing",
+      "note": "served since w6/m888 t003 (was refused by name)"
+    },
+    "sharedFilesystems.list": {
+      "method": "GET",
+      "path": "/shared-filesystems?ownerId=$OWNER",
+      "success": [200],
+      "reads": "a plain array of sharedFilesystem, no cursor",
+      "note": "served since w6/m888 t003 (was refused by name)"
+    },
     "groupEnvironment": "group-environment-contract.json"
   },
   "notOffered": {
-    "_comment": "Calls Render labels private alpha (ports, v1.12.0) or alpha (shared filesystems, v1.13.0), which bex does not offer (ADR104 § Out of scope). None is in Render's public OpenAPI. bex-api refuses each by name, never with the router's bare answer: a route with 404 and bex's code, the create field with 400 and the sentence alone (create-sandbox is a Render operation, whose errors carry only Render's codes, w8/411). Both SDKs raise a ClientError that carries the message. $PORT stands for a port number.",
+    "_comment": "Calls Render labels private alpha (ports, v1.12.0) or alpha (shared filesystems, v1.13.0), which bex does not offer (ADR104 § Out of scope); the shared-filesystem list and create are served since w6/m888 (requests), and a sandbox create that mounts one is still refused. None is in Render's public OpenAPI. bex-api refuses each by name, never with the router's bare answer: a route with 404 and bex's code, the create field with 400 and the sentence alone (create-sandbox is a Render operation, whose errors carry only Render's codes, w8/411). Both SDKs raise a ClientError that carries the message. $PORT stands for a port number.",
     "requests": {
       "ports.expose": {
         "method": "PUT",
@@ -396,25 +411,6 @@
         "refusal": {
           "status": 400,
           "message": "sandbox ports at a public URL are not available on bex yet: create the sandbox without exposedPorts (--expose-ports)"
-        }
-      },
-      "sharedFilesystems.list": {
-        "method": "GET",
-        "path": "/shared-filesystems?ownerId=$OWNER",
-        "refusal": {
-          "status": 404,
-          "code": "SHARED_FILESYSTEMS_UNSUPPORTED",
-          "message": "shared filesystems are not available on bex yet"
-        }
-      },
-      "sharedFilesystems.create": {
-        "method": "POST",
-        "path": "/shared-filesystems",
-        "body": { "ownerId": "$OWNER", "name": "data" },
-        "refusal": {
-          "status": 404,
-          "code": "SHARED_FILESYSTEMS_UNSUPPORTED",
-          "message": "shared filesystems are not available on bex yet"
         }
       },
       "create(sharedFilesystems)": {

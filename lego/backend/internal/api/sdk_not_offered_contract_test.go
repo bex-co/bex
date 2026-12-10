@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,15 +31,16 @@ import (
 )
 
 // w3/182: the calls of Render's SDK v1.13.0 for sandbox ports at a public URL
-// (private alpha on Render) and shared filesystems (alpha), as
-// internal/sandbox/testdata/sdk-v1.13.0-contract.json records them, go
-// through the composed server and each gets the refusal the contract names:
-// a sentence saying the feature is not offered, which both SDKs raise as a
-// ClientError carrying it.
+// (private alpha on Render) and a sandbox create that mounts a shared
+// filesystem (alpha), as internal/sandbox/testdata/sdk-v1.13.0-contract.json
+// records them, go through the composed server and each gets the refusal the
+// contract names: a sentence saying the feature is not offered, which both
+// SDKs raise as a ClientError carrying it. The shared-filesystem list and
+// create are served since w6/m888 (TestSDKSharedFilesystemListAndCreateAreServed).
 //
 // The contract's routes are exactly the ones sandbox.NotOfferedRoutes mounts,
 // so a route added to either side without the other fails here.
-func TestSDKPortsAndSharedFilesystemsAreRefusedByName(t *testing.T) {
+func TestSDKPortsAndASharedFilesystemMountAreRefusedByName(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.13.0-contract.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -96,5 +98,73 @@ func TestSDKPortsAndSharedFilesystemsAreRefusedByName(t *testing.T) {
 	slices.Sort(routes)
 	if mounted := slices.Sorted(maps.Keys(sandbox.NotOfferedRoutes)); !slices.Equal(routes, mounted) {
 		t.Errorf("the SDK contract refuses the routes %v, and bex-api mounts %v", routes, mounted)
+	}
+}
+
+// w6/m888 t003: the SDK v1.13.0 sharedFilesystems.create() and list()
+// requests the contract records go through the composed server: create answers
+// 201 with Render's SharedFilesystem, the same create again 200 with the same
+// id (both statuses the SDK accepts), and list a plain array holding it.
+func TestSDKSharedFilesystemListAndCreateAreServed(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.13.0-contract.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type request struct {
+		Method  string          `json:"method"`
+		Path    string          `json:"path"`
+		Body    json.RawMessage `json:"body"`
+		Success []int           `json:"success"`
+	}
+	var c struct {
+		Requests struct {
+			Create request `json:"sharedFilesystems.create"`
+			List   request `json:"sharedFilesystems.list"`
+		} `json:"requests"`
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	create, list := c.Requests.Create, c.Requests.List
+	if create.Method != http.MethodPost || list.Method != http.MethodGet {
+		t.Fatalf("the contract has no served sharedFilesystems.create and list: %+v %+v", create, list)
+	}
+	bind := strings.NewReplacer("$OWNER", "tea-bex").Replace
+	var body struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(create.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	handler := notOfferedServer(t)
+	send := func(r request) *httptest.ResponseRecorder {
+		t.Helper()
+		payload := ""
+		if len(r.Body) > 0 {
+			payload = bind(string(r.Body))
+		}
+		rec := do(t, handler, r.Method, "/v1"+bind(r.Path), testToken, payload)
+		if !slices.Contains(r.Success, rec.Code) {
+			t.Fatalf("%s %s = %d %s, which the SDK does not accept (%v)", r.Method, r.Path, rec.Code, rec.Body, r.Success)
+		}
+		return rec
+	}
+
+	first := send(create)
+	again := send(create)
+	if first.Code != http.StatusCreated || again.Code != http.StatusOK {
+		t.Fatalf("create twice = %d then %d, want 201 then 200", first.Code, again.Code)
+	}
+	created := servedSharedFilesystem(t, first.Body.Bytes(), "tea-bex", body.Name)
+	if same := servedSharedFilesystem(t, again.Body.Bytes(), "tea-bex", body.Name); same != created {
+		t.Fatalf("the same create again = %+v, want %+v unchanged", same, created)
+	}
+	listed := send(list)
+	var items []json.RawMessage
+	if err := json.Unmarshal(listed.Body.Bytes(), &items); err != nil || len(items) != 1 {
+		t.Fatalf("list = %s, want a plain array of one", listed.Body)
+	}
+	if got := servedSharedFilesystem(t, items[0], "tea-bex", body.Name); got != created {
+		t.Fatalf("listed %+v, want %+v", got, created)
 	}
 }

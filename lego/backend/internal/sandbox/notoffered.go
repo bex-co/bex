@@ -23,14 +23,16 @@ import (
 )
 
 // Render CLI v2.40.0 (w3/m747) calls two features Render keeps in early
-// access and bex does not offer (ADR104 § Out of scope): a sandbox port at a
-// public URL (`sandboxes ports expose|hide|list`, `sandboxes create
-// --expose-ports`) and shared filesystems (`shared-filesystems list`,
-// `sandboxes create --shared-filesystem`, and since v2.41.0
-// `shared-filesystems create --name`, w8/m783). Neither is in Render's public
-// OpenAPI. Each request is refused with a sentence that names the feature,
-// never the router's bare 404 or strict decoding's `unknown field
-// "exposedPorts"`, which the CLI prints as they come.
+// access, neither in Render's public OpenAPI: a sandbox port at a public URL
+// (`sandboxes ports expose|hide|list`, `sandboxes create --expose-ports`),
+// which bex does not offer (ADR104 § Out of scope), and shared filesystems
+// (`shared-filesystems list`, `sandboxes create --shared-filesystem`, and
+// since v2.41.0 `shared-filesystems create --name`, w8/m783). bex serves the
+// shared-filesystem list and create (sharedfs.go, w6/m888); a sandbox create
+// that mounts one is still refused here until it can mount it. Each refused
+// request gets a sentence that names the feature, never the router's bare 404
+// or strict decoding's `unknown field "exposedPorts"`, which the CLI prints as
+// they come.
 const (
 	// CodeSandboxPortsUnsupported names sandbox ports at a public URL.
 	CodeSandboxPortsUnsupported = "SANDBOX_PORTS_UNSUPPORTED"
@@ -41,8 +43,8 @@ const (
 	sharedFilesystemsNotOffered = "shared filesystems are not available on bex yet"
 )
 
-// NotOfferedRoutes are the routes of those two features, as the pinned
-// client's generated requests name them. Each answers a 404 with the sentence
+// NotOfferedRoutes are the routes of sandbox ports, as the pinned client's
+// generated requests name them. Each answers a 404 with the sentence
 // above (ADR018 § Render operation omissions). The composition root mounts
 // them apart from the Service: they answer the same for every id and whether
 // or not a sandbox runtime is configured, they read no workspace data, and so
@@ -52,8 +54,6 @@ var NotOfferedRoutes = map[string]core.NotOffered{
 	"GET /v1/sandboxes/{id}/ports/{port}":    {Code: CodeSandboxPortsUnsupported, Message: portsNotOffered},
 	"PUT /v1/sandboxes/{id}/ports/{port}":    {Code: CodeSandboxPortsUnsupported, Message: portsNotOffered},
 	"DELETE /v1/sandboxes/{id}/ports/{port}": {Code: CodeSandboxPortsUnsupported, Message: portsNotOffered},
-	"GET /v1/shared-filesystems":             {Code: CodeSharedFilesystemsUnsupported, Message: sharedFilesystemsNotOffered},
-	"POST /v1/shared-filesystems":            {Code: CodeSharedFilesystemsUnsupported, Message: sharedFilesystemsNotOffered},
 }
 
 // refuseNotOfferedCreateFields refuses a create that asks for either feature:
