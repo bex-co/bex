@@ -241,22 +241,21 @@ func mustRandom(t *testing.T, p v1.Platform) v1.Image {
 }
 
 // What stays a 400 before any build exists (w22/m785 line 4): a malformed
-// reference, a reference the registry cannot serve, the size cap and a name
-// Render refuses. An image of another platform is a build that fails
-// (TestImportFailsAsRendersConversionDoes).
+// reference, a reference the registry cannot serve and a name Render refuses.
+// An image of another platform, or one past an import's temporary storage, is
+// a build that fails (TestImportFailsAsRendersConversionDoes,
+// TestAnImportIsBoundByRendersTemporaryStorage).
 func TestImportRefusesImagesASandboxCannotRun(t *testing.T) {
 	f := newImageFixture(t)
-	f.svc.Images.MaxBytes = 4096
-	big := hostOf(f.source) + "/acme/big:1"
-	pushImage(t, big, linuxAMD64, 8192)
+	app := hostOf(f.source) + "/acme/app:1"
+	pushImage(t, app, linuxAMD64, 256)
 
 	for _, tc := range []struct{ body, code, mentions string }{
-		{fmt.Sprintf(`{"name":"big","sourceImage":%q}`, big), CodeSandboxImageInvalid, "limited to"},
 		{fmt.Sprintf(`{"name":"gone","sourceImage":%q}`, hostOf(f.source)+"/acme/missing:1"), CodeSandboxImageUnavailable, "could not serve"},
 		{`{"name":"bad","sourceImage":"UPPER/Case::x"}`, CodeSandboxImageInvalid, "not an image reference"},
-		{fmt.Sprintf(`{"name":"","sourceImage":%q}`, big), CodeSandboxImageInvalid, "name must be"},
+		{fmt.Sprintf(`{"name":"","sourceImage":%q}`, app), CodeSandboxImageInvalid, "name must be"},
 		// Render reserves the build-id prefix (w8/m442).
-		{fmt.Sprintf(`{"name":"sbb-anything","sourceImage":%q}`, big), CodeSandboxImageInvalid, "the prefix reserved for build IDs"},
+		{fmt.Sprintf(`{"name":"sbb-anything","sourceImage":%q}`, app), CodeSandboxImageInvalid, "the prefix reserved for build IDs"},
 	} {
 		code, body := f.importImage(t, tc.body)
 		if code != http.StatusBadRequest || errCode(body) != tc.code || !strings.Contains(body, tc.mentions) {

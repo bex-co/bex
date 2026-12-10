@@ -45,8 +45,9 @@ import (
 // reads the copy back from the sandbox registry, in-cluster, rather than
 // downloading the source a second time, flattens its layers with their
 // whiteouts (mutate.Extract), and fails the build with Render's
-// missing_boot_tools when a required tool is absent, or invalid_image when a
-// layer does not read as a tar filesystem.
+// missing_boot_tools when a required tool is absent, invalid_image when a
+// layer does not read as a tar filesystem, or internal_error when the layers
+// unpack to more than an import's temporary storage (Render's 40 GB, w5/214).
 
 // bootTools are the tools Render requires of a custom image, in its order:
 // /bin/sh at that path, the others anywhere on the image's PATH.
@@ -84,8 +85,9 @@ func (im *Images) checkImported(ctx context.Context, b store.SandboxBuild, diges
 		return err
 	}
 	searchPath := imagePath(cfg.Config.Env)
-	missing, err := missingBootTools(ctx, storedImage{img, blobs}, searchPath)
+	missing, err := missingBootTools(ctx, storedImage{img, blobs}, searchPath, im.importStorage())
 	var read registryReadError
+	var refused *buildFailure
 	switch {
 	case err == nil && len(missing) == 0:
 		return nil
@@ -95,6 +97,8 @@ func (im *Images) checkImported(ctx context.Context, b store.SandboxBuild, diges
 		return &buildFailure{code: buildFailedBootTools, reason: fmt.Sprintf(
 			"image lacks %s, which sandbox boot requires; sandbox images must include /bin/sh, and cat, mkdir, mount, pivot_root and umount on their PATH (this image's: %s)",
 			andList(missing), searchPath)}
+	case errors.As(err, &refused):
+		return err
 	case ctx.Err() != nil:
 		return fmt.Errorf("read the imported image's layers: %w", ctx.Err())
 	case errors.As(err, &read):
@@ -118,8 +122,9 @@ func imagePath(env []string) string {
 
 // missingBootTools lists the bootTools img's flattened filesystem lacks,
 // looking up each one but /bin/sh in the absolute directories of searchPath.
-func missingBootTools(ctx context.Context, img v1.Image, searchPath string) ([]string, error) {
-	files, err := readFiles(ctx, img)
+// Its files may unpack to at most limit bytes (readFiles).
+func missingBootTools(ctx context.Context, img v1.Image, searchPath string, limit int64) ([]string, error) {
+	files, err := readFiles(ctx, img, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -159,13 +164,17 @@ type fileEntry struct {
 	hard bool
 }
 
-// readFiles flattens img's layers, whiteouts applied, into a fileTree.
-func readFiles(ctx context.Context, img v1.Image) (fileTree, error) {
+// readFiles flattens img's layers, whiteouts applied, into a fileTree. The
+// bytes they unpack to, every file's that the flattening keeps, are the
+// import's temporary storage: past limit, the build fails as Render's import
+// does, before the file that passes it is read.
+func readFiles(ctx context.Context, img v1.Image, limit int64) (fileTree, error) {
 	flat := mutate.Extract(img)
 	defer func() { _ = flat.Close() }()
 	stream := ctxReader{ctx, flat}
 	r := tar.NewReader(stream)
 	files := fileTree{}
+	var unpacked int64
 	for {
 		h, err := r.Next()
 		if errors.Is(err, io.EOF) {
@@ -179,6 +188,12 @@ func readFiles(ctx context.Context, img v1.Image) (fileTree, error) {
 		if err != nil {
 			return nil, err
 		}
+		size := entryBytes(h)
+		if size > limit-unpacked {
+			return nil, &buildFailure{code: buildFailedInternal,
+				reason: importStorageExceeded(limit, "its layers unpack to more than that")}
+		}
+		unpacked += size
 		name := path.Clean("/" + h.Name)
 		switch {
 		case h.Typeflag == tar.TypeReg:
@@ -189,6 +204,16 @@ func readFiles(ctx context.Context, img v1.Image) (fileTree, error) {
 			files[name] = fileEntry{link: path.Clean("/" + h.Linkname), hard: true}
 		}
 	}
+}
+
+// entryBytes is the bytes a tar entry unpacks to: its size, but none for a
+// link, device, directory or fifo, whose size tar ignores.
+func entryBytes(h *tar.Header) int64 {
+	switch h.Typeflag {
+	case tar.TypeLink, tar.TypeSymlink, tar.TypeChar, tar.TypeBlock, tar.TypeDir, tar.TypeFifo:
+		return 0
+	}
+	return h.Size
 }
 
 // regular reports whether p names a regular file, following symlinks and

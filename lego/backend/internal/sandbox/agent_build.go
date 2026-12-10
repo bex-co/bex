@@ -54,7 +54,7 @@ type AgentImageCommit struct {
 }
 
 // ErrAgentImageStorageLimit is a build image refused for its size: past the
-// imported-image cap or the workspace's sandbox storage cap (ADR111 D9).
+// agent-image cap or the workspace's sandbox storage cap (ADR111 D9).
 var ErrAgentImageStorageLimit = errors.New("the build image would pass the sandbox storage limit")
 
 var imageDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -201,8 +201,8 @@ func (s *Service) commitAgentSandbox(ctx context.Context, c agentCommit) (AgentI
 	if err != nil {
 		return AgentImageCommit{}, paused(err)
 	}
-	if size > s.Images.maxBytes() {
-		return AgentImageCommit{}, paused(fmt.Errorf("%w: the image is %s, over the %s an image may hold", ErrAgentImageStorageLimit, formatGB(size), formatGB(s.Images.maxBytes())))
+	if limit := s.Images.maxAgentImageBytes(); size > limit {
+		return AgentImageCommit{}, paused(fmt.Errorf("%w: the image is %s, over the %s an image may hold", ErrAgentImageStorageLimit, formatGB(size), formatGB(limit)))
 	}
 	if err := c.reserve(ctx, size); err != nil {
 		return AgentImageCommit{}, paused(err)

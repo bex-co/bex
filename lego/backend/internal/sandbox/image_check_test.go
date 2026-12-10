@@ -56,10 +56,12 @@ import (
 // tools render.com/docs/sandboxes-creating § Image requirements lists, and
 // invalid_image for one whose layers or config cannot be read.
 
-// tarEntry is one entry of a test layer.
+// tarEntry is one entry of a test layer; a regular file holds size zero
+// bytes, or a short script when size is 0.
 type tarEntry struct {
 	name, link string
 	kind       byte
+	size       int
 }
 
 func file(name string) tarEntry { return tarEntry{name: name, kind: tar.TypeReg} }
@@ -87,6 +89,9 @@ func tarLayer(t *testing.T, entries ...tarEntry) v1.Layer {
 		var body []byte
 		if e.kind == tar.TypeReg {
 			body = []byte("#!/tool\n")
+			if e.size > 0 {
+				body = make([]byte, e.size)
+			}
 			h.Size = int64(len(body))
 		}
 		if err := w.WriteHeader(h); err != nil {
@@ -170,7 +175,7 @@ func TestMissingBootTools(t *testing.T) {
 			for _, entries := range tc.layers {
 				layers = append(layers, tarLayer(t, entries...))
 			}
-			got, err := missingBootTools(context.Background(), imageOf(t, layers...), cmp.Or(tc.path, defaultSearchPath))
+			got, err := missingBootTools(context.Background(), imageOf(t, layers...), cmp.Or(tc.path, defaultSearchPath), defaultImportStorageBytes)
 			if err != nil || !slices.Equal(got, tc.want) {
 				t.Fatalf("missingBootTools = %v, %v; want %v", got, err, tc.want)
 			}
@@ -179,7 +184,7 @@ func TestMissingBootTools(t *testing.T) {
 	// Each tool, alone missing, is named alone.
 	for _, tool := range bootTools {
 		entries := slices.DeleteFunc(slices.Clone(complete), func(e tarEntry) bool { return path.Base(e.name) == path.Base(tool) })
-		got, err := missingBootTools(context.Background(), imageOf(t, tarLayer(t, entries...)), defaultSearchPath)
+		got, err := missingBootTools(context.Background(), imageOf(t, tarLayer(t, entries...)), defaultSearchPath, defaultImportStorageBytes)
 		if err != nil || !slices.Equal(got, []string{tool}) {
 			t.Errorf("without %s: missingBootTools = %v, %v", tool, got, err)
 		}

@@ -105,7 +105,7 @@ Deleting an environment cancels its queued and running builds and deletes its im
 
 ### D9 — Storage and charges
 
-A build's image is at most 10 GB compressed, the imported-image limit. It counts toward the workspace's sandbox storage cap (ADR104 D11) as imported images do, and a build that would pass the cap fails with `storage_limit_reached`. Images are not charged, as imported images are not (ADR104 § Images: Render documents no charge for them, and Devin documents none for snapshots). The builder sandbox's compute counts like an agent session's sandbox.
+A build's image is at most 10 GB compressed, a cap of its own (`defaultMaxAgentImageBytes`). Until w5/214 (2026-12-10) it was also the imported-image limit, which is now Render's 40 GB of temporary storage per import (ADR104 § Images). It counts toward the workspace's sandbox storage cap (ADR104 D11) as imported images do, and a build that would pass the cap fails with `storage_limit_reached`. Images are not charged, as imported images are not (ADR104 § Images: Render documents no charge for them, and Devin documents none for snapshots). The builder sandbox's compute counts like an agent session's sandbox.
 
 ### D10 — Surfaces
 

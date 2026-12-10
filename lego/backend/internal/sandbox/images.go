@@ -105,9 +105,17 @@ const (
 	// import limits, read 2026-12-10; w8-routine/438).
 	defaultImportsInFlight       = 2
 	importLimitRetryAfterSeconds = 30
-	// defaultMaxImageBytes caps an image's compressed size (10 GB, a quarter of
-	// a sandbox's 40 GB filesystem).
-	defaultMaxImageBytes = 10 * store.BytesPerDecimalGB
+	// defaultImportStorageBytes is Render's temporary storage per image
+	// import, 40 GB: "An image import fails if it requires more temporary
+	// storage than this limit. An import might require more temporary storage
+	// than the image's size." (render.com/docs/sandboxes-limits § Image import
+	// limits, read 2026-12-10; w5/214). An import fails when its image is
+	// larger compressed, before anything is copied, or when its layers unpack
+	// to more (checkImported).
+	defaultImportStorageBytes = 40 * store.BytesPerDecimalGB
+	// defaultMaxAgentImageBytes caps an agent build's committed image (10 GB,
+	// ADR111 D9), which was the imported-image limit too until w5/214.
+	defaultMaxAgentImageBytes = 10 * store.BytesPerDecimalGB
 	// imagesSegment is the path under a workspace's snapshot namespace that
 	// holds its imported images, one repository per build.
 	imagesSegment = "/images/"
@@ -199,8 +207,13 @@ type Images struct {
 	// Registry is the sandbox registry and the importer's credential, which may
 	// write a workspace's snapshot repositories.
 	Registry RegistryConfig
-	// MaxBytes caps an image's compressed size (0: defaultMaxImageBytes).
-	MaxBytes int64
+	// ImportStorageBytes is the temporary storage an import may need, its
+	// image's compressed size and the bytes its layers unpack to each (0:
+	// defaultImportStorageBytes). Tests shrink it.
+	ImportStorageBytes int64
+	// MaxAgentImageBytes caps an agent build's committed image (0:
+	// defaultMaxAgentImageBytes).
+	MaxAgentImageBytes int64
 	// PlatformBudgetBytes bounds the imported bytes of every workspace
 	// together, below the shared registry's volume
 	// (BEX_SANDBOX_IMPORT_PLATFORM_BUDGET_GB; 0: none, w5/m383).
@@ -279,11 +292,12 @@ func (w *workspaceSlots) acquire(ctx context.Context, workspace string) (func(),
 	}
 }
 
-func (im *Images) maxBytes() int64 {
-	if im.MaxBytes > 0 {
-		return im.MaxBytes
-	}
-	return defaultMaxImageBytes
+func (im *Images) importStorage() int64 {
+	return cmp.Or(im.ImportStorageBytes, defaultImportStorageBytes)
+}
+
+func (im *Images) maxAgentImageBytes() int64 {
+	return cmp.Or(im.MaxAgentImageBytes, defaultMaxAgentImageBytes)
 }
 
 func (im *Images) workspaceShare() int64 {
@@ -477,16 +491,18 @@ type resolvedSource struct {
 	workingDir *string     // OCI Config.WorkingDir parsed here; nil when failed before config parse
 	// failed is how a source Render accepts and then fails to convert
 	// settles, right after its 201 and with nothing copied: no linux/amd64
-	// image (unsupported_platform), or a config that is not an image's
-	// (invalid_image). The build carries Render's code, as an SDK's
+	// image (unsupported_platform), a config that is not an image's
+	// (invalid_image), or more than an import's temporary storage
+	// (internal_error, w5/214). The build carries Render's code, as an SDK's
 	// waitUntilReady reads it (w22/m785).
 	failed *buildFailure
 }
 
 // resolveSource resolves ref to its digest and checks the image it names can
-// be copied: within the size cap, with every blob bex would hold. A source
-// with no linux/amd64 image, or whose config is not an image's, resolves
-// too, to a build that fails with Render's code (resolvedSource.failed).
+// be copied, with every blob bex would hold. A source with no linux/amd64
+// image, whose config is not an image's, or larger compressed than an
+// import's temporary storage resolves too, to a build that fails with
+// Render's code (resolvedSource.failed).
 func (im *Images) resolveSource(ctx context.Context, ref string, cred *RegistryCredential) (resolvedSource, error) {
 	parsed, err := name.ParseReference(strings.TrimSpace(ref))
 	if err != nil {
@@ -577,13 +593,20 @@ func (im *Images) resolveSource(ctx context.Context, ref string, cred *RegistryC
 	if err != nil {
 		return resolvedSource{}, unavailable(err)
 	}
-	if size > im.maxBytes() {
-		return resolvedSource{}, core.NewBadRequestError(CodeSandboxImageInvalid,
-			fmt.Sprintf("%s is %s compressed; sandbox images are limited to %s", parsed, formatGB(size), formatGB(im.maxBytes())),
-			map[string]any{"field": "sourceImage", "sizeBytes": size, "limitBytes": im.maxBytes()})
+	if limit := im.importStorage(); size > limit {
+		// An import needs at least its image's size (Render's words).
+		return failed(buildFailedInternal, importStorageExceeded(limit, fmt.Sprintf("the image is %s compressed", formatGB(size))))
 	}
 	src.image, src.size = checked, size
 	return src, nil
+}
+
+// importStorageExceeded is the failureReason of an import that needs more
+// than limit of temporary storage, Render's 40 GB, for the reason why. Render
+// documents no failureCode for it, so the build carries internal_error, its
+// SDK enum's catch-all; Render's own code is unverified (w5/214).
+func importStorageExceeded(limit int64, why string) string {
+	return fmt.Sprintf("image import requires more than the %s of temporary storage an image import may use: %s", formatGB(limit), why)
 }
 
 // unsupportedPlatform is the failureReason of a source of another platform,
@@ -660,8 +683,8 @@ func (s *Service) ImportImage(ctx context.Context, groupID string, req ImportIma
 	if strings.TrimSpace(req.SourceImage) == "" {
 		return Build{}, core.NewBadRequestError(CodeSandboxImageInvalid, "sourceImage is required", map[string]any{"field": "sourceImage"})
 	}
-	// An import stores up to the image size cap in the platform registry, so it
-	// takes the billing gates a sandbox create takes (round 24, S-3).
+	// An import stores its image in the platform registry, so it takes the
+	// billing gates a sandbox create takes (round 24, S-3).
 	if err := s.RequireBillingFor(ctx, group.WorkspaceID, true); err != nil {
 		return Build{}, err
 	}
@@ -1153,8 +1176,8 @@ func fromOtherHost(err error, host string) bool {
 // buildFailureOf is the failureCode and failureReason an import failure
 // reads: the image's own (a buildFailure) as it names them, the deadline, a
 // source registry's refusal by kind, and anything on bex's side as
-// internal_error. Size and blob problems are refused before the import
-// starts, so they never reach here.
+// internal_error. Blob problems are refused before the import starts, so
+// they never reach here.
 func buildFailureOf(err error) (code, reason string) {
 	var refused *buildFailure
 	if errors.As(err, &refused) {

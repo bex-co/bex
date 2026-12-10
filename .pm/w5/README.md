@@ -21,7 +21,7 @@ User selection 2026-12-10: "pm them to w5", over the seventeenth `/pm-brainstorm
 - **Item 4 (image import limits) — reshaped:** two imports at once and `Retry-After: 30` are [w8-routine/438](../w8-routine/blocked/438.md); its remainder, the 10 GB compressed cap against Render's 40 GB of temporary storage, is 214 below.
 - **Item 5 (skills pack at `render-oss/skills@acc90c0`) — dropped as done:** [w9/150](../w9/done/150.md), with [w9/154](../w9/blocked/154.md) parked for the ports wording.
 
-- [ ] **214** — [A sandbox image import is refused above 10 GB compressed, where Render bounds an import by 40 GB of temporary storage](214.md) (~1h, parity) ← round 17 item 4; `defaultMaxImageBytes` (`lego/backend/internal/sandbox/images.go:107`) has no ADR018 row or sign-off, and nothing bounds an import's unpacked bytes
+- [x] **214** — [A sandbox image import is refused above 10 GB compressed, where Render bounds an import by 40 GB of temporary storage](done/214.md) (~1h, parity) ← round 17 item 4; `defaultMaxImageBytes` (`lego/backend/internal/sandbox/images.go:107`) has no ADR018 row or sign-off, and nothing bounds an import's unpacked bytes — **DONE 2026-12-10**: an import is bounded by Render's 40 GB of temporary storage. An image over 40 GB compressed, or whose files unpack past 40 GB with whiteouts applied, is accepted and its build fails `internal_error` (Render's code for it is unverified). The 10 GB compressed cap is gone, and an `int4`-typed insert that turned every import over about 2.1 GB compressed into a 500 is fixed. `TestAnImportIsBoundByRendersTemporaryStorage` drives REST, GraphQL and MCP; ADR104 § Images, ADR018 and the render-artifacts record it.
 
 ## Approved queue — 2026-12-09 (brainstorm round 16)
 

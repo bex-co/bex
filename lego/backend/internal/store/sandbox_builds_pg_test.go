@@ -327,3 +327,23 @@ func TestSandboxBuildWorkingDirPG(t *testing.T) {
 		})
 	}
 }
+
+// w5/214: a build records the compressed size its manifest declares past
+// 2^31 bytes. The insert's NULLIF($9, 0) typed the size int4, so every import
+// of an image over about 2.1 GB compressed answered 500 before it started.
+func TestSandboxBuildRecordsASizePastInt4PG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-build-size").ID
+	group, err := st.EnsureDefaultSandboxGroup(ctx, ws, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const size = 39 * BytesPerDecimalGB
+	b, created, err := st.CreateSandboxBuild(ctx, NewSandboxBuild{WorkspaceID: ws, SandboxGroupID: group.ID, Name: "big",
+		SourceRepository: "docker.io", SourceImage: "library/big", SourceReference: "1", SourceDigest: "sha256:big", SizeBytes: size,
+		WorkspaceShareBytes: 2 * size}, 0)
+	if err != nil || !created || b.SizeBytes == nil || *b.SizeBytes != size {
+		t.Fatalf("create a %d-byte build = %+v (created %v), %v; want it recorded at its size", size, b, created, err)
+	}
+}

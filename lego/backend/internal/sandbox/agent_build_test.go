@@ -314,7 +314,7 @@ func TestCommitAgentBuildSandboxRefusals(t *testing.T) {
 	})
 	t.Run("past the image cap", func(t *testing.T) {
 		f := newCommitFixture(t)
-		f.svc.Images.MaxBytes = 10
+		f.svc.Images.MaxAgentImageBytes = 10
 		if _, err := f.lifecycle.CommitAgentBuildSandbox(context.Background(), "tea-a", f.build, "builder-1"); !errors.Is(err, ErrAgentImageStorageLimit) {
 			t.Fatalf("commit past the image cap = %v", err)
 		}

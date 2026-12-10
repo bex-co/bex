@@ -173,7 +173,7 @@ func TestRetainAgentSessionSandboxRefusalsAfterThePauseEndTheSandbox(t *testing.
 	})
 	t.Run("past the image cap", func(t *testing.T) {
 		f := newRetainFixture(t)
-		f.svc.Images.MaxBytes = 10
+		f.svc.Images.MaxAgentImageBytes = 10
 		if _, err := f.retain(); !errors.Is(err, ErrAgentImageStorageLimit) || !errors.Is(err, ErrAgentSandboxPaused) {
 			t.Fatalf("retain past the image cap = %v", err)
 		}

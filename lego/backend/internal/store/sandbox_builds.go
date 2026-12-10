@@ -198,7 +198,7 @@ func (s *PGStore) CreateSandboxBuild(ctx context.Context, in NewSandboxBuild, ma
 		}
 		b, err = scanSandboxBuild(tx.QueryRow(ctx, `
 			INSERT INTO sandbox_builds (id, workspace_id, sandbox_group_id, name, source_repository, source_image, source_reference, source_digest, size_bytes, working_dir)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, 0), $10)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9::bigint, 0), $10)
 			RETURNING `+sandboxBuildColumns,
 			ids.New(ids.SandboxBuild), in.WorkspaceID, in.SandboxGroupID, in.Name,
 			in.SourceRepository, in.SourceImage, in.SourceReference, in.SourceDigest, in.SizeBytes, in.WorkingDir))
