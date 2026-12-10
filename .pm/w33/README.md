@@ -49,8 +49,6 @@
 
 - [x] **024** — [A service create or Blueprint that declares custom domains past the plan's allowance asks for a payment method while the meter is live](done/024.md) (~1h) ← follow-up from w33/m919 t003 (2026-12-10): only the Add Custom Domain verb asks today — **DONE 2026-12-10**. A create and its dry run ask after their host checks, and a Blueprint asks once for its whole stack before any write.
 
-- [ ] **025** — [Record sandbox ports as a gap with owners in the parity ledgers](025.md) (~30m; docs) ← same brainstorm, item 4
-
 - [ ] **026** — [Decide whether sandbox port URLs get a domain of their own, as Render's `onrender.run`](026.md) (~20m; needs the user's answer) ← same brainstorm, item 5
 
 - [x] **021** — [Show the detected port after a successful web deploy](done/021.md). Production replay on `58b9a011d998` confirmed one port and docs pair 300 seconds after the live line across CLI, GraphQL and MCP.
