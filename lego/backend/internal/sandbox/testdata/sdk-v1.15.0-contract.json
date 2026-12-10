@@ -391,7 +391,7 @@
       "added": ["session"],
       "where": "the operation path parameter of POST /sandboxes/$SANDBOX/runs/{operation}/token (TypeScript paths and operations, Python ConnectSandboxRunOperation)",
       "session": "a WebSocket at the token's uri (wss, subprotocol render.sandbox-exec.v1, method GET) that carries the command's stdin and signals; closing it kills the command, and a sandbox started before sessions existed answers the upgrade with 501",
-      "bex": "only stream is served, which is the one operation either SDK's exec sends; sync and session answer the generic 400 unsupported run operation until w22/053 refuses both by name"
+      "bex": "only stream is served, which is the one operation either SDK's exec sends; sync and session are refused by name (w22/053, notOffered requests runs.sync and runs.session)"
     },
     "executionOperations": {
       "added": ["session"],
@@ -410,7 +410,7 @@
     }
   },
   "notOffered": {
-    "_comment": "Calls Render labels private alpha (ports, v1.12.0) or alpha (shared filesystems, v1.13.0), which bex does not offer (ADR104 § Out of scope); the shared-filesystem list and create are served since w6/m888 (requests), and a sandbox create that mounts one is still refused. None is in Render's public OpenAPI. bex-api refuses each by name, never with the router's bare answer: a route with 404 and bex's code, the create field with 400 and the sentence alone (create-sandbox is a Render operation, whose errors carry only Render's codes, w8/411). Both SDKs raise a ClientError that carries the message. $PORT stands for a port number.",
+    "_comment": "Calls Render labels private alpha (ports, v1.12.0) or alpha (shared filesystems, v1.13.0), which bex does not offer (ADR104 § Out of scope); the shared-filesystem list and create are served since w6/m888 (requests), and a sandbox create that mounts one is still refused. None is in Render's public OpenAPI. bex-api refuses each by name, never with the router's bare answer: a route with 404 and bex's code, the create field with 400 and the sentence alone (create-sandbox is a Render operation, whose errors carry only Render's codes, w8/411). The run operations sync and session of the generated clients' connect-sandbox-run (generated.runOperations) are not offered either (w22/053): each is refused by name with 400 and the sentence alone, once the caller is authorized and before any sandbox is read; neither SDK's exec sends them. Both SDKs raise a ClientError that carries the message. $PORT stands for a port number.",
     "requests": {
       "ports.expose": {
         "method": "PUT",
@@ -470,6 +470,22 @@
         "refusal": {
           "status": 400,
           "message": "shared filesystems are not available on bex yet: create the sandbox without sharedFilesystems (--shared-filesystem)"
+        }
+      },
+      "runs.sync": {
+        "method": "POST",
+        "path": "/sandboxes/$SANDBOX/runs/sync/token?ownerId=$OWNER",
+        "refusal": {
+          "status": 400,
+          "message": "buffered sandbox runs (operation \"sync\") are not available on bex yet: use the \"stream\" operation"
+        }
+      },
+      "runs.session": {
+        "method": "POST",
+        "path": "/sandboxes/$SANDBOX/runs/session/token?ownerId=$OWNER",
+        "refusal": {
+          "status": 400,
+          "message": "sandbox run sessions over a WebSocket (operation \"session\") are not available on bex yet: use the \"stream\" operation"
         }
       }
     },

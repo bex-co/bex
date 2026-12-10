@@ -266,6 +266,82 @@ func TestConnectRunRefusalsMintNothing(t *testing.T) {
 	}
 }
 
+// w22/053: Render's connect-sandbox-run also takes `sync` and `session`, which
+// bex does not serve. Each is refused by name, so a client can tell "not on
+// bex yet" from a bad request; any other value keeps the bad-request error,
+// and `stream` still mints a token whose redeem runs the command. A caller
+// without can_create is refused before the operation is judged.
+func TestConnectRunRefusesTheOperationsBexDoesNotServeByName(t *testing.T) {
+	c := loadExecContract(t)
+	named := map[string]string{
+		"sync":    `buffered sandbox runs (operation "sync") are not available on bex yet: use the "stream" operation`,
+		"session": `sandbox run sessions over a WebSocket (operation "session") are not available on bex yet: use the "stream" operation`,
+	}
+	f := newConnectFixture(t, "id-a", nil)
+	for operation, message := range named {
+		resp, out := f.mint(t, "/v1/sandboxes/os-1/runs/"+operation+"/token?ownerId=tea-a", c.Command)
+		if resp.StatusCode != http.StatusBadRequest || out["code"] != CodeSandboxRunOperationUnsupported || out["message"] != message {
+			t.Errorf("%s = %d %v, want 400 %s %q", operation, resp.StatusCode, out, CodeSandboxRunOperationUnsupported, message)
+		}
+		if params, _ := out["params"].(map[string]any); params["operation"] != operation {
+			t.Errorf("%s: params = %v, want the operation named", operation, out["params"])
+		}
+		if _, leaked := out["token"]; leaked {
+			t.Errorf("%s: a refused mint returned a token: %v", operation, out)
+		}
+		denied := newConnectFixture(t, "id-a", denyChecker{})
+		if resp, out := denied.mint(t, "/v1/sandboxes/os-1/runs/"+operation+"/token?ownerId=tea-a", c.Command); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s without can_create = %d %v, want 403 before the operation is judged", operation, resp.StatusCode, out)
+		}
+	}
+
+	resp, out := f.mint(t, "/v1/sandboxes/os-1/runs/attach/token?ownerId=tea-a", c.Command)
+	if msg, _ := out["message"].(string); resp.StatusCode != http.StatusBadRequest || out["code"] != nil ||
+		!strings.Contains(msg, `unsupported run operation "attach"`) {
+		t.Errorf("attach = %d %v, want the uncoded bad request", resp.StatusCode, out)
+	}
+	if f.executor.calls.Load() != 0 {
+		t.Fatal("a refused operation ran something")
+	}
+
+	resp, out = f.mint(t, "/v1/sandboxes/os-1/runs/stream/token?ownerId=tea-a", c.Command)
+	if resp.StatusCode != http.StatusCreated || out["token"] == nil {
+		t.Fatalf("stream = %d %v, want a token", resp.StatusCode, out)
+	}
+	if resp, body := f.redeem(t, out["uri"].(string), out["token"].(string), c.Command); resp.StatusCode != c.Stream.Status || body != c.Transcripts.Exit7 {
+		t.Fatalf("stream redeem = %d %q, want the command's stream", resp.StatusCode, body)
+	}
+}
+
+// A refused run operation is judged before the sandbox is read, so it never
+// wakes a suspended sandbox; a stream mint still starts the resume.
+func TestARefusedRunOperationLeavesASuspendedSandboxAsleep(t *testing.T) {
+	f := newIdleFixture(t)
+	f.os.add("os-1", "Paused", f.now.Add(-time.Hour), "900", nil)
+	f.os.set("os-1", func(b *fakeBox) { b.stuck = true })
+	mux := http.NewServeMux()
+	f.svc.RegisterREST(mux)
+	mint := func(operation string) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/v1/sandboxes/os-1/runs/"+operation+"/token?ownerId=tea-a", strings.NewReader(`{"command":"true"}`)).WithContext(callerCtx()))
+		return rr
+	}
+	for _, operation := range []string{"sync", "session", "attach"} {
+		if rr := mint(operation); rr.Code != http.StatusBadRequest {
+			t.Fatalf("%s = %d %s, want 400", operation, rr.Code, rr.Body)
+		}
+	}
+	if got := f.os.lifecycleCalls(); len(got) != 0 {
+		t.Fatalf("refused mints made lifecycle calls %v, want none", got)
+	}
+	if rr := mint(ConnectOperationStream); rr.Code != http.StatusCreated {
+		t.Fatalf("stream = %d %s, want 201", rr.Code, rr.Body)
+	}
+	if got := f.os.lifecycleCalls(); !slices.Equal(got, []string{"resume os-1"}) {
+		t.Fatalf("lifecycle calls = %v, want the stream mint's resume", got)
+	}
+}
+
 // Render's round-7 contract (2026-11-13) drops the mint's {command} body
 // (w3/065): a token minted without one is unbound, and its single redeem runs
 // the command the stream request names. It is still single-use, and a redeem

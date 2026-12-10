@@ -256,7 +256,7 @@ func TestSandboxClassesAndTheGeneralBudgetAreSeparate(t *testing.T) {
 	if n := send(t, h, 1, http.MethodPost, box+"/terminate?ownerId=tea-a", "token-a", "", http.StatusNoContent); n != 0 {
 		t.Fatal("a terminate was rate limited after 500 other sandbox calls")
 	}
-	if n := send(t, h, 600, http.MethodPost, box+"/runs/sync/token?ownerId=tea-a", "token-a", `{"command":"true"}`, http.StatusServiceUnavailable); n != 0 {
+	if n := send(t, h, 600, http.MethodPost, box+"/runs/stream/token?ownerId=tea-a", "token-a", `{"command":"true"}`, http.StatusServiceUnavailable); n != 0 {
 		t.Fatalf("%d of 600 execs in a minute were rate limited", n)
 	}
 	// 399 more make 1,000 of each; the next of each is refused.

@@ -278,6 +278,9 @@ func agentExecArgv(command string) []string {
 	return []string{"/bin/sh", "-c", agentExecShell, "bex-exec", agentWorkdir, command}
 }
 
+// errExecTargetRequired refuses an exec that names no sandbox or no command.
+var errExecTargetRequired = fmt.Errorf("%w: sandbox id and command are required", core.ErrBadRequest)
+
 func (s *Service) execEnabled() bool {
 	return s.Exec != nil && len(s.Exec.Secret) > 0 && s.Exec.GatewayURL != ""
 }
@@ -297,7 +300,11 @@ func (s *Service) execEnabled() bool {
 // The returned release ends the command's hold on the sandbox's idle timer
 // (holdActive); the caller runs it when the stream ends.
 func (s *Service) dialGateway(ctx context.Context, req ExecRequest) (*http.Response, func(), execTarget, error) {
-	ws, raw, err := s.authorizeExecTarget(ctx, req.OwnerID, req.SandboxID, req.Command, true)
+	var refusal error
+	if req.Command == "" {
+		refusal = errExecTargetRequired
+	}
+	ws, raw, err := s.authorizeExecTarget(ctx, req.OwnerID, req.SandboxID, refusal)
 	if err != nil {
 		return nil, nil, execTarget{}, err
 	}
@@ -371,11 +378,13 @@ func (s *Service) openExecution(ctx context.Context, req ExecRequest, target exe
 // resume a sandbox that was suspended for inactivity (ensureRunning), so the
 // run token is minted, and the command runs, against a running sandbox.
 //
-// A direct exec and every redeem must name a command; the run connect mint
-// may not (Render's round-7 mint, w3/065), so it passes needCommand false. The
-// check stays after authorization: an unauthorized caller is refused (and
-// audited) before any input is judged.
-func (s *Service) authorizeExecTarget(ctx context.Context, ownerID, sandboxID, command string, needCommand bool) (string, osSandbox, error) {
+// refusal is the caller's input judged by the verb (nil accepts it): a direct
+// exec and every redeem must name a command, and the run connect mint, which
+// may not (Render's round-7 mint, w3/065), must name an operation bex serves.
+// It is returned after authorization, so an unauthorized caller is refused
+// (and audited) before any input is judged, and before the sandbox is read,
+// so a refused request never resumes a suspended sandbox (w22/053).
+func (s *Service) authorizeExecTarget(ctx context.Context, ownerID, sandboxID string, refusal error) (string, osSandbox, error) {
 	ctx, err := s.scopeSandbox(ctx, ownerID, sandboxID)
 	if err != nil {
 		return "", osSandbox{}, err
@@ -383,11 +392,14 @@ func (s *Service) authorizeExecTarget(ctx context.Context, ownerID, sandboxID, c
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return "", osSandbox{}, err
 	}
+	if refusal != nil {
+		return "", osSandbox{}, refusal
+	}
 	if !s.execEnabled() || !s.enabled() {
 		return "", osSandbox{}, core.ErrSandboxesUnavailable
 	}
-	if sandboxID == "" || (needCommand && command == "") {
-		return "", osSandbox{}, fmt.Errorf("%w: sandbox id and command are required", core.ErrBadRequest)
+	if sandboxID == "" {
+		return "", osSandbox{}, errExecTargetRequired
 	}
 	ws, ok := s.Tenant(ctx)
 	if !ok {

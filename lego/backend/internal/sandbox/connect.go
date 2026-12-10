@@ -46,7 +46,8 @@ import (
 // minter's identity and the same exec gate, once.
 const (
 	// ConnectOperationStream is the only run operation bex serves; the
-	// pinned client sends it for `ea sandboxes exec`.
+	// pinned client sends it for `ea sandboxes exec`. Render's `sync` and
+	// `session` are refused by name (checkRunOperation, w22/053).
 	ConnectOperationStream = "stream"
 	// ConnectStreamPattern is the redeem route, mounted on the root mux OUTSIDE
 	// the auth gate (internal/api/server.go) and classified in the always-public
@@ -139,16 +140,13 @@ func (c *ExecConfig) connectTTL() time.Duration {
 // gets no token. baseURL is the public API origin the returned URI is built
 // on (the pinned client follows it verbatim).
 func (s *Service) ConnectRun(ctx context.Context, req ConnectRequest, baseURL string) (ConnectResponse, error) {
-	ws, raw, err := s.authorizeExecTarget(ctx, req.OwnerID, req.SandboxID, req.Command, false)
+	ws, raw, err := s.authorizeExecTarget(ctx, req.OwnerID, req.SandboxID, checkRunOperation(req.Operation))
 	if err != nil {
 		return ConnectResponse{}, err
 	}
 	// Bind and advertise the canonical id whichever form the caller used, so the
 	// token, the stream URI, and every other surface name one sandbox one way.
 	sandboxID := canonicalID(raw)
-	if req.Operation != ConnectOperationStream {
-		return ConnectResponse{}, fmt.Errorf("%w: unsupported run operation %q (only %q is supported)", core.ErrBadRequest, req.Operation, ConnectOperationStream)
-	}
 	idn, ok := core.IdentityFrom(ctx)
 	if !ok || idn.Subject == "" {
 		return ConnectResponse{}, fmt.Errorf("%w: a connect token needs a caller identity", core.ErrForbidden)

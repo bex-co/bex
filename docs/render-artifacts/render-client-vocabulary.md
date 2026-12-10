@@ -26,7 +26,7 @@ Read 2026-12-10: render-oss/cli v2.43.0 and render-oss/sdk typescript/v1.15.0 kn
 | `enum AuditLogEvent DeleteSandboxCredentialEvent` | served | w22/m903: `lego/backend/internal/audit/service.go` records a group credential's delete under Render's name |
 | `enum AuditLogEvent RestoreSandboxCredentialEvent` | served | w22/m903: `lego/backend/internal/audit/service.go` records a group credential's restore under Render's name |
 | `enum AuditLogEvent UpdateSandboxCredentialEvent` | served | w22/m903: `lego/backend/internal/audit/service.go` records a group credential's update under Render's name |
-| `enum ExecutionOperation session` | omitted | w22/053: the run operation `session` is refused by name until bex builds sessions |
+| `enum ExecutionOperation session` | omitted | w22/057 builds sessions; until then the run operation `session` is refused by name (`checkRunOperation`, w22/053), so no execution record carries it (ADR018 § Render operation omissions: Render sandbox run operations `sync` and `session`) |
 | `field PostgresDetail parameterOverrides` | omitted | ADR018 § Render operation omissions: Render Postgres operations only in its generated clients (bex retired the field, w2/066, D2=A) |
 | `field PostgresPATCHInput parameterOverrides` | omitted | ADR018 § Render operation omissions: Render Postgres operations only in its generated clients; refused by name (`parameterOverridesRetiredError`) |
 | `field PostgresPOSTInput parameterOverrides` | omitted | ADR018 § Render operation omissions: Render Postgres operations only in its generated clients; refused by name (`parameterOverridesRetiredError`) |
