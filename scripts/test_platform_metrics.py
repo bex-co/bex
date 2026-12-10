@@ -262,6 +262,26 @@ def verify_datastore_activity_scrapes(prometheus):
     backends = dict(identity, __name__="cnpg_backends_total", datname="dpg_x")
     assert relabel(cnpg, backends) == backends, "The existing connection series is unchanged"
 
+    load = jobs["cnpg-tenant-db-load"]
+    assert jobs["cnpg-tenant-db"]["scrape_interval"] == "60s" and load["scrape_interval"] == "30s"
+    targets = load["relabel_configs"]
+    for instance in (identity, replica):
+        discovered = {
+            "__meta_kubernetes_namespace": instance["namespace"],
+            "__meta_kubernetes_pod_name": instance["pod"],
+            "__meta_kubernetes_pod_label_cnpg_io_cluster": instance["cnpg_io_cluster"],
+            "__meta_kubernetes_pod_container_port_name": "metrics",
+            "__meta_kubernetes_pod_phase": "Running",
+        }
+        selected = relabel(targets, discovered)
+        assert {key: selected[key] for key in instance} == instance
+        assert relabel(targets, dict(discovered, __meta_kubernetes_namespace="auth")) is None
+        assert relabel(targets, dict(discovered, __meta_kubernetes_pod_container_port_name="postgresql")) is None
+    load_sample = dict(identity, __name__="cnpg_bex_postgres_load_active_sessions", wait_event="CPU")
+    assert relabel(load["metric_relabel_configs"], load_sample) == load_sample
+    assert relabel(cnpg, load_sample) is None
+    assert relabel(load["metric_relabel_configs"], backends) is None
+
 
 def verify_sandbox_pod_scrape(prometheus):
     """A gVisor sandbox's CPU exists only on its pod-level cAdvisor row, which

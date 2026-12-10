@@ -707,7 +707,7 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 			Namespace: namespace, Cluster: resource, Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
 	case MetricDatabaseSize, MetricDatabaseTransactionExhaustion, MetricDatabaseTransactionExhaustionLimit,
-		MetricDatabaseReplicationSlotActive, MetricDatabaseReplicationSlotLag, MetricDatabaseReplicationSlotRetainedWAL:
+		MetricDatabaseReplicationSlotActive, MetricDatabaseReplicationSlotLag, MetricDatabaseReplicationSlotRetainedWAL, MetricDatabaseLoad:
 		if pg.replica != "" && isPostgresSlotMetric(q.Metric) {
 			return nil, nil
 		}

@@ -1145,6 +1145,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST GET /v1/metrics/memory-target":                                               {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/network-activity":                                            {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/postgres-database-size":                                      {core.KeyMonitoringMetrics},
+	"REST GET /v1/metrics/postgres-load":                                               {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/postgres-replication-slot-active":                            {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/postgres-replication-slot-lag":                               {core.KeyMonitoringMetrics},
 	"REST GET /v1/metrics/postgres-replication-slot-retained-wal":                      {core.KeyMonitoringMetrics},

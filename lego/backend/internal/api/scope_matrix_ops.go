@@ -930,6 +930,7 @@ var classifiedOps = map[string]string{
 	"REST GET /v1/metrics/memory-target":                                               core.OpClassRead,
 	"REST GET /v1/metrics/network-activity":                                            core.OpClassRead,
 	"REST GET /v1/metrics/postgres-database-size":                                      core.OpClassRead,
+	"REST GET /v1/metrics/postgres-load":                                               core.OpClassRead,
 	"REST GET /v1/metrics/postgres-replication-slot-active":                            core.OpClassRead,
 	"REST GET /v1/metrics/postgres-replication-slot-lag":                               core.OpClassRead,
 	"REST GET /v1/metrics/postgres-replication-slot-retained-wal":                      core.OpClassRead,

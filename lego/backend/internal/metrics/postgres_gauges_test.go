@@ -123,6 +123,10 @@ func TestPostgresGaugesAgreeAcrossSurfaces(t *testing.T) {
 				series.Unit = unitBytes
 			}
 		}
+		if req.Metric == MetricDatabaseLoad {
+			series.Labels = map[string]string{LabelWaitEventType: "Lock", LabelWaitEvent: "relation"}
+			series.Points[0].Value = 0.5
+		}
 		return []MetricSeries{series}, nil
 	}
 	for _, tt := range []struct{ metric, rest, graphql, want string }{
@@ -132,12 +136,13 @@ func TestPostgresGaugesAgreeAcrossSurfaces(t *testing.T) {
 		{MetricDatabaseReplicationSlotActive, "postgres-replication-slot-active", "DATABASE_REPLICATION_SLOT_ACTIVE", `{"L":{"slotName":"cdc"},"V":[1]}`},
 		{MetricDatabaseReplicationSlotLag, "postgres-replication-slot-lag", "DATABASE_REPLICATION_SLOT_LAG", `{"L":{"slotName":"cdc"},"V":[10]}`},
 		{MetricDatabaseReplicationSlotRetainedWAL, "postgres-replication-slot-retained-wal", "DATABASE_REPLICATION_SLOT_RETAINED_WAL", `{"L":{"slotName":"cdc"},"V":[10]}`},
+		{MetricDatabaseLoad, "postgres-load", "DATABASE_LOAD", `{"L":{"waitEvent":"relation","waitEventType":"Lock"},"V":[0.5]}`},
 	} {
 		t.Run(tt.metric, func(t *testing.T) {
 			for surface, got := range readActivitySurfaces(t, svc, DatastoreDatabase, "dpg-fixture", tt.metric, tt.rest, tt.graphql) {
-				if surface == "graphql" && tt.metric == MetricDatabaseReplicationSlotActive {
+				if surface == "graphql" && (tt.metric == MetricDatabaseReplicationSlotActive || tt.metric == MetricDatabaseLoad) {
 					if !strings.Contains(got.err, "unknown datastore metrics name") {
-						t.Errorf("GraphQL slot activity = %+v, want the unknown-metric refusal", got)
+						t.Errorf("GraphQL metric %s = %+v, want the unknown-metric refusal", tt.metric, got)
 					}
 					continue
 				}
@@ -169,6 +174,7 @@ func TestPostgresGaugeRefusalsAndRetention(t *testing.T) {
 	for _, path := range []string{
 		"postgres-transaction-id-exhaustion", "postgres-transaction-id-exhaustion-limit",
 		"postgres-replication-slot-active", "postgres-replication-slot-lag", "postgres-replication-slot-retained-wal",
+		"postgres-load",
 	} {
 		rec := serveREST(svc, "/v1/metrics/"+path+"?resource=dpg-fixture&resource=dpg-other")
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "one Postgres ID") {
@@ -245,26 +251,22 @@ tests:
         values: '80 8192 95469856'
     promql_expr_test:
 `
-	type sample struct {
-		labels string
-		value  int
-	}
 	var rules strings.Builder
 	rules.WriteString(fixture)
 	for _, tc := range []struct {
 		metric, cluster, at string
-		samples             []sample
+		samples             []promTestSample
 	}{
-		{MetricDatabaseSize, "dpg-a", "1m", []sample{{`{datname="app"}`, 8}, {`{datname="reporting"}`, 11}}},
-		{MetricDatabaseTransactionExhaustion, "dpg-a", "0m", []sample{{"{}", 0}}},
-		{MetricDatabaseTransactionExhaustion, "dpg-a", "1m", []sample{{"{}", 1}}},
-		{MetricDatabaseTransactionExhaustion, "dpg-a", "2m", []sample{{"{}", 0}}},
-		{MetricDatabaseTransactionExhaustion, "dpg-a-r-0123456789", "1m", []sample{{"{}", 2}}},
-		{MetricDatabaseTransactionExhaustionLimit, "dpg-a", "2m", []sample{{"{}", 10}}},
-		{MetricDatabaseReplicationSlotActive, "dpg-a", "0m", []sample{{`{slot_name="cdc"}`, 1}}},
-		{MetricDatabaseReplicationSlotActive, "dpg-a", "1m", []sample{{`{slot_name="cdc"}`, 0}}},
-		{MetricDatabaseReplicationSlotLag, "dpg-a", "2m", []sample{{`{slot_name="cdc"}`, 95469856}}},
-		{MetricDatabaseReplicationSlotRetainedWAL, "dpg-a", "1m", []sample{{`{slot_name="cdc"}`, 16384}}},
+		{MetricDatabaseSize, "dpg-a", "1m", []promTestSample{{`{datname="app"}`, 8}, {`{datname="reporting"}`, 11}}},
+		{MetricDatabaseTransactionExhaustion, "dpg-a", "0m", []promTestSample{{"{}", 0}}},
+		{MetricDatabaseTransactionExhaustion, "dpg-a", "1m", []promTestSample{{"{}", 1}}},
+		{MetricDatabaseTransactionExhaustion, "dpg-a", "2m", []promTestSample{{"{}", 0}}},
+		{MetricDatabaseTransactionExhaustion, "dpg-a-r-0123456789", "1m", []promTestSample{{"{}", 2}}},
+		{MetricDatabaseTransactionExhaustionLimit, "dpg-a", "2m", []promTestSample{{"{}", 10}}},
+		{MetricDatabaseReplicationSlotActive, "dpg-a", "0m", []promTestSample{{`{slot_name="cdc"}`, 1}}},
+		{MetricDatabaseReplicationSlotActive, "dpg-a", "1m", []promTestSample{{`{slot_name="cdc"}`, 0}}},
+		{MetricDatabaseReplicationSlotLag, "dpg-a", "2m", []promTestSample{{`{slot_name="cdc"}`, 95469856}}},
+		{MetricDatabaseReplicationSlotRetainedWAL, "dpg-a", "1m", []promTestSample{{`{slot_name="cdc"}`, 16384}}},
 		{MetricDatabaseReplicationSlotRetainedWAL, "dpg-a", "2m", nil},
 	} {
 		req := PostgresGaugeRequest{Namespace: "tea-a", Cluster: tc.cluster, Metric: tc.metric, ReadReplica: tc.cluster != "dpg-a"}
@@ -272,10 +274,24 @@ tests:
 		if err != nil {
 			t.Fatal(err)
 		}
-		fmt.Fprintf(&rules, "      - expr: '%s'\n        eval_time: %s\n        exp_samples:\n", query, tc.at)
-		for _, want := range tc.samples {
-			fmt.Fprintf(&rules, "          - labels: '%s'\n            value: %d\n", want.labels, want.value)
-		}
+		appendPromTestExpression(&rules, query, tc.at, tc.samples)
 	}
 	runPromtoolTests(t, promtool, rules.String())
+}
+
+type promTestSample struct {
+	labels string
+	value  float64
+}
+
+func appendPromTestExpression(rules *strings.Builder, query, at string, samples []promTestSample) {
+	fmt.Fprintf(rules, "      - expr: '%s'\n        eval_time: %s\n", strings.ReplaceAll(query, "'", "''"), at)
+	if len(samples) == 0 {
+		rules.WriteString("        exp_samples: []\n")
+		return
+	}
+	rules.WriteString("        exp_samples:\n")
+	for _, want := range samples {
+		fmt.Fprintf(rules, "          - labels: '%s'\n            value: %g\n", strings.ReplaceAll(want.labels, "'", "''"), want.value)
+	}
 }

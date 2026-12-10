@@ -100,6 +100,7 @@ var emptyListCases = []emptyListCase{
 	{route: "GET /v1/metrics/active-connections", path: "/v1/metrics/active-connections?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/db-connections", path: "/v1/metrics/db-connections?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/postgres-database-size", path: "/v1/metrics/postgres-database-size?resource=pg1", withApp: true},
+	{route: "GET /v1/metrics/postgres-load", path: "/v1/metrics/postgres-load?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/postgres-replication-slot-active", path: "/v1/metrics/postgres-replication-slot-active?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/postgres-replication-slot-lag", path: "/v1/metrics/postgres-replication-slot-lag?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/postgres-replication-slot-retained-wal", path: "/v1/metrics/postgres-replication-slot-retained-wal?resource=pg1", withApp: true},

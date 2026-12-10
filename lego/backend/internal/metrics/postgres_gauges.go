@@ -33,11 +33,14 @@ const (
 	MetricDatabaseReplicationSlotActive      = "database_replication_slot_active"
 	MetricDatabaseReplicationSlotLag         = "database_replication_slot_lag"
 	MetricDatabaseReplicationSlotRetainedWAL = "database_replication_slot_retained_wal"
+	MetricDatabaseLoad                       = "database_load"
 
-	LabelDatabaseName = "databaseName"
-	LabelSlotName     = "slotName"
-	postgresXIDScale  = 2_000_000_000
-	unitUnitless      = "unitless"
+	LabelDatabaseName  = "databaseName"
+	LabelSlotName      = "slotName"
+	LabelWaitEventType = "waitEventType"
+	LabelWaitEvent     = "waitEvent"
+	postgresXIDScale   = 2_000_000_000
+	unitUnitless       = "unitless"
 )
 
 // PostgresGaugeRequest identifies one CNPG cluster and the gauge to read.
@@ -57,7 +60,20 @@ func isPostgresGaugeMetric(metric string) bool {
 }
 
 func requiresSinglePostgresID(metric string) bool {
-	return metric == MetricDatabaseTransactionExhaustion || metric == MetricDatabaseTransactionExhaustionLimit || isPostgresSlotMetric(metric)
+	return singlePostgresMetricName(metric) != ""
+}
+
+func singlePostgresMetricName(metric string) string {
+	switch {
+	case metric == MetricDatabaseTransactionExhaustion || metric == MetricDatabaseTransactionExhaustionLimit:
+		return "transaction ID exhaustion"
+	case isPostgresSlotMetric(metric):
+		return "logical replication slot"
+	case metric == MetricDatabaseLoad:
+		return "database load"
+	default:
+		return ""
+	}
 }
 
 func isPostgresSlotMetric(metric string) bool {
@@ -69,13 +85,16 @@ func isPostgresSlotMetric(metric string) bool {
 	}
 }
 
-// NewPrometheusPostgresGaugeSource reads CNPG's database, settings and slot gauges.
+// NewPrometheusPostgresGaugeSource reads CNPG's database, settings, slot and load gauges.
 func NewPrometheusPostgresGaugeSource(base string, hc *http.Client) PostgresGaugeSource {
 	if hc == nil {
 		hc = core.UpstreamClient
 	}
 	base = strings.TrimRight(base, "/")
 	return func(ctx context.Context, req PostgresGaugeRequest) ([]MetricSeries, error) {
+		if req.Metric == MetricDatabaseLoad {
+			return readPromPostgresLoad(ctx, hc, base, req)
+		}
 		query, unit, err := promPostgresGaugeQuery(req)
 		if err != nil {
 			return nil, err
@@ -120,6 +139,8 @@ func promPostgresGaugeQuery(req PostgresGaugeRequest) (query, unit string, err e
 		return promPostgresSlotQuery("lag_bytes", cluster, primary), unitBytes, nil
 	case MetricDatabaseReplicationSlotRetainedWAL:
 		return promPostgresSlotQuery("retained_wal_bytes", cluster, primary), unitBytes, nil
+	case MetricDatabaseLoad:
+		return promPostgresLoadQuery(req, cluster), unitUnitless, nil
 	default:
 		return "", "", fmt.Errorf("%w: unknown Postgres gauge %q", core.ErrBadRequest, req.Metric)
 	}
@@ -129,4 +150,82 @@ func promPostgresGaugeQuery(req PostgresGaugeRequest) (query, unit string, err e
 // before grouping preserves a gap, including retained WAL after invalidation.
 func promPostgresSlotQuery(gauge, cluster, primary string) string {
 	return fmt.Sprintf(`max by (slot_name) ((cnpg_bex_replication_slots_%s{%s,slot_name!=""} >= 0)%s)`, gauge, cluster, primary)
+}
+
+func promPostgresLoadQuery(req PostgresGaugeRequest, cluster string) string {
+	const metric = "cnpg_bex_postgres_load_active_sessions"
+	match := cluster + `,job="cnpg-tenant-db-load"`
+	if !req.ReadReplica {
+		match += `,in_recovery="false"`
+	}
+	step := stepSeconds(req.Resolution)
+	// Sum each wait group over the step and divide by all successful
+	// observations. A group absent in one sample contributes zero, and a
+	// fully idle step has no wait series. The recovery label is recorded at
+	// collection time, so a promotion preserves earlier primary history.
+	return fmt.Sprintf(`sum by (wait_event_type,wait_event) (sum_over_time(%s{%s,wait_event!=""}[%ds])) / scalar(sum(count_over_time(%s{%s,wait_event=""}[%ds])))`,
+		metric, match, step, metric, match, step)
+}
+
+// Evaluate each bucket at its end so the first lookback starts inside the
+// request. A separate, shorter last bucket covers any remaining interval.
+func postgresLoadRanges(req PostgresGaugeRequest) []PostgresGaugeRequest {
+	end, ok := untilNow(req.Start, req.End)
+	if !ok {
+		return nil
+	}
+	startSecond := req.Start.Unix()
+	if req.Start.Nanosecond() != 0 {
+		startSecond++
+	}
+	endSecond := end.Unix()
+	span := endSecond - startSecond
+	if span <= 0 {
+		return nil
+	}
+	step := stepSeconds(req.Resolution)
+	rest := span % step
+	var ranges []PostgresGaugeRequest
+	if span >= step {
+		full := req
+		full.Start = time.Unix(startSecond+step, 0)
+		full.End = time.Unix(endSecond-rest, 0)
+		ranges = append(ranges, full)
+	}
+	if rest != 0 {
+		req.Start = time.Unix(endSecond, 0)
+		req.End = req.Start
+		req.Resolution = time.Duration(rest) * time.Second
+		ranges = append(ranges, req)
+	}
+	return ranges
+}
+
+func readPromPostgresLoad(ctx context.Context, hc *http.Client, base string, req PostgresGaugeRequest) ([]MetricSeries, error) {
+	type waitGroup struct{ eventType, event string }
+	index := map[waitGroup]int{}
+	var result []MetricSeries
+	for _, window := range postgresLoadRanges(req) {
+		query, unit, err := promPostgresGaugeQuery(window)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := promQueryRange(ctx, hc, base, query, window.Start, window.End, stepSeconds(window.Resolution))
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			group := waitGroup{row.Labels["wait_event_type"], row.Labels["wait_event"]}
+			if i, ok := index[group]; ok {
+				result[i].Points = append(result[i].Points, row.Points...)
+				continue
+			}
+			index[group] = len(result)
+			result = append(result, MetricSeries{
+				Unit: unit, Labels: map[string]string{LabelWaitEventType: group.eventType, LabelWaitEvent: group.event},
+				Points: row.Points,
+			})
+		}
+	}
+	return result, nil
 }

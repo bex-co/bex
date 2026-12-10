@@ -208,7 +208,7 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary ma
 			},
 		}}}},
 	}
-	for _, key := range []string{"imageName", "storage", "resources", "inheritedMetadata"} {
+	for _, key := range []string{"imageName", "storage", "resources", "inheritedMetadata", "monitoring"} {
 		if value, ok := primary[key]; ok {
 			spec[key] = runtime.DeepCopyJSONValue(value)
 		}

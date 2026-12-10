@@ -1078,6 +1078,26 @@ spec:
                     action: drop
                   - regex: __tmp_tenant_logical_slot
                     action: labeldrop
+              # Database load uses 30-second observations. Keep only its own
+              # metrics at this cadence so other series retain their resolution.
+              - job_name: cnpg-tenant-db-load
+                scrape_interval: 30s
+                kubernetes_sd_configs:
+                  - role: pod
+                relabel_configs:
+                  - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_pod_name, __meta_kubernetes_pod_container_port_name, __meta_kubernetes_pod_phase]
+                    regex: tea-[0-9a-z]+;dpg-[0-9a-z]+(-r-[0-9a-f]{10})?-[0-9]+;metrics;Running
+                    action: keep
+                  - source_labels: [__meta_kubernetes_pod_name]
+                    target_label: pod
+                  - source_labels: [__meta_kubernetes_namespace]
+                    target_label: namespace
+                  - source_labels: [__meta_kubernetes_pod_label_cnpg_io_cluster]
+                    target_label: cnpg_io_cluster
+                metric_relabel_configs:
+                  - source_labels: [__name__]
+                    regex: cnpg_bex_postgres_load_active_sessions
+                    action: keep
               # Managed Key Value (Valkey) instances: the redis_exporter sidecar
               # the operator attaches to every KeyValue StatefulSet pod (w5/011),
               # scraped on :9121 across all namespaces (a KeyValue lives in its

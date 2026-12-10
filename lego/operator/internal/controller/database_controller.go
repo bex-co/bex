@@ -1345,6 +1345,9 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 		spec := cnpgClusterSpec(params)
 		if params.monitoringConfigMap != "" {
 			spec["monitoring"] = map[string]any{
+				// Leave enough time for a fresh observation between the 30 s
+				// load scrapes, while sharing the exporter cache with other scrapes.
+				"metricsQueriesTTL": "25s",
 				"customQueriesConfigMap": []any{map[string]any{
 					"name":          params.monitoringConfigMap,
 					cnpgSelectorKey: postgresMonitoringKey,

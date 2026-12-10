@@ -440,3 +440,11 @@ Render's public entry `index-DPzq91A4.js` loads `DatabaseMetrics-VmHJ6Ncq.js`. W
 The w7/m908 candidate uses bex's existing line chart styling and metric palette. The planned rollout makes the four charts available in every workspace and keeps the two slot cards visible when empty. The decision on Render's rollout gate is open. Table Scans remains tracked by dashboard bundle drift. [Dashboard operations ledger](dashboard-operations.md#frontend-flags).
 
 The candidate supplies `DATABASE_INDEXES_SIZE` through GraphQL. On each connectable tenant database, the CNPG exporter sums `pg_indexes_size` for user tables and materialized views. Empty databases emit zero. The maintenance and template databases emit no series. If a tenant revokes the exporter role's `CONNECT`, that database's index series is absent. Primary and read replica IDs query their own pod samples. The existing public REST and MCP size metrics continue to describe total database size. [CloudNativePG monitoring](https://cloudnative-pg.io/documentation/current/monitoring/).
+
+## Postgres load (w7/m907, 2026-12-10)
+
+`GET /v1/metrics/postgres-load` returns the average number of active sessions per wait event over the requested step, in `unitless`. A series carries `waitEventType` and `waitEvent`. A session executing without a wait contributes to `CPU`, which bex uses for both labels. PostgreSQL supplies other pairs such as `Lock` and `relation`.
+
+REST accepts `resource`, `startTime`, `endTime`, and `resolutionSeconds` (30 minimum, 60 by default). bex returns a 400 when multiple Postgres IDs are supplied, following the operation description. Render's repeated-resource parameter text is generic. Its behavior for this request and exact spelling of the second CPU label are unverified. [Render Postgres load](https://api-docs.render.com/reference/get-postgres-load).
+
+`get_datastore_metrics` accepts `database_load` and returns the same series. The GraphQL and dashboard inventory follows the captured Render bundle, which has no load chart. bex samples every 30 seconds while the exporter is healthy. An idle window returns an empty list, and a missed scrape contributes no observation to the average. [Sampling](../ADR010-observability.md#postgres-load-by-wait-event-w7m907-2026-12-10).

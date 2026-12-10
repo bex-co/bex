@@ -1009,6 +1009,8 @@ func TestRenderConformanceMetricsRemaining(t *testing.T) {
 				case metrics.MetricDatabaseReplicationSlotLag, metrics.MetricDatabaseReplicationSlotRetainedWAL:
 					series.Unit = "bytes"
 					series.Labels = map[string]string{metrics.LabelSlotName: "cdc"}
+				case metrics.MetricDatabaseLoad:
+					series.Labels = map[string]string{metrics.LabelWaitEventType: "Lock", metrics.LabelWaitEvent: "relation"}
 				}
 				return []metrics.MetricSeries{series}, nil
 			},
@@ -1044,6 +1046,7 @@ func TestRenderConformanceMetricsRemaining(t *testing.T) {
 	for _, path := range []string{
 		"postgres-database-size", "postgres-transaction-id-exhaustion", "postgres-transaction-id-exhaustion-limit",
 		"postgres-replication-slot-active", "postgres-replication-slot-lag", "postgres-replication-slot-retained-wal",
+		"postgres-load",
 	} {
 		conformDo(t, h, http.MethodGet, "/v1/metrics/"+path+"?resource="+db.Name+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
 	}

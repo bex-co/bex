@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/types/pgmonitoring"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -363,7 +364,7 @@ type ParameterSpecView struct {
 // from the text it stores, and keeps one inside it. The stored text is the
 // first one seen for a query id, which ignores comments, so a database that
 // ran these statements untagged keeps those rows until its statistics reset.
-const insightsTag = "/* bex:insights */"
+const insightsTag = pgmonitoring.PostgresInsightsQueryTag
 
 // insightsEnvelopeStatements are the two statements every read-only round trip
 // sends around its SELECT (runSQLQuery's BeginTx and Rollback; the SQL console
@@ -383,25 +384,6 @@ const insightsEnvelopeStatements = `'begin read only', 'rollback'`
 func tagInsight(sql string) string {
 	body := strings.TrimLeft(sql, " \t\n")
 	return "SELECT " + insightsTag + strings.TrimPrefix(body, "SELECT")
-}
-
-// reservedRoleSQL is v1alpha1.ReservedPostgresRole as a SQL predicate on col:
-// the roles the platform itself connects as — CloudNativePG's instance manager
-// (`postgres`), its metrics exporter (`cnpg_metrics_exporter`), streaming
-// replication and the PgBouncer pooler's login. w4/m115 projected the owner
-// into pg_monitor so their processes and statements stop reading "Hidden",
-// which also exposes these — constant exporter scrapes that otherwise outrank
-// the customer's own work (w21/026, w4/557).
-func reservedRoleSQL(col string) string {
-	quoted := make([]string, len(appv1alpha1.ReservedPostgresRoleNames))
-	for i, name := range appv1alpha1.ReservedPostgresRoleNames {
-		quoted[i] = "'" + name + "'"
-	}
-	clauses := []string{col + " IN (" + strings.Join(quoted, ", ") + ")"}
-	for _, prefix := range appv1alpha1.ReservedPostgresRolePrefixes {
-		clauses = append(clauses, "starts_with("+col+", '"+prefix+"')")
-	}
-	return "(" + strings.Join(clauses, " OR ") + ")"
 }
 
 // rfc3339SQL formats the timestamptz column col as RFC 3339 UTC text, or as
@@ -428,7 +410,7 @@ SELECT pid::int,
 FROM pg_stat_activity
 WHERE pid <> pg_backend_pid()
   AND backend_type = 'client backend'
-  AND NOT ` + reservedRoleSQL("COALESCE(usename, '')") + `
+  AND NOT ` + pgmonitoring.ReservedPostgresRoleSQL("COALESCE(usename, '')") + `
   AND COALESCE(query, '') NOT LIKE '%` + insightsTag + `%'
 ORDER BY state, duration_sec DESC NULLS LAST`
 
@@ -446,7 +428,7 @@ SELECT COALESCE(left(query, 500), '')   AS query,
        local_blks_hit, local_blks_read, local_blks_dirtied, local_blks_written,
        temp_blks_read, temp_blks_written
 FROM pg_stat_statements
-WHERE userid NOT IN (SELECT oid FROM pg_roles WHERE ` + reservedRoleSQL("rolname") + `)
+WHERE userid NOT IN (SELECT oid FROM pg_roles WHERE ` + pgmonitoring.ReservedPostgresRoleSQL("rolname") + `)
   AND COALESCE(query, '') NOT LIKE '%` + insightsTag + `%'
   AND COALESCE(query, '') NOT IN (` + insightsEnvelopeStatements + `)
 ORDER BY total_exec_time DESC

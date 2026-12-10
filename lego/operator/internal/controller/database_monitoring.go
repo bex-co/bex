@@ -21,6 +21,7 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -29,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/bex-co/bex/lego/types/pgmonitoring"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -38,7 +40,12 @@ const (
 )
 
 //go:embed postgres-monitoring.yaml
-var postgresMonitoringQueries string
+var postgresMonitoringQueryTemplate string
+
+var postgresMonitoringQueries = strings.NewReplacer(
+	"BEX_RESERVED_POSTGRES_ROLES", pgmonitoring.ReservedPostgresRoleSQL("usename"),
+	"BEX_INSIGHTS_QUERY_TAG", pgmonitoring.PostgresInsightsQueryTag,
+).Replace(postgresMonitoringQueryTemplate)
 
 // preparePostgresMonitoring installs the additional queries before referencing
 // them. If the ConfigMap needs a retry, leave an existing reference in place

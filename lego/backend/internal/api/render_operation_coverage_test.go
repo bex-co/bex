@@ -40,7 +40,6 @@ var renderOperationOmissions = map[string]string{
 	"deleteWorkflow":                "ADR018 \u00a7 Render operation omissions \u2014 Render Workflows",
 	"deliverFlowRunSignal":          "ADR018 \u00a7 Render operation omissions \u2014 Render Workflows",
 	"get-owner-log-stream":          "ADR018 \u00a7 Render operation omissions \u2014 External telemetry streams",
-	"get-postgres-load":             "ADR018 Render operation omissions (w7/m907)",
 	"get-resource-log-stream":       "ADR018 \u00a7 Render operation omissions \u2014 External telemetry streams",
 	"get-task-runs-completed":       "ADR018 \u00a7 Render operation omissions \u2014 Render Workflows",
 	"get-task-runs-queued":          "ADR018 \u00a7 Render operation omissions \u2014 Render Workflows",

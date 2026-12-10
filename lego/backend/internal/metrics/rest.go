@@ -82,6 +82,7 @@ var datastoreMetricPaths = map[string]string{
 	"postgres-replication-slot-active":         MetricDatabaseReplicationSlotActive,
 	"postgres-replication-slot-lag":            MetricDatabaseReplicationSlotLag,
 	"postgres-replication-slot-retained-wal":   MetricDatabaseReplicationSlotRetainedWAL,
+	"postgres-load":                            MetricDatabaseLoad,
 }
 
 // RegisterREST mounts the Render metrics endpoints plus bex's datastore-metric
@@ -481,19 +482,15 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 		return
 	}
 	maxResources := maxMetricResources
-	singlePostgres := requiresSinglePostgresID(metric)
-	if singlePostgres {
+	singlePostgresName := singlePostgresMetricName(metric)
+	if singlePostgresName != "" {
 		maxResources = 1
 	}
 	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxResources, keep)
 	if err != nil {
 		var coded *core.CodedError
-		if singlePostgres && errors.As(err, &coded) && coded.Code == TooManyResourcesCode {
-			name := "transaction ID exhaustion"
-			if isPostgresSlotMetric(metric) {
-				name = "logical replication slot"
-			}
-			err = fmt.Errorf("%w: query one Postgres ID at a time for %s metrics", core.ErrBadRequest, name)
+		if singlePostgresName != "" && errors.As(err, &coded) && coded.Code == TooManyResourcesCode {
+			err = fmt.Errorf("%w: query one Postgres ID at a time for %s metrics", core.ErrBadRequest, singlePostgresName)
 		}
 		core.WriteErr(w, err)
 		return

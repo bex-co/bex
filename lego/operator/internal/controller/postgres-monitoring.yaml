@@ -33,3 +33,39 @@ bex_replication_slots:
     - retained_wal_bytes:
         usage: GAUGE
         description: WAL bytes held by the slot, or -1 if unavailable
+
+# The empty wait group marks each successful observation. A missing group
+# contributes zero to that observation, while a missed scrape contributes
+# neither a value nor an observation.
+bex_postgres_load:
+  target_databases: [postgres]
+  query: |
+    SELECT wait_event_type, wait_event, active_sessions,
+           (SELECT pg_catalog.pg_is_in_recovery()::text) AS in_recovery
+    FROM (
+      SELECT COALESCE(wait_event_type, 'CPU') AS wait_event_type,
+             COALESCE(wait_event, 'CPU') AS wait_event,
+             count(*) AS active_sessions
+      FROM pg_catalog.pg_stat_activity
+      WHERE state = 'active'
+        AND backend_type = 'client backend'
+        AND pid <> pg_catalog.pg_backend_pid()
+        AND NOT BEX_RESERVED_POSTGRES_ROLES
+        AND COALESCE(query, '') NOT LIKE '%BEX_INSIGHTS_QUERY_TAG%'
+      GROUP BY 1, 2
+      UNION ALL
+      SELECT '', '', 0
+    ) AS observations;
+  metrics:
+    - wait_event_type:
+        usage: LABEL
+        description: PostgreSQL wait event type or CPU
+    - wait_event:
+        usage: LABEL
+        description: PostgreSQL wait event or CPU
+    - active_sessions:
+        usage: GAUGE
+        description: Active customer sessions in the wait group, with an empty group marking the observation
+    - in_recovery:
+        usage: LABEL
+        description: Whether the instance was in recovery at the time of the observation

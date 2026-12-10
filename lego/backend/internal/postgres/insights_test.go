@@ -33,6 +33,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/types/pgmonitoring"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -343,7 +344,7 @@ func TestReservedRoleSQLMatchesTheOperatorRuleIntegration(t *testing.T) {
 		"pgxuser", "cnpgxuser", "app_user", "dpg_x_user",
 	} {
 		var got bool
-		if err := conn.QueryRow(ctx, "SELECT "+reservedRoleSQL("$1::text"), name).Scan(&got); err != nil {
+		if err := conn.QueryRow(ctx, "SELECT "+pgmonitoring.ReservedPostgresRoleSQL("$1::text"), name).Scan(&got); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if want := appv1alpha1.ReservedPostgresRole(name); got != want {

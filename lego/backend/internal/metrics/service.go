@@ -541,7 +541,7 @@ type Service struct {
 	// history (w3/m10, CNPG's exporter); nil => db_connections reports
 	// core.ErrMetricsUnavailable.
 	DBConnections DBConnectionsSource
-	// PostgresGauges reads database size, transaction exhaustion, and logical slots.
+	// PostgresGauges reads database size, transaction exhaustion, slots, and load.
 	PostgresGauges PostgresGaugeSource
 	// ReplicationLag reads a managed Postgres instance's replication-lag
 	// history (w3/m10, CNPG's exporter) — reached when a Database has
