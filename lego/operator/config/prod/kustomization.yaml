@@ -23,6 +23,13 @@ resources:
   # so drills run the fence from the host. Its egress is held to Hetzner's
   # API, the API server and DNS by deploy/gitops/base/node-fence-egress.yaml.
   - ../node-fence
+  # The shared-filesystems store (w6/m888, docs/ADR104-sandbox-render-parity.md
+  # § Shared filesystems): one NFS server over a LUKS XFS volume with project
+  # quotas, and its agent. Prod-only: the CAPD mock has neither the hcloud CSI
+  # driver its volume needs nor the gVisor sandbox pool that mounts it. Its
+  # namespace, CSI driver and classes come from deploy/gitops/base, and
+  # deploy.yml mints its LUKS passphrase (scripts/sfs-store-secret.sh).
+  - ../sfs-store
 patches:
   # Tenant Postgres physical backups resolve through the namespaced Barman
   # Cloud ObjectStore, while logical exports and finalizer purge Jobs consume
