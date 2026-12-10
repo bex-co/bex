@@ -329,12 +329,13 @@ def stop_execution():
 def idle_timeout_refused():
     # A nonzero idle timeout under 60 s is Render's 400; v1.14.0's ErrorCode
     # names its code, invalid_idle_timeout_seconds, which no class maps, so
-    # the SDK raises a ClientError.
+    # the SDK raises a ClientError carrying it (REST since the round-11
+    # OpenAPI pin, w22/055).
     try:
         box = sandboxes.create(plan="1c-2g", idle_timeout_seconds=59, network_policy="deny-all")
         created.append(box.id)
     except ClientError as exc:
-        assert exc.status_code == 400 and "idle" in str(exc).lower(), (exc.status_code, exc.code, str(exc))
+        assert exc.status_code == 400 and exc.code == "invalid_idle_timeout_seconds", (exc.status_code, exc.code, str(exc))
         return f"ClientError 400 code={exc.code}: {exc}"
     raise AssertionError("a 59 s idle timeout was accepted")
 

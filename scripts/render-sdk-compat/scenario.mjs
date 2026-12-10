@@ -258,12 +258,13 @@ if (state.id) {
   });
   await step("download missing file", () => notFound(() => sandboxes.download(state.id, "/tmp/does-not-exist-sdk")));
   await step("create with idleTimeoutSeconds 59 refused", async () => {
-    // Render's 400 invalid_idle_timeout_seconds, which no class maps: a ClientError.
+    // Render's 400 invalid_idle_timeout_seconds, which no class maps: a
+    // ClientError carrying the code (REST since the round-11 OpenAPI pin, w22/055).
     try {
       const box = await sandboxes.create({ plan: "1c-2g", idleTimeoutSeconds: 59, networkPolicy: denyAll });
       created.add(box.id);
     } catch (err) {
-      if (!(err instanceof ClientError) || err.statusCode !== 400 || !/idle/i.test(err.message)) throw err;
+      if (!(err instanceof ClientError) || err.statusCode !== 400 || err.code !== "invalid_idle_timeout_seconds") throw err;
       return `${err.constructor.name} 400 code=${err.code}: ${err.message}`;
     }
     throw new Error("a 59 s idle timeout was accepted");
