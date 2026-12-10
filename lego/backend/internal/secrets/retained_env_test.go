@@ -22,6 +22,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/graphql-go/graphql"
@@ -59,22 +60,59 @@ func specEnvNames(a *appv1alpha1.App) map[string]string {
 }
 
 // A variable the manifest dropped is listed as an ordinary one, while the one
-// it still declares stays the manifest's.
+// it still declares stays the manifest's, on every read a surface answers
+// with: MCP list_env_vars and REST's list page (ListEnvVarsPage), MCP
+// get_env_var and REST's single read (GetEnvVar), and GraphQL's key list and
+// value reveal (EnvVarKeys, EnvVarValue), which the dashboard reads
+// (w33/m960).
 func TestARetainedLiteralListsAsAnOrdinaryVariable(t *testing.T) {
+	ctx := context.Background()
 	svc := newService(newFakeSecretStore(), retainedApp("bp"))
-	list, err := svc.ListEnvVars(context.Background(), "bp")
+	want := func(t *testing.T, read, key, value, managedBy string) {
+		t.Helper()
+		wantValue, wantOwner := "hello from bex", ""
+		if key == "KEEPME" {
+			wantValue, wantOwner = "1", core.ManagedByBlueprint
+		}
+		if managedBy != wantOwner || (value != "" && value != wantValue) {
+			t.Errorf("%s %s = value %q managedBy %q, want %q managedBy %q", read, key, value, managedBy, wantValue, wantOwner)
+		}
+	}
+	list, err := svc.ListEnvVars(ctx, "bp")
 	if err != nil {
 		t.Fatalf("ListEnvVars: %v", err)
 	}
-	by := map[string]EnvVarView{}
-	for _, v := range list {
-		by[v.Key] = v
+	page, err := svc.ListEnvVarsPage(ctx, "bp", "", 10)
+	if err != nil {
+		t.Fatalf("ListEnvVarsPage: %v", err)
 	}
-	if got := by["MESSAGE"]; got.Value != "hello from bex" || got.ManagedBy != "" {
-		t.Errorf("retained MESSAGE = %+v, want its value with no owner", got)
+	keys, err := svc.EnvVarKeys(ctx, "bp")
+	if err != nil {
+		t.Fatalf("EnvVarKeys: %v", err)
 	}
-	if got := by["KEEPME"]; got.ManagedBy != core.ManagedByBlueprint {
-		t.Errorf("declared KEEPME = %+v, want it flagged blueprint", got)
+	for _, key := range []string{"MESSAGE", "KEEPME"} {
+		for read, views := range map[string][]EnvVarView{"ListEnvVars": list, "ListEnvVarsPage": page} {
+			i := slices.IndexFunc(views, func(v EnvVarView) bool { return v.Key == key })
+			if i < 0 {
+				t.Fatalf("%s lists no %s: %+v", read, key, views)
+			}
+			want(t, read, key, views[i].Value, views[i].ManagedBy)
+		}
+		i := slices.IndexFunc(keys, func(v core.EnvVar) bool { return v.Key == key })
+		if i < 0 {
+			t.Fatalf("EnvVarKeys lists no %s: %+v", key, keys)
+		}
+		want(t, "EnvVarKeys", key, "", keys[i].ManagedBy)
+		one, err := svc.GetEnvVar(ctx, "bp", key)
+		if err != nil {
+			t.Fatalf("GetEnvVar(%s): %v", key, err)
+		}
+		want(t, "GetEnvVar", key, one.Value, one.ManagedBy)
+		revealed, err := svc.EnvVarValue(ctx, "bp", key)
+		if err != nil {
+			t.Fatalf("EnvVarValue(%s): %v", key, err)
+		}
+		want(t, "EnvVarValue", key, revealed.Value, revealed.ManagedBy)
 	}
 }
 

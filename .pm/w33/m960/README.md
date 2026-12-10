@@ -1,18 +1,18 @@
 # w33 · m960 — Dropping an env var from `render.yaml` stops the Blueprint managing it
 
-**Worker:** worker33 **Goal:** a variable removed from a service's `envVars` in the file stays on the service with its value, as on Render, and from the next sync on is an ordinary variable: not Blueprint-managed on any surface, editable and removable. **Status:** todo
+**Worker:** worker33 **Goal:** a variable removed from a service's `envVars` in the file stays on the service with its value, as on Render, and from the next sync on is an ordinary variable: not Blueprint-managed on any surface, editable and removable. **Status:** todo (t001–t003, t005–t007 done; t004 replays the definition of done on production)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A declared env-var set that shrank plans an update instead of `no_changes` | 45m | — |
-| [t002](t002.md) | The sync rewrites the declared set and keeps the value on the service | 30m | t001 |
-| [t003](t003.md) | Reads and writes treat the dropped variable as unmanaged | 30m | t002 |
+| [t001](done/t001.md) | A declared env-var set that shrank plans an update instead of `no_changes` — **DONE** | 45m | — |
+| [t002](done/t002.md) | The sync rewrites the declared set and keeps the value on the service — **DONE** | 30m | t001 |
+| [t003](done/t003.md) | Reads and writes treat the dropped variable as unmanaged — **DONE** | 30m | t002 |
 | [t004](t004.md) | Replay the definition of done on production | 20m | t003 |
-| [t005](t005.md) | Render parity | 15m | t004 |
-| [t006](t006.md) | Simplify | 10m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t005](done/t005.md) | Render parity — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 10m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 Eight tasks, 190m (3h10m).

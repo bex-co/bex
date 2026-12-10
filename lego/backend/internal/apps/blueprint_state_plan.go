@@ -763,6 +763,16 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			return BlueprintPlanAction{}, err
 		}
 		writes.addTo(&action, "envVars")
+		// The spec keeps a literal the file stopped declaring (Render keeps
+		// the variable), so only the sync's record of what the file declares
+		// changes: the plan offers that, or the variable stays the
+		// Blueprint's for good (w33/m960). It rolls nothing.
+		if changed, released := blueprintEnvRecordChange(current, svc.ownedEnvNames()); changed {
+			addChangedFields(&action, "envVars")
+			if len(released) > 0 {
+				appendPlanMessage(&action, pluralPhrase("stops managing environment variable", "stops managing environment variables", released)+", kept on the service")
+			}
+		}
 		// A release the sync rolls runs the declared image, replacing a
 		// per-deploy image override the service serves; the spec diff cannot
 		// see that override (spec.releaseConfig), so name it (w4/m418).
@@ -1040,6 +1050,42 @@ func (r *blueprintActionResolver) plannedEnvWrites(ctx context.Context, decl par
 		}
 	}
 	return w, nil
+}
+
+// blueprintEnvRecordChange reports whether a sync's record of the variables
+// the file declares with a value of their own (stampBlueprintEnv, from
+// owned) changes which of live's variables read as the Blueprint's, and which
+// of them it releases: each then lists and edits as an ordinary variable,
+// keeping its value, as Render keeps one the file leaves out. An App no sync
+// recorded a declaration for reads every spec.Env variable as declared
+// (secrets.declaredByBlueprint), so recording the same names changes nothing.
+// An App no Blueprint manages yet is associated (PlanBlueprintResource),
+// which writes the record with the label.
+func blueprintEnvRecordChange(live *appv1alpha1.App, owned []string) (bool, []string) {
+	if live == nil || live.Labels[core.LabelBlueprint] == "" {
+		return false, nil
+	}
+	var declared []string
+	if have, recorded := live.Annotations[core.AnnotationBlueprintEnv]; recorded {
+		if have == strings.Join(owned, ",") {
+			return false, nil
+		}
+		declared = strings.Split(have, ",")
+	} else {
+		for _, e := range live.Spec.Env {
+			if e.ValueFrom == nil || e.ValueFrom.SecretKeyRef != nil {
+				declared = append(declared, e.Name)
+			}
+		}
+	}
+	declared = slices.DeleteFunc(declared, func(name string) bool { return !core.ValidEnvKey(name) })
+	slices.Sort(declared)
+	declared = slices.Compact(declared)
+	if slices.Equal(declared, owned) {
+		return false, nil
+	}
+	released := slices.DeleteFunc(declared, func(name string) bool { return slices.Contains(owned, name) })
+	return true, released
 }
 
 // planMoves adds to an existing resource's action the placement its apply
