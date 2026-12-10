@@ -20,7 +20,7 @@ ARG AWSCLI_VERSION=2.41.2
 ARG NVM_VERSION=0.41.0
 ARG DIRENV_VERSION=2.38.2
 
-FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS go-toolchain
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS go-toolchain
 
 # The driver is TypeScript; this stage compiles it to plain JS so devDependencies
 # (typescript) never reach the runtime image below.
@@ -124,7 +124,7 @@ RUN --mount=type=bind,source=agent-image/python-tree.sh,target=/python-tree.sh s
 
 # The resolver the driver asks which Python a session runs (w4/m544): the
 # table and Render's rules a native build applies, from lego/types/toolchains.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS agent-toolchain
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS agent-toolchain
 ARG TARGETARCH
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath GOTOOLCHAIN=local GOWORK=off
 WORKDIR /src
@@ -140,7 +140,7 @@ RUN cd backend && GOOS=linux GOARCH="$TARGETARCH" go build -ldflags "-s -w" -o /
 # gate refuses (gitleaks 8.30.1's Go 1.24). Each module is pinned by its go.sum
 # hash, checked before the build, as well as by the checksum database go
 # install consults.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS go-tools
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS go-tools
 ARG TARGETARCH
 ARG GITLEAKS_VERSION
 ARG DIRENV_VERSION
@@ -172,7 +172,7 @@ RUN rm -r /opt/java/openjdk/jmods
 # component against the release's manifest. The final stage gives both
 # directories to uid 10001, so the session's rustup installs the toolchain a
 # repository's rust-toolchain.toml names, and cargo keeps its registry cache.
-FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS rust
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS rust
 ARG TARGETARCH
 ARG RUSTUP_VERSION
 ARG RUST_VERSION
@@ -196,7 +196,7 @@ RUN set -e; \
 # Team key FB5DB77FD5C118B80511ADA8A6310ACC4672475C verified when it was
 # pinned). The installer runs the CLI it installs, so this stage runs on the
 # target platform.
-FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS awscli
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS awscli
 ARG TARGETARCH
 ARG AWSCLI_VERSION
 WORKDIR /build
@@ -220,7 +220,7 @@ RUN set -e; \
 # refused unless their SHA-256 matches the pin. nvm (w10/024), a shell
 # function: the three files its installer fetches, from the release tag, each
 # pinned by SHA-256.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS cli-tools
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS cli-tools
 ARG TARGETARCH
 ARG UV_VERSION
 ARG GH_VERSION
