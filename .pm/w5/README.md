@@ -13,6 +13,18 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 
 `up` prints the dashboard command to point at it once bex-api is running. One shared implementation serves every workstream since `w1/m72`; `.pm/w5/dev-5/` keeps only `ports.env` (a generated record of the derivation), this README, and `.gitignore`.
 
+## Approved queue — 2026-12-09 (brainstorm round 16)
+
+User selection 2026-12-09: all five items of the sixteenth `/pm-brainstorm` proposal (one aspect of Render parity: compute-plan changes), `/pmx them to w5`, followed by `/loopx w5`. Render's rule, read the same day on render.com/docs/compute-plans: "The Update service endpoint does _not_ trigger a new deploy" and "your service's compute plan does not change until the first successful deploy _after_ you update it"; render.com/docs/free, /maintenance-mode, /ssh and /rollbacks were read for the features a Free instance lacks. bex was read at `origin/main@e4f90afd1d` and re-checked at `b4c45f341d`. The four milestones absorb nine open w34-routine notes (338, 366, 385, 391, 392, 393, 397, 399, 496), moved to `w34-routine/done/` as source evidence and not fixed by the move; w34-routine/391 is reshaped (a rollback runs the saved plan, so its reproduction is a race, not a `RunningTier()` read). The dashboard surfaces in m928 t003 and note 213 are this round's own findings. Render parity is included for m928–m931.
+
+Recommendations recorded in place of open decisions (the proposal's, under ADR008 Render parity first; not user decisions): Shell and SSH follow the running plan alone (m928); turning Maintenance Mode on and rolling back past Free's two-deploy limit are refused while either the running or the saved plan is Free, w6/m795's convention (m928, m930); a Free web service that already holds a `maintenanceMode.uri` exports without it (m931). Render's API answers under a pending plan change are not captured (the `w10/blocked/002` gate), so ADR018 records them as unverified.
+
+- [ ] **m928** — [Shell, SSH and Maintenance Mode follow the plan a service's instances run, and so do the dashboard's Free notices](m928/README.md) (7 tasks; 4h45m total) ← round 16 item 1; absorbs w34-routine/385
+- [ ] **m929** — [A Free web service held for spent Free hours or high egress runs again only through a paid plan's deploy](m929/README.md) (7 tasks; 3h30m total) ← round 16 item 2; absorbs w34-routine/366, 393, 496
+- [ ] **m930** — [A deploy is judged on, and records, the plan it runs: the Free rollback limit, the move-to-Free notice and OOM limits](m930/README.md) (7 tasks; 4h30m total) ← round 16 item 3; absorbs w34-routine/391 (reshaped), 392, 399
+- [ ] **m931** — [Moving onto Free, and Blueprints that leave out `plan`, are checked against the plan the service will run](m931/README.md) (6 tasks; 4h total) ← round 16 item 4; absorbs w34-routine/338, 397
+- [ ] **213** — [A check keeps every `Spec.Tier` read in bex-api on the plan it means](213.md) (~1h) ← round 16 item 5; after m928–m931
+
 ## Approved queue — 2026-12-07 (brainstorm round 15)
 
 User selection 2026-12-07: "verify if they are valid for render parity, if yes, /pmx to w5", over the fifteenth `/pm-brainstorm` proposal (one aspect of Render parity: Managed Key Value), followed by `/loopx w5`. Verified at `origin/main@9e6d428c83` against render.com/docs/projects (as ADR032 records it), Render's pinned OpenAPI `/key-value` and `/redis`, render.com/docs/key-value, render.com/docs/free and [docs/render-artifacts/key-value.md](../../docs/render-artifacts/key-value.md). Two of five items are Render parity and are filed; three were rejected:
