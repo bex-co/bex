@@ -97,9 +97,14 @@ function setup(onSave = vi.fn(async () => undefined)) {
   return { user, onSave };
 }
 
+// Pasted, not typed: one input event per field instead of a re-render of the
+// whole form per keystroke, which under a loaded parallel run pushed these
+// tests past the 10 s timeout.
 async function fillValid(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText("Name"), "nightly-deps");
-  await user.type(screen.getByLabelText("Task"), "Update the dependencies");
+  await user.click(screen.getByLabelText("Name"));
+  await user.paste("nightly-deps");
+  await user.click(screen.getByLabelText("Task"));
+  await user.paste("Update the dependencies");
 }
 
 function renderWithZone(mode: "create" | "edit", zone: string) {
@@ -467,7 +472,7 @@ describe("AutomationForm model", () => {
       throw codedGraphQLError(
         "AGENT_SESSION_MODEL_NOT_OFFERED",
         { field: "agentConfig.model", model: "gpt-x" },
-        "this workspace runs agents on the platform model route, which offers a, b; \"gpt-x\" is not one of them",
+        'this workspace runs agents on the platform model route, which offers a, b; "gpt-x" is not one of them',
       );
     });
     const { user } = setup(onSave);
