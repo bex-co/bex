@@ -1,6 +1,6 @@
 # w6 · m870 — A service's Metrics page filters on several status codes, hosts and paths, draws Disk Usage, and reads Render's empty states
 
-**Worker:** worker6 **Goal:** the per-service Metrics page takes Render's multi-value request filters with path suggestions, so a Render Metrics link keeps every filter, draws Disk Usage for a service with a disk, and shows Render's empty states. **Status:** blocked (t001–t009 done, shipped in `a9cc281bab` and `800eca5a8b`; t010 checks the Definition of done on production once a pin carries them)
+**Worker:** worker6 **Goal:** the per-service Metrics page takes Render's multi-value request filters with path suggestions, so a Render Metrics link keeps every filter, draws Disk Usage for a service with a disk, and shows Render's empty states. **Status:** done
 
 ## Tasks (in order)
 
@@ -15,7 +15,7 @@
 | t007 | [Render parity](done/t007.md) — **DONE** | 20m | t006 |
 | t008 | [Simplify](done/t008.md) — **DONE** | 20m | t007 |
 | t009 | [Test coverage](done/t009.md) — **DONE** | 45m | t007 |
-| t010 | [Closeout](t010.md) | 10m | t008, t009 |
+| t010 | [Closeout](done/t010.md) — **DONE** | 10m | t008, t009 |
 
 ## Definition of done
 
@@ -54,3 +54,24 @@
 ## Parked 2026-12-09
 
 t001–t009 shipped in `a9cc281bab` (with the test fix `800eca5a8b`). The Definition of done is checked on production as the QA user, on a disposable web service with a disk in bex's `bex-canary` fixture workspace, deleted afterwards, so the milestone waits for a production pin that carries `800eca5a8b`; `/loopx` resumes it then and t010 walks it: `?s=500,502` opens with both picked and GraphQL answers both, Host and Path keep their comma values, Path suggests the service's paths and takes `/api/*`, Reset clears the filters, Disk Usage shows "Limit N GB", a service created under 30 minutes ago reads "No activity to show", and a suspended one "Metrics aren't available for suspended services".
+
+## Unblocked 2026-12-10
+
+- **Affected:** w6/m870 t010.
+- **Source:** verified evidence. The newest deploy pin on `origin/main` (`8e2218f0c1`, `chore(deploy): pin platform images to 9ef8575b234c`) carries `800eca5a8b` and `a9cc281bab`: `git merge-base --is-ancestor 800eca5a8b 9ef8575b234c` holds.
+- **Remaining gates:** none.
+- **Next:** t010 checks the Definition of done on production as the QA user, on a disposable web service with a disk in bex's `bex-canary` fixture workspace deleted afterwards, then closes the milestone.
+
+## Closeout evidence (2026-12-10)
+
+Checked on production pin `9ef8575b234c`, which carries `a9cc281bab` and `800eca5a8b`, as the QA user in bex's `bex-canary` fixture workspace, 04:31–05:04Z, with a run-minted all-permissions API key revoked afterwards. The dashboard was read at 1440 px. The fixture was web service `qa-20261210-m870-web` (`srv-dcd2mgpivvnc73bhgmu0`, disposable; Starter, Oregon; a `python:3.12-alpine` image whose server answers `/s/<code>` with that status code and 200 elsewhere, and writes 64 MiB to its disk at start) with a 1 GB disk at `/data`, created at 04:32:03Z, plus the custom domain `qa-20261210-m870.49-12-20-236.sslip.io` (an sslip.io name resolving to the edge, verified at once) so that Host had two values. From 04:34 to 04:40Z it was fetched on both hosts at `/api/users`, `/api/orders`, `/api/orders/42`, `/s/500`, `/s/502`, `/s/404`, `/health` and `/`.
+
+- **Filters.**
+  - `?s=500,502` opened with the Status Code button reading 2 and both "500 Internal Server Error" and "502 Bad Gateway" checked. The page's own GraphQL `metrics` read sent `STATUS_CODE` `["500","502"]` and answered one series of 76 requests, which Total Requests showed ("76 requests"). GraphQL grouped by `STATUS_CODE` with the filter answered exactly the unfiltered read's 500 (25) and 502 (14) series and none of its 200, 301 and 404 ones.
+  - `?h=<onbex.co host>,<sslip.io host>&p=/api/*,/s/502` beside `s=500,502` opened with Status Code, Host and Path each reading 2, and the page sent all three lists. GraphQL grouped by `HOST` with both hosts answered both, and `PATH` `["/api/*","/s/502"]` answered 59 requests, the sum of `/api/*` (44) and `/s/502` (15).
+  - The Path menu listed the service's recent paths from `metricsPathFilterSuggestions` (`/s/500`, `/`, `/api/users`, `/api/orders`, …, and probe paths such as `/.env` that other clients fetched on the new address). Typing `/api/*` narrowed it to the four `/api/…` paths, and Enter added `/api/*` (`p=%2Fapi%2F*`); picking `/s/502` made it `p=/api/*,/s/502`. Picking both hosts and then 500 and 502 under "Most common" wrote `h` and `s=500,502` (41 requests). Reset cleared all three: the URL lost `s`, `h` and `p`, each button read All, Total Requests read 456, and the Reset button went away.
+- **Disk Usage.** The Application card drew Disk Usage after Total Instances, with "Limit" linking to `/services/srv-dcd2mgpivvnc73bhgmu0/disk` beside "1 GB", the current 64 MiB, and a line chart of the disk's usage.
+- **Empty states.**
+  - Between 04:32:09Z and 04:32:39Z, under a minute after creation and before any traffic, the page's six empty charts (Memory, CPU, Total Instances, Disk Usage, Total Requests, Response Times) read "No activity to show" with "New activity that matches your filters will appear here.", in en, de, es, ja, ko, pt, ru and zh (`?lang=`), six times in each.
+  - The service was suspended through `POST /v1/services/{id}/suspend` at 04:40:37Z (`suspenders: ["user"]`). At 05:02:43Z, past the 30-minute window, a custom range from 04:43Z drew "Metrics aren't available for suspended services" on Memory, CPU, Total Instances and Disk Usage, in all 8 locales, and "No activity to show" nowhere. Total Requests counted 5 fetches of the suspended address in that range, so it and Response Times kept their charts.
+- **Tests:** the dashboard tests named in [t009](done/t009.md); `TestMultiValueStatusCodeFilteringAcrossSurfaces` (`lego/backend/internal/metrics/render_contract_test.go`) and `TestRepeatedHostPathValuesAreKept` (`aggregation_test.go`) for several GraphQL filter values ([t001](done/t001.md)).
