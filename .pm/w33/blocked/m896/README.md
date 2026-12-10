@@ -20,7 +20,7 @@ A primary with two read replicas shows four labeled series. Selecting a replica 
 
 ## Source + Goal linkage
 
-- **Source:** [w6/260](../../../w6/done/260.md), following [w6/m871](../../../w6/blocked/m871/README.md)
+- **Source:** [w6/260](../../../w6/done/260.md), following [w6/m871](../../../w6/done/m871/README.md)
 - **Goal linkage:** Help Postgres operators distinguish replay delay from delayed application of received changes.
 - **Expected outcome:** A primary with two read replicas shows four labeled series. Selecting a replica shows its own two series. Production acceptance requires verified replica identity under w6/m871.
 - **Why now:** Replica identity shipped in w6/m871 and its acceptance review found the missing series in the Extended metrics row of ADR018. Render parity applies to the affected customer-facing surfaces.

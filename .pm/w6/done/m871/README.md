@@ -1,6 +1,6 @@
 # w6 · m871 — Postgres and Key Value Metrics pages split memory as Render does, tell read replicas apart, and switch between value and percentage
 
-**Worker:** worker6 **Goal:** a datastore's Metrics page shows Render's memory breakdown and Value/Percentage switch, and each Postgres read replica can be queried and told apart in metrics on every surface. **Status:** blocked (t001–t007 and t009 done, shipped in `18007fdc0c` and `5ffd9bf5c8`; t008 checks the replicas' lag lines on production once a pin carries `5ffd9bf5c8`)
+**Worker:** worker6 **Goal:** a datastore's Metrics page shows Render's memory breakdown and Value/Percentage switch, and each Postgres read replica can be queried and told apart in metrics on every surface. **Status:** done (shipped in `18007fdc0c` and `5ffd9bf5c8`; the Definition of done held on production pin `58b9a011d998` on 2026-12-10)
 
 ## Tasks (in order)
 
@@ -14,7 +14,7 @@
 | t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
 | t007 | [Test coverage](done/t007.md) — **DONE** | 45m | t005 |
 | t009 | [A read replica's metrics exporter reads its primary's database](done/t009.md) — **DONE** | 30m | t007 |
-| t008 | [Closeout](t008.md) | 10m | t006, t007, t009 |
+| t008 | [Closeout](done/t008.md) — **DONE** | 10m | t006, t007, t009 |
 
 ## Definition of done
 
@@ -61,6 +61,33 @@ Both Postgres were created through `POST /v1/postgres` at 05:08:06Z. They were d
   - t009 ships that fix in `5ffd9bf5c8`. The milestone waits for a pin that carries it.
 - **Not exercised: a running HA standby.** The standby stayed Pending. `bex-tenant-0` was at its maximum of 8 machines, and the eighth was still provisioning after 16 minutes. The lag query reads only the replicas' own clusters, so a standby cannot add a line, but the recheck should see the standby running.
 - **Tests:** [t007](done/t007.md) lists them. `TestReadReplicaNamesThePrimarysDatabase` (`lego/operator/internal/controller/database_replicas_test.go`) covers t009 and fails without its change.
+
+## Unblocked 2026-12-10 (second pin)
+
+- **Affected:** w6/m871 t008.
+- **Source:** verified evidence. The newest deploy pin on `origin/main` (`933fe620c7`, `chore(deploy): pin platform images to 58b9a011d998`) carries t009's `5ffd9bf5c8`: `git merge-base --is-ancestor 5ffd9bf5c8 58b9a011d998` holds. It also carries w33/m896's apply lag (`e6d6f368aa`). The `bex-api` and `bex-controller-manager` pods run that pin's `bex-operator@sha256:d71ac0fca63a…`, and the `dashboard` pod its `bex-dashboard@sha256:4a3863cf083b…`.
+- **Remaining gates:** none.
+- **Next:** t008 rechecks the lag lines on a new disposable HA Postgres with two read replicas in `bex-canary`, with no hand patch, deletes it and closes the milestone.
+
+## Production check 2026-12-10 (closed)
+
+Rechecked on production pin `58b9a011d998` as the QA user in bex's `bex-canary` fixture workspace, 17:37–17:53Z, at 1440 px, with no hand patch.
+
+Fixtures, both created through `POST /v1/postgres` at 17:37:30Z:
+
+- `qa-20261210-m871-ha2` (`dpg-dcde6mm6oq7s739v57mg`, disposable): `1c-2g`, 10 GB, high availability, read replicas `reader-a` and `reader-b`.
+- `qa-20261210-m871-solo2` (`dpg-dcde6mnq0n1c738frffg`, disposable): Free, no replica.
+
+Both were deleted at 17:52:25Z (`DELETE` 204, then `GET` 404). Their CNPG clusters, pods, claims and volumes were gone by 17:53Z. The QA session was revoked (`qa-login.sh --logout`, then REST 401).
+
+- **Holds: t009 on a new replica.** Both replica Clusters came up with `bootstrap.pg_basebackup` naming the primary's `database` and `owner`. Each replica's `:9187/metrics` answered `cnpg_pg_replication_lag` with `cnpg_collector_last_collection_error 0`.
+- **Holds: no standby line, with the standby running.** At 17:47Z the HA Postgres ran its primary and standby (2 of 2 instances) beside `reader-a`. `GET /v1/metrics/replication-lag` answered one series, labelled `replica` `reader-a`, and none for the standby.
+- **Capacity workaround.** `reader-b` stayed Pending: no `bex-tenant-0` node had 1 CPU and 2 GiB free. The pool's eighth and last machine failed placement at Hetzner (`cx33` in `fsn1`, `resource_unavailable`). At 17:47:48Z the HA Postgres was patched to `enableHighAvailability: false`, which freed the standby's slot. `reader-b` ran within a minute.
+- **Holds: one line per replica.** At 17:50Z `GET /v1/metrics/replication-lag` answered two series labelled `replica` `reader-a` and `reader-b`, and `replication-apply-lag` answered the same two (w33/m896). GraphQL `datastoreMetrics` (`REPLICATION_LAG`, `DATABASE_REPLICATION_APPLY_LAG`) answered the same labels.
+- **Holds: the chart.** The Primary view's Replication Lag tooltip listed `reader-a replay lag`, `reader-b replay lag`, `reader-a apply lag` and `reader-b apply lag`. Picking `reader-b` wrote `replica=reader-b`, and the chart listed only `reader-b replay lag` and `reader-b apply lag`.
+- **Holds: replica ids.** `GET /v1/metrics/cpu?resource=<id>-ro-reader-a` and `…-ro-reader-b` each answered 200 with one series whose `resource` is the replica id.
+- **Holds: no chart without a replica.** The solo Postgres's Metrics page drew no Replication Lag chart and no replica selector. Its `replication-lag` read answered `[]`.
+- **Memory, Percentage and the MCP replica read** held on pin `9ef8575b234c` (above). This check saw both pages draw the Memory chart and the Percentage and Total tabs again, and did not re-read their values.
 
 ## Source + Goal linkage
 
