@@ -64,5 +64,5 @@
 - **Findings w22/m937 leaves open:**
   - **Render's 404.** An unknown `onrender.run` sandbox host answers `404` with `Not Found`, `text/plain; charset=utf-8` and `x-render-routing: no-server` (captured 2026-12-10, below). w22's edge answers its own sentences without the header. Filed as [151](../../151.md).
   - **The evidence.** Captured with `curl -si https://<well-formed unknown sbx id>--8080.onrender.run/` and `https://foo.onrender.run/`: both returned `HTTP/2 404`, `content-length: 10`, `x-content-type-options: nosniff`, `x-render-routing: no-server`, body `Not Found`.
-- **The rest of the w9 filing.** [m941](../m941/README.md) and [m942](../m942/README.md) cover what [w22/m939](../../../w22/blocked/m939/README.md) does (the verbs on every surface, driven by the pinned CLI and SDKs). Their own workers triage them; nothing here changes them.
+- **The rest of the w9 filing.** [m941](../m941/README.md) and [m942](../m942/README.md) cover what [w22/m939](../../../w22/done/m939/README.md) does (the verbs on every surface, driven by the pinned CLI and SDKs). Their own workers triage them; nothing here changes them.
 
