@@ -324,6 +324,8 @@ export const en = {
         "No earlier deploy is eligible as a rollback target.",
       billingBlocked:
         "Billing needs attention before this action can run. Resolve it on the dashboard.",
+      noSuccessfulBuild:
+        "No successful build detected yet. Wait for the first deploy to go live.",
       unavailable:
         "The server could not confirm this action right now. Try again.",
       generic: "The server is not allowing this action right now. Try again.",

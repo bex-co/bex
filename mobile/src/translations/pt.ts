@@ -325,6 +325,8 @@ export const pt = {
         "Nenhum deploy anterior é elegível como alvo de rollback.",
       billingBlocked:
         "O faturamento precisa de atenção antes que esta ação possa ser executada. Resolva no painel.",
+      noSuccessfulBuild:
+        "Nenhum build bem-sucedido foi detectado ainda. Aguarde a publicação do primeiro deploy.",
       unavailable:
         "O servidor não conseguiu confirmar esta ação agora. Tente novamente.",
       generic:

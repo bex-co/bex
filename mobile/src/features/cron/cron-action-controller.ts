@@ -343,6 +343,8 @@ function blockedMessage(precondition: string): string {
       return "cron run is already terminal";
     case "billing_blocked":
       return "billing enforcement blocks this action";
+    case "no_successful_build":
+      return "cron job has no successful deploy yet";
     default:
       return "cron action is currently unavailable";
   }
@@ -415,12 +417,18 @@ function errorFacts(error: unknown): CronErrorFacts {
   return { statuses, codes };
 }
 
+// Conflict codes prove the verb refused a state it names without committing:
+// TriggerCronRun writes no intent on its suspended/missing/terminal,
+// billing, unserved-release, or active-run refusals, so each forces an
+// authoritative refresh and answers 409 instead of staying ambiguous.
 function conflictLike({ codes }: CronErrorFacts): boolean {
   return (
     codes.has("CRON_SUSPENDED") ||
     codes.has("CRON_RUN_NOT_FOUND") ||
     codes.has("CRON_RUN_TERMINAL") ||
-    codes.has("BILLING_ENFORCED")
+    codes.has("BILLING_ENFORCED") ||
+    codes.has("CRON_NO_SUCCESSFUL_BUILD") ||
+    codes.has("CRON_RUN_ACTIVE")
   );
 }
 
@@ -440,6 +448,8 @@ function isDeterministicRejection({
     codes.has("CRON_RUN_NOT_FOUND") ||
     codes.has("CRON_RUN_TERMINAL") ||
     codes.has("BILLING_ENFORCED") ||
+    codes.has("CRON_NO_SUCCESSFUL_BUILD") ||
+    codes.has("CRON_RUN_ACTIVE") ||
     codes.has("PAYMENT_REQUIRED") ||
     // bex-api's errorCode for PAYMENT_REQUIRED, Render's spelling (w2/095).
     codes.has("PAYMENT_INFO_REQUIRED")

@@ -29,6 +29,7 @@ export const RESOURCE_PRECONDITIONS = [
   "no_active_run",
   "no_eligible_rollback_target",
   "billing_blocked",
+  "no_successful_build",
   "unavailable",
 ] as const;
 
@@ -244,6 +245,8 @@ export function blockedReasonKey(
       return "resourceActions.blocked.noEligibleRollbackTarget";
     case "billing_blocked":
       return "resourceActions.blocked.billingBlocked";
+    case "no_successful_build":
+      return "resourceActions.blocked.noSuccessfulBuild";
     case "unavailable":
       return "resourceActions.blocked.unavailable";
     case "":
