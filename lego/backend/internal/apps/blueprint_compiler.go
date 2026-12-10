@@ -69,6 +69,8 @@ type BlueprintSource struct {
 	keyLocations map[string]BlueprintSourceLocation
 	// authoredPaths maps normalized alias paths back to the customer's YAML.
 	authoredPaths map[string]string
+	// declaredServiceNames maps copy slugs to the YAML service names for secret prompts.
+	declaredServiceNames map[string]string
 	// inertPreviewFields are the JSON Pointers of preview-only fields a
 	// Blueprint that enables no preview environment declares: accepted with
 	// no effect, each earning a warning notice (w32/032, w4/810).

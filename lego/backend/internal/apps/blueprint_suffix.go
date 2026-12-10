@@ -33,7 +33,7 @@ func compileBlueprintIRFor(manifest, suffix string) (*BlueprintSource, Blueprint
 	if len(problems) > 0 {
 		return source, BlueprintIR{}, problems
 	}
-	suffixBlueprintResources(source.Value, suffix)
+	source.declaredServiceNames = suffixBlueprintResources(source.Value, suffix)
 	ir, problems := NormalizeBlueprintIR(source)
 	if len(problems) > 0 {
 		return source, BlueprintIR{}, problems
@@ -45,12 +45,13 @@ func compileBlueprintIRFor(manifest, suffix string) (*BlueprintSource, Blueprint
 // declares and to every reference to one, in place. A reference to a resource
 // the document does not declare names an existing workspace resource (an env
 // group or a uniquely named database the Blueprint links to), so it keeps its
-// name.
-func suffixBlueprintResources(root any, suffix string) {
+// name. The returned map preserves declared service names for secret prompts.
+func suffixBlueprintResources(root any, suffix string) map[string]string {
 	doc, ok := root.(map[string]any)
 	if suffix == "" || !ok {
-		return
+		return nil
 	}
+	serviceNames := make(map[string]string)
 	declared := map[string]map[string]bool{
 		"services":     {},
 		"databases":    {},
@@ -66,7 +67,11 @@ func suffixBlueprintResources(root any, suffix string) {
 			}
 			if name, ok := entry["name"].(string); ok && name != "" {
 				declared[field][name] = true
-				entry["name"] = name + "-" + suffix
+				copyName := name + "-" + suffix
+				entry["name"] = copyName
+				if field == "services" {
+					serviceNames[blueprintResourceSlug(copyName)] = name
+				}
 			}
 		}
 	}
@@ -85,6 +90,7 @@ func suffixBlueprintResources(root any, suffix string) {
 		}
 	}
 	suffixReferences(doc, suffix, declared)
+	return serviceNames
 }
 
 // referenceTargets maps each reference key to the declaration list its target

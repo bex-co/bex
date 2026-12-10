@@ -1589,7 +1589,10 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 		}
 	}
 
-	prepareReq := DeployRequest{Repo: req.Repo, Branch: req.Branch, ContainingSource: true, Manifest: contents, EnvVarValues: req.EnvVarValues, resourceSuffix: suffix}
+	prepareReq := DeployRequest{
+		Repo: req.Repo, Branch: req.Branch, ContainingSource: true, Manifest: contents,
+		EnvVarValues: req.EnvVarValues, resourceSuffix: suffix, acceptDeclaredServicePrompts: true,
+	}
 	parsed, ir, parseErr := compileStack(prepareReq)
 	if parseErr != nil {
 		return BlueprintView{}, parseErr

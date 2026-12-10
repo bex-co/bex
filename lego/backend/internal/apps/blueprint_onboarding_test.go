@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -667,4 +668,186 @@ func TestParseEnvGroupIgnoresSyncFalse(t *testing.T) {
 			t.Errorf("ignored[%d] = %v, want entry %d naming %s", i, pg.ignored[i], i, key)
 		}
 	}
+}
+
+func TestBlueprintCopySeedsDeclaredServicePromptsAcrossCreateSurfaces(t *testing.T) {
+	const longName = "batch-service-with-a-deliberately-long-name"
+	const manifest = `services:
+  - name: api
+    type: web
+    runtime: image
+    image: {url: nginx:alpine}
+    envVars:
+      - {key: TOKEN, sync: false}
+  - name: ` + longName + `
+    type: worker
+    runtime: image
+    image: {url: busybox:latest}
+    envVars:
+      - {key: TOKEN, sync: false}
+`
+	for _, surface := range []string{"dashboard GraphQL", "REST"} {
+		t.Run(surface, func(t *testing.T) {
+			svc, st, ctx := newOnboardingService(t, manifest)
+			switch surface {
+			case "dashboard GraphQL":
+				out := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: ctx, RequestString: `mutation {
+					createBlueprint(repo:"https://github.com/a/app", branch:"main", ownerId:"tea-a", name:"copy",
+						existingResources:"create_new", envVarValues:[
+							{serviceName:"api", key:"TOKEN", value:"api-value"},
+							{serviceName:"` + longName + `", key:"TOKEN", value:"worker-value"}
+						]) { id }
+				}`})
+				if len(out.Errors) != 0 {
+					t.Fatal(out.Errors)
+				}
+			case "REST":
+				body, err := json.Marshal(map[string]any{
+					"repo": "https://github.com/a/app", "branch": "main", "ownerId": "tea-a", "name": "copy",
+					"existingResources": "create_new", "resourceSuffix": "abcd",
+					"envVarValues": map[string]string{
+						BlueprintEnvVarValueKey("api-abcd", "TOKEN"):      "api-value",
+						BlueprintEnvVarValueKey("api", "TOKEN"):           "api-value",
+						BlueprintServiceEnvVarValueKey(longName, "TOKEN"): "worker-value",
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				mux := http.NewServeMux()
+				svc.RegisterREST(mux)
+				req := httptest.NewRequest(http.MethodPost, "/v1/blueprints", strings.NewReader(string(body))).WithContext(ctx)
+				req.Header.Set("Content-Type", "application/json")
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, req)
+				if rec.Code != http.StatusCreated {
+					t.Fatalf("POST /v1/blueprints = %d %s", rec.Code, rec.Body.String())
+				}
+			}
+			if len(st.blueprints) != 1 {
+				t.Fatalf("created %d Blueprints, want 1", len(st.blueprints))
+			}
+			var suffix string
+			for _, bp := range st.blueprints {
+				suffix = bp.ResourceSuffix
+			}
+			if suffix == "" {
+				t.Fatal("copy has no suffix")
+			}
+			seeds := svc.EnvSeeder.(*fakeSeeder).seeds
+			for declared, want := range map[string]string{"api": "api-value", longName: "worker-value"} {
+				app := getTenantApp(t, svc.Client, "tea-a", blueprintResourceSlug(declared+"-"+suffix))
+				var got string
+				for _, seed := range seeds {
+					if seed.service == core.AppPublicID(app) {
+						got = seed.literals["TOKEN"]
+					}
+				}
+				if got != want {
+					t.Errorf("copy of %q did not receive its own prompt value", declared)
+				}
+			}
+		})
+	}
+}
+
+func TestBlueprintCopyRefusesConflictingServicePromptAliasesBeforeWrites(t *testing.T) {
+	const manifest = `services:
+  - name: api
+    type: web
+    runtime: image
+    image: {url: nginx:alpine}
+    envVars: [{key: TOKEN, sync: false}]
+  - name: api-abcd
+    type: worker
+    runtime: image
+    image: {url: busybox:latest}
+    envVars: [{key: OTHER_TOKEN, sync: false}]
+`
+	for _, tc := range []struct {
+		name, manifest, message string
+		values                  map[string]string
+	}{
+		{"conflicting aliases", manifest, "conflicting envVarValues", map[string]string{
+			BlueprintEnvVarValueKey("api", "TOKEN"):             "declared-test-value",
+			BlueprintServiceEnvVarValueKey("api-abcd", "TOKEN"): "managed-test-value",
+		}},
+		{"ambiguous alias", strings.ReplaceAll(manifest, "OTHER_TOKEN", "TOKEN"), "matches multiple Blueprint prompts", map[string]string{
+			BlueprintEnvVarValueKey("api-abcd", "TOKEN"): "ambiguous-test-value",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, st, ctx := newOnboardingService(t, tc.manifest)
+			_, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{
+				Repo: "https://github.com/a/app", Branch: "main", Name: "copy",
+				ExistingResources: "create_new", ResourceSuffix: "abcd", EnvVarValues: tc.values,
+			})
+			if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("CreateBlueprint = %v, want %q", err, tc.message)
+			}
+			for _, value := range tc.values {
+				if strings.Contains(err.Error(), value) {
+					t.Fatal("error exposed a prompt value")
+				}
+			}
+			var resources appv1alpha1.AppList
+			if err := svc.Client.List(ctx, &resources); err != nil {
+				t.Fatal(err)
+			}
+			if len(st.blueprints) != 0 || len(resources.Items) != 0 || len(svc.EnvSeeder.(*fakeSeeder).seeds) != 0 {
+				t.Fatal("rejected create wrote Blueprint, resource, or secret data")
+			}
+		})
+	}
+	t.Run("planned approval uses managed names", func(t *testing.T) {
+		parsed, _, err := compileStack(DeployRequest{
+			Manifest: strings.ReplaceAll(manifest, "OTHER_TOKEN", "TOKEN"), resourceSuffix: "abcd",
+			EnvVarValues: map[string]string{
+				BlueprintServiceEnvVarValueKey("api-abcd", "TOKEN"):      "first",
+				BlueprintServiceEnvVarValueKey("api-abcd-abcd", "TOKEN"): "second",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, service := range parsed.services {
+			want := map[string]string{"api-abcd": "first", "api-abcd-abcd": "second"}[service.req.Name]
+			if want == "" || service.seedLiterals["TOKEN"] != want {
+				t.Errorf("planned prompt answer assigned to the wrong service %q", service.req.Name)
+			}
+		}
+	})
+}
+
+func TestBlueprintCopyRetrySeedsPromptsWithOriginalSuffix(t *testing.T) {
+	svc, st, ctx := newOnboardingService(t, onboardingManifest)
+	failing := &atomic.Bool{}
+	svc.Client = failingAppWrites{Client: svc.Client, failing: failing}
+	req := CreateBlueprintRequest{
+		Repo: "https://github.com/a/app", Branch: "main", Name: "copy", ExistingResources: "create_new",
+		EnvVarValues: map[string]string{BlueprintEnvVarValueKey("api", "API_TOKEN"): "retry-value"},
+	}
+	failing.Store(true)
+	if _, err := svc.CreateBlueprint(ctx, "tea-a", req); err == nil || len(st.blueprints) != 1 {
+		t.Fatalf("first create = %v with %d persisted Blueprints, want apply failure and one retryable row", err, len(st.blueprints))
+	}
+	var failed store.Blueprint
+	for _, bp := range st.blueprints {
+		failed = bp
+	}
+	failing.Store(false)
+	retried, err := svc.CreateBlueprint(ctx, "tea-a", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids.BlueprintStorageID(retried.ID) != failed.ID || retried.ResourceSuffix != failed.ResourceSuffix || retried.ResourceSuffix == "" || len(st.blueprints) != 1 {
+		t.Fatalf("retry did not reuse the original Blueprint and suffix")
+	}
+	app := getTenantApp(t, svc.Client, "tea-a", "api-"+retried.ResourceSuffix)
+	for _, seed := range svc.EnvSeeder.(*fakeSeeder).seeds {
+		if seed.service == core.AppPublicID(app) && seed.literals["API_TOKEN"] == "retry-value" {
+			return
+		}
+	}
+	t.Fatal("the retried copy did not receive its declared prompt value")
 }

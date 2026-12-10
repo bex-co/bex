@@ -164,6 +164,8 @@ type DeployRequest struct {
 	// resourceSuffix is the create_new suffix of the Blueprint the manifest
 	// belongs to (w2/m261); empty for adopt and for direct deploys.
 	resourceSuffix string
+	// One-step create can receive answers before the copy names are known.
+	acceptDeclaredServicePrompts bool
 	// plannedActions is the admitted sync's stored plan_actions slice, so
 	// deployParsedStack records action_states parallel to it (w3/136).
 	plannedActions []BlueprintPlanAction
@@ -2856,11 +2858,18 @@ func compileStack(req DeployRequest) (parsedStack, BlueprintIR, error) {
 	if len(problems) > 0 {
 		return parsedStack{}, BlueprintIR{}, blueprintSourceProblemsError(problems)
 	}
-	st, err := parseCompiledStack(blueprintParseOverrides{repo: req.Repo, branch: req.Branch, containing: req.ContainingSource, envVarValues: req.EnvVarValues}, source, ir)
+	var declaredNames map[string]string
+	if req.acceptDeclaredServicePrompts {
+		declaredNames = source.declaredServiceNames
+	}
+	st, err := parseCompiledStack(blueprintParseOverrides{
+		repo: req.Repo, branch: req.Branch, containing: req.ContainingSource,
+		envVarValues: req.EnvVarValues, declaredServiceNames: declaredNames,
+	}, source, ir)
 	if err != nil {
 		return parsedStack{}, BlueprintIR{}, err
 	}
-	if err := validateBlueprintEnvVarValues(st, req.EnvVarValues); err != nil {
+	if err := validateBlueprintEnvVarValues(st, req.EnvVarValues, declaredNames); err != nil {
 		return parsedStack{}, BlueprintIR{}, err
 	}
 	return st, ir, nil
@@ -2869,28 +2878,55 @@ func compileStack(req DeployRequest) (parsedStack, BlueprintIR, error) {
 // validateBlueprintEnvVarValues rejects values that do not name a sync:false
 // prompt before any write. parseService has already attached matching values to
 // its seed-once work; validation deliberately never reports the supplied values.
-func validateBlueprintEnvVarValues(st parsedStack, values map[string]string) error {
+func validateBlueprintEnvVarValues(st parsedStack, values map[string]string, declaredNames map[string]string) error {
 	if len(values) == 0 {
 		return nil
 	}
-	matched := make(map[string]bool, len(values))
-	mark := func(kind BlueprintResourceKind, target string, keys []string) {
+	type promptMatch struct {
+		target        string
+		kind          BlueprintResourceKind
+		declaredAlias bool
+	}
+	matched := make(map[string]promptMatch, len(values))
+	mark := func(kind BlueprintResourceKind, target, declared string, keys []string) error {
 		for _, key := range keys {
-			for _, candidate := range blueprintEnvVarCandidates(kind, target, key) {
-				if _, ok := values[candidate]; ok {
-					matched[candidate] = true
+			candidates := blueprintEnvVarCandidates(kind, target, declared, key)
+			var targetValue, declaredValue *string
+			for _, candidate := range candidates {
+				value, ok := values[candidate.key]
+				if !ok {
+					continue
+				}
+				previous, seen := matched[candidate.key]
+				if seen && (candidate.declaredAlias || previous.declaredAlias) && (previous.target != target || previous.kind != kind) {
+					return fmt.Errorf("%w: envVarValues key %q matches multiple Blueprint prompts", core.ErrBadRequest, strings.ReplaceAll(candidate.key, "\x00", "/"))
+				}
+				matched[candidate.key] = promptMatch{target: target, kind: kind, declaredAlias: candidate.declaredAlias}
+				switch {
+				case candidate.declaredAlias && declaredValue == nil:
+					declaredValue = &value
+				case !candidate.declaredAlias && candidate.key != key && targetValue == nil:
+					targetValue = &value
 				}
 			}
+			if targetValue != nil && declaredValue != nil && *targetValue != *declaredValue {
+				return fmt.Errorf("%w: conflicting envVarValues for Blueprint service %q prompt %q", core.ErrBadRequest, declared, key)
+			}
 		}
+		return nil
 	}
 	for _, svc := range st.services {
-		mark(BlueprintResourceService, svc.req.Name, svc.promptKeys)
+		if err := mark(BlueprintResourceService, svc.req.Name, declaredNames[svc.req.Name], svc.promptKeys); err != nil {
+			return err
+		}
 	}
 	for _, bs := range st.buildSources {
-		mark(BlueprintResourceBuildSource, bs.name, bs.svc.promptKeys)
+		if err := mark(BlueprintResourceBuildSource, bs.name, "", bs.svc.promptKeys); err != nil {
+			return err
+		}
 	}
 	for key := range values {
-		if !matched[key] {
+		if _, ok := matched[key]; !ok {
 			return fmt.Errorf("%w: envVarValues contains %q, which is not a sync:false Blueprint prompt", core.ErrBadRequest, strings.ReplaceAll(key, "\x00", "/"))
 		}
 	}
@@ -2898,11 +2934,12 @@ func validateBlueprintEnvVarValues(st parsedStack, values map[string]string) err
 }
 
 type blueprintParseOverrides struct {
-	repo         string
-	branch       string
-	containing   bool // DeployRequest.ContainingSource
-	envVarValues map[string]string
-	resourceKind BlueprintResourceKind
+	repo                 string
+	branch               string
+	containing           bool // DeployRequest.ContainingSource
+	envVarValues         map[string]string
+	resourceKind         BlueprintResourceKind
+	declaredServiceNames map[string]string
 }
 
 // BlueprintEnvVarValueKey qualifies a sync:false value with the Blueprint
@@ -2923,33 +2960,45 @@ func BlueprintBuildSourceEnvVarValueKey(buildSource, key string) string {
 	return string(BlueprintResourceBuildSource) + "\x00" + buildSource + "\x00" + key
 }
 
-// blueprintEnvVarCandidates lists the EnvVarValues keys matching target/key in
-// precedence order: kind-qualified, resource-qualified (plus slug for free-form
-// build-source names), then bare key. Shared by envVarValue and
-// validateBlueprintEnvVarValues so lookup and validation cannot drift.
-func blueprintEnvVarCandidates(kind BlueprintResourceKind, target, key string) []string {
-	if kind == BlueprintResourceBuildSource {
-		candidates := []string{
-			BlueprintBuildSourceEnvVarValueKey(target, key),
-			BlueprintEnvVarValueKey(target, key),
-		}
-		if slug := blueprintResourceSlug(target); slug != target {
-			candidates = append(candidates, BlueprintEnvVarValueKey(slug, key))
-		}
-		return append(candidates, key)
-	}
-	return []string{
-		BlueprintServiceEnvVarValueKey(target, key),
-		BlueprintEnvVarValueKey(target, key),
-		key,
-	}
+type blueprintPromptKey struct {
+	key           string
+	declaredAlias bool
 }
 
-// envVarValue is target's answer for a sync:false key, kind-qualified first,
-// then resource-qualified, then bare key.
+// blueprintEnvVarCandidates returns the same ordered keys for prompt lookup
+// and validation. Both scoped forms of the managed name precede declaration
+// aliases and the bare key.
+func blueprintEnvVarCandidates(kind BlueprintResourceKind, target, declared, key string) []blueprintPromptKey {
+	if kind == BlueprintResourceBuildSource {
+		candidates := []blueprintPromptKey{
+			{key: BlueprintBuildSourceEnvVarValueKey(target, key)},
+			{key: BlueprintEnvVarValueKey(target, key)},
+		}
+		if slug := blueprintResourceSlug(target); slug != target {
+			candidates = append(candidates, blueprintPromptKey{key: BlueprintEnvVarValueKey(slug, key)})
+		}
+		return append(candidates, blueprintPromptKey{key: key})
+	}
+	candidates := []blueprintPromptKey{
+		{key: BlueprintServiceEnvVarValueKey(target, key)},
+		{key: BlueprintEnvVarValueKey(target, key)},
+	}
+	if declared != "" && declared != target {
+		candidates = append(candidates,
+			blueprintPromptKey{key: BlueprintServiceEnvVarValueKey(declared, key), declaredAlias: true},
+			blueprintPromptKey{key: BlueprintEnvVarValueKey(declared, key), declaredAlias: true})
+		if slug := blueprintResourceSlug(declared); slug != target && slug != declared {
+			candidates = append(candidates,
+				blueprintPromptKey{key: BlueprintServiceEnvVarValueKey(slug, key), declaredAlias: true},
+				blueprintPromptKey{key: BlueprintEnvVarValueKey(slug, key), declaredAlias: true})
+		}
+	}
+	return append(candidates, blueprintPromptKey{key: key})
+}
+
 func (o blueprintParseOverrides) envVarValue(target, key string) (string, bool) {
-	for _, candidate := range blueprintEnvVarCandidates(o.resourceKind, target, key) {
-		if v, ok := o.envVarValues[candidate]; ok {
+	for _, candidate := range blueprintEnvVarCandidates(o.resourceKind, target, o.declaredServiceNames[target], key) {
+		if v, ok := o.envVarValues[candidate.key]; ok {
 			return v, true
 		}
 	}
