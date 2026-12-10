@@ -85,6 +85,11 @@ const ptMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible name of a metrics line chart; count is the number of distinct sample times (plural)",
   },
+  "metrics.chartClickToFilter": {
+    message: "Clique para filtrar",
+    description:
+      "Tooltip hint for a request series that applies a filter when clicked",
+  },
   "metrics.barChartLabel_one": {
     message: "Gráfico de barras com {count} ponto de dados",
     description:

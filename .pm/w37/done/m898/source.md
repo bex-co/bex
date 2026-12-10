@@ -2,7 +2,7 @@
 
 Why: on Render's service Metrics page, clicking a status code's or a host's legend entry or bar under Total Requests picks it in the Status Code or Host filter, and the legend fades every other entry while the tooltip is on one. bex's legend and bars do neither.
 
-- **Render** (its public dashboard bundle, no sign-in, 2026-12-09; `src-vtWWHPG5.js`, `ServiceMetrics-Zs_jeyzi.js`; recorded in [metrics-page.md § Legend order, overflow and names](../../../docs/render-artifacts/metrics-page.md#legend-order-overflow-and-names-w2103-2026-12-09)):
+- **Render** (its public dashboard bundle, no sign-in, 2026-12-09; `src-vtWWHPG5.js`, `ServiceMetrics-Zs_jeyzi.js`; recorded in [metrics-page.md § Legend order, overflow and names](../../../../docs/render-artifacts/metrics-page.md#legend-order-overflow-and-names-w2103-2026-12-09)):
   - The bar chart `ri` and its legend `qr` call `onSeriesClick` with the series' key: a click on a legend entry, or on the chart while its tooltip is on a series. With `onSeriesClick` set, the tooltip ends with "Click to filter", and each legend entry has `cursor-pointer`.
   - The service page's `onSeriesClick` picks the clicked status code in the Status Code filter when Total Requests is grouped by status code, and the clicked host in the Host filter when grouped by host (`w({label, selected: true})`, `T({label, selected: true})`). Ungrouped, it does nothing.
   - While the tooltip is on a series, `qr` gives every other legend entry `text-faint`.

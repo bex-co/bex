@@ -266,6 +266,8 @@ export interface SeriesInput {
    * bars and with its reason phrase in the tooltip (w2/103).
    */
   legendLabel?: string;
+  /** Raw filter value for a selectable series. */
+  filterValue?: string;
 }
 
 // The fixed hue ladder multi-series charts cycle through.
@@ -365,7 +367,9 @@ export interface ChartFrame {
   time: number;
   /** Sum across rows — the stacked-bar height; single-series = the value. */
   total: number;
-  rows: { value: number; color: string; label?: string }[];
+  rows: (Pick<SeriesInput, "color" | "label" | "filterValue"> & {
+    value: number;
+  })[];
 }
 
 /**
@@ -384,7 +388,12 @@ export function groupPointsByTime(seriesList: SeriesInput[]): ChartFrame[] {
         frame = { time: t, total: 0, rows: [] };
         byTime.set(t, frame);
       }
-      frame.rows.push({ value: p.value, color: s.color, label: s.label });
+      frame.rows.push({
+        value: p.value,
+        color: s.color,
+        label: s.label,
+        filterValue: s.filterValue,
+      });
       frame.total += p.value;
     }
   }

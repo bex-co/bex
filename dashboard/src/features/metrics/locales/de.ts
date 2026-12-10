@@ -75,6 +75,11 @@ const deMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible name of a metrics line chart; count is the number of distinct sample times (plural)",
   },
+  "metrics.chartClickToFilter": {
+    message: "Zum Filtern klicken",
+    description:
+      "Tooltip hint for a request series that applies a filter when clicked",
+  },
   "metrics.barChartLabel_one": {
     message: "Balkendiagramm mit {count} Datenpunkt",
     description:

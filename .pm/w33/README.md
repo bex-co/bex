@@ -4,7 +4,7 @@
 
 ## Milestones
 
-- [x] **m900** — [Filter Total Requests from the chart (archived draft)](done/m900/README.md) — **CLOSED 2026-12-09** as a duplicate of [w37/m898](../w37/m898/README.md).
+- [x] **m900** — [Filter Total Requests from the chart (archived draft)](done/m900/README.md) — **CLOSED 2026-12-09** as a duplicate of [w37/m898](../w37/done/m898/README.md).
 
 - [ ] **m899** — [Count removed-domain traffic in its original hour](blocked/m899/README.md) (6 tasks) ← promoted from [w6/258](../w6/done/258.md) 2026-12-09 — **BLOCKED (pin must carry `532ec11fa1ee094633a68b2aff79c5dc62f9da83`)**. t001–t005 done; t006 is the production removal-hour replay.
 

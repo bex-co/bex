@@ -95,6 +95,11 @@ const ruMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible name of a metrics line chart; count is the number of distinct sample times (plural)",
   },
+  "metrics.chartClickToFilter": {
+    message: "Нажмите, чтобы отфильтровать",
+    description:
+      "Tooltip hint for a request series that applies a filter when clicked",
+  },
   "metrics.barChartLabel_one": {
     message: "Столбчатая диаграмма с {count} точкой данных",
     description:

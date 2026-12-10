@@ -545,8 +545,15 @@ const LEGEND_MAX_ENTRIES = 25;
  */
 export function ChartLegend({
   entries,
+  activeFilterValue,
+  onFilterSeries,
 }: {
-  entries: Pick<SeriesInput, "color" | "label" | "legendLabel">[];
+  entries: Pick<
+    SeriesInput,
+    "color" | "label" | "legendLabel" | "filterValue"
+  >[];
+  activeFilterValue?: string;
+  onFilterSeries?: (value: string) => void;
 }) {
   const { t } = useTranslations();
   const [expanded, setExpanded] = useState(false);
@@ -561,18 +568,35 @@ export function ChartLegend({
       aria-live="polite"
       className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1"
     >
-      {shown.map((e, i) => (
-        <span
-          key={i}
-          className="flex items-center gap-1.5 text-xs text-muted-foreground"
-        >
-          <span
-            className="inline-block h-2 w-2 rounded-full"
-            style={{ backgroundColor: e.color }}
-          />
-          {e.legendLabel ?? e.label}
-        </span>
-      ))}
+      {shown.map((entry, i) => {
+        const value = entry.filterValue;
+        const dimmed =
+          activeFilterValue !== undefined && value !== activeFilterValue;
+        const classes = `flex items-center gap-1.5 text-xs text-muted-foreground${dimmed ? " opacity-60" : ""}`;
+        const content = (
+          <>
+            <span
+              className="inline-block h-2 w-2 rounded-full"
+              style={{ backgroundColor: entry.color }}
+            />
+            {entry.legendLabel ?? entry.label}
+          </>
+        );
+        return onFilterSeries && value !== undefined ? (
+          <button
+            key={i}
+            type="button"
+            className={`${classes} cursor-pointer`}
+            onClick={() => onFilterSeries(value)}
+          >
+            {content}
+          </button>
+        ) : (
+          <span key={i} className={classes}>
+            {content}
+          </span>
+        );
+      })}
       {hidden > 0 && (
         <Button
           type="button"

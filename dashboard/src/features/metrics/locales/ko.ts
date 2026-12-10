@@ -65,6 +65,11 @@ const koMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible name of a metrics line chart; count is the number of distinct sample times (plural)",
   },
+  "metrics.chartClickToFilter": {
+    message: "클릭하여 필터링",
+    description:
+      "Tooltip hint for a request series that applies a filter when clicked",
+  },
   "metrics.barChartLabel_other": {
     message: "데이터 포인트 {count}개의 막대 차트",
     description:

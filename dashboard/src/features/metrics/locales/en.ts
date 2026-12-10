@@ -75,6 +75,11 @@ const enMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible name of a metrics line chart; count is the number of distinct sample times (plural)",
   },
+  "metrics.chartClickToFilter": {
+    message: "Click to filter",
+    description:
+      "Tooltip hint for a request series that applies a filter when clicked",
+  },
   "metrics.barChartLabel_one": {
     message: "Bar chart with {count} data point",
     description:

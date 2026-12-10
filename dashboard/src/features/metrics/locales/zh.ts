@@ -65,6 +65,11 @@ const zhMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible name of a metrics line chart; count is the number of distinct sample times",
   },
+  "metrics.chartClickToFilter": {
+    message: "点击筛选",
+    description:
+      "Tooltip hint for a request series that applies a filter when clicked",
+  },
   "metrics.barChartLabel_other": {
     message: "包含 {count} 个数据点的柱状图",
     description:

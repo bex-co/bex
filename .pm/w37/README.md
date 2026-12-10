@@ -8,7 +8,7 @@
 - [ ] **m890** — **BLOCKED (needs sanitized Render list/retrieve captures, or a Render test workspace and API key from the user with permission to use paid pre-deploy compute)** — [Match Render’s terminal deploy-event payloads](blocked/m890/README.md) (7 tasks) ← /pm-brainstorm for w37
 
 - [x] **m897** — [Keep valid results in mixed MCP metrics requests](done/m897/README.md) (6 tasks) — **DONE 2026-12-09** ← transferred from w6/250
-- [ ] **m898** — [Filter Total Requests from the chart](m898/README.md) (6 tasks) ← transferred from w2/105
+- [x] **m898** — [Filter Total Requests from the chart](done/m898/README.md) (6 tasks) ← transferred from w2/105
 
 ## Inbox
 

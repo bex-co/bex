@@ -85,6 +85,11 @@ const esMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible name of a metrics line chart; count is the number of distinct sample times (plural)",
   },
+  "metrics.chartClickToFilter": {
+    message: "Haz clic para filtrar",
+    description:
+      "Tooltip hint for a request series that applies a filter when clicked",
+  },
   "metrics.barChartLabel_one": {
     message: "Gráfico de barras con {count} punto de datos",
     description:

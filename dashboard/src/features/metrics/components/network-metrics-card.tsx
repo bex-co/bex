@@ -185,6 +185,19 @@ export function NetworkMetricsCard({
   const pathSuggestions = useMetricsPathSuggestions(resource, pathSearch, {
     skip: !servesRequests || !pathMenuOpened,
   });
+  const [activeRequestSeries, setActiveRequestSeries] = useState<string>();
+  const filterRequestSeries = (value: string) => {
+    if (groupBy === "status" && !statusCodes.includes(value)) {
+      setStatusCodes([...statusCodes, value]);
+    }
+    if (groupBy === "host" && !hosts.includes(value)) {
+      setHosts([...hosts, value]);
+    }
+  };
+  const requestSeriesFilter =
+    groupBy === "status" || groupBy === "host"
+      ? filterRequestSeries
+      : undefined;
   const filtered =
     statusCodes.length > 0 || hosts.length > 0 || paths.length > 0;
   const resetFilters = () => {
@@ -236,6 +249,12 @@ export function NetworkMetricsCard({
           color: statusCodeHue(code) ?? seriesHue(group || `series-${i}`),
           label: group || t("metrics.totalRequestsSeries"),
           legendLabel: groupBy ? code : undefined,
+          filterValue:
+            groupBy === "status"
+              ? code
+              : groupBy === "host"
+                ? s.labels["HOST"]
+                : undefined,
         };
       }),
     [requests.series, groupBy, t],
@@ -359,13 +378,14 @@ export function NetworkMetricsCard({
                   )}
                   <Select
                     value={groupBy ?? GROUP_BY_ALL}
-                    onValueChange={(v) =>
+                    onValueChange={(v) => {
+                      setActiveRequestSeries(undefined);
                       setGroupBy(
                         v === GROUP_BY_ALL
                           ? undefined
                           : (v as MetricsRequestGroupBy),
-                      )
-                    }
+                      );
+                    }}
                   >
                     <SelectTrigger
                       size="sm"
@@ -400,8 +420,16 @@ export function NetworkMetricsCard({
                 series={requestSeries}
                 markers={markers}
                 markersServiceId={resource}
+                onFilterSeries={requestSeriesFilter}
+                onActiveSeriesChange={setActiveRequestSeries}
               />
-              <ChartLegend entries={requestSeries} />
+              <ChartLegend
+                entries={requestSeries}
+                activeFilterValue={
+                  requestSeriesFilter ? activeRequestSeries : undefined
+                }
+                onFilterSeries={requestSeriesFilter}
+              />
             </MetricSection>
             <MetricSection
               eventLane

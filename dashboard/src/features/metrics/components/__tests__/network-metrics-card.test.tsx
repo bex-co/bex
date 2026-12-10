@@ -143,7 +143,7 @@ function requestLegend() {
     screen
       .getByText("Total Requests", { selector: "div.text-sm" })
       .closest(".mb-2")!
-      .parentElement!.querySelectorAll(".mt-1 > span"),
+      .parentElement!.querySelectorAll(".mt-1 > :is(span, button)"),
     (item) => item.textContent,
   );
 }
@@ -896,9 +896,30 @@ describe("NetworkMetricsCard", () => {
       screen.queryByText("503 Service Unavailable"),
     ).not.toBeInTheDocument();
 
-    fireEvent.focus(screen.getByRole("graphics-symbol"));
+    const unavailable = screen.getByRole("button", {
+      name: /^503 Service Unavailable:/,
+    });
+    const createdLegend = screen.getByRole("button", { name: "201" });
+    const unavailableLegend = screen.getByRole("button", { name: "503" });
+    fireEvent.pointerEnter(unavailable);
     expect(screen.getByText("503 Service Unavailable")).toBeInTheDocument();
     expect(screen.getByText("201 Created")).toBeInTheDocument();
+    expect(screen.getByText("Click to filter")).toBeInTheDocument();
+    expect(createdLegend).toHaveClass("opacity-60");
+    expect(unavailableLegend).not.toHaveClass("opacity-60");
+    fireEvent.pointerLeave(unavailable);
+    expect(createdLegend).not.toHaveClass("opacity-60");
+
+    fireEvent.focus(unavailable);
+    fireEvent.keyDown(unavailable, { key: "Enter" });
+    expect(latestOptions("http_requests")).toMatchObject({
+      statusCodes: ["503"],
+    });
+    await user.click(createdLegend);
+    await user.click(createdLegend);
+    expect(latestOptions("http_requests")).toMatchObject({
+      statusCodes: ["503", "201"],
+    });
   });
 
   // w2/096: Render's Total Requests colors a status code by its class.
@@ -919,10 +940,10 @@ describe("NetworkMetricsCard", () => {
         })),
       };
     });
-    const fills = () =>
+    const fills = (role: "img" | "group" = "img") =>
       [
         ...screen
-          .getByRole("img", { name: /^Bar chart/ })
+          .getByRole(role, { name: /^Bar chart/ })
           .querySelectorAll("path[fill]"),
       ].map((path) => path.getAttribute("fill"));
 
@@ -932,7 +953,7 @@ describe("NetworkMetricsCard", () => {
     await user.click(screen.getByLabelText("Group by"));
     await user.click(screen.getByRole("option", { name: "Status code" }));
     // Bottom up, the highest code first, as Render orders them (w2/103).
-    const [unavailable, notFound, ok] = fills();
+    const [unavailable, notFound, ok] = fills("group");
     expect(ok).toMatch(/^var\(--series-2xx-\d\)$/);
     expect(unavailable).toMatch(/^var\(--series-5xx-\d\)$/);
     expect(notFound).toMatch(/^var\(--series-4xx-\d\)$/);
@@ -1016,8 +1037,11 @@ describe("NetworkMetricsCard", () => {
       "http_requests",
       expect.objectContaining({ groupBy: "host" }),
     );
-    expect(screen.getByText("a.example.com")).toBeInTheDocument();
-    expect(screen.getByText("b.example.com")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "a.example.com" }));
+    await user.click(screen.getByRole("button", { name: /^b\.example\.com:/ }));
+    expect(latestOptions("http_requests")).toMatchObject({
+      hosts: ["a.example.com", "b.example.com"],
+    });
   });
 
   it("legends a method breakdown by each series' METHOD label (w3/087)", async () => {

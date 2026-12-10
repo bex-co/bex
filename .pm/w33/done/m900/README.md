@@ -19,11 +19,11 @@ Click or press Enter on a grouped segment or its legend to add its filter. The t
 
 ## Source + Goal linkage
 
-- **Source:** [w2/105](../../../w37/m898/source.md) and the [ADR018 Core metrics row](../../../../docs/ADR018/metrics.md#metrics).
+- **Source:** [w2/105](../../../w37/done/m898/source.md) and the [ADR018 Core metrics row](../../../../docs/ADR018/metrics.md#metrics).
 - **Goal linkage:** Let operators investigate an HTTP status code or host directly from its chart series.
 - **Expected outcome:** Click or press Enter on a grouped segment or its legend to add its filter. The tooltip names the active segment, offers the filter action and the legend fades other entries. Ungrouped and unrelated charts keep their current interactions.
 - **Why now:** The legend behavior shipped in w2/103 and the existing Status Code and Host filters can now be driven from the grouped chart. Render parity applies to the customer-facing result.
 
 ## Disposition
 
-This w33 draft described the same chart, source note, and interaction as [w37/m898](../../../w37/m898/README.md), transferred in `81ebcd7d2b`. It was archived as m900 to retain the draft and keep the canonical milestone number in w37. Implementation and acceptance are tracked there.
+This w33 draft described the same chart, source note, and interaction as [w37/m898](../../../w37/done/m898/README.md), transferred in `81ebcd7d2b`. It was archived as m900 to retain the draft and keep the canonical milestone number in w37. Implementation and acceptance are tracked there.

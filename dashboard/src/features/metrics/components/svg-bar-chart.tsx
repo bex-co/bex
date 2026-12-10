@@ -48,6 +48,8 @@ interface SvgBarChartProps {
   markers?: ChartEventMarker[];
   /** The service the markers' badges link into; required to render markers. */
   markersServiceId?: string;
+  onFilterSeries?: (value: string) => void;
+  onActiveSeriesChange?: (value?: string) => void;
 }
 
 /**
@@ -63,9 +65,22 @@ export function SvgBarChart({
   series,
   markers,
   markersServiceId,
+  onFilterSeries,
+  onActiveSeriesChange,
 }: SvgBarChartProps) {
   const { t, i18n } = useTranslations();
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [activePoint, setActivePoint] = useState<{
+    frame: number;
+    row?: number;
+  } | null>(null);
+  const activate = (frame: number, row?: number, value?: string) => {
+    setActivePoint({ frame, row });
+    onActiveSeriesChange?.(value);
+  };
+  const deactivate = () => {
+    setActivePoint(null);
+    onActiveSeriesChange?.();
+  };
   // The SVG draws in its own measured pixels (see useChartBox).
   const { ref: svgRef, box } = useChartBox<SVGSVGElement>();
   const { width: WIDTH, height: HEIGHT } = box;
@@ -131,7 +146,10 @@ export function SvgBarChart({
   const slot = innerWidth / frames.length;
   const barWidth = Math.max(1, Math.min(MAX_BAR_WIDTH, slot - BAR_GAP));
 
-  const active = activeIndex != null ? frames[activeIndex] : null;
+  const active = activePoint ? frames[activePoint.frame] : undefined;
+  const activeRow = activePoint?.row;
+  const activeSegment =
+    activeRow === undefined ? undefined : active?.rows[activeRow];
 
   return (
     <div className="relative">
@@ -147,7 +165,7 @@ export function SvgBarChart({
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         className="block w-full"
         style={CHART_FRAME_STYLE}
-        role="img"
+        role={onFilterSeries ? "group" : "img"}
         aria-label={t("metrics.barChartLabel", { count: frames.length })}
       >
         {/* Keyed by position, not value — an all-zero series repeats 0 at every tick. */}
@@ -186,30 +204,38 @@ export function SvgBarChart({
 
         {frames.map((frame, i) => {
           const x = left + i * slot + (slot - barWidth) / 2;
-          const isActive = activeIndex === i;
+          const isActive = activePoint?.frame === i;
+          const frameSelectable =
+            onFilterSeries &&
+            frame.rows.some(
+              (row) => row.value > 0 && row.filterValue !== undefined,
+            );
           const stackH =
             maxVal === 0 ? 0 : (frame.total / maxVal) * innerHeight;
           let yCursor = baseline;
           return (
             <g
               key={frame.time + i}
-              tabIndex={0}
-              role="graphics-symbol"
+              tabIndex={frameSelectable ? undefined : 0}
+              role={frameSelectable ? undefined : "graphics-symbol"}
               aria-label={t("metrics.barValueAt", {
                 value: formatMetricShort(unit, frame.total),
                 time: formatTimeOfDay(frame.time, i18n.language),
               })}
-              onPointerEnter={() => setActiveIndex(i)}
-              onFocus={() => setActiveIndex(i)}
-              onPointerLeave={() =>
-                setActiveIndex((cur) => (cur === i ? null : cur))
-              }
-              onBlur={() => setActiveIndex((cur) => (cur === i ? null : cur))}
+              onPointerEnter={frameSelectable ? undefined : () => activate(i)}
+              onFocus={frameSelectable ? undefined : () => activate(i)}
+              onPointerLeave={frameSelectable ? undefined : deactivate}
+              onBlur={frameSelectable ? undefined : deactivate}
             >
               {frame.rows.map((row, j) => {
                 const h = maxVal === 0 ? 0 : (row.value / maxVal) * innerHeight;
                 yCursor -= h;
                 const isTop = yCursor - (baseline - stackH) < 0.5;
+                const value = row.filterValue;
+                const filter =
+                  onFilterSeries && value !== undefined && h > 0
+                    ? () => onFilterSeries(value)
+                    : undefined;
                 return (
                   <path
                     key={j}
@@ -222,6 +248,26 @@ export function SvgBarChart({
                     )}
                     fill={row.color}
                     opacity={isActive ? 1 : 0.85}
+                    {...(filter && {
+                      role: "button",
+                      tabIndex: 0,
+                      className: "cursor-pointer",
+                      "aria-label": `${row.label}: ${t("metrics.barValueAt", {
+                        value: formatMetricShort(unit, row.value),
+                        time: formatTimeOfDay(frame.time, i18n.language),
+                      })}`,
+                      onPointerEnter: () => activate(i, j, value),
+                      onPointerLeave: deactivate,
+                      onFocus: () => activate(i, j, value),
+                      onBlur: deactivate,
+                      onClick: filter,
+                      onKeyDown: (event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          filter();
+                        }
+                      },
+                    })}
                   />
                 );
               })}
@@ -234,6 +280,8 @@ export function SvgBarChart({
         <ChartTooltip
           label={formatTimeOfDay(active.time, i18n.language)}
           rows={frameTooltipRows(active, unit)}
+          activeName={activeSegment?.label}
+          hint={activeSegment ? t("metrics.chartClickToFilter") : undefined}
         />
       )}
     </div>
