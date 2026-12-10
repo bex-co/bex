@@ -19,7 +19,7 @@
 # the branded-email HTML layout, the instance-tier catalog, the usage price
 # sheet, the pinned Render API/Blueprint schemas, the pinned official MCP tool
 # list and result shapes, the agent setup documents, and the operator's
-# build-toolchain freshness inventory)
+# build-toolchain freshness inventory and Postgres monitoring queries)
 !**/*.sql
 !**/*.tmpl
 !types/tiers/tiers.yaml
@@ -33,6 +33,7 @@
 !backend/internal/agentsetup/docs/agents/*.md
 !operator/internal/build/toolchain-freshness.json
 !operator/internal/build/nativenodepython.py
+!operator/internal/controller/postgres-monitoring.yaml
 
 # ADR047's separate agent-template Dockerfile shares this root context so it can
 # copy the pinned production driver package;
