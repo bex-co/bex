@@ -13,6 +13,16 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 
 `up` prints the dashboard command to point at it once bex-api is running. One shared implementation serves every workstream since `w1/m72`; `.pm/w5/dev-5/` keeps only `ports.env` (a generated record of the derivation), this README, and `.gitignore`.
 
+## Approved queue — 2026-12-10 (brainstorm round 17)
+
+User selection 2026-12-10: "pm them to w5", over the seventeenth `/pm-brainstorm` proposal (one aspect of Render parity: sandbox exposed ports and Render's published sandbox limits, from Render's docs of 2026-12-09). Re-checked against `origin/main@d3d1bc4c3e` before filing. Four of the five items were already on the board or shipped by then, so only the remainder of item 4 is filed:
+
+- **Items 1–3 (exposed ports: REST and the public URL, the lifecycle and limits, the CLI, SDKs, GraphQL and MCP) — dropped as duplicates:** shipped as [w22/m939](../w22/done/m939/README.md) and [w22/m937](../w22/done/m937/README.md), with the open production lines in [w9/153](../w9/blocked/153.md) and a registrable domain of their own in [w6/262](../w6/blocked/262.md) (see `5d4eb62062`).
+- **Item 4 (image import limits) — reshaped:** two imports at once and `Retry-After: 30` are [w8-routine/438](../w8-routine/438.md); its remainder, the 10 GB compressed cap against Render's 40 GB of temporary storage, is 214 below.
+- **Item 5 (skills pack at `render-oss/skills@acc90c0`) — dropped as done:** [w9/150](../w9/done/150.md), with [w9/154](../w9/blocked/154.md) parked for the ports wording.
+
+- [ ] **214** — [A sandbox image import is refused above 10 GB compressed, where Render bounds an import by 40 GB of temporary storage](214.md) (~1h, parity) ← round 17 item 4; `defaultMaxImageBytes` (`lego/backend/internal/sandbox/images.go:107`) has no ADR018 row or sign-off, and nothing bounds an import's unpacked bytes
+
 ## Approved queue — 2026-12-09 (brainstorm round 16)
 
 User selection 2026-12-09: all five items of the sixteenth `/pm-brainstorm` proposal (one aspect of Render parity: compute-plan changes), `/pmx them to w5`, followed by `/loopx w5`. Render's rule, read the same day on render.com/docs/compute-plans: "The Update service endpoint does _not_ trigger a new deploy" and "your service's compute plan does not change until the first successful deploy _after_ you update it"; render.com/docs/free, /maintenance-mode, /ssh and /rollbacks were read for the features a Free instance lacks. bex was read at `origin/main@e4f90afd1d` and re-checked at `b4c45f341d`. The four milestones absorb nine open w34-routine notes (338, 366, 385, 391, 392, 393, 397, 399, 496), moved to `w34-routine/done/` as source evidence and not fixed by the move; w34-routine/391 is reshaped (a rollback runs the saved plan, so its reproduction is a race, not a `RunningTier()` read). The dashboard surfaces in m928 t003 and note 213 are this round's own findings. Render parity is included for m928–m931.
