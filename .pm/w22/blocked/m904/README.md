@@ -1,6 +1,6 @@
 # w22 · m904 — The render-schema drift job notices Render SDK and Terraform releases and the enum values and fields their generated clients add
 
-**Worker:** worker22 **Goal:** a Render SDK or Terraform provider release past bex's pins, or a new enum value or field in Render's generated clients for an operation bex serves, turns the drift job red within a day, naming the source. **Status:** todo (t001, t002, t003, t005, t006 done)
+**Worker:** worker22 **Goal:** a Render SDK or Terraform provider release past bex's pins, or a new enum value or field in Render's generated clients for an operation bex serves, turns the drift job red within a day, naming the source. **Status:** blocked (t001–t003, t005, t006 done; t004's green dispatch on `main` and t007 wait for w2/m910's re-pin of Render's 2026-12-09 OpenAPI and w22/054's Terraform provider pin)
 
 ## Tasks (in order)
 
@@ -26,7 +26,7 @@ Total: **7 tasks, ~5h**.
 
 - **Source:** `/pm-brainstorm one aspect of w22` (2026-12-09, item 2), filed by `/pmx them to w22`. `scripts/render-schema-drift.sh` (weekly, `cron: "17 6 * * 1"`) compares the Blueprint schema, the webhook enum, REST operations, the CLI release (`lego/cli/UPSTREAM_RENDER_CLI.md`) and client-only operations (`:241`–`:393`, ledger `docs/render-artifacts/render-client-operations.md`). It never reads `scripts/render-sdk-compat.sh:38-39` (`python_sdk_version=1.13.0`, `typescript_sdk_version=1.13.0`) or `scripts/terraform-provider-verify.sh:32` (`provider_commit=06af456d…`, tip on 2026-11-16), and it compares operations only, not the enum values and fields inside them.
 - **Missed this week:** the `session` run operation in the SDK's generated client (2026-12-03; w22/053); Terraform provider v1.9.2 (w22/054); SDK Python v1.14.0 and TypeScript v1.14.0/v1.15.0 (w22/052); four audit-log events in SDK v1.14.0 (w22/m903).
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); [ADR104](../../../docs/ADR104-sandbox-render-parity.md) gap 15 (drift watch); ADR018's Render client rows.
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); [ADR104](../../../../docs/ADR104-sandbox-render-parity.md) gap 15 (drift watch); ADR018's Render client rows.
 - **Expected outcome:** Render's client releases reach the board within a day instead of being found by a brainstorm.
 - **Why now:** Render shipped three SDK releases in six days (2026-12-03 to 12-09), and four of their changes went unnoticed.
 - **Render parity task:** omitted. This is CI tooling with no REST, GraphQL, MCP or dashboard change.
