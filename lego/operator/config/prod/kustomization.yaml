@@ -312,6 +312,16 @@ patches:
         value:
           name: BEX_IMAGE_REGISTRY_PROXY_URL
           value: http://bex-image-pull-proxy.bex-system.svc.cluster.local:3128
+      # w6/m888: the shared-filesystems store's agent (../sfs-store). bex-api
+      # asks it for a shared filesystem's directory before a sandbox that
+      # mounts it starts or resumes, and deletes a workspace's tree on purge.
+      # Prod-only, like the store. Unset, a mount answers 503
+      # SHARED_FILESYSTEMS_UNAVAILABLE and the purge skips the store.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: BEX_SFS_AGENT_URL
+          value: http://sfs-store.bex-sfs.svc:8080
       # w2/029: preferred, not required. With 2 replicas + required anti-affinity
       # on 3 platform nodes, every rollout's surge pod (plus the 15s-drain
       # terminating pod it replaces) momentarily needs a 4th node and sat
