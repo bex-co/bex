@@ -41,6 +41,10 @@
 
 - [x] **m956** — [Exposed sandbox ports follow Render's lifecycle rules](done/m956/README.md) (9 tasks) ← same brainstorm, item 3; its code shipped in w22/m939 and w22/m937, and m955, which it followed, was dropped as w22/m939's duplicate — **DONE 2026-12-10**. Production replay passed on `f1bb378f3af3` in `bex-canary`: an expose and a hide made while suspended applied on resume (the new port `503` while suspended, then `200`; the hidden one `404`), a restore listing `exposedPorts` `[3000]` had exactly that port while its source kept `8080`, and a sandbox with only port traffic suspended 80 s after its last command at `idleTimeoutSeconds: 60`, its URL then answering `503` without resuming it. t001–t004 and t006–t008 added the missing tests for a hide while suspended, a restore that lists ports and a group delete; the rest was already met by w22/m939 t002 and t007 and w22/m937
 
+- [ ] **m959** — [A Blueprint follows its Postgres and Key Value through a rename outside the file](m959/README.md) (9 tasks) ← `/pm-brainstorm one aspect of render parity to w33` (what a Blueprint manages, item 1), 2026-12-10; reproduced on `origin/main` `d3d1bc4c3e`: after a rename outside the file the next sync creates a second, billed database and Key Value
+
+- [ ] **m960** — [Dropping an env var from `render.yaml` stops the Blueprint managing it](m960/README.md) (8 tasks) ← transferred from w34-routine/548, same brainstorm, item 3; reproduced on `origin/main` `d3d1bc4c3e`
+
 ## Inbox
 
 - [x] **022** — [Custom-domain lists filter and page the same on REST, GraphQL and MCP, as Render's list does](done/022.md) (~1h) ← transferred from w34-routine/293, same brainstorm, item 4 — **DONE 2026-12-10**. MCP pages every call in name order like REST, and GraphQL and MCP take `name`, `createdBefore` and `createdAfter` through REST's filter.

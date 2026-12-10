@@ -1,0 +1,37 @@
+# w33 · m960 — Dropping an env var from `render.yaml` stops the Blueprint managing it
+
+**Worker:** worker33 **Goal:** a variable removed from a service's `envVars` in the file stays on the service with its value, as on Render, and from the next sync on is an ordinary variable: not Blueprint-managed on any surface, editable and removable. **Status:** todo
+
+## Tasks (in order)
+
+| id | title | est | depends_on |
+| --- | --- | --- | --- |
+| [t001](t001.md) | A declared env-var set that shrank plans an update instead of `no_changes` | 45m | — |
+| [t002](t002.md) | The sync rewrites the declared set and keeps the value on the service | 30m | t001 |
+| [t003](t003.md) | Reads and writes treat the dropped variable as unmanaged | 30m | t002 |
+| [t004](t004.md) | Replay the definition of done on production | 20m | t003 |
+| [t005](t005.md) | Render parity | 15m | t004 |
+| [t006](t006.md) | Simplify | 10m | t005 |
+| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t008](t008.md) | Closeout | 10m | t006, t007 |
+
+Eight tasks, 190m (3h10m).
+
+## Definition of done
+
+A Blueprint-managed service declares `KEEP` and `DROP`; the file then drops `DROP`:
+
+- The plan is not `no_changes`: it names the service and its `envVars`.
+- After the sync, `DROP` keeps its value on the service; `bex.co/blueprint-env` lists `KEEP` only; REST, GraphQL and MCP list `DROP` without `managedBy: blueprint`, and a single-variable edit, a whole-set write and a delete of `DROP` behave as for any unmanaged variable.
+- The same file then plans `no_changes`.
+- Replayed on production in `bex-canary` with a disposable Blueprint.
+
+## Source + Goal linkage
+
+- **Source:** [QA finding w34-routine/548](source.md), transferred by `/pm-brainstorm one aspect of render parity to w33` (what a Blueprint manages), item 3, 2026-12-10, re-verified on `origin/main` `d3d1bc4c3e` with a throwaway test on the onboarding harness: after the file drops `DROP`, the plan reads `no_changes` and the service still carries `bex.co/blueprint-env: "DROP,KEEP"`, so `secrets.declaredByBlueprint` keeps reporting `DROP` as `managedBy: blueprint`. The finding's `409 ENV_VAR_MANIFEST_MANAGED` lock no longer exists (env-var writes were reworked by w33/m803 and w33/016); the stale ownership record remains.
+  - Cause: `PlanBlueprintResource` (`lego/backend/internal/apps/blueprint_state_plan.go`) asks only whether applying the spec changes `App.Spec`, and `mergeBlueprintEnv` deliberately keeps undeclared literals, so a shrinking declared set is never a change.
+- **Goal linkage:** [Render parity first](../../../docs/ADR008-vision.md#render-parity-first). Render ([infrastructure-as-code](https://render.com/docs/infrastructure-as-code), read 2026-12-10): removing a definition from the file leaves "the now-unmanaged resource" in place, and an adopted resource "retains any existing environment variable values that aren't overwritten by the Blueprint". The [ADR018 row](../../../docs/ADR018/deployment-sources-iac.md) "Blueprint / `render.yaml` IaC".
+- **Expected outcome:** a variable the file no longer mentions behaves like any variable the customer set by hand.
+- **Why now:** today it stays Blueprint-owned for good: every surface keeps reporting it as managed, and the whole-set write's Blueprint rules keep treating it as the file's.
+- **Render parity:** included, because env-var reads and writes on REST, GraphQL, MCP and the dashboard change.
+- **Left in w34-routine:** 404's remaining half (a legacy Blueprint-managed service without `bex.co/blueprint-env`, and `SetEnvVar` disagreeing with `SetEnvVars`); its ad-hoc `deploy` half went with w36/m950.
