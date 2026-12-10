@@ -188,7 +188,7 @@ func renderArgumentRefusal(tool string, args json.RawMessage, sdkText, dashboard
 		return "", false
 	}
 	if tool == "approve_blueprint" && strings.HasPrefix(rest, "validating /properties/manualEnvVars: ") {
-		if sentence, ok := renderManualEnvVarsRefusal(values["manualEnvVars"]); ok {
+		if sentence, ok := apps.ManualEnvVarsRefusal(values["manualEnvVars"]); ok {
 			return sentence, true
 		}
 	}
@@ -292,59 +292,6 @@ func renderParameterError(tool, arg, sentence string) string {
 		return arg + " parameter error: " + sentence
 	}
 	return sentence
-}
-
-// manualEnvVarFields mirrors pinned upstream render-oss/render-mcp-server@b9c331b
-// pkg/blueprint/approve.go:39-67.
-var manualEnvVarFields = []string{"serviceType", "serviceName", "key", "value"}
-
-// renderManualEnvVarsRefusal translates any schema refusal under
-// approve_blueprint.manualEnvVars into Render's exact value-free and
-// field-name-free sentence (render-mcp-server pkg/blueprint/approve.go:39-67
-// and pkg/validate/params.go:56-71, w9/m797).
-func renderManualEnvVarsRefusal(raw json.RawMessage) (string, bool) {
-	var rawItems []json.RawMessage
-	if err := json.Unmarshal(raw, &rawItems); err != nil || rawItems == nil {
-		return "parameter manualEnvVars is not a valid array", true
-	}
-	entries := make([]map[string]json.RawMessage, len(rawItems))
-	for i, item := range rawItems {
-		var m map[string]json.RawMessage
-		if err := json.Unmarshal(item, &m); err != nil || m == nil {
-			return "parameter manualEnvVars is not of expected type", true
-		}
-		entries[i] = m
-	}
-	for i, entry := range entries {
-		// Never include supplied field names or values in validation errors.
-		for field := range entry {
-			if !slices.Contains(manualEnvVarFields, field) {
-				return fmt.Sprintf("manualEnvVars[%d] contains an unsupported field; use %s", i, strings.Join(manualEnvVarFields, ", ")), true
-			}
-		}
-		var serviceType string
-		for _, field := range manualEnvVarFields {
-			var v any
-			var s string
-			var ok bool
-			if rawVal, present := entry[field]; present && json.Unmarshal(rawVal, &v) == nil {
-				s, ok = v.(string)
-			}
-			if !ok {
-				return fmt.Sprintf("manualEnvVars[%d].%s is required and must be a string", i, field), true
-			}
-			if field != "value" && s == "" {
-				return fmt.Sprintf("manualEnvVars[%d].%s cannot be empty", i, field), true
-			}
-			if field == "serviceType" {
-				serviceType = s
-			}
-		}
-		if !slices.Contains(apps.ManualEnvVarServiceTypes, serviceType) {
-			return fmt.Sprintf("manualEnvVars[%d].serviceType must be one of: %s", i, strings.Join(apps.ManualEnvVarServiceTypes, ", ")), true
-		}
-	}
-	return "", false
 }
 
 // renderAcceptsType reports whether the go type pkg/validate reads for an

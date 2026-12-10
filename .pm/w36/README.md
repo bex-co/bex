@@ -24,7 +24,7 @@
 - [x] **m950** — [Adopting existing resources plans Render's "Associate … with this Blueprint", and the Blueprint then manages and lists them](done/m950/README.md) (8 tasks, ~4h15m) ← from `/pm-brainstorm one aspect of render parity for w36` 2026-12-10 (Blueprints / `render.yaml`), re-verified at `origin/main` `933fe620c7` and filed by `/pm`, item 1; absorbs w34-routine/304, 447, 310, 312
 - [x] **m951** — [What Blueprint validation passes, the apply does not refuse after it has written](done/m951/README.md) (8 tasks, ~4h30m) ← same brainstorm, item 2; absorbs w34-routine/300, 299, 419, 282 (338 went to w5/m931)
 - [x] **m952** — [A Blueprint plan lists, and its sync applies, every change the file declares, with every error](done/m952/README.md) (9 tasks, ~4h) ← same brainstorm, item 3; absorbs w34-routine/307, 420, 445, 288; run after m950
-- [ ] **m953** — [A sync's page and Approve answer only for the plan Render would approve, in sanitized words](m953/README.md) (7 tasks, ~2h40m) ← same brainstorm, item 5; absorbs w34-routine/245, 528, 330, 439, 448
+- [x] **m953** — [A sync's page and Approve answer only for the plan Render would approve, in sanitized words](done/m953/README.md) (7 tasks, ~2h40m) ← same brainstorm, item 5; absorbs w34-routine/245, 528, 330, 439, 448
 
 ## Inbox
 

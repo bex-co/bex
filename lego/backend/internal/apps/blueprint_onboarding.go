@@ -674,12 +674,17 @@ func (s *Service) ApproveBlueprint(ctx context.Context, bpID, ownerID, planned s
 	// Checked once the newest plan is known to be approvable, so a failed or
 	// settled newest plan answers as such. Either spelling of a sync id names
 	// the same run (ids package); details.syncId stays the newest sync, as in
-	// every other approve refusal.
+	// every other approve refusal. The reviewed id is repeated back only when
+	// it is a sync id: any other string may be a secret put in the wrong
+	// field (w34-routine/448).
 	if planned = strings.TrimSpace(planned); planned != "" && ids.BlueprintSyncStorageID(planned) != latest.ID {
-		reviewed := ids.BlueprintSyncPublicID(planned)
+		reviewed, params := "the reviewed sync", map[string]any{"syncId": syncID}
+		if ids.Is(ids.BlueprintSync, ids.BlueprintSyncStorageID(planned)) {
+			public := ids.BlueprintSyncPublicID(planned)
+			reviewed, params["reviewedSyncId"] = "sync "+public, public
+		}
 		return ApprovedSync{}, core.NewConflictError("BLUEPRINT_PLAN_CHANGED",
-			fmt.Sprintf("sync %s is no longer this Blueprint's newest plan (%s is); review the newest plan, then approve it", reviewed, syncID),
-			map[string]any{"syncId": syncID, "reviewedSyncId": reviewed})
+			fmt.Sprintf("%s is no longer this Blueprint's newest plan (%s is); review the newest plan, then approve it", reviewed, syncID), params)
 	}
 	values, err := approvalEnvVarValues(latest.RequiredManualEnvVars, supplied)
 	if err != nil {
@@ -753,18 +758,21 @@ func approvalEnvVarValues(requiredJSON json.RawMessage, supplied []ManualEnvVar)
 		want[id(r)] = r
 	}
 	values := map[string]string{}
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	provided := map[string]bool{}
-	for _, v := range supplied {
+	// A refusal names the entry by its index: a caller's string is never
+	// repeated back, as a value misplaced into serviceName or key may be a
+	// secret (w34-routine/439).
+	for i, v := range supplied {
 		k := id(v)
 		if _, ok := want[k]; !ok {
 			return nil, core.NewBadRequestError("BLUEPRINT_MANUAL_ENV_VAR_UNKNOWN",
-				fmt.Sprintf("manualEnvVars names %s %q key %q, which this sync does not require", v.ServiceType, v.ServiceName, v.Key), nil)
+				fmt.Sprintf("manualEnvVars[%d] is not an environment variable this sync requires", i), nil)
 		}
-		if seen[k] {
-			return nil, fmt.Errorf("%w: manualEnvVars repeats %s %q key %q", core.ErrBadRequest, v.ServiceType, v.ServiceName, v.Key)
+		if j, ok := seen[k]; ok {
+			return nil, fmt.Errorf("%w: manualEnvVars[%d] duplicates manualEnvVars[%d] for the same resource and key", core.ErrBadRequest, i, j)
 		}
-		seen[k] = true
+		seen[k] = i
 		if v.Value == nil {
 			continue
 		}
@@ -989,6 +997,68 @@ type suppliedManualEnvVar struct {
 	ServiceName string `json:"serviceName" jsonschema:"The resource name from requiredManualEnvVars."`
 	Key         string `json:"key" jsonschema:"The environment variable key from requiredManualEnvVars."`
 	Value       string `json:"value" jsonschema:"The user-provided value for the environment variable."`
+}
+
+// manualEnvVarFields are a manualEnvVars entry's fields, in the order Render's
+// MCP server reads them.
+var manualEnvVarFields = []string{"serviceType", "serviceName", "key", "value"}
+
+// ManualEnvVarsRefusal is the sentence the pinned Render MCP server's
+// approve_blueprint answers for manualEnvVars, or false when it takes them
+// (render-oss/render-mcp-server@b9c331b pkg/blueprint/approve.go:21-76). It
+// reads the entries in order and refuses the first with an unsupported field,
+// a field that is missing or not a string, an empty field other than value, a
+// serviceType it does not know, or the resource and key of an earlier entry.
+// The sentence names indexes, never a supplied field name or value (w9/m797,
+// w34-routine/528). The api package answers it for an argument the input
+// schema refuses; approve_blueprint's handler for one the schema lets through:
+// an empty serviceName or key, or a repeated entry.
+func ManualEnvVarsRefusal(raw json.RawMessage) (string, bool) {
+	var rawItems []json.RawMessage
+	if err := json.Unmarshal(raw, &rawItems); err != nil || rawItems == nil {
+		return "parameter manualEnvVars is not a valid array", true
+	}
+	entries := make([]map[string]json.RawMessage, len(rawItems))
+	for i, item := range rawItems {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(item, &m); err != nil || m == nil {
+			return "parameter manualEnvVars is not of expected type", true
+		}
+		entries[i] = m
+	}
+	seen := map[[3]string]int{}
+	for i, entry := range entries {
+		for field := range entry {
+			if !slices.Contains(manualEnvVarFields, field) {
+				return fmt.Sprintf("manualEnvVars[%d] contains an unsupported field; use %s", i, strings.Join(manualEnvVarFields, ", ")), true
+			}
+		}
+		fields := map[string]string{}
+		for _, field := range manualEnvVarFields {
+			var v any
+			var s string
+			var ok bool
+			if rawVal, present := entry[field]; present && json.Unmarshal(rawVal, &v) == nil {
+				s, ok = v.(string)
+			}
+			if !ok {
+				return fmt.Sprintf("manualEnvVars[%d].%s is required and must be a string", i, field), true
+			}
+			if field != "value" && s == "" {
+				return fmt.Sprintf("manualEnvVars[%d].%s cannot be empty", i, field), true
+			}
+			fields[field] = s
+		}
+		if !slices.Contains(ManualEnvVarServiceTypes, fields["serviceType"]) {
+			return fmt.Sprintf("manualEnvVars[%d].serviceType must be one of: %s", i, strings.Join(ManualEnvVarServiceTypes, ", ")), true
+		}
+		target := [3]string{fields["serviceType"], fields["serviceName"], fields["key"]}
+		if j, ok := seen[target]; ok {
+			return fmt.Sprintf("manualEnvVars[%d] duplicates manualEnvVars[%d] for the same resource and key", i, j), true
+		}
+		seen[target] = i
+	}
+	return "", false
 }
 
 type approveBlueprintArgs struct {
@@ -1258,6 +1328,16 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 		}
 		var supplied []ManualEnvVar
 		if len(in.ManualEnvVars) > 0 {
+			// The input schema lets an empty serviceName or key, and a
+			// repeated entry, through; Render's handler refuses them before
+			// it calls the API (w34-routine/528).
+			raw, err := json.Marshal(in.ManualEnvVars)
+			if err != nil {
+				return nil, ApprovedSync{}, err
+			}
+			if sentence, refused := ManualEnvVarsRefusal(raw); refused {
+				return nil, ApprovedSync{}, core.BadRequestSentence(sentence)
+			}
 			supplied = make([]ManualEnvVar, len(in.ManualEnvVars))
 			for i, v := range in.ManualEnvVars {
 				val := v.Value

@@ -455,10 +455,11 @@ func blueprintWordingFor(repo string) blueprintWording {
 // The message is `"<reason>: <sentence>"`. The leading token is a stable,
 // machine-keyable code so a client does not parse prose, and it needs no new
 // column or migration: the existing error_message carries it. Split on the
-// first ": " to read the code.
+// first ": " to read the code. The sentence is the public refusal a create
+// answers, so sync history keeps it (publicSyncError).
 func blueprintFetchFailure(err error, repo, requestedPath, branch string) error {
 	reason, message := classifyBlueprintFetchError(err, repo, requestedPath, branch)
-	return fmt.Errorf("%s: %s", reason, message)
+	return fmt.Errorf("%s: %w", reason, blueprintFetchRefusal(reason, message, nil))
 }
 
 // blueprintCreateFetchError is classifyBlueprintFetchError for the create
@@ -2240,7 +2241,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 			return settleStage(failure, reason)
 		}
 		if head != commitSHA {
-			return settleStage(&blueprintAutoSyncRetry{err: errors.New("automatic Blueprint source advanced before apply; retry current branch")}, "")
+			return settleStage(&blueprintAutoSyncRetry{err: core.ConflictSentence("automatic Blueprint source advanced before apply; retry current branch")}, "")
 		}
 	}
 	if useStored {
@@ -3155,14 +3156,29 @@ func toBlueprintSyncView(r store.BlueprintSync) BlueprintSyncView {
 	return v
 }
 
-// errMsgPtr is nil on success, or err's message on failure — the shape
-// UpdateBlueprintSync persists into blueprint_syncs.error_message.
+// errMsgPtr is nil on success, or the failure's publicSyncError on failure —
+// the shape UpdateBlueprintSync persists into blueprint_syncs.error_message.
+// An internal failure's full text goes to the log, since an automatic sync's
+// reaches no caller that would log it.
 func errMsgPtr(err error) *string {
 	if err == nil {
 		return nil
 	}
-	msg := err.Error()
+	if !core.IsPublicError(err) && !errors.Is(err, context.Canceled) {
+		log.Printf("blueprint sync: %v", err)
+	}
+	msg := publicSyncError(err)
 	return &msg
+}
+
+// publicSyncError is what sync history records for a failure, the sync's
+// error message and an action's reason: what REST, GraphQL and MCP answer
+// for err, since every Viewer of the Blueprint reads the history. A public
+// refusal keeps its message; an internal failure (a Kubernetes or pgx error)
+// reads "internal error" (w34-routine/330).
+func publicSyncError(err error) string {
+	_, msg, _ := core.ErrorReply(err)
+	return msg
 }
 
 // blueprintBranch is the branch a Blueprint preview or create reads: the one

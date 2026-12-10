@@ -1113,9 +1113,9 @@ const jaBlueprints: Record<string, TranslationEntry> = {
   },
   "blueprints.syncNotFound": {
     message:
-      "この同期は存在しません。24 時間以内に承認されなかった計画済みの同期は削除されます。",
+      "この同期は存在しません。計画済みの同期は、新しい計画に置き換えられるか、24 時間以内に承認されないと削除されます。",
     description:
-      "A sync's page for an id that is not one of this Blueprint's syncs, e.g. a plan deleted after 24 hours (w3/m678)",
+      "A sync's page for an id that is not one of this Blueprint's syncs, e.g. a plan a newer plan replaced or one deleted after 24 hours (w3/m678, w34-routine/245)",
   },
   "blueprints.syncErrorBannerTitle": {
     message: "同期エラー",

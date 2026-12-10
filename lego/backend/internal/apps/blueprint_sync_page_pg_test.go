@@ -285,6 +285,48 @@ func TestBlueprintSyncReadOnEveryStatePG(t *testing.T) {
 	}
 }
 
+// w34-routine/245 on real Postgres: GraphQL blueprintSync reads a plan a
+// re-plan replaced, and a plan left waiting 24 hours that the sweep has not
+// deleted yet, as it reads a sync that never existed, as Render deletes both
+// for approve; the newest plan opens with the values approving it needs.
+func TestAReplacedOrExpiredPlanReadsAsGonePG(t *testing.T) {
+	svc, _, _, ctx, wsID := newRecreatePGService(t)
+	now := time.Now().UTC()
+	svc.Base.Clock = func() time.Time { return now }
+	schema := blueprintSchema(t, svc)
+	read := func(bp, sync string) string {
+		t.Helper()
+		out := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: fmt.Sprintf(
+			`{ blueprintSync(id:%q, syncId:%q) { state requiredManualEnvVars { key } } }`, bp, sync)})
+		if len(out.Errors) > 0 {
+			return fmt.Sprintf("%v: %s", out.Errors[0].Extensions["code"], out.Errors[0].Message)
+		}
+		return fmt.Sprint(out.Data.(map[string]any)["blueprintSync"])
+	}
+	withSecret := strings.Replace(recreateManifest, "url: docker.io/library/nginx:1.27", "url: docker.io/library/nginx:1.27\n    envVars:\n      - key: API_TOKEN\n        sync: false", 1)
+	svc.GitFetcher = fakeBlueprintFetcher{contents: withSecret}
+	first, err := svc.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{Name: "replaced", OwnerID: wsID, Source: RenderBlueprintSource{Repo: "https://github.com/acme/replaced-" + wsID}})
+	if err != nil || first.Sync == nil {
+		t.Fatalf("planned create = %+v, %v", first, err)
+	}
+	bp := first.Blueprint.ID
+	second, err := svc.PlanBlueprint(ctx, bp, wsID)
+	if err != nil || second.PlanningOutcome != PlanningPlanned || second.Sync.ID == first.Sync.ID {
+		t.Fatalf("re-plan = %+v, %v; want a new plan", second, err)
+	}
+	gone := read(bp, ids.BlueprintSyncPublicID(ids.New(ids.BlueprintSync)))
+	const waiting = "map[requiredManualEnvVars:[map[key:API_TOKEN]] state:created]"
+	for sync, want := range map[string]string{first.Sync.ID: gone, second.Sync.ID: waiting} {
+		if got := read(bp, sync); got != want {
+			t.Errorf("sync %s reads %q, want %q", sync, got, want)
+		}
+	}
+	now = now.Add(store.BlueprintPlanApprovalWindow)
+	if got := read(bp, second.Sync.ID); got != gone {
+		t.Errorf("the plan 24 hours on reads %q, want %q", got, gone)
+	}
+}
+
 // w3/m678 t007: the planned and the approved sync's dashboardUrl on REST,
 // GraphQL and MCP is that sync's page, Render's /blueprint/<id>/sync/<syncId>
 // ("Link to this Sync in the Render Dashboard", the pinned CLI's
@@ -409,11 +451,18 @@ func (c *failAppCreateClient) Create(ctx context.Context, obj client.Object, opt
 // action, action_states records success for the first, error with the reason
 // for the second, and created (not applied) for the third — on both a direct
 // sync and an approved plan — and GraphQL blueprintSync returns them as
-// actionStates { state message }.
+// actionStates { state message }. The reason is what every API surface
+// answers for the failure (w34-routine/330): a refusal keeps its words, and an
+// internal failure, here a Kubernetes API error naming the cluster's address,
+// reads "internal error" in the sync's errorMessage, its errors and the
+// action's reason, on GraphQL, REST and MCP alike.
 func TestFailedSyncRecordsPerActionStatesPG(t *testing.T) {
 	svc, st, _, ctx, wsID := newRecreatePGService(t)
 	schema := blueprintSchema(t, svc)
 	const failReason = "service quota reached for workspace"
+	refusal := core.NewPlanLimitError(failReason, store.PlanHobby, 1)
+	const clusterAddress = "10.96.0.1:443"
+	internal := errors.New(`Post "https://` + clusterAddress + `/apis/bex.co/v1alpha1/namespaces/bex-tenants/apps": dial tcp ` + clusterAddress + `: connect: connection refused`)
 	threeServiceManifest := func(prefix string) string {
 		return fmt.Sprintf(`services:
   - type: web
@@ -439,24 +488,27 @@ func TestFailedSyncRecordsPerActionStatesPG(t *testing.T) {
 			Schema:  schema,
 			Context: ctx,
 			RequestString: fmt.Sprintf(`{ blueprintSync(id:%q, syncId:%q) {
-				state actions { operation kind name } actionStates { state message }
+				state errorMessage errors { message } actions { operation kind name } actionStates { state message }
 			} }`, bpID, syncID),
 		})
 		if len(out.Errors) > 0 {
 			t.Fatalf("blueprintSync errors: %v", out.Errors)
 		}
 		got := out.Data.(map[string]any)["blueprintSync"].(map[string]any)
+		if errs := fmt.Sprint(got["errors"]); errs != fmt.Sprintf("[map[message:%v]]", got["errorMessage"]) {
+			t.Errorf("sync %s: errors = %s, want its errorMessage %v", syncID, errs, got["errorMessage"])
+		}
 		rawStates := got["actionStates"].([]any)
 		states := make([]map[string]any, len(rawStates))
 		for i, s := range rawStates {
 			states[i] = s.(map[string]any)
 		}
-		return got["state"].(string), states
+		return got["state"].(string) + ": " + fmt.Sprint(got["errorMessage"]), states
 	}
-	assertThreeStates := func(label string, syncState string, states []map[string]any) {
+	assertThreeStates := func(label, syncState, reason string, states []map[string]any) {
 		t.Helper()
-		if syncState != store.BlueprintSyncStateError {
-			t.Fatalf("%s: sync state = %q, want error", label, syncState)
+		if !strings.HasPrefix(syncState, store.BlueprintSyncStateError+": ") || !strings.Contains(syncState, reason) {
+			t.Fatalf("%s: sync = %q, want error with %q", label, syncState, reason)
 		}
 		if len(states) != 3 {
 			t.Fatalf("%s: got %d actionStates (%v), want 3", label, len(states), states)
@@ -464,8 +516,8 @@ func TestFailedSyncRecordsPerActionStatesPG(t *testing.T) {
 		if states[0]["state"] != store.BlueprintSyncStateSuccess || states[0]["message"] != "" {
 			t.Errorf("%s: actionStates[0] = %v, want success with empty message", label, states[0])
 		}
-		if states[1]["state"] != store.BlueprintSyncStateError || !strings.Contains(fmt.Sprint(states[1]["message"]), failReason) {
-			t.Errorf("%s: actionStates[1] = %v, want error containing %q", label, states[1], failReason)
+		if states[1]["state"] != store.BlueprintSyncStateError || !strings.Contains(fmt.Sprint(states[1]["message"]), reason) {
+			t.Errorf("%s: actionStates[1] = %v, want error containing %q", label, states[1], reason)
 		}
 		if states[2]["state"] != store.BlueprintSyncStateCreated || states[2]["message"] != "" {
 			t.Errorf("%s: actionStates[2] = %v, want created (not applied) with empty message", label, states[2])
@@ -480,7 +532,7 @@ func TestFailedSyncRecordsPerActionStatesPG(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed create: %v", err)
 	}
-	svc.Client = &failAppCreateClient{Client: baseClient, tenantID: wsID, failName: "dir-second", err: errors.New(failReason)}
+	svc.Client = &failAppCreateClient{Client: baseClient, tenantID: wsID, failName: "dir-second", err: refusal}
 	svc.GitFetcher = fakeBlueprintFetcher{contents: threeServiceManifest("dir")}
 	if _, err := svc.SyncBlueprint(ctx, created.ID, wsID, "", "", nil); err == nil || !strings.Contains(err.Error(), failReason) {
 		t.Fatalf("direct sync err = %v, want %q", err, failReason)
@@ -494,7 +546,7 @@ func TestFailedSyncRecordsPerActionStatesPG(t *testing.T) {
 	if len(states) != 4 {
 		t.Fatalf("direct sync: got %d actionStates (%v), want 4 (3 creates + 1 detach)", len(states), states)
 	}
-	assertThreeStates("direct sync", syncState, states[:3])
+	assertThreeStates("direct sync", syncState, failReason, states[:3])
 	if states[3]["state"] != store.BlueprintSyncStateCreated || states[3]["message"] != "" {
 		t.Errorf("direct sync: detach actionStates[3] = %v, want created (not applied)", states[3])
 	}
@@ -522,12 +574,33 @@ func TestFailedSyncRecordsPerActionStatesPG(t *testing.T) {
 	if err != nil || plan.Sync == nil {
 		t.Fatalf("planned create = %+v, %v", plan, err)
 	}
-	svc.Client = &failAppCreateClient{Client: baseClient, tenantID: wsID, failName: "pln-second", err: errors.New(failReason)}
-	if _, err := svc.ApproveBlueprint(ctx, plan.Blueprint.ID, wsID, plan.Sync.ID, nil); err == nil || !strings.Contains(err.Error(), failReason) {
-		t.Fatalf("approve err = %v, want %q", err, failReason)
+	svc.Client = &failAppCreateClient{Client: baseClient, tenantID: wsID, failName: "pln-second", err: internal}
+	if _, err := svc.ApproveBlueprint(ctx, plan.Blueprint.ID, wsID, plan.Sync.ID, nil); err == nil || core.IsPublicError(err) {
+		t.Fatalf("approve err = %v, want the internal failure", err)
 	}
 	syncState, states = readActionStates(plan.Blueprint.ID, plan.Sync.ID)
-	assertThreeStates("approved plan", syncState, states)
+	assertThreeStates("approved plan", syncState, "internal error", states)
+	if syncState != "error: internal error" || states[1]["message"] != "internal error" {
+		t.Errorf("approved plan: sync %q, actionStates[1] %v; want exactly internal error", syncState, states[1])
+	}
+
+	// REST and MCP list the same history, with nothing of the internal
+	// failure in it.
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/blueprints/"+plan.Blueprint.ID+"/syncs?ownerId="+wsID, nil).WithContext(ctx))
+	session := blueprintMCPSession(t, svc, ctx)
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_blueprint_syncs", Arguments: map[string]any{"id": plan.Blueprint.ID}})
+	if err != nil || res.IsError {
+		t.Fatalf("MCP list_blueprint_syncs = %+v, %v", res, err)
+	}
+	listed, _ := json.Marshal(res.StructuredContent)
+	for surface, body := range map[string]string{"REST": rec.Body.String(), "MCP": string(listed)} {
+		if !strings.Contains(body, `"errorMessage":"internal error"`) || strings.Contains(body, clusterAddress) {
+			t.Errorf("%s sync history = %s, want errorMessage internal error and no cluster address", surface, body)
+		}
+	}
 }
 
 // w3/143 on real Postgres: a Blueprint sync that fails reading its repository

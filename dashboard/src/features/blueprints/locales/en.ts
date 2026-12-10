@@ -1159,9 +1159,9 @@ const enBlueprints: Record<string, TranslationEntry> = {
   },
   "blueprints.syncNotFound": {
     message:
-      "This sync doesn't exist. A planned sync not approved within 24 hours is deleted.",
+      "This sync doesn't exist. A planned sync is deleted once a newer plan replaces it, or if it isn't approved within 24 hours.",
     description:
-      "A sync's page for an id that is not one of this Blueprint's syncs, e.g. a plan deleted after 24 hours (w3/m678)",
+      "A sync's page for an id that is not one of this Blueprint's syncs, e.g. a plan a newer plan replaced or one deleted after 24 hours (w3/m678, w34-routine/245)",
   },
   "blueprints.syncErrorBannerTitle": {
     message: "Sync Error",

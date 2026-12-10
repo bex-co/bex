@@ -213,7 +213,7 @@ func (t *blueprintSyncActionTracker) fail(ctx context.Context, kind BlueprintRes
 	if i < 0 {
 		return
 	}
-	t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateError, Message: err.Error()}
+	t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateError, Message: publicSyncError(err)}
 	t.flush(ctx)
 }
 
@@ -262,7 +262,7 @@ func (t *blueprintSyncActionTracker) failEnvironment(ctx context.Context, pointe
 			continue
 		}
 		if i == failedIdx {
-			t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateError, Message: err.Error()}
+			t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateError, Message: publicSyncError(err)}
 		} else {
 			t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateCreated}
 		}
@@ -303,7 +303,7 @@ func (t *blueprintSyncActionTracker) finish(ctx context.Context, applyErr error)
 	dirty := false
 	for i := range t.states {
 		if t.states[i].State == store.BlueprintSyncStateRunning {
-			t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateError, Message: applyErr.Error()}
+			t.states[i] = BlueprintSyncActionState{State: store.BlueprintSyncStateError, Message: publicSyncError(applyErr)}
 			dirty = true
 		}
 	}
@@ -349,7 +349,12 @@ type BlueprintSyncDetail struct {
 
 // GetBlueprintSync reads one sync of a Blueprint by id (either spelling),
 // authorized as the Blueprint's sync history is. A sync of another Blueprint
-// is not found.
+// is not found, and so is a planned sync that no longer waits for approval:
+// one a newer plan replaced, or one planned BlueprintPlanApprovalWindow ago
+// that the sweep has not deleted yet. Render's approve takes the newest
+// `created` sync and deletes one not approved within 24 hours, so only the
+// plan approve would apply opens with Approve; the Syncs list and approve
+// already pass over the others (w34-routine/245).
 func (s *Service) GetBlueprintSync(ctx context.Context, bpID, ownerID, syncID string) (BlueprintSyncDetail, error) {
 	ctx, bpID, err := s.blueprintScope(ctx, core.RelCanView, bpID, ownerID)
 	if err != nil {
@@ -370,6 +375,15 @@ func (s *Service) GetBlueprintSync(ctx context.Context, bpID, ownerID, syncID st
 	p, err := plans.BlueprintPlannedSync(ctx, b.ID, ids.BlueprintSyncStorageID(syncID))
 	if err != nil {
 		return BlueprintSyncDetail{}, store.MapError(err)
+	}
+	if p.State == store.BlueprintSyncStateCreated {
+		waiting, err := waitingPlan(ctx, plans, b.ID, s.Now())
+		if err != nil {
+			return BlueprintSyncDetail{}, err
+		}
+		if waiting == nil || waiting.ID != p.ID {
+			return BlueprintSyncDetail{}, core.NotFound("blueprint_sync")
+		}
 	}
 	return s.blueprintSyncDetail(b, p)
 }

@@ -97,6 +97,21 @@ func TestMCPArgumentRefusalsAnswerRendersSentence(t *testing.T) {
 		{"manualEnvVars empty serviceType", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{map[string]any{"serviceType": "", "serviceName": "a", "key": "K", "value": "V"}}}, "manualEnvVars[0].serviceType cannot be empty"},
 		{"manualEnvVars invalid serviceType", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{map[string]any{"serviceType": "workflow", "serviceName": "a", "key": "K", "value": "V"}}}, "manualEnvVars[0].serviceType must be one of: web, pserv, worker, cron, buildSource"},
 		{"manualEnvVars non-object item", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{"bad"}}, "parameter manualEnvVars is not of expected type"},
+		// What the input schema lets through, approve_blueprint's handler
+		// refuses in the same words (w34-routine/528): an empty serviceName
+		// or key, and an entry repeating an earlier one's resource and key,
+		// read in order even when a later entry fails the schema.
+		{"manualEnvVars empty serviceName", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{map[string]any{"serviceType": "web", "serviceName": "", "key": "K", "value": "V"}}}, "manualEnvVars[0].serviceName cannot be empty"},
+		{"manualEnvVars empty key", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{map[string]any{"serviceType": "web", "serviceName": "a", "key": "", "value": "V"}}}, "manualEnvVars[0].key cannot be empty"},
+		{"manualEnvVars duplicate", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{
+			map[string]any{"serviceType": "web", "serviceName": "a", "key": "K", "value": "V"},
+			map[string]any{"serviceType": "web", "serviceName": "a", "key": "K", "value": "W"},
+		}}, "manualEnvVars[1] duplicates manualEnvVars[0] for the same resource and key"},
+		{"manualEnvVars duplicate before a schema refusal", "approve_blueprint", map[string]any{"blueprintId": "exs-1", "manualEnvVars": []any{
+			map[string]any{"serviceType": "web", "serviceName": "a", "key": "K", "value": "V"},
+			map[string]any{"serviceType": "web", "serviceName": "a", "key": "K", "value": "W"},
+			map[string]any{"serviceType": "web", "serviceName": "a", "key": "L", "value": "V", "extraSecretField": "x"},
+		}}, "manualEnvVars[1] duplicates manualEnvVars[0] for the same resource and key"},
 		// Fractional limit refusals on list_blueprints and list_logs (w9/m797 / w31/511).
 		{"list_blueprints fractional limit", "list_blueprints", map[string]any{"limit": 1.5}, "limit must be an integer from 1 to 100"},
 		{"list_logs fractional limit", "list_logs", map[string]any{"resource": []string{"web"}, "limit": 1.5}, "invalid limit 1.5: must be a whole number between 1 and 100"},

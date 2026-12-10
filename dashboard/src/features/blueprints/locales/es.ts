@@ -1181,9 +1181,9 @@ const esBlueprints: Record<string, TranslationEntry> = {
   },
   "blueprints.syncNotFound": {
     message:
-      "Esta sincronización no existe. Una sincronización planificada que no se aprueba en 24 horas se elimina.",
+      "Esta sincronización no existe. Una sincronización planificada se elimina cuando un plan más reciente la reemplaza o si no se aprueba en 24 horas.",
     description:
-      "A sync's page for an id that is not one of this Blueprint's syncs, e.g. a plan deleted after 24 hours (w3/m678)",
+      "A sync's page for an id that is not one of this Blueprint's syncs, e.g. a plan a newer plan replaced or one deleted after 24 hours (w3/m678, w34-routine/245)",
   },
   "blueprints.syncErrorBannerTitle": {
     message: "Error de sincronización",

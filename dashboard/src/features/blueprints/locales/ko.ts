@@ -1113,9 +1113,9 @@ const koBlueprints: Record<string, TranslationEntry> = {
   },
   "blueprints.syncNotFound": {
     message:
-      "이 동기화가 없습니다. 24시간 이내에 승인되지 않은 계획된 동기화는 삭제됩니다.",
+      "이 동기화가 없습니다. 계획된 동기화는 새 계획으로 대체되거나 24시간 이내에 승인되지 않으면 삭제됩니다.",
     description:
-      "A sync's page for an id that is not one of this Blueprint's syncs, e.g. a plan deleted after 24 hours (w3/m678)",
+      "A sync's page for an id that is not one of this Blueprint's syncs, e.g. a plan a newer plan replaced or one deleted after 24 hours (w3/m678, w34-routine/245)",
   },
   "blueprints.syncErrorBannerTitle": {
     message: "동기화 오류",

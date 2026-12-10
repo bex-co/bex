@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { BlueprintSyncPage } from "@/features/blueprints/pages/blueprint-sync-page";
 import type { BlueprintSyncDetailView } from "@/features/blueprints/types";
 
@@ -71,13 +72,20 @@ const waitingSync: BlueprintSyncDetailView = {
   ],
 };
 
+// read is what useBlueprintSync answers: the waiting plan, unless a test
+// replaces it.
+let read: { sync: BlueprintSyncDetailView | null; error: Error | undefined } = {
+  sync: waitingSync,
+  error: undefined,
+};
+
 vi.mock("@/features/blueprints/hooks/use-blueprint-sync", () => ({
   manualEnvVarKey: (v: { serviceName: string; key: string }) =>
     `${v.serviceName}/${v.key}`,
   useBlueprintSync: () => ({
-    sync: waitingSync,
+    sync: read.sync,
     loading: false,
-    error: undefined,
+    error: read.error,
     refetch: vi.fn(),
     approving: false,
     approveError: null,
@@ -88,6 +96,7 @@ vi.mock("@/features/blueprints/hooks/use-blueprint-sync", () => ({
 describe("BlueprintSyncPage ApproveSync secret inputs (w6/196)", () => {
   beforeEach(() => {
     approve.mockClear();
+    read = { sync: waitingSync, error: undefined };
   });
 
   it("reveals on focus/hover, masks on blur, toggles visibility, generates random values, and submits them", async () => {
@@ -162,5 +171,39 @@ describe("BlueprintSyncPage ApproveSync secret inputs (w6/196)", () => {
       "api/SENTRY_DSN": "https://key@sentry.example/1",
       "api/SESSION_SECRET": secretInput.value,
     });
+  });
+});
+
+// w34-routine/245: bex-api answers a plan a newer plan replaced, or one left
+// waiting 24 hours, not found. Its page says the sync is gone and links
+// Syncs, where the newest plan is, and offers no Approve.
+describe("BlueprintSyncPage for a plan that is gone", () => {
+  it("shows the not-found state linking Syncs, with no Approve", () => {
+    read = {
+      sync: null,
+      error: new CombinedGraphQLErrors({
+        data: { blueprintSync: null },
+        errors: [
+          {
+            message: "blueprint_sync not found",
+            extensions: { code: "NOT_FOUND" },
+          },
+        ],
+      }),
+    };
+    render(<BlueprintSyncPage syncId="exe-wait" />);
+
+    expect(
+      screen.getByText(
+        /A planned sync is deleted once a newer plan replaces it/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Go to Syncs" })).toHaveAttribute(
+      "href",
+      "/blueprints/$blueprintId/syncs",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Approve" }),
+    ).not.toBeInTheDocument();
   });
 });

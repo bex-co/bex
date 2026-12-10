@@ -1204,9 +1204,9 @@ const ruBlueprints: Record<string, TranslationEntry> = {
   },
   "blueprints.syncNotFound": {
     message:
-      "Такой синхронизации нет. Запланированная синхронизация, не одобренная в течение 24 часов, удаляется.",
+      "Такой синхронизации нет. Запланированная синхронизация удаляется, когда её заменяет более новый план или если она не одобрена в течение 24 часов.",
     description:
-      "A sync's page for an id that is not one of this Blueprint's syncs, e.g. a plan deleted after 24 hours (w3/m678)",
+      "A sync's page for an id that is not one of this Blueprint's syncs, e.g. a plan a newer plan replaced or one deleted after 24 hours (w3/m678, w34-routine/245)",
   },
   "blueprints.syncErrorBannerTitle": {
     message: "Ошибка синхронизации",

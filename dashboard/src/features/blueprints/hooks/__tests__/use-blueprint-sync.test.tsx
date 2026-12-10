@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { ApolloClient, InMemoryCache } from "@apollo/client";
+import { ApolloClient, ApolloLink, InMemoryCache } from "@apollo/client";
 import { ApolloProvider } from "@apollo/client/react";
 import { MockLink } from "@apollo/client/testing";
 import { GraphQLError } from "graphql";
@@ -10,6 +10,7 @@ import {
   BlueprintSyncDocument,
   PlanBlueprintSyncDocument,
 } from "@/graphql/definitions";
+import { RESOURCE_POLL_INTERVAL_MS } from "@/common/lib/polling";
 import { useBlueprintSync } from "../use-blueprint-sync";
 import { usePlanBlueprintSync } from "../use-plan-blueprint-sync";
 
@@ -91,13 +92,17 @@ const approveRequest = {
   },
 };
 
-function render<T>(link: MockLink, hook: () => T) {
+function render<T>(link: ApolloLink, hook: () => T) {
   const client = new ApolloClient({ link, cache: new InMemoryCache() });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <ApolloProvider client={client}>{children}</ApolloProvider>
   );
   return renderHook(hook, { wrapper });
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 // w3/m678: a sync's page reads its sync, each action with the state the
 // server gives it, and approves a waiting plan with its sync:false values,
@@ -300,6 +305,49 @@ describe("useBlueprintSync", () => {
       { name: "worker", state: "error", message: "service quota reached" },
       { name: "cron", state: "created", message: "" },
     ]);
+  });
+
+  // w34-routine/245: a re-plan made elsewhere (or 24 hours passing) leaves
+  // the plan on screen gone, and bex-api then answers it not found. The next
+  // poll reads it as none, so the page shows its not-found state, and polling
+  // stops instead of asking forever for values to approve a plan approve
+  // refuses.
+  it("reads a plan replaced while it is open as none, and stops polling", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reads = 0;
+    const link = ApolloLink.from([
+      new ApolloLink((operation, forward) => {
+        reads++;
+        return forward(operation);
+      }),
+      new MockLink([
+        {
+          request: syncQuery,
+          result: { data: { blueprintSync: sync("created") } },
+        },
+        {
+          request: syncQuery,
+          result: {
+            data: { blueprintSync: null },
+            errors: [
+              new GraphQLError("blueprint_sync not found", {
+                extensions: { code: "NOT_FOUND" },
+              }),
+            ],
+          },
+        },
+      ]),
+    ]);
+    const { result } = render(link, () => useBlueprintSync(ID, SYNC));
+    await waitFor(() => expect(result.current.sync?.state).toBe("created"));
+
+    await act(() => vi.advanceTimersByTimeAsync(RESOURCE_POLL_INTERVAL_MS));
+    await waitFor(() => expect(result.current.sync).toBeNull());
+    expect(result.current.error).toBeDefined();
+    expect(reads).toBe(2);
+
+    await act(() => vi.advanceTimersByTimeAsync(4 * RESOURCE_POLL_INTERVAL_MS));
+    expect(reads).toBe(2);
   });
 
   it("reads a sync that is not this Blueprint's as none", async () => {

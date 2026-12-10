@@ -1105,9 +1105,10 @@ const zhBlueprints: Record<string, TranslationEntry> = {
       "A sync's page: inline alert when Approve fails without the server's reason, Render's wording (w3/m678)",
   },
   "blueprints.syncNotFound": {
-    message: "此同步不存在。24 小时内未批准的计划同步会被删除。",
+    message:
+      "此同步不存在。计划同步被更新的计划取代，或 24 小时内未获批准时，会被删除。",
     description:
-      "A sync's page for an id that is not one of this Blueprint's syncs, e.g. a plan deleted after 24 hours (w3/m678)",
+      "A sync's page for an id that is not one of this Blueprint's syncs, e.g. a plan a newer plan replaced or one deleted after 24 hours (w3/m678, w34-routine/245)",
   },
   "blueprints.syncErrorBannerTitle": {
     message: "同步错误",
