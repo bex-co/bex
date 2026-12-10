@@ -1051,6 +1051,13 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	if err := s.requireBlueprintBuildSourceKeyGrants(ctx, st); err != nil {
 		return StackResult{}, err
 	}
+	// A Postgres or Key Value this Blueprint manages and someone renamed
+	// outside the file is the one the apply renames back and updates, never a
+	// second create (w33/m959). A taken declared name is refused here, before
+	// any write.
+	if err := snap.followBlueprintDatastores(ctx, req.BlueprintID, st); err != nil {
+		return StackResult{}, err
+	}
 	if err := s.resolveBlueprintRegistryCredentials(ctx, &st); err != nil {
 		return StackResult{}, err
 	}
@@ -1456,6 +1463,9 @@ func (s *Service) applyStackKeyValues(ctx context.Context, declared []parsedKeyV
 	if err != nil {
 		return err
 	}
+	if err := snap.renameDatastoresBack(ctx, store.BlueprintClaimKeyValue); err != nil {
+		return err
+	}
 	tenantID, scoped := s.Tenant(ctx)
 	order := blueprintKeyValueApplyOrder(declared, func(name string) *appv1alpha1.KeyValue {
 		existing, _ := uniqueKeyValueByDisplayName(keyValues.Items, scoped, tenantID, name)
@@ -1497,6 +1507,9 @@ func (s *Service) applyStackDatabases(ctx context.Context, declared []parsedData
 	}
 	databases, err := snap.databases(ctx)
 	if err != nil {
+		return err
+	}
+	if err := snap.renameDatastoresBack(ctx, store.BlueprintClaimDatabase); err != nil {
 		return err
 	}
 	tenantID, scoped := s.Tenant(ctx)

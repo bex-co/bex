@@ -480,10 +480,21 @@ No Render staff answer, Render-run test or Render-side observation settles a ren
 - When another group has taken the declared name meanwhile, the plan and the sync refuse, naming both groups. Renaming the claimed group back cannot take the name, and adopting the other group would link the services to both again.
 - Every sync plans this way, not only validation and approval: a manual sync, a push's auto-sync and a legacy Blueprint's stored-manifest sync record the same `update` of `name` on the group's id that validation shows, and refuse a taken name before the sync stages its manifest (w36/m922, 2026-12-10). Until then they planned without the Blueprint, so the sync's page read `create` with no resource id for the group the apply renamed back.
 - A claimed group that was deleted is recreated under its declared name, as Render recreates a deleted Blueprint resource.
-- While a group is renamed, the Blueprint's `resources[]` still lists it by its id under the declared name.
+- While a group is renamed, the Blueprint's `resources[]` still lists it by its id, under the name it has now since w36/m950.
 - Claims start with the first sync after this change. A group renamed before its Blueprint's first sync since then is still matched by name.
 
 Services do not have the gap. A dashboard rename changes a service's label, not the `immutableName` its file's `name` matches ([Service display labels and Blueprint names](#service-display-labels-and-blueprint-names-w4121)), so the next plan is unchanged and no copy is created. The label is kept, since it is not Blueprint-defined configuration. The production walk on 2026-11-21 confirmed `no_changes` after a service rename.
+
+### Postgres and Key Value renamed outside the file (w33/m959, 2026-12-10)
+
+A datastore's display name was the only key a sync matched it by, as an env group's was, so a rename outside the file lost it the same way: the Blueprint stopped listing it, and the next sync created a second, empty, billed Postgres or Key Value under the declared name, or failed on the one-free rule the renamed original held. The same overwrite rule applies, and a datastore is exclusive to one Blueprint, so its claim in `blueprint_resource_claims` carries the id instead of a separate record:
+
+- Each claim on a Postgres or Key Value records the `dpg-`/`red-` id it holds (`resource_id`), still keyed by the declared name. Every applied sync records it; a plan records it on a claim made before this change, even when the sync changes nothing. A claim without one matches by name. A takeover drops the previous owner's id.
+- Validation, every plan and every sync read the claimed datastore under its declared name, so each check they run (ownership, protected placement, the one-free rule, the kept-plan estimate) judges it as the existing datastore it is. The plan shows an `update` of `name`, beside any other changed field, on its id.
+- The sync renames it back before it applies anything else to it, so the workspace keeps one datastore with its data.
+- When another datastore has taken the declared name meanwhile, validation, the plan and the sync refuse, naming both, before any write.
+- While renamed, `resources[]` lists it by its id under the name it has now. Dropped from the file while renamed, it is detached by its id under that name, and its claim and marker are released by id, unless the file now declares it under its new name.
+- A claimed datastore that was deleted is recreated under its declared name.
 
 ## Automatic source ordering and recovery (w1/m182, 2026-10-20)
 

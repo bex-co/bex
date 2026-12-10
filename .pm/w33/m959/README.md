@@ -1,19 +1,19 @@
 # w33 · m959 — A Blueprint follows its Postgres and Key Value through a rename outside the file
 
-**Worker:** worker33 **Goal:** a Blueprint-managed Postgres or Key Value renamed outside the file stays the Blueprint's: the Blueprint keeps listing it, and the next sync renames it back instead of creating a second, empty, billed copy. **Status:** todo
+**Worker:** worker33 **Goal:** a Blueprint-managed Postgres or Key Value renamed outside the file stays the Blueprint's: the Blueprint keeps listing it, and the next sync renames it back instead of creating a second, empty, billed copy. **Status:** todo (t001–t004, t006–t008 done; t005 replays the definition of done on production)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Claims and the plan's resolver find a managed Postgres or Key Value by its id, not its display name | 75m | — |
-| [t002](t002.md) | A renamed datastore plans an update of its name alone, and the sync renames it back | 60m | t001 |
-| [t003](t003.md) | While renamed, the Blueprint still lists the datastore under its live name | 30m | t001 |
-| [t004](t004.md) | Detaching a dropped datastore and the kept-plan estimate use the same lookup | 30m | t001 |
+| [t001](done/t001.md) | Claims and the plan's resolver find a managed Postgres or Key Value by its id, not its display name — **DONE** | 75m | — |
+| [t002](done/t002.md) | A renamed datastore plans an update of its name alone, and the sync renames it back — **DONE** | 60m | t001 |
+| [t003](done/t003.md) | While renamed, the Blueprint still lists the datastore under its live name — **DONE** | 30m | t001 |
+| [t004](done/t004.md) | Detaching a dropped datastore and the kept-plan estimate use the same lookup — **DONE** | 30m | t001 |
 | [t005](t005.md) | Replay the definition of done on production | 30m | t002, t003, t004 |
-| [t006](t006.md) | Render parity | 20m | t005 |
-| [t007](t007.md) | Simplify | 15m | t006 |
-| [t008](t008.md) | Test coverage | 45m | t006 |
+| [t006](done/t006.md) | Render parity — **DONE** | 20m | t005 |
+| [t007](done/t007.md) | Simplify — **DONE** | 15m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
 | [t009](t009.md) | Closeout | 10m | t007, t008 |
 
 Nine tasks, 315m (5h15m).

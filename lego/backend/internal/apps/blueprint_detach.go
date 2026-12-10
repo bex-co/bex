@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // blueprintDetachment is a resource a sync stops managing, with the manifest
@@ -82,6 +83,20 @@ func (s *Service) blueprintDetachments(ctx context.Context, tenantID, blueprintI
 				BlueprintResource: BlueprintResource{ID: core.AppPublicID(carrier), Name: buildSourceName(carrier), Type: string(kind)},
 				kind:              kind,
 			})
+			continue
+		}
+		if claim.ResourceID != "" && (kind == BlueprintResourcePostgres || kind == BlueprintResourceKeyValue) {
+			// A datastore is followed by the id its claim records, under the
+			// name it has now (w33/m959). One the file now declares under that
+			// name is still managed, not detached.
+			name, exists, err := res.liveDatastoreName(ctx, claim.Kind, claim.ResourceID)
+			if err != nil {
+				return nil, err
+			}
+			if !exists || declared[store.BlueprintResourceKey{Kind: claim.Kind, Name: name}] {
+				continue
+			}
+			out = append(out, blueprintDetachment{BlueprintResource: BlueprintResource{ID: claim.ResourceID, Name: name, Type: string(kind)}, kind: kind})
 			continue
 		}
 		current, exists, err := res.ResolveBlueprintResource(ctx, kind, claim.Name)

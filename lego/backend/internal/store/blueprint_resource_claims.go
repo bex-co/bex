@@ -45,12 +45,15 @@ func BlueprintClaimKinds() []BlueprintClaimKind {
 }
 
 // BlueprintResourceClaim is the durable owner of one workspace resource name
-// (w8/m40).
+// (w8/m40). ResourceID is the Postgres or Key Value the claim holds, which
+// its declared name stops naming once someone renames it outside the file
+// (w33/m959); "" until a sync records it.
 type BlueprintResourceClaim struct {
 	TenantID    string
 	Kind        BlueprintClaimKind
 	Name        string
 	BlueprintID string
+	ResourceID  string
 	ClaimedAt   time.Time
 }
 
@@ -66,7 +69,8 @@ var ErrBlueprintResourceConflict = fmt.Errorf("blueprint resource claim conflict
 // ClaimBlueprintResource inserts or keeps ownership of (tenant, kind, name).
 // expectedOwner "" adopts only when the row is absent or already ours;
 // non-empty authorizes transfer only while that owner still holds the claim
-// (intervening takeover cannot use a stale confirmation).
+// (intervening takeover cannot use a stale confirmation). A transfer drops
+// the resource id the previous owner recorded; the new owner records its own.
 func (s *PGStore) ClaimBlueprintResource(ctx context.Context, tenantID string, kind BlueprintClaimKind, name, blueprintID, expectedOwner string) error {
 	if tenantID == "" || kind == "" || name == "" || blueprintID == "" {
 		return fmt.Errorf("claim blueprint resource: missing identity")
@@ -76,7 +80,9 @@ func (s *PGStore) ClaimBlueprintResource(ctx context.Context, tenantID string, k
 		INSERT INTO blueprint_resource_claims (tenant_id, kind, name, blueprint_id)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (tenant_id, kind, name) DO UPDATE
-		SET blueprint_id = EXCLUDED.blueprint_id, claimed_at = now()
+		SET blueprint_id = EXCLUDED.blueprint_id, claimed_at = now(),
+		    resource_id = CASE WHEN blueprint_resource_claims.blueprint_id = EXCLUDED.blueprint_id
+		                       THEN blueprint_resource_claims.resource_id ELSE '' END
 		WHERE blueprint_resource_claims.blueprint_id = EXCLUDED.blueprint_id
 		   OR ($5 <> '' AND blueprint_resource_claims.blueprint_id = $5)
 		RETURNING blueprint_id`,
@@ -168,10 +174,24 @@ func (s *PGStore) RecordBlueprintEnvGroupClaims(ctx context.Context, tenantID, b
 	})
 }
 
+// RecordBlueprintResourceID records resourceID as the resource blueprintID's
+// claim on (kind, name) holds, while blueprintID still holds it, so a later
+// sync finds the resource by id after a rename outside the file (w33/m959).
+func (s *PGStore) RecordBlueprintResourceID(ctx context.Context, tenantID string, kind BlueprintClaimKind, name, blueprintID, resourceID string) error {
+	if tenantID == "" || kind == "" || name == "" || blueprintID == "" || resourceID == "" {
+		return fmt.Errorf("record blueprint resource id: missing identity")
+	}
+	_, err := s.Pool.Exec(ctx, `
+		UPDATE blueprint_resource_claims SET resource_id = $5
+		WHERE tenant_id = $1 AND kind = $2 AND name = $3 AND blueprint_id = $4 AND resource_id <> $5`,
+		tenantID, kind, name, blueprintID, resourceID)
+	return err
+}
+
 // ListBlueprintResourceClaims returns claims owned by blueprintID.
 func (s *PGStore) ListBlueprintResourceClaims(ctx context.Context, tenantID, blueprintID string) ([]BlueprintResourceClaim, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT tenant_id, kind, name, blueprint_id, claimed_at
+		SELECT tenant_id, kind, name, blueprint_id, resource_id, claimed_at
 		FROM blueprint_resource_claims
 		WHERE tenant_id = $1 AND blueprint_id = $2
 		ORDER BY kind, name`, tenantID, blueprintID)
@@ -182,7 +202,7 @@ func (s *PGStore) ListBlueprintResourceClaims(ctx context.Context, tenantID, blu
 	var out []BlueprintResourceClaim
 	for rows.Next() {
 		var c BlueprintResourceClaim
-		if err := rows.Scan(&c.TenantID, &c.Kind, &c.Name, &c.BlueprintID, &c.ClaimedAt); err != nil {
+		if err := rows.Scan(&c.TenantID, &c.Kind, &c.Name, &c.BlueprintID, &c.ResourceID, &c.ClaimedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

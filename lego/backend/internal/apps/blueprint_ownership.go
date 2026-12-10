@@ -406,6 +406,20 @@ func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID strin
 		}
 		return s.labelBlueprintOwnership(ctx, blueprintID, obj)
 	}
+	// A datastore's claim also records its id, which the next sync follows
+	// through a rename outside the file (w33/m959).
+	claimDatastore := func(kind store.BlueprintClaimKind, name string, obj client.Object) error {
+		if err := claimAndLabel(kind, name, obj); err != nil {
+			return err
+		}
+		if s.Blueprints == nil {
+			return nil
+		}
+		if err := s.Blueprints.RecordBlueprintResourceID(ctx, tenantID, kind, name, blueprintID, obj.GetName()); err != nil {
+			return fmt.Errorf("recording the id of %s %q on the Blueprint's claim: %w", kind, name, err)
+		}
+		return nil
+	}
 
 	// A kind the manifest does not declare has nothing to stamp, so it is not
 	// listed. Each declared service is the one the apply resolved and wrote.
@@ -436,7 +450,7 @@ func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID strin
 		}
 		for i := range databases.Items {
 			if wanted[databases.Items[i].Spec.Name] {
-				if err := claimAndLabel(store.BlueprintClaimDatabase, databases.Items[i].Spec.Name, &databases.Items[i]); err != nil {
+				if err := claimDatastore(store.BlueprintClaimDatabase, databases.Items[i].Spec.Name, &databases.Items[i]); err != nil {
 					return err
 				}
 			}
@@ -453,7 +467,7 @@ func (s *Service) stampBlueprintOwnership(ctx context.Context, blueprintID strin
 		}
 		for i := range keyValues.Items {
 			if wanted[keyValues.Items[i].Spec.Name] {
-				if err := claimAndLabel(store.BlueprintClaimKeyValue, keyValues.Items[i].Spec.Name, &keyValues.Items[i]); err != nil {
+				if err := claimDatastore(store.BlueprintClaimKeyValue, keyValues.Items[i].Spec.Name, &keyValues.Items[i]); err != nil {
 					return err
 				}
 			}
@@ -510,19 +524,32 @@ func (s *Service) releaseUndeclaredClaims(ctx context.Context, tenantID, bluepri
 	}
 	declared := blueprintDeclaredClaims(st)
 	released := map[store.BlueprintResourceKey]bool{}
+	// A released datastore is found by the id its claim recorded, under any
+	// name (w33/m959), unless a claim the file still declares holds that id.
+	releasedIDs := map[string]store.BlueprintResourceKey{}
+	kept := map[string]bool{}
 	for _, c := range claims {
 		if declared[c.Key()] {
+			if c.ResourceID != "" {
+				kept[c.ResourceID] = true
+			}
 			continue
 		}
 		if err := s.Blueprints.ReleaseBlueprintResourceClaim(ctx, tenantID, c.Kind, c.Name, blueprintID); err != nil {
 			return fmt.Errorf("releasing Blueprint claim on %s %q: %w", c.Kind, c.Name, err)
 		}
 		released[c.Key()] = true
+		if c.ResourceID != "" {
+			releasedIDs[c.ResourceID] = c.Key()
+		}
 	}
 	if len(released) == 0 {
 		return nil
 	}
-	return s.clearBlueprintMarkers(ctx, tenantID, blueprintID, released)
+	for id := range kept {
+		delete(releasedIDs, id)
+	}
+	return s.clearBlueprintMarkers(ctx, tenantID, blueprintID, released, releasedIDs)
 }
 
 // clearBlueprintMarkers removes core.LabelBlueprint from the resources named in
@@ -532,7 +559,7 @@ func (s *Service) releaseUndeclaredClaims(ctx context.Context, tenantID, bluepri
 // so a marker that outlives its claim is stale rather than authoritative; the
 // first failure is returned so a sync reports the incomplete cleanup instead of
 // inferring success, the same posture clearBlueprintOwnership takes.
-func (s *Service) clearBlueprintMarkers(ctx context.Context, tenantID, blueprintID string, released map[store.BlueprintResourceKey]bool) error {
+func (s *Service) clearBlueprintMarkers(ctx context.Context, tenantID, blueprintID string, released map[store.BlueprintResourceKey]bool, releasedIDs map[string]store.BlueprintResourceKey) error {
 	owned := []client.ListOption{client.MatchingLabels{core.LabelTenant: tenantID, core.LabelBlueprint: blueprintID}}
 	var firstErr error
 	clear := func(key store.BlueprintResourceKey, obj client.Object) {
@@ -568,15 +595,23 @@ func (s *Service) clearBlueprintMarkers(ctx context.Context, tenantID, blueprint
 	if err := s.Client.List(ctx, &databases, owned...); err != nil {
 		return fmt.Errorf("listing owned databases: %w", err)
 	}
+	// A datastore released by the id its claim recorded is cleared under any
+	// name it has now; one released by name alone, under that name.
+	datastoreKey := func(kind store.BlueprintClaimKind, id, name string) store.BlueprintResourceKey {
+		if key, ok := releasedIDs[id]; ok && key.Kind == kind {
+			return key
+		}
+		return store.BlueprintResourceKey{Kind: kind, Name: name}
+	}
 	for i := range databases.Items {
-		clear(store.BlueprintResourceKey{Kind: store.BlueprintClaimDatabase, Name: databases.Items[i].Spec.Name}, &databases.Items[i])
+		clear(datastoreKey(store.BlueprintClaimDatabase, databases.Items[i].Name, databases.Items[i].Spec.Name), &databases.Items[i])
 	}
 	var keyValues appv1alpha1.KeyValueList
 	if err := s.Client.List(ctx, &keyValues, owned...); err != nil {
 		return fmt.Errorf("listing owned key values: %w", err)
 	}
 	for i := range keyValues.Items {
-		clear(store.BlueprintResourceKey{Kind: store.BlueprintClaimKeyValue, Name: keyValues.Items[i].Spec.Name}, &keyValues.Items[i])
+		clear(datastoreKey(store.BlueprintClaimKeyValue, keyValues.Items[i].Name, keyValues.Items[i].Spec.Name), &keyValues.Items[i])
 	}
 	return firstErr
 }

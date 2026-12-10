@@ -134,6 +134,10 @@ type BlueprintStore interface {
 	// whole of blueprintID's env group claims (w8/382). Not exclusive: two
 	// Blueprints may claim one group.
 	RecordBlueprintEnvGroupClaims(ctx context.Context, tenantID, blueprintID string, groups map[string]string) error
+	// RecordBlueprintResourceID records the id of the Postgres or Key Value
+	// blueprintID's claim on (kind, name) holds, while it holds it, so a sync
+	// follows the datastore through a rename outside the file (w33/m959).
+	RecordBlueprintResourceID(ctx context.Context, tenantID string, kind store.BlueprintClaimKind, name, blueprintID, resourceID string) error
 	// ListBlueprintResourceClaims lists durable claims owned by blueprintID —
 	// also what a sync diffs against the manifest's declarations (w4/m125).
 	ListBlueprintResourceClaims(ctx context.Context, tenantID, blueprintID string) ([]store.BlueprintResourceClaim, error)
@@ -897,6 +901,12 @@ func (s *Service) blueprintValidationWithSuffix(ctx context.Context, repo, branc
 			refused = append(refused, more...)
 		}
 		return BlueprintValidation{Errors: blueprintResourceValidationErrors(source, ir, refused)}, nil
+	}
+	if err == nil {
+		// Every check below reads a Postgres or Key Value this Blueprint
+		// manages by its claim's id under its declared name, as the apply
+		// does, renamed outside the file or not (w33/m959).
+		err = snap.followBlueprintDatastores(ctx, blueprintID, st)
 	}
 	if err == nil {
 		err = s.resolveBlueprintRegistryCredentials(ctx, &st)
@@ -2811,7 +2821,9 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 	}
 	appByName := map[string]*appv1alpha1.App{}
 	dbByName := map[string]*appv1alpha1.Database{}
+	dbByID := map[string]*appv1alpha1.Database{}
 	keyValueByName := map[string]*appv1alpha1.KeyValue{}
+	keyValueByID := map[string]*appv1alpha1.KeyValue{}
 	buildSourceByName := map[string]*appv1alpha1.App{}
 	// Each kind the manifest declares is read as the apply reads it, across
 	// namespaces, since a workspace's resources may still sit in the shared
@@ -2828,6 +2840,7 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 				for i := range dbList.Items {
 					d := &dbList.Items[i]
 					dbByName[d.Spec.Name] = d
+					dbByID[d.Name] = d
 				}
 			}
 		}
@@ -2841,6 +2854,7 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 				for i := range keyValueList.Items {
 					kv := &keyValueList.Items[i]
 					keyValueByName[kv.Spec.Name] = kv
+					keyValueByID[kv.Name] = kv
 				}
 			}
 		}
@@ -2859,6 +2873,20 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 		}
 		if claims, err := s.Blueprints.BlueprintEnvGroupClaims(ctx, tenantID, b.ID); err == nil {
 			envGroupClaims = claims
+		}
+	}
+
+	// A Postgres or Key Value b's claim records the id of is b's under the
+	// name it has now, renamed outside the file or not, until the next sync
+	// names it back (w33/m959). A claim recorded before its id matches by name.
+	claimIDs := map[store.BlueprintResourceKey]string{}
+	if (declared[BlueprintResourcePostgres] || declared[BlueprintResourceKeyValue]) && s.Blueprints != nil {
+		if claims, err := s.Blueprints.ListBlueprintResourceClaims(ctx, tenantID, b.ID); err == nil {
+			for _, c := range claims {
+				if c.ResourceID != "" {
+					claimIDs[c.Key()] = c.ResourceID
+				}
+			}
 		}
 	}
 
@@ -2886,23 +2914,29 @@ func (s *Service) resolveBlueprintResourcesFromIR(ctx context.Context, b store.B
 			}
 			resources = append(resources, BlueprintResource{ID: resourceID, Name: core.DisplayedAppName(a), Type: effectiveType(a.Spec.Type)})
 		case BlueprintResourcePostgres:
-			d, ok := dbByName[resource.Name]
-			if !ok {
+			key := store.BlueprintResourceKey{Kind: store.BlueprintClaimDatabase, Name: resource.Name}
+			d := dbByName[resource.Name]
+			if id := claimIDs[key]; id != "" {
+				d = dbByID[id]
+			} else if d != nil && !owned(key.Kind, resource.Name, d.Labels[core.LabelBlueprint]) {
+				d = nil
+			}
+			if d == nil {
 				continue
 			}
-			if !owned(store.BlueprintClaimDatabase, resource.Name, d.Labels[core.LabelBlueprint]) {
-				continue
-			}
-			resources = append(resources, BlueprintResource{ID: d.Name, Name: resource.Name, Type: string(BlueprintResourcePostgres)})
+			resources = append(resources, BlueprintResource{ID: d.Name, Name: snap.liveDatastoreName(key.Kind, d.Name, d.Spec.Name), Type: string(BlueprintResourcePostgres)})
 		case BlueprintResourceKeyValue:
-			kv, ok := keyValueByName[resource.Name]
-			if !ok {
+			key := store.BlueprintResourceKey{Kind: store.BlueprintClaimKeyValue, Name: resource.Name}
+			kv := keyValueByName[resource.Name]
+			if id := claimIDs[key]; id != "" {
+				kv = keyValueByID[id]
+			} else if kv != nil && !owned(key.Kind, resource.Name, kv.Labels[core.LabelBlueprint]) {
+				kv = nil
+			}
+			if kv == nil {
 				continue
 			}
-			if !owned(store.BlueprintClaimKeyValue, resource.Name, kv.Labels[core.LabelBlueprint]) {
-				continue
-			}
-			resources = append(resources, BlueprintResource{ID: kv.Name, Name: resource.Name, Type: string(BlueprintResourceKeyValue)})
+			resources = append(resources, BlueprintResource{ID: kv.Name, Name: snap.liveDatastoreName(key.Kind, kv.Name, kv.Spec.Name), Type: string(BlueprintResourceKeyValue)})
 		case BlueprintResourceEnvVarGroup:
 			groupID := envGroupClaims[resource.Name]
 			name, live := envGroupNames[groupID]

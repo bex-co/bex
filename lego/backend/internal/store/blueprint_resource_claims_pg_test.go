@@ -70,3 +70,60 @@ func TestPGClaimBlueprintResource(t *testing.T) {
 	}
 	_ = time.Now()
 }
+
+// w33/m959: a claim records the id of the datastore it holds, so a sync can
+// follow it through a rename outside the file. A claim recorded before the id
+// reads "" and keeps resolving by name; only the holding Blueprint records an
+// id, re-claiming keeps it, and a takeover drops the previous owner's.
+func TestPGBlueprintResourceClaimRecordsItsResourceID(t *testing.T) {
+	st := openLifecyclePG(t)
+	tenant := lifecycleTenant(t, st, "claim-id")
+	a := lifecycleBlueprint(t, st, tenant, "claim-id-a")
+	b := lifecycleBlueprint(t, st, tenant, "claim-id-b")
+	ctx := context.Background()
+	idOf := func(blueprintID string) string {
+		t.Helper()
+		claims, err := st.ListBlueprintResourceClaims(ctx, tenant.ID, blueprintID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range claims {
+			if c.Kind == BlueprintClaimDatabase && c.Name == "db" {
+				return c.ResourceID
+			}
+		}
+		t.Fatalf("claims %+v hold no database db", claims)
+		return ""
+	}
+
+	if err := st.ClaimBlueprintResource(ctx, tenant.ID, BlueprintClaimDatabase, "db", a.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := idOf(a.ID); got != "" {
+		t.Fatalf("a claim before any sync recorded its id reads %q, want \"\"", got)
+	}
+	if err := st.RecordBlueprintResourceID(ctx, tenant.ID, BlueprintClaimDatabase, "db", b.ID, "dpg-other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordBlueprintResourceID(ctx, tenant.ID, BlueprintClaimDatabase, "db", a.ID, "dpg-a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := idOf(a.ID); got != "dpg-a" {
+		t.Fatalf("claim id = %q, want dpg-a (another Blueprint cannot record one on a's claim)", got)
+	}
+	if err := st.ClaimBlueprintResource(ctx, tenant.ID, BlueprintClaimDatabase, "db", a.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := idOf(a.ID); got != "dpg-a" {
+		t.Fatalf("after a re-claim the id is %q, want dpg-a kept", got)
+	}
+	if err := st.ClaimBlueprintResource(ctx, tenant.ID, BlueprintClaimDatabase, "db", b.ID, a.ID); err != nil {
+		t.Fatalf("takeover: %v", err)
+	}
+	if got := idOf(b.ID); got != "" {
+		t.Fatalf("after a takeover the id is %q, want the previous owner's dropped", got)
+	}
+	if err := st.RecordBlueprintResourceID(ctx, tenant.ID, BlueprintClaimDatabase, "db", b.ID, ""); err == nil {
+		t.Fatal("recording an empty id succeeded, want missing identity")
+	}
+}

@@ -227,6 +227,10 @@ func (f *blueprintFixtureStore) ReleaseBlueprintResourceClaim(context.Context, s
 	return nil
 }
 
+func (f *blueprintFixtureStore) RecordBlueprintResourceID(context.Context, string, store.BlueprintClaimKind, string, string, string) error {
+	return nil
+}
+
 func (f *blueprintFixtureStore) ListBlueprintResourceClaims(context.Context, string, string) ([]store.BlueprintResourceClaim, error) {
 	return nil, nil
 }

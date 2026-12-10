@@ -77,6 +77,16 @@ type workspaceSnapshot struct {
 	// protected-placement check and the plan's moves both resolve the declared
 	// groupings against (w9/094).
 	groupingRows *workspaceGroupingRows
+	// followed is the Blueprint whose datastore claims the listings follow
+	// (followBlueprintDatastores, w33/m959): datastoreClaims are the ids its
+	// claims record for the Postgres and Key Value names its file declares,
+	// datastoreRenames each of those renamed outside the file, which the
+	// listings show under its declared name, and datastoreRefusals each
+	// declared name another datastore has taken since.
+	followed          string
+	datastoreClaims   map[store.BlueprintResourceKey]string
+	datastoreRenames  map[store.BlueprintResourceKey]datastoreRename
+	datastoreRefusals map[store.BlueprintClaimKind]blueprintResourceErrors
 }
 
 type workspaceGroupingRows struct {
@@ -90,7 +100,7 @@ func (s *Service) newWorkspaceSnapshot(ctx context.Context) *workspaceSnapshot {
 }
 
 // forget drops what the snapshot has listed, so its next reads see the
-// workspace as it is now.
+// workspace as it is now. The Blueprint the listings follow stays.
 func (snap *workspaceSnapshot) forget() {
 	snap.rawApps, snap.appList, snap.serviceMap, snap.databaseList, snap.keyValueList, snap.buildSourceMap = nil, nil, nil, nil, nil, nil
 	snap.databaseFreeSlots = nil
@@ -275,6 +285,7 @@ func (snap *workspaceSnapshot) databases(ctx context.Context) (*appv1alpha1.Data
 		snap.databaseFreeSlots = postgres.FreeSlots(list.Items, snap.tenantID)
 		list.Items = slices.DeleteFunc(list.Items, func(d appv1alpha1.Database) bool { return !d.DeletionTimestamp.IsZero() })
 		snap.databaseList = list
+		snap.followDatabaseClaims()
 	}
 	return snap.databaseList, nil
 }
@@ -297,6 +308,7 @@ func (snap *workspaceSnapshot) keyValues(ctx context.Context) (*appv1alpha1.KeyV
 		snap.keyValueFreeSlots = keyvalue.FreeSlots(list.Items, snap.tenantID)
 		list.Items = slices.DeleteFunc(list.Items, func(kv appv1alpha1.KeyValue) bool { return !kv.DeletionTimestamp.IsZero() })
 		snap.keyValueList = list
+		snap.followKeyValueClaims()
 	}
 	return snap.keyValueList, nil
 }

@@ -57,6 +57,12 @@ func (s *Service) blueprintActionPlan(ctx context.Context, ir BlueprintIR, st pa
 		}
 		return BlueprintPlan{}, false, checkBlueprintEnvGroupCreates(st)
 	}
+	// A Postgres or Key Value this Blueprint manages is read by its claim's
+	// id under its declared name, renamed outside the file or not, so it
+	// plans the update that renames it back, never a second create (w33/m959).
+	if err := snap.followBlueprintDatastores(ctx, blueprintID, st); err != nil {
+		return BlueprintPlan{}, false, err
+	}
 	if len(st.services) > 0 {
 		services, err := snap.services(ctx)
 		if err != nil {
@@ -279,6 +285,33 @@ func (r *blueprintActionResolver) liveKeyValues(ctx context.Context) (map[string
 	}
 	r.keyValuesLoaded = true
 	return r.keyValues, nil
+}
+
+// liveDatastoreName is the name the Postgres or Key Value id has now, and
+// whether it exists in the acting workspace.
+func (r *blueprintActionResolver) liveDatastoreName(ctx context.Context, kind store.BlueprintClaimKind, id string) (string, bool, error) {
+	if kind == store.BlueprintClaimDatabase {
+		databases, err := r.liveDatabases(ctx)
+		if err != nil {
+			return "", false, err
+		}
+		for _, database := range databases {
+			if database.Name == id {
+				return r.snap.liveDatastoreName(kind, id, database.Spec.Name), true, nil
+			}
+		}
+		return "", false, nil
+	}
+	keyValues, err := r.liveKeyValues(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	for _, keyValue := range keyValues {
+		if keyValue.Name == id {
+			return r.snap.liveDatastoreName(kind, id, keyValue.Spec.Name), true, nil
+		}
+	}
+	return "", false, nil
 }
 
 // followRenamedEnvGroups resolves each declared group that blueprintID applied
@@ -765,6 +798,7 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			})
 			enrichDatabaseFieldChanges(action.ChangedFields, live.Spec, probe.Spec)
 		}
+		r.planDatastoreRenameBack(&action, store.BlueprintClaimDatabase)
 		if err := r.planMoves(ctx, &action, database.grouping, database.ungrouped, false, live.Labels); err != nil {
 			return BlueprintPlanAction{}, err
 		}
@@ -815,6 +849,7 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 				setChangedField(&action, BlueprintFieldChange{Path: "persistenceMode", From: liveSpec.PersistenceMode, To: probe.PersistenceMode})
 			}
 		}
+		r.planDatastoreRenameBack(&action, store.BlueprintClaimKeyValue)
 		if err := r.planMoves(ctx, &action, keyValue.grouping, keyValue.ungrouped, false, live.Labels); err != nil {
 			return BlueprintPlanAction{}, err
 		}
@@ -839,6 +874,15 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 	}
 	action.Operation = BlueprintPlanNoop
 	return action, nil
+}
+
+// planDatastoreRenameBack names the rename back of a datastore its claim
+// followed through a rename outside the file: the sync gives it the declared
+// name again (w33/m959).
+func (r *blueprintActionResolver) planDatastoreRenameBack(action *BlueprintPlanAction, kind store.BlueprintClaimKind) {
+	if live, renamed := r.snap.renamedDatastore(kind, action.Name); renamed {
+		setChangedField(action, BlueprintFieldChange{Path: "name", From: live, To: action.Name})
+	}
 }
 
 // withPlannedRefs is svc's request with its references resolved as the apply

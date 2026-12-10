@@ -350,6 +350,11 @@ func (s *Service) planBlueprintSync(ctx context.Context, plans blueprintPlanStor
 			"the workspace's current resources could not be read, so the sync cannot be planned; try again", nil)
 	}
 	actions := validation.Plan.Actions
+	// A claim made before claims recorded ids learns its datastore's here,
+	// whether or not the sync changes anything (w33/m959).
+	if err := s.recordPlannedDatastoreIDs(ctx, *b, actions); err != nil {
+		return BlueprintPlanResult{}, err
+	}
 	if !planChangesAnything(actions) {
 		if b.Status == store.BlueprintStatusCreated {
 			// Leaving created makes the name an approved Blueprint's, which

@@ -61,6 +61,8 @@ type fakeBlueprintStore struct {
 	// claims maps a workspace's claimed resource to its owning blueprint id
 	// (w8/m40).
 	claims map[fakeClaimKey]string
+	// claimIDs is the datastore id each claim records (w33/m959).
+	claimIDs map[fakeClaimKey]string
 	// envGroupClaims maps tenant|blueprint id to its env group claims,
 	// declared name → group id (w8/382).
 	envGroupClaims map[string]map[string]string
@@ -843,10 +845,27 @@ func (f *fakeBlueprintStore) ClaimBlueprintResource(_ context.Context, tenantID 
 	key := claimKey(tenantID, kind, name)
 	cur, ok := f.claims[key]
 	if !ok || cur == blueprintID || (expectedOwner != "" && cur == expectedOwner) {
+		if ok && cur != blueprintID {
+			delete(f.claimIDs, key)
+		}
 		f.claims[key] = blueprintID
 		return nil
 	}
 	return store.ErrBlueprintResourceConflict
+}
+
+func (f *fakeBlueprintStore) RecordBlueprintResourceID(_ context.Context, tenantID string, kind store.BlueprintClaimKind, name, blueprintID, resourceID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := claimKey(tenantID, kind, name)
+	if f.claims[key] != blueprintID {
+		return nil
+	}
+	if f.claimIDs == nil {
+		f.claimIDs = map[fakeClaimKey]string{}
+	}
+	f.claimIDs[key] = resourceID
+	return nil
 }
 
 func (f *fakeBlueprintStore) ReleaseBlueprintResourceClaims(_ context.Context, tenantID, blueprintID string) error {
@@ -855,6 +874,7 @@ func (f *fakeBlueprintStore) ReleaseBlueprintResourceClaims(_ context.Context, t
 	for k, v := range f.claims {
 		if v == blueprintID && k.tenantID == tenantID {
 			delete(f.claims, k)
+			delete(f.claimIDs, k)
 		}
 	}
 	delete(f.envGroupClaims, tenantID+"|"+blueprintID)
@@ -882,6 +902,7 @@ func (f *fakeBlueprintStore) ReleaseBlueprintResourceClaim(_ context.Context, te
 	defer f.mu.Unlock()
 	if f.claims[claimKey(tenantID, kind, name)] == blueprintID {
 		delete(f.claims, claimKey(tenantID, kind, name))
+		delete(f.claimIDs, claimKey(tenantID, kind, name))
 	}
 	return nil
 }
@@ -892,7 +913,7 @@ func (f *fakeBlueprintStore) ListBlueprintResourceClaims(_ context.Context, tena
 	var out []store.BlueprintResourceClaim
 	for k, v := range f.claims {
 		if v == blueprintID && k.tenantID == tenantID {
-			out = append(out, store.BlueprintResourceClaim{TenantID: tenantID, Kind: k.Kind, Name: k.Name, BlueprintID: blueprintID})
+			out = append(out, store.BlueprintResourceClaim{TenantID: tenantID, Kind: k.Kind, Name: k.Name, BlueprintID: blueprintID, ResourceID: f.claimIDs[k]})
 		}
 	}
 	return out, nil
