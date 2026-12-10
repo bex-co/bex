@@ -736,6 +736,68 @@ func TestSandboxGroupCredentialsCrossSurfaceParity(t *testing.T) {
 	})
 }
 
+// TestSandboxGroupCredentialEmptyValueOnEverySurface: an empty secret value
+// creates and replaces a credential on REST, GraphQL and MCP, as on Render,
+// whose `value` sets no minLength and whose dashboard says "An empty value is
+// allowed."; a basic rule still needs username:password after its template
+// (w6/253).
+func TestSandboxGroupCredentialEmptyValueOnEverySurface(t *testing.T) {
+	empty, rotated := "", "sk-empty-then"
+	for _, tc := range []struct {
+		name string
+		drv  func(*credSurfaceFixture) credSurfaceDriver
+	}{
+		{"REST", func(f *credSurfaceFixture) credSurfaceDriver { return newCredRESTDriver(t, f.svc) }},
+		{"GraphQL", func(f *credSurfaceFixture) credSurfaceDriver { return newCredGQLDriver(t, f.svc) }},
+		{"MCP", func(f *credSurfaceFixture) credSurfaceDriver { return newCredMCPDriver(t, f.svc) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCredSurfaceFixture()
+			drv := tc.drv(f)
+			stored := func(credID string) (string, int64) {
+				t.Helper()
+				row, err := f.svc.Credentials.GetSandboxGroupCredential(context.Background(), f.ws, f.groupID, credID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				val, ok, err := f.svc.CredentialVault.Get(context.Background(), f.ws, f.groupID, credID, row.CurrentSecretRef)
+				if err != nil || !ok {
+					t.Fatalf("vault %s = (%v, %v), want present", credID, ok, err)
+				}
+				return val, row.CurrentVersion.ID
+			}
+
+			out := drv.create("admin-1", f.groupID, CreateGroupCredentialRequest{
+				ID: "empty-key", Domain: "api.example.com", Value: empty,
+				Injection: &GroupCredentialInjection{Type: CredentialInjectionHeader, Name: "X-Api-Key"},
+			})
+			if out.Code != "" {
+				t.Fatalf("create with an empty value: %s %s", out.Code, out.RawBody)
+			}
+			if val, v := stored("empty-key"); val != "" || v != 1 {
+				t.Fatalf("after create: value %q at version %d, want empty at 1", val, v)
+			}
+
+			for _, val := range []*string{&rotated, &empty} {
+				if out = drv.update("admin-1", f.groupID, "empty-key", UpdateGroupCredentialRequest{Value: val}); out.Code != "" {
+					t.Fatalf("replace with %q: %s %s", *val, out.Code, out.RawBody)
+				}
+			}
+			if val, v := stored("empty-key"); val != "" || v != 3 {
+				t.Fatalf("after replace: value %q at version %d, want empty at 3", val, v)
+			}
+
+			out = drv.create("admin-1", f.groupID, CreateGroupCredentialRequest{
+				ID: "empty-basic", Domain: "api.example.com", Value: empty,
+				Injection: &GroupCredentialInjection{Type: CredentialInjectionBasic, Template: "svc:${SECRET}"},
+			})
+			if out.Code != CodeSandboxCredentialInvalid {
+				t.Fatalf("basic with an empty value = %q %s, want %s", out.Code, out.RawBody, CodeSandboxCredentialInvalid)
+			}
+		})
+	}
+}
+
 func TestSandboxGroupCredentialsMCPAnnotations(t *testing.T) {
 	f := newCredSurfaceFixture()
 	d := newCredMCPDriver(t, f.svc)

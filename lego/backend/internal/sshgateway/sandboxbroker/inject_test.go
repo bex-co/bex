@@ -267,6 +267,49 @@ func TestInjectAllModesAndDefenseInDepth(t *testing.T) {
 		}
 	})
 
+	t.Run("empty secret renders the template with nothing in its place", func(t *testing.T) {
+		// Render "replaces each occurrence with the secret value", and an empty
+		// value is allowed (w6/253).
+		empty := func(typ, name, tmpl string) sandbox.BrokerCredential {
+			return sandbox.BrokerCredential{
+				ID: "e", Domain: "api.example.com",
+				Injection: sandbox.GroupCredentialInjection{Type: typ, Name: name, Template: tmpl},
+			}
+		}
+		req, _ := http.NewRequest(http.MethodGet, "https://api.example.com/v1/x?api_key=spoofed&keep=1", nil)
+		req.Header.Set("X-Api-Key", "spoofed")
+		req.Header.Set("Cookie", "sid=spoofed; theme=dark")
+		for _, cred := range []sandbox.BrokerCredential{
+			empty(sandbox.CredentialInjectionHeader, "X-Api-Key", ""),
+			empty(sandbox.CredentialInjectionHeader, "Authorization", "Bearer ${SECRET}"),
+			empty(sandbox.CredentialInjectionCookie, "sid", ""),
+			empty(sandbox.CredentialInjectionQuery, "api_key", ""),
+		} {
+			if err := Inject(req, cred); err != nil {
+				t.Fatalf("Inject %s %s with an empty value: %v", cred.Injection.Type, cred.Injection.Name, err)
+			}
+		}
+		if vals := req.Header.Values("X-Api-Key"); len(vals) != 1 || vals[0] != "" {
+			t.Fatalf("X-Api-Key = %q, want one empty value", vals)
+		}
+		if got := req.Header.Get("Authorization"); got != "Bearer " {
+			t.Fatalf("Authorization = %q, want %q", got, "Bearer ")
+		}
+		if got := req.Header.Get("Cookie"); got != "theme=dark; sid=" {
+			t.Fatalf("Cookie = %q, want %q", got, "theme=dark; sid=")
+		}
+		if q := req.URL.Query(); len(q["api_key"]) != 1 || q.Get("api_key") != "" || q.Get("keep") != "1" {
+			t.Fatalf("query = %q, want api_key empty and keep=1", req.URL.RawQuery)
+		}
+
+		// Basic still needs username:password after the template.
+		for _, tmpl := range []string{"", "svc:${SECRET}"} {
+			if err := Inject(req, empty(sandbox.CredentialInjectionBasic, "", tmpl)); err == nil {
+				t.Errorf("basic with template %q and an empty value injected, want refused", tmpl)
+			}
+		}
+	})
+
 	t.Run("defense in depth rejects forbidden headers and never leaks secret in error", func(t *testing.T) {
 		secret := "ultra-secret-value-xyz"
 		for _, forbidden := range []string{"Host", "Connection", "Proxy-Authorization", "Transfer-Encoding", "Content-Length", "X-Forwarded-For", "Forwarded"} {

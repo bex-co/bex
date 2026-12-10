@@ -162,11 +162,11 @@ func isPrivateOrNonPublicCredentialHost(host string) bool {
 }
 
 // ValidateCredentialValue enforces Render's 5 KiB UTF-8 byte bound without
-// ever echoing the secret value in error messages.
+// ever echoing the secret value in error messages. An empty value is allowed,
+// as on Render (its OpenAPI `value` sets no minLength and its dashboard says
+// "An empty value is allowed."); a basic rule still needs username:password
+// after the template, which ValidateCredentialInjection checks (w6/253).
 func ValidateCredentialValue(value string) error {
-	if value == "" {
-		return credBadRequest("value", "secret value must not be empty")
-	}
 	if !utf8.ValidString(value) {
 		return credBadRequest("value", "secret value must be valid UTF-8")
 	}

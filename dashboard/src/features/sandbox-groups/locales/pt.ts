@@ -427,7 +427,8 @@ const ptSandboxGroups: Record<string, TranslationEntry> = {
     description: "Label of the write-only secret value",
   },
   "sandboxGroups.credSecretHelp": {
-    message: "Os valores são somente de gravação e não podem ser recuperados.",
+    message:
+      "Os valores são somente de gravação e não podem ser recuperados. Um valor vazio é permitido.",
     description: "Help under the secret value",
   },
   "sandboxGroups.credSecretInvalid": {

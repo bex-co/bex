@@ -436,7 +436,8 @@ const ruSandboxGroups: Record<string, TranslationEntry> = {
     description: "Label of the write-only secret value",
   },
   "sandboxGroups.credSecretHelp": {
-    message: "Значения доступны только для записи и не могут быть получены.",
+    message:
+      "Значения доступны только для записи и не могут быть получены. Пустое значение допускается.",
     description: "Help under the secret value",
   },
   "sandboxGroups.credSecretInvalid": {

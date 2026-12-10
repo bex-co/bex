@@ -430,7 +430,8 @@ const deSandboxGroups: Record<string, TranslationEntry> = {
     description: "Label of the write-only secret value",
   },
   "sandboxGroups.credSecretHelp": {
-    message: "Werte können nur geschrieben und nicht abgerufen werden.",
+    message:
+      "Werte können nur geschrieben und nicht abgerufen werden. Ein leerer Wert ist zulässig.",
     description: "Help under the secret value",
   },
   "sandboxGroups.credSecretInvalid": {

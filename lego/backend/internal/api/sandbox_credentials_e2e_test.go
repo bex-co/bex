@@ -653,6 +653,43 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 		t.Fatalf("OpenBao still holds secrets after group delete: keys=%v err=%v", keysLeft, err)
 	}
 
+	// 9b. An empty secret value creates and replaces a credential, as on
+	// Render (its `value` has no minLength), and OpenBao keeps it as an empty
+	// string the broker can read; a basic rule still needs username:password
+	// after the template (w6/253).
+	emptyPath := basePath + "/empty-key"
+	assertEmptyInBao := func(t *testing.T, step string) {
+		t.Helper()
+		row, err := st.GetSandboxGroupCredential(ctx, ws.ID, group.ID, "empty-key")
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if gotSec, ok, err := vault.Get(ctx, ws.ID, group.ID, "empty-key", row.CurrentSecretRef); err != nil || !ok || gotSec != "" {
+			t.Fatalf("%s: OpenBao = (%q, %v, %v), want an empty value that is present", step, gotSec, ok, err)
+		}
+	}
+	rec = call(session(admin), http.MethodPost, basePath,
+		`{"id":"empty-key","domain":"api.example.com","value":"","injection":{"type":"header","name":"X-Api-Key"}}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create with an empty value = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	assertConform(t, "create-sandbox-group-credential", rec.Code, rec.Body.Bytes())
+	assertEmptyInBao(t, "create")
+	for _, body := range []string{`{"value":"sk-empty-then"}`, `{"value":""}`} {
+		rec = call(session(admin), http.MethodPatch, emptyPath, body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PATCH %s = %d %s, want 200", body, rec.Code, rec.Body.String())
+		}
+		assertConform(t, "update-sandbox-group-credential", rec.Code, rec.Body.Bytes())
+	}
+	assertEmptyInBao(t, "replace")
+	rec = call(session(admin), http.MethodPost, basePath,
+		`{"id":"empty-basic","domain":"api.example.com","value":"","injection":{"type":"basic","template":"svc:${SECRET}"}}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("basic with an empty value = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	assertConform(t, "create-sandbox-group-credential", rec.Code, rec.Body.Bytes())
+
 	// 10. Workspace teardown purges remaining credential secrets from OpenBao.
 	rec = call(session(admin), http.MethodPost, basePath,
 		`{"id":"ws-del-key","domain":"api.github.com","value":"ghp-ws-del","injection":{"type":"header","name":"Authorization"}}`)
@@ -669,7 +706,7 @@ func TestSandboxGroupCredentialsE2E(t *testing.T) {
 
 	// 11. Audit events never contain any secret value.
 	auditBytes, _ := json.Marshal(auditSink.events)
-	for _, sec := range []string{secret1, gqlSecret1, gqlSecret2, mcpSecret, "sk-group-del", "ghp-ws-del", "sk-dev-attempt", "sk-demote-v1", "sk-demote-v2"} {
+	for _, sec := range []string{secret1, gqlSecret1, gqlSecret2, mcpSecret, "sk-group-del", "ghp-ws-del", "sk-empty-then", "sk-dev-attempt", "sk-demote-v1", "sk-demote-v2"} {
 		if strings.Contains(string(auditBytes), sec) {
 			t.Fatalf("audit log leaked secret %q", sec)
 		}

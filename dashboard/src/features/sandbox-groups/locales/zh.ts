@@ -403,7 +403,7 @@ const zhSandboxGroups: Record<string, TranslationEntry> = {
     description: "Label of the write-only secret value",
   },
   "sandboxGroups.credSecretHelp": {
-    message: "值为只写，无法检索。",
+    message: "值为只写，无法检索。允许使用空值。",
     description: "Help under the secret value",
   },
   "sandboxGroups.credSecretInvalid": {

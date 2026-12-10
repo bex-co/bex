@@ -417,7 +417,8 @@ const enSandboxGroups: Record<string, TranslationEntry> = {
     description: "Label of the write-only secret value",
   },
   "sandboxGroups.credSecretHelp": {
-    message: "Values are write-only and cannot be retrieved.",
+    message:
+      "Values are write-only and cannot be retrieved. An empty value is allowed.",
     description: "Help under the secret value",
   },
   "sandboxGroups.credSecretInvalid": {

@@ -20,7 +20,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Placeholder for the new sandbox group's name",
   },
   "sandboxGroups.projectAssignmentDescription": {
-    message: "作成後、このサンドボックスグループをプロジェクトと環境に追加します。",
+    message:
+      "作成後、このサンドボックスグループをプロジェクトと環境に追加します。",
     description:
       "Description for the Project/Environment selector on the New Sandbox Group page",
   },
@@ -417,7 +418,8 @@ const jaSandboxGroups: Record<string, TranslationEntry> = {
     description: "Label of the write-only secret value",
   },
   "sandboxGroups.credSecretHelp": {
-    message: "値は書き込み専用で、取得することはできません。",
+    message:
+      "値は書き込み専用で、取得することはできません。空の値も使用できます。",
     description: "Help under the secret value",
   },
   "sandboxGroups.credSecretInvalid": {

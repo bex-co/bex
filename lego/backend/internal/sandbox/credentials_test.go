@@ -74,8 +74,18 @@ func TestValidateCredentialRules(t *testing.T) {
 	if err := ValidateCredentialValue(over); err == nil || strings.Contains(err.Error(), secretMarker) {
 		t.Errorf("over-5KiB value err = %v, want 400 without echoing secret", err)
 	}
-	if err := ValidateCredentialValue(""); err == nil {
-		t.Error("empty value accepted, want 400")
+	// An empty value is allowed, as on Render (w6/253); a basic rule still
+	// needs username:password after the template.
+	if err := ValidateCredentialValue(""); err != nil {
+		t.Errorf("empty value refused: %v, want allowed as on Render", err)
+	}
+	if _, err := ValidateCredentialInjection(&GroupCredentialInjection{Type: CredentialInjectionHeader, Name: "X-Api-Key"}, ""); err != nil {
+		t.Errorf("header rule with an empty value refused: %v", err)
+	}
+	for _, tmpl := range []string{"", "svc:${SECRET}", "${SECRET}:pw"} {
+		if _, err := ValidateCredentialInjection(&GroupCredentialInjection{Type: CredentialInjectionBasic, Template: tmpl}, ""); err == nil {
+			t.Errorf("basic rule with template %q and an empty value accepted, want 400", tmpl)
+		}
 	}
 	if err := ValidateCredentialValue("bad\x00nul"); err == nil {
 		t.Error("NUL byte accepted, want 400")

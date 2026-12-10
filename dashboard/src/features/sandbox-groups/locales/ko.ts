@@ -410,7 +410,7 @@ const koSandboxGroups: Record<string, TranslationEntry> = {
     description: "Label of the write-only secret value",
   },
   "sandboxGroups.credSecretHelp": {
-    message: "값은 쓰기 전용이며 조회할 수 없습니다.",
+    message: "값은 쓰기 전용이며 조회할 수 없습니다. 빈 값도 허용됩니다.",
     description: "Help under the secret value",
   },
   "sandboxGroups.credSecretInvalid": {

@@ -30,11 +30,11 @@ const secretPlaceholder = "${SECRET}"
 
 // RenderTemplate renders a credential injection template by replacing 1-5
 // occurrences of `${SECRET}` with secretValue (or returning secretValue
-// verbatim when template is empty). Never includes secretValue in errors.
+// verbatim when template is empty). An empty secretValue renders like any
+// other, as Render "replaces each occurrence with the secret value": the
+// template `Bearer ${SECRET}` becomes `Bearer ` (w6/253). Never includes
+// secretValue in errors.
 func RenderTemplate(tmpl, secretValue string) (string, error) {
-	if secretValue == "" {
-		return "", errors.New("credential secret value is empty")
-	}
 	if tmpl == "" {
 		return secretValue, nil
 	}

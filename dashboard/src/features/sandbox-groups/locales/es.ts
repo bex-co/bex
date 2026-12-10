@@ -431,7 +431,8 @@ const esSandboxGroups: Record<string, TranslationEntry> = {
     description: "Label of the write-only secret value",
   },
   "sandboxGroups.credSecretHelp": {
-    message: "Los valores son de solo escritura y no se pueden recuperar.",
+    message:
+      "Los valores son de solo escritura y no se pueden recuperar. Se permite un valor vacío.",
     description: "Help under the secret value",
   },
   "sandboxGroups.credSecretInvalid": {

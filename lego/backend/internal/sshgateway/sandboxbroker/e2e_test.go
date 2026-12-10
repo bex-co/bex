@@ -275,6 +275,7 @@ func TestSandboxBrokerLoopbackE2E(t *testing.T) {
 	putSecret("c-basic", "ref-b", secretBasic)
 	putSecret("c-cookie", "ref-c", secretCookie)
 	putSecret("c-query", "ref-q", secretQuery)
+	putSecret("c-empty", "ref-e", "")
 	putSecret("c-ovl-a", "ref-oa", secretOverlapA)
 	putSecret("c-ovl-z", "ref-oz", secretOverlapZ)
 	putSecret("c-live", "ref-l1", secretHeader)
@@ -308,6 +309,14 @@ func TestSandboxBrokerLoopbackE2E(t *testing.T) {
 			Config: store.SandboxCredentialConfig{
 				Domain: "api.example.com", Enabled: true, Methods: []string{"GET"}, Paths: []string{"/v1/query"},
 				Injection: store.SandboxCredentialInjection{Type: "query", Name: "api_key"},
+			},
+		},
+		{
+			// An empty secret value is allowed, as on Render (w6/253).
+			ID: "c-empty", CurrentSecretRef: "ref-e", CurrentVersion: store.SandboxCredentialVersion{ID: 1, Fingerprint: "fp-e"},
+			Config: store.SandboxCredentialConfig{
+				Domain: "api.example.com", Enabled: true, Methods: []string{"GET"}, Paths: []string{"/v1/empty"},
+				Injection: store.SandboxCredentialInjection{Type: "header", Name: "X-Api-Key"},
 			},
 		},
 		{
@@ -511,6 +520,19 @@ func TestSandboxBrokerLoopbackE2E(t *testing.T) {
 	q, _ := url.ParseQuery(got.Query)
 	if q.Get("foo") != "1" || q.Get("bar") != "2" || q.Get("api_key") != secretQuery {
 		t.Fatalf("query injection got %q", got.Query)
+	}
+
+	// --- 4b. An empty secret value is injected as one, as Render replaces
+	// ${SECRET} with the value: the caller's header gives way to an empty one ---
+	req, _ = http.NewRequest(http.MethodGet, "https://api.example.com/v1/empty", nil)
+	req.Header.Set("X-Api-Key", "spoofed")
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatalf("empty-value request: %v", err)
+	}
+	got = decodeEcho(t, resp)
+	if v, ok := got.Header["X-Api-Key"]; !ok || v != "" {
+		t.Fatalf("empty-value injection got X-Api-Key=%q (present=%v), want an empty header", v, ok)
 	}
 
 	// --- 5. Non-matching method & non-matching path send ZERO injected secret ---

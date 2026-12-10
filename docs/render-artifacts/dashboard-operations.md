@@ -579,7 +579,7 @@ The credential operations are enabled by Render’s `sandbox_brokered_credential
 
 | Operation | Kind | Disposition | Pointer |
 | --- | --- | --- | --- |
-| `createSandboxCredential` | mutation | flagged | `sandbox_brokered_credentials`: Add rule calls bex’s `createSandboxGroupCredential`. Empty secret values are tracked in [w6/253](../../.pm/w6/253.md). |
+| `createSandboxCredential` | mutation | flagged | `sandbox_brokered_credentials`: Add rule calls bex’s `createSandboxGroupCredential`. An empty secret value is allowed, as on Render ([w6/253](../../.pm/w6/done/253.md)). |
 | `createSandboxGroup` | mutation | matched | ADR018 § Render operation omissions: Render sandbox groups and snapshots (✅); [ADR104](../ADR104-sandbox-render-parity.md) |
 | `CreateSandboxShellSession` | mutation | flagged | `sandbox_shell`: the Shell tab in a sandbox's details drawer, behind a frontend flag and undocumented; when the gate goes, file the build from `w1/m658`'s findings (README § The shell (not built)) |
 | `deleteSandboxCredential` | mutation | flagged | `sandbox_brokered_credentials`: Delete credential calls bex's `deleteSandboxGroupCredential` after confirming the credential ID. |

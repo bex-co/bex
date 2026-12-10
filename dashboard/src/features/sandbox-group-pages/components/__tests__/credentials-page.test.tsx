@@ -510,6 +510,32 @@ describe("SandboxGroupCredentialsPage: New Traffic Rule (t004)", () => {
     ).toBeInTheDocument();
   });
 
+  it("creates a rule with an empty secret value, as Render allows (w6/253)", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Custom" }));
+    expect(dialog).toHaveTextContent(
+      "Values are write-only and cannot be retrieved. An empty value is allowed.",
+    );
+    await user.type(within(dialog).getByLabelText("Credential ID"), "no-key");
+    expect(within(dialog).getByLabelText("Secret value")).toHaveValue("");
+    await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+    await user.type(
+      within(dialog).getByLabelText("Host Name"),
+      "api.example.com",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+    await user.click(within(dialog).getByRole("button", { name: "Continue" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: "Create Rule" }),
+    );
+    expect(writes.createCredential).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "no-key", value: "" }),
+    );
+  });
+
   it("sends Basic auth without a name, and shows the server's refusal in the dialog", async () => {
     const user = userEvent.setup();
     writes.createCredential = vi
@@ -647,6 +673,21 @@ describe("SandboxGroupCredentialsPage: Edit credential (t004)", () => {
         domain: "api2.anthropic.com",
         value: "sk-new",
       }),
+    );
+  });
+
+  it("lets an Admin replace the secret with an empty value", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const dialog = await openEdit(user);
+    await user.click(
+      within(dialog).getByRole("checkbox", { name: "Replace secret value" }),
+    );
+    expect(within(dialog).getByLabelText("Secret value")).toHaveValue("");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(writes.updateCredential).toHaveBeenCalledWith(
+      "anthropic",
+      expect.objectContaining({ value: "" }),
     );
   });
 
