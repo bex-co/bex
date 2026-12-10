@@ -50,6 +50,7 @@ type Environment struct {
 	TenantID                string                  `json:"tenantId"`
 	Name                    string                  `json:"name"`
 	CreatedAt               time.Time               `json:"createdAt"`
+	UpdatedAt               time.Time               `json:"-"`
 	ProtectedStatus         string                  `json:"protectedStatus"`
 	NetworkIsolationEnabled bool                    `json:"networkIsolationEnabled"`
 	IPAllowList             []core.IPAllowListEntry `json:"ipAllowList"`
@@ -62,7 +63,7 @@ func (e Environment) ACLBearing() bool {
 	return core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, e.IPAllowList)
 }
 
-const environmentColumns = `id, project_id, tenant_id, name, created_at, protected_status, network_isolation_enabled, ip_allow_list`
+const environmentColumns = `id, project_id, tenant_id, name, created_at, updated_at, protected_status, network_isolation_enabled, ip_allow_list`
 
 // queryEnvironments reads the Environments where, a condition on $1, holds, in
 // the one order every environment read shares: creation, then id.
@@ -77,7 +78,7 @@ func queryEnvironments(ctx context.Context, q groupingQuerier, where string, arg
 func scanEnvironment(row pgx.Row) (Environment, error) {
 	var e Environment
 	var allowList []byte
-	err := row.Scan(&e.ID, &e.ProjectID, &e.TenantID, &e.Name, &e.CreatedAt,
+	err := row.Scan(&e.ID, &e.ProjectID, &e.TenantID, &e.Name, &e.CreatedAt, &e.UpdatedAt,
 		&e.ProtectedStatus, &e.NetworkIsolationEnabled, &allowList)
 	if err != nil {
 		return Environment{}, classify("environment", err)

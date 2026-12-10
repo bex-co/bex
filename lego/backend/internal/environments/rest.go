@@ -28,16 +28,11 @@ import (
 
 func filterEnvironmentList(environments []EnvironmentView, u *url.URL) ([]EnvironmentView, error) {
 	q := u.Query()
-	for _, key := range []string{"updatedBefore", "updatedAfter"} {
-		if q.Has(key) {
-			return nil, fmt.Errorf("%w: %s is unsupported because environments do not expose updatedAt", core.ErrBadRequest, key)
-		}
-	}
-	createdBefore, err := core.QueryTime(q, "createdBefore")
+	created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
 	if err != nil {
 		return nil, err
 	}
-	createdAfter, err := core.QueryTime(q, "createdAfter")
+	updated, err := core.QueryTimeWindow(q, "updatedBefore", "updatedAfter")
 	if err != nil {
 		return nil, err
 	}
@@ -51,8 +46,7 @@ func filterEnvironmentList(environments []EnvironmentView, u *url.URL) ([]Enviro
 		return (len(names) == 0 || slices.Contains(names, e.Name)) &&
 			(len(owners) == 0 || slices.Contains(owners, e.OwnerID)) &&
 			(len(environmentIDs) == 0 || slices.Contains(environmentIDs, e.ID)) &&
-			(createdBefore.IsZero() || e.CreatedAt.Before(createdBefore)) &&
-			(createdAfter.IsZero() || e.CreatedAt.After(createdAfter))
+			created.ContainsTime(e.CreatedAt) && updated.ContainsTime(e.UpdatedAt)
 	}), nil
 }
 

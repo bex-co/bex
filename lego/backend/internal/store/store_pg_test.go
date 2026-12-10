@@ -1037,11 +1037,15 @@ func assertProjectsAndEnvironments(ctx context.Context, t *testing.T, s *PGStore
 		t.Fatalf("ListEnvironmentServices(production) = %+v (err %v), want public id [%s]", ids, err, app.ID)
 	}
 
+	if env.CreatedAt.IsZero() || !env.UpdatedAt.Equal(env.CreatedAt) {
+		t.Fatalf("new environment timestamps: created = %v, updated = %v", env.CreatedAt, env.UpdatedAt)
+	}
 	if err := s.RenameEnvironment(ctx, env.ID, "staging-v2"); err != nil {
 		t.Fatalf("rename environment: %v", err)
 	}
-	if got, err := s.GetEnvironment(ctx, env.ID); err != nil || got.Name != "staging-v2" {
-		t.Fatalf("get after rename = %+v (err %v)", got, err)
+	renamed, err := s.GetEnvironment(ctx, env.ID)
+	if err != nil || renamed.Name != "staging-v2" || !renamed.UpdatedAt.After(env.UpdatedAt) || !renamed.CreatedAt.Equal(env.CreatedAt) {
+		t.Fatalf("get after rename = %+v (err %v), before = %+v", renamed, err, env)
 	}
 
 	// The ACL triple round-trips with per-entry descriptions (w4/m24,
@@ -1051,7 +1055,7 @@ func assertProjectsAndEnvironments(ctx context.Context, t *testing.T, s *PGStore
 		t.Fatalf("SetEnvironmentACL: %v", err)
 	}
 	if got, err := s.GetEnvironment(ctx, env.ID); err != nil ||
-		got.ProtectedStatus != "protected" || !got.NetworkIsolationEnabled ||
+		got.ProtectedStatus != "protected" || !got.NetworkIsolationEnabled || !got.UpdatedAt.After(renamed.UpdatedAt) ||
 		len(got.IPAllowList) != 2 || got.IPAllowList[0] != acl[0] || got.IPAllowList[1] != acl[1] {
 		t.Fatalf("ACL round-trip = %+v (err %v), want %+v", got.IPAllowList, err, acl)
 	}

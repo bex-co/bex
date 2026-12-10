@@ -253,15 +253,15 @@ func TestCreateWithACLInvalidCIDRLeavesNoOrphanAcrossMachineSurfaces(t *testing.
 	})
 }
 
-func TestREST_ListEnvironmentDocumentedFiltersHonoredOrRejected(t *testing.T) {
+func TestREST_ListEnvironmentDocumentedFilters(t *testing.T) {
 	st := newFakeStore()
 	st.addProject(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "alpha-project"})
 	st.addProject(store.Project{ID: "prj-2", TenantID: "tea-b", Name: "bravo-project"})
 	base := time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
 	for _, environment := range []store.Environment{
-		{ID: "env-alpha", ProjectID: "prj-1", TenantID: "tea-a", Name: "alpha", CreatedAt: base.Add(-2 * time.Hour), ProtectedStatus: ProtectedStatusUnprotected},
-		{ID: "env-bravo", ProjectID: "prj-1", TenantID: "tea-a", Name: "bravo", CreatedAt: base.Add(-time.Hour), ProtectedStatus: ProtectedStatusUnprotected},
-		{ID: "env-charlie", ProjectID: "prj-2", TenantID: "tea-b", Name: "charlie", CreatedAt: base, ProtectedStatus: ProtectedStatusUnprotected},
+		{ID: "env-alpha", ProjectID: "prj-1", TenantID: "tea-a", Name: "alpha", CreatedAt: base.Add(-2 * time.Hour), UpdatedAt: base.Add(2 * time.Hour), ProtectedStatus: ProtectedStatusUnprotected},
+		{ID: "env-bravo", ProjectID: "prj-1", TenantID: "tea-a", Name: "bravo", CreatedAt: base.Add(-time.Hour), UpdatedAt: base, ProtectedStatus: ProtectedStatusUnprotected},
+		{ID: "env-charlie", ProjectID: "prj-2", TenantID: "tea-b", Name: "charlie", CreatedAt: base, UpdatedAt: base, ProtectedStatus: ProtectedStatusUnprotected},
 	} {
 		st.envs[environment.ID] = environment
 	}
@@ -286,8 +286,11 @@ func TestREST_ListEnvironmentDocumentedFiltersHonoredOrRejected(t *testing.T) {
 		{name: "ownerId", query: "projectId=prj-1,prj-2&ownerId=tea-b", wantNames: []string{"charlie"}},
 		{name: "createdBefore", query: "projectId=prj-1,prj-2&createdBefore=2026-07-15T11:30:00Z", wantNames: []string{"alpha", "bravo"}},
 		{name: "createdAfter", query: "projectId=prj-1,prj-2&createdAfter=2026-07-15T10:30:00Z", wantNames: []string{"bravo", "charlie"}},
-		{name: "updatedBefore", query: "projectId=prj-1&updatedBefore=2026-07-15T12:00:00Z", wantCode: http.StatusBadRequest, wantError: "updatedBefore"},
-		{name: "updatedAfter", query: "projectId=prj-1&updatedAfter=2026-07-15T12:00:00Z", wantCode: http.StatusBadRequest, wantError: "updatedAfter"},
+		{name: "updatedBefore", query: "projectId=prj-1&updatedBefore=2026-07-15T14:00:00Z", wantNames: []string{"bravo"}},
+		{name: "updatedAfter", query: "projectId=prj-1&updatedAfter=2026-07-15T12:00:00Z", wantNames: []string{"alpha"}},
+		{name: "combined windows", query: "projectId=prj-1&updatedAfter=2026-07-15T12:00:00Z&createdBefore=2026-07-15T11:00:00Z", wantNames: []string{"alpha"}},
+		{name: "exclusive window empty", query: "projectId=prj-1&updatedAfter=2026-07-15T12:00:00Z&updatedBefore=2026-07-15T14:00:00Z"},
+		{name: "invalid updated timestamp", query: "projectId=prj-1&updatedAfter=yesterday", wantCode: http.StatusBadRequest, wantError: "updatedAfter"},
 		{name: "invalid created timestamp", query: "projectId=prj-1&createdBefore=yesterday", wantCode: http.StatusBadRequest, wantError: "createdBefore"},
 	}
 	for _, tt := range tests {

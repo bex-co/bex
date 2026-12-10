@@ -283,6 +283,7 @@ type EnvironmentView struct {
 	Name                    string    `json:"name"`
 	OwnerID                 string    `json:"ownerId"`
 	CreatedAt               time.Time `json:"createdAt"`
+	UpdatedAt               time.Time `json:"-"`
 	ServiceIDs              []string  `json:"serviceIds"`
 	DatabaseIDs             []string  `json:"databaseIds"`
 	KeyValueIDs             []string  `json:"keyValueIds"`
@@ -2596,6 +2597,7 @@ func toView(e store.Environment, serviceIDs, databaseIDs, keyValueIDs, envGroupI
 		Name:                    e.Name,
 		OwnerID:                 e.TenantID,
 		CreatedAt:               e.CreatedAt,
+		UpdatedAt:               e.UpdatedAt,
 		ServiceIDs:              serviceIDs,
 		DatabaseIDs:             databaseIDs,
 		KeyValueIDs:             keyValueIDs,
