@@ -616,7 +616,8 @@ func TestRegionalAdmissionAndEgressMetering(t *testing.T) {
 	f := newRegionalFixture(t)
 
 	t.Run("egress metering counts regional backend->client bytes", func(t *testing.T) {
-		before := counterValue(t, f.registry, "bex_kv_proxy_egress_bytes_total", "resource_id", "red-one")
+		const egressBytes = "bex_kv_proxy_egress_bytes_total"
+		before := counterValue(t, f.registry, egressBytes, "resource_id", "red-one")
 		c := f.dialTLS(admittedSrc, "oregon-keyvalue.kv.bex.co", false)
 		r := bufio.NewReader(c)
 		writeOrFatal(t, c, respCmd("AUTH", "red-one", testRegionalSecretPass))
@@ -628,9 +629,17 @@ func TestRegionalAdmissionAndEgressMetering(t *testing.T) {
 		_ = readReplyLine(t, r)
 		_ = readReplyLine(t, r)
 		_ = c.Close()
-		after := counterValue(t, f.registry, "bex_kv_proxy_egress_bytes_total", "resource_id", "red-one")
-		if after-before < 1024 {
-			t.Fatalf("egress delta = %v, want >= 1024", after-before)
+		// A client can read the TLS bytes before the proxy records its write.
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			delta := counterValue(t, f.registry, egressBytes, "resource_id", "red-one") - before
+			if delta >= float64(len(payload)) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("egress delta = %v, want >= %d", delta, len(payload))
+			}
+			time.Sleep(5 * time.Millisecond)
 		}
 	})
 
