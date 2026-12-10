@@ -2060,6 +2060,9 @@ func wireAgentSessions(deps *api.Deps, cfg *Config) {
 	// CUSTOM_DOMAIN_LIMIT.
 	deps.MaxCustomDomainsPerService = cfg.MaxCustomDomainsPerService
 	deps.MaxCustomDomainsPerWorkspace = cfg.MaxCustomDomainsPerWorkspace
+	// w33/m919: while the custom-domain meter is live, an add past the plan's
+	// included domains asks for a payment method.
+	deps.CustomDomainMeter = cfg.StripeCustomDomainMeter
 }
 
 // managedOIDCMinter is the Managed OIDC token worker

@@ -52,6 +52,7 @@ import { Separator } from "@/common/components/ui/separator";
 import { CopyButton } from "@/common/components/copy-button";
 import { CopyTooltipButton } from "@/common/components/copy-tooltip-button";
 import { PanelCenteredState } from "@/common/components/panel-states";
+import { PlanBillingLink } from "@/common/components/plan-billing-link";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { SLOT } from "@/common/lib/translation-slot";
 import { PermissionMenuItem } from "@/features/capabilities/components/permission-menu-item";
@@ -816,7 +817,15 @@ function AddDomainButton({
                   {"holder" in addError ? (
                     <DomainHeldBy holder={addError.holder} />
                   ) : (
-                    addError.message
+                    <>
+                      {addError.message}
+                      {addError.billing && (
+                        <>
+                          {" "}
+                          <PlanBillingLink />
+                        </>
+                      )}
+                    </>
                   )}
                 </p>
               ) : null}

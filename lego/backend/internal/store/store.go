@@ -2041,6 +2041,18 @@ func (s *PGStore) RecordDomainVerificationAttempt(ctx context.Context, appID, id
 	return err
 }
 
+// DeferDomainVerification moves a pending claim the sweep held without
+// checking (its workspace under billing enforcement, w33/m919) to the back of
+// the due list. It counts no attempt and keeps the reason, so the hold never
+// ages the claim's backoff, while a workspace's held claims cannot fill every
+// batch ListPendingDomainClaims hands the sweep.
+func (s *PGStore) DeferDomainVerification(ctx context.Context, appID, id string, at time.Time) error {
+	_, err := s.Pool.Exec(ctx,
+		`UPDATE domains SET last_verification_at = $3
+		 WHERE app_id = $1 AND id = $2 AND claim_state = 'pending'`, appID, id, at)
+	return err
+}
+
 // PromoteDomainClaim atomically promotes the same pending row the caller
 // checked; promoted reports whether THIS call flipped it (false when another
 // replica won the race — the row comes back already verified, and the caller

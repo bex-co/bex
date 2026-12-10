@@ -271,6 +271,27 @@ describe("CustomDomainsSection", () => {
     ).toHaveAttribute("href", "/services/srv-holder");
   });
 
+  // w33/m919: a billing refusal says why and links the Billing page, where
+  // enforcement is settled or a payment method added.
+  it("links the Billing page after a billing refusal", async () => {
+    mockAddError = {
+      message: "Workspace billing enforcement is active",
+      billing: true,
+    };
+    mockUseCustomDomains.mockReturnValue(domainsResult([]));
+    const user = userEvent.setup();
+    render(<CustomDomainsSection serviceId="web" />);
+
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const alert = within(await screen.findByRole("dialog")).getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Workspace billing enforcement is active Open Billing",
+    );
+    expect(
+      within(alert).getByRole("link", { name: "Open Billing" }),
+    ).toHaveAttribute("href", "/billing");
+  });
+
   // A holder in another workspace is never named: today's line, no link.
   it("keeps the unlinked line when bex-api names no holder", async () => {
     mockAddError = {

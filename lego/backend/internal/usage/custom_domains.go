@@ -29,7 +29,9 @@ import (
 // custom_domains.go is the custom domain meter (w7/m429, docs/ADR030 §16): a
 // workspace's plan includes some custom domains (core.IncludedCustomDomains)
 // and each verified domain above them is metered by the second, as Render
-// charges for them. A domain is never refused for the count.
+// charges for them. A domain is never refused for the count; while the meter
+// is live, an add past it asks for a payment method first
+// (apps.requireCustomDomainPayment, w33/m919).
 
 // CustomDomains is a workspace's verified custom domains now against the
 // count its plan includes (w7/m429): the Billing page's "N of M included".

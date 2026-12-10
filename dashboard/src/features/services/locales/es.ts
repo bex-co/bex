@@ -2342,6 +2342,12 @@ const esServices: Record<string, TranslationEntry> = {
     description:
       "Toast when a custom-domain add names the service's own platform subdomain (400 CUSTOM_DOMAIN_OWN_PLATFORM_HOST, w4/558)",
   },
+  "services.domainAddPaymentRequired": {
+    message:
+      "{name} superaría los dominios personalizados que incluye tu plan. Añade un método de pago para añadirlo.",
+    description:
+      "Inline error in the Add Custom Domain dialog when the add would be charged past the plan's included custom domains and the workspace has no payment method (402 payment_info_required, w33/m919); followed by an Open Billing link",
+  },
   "services.domainDeletePairSuccess": {
     message: "Se quitaron {name} y {sibling}",
     description:

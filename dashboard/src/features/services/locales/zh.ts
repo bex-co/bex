@@ -2257,6 +2257,12 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Toast when a custom-domain add names the service's own platform subdomain (400 CUSTOM_DOMAIN_OWN_PLATFORM_HOST, w4/558)",
   },
+  "services.domainAddPaymentRequired": {
+    message:
+      "添加 {name} 将超出你的套餐包含的自定义域名数量。请先添加付款方式。",
+    description:
+      "Inline error in the Add Custom Domain dialog when the add would be charged past the plan's included custom domains and the workspace has no payment method (402 payment_info_required, w33/m919); followed by an Open Billing link",
+  },
   "services.domainDeletePairSuccess": {
     message: "已移除 {name} 和 {sibling}",
     description:

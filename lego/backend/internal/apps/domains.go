@@ -69,9 +69,11 @@ type domainClaimStore interface {
 }
 
 // pendingDomainClaimStore is the verification sweep's cross-App read: every
-// still-unverified claim, oldest-checked first, bounded per tick.
+// still-unverified claim, oldest-checked first, bounded per tick; and the
+// deferral of a claim the sweep held without checking.
 type pendingDomainClaimStore interface {
 	ListPendingDomainClaims(ctx context.Context, limit int) ([]store.Domain, error)
+	DeferDomainVerification(ctx context.Context, appID, id string, at time.Time) error
 }
 
 // domainVerificationStore is what the sweep needs in one assertion: the due
@@ -80,6 +82,13 @@ type domainVerificationStore interface {
 	domainClaimStore
 	pendingDomainClaimStore
 }
+
+// The sweep and the payment gate turn off silently if the production store
+// stops implementing them.
+var (
+	_ domainVerificationStore  = (*store.PGStore)(nil)
+	_ customDomainUsageCounter = (*store.PGStore)(nil)
+)
 
 // domainResolver is the two lookups the traffic predicate needs, seamed so a
 // test can script DNS without a network.
@@ -1403,6 +1412,11 @@ func (s *Service) VerifyDomain(ctx context.Context, appName, hostname string) (D
 	if err != nil {
 		return DomainView{}, err
 	}
+	// A verified domain is served and metered, so making one live is a
+	// billable mutation like any other (ADR040, w33/m919).
+	if err := s.RequireBillingMutation(ctx, app.Labels[core.LabelTenant]); err != nil {
+		return DomainView{}, err
+	}
 	if hostname, err = s.domainHost(ctx, app, hostname); err != nil {
 		return DomainView{}, err
 	}
@@ -1788,6 +1802,52 @@ func (s *Service) checkCustomDomainQuota(ctx context.Context, app *appv1alpha1.A
 		return errCustomDomainLimit("this workspace", count, s.MaxCustomDomainsPerWorkspace)
 	}
 	return nil
+}
+
+// customDomainUsageCounter is the store seam behind the payment gate below:
+// the workspace's custom domains the meter counts (verified, a pair once).
+type customDomainUsageCounter interface {
+	CountedCustomDomains(ctx context.Context, before time.Time, workspaceID string) ([]store.CustomDomainUsage, error)
+}
+
+// requireCustomDomainPayment asks for a payment method before an add that
+// would be charged: while the custom-domain meter is live
+// (CustomDomainMeter), a domain past the plan's included count is billed
+// (docs/ADR030 §16), and Render's create-custom-domain answers 402 to a
+// workspace without payment information (w33/m919). The new domain counts as
+// if verified, since a pending claim is not counted until it verifies. The
+// www/apex partner bex adds itself (redirectForName set) never asks: a pair
+// counts once. With the meter held, or within the allowance, there is no
+// charge to ask about.
+func (s *Service) requireCustomDomainPayment(ctx context.Context, app *appv1alpha1.App, redirectForName string) error {
+	if !s.CustomDomainMeter || redirectForName != "" {
+		return nil
+	}
+	workspace := app.Labels[core.LabelTenant]
+	counter, ok := s.Store.(customDomainUsageCounter)
+	if !ok {
+		return nil
+	}
+	plan, ok, err := s.WorkspacePlanOf(ctx, workspace)
+	if err != nil || !ok {
+		return err
+	}
+	included, unlimited := core.IncludedCustomDomains(plan)
+	if unlimited {
+		return nil
+	}
+	usage, err := counter.CountedCustomDomains(ctx, s.Now(), workspace)
+	if err != nil {
+		return fmt.Errorf("count custom domains: %w", err)
+	}
+	counted := 0
+	for _, ws := range usage {
+		counted += len(ws.VerifiedAt)
+	}
+	if counted < included {
+		return nil
+	}
+	return s.RequirePaymentMethod(ctx, workspace)
 }
 
 // checkWorkspaceDomainQuotaForApp applies the per-workspace custom-domain cap to
@@ -2248,6 +2308,12 @@ func (s *Service) addOne(ctx context.Context, appName, hostname, redirectForName
 	if err != nil {
 		return DomainView{}, false, err
 	}
+	// A custom domain is a metered create, refused under billing enforcement
+	// like every other (ADR040, w33/m919). Delete stays open: it removes a
+	// charge.
+	if err := s.RequireBillingMutation(ctx, app.Labels[core.LabelTenant]); err != nil {
+		return DomainView{}, false, err
+	}
 	// `added` is already this function's "did this call write a new host" —
 	// false for every refusal AND for the idempotent already-present path, which
 	// is the no-op case an error-vs-success flag alone would have missed. Riding
@@ -2298,6 +2364,9 @@ func (s *Service) addOne(ctx context.Context, appName, hostname, redirectForName
 				return DomainView{}, false, err
 			}
 		}
+		if err := s.requireCustomDomainPayment(ctx, app, redirectForName); err != nil {
+			return DomainView{}, false, err
+		}
 		claim, created, err := claims.AddDomainClaim(ctx, appID, hostname, redirectForName, wwwSibling(hostname))
 		if errors.Is(err, store.ErrConflict) {
 			return DomainView{}, false, s.domainInUse(ctx, app, hostname)
@@ -2329,6 +2398,9 @@ func (s *Service) addOne(ctx context.Context, appName, hostname, redirectForName
 		if err := s.refuseNewHostClaim(ctx, app, hostname, own, claimedHostCount(app), true); err != nil {
 			return DomainView{}, false, err
 		}
+	}
+	if err := s.requireCustomDomainPayment(ctx, app, redirectForName); err != nil {
+		return DomainView{}, false, err
 	}
 	if s.Store != nil {
 		if id := managedAppID(app); id != "" {

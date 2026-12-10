@@ -2302,6 +2302,12 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Toast when a custom-domain add names the service's own platform subdomain (400 CUSTOM_DOMAIN_OWN_PLATFORM_HOST, w4/558)",
   },
+  "services.domainAddPaymentRequired": {
+    message:
+      "{name} 도메인을 추가하면 플랜에 포함된 사용자 지정 도메인 수를 초과합니다. 추가하려면 결제 수단을 등록하세요.",
+    description:
+      "Inline error in the Add Custom Domain dialog when the add would be charged past the plan's included custom domains and the workspace has no payment method (402 payment_info_required, w33/m919); followed by an Open Billing link",
+  },
   "services.domainDeletePairSuccess": {
     message: "{name} 및 {sibling} 제거됨",
     description:

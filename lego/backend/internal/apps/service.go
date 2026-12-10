@@ -154,6 +154,10 @@ type Service struct {
 	// only the per-service cap.
 	MaxCustomDomainsPerService   int
 	MaxCustomDomainsPerWorkspace int
+	// CustomDomainMeter (BEX_STRIPE_CUSTOM_DOMAIN_METER=1) says custom domains
+	// past a plan's included count are charged. Only then does an add past
+	// the allowance ask for a payment method (requireCustomDomainPayment).
+	CustomDomainMeter bool
 	// SSHHost is the public SSH gateway hostname (BEX_SSH_HOST). When set,
 	// eligible paid, long-running services advertise Render-compatible
 	// serviceDetails.sshAddress values. Authorization and runtime readiness are

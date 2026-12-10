@@ -29,7 +29,9 @@ import (
 // w7/m429 (docs/ADR030 §16): Render charges $0.25 a month for each custom
 // domain beyond the plan's included count and refuses none for it, so a Hobby
 // workspace (2 included) adds and verifies three more. Only the abuse caps
-// (BEX_MAX_CUSTOM_DOMAINS_PER_SERVICE / _WORKSPACE) refuse a domain.
+// (BEX_MAX_CUSTOM_DOMAINS_PER_SERVICE / _WORKSPACE) refuse a domain; while the
+// meter is live a workspace without a payment method is asked for one first
+// (TestAddCustomDomainPastTheAllowanceAsksForAPaymentMethod, w33/m919).
 func TestAddDomainPastThePlansIncludedCountSucceeds(t *testing.T) {
 	ctx := context.Background()
 	claims := newMemoryDomainClaimStore()

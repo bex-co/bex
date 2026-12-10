@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { createElement, type ReactNode } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 
@@ -15,6 +16,12 @@ import {
   useCustomDomainMutations,
 } from "@/features/services/hooks/use-custom-domains";
 import { codedGraphQLError, uncodedGraphQLError } from "@/test/mocks/apollo";
+import { isPaymentRequiredError } from "@/common/lib/graphql-error";
+import {
+  PaymentRequiredContext,
+  type PaymentRequiredContextValue,
+} from "@/features/usage/context/payment-required-context";
+import { PaymentOnboardingCancelledError } from "@/features/usage/context/payment-required-error";
 
 describe("classifyAddError", () => {
   // bex-api's coded refusals (w5/m118): the dialog keys on the code, so the
@@ -176,6 +183,99 @@ describe("useCustomDomainMutations addError", () => {
   it("keeps today's line when no holder is named", async () => {
     expect(await refusedAdd()).toEqual({
       message: "shop.example.com is already in use by another service",
+    });
+  });
+});
+
+// w33/m919: the two billing refusals of an add.
+describe("classifyAddError billing refusals", () => {
+  it("keeps the server's enforcement reason and marks it for the Billing link", () => {
+    expect(
+      classifyAddError(
+        codedGraphQLError(
+          "BILLING_ENFORCED",
+          {},
+          "workspace billing enforcement is active",
+        ),
+      ),
+    ).toEqual({
+      detail: "Workspace billing enforcement is active",
+      billing: true,
+    });
+  });
+
+  it("words a payment refusal, whether the payment flow was left or never asked", () => {
+    for (const refusal of [
+      codedGraphQLError("payment_info_required"),
+      new PaymentOnboardingCancelledError(),
+    ]) {
+      expect(classifyAddError(refusal)).toEqual({
+        key: "services.domainAddPaymentRequired",
+        billing: true,
+      });
+    }
+  });
+});
+
+describe("useCustomDomainMutations payment flow", () => {
+  function withGate(gate: PaymentRequiredContextValue) {
+    return ({ children }: { children: ReactNode }) =>
+      createElement(PaymentRequiredContext.Provider, { value: gate }, children);
+  }
+
+  async function add(gate: PaymentRequiredContextValue) {
+    const { result } = renderHook(
+      () => useCustomDomainMutations("srv-web", vi.fn().mockResolvedValue([])),
+      { wrapper: withGate(gate) },
+    );
+    let added: unknown;
+    await act(async () => {
+      added = await result.current.addDomain("third.example.com");
+    });
+    return { added, addError: result.current.addError };
+  }
+
+  it("retries the add once the shared flow has a payment method", async () => {
+    addCustomDomain
+      .mockReset()
+      .mockRejectedValueOnce(codedGraphQLError("payment_info_required"))
+      .mockResolvedValueOnce({
+        data: { addCustomDomain: { name: "third.example.com" } },
+      });
+    // The provider's contract: a payment refusal opens the flow, which runs
+    // the same action again once a card is bound.
+    const gate: PaymentRequiredContextValue = {
+      run: async (action) => {
+        try {
+          return await action();
+        } catch (error) {
+          if (!isPaymentRequiredError(error)) throw error;
+        }
+        return action();
+      },
+    };
+    const { added, addError } = await add(gate);
+    expect(addCustomDomain).toHaveBeenCalledTimes(2);
+    expect(added).toMatchObject({ primary: { name: "third.example.com" } });
+    expect(addError).toBeNull();
+  });
+
+  it("says why, with the Billing link, when the payment flow is left", async () => {
+    addCustomDomain
+      .mockReset()
+      .mockRejectedValue(codedGraphQLError("payment_info_required"));
+    const gate: PaymentRequiredContextValue = {
+      run: async (action) => {
+        await action().catch(() => undefined);
+        throw new PaymentOnboardingCancelledError();
+      },
+    };
+    const { added, addError } = await add(gate);
+    expect(added).toBeNull();
+    expect(addError).toEqual({
+      message:
+        "third.example.com would go past the custom domains your plan includes. Add a payment method to add it.",
+      billing: true,
     });
   });
 });

@@ -203,6 +203,22 @@ func (m *memoryDomainClaimStore) CountWorkspaceDomainClaims(_ context.Context, w
 	return n, nil
 }
 
+// CountedCustomDomains mirrors PGStore's counting rule over the fake:
+// workspaceID's verified claims, less the www/apex partners bex added itself.
+func (m *memoryDomainClaimStore) CountedCustomDomains(_ context.Context, before time.Time, workspaceID string) ([]store.CustomDomainUsage, error) {
+	usage := store.CustomDomainUsage{WorkspaceID: workspaceID}
+	for _, claim := range m.claims {
+		if m.workspaces[claim.AppID] == workspaceID && claim.ClaimState == "verified" &&
+			claim.RedirectForName == "" && claim.VerifiedAt != nil && !claim.VerifiedAt.After(before) {
+			usage.VerifiedAt = append(usage.VerifiedAt, *claim.VerifiedAt)
+		}
+	}
+	if len(usage.VerifiedAt) == 0 {
+		return nil, nil
+	}
+	return []store.CustomDomainUsage{usage}, nil
+}
+
 func (m *memoryDomainClaimStore) DomainHostsClaimed(ctx context.Context, hosts []string) ([]string, error) {
 	return m.DomainHostsClaimedExcept(ctx, hosts, "")
 }
@@ -294,6 +310,18 @@ func (m *memoryDomainClaimStore) RecordDomainVerificationAttempt(_ context.Conte
 			claim.VerificationAttempts++
 			claim.LastVerificationAt = &at
 			claim.VerificationReason = reason
+			m.claims[host] = claim
+		}
+	}
+	return nil
+}
+
+// DeferDomainVerification mirrors PGStore's: the claim moves to the back of
+// the due list with no attempt counted and its reason kept.
+func (m *memoryDomainClaimStore) DeferDomainVerification(_ context.Context, appID, id string, at time.Time) error {
+	for host, claim := range m.claims {
+		if claim.AppID == appID && claim.ID == id && claim.ClaimState == "pending" {
+			claim.LastVerificationAt = &at
 			m.claims[host] = claim
 		}
 	}

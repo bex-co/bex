@@ -12,6 +12,7 @@ import {
   graphQLErrorExtensions,
   hasGraphQLErrorCode,
   isNotFoundError,
+  isPaymentRequiredError,
   mutationErrorMessage,
   refusalReason,
 } from "@/common/lib/graphql-error";
@@ -20,6 +21,8 @@ import {
   skipPollWhenHidden,
 } from "@/common/lib/polling";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { usePaymentRequiredGate } from "@/features/usage/context/payment-required-context";
+import { isPaymentOnboardingCancelled } from "@/features/usage/context/payment-required-error";
 import {
   pairedSibling,
   type CustomDomainView,
@@ -90,8 +93,11 @@ export interface DomainHolder {
 }
 
 /** Why the last add was refused: the service holding the domain, which the
- *  dialog links as Render's does, or a line to show as is. */
-export type AddDomainError = { holder: DomainHolder } | { message: string };
+ *  dialog links as Render's does, or a line to show as is — followed by a
+ *  link to the Billing page when billing refused it (w33/m919). */
+export type AddDomainError =
+  | { holder: DomainHolder }
+  | { message: string; billing?: boolean };
 
 // domainHolder reads the holder bex-api names under a refused add's
 // extensions.domainConflict {serviceId, serviceName, userFacingTypeSlug}
@@ -120,12 +126,16 @@ function domainHolder(conflict: unknown): DomainHolder | null {
 // w4/558). Every other refusal falls through to the server's own
 // reason (shared `refusalReason`), e.g. "wildcard hostnames are not allowed",
 // so a rejection the UI doesn't special-case is still explained instead of
-// collapsing to "Couldn't add {name}". `key` resolves through t(), `detail` is
-// the server's own text. Exported for unit testing the classification.
+// collapsing to "Couldn't add {name}". A workspace under billing enforcement
+// (409 BILLING_ENFORCED, w33/m919) keeps the server's reason and is marked
+// `billing`, so the dialog links the Billing page where it is settled. `key`
+// resolves through t(), `detail` is the server's own text. Exported for unit
+// testing the classification.
 export function classifyAddError(error: unknown): {
   holder?: DomainHolder;
   key?: string;
   detail?: string;
+  billing?: boolean;
 } {
   const conflict = graphQLErrorExtensions(error, "domain_name_conflict");
   if (conflict) {
@@ -136,8 +146,15 @@ export function classifyAddError(error: unknown): {
     return { key: "services.domainAddReserved" };
   if (hasGraphQLErrorCode(error, "CUSTOM_DOMAIN_OWN_PLATFORM_HOST"))
     return { key: "services.domainAddOwnPlatformHost" };
+  // The shared payment flow asked for a card and the user left it, or none
+  // was mounted to ask: say why the add needs one (w33/m919).
+  if (isPaymentOnboardingCancelled(error) || isPaymentRequiredError(error))
+    return { key: "services.domainAddPaymentRequired", billing: true };
   const detail = refusalReason(error);
-  return detail ? { detail } : {};
+  const reason = detail ? { detail } : {};
+  return hasGraphQLErrorCode(error, "BILLING_ENFORCED")
+    ? { ...reason, billing: true }
+    : reason;
 }
 
 export interface UseCustomDomainsResult {
@@ -217,6 +234,7 @@ export function useCustomDomainMutations(
   const [addCustomDomain] = useMutation(AddCustomDomainDocument);
   const [deleteCustomDomain] = useMutation(DeleteCustomDomainDocument);
   const [verifyCustomDomain] = useMutation(VerifyCustomDomainDocument);
+  const paymentGate = usePaymentRequiredGate();
   const [busy, setBusy] = useState(false);
   const [addError, setAddError] = useState<AddDomainError | null>(null);
   const clearAddError = useCallback(() => setAddError(null), []);
@@ -226,9 +244,12 @@ export function useCustomDomainMutations(
       setBusy(true);
       setAddError(null);
       try {
-        const res = await addCustomDomain({
-          variables: { id: serviceId, name },
-        });
+        // A domain past the plan's included ones, while it is charged, asks
+        // for a payment method first: the shared flow collects one and
+        // retries the add (w33/m919).
+        const res = await paymentGate.run(() =>
+          addCustomDomain({ variables: { id: serviceId, name } }),
+        );
         // refetch() resolves to the freshly-mapped list (UseCustomDomainsResult),
         // so the auto-paired sibling (if any) is looked up from data guaranteed to
         // include it — no race against the parent's next render.
@@ -251,7 +272,7 @@ export function useCustomDomainMutations(
       } catch (e) {
         // Show the reason inline in the still-open dialog (persistent) rather
         // than only a transient toast that vanishes before it's read.
-        const { holder, key, detail } = classifyAddError(e);
+        const { holder, key, detail, billing } = classifyAddError(e);
         setAddError(
           holder
             ? { holder }
@@ -259,6 +280,7 @@ export function useCustomDomainMutations(
                 message: key
                   ? t(key, { name })
                   : (detail ?? t("services.domainAddError", { name })),
+                ...(billing && { billing }),
               },
         );
         return null;
@@ -266,7 +288,7 @@ export function useCustomDomainMutations(
         setBusy(false);
       }
     },
-    [serviceId, addCustomDomain, refetch, t],
+    [serviceId, addCustomDomain, paymentGate, refetch, t],
   );
 
   const deleteDomain = useCallback(

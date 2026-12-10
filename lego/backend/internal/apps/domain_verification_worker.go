@@ -18,6 +18,7 @@ package apps
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
@@ -74,8 +75,10 @@ func (w *DomainVerificationWorker) tick(ctx context.Context) error {
 	// cannot both promote in one tick.
 	ctx = withHostClaimScope(ctx)
 	// Resolve each App CR once per tick: an auto-paired apex+www are two
-	// claims on one App, and the client is uncached.
+	// claims on one App, and the client is uncached. Each workspace's billing
+	// state is read once per tick too.
 	appsByID := map[string]*appv1alpha1.App{}
+	held := map[string]bool{}
 	for _, claim := range pending {
 		if ctx.Err() != nil {
 			return nil
@@ -88,9 +91,34 @@ func (w *DomainVerificationWorker) tick(ctx context.Context) error {
 		if app == nil {
 			continue
 		}
+		workspace := app.Labels[core.LabelTenant]
+		hold, seen := held[workspace]
+		if !seen {
+			hold = w.billingHolds(ctx, workspace)
+			held[workspace] = hold
+		}
+		if hold {
+			if err := claims0.DeferDomainVerification(ctx, claim.AppID, claim.ID, w.Svc.Now()); err != nil {
+				log.Printf("domain verification: defer %s on %s: %v", claim.Host, claim.AppID, err)
+			}
+			continue
+		}
 		w.checkOne(ctx, claims0, app, claim)
 	}
 	return nil
+}
+
+// billingHolds reports whether the sweep leaves workspace's pending claims
+// unchecked this tick (w33/m919): a verified domain is served and metered, so
+// while billing enforcement refuses the Verify verb the sweep promotes
+// nothing either, and the first tick after enforcement lifts checks them
+// again. A billing state it cannot read holds too, and is logged.
+func (w *DomainVerificationWorker) billingHolds(ctx context.Context, workspace string) bool {
+	err := w.Svc.RequireBillingMutation(ctx, workspace)
+	if err != nil && !errors.Is(err, core.ErrBillingEnforced) {
+		log.Printf("domain verification: billing state of %s: %v", workspace, err)
+	}
+	return err != nil
 }
 
 // resolveApp finds the App CR for a claim's app id. The sweep is a system
