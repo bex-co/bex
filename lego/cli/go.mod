@@ -1,6 +1,6 @@
 module github.com/bex-co/bex/lego/cli
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.48.0
@@ -13,7 +13,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/creack/pty v1.1.24
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
-	github.com/render-oss/cli v1.1.3-0.20261203231557-3b196c743abf
+	github.com/render-oss/cli v1.1.3-0.20261209200100-87602d9d18fc
 	github.com/sigstore/protobuf-specs v0.5.2
 	github.com/sigstore/sigstore-go v1.4.0
 	github.com/spf13/cobra v1.10.2

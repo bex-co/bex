@@ -1,14 +1,48 @@
 # Render CLI compatibility checklist
 
-The full command surface of the official [Render CLI](https://render.com/docs/cli) (`render-oss/cli` **v2.41.1** at the launcher pin), enumerated from `render --help` and **graded against a live bex** by driving the unmodified CLI through its REST API. Every command, subcommand, and flag is a dedicated checklist item.
+The full command surface of the official [Render CLI](https://render.com/docs/cli) (`render-oss/cli` **v2.43.0** at the launcher pin), enumerated from `render --help` and **graded against a live bex** by driving the unmodified CLI through its REST API. Every command, subcommand, and flag is a dedicated checklist item.
 
 Legend: `[x]` verified working · `[~]` works with a documented limitation · `[ ]` not working / not verifiable here · `[-]` deliberate bex non-goal.
 
+## Scoped v2.42.0 flags and aliases (w33/m894)
+
+On 2026-12-09 the v2.43.0 launcher (which contains the v2.42.0 command changes) used a human device login against production in `bex-canary`. Datastore writes used a disposable project and free instances, then both instances and the project were deleted. Sensitive connection values were kept out of the evidence.
+
+- [x] `ea blueprints list -o json` — accepted the active workspace and returned a valid empty page.
+- [x] `blueprints validate -w/--workspace` — both spellings accepted a valid env-group manifest and rejected an empty manifest with a validation error.
+- [x] `workspace set <name>` — accepted `bex-canary`; `workspace current -o json` confirmed it.
+- [x] `service` alias — `service list -o json` returned the workspace inventory.
+- [x] `pg ls` alias — returned the disposable Postgres in the selected environment.
+- [x] `kv create --persistence-mode` — created the Free store with `off`.
+- [x] `kv update --persistence-mode` — reapplying `off` to the Free store succeeded.
+- [x] `kv list --environment --project` — selected the disposable project and environment.
+- [x] `kv get --environment --project` — resolved the disposable store by name within that scope.
+- [x] `kv get --include-sensitive-connection-info` — the scoped get returned a connection-info object.
+- [x] `kv update --environment` — resolved the disposable store by name and accepted the update.
+- [x] `kv suspend --environment` — accepted the scoped fixture.
+- [x] `kv resume --environment` — accepted the scoped fixture.
+- [x] `kv delete --environment` — removed the scoped fixture and a subsequent get failed.
+- [x] `pg create --ip-allow-list` — returned the requested single documentation-range CIDR on the disposable Free instance.
+- [x] `pg list --environment --project` — selected the disposable project and environment.
+- [x] `pg get --environment --project` — resolved the disposable database by name.
+- [x] `pg get --include-sensitive-connection-info` — accepted the flag on the fixture; credential values were not captured in the checklist.
+- [x] `pg suspend --environment --project` — accepted the scoped fixture.
+- [x] `pg resume --environment --project` — accepted the scoped fixture.
+- [x] `pg delete --environment --project` — removed the scoped fixture and a subsequent get failed.
+- [~] `sandboxes create --region` — created a disposable sandbox in its group's Frankfurt region even with a different flag value. The upstream flag help documents compatibility-only behavior and group-based placement. The disposable sandbox was immediately deleted.
+- [x] `sandboxes list --name` — a unique absent name returned an empty list.
+- [x] `sandboxes snapshots list --status` — accepted `available` and rejected the invalid `ready` value.
+- [x] `sandboxes cp` alias — uploaded and downloaded a disposable file and compared the bytes. A missing source also returned 404.
+- [~] `sandbox-groups images import --name` — parsed the requested name and reached the server, which refused the nonexistent target group. This run did not retain or import an image.
+- [~] `sandbox-groups images delete --group` — the server refused the explicit nonexistent group with a named 404. No existing image was modified.
+- [x] Non-TTY `skills list -o json`, bare `skills`, `skills remove`, and `skills update` — JSON inventory, help, required-flag error, and zero-update result respectively with isolated CLI configuration.
+- [-] `workflows dev` (v2.42.0) and `workflows create`, `workflows init`, and `workflows signals send` (present at v2.43.0) — Workflows remains a [product non-goal](../.pm/DO_NOT_DO.md).
+
 ## Native `bex` launcher (w9/m59)
 
-`lego/cli/` imports (rather than forks) Render CLI **v2.41.1** (2026-12-05, w8-routine/m783), pinned to `3b196c743abfc16e1894d0cf776a20dcbe08a725`, and starts its exported command runner after mapping Bex defaults. With no `RENDER_*` input, it targets `https://api.bex.co/v1/` and lets the upstream config library persist its normal YAML schema as `~/.bex/cli.yaml`; `BEX_HOST`, `BEX_CLI_CONFIG_{DIR,PATH}`, `BEX_WORKSPACE`, `BEX_OUTPUT`, `BEX_API_KEY` (an API key sent as the bearer, w7/m426) and a temporary `BEX_ACCESS_TOKEN` are supported Bex inputs. The launcher maps a Bex-owned telemetry opt-out (`BEX_CLI_DISABLE_ANALYTICS`) onto the upstream opt-out and otherwise lets the imported sender report to bex-api (`POST /v1/cli-telemetry-events`, w5/m92) — usage analytics stay opt-out upstream, but the endpoint is Bex's, never Render's. An explicit `RENDER_CLI_DISABLE_ANALYTICS` or `DO_NOT_TRACK` is left untouched. Hermetic launcher tests cover that mapping, the consent default, process-level authenticated REST behavior, and Render-config isolation — including `RENDER_CLI_CONFIG_DIR` alone never writing `$HOME/.bex/cli.yaml` (`w8-routine/017`), and persistent state (`installation_id`, notice marker) living under `$HOME/.bex/state` / `BEX_CLI_CONFIG_DIR/state` rather than `~/.render/state` (`w8-routine/018`). `scripts/bex-cli-auth-e2e.sh` is the live device-login/refresh/ logout evidence runner; it must be run against a Bex auth environment before a release tag. The launcher overlays Bex help chrome (`Use`, Short/Long/examples, `bex docs`, version line) via `lego/cli/internal/branding` without forking; explicit `bex login` also rewrites only the fixed Dashboard prompt prefix through Cobra stdout while preserving the device code and URL. Residual runtime strings (automatic login TUI in other commands, `ErrLogin`, User-Agent prefix, skills state path) remain upstream.
+`lego/cli/` imports (rather than forks) Render CLI **v2.43.0** (2026-12-09, w33/m894), pinned to `87602d9d18fc6792ae22a645cc0d6dcb9468428d`, and starts its exported command runner after mapping Bex defaults. With no `RENDER_*` input, it targets `https://api.bex.co/v1/` and lets the upstream config library persist its normal YAML schema as `~/.bex/cli.yaml`; `BEX_HOST`, `BEX_CLI_CONFIG_{DIR,PATH}`, `BEX_WORKSPACE`, `BEX_OUTPUT`, `BEX_API_KEY` (an API key sent as the bearer, w7/m426) and a temporary `BEX_ACCESS_TOKEN` are supported Bex inputs. The launcher maps a Bex-owned telemetry opt-out (`BEX_CLI_DISABLE_ANALYTICS`) onto the upstream opt-out and otherwise lets the imported sender report to bex-api (`POST /v1/cli-telemetry-events`, w5/m92) — usage analytics stay opt-out upstream, but the endpoint is Bex's, never Render's. An explicit `RENDER_CLI_DISABLE_ANALYTICS` or `DO_NOT_TRACK` is left untouched. Hermetic launcher tests cover that mapping, the consent default, process-level authenticated REST behavior, and Render-config isolation — including `RENDER_CLI_CONFIG_DIR` alone never writing `$HOME/.bex/cli.yaml` (`w8-routine/017`), and persistent state (`installation_id`, notice marker) living under `$HOME/.bex/state` / `BEX_CLI_CONFIG_DIR/state` rather than `~/.render/state` (`w8-routine/018`). `scripts/bex-cli-auth-e2e.sh` is the live device-login/refresh/ logout evidence runner; it must be run against a Bex auth environment before a release tag. The launcher overlays Bex help chrome (`Use`, Short/Long/examples, `bex docs`, version line) via `lego/cli/internal/branding` without forking; explicit `bex login` also rewrites only the fixed Dashboard prompt prefix through Cobra stdout while preserving the device code and URL. Residual runtime strings (automatic login TUI in other commands, `ErrLogin`, User-Agent prefix, skills state path) remain upstream.
 
-This launcher record does not replace the unmodified server oracle below: that client is the broad command/API compatibility baseline. The command surface is graded at the launcher pin (**v2.41.1** after the w8-routine/m783 bump, 2026-12-05; prior: v2.40.0 w3-routine/m747, v2.38.0 w22/m604, v2.37.0 w22/m444, v2.36.0 w3-routine/m303, v2.35.0 w2/m256, v2.29.0 w8-routine/m67, v2.27.0 w6/m142, v2.26.0 w8-routine/m33, v2.24.0 w2/m79, v2.21.0 live-REST production runs / launcher v2.22.0). Known server-side non-goals are still recorded as `[-]` in this checklist, including workflows and ephemeral SSH; importing a newer client does not claim those operations as implemented.
+This launcher record does not replace the unmodified server oracle below: that client is the broad command/API compatibility baseline. The command surface is graded at the launcher pin (**v2.43.0** after w33/m894, 2026-12-09; prior: v2.41.1 w8-routine/m783, v2.40.0 w3-routine/m747, v2.38.0 w22/m604, v2.37.0 w22/m444, v2.36.0 w3-routine/m303, v2.35.0 w2/m256, v2.29.0 w8-routine/m67, v2.27.0 w6/m142, v2.26.0 w8-routine/m33, v2.24.0 w2/m79, v2.21.0 live-REST production runs / launcher v2.22.0). Known server-side non-goals are still recorded as `[-]` in this checklist, including workflows and ephemeral SSH; importing a newer client does not claim those operations as implemented.
 
 ## How this pass was verified
 

@@ -59,7 +59,7 @@ Build/test the CLI from its own module (its releases are the `bex-cli/v*` tag tr
 cd lego/cli && go build ./... && go test ./...
 ```
 
-> **Go version:** the platform modules are on the `go 1.26` line and `cli/` on `go 1.27` (`go.work` declares `go 1.27.4`). The shipped image compiles the platform modules per-module with `golang:1.26.11`, the exact release `operator/go.mod` and `backend/go.mod` declare (`TestTheModuleIsTestedOnTheGoTheImageBuildsItWith` fails when the two differ), so CI tests on the Go production runs (w6/217) — the Docker build copies no `go.work`, so it is unaffected by the workspace file.
+> **Go version:** the platform modules are on the `go 1.26` line and `cli/` on `go 1.27` (`go.work` declares `go 1.27.5`). The shipped image compiles the platform modules per-module with `golang:1.26.11`, the exact release `operator/go.mod` and `backend/go.mod` declare (`TestTheModuleIsTestedOnTheGoTheImageBuildsItWith` fails when the two differ), so CI tests on the Go production runs (w6/217) — the Docker build copies no `go.work`, so it is unaffected by the workspace file.
 
 > **Codegen footgun:** the CRD types live in `types/`, not `operator/`. `make manifests generate` runs controller-gen against `../types/...`; the deepcopy lands in `types/v1alpha1/zz_generated.deepcopy.go` and the CRD YAML in `operator/config/crd/bases/`. Both are generated — never hand-edit.
 

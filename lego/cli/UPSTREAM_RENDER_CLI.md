@@ -2,13 +2,13 @@
 
 `bex` deliberately imports the upstream command package rather than copying or forking it.
 
-- **Render release:** `v2.41.1`
-- **Upstream commit:** `3b196c743abfc16e1894d0cf776a20dcbe08a725`
-- **Go module version:** `v1.1.3-0.20261203231557-3b196c743abf`
+- **Render release:** `v2.43.0`
+- **Upstream commit:** `87602d9d18fc6792ae22a645cc0d6dcb9468428d`
+- **Go module version:** `v1.1.3-0.20261209200100-87602d9d18fc`
 
 The upstream repository's v2 tags are not valid Go-module major-version tags because its module path has no `/v2` suffix. Go therefore records the exact release commit as a pseudo-version in `go.mod`.
 
-**Go toolchain:** v2.26.0 upgraded upstream to Go 1.27 (`85c8c2c`); v2.29.0 required Go 1.27.2 and v2.32.0 moved upstream to Go 1.27.3 and v2.37.0 to Go 1.27.4 (v2.38.0 through v2.41.1 kept it), so `lego/cli/go.mod` and the shared `lego/go.work` are at `go 1.27.4`. The three platform modules (`types`/`operator`/`backend`) and the shipped image stay on the 1.26 line (the Docker build has no workspace file). The CI jobs that build the workspace derive their Go version from `lego/cli/go.mod`, so they follow this bump automatically; `GOWORK=off` jobs (operator/backend/govulncheck) are unaffected. See [lego/README.md](../README.md).
+**Go toolchain:** v2.26.0 upgraded upstream to Go 1.27 (`85c8c2c`); v2.29.0 required Go 1.27.2 and v2.32.0 moved upstream to Go 1.27.3 and v2.37.0 to Go 1.27.4 (v2.38.0 through v2.41.1 kept it). v2.42.0 moved upstream to Go 1.27.5, so `lego/cli/go.mod` and the shared `lego/go.work` are at `go 1.27.5`. The three platform modules (`types`/`operator`/`backend`) and the shipped image stay on the 1.26 line (the Docker build has no workspace file). The CI jobs that build the workspace derive their Go version from `lego/cli/go.mod`, so they follow this bump automatically; `GOWORK=off` jobs (operator/backend/govulncheck) are unaffected. See [lego/README.md](../README.md).
 
 ## Updating the pin
 

@@ -4,7 +4,7 @@
 
 ## Milestones
 
-- [ ] **m894** — [Verify CLI compatibility at Render v2.42.0](m894/README.md) (6 tasks) ← promoted from [w6/249](../w6/done/249.md), [w6/252](../w6/done/252.md) 2026-12-09
+- [x] **m894** — [Verify CLI compatibility at Render v2.42.0](done/m894/README.md) (6 tasks) ← promoted from [w6/249](../w6/done/249.md), [w6/252](../w6/done/252.md) 2026-12-09 — **DONE 2026-12-09**. Pinned v2.43.0 and recorded live fixture verdicts.
 
 - [ ] **m867** — [Compress native build caches with zstd](blocked/m867/README.md) (6 tasks) ← promoted from [w33/017](done/017.md) 2026-12-09 — **BLOCKED (product owner to accept the measured 26–31% export improvement or scope the next archive-solve optimization to reach roughly 50%)**. t001–t005 done, including live zstd format and warm restore.
 
