@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Database, LockKeyhole, ScrollText, Search } from "lucide-react";
+import { Boxes, Database, LockKeyhole, ScrollText, Search } from "lucide-react";
 import { PlanBillingLink } from "@/common/components/plan-billing-link";
 import { RemovableChip } from "@/common/components/removable-chip";
 import { Input } from "@/common/components/ui/input.tsx";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
+  hasGraphQLErrorCode,
   planFeatureRequired,
   relayableReason,
 } from "@/common/lib/graphql-error";
@@ -69,6 +70,9 @@ import { LogThemeFrame } from "./log-theme-frame";
 
 type Picks = Partial<Pick<LogFilters, StructuredFilterKey>>;
 
+/** Render's code for a view over more resources than one log read covers. */
+const TOO_MANY_RESOURCES = "too_many_resources";
+
 export interface ProjectLogViewerProps {
   /** The view's scope; keep it stable (it is the query's identity). */
   scope: ProjectLogScope;
@@ -100,7 +104,8 @@ export interface ProjectLogViewerProps {
  * resources from it on every read and while tailing.
  *
  * Each state reads differently and none claims "no logs" for a read that
- * failed: Request Logs on a plan without them (Render: Pro and higher), the
+ * failed: Request Logs on a plan without them (Render: Pro and higher), a
+ * view over more than 100 resources (Render's "Too many resources"), the
  * log store unavailable, a timed-out or failed read, a role that reads no
  * logs (Render: Contributor and up view logs, w3/078), a view with nothing to
  * read in it, and a range with no lines.
@@ -171,7 +176,13 @@ export function ProjectLogViewer({
   // The read keeps its window under a plan refusal, so the refusal cannot
   // move it.
   const planRefused = planFeatureRequired(history.error, "requestLogs");
-  const tailing = live && !planRefused;
+  // A view over more resources than one read covers is refused whole, its
+  // tail too (w4/m886).
+  const tooManyResources = hasGraphQLErrorCode(
+    history.error,
+    TOO_MANY_RESOURCES,
+  );
+  const tailing = live && !planRefused && !tooManyResources;
   // What the tail follows, and the paused view's watch with it (w3/m528).
   const subscription: LogSubscription = {
     resource: "",
@@ -227,7 +238,7 @@ export function ProjectLogViewer({
   // On a preset range, a new line brings up Render's "New logs in Live
   // Tail" (w3/m528), whose click picks Live tail (w3/m537).
   const watch = useNewLogsWatch({
-    enabled: isPresetRange(range) && !planRefused,
+    enabled: isPresetRange(range) && !planRefused && !tooManyResources,
     subscription,
     since: historyWindow.endTime,
     resetKey: viewKey,
@@ -278,6 +289,16 @@ export function ProjectLogViewer({
             {t("logs.requestPlanBody")} <PlanBillingLink />
           </>
         }
+      />
+    );
+  } else if (tooManyResources) {
+    // Render's ghost state, in its words (`Logs-*.js`, read 2026-12-09).
+    body = (
+      <LogPanelState
+        fillViewport
+        icon={Boxes}
+        title={t("logs.tooManyResourcesTitle")}
+        body={t("logs.tooManyResourcesBody")}
       />
     );
   } else if (history.storeUnavailable && history.lines.length === 0) {

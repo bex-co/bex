@@ -520,6 +520,17 @@ const ruLogs: Record<string, TranslationEntry> = {
     description:
       "Project Request Logs view with no web service in it (w3/m505)",
   },
+  "logs.tooManyResourcesTitle": {
+    message: "Слишком много ресурсов",
+    description:
+      "Project log view state: the view covers more resources than one log read does (Render's Too many resources, w4/m886)",
+  },
+  "logs.tooManyResourcesBody": {
+    message:
+      "Логи могут показывать не более 100 ресурсов одновременно. Сузьте это представление фильтрами по окружению, типу ресурса или ресурсу.",
+    description:
+      "Body of the Too many resources state, in Render's words: the cap and the filters that narrow the view (w4/m886)",
+  },
   "logs.projectEmptyTitle": {
     message: "Нет логов за этот период",
     description:

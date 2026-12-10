@@ -387,7 +387,6 @@ describe("the row menu (w3/m528 t005-t007)", () => {
               {
                 id: "srv-api",
                 name: "api",
-                dotClass: "bg-sky-500",
                 href: null,
               },
             ],

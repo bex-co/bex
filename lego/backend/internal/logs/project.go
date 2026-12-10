@@ -53,10 +53,6 @@ const AuditVerbQueryLogs = "logs.QueryLogs"
 // listing is wired (no control-plane store).
 var ErrProjectLogsUnavailable = core.Unavailable("project log views need the projects store")
 
-// maxProjectLogResources bounds one project query's fan-out: REST's cap on
-// the `resource` array, so a view reads no more than a REST caller may.
-const maxProjectLogResources = maxLogResources
-
 // projectLogPageSize is Render's page for a project view (pageSize 50).
 const projectLogPageSize = 50
 
@@ -143,7 +139,7 @@ func newProjectView(project, region string, rawDoc any, q *LogQuery) (projectVie
 // per resource; a resource that then refuses or is gone is dropped. Neither is
 // ever named. A view that names no region and keeps resources in more than one
 // is Render's `multiple_regions` (w8/427), a scope above
-// maxProjectLogResources is refused, and Request Logs answers the workspace
+// maxLogResources is refused, and Request Logs answers the workspace
 // plan's request-log rule first.
 //
 // A resource in followed is one a live tail already follows: its follower
@@ -170,11 +166,11 @@ func (s *Service) resolveProjectView(ctx context.Context, v projectView, followe
 	if err != nil {
 		return "", nil, err
 	}
-	if len(scoped) > maxProjectLogResources {
+	if len(scoped) > maxLogResources {
 		return "", nil, core.NewBadRequestError(
 			savedsearch.TooManyResourcesCode,
-			fmt.Sprintf("this view reads %d resources, and one project log query reads at most %d; provide resource or narrow it with an Environment, Resource or Resource Type filter", len(scoped), maxProjectLogResources),
-			map[string]any{"resources": len(scoped), "maxResources": maxProjectLogResources},
+			fmt.Sprintf("this view reads %d resources, and one project log query reads at most %d; provide resource or narrow it with an Environment, Resource or Resource Type filter", len(scoped), maxLogResources),
+			map[string]any{"resources": len(scoped), "maxResources": maxLogResources},
 		)
 	}
 	readable, err := s.filterReadableLogResources(ctx, workspace, scoped, followed)
@@ -297,8 +293,10 @@ func keepLogResourceForQuery(q LogQuery) func(savedsearch.Resource) bool {
 // resolveLogScope resolves Render's resource/project/environment/region target
 // for GET /v1/logs, GET /v1/logs/values, GET /v1/logs/subscribe, GraphQL, and
 // MCP (w4/m596). When project-scoped, it checks the request-log plan gate and
-// drops resources the caller cannot read logs for.
+// drops resources the caller cannot read logs for. A resource named twice
+// counts once against maxLogResources, as Render's API admits a repeated one.
 func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequest, q *LogQuery, followed map[string]bool) (savedsearch.ResolvedScope, error) {
+	req.Resources = savedsearch.Distinct(req.Resources)
 	resolved, err := savedsearch.ResolveScope(ctx, s.Projects, req, savedsearch.ScopePolicy{
 		RequireProjectForEnvironment: true,
 		MaxResources:                 maxLogResources,
@@ -407,7 +405,7 @@ const AuditVerbLogLabelValues = "logs.LogLabelValues"
 // {project, region, …}}), which feeds its Edit view's value pickers with the
 // region the view's picker names (w8/427). The scope is the
 // view's, resolved and authorized as a page read resolves it, so it reads at
-// most maxProjectLogResources resources and names none the caller may not
+// most maxLogResources resources and names none the caller may not
 // read. Each resource then answers its own LogLabelValues, eight at a time,
 // so an instance keeps its resource's id as its prefix. It answers Render's
 // six labels and `path` (w3/084), which a web service's request lines carry.
@@ -487,8 +485,10 @@ type projectFollowEnd struct {
 // followProject tails a project view: one follower per resource in scope,
 // merged onto one stream, with the scope re-resolved every
 // projectRescopeInterval so a resource that joins starts streaming and one
-// that leaves stops. A follower whose resource refuses or is gone ends
-// quietly (the next resolution decides whether it is back); any other
+// that leaves stops. Past tailPaceUnit resources the followers take turns
+// polling, so the tail costs the cluster and the store what 20 did. A
+// follower whose resource refuses or is gone ends quietly (the next
+// resolution decides whether it is back); any other
 // follower error, and a resolution that fails (the project gone, access
 // revoked, the scope past the cap), ends the whole tail with that error.
 func (s *Service) followProject(ctx context.Context, v projectView, q LogQuery, initial []savedsearch.Resource, emit func(LogEntry) error, heartbeat func() error) error {
@@ -513,14 +513,19 @@ func (s *Service) followDynamicScope(ctx context.Context, q LogQuery, initial []
 	followerEmit, followerBeat := serializedWriters(emit, heartbeat)
 	done := make(chan projectFollowEnd)
 	active := map[string]*projectFollower{}
-	running := 0
-	start := func(id string) {
+	running, started := 0, 0
+	// start follows id as one of a scope of size resources, on its turn of
+	// the tail's polling (tailPace).
+	start := func(id string, size int) {
 		fctx, fcancel := context.WithCancel(ctx)
 		f := &projectFollower{id: id, cancel: fcancel}
 		active[id] = f
 		running++
+		fq := q.forResource(id)
+		fq.pace = newTailPace(size, started)
+		started++
 		go func() {
-			done <- projectFollowEnd{f: f, err: s.followLogs(fctx, q.forResource(id), followerEmit, followerBeat)}
+			done <- projectFollowEnd{f: f, err: s.followLogs(fctx, fq, followerEmit, followerBeat)}
 		}()
 	}
 	stopAll := func() {
@@ -530,11 +535,9 @@ func (s *Service) followDynamicScope(ctx context.Context, q LogQuery, initial []
 		}
 	}
 	defer stopAll()
-	for _, r := range initial {
-		if q.skipDatastoreForQuery(r.ID) {
-			continue
-		}
-		start(r.ID)
+	first := slices.DeleteFunc(resourceIDs(initial), q.skipDatastoreForQuery)
+	for _, id := range first {
+		start(id, len(first))
 	}
 	rescope := time.NewTicker(s.projectRescopeInterval())
 	defer rescope.Stop()
@@ -568,15 +571,13 @@ func (s *Service) followDynamicScope(ctx context.Context, q LogQuery, initial []
 			if err != nil {
 				return err
 			}
+			nextIDs := slices.DeleteFunc(resourceIDs(next), q.skipDatastoreForQuery)
 			want := map[string]bool{}
-			for _, r := range next {
-				if q.skipDatastoreForQuery(r.ID) {
-					continue
-				}
-				want[r.ID] = true
-				if active[r.ID] == nil {
-					if _, err := q.forResource(r.ID).liveSubscribable(); err == nil {
-						start(r.ID)
+			for _, id := range nextIDs {
+				want[id] = true
+				if active[id] == nil {
+					if _, err := q.forResource(id).liveSubscribable(); err == nil {
+						start(id, len(nextIDs))
 					}
 				}
 			}

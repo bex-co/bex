@@ -44,6 +44,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
 	"github.com/bex-co/bex/lego/types/renderlog"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -420,13 +421,46 @@ func TestLogResourceFanoutIsBoundedAndDeduplicated(t *testing.T) {
 		t.Fatalf("resources = %v, want first-seen unique values", resolved.IDs)
 	}
 
+	// The cap counts resources, not values: Render's API admitted 101
+	// `resource` values naming nine services (w4/m886).
 	request = httptest.NewRequest(http.MethodGet, "/v1/logs?"+strings.Repeat("resource=web&", maxLogResources+1), nil)
 	scopeReq, q, err = parseLogParams(request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.resolveLogScope(context.Background(), scopeReq, &q, nil); !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("oversized resource array error = %v, want bad request", err)
+	if resolved, err := svc.resolveLogScope(context.Background(), scopeReq, &q, nil); err != nil || !slices.Equal(resolved.IDs, []string{"web"}) {
+		t.Fatalf("one resource named %d times = %v, %v; want it read once", maxLogResources+1, resolved.IDs, err)
+	}
+
+	var apps []client.Object
+	for i := range maxLogResources + 1 {
+		apps = append(apps, sampleApp(fmt.Sprintf("srv-%03d", i)))
+	}
+	svc = newService(nil, apps...)
+	resources := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "resource=srv-%03d&", i)
+		}
+		return b.String()
+	}
+	request = httptest.NewRequest(http.MethodGet, "/v1/logs?"+resources(maxLogResources), nil)
+	scopeReq, q, err = parseLogParams(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved, err := svc.resolveLogScope(context.Background(), scopeReq, &q, nil); err != nil || len(resolved.IDs) != 100 {
+		t.Fatalf("100 resources = %d ids, %v; want all admitted", len(resolved.IDs), err)
+	}
+	request = httptest.NewRequest(http.MethodGet, "/v1/logs?"+resources(maxLogResources+1), nil)
+	scopeReq, q, err = parseLogParams(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.resolveLogScope(context.Background(), scopeReq, &q, nil)
+	var coded *core.CodedError
+	if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &coded) || coded.Code != savedsearch.TooManyResourcesCode {
+		t.Fatalf("101 resources error = %v, want 400 too_many_resources", err)
 	}
 }
 

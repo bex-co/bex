@@ -275,11 +275,11 @@ func TestProjectValuesRefusals(t *testing.T) {
 	svc.Plans = nil
 
 	var many []savedsearch.Resource
-	for i := range maxProjectLogResources + 1 {
-		many = append(many, savedsearch.Resource{ID: fmt.Sprintf("srv-%02d", i), Name: "s", Type: "web_service"})
+	for i := range maxLogResources + 1 {
+		many = append(many, savedsearch.Resource{ID: fmt.Sprintf("srv-%03d", i), Name: "s", Type: "web_service"})
 	}
 	project.set(many...)
-	if _, errs := runProjectValues(t, svc, context.Background(), `project:"prj-observed", label:"instance"`); len(errs) != 1 || !strings.Contains(errs[0].Error(), "this view reads 21 resources, and one project log query reads at most 20") {
+	if _, errs := runProjectValues(t, svc, context.Background(), `project:"prj-observed", label:"instance"`); len(errs) != 1 || !strings.Contains(errs[0].Error(), "this view reads 101 resources, and one project log query reads at most 100") {
 		t.Fatalf("over the cap: %v", errs)
 	}
 }

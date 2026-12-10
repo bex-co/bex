@@ -444,6 +444,17 @@ const koLogs: Record<string, TranslationEntry> = {
     description:
       "Project Request Logs view with no web service in it (w3/m505)",
   },
+  "logs.tooManyResourcesTitle": {
+    message: "리소스가 너무 많습니다",
+    description:
+      "Project log view state: the view covers more resources than one log read does (Render's Too many resources, w4/m886)",
+  },
+  "logs.tooManyResourcesBody": {
+    message:
+      "로그는 한 번에 최대 100개의 리소스를 표시할 수 있습니다. 필터로 환경, 리소스 유형 또는 리소스를 지정해 이 보기를 좁히세요.",
+    description:
+      "Body of the Too many resources state, in Render's words: the cap and the filters that narrow the view (w4/m886)",
+  },
   "logs.projectEmptyTitle": {
     message: "이 기간에는 로그가 없습니다",
     description:

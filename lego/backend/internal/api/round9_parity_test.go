@@ -161,6 +161,7 @@ func TestRound9ProjectScopedLogsAndMetricsConformance(t *testing.T) {
 		prj21   = "prj-c185th5c2rvvnhbfilth"
 		prj31   = "prj-c185th5c2rvvnhbfilti"
 		prj51   = "prj-c185th5c2rvvnhbfiltj"
+		prj101  = "prj-c185th5c2rvvnhbfiltk"
 		envProd = "evm-c185th5c2rvvnhbfiltg"
 		envStg  = "evm-c185th5c2rvvnhbfilth"
 		envOut  = "evm-c185th5c2rvvnhbfilti"
@@ -223,9 +224,10 @@ func TestRound9ProjectScopedLogsAndMetricsConformance(t *testing.T) {
 				{ID: pgID, Name: "pg", Type: savedsearch.KindPostgres, EnvironmentID: envProd},
 				{ID: kvID, Name: "kv", Type: savedsearch.KindKeyValue, EnvironmentID: envStg},
 			},
-			prj21: makeMany(21),
-			prj31: makeMany(31),
-			prj51: makeMany(51),
+			prj21:  makeMany(21),
+			prj31:  makeMany(31),
+			prj51:  makeMany(51),
+			prj101: makeMany(101),
 		},
 		envProj: map[string]string{
 			envProd: prjID,
@@ -309,8 +311,9 @@ func TestRound9ProjectScopedLogsAndMetricsConformance(t *testing.T) {
 	// Environment or region without project -> 400.
 	conformDo(t, h, http.MethodGet, "/v1/logs?environment="+envProd, "", http.StatusBadRequest)
 	conformDo(t, h, http.MethodGet, "/v1/logs?region=oregon", "", http.StatusBadRequest)
-	// Over 20 resources -> 400 too_many_resources.
-	w = conformDo(t, h, http.MethodGet, "/v1/logs?project="+prj21, "", http.StatusBadRequest)
+	// Over 100 resources -> 400 too_many_resources (w4/m886); 51 is a read.
+	conformDo(t, h, http.MethodGet, "/v1/logs?project="+prj51+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
+	w = conformDo(t, h, http.MethodGet, "/v1/logs?project="+prj101, "", http.StatusBadRequest)
 	if !strings.Contains(w.Body.String(), `"code":"too_many_resources"`) {
 		t.Fatalf("logs over cap = %s", w.Body.String())
 	}

@@ -446,6 +446,37 @@ type LogQuery struct {
 	// dashboard's SSE tails keep their own contract: the deploy page's build
 	// tail ends with its build.
 	renderStream bool
+	// pace is a scoped tail follower's share of the tail's polling
+	// (tailPace). Set by followDynamicScope, never by a caller; the zero
+	// value polls on every tick.
+	pace tailPace
+}
+
+// tailPaceUnit is how many followers a project or environment tail polls for
+// at the base intervals (TailRelistInterval, RequestPollInterval, and the
+// build tail's idle wait): what the whole tail cost when 20 resources were
+// its cap (w3-routine/m505). A larger scope polls each follower on one tick in
+// every ceil(n/20), the followers taking turns, so the tail lists pods and
+// polls the store at 20 followers' rate whatever its size, and a pod that
+// starts or a request line reaches it within that many ticks instead of one
+// (w4/m886). Nothing is skipped: a follower's next poll reads from where its
+// last one ended.
+const tailPaceUnit = 20
+
+// tailPace is one follower's turn: it polls on the ticks whose count leaves
+// slot as the remainder of every.
+type tailPace struct{ every, slot int }
+
+// newTailPace is the turn of the index-th follower a tail of followers
+// resources starts.
+func newTailPace(followers, index int) tailPace {
+	every := max(1, (followers+tailPaceUnit-1)/tailPaceUnit)
+	return tailPace{every: every, slot: index % every}
+}
+
+// due reports whether the tick-th tick (counting from 1) is this follower's.
+func (p tailPace) due(tick int) bool {
+	return p.every <= 1 || tick%p.every == p.slot
 }
 
 // validate rejects a filter value outside the accepted vocabulary — an unknown
@@ -1863,6 +1894,8 @@ func (s *Service) followBuilds(ctx context.Context, q LogQuery, selectors []stri
 	if wait <= 0 {
 		wait = followBuildsIdleWait
 	}
+	// A large scoped tail's followers look less often, as they re-list.
+	wait *= time.Duration(max(1, q.pace.every))
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var mu sync.Mutex
@@ -2358,6 +2391,7 @@ func (s *Service) followPods(ctx context.Context, q LogQuery, selectors []string
 
 	relist := time.NewTicker(target.relist)
 	defer relist.Stop()
+	relists := 0
 	var beat <-chan time.Time
 	if heartbeat != nil {
 		ticker := time.NewTicker(s.tailHeartbeatInterval())
@@ -2369,7 +2403,8 @@ func (s *Service) followPods(ctx context.Context, q LogQuery, selectors []string
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-relist.C:
-			if !tailPods {
+			relists++
+			if !tailPods || !q.pace.due(relists) {
 				continue
 			}
 			current, err := target.list(ctx)
@@ -2490,12 +2525,14 @@ func (s *Service) pollRequestLogs(ctx context.Context, q LogQuery, namespace str
 	tick()
 	ticker := time.NewTicker(s.requestPollInterval())
 	defer ticker.Stop()
-	for {
+	for ticks := 1; ; ticks++ {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			tick()
+			if q.pace.due(ticks) {
+				tick()
+			}
 		}
 	}
 }

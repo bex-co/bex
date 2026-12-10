@@ -468,6 +468,17 @@ const enLogs: Record<string, TranslationEntry> = {
     description:
       "Project Request Logs view with no web service in it (w3/m505)",
   },
+  "logs.tooManyResourcesTitle": {
+    message: "Too many resources",
+    description:
+      "Project log view state: the view covers more resources than one log read does (Render's Too many resources, w4/m886)",
+  },
+  "logs.tooManyResourcesBody": {
+    message:
+      "Logs can show up to 100 resources at a time. Use filters to narrow this view by environment, resource type, or resource.",
+    description:
+      "Body of the Too many resources state, in Render's words: the cap and the filters that narrow the view (w4/m886)",
+  },
   "logs.projectEmptyTitle": {
     message: "No logs in this range",
     description:

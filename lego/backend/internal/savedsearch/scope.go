@@ -68,7 +68,7 @@ type ScopePolicy struct {
 	// (`environment` may be given alone).
 	RequireProjectForEnvironment bool
 	// MaxResources caps the resolved resource count with 400 `too_many_resources`
-	// (20 for logs, 50 for metrics, 30 for bandwidth-sources).
+	// (100 for logs, 50 for metrics, 30 for bandwidth-sources).
 	MaxResources int
 	// Keep filters project/environment resources to the kinds applicable to
 	// the operation when no explicit `resource` list was provided. Nil keeps all.
@@ -135,7 +135,7 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 		if policy.MaxResources > 0 && len(req.Resources) > policy.MaxResources {
 			return ResolvedScope{}, tooManyResourcesError(len(req.Resources), policy.MaxResources)
 		}
-		return ResolvedScope{IDs: dedupeStrings(req.Resources)}, nil
+		return ResolvedScope{IDs: Distinct(req.Resources)}, nil
 	}
 
 	if lister == nil {
@@ -163,7 +163,7 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 		for _, r := range all {
 			byID[r.ID] = r
 		}
-		want := dedupeStrings(req.Resources)
+		want := Distinct(req.Resources)
 		selected = make([]Resource, 0, len(want))
 		for _, id := range want {
 			r, ok := byID[id]
@@ -390,10 +390,14 @@ func Regions(resources []Resource) []string {
 	return out
 }
 
-func dedupeStrings(in []string) []string {
+// Distinct is in without repeats, in first-seen order. It is linear, so a
+// caller may count a long list's distinct values before capping it.
+func Distinct(in []string) []string {
 	out := make([]string, 0, len(in))
+	seen := make(map[string]struct{}, len(in))
 	for _, s := range in {
-		if !slices.Contains(out, s) {
+		if _, dup := seen[s]; !dup {
+			seen[s] = struct{}{}
 			out = append(out, s)
 		}
 	}

@@ -74,10 +74,6 @@ type SandboxLogSource interface {
 	SandboxLogScope(ctx context.Context, q SandboxLogQuery) (SandboxLogScope, error)
 }
 
-// maxSandboxLogReads bounds the sandboxes one group-wide read selects; a
-// read naming its sandboxes is bounded by the request instead.
-const maxSandboxLogReads = 100
-
 // sandboxLogLabels are the labels a sandbox line carries for discovery: its
 // level and its type.
 var sandboxLogLabels = []string{LabelLevel, LabelType}
@@ -160,10 +156,12 @@ func (s *Service) sandboxTarget(ctx context.Context, q *LogQuery) (tailTarget, e
 	if err != nil {
 		return tailTarget{}, err
 	}
-	if len(q.Sandbox) == 0 && len(scope.Sandboxes) > maxSandboxLogReads {
+	// A group-wide read selects at most a log read's resources; a read naming
+	// its sandboxes is bounded by the request instead.
+	if len(q.Sandbox) == 0 && len(scope.Sandboxes) > maxLogResources {
 		return tailTarget{}, core.NewBadRequestError(savedsearch.TooManyResourcesCode,
-			fmt.Sprintf("the sandbox group had %d sandboxes in this time range; at most %d are read at once — provide sandbox to narrow the query", len(scope.Sandboxes), maxSandboxLogReads),
-			map[string]any{"sandboxes": len(scope.Sandboxes), "maxSandboxes": maxSandboxLogReads})
+			fmt.Sprintf("the sandbox group had %d sandboxes in this time range; at most %d are read at once — provide sandbox to narrow the query", len(scope.Sandboxes), maxLogResources),
+			map[string]any{"sandboxes": len(scope.Sandboxes), "maxSandboxes": maxLogResources})
 	}
 	q.App, q.sandboxes, q.Types = "", scope.Sandboxes, nil
 	if err := s.scopeToRetention(ctx, scope.Workspace, q, true); err != nil {

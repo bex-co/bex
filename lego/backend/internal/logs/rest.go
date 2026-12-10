@@ -1060,6 +1060,12 @@ func parseLogQuery(v url.Values) (LogQuery, error) {
 // CLI's log viewer (w3/m475); pages still clamp to maxLogLimit (100).
 const maxRESTLogLimit = 1000
 
-// maxLogResources bounds the per-request authorization + Loki/Kubernetes fan-out
-// of Render's repeatable resource filter and project-scoped log reads.
-const maxLogResources = 20
+// maxLogResources is how many resources one log read, tail or value
+// discovery covers: Render's `resource` array (each resource counted once),
+// a project or environment scope, and a sandbox group's sandboxes. Render's
+// dashboard answers its server's too_many_resources with "Logs can show up to
+// 100 resources at a time" (its `Logs-*.js`, read 2026-12-09), and its REST
+// API admitted 101 `resource` values naming its reference account's nine
+// services (w4/m886). A page reads its resources eight at a time
+// (maxConcurrentLogReads) and a tail paces its followers (tailPaceUnit).
+const maxLogResources = 100

@@ -255,6 +255,39 @@ describe("ProjectLogViewer", () => {
     );
   });
 
+  it("shows Render's Too many resources for a view past 100, with no tail or watch (w4/m886)", () => {
+    historyState.error = new CombinedGraphQLErrors({
+      errors: [
+        {
+          message:
+            "bad request: this view reads 101 resources, and one project log query reads at most 100; provide resource or narrow it with an Environment, Resource or Resource Type filter",
+          extensions: {
+            errorCode: "too_many_resources",
+            code: 400,
+            resources: 101,
+            maxResources: 100,
+          },
+        },
+      ],
+    } as never);
+    viewer(LOG_TYPE_APP, LIVE_TAIL);
+    expect(screen.getByText("Too many resources")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Logs can show up to 100 resources at a time. Use filters to narrow this view by environment, resource type, or resource.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load logs")).not.toBeInTheDocument();
+    expect(useLiveLogsSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false }),
+    );
+
+    viewer(LOG_TYPE_REQUEST, DEFAULT_LOG_RANGE);
+    expect(useNewLogsWatchSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false }),
+    );
+  });
+
   it("never reads a failed or timed-out read as an empty one", () => {
     historyState.error = new Error("upstream exploded");
     historyState.resources = [];

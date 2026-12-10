@@ -202,8 +202,8 @@ func (s *Service) readableMetricResourceIDs(ctx context.Context, resources []sav
 var ErrProjectMetricsUnavailable = core.Unavailable("project metrics views need the projects store")
 
 // maxProjectMetricResources bounds the resources one view charts: a log
-// view's cap (logs' maxLogResources), so a view that reads its logs charts
-// its metrics too.
+// view's cap until w4/m886 raised that to Render's 100. Render's own value for
+// its project metrics view is unverified.
 const maxProjectMetricResources = 20
 
 // ProjectViewTooLargeCode is the coded refusal of a view past

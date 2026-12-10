@@ -463,7 +463,7 @@ func TestSandboxGroupLogRefusalsMatchAnUnknownIDOnEverySurface(t *testing.T) {
 	if after, _ := sandboxes.callCount(); after != before {
 		t.Errorf("the sandbox service was asked %d times for requests refused by their filters", after-before)
 	}
-	many := make([]string, maxSandboxLogReads+1)
+	many := make([]string, maxLogResources+1)
 	for i := range many {
 		many[i] = fmt.Sprintf("sbx-d4b2c0j5lhkc73a1%04d", i)
 	}

@@ -29,6 +29,7 @@ import {
 } from "@/common/lib/format";
 import { instanceSlug } from "@/common/lib/instance-slug";
 import { cn } from "@/common/lib/utils/utils.ts";
+import { paletteHue } from "@/features/metrics/components/chart-layout";
 import {
   useLogPanelHeight,
   type LogPanelFill,
@@ -1272,7 +1273,8 @@ function LineTime({
 // A project view line's resource (w3/m505): Render's colored dot and
 // `[name]`, linking to the resource's own page. A resource the page's list
 // does not name (one that joined the view since its history was read) shows
-// its id, unlinked, until the next read names it.
+// its id, unlinked, until the next read names it; its dot is its own color
+// already, which Render picks from the id (w4/m886).
 function ResourceTag({
   id,
   label,
@@ -1286,10 +1288,8 @@ function ResourceTag({
     <>
       <span
         aria-hidden
-        className={cn(
-          "size-2 shrink-0 rounded-full",
-          label?.dotClass ?? "bg-muted-foreground/40",
-        )}
+        className="size-1.5 shrink-0 rounded-full"
+        style={{ backgroundColor: paletteHue(id) }}
       />
       [{label?.name ?? id}]
     </>

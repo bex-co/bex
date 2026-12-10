@@ -168,7 +168,7 @@ func (s *Service) lineBeyond(ctx context.Context, resources []string, q LogQuery
 }
 
 // maxConcurrentLogReads bounds how many resources one page reads at once. A
-// project view reads up to maxProjectLogResources, and one at a time its page
+// project view reads up to maxLogResources, and one at a time its page
 // took the sum of every resource's store latency (w3/m505).
 const maxConcurrentLogReads = 8
 

@@ -333,6 +333,20 @@ export const READ_HUE = "var(--series-read)";
 /** A datastore's write series: Render's `YELLOW[3]`. */
 export const WRITE_HUE = "var(--series-write)";
 
+// Render's whole palette as its hash reads it: its first four hues, then the
+// rest from the fifth on.
+const PALETTE_HUES = [...BASE_HUES, ...SERIES_HUES];
+
+/**
+ * A resource's dot on a project view's log lines: Render's hash of the
+ * resource's id over its whole palette (its log line's resource label in
+ * `Logs-*.js`, read 2026-12-09), so a resource keeps its color in every view,
+ * whatever else the view reads (w4/m886).
+ */
+export function paletteHue(key: string): string {
+  return hashPick(key, PALETTE_HUES);
+}
+
 /**
  * Response Times' hue for a percentile, as Render's service page passes it:
  * p99, p90, p75 and p50 take the palette's first four hues, so a percentile

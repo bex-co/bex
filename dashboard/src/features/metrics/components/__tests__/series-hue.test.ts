@@ -4,6 +4,7 @@ import {
   LEAD_HUE,
   READ_HUE,
   WRITE_HUE,
+  paletteHue,
   percentileHue,
   seriesHue,
   statusCodeHue,
@@ -92,6 +93,31 @@ describe("seriesHue", () => {
       Array.from({ length: 400 }, (_, i) => seriesHue(`srv-${i}abc`)),
     );
     expect(picked.size).toBe(21);
+  });
+});
+
+// w4/m886: a project log view's resource dot is Render's hash of the
+// resource's id over its whole palette (`Logs-*.js` passes `cn` the theme's
+// `BASE`), for each of the 100 resources a view reads. Render's hash reads
+// only an id's last few characters, where bex's ids carry their counter.
+describe("paletteHue", () => {
+  const ids = Array.from({ length: 100 }, (_, i) => {
+    const prefix = i === 7 ? "dpg-" : i === 9 ? "red-" : "srv-";
+    return `${prefix}d4c3d4e5f6g7${(i * 7919).toString(36).padStart(6, "0")}`;
+  });
+
+  it("gives each of 100 resources Render's hue in both themes", () => {
+    for (const id of ids) {
+      const hue = paletteHue(id);
+      expect(LIGHT.get(hue), id).toBe(cn(id, RENDER_LIGHT).toLowerCase());
+      expect(DARK.get(hue), id).toBe(cn(id, RENDER_DARK).toLowerCase());
+    }
+  });
+
+  it("spreads them over Render's hues, never its last", () => {
+    const picked = new Set(ids.map((id) => LIGHT.get(paletteHue(id))));
+    expect(picked.size).toBeGreaterThan(15);
+    expect(picked).not.toContain(RENDER_LIGHT[25].toLowerCase());
   });
 });
 

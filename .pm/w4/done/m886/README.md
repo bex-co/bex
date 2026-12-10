@@ -1,19 +1,19 @@
 # w4 · m886 — A log view reads up to 100 resources, as Render's does
 
-**Worker:** worker4 **Goal:** A project log view, a sandbox log read and REST `GET /v1/logs` accept up to 100 resources, as Render's dashboard says ("Logs can show up to 100 resources at a time"), and a larger view shows Render's "Too many resources" state. **Status:** todo
+**Worker:** worker4 **Goal:** A project log view, a sandbox log read and REST `GET /v1/logs` accept up to 100 resources, as Render's dashboard says ("Logs can show up to 100 resources at a time"), and a larger view shows Render's "Too many resources" state. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Read Render's REST cap on `resource`, read-only | 30m | — |
-| [t002](t002.md) | A 100-resource view stays inside the fan-out budget | 1h | — |
-| [t003](t003.md) | One cap of 100 for REST, project views and sandbox logs, with Render's refusal | 1h | t001, t002 |
-| [t004](t004.md) | Resource colors cover 100 resources | 30m | t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 15m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005, t006 |
-| [t008](t008.md) | Closeout | 10m | t007 |
+| [t001](done/t001.md) | Read Render's REST cap on `resource`, read-only — **DONE** | 30m | — |
+| [t002](done/t002.md) | A 100-resource view stays inside the fan-out budget — **DONE** | 1h | — |
+| [t003](done/t003.md) | One cap of 100 for REST, project views and sandbox logs, with Render's refusal — **DONE** | 1h | t001, t002 |
+| [t004](done/t004.md) | Resource colors cover 100 resources — **DONE** | 30m | t003 |
+| [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005, t006 |
+| [t008](done/t008.md) | Closeout — **DONE** | 10m | t007 |
 
 Total: **8 tasks, about 4h15m**.
 

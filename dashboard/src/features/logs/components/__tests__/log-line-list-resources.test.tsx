@@ -2,10 +2,8 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { LogLineList } from "../log-line-list";
-import {
-  resourceLabels,
-  RESOURCE_DOT_CLASSES,
-} from "../../lib/resource-labels";
+import { resourceLabels } from "../../lib/resource-labels";
+import { paletteHue } from "@/features/metrics/components/chart-layout";
 import type { LogLine } from "../../types";
 import { setupVirtualGeometry } from "@/test/virtual-geometry";
 
@@ -86,12 +84,11 @@ describe("LogLineList resource labels (w3/m505)", () => {
       ["[cache]", "/keyvalue/red-kv"],
     ]);
     const dots = links.map(
-      (a) => a.querySelector("[aria-hidden]")?.className ?? "",
+      (a) => a.querySelector<HTMLElement>("[aria-hidden]")?.style,
     );
-    RESOURCE_DOT_CLASSES.slice(0, 4).forEach((color, i) =>
-      expect(dots[i]).toContain(color),
+    RESOURCES.forEach((r, i) =>
+      expect(dots[i]?.backgroundColor).toBe(paletteHue(r.id)),
     );
-    expect(new Set(dots).size).toBe(4);
   });
 
   it("shows an unlisted resource's id, unlinked, until a read names it", () => {
@@ -101,8 +98,12 @@ describe("LogLineList resource labels (w3/m505)", () => {
         lines={[line({ resource: "srv-new", message: "joined later" })]}
       />,
     );
-    expect(screen.getByText("[srv-new]")).toBeInTheDocument();
+    const tag = screen.getByText("[srv-new]");
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    // Its dot is already its own color, which Render picks from the id.
+    expect(
+      tag.querySelector<HTMLElement>("[aria-hidden]")?.style.backgroundColor,
+    ).toBe(paletteHue("srv-new"));
   });
 
   it("leaves a single resource's log as it was: no resource label", () => {
@@ -116,22 +117,10 @@ describe("LogLineList resource labels (w3/m505)", () => {
     expect(screen.queryByText("[srv-web]")).not.toBeInTheDocument();
   });
 
-  it("keeps a resource's color by the server's order and cycles past the palette", () => {
-    const many = Array.from(
-      { length: RESOURCE_DOT_CLASSES.length + 1 },
-      (_, i) => ({
-        id: `srv-${i}`,
-        name: "",
-        type: "web_service",
-        environmentId: null,
-      }),
-    );
-    const labels = resourceLabels(many);
-    expect(labels.get("srv-0")?.dotClass).toBe(RESOURCE_DOT_CLASSES[0]);
-    expect(labels.get(`srv-${RESOURCE_DOT_CLASSES.length}`)?.dotClass).toBe(
-      RESOURCE_DOT_CLASSES[0],
-    );
-    // A resource without a name is named by its id.
+  it("names a resource without a name by its id", () => {
+    const labels = resourceLabels([
+      { id: "srv-1", name: "", type: "web_service", environmentId: null },
+    ]);
     expect(labels.get("srv-1")?.name).toBe("srv-1");
   });
 });

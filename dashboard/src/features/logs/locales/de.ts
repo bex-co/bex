@@ -470,6 +470,17 @@ const deLogs: Record<string, TranslationEntry> = {
     description:
       "Project Request Logs view with no web service in it (w3/m505)",
   },
+  "logs.tooManyResourcesTitle": {
+    message: "Zu viele Ressourcen",
+    description:
+      "Project log view state: the view covers more resources than one log read does (Render's Too many resources, w4/m886)",
+  },
+  "logs.tooManyResourcesBody": {
+    message:
+      "Logs können bis zu 100 Ressourcen gleichzeitig anzeigen. Diese Ansicht mit Filtern nach Umgebung, Ressourcentyp oder Ressource eingrenzen.",
+    description:
+      "Body of the Too many resources state, in Render's words: the cap and the filters that narrow the view (w4/m886)",
+  },
   "logs.projectEmptyTitle": {
     message: "Keine Logs in diesem Zeitraum",
     description:

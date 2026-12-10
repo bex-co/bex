@@ -1,0 +1,191 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package logs
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
+	"github.com/bex-co/bex/lego/backend/internal/testenv"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// On the pinned Loki (BEX_TEST_LOKI_URL), a project view of 100 web services
+// (w4/m886, Render's cap) reads its newest page, a text search and its
+// instance and level values across all of them, each well inside the 18 s
+// scan budget a single resource's read has (lokiScanBudget). Each service
+// logged 30 app lines and 10 request lines in the last hour.
+func TestProjectViewOfAHundredResourcesOnThePinnedLoki(t *testing.T) {
+	base := os.Getenv("BEX_TEST_LOKI_URL")
+	if base == "" {
+		testenv.Skip(t, "BEX_TEST_LOKI_URL not set")
+	}
+	base = strings.TrimRight(base, "/")
+	ns := fmt.Sprintf("w4-m886-%d", time.Now().UnixNano())
+	now := time.Now().UTC()
+	since := now.Add(-time.Hour)
+
+	var objs []client.Object
+	var resources []savedsearch.Resource
+	var streams []map[string]any
+	for i := range maxLogResources {
+		id := fmt.Sprintf("srv-scale%03d", i)
+		app := sampleApp(id)
+		app.Namespace = ns
+		app.Spec.Type = appv1alpha1.TypeWebService
+		app.CreationTimestamp = metav1.NewTime(now.Add(-2 * time.Hour))
+		objs = append(objs, app)
+		resources = append(resources, savedsearch.Resource{ID: id, Name: id, Type: appv1alpha1.TypeWebService})
+		for _, level := range []string{"info", "error"} {
+			var values [][2]string
+			for n := range 15 {
+				at := since.Add(time.Duration(n*4)*time.Minute + time.Duration(i)*time.Second)
+				msg := fmt.Sprintf("%s line %d of %s", level, n, id)
+				if i%10 == 0 && n == 7 {
+					msg += " needle"
+				}
+				values = append(values, [2]string{strconv.FormatInt(at.UnixNano(), 10), msg})
+			}
+			streams = append(streams, map[string]any{
+				"stream": map[string]string{"namespace": ns, "app": id, "container": "app", "pod": id + "-1", "type": LogTypeApp, "level": level},
+				"values": values,
+			})
+		}
+		var requests [][2]string
+		for n := range 10 {
+			at := since.Add(time.Duration(n*5)*time.Minute + time.Duration(i)*time.Second + time.Millisecond)
+			record, _ := json.Marshal(map[string]any{"RequestHost": id + ".onbex.co", "RequestPath": "/"})
+			requests = append(requests, [2]string{strconv.FormatInt(at.UnixNano(), 10), string(record)})
+		}
+		streams = append(streams, map[string]any{
+			"stream": map[string]string{"namespace": ns, "app": id, "type": LogTypeRequest, "method": "GET", "status": "200", "level": "info"},
+			"values": requests,
+		})
+	}
+	body, _ := json.Marshal(map[string]any{"streams": streams})
+	resp, err := http.Post(base+"/loki/api/v1/push", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("push: HTTP %d", resp.StatusCode)
+	}
+
+	svc := newService(nil, objs...)
+	svc.Namespace = ns
+	requests := &countingTransport{next: http.DefaultTransport}
+	hc := &http.Client{Transport: requests, Timeout: 30 * time.Second}
+	svc.History = NewLokiSource(base, hc)
+	svc.LabelValues = NewLokiLabelValuesSource(base, hc)
+	svc.Projects = &fakeProject{workspace: "tea-home", resources: resources}
+	ctx := context.Background()
+	window := LogQuery{Since: since, End: now}
+
+	// The store indexes a push within a moment; ask until it answers.
+	for range 50 {
+		if entries, _ := svc.History(ctx, ns, LogQuery{App: resources[len(resources)-1].ID, Since: since, End: now, Limit: 1}); len(entries) > 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	timed := func(what string, read func() error) {
+		t.Helper()
+		started, sent := time.Now(), requests.n.Load()
+		if err := read(); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		took := time.Since(started)
+		t.Logf("%s over %d resources: %v, %d Loki requests", what, len(resources), took.Round(time.Millisecond), requests.n.Load()-sent)
+		if took > lokiScanBudget {
+			t.Fatalf("%s took %v, over the %v a single resource's read may scan", what, took, lokiScanBudget)
+		}
+	}
+	timed("newest page", func() error {
+		page, read, err := svc.queryProjectLogPage(ctx, "prj-observed", "", nil, window)
+		if err != nil {
+			return err
+		}
+		if len(read) != maxLogResources || len(page.Entries) != projectLogPageSize || !page.HasMore {
+			return fmt.Errorf("read %d resources, %d lines, hasMore %v; want %d, %d, true", len(read), len(page.Entries), page.HasMore, maxLogResources, projectLogPageSize)
+		}
+		// The newest lines are the last services' (each service's lines are
+		// a second later than the one before it).
+		if got := page.Entries[0].Labels["service"]; got != resources[len(resources)-1].ID {
+			return fmt.Errorf("newest line is %s's, want %s's", got, resources[len(resources)-1].ID)
+		}
+		return nil
+	})
+	timed("text search", func() error {
+		q := window
+		q.Search = []string{"needle"}
+		page, _, err := svc.queryProjectLogPage(ctx, "prj-observed", "", nil, q)
+		if err != nil {
+			return err
+		}
+		// Every tenth service logged the needle once at info and once at error.
+		if want := 2 * maxLogResources / 10; len(page.Entries) != want || page.HasMore {
+			return fmt.Errorf("search found %d lines, hasMore %v; want %d, false", len(page.Entries), page.HasMore, want)
+		}
+		return nil
+	})
+	timed("instance values", func() error {
+		values, err := svc.queryProjectLabelValues(ctx, "prj-observed", "", nil, LabelInstance, window)
+		if err != nil {
+			return err
+		}
+		if len(values) != maxLogResources {
+			return fmt.Errorf("%d instances, want %d", len(values), maxLogResources)
+		}
+		return nil
+	})
+	timed("level values", func() error {
+		values, err := svc.queryProjectLabelValues(ctx, "prj-observed", "", nil, LabelLevel, window)
+		if err != nil {
+			return err
+		}
+		if strings.Join(values, ",") != "error,info" {
+			return fmt.Errorf("levels %v, want error and info", values)
+		}
+		return nil
+	})
+}
+
+// countingTransport counts the requests sent through it.
+type countingTransport struct {
+	next http.RoundTripper
+	n    atomic.Int64
+}
+
+func (c *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	c.n.Add(1)
+	return c.next.RoundTrip(r)
+}

@@ -443,6 +443,17 @@ const jaLogs: Record<string, TranslationEntry> = {
     description:
       "Project Request Logs view with no web service in it (w3/m505)",
   },
+  "logs.tooManyResourcesTitle": {
+    message: "リソースが多すぎます",
+    description:
+      "Project log view state: the view covers more resources than one log read does (Render's Too many resources, w4/m886)",
+  },
+  "logs.tooManyResourcesBody": {
+    message:
+      "ログに一度に表示できるリソースは 100 件までです。フィルターで環境、リソースタイプ、リソースを指定して、このビューを絞り込んでください。",
+    description:
+      "Body of the Too many resources state, in Render's words: the cap and the filters that narrow the view (w4/m886)",
+  },
   "logs.projectEmptyTitle": {
     message: "この期間のログはありません",
     description:

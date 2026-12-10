@@ -298,12 +298,12 @@ func TestProjectReadRefusals(t *testing.T) {
 	}
 
 	var many []savedsearch.Resource
-	for i := range maxProjectLogResources + 1 {
-		many = append(many, savedsearch.Resource{ID: fmt.Sprintf("srv-%02d", i), Name: "s", Type: "web_service"})
+	for i := range maxLogResources + 1 {
+		many = append(many, savedsearch.Resource{ID: fmt.Sprintf("srv-%03d", i), Name: "s", Type: "web_service"})
 	}
 	project.set(many...)
 	_, errs := runProjectQuery(t, svc, context.Background(), `project:"prj-observed"`)
-	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "this view reads 21 resources, and one project log query reads at most 20") {
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "this view reads 101 resources, and one project log query reads at most 100") {
 		t.Fatalf("over the cap: %v", errs)
 	}
 
@@ -398,12 +398,12 @@ func TestProjectTailFollowsTheScopeAsItChanges(t *testing.T) {
 func TestProjectTailRefusesBeforeStreaming(t *testing.T) {
 	svc, project := projectFixture()
 	var many []savedsearch.Resource
-	for i := range maxProjectLogResources + 1 {
-		many = append(many, savedsearch.Resource{ID: fmt.Sprintf("srv-%02d", i), Name: "s", Type: "web_service"})
+	for i := range maxLogResources + 1 {
+		many = append(many, savedsearch.Resource{ID: fmt.Sprintf("srv-%03d", i), Name: "s", Type: "web_service"})
 	}
 	project.set(many...)
 	rec := subscribeProject(t, svc, url.Values{"project": {"prj-observed"}}, time.Second)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"too_many_resources"`) || !strings.Contains(rec.Body.String(), "at most 20 resources") {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"too_many_resources"`) || !strings.Contains(rec.Body.String(), "at most 100 resources") {
 		t.Fatalf("over the cap => %d %s", rec.Code, rec.Body.String())
 	}
 	rec = subscribeProject(t, svc, url.Values{"project": {"prj-observed"}, "filterDocument": {`{"filters":[],"version":3}`}}, time.Second)

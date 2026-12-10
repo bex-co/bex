@@ -495,6 +495,17 @@ const esLogs: Record<string, TranslationEntry> = {
     description:
       "Project Request Logs view with no web service in it (w3/m505)",
   },
+  "logs.tooManyResourcesTitle": {
+    message: "Demasiados recursos",
+    description:
+      "Project log view state: the view covers more resources than one log read does (Render's Too many resources, w4/m886)",
+  },
+  "logs.tooManyResourcesBody": {
+    message:
+      "Los logs pueden mostrar hasta 100 recursos a la vez. Usa filtros para acotar esta vista por entorno, tipo de recurso o recurso.",
+    description:
+      "Body of the Too many resources state, in Render's words: the cap and the filters that narrow the view (w4/m886)",
+  },
   "logs.projectEmptyTitle": {
     message: "No hay logs en este intervalo",
     description:
