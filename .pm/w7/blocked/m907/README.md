@@ -6,22 +6,22 @@
 
 | id   | title | est | depends_on |
 | ---- | ----- | --- | ---------- |
-| t001 | Sampling design for active sessions by wait event | 45m | w7/m906/t002 |
-| t002 | The load query in bex's exporter queries, and its scrape | 60m | t001 |
-| t003 | Source, REST and MCP for Postgres load | 60m | t002 |
+| [t001](done/t001.md) | Sampling design for active sessions by wait event — **DONE** | 45m | w7/m906/t002 |
+| [t002](done/t002.md) | The load query in bex's exporter queries, and its scrape — **DONE** | 60m | t001 |
+| [t003](done/t003.md) | Source, REST and MCP for Postgres load — **DONE** | 60m | t002 |
 | t004 | Live check: CPU, a lock wait, and an idle database | 45m | t003 |
 | t005 | Render parity | 30m | t004 |
 | t006 | Simplify | 20m | t005 |
 | t007 | Test coverage | 45m | t005 |
 | t008 | Closeout | 15m | t007 |
 
-## Landing and live checks
+## Implementation and live checks
 
-On 2026-12-10, the local candidate `loopx/w7/m907-candidate` at `c50c889b01` implemented the REST and MCP load series. Exact SQL on PostgreSQL 17 saw six CPU sessions across two databases and one `Lock` / `relation` waiter. It produced only the observation marker when idle and while platform sessions were active. Promtool and focused backend tests covered missed scrapes, idle windows, HA and read replicas, a final partial bucket, and REST and MCP agreement. Operator controllers passed in the full run. The proxy package passed on its own after a disk write failure and byte comparison failure in the full run. GitOps validation and operator lint passed.
+The implementation reached main in `e1694a6d51`. The exact landing gate passed with the pinned PostgreSQL 17 image, real OpenFGA, OpenBao and Loki, and the normal CLI suite. Host storage recovered before the replay. The disposable Postgres data and compilation files used RAM-backed storage during verification.
 
-The backend landing suite lost Postgres, OpenFGA and OpenBao when OrbStack stopped on both attempts. Host free space fell below 200 MiB during the retry. Docker restarted and the failed run's own containers and temporary build files were removed. The full backend suite still needs a host that can keep its dependencies running. Replay the candidate against current main and run the landing gates with real dependencies before pushing it.
+The query samples at 30 seconds from a 25-second CNPG cache. bex uses `CPU` for both labels on a session running without a wait event. A missing wait group contributes zero for a successful observation. A missed scrape contributes no observation. The final partial bucket is included. Render's exact sampling interval, second CPU label, and response to multiple IDs are unverified.
 
-The candidate samples at 30 seconds from a 25-second CNPG cache and uses `CPU` for both labels when the backend is running without a wait event. Render's exact sampling interval, second CPU label, and multi-ID error are unverified. The live dev-7 check needs working worker networking and authentication. After landing, verify the managed series, scrape cost and head-series growth on the production pin that carries the feature.
+The exact SQL in an isolated PostgreSQL 17 fixture saw six CPU sessions across two databases and one `Lock` / `relation` waiter. An idle database and one with only platform and tagged Insights sessions emitted just the observation marker. The SQL took 0.116 ms on that fixture under load. The dedicated scrape fetches the full exporter endpoint and retains only the load gauge. The dev-7 walk and production pin that carries `e1694a6d51` are required for the managed series and head-series and scrape-cost measurements in t004.
 
 ## Definition of done
 
