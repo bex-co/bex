@@ -1,9 +1,10 @@
 """Drive bex sandboxes with the unmodified Render Python SDK (w32/m284).
 
 Walks every sandbox method of the sync client, the async client's core path,
-the generated execution, image-list and credential calls, and every typed
-error a situation on bex can raise (the `codes` of
-lego/backend/internal/sandbox/testdata/sdk-v1.13.0-contract.json; w22/033).
+the generated execution, stop, image-list and credential calls, and every
+typed error a situation on bex can raise (the `codes` of
+lego/backend/internal/sandbox/testdata/sdk-v1.15.0-contract.json; w22/033,
+w22/052).
 Each step prints `PASS <step>` or `FAIL <step>: <error>`; the exit status is
 the number of failed steps. Every sandbox, group, image and project it creates
 is removed at the end.
@@ -19,6 +20,7 @@ import os
 import secrets
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import warnings
@@ -53,6 +55,7 @@ from render.public_api.api.sandboxes import (
     restore_sandbox_group_credential,
     retrieve_sandbox_group_credential,
     retrieve_sandbox_execution,
+    stop_sandbox_execution,
     update_sandbox_group_credential,
 )
 from render.public_api.models import (
@@ -261,6 +264,64 @@ def executions():
     one = retrieve_sandbox_execution.sync_detailed(state["id"], newest.id, client=sandboxes.client, owner_id=owner)
     assert one.status_code == 200 and one.parsed.id == newest.id, (one.status_code, one.content[:200])
     return f"{len(items)} listed, newest {newest.type_.value}/{newest.operation.value}"
+
+
+def stop_execution():
+    # v1.14.0's generated stop_sandbox_execution: a running command stops and
+    # its stream ends, the sandbox keeps running, and a second stop of the
+    # ended command is the same 204 (Render's stop is idempotent).
+    marker = f"sdk-compat-stop-{run}"
+    ran = {}
+
+    def long_command():
+        try:
+            ran["out"], ran["code"] = run_command(state["id"], f"printf {marker}; sleep 300; printf late")
+        except Exception as exc:  # noqa: BLE001 - reported by the step
+            ran["error"] = exc
+
+    thread = threading.Thread(target=long_command, daemon=True)
+    thread.start()
+    target, deadline = None, time.monotonic() + 60
+    while target is None:
+        assert time.monotonic() < deadline, "the command never listed as a running execution"
+        time.sleep(1)
+        resp = list_sandbox_executions.sync_detailed(state["id"], client=sandboxes.client, owner_id=owner, limit=10)
+        assert resp.status_code == 200, (resp.status_code, resp.content[:200])
+        for item in resp.parsed:
+            if marker in (item.execution.command or "") and not item.execution.stopped_at:
+                target = item.execution.id
+    # The record exists from the token mint; a stop before the stream redeems
+    # it would keep the command from ever starting instead of stopping it.
+    time.sleep(2)
+
+    def stop(when):
+        resp = stop_sandbox_execution.sync_detailed(state["id"], target, client=sandboxes.client, owner_id=owner)
+        assert resp.status_code == 204 and not resp.content, (when, resp.status_code, resp.content[:200])
+
+    stop("running")
+    thread.join(30)
+    assert not thread.is_alive(), "the stream did not end within 30 s of the stop"
+    stop("ended")
+    assert "late" not in ran.get("out", ""), ran
+    one = retrieve_sandbox_execution.sync_detailed(state["id"], target, client=sandboxes.client, owner_id=owner)
+    assert one.status_code == 200 and one.parsed.stopped_at, (one.status_code, one.content[:200])
+    status = sandboxes.from_id(state["id"]).status
+    assert status == "running", status
+    ended = f"exit {ran['code']}" if "code" in ran else type(ran.get("error")).__name__
+    return f"204 twice, stream ended ({ended}), execution stopped, sandbox running"
+
+
+def idle_timeout_refused():
+    # A nonzero idle timeout under 60 s is Render's 400; v1.14.0's ErrorCode
+    # names its code, invalid_idle_timeout_seconds, which no class maps, so
+    # the SDK raises a ClientError.
+    try:
+        box = sandboxes.create(plan="1c-2g", idle_timeout_seconds=59, network_policy="deny-all")
+        created.append(box.id)
+    except ClientError as exc:
+        assert exc.status_code == 400 and "idle" in str(exc).lower(), (exc.status_code, exc.code, str(exc))
+        return f"ClientError 400 code={exc.code}: {exc}"
+    raise AssertionError("a 59 s idle timeout was accepted")
 
 
 def unknown_sandbox():
@@ -826,6 +887,8 @@ if "id" in state:
     step("copy_to / copy_from directory", files_directory)
     step("copy_from missing file", missing_file)
     step("generated list/retrieve executions", executions)
+    step("generated stop_sandbox_execution", stop_execution)
+    step("create with idle_timeout_seconds=59 refused", idle_timeout_refused)
     step("from_id / terminate / suspend unknown sandbox", unknown_sandbox)
     if "default_group" in state:
         step("list_groups", list_groups)

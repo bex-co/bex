@@ -35,8 +35,9 @@ cd "$(dirname "$0")/.."
 : "${RENDER_WORKSPACE_ID:?set RENDER_WORKSPACE_ID to the fixture workspace}"
 export BEX_API_URL="${BEX_API_URL%/}"
 
-python_sdk_version=1.13.0
-typescript_sdk_version=1.13.0
+# The two languages release separately, so their newest versions differ.
+python_sdk_version=1.14.0
+typescript_sdk_version=1.15.0
 only="${SDK_COMPAT_ONLY:-}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

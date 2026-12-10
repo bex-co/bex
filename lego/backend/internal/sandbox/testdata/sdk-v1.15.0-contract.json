@@ -1,11 +1,11 @@
 {
-  "_comment": "Render's Python and TypeScript SDK v1.13.0 sandbox contract (w3/182; w22/m445 t001 froze v1.10.0): which API error code each SDK turns into a named error class, how they read a sandbox that never existed and one that has ended, what an image's failureCode is read from, the requests of the calls v1.9.0 to v1.13.0 added, how exec's result() reads a stream, how often a wait reads the sandbox, and the alpha calls bex refuses by name. Read from the SDKs' source at the commit below on 2026-12-04 (re-verified 2026-12-06). sdk_compat_test.go drives bex into the situation behind every code (or reads its reason in cannotOccurOnBex), replays the requests against bex-api's REST routes and spends a wait's reads from the read rate class; file_not_found is answered by the ssh-gateway's file gateway and pinned in internal/sshgateway/sandboxfiles; the notOffered requests go through bex-api's composed server in internal/api (sdk_not_offered_contract_test.go). Paths are relative to the API base (bex serves them under /v1); $OWNER, $GROUP, $SANDBOX, $IMAGE, $SOURCE and $ENV stand for the workspace, a group, a sandbox, an image, the reference an import names and an environment. The group environment calls are in group-environment-contract.json (w22/m603 t001), not repeated here. To regenerate: clone render-oss/sdk at the two tags and re-read the files named in each SDK's source.",
+  "_comment": "Render's Python SDK v1.14.0 and TypeScript SDK v1.15.0 sandbox contract (w22/052; w3/182 read v1.13.0, w22/m445 t001 froze v1.10.0): which API error code each SDK turns into a named error class, how they read a sandbox that never existed and one that has ended, what an image's failureCode is read from, the requests of the calls v1.9.0 to v1.14.0 added, how exec's result() reads a stream, how often a wait reads the sandbox, the alpha calls bex refuses by name, and what the regenerated REST clients added since v1.13.0 (generated). Read from the SDKs' source at the commits below on 2026-12-09 (v1.13.0 was read on 2026-12-04 and re-verified 2026-12-06). sdk_compat_test.go drives bex into the situation behind every code (or reads its reason in cannotOccurOnBex), replays the requests against bex-api's REST routes and spends a wait's reads from the read rate class; file_not_found is answered by the ssh-gateway's file gateway and pinned in internal/sshgateway/sandboxfiles; the notOffered requests go through bex-api's composed server in internal/api (sdk_not_offered_contract_test.go). Paths are relative to the API base (bex serves them under /v1); $OWNER, $GROUP, $SANDBOX, $EXEC, $IMAGE, $SOURCE and $ENV stand for the workspace, a group, a sandbox, a command run (exe-…), an image, the reference an import names and an environment. The group environment calls are in group-environment-contract.json (w22/m603 t001), not repeated here. To regenerate: clone render-oss/sdk at the two tags and re-read the files named in each SDK's source; the two languages release separately, so each SDK names its own tag.",
   "sdks": {
     "typescript": {
       "package": "@renderinc/sdk",
-      "tag": "typescript/v1.13.0",
-      "commit": "0f8ea614e7b83db9b1db929fc2fff72a261f4462",
-      "released": "2026-12-03T20:52:35Z",
+      "tag": "typescript/v1.15.0",
+      "commit": "05ab792070525b56a8846a0531c0405dd86fff1f",
+      "released": "2026-12-09T03:28:20Z",
       "source": [
         "typescript/src/errors.ts",
         "typescript/src/utils/http.ts: getApiError, clientErrorForCode",
@@ -16,9 +16,9 @@
     },
     "python": {
       "package": "render-sdk",
-      "tag": "python/v1.13.0",
-      "commit": "0f8ea614e7b83db9b1db929fc2fff72a261f4462",
-      "released": "2026-12-03T20:52:39Z",
+      "tag": "python/v1.14.0",
+      "commit": "eaab4c79a6d5665e7edd3a514176d8f10cd677d6",
+      "released": "2026-12-09T03:28:28Z",
       "module": "render.sandbox (render.experimental.sandbox still imports, deprecated)",
       "source": [
         "python/render/sandbox/errors.py",
@@ -28,12 +28,14 @@
         "python/render/shared_filesystem/api.py: SharedFilesystemApi",
         "python/render/public_api/api/sandboxes/suspend_sandbox.py, python/render/public_api/api/shared_filesystems/create_shared_filesystem.py: _parse_response",
         "python/render/public_api/models/sandbox_detail_response.py: SandboxDetailResponse.from_dict",
-        "python/render/client/errors.py: ClientError, RateLimitError, ServerError"
+        "python/render/client/errors.py: ClientError, RateLimitError, ServerError",
+        "python/render/public_api/api/sandboxes/stop_sandbox_execution.py: _get_kwargs, _parse_response"
       ]
     }
   },
   "sinceV1_9_0": "No error class or code changed: typescript/src/errors.ts and typescript/src/utils/http.ts are byte-identical at typescript/v1.9.0 (12fb684bb0ad4fc88ba81f39893975f6a4dfdf01), and python/render/sandbox/errors.py equals v1.9.0's python/render/experimental/sandbox/errors.py, with the same _CLIENT_ERRORS_BY_CODE. v1.10.0 moved the Python module and TypeScript sources out of experimental, added the group environment calls and Python's terminate of a canceled create.",
-  "sinceV1_10_0": "No code or class v1.10.0 mapped changed: every row of codes reads the same at the v1.13.0 commit, and so do ended, image and the requests v1.10.0 had. v1.11.0 (0823216c23483031380e505374b0669b972c87f0, 2026-11-24) added suspend() to both SDKs and TypeScript's exec().result(). v1.12.0 (1468eaef4aaeabd90ba81c947b35087d44ec75d0, 2026-12-01) added TypeScript's SandboxNotFoundError for a 404 from get, terminate and suspend, made create and get parse Render's sandboxDetailResponse (the sandbox schema's required fields, with optional exposedPorts and sharedFilesystems), and added the private-alpha ports calls with the codes port_not_exposed and port_limit_exceeded. v1.13.0 (this commit, 2026-12-03) added the alpha shared filesystem calls, made a sandbox wait read every 100 ms for its first 2 seconds (the first delay was 250 ms and doubled at once), and made Python read an exec stream to its end before it yields the exit and reuse its connections.",
+  "sinceV1_10_0": "No code or class v1.10.0 mapped changed: every row of codes reads the same at the v1.13.0 commit, and so do ended, image and the requests v1.10.0 had. v1.11.0 (0823216c23483031380e505374b0669b972c87f0, 2026-11-24) added suspend() to both SDKs and TypeScript's exec().result(). v1.12.0 (1468eaef4aaeabd90ba81c947b35087d44ec75d0, 2026-12-01) added TypeScript's SandboxNotFoundError for a 404 from get, terminate and suspend, made create and get parse Render's sandboxDetailResponse (the sandbox schema's required fields, with optional exposedPorts and sharedFilesystems), and added the private-alpha ports calls with the codes port_not_exposed and port_limit_exceeded. v1.13.0 (0f8ea614e7b83db9b1db929fc2fff72a261f4462, 2026-12-03) added the alpha shared filesystem calls, made a sandbox wait read every 100 ms for its first 2 seconds (the first delay was 250 ms and doubled at once), and made Python read an exec stream to its end before it yields the exit and reuse its connections.",
+  "sinceV1_13_0": "Nothing the hand-written sandbox code reads changed: every file named in each SDK's source except the new stop_sandbox_execution.py is byte-identical at both tags to v1.13.0 (0f8ea614e7b83db9b1db929fc2fff72a261f4462), and python/render/client/errors.py only gained Workflows classes (ResponseParseError, PurgedStepError). So codes, statuses, ended, image, notOffered and every earlier request read the same. TypeScript v1.14.0 (3fb7be30febac5f187f4dc74c5de2635423d5502, 2026-12-07) and v1.15.0 (this tag, 2026-12-09) changed Workflows and regenerated src/generated/schema.ts; Python v1.14.0 (this tag, 2026-12-09) changed Workflows and regenerated render.public_api. Workflows are a non-goal on bex (.pm/DO_NOT_DO.md). What the regenerated clients added is in generated; Python's stop_sandbox_execution is replayed as requests.stopSandboxExecution.",
   "codes": [
     {
       "code": "snapshot_creating",
@@ -360,7 +362,52 @@
       "reads": "a plain array of sharedFilesystem, no cursor",
       "note": "served since w6/m888 t003 (was refused by name)"
     },
+    "stopSandboxExecution": {
+      "sdk": "python",
+      "method": "POST",
+      "path": "/sandboxes/$SANDBOX/execs/$EXEC/stop?ownerId=$OWNER",
+      "success": [204],
+      "reads": "nothing: 204 is parsed as None; 400, 401, 403, 404, 429, 500 and 503 are parsed as Error, any other status is UnexpectedStatus",
+      "note": "since Python v1.14.0, the generated render.public_api.api.sandboxes.stop_sandbox_execution (Render's stop-sandbox-execution). It stops a running command without terminating the sandbox and is idempotent once the command has finished; a file transfer cannot be stopped. Served since w3/m749. TypeScript's client has no call for it"
+    },
     "groupEnvironment": "group-environment-contract.json"
+  },
+  "generated": {
+    "_comment": "What the regenerated REST clients added at these tags (w22/052). None is a named error class or a call of the sandbox clients: user code meets them through Python's render.public_api and TypeScript's generated schema types. Each entry records bex's answer and the test or item that holds it.",
+    "errorCodes": [
+      {
+        "code": "invalid_idle_timeout_seconds",
+        "status": 400,
+        "on": "create with a nonzero idleTimeoutSeconds outside 60 to 86400",
+        "typescript": null,
+        "python": null,
+        "sdks": "Python's ErrorCode enum and TypeScript's create-sandbox 400 description name it; neither maps it to a class, so both raise ClientError",
+        "bex": "400 with the code on GraphQL createSandbox and MCP spawn_sandbox; REST answers 400 with the message and params and carries the code once the pinned OpenAPI's errorCode vocabulary does (w8/411; Render's live OpenAPI lists it on 2026-12-09, the pin does not)",
+        "pinnedBy": "internal/sandbox/cli_flags_test.go, internal/api/sandbox_create_flags_gate_test.go"
+      }
+    ],
+    "runOperations": {
+      "values": ["sync", "stream", "session"],
+      "added": ["session"],
+      "where": "the operation path parameter of POST /sandboxes/$SANDBOX/runs/{operation}/token (TypeScript paths and operations, Python ConnectSandboxRunOperation)",
+      "session": "a WebSocket at the token's uri (wss, subprotocol render.sandbox-exec.v1, method GET) that carries the command's stdin and signals; closing it kills the command, and a sandbox started before sessions existed answers the upgrade with 501",
+      "bex": "only stream is served, which is the one operation either SDK's exec sends; sync and session answer the generic 400 unsupported run operation until w22/053 refuses both by name"
+    },
+    "executionOperations": {
+      "added": ["session"],
+      "where": "Python ExecutionOperation, read by list_sandbox_executions and retrieve_sandbox_execution",
+      "bex": "never sends it: bex records only the operations it serves (stream, sync for MCP sandbox_exec, upload, download), all in the enum since v1.13.0"
+    },
+    "auditLogEvents": {
+      "added": [
+        "CreateSandboxCredentialEvent",
+        "UpdateSandboxCredentialEvent",
+        "DeleteSandboxCredentialEvent",
+        "RestoreSandboxCredentialEvent"
+      ],
+      "where": "Python AuditLogEvent, a strict enum: list_owner_audit_logs and list_organization_audit_logs raise ValueError on an event outside it (render.public_api.models.audit_log)",
+      "bex": "w22/m903 maps bex's sandbox credential verbs to these four names"
+    }
   },
   "notOffered": {
     "_comment": "Calls Render labels private alpha (ports, v1.12.0) or alpha (shared filesystems, v1.13.0), which bex does not offer (ADR104 § Out of scope); the shared-filesystem list and create are served since w6/m888 (requests), and a sandbox create that mounts one is still refused. None is in Render's public OpenAPI. bex-api refuses each by name, never with the router's bare answer: a route with 404 and bex's code, the create field with 400 and the sentence alone (create-sandbox is a Render operation, whose errors carry only Render's codes, w8/411). Both SDKs raise a ClientError that carries the message. $PORT stands for a port number.",

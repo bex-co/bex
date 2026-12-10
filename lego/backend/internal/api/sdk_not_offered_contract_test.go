@@ -32,16 +32,16 @@ import (
 
 // w3/182: the calls of Render's SDK v1.13.0 for sandbox ports at a public URL
 // (private alpha on Render) and a sandbox create that mounts a shared
-// filesystem (alpha), as internal/sandbox/testdata/sdk-v1.13.0-contract.json
-// records them, go through the composed server and each gets the refusal the
-// contract names: a sentence saying the feature is not offered, which both
-// SDKs raise as a ClientError carrying it. The shared-filesystem list and
+// filesystem (alpha), as internal/sandbox/testdata/sdk-v1.15.0-contract.json
+// records them (unchanged since v1.13.0), go through the composed server and
+// each gets the refusal the contract names: a sentence saying the feature is
+// not offered, which both SDKs raise as a ClientError carrying it. The shared-filesystem list and
 // create are served since w6/m888 (TestSDKSharedFilesystemListAndCreateAreServed).
 //
 // The contract's routes are exactly the ones sandbox.NotOfferedRoutes mounts,
 // so a route added to either side without the other fails here.
 func TestSDKPortsAndASharedFilesystemMountAreRefusedByName(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.13.0-contract.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.15.0-contract.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestSDKPortsAndASharedFilesystemMountAreRefusedByName(t *testing.T) {
 // 201 with Render's SharedFilesystem, the same create again 200 with the same
 // id (both statuses the SDK accepts), and list a plain array holding it.
 func TestSDKSharedFilesystemListAndCreateAreServed(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.13.0-contract.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.15.0-contract.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

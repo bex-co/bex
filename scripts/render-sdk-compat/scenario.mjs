@@ -1,7 +1,8 @@
 // Drive bex sandboxes with the unmodified Render TypeScript SDK (w32/m284).
 // Walks every sandbox method of the client and every typed error a situation
 // on bex can raise (the `codes` of
-// lego/backend/internal/sandbox/testdata/sdk-v1.13.0-contract.json; w22/033).
+// lego/backend/internal/sandbox/testdata/sdk-v1.15.0-contract.json; w22/033,
+// w22/052).
 // Prints `PASS <step>` / `FAIL <step>: <error>`; exits with the failure count.
 // Every sandbox, group, image and project it creates is removed at the end.
 // Reads RENDER_API_KEY,
@@ -180,6 +181,17 @@ if (state.id) {
     return `${got.size} bytes round trip`;
   });
   await step("download missing file", () => notFound(() => sandboxes.download(state.id, "/tmp/does-not-exist-sdk")));
+  await step("create with idleTimeoutSeconds 59 refused", async () => {
+    // Render's 400 invalid_idle_timeout_seconds, which no class maps: a ClientError.
+    try {
+      const box = await sandboxes.create({ plan: "1c-2g", idleTimeoutSeconds: 59, networkPolicy: denyAll });
+      created.add(box.id);
+    } catch (err) {
+      if (!(err instanceof ClientError) || err.statusCode !== 400 || !/idle/i.test(err.message)) throw err;
+      return `${err.constructor.name} 400 code=${err.code}: ${err.message}`;
+    }
+    throw new Error("a 59 s idle timeout was accepted");
+  });
   await step("get / terminate / suspend unknown sandbox", async () => {
     // v1.12.0: SandboxNotFoundError for an id that was never valid.
     const said = await raises(SandboxNotFoundError, () => sandboxes.get(missingSandbox));

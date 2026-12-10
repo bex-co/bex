@@ -299,18 +299,22 @@ func TestSandboxNames(t *testing.T) {
 	}
 }
 
-// ---- The SDKs' sandbox contract (w22/m445 froze v1.10.0, w3/182 v1.13.0) ----
+// ---- The SDKs' sandbox contract (w22/m445 froze v1.10.0, w3/182 v1.13.0, w22/052 Python v1.14.0 and TypeScript v1.15.0) ----
 
-// sdkContractVersion is the release of Render's Python and TypeScript SDK the
-// contract was read from. A newer release is re-read into a fixture under its
-// own name, so no test can pass against a version it was not written for.
-const sdkContractVersion = "v1.13.0"
+// sdkContractTags are the releases of Render's TypeScript and Python SDK the
+// contract was read from; the two languages release separately. A newer
+// release is re-read into a fixture named after the newest of them, so no test
+// can pass against a version it was not written for.
+var sdkContractTags = map[string]string{"typescript": "typescript/v1.15.0", "python": "python/v1.14.0"}
 
-// sdkContract is testdata/sdk-<version>-contract.json: what the SDKs turn
-// into a named error class, how they read a sandbox that never existed and
-// one that has ended, the requests of the calls v1.9.0 to v1.13.0 added, how
-// exec's result() reads a stream and how often a wait reads the sandbox, read
-// from their source.
+// sdkContractFile is the fixture under testdata.
+const sdkContractFile = "sdk-v1.15.0-contract.json"
+
+// sdkContract is testdata/sdkContractFile: what the SDKs turn into a named
+// error class, how they read a sandbox that never existed and one that has
+// ended, the requests of the calls v1.9.0 to v1.14.0 added, how exec's
+// result() reads a stream and how often a wait reads the sandbox, read from
+// their source.
 type sdkContract struct {
 	SDKs map[string]struct {
 		Tag    string `json:"tag"`
@@ -362,7 +366,7 @@ type sdkRequest struct {
 
 func loadSDKContract(t *testing.T) sdkContract {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "sdk-"+sdkContractVersion+"-contract.json"))
+	raw, err := os.ReadFile(filepath.Join("testdata", sdkContractFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,9 +374,9 @@ func loadSDKContract(t *testing.T) sdkContract {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	for _, sdk := range []string{"typescript", "python"} {
-		if got := c.SDKs[sdk]; got.Tag != sdk+"/"+sdkContractVersion || len(got.Commit) != 40 {
-			t.Fatalf("the contract's %s source is %+v, want the %s tag and its commit", sdk, got, sdkContractVersion)
+	for sdk, tag := range sdkContractTags {
+		if got := c.SDKs[sdk]; got.Tag != tag || len(got.Commit) != 40 {
+			t.Fatalf("the contract's %s source is %+v, want the %s tag and its commit", sdk, got, tag)
 		}
 	}
 	return c
@@ -1329,5 +1333,39 @@ func TestAnSDKWaitsReadsAgainstTheReadClass(t *testing.T) {
 	}
 	if n := refused(every(time.Minute/30, 30*60), one); n == 0 {
 		t.Error("30 waited creates a minute for an hour were all served, want refused reads")
+	}
+}
+
+// ---- What Python SDK v1.14.0 added (w22/052) ----
+
+// Python's generated stop_sandbox_execution (v1.14.0) sends the contract's
+// request, ownerId in the query, and reads only the 204 as success. bex
+// answers it with a bodiless 204 that ends the running command and leaves the
+// sandbox running, and with the same 204 once the command has ended, since
+// Render's stop is idempotent.
+func TestTheSDKStopExecutionRequest(t *testing.T) {
+	c := loadSDKContract(t)
+	req := c.request(t, "stopSandboxExecution")
+	f, execs := commandsFixture(t)
+	ended := f.now.Add(-time.Second)
+	f.answerStop(fmt.Sprintf("exited exe-1 143 %d\n", ended.Unix()), 0)
+	mux := http.NewServeMux()
+	f.svc.RegisterREST(mux)
+	path := bindSDK(req.Path, map[string]string{"$SANDBOX": "os-1", "$EXEC": "exe-1", "$OWNER": "tea-a"})
+	for _, attempt := range []string{"running", "ended"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(req.Method, path, nil).WithContext(callerCtx()))
+		if !slices.Contains(req.Success, rec.Code) || rec.Body.Len() != 0 {
+			t.Fatalf("%s %s of a %s command = %d %q, want one of %v with no body", req.Method, path, attempt, rec.Code, rec.Body.String(), req.Success)
+		}
+	}
+	if got := f.stops(); len(got) != 1 {
+		t.Errorf("the gateway was asked to stop %v, want once: the second stop finds the command ended", got)
+	}
+	if rows := execs.snapshot(); rows[0].StoppedAt == nil || !rows[0].StoppedAt.Equal(ended) || rows[0].ExitCode == nil || *rows[0].ExitCode != 143 {
+		t.Errorf("record = %+v, want the command stopped at %v with exit 143", rows[0], ended)
+	}
+	if state := f.os.state("os-1"); state != "Running" {
+		t.Errorf("the sandbox is %s after the stop, want it still running", state)
 	}
 }
