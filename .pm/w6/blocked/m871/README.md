@@ -28,7 +28,7 @@
 - **Replicas (t002).** A read replica's id, `<dpg- id>-ro-<name>`, reads that replica's own CNPG cluster wherever a Postgres id is read. A Postgres's own id now reads only its primary and HA standby (it read every replica's pods since w6/m467); the storage-used warning still reads every cluster's volumes. Lag is one series per read replica, labelled `replica`, and none for the HA standby or a Postgres without a replica. The scrape jobs now keep a replica pod's network and transaction rows, which their regexes dropped. A replica's bandwidth is refused by name: the public proxy meters it with its Postgres's ([w6/261](../../261.md)).
 - **Replica page or selector.** Render gives each replica its own Metrics page; bex has no page per replica, so the Postgres's Metrics page has a Primary / read replica selector kept in the URL (`replica=<name>`), and the Network Metrics card stays on the Postgres.
 - **Switch (t003).** Render's labels are "Percentage" and "Total", Percentage first, and its Disk Usage switches too; bex follows all three, keeps the unit in `u` as service Metrics does, and draws the limit at 100%.
-- **Parity (t005).** Filed [w6/260](../../260.md) (apply lag beside replay lag) and [w6/261](../../261.md) (a replica's own bandwidth).
+- **Parity (t005).** Filed [w6/260](../../done/260.md) (apply lag beside replay lag) and [w6/261](../../261.md) (a replica's own bandwidth).
 
 ## Source + Goal linkage
 
