@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -395,4 +396,93 @@ func TestDomainPartnerClaimAndPromotion(t *testing.T) {
 			t.Fatalf("second claim = %q, %v, want pending", got.ClaimState, err)
 		}
 	})
+}
+
+// DomainHostsClaimedExcept is the Blueprint validation read: it must refuse
+// exactly the declaration sets the apply's ReplaceDomainClaims would —
+// another app's verified or still-pending host counts, an expired pending row
+// and the service's own rows never do. Both sides run here against the real
+// verbs, over one mixed fixture.
+func TestDomainHostsClaimedExceptMatchesReplace(t *testing.T) {
+	ctx := context.Background()
+	f := newClaimExpiryFixture(t, "self", "other")
+	self, other := f.apps["self"], f.apps["other"]
+	hosts := map[string]string{
+		"self-verified":  "except-self-verified.example.com",
+		"self-pending":   "except-self-pending.example.com",
+		"other-verified": "except-other-verified.example.com",
+		"other-pending":  "except-other-pending.example.com",
+		"other-stale":    "except-other-stale.example.com",
+	}
+	if err := f.s.AddDomain(ctx, self, hosts["self-verified"], ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.s.AddDomainClaim(ctx, self, hosts["self-pending"], "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.AddDomain(ctx, other, hosts["other-verified"], ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.s.AddDomainClaim(ctx, other, hosts["other-pending"], "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.s.AddDomainClaim(ctx, other, hosts["other-stale"], "", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.age(t, hosts["other-stale"], 49*time.Hour)
+
+	all := []string{
+		hosts["self-verified"], hosts["self-pending"],
+		hosts["other-verified"], hosts["other-pending"], hosts["other-stale"],
+		"except-free.example.com",
+	}
+	if got, err := f.s.DomainHostsClaimedExcept(ctx, all, self); err != nil {
+		t.Fatal(err)
+	} else if want := []string{hosts["other-pending"], hosts["other-verified"]}; !slices.Equal(got, want) {
+		t.Errorf("Except(self) = %v, want %v", got, want)
+	}
+	if got, err := f.s.DomainHostsClaimedExcept(ctx, all, ""); err != nil {
+		t.Fatal(err)
+	} else if want := []string{hosts["other-pending"], hosts["other-verified"], hosts["self-pending"], hosts["self-verified"]}; !slices.Equal(got, want) {
+		t.Errorf("Except(none) = %v, want %v", got, want)
+	}
+
+	// Every host Except flags, Replace refuses — and the refusal rolls the
+	// whole replacement back, so a later read agrees with the earlier one.
+	for _, host := range []string{hosts["other-verified"], hosts["other-pending"]} {
+		if _, err := f.s.ReplaceDomainClaims(ctx, self, []DomainDeclaration{{Host: host, Primary: true}}); !errors.Is(err, ErrConflict) {
+			t.Errorf("Replace(self, [%s]) = %v, want ErrConflict", host, err)
+		}
+	}
+	if got, err := f.s.DomainHostsClaimedExcept(ctx, all, self); err != nil {
+		t.Fatal(err)
+	} else if want := []string{hosts["other-pending"], hosts["other-verified"]}; !slices.Equal(got, want) {
+		t.Errorf("Except(self) after refused replaces = %v, want %v", got, want)
+	}
+
+	// Every host Except passes, Replace writes: the service's own rows stay,
+	// the expired squat is reclaimed, and the free host is claimed.
+	rows, err := f.s.ReplaceDomainClaims(ctx, self, []DomainDeclaration{
+		{Host: hosts["self-verified"], Primary: true},
+		{Host: hosts["self-pending"]},
+		{Host: hosts["other-stale"]},
+		{Host: "except-free.example.com"},
+	})
+	if err != nil {
+		t.Fatalf("Replace(self, own + stale + free) = %v, want success", err)
+	}
+	owners := map[string]string{}
+	for _, row := range rows {
+		owners[row.Host] = row.AppID
+	}
+	for host, want := range map[string]string{
+		hosts["self-verified"]:    self,
+		hosts["self-pending"]:     self,
+		hosts["other-stale"]:      self,
+		"except-free.example.com": self,
+	} {
+		if owners[host] != want {
+			t.Errorf("owner of %s = %q, want self", host, owners[host])
+		}
+	}
 }

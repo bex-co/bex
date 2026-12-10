@@ -2794,11 +2794,23 @@ func (s *PGStore) ServiceNameTaken(ctx context.Context, tenantID, selfID, name s
 // constraint refuses a new service (w5/m116) — except a pending claim past its
 // 48 hours, which the new service's own claim reclaims (w21/m394 t013).
 func (s *PGStore) DomainHostsClaimed(ctx context.Context, hosts []string) ([]string, error) {
+	return s.DomainHostsClaimedExcept(ctx, hosts, "")
+}
+
+// DomainHostsClaimedExcept is DomainHostsClaimed excluding exceptAppID's own
+// rows: a service that already holds claims re-states them on every sync, and
+// its own hosts never count against it. "" excludes nothing — the create
+// path's read, where the service has no rows yet. Blueprint validation reads
+// through this so it refuses what the apply's ReplaceDomainClaims will —
+// another app's verified or still-pending host (or its auto-paired www/apex
+// sibling, which the declaration set carries) — without tripping on the
+// service's own.
+func (s *PGStore) DomainHostsClaimedExcept(ctx context.Context, hosts []string, exceptAppID string) ([]string, error) {
 	if len(hosts) == 0 {
 		return nil, nil
 	}
 	rows, err := s.Pool.Query(ctx,
-		`SELECT host FROM domains WHERE host = ANY($1) AND NOT (`+expiredPendingClaim+`) ORDER BY host`, hosts)
+		`SELECT host FROM domains WHERE host = ANY($1) AND app_id <> $2 AND NOT (`+expiredPendingClaim+`) ORDER BY host`, hosts, exceptAppID)
 	if err != nil {
 		return nil, classify("domain", err)
 	}

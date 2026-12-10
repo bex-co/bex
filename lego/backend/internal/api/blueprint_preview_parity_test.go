@@ -46,6 +46,10 @@ func (s takenNames) ServiceNameTaken(_ context.Context, _, _, name string) (bool
 }
 
 func (s takenNames) DomainHostsClaimed(_ context.Context, hosts []string) ([]string, error) {
+	return s.DomainHostsClaimedExcept(context.Background(), hosts, "")
+}
+
+func (s takenNames) DomainHostsClaimedExcept(_ context.Context, hosts []string, _ string) ([]string, error) {
 	var claimed []string
 	for _, host := range hosts {
 		if slices.Contains(s.hosts, host) {

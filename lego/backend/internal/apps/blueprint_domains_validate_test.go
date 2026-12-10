@@ -20,7 +20,9 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -141,4 +143,81 @@ func TestBlueprintValidatePairedDomainEdgeCases(t *testing.T) {
 			t.Fatalf("blueprintDomainIndex(sibling) = (%d, %v), want (0, true)", idx, ok)
 		}
 	})
+}
+
+// A Blueprint declaring a host another app holds as a still-pending durable
+// claim validates as refused: the apply's ReplaceDomainClaims would conflict,
+// so a preview that passes it promises what the apply refuses — the same
+// plan/apply agreement planNewApp's DomainHostsClaimed read gives creates.
+// checkHostsClaimable's index cannot see pending rows (they never reach
+// serving spec), so validation reads durable claims instead, auto-paired
+// siblings included, excluding the service's own rows.
+func TestBlueprintValidateRefusesPendingClaimsElsewhere(t *testing.T) {
+	seed := func() *memoryDomainClaimStore {
+		claims := newMemoryDomainClaimStore()
+		pending := func(host, appID string, state string, age time.Duration) {
+			claims.claims[host] = store.Domain{AppID: appID, Host: host, ClaimState: state, CreatedAt: time.Now().Add(-age)}
+		}
+		pending("pending.example.com", "srv-other", "pending", time.Hour)
+		pending("www.example.com", "srv-other", "pending", time.Hour)
+		pending("verified.example.com", "srv-other", "verified", 72*time.Hour)
+		pending("stale.example.com", "srv-other", "pending", 49*time.Hour)
+		return claims
+	}
+	for _, tc := range []struct {
+		name string
+		host string
+		want string // "" means the manifest validates
+	}{
+		{"pending host elsewhere", "pending.example.com", "this domain already exists on another site"},
+		{"pending www sibling elsewhere", "example.com", "this domain already exists on another site"},
+		{"verified host elsewhere", "verified.example.com", "this domain already exists on another site"},
+		{"expired pending elsewhere", "stale.example.com", ""},
+		{"unclaimed host", "free.example.com", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := newService(seed())
+			v, err := svc.ValidateBlueprint(context.Background(), "", domainsManifest(tc.host), "")
+			if err != nil {
+				t.Fatalf("ValidateBlueprint: %v", err)
+			}
+			if tc.want == "" {
+				if !v.Valid {
+					t.Fatalf("%s: %+v, want valid", tc.host, v.Errors)
+				}
+				return
+			}
+			if v.Valid || len(v.Errors) != 1 {
+				t.Fatalf("%s: %+v, want one refusal", tc.host, v.Errors)
+			}
+			e := v.Errors[0]
+			if !strings.Contains(e.Error, tc.want) || e.Path == nil || *e.Path != "services[0].domains[0]" || e.Line == nil || *e.Line != 9 {
+				t.Errorf("%s: %q at %v line %v, want %q at services[0].domains[0] line 9", tc.host, e.Error, ptrValue(e.Path), ptrValue(e.Line), tc.want)
+			}
+		})
+	}
+}
+
+// A re-sync re-stating its own still-pending host is not self-refused, while
+// a second host another app holds pending still is: the durable-claim read
+// excludes the service's own rows, as the apply's ReplaceDomainClaims does.
+func TestBlueprintValidateKeepsOwnPendingClaims(t *testing.T) {
+	claims := newMemoryDomainClaimStore()
+	claims.claims["mine.example.com"] = store.Domain{AppID: "srv-self", Host: "mine.example.com", ClaimState: "pending", CreatedAt: time.Now()}
+	claims.claims["theirs.example.com"] = store.Domain{AppID: "srv-other", Host: "theirs.example.com", ClaimState: "pending", CreatedAt: time.Now()}
+	svc, _ := newService(claims)
+	current := &appv1alpha1.App{}
+	current.Name, current.Namespace = "qa-bp15", "default"
+	current = manage(current, "srv-self")
+
+	desired := appv1alpha1.AppSpec{Host: "mine.example.com"}
+	if err := svc.previewBlueprintHosts(context.Background(), "qa-bp15", desired, current, nil); err != nil {
+		t.Fatalf("own pending host: %v, want valid", err)
+	}
+	desired.Hosts = []string{"theirs.example.com"}
+	if err := svc.previewBlueprintHosts(context.Background(), "qa-bp15", desired, current, nil); err == nil {
+		t.Fatal("another app's pending host validated; want the apply's refusal")
+	} else if !strings.Contains(err.Error(), "this domain already exists on another site") {
+		t.Fatalf("refusal = %q, want the domain-in-use refusal", err)
+	}
 }

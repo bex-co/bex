@@ -928,6 +928,10 @@ func (r *recordingStore) ServiceNameTaken(_ context.Context, _, _, name string) 
 }
 
 func (r *recordingStore) DomainHostsClaimed(_ context.Context, hosts []string) ([]string, error) {
+	return r.DomainHostsClaimedExcept(context.Background(), hosts, "")
+}
+
+func (r *recordingStore) DomainHostsClaimedExcept(_ context.Context, hosts []string, _ string) ([]string, error) {
 	var claimed []string
 	for _, host := range hosts {
 		if r.claimedHosts[host] {

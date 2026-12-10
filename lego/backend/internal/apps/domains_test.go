@@ -204,15 +204,23 @@ func (m *memoryDomainClaimStore) CountWorkspaceDomainClaims(_ context.Context, w
 }
 
 func (m *memoryDomainClaimStore) DomainHostsClaimed(ctx context.Context, hosts []string) ([]string, error) {
+	return m.DomainHostsClaimedExcept(ctx, hosts, "")
+}
+
+// DomainHostsClaimedExcept mirrors PGStore's predicate over the fake's rows:
+// another app's verified claim always counts, its pending claim counts while
+// its 48 hours run, and the service's own rows never do.
+func (m *memoryDomainClaimStore) DomainHostsClaimedExcept(_ context.Context, hosts []string, exceptAppID string) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
 	for _, h := range hosts {
-		if _, ok := m.claims[h]; ok && !seen[h] {
+		if claim, ok := m.claims[h]; ok && claim.AppID != exceptAppID && !seen[h] &&
+			(claim.ClaimState == "verified" || !claim.CreatedAt.Before(time.Now().Add(-48*time.Hour))) {
 			seen[h] = true
 			out = append(out, h)
 		}
 	}
-	more, err := m.recordingStore.DomainHostsClaimed(ctx, hosts)
+	more, err := m.recordingStore.DomainHostsClaimedExcept(context.Background(), hosts, exceptAppID)
 	if err != nil {
 		return nil, err
 	}

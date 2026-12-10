@@ -204,6 +204,10 @@ func (s *conformDiskStore) DomainHostsClaimed(context.Context, []string) ([]stri
 	return nil, nil
 }
 
+func (s *conformDiskStore) DomainHostsClaimedExcept(context.Context, []string, string) ([]string, error) {
+	return nil, nil
+}
+
 type conformSnapshotLister struct {
 	objs []apps.DiskSnapshotObject
 }
