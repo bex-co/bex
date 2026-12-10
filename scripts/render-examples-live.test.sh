@@ -19,7 +19,7 @@ cat >"$tmp/bin/curl" <<'CURL'
 import json, os, sys
 
 args = sys.argv[1:]
-method, out, url, data, write_code, config = "GET", None, None, None, False, False
+method, out, url, data, write_code, config, dump = "GET", None, None, None, False, False, None
 i = 0
 while i < len(args):
     a = args[i]
@@ -27,6 +27,8 @@ while i < len(args):
         method = args[i + 1]; i += 1
     elif a == "-o":
         out = args[i + 1]; i += 1
+    elif a == "-D":
+        dump = args[i + 1]; i += 1
     elif a == "-w":
         write_code = True; i += 1
     elif a == "--data":
@@ -74,7 +76,7 @@ if scenario.startswith("peer"):
 if scenario == "long-name":
     # bex lists a name past 30 characters by its resource slug (w6/190).
     resources[0]["name"] = "wrapped-for-linkedin-sc-74a57f"
-code, body = 404, {"message": "not found"}
+code, body, headers = 404, {"message": "not found"}, {}
 
 if method == "DELETE":
     rid = path.rstrip("/").split("/")[-1]
@@ -199,12 +201,18 @@ elif url == "https://web.test/":
         code, body = 200, "<h1>Fathom</h1>"
     else:
         code, body = 200, "<h1>Hello from Render!</h1>"
+    if scenario == "headers":
+        # A render.yaml headers rule, in the case an edge may send it.
+        headers = {"content-security-policy": "default-src 'self'; connect-src 'self' data: blob:"}
 elif url == "https://web.test/SET/hello/world":
     code, body = 200, '{"SET":[true,"OK"]}'
 elif url == "https://web.test/GET/hello":
     code, body = 200, '{"GET":"world"}'
 
 text = body if isinstance(body, str) else json.dumps(body)
+if dump:
+    lines = [f"HTTP/2 {code}", "content-type: text/html"] + [f"{k}: {v}" for k, v in headers.items()]
+    open(dump, "w").write("\r\n".join(lines) + "\r\n\r\n")
 if out:
     open(out, "w").write(text)
 else:
@@ -328,6 +336,19 @@ cleaned "a timeout"
 run check-failed fixture-a
 expect "a failing check is stage check" 1 "fixture-a failed check web: GET https://web.test/ answered 500"
 cleaned "a failed check"
+
+CHECKS="header web / Content-Security-Policy connect-src 'self'" run headers fixture-h
+expect "a header check matches a headers rule's value whatever the name's case" 0 "fixture-h live - 1 resource(s)" \
+  "GET https://web.test/"
+CHECKS='header web / X-Content-Type-Options nosniff' run headers fixture-h
+expect "a header the answer does not carry fails the check" 1 \
+  'fixture-h failed check web: GET https://web.test/ answered X-Content-Type-Options: (no such header), without "nosniff"'
+cleaned "a failed header check"
+CHECKS="header web / Content-Security-Policy frame-ancestors 'none'" run headers fixture-h
+expect "a header whose value lacks the text fails the check" 1 \
+  "fixture-h failed check web: GET https://web.test/ answered Content-Security-Policy: default-src 'self'; connect-src 'self' data: blob:, without \"frame-ancestors 'none'\""
+CHECKS='header web / Content-Security-Policy connect-src' run check-failed fixture-h
+expect "a header check needs a 2xx answer" 1 "fixture-h failed check web: GET https://web.test/ answered 500"
 
 run build-failed fixture-a --keep
 expect "--keep leaves a failed run's resources" 1 "fixture-a failed build" "cleanup: kept for triage, delete by hand: Blueprint exs-1 srv-web"

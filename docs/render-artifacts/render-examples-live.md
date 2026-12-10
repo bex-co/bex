@@ -19,6 +19,7 @@ A check is what the template's README or Render guide says to look for:
 
 - `http` fetches the service's `onbex.co` URL and expects a 2xx answer containing the text.
 - `post` does the same for a POST.
+- `header` fetches the URL and expects a 2xx answer whose named header contains the text, so a Blueprint's `headers` rule took effect.
 - `log` reads the service's app log through `GET /v1/logs`.
 - `cron` triggers a run and expects `successful`.
 - `peer` checks a private service from another service, as its guide does.
@@ -105,7 +106,7 @@ A private service's guide checks it from a peer, by connecting to it over the pr
 | 66 | `temporal` | docker, go | pserv ×6, web, worker (from `render-examples/sample-temporal-app`), env group | Starter ×8 | Postgres (basic-256mb), disk 10 GB | [deploy-temporal](https://render.com/docs/deploy-temporal) | `http app-workflow-trigger /` "OK!"; `peer temporal-ui 8088` "200 OK"; `peer temporal-elasticsearch 9200` "missing authentication credentials"; `addr temporal-frontend 7233` (gRPC, which the peer cannot open); `http app-workflow-trigger /trigger-workflow` "is processing."; `log app-worker` "Depositing $54.990002 into account 002-002" |
 | 67 | `vibe-code-demo-apps` | static | static ×11 (each in its own project) | — | — | README | `http <app> /` for each of the 11, expecting its `<title>` ("Stillwood", "Coastal-Modern Interiors", … "Synthwave Collective") |
 | 68 | `wikijs` | image | web | standard | Postgres (basic-256mb) | README | `http wikijs /` "Wiki.js Setup" |
-| 69 | `wrapped-for-linkedin` | static, docker | static, web (in a project) | default, standard | — | README | `http wrappedforlinkedin /` "Wrapped for LinkedIn"; `http wrappedforlinkedin /deep/link` "Wrapped for LinkedIn"; `http wrapped-for-linkedin-screenshots /healthz` "ok" |
+| 69 | `wrapped-for-linkedin` | static | static (in a project) | — | — | README | read at `881cf10db6` (2026-12-10), after `a23b5a6dfe` removed the screenshot service: `http wrappedforlinkedin /` "Wrapped for LinkedIn"; `http wrappedforlinkedin /deep/link` "Wrapped for LinkedIn" (the SPA rewrite); `http wrappedforlinkedin /demo-data/linkedin-demo.xlsx` `[Content_Types].xml` (the README's demo data: the file itself, not the `/*` rewrite's `index.html`); `header wrappedforlinkedin / Content-Security-Policy` "connect-src 'self'" (the headers rule that keeps the analytics file in the browser) |
 
 ## Results
 
@@ -209,7 +210,7 @@ Run between 09:17 and 13:48 UTC on pin `9b91284a4a2e`. **34 of the 49 went live 
 | 66 | `temporal` | live on rerun | — | [w6/189](../../.pm/w6/done/189.md) + [w6/186](../../.pm/w6/done/186.md) / [w6/m716](../../.pm/w6/done/m716/README.md): originally `temporal-worker` started before `temporal-frontend`'s auto-setup created the schema (`relation "schema_version" does not exist`) and `temporal-elasticsearch` failed on its disk; the [rerun](#the-service-wait-reruns-w6189) on pin `1f9f8125e197`, after both fixes, brought all 10 resources live on their first deploys and passed all six checks (including `/trigger-workflow` and `app-worker`'s deposit log) |
 | 67 | `vibe-code-demo-apps` | live | — | all 11 static sites, each in its own project |
 | 68 | `wikijs` | live | — | — |
-| 69 | `wrapped-for-linkedin` | live | — | — |
+| 69 | `wrapped-for-linkedin` | live | — | the template's 2026 edition (`a23b5a6dfe`, 2026-12-07) deleted `wrapped-for-linkedin-screenshots`, so the weekly run failed looking for it (issue #388); rerun 2026-12-10 on pin `f1bb378f3af3` at template `881cf10db6` with the static site's checks: live, the demo file and the `Content-Security-Policy` header included, and cleanup deleted the Blueprint, the site and its project ([w22/064](../../.pm/w22/064.md)) |
 
 **Seen across templates:**
 

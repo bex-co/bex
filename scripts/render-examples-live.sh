@@ -501,6 +501,10 @@ fi
 #                                  and its body contains text
 #   post <service> <path> <json> <text>
 #                                  the same for a POST with a JSON body
+#   header <service> <path> <name> <text>
+#                                  GET answers 2xx and its <name> header (any
+#                                  case) contains text: a render.yaml headers
+#                                  rule took effect
 #   log <service> <text>           the service's app log shows text
 #   cron <service>                 a triggered run ends successful
 #   peer <service> [<protocol>:]<port>[/<path>] [text]
@@ -633,8 +637,11 @@ checks_for() {
       ;;
     wikijs) echo 'http wikijs / Wiki.js Setup' ;;
     wrapped-for-linkedin)
+      # The demo file must win over the /* rewrite; the CSP is the README's
+      # promise that the analytics file never leaves the browser.
       printf '%s\n' 'http wrappedforlinkedin / Wrapped for LinkedIn' 'http wrappedforlinkedin /deep/link Wrapped for LinkedIn' \
-        'http wrapped-for-linkedin-screenshots /healthz ok'
+        'http wrappedforlinkedin /demo-data/linkedin-demo.xlsx [Content_Types].xml' \
+        "header wrappedforlinkedin / Content-Security-Policy connect-src 'self'"
       ;;
     # --- templates that ask for values (w6/m654) ---------------------------
     goatcounter) printf '%s\n' 'http goatcounter /status uptime' 'log goatcounter Serving site...' ;;
@@ -939,7 +946,7 @@ retry() {
 check_detail=""
 http_check() {
   # http_check METHOD URL BODY TEXT
-  local code args=(--silent --show-error --max-time 30 -X "$1" -o "$tmp/check" -w '%{http_code}')
+  local code args=(--silent --show-error --max-time 30 -X "$1" -o "$tmp/check" -D "$tmp/headers" -w '%{http_code}')
   [ -z "$3" ] || args+=(-H 'Content-Type: application/json' --data "$3")
   code="$(curl "${args[@]}" "$2" 2>"$tmp/curl.err")" || code=000
   if [[ "$code" != 2* ]]; then
@@ -948,6 +955,20 @@ http_check() {
   fi
   if [ -n "$4" ] && ! grep -qF -- "$4" "$tmp/check"; then
     check_detail="$1 $2 answered $code without \"$4\""
+    return 1
+  fi
+}
+
+header_check() {
+  # header_check URL NAME TEXT: GET URL answers 2xx with a NAME header, in any
+  # case, whose value contains TEXT.
+  local got
+  http_check GET "$1" "" "" || return 1
+  got="$(tr -d '\r' <"$tmp/headers" | awk -v n="$2" '
+    { i = index($0, ":") }
+    i > 1 && tolower(substr($0, 1, i - 1)) == tolower(n) { v = substr($0, i + 1); sub(/^[ \t]+/, "", v); print v }')"
+  if ! grep -qF -- "$3" <<<"$got"; then
+    check_detail="GET $1 answered ${2}: ${got:-(no such header)}, without \"$3\""
     return 1
   fi
 }
@@ -1099,6 +1120,10 @@ while IFS= read -r check; do
     post)
       read -r path json text <<<"$rest"
       retry "$check_window" http_check POST "$url$path" "$json" "$text" || fail check "$svc: $check_detail"
+      ;;
+    header)
+      read -r path hname text <<<"$rest"
+      retry "$check_window" header_check "$url$path" "$hname" "$text" || fail check "$svc: $check_detail"
       ;;
     log)
       retry "$check_window" log_check "$id" "$rest" || fail check "$svc: $check_detail"
