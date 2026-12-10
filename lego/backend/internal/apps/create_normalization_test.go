@@ -446,3 +446,30 @@ func joinRenderPlans() string {
 }
 
 func strp(s string) *string { return &s }
+
+func TestCreateConfiguredPortRejectsReservedPortsAcrossRuntimes(t *testing.T) {
+	for _, tc := range []struct {
+		serviceType, runtime, builder string
+	}{
+		{serviceType: appv1alpha1.TypeWebService, runtime: "node"},
+		{serviceType: appv1alpha1.TypeWebService, builder: "buildpack"},
+		{serviceType: appv1alpha1.TypePrivateService, runtime: "node"},
+	} {
+		t.Run(tc.serviceType+"/"+tc.runtime+tc.builder, func(t *testing.T) {
+			req := CreateRequest{
+				Name: "service", Type: tc.serviceType, Runtime: tc.runtime, Builder: tc.builder,
+				Repo: "https://github.com/acme/app", Plan: "starter", BuildCommand: "true", StartCommand: "true",
+			}
+			for _, port := range appv1alpha1.ReservedImagePorts() {
+				req.Port = port
+				if _, err := specFromCreate(req); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "is reserved") {
+					t.Fatalf("create on %d returned %v, want a reserved port refusal", port, err)
+				}
+			}
+			req.Port = 18014
+			if spec, err := specFromCreate(req); err != nil || spec.Port != req.Port {
+				t.Fatalf("create on adjacent port = %d, %v, want %d", spec.Port, err, req.Port)
+			}
+		})
+	}
+}

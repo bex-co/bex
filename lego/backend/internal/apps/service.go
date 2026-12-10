@@ -3534,20 +3534,19 @@ func (s *Service) configureNewImageCompatibility(ctx context.Context, spec *appv
 // imagePortModeFor selects the image-port mode for a web or private service
 // and refuses reserved explicit ports (ADR089, w4/m243, w36/m834).
 func imagePortModeFor(svcType string, port int32, explicitPort bool) (string, error) {
+	if explicitPort && (svcType == appv1alpha1.TypePrivateService || svcType == appv1alpha1.TypeWebService) {
+		if err := validateServicePort(port); err != nil {
+			return "", err
+		}
+	}
 	switch svcType {
 	case appv1alpha1.TypePrivateService:
 		if explicitPort {
-			if appv1alpha1.IsReservedImagePort(port) {
-				return "", fmt.Errorf("%w: private image port %d is reserved", core.ErrBadRequest, port)
-			}
 			return appv1alpha1.PortModeImageConfiguredV1, nil
 		}
 		return appv1alpha1.PortModeImageV1, nil
 	case appv1alpha1.TypeWebService:
 		if explicitPort {
-			if appv1alpha1.IsReservedImagePort(port) {
-				return "", fmt.Errorf("%w: web image port %d is reserved", core.ErrBadRequest, port)
-			}
 			return appv1alpha1.PortModeWebImageConfiguredV1, nil
 		}
 		return appv1alpha1.PortModeWebImageV1, nil
@@ -6710,7 +6709,7 @@ func settingsPort(app *appv1alpha1.App) int32 {
 	return app.SavedPort()
 }
 
-// validateServicePort is the one port bounds check every surface shares, so a
+// validateServicePort is the configured-port check every surface shares, so a
 // create and an update can never disagree about what is acceptable. An update's
 // 0 reaches it only for a service whose image does not supply its ports
 // (portChange), where it is a port that cannot be bound, not an omission.
@@ -6722,6 +6721,9 @@ func settingsPort(app *appv1alpha1.App) int32 {
 func validateServicePort(port int32) error {
 	if port < 1 || port > 65535 {
 		return fmt.Errorf("%w: port must be 1-65535", core.ErrBadRequest)
+	}
+	if appv1alpha1.IsReservedImagePort(port) {
+		return fmt.Errorf("%w: port %d is reserved; choose a different port", core.ErrBadRequest, port)
 	}
 	return nil
 }

@@ -32,6 +32,8 @@
 
 - [x] **m901** — [Accept service secrets when creating a Blueprint copy](done/m901/README.md) (6 tasks) ← transferred from w34-routine/318 — **DONE 2026-12-09**. One-step GraphQL and REST create accept declared and managed service names. Conflicting answers fail before writes.
 
+- [x] **m902** — [Enforce Render reserved ports for configured services](done/m902/README.md) (6 tasks) ← transferred from w34-routine/383 — **DONE 2026-12-09**. Service writes reject reserved ports and legacy services can be corrected for Blueprint export.
+
 ## Inbox
 
 - [x] [020](done/020.md) — Mixed MCP metrics requests. **CLOSED 2026-12-09** as a duplicate of [w37/m897](../w37/done/m897/README.md).

@@ -188,8 +188,14 @@ func TestImagePrimaryPortRejectsReservedUpdateWithoutWrites(t *testing.T) {
 func TestLegacyPrivatePortKeepsConfiguredContract(t *testing.T) {
 	svc, _ := newService(nil, portApp("legacy", appv1alpha1.TypePrivateService, 3000))
 	svc.ImageCompatibilityWorkspaces = map[string]bool{"*": true}
-	if _, err := svc.SetPort(t.Context(), "legacy", 18012); err != nil {
-		t.Fatalf("creation gate changed an existing configured-port service: %v", err)
+	for _, port := range appv1alpha1.ReservedImagePorts() {
+		if _, err := svc.SetPort(t.Context(), "legacy", port); !errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("reserved legacy private port %d: got %v, want bad request", port, err)
+		}
+	}
+	got, err := svc.SetPort(t.Context(), "legacy", 8080)
+	if err != nil || got.Port != 8080 || got.ImagePorts {
+		t.Fatalf("legacy private port correction = port %d, imagePorts %t, error %v", got.Port, got.ImagePorts, err)
 	}
 }
 

@@ -403,6 +403,11 @@ func generateEnvGroupEntry(eg exportedEnvGroup) map[string]any {
 
 func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alpha1.App, selectedGroups map[string]exportedEnvGroup, groupCache map[string]exportedEnvGroup) (map[string]any, error) {
 	svcType := effectiveType(a.Spec.Type)
+	if a.Spec.InternallyAddressable() && appv1alpha1.IsReservedImagePort(a.Spec.Port) {
+		return nil, core.NewBadRequestError("BLUEPRINT_GENERATE_RESERVED_PORT",
+			fmt.Sprintf("service %q has configured port %d, which is reserved; change the service port before exporting it", core.DisplayedAppName(a), a.Spec.Port),
+			map[string]any{"resourceId": core.AppPublicID(a), "port": a.Spec.Port})
+	}
 	entry := map[string]any{
 		// The manifest-facing PUBLIC name, never the tenant-prefixed CR object
 		// name: a store-managed App's a.Name is CRName(tenant, name), which
