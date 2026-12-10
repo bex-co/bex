@@ -4,6 +4,8 @@
 
 ## Milestones
 
+- [x] **m900** — [Filter Total Requests from the chart (archived draft)](done/m900/README.md) — **CLOSED 2026-12-09** as a duplicate of [w37/m898](../w37/m898/README.md).
+
 - [ ] **m899** — [Count removed-domain traffic in its original hour](blocked/m899/README.md) (6 tasks) ← promoted from [w6/258](../w6/done/258.md) 2026-12-09 — **BLOCKED (pin must carry `532ec11fa1ee094633a68b2aff79c5dc62f9da83`)**. t001–t005 done; t006 is the production removal-hour replay.
 
 - [ ] **m896** — [Show Postgres replica apply lag beside replay lag](blocked/m896/README.md) (7 tasks) ← promoted from [w6/260](../w6/done/260.md) 2026-12-09 — **BLOCKED (w6/m871 owner to verify distinct production replay metrics for two read replicas)**. t001–t006 done; t007 checks the new collector and both views on production.
