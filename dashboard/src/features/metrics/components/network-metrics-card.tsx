@@ -38,6 +38,7 @@ import {
 import { useMetricsFilterValues } from "@/features/metrics/hooks/use-metrics-filter-values";
 import { useMetricsPathSuggestions } from "@/features/metrics/hooks/use-metrics-path-suggestions";
 import { MetricsMultiSelect } from "@/features/metrics/components/metrics-multi-select";
+import { ProPlanLock } from "@/features/metrics/components/pro-plan-lock";
 import { formatStatusCode } from "@/features/metrics/lib/status-code";
 import { OutboundBandwidth } from "@/features/metrics/components/outbound-bandwidth";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -99,6 +100,9 @@ const FILTER_CLASS =
 const PERCENTILE_ALL = "all";
 const ALL_QUANTILES = PERCENTILES.map((p) => Number(p.value));
 
+// The Host and Path values a plan below Pro reads: none (w37/m924).
+const NO_VALUES: string[] = [];
+
 // The Status Code filter offers the class presets plus the codes the App has
 // actually returned (discovered via metricsFilters).
 const STATUS_CODE_CLASSES = ["2xx", "4xx", "5xx"];
@@ -135,11 +139,22 @@ export function NetworkMetricsCard({
   onPathsChange,
 }: NetworkMetricsCardProps) {
   const { t } = useTranslations();
+  // Host, Path and Group by Host are Pro and higher, as on Render (w37/m924):
+  // below Pro they are disabled, and a link or saved view that carries them
+  // reads without them, as Render's page drops `h`, `p` and `r=host` from
+  // its filters below Pro. Latency is Pro and higher too (w8/m138). An
+  // unknown plan reads, and bex-api's refusal says why.
+  const { currentWorkspace } = useWorkspace();
+  const proPlan = proFeaturesPlan(currentWorkspace?.plan);
   // Render puts Group by on the Total Requests chart itself (not the page
   // toolbar), so its state lives here with the chart (or synced to URL `r`).
   const [localGroupBy, setLocalGroupBy] =
     useState<MetricsRequestGroupBy>(undefined);
-  const groupBy = onGroupByChange ? groupByProp : (groupByProp ?? localGroupBy);
+  const pickedGroupBy = onGroupByChange
+    ? groupByProp
+    : (groupByProp ?? localGroupBy);
+  const groupBy =
+    pickedGroupBy === "host" && !proPlan ? undefined : pickedGroupBy;
   const setGroupBy = onGroupByChange ?? setLocalGroupBy;
   // Percentile pick as a string so the "All" overlay sentinel shares the state.
   const [localPercentile, setLocalPercentile] = useState<string>(
@@ -164,16 +179,16 @@ export function NetworkMetricsCard({
   // label-values read, the source the Logs tab uses, so it lists only hosts
   // the App actually serves (w5/m58).
   const [localHosts, setLocalHosts] = useState<string[]>([]);
-  const hosts = hostsProp ?? localHosts;
+  const hosts = proPlan ? (hostsProp ?? localHosts) : NO_VALUES;
   const setHosts = onHostsChange ?? setLocalHosts;
   const discoveredHosts = useLogLabelValues(resource, "host", {
-    skip: !servesRequests,
+    skip: !servesRequests || !proPlan,
   });
   // Path: Render's picker lists the paths picked this visit as its recent
   // searches, under the App's recent paths matching the box, read once the
   // menu first opens (w6/m870).
   const [localPaths, setLocalPaths] = useState<string[]>([]);
-  const paths = pathsProp ?? localPaths;
+  const paths = proPlan ? (pathsProp ?? localPaths) : NO_VALUES;
   const setPaths = onPathsChange ?? setLocalPaths;
   const [recentPaths, setRecentPaths] = useState<readonly string[]>(paths);
   const unlistedPaths = paths.filter((p) => !recentPaths.includes(p));
@@ -213,11 +228,10 @@ export function NetworkMetricsCard({
   });
   // Hobby has no latency metrics (Render: Pro and higher): one read shows the
   // plan notice, and polling it again would only repeat the refusal.
-  const { currentWorkspace } = useWorkspace();
   const latency = useMetrics(resource, "http_latency", {
     ...queryOpts,
     skip: !servesRequests,
-    ...(proFeaturesPlan(currentWorkspace?.plan) ? {} : { pollIntervalMs: 0 }),
+    ...(proPlan ? {} : { pollIntervalMs: 0 }),
     ...(isAllPercentiles
       ? { quantiles: ALL_QUANTILES }
       : { quantile: Number(percentile) }),
@@ -318,35 +332,48 @@ export function NetworkMetricsCard({
               formatOption={formatStatusCode}
               className={FILTER_CLASS}
             />
-            <MetricsMultiSelect
-              mono
-              label={t("metrics.host")}
-              value={hosts}
-              onChange={setHosts}
-              options={hostOptions}
-              allLabel={t("metrics.hostAll")}
-              filterPlaceholder={t("metrics.hostSearch")}
-              emptyText={t("metrics.filterNoResults")}
-              className={FILTER_CLASS}
-            />
-            <MetricsMultiSelect
-              mono
-              allowCustom
-              label={t("metrics.path")}
-              value={paths}
-              onChange={setPaths}
-              options={recentPaths}
-              suggestions={pathSuggestions}
-              allLabel={t("metrics.pathAll")}
-              // Render's own example pattern, not a sentence.
-              filterPlaceholder="/api/*"
-              emptyText={t("metrics.pathNoRecent")}
-              onSearch={setPathSearch}
-              onOpenChange={(open) => {
-                if (open) setPathMenuOpened(true);
-              }}
-              className={FILTER_CLASS}
-            />
+            {/* Render's hint sits above each locked filter. */}
+            <ProPlanLock locked={!proPlan} side="top" className={FILTER_CLASS}>
+              {(describedBy) => (
+                <MetricsMultiSelect
+                  mono
+                  disabled={!proPlan}
+                  describedBy={describedBy}
+                  label={t("metrics.host")}
+                  value={hosts}
+                  onChange={setHosts}
+                  options={hostOptions}
+                  allLabel={t("metrics.hostAll")}
+                  filterPlaceholder={t("metrics.hostSearch")}
+                  emptyText={t("metrics.filterNoResults")}
+                  className={proPlan ? FILTER_CLASS : "w-full"}
+                />
+              )}
+            </ProPlanLock>
+            <ProPlanLock locked={!proPlan} side="top" className={FILTER_CLASS}>
+              {(describedBy) => (
+                <MetricsMultiSelect
+                  mono
+                  allowCustom
+                  disabled={!proPlan}
+                  describedBy={describedBy}
+                  label={t("metrics.path")}
+                  value={paths}
+                  onChange={setPaths}
+                  options={recentPaths}
+                  suggestions={pathSuggestions}
+                  allLabel={t("metrics.pathAll")}
+                  // Render's own example pattern, not a sentence.
+                  filterPlaceholder="/api/*"
+                  emptyText={t("metrics.pathNoRecent")}
+                  onSearch={setPathSearch}
+                  onOpenChange={(open) => {
+                    if (open) setPathMenuOpened(true);
+                  }}
+                  className={proPlan ? FILTER_CLASS : "w-full"}
+                />
+              )}
+            </ProPlanLock>
             {filtered && (
               <Button variant="ghost" size="sm" onClick={resetFilters}>
                 {t("metrics.filtersReset")}
@@ -363,6 +390,10 @@ export function NetworkMetricsCard({
               eventLane
               title={t("metrics.totalRequests")}
               result={requests}
+              planFeature={{
+                feature: "requestFilters",
+                message: t("metrics.requestFiltersPlanRequired"),
+              }}
               headerExtra={
                 <div className="flex flex-wrap items-center gap-2">
                   {requestCount > 0 && (
@@ -407,9 +438,17 @@ export function NetworkMetricsCard({
                       <SelectItem value="method">
                         {t("metrics.groupByMethod")}
                       </SelectItem>
-                      <SelectItem value="host">
-                        {t("metrics.groupByHost")}
-                      </SelectItem>
+                      <ProPlanLock locked={!proPlan} side="right">
+                        {(describedBy) => (
+                          <SelectItem
+                            value="host"
+                            disabled={!proPlan}
+                            aria-describedby={describedBy}
+                          >
+                            {t("metrics.groupByHost")}
+                          </SelectItem>
+                        )}
+                      </ProPlanLock>
                     </SelectContent>
                   </Select>
                 </div>

@@ -374,10 +374,15 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if scoped && len(explicit) == 0 {
 			// A scope is authorized as a whole, so each metric's arguments are
 			// judged before any resource is read: one with nothing to read
-			// refuses them as one with a service does (w37/m927). Its window,
-			// plan and percentiles are w34-routine/033's.
+			// refuses them as one with a service does (w37/m927), and so is a
+			// host or path below Pro (w37/m924). Its window, latency plan and
+			// percentiles are w34-routine/033's.
 			for _, metricType := range in.MetricTypes {
-				if err := checkMetricArgs(scope.forMetric(q, metricIDFor(metricType))); err != nil {
+				read, err := checkMetricArgs(scope.forMetric(q, metricIDFor(metricType)))
+				if err != nil {
+					return nil, nil, err
+				}
+				if err := s.requireRequestFilters(ctx, resolved.WorkspaceID, read); err != nil {
 					return nil, nil, err
 				}
 			}

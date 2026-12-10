@@ -47,7 +47,16 @@ const (
 	FeatureRequestLogs      PlanFeature = "HTTP request logs"
 	FeatureAuditLogs        PlanFeature = "audit logs"
 	FeatureLatencyMetrics   PlanFeature = "response latency metrics"
-	FeatureAutoscaling      PlanFeature = "autoscaling"
+	// FeatureRequestFilters is HTTP request metrics narrowed to a host or a
+	// path, or broken down by host (w37/m924): "Certain features of HTTP
+	// request metrics require a Pro workspace plan or higher", namely "filter
+	// the graph to include only requests that were sent to a particular host
+	// (i.e., domain) or path" and "group each bar in the graph by which host
+	// each request was sent to" (render.com/docs/service-metrics, read
+	// 2026-12-10). Render's dashboard disables Host, Path and Group by Host
+	// below Pro. Status-code filters are open on every plan.
+	FeatureRequestFilters PlanFeature = "request metrics by host or path"
+	FeatureAutoscaling    PlanFeature = "autoscaling"
 	// FeatureTwoFactorEnforcement is a workspace requiring two-factor
 	// authentication of its members (ADR012 §9a).
 	FeatureTwoFactorEnforcement PlanFeature = "2FA enforcement"
@@ -101,6 +110,7 @@ var planFeatures = map[PlanFeature]struct {
 	FeatureRequestLogs:      {minimum: planPro, key: "requestLogs"},
 	FeatureAuditLogs:        {minimum: planPro, key: "auditLogs"},
 	FeatureLatencyMetrics:   {minimum: planPro, key: "latencyMetrics"},
+	FeatureRequestFilters:   {minimum: planPro, key: "requestFilters"},
 	// render.com/docs/scaling (read 2026-11-16): "Autoscaling: Available only
 	// for Pro workspaces and higher" (w7/m429).
 	FeatureAutoscaling: {minimum: planPro, key: "autoscaling", singular: true},

@@ -710,7 +710,7 @@ func (s *Service) diskUsage(ctx context.Context, q MetricQuery, resource string)
 		return nil, err
 	}
 	q.Metric = MetricDisk
-	if err := checkMetricArgs(q); err != nil {
+	if _, err := checkMetricArgs(q); err != nil {
 		return nil, err
 	}
 	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{

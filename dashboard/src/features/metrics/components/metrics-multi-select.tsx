@@ -49,6 +49,10 @@ export interface MetricsMultiSelectProps<T extends string> {
   onOpenChange?: (open: boolean) => void;
   /** Values read in a monospace face, as Render's codes, hosts and paths do. */
   mono?: boolean;
+  /** The button opens no menu: Render's Host and Path below Pro (w37/m924). */
+  disabled?: boolean;
+  /** The id of what describes a disabled filter, for a screen reader. */
+  describedBy?: string;
   className?: string;
 }
 
@@ -76,6 +80,8 @@ export function MetricsMultiSelect<T extends string>({
   allowCustom = false,
   onOpenChange,
   mono = false,
+  disabled = false,
+  describedBy,
   className,
 }: MetricsMultiSelectProps<T>) {
   const { t } = useTranslations();
@@ -157,6 +163,8 @@ export function MetricsMultiSelect<T extends string>({
           variant="outline"
           size="sm"
           className={cn("justify-between gap-2 font-normal", className)}
+          disabled={disabled}
+          aria-describedby={describedBy}
           aria-label={`${label}: ${picked}`}
           title={value.length === 1 ? picked : undefined}
         >

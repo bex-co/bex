@@ -316,9 +316,10 @@ export function relayableReason(err: unknown): string {
 /**
  * True when bex-api refused a read or write because the workspace plan does
  * not include `feature` (`PLAN_FEATURE_REQUIRED` with `params.feature`, e.g.
- * `requestLogs`, `auditLogs`, `latencyMetrics`; w8/m138). Keyed on the code and
- * feature, never on the message, so a page can show its plan notice in place
- * of a load failure.
+ * `requestLogs`, `auditLogs`, `latencyMetrics`, w8/m138; `requestFilters`, a
+ * request metric's host or path, w37/m924). Keyed on the code and feature,
+ * never on the message, so a page can show its plan notice in place of a load
+ * failure.
  */
 export function planFeatureRequired(err: unknown, feature: string): boolean {
   return (

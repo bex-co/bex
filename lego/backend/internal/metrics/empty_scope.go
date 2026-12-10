@@ -31,9 +31,9 @@ import (
 
 // checkEmptyMetricRead refuses, for a scope with no resource to read, what a
 // read of q.Metric refuses past authorization: the window, the workspace
-// plan's latency gate, the arguments and the step. Percentiles are judged
-// where they are parsed: REST's parseMetricParams, and GraphQL's and MCP's in
-// w34-routine/033.
+// plan's latency gate, the arguments, the plan's host and path gate
+// (w37/m924) and the step. Percentiles are judged where they are parsed:
+// REST's parseMetricParams, and GraphQL's and MCP's in w34-routine/033.
 func (s *Service) checkEmptyMetricRead(ctx context.Context, workspace string, q MetricQuery) error {
 	var err error
 	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
@@ -44,7 +44,10 @@ func (s *Service) checkEmptyMetricRead(ctx context.Context, workspace string, q 
 			return err
 		}
 	}
-	if err := checkMetricArgs(q); err != nil {
+	if q, err = checkMetricArgs(q); err != nil {
+		return err
+	}
+	if err := s.requireRequestFilters(ctx, workspace, q); err != nil {
 		return err
 	}
 	q = q.normalized(s.Now())
@@ -55,12 +58,14 @@ func (s *Service) checkEmptyMetricRead(ctx context.Context, workspace string, q 
 // checkMetricArgs judges q's arguments against q.Metric whichever resource
 // the read names: a service metric by checkMetricFilters, and a datastore's
 // own series (active connections, disk usage, replication lag) by what their
-// reads refuse. activeConnections and diskUsage call it themselves.
-func checkMetricArgs(q MetricQuery) error {
+// reads refuse. It returns q with a service metric's request filters
+// normalized, as the read takes them. activeConnections and diskUsage call
+// it themselves.
+func checkMetricArgs(q MetricQuery) (MetricQuery, error) {
 	switch q.Metric {
 	case renderActiveConnections, MetricDisk:
 		if q.Percentage {
-			return errPercentageNotApplicable
+			return q, errPercentageNotApplicable
 		}
 		// A Key Value's kv_connections takes the arguments a Postgres's
 		// db_connections does.
@@ -69,20 +74,19 @@ func checkMetricArgs(q MetricQuery) error {
 			read = MetricDBConnections
 		}
 		if err := checkGroupBy(read, q.GroupBy); err != nil {
-			return err
+			return q, err
 		}
 		if err := validateInstanceSelection(q.Instances); err != nil {
-			return err
+			return q, err
 		}
-		return checkInstanceFilter(read, q.Instances)
+		return q, checkInstanceFilter(read, q.Instances)
 	case MetricReplicationLag, MetricReplicationApplyLag:
 		if q.Percentage {
-			return errPercentageNotApplicable
+			return q, errPercentageNotApplicable
 		}
-		return nil
+		return q, nil
 	}
-	_, err := checkMetricFilters(q)
-	return err
+	return checkMetricFilters(q)
 }
 
 // checkEmptyDatastoreRead refuses, for a scope with no datastore to read,

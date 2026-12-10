@@ -180,7 +180,7 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 		return nil, err
 	}
 	q.Metric = renderActiveConnections
-	if err := checkMetricArgs(q); err != nil {
+	if _, err := checkMetricArgs(q); err != nil {
 		return nil, err
 	}
 	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{

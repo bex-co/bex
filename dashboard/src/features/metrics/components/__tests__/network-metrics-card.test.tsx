@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { NetworkMetricsCard } from "../network-metrics-card";
 import { useMetrics } from "@/features/metrics/hooks/use-metrics";
 import { useMonthToDateBandwidth } from "@/features/metrics/hooks/use-month-to-date-bandwidth";
@@ -60,6 +61,24 @@ vi.mock("@/features/metrics/hooks/use-metrics-path-suggestions", () => ({
     pathSuggestions.calls.push({ text, skip: options?.skip });
     return options?.skip ? [] : pathSuggestions.paths;
   },
+}));
+
+// The selected workspace's plan (w37/m924); unset is a plan the page does
+// not know, which reads as Pro.
+const workspace = vi.hoisted(() => ({ plan: undefined as string | undefined }));
+vi.mock("@/features/workspaces/context", () => ({
+  useWorkspace: () => ({
+    currentWorkspace: workspace.plan
+      ? { id: "tea-1", plan: workspace.plan }
+      : null,
+  }),
+}));
+
+// The plan hint links to the plan page (w37/m924); render the router Link as
+// its anchor.
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  Link: (await import("@/test/mocks/router-link")).PlainLink,
 }));
 
 const mockUseMetrics = vi.mocked(useMetrics);
@@ -156,6 +175,7 @@ function renderCard() {
 
 describe("NetworkMetricsCard", () => {
   beforeEach(() => {
+    workspace.plan = undefined;
     discovery.codes = ["404"];
     discovery.options = [];
     pathSuggestions.paths = ["/api/users", "/health"];
@@ -1351,5 +1371,175 @@ describe("NetworkMetricsCard", () => {
     ).getByText(new RegExp(formatMegabytes(512)));
     expect(total.textContent).toContain("*");
     expect(total.getAttribute("title")).toContain("http");
+  });
+});
+
+// w37/m924: Render's Metrics page disables Host, Path and Group by Host below
+// the Pro plan behind "Requires a Pro plan or higher. Upgrade your plan", and
+// reads a link's `h`, `p` and `r=host` without them; Status Code stays open.
+describe("NetworkMetricsCard below Pro", () => {
+  const upgradeWords = "Requires a Pro plan or higher.";
+
+  beforeEach(() => {
+    workspace.plan = "hobby";
+    mockUseMetrics.mockReset();
+    mockUseMetrics.mockReturnValue(emptyResult());
+    mockUseMonthToDateBandwidth.mockReturnValue({
+      figures: null,
+      degradedSources: [],
+      loading: false,
+      error: undefined,
+    });
+  });
+
+  /** The card as the route draws it, from a link carrying every filter. */
+  function renderLinked() {
+    const changes = {
+      groupBy: vi.fn(),
+      hosts: vi.fn(),
+      paths: vi.fn(),
+      statusCodes: vi.fn(),
+    };
+    render(
+      <NetworkMetricsCard
+        resource="beancount-cms"
+        window={WINDOW}
+        groupBy="host"
+        onGroupByChange={changes.groupBy}
+        hosts={["web.onbex.co"]}
+        onHostsChange={changes.hosts}
+        paths={["/api/*"]}
+        onPathsChange={changes.paths}
+        statusCodes={[]}
+        onStatusCodesChange={changes.statusCodes}
+      />,
+    );
+    return changes;
+  }
+
+  it("disables Host and Path behind Render's hint and reads a link without them", async () => {
+    const user = userEvent.setup();
+    renderLinked();
+
+    for (const name of ["Host", "Path"]) {
+      const filter = screen.getByRole("button", { name: filterName(name) });
+      expect(filter).toBeDisabled();
+      expect(filter).toHaveAccessibleName(`${name}: All`);
+      expect(filter).toHaveAccessibleDescription(upgradeWords);
+    }
+    expect(
+      screen.getByRole("button", { name: filterName("Status Code") }),
+    ).toBeEnabled();
+    // The link's host, path and host breakdown are set aside, so its charts
+    // draw from the reads the plan includes.
+    for (const metric of ["http_requests", "http_latency"]) {
+      expect(latestOptions(metric)).toMatchObject({ hosts: [], paths: [] });
+    }
+    expect(latestOptions("http_requests")?.groupBy).toBeUndefined();
+    expect(
+      screen.getByRole("combobox", { name: "Group by" }),
+    ).toHaveTextContent("All requests");
+    expect(screen.queryByRole("button", { name: /Reset/ })).toBeNull();
+
+    // Hovering the Host filter opens the hint, its link to the plan page.
+    await user.hover(
+      screen.getByRole("button", { name: filterName("Host") }).parentElement!,
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      `${upgradeWords} Upgrade your plan`,
+    );
+    expect(
+      screen.getAllByRole("link", { name: "Upgrade your plan" })[0],
+    ).toHaveAttribute("href", "/billing/update-plan");
+  });
+
+  it("opens the hint on a tap, as a touch screen has no hover", async () => {
+    renderLinked();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: filterName("Path") }).parentElement!,
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(upgradeWords);
+  });
+
+  it("lists Group by Host disabled, and keeps Status code and Method", async () => {
+    const user = userEvent.setup();
+    const changes = renderLinked();
+    await user.click(screen.getByRole("combobox", { name: "Group by" }));
+
+    expect(
+      screen
+        .getAllByRole("option")
+        .map((option) => [
+          option.textContent,
+          option.getAttribute("aria-disabled") === "true",
+        ]),
+    ).toEqual([
+      ["All requests", false],
+      ["Status code", false],
+      ["Method", false],
+      ["Host", true],
+    ]);
+    const host = screen.getByRole("option", { name: "Host" });
+    expect(host).toHaveAccessibleDescription(upgradeWords);
+    fireEvent.click(host);
+    expect(changes.groupBy).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("option", { name: "Status code" }));
+    expect(changes.groupBy).toHaveBeenCalledWith("status");
+  });
+
+  it("filters by status code on every plan", async () => {
+    const user = userEvent.setup();
+    const changes = renderLinked();
+    await user.click(
+      screen.getByRole("button", { name: filterName("Status Code") }),
+    );
+    await user.click(screen.getByRole("option", { name: /^404/ }));
+    expect(changes.statusCodes).toHaveBeenCalledWith(["404"]);
+  });
+
+  it("says why when bex-api refuses the filters anyway", () => {
+    mockUseMetrics.mockImplementation((_resource, metric) =>
+      metric === "http_requests"
+        ? {
+            ...emptyResult(),
+            error: new CombinedGraphQLErrors({
+              errors: [
+                {
+                  message:
+                    "bad request: request metrics by host or path require the Pro plan or higher; this workspace is on Hobby",
+                  extensions: {
+                    code: "PLAN_FEATURE_REQUIRED",
+                    plan: "hobby",
+                    feature: "requestFilters",
+                  },
+                },
+              ],
+            } as never),
+          }
+        : emptyResult(),
+    );
+    renderLinked();
+    expect(
+      screen.getByText(
+        "Host and Path filters and the Host breakdown require the Pro plan or higher. This workspace is on Hobby.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("leaves a Pro workspace's filters and breakdown as they were", () => {
+    workspace.plan = "pro";
+    renderLinked();
+    for (const name of ["Host", "Path"]) {
+      const filter = screen.getByRole("button", { name: filterName(name) });
+      expect(filter).toBeEnabled();
+      expect(filter).not.toHaveAccessibleDescription(upgradeWords);
+    }
+    expect(latestOptions("http_requests")).toMatchObject({
+      hosts: ["web.onbex.co"],
+      paths: ["/api/*"],
+      groupBy: "host",
+    });
   });
 });

@@ -104,6 +104,8 @@ func TestPlanFeatureTable(t *testing.T) {
 		{FeatureRequestLogs, "hobby", false}, {FeatureRequestLogs, "pro", true},
 		{FeatureAuditLogs, "hobby", false}, {FeatureAuditLogs, "pro", true}, {FeatureAuditLogs, "enterprise", true},
 		{FeatureLatencyMetrics, "hobby", false}, {FeatureLatencyMetrics, "pro", true}, {FeatureLatencyMetrics, "scale", true},
+		// w37/m924: render.com/docs/service-metrics' host and path filters.
+		{FeatureRequestFilters, "hobby", false}, {FeatureRequestFilters, "pro", true}, {FeatureRequestFilters, "enterprise", true},
 		{FeatureInboundIPRules, "hobby", false}, {FeatureInboundIPRules, "pro", false},
 		{FeatureInboundIPRules, "scale", true}, {FeatureInboundIPRules, "enterprise", true},
 		{FeatureAutoscaling, "hobby", false}, {FeatureAutoscaling, "pro", true}, {FeatureAutoscaling, "enterprise", true},

@@ -924,6 +924,22 @@ const esMetrics: Record<string, TranslationEntry> = {
     description:
       "Response Times section on a Hobby workspace (PLAN_FEATURE_REQUIRED, w8/m138)",
   },
+  "metrics.proPlanRequired": {
+    message: "Requiere el plan Pro o superior.",
+    description:
+      "Tooltip on the Metrics page's disabled Host and Path filters and Group by Host option below the Pro plan, Render's words (w37/m924); followed by the metrics.proPlanUpgrade link",
+  },
+  "metrics.proPlanUpgrade": {
+    message: "Mejora tu plan",
+    description:
+      "Link after metrics.proPlanRequired in the tooltip of a Metrics control the plan does not include; opens the plan page (Render's words, w37/m924)",
+  },
+  "metrics.requestFiltersPlanRequired": {
+    message:
+      "Los filtros de host y ruta, y el desglose por host, requieren el plan Pro o superior. Este espacio de trabajo tiene el plan Hobby.",
+    description:
+      "Total Requests section when bex-api refuses a host or path filter or the host breakdown below Pro (PLAN_FEATURE_REQUIRED requestFilters, w37/m924)",
+  },
   "metrics.serviceMetricsTitle": {
     message: "Métricas de servicios",
     description:

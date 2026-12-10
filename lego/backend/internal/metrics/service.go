@@ -760,6 +760,9 @@ func (s *Service) metricsInWindow(ctx context.Context, q MetricQuery) ([]MetricS
 	if q, err = checkMetricFilters(q); err != nil {
 		return nil, err
 	}
+	if err := s.requireRequestFilters(ctx, app.Labels[core.LabelTenant], q); err != nil {
+		return nil, err
+	}
 	if err := checkQuantileRange(q); err != nil {
 		return nil, err
 	}
@@ -874,6 +877,18 @@ func checkMetricFilters(q MetricQuery) (MetricQuery, error) {
 		return q, err
 	}
 	return q, checkInstanceFilter(q.Metric, q.Instances)
+}
+
+// requireRequestFilters refuses, below Pro, a read whose filters
+// checkMetricFilters has normalized and that narrows requests to a host or a
+// path or breaks them down by host (w37/m924). A status-code filter and a
+// status or method breakdown stay open on every plan, as do the filter
+// value reads (MetricsFilters, PathFilterSuggestions).
+func (s *Service) requireRequestFilters(ctx context.Context, workspace string, q MetricQuery) error {
+	if len(q.Hosts) == 0 && len(q.Paths) == 0 && q.GroupBy != groupByHost {
+		return nil
+	}
+	return s.RequirePlanFeature(ctx, workspace, core.FeatureRequestFilters)
 }
 
 // dropPointsBefore removes the points timestamped before an App's creation and
