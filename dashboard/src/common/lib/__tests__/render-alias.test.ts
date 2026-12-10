@@ -327,6 +327,16 @@ describe("sandboxGroupAliasPath", () => {
       ["sbg-x", "builds", "agent runtime"],
       `${base}/images?image=agent+runtime`,
     ],
+    // w22/066: Render's image drawer tabs; `builds` is its Versions.
+    [
+      ["sbg-x", "builds", "runtime", "details"],
+      `${base}/images?image=runtime&tab=details`,
+    ],
+    [
+      ["sbg-x", "builds", "runtime", "sandboxes"],
+      `${base}/images?image=runtime&tab=sandboxes`,
+    ],
+    [["sbg-x", "builds", "runtime", "builds"], `${base}/images?image=runtime`],
     [["sbg-x", "settings"], `${base}/settings`],
     // w6/m865: Render's Credentials page, not Sandboxes.
     [["sbg-x", "credentials"], `${base}/credentials`],

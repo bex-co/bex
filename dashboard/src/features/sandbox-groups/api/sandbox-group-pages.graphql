@@ -269,6 +269,18 @@ query SandboxImageVersions(
   }
 }
 
+# One version by id (Render's SandboxBuild, w22/066): a link to a version the
+# drawer's first page of versions does not hold.
+query SandboxImageVersion(
+  $sandboxGroupId: String!
+  $id: String!
+  $ownerId: String
+) {
+  sandboxImage(sandboxGroupId: $sandboxGroupId, id: $id, ownerId: $ownerId) {
+    ...SandboxBuildFields
+  }
+}
+
 # Links by id (Render's resourceTypeBySandboxId and
 # resourceTypeBySandboxSnapshotId): the group a sandbox or a snapshot is in.
 query ResourceTypeBySandboxId($id: String!) {

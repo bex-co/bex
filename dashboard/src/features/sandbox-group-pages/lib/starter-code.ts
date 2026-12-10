@@ -269,3 +269,60 @@ const sandbox = await sandboxes.create({
   image: "agent-runtime",
 });`;
 }
+
+export const START_FROM_IMAGE_SDK_FILE: Record<SdkLanguage, string> = {
+  python: "start_from_image.py",
+  typescript: "start-from-image.mjs",
+};
+
+/**
+ * Starting a sandbox from an image, Render's "Create sandboxes from this
+ * version" and "… from this image" (w22/066): a version by its id, or an
+ * image by name, which starts from its newest available version.
+ */
+export function sdkStartFromImage(
+  language: SdkLanguage,
+  {
+    apiBaseUrl,
+    workspaceId,
+    sandboxGroupId,
+    imageName,
+    versionId,
+  }: StarterTarget & { imageName: string; versionId?: string },
+): string {
+  const [constant, value, note] = versionId
+    ? ["IMAGE_VERSION_ID", versionId, `This version of ${imageName}`]
+    : ["IMAGE_NAME", imageName, "By name: the newest version that imported"];
+  if (language === "python") {
+    return `from render import Render
+
+WORKSPACE_ID = "${workspaceId}"
+SANDBOX_GROUP_ID = "${sandboxGroupId}"
+${constant} = "${value}"
+
+sandboxes = Render(owner_id=WORKSPACE_ID, base_url="${apiBaseUrl}").sandboxes
+
+sandbox = sandboxes.create(
+    sandbox_group_id=SANDBOX_GROUP_ID,
+    # ${note}
+    image=${constant},
+    wait=True,  # return once it's running
+)
+print(sandbox.id)`;
+  }
+  return `import { Render } from "@renderinc/sdk";
+
+const WORKSPACE_ID = "${workspaceId}";
+const SANDBOX_GROUP_ID = "${sandboxGroupId}";
+const ${constant} = "${value}";
+
+const { sandboxes } = new Render({ ownerId: WORKSPACE_ID, baseUrl: "${apiBaseUrl}" });
+
+const sandbox = await sandboxes.create({
+  sandboxGroupId: SANDBOX_GROUP_ID,
+  // ${note}
+  image: ${constant},
+  wait: true, // resolve once it's running
+});
+console.log(sandbox.id);`;
+}

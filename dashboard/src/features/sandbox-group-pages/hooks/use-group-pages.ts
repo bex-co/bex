@@ -6,6 +6,7 @@ import {
   SandboxDetailsDocument,
   SandboxEventsDocument,
   SandboxGroupSandboxesPageDocument,
+  SandboxImageVersionDocument,
   SandboxImageVersionsDocument,
   SandboxSnapshotDetailsDocument,
   SandboxSnapshotsForGroupDocument,
@@ -464,6 +465,24 @@ export function useImageVersions(
     error: query.data === undefined ? query.error : undefined,
     refetch: query.refetch,
   };
+}
+
+/**
+ * One version of an image by id (Render's `SandboxBuild`, w22/066), for a
+ * link to a version the drawer's page of versions does not hold. `null`
+ * skips the read.
+ */
+export function useImageVersion(
+  groupId: string,
+  ownerId: string,
+  id: string | null,
+) {
+  const query = useQuery(SandboxImageVersionDocument, {
+    variables: { sandboxGroupId: groupId, id: id ?? "", ownerId },
+    skip: !id,
+    errorPolicy: "all",
+  });
+  return query.data?.sandboxImage ?? null;
 }
 
 /** The sandboxes that started from a snapshot or an image's versions. */

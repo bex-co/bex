@@ -431,7 +431,7 @@ export function ImageDrawerSkeleton({ tab }: { tab: ImageDrawerTab }) {
   return (
     <div data-skeleton-region="drawer-body">
       <div aria-hidden="true">
-        <HeaderFrame titleRow="plain" subtitle="source" />
+        <HeaderFrame titleRow="menu" subtitle="source" />
         <TabsFrame value={tab} tabs={IMAGE_TABS} />
       </div>
       <div className="p-4">

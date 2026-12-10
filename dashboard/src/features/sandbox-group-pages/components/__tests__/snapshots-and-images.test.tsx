@@ -37,6 +37,8 @@ const state = vi.hoisted(() => ({
   remove: vi.fn(),
   sources: {} as Record<string, unknown>,
   versions: {} as Record<string, unknown>,
+  byId: null as Record<string, unknown> | null,
+  byIdCalls: [] as (string | null)[],
 }));
 
 vi.mock(
@@ -59,6 +61,10 @@ vi.mock(
     }),
     useGroupImageSources: () => state.sources,
     useImageVersions: () => state.versions,
+    useImageVersion: (_group: string, _owner: string, id: string | null) => {
+      state.byIdCalls.push(id);
+      return state.byId;
+    },
   }),
 );
 
@@ -347,6 +353,8 @@ describe("ImagesPage (w1/m658)", () => {
       error: undefined,
     };
     state.started = { sandboxes: [], loading: false, error: undefined };
+    state.byId = null;
+    state.byIdCalls = [];
   });
 
   it("reads each name's status from its builds, with Render's failure words", () => {
@@ -453,5 +461,221 @@ describe("ImagesPage (w1/m658)", () => {
         /bex sandbox-groups images import ghcr.io\/acme\/agent-runtime:v1/,
       ),
     ).toBeInTheDocument();
+  });
+
+  describe("one version, Render's SandboxBuild (w22/066)", () => {
+    const OK = "sbb-0000000000000000000a";
+    const FAILED = "sbb-0000000000000000000b";
+
+    function openImages(
+      props: { openImage?: string; openVersion?: string } = {},
+    ) {
+      const onOpen = vi.fn();
+      render(
+        wrap(
+          <ImagesPage
+            openImage="runtime"
+            openTab="versions"
+            onOpen={onOpen}
+            onClose={vi.fn()}
+            {...props}
+          />,
+        ),
+      );
+      return { onOpen, drawer: screen.getByRole("dialog") };
+    }
+
+    /** Opens the drawer's actions menu and reads its one item. */
+    async function menuItem(menu: string) {
+      await userEvent.click(screen.getByRole("button", { name: menu }));
+      return screen.findByRole("menuitem");
+    }
+
+    it("links each row of Versions to that version", () => {
+      const { drawer } = openImages();
+      const link = within(drawer).getByRole("link", { name: OK });
+      const query = new URLSearchParams(
+        link.getAttribute("href")!.split("?")[1],
+      );
+      expect([...query]).toEqual([
+        ["image", "runtime"],
+        ["version", OK],
+      ]);
+    });
+
+    it("opens a version with its status, General and Source, and goes back", async () => {
+      state.versions = {
+        ...state.versions,
+        versions: [
+          build(OK, "succeeded", {
+            createdAt: "2026-11-26T10:00:00Z",
+            finishedAt: "2026-11-26T10:01:05Z",
+          }),
+        ],
+      };
+      const { onOpen, drawer } = openImages({ openVersion: OK });
+      expect(within(drawer).getByRole("heading", { name: OK })).toBeVisible();
+      expect(within(drawer).getByText("Latest")).toBeInTheDocument();
+      expect(within(drawer).queryByRole("tab")).toBeNull();
+      const rows = Object.fromEntries(
+        [...drawer.querySelectorAll("dl > div")].map((row) => [
+          row.querySelector("dt")!.textContent,
+          row.querySelector("dd")!.textContent,
+        ]),
+      );
+      expect(rows).toMatchObject({
+        Digest: "aaaaaaa",
+        Duration: "1m 5s",
+        Image: "ghcr.io/acme/runtime:v2",
+      });
+      expect(rows.Started).not.toBe("—");
+      expect(rows.Finished).not.toBe("—");
+      expect(
+        within(drawer).getByRole("button", { name: "Copy digest" }),
+      ).toBeInTheDocument();
+
+      await userEvent.click(
+        within(drawer).getByRole("button", { name: "Back to runtime" }),
+      );
+      expect(onOpen).toHaveBeenCalledWith("runtime");
+    });
+
+    it("reads an older available version as Available, not Latest", () => {
+      const older = "sbb-0000000000000000000c";
+      state.versions = {
+        ...state.versions,
+        versions: [
+          build(OK, "succeeded"),
+          build(older, "succeeded", { createdAt: "2026-11-25T10:00:00Z" }),
+        ],
+      };
+      const { drawer } = openImages({ openVersion: older });
+      expect(within(drawer).getByText("Available")).toBeInTheDocument();
+      expect(within(drawer).queryByText("Latest")).toBeNull();
+      // A version still importing has neither a finish nor a duration.
+      const rows = [...drawer.querySelectorAll("dl > div")].map(
+        (row) => row.textContent,
+      );
+      expect(rows).toContain("Duration—");
+    });
+
+    it.each([
+      [
+        "fetch source image: manifest unknown",
+        ["bex couldn't find the image. Check the image name and tag."],
+      ],
+      [
+        "the registry fell over",
+        ["An internal error stopped this import.", "the registry fell over"],
+      ],
+      [null, ["This import failed."]],
+    ])("explains a failed import of %j", (reason, lines) => {
+      state.versions = {
+        ...state.versions,
+        versions: [build(FAILED, "failed", { failureReason: reason })],
+      };
+      const { drawer } = openImages({ openVersion: FAILED });
+      const alert = within(drawer).getByRole("alert");
+      expect(
+        [...alert.querySelectorAll("[data-slot=alert-description] > span")].map(
+          (line) => line.textContent,
+        ),
+      ).toEqual(lines);
+    });
+
+    it.each([
+      [OK, false],
+      [FAILED, true],
+    ])(
+      "Create sandbox from this version on %s is disabled: %s",
+      async (id, disabled) => {
+        openImages({ openVersion: id });
+        const item = await menuItem("Version actions");
+        expect(item).toHaveTextContent("Create sandbox from this version");
+        expect(item.hasAttribute("data-disabled")).toBe(disabled);
+      },
+    );
+
+    it.each([
+      ["runtime", false],
+      ["broken", true],
+    ])(
+      "Create sandbox from latest version of %s is disabled: %s",
+      async (name, disabled) => {
+        if (name === "broken") {
+          state.versions = {
+            ...state.versions,
+            versions: [build("sbb-0000000000000000000d", "failed", { name })],
+          };
+        }
+        openImages({ openImage: name });
+        const item = await menuItem("Image actions");
+        expect(item).toHaveTextContent("Create sandbox from latest version");
+        expect(item.hasAttribute("data-disabled")).toBe(disabled);
+      },
+    );
+
+    it.each([
+      [
+        "Version actions",
+        OK,
+        "Create sandboxes from this version",
+        "Create a sandbox from this version",
+        `bex sandboxes create --image ${OK} --group ${GROUP.id} --wait`,
+        [`const IMAGE_VERSION_ID = "${OK}";`, "// This version of runtime"],
+      ],
+      [
+        "Image actions",
+        undefined,
+        "Create sandboxes from this image",
+        "Create a sandbox from this image",
+        `bex sandboxes create --image runtime --group ${GROUP.id} --wait`,
+        [
+          'const IMAGE_NAME = "runtime";',
+          "// By name: the newest version that imported",
+        ],
+      ],
+    ])(
+      "%s opens Render's starter code",
+      async (menu, openVersion, title, step, command, sdk) => {
+        openImages({ openVersion });
+        await userEvent.click(await menuItem(menu));
+        const dialog = await screen.findByRole("dialog", { name: title });
+        expect(
+          within(dialog).getByRole("heading", { name: step }),
+        ).toBeVisible();
+        expect(within(dialog).getByText(command)).toBeInTheDocument();
+
+        await userEvent.click(within(dialog).getByRole("tab", { name: "SDK" }));
+        const code = within(dialog).getByText(/sandboxes\.create/).textContent;
+        for (const line of sdk) expect(code).toContain(line);
+        expect(code).toContain(`sandboxGroupId: SANDBOX_GROUP_ID`);
+      },
+    );
+
+    it("reads a version off the page of versions by its id", () => {
+      const far = "sbb-0000000000000000000z";
+      state.byId = build(far, "succeeded");
+      const { drawer } = openImages({ openVersion: far });
+      expect(state.byIdCalls).toContain(far);
+      expect(within(drawer).getByRole("heading", { name: far })).toBeVisible();
+    });
+
+    it("opens the image, not another image's version", () => {
+      const other = "sbb-0000000000000000000y";
+      state.byId = build(other, "succeeded", { name: "tools" });
+      const { drawer } = openImages({ openVersion: other });
+      expect(
+        within(drawer).getByRole("heading", { name: "runtime" }),
+      ).toBeVisible();
+      expect(
+        within(drawer).queryByRole("button", { name: "Back to runtime" }),
+      ).toBeNull();
+    });
+
+    it("reads nothing by id for a version on the page", () => {
+      openImages({ openVersion: OK });
+      expect(state.byIdCalls.every((id) => id === null)).toBe(true);
+    });
   });
 });

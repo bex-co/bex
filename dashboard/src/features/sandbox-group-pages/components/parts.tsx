@@ -149,6 +149,11 @@ const BUILD_VARIANT: Record<string, BadgeVariant> = {
   failed: "destructive",
 };
 
+/**
+ * An image version's status, as Render's: the newest available version reads
+ * Latest, and an older available one (`latest` false) reads Available in a
+ * neutral badge.
+ */
 export function BuildStatusBadge({
   status,
   latest,
@@ -163,21 +168,26 @@ export function BuildStatusBadge({
     );
   }
   const key = BUILD_STATUS_LABEL[status];
-  return (
-    <Badge variant={BUILD_VARIANT[status] ?? "outline"}>
-      {key ? t(key) : status}
-    </Badge>
-  );
+  const variant =
+    status === "succeeded" && latest === false
+      ? "secondary"
+      : (BUILD_VARIANT[status] ?? "outline");
+  return <Badge variant={variant}>{key ? t(key) : status}</Badge>;
 }
 
-/** An id in monospace with its copy button. */
+/**
+ * An id in monospace with its copy button. `text` shows a shorter form (a
+ * digest's first characters), with the whole id on hover.
+ */
 export function IdWithCopy({
   id,
   label,
+  text,
   revealOnCard = false,
 }: {
   id: string;
   label: string;
+  text?: string;
   revealOnCard?: boolean;
 }) {
   const { t } = useTranslations();
@@ -191,7 +201,9 @@ export function IdWithCopy({
   );
   return (
     <span className="inline-flex min-w-0 items-center gap-1 font-mono text-xs">
-      <span className="truncate">{id}</span>
+      <span className="truncate" title={text === undefined ? undefined : id}>
+        {text ?? id}
+      </span>
       {revealOnCard ? (
         <span className="inline-flex shrink-0 group-hover/event-card:opacity-100 group-focus-within/event-card:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:opacity-0">
           {copy}
@@ -316,19 +328,7 @@ function Step({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/**
- * Render's quick-start empty state: a title, a line, and CLI and SDK tabs
- * with the commands and a starter file.
- */
-export function StarterPanel({
-  title,
-  description,
-  workspaceId,
-  cli,
-  sdk,
-}: {
-  title: string;
-  description: string;
+interface StarterSteps {
   workspaceId: string;
   /** The steps after installing the CLI and logging in. */
   cli: { title: string; command: string }[];
@@ -339,10 +339,17 @@ export function StarterPanel({
     code: (language: SdkLanguage, apiBaseUrl: string) => string;
     run?: boolean;
   };
-}) {
-  const { t } = useTranslations();
-  const [language, setLanguage] = useState<SdkLanguage>("typescript");
-  const [os, setOs] = useState<keyof typeof CLI_INSTALL>("homebrew");
+}
+
+/**
+ * Render's quick-start empty state: a title, a line, and CLI and SDK tabs
+ * with the commands and a starter file.
+ */
+export function StarterPanel({
+  title,
+  description,
+  ...steps
+}: StarterSteps & { title: string; description: string }) {
   return (
     <div
       data-skeleton-region="starter-panel"
@@ -352,81 +359,94 @@ export function StarterPanel({
         <h3 className="text-base font-semibold">{title}</h3>
         <p className="text-muted-foreground text-sm">{description}</p>
       </div>
-      <Tabs defaultValue="cli">
-        <TabsList variant="underline" className="justify-start">
-          <TabsTrigger value="cli">
-            {t("sandboxGroupPages.starterCli")}
-          </TabsTrigger>
-          <TabsTrigger value="sdk">
-            {t("sandboxGroupPages.starterSdk")}
-          </TabsTrigger>
-        </TabsList>
-        <TabsContent value="cli" className="min-w-0 space-y-4">
-          <Step title={t("sandboxGroupPages.starterInstallCli")}>
-            <div className="flex gap-2">
-              {(Object.keys(CLI_INSTALL) as (keyof typeof CLI_INSTALL)[]).map(
-                (key) => (
-                  <Button
-                    key={key}
-                    size="sm"
-                    variant={os === key ? "secondary" : "ghost"}
-                    onClick={() => setOs(key)}
-                  >
-                    {key === "homebrew"
-                      ? t("sandboxGroupPages.starterHomebrew")
-                      : t("sandboxGroupPages.starterDirect")}
-                  </Button>
-                ),
-              )}
-            </div>
-            <CodeBlock code={CLI_INSTALL[os]} language="shell" />
-          </Step>
-          <Step title={t("sandboxGroupPages.starterLogin")}>
-            <CodeBlock code={cliLogin(workspaceId)} language="shell" />
-          </Step>
-          {cli.map((step) => (
-            <Step key={step.title} title={step.title}>
-              <CodeBlock code={step.command} language="shell" />
-            </Step>
-          ))}
-        </TabsContent>
-        <TabsContent value="sdk" className="min-w-0 space-y-4">
-          <SdkLanguageToggle value={language} onChange={setLanguage} />
-          {sdk.run ? (
-            <>
-              <Step title={t("sandboxGroupPages.starterApiKey")}>
-                <p className="text-muted-foreground text-sm">
-                  {t("sandboxGroupPages.starterApiKeyHelp")}
-                </p>
-                <CodeBlock code={sdkApiKey()} language="shell" />
-              </Step>
-              <Step title={t("sandboxGroupPages.starterInstallSdk")}>
-                <p className="text-muted-foreground text-sm">
-                  {language === "python"
-                    ? t("sandboxGroupPages.starterPythonNeeds")
-                    : t("sandboxGroupPages.starterNodeNeeds")}
-                </p>
-                <CodeBlock code={SDK_INSTALL[language]} language="shell" />
-              </Step>
-            </>
-          ) : null}
-          <Step title={sdk.title}>
-            {sdk.description ? (
-              <p className="text-muted-foreground text-sm">{sdk.description}</p>
-            ) : null}
-            <CodeBlock
-              code={sdk.code(language, API_BASE_URL)}
-              language={sdk.file[language]}
-            />
-          </Step>
-          {sdk.run ? (
-            <Step title={t("sandboxGroupPages.starterRun")}>
-              <CodeBlock code={SDK_RUN[language]} language="shell" />
-            </Step>
-          ) : null}
-        </TabsContent>
-      </Tabs>
+      <StarterTabs {...steps} />
     </div>
+  );
+}
+
+/**
+ * The CLI and SDK tabs of Render's starter code: install the CLI, log in and
+ * run the commands, or a starter file for an SDK.
+ */
+export function StarterTabs({ workspaceId, cli, sdk }: StarterSteps) {
+  const { t } = useTranslations();
+  const [language, setLanguage] = useState<SdkLanguage>("typescript");
+  const [os, setOs] = useState<keyof typeof CLI_INSTALL>("homebrew");
+  return (
+    <Tabs defaultValue="cli">
+      <TabsList variant="underline" className="justify-start">
+        <TabsTrigger value="cli">
+          {t("sandboxGroupPages.starterCli")}
+        </TabsTrigger>
+        <TabsTrigger value="sdk">
+          {t("sandboxGroupPages.starterSdk")}
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent value="cli" className="min-w-0 space-y-4">
+        <Step title={t("sandboxGroupPages.starterInstallCli")}>
+          <div className="flex gap-2">
+            {(Object.keys(CLI_INSTALL) as (keyof typeof CLI_INSTALL)[]).map(
+              (key) => (
+                <Button
+                  key={key}
+                  size="sm"
+                  variant={os === key ? "secondary" : "ghost"}
+                  onClick={() => setOs(key)}
+                >
+                  {key === "homebrew"
+                    ? t("sandboxGroupPages.starterHomebrew")
+                    : t("sandboxGroupPages.starterDirect")}
+                </Button>
+              ),
+            )}
+          </div>
+          <CodeBlock code={CLI_INSTALL[os]} language="shell" />
+        </Step>
+        <Step title={t("sandboxGroupPages.starterLogin")}>
+          <CodeBlock code={cliLogin(workspaceId)} language="shell" />
+        </Step>
+        {cli.map((step) => (
+          <Step key={step.title} title={step.title}>
+            <CodeBlock code={step.command} language="shell" />
+          </Step>
+        ))}
+      </TabsContent>
+      <TabsContent value="sdk" className="min-w-0 space-y-4">
+        <SdkLanguageToggle value={language} onChange={setLanguage} />
+        {sdk.run ? (
+          <>
+            <Step title={t("sandboxGroupPages.starterApiKey")}>
+              <p className="text-muted-foreground text-sm">
+                {t("sandboxGroupPages.starterApiKeyHelp")}
+              </p>
+              <CodeBlock code={sdkApiKey()} language="shell" />
+            </Step>
+            <Step title={t("sandboxGroupPages.starterInstallSdk")}>
+              <p className="text-muted-foreground text-sm">
+                {language === "python"
+                  ? t("sandboxGroupPages.starterPythonNeeds")
+                  : t("sandboxGroupPages.starterNodeNeeds")}
+              </p>
+              <CodeBlock code={SDK_INSTALL[language]} language="shell" />
+            </Step>
+          </>
+        ) : null}
+        <Step title={sdk.title}>
+          {sdk.description ? (
+            <p className="text-muted-foreground text-sm">{sdk.description}</p>
+          ) : null}
+          <CodeBlock
+            code={sdk.code(language, API_BASE_URL)}
+            language={sdk.file[language]}
+          />
+        </Step>
+        {sdk.run ? (
+          <Step title={t("sandboxGroupPages.starterRun")}>
+            <CodeBlock code={SDK_RUN[language]} language="shell" />
+          </Step>
+        ) : null}
+      </TabsContent>
+    </Tabs>
   );
 }
 

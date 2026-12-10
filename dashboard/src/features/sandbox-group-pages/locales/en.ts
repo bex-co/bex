@@ -1132,6 +1132,86 @@ const en: Record<string, TranslationEntry> = {
     message: "Go to sandbox groups",
     description: "Button",
   },
+  "sandboxGroupPages.imageActions": {
+    message: "Image actions",
+    description: "Menu of an image's drawer, Render's words (w22/066)",
+  },
+  "sandboxGroupPages.versionActions": {
+    message: "Version actions",
+    description: "Menu of an image version's drawer, Render's words (w22/066)",
+  },
+  "sandboxGroupPages.createFromLatestVersion": {
+    message: "Create sandbox from latest version",
+    description:
+      "Image menu item: open the starter code to start a sandbox from the newest available version, Render's words",
+  },
+  "sandboxGroupPages.createFromThisVersion": {
+    message: "Create sandbox from this version",
+    description:
+      "Version menu item: open the starter code to start a sandbox from this version, Render's words",
+  },
+  "sandboxGroupPages.createFromVersionTitle": {
+    message: "Create sandboxes from this version",
+    description:
+      "Dialog title: starter code for a sandbox from one image version, Render's words",
+  },
+  "sandboxGroupPages.createFromImageTitle": {
+    message: "Create sandboxes from this image",
+    description:
+      "Dialog title: starter code for a sandbox from an image by name, Render's words",
+  },
+  "sandboxGroupPages.starterCreateFromVersion": {
+    message: "Create a sandbox from this version",
+    description:
+      "Starter step: the CLI command that starts a sandbox from this version",
+  },
+  "sandboxGroupPages.starterCreateFromImage": {
+    message: "Create a sandbox from this image",
+    description:
+      "Starter step: the CLI command that starts a sandbox from this image",
+  },
+  "sandboxGroupPages.starterSetUpCode": {
+    message: "Set up your code",
+    description: "Starter step: the SDK starter file, Render's words",
+  },
+  "sandboxGroupPages.starterFromVersionCode": {
+    message: "Here's some starter code to start a sandbox from this version.",
+    description:
+      "Starter step body: the SDK file starts a sandbox from this version",
+  },
+  "sandboxGroupPages.starterFromImageCode": {
+    message: "Here's some starter code to start a sandbox from this image.",
+    description:
+      "Starter step body: the SDK file starts a sandbox from this image",
+  },
+  "sandboxGroupPages.backToImage": {
+    message: "Back to {name}",
+    description:
+      "Accessible name of the version view's back link to its image, Render's words",
+  },
+  "sandboxGroupPages.copyDigest": {
+    message: "Copy digest",
+    description: "Copy button: an image version's digest, Render's words",
+  },
+  "sandboxGroupPages.detailStarted": {
+    message: "Started",
+    description:
+      "Detail label: when an image version's import started, Render's words",
+  },
+  "sandboxGroupPages.detailFinished": {
+    message: "Finished",
+    description:
+      "Detail label: when an image version's import finished, Render's words",
+  },
+  "sandboxGroupPages.imageVersionInternalError": {
+    message: "An internal error stopped this import.",
+    description:
+      "Failed version banner: a reason bex has no words for, shown beneath, Render's words",
+  },
+  "sandboxGroupPages.imageVersionFailed": {
+    message: "This import failed.",
+    description: "Failed version banner with no reason, Render's words",
+  },
 };
 
 export default en;

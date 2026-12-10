@@ -823,13 +823,25 @@ describe.each([
     "/sandbox-groups/$sandboxGroupId/images",
     SandboxGroupImagesRoute,
     { image: "agent-runtime", tab: "sandboxes" },
-    { image: "agent-runtime", tab: "sandboxes" },
+    { image: "agent-runtime", tab: "sandboxes", version: undefined },
   ],
   [
     "/sandbox-groups/$sandboxGroupId/images",
     SandboxGroupImagesRoute,
-    { image: "  ", tab: "logs" },
-    { image: undefined, tab: undefined },
+    { image: "  ", tab: "logs", version: " " },
+    { image: undefined, tab: undefined, version: undefined },
+  ],
+  // w22/066: Render's `builds/<name>?version=<id>` lands here with its
+  // version kept, which the drawer opens.
+  [
+    "/sandbox-groups/$sandboxGroupId/images",
+    SandboxGroupImagesRoute,
+    { image: "agent-runtime", version: "sbb-dddddddddddddddddddd" },
+    {
+      image: "agent-runtime",
+      tab: undefined,
+      version: "sbb-dddddddddddddddddddd",
+    },
   ],
 ])("%s validates %j", (_path, route, input, want) => {
   it("to exactly the keys it owns", () => {

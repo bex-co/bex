@@ -1088,6 +1088,86 @@ const ko: Record<string, TranslationEntry> = {
     message: "샌드박스 그룹으로 이동",
     description: "Button",
   },
+  "sandboxGroupPages.imageActions": {
+    message: "이미지 작업",
+    description: "Menu of an image's drawer, Render's words (w22/066)",
+  },
+  "sandboxGroupPages.versionActions": {
+    message: "버전 작업",
+    description: "Menu of an image version's drawer, Render's words (w22/066)",
+  },
+  "sandboxGroupPages.createFromLatestVersion": {
+    message: "최신 버전에서 샌드박스 만들기",
+    description:
+      "Image menu item: open the starter code to start a sandbox from the newest available version, Render's words",
+  },
+  "sandboxGroupPages.createFromThisVersion": {
+    message: "이 버전에서 샌드박스 만들기",
+    description:
+      "Version menu item: open the starter code to start a sandbox from this version, Render's words",
+  },
+  "sandboxGroupPages.createFromVersionTitle": {
+    message: "이 버전에서 샌드박스 만들기",
+    description:
+      "Dialog title: starter code for a sandbox from one image version, Render's words",
+  },
+  "sandboxGroupPages.createFromImageTitle": {
+    message: "이 이미지에서 샌드박스 만들기",
+    description:
+      "Dialog title: starter code for a sandbox from an image by name, Render's words",
+  },
+  "sandboxGroupPages.starterCreateFromVersion": {
+    message: "이 버전에서 샌드박스 만들기",
+    description:
+      "Starter step: the CLI command that starts a sandbox from this version",
+  },
+  "sandboxGroupPages.starterCreateFromImage": {
+    message: "이 이미지에서 샌드박스 만들기",
+    description:
+      "Starter step: the CLI command that starts a sandbox from this image",
+  },
+  "sandboxGroupPages.starterSetUpCode": {
+    message: "코드 설정",
+    description: "Starter step: the SDK starter file, Render's words",
+  },
+  "sandboxGroupPages.starterFromVersionCode": {
+    message: "이 버전에서 샌드박스를 시작하는 시작 코드입니다.",
+    description:
+      "Starter step body: the SDK file starts a sandbox from this version",
+  },
+  "sandboxGroupPages.starterFromImageCode": {
+    message: "이 이미지에서 샌드박스를 시작하는 시작 코드입니다.",
+    description:
+      "Starter step body: the SDK file starts a sandbox from this image",
+  },
+  "sandboxGroupPages.backToImage": {
+    message: "{name}(으)로 돌아가기",
+    description:
+      "Accessible name of the version view's back link to its image, Render's words",
+  },
+  "sandboxGroupPages.copyDigest": {
+    message: "다이제스트 복사",
+    description: "Copy button: an image version's digest, Render's words",
+  },
+  "sandboxGroupPages.detailStarted": {
+    message: "시작일",
+    description:
+      "Detail label: when an image version's import started, Render's words",
+  },
+  "sandboxGroupPages.detailFinished": {
+    message: "완료일",
+    description:
+      "Detail label: when an image version's import finished, Render's words",
+  },
+  "sandboxGroupPages.imageVersionInternalError": {
+    message: "내부 오류로 이 가져오기가 중지되었습니다.",
+    description:
+      "Failed version banner: a reason bex has no words for, shown beneath, Render's words",
+  },
+  "sandboxGroupPages.imageVersionFailed": {
+    message: "이 가져오기가 실패했습니다.",
+    description: "Failed version banner with no reason, Render's words",
+  },
 };
 
 export default ko;

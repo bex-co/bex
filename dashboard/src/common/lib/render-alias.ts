@@ -274,6 +274,14 @@ const SANDBOX_DRAWER_TAB: Readonly<Record<string, string>> = {
   logs: "logs",
 };
 
+/** Render's image drawer tabs → bex's (`builds` is Render's Versions, which
+ *  bex opens with no tab). A version's `?version=<id>` rides along in the
+ *  query (w22/066). */
+const IMAGE_DRAWER_TAB: Readonly<Record<string, string>> = {
+  details: "details",
+  sandboxes: "sandboxes",
+};
+
 /** `path` with the set values of `query` as its search string. */
 function withQuery(
   path: string,
@@ -293,8 +301,9 @@ function withQuery(
  * pages, with a drawer as its page's search parameter (w1/m658). Sandboxes is
  * the index (`sandboxes/<sbx-id>[/<tab>]` opens that sandbox's drawer),
  * `credentials` the Credentials page (w6/m865), `snapshots[/<snp-id>]` the
- * Snapshots page, `builds[/<name>]` Custom images, `settings` Settings, and
- * an unknown sub-path the index. `/sandbox-group/new`
+ * Snapshots page, `builds[/<name>[/<tab>]]` Custom images and an image's
+ * drawer, `settings` Settings, and an unknown sub-path the index.
+ * `/sandbox-group/new`
  * is served directly by `routes/sandbox-group.new.tsx` (w3/156); any extra
  * sub-path under `new` lands there too. No id names nothing.
  */
@@ -312,7 +321,10 @@ export function sandboxGroupAliasPath([id, page, child, tab]: string[]):
     case "snapshots":
       return withQuery(`${base}/snapshots`, { snapshot: child });
     case "builds":
-      return withQuery(`${base}/images`, { image: child });
+      return withQuery(`${base}/images`, {
+        image: child,
+        tab: child ? lookup(IMAGE_DRAWER_TAB, tab) : undefined,
+      });
     case "credentials":
       return `${base}/credentials`;
     case "settings":

@@ -136,6 +136,7 @@ async function landing(href: string): Promise<string> {
 const SBG = "sbg-dddddddddddddddddddd";
 const SBX = "sbx-dddddddddddddddddddd";
 const SNP = "snp-dddddddddddddddddddd";
+const SBB = "sbb-dddddddddddddddddddd";
 
 describe("Render's resource and create URLs (w3/m705)", () => {
   it.each([
@@ -161,6 +162,15 @@ describe("Render's resource and create URLs (w3/m705)", () => {
     [
       `/sandbox-group/${SBG}/builds/agent%20runtime?version=v2`,
       `/sandbox-groups/${SBG}/images?image=agent+runtime&version=v2`,
+    ],
+    // w22/066: a version's link, from the Versions tab or Render's `urls`.
+    [
+      `/sandbox-group/${SBG}/builds/agent-runtime?version=${SBB}`,
+      `/sandbox-groups/${SBG}/images?image=agent-runtime&version=${SBB}`,
+    ],
+    [
+      `/sandbox-group/${SBG}/builds/agent-runtime/details`,
+      `/sandbox-groups/${SBG}/images?image=agent-runtime&tab=details`,
     ],
     [`/sandbox-group/${SBG}/settings`, `/sandbox-groups/${SBG}/settings`],
     ["/sandbox-group/new", "/sandbox-group/new"],
