@@ -53,7 +53,7 @@ type getMetricsArgs struct {
 	HTTPLatencyQuantile *float64  `json:"httpLatencyQuantile,omitempty" jsonschema:"http_latency percentile 0..1 (default .95) — Render's MCP spelling"`
 	Quantile            *float64  `json:"quantile,omitempty" jsonschema:"legacy bex alias of httpLatencyQuantile; ignored when httpLatencyQuantile is also set"`
 	Quantiles           []float64 `json:"quantiles,omitempty" jsonschema:"http_latency percentiles 0..1 to read together — the percentile 'All' overlay (e.g. [0.5,0.9,0.99]); each returned series carries a quantile label so the overlaid percentiles stay distinct"`
-	Percentage          bool      `json:"percentage,omitempty" jsonschema:"report cpu/memory as a percentage of the pod limit"`
+	Percentage          bool      `json:"percentage,omitempty" jsonschema:"report cpu_usage and memory_usage as a percentage of each instance's limit. Only applies to those two metric types; other types in the same call are read in their own units."`
 	// HTTPHost/HTTPPath are Render's spellings; Host/Path are legacy bex aliases.
 	HTTPHost string `json:"httpHost,omitempty" jsonschema:"filter http_requests/http_latency to one request Host — Render's MCP spelling; served from the request-log store (Loki). Other metric types in the same call are read unfiltered"`
 	Host     string `json:"host,omitempty" jsonschema:"legacy bex alias of httpHost; ignored when httpHost is also set"`
@@ -130,6 +130,13 @@ func (a getMetricsArgs) quantile() float64 {
 	return mcputil.PreferPtrOrZero(a.HTTPLatencyQuantile, a.Quantile)
 }
 
+// quantileSet reports whether the call named a percentile, so an explicit 0
+// reads the minimum as REST's quantile=0 does (w34-routine/547): Render's MCP
+// server forwards httpLatencyQuantile 0 (pkg/metrics/tools.go).
+func (a getMetricsArgs) quantileSet() bool {
+	return a.HTTPLatencyQuantile != nil || a.Quantile != nil
+}
+
 // singleValue wraps an MCP scalar filter as a one-element list (Render's MCP
 // host/path args are scalar, so MCP stays single-valued).
 func singleValue(v string) []string {
@@ -200,8 +207,9 @@ func metricIDFor(metricType string) string {
 // cpuUsageAggregationMethod to the cpu read, aggregateHttpRequestCountsBy to
 // the request-count read, and httpHost/httpPath to the request-count and
 // latency reads. Every other metric type in the same call reads as it would
-// alone (w3/096). REST names one metric per request, so it keeps refusing them
-// on any other metric.
+// alone (w3/096). percentage, bex's extension, follows the same rule: it
+// reaches the cpu and memory reads only (w37/m926). REST and GraphQL name one
+// metric per request, so they keep refusing them on any other metric.
 type mcpReadScope struct {
 	cpuAggregation string
 	groupBy        string
@@ -212,6 +220,7 @@ type mcpReadScope struct {
 func (sc mcpReadScope) forMetric(q MetricQuery, metric string) MetricQuery {
 	q.Metric = metric
 	q.CPUAggregation = cpuAggregationFor(metric, sc.cpuAggregation)
+	q.Percentage = q.Percentage && (metric == MetricCPU || metric == MetricMemory)
 	q.GroupBy, q.Hosts, q.Paths = "", nil, nil
 	switch metric {
 	case MetricHTTPRequests:
@@ -340,11 +349,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			return nil, nil, err
 		}
 		q := MetricQuery{
-			Quantile:   in.quantile(),
-			Quantiles:  in.Quantiles,
-			Percentage: in.Percentage,
-			Resolution: resolution,
-			Instances:  in.Instance,
+			Quantile:    in.quantile(),
+			QuantileSet: in.quantileSet(),
+			Quantiles:   in.Quantiles,
+			Percentage:  in.Percentage,
+			Resolution:  resolution,
+			Instances:   in.Instance,
 		}
 		if in.AggregateAllMethod != "" {
 			replica, aggMax, parseErr := parseReplicaAggregate(in.AggregateAllMethod)

@@ -650,7 +650,7 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 	}
 	limitMetric, canPercentage := datastoreLimitMetric(q.Metric)
 	if q.Percentage && !canPercentage {
-		return nil, fmt.Errorf("%w: percentage applies only to cpu and memory metrics", core.ErrBadRequest)
+		return nil, errPercentageNotApplicable
 	}
 	var series []MetricSeries
 	switch q.Metric {

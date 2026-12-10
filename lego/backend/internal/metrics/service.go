@@ -193,7 +193,7 @@ type MetricQuery struct {
 	// core.ErrLogStoreUnavailable, never a silently-unfiltered Prometheus result.
 	Hosts   []string
 	Paths   []string
-	GroupBy string // request group-by: "status" | "method" | "host" | "instance" | ""
+	GroupBy string // request group-by: "status" | "method" | "host" | "" (checkGroupBy)
 	// Instances selects public instance ids (m87) for cpu/memory and their
 	// limit series. Empty means all instances. Oversized/blank values error;
 	// unresolved selectors yield an empty result rather than broadening (w5/m89).
@@ -228,10 +228,17 @@ func (q MetricQuery) normalized(now time.Time) MetricQuery {
 	if q.Start.IsZero() {
 		q.Start = q.End.Add(-defaultMetricSpan)
 	}
-	if q.Quantile <= 0 && !(q.QuantileSet && q.Quantile == 0) {
-		q.Quantile = defaultQuantile
-	}
+	q.Quantile = q.resolvedQuantile()
 	return q
+}
+
+// resolvedQuantile is the http_latency percentile q reads: Quantile, or the
+// default when none was asked for.
+func (q MetricQuery) resolvedQuantile() float64 {
+	if q.Quantile <= 0 && !(q.QuantileSet && q.Quantile == 0) {
+		return defaultQuantile
+	}
+	return q.Quantile
 }
 
 // quantileRangeError wraps core.ErrBadRequest while preserving the offending
@@ -255,6 +262,11 @@ func (e unknownMetricError) Error() string {
 }
 
 func (e unknownMetricError) Unwrap() error { return core.ErrBadRequest }
+
+// errPercentageNotApplicable refuses percentage on a read with no limit to
+// divide by: only cpu and memory have one. Every read refuses it alike rather
+// than answering its own units with a 200 (w34-routine/154).
+var errPercentageNotApplicable = fmt.Errorf("%w: percentage applies only to cpu and memory metrics", core.ErrBadRequest)
 
 func isAppMetric(metric string) bool {
 	switch metric {
@@ -773,8 +785,11 @@ func (s *Service) metricsInWindow(ctx context.Context, q MetricQuery) ([]MetricS
 	if err := checkCPUAggregation(q.Metric, q.CPUAggregation); err != nil {
 		return nil, err
 	}
-	if q.GroupBy == groupByHost && q.Metric != MetricHTTPRequests {
-		return nil, fmt.Errorf("%w: aggregateBy=host applies only to http_requests", core.ErrBadRequest)
+	if err := checkGroupBy(q.Metric, q.GroupBy); err != nil {
+		return nil, err
+	}
+	if q.Percentage && q.Metric != MetricCPU && q.Metric != MetricMemory {
+		return nil, errPercentageNotApplicable
 	}
 	if err := checkQuantileRange(q); err != nil {
 		return nil, err
@@ -897,22 +912,18 @@ func (s *Service) MetricsWithQuantiles(ctx context.Context, q MetricQuery) ([]Qu
 		return nil, fmt.Errorf("%w: at most %d latency percentiles per request", core.ErrBadRequest, maxLatencyQuantiles)
 	}
 	if !isLatency || len(quants) <= 1 {
-		single := q.Quantile
-		if len(quants) == 1 {
-			single = quants[0]
-		}
 		qq := q
-		qq.Quantile = single
+		if len(quants) == 1 {
+			// A listed percentile is asked for, so a listed 0 is the minimum.
+			qq.Quantile, qq.QuantileSet = quants[0], true
+		}
 		series, err := s.Metrics(ctx, qq)
 		if err != nil {
 			return nil, err
 		}
 		echoed := 0.0
 		if isLatency {
-			echoed = single
-			if echoed <= 0 && !(q.QuantileSet && echoed == 0) {
-				echoed = defaultQuantile
-			}
+			echoed = qq.resolvedQuantile()
 		}
 		out := make([]QuantileSeries, 0, len(series))
 		for _, ser := range series {
@@ -925,7 +936,7 @@ func (s *Service) MetricsWithQuantiles(ctx context.Context, q MetricQuery) ([]Qu
 	var out []QuantileSeries
 	for _, quant := range quants {
 		qq := q
-		qq.Quantile = quant
+		qq.Quantile, qq.QuantileSet = quant, true
 		series, err := s.Metrics(ctx, qq)
 		if err != nil {
 			return nil, err
@@ -937,14 +948,16 @@ func (s *Service) MetricsWithQuantiles(ctx context.Context, q MetricQuery) ([]Qu
 	return out, nil
 }
 
-// normalizeQuantiles keeps only valid histogram percentiles (0 < q < 1), drops
-// duplicates, and sorts ascending — so "All" always reads p50/p90/p99 in a
-// stable order regardless of how the caller listed them.
+// normalizeQuantiles keeps only valid percentiles (0 <= q <= 1, the range
+// checkQuantileRange accepts: 0 is the minimum and 1 the maximum, w34-routine/547),
+// drops duplicates, and sorts ascending — so "All" always reads p50/p90/p99 in
+// a stable order regardless of how the caller listed them.
 func normalizeQuantiles(qs []float64) []float64 {
 	seen := make(map[float64]bool, len(qs))
 	out := make([]float64, 0, len(qs))
 	for _, q := range qs {
-		if q <= 0 || q >= 1 || seen[q] {
+		// The negated range also drops NaN, which no map lookup dedups.
+		if !(q >= 0 && q <= 1) || seen[q] {
 			continue
 		}
 		seen[q] = true

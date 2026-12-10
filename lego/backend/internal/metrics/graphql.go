@@ -659,9 +659,12 @@ func (s *Service) readGraphQLResource(ctx context.Context, q MetricQuery, res st
 	case q.Metric == MetricDisk:
 		series, err = s.diskUsage(ctx, q, res)
 	case q.Metric == MetricReplicationLag || q.Metric == MetricReplicationApplyLag:
+		// Percentage rides along so the read refuses it past authorization,
+		// as every other read with no limit to divide by does.
 		series, err = s.DatastoreMetrics(ctx, DatastoreMetricQuery{
 			Kind: datastoreKindFor(res), Resource: res, Metric: q.Metric,
 			Start: q.Start, End: q.End, Resolution: q.Resolution,
+			Percentage: q.Percentage,
 		})
 		for i := range series {
 			if replica := series[i].Labels[LabelReplica]; replica != "" {
@@ -707,7 +710,10 @@ func (s *Service) diskUsage(ctx context.Context, q MetricQuery, resource string)
 		return nil, err
 	}
 	if q.Percentage {
-		return nil, fmt.Errorf("%w: percentage applies only to cpu and memory metrics", core.ErrBadRequest)
+		return nil, errPercentageNotApplicable
+	}
+	if err := checkGroupBy(MetricDisk, q.GroupBy); err != nil {
+		return nil, err
 	}
 	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{
 		Kind: kind, Resource: resource, Metric: MetricDisk,
@@ -917,9 +923,16 @@ func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 	}
 	in := gqlMetricsQuery{scope: scopeReq, byTrafficSource: name == "ENRICHED_BANDWIDTH"}
 	for _, v := range gqlutil.StringList(input["aggregateBy"]) {
+		var groupBy string
 		switch field := strings.ToUpper(v); field {
 		case filterFieldResource:
 			in.byResource = true
+			continue
+		case filterFieldInstance:
+			// Render's own value for a series per instance, which cpu, memory
+			// and disk reads already are; a request read stays summed across
+			// instances (TestGraphQLAggregateByMapsToGroupBy).
+			continue
 		case filterFieldStatusCode, filterFieldMethod:
 			// A status code or method groups http_requests only (w3/080): no
 			// other metric's series carries the axis, so grouping one would
@@ -929,14 +942,23 @@ func metricsQueryInputFromArgs(raw any) (gqlMetricsQuery, error) {
 			if q.Metric != MetricHTTPRequests {
 				return gqlMetricsQuery{}, fmt.Errorf("%w: aggregateBy %s applies only to %s", core.ErrBadRequest, field, MetricHTTPRequests)
 			}
-			if field == filterFieldStatusCode {
-				q.GroupBy = groupByStatus
-			} else {
-				q.GroupBy = groupByMethod
+			groupBy = groupByStatus
+			if field == filterFieldMethod {
+				groupBy = groupByMethod
 			}
 		case filterFieldHost:
-			q.GroupBy = groupByHost
+			groupBy = groupByHost
+		default:
+			// An unknown value used to be dropped, answering the ungrouped
+			// series with a 200 (w34-routine/280).
+			return gqlMetricsQuery{}, fmt.Errorf("%w: unknown aggregateBy %q (want %s, %s, %s, %s or %s)", core.ErrBadRequest, v, filterFieldResource, filterFieldInstance, filterFieldStatusCode, filterFieldMethod, filterFieldHost)
 		}
+		// A read groups by one request field: a second one used to replace
+		// the first without a word.
+		if q.GroupBy != "" && q.GroupBy != groupBy {
+			return gqlMetricsQuery{}, fmt.Errorf("%w: aggregateBy groups by one of %s, %s and %s, not two", core.ErrBadRequest, filterFieldStatusCode, filterFieldMethod, filterFieldHost)
+		}
+		q.GroupBy = groupBy
 	}
 	in.query = q
 	return in, nil

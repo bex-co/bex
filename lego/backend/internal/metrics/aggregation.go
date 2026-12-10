@@ -54,6 +54,34 @@ func checkCPUAggregation(metric, agg string) error {
 	return nil
 }
 
+// checkGroupBy refuses a request breakdown on a metric whose series do not
+// carry its axis: a status code or method on anything but the two request
+// metrics, a request host on anything but http_requests, whose host breakdown
+// reads the request-log store. A breakdown the read ignored answered the
+// ungrouped series with a 200 (w34-routine/280).
+func checkGroupBy(metric, groupBy string) error {
+	switch groupBy {
+	case "":
+		return nil
+	case groupByHost:
+		if metric == MetricHTTPRequests {
+			return nil
+		}
+		return fmt.Errorf("%w: aggregateBy=host applies only to http_requests", core.ErrBadRequest)
+	case groupByStatus, groupByMethod:
+		if metric == MetricHTTPRequests || metric == MetricHTTPLatency {
+			return nil
+		}
+		name := groupBy
+		if groupBy == groupByStatus {
+			name = "statusCode"
+		}
+		return fmt.Errorf("%w: aggregateBy=%s applies only to http_requests and http_latency", core.ErrBadRequest, name)
+	default:
+		return fmt.Errorf("%w: unknown aggregateBy %q", core.ErrBadRequest, groupBy)
+	}
+}
+
 // cpuAggregationFor is agg for the cpu metric and "" for every other read that
 // shares a funnel with it (limits, instance count).
 func cpuAggregationFor(metric, agg string) string {

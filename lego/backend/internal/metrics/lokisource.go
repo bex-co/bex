@@ -152,9 +152,12 @@ func lokiRequestQueryFor(req RequestMetricsRequest) string {
 		pipeline := lokiRequestPipeline(req, true)
 		// Aggregate samples inside the quantile, retaining only the requested
 		// group. Otherwise every parsed path/stream gets its own percentile and
-		// host-only reads can exceed Loki's series limit.
+		// host-only reads can exceed Loki's series limit. The service resolves
+		// the default percentile before the read, so a 0 here was asked for:
+		// the minimum, as Prometheus's histogram_quantile reads it
+		// (w34-routine/547).
 		return fmt.Sprintf("quantile_over_time(%s, %s%s | unwrap latency_ns [%ds]) by (%s) / %s",
-			strconv.FormatFloat(lokiQuantile(req.Quantile), 'g', -1, 64), selector, pipeline, window, lokiGroupLabel(req.GroupBy), lokiLatencyNanoDivisor)
+			strconv.FormatFloat(req.Quantile, 'g', -1, 64), selector, pipeline, window, lokiGroupLabel(req.GroupBy), lokiLatencyNanoDivisor)
 	case MetricHTTPRequests:
 		// count_over_time: request lines in the step bucket (unit: count).
 		inner := fmt.Sprintf("count_over_time(%s%s [%ds])", selector, lokiRequestPipeline(req, false), window)
@@ -500,13 +503,4 @@ func lokiGroupLabel(groupBy string) string {
 	default:
 		return ""
 	}
-}
-
-// lokiQuantile guards the pure builder's percentile (the service resolves the
-// default before calling, but a direct unit-test call may not).
-func lokiQuantile(q float64) float64 {
-	if q <= 0 {
-		return defaultQuantile
-	}
-	return q
 }

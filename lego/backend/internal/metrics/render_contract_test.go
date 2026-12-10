@@ -19,6 +19,7 @@ package metrics
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -867,7 +868,10 @@ func TestDatastoreInstanceAndPercentageCrossSurfaceParity(t *testing.T) {
 		t.Errorf("GraphQL mixed web + pg CPU series = %d, want 3 (1 web + 2 pg)", len(gqlMixed))
 	}
 
-	// 6. Unsupported metric / percentage on limit rejected across all three surfaces.
+	// 6. Percentage on a limit is refused by REST and GraphQL, which name one
+	// metric per read. MCP sends it to the cpu and memory reads only, as
+	// Render's server sends its type-specific arguments (w37/m926): the limit
+	// beside a CPU percentage reads in cores.
 	if rec := serveREST(svc, "/v1/metrics/cpu-limit?resource="+pgID+"&percentage=true"); rec.Code != http.StatusBadRequest {
 		t.Errorf("REST cpu-limit percentage=true on pg = %d, want 400", rec.Code)
 	}
@@ -875,14 +879,23 @@ func TestDatastoreInstanceAndPercentageCrossSurfaceParity(t *testing.T) {
 		Schema: schema, Context: context.Background(),
 		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["` + pgID + `"]}], name: "CPU_LIMIT", percentage: true}) { series { unit } } }`,
 	})
-	if len(gqlErr.Errors) == 0 {
-		t.Error("GraphQL CPU_LIMIT percentage:true on pg: want error, got none")
+	if len(gqlErr.Errors) == 0 || !strings.Contains(gqlErr.Errors[0].Message, "percentage applies only to cpu and memory") {
+		t.Errorf("GraphQL CPU_LIMIT percentage:true on pg: errors=%v, want the percentage refusal", gqlErr.Errors)
 	}
-	mcpErrRes, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
-		"resourceId": pgID, "metricTypes": []string{"cpu_limit"}, "percentage": true,
+	mixed, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
+		"resourceId": pgID, "metricTypes": []string{"cpu_usage", "cpu_limit"}, "percentage": true,
 	}})
-	if err != nil || !mcpErrRes.IsError {
-		t.Errorf("MCP cpu_limit percentage:true on pg = err:%v isError:%v, want tool error", err, mcpErrRes != nil && mcpErrRes.IsError)
+	if err != nil || mixed.IsError {
+		t.Fatalf("MCP cpu_usage+cpu_limit percentage:true on pg = err:%v result:%+v, want both read", err, mixed)
+	}
+	units := map[string]string{}
+	for _, m := range decodeGetMetrics(t, mixed).Metrics {
+		for _, d := range m.Data {
+			units[m.Type] = d.Unit
+		}
+	}
+	if units["cpu_usage"] != unitPercentage || units["cpu_limit"] != unitCores {
+		t.Errorf("MCP mixed percentage units = %v, want cpu_usage in %s and cpu_limit in %s", units, unitPercentage, unitCores)
 	}
 }
 
@@ -1055,11 +1068,20 @@ func TestMCPActiveConnectionsHonorsSharedFilters(t *testing.T) {
 		t.Errorf("MCP active_connections unresolved instance = %+v, want []", got)
 	}
 
-	// 3. Percentage has no connection-count denominator, so it refuses like the verb does.
-	if res, err := call(map[string]any{
+	// 3. Percentage has no connection-count denominator: the verb refuses it,
+	// and MCP sends it to the cpu and memory reads only (w37/m926), so the
+	// connections read in counts beside a CPU percentage.
+	if _, err := svc.activeConnections(context.Background(), MetricQuery{Percentage: true}, pgID); !errors.Is(err, errPercentageNotApplicable) {
+		t.Errorf("activeConnections percentage:true = %v, want the percentage refusal", err)
+	}
+	counts, err := call(map[string]any{
 		"resourceId": pgID, "metricTypes": []string{"active_connections"}, "percentage": true,
-	}); err != nil || !res.IsError {
-		t.Errorf("MCP active_connections percentage:true = err:%v isError:%v, want tool error", err, res != nil && res.IsError)
+	})
+	if err != nil || counts.IsError {
+		t.Fatalf("MCP active_connections percentage:true = err:%v result:%+v, want the counts", err, counts)
+	}
+	if got := decodeGetMetrics(t, counts).series(); len(got) != 2 || got[0].Unit != unitCount {
+		t.Errorf("MCP active_connections percentage:true = %+v, want the 2 count series", got)
 	}
 
 	// 4. Replica aggregation applies to the per-instance connection series.

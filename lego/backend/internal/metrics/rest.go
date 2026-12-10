@@ -174,7 +174,10 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 		return nil, err
 	}
 	if q.Percentage {
-		return nil, fmt.Errorf("%w: percentage applies only to cpu and memory metrics", core.ErrBadRequest)
+		return nil, errPercentageNotApplicable
+	}
+	if err := checkGroupBy(metric, q.GroupBy); err != nil {
+		return nil, err
 	}
 	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{
 		Kind: kind, Resource: resource, Metric: metric,
@@ -227,7 +230,7 @@ func (s *Service) datastoreAppMetricInWindow(ctx context.Context, q MetricQuery,
 	// filter is refused before any store — like the service read's refusal.
 	// Validation lives here (not in DatastoreMetrics) because StatusCodes are
 	// dropped when building the DatastoreMetricQuery below. Host/path and
-	// aggregateBy=host are judged here too, for the same reason: a refused
+	// aggregateBy are judged here too, for the same reason: a refused
 	// filter must never cost a backend read or mask into a backend error.
 	statusCodes, err := normalizeStatusCodeFilters(q.StatusCodes)
 	if err != nil {
@@ -242,8 +245,8 @@ func (s *Service) datastoreAppMetricInWindow(ctx context.Context, q MetricQuery,
 	if err := checkCPUAggregation(q.Metric, q.CPUAggregation); err != nil {
 		return nil, err
 	}
-	if q.GroupBy == groupByHost && q.Metric != MetricHTTPRequests {
-		return nil, fmt.Errorf("%w: aggregateBy=host applies only to http_requests", core.ErrBadRequest)
+	if err := checkGroupBy(q.Metric, q.GroupBy); err != nil {
+		return nil, err
 	}
 	if err := checkInstanceFilter(q.Metric, q.Instances); err != nil {
 		return nil, err

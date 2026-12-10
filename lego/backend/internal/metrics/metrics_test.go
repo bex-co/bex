@@ -1564,15 +1564,25 @@ func TestLokiRequestQueryFor(t *testing.T) {
 		{
 			name: "latency host-only",
 			req: with(func(r *RequestMetricsRequest) {
-				r.Metric, r.GroupBy = MetricHTTPLatency, ""
+				r.Metric, r.Quantile = MetricHTTPLatency, 0.95
 				r.Hosts = []string{"web.example.com"}
 			}),
 			want: `quantile_over_time(0.95, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost", request_path="RequestPath" | request_host="web.example.com" | unwrap latency_ns [60s]) by () / 1000000000`,
 		},
 		{
+			// The service resolves the default before the read, so a 0 is
+			// asked for: the minimum, never p95 (w34-routine/547).
+			name: "latency p0 is the minimum",
+			req: with(func(r *RequestMetricsRequest) {
+				r.Metric, r.Quantile = MetricHTTPLatency, 0
+				r.Hosts = []string{"web.example.com"}
+			}),
+			want: `quantile_over_time(0, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost", request_path="RequestPath" | request_host="web.example.com" | unwrap latency_ns [60s]) by () / 1000000000`,
+		},
+		{
 			name: "latency group by status",
 			req: with(func(r *RequestMetricsRequest) {
-				r.Metric, r.GroupBy = MetricHTTPLatency, "status"
+				r.Metric, r.Quantile, r.GroupBy = MetricHTTPLatency, 0.95, "status"
 				r.Hosts = []string{"web.example.com"}
 			}),
 			want: `quantile_over_time(0.95, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost", request_path="RequestPath" | request_host="web.example.com" | unwrap latency_ns [60s]) by (status) / 1000000000`,
@@ -1580,7 +1590,7 @@ func TestLokiRequestQueryFor(t *testing.T) {
 		{
 			name: "latency group by code",
 			req: with(func(r *RequestMetricsRequest) {
-				r.Metric, r.GroupBy = MetricHTTPLatency, "code"
+				r.Metric, r.Quantile, r.GroupBy = MetricHTTPLatency, 0.95, "code"
 				r.Hosts = []string{"web.example.com"}
 			}),
 			want: `quantile_over_time(0.95, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost", request_path="RequestPath" | request_host="web.example.com" | unwrap latency_ns [60s]) by (status) / 1000000000`,
@@ -1588,7 +1598,7 @@ func TestLokiRequestQueryFor(t *testing.T) {
 		{
 			name: "latency group by method",
 			req: with(func(r *RequestMetricsRequest) {
-				r.Metric, r.GroupBy = MetricHTTPLatency, "method"
+				r.Metric, r.Quantile, r.GroupBy = MetricHTTPLatency, 0.95, "method"
 				r.Hosts = []string{"web.example.com"}
 			}),
 			want: `quantile_over_time(0.95, {namespace="default", app="web", type="request"} | json latency_ns="Duration", request_host="RequestHost", request_path="RequestPath" | request_host="web.example.com" | unwrap latency_ns [60s]) by (method) / 1000000000`,

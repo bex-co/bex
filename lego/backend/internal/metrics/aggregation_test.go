@@ -259,6 +259,87 @@ func TestGraphQLHostBreakdownIsNotDropped(t *testing.T) {
 	}
 }
 
+// TestGroupByTheMetricLacksIsRefused is w37/m926 t002 (w34-routine/280): a
+// breakdown the metric's series cannot carry, or one no surface knows, is a
+// 400 on every read that would otherwise answer its ungrouped series with a
+// 200, and no read reaches a store for it. The request breakdowns still read.
+func TestGroupByTheMetricLacksIsRefused(t *testing.T) {
+	const (
+		pgID = "dpg-c185th5c2rvvnhbfiltg"
+		kvID = "red-c185th5c2rvvnhbfiltg"
+	)
+	var groups []string
+	requests := func(_ context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
+		groups = append(groups, req.GroupBy)
+		return []MetricSeries{{Labels: map[string]string{"host": "a.example", "code": "200"}, Points: []MetricPoint{{Value: 1}}}}, nil
+	}
+	svc := newService(nil, requests, sampleApp("web"), podFor("web", webInst), sampleDatabase(pgID, false), samplePaidKeyValue(kvID))
+	svc.RequestLogMetrics = requests
+	var asked []DatastoreResourceRequest
+	svc.DatastoreResource = recordingResourceSource(&asked)
+
+	// REST: a service's and a datastore's non-request reads, by status code.
+	for _, path := range []string{
+		"/v1/metrics/cpu?resource=web&aggregateBy=statusCode",
+		"/v1/metrics/bandwidth?resource=web&aggregateBy=statusCode",
+		"/v1/metrics/cpu?resource=" + pgID + "&aggregateBy=statusCode",
+		"/v1/metrics/memory?resource=" + kvID + "&aggregateBy=statusCode",
+	} {
+		rec := serveREST(svc, path)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "aggregateBy=statusCode applies only to http_requests") {
+			t.Errorf("REST %s = %d %s, want 400 naming aggregateBy=statusCode", path, rec.Code, rec.Body)
+		}
+	}
+	if len(asked) != 0 {
+		t.Errorf("refused datastore breakdowns read the store: %+v", asked)
+	}
+
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gql := func(name, resource, aggregateBy string) *graphql.Result {
+		return graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(
+			`{ metrics(query: {filters: [{field: "RESOURCE", values: [%q]}], name: %q, aggregateBy: [%s]}) { series { unit } } }`, resource, name, aggregateBy)})
+	}
+	for _, tc := range []struct{ name, resource, aggregateBy, want string }{
+		// An unknown value used to be dropped, on any metric.
+		{"CPU", "web", `"BOGUS"`, `unknown aggregateBy "BOGUS"`},
+		{"HTTP_REQUESTS", "web", `"BOGUS"`, `unknown aggregateBy "BOGUS"`},
+		{"CPU", pgID, `"bogus"`, `unknown aggregateBy "bogus"`},
+		// One request breakdown per read: the second used to replace the first.
+		{"HTTP_REQUESTS", "web", `"STATUS_CODE", "HOST"`, "not two"},
+		// The datastore-only reads have no host axis either.
+		{"ACTIVE_CONNECTIONS", pgID, `"HOST"`, "aggregateBy=host applies only to http_requests"},
+		{"DISK_USAGE", pgID, `"HOST"`, "aggregateBy=host applies only to http_requests"},
+	} {
+		res := gql(tc.name, tc.resource, tc.aggregateBy)
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, tc.want) {
+			t.Errorf("GraphQL %s on %s aggregateBy [%s]: errors = %v, want %q", tc.name, tc.resource, tc.aggregateBy, res.Errors, tc.want)
+		}
+	}
+
+	// The request breakdowns, and Render's RESOURCE and INSTANCE, still read.
+	groups = nil
+	for _, aggregateBy := range []string{`"STATUS_CODE"`, `"METHOD"`, `"HOST"`, `"RESOURCE", "STATUS_CODE"`, `"INSTANCE"`} {
+		if res := gql("HTTP_REQUESTS", "web", aggregateBy); len(res.Errors) > 0 {
+			t.Errorf("GraphQL HTTP_REQUESTS aggregateBy [%s]: %v", aggregateBy, res.Errors)
+		}
+	}
+	if want := []string{groupByStatus, groupByMethod, groupByHost, groupByStatus, ""}; !reflect.DeepEqual(groups, want) {
+		t.Errorf("request groupings reached the source as %q, want %q", groups, want)
+	}
+	for _, path := range []string{"/v1/metrics/http-requests?resource=web&aggregateBy=statusCode", "/v1/metrics/http-requests?resource=web&aggregateBy=host"} {
+		if rec := serveREST(svc, path); rec.Code != http.StatusOK {
+			t.Errorf("REST %s = %d %s, want 200", path, rec.Code, rec.Body)
+		}
+	}
+	// A breakdown no parser names yet is refused, never read ungrouped.
+	if err := checkGroupBy(MetricHTTPRequests, "instance"); err == nil || !strings.Contains(err.Error(), `unknown aggregateBy "instance"`) {
+		t.Errorf("checkGroupBy(http_requests, instance) = %v, want the unknown refusal", err)
+	}
+}
+
 // TestCPUAggregationQueryOnPrometheus evaluates the production MAX/MIN cpu
 // expressions in Prometheus' own engine via `promtool test rules`. One pod
 // runs at 0.25 cores, bursts to 1 core for ten minutes, then drops back. The

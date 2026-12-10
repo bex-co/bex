@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,10 +43,13 @@ func echoQuantileSource(calls *[]float64) RequestMetricsSource {
 	}
 }
 
+// TestNormalizeQuantiles: the closed range checkQuantileRange accepts is kept,
+// 0 and 1 included (w34-routine/547), deduplicated and sorted; out-of-range
+// entries and NaN are dropped for Metrics' own check to refuse.
 func TestNormalizeQuantiles(t *testing.T) {
-	got := normalizeQuantiles([]float64{0.99, 0.5, 0.9, 0.5, 0, 1, 1.5, -0.2})
-	if fmt.Sprint(got) != fmt.Sprint([]float64{0.5, 0.9, 0.99}) {
-		t.Errorf("normalizeQuantiles dedup+sort+range = %v, want [0.5 0.9 0.99]", got)
+	got := normalizeQuantiles([]float64{0.99, 0.5, 0.9, 0.5, 0, 1, 1.5, -0.2, 1, math.NaN()})
+	if fmt.Sprint(got) != fmt.Sprint([]float64{0, 0.5, 0.9, 0.99, 1}) {
+		t.Errorf("normalizeQuantiles dedup+sort+range = %v, want [0 0.5 0.9 0.99 1]", got)
 	}
 	if len(normalizeQuantiles(nil)) != 0 {
 		t.Error("nil quantiles should normalize to empty")
@@ -259,5 +263,84 @@ func TestRESTLatencyQuantileRange(t *testing.T) {
 	_ = serveREST(svc, "/v1/metrics/http-latency?resource=web")
 	if len(calls) != 1 || calls[0] != defaultQuantile {
 		t.Errorf("omitted quantile reached the source as %v, want the default", calls)
+	}
+}
+
+// TestExplicitBoundaryPercentilesReadAsAsked is w37/m926 t003
+// (w34-routine/547): an explicit percentile 0 reads the minimum on MCP as REST's
+// quantile=0 does, and a percentile list keeps 0 and 1 on every surface,
+// where MCP's 0 read p95 and a list dropped both. An omitted percentile still
+// reads p95.
+func TestExplicitBoundaryPercentilesReadAsAsked(t *testing.T) {
+	var calls []float64
+	svc := newService(nil, echoQuantileSource(&calls), sampleApp("web"))
+	cs := mcpSession(t, svc)
+	mcpValues := func(args map[string]any) map[string]float64 {
+		t.Helper()
+		args["resourceId"], args["metricTypes"] = "web", []string{"http_latency"}
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]float64{}
+		for _, s := range decodeGetMetrics(t, res).series() {
+			out[s.label("quantile")] = s.Values[0].Value
+		}
+		return out
+	}
+
+	// One percentile: MCP's explicit 0, under either spelling, reads what
+	// REST's quantile=0 reads on the same bucket.
+	restZero := restValueList(t, serveREST(svc, "/v1/metrics/http-latency?resource=web&quantile=0").Body.Bytes())
+	if len(restZero) != 1 || restZero[0] != 0 {
+		t.Fatalf("REST quantile=0 = %v, want the p0 read", restZero)
+	}
+	for _, args := range []map[string]any{{"httpLatencyQuantile": 0.0}, {"quantile": 0.0}} {
+		if got := mcpValues(args); fmt.Sprint(got) != fmt.Sprint(map[string]float64{"": restZero[0]}) {
+			t.Errorf("MCP %v = %v, want REST quantile=0's %v", args, got, restZero)
+		}
+	}
+	if got := mcpValues(map[string]any{}); fmt.Sprint(got) != fmt.Sprint(map[string]float64{"": defaultQuantile}) {
+		t.Errorf("MCP with no percentile = %v, want p95", got)
+	}
+
+	// A list keeps its boundaries: one series per percentile, each tagged.
+	want := map[string]float64{"0": 0, "0.5": 0.5, "1": 1}
+	if got := mcpValues(map[string]any{"quantiles": []any{1.0, 0.0, 0.5}}); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("MCP quantiles [1, 0, 0.5] = %v, want %v", got, want)
+	}
+	var rest []renderMetricSeries
+	_ = json.Unmarshal(serveREST(svc, "/v1/metrics/http-latency?resource=web&quantile=0&quantile=0.5&quantile=1").Body.Bytes(), &rest)
+	restByQuantile := map[string]float64{}
+	for _, s := range rest {
+		restByQuantile[labelValue(s.Labels, "quantile")] = s.Values[0].Value
+	}
+	if fmt.Sprint(restByQuantile) != fmt.Sprint(want) {
+		t.Errorf("REST quantile=0&quantile=0.5&quantile=1 = %v, want %v", restByQuantile, want)
+	}
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		parameters string
+		want       map[float64]float64
+	}{
+		{`[{quantile: 0}, {quantile: 0.5}, {quantile: 1}]`, map[float64]float64{0: 0, 0.5: 0.5, 1: 1}},
+		{`[{quantile: 0}]`, map[float64]float64{0: 0}},
+	} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: ["web"]}], name: "HTTP_LATENCY", parameters: ` +
+			tc.parameters + `}) { series { parameters { quantile } values { value } } } }`})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL parameters %s: %v", tc.parameters, res.Errors)
+		}
+		got := map[float64]float64{}
+		for _, item := range res.Data.(map[string]any)["metrics"].(map[string]any)["series"].([]any) {
+			s := item.(map[string]any)
+			got[s["parameters"].(map[string]any)["quantile"].(float64)] = s["values"].([]any)[0].(map[string]any)["value"].(float64)
+		}
+		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("GraphQL parameters %s = %v, want %v", tc.parameters, got, tc.want)
+		}
 	}
 }

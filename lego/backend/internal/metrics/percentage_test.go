@@ -344,6 +344,73 @@ func TestPercentageCrossSurfaceParity(t *testing.T) {
 	}
 }
 
+// TestPercentageOnlyReadsCPUAndMemory is w37/m926 t001 (w34-routine/154): a
+// read with no limit to divide by refuses percentage on REST and GraphQL,
+// where it used to answer its own units with a 200, and MCP sends percentage
+// to its cpu and memory reads only, as Render's server sends its
+// type-specific arguments, so a mixed call reads each type.
+func TestPercentageOnlyReadsCPUAndMemory(t *testing.T) {
+	const (
+		refusal = "percentage applies only to cpu and memory metrics"
+		pgID    = "dpg-c185th5c2rvvnhbfiltg"
+	)
+	svc := mixedLimitService()
+	if err := svc.Client.Create(context.Background(), sampleDatabase(pgID, true)); err != nil {
+		t.Fatal(err)
+	}
+	requestReads := 0
+	svc.RequestLogMetrics = func(_ context.Context, r RequestMetricsRequest) ([]MetricSeries, error) {
+		requestReads++
+		return []MetricSeries{{Unit: requestUnit(r.Metric), Points: []MetricPoint{{Timestamp: mixedTS, Value: 7}}}}, nil
+	}
+
+	for _, path := range []string{"cpu-limit", "memory-limit", "instance-count", "http-requests", "bandwidth", "cpu-target", "memory-target"} {
+		rec := serveREST(svc, "/v1/metrics/"+path+"?resource=web&percentage=true")
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), refusal) {
+			t.Errorf("REST %s percentage=true = %d %s, want 400 %q", path, rec.Code, rec.Body, refusal)
+		}
+	}
+	schema, err := gqlSchema(svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, resource string }{
+		{"CPU_LIMIT", "web"}, {"MEMORY_LIMIT", "web"}, {"INSTANCES", "web"}, {"HTTP_REQUESTS", "web"},
+		{"BANDWIDTH", "web"}, {"ENRICHED_BANDWIDTH", "web"}, {"CPU_TARGET", "web"},
+		{"REPLICATION_LAG", pgID},
+	} {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(
+			`{ metrics(query: {filters: [{field: "RESOURCE", values: [%q]}], name: %q, percentage: true}) { series { unit } } }`, tc.resource, tc.name)})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, refusal) {
+			t.Errorf("GraphQL %s percentage:true: errors = %v, want %q", tc.name, res.Errors, refusal)
+		}
+	}
+	if requestReads != 0 {
+		t.Errorf("refused percentage reads reached the request store %d times", requestReads)
+	}
+
+	res, err := mcpSession(t, svc).CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
+		"resourceId": "web", "metricTypes": []string{"cpu_usage", "http_request_count", "cpu_limit"}, "percentage": true,
+	}})
+	if err != nil || res.IsError {
+		t.Fatalf("MCP mixed percentage call = err:%v result:%+v, want every type read", err, res)
+	}
+	units := map[string][]string{}
+	for _, m := range decodeGetMetrics(t, res).Metrics {
+		for _, d := range m.Data {
+			units[m.Type] = append(units[m.Type], d.Unit)
+		}
+	}
+	want := map[string][]string{
+		"cpu_usage":          {unitPercentage, unitPercentage},
+		"http_request_count": {unitCount},
+		"cpu_limit":          {unitCores, unitCores},
+	}
+	if fmt.Sprint(units) != fmt.Sprint(want) {
+		t.Errorf("MCP mixed percentage units = %v, want %v", units, want)
+	}
+}
+
 // TestLimitHistoryEndToEndOverHTTP drives the real production sources
 // (NewPrometheusResourceSource + NewPrometheusResourceLimitSource) against a
 // stub Prometheus serving canned cAdvisor + kube-state-metrics matrices, then
