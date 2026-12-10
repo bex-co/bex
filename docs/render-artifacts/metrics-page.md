@@ -410,3 +410,17 @@ Render's December 10 OpenAPI capture, SHA-256 `909eb0a01beb3e70aacc937759a388a9b
 REST accepts `startTime`, `endTime`, `resolutionSeconds` (30 minimum, 60 by default), and `resource`. The size endpoint combines repeated IDs. Render directs callers to query one ID per exhaustion request. bex returns a named 400 for multiple IDs. Render's response to that specific request is unverified. [Size](https://api-docs.render.com/reference/get-postgres-database-size), [exhaustion](https://api-docs.render.com/reference/get-postgres-transaction-id-exhaustion), [limit](https://api-docs.render.com/reference/get-postgres-transaction-id-exhaustion-limit).
 
 The three lowercase equivalents are available through bex's `get_datastore_metrics` tool. A size series uses `DATABASE_NAME` for its GraphQL label. Primary and read replica IDs query their own CNPG measurements. Every surface uses the caller's normal plan retention. The Dashboard Metrics cards and index size are tracked by w7/m908. [Scrape and calculation](../ADR010-observability.md#postgres-size-and-transaction-id-gauges-w7m905-2026-12-10).
+
+## Postgres logical replication slots (w7/m906, 2026-12-10)
+
+Render's December 10 OpenAPI documents one time series per logical slot, labeled `slotName`, on the three REST paths. GraphQL and MCP read the same series from bex's metrics store.
+
+| REST suffix under `/v1/metrics/` | GraphQL `datastoreMetrics` name | MCP metric | Values |
+| --- | --- | --- | --- |
+| `postgres-replication-slot-active` |  | `database_replication_slot_active` | `1` when streaming and `0` otherwise, in `unitless`. |
+| `postgres-replication-slot-lag` | `DATABASE_REPLICATION_SLOT_LAG` | `database_replication_slot_lag` | Bytes between the current WAL position and `confirmed_flush_lsn`. |
+| `postgres-replication-slot-retained-wal` | `DATABASE_REPLICATION_SLOT_RETAINED_WAL` | `database_replication_slot_retained_wal` | Bytes between the current WAL position and `restart_lsn`. Invalidated slots have no further values. |
+
+REST accepts `startTime`, `endTime`, `resolutionSeconds` (30 minimum, 60 by default) and `resource`. bex returns a 400 for multiple Postgres IDs, following the operation description's one-ID rule. Render's generic parameter description also describes repeated ID values. Its actual response to that request is unverified. [Activity](https://api-docs.render.com/reference/get-postgres-replication-slot-active), [lag](https://api-docs.render.com/reference/get-postgres-replication-slot-lag), [retained WAL](https://api-docs.render.com/reference/get-postgres-replication-slot-retained-wal).
+
+A primary with no eligible slots and a read replica return an empty list. A copied tenant slot is visible once its server is promoted to the writable primary and can serve that slot. GraphQL uses `SLOT_NAME` for the slot label. A single-metric MCP request uses `slotName`. A mixed MCP request also labels the metric type. [Exporter and scrape](../ADR010-observability.md#postgres-logical-replication-slot-gauges-w7m906-2026-12-10).

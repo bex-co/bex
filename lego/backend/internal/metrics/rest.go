@@ -78,6 +78,9 @@ var datastoreMetricPaths = map[string]string{
 	"postgres-database-size":                   MetricDatabaseSize,
 	"postgres-transaction-id-exhaustion":       MetricDatabaseTransactionExhaustion,
 	"postgres-transaction-id-exhaustion-limit": MetricDatabaseTransactionExhaustionLimit,
+	"postgres-replication-slot-active":         MetricDatabaseReplicationSlotActive,
+	"postgres-replication-slot-lag":            MetricDatabaseReplicationSlotLag,
+	"postgres-replication-slot-retained-wal":   MetricDatabaseReplicationSlotRetainedWAL,
 }
 
 // RegisterREST mounts the Render metrics endpoints plus bex's datastore-metric
@@ -267,7 +270,7 @@ func (s *Service) datastoreAppMetricInWindow(ctx context.Context, q MetricQuery,
 }
 
 func (s *Service) activeConnectionsQuery(w http.ResponseWriter, r *http.Request) {
-	s.serveDatastoreResources(w, r, false, keepActiveConnectionsResource, activeConnectionsMetric)
+	s.serveDatastoreResources(w, r, "", keepActiveConnectionsResource, activeConnectionsMetric)
 }
 
 // renderFilterValues is one entry of Render's filters/application and
@@ -469,16 +472,17 @@ func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric str
 // `resource` (and `service`) and Render's `project`/`environment`/`region`
 // query parameters (w34/m589, w4/m596).
 func (s *Service) datastoreMetricQuery(w http.ResponseWriter, r *http.Request, metric string) {
-	s.serveDatastoreResources(w, r, isPostgresExhaustionMetric(metric), keepMetricResource(metric), func(_, _ string) (string, error) { return metric, nil })
+	s.serveDatastoreResources(w, r, metric, keepMetricResource(metric), func(_, _ string) (string, error) { return metric, nil })
 }
 
-func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request, singlePostgres bool, keep func(savedsearch.Resource) bool, metricFor func(kind, resource string) (string, error)) {
+func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request, metric string, keep func(savedsearch.Resource) bool, metricFor func(kind, resource string) (string, error)) {
 	scopeReq, base, err := parseDatastoreMetricParams(r)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
 	maxResources := maxMetricResources
+	singlePostgres := requiresSinglePostgresID(metric)
 	if singlePostgres {
 		maxResources = 1
 	}
@@ -486,7 +490,11 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		var coded *core.CodedError
 		if singlePostgres && errors.As(err, &coded) && coded.Code == TooManyResourcesCode {
-			err = fmt.Errorf("%w: query one Postgres ID at a time for transaction ID exhaustion metrics", core.ErrBadRequest)
+			name := "transaction ID exhaustion"
+			if isPostgresSlotMetric(metric) {
+				name = "logical replication slot"
+			}
+			err = fmt.Errorf("%w: query one Postgres ID at a time for %s metrics", core.ErrBadRequest, name)
 		}
 		core.WriteErr(w, err)
 		return

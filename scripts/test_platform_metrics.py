@@ -250,6 +250,13 @@ def verify_datastore_activity_scrapes(prometheus):
         assert relabel(cnpg, freeze) == freeze
         assert relabel(cnpg, dict(freeze, name="max_connections")) is None
         assert relabel(cnpg, dict(freeze, namespace="auth")) is None
+    for gauge in ("active", "lag_bytes", "retained_wal_bytes"):
+        name = f"cnpg_bex_replication_slots_{gauge}"
+        row = dict(identity, __name__=name, slot_name="cdc")
+        assert relabel(cnpg, row) == row, f"{name} is kept for a tenant primary cluster"
+        assert relabel(cnpg, dict(row, namespace="auth")) is None
+        assert relabel(cnpg, dict(row, pod="kratos-db-1")) is None
+        assert relabel(cnpg, dict(replica, __name__=name, slot_name="cdc")) is None
     for name in ("cnpg_pg_stat_database_tup_inserted", "cnpg_pg_stat_database_blks_read"):
         assert relabel(cnpg, dict(identity, __name__=name, datname="dpg_x")) is None, f"{name} is not kept"
     backends = dict(identity, __name__="cnpg_backends_total", datname="dpg_x")

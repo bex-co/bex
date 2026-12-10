@@ -1,0 +1,35 @@
+# A promoted standby can keep its original "synced" flag after clients
+# resume reading the slot. The writable server is the visibility boundary.
+# The JSON field access works on older versions without invalidation_reason.
+bex_replication_slots:
+  primary: true
+  target_databases: [postgres]
+  query: |
+    WITH wal AS MATERIALIZED (
+      SELECT pg_catalog.pg_current_wal_lsn() AS position
+      WHERE NOT pg_catalog.pg_is_in_recovery()
+    )
+    SELECT slot_name,
+           active,
+           COALESCE(pg_catalog.pg_wal_lsn_diff(wal.position, confirmed_flush_lsn), -1) AS lag_bytes,
+           CASE WHEN wal_status <> 'lost'
+                     AND pg_catalog.to_jsonb(slot)->>'invalidation_reason' IS NULL
+                THEN COALESCE(pg_catalog.pg_wal_lsn_diff(wal.position, restart_lsn), -1)
+                ELSE -1
+           END AS retained_wal_bytes
+    FROM pg_catalog.pg_replication_slots AS slot
+    CROSS JOIN wal
+    WHERE slot_type = 'logical' AND NOT temporary;
+  metrics:
+    - slot_name:
+        usage: LABEL
+        description: Logical replication slot name
+    - active:
+        usage: GAUGE
+        description: Whether the logical replication slot is active
+    - lag_bytes:
+        usage: GAUGE
+        description: WAL bytes not confirmed by the slot's client, or -1 if unavailable
+    - retained_wal_bytes:
+        usage: GAUGE
+        description: WAL bytes held by the slot, or -1 if unavailable

@@ -313,6 +313,9 @@ var callerScopedRoutes = map[string]bool{
 	"GET /v1/metrics/disk-operations":      true,
 	// The database gauges authorize the Postgres named in the query.
 	"GET /v1/metrics/postgres-database-size":                   true,
+	"GET /v1/metrics/postgres-replication-slot-active":         true,
+	"GET /v1/metrics/postgres-replication-slot-lag":            true,
+	"GET /v1/metrics/postgres-replication-slot-retained-wal":   true,
 	"GET /v1/metrics/postgres-transaction-id-exhaustion":       true,
 	"GET /v1/metrics/postgres-transaction-id-exhaustion-limit": true,
 }

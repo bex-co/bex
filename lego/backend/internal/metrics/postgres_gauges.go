@@ -30,8 +30,12 @@ const (
 	MetricDatabaseSize                       = "database_size"
 	MetricDatabaseTransactionExhaustion      = "database_transaction_exhaustion"
 	MetricDatabaseTransactionExhaustionLimit = "database_transaction_exhaustion_limit"
+	MetricDatabaseReplicationSlotActive      = "database_replication_slot_active"
+	MetricDatabaseReplicationSlotLag         = "database_replication_slot_lag"
+	MetricDatabaseReplicationSlotRetainedWAL = "database_replication_slot_retained_wal"
 
 	LabelDatabaseName = "databaseName"
+	LabelSlotName     = "slotName"
 	postgresXIDScale  = 2_000_000_000
 	unitUnitless      = "unitless"
 )
@@ -49,14 +53,23 @@ type PostgresGaugeRequest struct {
 type PostgresGaugeSource func(context.Context, PostgresGaugeRequest) ([]MetricSeries, error)
 
 func isPostgresGaugeMetric(metric string) bool {
-	return metric == MetricDatabaseSize || isPostgresExhaustionMetric(metric)
+	return metric == MetricDatabaseSize || requiresSinglePostgresID(metric)
 }
 
-func isPostgresExhaustionMetric(metric string) bool {
-	return metric == MetricDatabaseTransactionExhaustion || metric == MetricDatabaseTransactionExhaustionLimit
+func requiresSinglePostgresID(metric string) bool {
+	return metric == MetricDatabaseTransactionExhaustion || metric == MetricDatabaseTransactionExhaustionLimit || isPostgresSlotMetric(metric)
 }
 
-// NewPrometheusPostgresGaugeSource reads CNPG's database and settings gauges.
+func isPostgresSlotMetric(metric string) bool {
+	switch metric {
+	case MetricDatabaseReplicationSlotActive, MetricDatabaseReplicationSlotLag, MetricDatabaseReplicationSlotRetainedWAL:
+		return true
+	default:
+		return false
+	}
+}
+
+// NewPrometheusPostgresGaugeSource reads CNPG's database, settings and slot gauges.
 func NewPrometheusPostgresGaugeSource(base string, hc *http.Client) PostgresGaugeSource {
 	if hc == nil {
 		hc = core.UpstreamClient
@@ -73,9 +86,12 @@ func NewPrometheusPostgresGaugeSource(base string, hc *http.Client) PostgresGaug
 		}
 		for i := range series {
 			series[i].Unit = unit
-			if req.Metric == MetricDatabaseSize {
+			switch {
+			case req.Metric == MetricDatabaseSize:
 				series[i].Labels = map[string]string{LabelDatabaseName: series[i].Labels["datname"]}
-			} else {
+			case isPostgresSlotMetric(req.Metric):
+				series[i].Labels = map[string]string{LabelSlotName: series[i].Labels["slot_name"]}
+			default:
 				series[i].Labels = nil
 			}
 		}
@@ -98,7 +114,19 @@ func promPostgresGaugeQuery(req PostgresGaugeRequest) (query, unit string, err e
 		return fmt.Sprintf(`floor(max(cnpg_pg_database_xid_age{%s}%s) * 100 / %d)`, cluster, primary, postgresXIDScale), unitUnitless, nil
 	case MetricDatabaseTransactionExhaustionLimit:
 		return fmt.Sprintf(`max(cnpg_pg_settings_setting{%s,name="autovacuum_freeze_max_age"}%s) * 100 / %d`, cluster, primary, postgresXIDScale), unitUnitless, nil
+	case MetricDatabaseReplicationSlotActive:
+		return promPostgresSlotQuery("active", cluster, primary), unitUnitless, nil
+	case MetricDatabaseReplicationSlotLag:
+		return promPostgresSlotQuery("lag_bytes", cluster, primary), unitBytes, nil
+	case MetricDatabaseReplicationSlotRetainedWAL:
+		return promPostgresSlotQuery("retained_wal_bytes", cluster, primary), unitBytes, nil
 	default:
 		return "", "", fmt.Errorf("%w: unknown Postgres gauge %q", core.ErrBadRequest, req.Metric)
 	}
+}
+
+// The custom CNPG query emits -1 when a value is unavailable. Filtering it
+// before grouping preserves a gap, including retained WAL after invalidation.
+func promPostgresSlotQuery(gauge, cluster, primary string) string {
+	return fmt.Sprintf(`max by (slot_name) ((cnpg_bex_replication_slots_%s{%s,slot_name!=""} >= 0)%s)`, gauge, cluster, primary)
 }

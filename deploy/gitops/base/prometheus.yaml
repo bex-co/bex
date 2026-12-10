@@ -1004,7 +1004,7 @@ spec:
                   # its own databases: postgres and the templates hold the
                   # instance manager's and this exporter's queries.
                   - source_labels: [__name__]
-                    regex: cnpg_backends_total|cnpg_pg_replication_.*|cnpg_pg_stat_replication_(replay|flush)_lag_seconds|cnpg_collector_pg_wal_archive_status|cnpg_pg_stat_archiver_seconds_since_last_archival|cnpg_pg_stat_database_xact_(commit|rollback)|cnpg_pg_database_(size_bytes|xid_age)|cnpg_pg_settings_setting
+                    regex: cnpg_backends_total|cnpg_pg_replication_.*|cnpg_pg_stat_replication_(replay|flush)_lag_seconds|cnpg_collector_pg_wal_archive_status|cnpg_pg_stat_archiver_seconds_since_last_archival|cnpg_pg_stat_database_xact_(commit|rollback)|cnpg_pg_database_(size_bytes|xid_age)|cnpg_pg_settings_setting|cnpg_bex_replication_slots_(active|lag_bytes|retained_wal_bytes)
                     action: keep
                   # Keep sender lag only for bex-managed read replicas.
                   - source_labels: [__name__, usename, application_name]
@@ -1040,6 +1040,16 @@ spec:
                     regex: cnpg_pg_database_size_bytes;(postgres|template0|template1)?
                     action: drop
                   - regex: __tmp_tenant_db_gauge
+                    action: labeldrop
+                  # Only the tenant's primary cluster can report logical slots.
+                  - source_labels: [__name__, pod, namespace]
+                    regex: cnpg_bex_replication_slots_(active|lag_bytes|retained_wal_bytes);dpg-[0-9a-z]+-[0-9]+;tea-[0-9a-z]+
+                    target_label: __tmp_tenant_logical_slot
+                    replacement: "1"
+                  - source_labels: [__name__, __tmp_tenant_logical_slot]
+                    regex: cnpg_bex_replication_slots_(active|lag_bytes|retained_wal_bytes);
+                    action: drop
+                  - regex: __tmp_tenant_logical_slot
                     action: labeldrop
               # Managed Key Value (Valkey) instances: the redis_exporter sidecar
               # the operator attaches to every KeyValue StatefulSet pod (w5/011),

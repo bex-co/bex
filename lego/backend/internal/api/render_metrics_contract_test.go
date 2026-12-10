@@ -52,6 +52,9 @@ var postgresGaugeParamVerdicts = map[string]string{
 
 var renderMetricsParamVerdicts = map[string]map[string]string{
 	"/metrics/postgres-database-size":                   postgresGaugeParamVerdicts,
+	"/metrics/postgres-replication-slot-active":         postgresGaugeParamVerdicts,
+	"/metrics/postgres-replication-slot-lag":            postgresGaugeParamVerdicts,
+	"/metrics/postgres-replication-slot-retained-wal":   postgresGaugeParamVerdicts,
 	"/metrics/postgres-transaction-id-exhaustion":       postgresGaugeParamVerdicts,
 	"/metrics/postgres-transaction-id-exhaustion-limit": postgresGaugeParamVerdicts,
 	"/metrics/active-connections":                       {"startTime": metricsParamServed, "endTime": metricsParamServed, "resolutionSeconds": metricsParamServed, "resource": metricsParamServed, "project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed},
@@ -128,6 +131,9 @@ var renderMetricsDatastorePaths = map[string]bool{
 	"/metrics/active-connections": true, "/metrics/disk-capacity": true,
 	"/metrics/disk-usage": true, "/metrics/replication-lag": true,
 	"/metrics/postgres-database-size":                   true,
+	"/metrics/postgres-replication-slot-active":         true,
+	"/metrics/postgres-replication-slot-lag":            true,
+	"/metrics/postgres-replication-slot-retained-wal":   true,
 	"/metrics/postgres-transaction-id-exhaustion":       true,
 	"/metrics/postgres-transaction-id-exhaustion-limit": true,
 }

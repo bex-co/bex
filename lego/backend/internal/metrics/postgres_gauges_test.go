@@ -35,8 +35,8 @@ import (
 
 func TestPostgresGaugeSource(t *testing.T) {
 	for _, tt := range []struct {
-		metric, query, unit, database string
-		replica                       bool
+		metric, query, unit, database, slot string
+		replica                             bool
 	}{
 		{
 			metric: MetricDatabaseSize,
@@ -53,6 +53,11 @@ func TestPostgresGaugeSource(t *testing.T) {
 			query:  `max(cnpg_pg_settings_setting{namespace="tea-a",cnpg_io_cluster="dpg-a",name="autovacuum_freeze_max_age"} and on (namespace,pod) (cnpg_pg_replication_in_recovery{namespace="tea-a",cnpg_io_cluster="dpg-a"} == 0)) * 100 / 2000000000`,
 			unit:   unitUnitless,
 		},
+		{
+			metric: MetricDatabaseReplicationSlotRetainedWAL,
+			query:  `max by (slot_name) ((cnpg_bex_replication_slots_retained_wal_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",slot_name!=""} >= 0) and on (namespace,pod) (cnpg_pg_replication_in_recovery{namespace="tea-a",cnpg_io_cluster="dpg-a"} == 0))`,
+			unit:   unitBytes, slot: "cdc",
+		},
 	} {
 		t.Run(tt.metric, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -62,6 +67,9 @@ func TestPostgresGaugeSource(t *testing.T) {
 				labels := map[string]string{}
 				if tt.database != "" {
 					labels["datname"] = tt.database
+				}
+				if tt.slot != "" {
+					labels["slot_name"] = tt.slot
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{
 					"resultType": "matrix",
@@ -85,6 +93,10 @@ func TestPostgresGaugeSource(t *testing.T) {
 				if len(got.Labels) != 1 || got.Labels[LabelDatabaseName] != tt.database {
 					t.Errorf("database labels = %v", got.Labels)
 				}
+			} else if tt.slot != "" {
+				if len(got.Labels) != 1 || got.Labels[LabelSlotName] != tt.slot {
+					t.Errorf("slot labels = %v", got.Labels)
+				}
 			} else if len(got.Labels) != 0 {
 				t.Errorf("exhaustion labels = %v, want none", got.Labels)
 			}
@@ -103,15 +115,32 @@ func TestPostgresGaugesAgreeAcrossSurfaces(t *testing.T) {
 			series.Unit = unitBytes
 			series.Labels = map[string]string{LabelDatabaseName: "app"}
 		}
+		if isPostgresSlotMetric(req.Metric) {
+			series.Labels = map[string]string{LabelSlotName: "cdc"}
+			if req.Metric == MetricDatabaseReplicationSlotActive {
+				series.Points[0].Value = 1
+			} else {
+				series.Unit = unitBytes
+			}
+		}
 		return []MetricSeries{series}, nil
 	}
 	for _, tt := range []struct{ metric, rest, graphql, want string }{
 		{MetricDatabaseSize, "postgres-database-size", "DATABASE_SIZE", `{"L":{"databaseName":"app","resource":"dpg-fixture"},"V":[10]}`},
 		{MetricDatabaseTransactionExhaustion, "postgres-transaction-id-exhaustion", "DATABASE_TRANSACTION_EXHAUSTION", `{"L":{},"V":[10]}`},
 		{MetricDatabaseTransactionExhaustionLimit, "postgres-transaction-id-exhaustion-limit", "DATABASE_TRANSACTION_EXHAUSTION_LIMIT", `{"L":{},"V":[10]}`},
+		{MetricDatabaseReplicationSlotActive, "postgres-replication-slot-active", "DATABASE_REPLICATION_SLOT_ACTIVE", `{"L":{"slotName":"cdc"},"V":[1]}`},
+		{MetricDatabaseReplicationSlotLag, "postgres-replication-slot-lag", "DATABASE_REPLICATION_SLOT_LAG", `{"L":{"slotName":"cdc"},"V":[10]}`},
+		{MetricDatabaseReplicationSlotRetainedWAL, "postgres-replication-slot-retained-wal", "DATABASE_REPLICATION_SLOT_RETAINED_WAL", `{"L":{"slotName":"cdc"},"V":[10]}`},
 	} {
 		t.Run(tt.metric, func(t *testing.T) {
 			for surface, got := range readActivitySurfaces(t, svc, DatastoreDatabase, "dpg-fixture", tt.metric, tt.rest, tt.graphql) {
+				if surface == "graphql" && tt.metric == MetricDatabaseReplicationSlotActive {
+					if !strings.Contains(got.err, "unknown datastore metrics name") {
+						t.Errorf("GraphQL slot activity = %+v, want the unknown-metric refusal", got)
+					}
+					continue
+				}
 				if got.err != "" || len(got.series) != 1 || got.series[0] != tt.want {
 					t.Errorf("%s returned %+v, want %s", surface, got, tt.want)
 				}
@@ -137,7 +166,10 @@ func TestPostgresGaugeRefusalsAndRetention(t *testing.T) {
 			t.Errorf("invalid %s returned %v", kind.name, err)
 		}
 	}
-	for _, path := range []string{"postgres-transaction-id-exhaustion", "postgres-transaction-id-exhaustion-limit"} {
+	for _, path := range []string{
+		"postgres-transaction-id-exhaustion", "postgres-transaction-id-exhaustion-limit",
+		"postgres-replication-slot-active", "postgres-replication-slot-lag", "postgres-replication-slot-retained-wal",
+	} {
 		rec := serveREST(svc, "/v1/metrics/"+path+"?resource=dpg-fixture&resource=dpg-other")
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "one Postgres ID") {
 			t.Errorf("%s multi-resource request = %d %s", path, rec.Code, rec.Body.String())
@@ -199,6 +231,18 @@ tests:
         values: '200000000 200000000 200000000'
       - series: 'cnpg_pg_settings_setting{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",name="unrelated"}'
         values: '1000000000 1000000000 1000000000'
+      - series: 'cnpg_bex_replication_slots_active{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",slot_name="cdc"}'
+        values: '1 0 0'
+      - series: 'cnpg_bex_replication_slots_lag_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",slot_name="cdc"}'
+        values: '80 8192 95469856'
+      - series: 'cnpg_bex_replication_slots_lag_bytes{namespace="tea-b",cnpg_io_cluster="dpg-a",pod="dpg-a-1",slot_name="elsewhere"}'
+        values: '8192 8192 8192'
+      - series: 'cnpg_bex_replication_slots_lag_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-2",slot_name="standby"}'
+        values: '8192 8192 8192'
+      - series: 'cnpg_bex_replication_slots_retained_wal_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",slot_name="cdc"}'
+        values: '80 16384 -1'
+      - series: 'cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",slot_name="physical"}'
+        values: '80 8192 95469856'
     promql_expr_test:
 `
 	type sample struct {
@@ -217,6 +261,11 @@ tests:
 		{MetricDatabaseTransactionExhaustion, "dpg-a", "2m", []sample{{"{}", 0}}},
 		{MetricDatabaseTransactionExhaustion, "dpg-a-r-0123456789", "1m", []sample{{"{}", 2}}},
 		{MetricDatabaseTransactionExhaustionLimit, "dpg-a", "2m", []sample{{"{}", 10}}},
+		{MetricDatabaseReplicationSlotActive, "dpg-a", "0m", []sample{{`{slot_name="cdc"}`, 1}}},
+		{MetricDatabaseReplicationSlotActive, "dpg-a", "1m", []sample{{`{slot_name="cdc"}`, 0}}},
+		{MetricDatabaseReplicationSlotLag, "dpg-a", "2m", []sample{{`{slot_name="cdc"}`, 95469856}}},
+		{MetricDatabaseReplicationSlotRetainedWAL, "dpg-a", "1m", []sample{{`{slot_name="cdc"}`, 16384}}},
+		{MetricDatabaseReplicationSlotRetainedWAL, "dpg-a", "2m", nil},
 	} {
 		req := PostgresGaugeRequest{Namespace: "tea-a", Cluster: tc.cluster, Metric: tc.metric, ReadReplica: tc.cluster != "dpg-a"}
 		query, _, err := promPostgresGaugeQuery(req)

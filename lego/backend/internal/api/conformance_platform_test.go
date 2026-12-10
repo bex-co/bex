@@ -999,9 +999,16 @@ func TestRenderConformanceMetricsRemaining(t *testing.T) {
 			},
 			PostgresGauges: func(_ context.Context, req metrics.PostgresGaugeRequest) ([]metrics.MetricSeries, error) {
 				series := metrics.MetricSeries{Unit: "unitless", Points: []metrics.MetricPoint{{Timestamp: end, Value: 10}}}
-				if req.Metric == metrics.MetricDatabaseSize {
+				switch req.Metric {
+				case metrics.MetricDatabaseSize:
 					series.Unit = "bytes"
 					series.Labels = map[string]string{metrics.LabelDatabaseName: "app"}
+				case metrics.MetricDatabaseReplicationSlotActive:
+					series.Labels = map[string]string{metrics.LabelSlotName: "cdc"}
+					series.Points[0].Value = 1
+				case metrics.MetricDatabaseReplicationSlotLag, metrics.MetricDatabaseReplicationSlotRetainedWAL:
+					series.Unit = "bytes"
+					series.Labels = map[string]string{metrics.LabelSlotName: "cdc"}
 				}
 				return []metrics.MetricSeries{series}, nil
 			},
@@ -1034,7 +1041,10 @@ func TestRenderConformanceMetricsRemaining(t *testing.T) {
 
 	conformDo(t, h, http.MethodGet, "/v1/metrics/bandwidth-sources?resource="+webID+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
 	conformDo(t, h, http.MethodGet, "/v1/metrics/disk-capacity?resource="+db.Name+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
-	for _, path := range []string{"postgres-database-size", "postgres-transaction-id-exhaustion", "postgres-transaction-id-exhaustion-limit"} {
+	for _, path := range []string{
+		"postgres-database-size", "postgres-transaction-id-exhaustion", "postgres-transaction-id-exhaustion-limit",
+		"postgres-replication-slot-active", "postgres-replication-slot-lag", "postgres-replication-slot-retained-wal",
+	} {
 		conformDo(t, h, http.MethodGet, "/v1/metrics/"+path+"?resource="+db.Name+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
 	}
 	conformDo(t, h, http.MethodGet, "/v1/metrics/filters/application?resource="+webID+"&startTime="+start+"&endTime="+end, "", http.StatusOK)

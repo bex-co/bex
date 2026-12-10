@@ -295,6 +295,8 @@ type clusterParams struct {
 	// namespace is the Database's own namespace. It scopes the archive identity
 	// a recovery reads from — see databaseArchiveBase.
 	namespace string
+	// monitoringConfigMap holds the extra exporter queries owned by this Database.
+	monitoringConfigMap string
 	// store is the object-store contract when the controller has one (nil => not
 	// configured). It gates both this cluster's own plugin and a recovery read.
 	// A cluster loads the WAL-archiver plugin when the plan opts in (plan.Backup)
@@ -1024,6 +1026,9 @@ type DatabaseReconciler struct {
 	// manager's Secret informer cannot simply be widened. Nil falls back to the
 	// cached client.
 	SecretClient client.Client
+	// ConfigMapClient accesses monitoring ConfigMaps without a cluster-wide
+	// informer. Only the tenant and shared apps namespaces grant these writes.
+	ConfigMapClient client.Client
 	// EndpointReader reads the primary Service's EndpointSlices on demand at
 	// a recovery's first Ready transition, without starting another informer.
 	EndpointReader client.Reader
@@ -1178,18 +1183,20 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if publicTLS.wired {
 		serverTLSSecret, serverCASecret = databasePublicTLSName(&db), databasePublicCAName(&db)
 	}
+	monitoring, monitoringRequeue := r.preparePostgresMonitoring(ctx, &db, cluster)
 	preloadHeld, err := r.reconcileCluster(ctx, &db, cluster, clusterParams{
 		name: db.Name, plan: plan, storageGB: storageGB, storageClass: postgresStorageClass(r.PostgresStorageClass, r.StorageClass),
 		version: db.Spec.Version, runningVersion: db.Status.CurrentVersion, dbname: dbname, owner: owner, store: backups.store, namespace: db.Namespace,
 		backupServerName: backups.targetServerName,
 		recovery:         db.Spec.Recovery, users: db.Spec.Users,
-		deletedUsers:       db.Spec.DeletedUsers,
-		highAvailability:   db.Spec.HighAvailability,
-		parameters:         db.Spec.Parameters,
-		serverAltDNSNames:  publicNames,
-		serverTLSSecret:    serverTLSSecret,
-		serverCASecret:     serverCASecret,
-		logicalReplication: db.Spec.LogicalReplication,
+		deletedUsers:        db.Spec.DeletedUsers,
+		highAvailability:    db.Spec.HighAvailability,
+		parameters:          db.Spec.Parameters,
+		serverAltDNSNames:   publicNames,
+		serverTLSSecret:     serverTLSSecret,
+		serverCASecret:      serverCASecret,
+		logicalReplication:  db.Spec.LogicalReplication,
+		monitoringConfigMap: monitoring,
 	})
 	if err != nil {
 		return r.dbFail(ctx, &db, appv1alpha1.ReasonClusterFailed, err)
@@ -1242,7 +1249,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	applyReadReplicaSyncStatus(&db, replicas.sync)
 
 	if db.Spec.Suspended {
-		return r.settleSuspended(ctx, &db, soonerRequeue(exportRequeue, tlsRequeue, preloadRequeue(preloadHeld)))
+		return r.settleSuspended(ctx, &db, soonerRequeue(exportRequeue, tlsRequeue, preloadRequeue(preloadHeld), monitoringRequeue))
 	}
 
 	// The primary and any HA standby. Read the accepted intent so readiness
@@ -1251,7 +1258,7 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	desiredInstances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "instances")
 
 	requeue := soonerRequeue(exportRequeue, diskRequeue, tlsRequeue, r.walArchiveStallRequeue(backups.enabled), replicas.requeue,
-		preloadRequeue(preloadHeld))
+		preloadRequeue(preloadHeld), monitoringRequeue)
 	if connectionSecret == "" {
 		// Nothing watches Secrets, and CNPG may still be reconciling the new
 		// default role: poll as a fallback alongside the Cluster watch.
@@ -1336,6 +1343,14 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 		params.dataVersion = clusterDataMajor(cluster)
 		params.holdLogicalWorkers = holdsRecoveredSubscriptions(db, cluster, params.creating)
 		spec := cnpgClusterSpec(params)
+		if params.monitoringConfigMap != "" {
+			spec["monitoring"] = map[string]any{
+				"customQueriesConfigMap": []any{map[string]any{
+					"name":          params.monitoringConfigMap,
+					cnpgSelectorKey: postgresMonitoringKey,
+				}},
+			}
+		}
 		keepRecoveryApplication(cluster, spec)
 		if !params.creating && params.version == "" && params.runningVersion == "" {
 			if configuration, err := unobservedOperandPostgresql(cluster); err != nil {

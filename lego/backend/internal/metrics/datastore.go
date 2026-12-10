@@ -707,7 +707,11 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		series, err = s.DBConnections(ctx, DBConnectionsRequest{
 			Namespace: namespace, Cluster: resource, Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
-	case MetricDatabaseSize, MetricDatabaseTransactionExhaustion, MetricDatabaseTransactionExhaustionLimit:
+	case MetricDatabaseSize, MetricDatabaseTransactionExhaustion, MetricDatabaseTransactionExhaustionLimit,
+		MetricDatabaseReplicationSlotActive, MetricDatabaseReplicationSlotLag, MetricDatabaseReplicationSlotRetainedWAL:
+		if pg.replica != "" && isPostgresSlotMetric(q.Metric) {
+			return nil, nil
+		}
 		if s.PostgresGauges == nil {
 			return nil, core.ErrMetricsUnavailable
 		}
@@ -819,10 +823,10 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		// timelines' key); projection to public instance ids happens after.
 		series = normalizeUsageToPercentage(series, limitLookup)
 	}
-	if !isPostgresExhaustionMetric(q.Metric) {
+	if !requiresSinglePostgresID(q.Metric) {
 		setLabelOnEach(series, LabelResource, resourceID)
+		projectInstanceLabels(resourceID, series)
 	}
-	projectInstanceLabels(resourceID, series)
 	return series, nil
 }
 

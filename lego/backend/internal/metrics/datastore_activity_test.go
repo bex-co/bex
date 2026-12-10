@@ -229,9 +229,8 @@ func readActivitySurfaces(t *testing.T, svc *Service, kind, resource, metric, re
 		r := surfaceRead{series: []string{}}
 		for _, raw := range res.Data.(map[string]any)["datastoreMetrics"].([]any) {
 			s := raw.(map[string]any)
-			// GraphQL names these two by Render's MetricQueryFilter (w3/087,
-			// TestGraphQLMetricLabelNames); read back in REST's names to compare.
-			restName := map[string]string{"RESOURCE": LabelResource, "INSTANCE": "instance", "DATABASE_NAME": LabelDatabaseName}
+			// Read GraphQL's field names back in REST's names to compare.
+			restName := map[string]string{"RESOURCE": LabelResource, "INSTANCE": "instance", "DATABASE_NAME": LabelDatabaseName, "SLOT_NAME": LabelSlotName}
 			labels := map[string]string{}
 			for _, l := range s["labels"].([]any) {
 				field := l.(map[string]any)["field"].(string)
