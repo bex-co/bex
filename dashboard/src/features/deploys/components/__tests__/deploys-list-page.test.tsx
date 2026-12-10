@@ -553,9 +553,10 @@ describe("DeploysListPage", () => {
       expect(mine).toHaveTextContent(/^by you$/);
       expect(mine.querySelector("img, [data-slot='monogram']")).toBeNull();
 
-      // Nobody: no byline, and no Gravatar asked about anyone else.
+      // Nobody: no byline, and no Gravatar asked about anyone else. Carol's
+      // probe waits on an async SHA-256, so it can land after the rows do.
       expect(byline("dep-auto")).toBeNull();
-      expect(gravatar.probes).toHaveLength(1);
+      await waitFor(() => expect(gravatar.probes).toHaveLength(1));
       expect(gravatar.probes[0]).toContain("s=20");
     });
 
