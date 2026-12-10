@@ -391,6 +391,93 @@ const ruLogs: Record<string, TranslationEntry> = {
     description:
       "Logs tab: body when the chosen range holds no lines, under logs.emptyTitle \u2014 what to try next",
   },
+  "logs.newestTitle": {
+    message: "Нет логов для показа",
+    description:
+      "Log explorers (w4/m884, Render's words): title of the empty state on a preset range with no lines and no search, while the newest line in the explorer's scope is read or once it is found",
+  },
+  "logs.newestBody": {
+    message:
+      "Попробуйте расширить период или убедитесь, что сервис запущен и пишет логи.",
+    description:
+      "Log explorers (w4/m884, Render's words): first line of the body under logs.newestTitle",
+  },
+  "logs.newestCaptured": {
+    message: "Последние логи получены {ago}.",
+    description:
+      'Log explorers (w4/m884, Render\'s words): second line of the body under logs.newestTitle; ago is how long ago the newest line was captured, already worded with its direction ("3 hours ago", "vor 3 Stunden")',
+  },
+  "logs.newestCapturedJustNow": {
+    message: "Последние логи получены меньше минуты назад.",
+    description:
+      "Log explorers (w4/m884, Render's words): logs.newestCaptured when the newest line is under a minute old",
+  },
+  "logs.newestJump": {
+    message: "Перейти к последним логам",
+    description:
+      "Log explorers (w4/m884, Render's words): button under logs.newestTitle that switches to the shortest time range showing the newest line, keeping every filter",
+  },
+  "logs.retentionEmptyTitle_one": {
+    message: "Нет логов за последний {count} день",
+    description:
+      "Log explorers (w4/m884, Render's words): title of the empty state when the workspace plan's log window holds no line in the explorer's scope; count is the plan's days",
+  },
+  "logs.retentionEmptyTitle_few": {
+    message: "Нет логов за последние {count} дня",
+    description:
+      "Log explorers (w4/m884, Render's words): title of the empty state when the workspace plan's log window holds no line in the explorer's scope; count is the plan's days",
+  },
+  "logs.retentionEmptyTitle_many": {
+    message: "Нет логов за последние {count} дней",
+    description:
+      "Log explorers (w4/m884, Render's words): title of the empty state when the workspace plan's log window holds no line in the explorer's scope; count is the plan's days",
+  },
+  "logs.retentionEmptyTitle_other": {
+    message: "Нет логов за последние {count} дня",
+    description:
+      "Log explorers (w4/m884, Render's words): title of the empty state when the workspace plan's log window holds no line in the explorer's scope; count is the plan's days",
+  },
+  "logs.retentionEmptyBody_one": {
+    message: "Ваше рабочее пространство хранит логи {count} день.",
+    description:
+      "Log explorers (w4/m884, Render's words): body under logs.retentionEmptyTitle; count is the plan's days",
+  },
+  "logs.retentionEmptyBody_few": {
+    message: "Ваше рабочее пространство хранит логи {count} дня.",
+    description:
+      "Log explorers (w4/m884, Render's words): body under logs.retentionEmptyTitle; count is the plan's days",
+  },
+  "logs.retentionEmptyBody_many": {
+    message: "Ваше рабочее пространство хранит логи {count} дней.",
+    description:
+      "Log explorers (w4/m884, Render's words): body under logs.retentionEmptyTitle; count is the plan's days",
+  },
+  "logs.retentionEmptyBody_other": {
+    message: "Ваше рабочее пространство хранит логи {count} дня.",
+    description:
+      "Log explorers (w4/m884, Render's words): body under logs.retentionEmptyTitle; count is the plan's days",
+  },
+  "logs.retentionEmptyUpgrade": {
+    message: "Если логи нужно хранить дольше, рассмотрите {link}.",
+    description:
+      "Log explorers (w4/m884, Render's words): sentence after logs.retentionEmptyBody on a plan with a longer-keeping plan above it; link is a link to the plan page whose text is logs.retentionEmptyUpgradeLink",
+  },
+  "logs.retentionEmptyUpgradeLink": {
+    message: "повышение тарифа",
+    description:
+      "Log explorers (w4/m884): the link text inside logs.retentionEmptyUpgrade, opening the plan page",
+  },
+  "logs.retentionEmptyRuntime": {
+    message:
+      "Если вы ожидали увидеть свежие логи, возможно, что-то мешает их записи. Проверьте, что сервис развёрнут и работает.",
+    description:
+      "Log explorers (w4/m884, Render's words): last line of the body under logs.retentionEmptyTitle",
+  },
+  "logs.openInMetrics": {
+    message: "Открыть в метриках",
+    description:
+      "Log explorers (w4/m884, Render's words): link in the Custom time range dialog of a service's, Postgres's or Key Value's Logs, opening its Metrics page on the same window in a new tab",
+  },
   "logs.clearFilters": {
     message: "Сбросить фильтры",
     description:

@@ -345,6 +345,63 @@ const koLogs: Record<string, TranslationEntry> = {
     description:
       "Logs tab: body when the chosen range holds no lines, under logs.emptyTitle \u2014 what to try next",
   },
+  "logs.newestTitle": {
+    message: "표시할 로그가 없습니다",
+    description:
+      "Log explorers (w4/m884, Render's words): title of the empty state on a preset range with no lines and no search, while the newest line in the explorer's scope is read or once it is found",
+  },
+  "logs.newestBody": {
+    message:
+      "시간 범위를 넓히거나 서비스가 실행 중이며 로그를 내보내고 있는지 확인하세요.",
+    description:
+      "Log explorers (w4/m884, Render's words): first line of the body under logs.newestTitle",
+  },
+  "logs.newestCaptured": {
+    message: "가장 최근 로그는 {ago}에 기록되었습니다.",
+    description:
+      'Log explorers (w4/m884, Render\'s words): second line of the body under logs.newestTitle; ago is how long ago the newest line was captured, already worded with its direction ("3 hours ago", "vor 3 Stunden")',
+  },
+  "logs.newestCapturedJustNow": {
+    message: "가장 최근 로그는 1분 이내에 기록되었습니다.",
+    description:
+      "Log explorers (w4/m884, Render's words): logs.newestCaptured when the newest line is under a minute old",
+  },
+  "logs.newestJump": {
+    message: "가장 최근 로그로 이동",
+    description:
+      "Log explorers (w4/m884, Render's words): button under logs.newestTitle that switches to the shortest time range showing the newest line, keeping every filter",
+  },
+  "logs.retentionEmptyTitle_other": {
+    message: "지난 {count}일 동안 로그가 없습니다",
+    description:
+      "Log explorers (w4/m884, Render's words): title of the empty state when the workspace plan's log window holds no line in the explorer's scope; count is the plan's days",
+  },
+  "logs.retentionEmptyBody_other": {
+    message: "이 워크스페이스는 로그를 {count}일 동안 보관합니다.",
+    description:
+      "Log explorers (w4/m884, Render's words): body under logs.retentionEmptyTitle; count is the plan's days",
+  },
+  "logs.retentionEmptyUpgrade": {
+    message: "로그를 더 오래 보관해야 한다면 {link}을 고려해 보세요.",
+    description:
+      "Log explorers (w4/m884, Render's words): sentence after logs.retentionEmptyBody on a plan with a longer-keeping plan above it; link is a link to the plan page whose text is logs.retentionEmptyUpgradeLink",
+  },
+  "logs.retentionEmptyUpgradeLink": {
+    message: "요금제 업그레이드",
+    description:
+      "Log explorers (w4/m884): the link text inside logs.retentionEmptyUpgrade, opening the plan page",
+  },
+  "logs.retentionEmptyRuntime": {
+    message:
+      "최근 로그가 보여야 했다면 무언가가 로그 출력을 막고 있을 수 있습니다. 서비스가 배포되어 실행 중인지 확인하세요.",
+    description:
+      "Log explorers (w4/m884, Render's words): last line of the body under logs.retentionEmptyTitle",
+  },
+  "logs.openInMetrics": {
+    message: "메트릭에서 열기",
+    description:
+      "Log explorers (w4/m884, Render's words): link in the Custom time range dialog of a service's, Postgres's or Key Value's Logs, opening its Metrics page on the same window in a new tab",
+  },
   "logs.clearFilters": {
     message: "필터 지우기",
     description:

@@ -24,6 +24,7 @@ import { useOpenDocked } from "../hooks/use-open-docked";
 import { Button } from "@/common/components/ui/button";
 import { useLogHistory } from "../hooks/use-log-history";
 import { useRequestLogsLocked } from "../hooks/use-log-retention";
+import { useMostRecentLog } from "../hooks/use-most-recent-log";
 import {
   useLiveLogs,
   useNewLogsWatch,
@@ -366,6 +367,25 @@ export function LogViewer({
     createEventSource,
   });
 
+  // A preset range that came back empty with nothing searched asks for the
+  // newest line, to say when it was captured and jump to it (w4/m884,
+  // Render's `mostRecentLog`).
+  const emptyRange =
+    lines.length === 0 &&
+    !planRefused &&
+    !history.storeUnavailable &&
+    !history.timedOut &&
+    !history.error &&
+    !history.loading &&
+    !cleared.cleared;
+  const newest = useMostRecentLog(
+    { resource, type: queryFilters.type, retentionResource: resource },
+    {
+      endTime: historyWindow.endTime,
+      skip: !emptyRange || searched || !isPresetRange(range),
+    },
+  );
+
   // One body per state (store-unavailable / error / loading-first / empty /
   // list) — resolved to a single node so the render stays flat.
   const historyReason = relayableReason(history.error);
@@ -424,6 +444,7 @@ export function LogViewer({
         emptyTitle={t("logs.emptyTitle")}
         emptyBody={t("logs.emptyBodyRange")}
         pages={history}
+        newest={{ answer: newest, onJump: onRangeChange }}
         action={
           searched ? (
             <Button
@@ -533,6 +554,7 @@ export function LogViewer({
         liveTailReasonId={liveSupported ? undefined : liveOffReasonId}
         range={range}
         onRangeChange={onRangeChange}
+        metricsPath={`/services/${resource}/metrics`}
         servesRequests={servesRequests}
         requestLogsLocked={requestLogsLocked}
         searchRef={attachSearch}

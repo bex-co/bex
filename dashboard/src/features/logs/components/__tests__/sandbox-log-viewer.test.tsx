@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import type { UseLogHistoryResult } from "../../hooks/use-log-history";
 import { SandboxLogViewer } from "../datastore-log-viewer";
+import { useMostRecentLog } from "../../hooks/use-most-recent-log";
+import userEvent from "@testing-library/user-event";
 import { codedGraphQLError } from "@/test/mocks/apollo";
 import type { LogLine } from "../../types";
 import { FakeEventSource } from "@/test/mocks/event-source";
@@ -192,5 +194,24 @@ describe("SandboxLogViewer", () => {
     expect(screen.getByText(LOGS_REASON)).toBeVisible();
     expect(useHistorySpy).not.toHaveBeenCalled();
     expect(streams).toEqual([]);
+  });
+});
+
+// w4/m884: a sandbox's tab keeps its drawer's own empty words, so it asks
+// for no newest line, and a sandbox has no Metrics page to open.
+describe("SandboxLogViewer without the newest-log state (w4/m884)", () => {
+  it("asks no newest line and offers no Open in metrics", async () => {
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.releasePointerCapture ??= () => {};
+    Element.prototype.scrollIntoView ??= () => {};
+    render(<SandboxLogViewer group={GROUP} sandbox={SANDBOX} />);
+    expect(vi.mocked(useMostRecentLog).mock.calls.at(-1)?.[1]).toMatchObject({
+      skip: true,
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole("combobox")[0]);
+    await user.click(screen.getByRole("option", { name: /Custom/ }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open in metrics" })).toBeNull();
   });
 });

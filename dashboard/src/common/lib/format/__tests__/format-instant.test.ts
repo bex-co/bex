@@ -6,6 +6,7 @@ import {
   formatInstantDetails,
   formatInstantGap,
   formatTimeAgo,
+  formatWholeUnitsAgo,
 } from "../";
 
 const INSTANT = "2026-07-16T00:01:30Z";
@@ -235,5 +236,34 @@ describe("formatDuration", () => {
     expect(formatDuration(14_500, "de")).toBe("14,5s");
     expect(formatDuration(14_500, "zh")).toBe("14.5s");
     expect(formatDuration(-1_200, "en")).toBe("-1.2s");
+  });
+});
+
+// w4/m884: Render's empty log explorer says how long ago its newest line was
+// captured in whole minutes, hours, days or weeks, each floored (its
+// Logs-*.js `timeSinceLastLog`).
+describe("formatWholeUnitsAgo", () => {
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const DAY = 24 * HOUR;
+
+  it("words the age in Render's units, each floored", () => {
+    expect(formatWholeUnitsAgo(59_999)).toBeNull();
+    expect(formatWholeUnitsAgo(MINUTE)).toBe("1 minute ago");
+    expect(formatWholeUnitsAgo(59 * MINUTE + 59_000)).toBe("59 minutes ago");
+    expect(formatWholeUnitsAgo(HOUR)).toBe("1 hour ago");
+    expect(formatWholeUnitsAgo(3 * HOUR + 59 * MINUTE)).toBe("3 hours ago");
+    expect(formatWholeUnitsAgo(DAY - 1)).toBe("23 hours ago");
+    expect(formatWholeUnitsAgo(DAY)).toBe("1 day ago");
+    expect(formatWholeUnitsAgo(6 * DAY + 23 * HOUR)).toBe("6 days ago");
+    expect(formatWholeUnitsAgo(7 * DAY)).toBe("1 week ago");
+    expect(formatWholeUnitsAgo(20 * DAY)).toBe("2 weeks ago");
+  });
+
+  it("words it in the dashboard language", () => {
+    expect(formatWholeUnitsAgo(3 * HOUR, "de")).toBe("vor 3 Stunden");
+    expect(formatWholeUnitsAgo(3 * HOUR, "ja")).toBe("3 時間前");
+    expect(formatWholeUnitsAgo(3 * HOUR, "zh")).toBe("3 小时前");
+    expect(formatWholeUnitsAgo(14 * DAY, "ru")).toBe("2 недели назад");
   });
 });

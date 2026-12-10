@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import { ProjectLogViewer } from "../project-log-viewer";
+import { useMostRecentLog } from "../../hooks/use-most-recent-log";
 import type { UseLogHistoryResult } from "../../hooks/use-log-history";
 import {
   LOG_TYPE_APP,
@@ -585,4 +586,61 @@ describe("ProjectLogViewer under Log Explorer Theme (w3/m531)", () => {
       expect(explorerThemeClasses(container)).toEqual([...classes]);
     },
   );
+});
+
+// w4/m884: a project view's preset range with no lines and nothing searched
+// reads Render's newest-log state (its project views ask `mostRecentLog`
+// too) for the view's scope and type, with the plan of its resources. A
+// project view has no Metrics page, so its Custom picker offers no Open in
+// metrics, as Render's (`servicePath: null`).
+describe("ProjectLogViewer newest log (w4/m884)", () => {
+  beforeAll(() => {
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.releasePointerCapture ??= () => {};
+    Element.prototype.scrollIntoView ??= () => {};
+  });
+
+  it("reads when the view last logged, and Jump shows that line's range", () => {
+    historyState.resources = resources;
+    vi.mocked(useMostRecentLog).mockReturnValue({
+      status: "found",
+      timestamp: new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString(),
+      retention: { days: 7, upgradePlan: "pro" },
+    });
+    viewer(LOG_TYPE_REQUEST);
+    expect(
+      screen.getByText("The most recent logs were captured 1 day ago."),
+    ).toBeInTheDocument();
+    const window = useHistorySpy.mock.calls.at(-1)?.[2] as { endTime: string };
+    expect(vi.mocked(useMostRecentLog).mock.calls.at(-1)).toEqual([
+      {
+        resource: "",
+        project: SCOPE,
+        type: "request",
+        retentionResource: "srv-web",
+      },
+      { endTime: window.endTime, skip: false },
+    ]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Jump to most recent logs" }),
+    );
+    expect(rangePicker()).toHaveTextContent("Last 2 days");
+  });
+
+  it("asks nothing for a view with nothing to read in it", () => {
+    historyState.resources = [];
+    viewer(LOG_TYPE_APP);
+    expect(vi.mocked(useMostRecentLog).mock.calls.at(-1)?.[1]).toMatchObject({
+      skip: true,
+    });
+  });
+
+  it("offers no Open in metrics", async () => {
+    const user = userEvent.setup();
+    viewer(LOG_TYPE_APP);
+    await user.click(rangePicker());
+    await user.click(screen.getByRole("option", { name: /Custom/ }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open in metrics" })).toBeNull();
+  });
 });

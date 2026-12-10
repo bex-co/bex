@@ -7,9 +7,16 @@ import {
   it,
   vi,
 } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import type { UseLogHistoryResult } from "../../hooks/use-log-history";
 import { DatastoreLogViewer } from "../datastore-log-viewer";
+import { useMostRecentLog } from "../../hooks/use-most-recent-log";
 import type { RangeBound } from "@/features/metrics/lib/range";
 import userEvent from "@testing-library/user-event";
 import { serverRendered } from "@/test/hydration";
@@ -812,4 +819,95 @@ describe("DatastoreLogsSkeleton stream status parity (w3/173)", () => {
     );
     expect(hasPendingStatusLine(livePending)).toBe(true);
   });
+});
+
+// w4/m884: a Postgres's or a Key Value's Logs, on a preset range with no lines
+// and nothing searched or picked, reads Render's newest-log state, and its
+// Custom picker offers Open in metrics on the datastore's Metrics page.
+describe("DatastoreLogViewer newest log and Open in metrics (w4/m884)", () => {
+  beforeAll(() => {
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.releasePointerCapture ??= () => {};
+    Element.prototype.scrollIntoView ??= () => {};
+  });
+  const newestAsked = () => vi.mocked(useMostRecentLog).mock.calls.at(-1);
+  const rangeBox = () => screen.getByRole("combobox", { name: /range/i });
+
+  it("reads when a quiet Postgres last logged, and Jump shows that line's range", () => {
+    vi.mocked(useMostRecentLog).mockReturnValue({
+      status: "found",
+      timestamp: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
+      retention: { days: 14, upgradePlan: "scale" },
+    });
+    render(<DatastoreLogViewer kind="databases" resource="dpg-example" />);
+    expect(
+      screen.getByText("The most recent logs were captured 3 hours ago."),
+    ).toBeInTheDocument();
+    const window = useHistorySpy.mock.calls.at(-1)?.[2] as { endTime: string };
+    expect(newestAsked()).toEqual([
+      {
+        resource: "dpg-example",
+        type: "all",
+        retentionResource: "dpg-example",
+      },
+      { endTime: window.endTime, skip: false },
+    ]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Jump to most recent logs" }),
+    );
+    expect(rangeBox()).toHaveTextContent("Last 4 hours");
+  });
+
+  it("says a Key Value kept no log in the plan's window", () => {
+    vi.mocked(useMostRecentLog).mockReturnValue({
+      status: "none",
+      retention: { days: 14, upgradePlan: "scale" },
+    });
+    render(<DatastoreLogViewer kind="keyvalue" resource="red-example" />);
+    expect(screen.getByText("No logs in the past 14 days")).toBeInTheDocument();
+    expect(newestAsked()?.[0]).toMatchObject({ resource: "red-example" });
+  });
+
+  it("asks nothing for a search or a pick, or where the host names its own empty copy", () => {
+    for (const filters of [
+      { text: "checkpoint", instance: "", level: "" },
+      { text: "", instance: "dpg-example-1", level: "" },
+      { text: "", instance: "", level: "warning" },
+    ]) {
+      render(
+        <DatastoreLogViewer
+          kind="databases"
+          resource="dpg-example"
+          filters={filters}
+        />,
+      );
+      expect(newestAsked()?.[1]).toMatchObject({ skip: true });
+      cleanup();
+    }
+    render(
+      <DatastoreLogViewer
+        kind="databases"
+        resource="dpg-example"
+        emptyBody="No upgrade logs yet."
+      />,
+    );
+    expect(newestAsked()?.[1]).toMatchObject({ skip: true });
+  });
+
+  it.each([
+    ["databases", "dpg-example"],
+    ["keyvalue", "red-example"],
+  ] as const)(
+    "offers Open in metrics on the %s Metrics page",
+    async (kind, resource) => {
+      const user = userEvent.setup();
+      render(<DatastoreLogViewer kind={kind} resource={resource} />);
+      await user.click(rangeBox());
+      await user.click(screen.getByRole("option", { name: /Custom/ }));
+      const link = screen.getByRole("link", { name: "Open in metrics" });
+      expect(link.getAttribute("href")).toMatch(
+        new RegExp(`^/${kind}/${resource}/metrics\\?range=custom&rangeStart=`),
+      );
+    },
+  );
 });

@@ -1,5 +1,4 @@
 import { type ReactNode, type Ref, useId, useState } from "react";
-import { Link } from "@tanstack/react-router";
 import { Search, SlidersHorizontal } from "lucide-react";
 import {
   Select,
@@ -45,6 +44,7 @@ import type { en } from "@/i18n";
 import { Button } from "@/common/components/ui/button";
 import { DEFAULT_LOG_RANGE, type LogRange } from "../lib/log-range";
 import { LogRangeSelect } from "./log-range-select";
+import { UpdatePlanLink } from "./update-plan-link";
 import {
   useLogLabelDiscovery,
   useLogLabelValues,
@@ -172,6 +172,9 @@ interface LogFilterBarProps {
   liveTailReasonId?: string;
   range?: LogRange;
   onRangeChange?: (range: LogRange) => void;
+  /** The resource's Metrics page, which the Custom range picker's Open in
+   *  metrics opens on its window (w4/m884). */
+  metricsPath?: string;
   /**
    * False for a service that receives no public HTTP requests (a worker,
    * cron job or private service): no request log type and no request
@@ -199,6 +202,7 @@ export function LogFilterBar({
   liveTailReasonId,
   range = DEFAULT_LOG_RANGE,
   onRangeChange = () => undefined,
+  metricsPath,
   servesRequests = true,
   requestLogsLocked = false,
   searchRef,
@@ -406,6 +410,7 @@ export function LogFilterBar({
         triggerClassName={LOG_SELECT_WIDTH_CLASS}
         liveTailDisabled={liveTailDisabled}
         liveTailReasonId={liveTailReasonId}
+        metricsPath={metricsPath}
       />
 
       {isPhone ? (
@@ -526,19 +531,7 @@ function LockedRequestLogsItem() {
       </TooltipTrigger>
       <TooltipContent side="right" className="max-w-64">
         {t("logs.typeRequestPlanRequired")}{" "}
-        <Link
-          to="/billing/update-plan"
-          state={(previous) => ({
-            ...previous,
-            afterPlanUpdate:
-              typeof window === "undefined"
-                ? undefined
-                : window.location.pathname,
-          })}
-          className="underline underline-offset-2"
-        >
-          {t("logs.typeRequestUpgrade")}
-        </Link>
+        <UpdatePlanLink>{t("logs.typeRequestUpgrade")}</UpdatePlanLink>
       </TooltipContent>
     </Tooltip>
   );

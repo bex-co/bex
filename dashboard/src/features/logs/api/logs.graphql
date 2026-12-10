@@ -102,6 +102,40 @@ query Logs(
   }
 }
 
+# Render's `mostRecentLog` (w4/m884): when a preset range comes back empty
+# and nothing is searched, Render's explorer reads the newest line in its scope
+# to say how long ago it was captured and jump to it. Render's is an operation
+# over its own `logs` (pageSize 1, BACKWARD, the plan's window back from the
+# moment it asks), so this is one backward read of one line through bex's
+# `logs`, 30 days back from the empty read's end, which bex-api floors at the
+# plan's window as it floors every read. No line answers an empty list, which
+# the explorer reads as "No logs in the past N days".
+query MostRecentLog(
+  $resource: String
+  $project: String
+  $filterDocument: JSONObject
+  $region: String
+  $type: String
+  $startTime: String
+  $endTime: String
+) {
+  logs(
+    resource: $resource
+    project: $project
+    filterDocument: $filterDocument
+    region: $region
+    type: $type
+    startTime: $startTime
+    endTime: $endTime
+    limit: 1
+  ) {
+    logs {
+      id
+      timestamp
+    }
+  }
+}
+
 # The filter-dropdown feed: the values a log label actually takes for one App
 # (level/instance/method/statusCode/host/type), scoped server-side to the App's
 # streams so a caller can never enumerate another tenant's pods. The logs sibling

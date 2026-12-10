@@ -562,3 +562,54 @@ describe("RangeSelect with a bound (a log plan's retention, w9/m389)", () => {
     ).not.toHaveAttribute("aria-disabled");
   });
 });
+
+// w4/m884: a log explorer's Custom picker offers Render's footer link, Open in
+// metrics, for the window its fields hold, in a new tab; Metrics' own picker
+// offers none.
+describe("RangeSelect custom range link (w4/m884)", () => {
+  it("links the window the fields hold, in a new tab, while they hold one", async () => {
+    const user = userEvent.setup();
+    render(
+      <RangeSelect
+        range={DEFAULT_RANGE_PRESET}
+        onRangeChange={vi.fn()}
+        customLink={{
+          label: "Open in metrics",
+          href: (range) => `/m?${range.startTime}|${range.endTime}`,
+        }}
+      />,
+    );
+    await user.click(screen.getByLabelText("Time range"));
+    await user.click(screen.getByRole("option", { name: /Custom/ }));
+    fireEvent.change(screen.getByLabelText("Start"), {
+      target: { value: "2026-07-01T00:00" },
+    });
+    fireEvent.change(screen.getByLabelText("End"), {
+      target: { value: "2026-07-01T06:00" },
+    });
+    const link = screen.getByRole("link", { name: "Open in metrics" });
+    expect(link).toHaveAttribute(
+      "href",
+      `/m?${new Date("2026-07-01T00:00").toISOString()}|${new Date("2026-07-01T06:00").toISOString()}`,
+    );
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+
+    // An end before the start holds no window, so nothing to open.
+    fireEvent.change(screen.getByLabelText("End"), {
+      target: { value: "2026-06-30T00:00" },
+    });
+    expect(screen.queryByRole("link", { name: "Open in metrics" })).toBeNull();
+  });
+
+  it("offers no link without one", async () => {
+    const user = userEvent.setup();
+    render(
+      <RangeSelect range={DEFAULT_RANGE_PRESET} onRangeChange={vi.fn()} />,
+    );
+    await user.click(screen.getByLabelText("Time range"));
+    await user.click(screen.getByRole("option", { name: /Custom/ }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+});

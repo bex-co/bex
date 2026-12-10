@@ -303,6 +303,21 @@ afterEach(() => {
   }
 });
 
+// An empty log explorer reads its newest line and the plan's window (w4/m884)
+// through Apollo's useQuery, so every test that renders an explorer would
+// otherwise need an ApolloProvider. Default to "not asked", which keeps each
+// explorer's own empty copy; the empty state's tests override per file with
+// vi.mocked(useMostRecentLog).mockReturnValue, which the reset below undoes
+// after each test, and the hook's own test unmocks it.
+vi.mock("@/features/logs/hooks/use-most-recent-log", () => ({
+  useMostRecentLog: vi.fn(() => ({ status: "idle" })),
+}));
+afterEach(() => {
+  if (vi.isMockFunction(useMostRecentLog)) {
+    vi.mocked(useMostRecentLog).mockReset();
+  }
+});
+
 import i18n from "@/i18n/init";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
@@ -318,6 +333,7 @@ import { useInboundIPLevels } from "@/common/hooks/use-inbound-ip-levels";
 import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
 import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
+import { useMostRecentLog } from "@/features/logs/hooks/use-most-recent-log";
 import zhResources from "@/i18n/resources-zh";
 
 // w9/m60 t003 made non-default locales lazy-loaded in the app (an `import()`

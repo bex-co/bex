@@ -1,6 +1,6 @@
 import { cn } from "@/common/lib/utils/utils";
 import { useState } from "react";
-import { Pencil } from "lucide-react";
+import { ExternalLink, Pencil } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -28,6 +28,7 @@ import {
   makeCustomRange,
   parseRangePreset,
   presetWithinBound,
+  type CustomRange,
   type RangeBound,
   type RangePreset,
   type RangeSelection,
@@ -77,6 +78,18 @@ export interface RangeSelectProps {
   /** The relative presets listed, Metrics' ladder unless a log explorer
    *  passes Render's log ranges (w3/100). */
   presets?: RangePreset[];
+  /**
+   * A link the custom range picker offers for the window it holds, opening
+   * in a new tab while the window is valid: a log explorer's Open in metrics
+   * (w4/m884, Render's `renderFooterLink`).
+   */
+  customLink?: CustomRangeLink;
+}
+
+/** A custom range picker's link for the window it holds. */
+export interface CustomRangeLink {
+  label: string;
+  href: (range: CustomRange) => string;
 }
 
 /**
@@ -96,6 +109,7 @@ export function RangeSelect({
   triggerClassName,
   liveTail,
   presets = RANGE_PRESETS,
+  customLink,
 }: RangeSelectProps) {
   const { t, i18n } = useTranslations();
   // The window reads the viewer's clock, which the SSR pass doesn't have, so
@@ -219,6 +233,7 @@ export function RangeSelect({
         draft={draft}
         onDraftChange={setDraft}
         bound={bound}
+        link={customLink}
         onApply={(custom) => {
           onRangeChange(custom);
           setPickerOpen(false);
@@ -240,12 +255,24 @@ interface RangeDraft {
 
 const EMPTY_DRAFT: RangeDraft = { start: "", end: "", seed: null };
 
+// The window the dialog's fields hold, or why they hold none.
+function draftRange(draft: RangeDraft) {
+  const seed = draft.seed;
+  return makeCustomRange(
+    seed && draft.start === seed.start
+      ? seed.startIso
+      : fromLocalInput(draft.start),
+    seed && draft.end === seed.end ? seed.endIso : fromLocalInput(draft.end),
+  );
+}
+
 function CustomRangeDialog({
   open,
   onOpenChange,
   draft,
   onDraftChange,
   bound,
+  link,
   onApply,
 }: {
   open: boolean;
@@ -253,19 +280,16 @@ function CustomRangeDialog({
   draft: RangeDraft;
   onDraftChange: (draft: RangeDraft) => void;
   bound?: RangeBound;
+  link?: CustomRangeLink;
   onApply: (custom: RangeSelection) => void;
 }) {
   const { t, i18n } = useTranslations();
   const [error, setError] = useState<string | null>(null);
+  const held = link ? draftRange(draft) : undefined;
+  const linkHref = link && typeof held === "object" ? link.href(held) : null;
 
   function apply() {
-    const seed = draft.seed;
-    const made = makeCustomRange(
-      seed && draft.start === seed.start
-        ? seed.startIso
-        : fromLocalInput(draft.start),
-      seed && draft.end === seed.end ? seed.endIso : fromLocalInput(draft.end),
-    );
+    const made = draftRange(draft);
     if (typeof made === "string") {
       setError(
         made === "order"
@@ -349,6 +373,19 @@ function CustomRangeDialog({
           )}
         </div>
         <DialogFooter>
+          {link && linkHref ? (
+            // Render's footer link (w4/m884): the window the fields hold, in
+            // a new tab, before Cancel and Apply.
+            <a
+              href={linkHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 self-center text-sm font-medium underline-offset-4 hover:underline sm:mr-auto"
+            >
+              {link.label}
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+            </a>
+          ) : null}
           <Button variant="outline" onClick={() => changeOpen(false)}>
             {t("metrics.rangeCustomCancel")}
           </Button>

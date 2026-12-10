@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   AlertCircle,
   ChartNoAxesCombined,
+  Clock,
   Database,
   DatabaseZap,
   FileSpreadsheet,
@@ -18,6 +19,7 @@ import { Card, CardContent } from "@/common/components/ui/card";
 const ICONS: Record<string, LucideIcon> = {
   AlertCircle,
   ChartNoAxesCombined,
+  Clock,
   Database,
   DatabaseZap,
   LockKeyhole,

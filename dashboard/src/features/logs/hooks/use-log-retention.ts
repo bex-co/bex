@@ -67,8 +67,9 @@ export function useRequestLogsLocked(resource: string): boolean {
   return plan != null && !proFeaturesPlan(plan);
 }
 
-/** The resource's `logRetention` answer: read once, and again on focus. */
-function useLogRetention(resource: string) {
+/** The resource's `logRetention` answer: read once, and again on focus.
+ *  An empty `resource` asks nothing. */
+export function useLogRetention(resource: string) {
   const { data, refetch } = useQuery(LogRetentionDocument, {
     variables: { resource },
     skip: !resource,

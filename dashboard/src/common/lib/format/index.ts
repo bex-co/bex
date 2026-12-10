@@ -25,6 +25,7 @@ export {
   formatInstantDetails,
   formatInstantGap,
   formatTimeAgo,
+  formatWholeUnitsAgo,
   type InstantDetails,
   type TimeAgoOptions,
 } from "./format-instant";

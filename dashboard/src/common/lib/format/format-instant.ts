@@ -1,4 +1,5 @@
-import { formatDistanceStrict } from "date-fns";
+import { formatDistanceStrict, type FormatDistanceToken } from "date-fns";
+import { enUS } from "date-fns/locale/en-US";
 import { LANGUAGE_TAGS } from "@/i18n/config";
 import { formatDateTime } from "./format-date-time";
 import { formatDuration } from "./format-duration";
@@ -39,6 +40,38 @@ export function formatTimeAgo(
   return formatDistanceStrict(then, now, {
     addSuffix: true,
     locale: dateFnsLocale(language),
+  });
+}
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+const WEEK_MS = 7 * DAY_MS;
+
+/**
+ * An elapsed time in its largest whole unit, floored, with its direction:
+ * whole minutes under an hour, whole hours under a day, whole days under a
+ * week, then whole weeks ("3 hours ago", "1 week ago", "vor 3 Stunden"), as
+ * Render's log explorer says how long ago its newest line was captured
+ * (w4/m884). Unlike `formatTimeAgo` it never rounds up and reaches weeks, not
+ * months. Null under a minute, which each caller words in its own sentence.
+ */
+export function formatWholeUnitsAgo(
+  elapsedMs: number,
+  language?: string,
+): string | null {
+  if (!(elapsedMs >= MINUTE_MS)) return null;
+  const [token, count]: [FormatDistanceToken, number] =
+    elapsedMs < HOUR_MS
+      ? ["xMinutes", Math.floor(elapsedMs / MINUTE_MS)]
+      : elapsedMs < DAY_MS
+        ? ["xHours", Math.floor(elapsedMs / HOUR_MS)]
+        : elapsedMs < WEEK_MS
+          ? ["xDays", Math.floor(elapsedMs / DAY_MS)]
+          : ["xWeeks", Math.floor(elapsedMs / WEEK_MS)];
+  return (dateFnsLocale(language) ?? enUS).formatDistance(token, count, {
+    addSuffix: true,
+    comparison: -1,
   });
 }
 

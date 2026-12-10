@@ -19,8 +19,15 @@ import { useState } from "react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import userEvent from "@testing-library/user-event";
 import { LogViewer } from "../log-viewer";
+import { useMostRecentLog } from "../../hooks/use-most-recent-log";
 import type { UseLogHistoryResult } from "../../hooks/use-log-history";
-import { RANGE_PRESETS, type RangeBound } from "@/features/metrics/lib/range";
+import {
+  DEFAULT_RANGE_PRESET,
+  RANGE_PRESETS,
+  rangeFromSearch,
+  type RangeBound,
+} from "@/features/metrics/lib/range";
+import { parseServiceMetricsSearch } from "@/features/metrics/lib/metrics-search";
 import { EMPTY_LOG_FILTERS, type LogFilters, type LogLine } from "../../types";
 import { logFiltersFromSearch, logFiltersToSearch } from "../../lib/log-search";
 import {
@@ -1687,4 +1694,209 @@ describe("LogViewer under Log Explorer Theme (w3/m531)", () => {
       expect(explorerThemeClasses(container)).toEqual(classes);
     },
   );
+});
+
+// w4/m884: on a preset range with no lines and nothing searched, Render's
+// explorer reads its newest line (`mostRecentLog`) and says how long ago it
+// was captured, with Jump to most recent logs; with none in the plan's
+// window it says so, with the plan's days.
+describe("LogViewer newest-log empty state (w4/m884)", () => {
+  const newestAsked = () => vi.mocked(useMostRecentLog).mock.calls.at(-1);
+  const found = (ageMs: number) =>
+    vi.mocked(useMostRecentLog).mockReturnValue({
+      status: "found",
+      timestamp: new Date(Date.now() - ageMs).toISOString(),
+      retention: { days: 7, upgradePlan: "pro" },
+    });
+
+  it("reads how long ago a quiet service last logged, and Jump shows that line's range", () => {
+    found(3 * 60 * 60 * 1000 + 5 * 60 * 1000);
+    render(
+      <Viewer
+        resource="web"
+        urlFilters={{ ...EMPTY_LOG_FILTERS, type: "request" }}
+      />,
+    );
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Try expanding your time window or confirm your service is running and emitting logs.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("The most recent logs were captured 3 hours ago."),
+    ).toBeInTheDocument();
+    // Render's state offers its Jump alone.
+    expect(
+      screen.queryByRole("button", { name: "Switch to Live Tail" }),
+    ).toBeNull();
+    // Asked for the explorer's own scope and type, from the empty read's end.
+    const [scope, options] = newestAsked()!;
+    const window = useHistorySpy.mock.calls.at(-1)?.[2] as { endTime: string };
+    expect(scope).toEqual({
+      resource: "web",
+      type: "request",
+      retentionResource: "web",
+    });
+    expect(options).toEqual({ endTime: window.endTime, skip: false });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Jump to most recent logs" }),
+    );
+    expect(rangePicker()).toHaveTextContent("Last 4 hours");
+    // Jump changes the range alone: the log type stays.
+    expect(useHistorySpy.mock.calls.at(-1)?.[1]).toMatchObject({
+      type: "request",
+    });
+    expect(useHistorySpy.mock.calls.at(-1)?.[3]).toBe(
+      JSON.stringify(RANGE_PRESETS.find((preset) => preset.id === "4h")),
+    );
+  });
+
+  it("holds the time and the button invisible while the newest line is read", () => {
+    vi.mocked(useMostRecentLog).mockReturnValue({ status: "loading" });
+    render(<Viewer resource="web" />);
+    expect(screen.getByText("No logs to show")).toBeInTheDocument();
+    const jump = screen.getByText("Jump to most recent logs");
+    expect(jump).toHaveClass("invisible");
+    expect(jump).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("says no log is kept in the plan's window, with the plan page below the longest", () => {
+    vi.mocked(useMostRecentLog).mockReturnValue({
+      status: "none",
+      retention: { days: 7, upgradePlan: "pro" },
+    });
+    render(<Viewer resource="web" />);
+    expect(screen.getByText("No logs in the past 7 days")).toBeInTheDocument();
+    expect(
+      screen.getByText(/^Your workspace retains logs for 7 days\./),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "upgrading your plan" }),
+    ).toHaveAttribute("href", "/billing/update-plan");
+    expect(
+      screen.getByText(
+        "If you expected to see recent logs, something may be preventing them from being emitted. Check that the service is deployed and running.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Jump to most recent logs" }),
+    ).toBeNull();
+    cleanup();
+
+    vi.mocked(useMostRecentLog).mockReturnValue({
+      status: "none",
+      retention: { days: 30, upgradePlan: null },
+    });
+    render(<Viewer resource="web" />);
+    expect(screen.getByText("No logs in the past 30 days")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "upgrading your plan" }),
+    ).toBeNull();
+  });
+
+  it("keeps its own copy where the newest line is unknown", () => {
+    // A failed read, and no line where no plan applies (local dev).
+    for (const answer of [
+      { status: "idle" as const },
+      { status: "none" as const },
+    ]) {
+      vi.mocked(useMostRecentLog).mockReturnValue(answer);
+      render(<Viewer resource="web" />);
+      expect(
+        screen.getByText("No logs in this time range"),
+      ).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it("asks nothing for a search, Live tail or a custom range, and a search keeps its own state", () => {
+    found(3 * 60 * 60 * 1000);
+    render(
+      <Viewer
+        resource="web"
+        urlFilters={{ ...EMPTY_LOG_FILTERS, text: "zzz_no_such_term" }}
+      />,
+    );
+    expect(newestAsked()?.[1]).toMatchObject({ skip: true });
+    expect(screen.getByText("No matching logs")).toBeInTheDocument();
+    expect(screen.queryByText("No logs to show")).toBeNull();
+    cleanup();
+
+    render(<Viewer resource="web" initial={LIVE_TAIL} />);
+    expect(newestAsked()?.[1]).toMatchObject({ skip: true });
+    cleanup();
+
+    render(
+      <Viewer
+        resource="web"
+        initial={{
+          id: "custom",
+          startTime: "2026-12-01T00:00:00.000Z",
+          endTime: "2026-12-01T01:00:00.000Z",
+          resolutionSeconds: 30,
+        }}
+      />,
+    );
+    expect(newestAsked()?.[1]).toMatchObject({ skip: true });
+  });
+
+  it("asks nothing while lines are shown", () => {
+    historyState.lines = [
+      {
+        key: "k1",
+        timestamp: new Date().toISOString(),
+        instance: "",
+        message: "hello",
+        spans: null,
+        resource: "",
+        type: "app",
+        level: "",
+        method: "",
+        statusCode: "",
+        host: "",
+        path: "",
+      },
+    ];
+    render(<Viewer resource="web" />);
+    expect(newestAsked()?.[1]).toMatchObject({ skip: true });
+  });
+});
+
+// w4/m884: Render's Custom picker offers "Open in metrics" on a service's
+// Logs: its Metrics page on the window the picker holds, in a new tab.
+describe("LogViewer Open in metrics (w4/m884)", () => {
+  beforeAll(() => {
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.releasePointerCapture ??= () => {};
+    Element.prototype.scrollIntoView ??= () => {};
+  });
+
+  it("opens the service's Metrics page on the custom window", async () => {
+    const user = userEvent.setup();
+    render(<Viewer resource="srv-web" />);
+    await user.click(rangePicker());
+    await user.click(screen.getByRole("option", { name: /Custom/ }));
+    fireEvent.change(screen.getByLabelText("Start"), {
+      target: { value: "2026-07-01T00:00" },
+    });
+    fireEvent.change(screen.getByLabelText("End"), {
+      target: { value: "2026-07-01T06:00" },
+    });
+    const link = screen.getByRole("link", { name: "Open in metrics" });
+    expect(link).toHaveAttribute("target", "_blank");
+    const href = new URL(link.getAttribute("href")!, "https://dashboard.test");
+    expect(href.pathname).toBe("/services/srv-web/metrics");
+    // The Metrics page reads the link as the same window.
+    const opened = rangeFromSearch(
+      parseServiceMetricsSearch(Object.fromEntries(href.searchParams)),
+      DEFAULT_RANGE_PRESET,
+    );
+    expect(opened).toMatchObject({
+      id: "custom",
+      startTime: new Date("2026-07-01T00:00").toISOString(),
+      endTime: new Date("2026-07-01T06:00").toISOString(),
+    });
+  });
 });

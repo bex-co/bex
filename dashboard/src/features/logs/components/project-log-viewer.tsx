@@ -19,6 +19,7 @@ import {
 } from "../hooks/use-live-logs";
 import { useLogHistory } from "../hooks/use-log-history";
 import { useLogRetentionBound } from "../hooks/use-log-retention";
+import { useMostRecentLog } from "../hooks/use-most-recent-log";
 import {
   LIVE_TAIL,
   historyRange,
@@ -233,6 +234,33 @@ export function ProjectLogViewer({
     createEventSource,
   });
 
+  // A preset range that came back empty with nothing searched asks for the
+  // view's newest line, to say when it was captured and jump to it (w4/m884,
+  // Render's `mostRecentLog`, which its project views ask too). The plan is
+  // any of the view's resources', as the range picker reads it.
+  const newest = useMostRecentLog(
+    {
+      resource: "",
+      project: scope,
+      type: logType,
+      retentionResource: history.resources?.[0]?.id ?? "",
+    },
+    {
+      endTime: historyWindow.endTime,
+      skip:
+        narrowed ||
+        emptyScope ||
+        !isPresetRange(range) ||
+        lines.length > 0 ||
+        planRefused ||
+        history.storeUnavailable ||
+        history.timedOut ||
+        Boolean(history.error) ||
+        history.loading ||
+        cleared.cleared,
+    },
+  );
+
   const historyReason = relayableReason(history.error);
   // Every state without lines is drawn in the log panel's own screen-filling
   // box, as the loading panel and the lines are, so the view keeps one shape
@@ -294,10 +322,11 @@ export function ProjectLogViewer({
       <LogEmptyState
         reason="empty"
         fillViewport
-        filtered={picks.length > 0 || committed.text !== ""}
+        filtered={narrowed}
         emptyTitle={t("logs.projectEmptyTitle")}
         emptyBody={t("logs.projectEmptyBody")}
         pages={history}
+        newest={{ answer: newest, onJump: onRangeChange }}
       />
     );
   } else {

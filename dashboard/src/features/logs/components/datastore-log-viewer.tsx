@@ -28,6 +28,7 @@ import { LogPanelSkeleton } from "./log-panel-skeleton";
 import { StreamDisconnected, StreamStatus } from "./log-viewer";
 import { LogRangeSelect } from "./log-range-select";
 import { useLogRetentionBound } from "../hooks/use-log-retention";
+import { useMostRecentLog } from "../hooks/use-most-recent-log";
 import {
   useLiveLogs,
   useNewLogsWatch,
@@ -386,6 +387,27 @@ function DatastoreLogs({
     createEventSource,
   });
   const refusal = classifyRefusal(history.error, "logs_unavailable");
+  // A preset range that came back empty with nothing searched or picked asks
+  // for the newest line, to say when it was captured and jump to it (w4/m884,
+  // Render's `mostRecentLog`). A sandbox's tab, and a viewer embedded with its
+  // own empty copy (the version upgrade page's), keep theirs.
+  const searched = Boolean(text || instance || level);
+  const newest = useMostRecentLog(
+    { resource, type: LOG_TYPE_ALL, retentionResource: resource },
+    {
+      endTime: win.endTime,
+      skip:
+        isSandbox ||
+        Boolean(emptyBody) ||
+        searched ||
+        !isPresetRange(range) ||
+        lines.length > 0 ||
+        history.loading ||
+        Boolean(history.error) ||
+        history.timedOut ||
+        cleared.cleared,
+    },
+  );
   const discovered = useLogLabelValues(resource, "instance", {
     skip: isSandbox,
   });
@@ -444,7 +466,7 @@ function DatastoreLogs({
     body = (
       <LogEmptyState
         reason="empty"
-        filtered={Boolean(text || instance || level)}
+        filtered={searched}
         emptyTitle={copy.emptyTitle}
         emptyBody={
           isSandbox && live
@@ -452,6 +474,7 @@ function DatastoreLogs({
             : copy.emptyBody
         }
         pages={history}
+        newest={{ answer: newest, onJump: setRange }}
       />
     );
   } else {
@@ -511,6 +534,7 @@ function DatastoreLogs({
           ariaLabel={copy.rangeLabel}
           bound={rangeBound}
           triggerClassName="max-sm:order-first"
+          metricsPath={isSandbox ? undefined : `/${kind}/${resource}/metrics`}
         />
 
         {isSandbox ? null : (

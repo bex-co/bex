@@ -538,7 +538,7 @@ Render's External URL warning in the same editor ("This variable references an E
 | `metricsFilters` | query | matched | ADR018 § Metrics: Core metrics (CPU · memory · instance-count · HTTP requests · latency …) |
 | `metricsSearch` | query | matched | ADR018 § Metrics: Core metrics (CPU · memory · instance-count · HTTP requests · latency …) |
 | `monthToDateBandwidth` | query | matched | ADR018 § Metrics: Extended metrics (bandwidth); ADR018 § Billing & invoicing: included usage (outbound bandwidth) |
-| `mostRecentLog` | query | matched | ADR018 § Logs: Application logs (query + live tail); Request / HTTP logs + structured filters; a sandbox group's logs, the sandbox drawer's Logs tab ([ADR104 § Sandbox logs](../ADR104-sandbox-render-parity.md#sandbox-logs-w1m757), w1/m757) |
+| `mostRecentLog` | query | matched | ADR018 § Logs: Log explorer display and shortcuts (w4/m884): an empty explorer's newest line, read through bex's `logs` as the dashboard's `MostRecentLog` (`dashboard/src/features/logs/api/logs.graphql`), on a service's, a Postgres's and a Key Value's Logs and a project's log views |
 | `otelIntegrationForOwner` | query | non-goal | ADR018 § Metrics: Metric streams (external) (—) |
 | `ownerLogStreamEligability` | query | non-goal | ADR018 § Logs: Log streams (external drains) (—) |
 | `savedSearch` | query | matched | ADR018 § Deployment sources & IaC: Projects & environments (Observability views: saved searches, `w3-routine/m505`) |
