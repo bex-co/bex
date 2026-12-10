@@ -36,6 +36,8 @@
 
 ## Inbox
 
+- [ ] **021** — [Show the detected port after a successful web deploy](blocked/021.md) — **BLOCKED (pin must carry `02787536484a3698ab0639cbe378fa04e26c6a16`)**. Implementation and source tests complete. Production log replay remains.
+
 - [x] [020](done/020.md) — Mixed MCP metrics requests. **CLOSED 2026-12-09** as a duplicate of [w37/m897](../w37/done/m897/README.md).
 
 - [x] [013](done/013.md) — Refresh a private-repo build's GitHub clone token before its 1-hour expiry while a deploy stays open (~1h) ← from diagnosing a failed Vite SSR build in the first-party `bex` workspace (2026-11-23), filed by `/pmx them to w33`, item 2
