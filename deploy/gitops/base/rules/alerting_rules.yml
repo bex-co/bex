@@ -1146,12 +1146,30 @@ groups:
       # count the whole restored value as one hour's bytes (the billing
       # read refuses such a window for the same reason, egressquery).
       # Egress is metered and alerted, not billed.
+      #
+      # Public sandbox URLs (w22/m938): what a sandbox serves through
+      # https://<sandboxId>--<port>.<domain> leaves it for the sandbox-ports
+      # edge, a pod, which the meter excludes, so the edge counts it itself,
+      # bex_sandbox_ports_bytes_total{namespace="<ws>-sandbox",
+      # direction="out"}, one series per edge pod. Those bytes are added to the
+      # same workspace's sum, so the alert fires on them alone or on both
+      # sources together. Their counter starts at 0 with each edge container
+      # and is never restored, so increase() reads a reset correctly and no
+      # reset guard applies. What visitors send in is not egress and is left out.
       - record: bex:sandbox_workspace_egress_bytes:increase1h
         expr: |
           sum by (namespace) (
-            increase(bex_app_direct_egress_bytes_total{app_id="sandboxes"}[1h])
-            and (resets(bex_app_direct_egress_bytes_total{app_id="sandboxes"}[1h]) == 0)
+            (
+              increase(bex_app_direct_egress_bytes_total{app_id="sandboxes"}[1h])
+              and (resets(bex_app_direct_egress_bytes_total{app_id="sandboxes"}[1h]) == 0)
+            )
+            or increase(bex_sandbox_ports_bytes_total{direction="out"}[1h])
           )
+
+      # The URL share of the sum above, for the panel's second line.
+      - record: bex:sandbox_workspace_port_bytes:increase1h
+        expr: |
+          sum by (namespace) (increase(bex_sandbox_ports_bytes_total{direction="out"}[1h]))
 
       - record: bex:sandbox_workspace_egress_bytes:threshold
         expr: vector(50 * 1024 ^ 3)
@@ -1166,7 +1184,24 @@ groups:
           severity: warning
         annotations:
           summary: "Sandboxes in {{ $labels.namespace }} sent {{ $value | humanize1024 }}B to the public internet in the last hour"
-          description: "One workspace's /v1/sandboxes sandboxes sent far more to public destinations in the last hour than any plan's outbound allowance makes ordinary (the meter counts what they send, not what they download). Find them with kubectl -n {{ $labels.namespace }} get batchsandboxes,pods -o wide; stop one through the owner's /v1/sandboxes API or, for abuse, kubectl -n {{ $labels.namespace }} delete batchsandbox <name>. Runbook: docs/ADR104-sandbox-render-parity.md D11"
+          description: "One workspace's /v1/sandboxes sandboxes sent far more to public destinations in the last hour than any plan's outbound allowance makes ordinary (the meter counts what they send, not what they download, and the sandbox-ports edge what their public URLs serve; bex:sandbox_workspace_port_bytes:increase1h is the URL share). Find them with kubectl -n {{ $labels.namespace }} get batchsandboxes,pods -o wide; stop one through the owner's /v1/sandboxes API or, for abuse, kubectl -n {{ $labels.namespace }} delete batchsandbox <name>; take abusive URLs offline with a hold (docs/runbooks/sandbox-port-abuse.md). Runbook: docs/ADR104-sandbox-render-parity.md D11"
+
+      # ADR104 D11, w22/m938: each sandbox-ports edge replica refuses requests
+      # past its ceiling on open ones (BEX_SANDBOX_PORTS_MAX_OPEN) with 503 and
+      # Retry-After, for every workspace alike: there is no per-workspace
+      # share, as Render documents no cap on a sandbox URL. A refusal means new
+      # visitors of every sandbox URL are being turned away, so any refusal
+      # held for five minutes warns; the open requests by namespace name who
+      # holds the slots.
+      - alert: SandboxPortsEdgeAtCapacity
+        expr: |
+          sum(increase(bex_sandbox_ports_requests_total{result="over_capacity"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The sandbox-ports edge refused {{ $value | humanize }} requests past its ceiling in 5 minutes"
+          description: "An edge replica's open requests reached BEX_SANDBOX_PORTS_MAX_OPEN, so it answers new visitors of every public sandbox URL with 503 and Retry-After while what is open keeps serving. Find who holds the slots with topk(5, sum by (namespace) (bex_sandbox_ports_open_requests)); hold an abusive sandbox or workspace, which ends its open requests, or add replicas. Runbook: docs/runbooks/sandbox-port-abuse.md"
 
       - alert: WebSocketEgressMeterUnavailable
         expr: |

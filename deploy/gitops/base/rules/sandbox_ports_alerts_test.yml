@@ -1,0 +1,57 @@
+# SandboxPortsEdgeAtCapacity: the sandbox-ports edge refuses requests past each
+# replica's ceiling on open ones with 503 and Retry-After (ADR104 D11, w22/m938).
+# Refusals held for five minutes warn; none, or a blip, stays quiet.
+# Run: promtool test rules sandbox_ports_alerts_test.yml (alerting_rules.yml alongside).
+rule_files:
+  - alerting_rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # The healthy twin: a busy edge that forwards and refuses nothing.
+  - name: an edge below its ceiling stays silent
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_ports_requests_total{result="forwarded", pod="bex-sandbox-ports-a", job="bex-sandbox-ports"}'
+        values: "0+6000x30"
+      - series: 'bex_sandbox_ports_requests_total{result="over_capacity", pod="bex-sandbox-ports-a", job="bex-sandbox-ports"}'
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: SandboxPortsEdgeAtCapacity
+        exp_alerts: []
+
+  # Refusals on one replica for ten minutes warn once for the edge.
+  - name: refusals past the ceiling warn
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_ports_requests_total{result="over_capacity", pod="bex-sandbox-ports-a", job="bex-sandbox-ports"}'
+        values: "0x5 0+20x25"
+      - series: 'bex_sandbox_ports_requests_total{result="over_capacity", pod="bex-sandbox-ports-b", job="bex-sandbox-ports"}'
+        values: "0x30"
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: SandboxPortsEdgeAtCapacity
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SandboxPortsEdgeAtCapacity
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "The sandbox-ports edge refused 100 requests past its ceiling in 5 minutes"
+              description: "An edge replica's open requests reached BEX_SANDBOX_PORTS_MAX_OPEN, so it answers new visitors of every public sandbox URL with 503 and Retry-After while what is open keeps serving. Find who holds the slots with topk(5, sum by (namespace) (bex_sandbox_ports_open_requests)); hold an abusive sandbox or workspace, which ends its open requests, or add replicas. Runbook: docs/runbooks/sandbox-port-abuse.md"
+
+  # One burst that ends inside the for: window never pages.
+  - name: a short burst of refusals stays silent
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_ports_requests_total{result="over_capacity", pod="bex-sandbox-ports-a", job="bex-sandbox-ports"}'
+        values: "0x5 50 50x24"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: SandboxPortsEdgeAtCapacity
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: SandboxPortsEdgeAtCapacity
+        exp_alerts: []

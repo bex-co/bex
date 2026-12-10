@@ -4,8 +4,12 @@
 #
 # The egress meter counts every sandbox of a workspace under one series,
 # bex_app_direct_egress_bytes_total{namespace="<ws>-sandbox", app_id="sandboxes"},
-# one per node it ran on. The threshold is 50 GiB in an hour, so the fixtures
-# step a counter by 1 GiB a minute (60 GiB an hour, over) or by a few MiB.
+# one per node it ran on. What a sandbox serves through its public URLs leaves
+# it for the sandbox-ports edge, a pod the meter excludes, so the edge counts it
+# as bex_sandbox_ports_bytes_total{namespace="<ws>-sandbox", direction="out"},
+# one series per edge pod, and the workspace's sum adds it (w22/m938). The
+# threshold is 50 GiB in an hour, so the fixtures step a counter by 1 GiB a
+# minute (60 GiB an hour, over) or by a few MiB.
 # Run: promtool test rules sandbox_egress_alerts_test.yml (alerting_rules.yml alongside).
 rule_files:
   - alerting_rules.yml
@@ -48,7 +52,7 @@ tests:
               namespace: tea-aaa-sandbox
             exp_annotations:
               summary: "Sandboxes in tea-aaa-sandbox sent 60GiB to the public internet in the last hour"
-              description: "One workspace's /v1/sandboxes sandboxes sent far more to public destinations in the last hour than any plan's outbound allowance makes ordinary (the meter counts what they send, not what they download). Find them with kubectl -n tea-aaa-sandbox get batchsandboxes,pods -o wide; stop one through the owner's /v1/sandboxes API or, for abuse, kubectl -n tea-aaa-sandbox delete batchsandbox <name>. Runbook: docs/ADR104-sandbox-render-parity.md D11"
+              description: "One workspace's /v1/sandboxes sandboxes sent far more to public destinations in the last hour than any plan's outbound allowance makes ordinary (the meter counts what they send, not what they download, and the sandbox-ports edge what their public URLs serve; bex:sandbox_workspace_port_bytes:increase1h is the URL share). Find them with kubectl -n tea-aaa-sandbox get batchsandboxes,pods -o wide; stop one through the owner's /v1/sandboxes API or, for abuse, kubectl -n tea-aaa-sandbox delete batchsandbox <name>; take abusive URLs offline with a hold (docs/runbooks/sandbox-port-abuse.md). Runbook: docs/ADR104-sandbox-render-parity.md D11"
 
   # The workspace total is the signal, not any one node: a workspace whose
   # sandboxes spread across two nodes, each below the threshold, is above it.
@@ -142,6 +146,69 @@ tests:
         alertname: SandboxWorkspaceEgressHigh
         exp_alerts: []
 
+  # Public sandbox URLs (w22/m938). Bytes a workspace's sandboxes serve through
+  # their URLs fire the alert alone, with no meter series at all.
+  - name: bytes served through public URLs alone fire the alert
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_ports_bytes_total{namespace="tea-aaa-sandbox", direction="out", pod="bex-sandbox-ports-a", job="bex-sandbox-ports"}'
+        values: "0+1073741824x180"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: SandboxWorkspaceEgressHigh
+        exp_alerts:
+          - *aaa_fires
+
+  # The two sources add up: 30 GiB an hour sent and 30 GiB an hour served,
+  # each below the threshold, are 60 GiB for the workspace; and two edge pods
+  # sum as two meter nodes do.
+  - name: sent and served bytes sum per workspace
+    interval: 1m
+    input_series:
+      - series: 'bex_app_direct_egress_bytes_total{namespace="tea-aaa-sandbox", app_id="sandboxes", node="sandbox-a", source_instance="boot-a"}'
+        values: "0+536870912x180"
+      - series: 'bex_sandbox_ports_bytes_total{namespace="tea-aaa-sandbox", direction="out", pod="bex-sandbox-ports-a", job="bex-sandbox-ports"}'
+        values: "0+268435456x180"
+      - series: 'bex_sandbox_ports_bytes_total{namespace="tea-aaa-sandbox", direction="out", pod="bex-sandbox-ports-b", job="bex-sandbox-ports"}'
+        values: "0+268435456x180"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: SandboxWorkspaceEgressHigh
+        exp_alerts:
+          - *aaa_fires
+
+  # What visitors send in is not egress: an upload flood stays quiet.
+  - name: bytes visitors send in do not raise the alert
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_ports_bytes_total{namespace="tea-aaa-sandbox", direction="in", pod="bex-sandbox-ports-a", job="bex-sandbox-ports"}'
+        values: "0+1073741824x180"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: SandboxWorkspaceEgressHigh
+        exp_alerts: []
+
+  # An edge container restart starts its counter again at 0, which increase()
+  # reads as a reset and keeps counting from: no reset guard drops it, so a
+  # restart cannot hide a workspace's traffic (the meter's guard is for its
+  # restored checkpoints, which the edge does not have). Only the minute
+  # before the restart is lost.
+  - name: an edge restart keeps counting served bytes
+    interval: 1m
+    input_series:
+      - series: 'bex_sandbox_ports_bytes_total{namespace="tea-aaa-sandbox", direction="out", pod="bex-sandbox-ports-a", job="bex-sandbox-ports"}'
+        values: "0+1073741824x60 0+1073741824x120"
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: SandboxWorkspaceEgressHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: tea-aaa-sandbox
+            exp_annotations:
+              summary: "Sandboxes in tea-aaa-sandbox sent 58.98GiB to the public internet in the last hour"
+              description: "One workspace's /v1/sandboxes sandboxes sent far more to public destinations in the last hour than any plan's outbound allowance makes ordinary (the meter counts what they send, not what they download, and the sandbox-ports edge what their public URLs serve; bex:sandbox_workspace_port_bytes:increase1h is the URL share). Find them with kubectl -n tea-aaa-sandbox get batchsandboxes,pods -o wide; stop one through the owner's /v1/sandboxes API or, for abuse, kubectl -n tea-aaa-sandbox delete batchsandbox <name>; take abusive URLs offline with a hold (docs/runbooks/sandbox-port-abuse.md). Runbook: docs/ADR104-sandbox-render-parity.md D11"
+
   # The recorded series the alert, the panel and these cases share: the guarded
   # hourly sum per workspace, and the one threshold constant.
   - name: the recorded series are the guarded sum and the threshold
@@ -158,6 +225,11 @@ tests:
         values: "100+10x70 50+10x110"
       - series: 'bex_app_direct_egress_bytes_total{namespace="tea-aaa", app_id="srv-abc", node="tenant-a", source_instance="boot-t"}'
         values: "0+1073741824x180"
+      # Served through tea-bbb's URLs: 1 MiB a minute, added to its sum.
+      - series: 'bex_sandbox_ports_bytes_total{namespace="tea-bbb-sandbox", direction="out", pod="bex-sandbox-ports-a", job="bex-sandbox-ports"}'
+        values: "0+1048576x180"
+      - series: 'bex_sandbox_ports_bytes_total{namespace="tea-bbb-sandbox", direction="in", pod="bex-sandbox-ports-a", job="bex-sandbox-ports"}'
+        values: "0+1073741824x180"
     promql_expr_test:
       - expr: bex:sandbox_workspace_egress_bytes:increase1h
         eval_time: 90m
@@ -165,7 +237,12 @@ tests:
           - labels: 'bex:sandbox_workspace_egress_bytes:increase1h{namespace="tea-aaa-sandbox"}'
             value: 128849018880
           - labels: 'bex:sandbox_workspace_egress_bytes:increase1h{namespace="tea-bbb-sandbox"}'
-            value: 644245080
+            value: 707159640
+      - expr: bex:sandbox_workspace_port_bytes:increase1h
+        eval_time: 90m
+        exp_samples:
+          - labels: 'bex:sandbox_workspace_port_bytes:increase1h{namespace="tea-bbb-sandbox"}'
+            value: 62914560
       - expr: bex:sandbox_workspace_egress_bytes:threshold
         eval_time: 90m
         exp_samples:

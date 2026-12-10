@@ -46,9 +46,10 @@ import (
 
 // ExposedPortStore reads the exposed set the edge serves.
 type ExposedPortStore interface {
-	// ExposedSandboxPortWorkspace is the workspace of the sandbox whose port
-	// is exposed; store.ErrNotFound when the port is not.
-	ExposedSandboxPortWorkspace(ctx context.Context, sandboxID string, port int) (string, error)
+	// ExposedSandboxPort is the workspace of the sandbox whose port is
+	// exposed and whether an operator holds its public URLs (w22/m938);
+	// store.ErrNotFound when the port is not exposed.
+	ExposedSandboxPort(ctx context.Context, sandboxID string, port int) (store.ExposedSandboxPort, error)
 }
 
 // errPortNotExposed is a host that serves nothing: a port the sandbox has not
@@ -61,7 +62,8 @@ const portReadTimeout = 5 * time.Second
 
 // resolvePort is where a request for the sandbox's port goes. It refuses
 // execd's port whatever the exposed set says, and an agent session's sandbox,
-// which has no public ports.
+// which has no public ports. A held port answers Held before any other read:
+// the hold takes the URL offline whatever the sandbox's state (w22/m938).
 func (s *Service) resolvePort(ctx context.Context, sandboxID string, port int) (sandboxhost.Target, error) {
 	if _, ok := sandboxhost.Label(sandboxID, port); !ok || port == sandboxhost.ExecdPort {
 		return sandboxhost.Target{}, errPortNotExposed
@@ -71,12 +73,16 @@ func (s *Service) resolvePort(ctx context.Context, sandboxID string, port int) (
 	}
 	ctx, cancel := context.WithTimeout(ctx, portReadTimeout)
 	defer cancel()
-	ws, err := s.ExposedPorts.ExposedSandboxPortWorkspace(ctx, sandboxID, port)
+	exposed, err := s.ExposedPorts.ExposedSandboxPort(ctx, sandboxID, port)
 	if errors.Is(err, store.ErrNotFound) {
 		return sandboxhost.Target{}, errPortNotExposed
 	}
 	if err != nil {
 		return sandboxhost.Target{}, err
+	}
+	ws := exposed.Workspace
+	if exposed.Held {
+		return sandboxhost.Target{Workspace: ws, Namespace: store.SandboxNamespace(ws), Held: true}, nil
 	}
 	key, found, err := s.Keys.SandboxKeyLookup(ctx, ws)
 	if err != nil {
@@ -96,7 +102,7 @@ func (s *Service) resolvePort(ctx context.Context, sandboxID string, port int) (
 		return sandboxhost.Target{}, errPortNotExposed
 	}
 	status := mapOpenSandboxStatus(raw.Status.State)
-	target := sandboxhost.Target{Workspace: ws, Status: string(status)}
+	target := sandboxhost.Target{Workspace: ws, Namespace: store.SandboxNamespace(ws), Status: string(status)}
 	if status != StatusRunning {
 		return target, nil
 	}

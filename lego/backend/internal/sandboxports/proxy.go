@@ -27,10 +27,17 @@ limitations under the License.
 // activity and never resumes a sandbox: a request to a URL leaves the idle
 // timeout where it was, as on Render.
 //
-// Every open request and WebSocket is held against its sandbox port. Run
-// re-asks bex-api about each held port every watch interval and ends the ones
+// Every open request and WebSocket is tracked against its sandbox port. Run
+// re-asks bex-api about each tracked port every watch interval and ends the ones
 // whose port was hidden or whose sandbox stopped running, so a hide closes the
 // port's open connections, as Render's ports.hide does.
+//
+// The bounds ADR104 D11 asks of a public sandbox URL (w22/m938): the edge
+// counts each workspace's bytes both ways (the egress meter cannot see a
+// response that leaves a sandbox for a pod), refuses requests past a
+// per-replica ceiling on open ones with 503 and Retry-After, with no
+// per-workspace share, and answers an operator's hold on a sandbox's or a
+// workspace's URLs with 503, ending what is open on them.
 package sandboxports
 
 import (
@@ -43,6 +50,7 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -54,7 +62,7 @@ const (
 	// port. A port hidden or a sandbox suspended in that window still serves
 	// a new request for at most this long; open ones are ended by Run.
 	defaultCacheTTL = 2 * time.Second
-	// defaultWatchInterval is how often Run re-asks about each held port.
+	// defaultWatchInterval is how often Run re-asks about each tracked port.
 	// With a resolve's few milliseconds, a hide ends the port's open
 	// connections within about this, inside the 5 s ADR104 allows.
 	defaultWatchInterval = 2 * time.Second
@@ -67,6 +75,16 @@ const (
 	// every sandbox.
 	idleConnsPerPod = 16
 	maxIdleConns    = 1024
+	// DefaultMaxOpen is a replica's ceiling on the requests it holds at once,
+	// WebSockets included (ADR104 D11): past it a request is answered 503 with
+	// Retry-After, so a flood of slow or idle connections costs refusals, not
+	// the replica's memory and every connection it holds. It is
+	// platform-wide, never per workspace: Render documents no cap on a
+	// sandbox URL. The sizing is in ADR104 D11.
+	DefaultMaxOpen = 4096
+	// overCapacityRetryAfter is the Retry-After of an over-capacity 503, in
+	// seconds.
+	overCapacityRetryAfter = 5
 )
 
 // The sentences the edge answers with itself. Render documents the 503 and
@@ -76,6 +94,11 @@ const (
 	notRunningBody  = "This sandbox is not running.\n"
 	unavailableBody = "This sandbox port cannot be reached right now. Try again shortly.\n"
 	noListenerBody  = "Nothing in the sandbox answered on this port. Bind the process to 0.0.0.0 on the exposed port.\n"
+	// heldBody answers a URL an operator took offline (w22/m938,
+	// docs/runbooks/sandbox-port-abuse.md); 503 like Render's answer for a
+	// service it suspends.
+	heldBody         = "This sandbox's public URLs have been taken offline by the platform.\n"
+	overCapacityBody = "Sandbox URLs are busy right now. Try again shortly.\n"
 )
 
 type portKey struct {
@@ -94,10 +117,31 @@ type answer struct {
 
 func (a answer) serves() bool { return !a.notExposed && a.target.Serves() }
 
-// held is one open request or WebSocket on a sandbox port.
-type held struct {
+// openRequest is one open request or WebSocket on a sandbox port.
+type openRequest struct {
 	podIP  string
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
+}
+
+// endedError is the cause the edge cancels an open request with: the answer
+// that no longer serves it. A request the sandbox has not answered yet is
+// told what a new one would get (the hold's or the suspend's 503, the hide's
+// 404), not an empty 200.
+type endedError struct{ a answer }
+
+func (endedError) Error() string { return "sandbox-ports: the edge ended the request" }
+
+// What the edge does with an answer that does not forward.
+func (a answer) refusal() (code int, body string, result requestResult, refused bool) {
+	switch {
+	case a.notExposed:
+		return http.StatusNotFound, notExposedBody, resultNotExposed, true
+	case a.target.Held:
+		return http.StatusServiceUnavailable, heldBody, resultHeld, true
+	case !a.target.Serves():
+		return http.StatusServiceUnavailable, notRunningBody, resultNotRunning, true
+	}
+	return 0, "", "", false
 }
 
 // Proxy is the edge's public handler.
@@ -111,14 +155,18 @@ type Proxy struct {
 	// CacheTTL and WatchInterval default to 2 s each.
 	CacheTTL      time.Duration
 	WatchInterval time.Duration
-	Now           func() time.Time
+	// MaxOpen is the replica's ceiling on requests in flight; 0 is
+	// DefaultMaxOpen.
+	MaxOpen int
+	Now     func() time.Time
 
 	once      sync.Once
 	transport http.RoundTripper
 	cache     *core.TTLCache[answer]
+	inFlight  atomic.Int64
 
 	mu   sync.Mutex
-	open map[portKey]map[*held]struct{}
+	open map[portKey]map[*openRequest]struct{}
 }
 
 func (p *Proxy) init() {
@@ -134,8 +182,27 @@ func (p *Proxy) init() {
 		}
 		p.cache = core.NewTTLCache[answer]()
 		p.cache.Now = p.Now
-		p.open = map[portKey]map[*held]struct{}{}
+		p.open = map[portKey]map[*openRequest]struct{}{}
+		p.Metrics.setLimit(p.maxOpen())
 	})
+}
+
+func (p *Proxy) maxOpen() int {
+	if p.MaxOpen > 0 {
+		return p.MaxOpen
+	}
+	return DefaultMaxOpen
+}
+
+// admit takes one of the replica's slots, or reports the ceiling reached.
+// Every request takes one from its first byte to its last, a refusal too, so
+// a flood of requests waiting on a resolve is bounded like open ones.
+func (p *Proxy) admit() bool {
+	if p.inFlight.Add(1) > int64(p.maxOpen()) {
+		p.inFlight.Add(-1)
+		return false
+	}
+	return true
 }
 
 func (p *Proxy) cacheTTL() time.Duration {
@@ -155,6 +222,12 @@ func (p *Proxy) watchInterval() time.Duration {
 // ServeHTTP answers one request for a sandbox port's host.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.init()
+	if !p.admit() {
+		w.Header().Set("Retry-After", strconv.Itoa(overCapacityRetryAfter))
+		p.refuse(w, http.StatusServiceUnavailable, overCapacityBody, resultOverCapacity)
+		return
+	}
+	defer p.inFlight.Add(-1)
 	sandboxID, port, ok := sandboxhost.ParseHost(r.Host)
 	if !ok || port == sandboxhost.ExecdPort {
 		p.refuse(w, http.StatusNotFound, notExposedBody, resultNotExposed)
@@ -162,26 +235,27 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	key := portKey{sandboxID, port}
 	a, err := p.lookup(r.Context(), key)
-	switch {
-	case err != nil:
+	if err != nil {
 		if r.Context().Err() == nil {
 			log.Printf("sandbox-ports: resolve %s: %v", key, err)
 		}
 		p.refuse(w, http.StatusServiceUnavailable, unavailableBody, resultUnavailable)
 		return
-	case a.notExposed:
-		p.refuse(w, http.StatusNotFound, notExposedBody, resultNotExposed)
-		return
-	case !a.target.Serves():
-		p.refuse(w, http.StatusServiceUnavailable, notRunningBody, resultNotRunning)
+	}
+	if code, body, result, refused := a.refusal(); refused {
+		p.refuse(w, code, body, result)
 		return
 	}
 
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	release := p.hold(key, a.target.PodIP, cancel)
+	ctx, cancel := context.WithCancelCause(r.Context())
+	defer cancel(nil)
+	meter := p.Metrics.workspace(a.target.Namespace)
+	release := p.track(key, a.target.PodIP, cancel, meter)
 	defer release()
-	p.reverseProxy(a.target.PodIP, port).ServeHTTP(w, r.WithContext(ctx))
+	if r.Body != nil && r.Body != http.NoBody {
+		r.Body = meteredBody{ReadCloser: r.Body, m: meter}
+	}
+	p.reverseProxy(a.target.PodIP, port).ServeHTTP(&meteredWriter{ResponseWriter: w, m: meter}, r.WithContext(ctx))
 }
 
 func (p *Proxy) refuse(w http.ResponseWriter, code int, body string, result requestResult) {
@@ -218,9 +292,18 @@ func (p *Proxy) reverseProxy(podIP string, port int) *httputil.ReverseProxy {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			var ended endedError
+			if errors.As(context.Cause(r.Context()), &ended) {
+				code, body, result, refused := ended.a.refusal()
+				if !refused {
+					// Still served, from the Pod the sandbox moved to.
+					code, body, result = http.StatusServiceUnavailable, unavailableBody, resultUnavailable
+				}
+				p.refuse(w, code, body, result)
+				return
+			}
 			if r.Context().Err() != nil {
-				// The edge ended the request (a hide or a suspend) or the
-				// visitor left: there is no one to answer.
+				// The visitor left: there is no one to answer.
 				return
 			}
 			p.refuse(w, http.StatusBadGateway, noListenerBody, resultNoListener)
@@ -240,16 +323,16 @@ func (p *Proxy) lookup(ctx context.Context, key portKey) (answer, error) {
 	})
 }
 
-// hold registers an open request on a port until release.
-func (p *Proxy) hold(key portKey, podIP string, cancel context.CancelFunc) (release func()) {
-	h := &held{podIP: podIP, cancel: cancel}
+// track registers an open request on a port until release.
+func (p *Proxy) track(key portKey, podIP string, cancel context.CancelCauseFunc, meter *workspaceMeter) (release func()) {
+	h := &openRequest{podIP: podIP, cancel: cancel}
 	p.mu.Lock()
 	if p.open[key] == nil {
-		p.open[key] = map[*held]struct{}{}
+		p.open[key] = map[*openRequest]struct{}{}
 	}
 	p.open[key][h] = struct{}{}
 	p.mu.Unlock()
-	p.Metrics.opened()
+	meter.opened()
 	return func() {
 		p.mu.Lock()
 		if set := p.open[key]; set != nil {
@@ -259,11 +342,11 @@ func (p *Proxy) hold(key portKey, podIP string, cancel context.CancelFunc) (rele
 			}
 		}
 		p.mu.Unlock()
-		p.Metrics.closed()
+		meter.closed()
 	}
 }
 
-// Run re-asks about every held port each watch interval until ctx ends.
+// Run re-asks about every tracked port each watch interval until ctx ends.
 func (p *Proxy) Run(ctx context.Context) {
 	p.init()
 	ticker := time.NewTicker(p.watchInterval())
@@ -278,7 +361,7 @@ func (p *Proxy) Run(ctx context.Context) {
 	}
 }
 
-// recheck re-asks bex-api about every held port, past the cache, and ends what
+// recheck re-asks bex-api about every tracked port, past the cache, and ends what
 // no longer serves: every open request of a port that was hidden or whose
 // sandbox stopped running, and those still on a pod the sandbox left. A
 // resolve that fails ends nothing: a bex-api restart must not cut every
@@ -315,7 +398,7 @@ func (p *Proxy) recheck(ctx context.Context) {
 func (p *Proxy) endStale(key portKey, a answer) {
 	serves := a.serves()
 	p.mu.Lock()
-	var ended []*held
+	var ended []*openRequest
 	for h := range p.open[key] {
 		if !serves || h.podIP != a.target.PodIP {
 			ended = append(ended, h)
@@ -323,7 +406,7 @@ func (p *Proxy) endStale(key portKey, a answer) {
 	}
 	p.mu.Unlock()
 	for _, h := range ended {
-		h.cancel()
+		h.cancel(endedError{a})
 	}
 	p.Metrics.ended(len(ended))
 }

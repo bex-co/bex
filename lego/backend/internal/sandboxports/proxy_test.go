@@ -77,8 +77,12 @@ func (f *fakeResolver) setFail(err error) {
 	f.fail = err
 }
 
+// testNamespace is the workspace's sandbox namespace, the bytes' and open
+// requests' label.
+const testNamespace = "tea-a-sandbox"
+
 func running() *sandboxhost.Target {
-	return &sandboxhost.Target{Workspace: "tea-a", Status: "running", PodIP: "127.0.0.1"}
+	return &sandboxhost.Target{Workspace: "tea-a", Namespace: testNamespace, Status: "running", PodIP: "127.0.0.1"}
 }
 
 func suspended() *sandboxhost.Target {
@@ -343,12 +347,12 @@ func TestProxyReleasesClosedSocketsAndCountsOnce(t *testing.T) {
 
 	c := dialWS(t, srv, host(port))
 	echo(t, c, "up")
-	if open := testutil.ToFloat64(m.open); open != 1 {
+	if open := testutil.ToFloat64(m.open.WithLabelValues(testNamespace)); open != 1 {
 		t.Fatalf("open = %v with one socket up", open)
 	}
 	_ = c.Close()
 	deadline := time.Now().Add(5 * time.Second)
-	for testutil.ToFloat64(m.open) != 0 {
+	for testutil.ToFloat64(m.open.WithLabelValues(testNamespace)) != 0 {
 		if time.Now().After(deadline) {
 			t.Fatal("a WebSocket the visitor closed is still held")
 		}

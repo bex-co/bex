@@ -6,7 +6,9 @@
 # listener where each host goes and forwards to the sandbox Pod; it answers
 # 404 for a port that is not exposed and 503 while the sandbox is not running.
 # The kill switch is this Deployment's replica count: at zero every sandbox
-# port host stops answering and nothing else changes.
+# port host stops answering and nothing else changes. One sandbox's or one
+# workspace's URLs are taken offline with a hold instead
+# (docs/runbooks/sandbox-port-abuse.md).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -61,13 +63,22 @@ spec:
         - name: sandbox-ports
           image: controller:latest # overridden by kustomize; same image as the manager, different entrypoint
           command: ["/sandbox-ports"]
+          # Sized for the ceiling, BEX_SANDBOX_PORTS_MAX_OPEN below (ADR104
+          # D11, w22/m938): on dev-10 on 2026-12-10 one replica holding 4096
+          # WebSockets that had each moved 64 KiB used 462Mi (476 MB RSS,
+          # 16,400 goroutines: about 110 KiB a connection, mostly the two
+          # 32 KiB copy buffers of each tunnel), and 4096 held HTTP requests
+          # about 225Mi. The 256Mi first shipped OOM-killed a replica under
+          # that load, which ends every visitor on it, so the limit covers a
+          # full ceiling. gitops-validate keeps the limit at 160 KiB a slot or
+          # more. Idle, a replica uses about 25 MB.
           resources:
             requests:
               cpu: 10m
-              memory: 64Mi
+              memory: 128Mi
             limits:
               cpu: 500m
-              memory: 256Mi
+              memory: 768Mi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -82,8 +93,12 @@ spec:
           # which hosts arrive, and bex-api decides where they go. The resolve
           # URL defaults to bex-api's :8095 Service port in the binary.
           env:
+            # Open requests and WebSockets per replica; past it a request gets
+            # 503 with Retry-After, whichever workspace it is for.
+            - name: BEX_SANDBOX_PORTS_MAX_OPEN
+              value: "4096"
             - name: GOMEMLIMIT
-              value: 200MiB
+              value: 640MiB
           # Not a probe on :8080: every host there is a sandbox's. /readyz
           # turns 503 on SIGTERM, before the public listener closes, so
           # Traefik stops routing here first; /healthz stays 200 meanwhile.

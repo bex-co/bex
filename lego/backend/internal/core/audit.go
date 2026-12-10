@@ -768,6 +768,10 @@ func BlueprintTarget(id string) string { return "blueprint:" + id }
 // svs- id (w3/m507).
 func SavedSearchTarget(id string) string { return "savedSearch:" + id }
 
+// SandboxTarget: see ProjectTarget; a sandbox by its sbx- id, for the
+// operators' hold on its public URLs (w22/m938).
+func SandboxTarget(id string) string { return "sandbox:" + id }
+
 // MemberTarget is the audit target of a verb acting on one workspace MEMBER
 // (role change, removal). The subject is the member's identity id — an opaque
 // identifier, never a value; the events feed never reads this kind (members
@@ -1530,6 +1534,23 @@ func (b *Base) RecordDatabaseSystemEffect(ctx context.Context, d *appv1alpha1.Da
 	}
 	ev.Caller, ev.CallerMethod = caller, "internal"
 	b.recordAudit(ctx, ev)
+}
+
+// The operators' hold on a workspace's public sandbox URLs (w22/m938,
+// docs/runbooks/sandbox-port-abuse.md). Render has no such event, so the
+// workspace's audit log shows the verb as it is.
+const (
+	AuditVerbHoldSandboxPorts    = "sandbox.HoldPublicURLs"
+	AuditVerbReleaseSandboxPorts = "sandbox.ReleasePublicURLs"
+)
+
+// RecordWorkspaceSystemEffect records a change bex's operators made in a
+// workspace through a control-plane verb, with no caller identity: caller
+// names who acted, as RecordDatabaseSystemEffect's rows do. target is "" for
+// the whole workspace.
+func (b *Base) RecordWorkspaceSystemEffect(ctx context.Context, workspaceID, verb, target, caller string) {
+	b.recordAudit(ctx, AuditEvent{Caller: caller, CallerMethod: "internal", Verb: verb,
+		Resource: WorkspaceObject(workspaceID), Target: target, Outcome: AuditAllowed, At: b.Now()})
 }
 
 // RecordDatabasePlanChanged records a successful managed-Postgres SetPlan with

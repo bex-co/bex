@@ -39,14 +39,18 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// exposedSet is the store's exposed set: "<sandbox>:<port>" -> workspace.
-type exposedSet map[string]string
+// exposedSet is the store's exposed set: "<sandbox>:<port>" -> workspace,
+// and the sandboxes and workspaces an operator holds.
+type exposedSet struct {
+	ports map[string]string
+	held  map[string]bool // sandbox id or workspace id
+}
 
-func (e exposedSet) ExposedSandboxPortWorkspace(_ context.Context, sandboxID string, port int) (string, error) {
-	if ws, ok := e[sandboxID+":"+strconv.Itoa(port)]; ok {
-		return ws, nil
+func (e exposedSet) ExposedSandboxPort(_ context.Context, sandboxID string, port int) (store.ExposedSandboxPort, error) {
+	if ws, ok := e.ports[sandboxID+":"+strconv.Itoa(port)]; ok {
+		return store.ExposedSandboxPort{Workspace: ws, Held: e.held[ws] || e.held[sandboxID]}, nil
 	}
-	return "", store.ErrNotFound
+	return store.ExposedSandboxPort{}, store.ErrNotFound
 }
 
 // untouchedActivity fails a test that records activity: a public URL request
@@ -147,11 +151,11 @@ func newPortsFixture(t *testing.T, pods ...client.Object) *portsFixture {
 		Base:   &core.Base{Namespace: "default"},
 		Client: NewClient(srv.URL),
 		Keys:   &byIDKeys{keys: map[string]string{portsWS: "key-" + portsWS}},
-		ExposedPorts: exposedSet{
+		ExposedPorts: exposedSet{ports: map[string]string{
 			portsSbx + ":8080": portsWS, portsSbx + ":6080": portsWS,
 			portsSbx + ":" + strconv.Itoa(sandboxhost.ExecdPort): portsWS,
 			portsAgent + ":8080": portsWS, portsOther + ":8080": portsWS,
-		},
+		}, held: map[string]bool{}},
 		Pods:     fake.NewClientBuilder().WithScheme(scheme).WithObjects(pods...).Build(),
 		Activity: untouchedActivity{t},
 	}
@@ -179,7 +183,8 @@ func TestResolvePortServesARunningSandboxsReadyPod(t *testing.T) {
 		portPod("os-other-0", portsOther, "10.0.0.9", true, nil))
 	for _, port := range []int{8080, 6080} {
 		code, target := resolveOverHTTP(t, f.svc, portsSbx, port)
-		if code != http.StatusOK || !target.Serves() || target.PodIP != "10.0.0.7" || target.Workspace != portsWS {
+		if code != http.StatusOK || !target.Serves() || target.PodIP != "10.0.0.7" || target.Workspace != portsWS ||
+			target.Namespace != store.SandboxNamespace(portsWS) {
 			t.Fatalf("port %d = %d %+v, want the ready pod of %s", port, code, target, portsWS)
 		}
 	}
@@ -272,6 +277,28 @@ func TestResolvePortReadFailureIsUnavailable(t *testing.T) {
 
 type failingPorts struct{}
 
-func (failingPorts) ExposedSandboxPortWorkspace(context.Context, string, int) (string, error) {
-	return "", errors.New("connection refused")
+func (failingPorts) ExposedSandboxPort(context.Context, string, int) (store.ExposedSandboxPort, error) {
+	return store.ExposedSandboxPort{}, errors.New("connection refused")
+}
+
+// A held sandbox's or workspace's port answers held with no address, before
+// any OpenSandbox or pod read, whatever the sandbox's state: the hold takes
+// the URL offline even while the sandbox runs (w22/m938). Execd's port and a
+// port that is not exposed stay 404 under a hold.
+func TestResolvePortAnswersAHold(t *testing.T) {
+	for _, holder := range []string{portsSbx, portsWS} {
+		f := newPortsFixture(t, portPod("os-sbx-0", portsSbx, "10.0.0.7", true, nil))
+		f.svc.ExposedPorts.(exposedSet).held[holder] = true
+		f.svc.Client = NewClient("http://127.0.0.1:1") // a read would fail the resolve
+		code, target := resolveOverHTTP(t, f.svc, portsSbx, 8080)
+		if code != http.StatusOK || !target.Held || target.Serves() || target.PodIP != "" ||
+			target.Workspace != portsWS || target.Namespace != store.SandboxNamespace(portsWS) {
+			t.Fatalf("held by %s: %d %+v, want held with no address", holder, code, target)
+		}
+		for _, port := range []int{sandboxhost.ExecdPort, 3000} {
+			if code, _ := resolveOverHTTP(t, f.svc, portsSbx, port); code != http.StatusNotFound {
+				t.Fatalf("held by %s: port %d answered %d, want 404", holder, port, code)
+			}
+		}
+	}
 }

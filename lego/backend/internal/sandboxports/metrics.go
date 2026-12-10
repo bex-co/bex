@@ -17,6 +17,10 @@ limitations under the License.
 package sandboxports
 
 import (
+	"bufio"
+	"errors"
+	"io"
+	"net"
 	"net/http"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -35,16 +39,33 @@ const (
 	resultNotRunning  requestResult = "not_running"
 	resultUnavailable requestResult = "unavailable"
 	resultNoListener  requestResult = "no_listener"
+	// resultHeld is an operator's hold on the sandbox's or its workspace's
+	// public URLs (w22/m938); resultOverCapacity the replica's ceiling on
+	// open requests (w22/m938).
+	resultHeld         requestResult = "held"
+	resultOverCapacity requestResult = "over_capacity"
 )
 
-var allResults = []requestResult{resultForwarded, resultNotExposed, resultNotRunning, resultUnavailable, resultNoListener}
+var allResults = []requestResult{resultForwarded, resultNotExposed, resultNotRunning, resultUnavailable, resultNoListener, resultHeld, resultOverCapacity}
+
+// The direction label of bex_sandbox_ports_bytes_total: out is what the
+// sandbox served to the visitor, in what the visitor sent it.
+const (
+	directionOut = "out"
+	directionIn  = "in"
+)
 
 // Metrics is the edge's own telemetry, on its internal listener. No sandbox,
-// workspace, host or port is ever a label. A nil *Metrics records nothing.
+// host or port is ever a label; the bytes and open requests carry the
+// workspace's sandbox namespace (w22/m938), the egress meter's label for the
+// same workspace, so one series per workspace that served a URL. A nil
+// *Metrics records nothing.
 type Metrics struct {
 	registry *prometheus.Registry
 	requests *prometheus.CounterVec
-	open     prometheus.Gauge
+	open     *prometheus.GaugeVec
+	limit    prometheus.Gauge
+	bytes    *prometheus.CounterVec
 	endings  prometheus.Counter
 }
 
@@ -54,18 +75,26 @@ func NewMetrics() *Metrics {
 		registry: prometheus.NewRegistry(),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "sandbox_ports", Name: "requests_total",
-			Help: "Requests the sandbox-ports edge answered, by result: forwarded to a sandbox, or refused (not_exposed 404, not_running 503, unavailable 503, no_listener 502).",
+			Help: "Requests the sandbox-ports edge answered, by result: forwarded to a sandbox, or refused (not_exposed 404, not_running 503, unavailable 503, no_listener 502, held 503 for an operator's hold, over_capacity 503 past the replica's ceiling on open requests).",
 		}, []string{"result"}),
-		open: prometheus.NewGauge(prometheus.GaugeOpts{
+		open: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: "bex", Subsystem: "sandbox_ports", Name: "open_requests",
-			Help: "Requests and WebSockets the sandbox-ports edge is forwarding now.",
+			Help: "Requests and WebSockets the sandbox-ports edge is forwarding now, by the workspace's sandbox namespace.",
+		}, []string{"namespace"}),
+		limit: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "bex", Subsystem: "sandbox_ports", Name: "open_requests_limit",
+			Help: "The replica's ceiling on open requests (BEX_SANDBOX_PORTS_MAX_OPEN); past it the edge answers 503 with Retry-After.",
 		}),
+		bytes: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "bex", Subsystem: "sandbox_ports", Name: "bytes_total",
+			Help: "Bytes carried through public sandbox URLs, by the workspace's sandbox namespace and direction: out is what the sandbox served (response bodies and WebSocket frames), in what visitors sent it. The egress meter cannot see these (the edge is a pod), so out feeds SandboxWorkspaceEgressHigh.",
+		}, []string{"namespace", "direction"}),
 		endings: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: "bex", Subsystem: "sandbox_ports", Name: "ended_requests_total",
-			Help: "Open requests and WebSockets the edge ended because their port was hidden or their sandbox stopped running.",
+			Help: "Open requests and WebSockets the edge ended because their port was hidden, their sandbox stopped running or an operator held its URLs.",
 		}),
 	}
-	m.registry.MustRegister(m.requests, m.open, m.endings, prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
+	m.registry.MustRegister(m.requests, m.open, m.limit, m.bytes, m.endings, prometheus.NewGoCollector(), prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}))
 	// Every label value exists from the start, so a rate over a quiet series
 	// is 0, not absent.
 	for _, r := range allResults {
@@ -82,16 +111,123 @@ func (m *Metrics) answered(r requestResult) {
 
 func (m *Metrics) forwarded() { m.answered(resultForwarded) }
 
-func (m *Metrics) opened() {
+func (m *Metrics) setLimit(n int) {
 	if m != nil {
-		m.open.Inc()
+		m.limit.Set(float64(n))
 	}
 }
 
-func (m *Metrics) closed() {
-	if m != nil {
-		m.open.Dec()
+// workspace is one workspace's series, looked up once per forwarded request.
+func (m *Metrics) workspace(namespace string) *workspaceMeter {
+	if m == nil {
+		return nil
 	}
+	return &workspaceMeter{
+		out:  m.bytes.WithLabelValues(namespace, directionOut),
+		in:   m.bytes.WithLabelValues(namespace, directionIn),
+		open: m.open.WithLabelValues(namespace),
+	}
+}
+
+// workspaceMeter counts one workspace's forwarded requests and bytes. A nil
+// *workspaceMeter counts nothing.
+type workspaceMeter struct {
+	out, in prometheus.Counter
+	open    prometheus.Gauge
+}
+
+func (w *workspaceMeter) opened() {
+	if w != nil {
+		w.open.Inc()
+	}
+}
+
+func (w *workspaceMeter) closed() {
+	if w != nil {
+		w.open.Dec()
+	}
+}
+
+func (w *workspaceMeter) served(n int) {
+	if w != nil && n > 0 {
+		w.out.Add(float64(n))
+	}
+}
+
+func (w *workspaceMeter) received(n int) {
+	if w != nil && n > 0 {
+		w.in.Add(float64(n))
+	}
+}
+
+// meteredWriter counts a response's body as served. A WebSocket's frames go
+// through the connection Hijack hands the reverse proxy, which counts both
+// ways; the 101's own header lines are not counted, as no header is.
+type meteredWriter struct {
+	http.ResponseWriter
+	m *workspaceMeter
+}
+
+func (w *meteredWriter) Write(b []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(b)
+	w.m.served(n)
+	return n, err
+}
+
+// Unwrap lets http.ResponseController reach the server's writer for Flush
+// and deadlines.
+func (w *meteredWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *meteredWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, brw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	return &meteredConn{Conn: conn, m: w.m}, brw, nil
+}
+
+// meteredConn is a hijacked visitor connection: what the sandbox writes to it
+// is served, what the visitor sends through it received.
+type meteredConn struct {
+	net.Conn
+	m *workspaceMeter
+}
+
+func (c *meteredConn) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	c.m.received(n)
+	return n, err
+}
+
+func (c *meteredConn) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	c.m.served(n)
+	return n, err
+}
+
+// errNoCloseWrite ends the reverse proxy's copy as its own errCopyDone does
+// when the connection cannot half-close.
+var errNoCloseWrite = errors.New("sandbox-ports: connection cannot half-close")
+
+// CloseWrite keeps the half-close the reverse proxy sends when the sandbox
+// ends its side of a WebSocket.
+func (c *meteredConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return errNoCloseWrite
+}
+
+// meteredBody counts a request's body as received.
+type meteredBody struct {
+	io.ReadCloser
+	m *workspaceMeter
+}
+
+func (b meteredBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.m.received(n)
+	return n, err
 }
 
 func (m *Metrics) ended(n int) {

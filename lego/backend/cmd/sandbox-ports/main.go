@@ -33,6 +33,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -70,10 +71,18 @@ func main() {
 	// the default 2 idle connections would re-dial on each pass.
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = 32
+	// The replica's ceiling on open requests (ADR104 D11, w22/m938); unset is
+	// sandboxports.DefaultMaxOpen. The Deployment sets it beside the memory
+	// limit sized for it.
+	maxOpen, err := maxOpenFromEnv(os.Getenv("BEX_SANDBOX_PORTS_MAX_OPEN"))
+	if err != nil {
+		log.Fatalf("sandbox-ports: %v", err)
+	}
 	metrics := sandboxports.NewMetrics()
 	proxy := &sandboxports.Proxy{
 		Resolver: &sandboxports.APIResolver{BaseURL: resolveURL, HTTP: &http.Client{Timeout: resolveTimeout, Transport: transport}},
 		Metrics:  metrics,
+		MaxOpen:  maxOpen,
 	}
 	// The watch outlives the signal: a request still open while the edge
 	// drains is ended by a hide as on any other replica.
@@ -86,7 +95,7 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
 	internalDone := make(chan error, 1)
 	go func() { internalDone <- internal.ListenAndServe() }()
-	log.Printf("sandbox-ports: public %s, internal %s, resolving at %s", publicAddr, internalAddr, resolveURL)
+	log.Printf("sandbox-ports: public %s, internal %s, resolving at %s, at most %d open requests", publicAddr, internalAddr, resolveURL, maxOpen)
 
 	// No read or write timeout on the public listener: a WebSocket or a
 	// stream lives as long as its two ends do. Only a slow header is cut.
@@ -104,4 +113,18 @@ func main() {
 	if err := <-internalDone; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Printf("sandbox-ports: internal listener: %v", err)
 	}
+}
+
+// maxOpenFromEnv reads BEX_SANDBOX_PORTS_MAX_OPEN: "" is
+// sandboxports.DefaultMaxOpen, else a positive integer.
+func maxOpenFromEnv(v string) (int, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return sandboxports.DefaultMaxOpen, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 0, errors.New("BEX_SANDBOX_PORTS_MAX_OPEN must be a positive integer, got " + strconv.Quote(v))
+	}
+	return n, nil
 }

@@ -4039,10 +4039,25 @@ for render in "$tmp/bex-operator-prod.yaml" "$tmp/bex-operator-default.yaml"; do
      "automount": .spec.template.spec.automountServiceAccountToken,
      "serviceAccount": .spec.template.spec.serviceAccountName,
      "identity": .spec.template.metadata.labels["app.kubernetes.io/name"]}')"
-  want_sp='{"automount":false,"command":["/sandbox-ports"],"envFrom":null,"envNames":["GOMEMLIMIT"],"identity":"bex-sandbox-ports","readiness":{"path":"/readyz","port":"metrics"},"serviceAccount":"bex-sandbox-ports"}'
+  want_sp='{"automount":false,"command":["/sandbox-ports"],"envFrom":null,"envNames":["BEX_SANDBOX_PORTS_MAX_OPEN","GOMEMLIMIT"],"identity":"bex-sandbox-ports","readiness":{"path":"/readyz","port":"metrics"},"serviceAccount":"bex-sandbox-ports"}'
   [ "$sp_shape" = "$want_sp" ] || {
     echo "FAIL: bex-sandbox-ports Deployment in $render_name is '$sp_shape', want exactly one $want_sp" >&2
     echo "      the identity (namespace + ServiceAccount + app.kubernetes.io/name) is what deploy/gitops/base/tenant-node-egress.yaml sandbox-ports-* admit" >&2
+    fail=1
+  }
+  # A full ceiling must fit the memory limit (ADR104 D11, w22/m938): a held
+  # WebSocket measured about 110 KiB on dev-10, and an OOM-killed replica ends
+  # every visitor on it, so each slot gets 160 KiB of the limit.
+  sp_sizing="$(yq -N -o=json -I=0 'select(.kind == "Deployment" and .metadata.name == "bex-sandbox-ports")' "$render" | jq -r '
+    .spec.template.spec.containers[0] as $c |
+    ([$c.env[]? | select(.name == "BEX_SANDBOX_PORTS_MAX_OPEN") | .value | tonumber] | first) as $open |
+    ($c.resources.limits.memory // "") as $mem |
+    if ($mem | test("^[0-9]+Mi$")) and $open != null then
+      (($mem | rtrimstr("Mi") | tonumber) * 1024) as $kib |
+      if $kib >= $open * 160 then "ok" else "\($open) slots need \($open * 160 / 1024 | ceil)Mi, the limit is \($mem)" end
+    else "BEX_SANDBOX_PORTS_MAX_OPEN=\($open) and limits.memory=\($mem) must both be set, the limit in Mi" end')"
+  [ "$sp_sizing" = "ok" ] || {
+    echo "FAIL: bex-sandbox-ports in $render_name: $sp_sizing (160 KiB a slot; ADR104 D11)" >&2
     fail=1
   }
   sp_bindings="$(yq -N 'select(.kind == "RoleBinding" or .kind == "ClusterRoleBinding") | .subjects[]? | select(.kind == "ServiceAccount" and .name == "bex-sandbox-ports") | .name' "$render" | grep -c . || true)"

@@ -109,16 +109,24 @@ func ResolvePath(sandboxID string, port int) string {
 type Target struct {
 	// Workspace owns the sandbox.
 	Workspace string `json:"workspace"`
-	// Status is the sandbox's Render status.
-	Status string `json:"status"`
+	// Namespace is the workspace's sandbox namespace, the label the edge
+	// meters a workspace's bytes and open requests under: the egress meter's
+	// own label for the same workspace's sandboxes (w22/m938).
+	Namespace string `json:"namespace,omitempty"`
+	// Status is the sandbox's Render status; empty when Held.
+	Status string `json:"status,omitempty"`
 	// PodIP is set only while the sandbox is running and its pod is ready.
 	// Without it the edge answers 503, as Render answers "Requests to any URL
 	// of a suspended sandbox receive a 503 response."
 	PodIP string `json:"podIP,omitempty"`
+	// Held is an operator's hold on the sandbox's or its workspace's public
+	// URLs (w22/m938, docs/runbooks/sandbox-port-abuse.md): the edge answers
+	// 503 and ends the port's open requests, whatever the sandbox's state.
+	Held bool `json:"held,omitempty"`
 }
 
 // Serves reports whether the edge may forward to the target.
-func (t Target) Serves() bool { return t.PodIP != "" }
+func (t Target) Serves() bool { return t.PodIP != "" && !t.Held }
 
 // isSandboxID reports a well-formed sbx- id.
 func isSandboxID(s string) bool {

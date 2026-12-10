@@ -626,8 +626,11 @@ spec:
                     action: keep
               # The sandbox ports edge (w22/m937, ADR104 § Ports and public
               # URLs): requests by result (forwarded, not_exposed, not_running,
-              # unavailable, no_listener), open requests and WebSockets, and
-              # those a hide or a suspend ended. No sandbox, workspace, host or
+              # unavailable, no_listener, held, over_capacity), open requests
+              # and WebSockets, and those a hide, a suspend or a hold ended.
+              # The bytes and open-request series (w22/m938, ADR104 D11) carry
+              # the workspace's <ws>-sandbox namespace, as the egress meter's
+              # do, so the egress rule can sum the two; no sandbox, host or
               # port is a label. One target per pod, as for objectgw above.
               - job_name: bex-sandbox-ports
                 scrape_interval: 15s
