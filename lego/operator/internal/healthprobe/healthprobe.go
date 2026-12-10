@@ -38,6 +38,12 @@ import (
 	"unicode"
 )
 
+// UserAgent is the User-Agent every HTTP health check sends: Render's own,
+// which apps match exactly to keep health checks out of access logs, bot rules
+// and tracing (w8-routine/437). Render's docs do not name it; its application
+// logs show `"GET /health HTTP/1.1" 200 … "Render/1.0"` for every check.
+const UserAgent = "Render/1.0"
+
 // Healthy reports whether an HTTP status is a passing health check: 2xx or 3xx.
 func Healthy(status int) bool { return status >= 200 && status < 400 }
 
@@ -132,6 +138,7 @@ func Check(ctx context.Context, addr string, port int, path, host string, timeou
 	if host != "" {
 		req.Host = host
 	}
+	req.Header.Set("User-Agent", UserAgent)
 	client := &http.Client{
 		Transport:     &http.Transport{DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

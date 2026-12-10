@@ -36,6 +36,7 @@ import (
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
 	"github.com/bex-co/bex/lego/operator/internal/execution"
+	"github.com/bex-co/bex/lego/operator/internal/healthprobe"
 )
 
 // podReady reports the pod's PodReady condition. Readiness is what the App and
@@ -233,6 +234,10 @@ type deploymentParams struct {
 	// probes on a private service, kept while nothing else about the template
 	// changes (applyDeploymentSpec); "" for none.
 	keptHealthPath string
+	// agentlessHTTPProbe keeps a stored kubelet HTTP probe that sends no
+	// User-Agent (projected before w8-routine/437) while nothing else about
+	// the template changes (applyDeploymentSpec); false sends Render's.
+	agentlessHTTPProbe bool
 	// readinessPeriod overrides the readiness probe period while a stored
 	// template still carries its previous one (applyDeploymentSpec); 0 = current.
 	readinessPeriod int32
@@ -530,6 +535,9 @@ func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) co
 			path = "/"
 		}
 		handler := healthCheckHandler(path, p.port, probeHost)
+		if p.agentlessHTTPProbe && handler.HTTPGet != nil {
+			handler.HTTPGet.HTTPHeaders = slices.DeleteFunc(handler.HTTPGet.HTTPHeaders, isProbeUserAgent)
+		}
 		if p.usesHealthProbeBinary(app) {
 			switch {
 			case p.usesOpenPortCheck(app):
@@ -581,6 +589,9 @@ func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) co
 // header to carry it. It deliberately never becomes HTTPGetAction.Host: that
 // field moves the connection itself, so the probe would test the public route
 // (and the release already serving it) instead of this pod.
+//
+// An HTTP probe also sends Render's User-Agent (healthprobe.UserAgent,
+// w8-routine/437), which the kubelet sends in place of its own kube-probe.
 func healthCheckHandler(path string, port int, host string) corev1.ProbeHandler {
 	if path == "" {
 		return corev1.ProbeHandler{
@@ -589,12 +600,30 @@ func healthCheckHandler(path string, port int, host string) corev1.ProbeHandler 
 	}
 	get := &corev1.HTTPGetAction{Path: path, Port: intstr.FromInt(port)}
 	if host != "" {
-		get.HTTPHeaders = []corev1.HTTPHeader{{Name: probeHostHeader, Value: host}}
+		get.HTTPHeaders = append(get.HTTPHeaders, corev1.HTTPHeader{Name: probeHostHeader, Value: host})
 	}
+	get.HTTPHeaders = append(get.HTTPHeaders, corev1.HTTPHeader{Name: probeUserAgentHeader, Value: healthprobe.UserAgent})
 	return corev1.ProbeHandler{HTTPGet: get}
 }
 
-const probeHostHeader = "Host"
+const (
+	probeHostHeader      = "Host"
+	probeUserAgentHeader = "User-Agent"
+)
+
+func isProbeUserAgent(h corev1.HTTPHeader) bool { return h.Name == probeUserAgentHeader }
+
+// storedAgentlessHTTPProbe reports a stored app container whose kubelet HTTP
+// probe sends no User-Agent: one projected before w8-routine/437.
+func storedAgentlessHTTPProbe(spec corev1.PodSpec) bool {
+	for _, c := range spec.Containers {
+		if c.Name == appContainerName {
+			return c.StartupProbe != nil && c.StartupProbe.HTTPGet != nil &&
+				!slices.ContainsFunc(c.StartupProbe.HTTPGet.HTTPHeaders, isProbeUserAgent)
+		}
+	}
+	return false
+}
 
 // healthProbeHost is Render's probe Host: a verified custom domain, else the
 // platform hostname. Without one kubelet sends the pod IP, which an app that
@@ -874,6 +903,9 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 	// still probes its stored path keeps that probe until the next roll.
 	keptPath := storedIneffectiveHealthPath(stored.Spec, app)
 	pathStale := keptPath != ""
+	// So is the User-Agent of a kubelet HTTP probe (w8-routine/437): a
+	// release still on one that sends none keeps it until the next roll.
+	keptAgentless := storedAgentlessHTTPProbe(stored.Spec)
 	// So is the edge-cache sidecar a template from before the cache
 	// tier carries (keptEdgeCache, w3/m489): it leaves with the next
 	// change for another reason.
@@ -920,8 +952,8 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 	}
 	stale := slices.Contains([]bool{
 		drainStale, periodStale, probeStale, installStale, imageVolumeStale,
-		pathStale, cacheStale, startupStale, nodeStale, moveStale, spreadStale,
-		diskChownImageStale, renderAPIURLStale,
+		pathStale, keptAgentless, cacheStale, startupStale, nodeStale, moveStale,
+		spreadStale, diskChownImageStale, renderAPIURLStale,
 	}, true)
 	if stale {
 		// Keep whatever the stored template carries when nothing else
@@ -936,6 +968,7 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 		kept.healthProbeInstall = keptInstall
 		kept.healthProbeImageVolume = keptImageVolume
 		kept.keptHealthPath = keptPath
+		kept.agentlessHTTPProbe = keptAgentless
 		kept.drainCheck = keptDrainCheck
 		kept.livenessGrace = keptLivenessGrace
 		kept.storedCache = keptCache

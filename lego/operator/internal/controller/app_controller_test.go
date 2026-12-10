@@ -331,7 +331,10 @@ var _ = Describe("App Controller", func() {
 			for _, p := range []*corev1.Probe{c.StartupProbe, c.ReadinessProbe, c.LivenessProbe} {
 				Expect(p).NotTo(BeNil())
 				Expect(p.HTTPGet.Host).To(BeEmpty(), "the probe must still connect to the pod")
-				Expect(p.HTTPGet.HTTPHeaders).To(Equal([]corev1.HTTPHeader{{Name: "Host", Value: "host-probe-x1.probe.test"}}))
+				Expect(p.HTTPGet.HTTPHeaders).To(Equal([]corev1.HTTPHeader{
+					{Name: "Host", Value: "host-probe-x1.probe.test"},
+					{Name: "User-Agent", Value: "Render/1.0"}, // w8-routine/437
+				}))
 			}
 		})
 

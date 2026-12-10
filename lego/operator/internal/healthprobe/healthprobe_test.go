@@ -101,6 +101,28 @@ func TestCheckSendsPathQueryAndHost(t *testing.T) {
 	}
 }
 
+// w8-routine/437: every check arrives as Render's do, with User-Agent
+// "Render/1.0" beside the Host asked for, never Go's default
+// "Go-http-client/1.1". Apps compare the string exactly, so it is spelled out
+// here rather than read from UserAgent.
+func TestCheckSendsRendersUserAgent(t *testing.T) {
+	var gotAgent, gotHost string
+	addr, port := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAgent, gotHost = r.Header.Get("User-Agent"), r.Host
+	}))
+	for host, wantHost := range map[string]string{
+		"app.onbex.co": "app.onbex.co",
+		"":             net.JoinHostPort(addr, strconv.Itoa(port)),
+	} {
+		if err := Check(context.Background(), addr, port, "/healthz", host, 2*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if gotAgent != "Render/1.0" || gotHost != wantHost {
+			t.Errorf("Host asked %q: got User-Agent %q, Host %q; want Render/1.0, %q", host, gotAgent, gotHost, wantHost)
+		}
+	}
+}
+
 // w34-routine/100: a malformed or scheme-relative path fails closed without
 // issuing any HTTP request (never silently falling back to GET / or stripping
 // a leading //host).

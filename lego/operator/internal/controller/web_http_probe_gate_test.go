@@ -70,7 +70,7 @@ func TestWebImagePendingHTTPSelectionGatesEveryProbe(t *testing.T) {
 					if probe.TCPSocket != nil || probe.HTTPGet == nil || probe.HTTPGet.Path != wantPath || probe.HTTPGet.Port.IntValue() != 4369 {
 						t.Fatalf("probe=%+v, want HTTP %s on provisional4369", probe.ProbeHandler, wantPath)
 					}
-					if len(probe.HTTPGet.HTTPHeaders) != 1 || probe.HTTPGet.HTTPHeaders[0].Name != "Host" || probe.HTTPGet.HTTPHeaders[0].Value != "web.example.test" {
+					if len(probe.HTTPGet.HTTPHeaders) != 2 || probe.HTTPGet.HTTPHeaders[0].Name != "Host" || probe.HTTPGet.HTTPHeaders[0].Value != "web.example.test" {
 						t.Fatalf("probe lost platform Host: %+v", probe.HTTPGet)
 					}
 				} else if probe.HTTPGet != nil || probe.TCPSocket == nil || probe.TCPSocket.Port.IntValue() != 4369 {

@@ -22,6 +22,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -251,6 +253,65 @@ func TestProbeHostIsFrozenForTheRelease(t *testing.T) {
 		applyDeploymentSpec(restarted, release(5, func(a *appv1alpha1.App) { a.Spec.RestartedAt = "2026-10-10T00:00:00Z" }), p)
 		if got := probeHostOf(t, appContainerOf(t, restarted)); got != "shop-x1."+probeTestBaseDomain {
 			t.Errorf("restart release probe Host = %q; want it adopted on the next release", got)
+		}
+	})
+}
+
+// w8-routine/437: Render's health checks arrive with User-Agent "Render/1.0",
+// and apps match it exactly. The kubelet's HTTP probe (an operator without its
+// helper image) sends it beside the Host, in place of kube-probe. A running
+// release whose stored probe sends none keeps that until its next roll, so the
+// operator upgrade that adds it rolls no service.
+func TestKubeletHTTPProbeSendsRendersUserAgent(t *testing.T) {
+	release := func(gen int64, mutate ...func(*appv1alpha1.App)) *appv1alpha1.App {
+		return httpHealthApp(append([]func(*appv1alpha1.App){func(a *appv1alpha1.App) { a.Status.ReleaseGeneration = gen }}, mutate...)...)
+	}
+	renderAgent := corev1.HTTPHeader{Name: "User-Agent", Value: "Render/1.0"}
+	headersOf := func(t *testing.T, c corev1.Container) []corev1.HTTPHeader {
+		t.Helper()
+		var first []corev1.HTTPHeader
+		for i, probe := range []*corev1.Probe{c.StartupProbe, c.ReadinessProbe, c.LivenessProbe} {
+			if probe == nil || probe.HTTPGet == nil {
+				t.Fatalf("probe %d is not the kubelet's HTTP probe: %+v", i, probe)
+			}
+			if i == 0 {
+				first = probe.HTTPGet.HTTPHeaders
+			} else if !reflect.DeepEqual(probe.HTTPGet.HTTPHeaders, first) {
+				t.Fatalf("probes disagree on headers: %+v vs %+v", probe.HTTPGet.HTTPHeaders, first)
+			}
+		}
+		return first
+	}
+	p := probeParams()
+	live := project(release(4), p)
+
+	t.Run("an exposed web service sends it beside its Host", func(t *testing.T) {
+		want := []corev1.HTTPHeader{{Name: "Host", Value: "shop-x1." + probeTestBaseDomain}, renderAgent}
+		if got := headersOf(t, appContainerOf(t, live)); !reflect.DeepEqual(got, want) {
+			t.Errorf("headers = %+v; want %+v", got, want)
+		}
+	})
+	t.Run("an unexposed web service sends it with no Host", func(t *testing.T) {
+		c := appContainerOf(t, project(release(4, func(a *appv1alpha1.App) { a.Spec.Expose = false }), p))
+		if got := headersOf(t, c); !reflect.DeepEqual(got, []corev1.HTTPHeader{renderAgent}) {
+			t.Errorf("headers = %+v; want only %+v", got, renderAgent)
+		}
+	})
+	t.Run("an operator upgrade keeps a running release's probe without it", func(t *testing.T) {
+		legacy := live.DeepCopy()
+		c := &legacy.Spec.Template.Spec.Containers[0]
+		for _, probe := range []*corev1.Probe{c.StartupProbe, c.ReadinessProbe, c.LivenessProbe} {
+			probe.HTTPGet.HTTPHeaders = []corev1.HTTPHeader{{Name: "Host", Value: "shop-x1." + probeTestBaseDomain}}
+		}
+		upgraded := legacy.DeepCopy()
+		applyDeploymentSpec(upgraded, release(4), p)
+		if !equalPodTemplate(upgraded.Spec.Template, legacy.Spec.Template) {
+			t.Error("the upgrade rolled a running release to add the User-Agent")
+		}
+		next := legacy.DeepCopy()
+		applyDeploymentSpec(next, release(5), p)
+		if got := headersOf(t, appContainerOf(t, next)); !slices.Contains(got, renderAgent) {
+			t.Errorf("next release headers = %+v; want %+v adopted", got, renderAgent)
 		}
 	})
 }
