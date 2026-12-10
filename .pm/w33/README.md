@@ -39,6 +39,12 @@
 
 - [ ] **m919** — [Adding and verifying a custom domain pass the billing gates](blocked/m919/README.md) (9 tasks) ← transferred from w34-routine/356, same brainstorm, item 3; reproduced on `e4f90afd1d`. The `402` past the allowance while the meter is live, and holding the sweep under enforcement, are the proposal's choices — **BLOCKED (local cluster owner to provide a working Kubernetes API and an isolated w33 dev slot for the replay)**. t001–t004 and t006–t008 done; t005 is the dev replay of both refusals, then closeout.
 
+- [ ] **m954** — [A sandbox port is served at its public URL, and nothing else in the sandbox is reachable](m954/README.md) (10 tasks) ← `/pm-brainstorm one aspect of render parity to w33` (Render Sandbox exposed ports, item 1), 2026-12-10; Render's sandbox docs dropped "no public URLs", the trigger the ADR018 sandbox-ports row set
+
+- [ ] **m955** — [Render's sandbox ports API works unmodified from the Render CLI and SDK](m955/README.md) (8 tasks) ← same brainstorm, item 2; after m954; absorbs the `exposedPorts` half of w34-routine/431
+
+- [ ] **m956** — [Exposed sandbox ports follow Render's lifecycle rules](m956/README.md) (9 tasks) ← same brainstorm, item 3; after m955
+
 ## Inbox
 
 - [x] **022** — [Custom-domain lists filter and page the same on REST, GraphQL and MCP, as Render's list does](done/022.md) (~1h) ← transferred from w34-routine/293, same brainstorm, item 4 — **DONE 2026-12-10**. MCP pages every call in name order like REST, and GraphQL and MCP take `name`, `createdBefore` and `createdAfter` through REST's filter.
@@ -46,6 +52,10 @@
 - [ ] **023** — [Record the user's sign-off, or a Render capture, for the four custom-domain rules bex defined itself](blocked/023.md) (~30m; needs the user's answer) ← same brainstorm, item 5 — **BLOCKED (user to sign off the four custom-domain rules or provide Render access)**. Render's custom-domains page, read again 2026-12-10, still says nothing on any of the four.
 
 - [x] **024** — [A service create or Blueprint that declares custom domains past the plan's allowance asks for a payment method while the meter is live](done/024.md) (~1h) ← follow-up from w33/m919 t003 (2026-12-10): only the Add Custom Domain verb asks today — **DONE 2026-12-10**. A create and its dry run ask after their host checks, and a Blueprint asks once for its whole stack before any write.
+
+- [ ] **025** — [Record sandbox ports as a gap with owners in the parity ledgers](025.md) (~30m; docs) ← same brainstorm, item 4
+
+- [ ] **026** — [Decide whether sandbox port URLs get a domain of their own, as Render's `onrender.run`](026.md) (~20m; needs the user's answer) ← same brainstorm, item 5
 
 - [x] **021** — [Show the detected port after a successful web deploy](done/021.md). Production replay on `58b9a011d998` confirmed one port and docs pair 300 seconds after the live line across CLI, GraphQL and MCP.
 
