@@ -278,24 +278,22 @@ Materialized from `/pm-brainstorm one aspect of render parity to w6` 2026-12-09.
   - the four `*SandboxCredentialEvent` audit names (w22/m903)
   - the SDK and Terraform release watch (w22/m904)
 
-  The proposal's SDK-pin and run-operation tasks were dropped. Its item 4, the credential audit events, was dropped as a duplicate of w22/m903 t002. m959 only records the w22 items.
+  The proposal's SDK-pin and run-operation tasks were dropped. Its item 4, the credential audit events, was dropped as a duplicate of w22/m903 t002.
 - **Added at filing:**
-  - Later on 2026-12-09, Render's live OpenAPI gained eight operations: seven Postgres metrics reads and build-source service linking, for 275 operations against the pin's 267. m959 t001 gives them owners.
-  - `render-version-drift.sh` failed on Node.js 24.24.0, Render's default from 2026-12-09, which no board item owned. It is m959 t006.
+  - Later on 2026-12-09, Render's live OpenAPI gained eight operations: seven Postgres metrics reads and build-source service linking, for 275 operations against the pin's 267. w2/m910 and w7/m905 give them owners.
+  - `render-version-drift.sh` failed on Node.js 24.24.0, Render's default from 2026-12-09, which no board item owned then. It is w22/063.
 - **Not filed:**
   - a dashboard ports UI: Render's dashboard bundle has none
   - metering port traffic: Render publishes no sandbox bandwidth price
   - implementing the `session` run operation: it has no published frame format, and w22/053 refuses it by name
 
-1. **[m959](m959/README.md)** — Render's releases of 2026-12-09 are in bex's pins and ledgers: OpenAPI round 11, the webhook vocabulary, the docs pages and Node.js 24.24.0's dated default (11 tasks, ~8h35m).
-2. **[m960](m960/README.md)** — a port exposed at sandbox create answers at its own public HTTPS URL, HTTP and WebSocket, as on Render (12 tasks, ~12h30m). It starts after w6/m888 t004, which changes the same create path.
-3. **[m961](m961/README.md)** — a running sandbox's ports are exposed, hidden, listed and read as Render's `sandboxes ports` and SDK `ports.*` do (11 tasks, ~9h15m).
-4. **[262](blocked/262.md)** — sandbox port URLs move to a registrable domain of their own, as Render's `onrender.run` is apart from `onrender.com` (~1h once the domain exists). **BLOCKED** on your purchase.
+1. **[m960](m960/README.md)** — a port exposed at sandbox create answers at its own public HTTPS URL, HTTP and WebSocket, as on Render (12 tasks, ~12h30m). It starts after w6/m888 t004, which changes the same create path.
+2. **[m961](m961/README.md)** — a running sandbox's ports are exposed, hidden, listed and read as Render's `sandboxes ports` and SDK `ports.*` do (11 tasks, ~9h15m).
+3. **[262](blocked/262.md)** — sandbox port URLs move to a registrable domain of their own, as Render's `onrender.run` is apart from `onrender.com` (~1h once the domain exists). **BLOCKED** on your purchase.
 
 ## Milestones
 
 - [ ] **m888** — [Every workspace creates, lists and mounts shared filesystems in its sandboxes, as on Render's public alpha](blocked/m888/README.md) (13 tasks, ~15h30m) **BLOCKED (your call, `/unblock w6`: the sandbox pool still runs gVisor `release-20260622.0-bex.3`, so on production an exclusive `flock` in one sandbox does not block another; the surge-first roll to `-bex.4` was refused by Hetzner, `shared core limit exceeded` for a cpx42 in fsn1. Raise the Hetzner project's shared vCPU limit, or approve replacing `bex-sandbox-mzp4j-7mcj4` in place, which ends the sandboxes on it; then the next worker rolls the pool, reruns t008's lock line and does t009–t013)** — done: t001 (design, probe, gVisor `-bex.4`), t002 (the store, live on production since `8badb7d7ca`, with the fixes `2b346fc3ce` and `ca092bef97`), t003 (`GET`/`POST /v1/shared-filesystems`, the key area), t004 and t005 (the mount on create and resume; `BEX_SFS_AGENT_URL` since `fdde25a38f`), t006 (caps, purge and sweep, no usage line, the gauge) and t007 (the pinned CLI and SDK contracts). t008 walked every other line of the definition of done on production in a disposable workspace. ← promoted from [w6/245](done/245.md) 2026-12-09 by `/loopx w6`
-- [ ] **m959** — [Render's releases of 2026-12-09 are in bex's pins and ledgers: OpenAPI round 11, the webhook vocabulary, the docs pages and Node.js 24.24.0's dated default](m959/README.md) (11 tasks, ~8h35m) ← from `/pm-brainstorm one aspect of render parity to w6` 2026-12-09 (Render Sandboxes' public ports), item 1, filed by "pm them to w6"; `render-schema-drift.sh`, `render-docs-drift.sh check` and `render-version-drift.sh` all exit 1 on `b1ad143f65`
 - [ ] **m960** — [A port exposed at sandbox create answers at its own public HTTPS URL, HTTP and WebSocket, as on Render](m960/README.md) (12 tasks, ~12h30m) ← same brainstorm, item 2: Render's docs dropped "Sandboxes do not yet provide public URLs" on 2026-12-09, the trigger ADR018 row 18 names; t002 waits for w6/m888 t004 (same create path)
 - [ ] **m961** — [A running sandbox's ports are exposed, hidden, listed and read as Render's `sandboxes ports` and SDK `ports.*` do](m961/README.md) (11 tasks, ~9h15m) ← same brainstorm, item 3; starts after m960 t003
 - [x] **m864** — [Render's releases of 2026-12-03 to 12-07 are in bex's ledgers and pins: the changelog, the docs pages, the Key Value price table and the skills pack](done/m864/README.md) (9 tasks, ~4h25m) ← from `/pm-brainstorm one aspect of render parity for w6` 2026-12-08, filed by `/pmx them to w6`, item 1: drift run `47904286255` failed `render-changelog`, `render-docs`, `render-pricing` and `render-skills` — **DONE 2026-12-09**: dispatch [`48276303162`](https://github.com/bex-co/bex/actions/runs/48276303162) on `799f3a916c` passed `render-changelog`, `render-docs`, `render-pricing` and `render-skills`. The re-reads filed w6/244 (OIDC in Docker builds and Render's `.jwt` file names), w6/245 (shared filesystems, now public alpha), w6/246, w6/247, w6/248 and w6/249, and the same run's new `render-mcp` and `render-schema` failures, from Render changes on 2026-12-09, are w6/251 and w6/252.
