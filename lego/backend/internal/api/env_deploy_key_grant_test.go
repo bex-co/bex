@@ -724,3 +724,144 @@ func TestEnvGroupLinkAndUnlinkDeployModesRequireDeploysRun(t *testing.T) {
 		}
 	})
 }
+
+func TestEnvGroupSingleItemWritesRequireDeploysRun(t *testing.T) {
+	h := newEnvDeployGrantHarness(t)
+
+	egOnly := keyOf("key-eg-single-only")
+	h.grants.set(egOnly.Subject, grantOf("env_group_values:read_write"))
+	egAndDeploy := keyOf("key-eg-single-deploy")
+	h.grants.set(egAndDeploy.Subject, grantOf("env_group_values:read_write", "deploys_run:run"))
+	wantDeploy := []string{"deploys.run"}
+	gid := h.groupID
+
+	// Seed a var and a file to delete, with a key allowed to roll.
+	if st, b := restAs(t, h.srv, egAndDeploy, http.MethodPut, "/v1/env-groups/"+gid+"/env-vars/QA_EG_DEL", `{"value":"gone"}`); st != http.StatusOK {
+		t.Fatalf("seed QA_EG_DEL = %d %v, want 200", st, b)
+	}
+	if st, b := restAs(t, h.srv, egAndDeploy, http.MethodPut, "/v1/env-groups/"+gid+"/secret-files/QA_EG_DEL_FILE", `{"content":"gone"}`); st != http.StatusOK {
+		t.Fatalf("seed QA_EG_DEL_FILE = %d %v, want 200", st, b)
+	}
+
+	// Every single-item and replace-all group write rolls linked services
+	// (SaveModeDeploy), so without deploys_run each is refused on every
+	// surface before anything is written or rolled.
+	for _, tc := range []struct {
+		name string
+		rest func() (int, map[string]any)
+		gql  string
+		mcp  struct {
+			tool string
+			args map[string]any
+		}
+	}{
+		{
+			name: "replace-all vars",
+			rest: func() (int, map[string]any) {
+				return restAs(t, h.srv, egOnly, http.MethodPut, "/v1/env-groups/"+gid+"/env-vars", `[{"key":"QA_EG_S1","value":"v1"}]`)
+			},
+			gql: `mutation { setEnvGroupVars(id: "` + gid + `", envVars: [{key: "QA_EG_S1", value: "v1"}]) }`,
+			mcp: struct {
+				tool string
+				args map[string]any
+			}{tool: "update_env_group_vars", args: map[string]any{"id": gid, "envVars": []map[string]any{{"key": "QA_EG_S1", "value": "v1"}}}},
+		},
+		{
+			name: "set var",
+			rest: func() (int, map[string]any) {
+				return restAs(t, h.srv, egOnly, http.MethodPut, "/v1/env-groups/"+gid+"/env-vars/QA_EG_S2", `{"value":"v1"}`)
+			},
+			gql: `mutation { setEnvGroupVar(id: "` + gid + `", key: "QA_EG_S2", value: "v1") }`,
+			mcp: struct {
+				tool string
+				args map[string]any
+			}{tool: "set_env_group_var", args: map[string]any{"id": gid, "key": "QA_EG_S2", "value": "v1"}},
+		},
+		{
+			name: "delete var",
+			rest: func() (int, map[string]any) {
+				return restAs(t, h.srv, egOnly, http.MethodDelete, "/v1/env-groups/"+gid+"/env-vars/QA_EG_DEL", "")
+			},
+			gql: `mutation { deleteEnvGroupVar(id: "` + gid + `", key: "QA_EG_DEL") }`,
+			mcp: struct {
+				tool string
+				args map[string]any
+			}{tool: "delete_env_group_var", args: map[string]any{"id": gid, "key": "QA_EG_DEL"}},
+		},
+		{
+			name: "set file",
+			rest: func() (int, map[string]any) {
+				return restAs(t, h.srv, egOnly, http.MethodPut, "/v1/env-groups/"+gid+"/secret-files/QA_EG_F1", `{"content":"c1"}`)
+			},
+			gql: `mutation { setEnvGroupSecretFile(id: "` + gid + `", name: "QA_EG_F1", content: "c1") }`,
+			mcp: struct {
+				tool string
+				args map[string]any
+			}{tool: "set_env_group_secret_file", args: map[string]any{"id": gid, "name": "QA_EG_F1", "content": "c1"}},
+		},
+		{
+			name: "delete file",
+			rest: func() (int, map[string]any) {
+				return restAs(t, h.srv, egOnly, http.MethodDelete, "/v1/env-groups/"+gid+"/secret-files/QA_EG_DEL_FILE", "")
+			},
+			gql: `mutation { deleteEnvGroupSecretFile(id: "` + gid + `", name: "QA_EG_DEL_FILE") }`,
+			mcp: struct {
+				tool string
+				args map[string]any
+			}{tool: "delete_env_group_secret_file", args: map[string]any{"id": gid, "name": "QA_EG_DEL_FILE"}},
+		},
+	} {
+		t.Run(tc.name+" refused without deploys_run", func(t *testing.T) {
+			// The harness's fake Apps carry no managed-by label, so the
+			// rollout tracker opens no deploy rows here: the App's
+			// release-identity stamp (what makes the operator roll the
+			// linked service in production) is the faithful proxy.
+			beforeRestart := h.app(t, h.repoSrvID).Spec.RestartedAt
+			beforeGen := h.groupRecord(t, gid).Content.Generation
+
+			if st, b := tc.rest(); !grantRefused(st, b) || !slices.Equal(restRequiredGrants(b), wantDeploy) {
+				t.Errorf("REST %s = %d %v (required=%v), want 403 %v", tc.name, st, b, restRequiredGrants(b), wantDeploy)
+			}
+			if out := graphqlDo(t, h.srv, egOnly, tc.gql); graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), wantDeploy) {
+				t.Errorf("GQL %s = %v (required=%v), want %s %v", tc.name, out, graphqlRequiredGrants(out), core.KeyPermissionDeniedCode, wantDeploy)
+			}
+			if res := mcpCall(t, h.srv, egOnly, tc.mcp.tool, tc.mcp.args); !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) || !strings.Contains(mcpText(res), "Trigger and cancel deploys") {
+				t.Errorf("MCP %s = isError=%v %q, want %s", tc.name, res.IsError, mcpText(res), core.KeyPermissionDeniedCode)
+			}
+
+			if got := h.app(t, h.repoSrvID).Spec.RestartedAt; got != beforeRestart {
+				t.Fatalf("%s: linked service release stamp moved %q -> %q despite refusal", tc.name, beforeRestart, got)
+			}
+			if got := h.groupRecord(t, gid).Content.Generation; got != beforeGen {
+				t.Fatalf("%s: group content generation changed %d -> %d despite refusal", tc.name, beforeGen, got)
+			}
+		})
+	}
+
+	// With deploys_run granted the same write succeeds and stamps the linked service's release.
+	beforeRestart := h.app(t, h.repoSrvID).Spec.RestartedAt
+	if st, b := restAs(t, h.srv, egAndDeploy, http.MethodPut, "/v1/env-groups/"+gid+"/env-vars/QA_EG_OK", `{"value":"v1"}`); st != http.StatusOK {
+		t.Fatalf("REST set var with deploys_run = %d %v, want 200", st, b)
+	}
+	if got := h.app(t, h.repoSrvID).Spec.RestartedAt; got == "" || got == beforeRestart {
+		t.Fatalf("set var with deploys_run left linked service release stamp at %q (was %q)", got, beforeRestart)
+	}
+
+	// A group with no linked service rolls nothing, so env_group_values alone
+	// still writes it on every surface: deploys.run guards the roll, not the
+	// write (as a NO_DEPLOY link needs no deploys.run).
+	seedCtx := core.WithIdentity(context.Background(), core.Identity{Subject: "seed-human", Method: core.MethodSession})
+	bare, err := h.srv.EnvGroups.CreateEnvGroup(seedCtx, envgroups.CreateEnvGroupRequest{Name: "unlinked-single-item-eg", OwnerID: "tea-a"})
+	if err != nil {
+		t.Fatalf("seed unlinked group: %v", err)
+	}
+	if st, b := restAs(t, h.srv, egOnly, http.MethodPut, "/v1/env-groups/"+bare.ID+"/env-vars/QA_EG_BARE", `{"value":"v1"}`); st != http.StatusOK {
+		t.Errorf("REST set var on an unlinked group without deploys_run = %d %v, want 200", st, b)
+	}
+	if out := graphqlDo(t, h.srv, egOnly, `mutation { setEnvGroupSecretFile(id: "`+bare.ID+`", name: "QA_EG_BARE_F", content: "c1") }`); graphqlCode(out) != "" {
+		t.Errorf("GQL set file on an unlinked group without deploys_run = %v, want success", out)
+	}
+	if res := mcpCall(t, h.srv, egOnly, "delete_env_group_var", map[string]any{"id": bare.ID, "key": "QA_EG_BARE"}); res.IsError {
+		t.Errorf("MCP delete var on an unlinked group without deploys_run = %q, want success", mcpText(res))
+	}
+}

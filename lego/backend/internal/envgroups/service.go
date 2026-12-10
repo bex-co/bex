@@ -1180,6 +1180,19 @@ func (s *Service) requireDeleteEnvGroupKeyGrants(ctx context.Context, g store.En
 
 // --- group contents (env vars) ------------------------------------------------
 
+// requireSingleItemRollGrant refuses a scoped API key without deploys.run when
+// a single-item or replace-all group write would roll services: those verbs
+// always save in SaveModeDeploy, so every linked service rolls once the write
+// changes the group (w34-routine/078, as PatchEnvironment's deploy mode). A
+// group with no linked service rolls nothing, so env_group_values alone still
+// writes it, as a NO_DEPLOY link needs no deploys.run.
+func (s *Service) requireSingleItemRollGrant(ctx context.Context, g store.EnvGroup) error {
+	if len(g.ServiceLinks) == 0 {
+		return nil
+	}
+	return s.RequireKeyGrant(ctx, core.KeyDeploysRun)
+}
+
 // SetEnvGroupVars replaces the group's whole env set, re-materializes the group's
 // env Secret, and rolls every linked service when the set changed. Manage scope.
 func (s *Service) SetEnvGroupVars(ctx context.Context, gid string, vars []EnvVarView) ([]EnvVarView, error) {
@@ -1188,6 +1201,9 @@ func (s *Service) SetEnvGroupVars(ctx context.Context, gid string, vars []EnvVar
 		return nil, err
 	}
 	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+		return nil, err
+	}
+	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
 		return nil, err
 	}
 	desired := make(map[string]EnvVarView, len(vars))
@@ -1326,6 +1342,9 @@ func (s *Service) setEnvGroupVar(ctx context.Context, verb, gid string, input En
 	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
 		return EnvVarView{}, err
 	}
+	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
+		return EnvVarView{}, err
+	}
 	key := strings.TrimSpace(input.Key)
 	if err := core.CheckEnvKey(key); err != nil {
 		return EnvVarView{}, err
@@ -1351,6 +1370,9 @@ func (s *Service) DeleteEnvGroupVar(ctx context.Context, gid, key string) error 
 		return err
 	}
 	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+		return err
+	}
+	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
 		return err
 	}
 	if !slices.Contains(g.EnvKeys, key) {
@@ -1381,6 +1403,9 @@ func (s *Service) SetEnvGroupFile(ctx context.Context, gid, name, content string
 	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
 		return SecretFileView{}, err
 	}
+	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
+		return SecretFileView{}, err
+	}
 	name = strings.TrimSpace(name)
 	if err := core.CheckSecretFileName(name); err != nil {
 		return SecretFileView{}, err
@@ -1405,6 +1430,9 @@ func (s *Service) DeleteEnvGroupFile(ctx context.Context, gid, name string) erro
 		return err
 	}
 	if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+		return err
+	}
+	if err := s.requireSingleItemRollGrant(ctx, g); err != nil {
 		return err
 	}
 	if !slices.Contains(g.FileNames, name) {
