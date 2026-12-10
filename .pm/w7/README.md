@@ -17,7 +17,7 @@ Develop against `.pm/w7/dev-7/`, this worker's own isolated stack on the shared 
 
 - [ ] **m905** — [Database size and transaction ID exhaustion metrics, as Render's API serves them](blocked/m905/README.md) **BLOCKED (dev-7 worker networking and authentication)**. The production size and exhaustion walk passed on `f1bb378f3af3`. t001, t003, t004, t007 and t008 are done.
 - [ ] **m906** — [Logical replication slot metrics: active, lag and retained WAL, as on Render](blocked/m906/README.md) (8 tasks). **BLOCKED (dev-7 worker networking)**. The production slot client transitions and invalidation passed on `f1bb378f3af3`. t001–t003 are done.
-- [ ] **m907** — [Postgres load by wait event, as Render's `/metrics/postgres-load` serves it](blocked/m907/README.md) **BLOCKED (pin must carry `e1694a6d51` for production and dev-7 networking must recover for the local walk)**. t001–t003 are done.
+- [ ] **m907** — [Postgres load by wait event, as Render's `/metrics/postgres-load` serves it](blocked/m907/README.md) **BLOCKED (dev-7 worker networking)**. Production CPU, relation lock and idle checks passed on `f1bb378f3af3`. The exporter lock issue is [w7/100](100.md). t001–t003 are done.
 - [ ] **m908** — [The Postgres Metrics page draws Database Size, Transaction Exhaustion and the Replication Slot charts, as Render's does](blocked/m908/README.md) **BLOCKED (pin must carry `ca84cd6a13` for production and dev-7 needs Ready workers for the managed walk)**. t001–t003 are done.
 - [x] **m881** — [Deliver Managed OIDC credentials to Docker builds](done/m881/README.md) — **DONE 2026-12-09**. Pinned BuildKit and the disposable MinIO STS fixture verified the five secret IDs, and legacy paths survived refresh, Restart and rollback.
 - [x] **m882** — [Manage personal API keys across workspaces](done/m882/README.md) — **DONE 2026-12-09**. In dev-7, the account inventory and both create links worked across two workspaces, and REST, GraphQL and MCP enforced the key’s workspace.
@@ -179,6 +179,7 @@ Approved by `$pm all for w7 and $land` after the four-item additional brainstorm
 
 ## Inbox
 
+- [ ] **100** — [Keep Postgres metrics available while a table is locked](100.md) (~45m).
 - [x] **099** — [`replication-lag` labels each series `host` with the read replica's ID, as Render now documents](done/099.md) — **DONE 2026-12-10**. Main `4f06624131` covers REST and MCP for each read replica.
 - [x] **098** — [Link the service that already holds a custom domain](done/098.md) — **DONE 2026-12-09**. Already shipped in `446d5bd75b` via [w2/099](../w2/done/099.md) and verified on dev-2.
 - [ ] **097** — **BLOCKED (date gate: 2026-12-16T15:14Z; run the full 30-day metrics and Prometheus replay check)** — [Verify 30 days of production metrics and Prometheus replay](blocked/097.md) (~45m) ← w7/m427 production acceptance, 2026-12-08.
