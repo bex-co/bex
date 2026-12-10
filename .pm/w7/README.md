@@ -15,7 +15,7 @@ Develop against `.pm/w7/dev-7/`, this worker's own isolated stack on the shared 
 
 ## Milestones
 
-- [ ] **m905** — [Database size and transaction ID exhaustion metrics, as Render's API serves them](m905/README.md) (9 tasks). Next: t001, the drift round that re-pins Render's 2026-12-10 OpenAPI (275 operations against the pin's 267) and gives every added or changed operation an owner.
+- [ ] **m905** — [Database size and transaction ID exhaustion metrics, as Render's API serves them](blocked/m905/README.md) **BLOCKED (host disk space for the real backend suite and working dev-7 database networking)**. Candidate `loopx/w7/m905-candidate` at `945127cf6c` is local. Render schema, API, metrics, CLI, GitOps, and dashboard checks passed.
 - [ ] **m906** — [Logical replication slot metrics: active, lag and retained WAL, as on Render](m906/README.md) (8 tasks). Next: t001 once `w7/m905` t001 lands; slot lag needs bex's first custom exporter query.
 - [ ] **m907** — [Postgres load by wait event, as Render's `/metrics/postgres-load` serves it](m907/README.md) (8 tasks). Next: t001 once `w7/m906` t002 lands.
 - [ ] **m908** — [The Postgres Metrics page draws Database Size, Transaction Exhaustion and the Replication Slot charts, as Render's does](m908/README.md) (8 tasks). Next: t001 once `w7/m905` t004 and `w7/m906` t003 land. Shows the charts to every workspace though Render still flags them (`more_postgres_metrics`): the proposal's recommendation under ADR008, sign-off still open.

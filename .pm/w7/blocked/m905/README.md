@@ -1,6 +1,6 @@
 # w7 · m905 — Database size and transaction ID exhaustion metrics, as Render's API serves them
 
-**Worker:** worker7 **Goal:** REST `GET /v1/metrics/postgres-database-size`, `/postgres-transaction-id-exhaustion` and `/postgres-transaction-id-exhaustion-limit` answer as Render's public API documents them, with GraphQL and MCP serving the same series, after one drift round re-pins Render's 2026-12-10 OpenAPI. **Status:** todo
+**Worker:** worker7 **Goal:** REST `GET /v1/metrics/postgres-database-size`, `/postgres-transaction-id-exhaustion` and `/postgres-transaction-id-exhaustion-limit` answer as Render's public API documents them, with GraphQL and MCP serving the same series, after one drift round re-pins Render's 2026-12-10 OpenAPI. **Status:** blocked
 
 ## Tasks (in order)
 
@@ -15,6 +15,16 @@
 | t007 | Simplify | 20m | t006 |
 | t008 | Test coverage | 45m | t006 |
 | t009 | Closeout | 15m | t008 |
+
+## Blocked on the landing and live checks
+
+On 2026-12-10, the candidate re-pinned the 275-operation OpenAPI and served database size and both transaction ID metrics. The CLI, GitOps, pinned REST response schemas, full API, webhooks and metrics packages, mutation spot-checks, and all 16,178 dashboard tests passed. The required backend suite could not start its real dependencies when the Docker socket dropped during a host disk outage. The candidate is preserved locally on `loopx/w7/m905-candidate` at `945127cf6c`, with implementation `06b94d8281` and API inventory checks `86292feb9e`.
+
+The disposable dev-7 primary and replica reached Ready before the connection dropped during the scrape. The database was deleted. The disposable workspace and identity cleanup still need dev-7 authentication to recover. The local Kubernetes host endpoint was refreshed after Docker restarted. The dev-7 database pods still time out reaching the in-cluster Kubernetes API, including after one scoped pod recreation. A real series comparison, size growth and the live exhaustion trend remain to be observed.
+
+Production baseline at **2026-12-10T06:43:17Z** was 133,394 Prometheus head series and zero series for the three new gauge names in the tenant scrape job. After the implementation lands, verify the new series count after GitOps sync and repeat the canary reads once the image carries the code. Promtool already verifies the integer percentage rising and falling across the threshold. The live integer change still needs a controlled fixture.
+
+The next worker needs host disk space for the backend suite and healthy dev-7 authentication and networking for the live checks. The schema and webhook evidence is in the candidate. Recheck any concurrent upstream re-pin before replaying it.
 
 ## Definition of done
 
@@ -31,7 +41,7 @@
   - The added operations: `get-postgres-database-size`, `get-postgres-load`, `get-postgres-replication-slot-active`, `-lag`, `-retained-wal`, `get-postgres-transaction-id-exhaustion`, `-limit`, and `link-services-to-build-source` (`POST /build-sources/{buildSourceId}/services`). Changed inside their schemas: `GET /events/{eventId}` (`workflow_version_ended` details), `GET /metrics/replication-lag` (one series per read replica, labeled `host` with the replica's ID), the two audit-log lists, `GET /sandboxes/{sandboxId}/execs/{execId}`, `POST /sandboxes` and `POST /sandboxes/{sandboxId}/runs/{operation}/token` (`session`).
   - bex today: no route for any of them (`lego/backend/internal/metrics/rest.go:55-101`). CloudNativePG v1.30.1's default exporter queries already produce `cnpg_pg_database_size_bytes`, `cnpg_pg_database_xid_age` (query `pg_database`, `WHERE datallowconn`) and `cnpg_pg_settings_setting` (query `pg_settings`), but the `cnpg-tenant-db` keep list (`deploy/gitops/base/prometheus.yaml:1007`) drops them.
   - Render's dashboard draws Database Size (`DATABASE_SIZE` with `DATABASE_INDEXES_SIZE`) and Transaction Exhaustion (with `DATABASE_TRANSACTION_EXHAUSTION_LIMIT` as its "Forced vacuum" line) behind its `more_postgres_metrics` flag; the charts are `w7/m908`.
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); [ADR018 § Metrics](../../../docs/ADR018/metrics.md) Extended metrics row; the lineage of `w7/m430` (Render's database graphs) and `w7/m427` (metrics retention by plan).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); [ADR018 § Metrics](../../../../docs/ADR018/metrics.md) Extended metrics row; the lineage of `w7/m430` (Render's database graphs) and `w7/m427` (metrics retention by plan).
 - **Expected outcome:** a tenant, an agent or Render's own CLI can read how much of a database's disk is data and how close it is to transaction ID wraparound, on the same endpoints as on Render.
 - **Why now:** Render published these on 2026-12-10, the weekly `render-schema-drift` job now fails on them, and the pinned CLI already sends them. t001's re-pin also unblocks `w7/m906`, `w7/m907` and `w7/099`.
 - **Decision state:** Render documents "Query one Postgres ID at a time" for exhaustion and its limit but not what it answers to several. bex refuses more than one with a 400 naming the rule: the proposal's recommendation, unverified against Render.
