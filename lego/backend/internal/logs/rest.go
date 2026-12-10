@@ -37,6 +37,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/savedsearch"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // wsUpgrader upgrades the subscribe connection to WebSocket when the Render
@@ -283,7 +284,7 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 		}
 		queries = append(queries, q.forResource(resource))
 	}
-	if err := s.checkLiveSubscribable(queries); err != nil {
+	if err := s.checkLiveSubscribable(queries, resolved.Scoped); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -331,15 +332,17 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		rq := q.forResource(resource)
-		workspace, release, err := s.acquireSubscriptionWorkspace(r.Context(), rq)
+		workspace, skipsRequest, release, err := s.acquireSubscriptionWorkspace(r.Context(), rq)
 		if err != nil {
 			writeSubscriptionRefusal(w, err)
 			return
 		}
 		defer release()
-		if err := s.checkRequestLogsPlan(ctx, workspace, rq); err != nil {
-			core.WriteErr(w, err)
-			return
+		if !skipsRequest {
+			if err := s.checkRequestLogsPlan(ctx, workspace, rq); err != nil {
+				core.WriteErr(w, err)
+				return
+			}
 		}
 	}
 
@@ -368,10 +371,11 @@ func (s *Service) logsSubscribe(w http.ResponseWriter, r *http.Request) {
 // routed to the producers whose lines carry them (w8/m147) — and the check
 // reads only the id's kind and the query, so it confirms nothing about
 // existence. The request producer polls the log store: with none wired, a
-// request-only subscription (request filters alone narrow to one) fails
-// closed too, after every resource's own 400. Mixed streams still serve their
-// pod lines without it.
-func (s *Service) checkLiveSubscribable(queries []LogQuery) error {
+// request-only subscription fails closed too. Project scope already resolved
+// its resources. Named-resource admission checks the store after identifying
+// the authorized App, so an ineligible resource can stream only keepalives.
+// Mixed streams still serve their pod lines without the store.
+func (s *Service) checkLiveSubscribable(queries []LogQuery, checkStore bool) error {
 	requestOnly := false
 	for _, q := range queries {
 		routed, err := q.liveSubscribable()
@@ -380,7 +384,7 @@ func (s *Service) checkLiveSubscribable(queries []LogQuery) error {
 		}
 		requestOnly = requestOnly || routed.onlyRequest()
 	}
-	if requestOnly && s.History == nil {
+	if checkStore && requestOnly && s.History == nil {
 		return core.ErrLogStoreUnavailable
 	}
 	return nil
@@ -470,7 +474,7 @@ func (s *Service) projectSubscribe(w http.ResponseWriter, r *http.Request) {
 		}
 		queries = append(queries, q.forResource(res.ID))
 	}
-	if err := s.checkLiveSubscribable(queries); err != nil {
+	if err := s.checkLiveSubscribable(queries, true); err != nil {
 		core.WriteErr(w, err)
 		return
 	}
@@ -611,13 +615,43 @@ func (s *Service) checkRequestLogsPlan(ctx context.Context, workspaceID string, 
 }
 
 func (s *Service) acquireSubscription(ctx context.Context, q LogQuery) (func(), error) {
-	_, release, err := s.acquireSubscriptionWorkspace(ctx, q)
+	_, _, release, err := s.acquireSubscriptionWorkspace(ctx, q)
 	return release, err
 }
 
-func (s *Service) acquireSubscriptionWorkspace(ctx context.Context, q LogQuery) (string, func(), error) {
+func (s *Service) acquireSubscriptionWorkspace(ctx context.Context, q LogQuery) (string, bool, func(), error) {
 	ctx = core.WithAuditVerb(ctx, AuditVerbFollowLogs)
-	return s.acquireSlotWithWorkspace(ctx, func() (string, error) { return s.subscriptionWorkspace(ctx, q.App) })
+	var skipsRequest bool
+	workspace, release, err := s.acquireSlotWithWorkspace(ctx, func() (string, error) {
+		if isSandboxGroupResource(q.App) {
+			return s.sandboxGroupWorkspace(ctx, q.App)
+		}
+		owner, err := s.authorizeLogOwner(ctx, q.App)
+		if err != nil {
+			return "", err
+		}
+		if app, ok := owner.(*appv1alpha1.App); ok {
+			skipsRequest = app.Spec.Type == appv1alpha1.TypeStaticSite || core.IsBuildSource(app)
+			if !skipsRequest && s.History == nil {
+				// The query's producer/filter validation ran before slot admission.
+				routed, err := q.liveSubscribable()
+				if err != nil {
+					return "", err
+				}
+				if routed.onlyRequest() {
+					return "", core.ErrLogStoreUnavailable
+				}
+			}
+		}
+		if workspace := owner.GetLabels()[core.LabelTenant]; workspace != "" {
+			return workspace, nil
+		}
+		if namespace := owner.GetNamespace(); namespace != "" {
+			return namespace, nil
+		}
+		return core.DefaultTenant, nil
+	})
+	return workspace, skipsRequest, release, err
 }
 
 // acquireSlot takes one subscription slot for the caller in the workspace
@@ -744,23 +778,6 @@ func (s *Service) acquireSlotWithWorkspace(ctx context.Context, workspaceOf func
 			releaseGlobal()
 		})
 	}, nil
-}
-
-func (s *Service) subscriptionWorkspace(ctx context.Context, resource string) (string, error) {
-	if isSandboxGroupResource(resource) {
-		return s.sandboxGroupWorkspace(ctx, resource)
-	}
-	owner, err := s.authorizeLogOwner(ctx, resource)
-	if err != nil {
-		return "", err
-	}
-	if workspace := owner.GetLabels()[core.LabelTenant]; workspace != "" {
-		return workspace, nil
-	}
-	if namespace := owner.GetNamespace(); namespace != "" {
-		return namespace, nil
-	}
-	return core.DefaultTenant, nil
 }
 
 func decrementSubscriptionKey(counts map[string]int, key string) {

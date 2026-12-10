@@ -693,6 +693,16 @@ func scopeToBuildSource(app *appv1alpha1.App, q *LogQuery) (isBuildSource, empty
 	return true, false
 }
 
+// scopeAppLogRead excludes request lines where the resource cannot produce
+// them, before the workspace plan decides whether it permits access to them.
+func scopeAppLogRead(app *appv1alpha1.App, q *LogQuery) (isBuildSource, empty bool) {
+	if dropStaticSiteRequests(app, q) && (len(q.requestFilters()) > 0 ||
+		(len(q.Types) > 0 && !slices.ContainsFunc(q.Types, q.wants))) {
+		return false, true
+	}
+	return scopeToBuildSource(app, q)
+}
+
 // workspacePlan is a workspace's plan and the log floor its last plan change
 // kept, from one tenant read (core.WorkspaceLogPlanOf). ok is false where no
 // plan applies.
@@ -842,7 +852,7 @@ func (s *Service) authorizeLogOwner(ctx context.Context, resource string) (clien
 // an all-types query silently loses its request lines. Render's exact Hobby
 // behavior is unverified, so this takes the documented plan error.
 func requireRequestLogsPlan(plan string, q *LogQuery) error {
-	if core.PlanAllows(plan, core.FeatureRequestLogs) {
+	if q.noRequest || core.PlanAllows(plan, core.FeatureRequestLogs) {
 		return nil
 	}
 	if slices.Contains(q.Types, LogTypeRequest) {
@@ -1167,27 +1177,19 @@ func (s *Service) QueryLogs(ctx context.Context, q LogQuery) ([]LogEntry, error)
 	// which may be tenant-prefixed. The public name/srv-id is only an API
 	// address and must not leak into the Kubernetes label selector.
 	q.scopeToApp(app)
+	if err := q.validate(); err != nil {
+		return nil, err
+	}
+	isBuildSource, empty := scopeAppLogRead(app, &q)
+	if empty || !q.narrowToBuilds() {
+		return []LogEntry{}, nil
+	}
 	fromStore := s.History != nil && !slices.Contains(q.Types, LogTypePreDeploy)
 	if err := s.applyWorkspacePlan(ctx, app, &q, fromStore); err != nil {
 		return nil, err
 	}
-	if dropStaticSiteRequests(app, &q) && len(q.Types) > 0 && !slices.ContainsFunc(q.Types, q.wants) {
-		return []LogEntry{}, nil // only request lines were asked for
-	}
-	// The App CR is in hand — its namespace is the per-tenant `<ws>` namespace
-	// (ADR043), where its pods and Loki streams also live; use it directly
-	// rather than the shared s.Namespace, exactly as the metrics feature does.
+	// The App CR's namespace is where its pods and Loki streams live (ADR043).
 	appNS := app.Namespace
-	if err := q.validate(); err != nil {
-		return nil, err
-	}
-	isBuildSource, empty := scopeToBuildSource(app, &q)
-	if empty {
-		return []LogEntry{}, nil
-	}
-	if !q.narrowToBuilds() {
-		return []LogEntry{}, nil // a build filter over lines that carry no build
-	}
 	if s.History == nil && s.PodLogs == nil {
 		return nil, core.ErrLogsUnavailable
 	}
@@ -1563,18 +1565,12 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 	if err := checkLabel(label, admitted); err != nil {
 		return nil, err
 	}
+	isBuildSource, empty := scopeAppLogRead(app, &q)
+	if empty || !q.narrowToBuilds() {
+		return []string{}, nil
+	}
 	if err := s.applyWorkspacePlan(ctx, app, &q, true); err != nil {
 		return nil, err
-	}
-	if dropStaticSiteRequests(app, &q) && len(q.Types) > 0 && !slices.ContainsFunc(q.Types, q.wants) {
-		return []string{}, nil
-	}
-	isBuildSource, empty := scopeToBuildSource(app, &q)
-	if empty {
-		return []string{}, nil
-	}
-	if !q.narrowToBuilds() {
-		return []string{}, nil // a build filter over lines that carry no build
 	}
 	if s.LabelValues == nil {
 		return nil, core.ErrLogStoreUnavailable
@@ -1758,18 +1754,17 @@ func (s *Service) followLogs(ctx context.Context, q LogQuery, emit func(LogEntry
 	if q, err = q.liveSubscribable(); err != nil {
 		return err
 	}
+	// A static site's tail without type=build stays open on keepalives.
+	staticSite := dropStaticSiteRequests(app, &q)
+	isBuildSource, _ := scopeToBuildSource(app, &q)
 	if err := s.applyWorkspacePlan(ctx, app, &q, false); err != nil {
 		return err
 	}
-	isBuildSource, _ := scopeToBuildSource(app, &q)
 	if len(q.Build) > 0 {
 		if _, err := s.scopeToBuilds(ctx, resource, isBuildSource, &q); err != nil {
 			return err
 		}
 	}
-	// A static site's tail without type=build stays open on keepalives, as a
-	// cron job's does between runs: nothing arrives, as on Render.
-	staticSite := dropStaticSiteRequests(app, &q)
 	if err := q.compileLevelFilter(); err != nil {
 		return err
 	}

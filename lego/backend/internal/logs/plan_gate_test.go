@@ -19,11 +19,17 @@ package logs
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+	"github.com/gorilla/websocket"
 )
 
 // w8/m138: HTTP request logs are a Pro-and-higher feature. On Hobby an explicit
@@ -131,5 +137,79 @@ func TestLokiTypeMatcherHonorsNoRequest(t *testing.T) {
 	}
 	if got := lokiTypeMatcher(LogQuery{noRequest: true, Types: []string{LogTypeApp}}); got != `container="app"` {
 		t.Fatalf("hobby app matcher = %s", got)
+	}
+}
+
+// Static sites and Build Sources have no HTTP request producer, including on
+// Hobby. Validation must still run before an eligible query can answer empty.
+func TestRequestLogsValidateAndScopeBeforePlan(t *testing.T) {
+	for _, kind := range []string{appv1alpha1.TypeStaticSite, appv1alpha1.TypeBuildSource} {
+		t.Run(kind, func(t *testing.T) {
+			app := sampleApp("resource")
+			app.Spec.Type = kind
+			app.Labels = map[string]string{core.LabelTenant: "tea-a"}
+			resource := app.Name
+			if kind == appv1alpha1.TypeBuildSource {
+				resource = ids.New(ids.BuildSource)
+				app = sampleBuildSourceCarrier("tea-a", resource, "builds", "")
+			}
+			svc := newService(nil, app)
+			svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return "hobby", nil })
+
+			q := LogQuery{App: resource, Types: []string{LogTypeRequest}}
+			bad := q
+			bad.TextMode = "unknown"
+			for _, read := range []struct {
+				name string
+				run  func(context.Context, LogQuery) error
+			}{
+				{"list", func(ctx context.Context, q LogQuery) error {
+					lines, err := svc.QueryLogs(ctx, q)
+					if len(lines) != 0 {
+						return fmt.Errorf("returned %d unexpected lines", len(lines))
+					}
+					return err
+				}},
+				{"labels", func(ctx context.Context, q LogQuery) error {
+					values, err := svc.LogLabelValues(ctx, LabelHost, q)
+					if len(values) != 0 {
+						return fmt.Errorf("returned unexpected labels %v", values)
+					}
+					return err
+				}},
+				{"follow", func(ctx context.Context, q LogQuery) error {
+					return svc.FollowLogs(ctx, q, func(LogEntry) error { return errors.New("unexpected request line") })
+				}},
+			} {
+				t.Run(read.name, func(t *testing.T) {
+					ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+					defer cancel()
+					if err := read.run(ctx, bad); !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "unknown textMode") {
+						t.Fatalf("invalid filters = %v, want textMode validation", err)
+					}
+					err := read.run(ctx, q)
+					if read.name == "follow" {
+						if !errors.Is(err, context.DeadlineExceeded) {
+							t.Fatalf("follow = %v, want a quiet tail until timeout", err)
+						}
+					} else if err != nil {
+						t.Fatalf("well-formed request = %v", err)
+					}
+				})
+			}
+
+			srv := revalidationTestServer(svc)
+			defer srv.Close()
+			wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/logs/subscribe?resource=" + resource + "&type=request"
+			conn, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
+			if err != nil {
+				if resp != nil {
+					defer resp.Body.Close()
+					t.Fatalf("request-only tail status = %d, want %d: %v", resp.StatusCode, http.StatusSwitchingProtocols, err)
+				}
+				t.Fatal(err)
+			}
+			defer conn.Close()
+		})
 	}
 }

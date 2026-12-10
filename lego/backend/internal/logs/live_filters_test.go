@@ -831,7 +831,6 @@ func TestSubscribeRefusesHobbyRequestLogsAndPredeployBeforeUpgrade(t *testing.T)
 	}{
 		{"resource=web&type=request", core.PlanFeatureRequiredCode, "HTTP request logs require the Pro plan"},
 		{"resource=web&statusCode=404", core.PlanFeatureRequiredCode, "HTTP request logs require the Pro plan"},
-		{"resource=site&type=request", core.PlanFeatureRequiredCode, "HTTP request logs require the Pro plan"},
 		{"project=prj-observed&statusCode=404", core.PlanFeatureRequiredCode, "HTTP request logs require the Pro plan"},
 		{"resource=web&type=predeploy", "", "has no live producer"},
 		{"resource=site&type=predeploy", "", "has no live producer"},

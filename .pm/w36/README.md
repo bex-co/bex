@@ -18,7 +18,7 @@
 
 - [x] **m891** — [Preserve a serving hostname when disabling the platform subdomain](done/m891/README.md) (6 tasks) ← from the w36 Render parity brainstorm
 - [x] **m892** — [Make exported Blueprints round-trip for cron and Postgres](done/m892/README.md) (6 tasks) ← from the w36 Render parity brainstorm
-- [ ] **m893** — [Make HTTP request log validation and eligibility consistent](m893/README.md) (6 tasks) ← from the w36 Render parity brainstorm
+- [x] **m893** — [Make HTTP request log validation and eligibility consistent](done/m893/README.md) (6 tasks) ← from the w36 Render parity brainstorm
 
 ## Inbox
 
