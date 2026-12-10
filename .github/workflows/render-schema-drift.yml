@@ -46,6 +46,9 @@ jobs:
           sparse-checkout: |
             /*
             !/.pm/
+      # Only the bootstrap toolchain: the capture builds upstream with
+      # GOTOOLCHAIN=auto, so upstream's own go.mod line picks the Go it builds
+      # with, whatever patch this resolves to (w6/251).
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: "1.27"

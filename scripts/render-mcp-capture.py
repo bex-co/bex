@@ -181,7 +181,11 @@ def capture(ref):
         ).stdout.strip()
 
         binary = os.path.join(workdir, "render-mcp-server.bin")
-        run(["go", "build", "-o", binary, "."], cwd=workdir)
+        # GOTOOLCHAIN=auto: upstream's own go.mod line picks the toolchain.
+        # actions/setup-go exports GOTOOLCHAIN=local, and the job went red
+        # without comparing anything when upstream required go 1.27.5 and
+        # setup-go's 1.27 was 1.27.4 (w6/251).
+        run(["go", "build", "-o", binary, "."], cwd=workdir, env=dict(os.environ, GOTOOLCHAIN="auto"))
 
         features = upstream_features(workdir)
         enabled = [f for f in features if f not in DECLINED_FEATURES]

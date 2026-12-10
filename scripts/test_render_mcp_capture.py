@@ -9,8 +9,10 @@ into the pin.
 import importlib.util
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("render-mcp-capture.py")
 spec = importlib.util.spec_from_file_location("render_mcp_capture", SCRIPT)
@@ -102,6 +104,30 @@ class WithGatedToolsTest(unittest.TestCase):
         gated = self.base + [tool("suspend_service", "serviceId")]
         merged = capture.with_gated_tools(self.base, {"b-feature": gated, "a-feature": gated})
         self.assertEqual({t["name"]: t.get("feature") for t in merged}["suspend_service"], "a-feature")
+
+
+class BuildToolchainTest(unittest.TestCase):
+    """w6/251: upstream's go.mod moved to go 1.27.5 while setup-go gave 1.27.4
+    with GOTOOLCHAIN=local, and the drift job went red without comparing."""
+
+    def test_upstream_is_built_with_the_toolchain_its_go_mod_names(self):
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append((cmd, kw))
+            return subprocess.CompletedProcess(cmd, 0, stdout="0123abc\n", stderr="")
+
+        with (
+            mock.patch.dict(os.environ, {"GOTOOLCHAIN": "local"}),
+            mock.patch.object(capture, "run", fake_run),
+            mock.patch.object(capture, "list_tools", return_value=[]),
+            mock.patch.object(capture, "upstream_features", return_value=[]),
+        ):
+            capture.capture("main")
+
+        builds = [kw for cmd, kw in calls if cmd[:2] == ["go", "build"]]
+        self.assertEqual(len(builds), 1)
+        self.assertEqual(builds[0].get("env", {}).get("GOTOOLCHAIN"), "auto")
 
 
 class NormalizeTest(unittest.TestCase):
