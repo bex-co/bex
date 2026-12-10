@@ -31,6 +31,8 @@ function renderCron(props: Partial<CronDeploySectionProps> = {}) {
       schedule="0 6 * * *"
       command={null}
       runtime={null}
+      builder={null}
+      repo={null}
       startCommand={null}
       {...props}
     />,
@@ -336,6 +338,7 @@ describe("CronDeploySection on a native-runtime cron (w8/m69)", () => {
       schedule: "0 6 * * *",
       command: null,
       runtime: "node",
+      repo: "https://github.com/acme/jobs",
       startCommand: BASH,
     });
     expect(screen.getByRole("textbox", { name: "Command" })).toHaveValue(BASH);
@@ -352,6 +355,7 @@ describe("CronDeploySection on a native-runtime cron (w8/m69)", () => {
       schedule: "0 6 * * *",
       command: "node override.js",
       runtime: "python",
+      repo: "https://github.com/acme/jobs",
       startCommand: "python job.py",
     });
     expect(screen.getByRole("textbox", { name: "Command" })).toHaveValue(
@@ -365,6 +369,7 @@ describe("CronDeploySection on a native-runtime cron (w8/m69)", () => {
       schedule: "0 6 * * *",
       command: "node override.js",
       runtime: "node",
+      repo: "https://github.com/acme/jobs",
       startCommand: "npm start",
     });
 
@@ -386,6 +391,7 @@ describe("CronDeploySection on a native-runtime cron (w8/m69)", () => {
       schedule: "0 6 * * *",
       command: BASH,
       runtime: "ruby",
+      repo: "https://github.com/acme/jobs",
       startCommand: "bundle exec rake job",
     });
 
@@ -400,6 +406,7 @@ describe("CronDeploySection on a native-runtime cron (w8/m69)", () => {
       schedule: "0 6 * * *",
       command: null,
       runtime: "go",
+      repo: "https://github.com/acme/jobs",
       startCommand: "./app",
     });
 
@@ -416,6 +423,7 @@ describe("CronDeploySection on a native-runtime cron (w8/m69)", () => {
       schedule: "0 6 * * *",
       command: "node override.js",
       runtime: "node",
+      repo: "https://github.com/acme/jobs",
       startCommand: "npm start",
     });
 
@@ -438,6 +446,7 @@ describe("CronDeploySection on a native-runtime cron (w8/m69)", () => {
       schedule: "0 6 * * *",
       command: null,
       runtime: "node",
+      repo: "https://github.com/acme/jobs",
       startCommand: BASH,
     });
 
@@ -462,6 +471,7 @@ describe("CronDeploySection on a native-runtime cron (w8/m69)", () => {
       schedule: "0 6 * * *",
       command: "node override.js",
       runtime: "node",
+      repo: "https://github.com/acme/jobs",
       startCommand: "npm start",
     });
 
@@ -489,6 +499,7 @@ describe("CronDeploySection on a container cron (w8/m69)", () => {
         schedule: "0 6 * * *",
         command: null,
         runtime,
+        repo: null,
         startCommand: "bin/server",
       });
 
@@ -556,5 +567,115 @@ describe("CronDeploySection role gating (w9/m619)", () => {
       "schedule",
     );
     expect(screen.queryByText(CREATE_REASON)).toBeNull();
+  });
+});
+
+// The command save must take the path the server enforces. bex-api treats a
+// cron's command as operational (next run uses it, no deploy) only for a
+// repo-backed native cron (CronCommandOperational, w10/m866): a linked cron
+// reads its source's runtime for display but carries an empty repo, so its
+// command is still release identity and the save must go through updateCronJob
+// (which toasts that a deploy applies it), allow clearing, and say so.
+// Routing it through setStartCommand saves silently while a deploy opens, and
+// refuses a clear the server honors.
+describe("CronDeploySection command routing follows the server", () => {
+  const REPO = "https://github.com/acme/jobs";
+
+  it("saves a linked native-runtime cron's command via updateCronJob", async () => {
+    const user = userEvent.setup();
+    renderCron({
+      schedule: "0 6 * * *",
+      command: "node old.js",
+      runtime: "node",
+      repo: null,
+      startCommand: "npm start",
+    });
+
+    expect(screen.getByText("Optional")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Overrides the image's default entry point. Leave blank to run the image's own command.",
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit command" }));
+    const input = screen.getByRole("textbox", { name: "Command" });
+    await user.clear(input);
+    await user.type(input, "node new.js");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(updateCronJob).toHaveBeenCalledWith(
+      "nightly",
+      "0 6 * * *",
+      "node new.js",
+      "command",
+    );
+    expect(setStartCommand).not.toHaveBeenCalled();
+  });
+
+  it("clears a linked native-runtime cron's command", async () => {
+    const user = userEvent.setup();
+    renderCron({
+      schedule: "0 6 * * *",
+      command: "node old.js",
+      runtime: "node",
+      repo: null,
+      startCommand: "npm start",
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit command" }));
+    await user.clear(screen.getByRole("textbox", { name: "Command" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(updateCronJob).toHaveBeenCalledWith(
+      "nightly",
+      "0 6 * * *",
+      "",
+      "command",
+    );
+    expect(setStartCommand).not.toHaveBeenCalled();
+  });
+
+  it("routes a repo-backed native-builder-without-runtime cron via setStartCommand", async () => {
+    const user = userEvent.setup();
+    renderCron({
+      schedule: "0 6 * * *",
+      command: "node override.js",
+      runtime: "",
+      repo: REPO,
+      builder: "native",
+      startCommand: "npm start",
+    });
+
+    expect(screen.queryByText("Optional")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit command" }));
+    const input = screen.getByRole("textbox", { name: "Command" });
+    await user.clear(input);
+    await user.type(input, "node edited.js");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(setStartCommand).toHaveBeenCalledWith("nightly", "node edited.js");
+    expect(updateCronJob).not.toHaveBeenCalled();
+  });
+
+  it("keeps a repo-backed native cron on setStartCommand", async () => {
+    const user = userEvent.setup();
+    renderCron({
+      schedule: "0 6 * * *",
+      command: "node override.js",
+      runtime: "node",
+      repo: REPO,
+      startCommand: "npm start",
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit command" }));
+    const input = screen.getByRole("textbox", { name: "Command" });
+    await user.clear(input);
+    await user.type(input, "node edited.js");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(setStartCommand).toHaveBeenCalledWith("nightly", "node edited.js");
+    expect(updateCronJob).not.toHaveBeenCalled();
   });
 });

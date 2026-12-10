@@ -17,6 +17,31 @@ export function isNativeRuntime(
   return runtime != null && Object.hasOwn(RUNTIME_COMMANDS, runtime);
 }
 
+/**
+ * True when a cron job's Command is operational — each run reads the saved
+ * command, so editing it applies from the next run with no deploy. This
+ * mirrors bex-api's `CronCommandOperational`
+ * (`lego/types/v1alpha1/app_identity.go`, w10/m866) on the fields the service
+ * view exposes: only a repo-backed native cron qualifies. A Dockerfile or
+ * prebuilt-image cron carries a release-identity command — including one that
+ * kept its native runtime for a switch back (w4/m202), whose view reports
+ * runtime "image" — and so does a build-source-linked cron, which reads its
+ * source's runtime for display but carries an empty repo.
+ *
+ * Cron-only: callers render this for cron jobs, as the server's predicate
+ * requires `spec.type == cron_job`.
+ */
+export function isCronCommandOperational(
+  runtime: string | null | undefined,
+  builder: string | null | undefined,
+  repo: string | null | undefined,
+): boolean {
+  return (
+    (repo ?? "") !== "" &&
+    (isNativeRuntime(runtime) || (builder ?? "") === "native")
+  );
+}
+
 /** The default build/start commands each native runtime is seeded with. */
 export const RUNTIME_COMMANDS: Record<
   NativeRuntime,

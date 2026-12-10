@@ -11,7 +11,7 @@ import { EditableFieldRow } from "@/features/services/components/editable-field-
 import { useCronJob } from "@/features/services/hooks/use-cron-job";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { commandText } from "@/features/services/lib/command-text";
-import { isNativeRuntime } from "@/features/services/lib/runtime";
+import { isCronCommandOperational } from "@/features/services/lib/runtime";
 import {
   cronScheduleProblem,
   describeCron,
@@ -23,8 +23,12 @@ export interface CronDeploySectionProps {
   schedule: string | null;
   /** The entrypoint override (spec.command), or null when unset/loading. */
   command: string | null;
-  /** The build runtime; a native one makes the command its start command. */
+  /** The effective runtime the service view reports. */
   runtime: string | null;
+  /** spec.builder; with a repo, "native" names the same operational command. */
+  builder: string | null;
+  /** spec.repo; only a repo-backed cron reads its saved command per run. */
+  repo: string | null;
   /** spec.startCommand: what a native cron runs when it has no override. */
   startCommand: string | null;
   /** Auto-Deploy row for a Build-Source-linked cron job (which has no Build card). */
@@ -38,24 +42,30 @@ export interface CronDeploySectionProps {
  * service with no HTTP traffic to serve or idle on. `updateCronJob` patches both
  * fields, so saving one row carries the other's persisted value unchanged.
  *
- * A native-runtime cron runs its command when it has one, in Bash under its
- * image's entrypoint (w8/350), and otherwise the start command its build
+ * A repo-backed native cron runs its command when it has one, in Bash under
+ * its image's entrypoint (w8/350), and otherwise the start command its build
  * carries. Its Command row shows what runs and saves through setStartCommand,
- * which the next run uses with no deploy (w10/m866). A container cron
- * (Dockerfile or prebuilt image) runs `command` and saves it via
- * updateCronJob, which deploys it, as Render's Docker Command save builds.
+ * which the next run uses with no deploy (w10/m866). Any other cron — a
+ * Dockerfile or prebuilt-image one, or a build-source-linked one, whose view
+ * still reports its source's native runtime — runs `command` as
+ * release identity and saves it via updateCronJob, which deploys it, as
+ * Render's Docker Command save builds.
  */
 export function CronDeploySection({
   serviceId,
   schedule,
   command,
   runtime,
+  builder,
+  repo,
   startCommand,
   autoDeploy,
 }: CronDeploySectionProps) {
   const { t } = useTranslations();
   const { updateCronJob, setStartCommand, busy, staleId } = useCronJob();
-  const native = isNativeRuntime(runtime);
+  // The save path the server enforces (CronCommandOperational): a linked
+  // cron's native-looking runtime must not take the no-deploy path.
+  const native = isCronCommandOperational(runtime, builder, repo);
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
   const loading = schedule === null;

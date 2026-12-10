@@ -25,6 +25,7 @@ interface FakeServer {
   schedule: string;
   command: string;
   runtime: string;
+  repo: string;
   startCommand: string;
   holdServer: boolean;
   /** Held reads released as transport failures instead of stale data. */
@@ -45,6 +46,7 @@ function newServer(): FakeServer {
     schedule: "0 0 15 * *",
     command: "sh -c 'printf \"old\\n\"'",
     runtime: "image",
+    repo: "",
     startCommand: "",
     holdServer: false,
     failHeld: 0,
@@ -166,7 +168,7 @@ const link = new ApolloLink(
               maintenanceMode: null,
               cacheProfile: "",
               savedCacheProfile: "",
-              repo: "",
+              repo: server.repo,
               branch: "",
               imagePath: "docker.io/library/busybox:1.37.0",
               buildSourceId: null,
@@ -254,6 +256,8 @@ function Page({ watchers = 0 }: { watchers?: number }) {
         schedule={s ? (s.schedule ?? "") : null}
         command={s ? (s.command ?? null) : null}
         runtime={s?.runtime ?? null}
+        builder={s?.builder ?? null}
+        repo={s?.repo ?? null}
         startCommand={s?.startCommand ?? null}
       />
     </>
@@ -403,6 +407,7 @@ describe("cron saves survive a late pre-save Server read (w4/276)", () => {
 
   it("native cron (w8/m69): a held stale read cannot restore the dropped override", async () => {
     server.runtime = "node";
+    server.repo = "https://github.com/acme/jobs";
     server.startCommand = "npm start";
     server.command = "[[ 1 = 1 ]] && printf old";
     const page = renderPage();
