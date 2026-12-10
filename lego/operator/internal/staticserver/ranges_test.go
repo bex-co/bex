@@ -363,30 +363,77 @@ func FuzzEdgeRanges(f *testing.F) {
 // TestARangeOnAnEmptyFileIsRefused: a Range on a body of no bytes parses yet
 // satisfies nothing — byterange.Parse answers ([], true), which the edge reads
 // as its empty 416 (w6/213, w6/215; the edgecache sibling pins Content-Range
-// bytes */0) — but Format's "bytes=0-" is the one Range ServeContent answers
-// 200 for, so serveObject answers the 416 itself. Ignored forms still answer
-// as the plain GET. By GET and HEAD alike.
+// bytes */0) — but ServeContent answers any Range on an empty body with 200,
+// so fileResponseWriter answers the 416. Ignored forms still answer as the
+// plain GET, as does any Range on a compressible file's identity body, which
+// takes no ranges at any size (ADR029 § Range). By GET and HEAD alike.
 func TestARangeOnAnEmptyFileIsRefused(t *testing.T) {
 	h, _ := newTestHandler(t, Site{}, map[string]Object{
+		key("empty.png"): {Body: []byte{}, ContentType: "image/png"},
 		key("empty.txt"): {Body: []byte{}, ContentType: "text/plain"},
 	})
+	refused := []string{"bytes=0-", "bytes=0-0", "bytes=-3", "bytes=5-", "bytes="}
+	ignored := []string{"items=0-9", "bytes=0-9,", "bytes=0 - 9"}
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
-		plain := doWith(h, method, "/empty.txt", nil)
-		if plain.Code != http.StatusOK || plain.Header().Get("Content-Range") != "" {
-			t.Fatalf("%s /empty.txt => %d Content-Range %q, want the plain 200", method, plain.Code, plain.Header().Get("Content-Range"))
+		for _, path := range []string{"/empty.png", "/empty.txt"} {
+			plain := doWith(h, method, path, nil)
+			if plain.Code != http.StatusOK || plain.Header().Get("Content-Range") != "" {
+				t.Fatalf("%s %s => %d Content-Range %q, want the plain 200", method, path, plain.Code, plain.Header().Get("Content-Range"))
+			}
+			asPlain := ignored
+			if path == "/empty.png" {
+				for _, header := range refused {
+					rec := doWith(h, method, path, http.Header{"Range": []string{header}})
+					checkRangeAnswer(t, fmt.Sprintf("%s %s Range %q", method, path, header), rec, method, []byte{}, refusedRange(header))
+				}
+			} else {
+				asPlain = append(append([]string(nil), refused...), ignored...)
+			}
+			for _, header := range asPlain {
+				rec := doWith(h, method, path, http.Header{"Range": []string{header}})
+				label := fmt.Sprintf("%s %s Range %q", method, path, header)
+				if rec.Code != plain.Code || rec.Header().Get("Content-Range") != "" ||
+					rec.Header().Get("Content-Type") != plain.Header().Get("Content-Type") ||
+					!bytes.Equal(rec.Body.Bytes(), plain.Body.Bytes()) {
+					t.Errorf("%s => %d Content-Range %q Content-Type %q and %d body bytes, want the plain GET's answer",
+						label, rec.Code, rec.Header().Get("Content-Range"), rec.Header().Get("Content-Type"), rec.Body.Len())
+				}
+			}
 		}
-		for _, header := range []string{"bytes=0-", "bytes=0-0", "bytes=-3", "bytes=5-", "bytes="} {
-			rec := doWith(h, method, "/empty.txt", http.Header{"Range": []string{header}})
-			checkRangeAnswer(t, fmt.Sprintf("%s /empty.txt Range %q", method, header), rec, method, []byte{}, refusedRange(header))
+	}
+}
+
+// TestAnEmptyFileRangeKeepsItsPreconditions: the empty 416 is the Range's own
+// answer, so it waits on the preconditions ServeContent evaluates first, as the
+// edgecache sibling's HIT does: a matching If-None-Match still answers 304, and
+// an If-Range that does not match the file's tag drops the Range to the plain
+// 200. A matching If-Range keeps the 416. By GET and HEAD alike.
+func TestAnEmptyFileRangeKeepsItsPreconditions(t *testing.T) {
+	h, _ := newTestHandler(t, Site{}, map[string]Object{
+		key("empty.png"): {Body: []byte{}, ContentType: "image/png"},
+	})
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		tag := doWith(h, method, "/empty.png", nil).Header().Get("Etag")
+		if !strings.HasPrefix(tag, `"`) {
+			t.Fatalf("%s /empty.png sent ETag %q, want a strong tag", method, tag)
 		}
-		for _, header := range []string{"items=0-9", "bytes=0-9,", "bytes=0 - 9"} {
-			rec := doWith(h, method, "/empty.txt", http.Header{"Range": []string{header}})
-			label := fmt.Sprintf("%s /empty.txt Range %q", method, header)
-			if rec.Code != plain.Code || rec.Header().Get("Content-Range") != "" ||
-				rec.Header().Get("Content-Type") != plain.Header().Get("Content-Type") ||
-				!bytes.Equal(rec.Body.Bytes(), plain.Body.Bytes()) {
-				t.Errorf("%s => %d Content-Range %q Content-Type %q and %d body bytes, want the plain GET's answer",
-					label, rec.Code, rec.Header().Get("Content-Range"), rec.Header().Get("Content-Type"), rec.Body.Len())
+		cases := []struct {
+			name   string
+			header http.Header
+			want   int
+		}{
+			{"If-None-Match matches", http.Header{"Range": {"bytes=0-"}, "If-None-Match": {tag}}, http.StatusNotModified},
+			{"If-Range is another tag", http.Header{"Range": {"bytes=0-"}, "If-Range": {`"other"`}}, http.StatusOK},
+			{"If-Range is the weak tag", http.Header{"Range": {"bytes=0-"}, "If-Range": {"W/" + tag}}, http.StatusOK},
+			{"If-Range matches", http.Header{"Range": {"bytes=0-"}, "If-Range": {tag}}, http.StatusRequestedRangeNotSatisfiable},
+		}
+		for _, c := range cases {
+			rec := doWith(h, method, "/empty.png", c.header)
+			if rec.Code != c.want {
+				t.Errorf("%s /empty.png %s => %d, want %d", method, c.name, rec.Code, c.want)
+			}
+			if c.want != http.StatusRequestedRangeNotSatisfiable && rec.Header().Get("Content-Range") != "" {
+				t.Errorf("%s /empty.png %s sent Content-Range %q", method, c.name, rec.Header().Get("Content-Range"))
 			}
 		}
 	}
