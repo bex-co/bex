@@ -29,4 +29,5 @@
 - [ ] **004** — [A Postgres's Metrics charts mark its database events, and a cluster's badge zooms, as Render's do](004.md) (~2h; may promote) ← w37/m925 t004 (Render parity follow-up), 2026-12-10
 - [ ] **005** — [The Scaling and Disk pages' Recent Metrics charts zoom on a drag, with Render's Reset zoom](005.md) (~1h) ← w37/m925 t004 (Render parity follow-up), 2026-12-10
 - [ ] **006** — [A single event's badge on a Metrics chart opens that event in the timeline, as Render's does](006.md) (~1h) ← w37/m925 t004 (Render parity follow-up), 2026-12-10
+- [ ] **007** — [With no workspace selected, an MCP call's invalid argument is refused in Render's order](007.md) (~1h) ← w37/m943 t005 (Render parity follow-up), 2026-12-10
 - [x] **002** — [Name the selected range in empty charts](done/002.md) (~45–60m) ← transferred from w6/259

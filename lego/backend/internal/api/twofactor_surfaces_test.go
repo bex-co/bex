@@ -213,7 +213,9 @@ func TestAnUnenrolledMemberGetsTheSameCodedRefusalOnEverySurface(t *testing.T) {
 		}
 	})
 	t.Run("MCP", func(t *testing.T) {
-		res := mcpCall(t, srv, member, "list_services", nil)
+		// The member has two workspaces, so the call names the one it reads
+		// (Render's no-workspace refusal otherwise, w37/m943).
+		res := mcpCall(t, srv, member, "list_services", map[string]any{"workspaceId": on})
 		if !res.IsError || !strings.HasPrefix(mcpText(res), twoFactorCode+":") {
 			t.Fatalf("MCP = error=%v %q, want the tool error prefixed %s:", res.IsError, mcpText(res), twoFactorCode)
 		}
@@ -221,7 +223,7 @@ func TestAnUnenrolledMemberGetsTheSameCodedRefusalOnEverySurface(t *testing.T) {
 }
 
 func TestAnEnrolledMemberIsUnaffectedOnEverySurface(t *testing.T) {
-	srv, _, _ := twoFactorSurfaces(t)
+	srv, on, _ := twoFactorSurfaces(t)
 	member := sessionOf("enrolled")
 
 	if status, _ := restDo(t, srv, member, http.MethodGet, "/v1/services"); status != http.StatusOK {
@@ -230,7 +232,7 @@ func TestAnEnrolledMemberIsUnaffectedOnEverySurface(t *testing.T) {
 	if out := graphqlDo(t, srv, member, `{ services { id } }`); graphqlCode(out) != "" {
 		t.Fatalf("GraphQL = %v, want no error", out)
 	}
-	if res := mcpCall(t, srv, member, "list_services", nil); res.IsError {
+	if res := mcpCall(t, srv, member, "list_services", map[string]any{"workspaceId": on}); res.IsError {
 		t.Fatalf("MCP = %q, want success", mcpText(res))
 	}
 }
@@ -251,13 +253,13 @@ func TestTheBlockedMembersOtherWorkspaceIsUnaffectedOnEverySurface(t *testing.T)
 }
 
 func TestAPlatformPrincipalIsExemptOnEverySurface(t *testing.T) {
-	srv, _, _ := twoFactorSurfaces(t)
+	srv, on, _ := twoFactorSurfaces(t)
 	// bex-platform is a member but not a Kratos identity: nothing to enroll.
 	member := core.Identity{Subject: "bex-platform", Method: "session"}
 	if status, _ := restDo(t, srv, member, http.MethodGet, "/v1/services"); status != http.StatusOK {
 		t.Fatalf("REST = %d, want 200", status)
 	}
-	if res := mcpCall(t, srv, member, "list_services", nil); res.IsError {
+	if res := mcpCall(t, srv, member, "list_services", map[string]any{"workspaceId": on}); res.IsError {
 		t.Fatalf("MCP = %q, want success", mcpText(res))
 	}
 }
@@ -271,7 +273,7 @@ func TestAnAPIKeyBorrowsItsCreatorsSecondFactorOnEverySurface(t *testing.T) {
 	if got := graphqlCode(graphqlDo(t, srv, blocked, `{ services { id } }`)); got != twoFactorCode {
 		t.Fatalf("GraphQL = %q, want %s", got, twoFactorCode)
 	}
-	if res := mcpCall(t, srv, blocked, "list_services", nil); !res.IsError || !strings.HasPrefix(mcpText(res), twoFactorCode+":") {
+	if res := mcpCall(t, srv, blocked, "list_services", map[string]any{"workspaceId": on}); !res.IsError || !strings.HasPrefix(mcpText(res), twoFactorCode+":") {
 		t.Fatalf("MCP = error=%v %q", res.IsError, mcpText(res))
 	}
 

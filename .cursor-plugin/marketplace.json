@@ -7,7 +7,7 @@
   },
   "metadata": {
     "description": "Cursor plugins for deploying, debugging, and monitoring applications on bex",
-    "version": "1.0.0+6050aedb5581"
+    "version": "1.0.0+07fb41857764"
   },
   "plugins": [
     {

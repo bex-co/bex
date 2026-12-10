@@ -339,9 +339,11 @@ jq -e '(.errors // [] | length) == 0 and (.data.logLabelValues | index("403") !=
 [[ "$(jq -c '[.data.logs.logs[].id] | sort' <<<"$blocked_gql")" == "$(jq -c '[.[].id] | sort' <<<"$blocked_rest")" ]] \
   || fail "GraphQL and REST returned different refusal records"
 
-mcp_payload="$(jq -n --arg resource "$service_id" --arg path "$blocked_path" '{
+# workspaceId: a caller with several workspaces names one, or the MCP server
+# refuses to pick (w37/m943).
+mcp_payload="$(jq -n --arg resource "$service_id" --arg path "$blocked_path" --arg workspace "$workspace_id" '{
   jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"list_logs",arguments:{
-    resource:[$resource],type:["request"],statusCode:["403"],path:[$path],limit:100}}}')"
+    workspaceId:$workspace,resource:[$resource],type:["request"],statusCode:["403"],path:[$path],limit:100}}}')"
 blocked_mcp="$(api_curl -fsS -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2025-06-18' \
   -X POST -d "$mcp_payload" "$api/mcp")"

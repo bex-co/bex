@@ -27,8 +27,11 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-func TestMCPDefaultsToCallerWorkspace(t *testing.T) {
-
+// A caller with one workspace is served with no workspaceId: the call runs in
+// that workspace, as Render's sole-workspace fallback runs it (w37/m943). A
+// caller with several is refused before the tool runs, in the api package's
+// MCP binding (mcp_sole_workspace_test.go), so this tool never sees one.
+func TestMCPServesASoleWorkspaceCaller(t *testing.T) {
 	st := newFakeProjectStore(store.Project{ID: "prj-1", TenantID: "tea-a", Name: "default-project"}, store.Project{ID: "prj-2", TenantID: "tea-b", Name: "foreign-project"})
 	svc := &Service{Base: &core.Base{Authz: allowChecker{}, Workspace: defaultProjectWorkspace{}}, Store: st}
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "member", Method: "session"})

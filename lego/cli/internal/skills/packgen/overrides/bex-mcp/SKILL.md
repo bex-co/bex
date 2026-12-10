@@ -108,7 +108,7 @@ Follow the current OAuth or API-key configuration fetched through `references/be
 
 ### Empty results and workspace selection
 
-If `list_services()` connects successfully but returns no services, check the call's `workspaceId`. Use `list_workspaces()` if the intended workspace has not been confirmed, then pass that ID explicitly on related resource calls. bex has no session-based workspace selection: a call without `workspaceId` runs in the account's default workspace. Also verify that the signed-in account or API key has access to the intended workspace. If API-key auth is configured, check that `BEX_API_KEY` is available where the client starts. Do not diagnose the server URL as the primary problem when the MCP call itself succeeds.
+If `list_services()` connects successfully but returns no services, check the call's `workspaceId`. Use `list_workspaces()` if the intended workspace has not been confirmed, then pass that ID explicitly on related resource calls. bex has no session-based workspace selection: a call without `workspaceId` runs only for an account with a single workspace. Also verify that the signed-in account or API key has access to the intended workspace. If API-key auth is configured, check that `BEX_API_KEY` is available where the client starts. Do not diagnose the server URL as the primary problem when the MCP call itself succeeds.
 
 ### Blueprint capabilities
 

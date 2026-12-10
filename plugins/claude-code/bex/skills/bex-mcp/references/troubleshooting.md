@@ -58,15 +58,15 @@ Use the current client-specific setup instructions fetched through [bex-access.m
 
 ## Workspace Issues
 
-### Wrong workspace
+### "No workspace selected"
 
-**Cause:** A call without `workspaceId` runs in the account's default workspace; bex has no session-based workspace selection.
+**Cause:** The call named no `workspaceId` and the account can reach more than one workspace. bex runs a call without `workspaceId` only for an account with a single workspace; it never picks one of several.
 
-**Fix:** Follow the workspace workflow in [bex-access.md](bex-access.md): confirm the workspace with `list_workspaces()` and pass its ID as `workspaceId`.
+**Fix:** Follow the workspace workflow in [bex-access.md](bex-access.md): call `list_workspaces()`, ask the user which workspace to use, and retry the call with its ID as `workspaceId`.
 
 ### Operations return empty results
 
-**Cause:** The workspace has no services, or the call ran in another workspace (no `workspaceId`, or the wrong one).
+**Cause:** The workspace has no services, or the call named another workspace.
 
 **Fix:** Call `list_workspaces()` to find the intended workspace and pass its ID as `workspaceId` on the call. Verify credential access before concluding that no resources exist.
 

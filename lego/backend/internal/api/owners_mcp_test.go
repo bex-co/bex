@@ -112,11 +112,9 @@ func TestMCP_ExplicitWorkspaceScopesListServices(t *testing.T) {
 		t.Fatalf("list_workspaces = %+v, want 2 workspaces", lw)
 	}
 
-	// Omitting workspaceId uses the caller's deterministic default workspace.
-	defaulted := callTool[[]struct{ Name string }](t, cs, "list_services", nil)
-	if len(defaulted) != 1 || defaulted[0].Name != "first-web" {
-		t.Fatalf("default list_services = %+v, want only first-web", defaulted)
-	}
+	// Omitting workspaceId refuses to pick one of the caller's two workspaces,
+	// as Render's server does (render-mcp-server #285, w37/m943).
+	requireNoWorkspaceSelected(t, cs, "list_services", nil)
 
 	// The explicit workspace applies to this call only.
 	scoped := callTool[[]struct{ Name string }](t, cs, "list_services", map[string]any{"workspaceId": second.ID})
@@ -285,12 +283,20 @@ func TestMCP_CreateLandsInExplicitWorkspace(t *testing.T) {
 	srv := NewServer(base, Deps{WorkspaceStore: st})
 	cs := mcpSessionAs(t, srv, "client-1")
 
-	// With no workspaceId, a create lands in the caller's DEFAULT workspace (the
-	// oldest membership — `first`).
-	callTool[struct{ ID string }](t, cs, "create_web_service",
+	// With no workspaceId, a caller with two workspaces creates nothing: Render's
+	// server refuses rather than pick one (w37/m943), so the create never runs.
+	requireNoWorkspaceSelected(t, cs, "create_web_service",
 		map[string]any{"name": "before", "image": "nginx", "runtime": "image", "buildCommand": "", "startCommand": ""})
+	var unselected appv1alpha1.AppList
+	if err := cl.List(context.Background(), &unselected, client.MatchingLabels{core.LabelServiceName: "before"}); err != nil || len(unselected.Items) != 0 {
+		t.Fatalf("an unselected create wrote %d Apps (%v), want none", len(unselected.Items), err)
+	}
+
+	// workspaceId applies to this create and lands it in `first`.
+	callTool[struct{ ID string }](t, cs, "create_web_service",
+		map[string]any{"name": "before", "image": "nginx", "runtime": "image", "buildCommand": "", "startCommand": "", "workspaceId": first.ID})
 	if got := appTenant(t, cl, "before"); got != first.ID {
-		t.Errorf("unselected create landed in %q, want the default workspace %q", got, first.ID)
+		t.Errorf("explicit create landed in %q, want %q", got, first.ID)
 	}
 
 	// workspaceId applies to this create and lands it in `second`.

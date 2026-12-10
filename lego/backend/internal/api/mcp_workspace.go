@@ -108,9 +108,10 @@ func mcpWorkspaceMiddleware(base *core.Base, checkScope func(context.Context, st
 
 // mcpBindCallWorkspace binds a tool call's explicit workspaceId onto the context
 // after checking the caller may act in it, and strips the argument before the
-// tool sees it. A caller-scoped tool (one that answers about the caller rather
-// than a workspace) passes straight through, as does any request shape that
-// isn't a tool call.
+// tool sees it. A call that names none runs only if the caller has a sole
+// workspace (mcpRequireSoleWorkspace). A caller-scoped tool (one that answers
+// about the caller rather than a workspace) passes straight through, as does
+// any request shape that isn't a tool call.
 //
 // The order is capability before existence on every path: the scope check runs
 // before the workspace is bound or validated, so a narrowed token reads
@@ -141,8 +142,59 @@ func mcpBindCallWorkspace(ctx context.Context, base *core.Base, method string, r
 		if err := base.ValidateNamedWorkspace(ctx); err != nil {
 			return mcpCallError(ctx, fmt.Errorf("cannot access workspace %s: %w", workspaceID, err)), nil
 		}
+	} else if err := mcpRequireSoleWorkspace(ctx, base, call.Params.Name); err != nil {
+		return mcpCallError(ctx, err), nil
 	}
 	return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, resolved)
+}
+
+// errNoWorkspace is Render's config.ErrNoWorkspace word for word
+// (render-mcp-server pkg/config/config.go:21 at 11c519d): what a call that
+// names no workspace answers when the caller cannot be placed in exactly one.
+var errNoWorkspace = errors.New("no workspace selected. To resolve: " +
+	"(1) call the `list_workspaces` tool to see the workspaces this account has access to, " +
+	"(2) ask the user which workspace to use — do NOT pick one yourself, since acting on the " +
+	"wrong workspace can cause destructive changes to unintended resources, " +
+	"(3) once the user confirms, retry the original tool call with that `workspaceId`. " +
+	"The `select_workspace` tool remains available for clients that rely on MCP session state")
+
+// mcpWorkspaceFreeTools are Render's workspace-scoped tools whose handlers
+// never read the call's workspace (render-mcp-server 11c519d: GetService,
+// GetDeploy, ListDeploys, ListEvents, GetPostgres, GetKeyValue, and
+// query_render_postgres's GetPostgres and GetPostgresConnectionInfo). Render
+// serves them with no workspace selected whatever the credential reaches, and
+// bex's by-id resolution already finds the resource in any of the caller's
+// workspaces, so they skip the sole-workspace rule.
+var mcpWorkspaceFreeTools = map[string]struct{}{
+	"get_service":           {},
+	"get_deploy":            {},
+	"list_deploys":          {},
+	"list_events":           {},
+	"get_postgres":          {},
+	"get_key_value":         {},
+	"query_render_postgres": {},
+}
+
+// mcpRequireSoleWorkspace is Render's sole-workspace rule (render-mcp-server
+// #285, pkg/workspace/tools.go withSoleWorkspace) for a call that names no
+// workspace: it runs only when the caller belongs to exactly one, in that one,
+// which is what the caller's default resolves to. Several, or a membership
+// lookup that fails, answers errNoWorkspace before the tool runs, never the
+// oldest of them. Nothing is stored: the next call decides again.
+//
+// The membership set is ListOwnerIDs', the one REST's lists span. A caller
+// with no membership of its own (the platform bootstrap client), the
+// store-off mode and the local stdio server keep the single default
+// workspace, as those lists do.
+func mcpRequireSoleWorkspace(ctx context.Context, base *core.Base, tool string) error {
+	if _, free := mcpWorkspaceFreeTools[tool]; free || base == nil {
+		return nil
+	}
+	members, err := base.ListOwnerIDs(ctx, nil)
+	if err != nil || len(members) > 1 {
+		return errNoWorkspace
+	}
+	return nil
 }
 
 func mcpRequireScope(ctx context.Context, checkScope func(context.Context, string, json.RawMessage) error, tool string, args json.RawMessage) error {

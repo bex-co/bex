@@ -1,23 +1,23 @@
 # w37 · m943 — An MCP call with no `workspaceId` refuses to guess among several workspaces, as Render's does
 
-**Worker:** worker37 **Goal:** an MCP call that names no workspace runs only when the caller can reach exactly one; otherwise it gets Render's `no workspace selected` and changes nothing. **Status:** todo
+**Worker:** worker37 **Goal:** an MCP call that names no workspace runs only when the caller can reach exactly one; otherwise it gets Render's `no workspace selected` and changes nothing. **Status:** in progress (t001–t003, t005–t007 done; t004 waits for production to run the change)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Record Render's workspace resolver at render-mcp-server 11c519d](t001.md) | 30m | — |
-| t002 | [Refuse a no-workspace MCP call from a caller with several workspaces](t002.md) | 75m | t001 |
-| t003 | [Move bex's own callers and docs off the default workspace](t003.md) | 60m | t002 |
-| t004 | [Live check on dev-37](t004.md) | 30m | t003 |
-| t005 | [Render parity](t005.md) | 30m | t004 |
-| t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 45m | t005 |
+| t001 | [Record Render's workspace resolver at render-mcp-server 11c519d](done/t001.md) — **DONE** | 30m | — |
+| t002 | [Refuse a no-workspace MCP call from a caller with several workspaces](done/t002.md) — **DONE** | 75m | t001 |
+| t003 | [Move bex's own callers and docs off the default workspace](done/t003.md) — **DONE** | 60m | t002 |
+| t004 | [Live check on production](t004.md) | 30m | t003 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 30m | t004 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 45m | t005 |
 | t008 | [Closeout](t008.md) | 15m | t007 |
 
 ## Definition of done
 
-1. On dev-37, an OAuth MCP caller with two workspaces calling `list_services` (and any other workspace-scoped tool) with no `workspaceId` gets Render's `ErrNoWorkspace` text verbatim and nothing runs; naming `workspaceId` is served.
+1. On production, an OAuth or session MCP caller with two workspaces calling `list_services` (and any other workspace-scoped tool Render's server refuses) with no `workspaceId` gets Render's `ErrNoWorkspace` text verbatim and nothing runs; naming `workspaceId` is served. Two amendments, 2026-12-10. dev-37 cannot exist (`scripts/dev-env.sh` takes N from 1 to 10, and the worker host has no kind, kubectl or helm), so the walk runs on production. Render's seven tools that never read the workspace run without one, as on Render ([t001](done/t001.md)).
 2. A caller with one workspace (every API key) is served with or without `workspaceId`, and the sole workspace is never stored.
 3. ADR006, the ADR018 identity row, the MCP pin notes and the skills pack describe this rule, and `go test ./...` passes in `lego/backend` and `lego/cli`.
 
