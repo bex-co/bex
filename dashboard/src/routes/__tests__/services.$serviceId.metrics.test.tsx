@@ -77,14 +77,17 @@ vi.mock("@/features/metrics/components/metrics-filters", () => ({
     events,
     range,
     presets,
+    logsPath,
   }: {
     events?: unknown;
     range: { id: string };
     presets?: { id: string }[];
+    logsPath?: string;
   }) => (
     <p
       data-events={events ? "yes" : "no"}
       data-range={range.id}
+      data-logs-path={logsPath ?? "none"}
       // No presets: RangeSelect's own default, the full ladder.
       data-presets={
         presets
@@ -347,6 +350,40 @@ describe("ServiceMetricsPage for a cron job (w3/103)", () => {
     expect(screen.getByText("network card")).toHaveAttribute(
       "data-markers",
       "yes",
+    );
+  });
+});
+
+// w4/818: Render's ServiceMetrics and CronJobMetrics offer Open in logs on
+// the service's Logs (`./logs`); bex has no Logs page for a static site.
+describe("ServiceMetricsPage's Open in logs (w4/818)", () => {
+  it.each([
+    ["web_service", "srv-1"],
+    ["private_service", "srv-1"],
+    ["background_worker", "srv-1"],
+    ["cron_job", "crn-1"],
+  ])("hands a %s's toolbar its Logs page", (type, id) => {
+    serverState.service = {
+      id,
+      type,
+      suspended: false,
+      phase: "Running",
+    } as ServiceView;
+    render(<ServiceMetricsPage serviceId={id} />);
+
+    expect(screen.getByText("filters")).toHaveAttribute(
+      "data-logs-path",
+      `/services/${id}/logs`,
+    );
+  });
+
+  it("hands a static site's toolbar none", () => {
+    serverState.service = { id: "srv-1", type: "static_site" } as ServiceView;
+    render(<ServiceMetricsPage serviceId="srv-1" />);
+
+    expect(screen.getByText("filters")).toHaveAttribute(
+      "data-logs-path",
+      "none",
     );
   });
 });

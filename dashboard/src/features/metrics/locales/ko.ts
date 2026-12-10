@@ -804,6 +804,11 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "취소",
     description: "Custom range cancel button",
   },
+  "metrics.openInLogs": {
+    message: "로그에서 열기",
+    description:
+      "Metrics pages (w4/818, Render's words): link in the Custom time range dialog of a service's, Postgres's or Key Value's Metrics, opening its Logs page on the same window in a new tab",
+  },
   "metrics.rangeCustomErrorOrder": {
     message: "종료 시각은 시작 시각보다 늦어야 합니다.",
     description: "Custom range validation: end not after start",

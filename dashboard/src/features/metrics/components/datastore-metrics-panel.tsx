@@ -359,6 +359,8 @@ interface DatastoreMetricsPanelProps {
  * covers the chosen range. A Postgres or Key Value adds Render's
  * Percentage/Total switch, and a Postgres with read replicas a selector
  * reading one replica's metrics, the ones Render shows on its page (w6/m871).
+ * Their Custom picker offers Render's Open in logs on the datastore's Logs
+ * (w4/818); a service's disk chart has none, as Render's.
  *
  * It sits behind the role's service-activity gate (w9/m621).
  */
@@ -410,6 +412,11 @@ function DatastoreMetrics({
   // What the charts read: the Postgres, or its selected read replica.
   const target = replica?.id ?? resource;
   const rangeBound = useMetricsRetentionBound(resource);
+  const logsPath = isDatabase
+    ? `/databases/${resource}/logs`
+    : isKeyValue
+      ? `/keyvalue/${resource}/logs`
+      : undefined;
   // ONE live window for every read, as on the service Metrics page: its tick
   // refetches by moving start/end, so Apollo's own poll timer stays off. The
   // limit and capacity reads take it too, so a past custom range labels the
@@ -647,6 +654,11 @@ function DatastoreMetrics({
             range={range}
             onRangeChange={setRange}
             bound={rangeBound}
+            customLink={
+              logsPath
+                ? { label: t("metrics.openInLogs"), path: logsPath }
+                : undefined
+            }
           />
           {replicas.length > 0 ? (
             <Select

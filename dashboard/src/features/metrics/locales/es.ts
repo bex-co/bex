@@ -862,6 +862,11 @@ const esMetrics: Record<string, TranslationEntry> = {
     message: "Cancelar",
     description: "Custom range cancel button",
   },
+  "metrics.openInLogs": {
+    message: "Abrir en logs",
+    description:
+      "Metrics pages (w4/818, Render's words): link in the Custom time range dialog of a service's, Postgres's or Key Value's Metrics, opening its Logs page on the same window in a new tab",
+  },
   "metrics.rangeCustomErrorOrder": {
     message: "El fin debe ser posterior al inicio.",
     description: "Custom range validation: end not after start",

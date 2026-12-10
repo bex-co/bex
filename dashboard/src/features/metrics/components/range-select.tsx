@@ -28,7 +28,7 @@ import {
   makeCustomRange,
   parseRangePreset,
   presetWithinBound,
-  type CustomRange,
+  rangeToSearch,
   type RangeBound,
   type RangePreset,
   type RangeSelection,
@@ -36,6 +36,7 @@ import {
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatMediumDateTime, formatTimeWindow } from "@/common/lib/format";
+import { searchHref } from "@/features/logs/lib/log-search";
 
 // The "Custom" dropdown value — a sentinel that opens the date-time picker
 // instead of applying a preset (w5/m56).
@@ -81,15 +82,20 @@ export interface RangeSelectProps {
   /**
    * A link the custom range picker offers for the window it holds, opening
    * in a new tab while the window is valid: a log explorer's Open in metrics
-   * (w4/m884, Render's `renderFooterLink`).
+   * (w4/m884) and a Metrics page's Open in logs (w4/818), Render's
+   * `renderFooterLink`.
    */
   customLink?: CustomRangeLink;
 }
 
-/** A custom range picker's link for the window it holds. */
+/**
+ * A custom range picker's link: `path` on the window the picker holds, as
+ * `range=custom&rangeStart&rangeEnd`, which every bex Logs and Metrics page
+ * reads.
+ */
 export interface CustomRangeLink {
   label: string;
-  href: (range: CustomRange) => string;
+  path: string;
 }
 
 /**
@@ -286,7 +292,10 @@ function CustomRangeDialog({
   const { t, i18n } = useTranslations();
   const [error, setError] = useState<string | null>(null);
   const held = link ? draftRange(draft) : undefined;
-  const linkHref = link && typeof held === "object" ? link.href(held) : null;
+  const linkHref =
+    link && typeof held === "object"
+      ? searchHref(link.path, { ...rangeToSearch(held) })
+      : null;
 
   function apply() {
     const made = draftRange(draft);

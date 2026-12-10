@@ -31,6 +31,9 @@ interface MetricsFiltersProps {
   /** The ranges offered, the full ladder unless the page is bandwidth-only
    *  (`BANDWIDTH_ONLY_RANGE_PRESETS`, w4/766). */
   presets?: RangePreset[];
+  /** The service's Logs page, which the Custom picker offers as Render's
+   *  Open in logs (w4/818); omitted where the service has none. */
+  logsPath?: string;
 }
 
 /**
@@ -50,9 +53,13 @@ export function MetricsFilters({
   onRangeChange,
   events,
   presets,
+  logsPath,
 }: MetricsFiltersProps) {
   const { t } = useTranslations();
   const rangeBound = useMetricsRetentionBound(resource);
+  const customLink = logsPath
+    ? { label: t("metrics.openInLogs"), path: logsPath }
+    : undefined;
 
   if (!events) {
     return (
@@ -62,6 +69,7 @@ export function MetricsFilters({
           onRangeChange={onRangeChange}
           bound={rangeBound}
           presets={presets}
+          customLink={customLink}
         />
       </div>
     );
@@ -103,6 +111,7 @@ export function MetricsFilters({
         onRangeChange={onRangeChange}
         bound={rangeBound}
         presets={presets}
+        customLink={customLink}
         // Shares the phone row with the events select and the toggle.
         triggerClassName="max-sm:w-auto max-sm:min-w-0 max-sm:flex-1"
       />

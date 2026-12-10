@@ -1358,6 +1358,53 @@ describe("DatastoreMetricsPanel", () => {
       }
       expect(screen.getByText(bound.hint!)).toBeInTheDocument();
     });
+
+    // w4/818: Render's DatabaseMetrics and Key Value Metrics keep their
+    // range picker's Open in logs (`canOpenInLogs`, default true), opening
+    // `./logs` on the window the Custom picker holds, in a new tab.
+    it.each([
+      ["database", "dpg-abc", "/databases/dpg-abc/logs"],
+      ["keyvalue", "red-abc", "/keyvalue/red-abc/logs"],
+    ] as const)(
+      "offers a %s's Logs on the custom window, in a new tab",
+      async (kind, resource, logsPath) => {
+        const user = userEvent.setup();
+        mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+        render(<DatastoreMetricsPanel kind={kind} resource={resource} />);
+
+        await user.click(screen.getByRole("combobox", { name: "Time range" }));
+        await user.click(screen.getByRole("option", { name: /Custom/ }));
+        fireEvent.change(screen.getByLabelText("Start"), {
+          target: { value: "2026-07-01T00:00" },
+        });
+        fireEvent.change(screen.getByLabelText("End"), {
+          target: { value: "2026-07-01T06:00" },
+        });
+        const link = screen.getByRole("link", { name: "Open in logs" });
+        const href = new URL(link.getAttribute("href")!, "https://x");
+        expect(href.pathname).toBe(logsPath);
+        expect(Object.fromEntries(href.searchParams)).toEqual({
+          range: "custom",
+          rangeStart: new Date("2026-07-01T00:00").toISOString(),
+          rangeEnd: new Date("2026-07-01T06:00").toISOString(),
+        });
+        expect(link).toHaveAttribute("target", "_blank");
+      },
+    );
+
+    // Render's disk chart is not its Metrics page's range picker.
+    it("offers no Open in logs on a service's disk", async () => {
+      const user = userEvent.setup();
+      mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+      render(<DatastoreMetricsPanel kind="service" resource="srv-x" />);
+
+      await user.click(screen.getByRole("combobox", { name: "Time range" }));
+      await user.click(screen.getByRole("option", { name: /Custom/ }));
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: "Open in logs" }),
+      ).not.toBeInTheDocument();
+    });
   });
 
   // The route skeleton previews this panel: the same sections in the same

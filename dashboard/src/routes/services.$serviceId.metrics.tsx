@@ -218,6 +218,12 @@ function ServiceMetrics({
     hydrated && range.id === "custom"
       ? formatTimeWindow(range.startTime, range.endTime, i18n.language)
       : null;
+  // The Custom picker's Open in logs, as Render's Metrics offers it (w4/818).
+  // A static site has no Logs page in bex, so it offers none.
+  const logsPath =
+    service != null && !isStaticSite(service)
+      ? `/services/${serviceId}/logs`
+      : undefined;
   const emptyKind = serviceMetricsEmptyKind(service, openedAtMs);
   const chartEmpty: ChartEmptyState =
     emptyKind === "new"
@@ -249,6 +255,7 @@ function ServiceMetrics({
             resource={serviceId}
             range={range}
             onRangeChange={setRange}
+            logsPath={logsPath}
           />
           <NetworkMetricsCard
             key={`network:${serviceId}`}
@@ -264,6 +271,7 @@ function ServiceMetrics({
           range={range}
           onRangeChange={setRange}
           presets={presets}
+          logsPath={logsPath}
           search={search}
           onSearchChange={updateSearch}
           window={window}
@@ -279,6 +287,7 @@ function ServiceMetricsCharts({
   range,
   onRangeChange,
   presets,
+  logsPath,
   search,
   onSearchChange,
   window,
@@ -289,6 +298,7 @@ function ServiceMetricsCharts({
   range: ReturnType<typeof rangeFromSearch>;
   onRangeChange: (range: ReturnType<typeof rangeFromSearch>) => void;
   presets: RangePreset[];
+  logsPath?: string;
   search: ServiceMetricsSearch;
   onSearchChange: (patch: Partial<ServiceMetricsSearch>) => void;
   window: ReturnType<typeof useLiveRange> & { pollIntervalMs: number };
@@ -344,6 +354,7 @@ function ServiceMetricsCharts({
         range={range}
         onRangeChange={onRangeChange}
         presets={presets}
+        logsPath={logsPath}
         events={{
           filter: eventFilter,
           onFilterChange: setEventFilter,

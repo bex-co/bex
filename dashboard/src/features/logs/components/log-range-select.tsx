@@ -3,7 +3,6 @@ import {
   type RangeSelectProps,
 } from "@/features/metrics/components/range-select";
 import { useTranslations } from "@/common/hooks/use-translations";
-import { rangeToSearch } from "@/features/metrics/lib/range";
 import {
   DEFAULT_LOG_RANGE,
   LIVE_TAIL,
@@ -11,7 +10,6 @@ import {
   isLiveTail,
   type LogRange,
 } from "../lib/log-range";
-import { searchHref } from "../lib/log-search";
 
 /**
  * A log explorer's time range picker (w3/m537): Render's list, Live tail
@@ -53,11 +51,7 @@ export function LogRangeSelect({
       presets={LOG_RANGE_PRESETS}
       customLink={
         metricsPath
-          ? {
-              label: t("logs.openInMetrics"),
-              href: (window) =>
-                searchHref(metricsPath, { ...rangeToSearch(window) }),
-            }
+          ? { label: t("logs.openInMetrics"), path: metricsPath }
           : undefined
       }
       liveTail={{

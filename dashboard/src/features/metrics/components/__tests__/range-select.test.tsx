@@ -563,20 +563,17 @@ describe("RangeSelect with a bound (a log plan's retention, w9/m389)", () => {
   });
 });
 
-// w4/m884: a log explorer's Custom picker offers Render's footer link, Open in
-// metrics, for the window its fields hold, in a new tab; Metrics' own picker
-// offers none.
-describe("RangeSelect custom range link (w4/m884)", () => {
+// w4/m884, w4/818: Render's footer link (a log explorer's Open in metrics, a
+// Metrics page's Open in logs) opens the host's page on the window the
+// picker's fields hold, in a new tab; a picker given no link offers none.
+describe("RangeSelect custom range link (w4/m884, w4/818)", () => {
   it("links the window the fields hold, in a new tab, while they hold one", async () => {
     const user = userEvent.setup();
     render(
       <RangeSelect
         range={DEFAULT_RANGE_PRESET}
         onRangeChange={vi.fn()}
-        customLink={{
-          label: "Open in metrics",
-          href: (range) => `/m?${range.startTime}|${range.endTime}`,
-        }}
+        customLink={{ label: "Open in metrics", path: "/m" }}
       />,
     );
     await user.click(screen.getByLabelText("Time range"));
@@ -588,10 +585,14 @@ describe("RangeSelect custom range link (w4/m884)", () => {
       target: { value: "2026-07-01T06:00" },
     });
     const link = screen.getByRole("link", { name: "Open in metrics" });
-    expect(link).toHaveAttribute(
-      "href",
-      `/m?${new Date("2026-07-01T00:00").toISOString()}|${new Date("2026-07-01T06:00").toISOString()}`,
-    );
+    // The range keys every bex Logs and Metrics page reads.
+    const href = new URL(link.getAttribute("href")!, "https://x");
+    expect(href.pathname).toBe("/m");
+    expect(Object.fromEntries(href.searchParams)).toEqual({
+      range: "custom",
+      rangeStart: new Date("2026-07-01T00:00").toISOString(),
+      rangeEnd: new Date("2026-07-01T06:00").toISOString(),
+    });
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
 

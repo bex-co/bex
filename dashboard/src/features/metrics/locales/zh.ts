@@ -799,6 +799,11 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "取消",
     description: "Custom range cancel button",
   },
+  "metrics.openInLogs": {
+    message: "在日志中打开",
+    description:
+      "Metrics pages (w4/818, Render's words): link in the Custom time range dialog of a service's, Postgres's or Key Value's Metrics, opening its Logs page on the same window in a new tab",
+  },
   "metrics.rangeCustomErrorOrder": {
     message: "结束时间必须晚于开始时间。",
     description: "Custom range validation: end not after start",

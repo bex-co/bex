@@ -43,7 +43,10 @@ type Retention = { plan: string; days: number; upgrades: Upgrade[] } | null;
 const PRO: Upgrade = { plan: "pro", days: 14 };
 const SCALE: Upgrade = { plan: "scale", days: 30 };
 
-function mount(retention: Retention, { events = true } = {}) {
+function mount(
+  retention: Retention,
+  { events = true, logsPath }: { events?: boolean; logsPath?: string } = {},
+) {
   const onRangeChange = vi.fn();
   const reads: Record<string, unknown>[] = [];
   const client = new ApolloClient({
@@ -84,6 +87,7 @@ function mount(retention: Retention, { events = true } = {}) {
               }
             : undefined
         }
+        logsPath={logsPath}
       />
     </ApolloProvider>,
   );
@@ -204,5 +208,53 @@ describe("MetricsFilters without event controls", () => {
     expect(
       screen.getByRole("button", { name: "Show event timeline" }),
     ).toBeInTheDocument();
+  });
+});
+
+// w4/818: Render's ServiceMetrics and CronJobMetrics keep their range picker's
+// Open in logs (`canOpenInLogs`, default true): the service's Logs on the
+// window the Custom picker holds, in a new tab.
+describe("MetricsFilters Open in logs", () => {
+  it.each([
+    ["with", true],
+    ["without", false],
+  ])(
+    "offers the service's Logs on the custom window %s event controls",
+    async (_, events) => {
+      const user = userEvent.setup();
+      const { reads } = mount(null, {
+        events,
+        logsPath: "/services/srv-1/logs",
+      });
+      await waitFor(() => expect(reads).toHaveLength(1));
+      await user.click(screen.getByLabelText("Time range"));
+      await user.click(screen.getByRole("option", { name: /Custom/ }));
+      fireEvent.change(screen.getByLabelText("Start"), {
+        target: { value: "2026-07-01T00:00" },
+      });
+      fireEvent.change(screen.getByLabelText("End"), {
+        target: { value: "2026-07-01T06:00" },
+      });
+
+      const link = screen.getByRole("link", { name: "Open in logs" });
+      const href = new URL(link.getAttribute("href")!, "https://x");
+      expect(href.pathname).toBe("/services/srv-1/logs");
+      expect(Object.fromEntries(href.searchParams)).toEqual({
+        range: "custom",
+        rangeStart: new Date("2026-07-01T00:00").toISOString(),
+        rangeEnd: new Date("2026-07-01T06:00").toISOString(),
+      });
+      expect(link).toHaveAttribute("target", "_blank");
+    },
+  );
+
+  it("offers none without a Logs page", async () => {
+    const user = userEvent.setup();
+    const { reads } = mount(null);
+    await waitFor(() => expect(reads).toHaveLength(1));
+    await user.click(screen.getByLabelText("Time range"));
+    await user.click(screen.getByRole("option", { name: /Custom/ }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });

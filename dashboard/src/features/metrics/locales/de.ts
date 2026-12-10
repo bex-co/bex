@@ -836,6 +836,11 @@ const deMetrics: Record<string, TranslationEntry> = {
     message: "Abbrechen",
     description: "Custom range cancel button",
   },
+  "metrics.openInLogs": {
+    message: "In Logs öffnen",
+    description:
+      "Metrics pages (w4/818, Render's words): link in the Custom time range dialog of a service's, Postgres's or Key Value's Metrics, opening its Logs page on the same window in a new tab",
+  },
   "metrics.rangeCustomErrorOrder": {
     message: "Das Ende muss nach dem Start liegen.",
     description: "Custom range validation: end not after start",
