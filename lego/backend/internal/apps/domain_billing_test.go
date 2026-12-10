@@ -19,15 +19,18 @@ package apps
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -361,4 +364,230 @@ func TestCustomDomainBillingRefusalsOnEverySurface(t *testing.T) {
 			}
 		})
 	}
+}
+
+// w33/024: a service create or a Blueprint that declares custom domains past
+// the plan's allowance asks for a payment method too, as the add verb does.
+
+// seedCountedDomains gives workspace n verified custom domains on the
+// service appID, which no test reads otherwise.
+func seedCountedDomains(claims *memoryDomainClaimStore, appID, workspace string, n int) {
+	claims.workspaces[appID] = workspace
+	verifiedAt := time.Now().Add(-time.Hour).UTC()
+	for i := range n {
+		host := fmt.Sprintf("held-%d.example.com", i)
+		claims.claims[host] = store.Domain{ID: "cdm-" + host, AppID: appID, Host: host, ClaimState: "verified", VerifiedAt: &verifiedAt, CreatedAt: verifiedAt}
+	}
+}
+
+// declaredDomainsService is a Hobby workspace tea-a, reached as id-a, that
+// already counts `counted` custom domains, with the custom-domain meter set to
+// meter and payment as its payment gate.
+func declaredDomainsService(t *testing.T, counted int, meter bool, payment core.PaymentGate) (*Service, *memoryDomainClaimStore, client.Client, context.Context) {
+	t.Helper()
+	claims := newMemoryDomainClaimStore()
+	seedCountedDomains(claims, "srv-held", "tea-a", counted)
+	// Every App these tests create gets the store's one id (recordingStore).
+	claims.workspaces["srv-test"] = "tea-a"
+	svc, cl, _, ctx := managedStackService(t, claims)
+	svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return store.PlanHobby, nil })
+	svc.CustomDomainMeter = meter
+	svc.Payment = payment
+	return svc, claims, cl, ctx
+}
+
+func wantNoApps(t *testing.T, cl client.Client) {
+	t.Helper()
+	var apps appv1alpha1.AppList
+	if err := cl.List(context.Background(), &apps); err != nil || len(apps.Items) != 0 {
+		t.Fatalf("refused write left Apps %+v err=%v", apps.Items, err)
+	}
+}
+
+func TestServiceCreateDeclaringDomainsPastTheAllowanceAsksForAPaymentMethod(t *testing.T) {
+	included, _ := core.IncludedCustomDomains(store.PlanHobby)
+	create := func(dryRun bool, hosts ...string) CreateRequest {
+		return CreateRequest{Name: "api", Image: "nginx:1", Plan: "free", Hosts: hosts, DryRun: dryRun}
+	}
+
+	for _, dryRun := range []bool{false, true} {
+		t.Run(fmt.Sprintf("meter on, no payment method, dry run %v: 402 and nothing written", dryRun), func(t *testing.T) {
+			gate := &rejectingPaymentGate{}
+			svc, claims, cl, ctx := declaredDomainsService(t, included, true, gate)
+			before := claimHosts(claims)
+			_, err := svc.Create(ctx, create(dryRun, "third.example.com"))
+			wantCoded(t, "create declaring a third domain", err, core.ErrPaymentRequired, core.PaymentRequiredCode)
+			if !slices.Equal(gate.calls, []string{"tea-a"}) {
+				t.Fatalf("payment gate calls = %v, want [tea-a]", gate.calls)
+			}
+			if got := claimHosts(claims); !slices.Equal(got, before) {
+				t.Fatalf("claims after a refused create = %v, want %v", got, before)
+			}
+			if len(claims.appCreates) != 0 {
+				t.Fatalf("refused create wrote service rows %+v", claims.appCreates)
+			}
+			wantNoApps(t, cl)
+		})
+	}
+
+	t.Run("meter on, payment method bound: created with its domain", func(t *testing.T) {
+		gate := &acceptingPaymentGate{}
+		svc, claims, _, ctx := declaredDomainsService(t, included, true, gate)
+		if _, err := svc.Create(ctx, create(false, "third.example.com")); err != nil {
+			t.Fatalf("create with a payment method: %v", err)
+		}
+		if gate.calls != 1 {
+			t.Fatalf("payment gate calls = %d, want 1", gate.calls)
+		}
+		if claim, err := claims.GetDomainClaim(ctx, "srv-test", "third.example.com"); err != nil || claim.ClaimState != "pending" {
+			t.Fatalf("declared domain = %+v err=%v, want a pending claim", claim, err)
+		}
+	})
+
+	t.Run("two declared domains past the last free one ask", func(t *testing.T) {
+		gate := &rejectingPaymentGate{}
+		svc, _, cl, ctx := declaredDomainsService(t, included-1, true, gate)
+		_, err := svc.Create(ctx, create(false, "a.example.com", "b.example.com"))
+		wantCoded(t, "create declaring two domains", err, core.ErrPaymentRequired, core.PaymentRequiredCode)
+		wantNoApps(t, cl)
+	})
+
+	for name, tc := range map[string]struct {
+		counted int
+		meter   bool
+		hosts   []string
+	}{
+		"meter held: created without asking":                       {included, false, []string{"third.example.com"}},
+		"the last free domain and the partner bex adds: no asking": {included - 1, true, []string{"example.org"}},
+		"no domains declared: no asking":                           {included + 1, true, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gate := &rejectingPaymentGate{}
+			svc, _, _, ctx := declaredDomainsService(t, tc.counted, tc.meter, gate)
+			if _, err := svc.Create(ctx, create(false, tc.hosts...)); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if len(gate.calls) != 0 {
+				t.Fatalf("payment gate calls = %v, want none", gate.calls)
+			}
+		})
+	}
+}
+
+// freeSites is a Blueprint of free image web services site-1, site-2, …, the
+// i-th declaring domains[i] (none when empty).
+func freeSites(domains ...[]string) string {
+	var b strings.Builder
+	b.WriteString("services:\n")
+	for i, hosts := range domains {
+		fmt.Fprintf(&b, "  - name: site-%d\n    type: web\n    runtime: image\n    image: {url: nginx:alpine}\n    plan: free\n", i+1)
+		if len(hosts) > 0 {
+			fmt.Fprintf(&b, "    domains: [%s]\n", strings.Join(hosts, ", "))
+		}
+	}
+	return b.String()
+}
+
+func TestBlueprintDeclaringDomainsPastTheAllowanceAsksForAPaymentMethod(t *testing.T) {
+	included, _ := core.IncludedCustomDomains(store.PlanHobby)
+	third := freeSites([]string{"third.example.com"})
+
+	t.Run("meter on, no payment method: 402 and nothing written", func(t *testing.T) {
+		gate := &rejectingPaymentGate{}
+		svc, claims, cl, ctx := declaredDomainsService(t, included, true, gate)
+		before := claimHosts(claims)
+		_, err := svc.DeployStack(ctx, DeployRequest{Manifest: third})
+		wantCoded(t, "Blueprint declaring a third domain", err, core.ErrPaymentRequired, core.PaymentRequiredCode)
+		if !slices.Equal(gate.calls, []string{"tea-a"}) {
+			t.Fatalf("payment gate calls = %v, want [tea-a]", gate.calls)
+		}
+		if got := claimHosts(claims); !slices.Equal(got, before) {
+			t.Fatalf("claims after a refused Blueprint = %v, want %v", got, before)
+		}
+		wantNoApps(t, cl)
+	})
+
+	t.Run("meter on, payment method bound: applied", func(t *testing.T) {
+		gate := &acceptingPaymentGate{}
+		svc, claims, _, ctx := declaredDomainsService(t, included, true, gate)
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: third}); err != nil {
+			t.Fatalf("Blueprint with a payment method: %v", err)
+		}
+		if gate.calls != 1 {
+			t.Fatalf("payment gate calls = %d, want 1", gate.calls)
+		}
+		if _, err := claims.GetDomainClaim(ctx, "srv-test", "third.example.com"); err != nil {
+			t.Fatalf("declared domain not claimed: %v", err)
+		}
+	})
+
+	t.Run("meter held: applied without asking", func(t *testing.T) {
+		gate := &rejectingPaymentGate{}
+		svc, _, _, ctx := declaredDomainsService(t, included, false, gate)
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: third}); err != nil {
+			t.Fatalf("Blueprint with the meter held: %v", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("payment gate calls = %v, want none", gate.calls)
+		}
+	})
+
+	t.Run("domains spread over services count together", func(t *testing.T) {
+		gate := &rejectingPaymentGate{}
+		svc, _, cl, ctx := declaredDomainsService(t, 0, true, gate)
+		// Each service alone stays within the allowance; the stack does not.
+		_, err := svc.DeployStack(ctx, DeployRequest{Manifest: freeSites(
+			[]string{"a.example.net", "b.example.net"},
+			[]string{"c.example.net", "d.example.net"})})
+		wantCoded(t, "Blueprint declaring four domains over two services", err, core.ErrPaymentRequired, core.PaymentRequiredCode)
+		wantNoApps(t, cl)
+	})
+
+	t.Run("a re-sync adds nothing, a swap releases what it replaces, a new domain past the allowance asks", func(t *testing.T) {
+		gate := &rejectingPaymentGate{}
+		svc, claims, _, ctx := declaredDomainsService(t, 0, true, gate)
+		sync := func(hosts ...string) error {
+			_, err := svc.DeployStack(ctx, DeployRequest{Manifest: freeSites(hosts)})
+			return err
+		}
+		verify := func(host string) {
+			t.Helper()
+			if view, err := svc.VerifyDomain(ctx, "srv-test", host); err != nil || view.VerificationStatus != "verified" {
+				t.Fatalf("VerifyDomain(%s) = %+v, %v", host, view, err)
+			}
+		}
+		if err := sync("one.example.com", "two.example.com"); err != nil {
+			t.Fatalf("first sync within the allowance: %v", err)
+		}
+		verify("one.example.com")
+		verify("two.example.com")
+		if err := sync("one.example.com", "two.example.com"); err != nil {
+			t.Fatalf("re-sync at the allowance: %v", err)
+		}
+		if err := sync("one.example.com", "three.example.com"); err != nil {
+			t.Fatalf("swapping a verified domain at the allowance: %v", err)
+		}
+		if len(gate.calls) != 0 {
+			t.Fatalf("payment gate calls = %v, want none", gate.calls)
+		}
+		verify("three.example.com")
+		err := sync("one.example.com", "three.example.com", "four.example.com")
+		wantCoded(t, "sync adding a third domain", err, core.ErrPaymentRequired, core.PaymentRequiredCode)
+		if _, err := claims.GetDomainClaim(ctx, "srv-test", "four.example.com"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("refused sync claimed four.example.com: %v", err)
+		}
+	})
+
+	t.Run("a Blueprint sync asks before staging its manifest", func(t *testing.T) {
+		const original = "services:\n  - name: site-1\n    type: web\n    runtime: image\n    image: {url: nginx:alpine}\n    plan: free\n"
+		gate := &rejectingPaymentGate{}
+		svc, _, _, ctx := declaredDomainsService(t, included, true, gate)
+		blueprints := newFakeBlueprintStore(store.Blueprint{ID: "blp-domains", TenantID: "tea-a", Manifest: original, Status: "active"})
+		svc.Blueprints = blueprints
+		_, err := svc.SyncBlueprint(ctx, "blp-domains", "tea-a", third, "", nil)
+		wantCoded(t, "Blueprint sync declaring a third domain", err, core.ErrPaymentRequired, core.PaymentRequiredCode)
+		if got := blueprints.blueprints["blp-domains"].Manifest; got != original {
+			t.Fatalf("refused sync staged manifest %q", got)
+		}
+	})
 }

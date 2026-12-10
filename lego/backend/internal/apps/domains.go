@@ -1832,16 +1832,27 @@ type customDomainUsageCounter interface {
 // would be charged: while the custom-domain meter is live
 // (CustomDomainMeter), a domain past the plan's included count is billed
 // (docs/ADR030 §16), and Render's create-custom-domain answers 402 to a
-// workspace without payment information (w33/m919). The new domain counts as
-// if verified, since a pending claim is not counted until it verifies. The
-// www/apex partner bex adds itself (redirectForName set) never asks: a pair
-// counts once. With the meter held, or within the allowance, there is no
-// charge to ask about.
+// workspace without payment information (w33/m919). The www/apex partner bex
+// adds itself (redirectForName set) never asks: a pair counts once.
 func (s *Service) requireCustomDomainPayment(ctx context.Context, app *appv1alpha1.App, redirectForName string) error {
-	if !s.CustomDomainMeter || redirectForName != "" {
+	if redirectForName != "" {
 		return nil
 	}
-	workspace := app.Labels[core.LabelTenant]
+	return s.requireNewDomainsPayment(ctx, app.Labels[core.LabelTenant], 1, 0)
+}
+
+// requireNewDomainsPayment is the payment gate behind every write that adds
+// custom domains: the add verb (requireCustomDomainPayment), a service create
+// and a Blueprint apply (w33/024). added is how many domains the write adds
+// that count, each as if verified, since a pending claim is not counted until
+// it verifies. released is how many verified counted domains the same write
+// removes, as a Blueprint that replaces a service's domains does. With the
+// meter held, nothing added, or the workspace still within its allowance,
+// there is no charge to ask about.
+func (s *Service) requireNewDomainsPayment(ctx context.Context, workspace string, added, released int) error {
+	if !s.CustomDomainMeter || added == 0 {
+		return nil
+	}
 	counter, ok := s.Store.(customDomainUsageCounter)
 	if !ok {
 		return nil
@@ -1862,10 +1873,23 @@ func (s *Service) requireCustomDomainPayment(ctx context.Context, app *appv1alph
 	for _, ws := range usage {
 		counted += len(ws.VerifiedAt)
 	}
-	if counted < included {
+	if counted-released+added <= included {
 		return nil
 	}
 	return s.RequirePaymentMethod(ctx, workspace)
+}
+
+// countedDeclarations is how many of declarations count as a custom domain
+// each, as store.CountedCustomDomains counts them once verified: all but the
+// www/apex partners bex adds (RedirectForName set).
+func countedDeclarations(declarations []store.DomainDeclaration) int {
+	n := 0
+	for _, d := range declarations {
+		if d.RedirectForName == "" {
+			n++
+		}
+	}
+	return n
 }
 
 // checkWorkspaceDomainQuotaForApp applies the per-workspace custom-domain cap to

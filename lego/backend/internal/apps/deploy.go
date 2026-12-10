@@ -2178,14 +2178,89 @@ func uniqueMatching[T any](items []T, match func(*T) bool) (found *T, duplicate 
 // policy is core's, so the Blueprint path cannot drift from the create paths.
 // Every stack apply (deployParsedStack) and preflight (Blueprint create/sync)
 // shares it. An existing resource whose entry omits plan is judged on the plan
-// the apply keeps (stackAtKeptPlans, w33/006), read through snap.
+// the apply keeps (stackAtKeptPlans, w33/006), read through snap. Custom
+// domains past the plan's allowance ask too (requireStackDomainPayment).
 func (s *Service) requireStackBilling(ctx context.Context, st parsedStack, snap *workspaceSnapshot) error {
 	kept, err := s.stackAtKeptPlans(ctx, st, snap)
 	if err != nil {
 		return err
 	}
 	tenantID, _ := s.Tenant(ctx)
-	return s.RequireBillingFor(ctx, tenantID, stackHasPaidPlan(kept))
+	if err := s.RequireBillingFor(ctx, tenantID, stackHasPaidPlan(kept)); err != nil {
+		return err
+	}
+	return s.requireStackDomainPayment(ctx, tenantID, st, snap)
+}
+
+// requireStackDomainPayment is the add verb's custom-domain payment gate
+// (requireNewDomainsPayment) over a whole stack, asked once before the apply
+// writes anything (w33/024). A domain a service declares counts unless it is a
+// www/apex partner bex adds or some service of the stack already holds it as
+// a counted domain, so a re-sync adds nothing and a domain moved between two
+// of its services is not new. A service whose entry declares domains has its
+// set replaced, which releases the verified counted domains it no longer
+// declares; one that declares none keeps its own. Hosts the manifest cannot
+// name are left to validation.
+func (s *Service) requireStackDomainPayment(ctx context.Context, tenantID string, st parsedStack, snap *workspaceSnapshot) error {
+	if !s.CustomDomainMeter {
+		return nil
+	}
+	declared := map[string]bool{}
+	var declaring []string
+	for _, svc := range st.services {
+		if !declaresBlueprintDomains(svc.fields) {
+			continue
+		}
+		declaring = append(declaring, svc.req.Name)
+		hosts, err := canonicalHosts(svc.req.Hosts)
+		if err != nil {
+			continue
+		}
+		for _, host := range hosts {
+			declared[host] = true
+		}
+	}
+	if len(declared) == 0 {
+		return nil
+	}
+	services, err := snap.services(ctx)
+	if err != nil {
+		return err
+	}
+	held := map[string]bool{} // counted claims the declaring services hold: host -> verified
+	for _, name := range declaring {
+		current := services[name]
+		if current == nil {
+			continue
+		}
+		// Its own platform host is no claim (claimDeclarations).
+		delete(declared, s.ownPlatformHost(current))
+		claims, appID, managed := s.managedDomainClaims(current)
+		if !managed {
+			continue
+		}
+		rows, err := claims.ListDomainClaims(ctx, appID)
+		if err != nil {
+			return fmt.Errorf("list domain claims: %w", err)
+		}
+		for _, row := range rows {
+			if row.RedirectForName == "" {
+				held[row.Host] = row.ClaimState == "verified"
+			}
+		}
+	}
+	added, released := 0, 0
+	for host := range declared {
+		if _, ok := held[host]; !ok {
+			added++
+		}
+	}
+	for host, verified := range held {
+		if verified && !declared[host] {
+			released++
+		}
+	}
+	return s.requireNewDomainsPayment(ctx, tenantID, added, released)
 }
 
 func stackHasPaidPlan(st parsedStack) bool {

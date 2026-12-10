@@ -3016,6 +3016,12 @@ func (s *Service) createNamed(ctx context.Context, req CreateRequest, desired ap
 	if err := s.planNewApp(ctx, req, a, tenantID, seed); err != nil {
 		return AppView{}, s.nameStorageRefusal(ctx, tenantID, req.Name, err)
 	}
+	// Declared domains past the plan's allowance ask for a payment method, as
+	// the add verb does (w33/024). Not in planNewApp: a Blueprint asks once for
+	// its whole stack (requireStackBilling).
+	if err := s.requireNewDomainsPayment(ctx, tenantID, countedDeclarations(s.claimDeclarations(a)), 0); err != nil {
+		return AppView{}, err
+	}
 	// Dry-run: the plan above is every refusal the real create meets, so stop
 	// here, before its first write (w2/m29, w5/m116). The preview keeps the
 	// bare request name (no tenant-prefixed object name, no minted id) so its
