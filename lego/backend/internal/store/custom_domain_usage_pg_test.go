@@ -42,12 +42,12 @@ func TestPGCountedCustomDomains(t *testing.T) {
 	base := time.Date(2026, 11, 16, 10, 0, 0, 0, time.UTC)
 	claim := func(name, redirect string, verifiedAt *time.Time) {
 		t.Helper()
-		d, _, err := s.AddDomainClaim(ctx, app.ID, name, redirect)
+		d, _, err := s.AddDomainClaim(ctx, app.ID, name, redirect, "")
 		if err != nil {
 			t.Fatalf("AddDomainClaim(%s): %v", name, err)
 		}
 		if verifiedAt != nil {
-			if _, _, err := s.PromoteDomainClaim(ctx, app.ID, d.ID, *verifiedAt); err != nil {
+			if _, _, err := s.PromoteDomainClaim(ctx, app.ID, d.ID, *verifiedAt, ""); err != nil {
 				t.Fatalf("PromoteDomainClaim(%s): %v", name, err)
 			}
 		}

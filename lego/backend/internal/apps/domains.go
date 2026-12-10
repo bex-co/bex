@@ -60,11 +60,11 @@ type DomainTrafficChecker interface {
 // from IntentStore so a storeless bex-api keeps the historical verify-before-
 // add behavior, while the Postgres-backed service never projects pending rows.
 type domainClaimStore interface {
-	AddDomainClaim(ctx context.Context, appID, host, redirectForName string) (store.Domain, bool, error)
+	AddDomainClaim(ctx context.Context, appID, host, redirectForName, partner string) (store.Domain, bool, error)
 	GetDomainClaim(ctx context.Context, appID, host string) (store.Domain, error)
 	ListDomainClaims(ctx context.Context, appID string) ([]store.Domain, error)
 	RecordDomainVerificationAttempt(ctx context.Context, appID, id string, at time.Time, reason string) error
-	PromoteDomainClaim(ctx context.Context, appID, id string, at time.Time) (store.Domain, bool, error)
+	PromoteDomainClaim(ctx context.Context, appID, id string, at time.Time, partner string) (store.Domain, bool, error)
 	ReplaceDomainClaims(ctx context.Context, appID string, declarations []store.DomainDeclaration) ([]store.Domain, error)
 }
 
@@ -1504,7 +1504,10 @@ func (s *Service) checkAndPromoteClaim(ctx context.Context, app *appv1alpha1.App
 	} else if covered {
 		return recordFailed("")
 	}
-	promoted, didPromote, err := claims.PromoteDomainClaim(ctx, appID, claim.ID, s.Now())
+	promoted, didPromote, err := claims.PromoteDomainClaim(ctx, appID, claim.ID, s.Now(), wwwSibling(claim.Host))
+	if errors.Is(err, store.ErrDomainPartnerVerified) {
+		return recordFailed("The matching www or apex domain is already verified on another service.")
+	}
 	if errors.Is(err, store.ErrDomainCovered) {
 		return recordFailed("")
 	}
@@ -2293,7 +2296,7 @@ func (s *Service) addOne(ctx context.Context, appName, hostname, redirectForName
 				return DomainView{}, false, err
 			}
 		}
-		claim, created, err := claims.AddDomainClaim(ctx, appID, hostname, redirectForName)
+		claim, created, err := claims.AddDomainClaim(ctx, appID, hostname, redirectForName, wwwSibling(hostname))
 		if errors.Is(err, store.ErrConflict) {
 			return DomainView{}, false, s.domainInUse(ctx, app, hostname)
 		}

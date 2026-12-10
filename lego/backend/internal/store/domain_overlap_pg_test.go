@@ -60,7 +60,7 @@ func newDomainOverlapFixture(t *testing.T, s *PGStore) domainOverlapFixture {
 
 func addPendingClaim(t *testing.T, s *PGStore, appID, host string) Domain {
 	t.Helper()
-	d, _, err := s.AddDomainClaim(context.Background(), appID, host, "")
+	d, _, err := s.AddDomainClaim(context.Background(), appID, host, "", "")
 	if err != nil {
 		t.Fatalf("AddDomainClaim(%s): %v", host, err)
 	}
@@ -126,7 +126,7 @@ func TestPGConcurrentOverlappingPromotionsVerifyOne(t *testing.T) {
 	var wg sync.WaitGroup
 	for i, claim := range pair {
 		wg.Go(func() {
-			_, promoted[i], errs[i] = s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now())
+			_, promoted[i], errs[i] = s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now(), "")
 		})
 	}
 	waitForOverlapLockWaiters(t, s, pair[0].Host, len(pair))
@@ -182,12 +182,12 @@ func TestPGPromoteDomainClaimRefusesAnotherWorkspacesVerifiedOverlap(t *testing.
 		base := fmt.Sprintf("c%d-%s.example.com", i, fx.suffix)
 		held := addPendingClaim(t, s, tc.held.ID, fmt.Sprintf(tc.heldHost, base))
 		if tc.heldVerified {
-			if _, _, err := s.PromoteDomainClaim(ctx, held.AppID, held.ID, time.Now()); err != nil {
+			if _, _, err := s.PromoteDomainClaim(ctx, held.AppID, held.ID, time.Now(), ""); err != nil {
 				t.Fatalf("%s: promote the held claim: %v", tc.name, err)
 			}
 		}
 		claim := addPendingClaim(t, s, fx.a.ID, fmt.Sprintf(tc.promote, base))
-		_, promoted, err := s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now())
+		_, promoted, err := s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now(), "")
 		row, getErr := s.GetDomainClaim(ctx, claim.AppID, claim.Host)
 		if getErr != nil {
 			t.Fatal(getErr)
@@ -234,7 +234,7 @@ func TestPGForeignWildcardCovers(t *testing.T) {
 	}
 	check("pending")
 	for _, claim := range []Domain{wildcard, ownWildcard} {
-		if _, _, err := s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now()); err != nil {
+		if _, _, err := s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now(), ""); err != nil {
 			t.Fatal(err)
 		}
 	}

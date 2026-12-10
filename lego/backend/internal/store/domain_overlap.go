@@ -32,6 +32,27 @@ import (
 // Wildcard domains). The claim stays pending.
 var ErrDomainCovered = errors.New("domain overlaps a verified domain of another workspace")
 
+// ErrDomainPartnerVerified leaves a legacy split claim pending after its
+// www/apex partner went live on a different App.
+var ErrDomainPartnerVerified = errors.New("domain partner is verified on another service")
+
+// refuseActiveDomainPartner runs under the overlap lock shared by both names.
+func refuseActiveDomainPartner(ctx context.Context, tx pgx.Tx, appID, partner string) error {
+	if partner == "" {
+		return nil
+	}
+	var claimed bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM domains WHERE host = $1 AND app_id <> $2 AND NOT (`+expiredPendingClaim+`)
+	)`, partner, appID).Scan(&claimed); err != nil {
+		return err
+	}
+	if claimed {
+		return ErrConflict
+	}
+	return nil
+}
+
 // domainOverlapDomain is the name shared by every host that can overlap host
 // through a wildcard: the shortest suffix of the name host serves (a
 // wildcard's base) that is a registrable domain. For an ordinary host that is

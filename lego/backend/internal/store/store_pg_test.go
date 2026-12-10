@@ -2381,7 +2381,7 @@ func assertDomainClaimLifecycle(ctx context.Context, t *testing.T, s *PGStore, t
 		go func(i int, appID string) {
 			defer wg.Done()
 			<-start
-			claims[i], _, errs[i] = s.AddDomainClaim(ctx, appID, "claim-race.example.com", "")
+			claims[i], _, errs[i] = s.AddDomainClaim(ctx, appID, "claim-race.example.com", "", "")
 		}(i, appID)
 	}
 	close(start)
@@ -2401,7 +2401,7 @@ func assertDomainClaimLifecycle(ctx context.Context, t *testing.T, s *PGStore, t
 	if claim.ClaimState != "pending" {
 		t.Fatalf("new claim = %+v", claim)
 	}
-	if retry, created, err := s.AddDomainClaim(ctx, claim.AppID, claim.Host, ""); err != nil || created || retry.ID != claim.ID {
+	if retry, created, err := s.AddDomainClaim(ctx, claim.AppID, claim.Host, "", ""); err != nil || created || retry.ID != claim.ID {
 		t.Fatalf("same-App retry = %+v created=%v err=%v", retry, created, err)
 	}
 	desired, err := s.ListDesiredApps(ctx)
@@ -2413,7 +2413,7 @@ func assertDomainClaimLifecycle(ctx context.Context, t *testing.T, s *PGStore, t
 			t.Fatal("pending claim entered desired serving projection")
 		}
 	}
-	if _, _, err := s.PromoteDomainClaim(ctx, claim.AppID, "cdm-nonexistent", time.Now()); !errors.Is(err, ErrConflict) {
+	if _, _, err := s.PromoteDomainClaim(ctx, claim.AppID, "cdm-nonexistent", time.Now(), ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("unknown-id promotion = %v", err)
 	}
 	// w22/m831: failed verification attempts persist/replace/clear the bounded
@@ -2436,7 +2436,7 @@ func assertDomainClaimLifecycle(ctx context.Context, t *testing.T, s *PGStore, t
 	if err := s.RecordDomainVerificationAttempt(ctx, claim.AppID, claim.ID, time.Now(), conflictReason); err != nil {
 		t.Fatalf("RecordDomainVerificationAttempt(re-set): %v", err)
 	}
-	verified, didPromote, err := s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now())
+	verified, didPromote, err := s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now(), "")
 	if err != nil || verified.ClaimState != "verified" || !didPromote || verified.VerificationReason != "" {
 		t.Fatalf("correct promotion = %+v promoted=%v err=%v", verified, didPromote, err)
 	}
@@ -2448,7 +2448,7 @@ func assertDomainClaimLifecycle(ctx context.Context, t *testing.T, s *PGStore, t
 	if err != nil || gotClaim.VerificationReason != "" || gotClaim.ClaimState != "verified" {
 		t.Fatalf("verified claim after late attempt = %+v err=%v, want verified + empty reason", gotClaim, err)
 	}
-	if again, didPromote, err := s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now()); err != nil || didPromote || again.ClaimState != "verified" {
+	if again, didPromote, err := s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now(), ""); err != nil || didPromote || again.ClaimState != "verified" {
 		t.Fatalf("second promotion must be a no-op: %+v promoted=%v err=%v", again, didPromote, err)
 	}
 	desired, err = s.ListDesiredApps(ctx)
@@ -2468,28 +2468,28 @@ func assertDomainClaimLifecycle(ctx context.Context, t *testing.T, s *PGStore, t
 	if err := s.RemoveDomain(ctx, claim.AppID, claim.Host); err != nil {
 		t.Fatal(err)
 	}
-	replacement, _, err := s.AddDomainClaim(ctx, claim.AppID, claim.Host, "")
+	replacement, _, err := s.AddDomainClaim(ctx, claim.AppID, claim.Host, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if replacement.ID == claim.ID {
 		t.Fatal("delete/recreate reused claim identity")
 	}
-	if _, _, err := s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now()); !errors.Is(err, ErrConflict) {
+	if _, _, err := s.PromoteDomainClaim(ctx, claim.AppID, claim.ID, time.Now(), ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale promotion = %v", err)
 	}
 
-	canonical, _, err := s.AddDomainClaim(ctx, a1.ID, "pair-delete.example.com", "")
+	canonical, _, err := s.AddDomainClaim(ctx, a1.ID, "pair-delete.example.com", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	generated, _, err := s.AddDomainClaim(ctx, a1.ID, "www.pair-delete.example.com", canonical.Host)
+	generated, _, err := s.AddDomainClaim(ctx, a1.ID, "www.pair-delete.example.com", canonical.Host, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Promote the redirecting sibling BEFORE canonical verifies (w22/m829):
 	// ListDesiredApps must still project its redirect so it never serves directly.
-	if _, _, err := s.PromoteDomainClaim(ctx, a1.ID, generated.ID, time.Now()); err != nil {
+	if _, _, err := s.PromoteDomainClaim(ctx, a1.ID, generated.ID, time.Now(), ""); err != nil {
 		t.Fatalf("promote pair generated sibling first: %v", err)
 	}
 	desired, err = s.ListDesiredApps(ctx)
@@ -2508,7 +2508,7 @@ func assertDomainClaimLifecycle(ctx context.Context, t *testing.T, s *PGStore, t
 	if !halfProjected {
 		t.Fatal("app missing from ListDesiredApps during half-verified pair check")
 	}
-	if _, _, err := s.PromoteDomainClaim(ctx, a1.ID, canonical.ID, time.Now()); err != nil {
+	if _, _, err := s.PromoteDomainClaim(ctx, a1.ID, canonical.ID, time.Now(), ""); err != nil {
 		t.Fatalf("promote pair canonical: %v", err)
 	}
 	if err := s.RemoveDomain(ctx, a1.ID, canonical.Host); err != nil {
@@ -2520,15 +2520,15 @@ func assertDomainClaimLifecycle(ctx context.Context, t *testing.T, s *PGStore, t
 		}
 	}
 
-	canonical, _, err = s.AddDomainClaim(ctx, a1.ID, canonical.Host, "")
+	canonical, _, err = s.AddDomainClaim(ctx, a1.ID, canonical.Host, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	generated, _, err = s.AddDomainClaim(ctx, a1.ID, generated.Host, canonical.Host)
+	generated, _, err = s.AddDomainClaim(ctx, a1.ID, generated.Host, canonical.Host, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.AddDomainClaim(ctx, a1.ID, generated.Host, ""); err != nil {
+	if _, _, err := s.AddDomainClaim(ctx, a1.ID, generated.Host, "", ""); err != nil {
 		t.Fatalf("make generated sibling explicit: %v", err)
 	}
 	if err := s.RemoveDomain(ctx, a1.ID, canonical.Host); err != nil {
@@ -2571,18 +2571,18 @@ func assertWorkspaceDomainClaimCount(ctx context.Context, t *testing.T, s *PGSto
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.AddDomainClaim(ctx, a1.ID, "count-a1.example.com", ""); err != nil {
+	if _, _, err := s.AddDomainClaim(ctx, a1.ID, "count-a1.example.com", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	pending, _, err := s.AddDomainClaim(ctx, a2.ID, "count-a2.example.com", "")
+	pending, _, err := s.AddDomainClaim(ctx, a2.ID, "count-a2.example.com", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.PromoteDomainClaim(ctx, a2.ID, pending.ID, time.Now()); err != nil {
+	if _, _, err := s.PromoteDomainClaim(ctx, a2.ID, pending.ID, time.Now(), ""); err != nil {
 		t.Fatal(err)
 	}
 	// The other workspace's claim must not leak into the count.
-	if _, _, err := s.AddDomainClaim(ctx, a3.ID, "count-a3.example.com", ""); err != nil {
+	if _, _, err := s.AddDomainClaim(ctx, a3.ID, "count-a3.example.com", "", ""); err != nil {
 		t.Fatal(err)
 	}
 

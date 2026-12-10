@@ -109,7 +109,7 @@ func TestAddDomainClaimDeleteReaddKeepsExpiry(t *testing.T) {
 		t.Run(remove, func(t *testing.T) {
 			f := newClaimExpiryFixture(t, "attacker", "victim")
 			host := "squat-" + remove + ".example.com"
-			if _, _, err := f.s.AddDomainClaim(ctx, f.apps["attacker"], host, ""); err != nil {
+			if _, _, err := f.s.AddDomainClaim(ctx, f.apps["attacker"], host, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			f.age(t, host, 47*time.Hour)
@@ -130,13 +130,13 @@ func TestAddDomainClaimDeleteReaddKeepsExpiry(t *testing.T) {
 				}
 				readder = f.newApp(t, "attacker-again")
 			}
-			if _, created, err := f.s.AddDomainClaim(ctx, readder, host, ""); err != nil || !created {
+			if _, created, err := f.s.AddDomainClaim(ctx, readder, host, "", ""); err != nil || !created {
 				t.Fatalf("re-add = created %v, %v", created, err)
 			}
 			// 47 h after the first claim the re-added row is 1 h from expiry,
 			// not 48 h: three more hours and the victim reclaims the host.
 			f.age(t, host, 3*time.Hour)
-			if _, _, err := f.s.AddDomainClaim(ctx, f.apps["victim"], host, ""); err != nil {
+			if _, _, err := f.s.AddDomainClaim(ctx, f.apps["victim"], host, "", ""); err != nil {
 				t.Fatalf("victim's claim 50 h after the first = %v, want it to reclaim the squatted host", err)
 			}
 		})
@@ -150,21 +150,21 @@ func TestOwnerCanDeleteAndReaddAClaimInsideTheWindow(t *testing.T) {
 	ctx := context.Background()
 	f := newClaimExpiryFixture(t, "owner", "other")
 	const host = "typo-fix.example.com"
-	first, _, err := f.s.AddDomainClaim(ctx, f.apps["owner"], host, "")
+	first, _, err := f.s.AddDomainClaim(ctx, f.apps["owner"], host, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := f.s.DeleteDomain(ctx, f.apps["owner"], host); err != nil {
 		t.Fatal(err)
 	}
-	again, created, err := f.s.AddDomainClaim(ctx, f.apps["owner"], host, "")
+	again, created, err := f.s.AddDomainClaim(ctx, f.apps["owner"], host, "", "")
 	if err != nil || !created {
 		t.Fatalf("owner's re-add = created %v, %v", created, err)
 	}
 	if !again.CreatedAt.Equal(first.CreatedAt) {
 		t.Fatalf("re-added claim created_at = %v, want the first claim's %v", again.CreatedAt, first.CreatedAt)
 	}
-	if _, _, err := f.s.AddDomainClaim(ctx, f.apps["other"], host, ""); !errors.Is(err, ErrConflict) {
+	if _, _, err := f.s.AddDomainClaim(ctx, f.apps["other"], host, "", ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("another app's claim inside the window = %v, want ErrConflict", err)
 	}
 }
@@ -186,7 +186,7 @@ func TestClaimHistoryIsBounded(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newClaimExpiryFixture(t, "owner")
 			const host = "bounded.example.com"
-			if _, _, err := f.s.AddDomainClaim(ctx, f.apps["owner"], host, ""); err != nil {
+			if _, _, err := f.s.AddDomainClaim(ctx, f.apps["owner"], host, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			if err := f.s.DeleteDomain(ctx, f.apps["owner"], host); err != nil {
@@ -198,7 +198,7 @@ func TestClaimHistoryIsBounded(t *testing.T) {
 				host, tc.firstAge.String(), tc.gap); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := f.s.AddDomainClaim(ctx, f.apps["owner"], host, ""); err != nil {
+			if _, _, err := f.s.AddDomainClaim(ctx, f.apps["owner"], host, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			age := time.Since(f.createdAt(t, host))
@@ -238,7 +238,7 @@ func TestReplaceDomainClaimsReclaimsExpiredPendingSquat(t *testing.T) {
 	ctx := context.Background()
 	f := newClaimExpiryFixture(t, "squatter", "victim")
 	const host = "blueprint-squat.example.com"
-	if _, _, err := f.s.AddDomainClaim(ctx, f.apps["squatter"], host, ""); err != nil {
+	if _, _, err := f.s.AddDomainClaim(ctx, f.apps["squatter"], host, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	decl := []DomainDeclaration{{Host: host, Primary: true}}
@@ -277,7 +277,7 @@ func TestDomainHostsClaimedIgnoresExpiredPendingClaims(t *testing.T) {
 	ctx := context.Background()
 	f := newClaimExpiryFixture(t, "a")
 	for _, host := range []string{"fresh.example.com", "stale.example.com"} {
-		if _, _, err := f.s.AddDomainClaim(ctx, f.apps["a"], host, ""); err != nil {
+		if _, _, err := f.s.AddDomainClaim(ctx, f.apps["a"], host, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -295,4 +295,104 @@ func TestDomainHostsClaimedIgnoresExpiredPendingClaims(t *testing.T) {
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("claimed = %v, want %v", got, want)
 	}
+}
+
+func TestDomainPartnerClaimAndPromotion(t *testing.T) {
+	f := newClaimExpiryFixture(t, "first", "second")
+	ctx := t.Context()
+	first, second := f.apps["first"], f.apps["second"]
+	for _, tc := range []struct {
+		name, host, partner string
+		verify, expire      bool
+	}{
+		{"pending apex", "pending-apex.example", "www.pending-apex.example", false, false},
+		{"pending www", "www.pending-www.example", "pending-www.example", false, false},
+		{"verified apex", "verified-apex.example", "www.verified-apex.example", true, false},
+		{"expired www", "www.expired-www.example", "expired-www.example", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			held, _, err := f.s.AddDomainClaim(ctx, first, tc.host, "", tc.partner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.verify {
+				if _, promoted, err := f.s.PromoteDomainClaim(ctx, first, held.ID, time.Now(), tc.partner); err != nil || !promoted {
+					t.Fatalf("verify owner = %t, %v", promoted, err)
+				}
+			}
+			if tc.expire {
+				f.age(t, tc.host, 49*time.Hour)
+			}
+			_, created, err := f.s.AddDomainClaim(ctx, second, tc.partner, "", tc.host)
+			if tc.expire {
+				if err != nil || !created {
+					t.Fatalf("expired partner still reserved: created=%t err=%v", created, err)
+				}
+				return
+			}
+			if created || !errors.Is(err, ErrConflict) {
+				t.Fatalf("live reservation: created=%t err=%v", created, err)
+			}
+			if _, err := f.s.GetDomainClaim(ctx, second, tc.partner); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("rejected claim left a row: %v", err)
+			}
+			if _, created, err := f.s.AddDomainClaim(ctx, first, tc.partner, tc.host, tc.host); err != nil || !created {
+				t.Fatalf("same-App partner: created=%t err=%v", created, err)
+			}
+		})
+	}
+
+	t.Run("opposite pending claims race", func(t *testing.T) {
+		const apex, www = "racing-partners.example", "www.racing-partners.example"
+		type result struct {
+			created bool
+			err     error
+		}
+		start, results := make(chan struct{}), make(chan result, 2)
+		for _, args := range [][3]string{{first, apex, www}, {second, www, apex}} {
+			go func() {
+				<-start
+				_, created, err := f.s.AddDomainClaim(ctx, args[0], args[1], "", args[2])
+				results <- result{created, err}
+			}()
+		}
+		close(start)
+		var created, conflicts int
+		for range 2 {
+			got := <-results
+			switch {
+			case got.created && got.err == nil:
+				created++
+			case !got.created && errors.Is(got.err, ErrConflict):
+				conflicts++
+			default:
+				t.Errorf("unexpected claim result: %+v", got)
+			}
+		}
+		if created != 1 || conflicts != 1 {
+			t.Fatalf("race returned %d new rows and %d conflicts", created, conflicts)
+		}
+	})
+
+	t.Run("legacy split verifies at most one half", func(t *testing.T) {
+		const apex, www = "legacy-split.example", "www.legacy-split.example"
+		// Leave the partner blank to seed the old exact-host-only state.
+		left, _, err := f.s.AddDomainClaim(ctx, first, apex, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		right, _, err := f.s.AddDomainClaim(ctx, second, www, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, promoted, err := f.s.PromoteDomainClaim(ctx, first, left.ID, time.Now(), www); err != nil || !promoted {
+			t.Fatalf("first promote = %t, %v", promoted, err)
+		}
+		if _, promoted, err := f.s.PromoteDomainClaim(ctx, second, right.ID, time.Now(), apex); promoted || !errors.Is(err, ErrDomainPartnerVerified) {
+			t.Fatalf("second promote = %t, %v", promoted, err)
+		}
+		if got, err := f.s.GetDomainClaim(ctx, second, www); err != nil || got.ClaimState != "pending" {
+			t.Fatalf("second claim = %q, %v, want pending", got.ClaimState, err)
+		}
+	})
 }

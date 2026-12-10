@@ -1888,8 +1888,9 @@ func scanDomainClaim(row rowScanner) (Domain, error) {
 
 // AddDomainClaim creates one globally-unique pending claim. A same-App retry
 // returns the exact existing row, updating only redirect intent; a claim
-// owned by another App remains a conflict regardless of claim state.
-func (s *PGStore) AddDomainClaim(ctx context.Context, appID, host, redirectForName string) (Domain, bool, error) {
+// owned by another App remains a conflict until expiry, including a www/apex
+// partner the caller passes.
+func (s *PGStore) AddDomainClaim(ctx context.Context, appID, host, redirectForName, partner string) (Domain, bool, error) {
 	var redirect any
 	if redirectForName != "" {
 		redirect = redirectForName
@@ -1897,6 +1898,11 @@ func (s *PGStore) AddDomainClaim(ctx context.Context, appID, host, redirectForNa
 	var d Domain
 	created := false
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if partner != "" {
+			if err := lockDomainOverlap(ctx, tx, host); err != nil {
+				return err
+			}
+		}
 		// SECURITY (finding-6): expired pending claims are reclaimed atomically
 		// before evaluating the global uniqueness conflict. Without expiry a
 		// tenant can squat any hostname indefinitely without ever pointing its
@@ -1914,6 +1920,9 @@ func (s *PGStore) AddDomainClaim(ctx context.Context, appID, host, redirectForNa
 			 RETURNING `+domainClaimColumns,
 			ids.New(ids.Domain), appID, host, redirect))
 		if insertErr == nil {
+			if err := refuseActiveDomainPartner(ctx, tx, appID, partner); err != nil {
+				return err
+			}
 			created = true
 			return nil
 		}
@@ -2038,7 +2047,7 @@ func (s *PGStore) RecordDomainVerificationAttempt(ctx context.Context, appID, id
 // domain (lockDomainOverlap), so of two replicas promoting an overlapping
 // pair at once only the first verifies, whatever their host-claim indexes
 // held.
-func (s *PGStore) PromoteDomainClaim(ctx context.Context, appID, id string, at time.Time) (d Domain, promoted bool, err error) {
+func (s *PGStore) PromoteDomainClaim(ctx context.Context, appID, id string, at time.Time, partner string) (d Domain, promoted bool, err error) {
 	read := func(tx pgx.Tx) (Domain, error) {
 		return scanDomainClaim(tx.QueryRow(ctx,
 			`SELECT `+domainClaimColumns+` FROM domains WHERE app_id = $1 AND id = $2`, appID, id))
@@ -2057,6 +2066,17 @@ func (s *PGStore) PromoteDomainClaim(ctx context.Context, appID, id string, at t
 		}
 		if err := lockDomainOverlap(ctx, tx, current.Host); err != nil {
 			return err
+		}
+		if partner != "" {
+			var verified bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (
+				SELECT 1 FROM domains WHERE host = $1 AND app_id <> $2 AND claim_state = 'verified'
+			)`, partner, appID).Scan(&verified); err != nil {
+				return err
+			}
+			if verified {
+				return ErrDomainPartnerVerified
+			}
 		}
 		if covered, err := verifiedOverlapElsewhere(ctx, tx, appID, current.Host); err != nil {
 			return err

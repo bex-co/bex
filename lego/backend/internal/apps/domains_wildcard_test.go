@@ -282,7 +282,7 @@ func TestOverlappingClaimsVerifyOnceAcrossTwoReplicas(t *testing.T) {
 		svc1, cl, claims := twoWorkspaceDomains("tea-b", cnamed)
 		ctx := context.Background()
 		add := func(appID, host string) {
-			if _, _, err := claims.AddDomainClaim(ctx, appID, host, ""); err != nil {
+			if _, _, err := claims.AddDomainClaim(ctx, appID, host, "", ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -398,11 +398,11 @@ func TestOnlyANameUnderAnotherWorkspacesWildcardNeedsACNAME(t *testing.T) {
 		svc, _, claims := twoWorkspaceDomains(tc.wildcardTenant, addressed)
 		ctx := context.Background()
 		if tc.addWildcard {
-			if _, _, err := claims.AddDomainClaim(ctx, "srv-2", "*.example.com", ""); err != nil {
+			if _, _, err := claims.AddDomainClaim(ctx, "srv-2", "*.example.com", "", ""); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if _, _, err := claims.AddDomainClaim(ctx, "srv-1", tc.host, ""); err != nil {
+		if _, _, err := claims.AddDomainClaim(ctx, "srv-1", tc.host, "", ""); err != nil {
 			t.Fatal(err)
 		}
 		view, err := svc.VerifyDomain(ctx, "web", tc.host)
@@ -419,7 +419,7 @@ func TestCNAMEOnlyRefusalNamesTheTarget(t *testing.T) {
 	// A pending wildcard of another workspace, held in the claim store.
 	foreignWildcard := newMemoryDomainClaimStore()
 	foreignWildcard.workspaces["srv-2"] = "tea-b"
-	if _, _, err := foreignWildcard.AddDomainClaim(context.Background(), "srv-2", "*.example.com", ""); err != nil {
+	if _, _, err := foreignWildcard.AddDomainClaim(context.Background(), "srv-2", "*.example.com", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

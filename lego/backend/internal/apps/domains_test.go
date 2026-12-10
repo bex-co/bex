@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -224,7 +225,7 @@ func (m *memoryDomainClaimStore) DomainHostsClaimed(ctx context.Context, hosts [
 	return out, nil
 }
 
-func (m *memoryDomainClaimStore) AddDomainClaim(_ context.Context, appID, host, redirect string) (store.Domain, bool, error) {
+func (m *memoryDomainClaimStore) AddDomainClaim(_ context.Context, appID, host, redirect, partner string) (store.Domain, bool, error) {
 	if existing, ok := m.claims[host]; ok {
 		if existing.AppID != appID {
 			return store.Domain{}, false, store.ErrConflict
@@ -233,11 +234,15 @@ func (m *memoryDomainClaimStore) AddDomainClaim(_ context.Context, appID, host, 
 		m.claims[host] = existing
 		return existing, false, nil
 	}
+	if other, ok := m.claims[partner]; ok && other.AppID != appID &&
+		(other.ClaimState == "verified" || !other.CreatedAt.Before(time.Now().Add(-48*time.Hour))) {
+		return store.Domain{}, false, store.ErrConflict
+	}
 	m.next++
 	claim := store.Domain{
 		ID: "cdm-test-" + host, AppID: appID, Host: host,
 		RedirectForName: redirect, ClaimState: "pending",
-		CreatedAt: time.Unix(int64(m.next), 0),
+		CreatedAt: time.Now().UTC().Add(time.Duration(m.next) * time.Nanosecond),
 	}
 	m.claims[host] = claim
 	return claim, true, nil
@@ -316,13 +321,16 @@ func (m *memoryDomainClaimStore) ListPendingDomainClaims(_ context.Context, limi
 
 // PromoteDomainClaim mirrors PGStore's: a claim that a verified claim of
 // another workspace overlaps through a wildcard is store.ErrDomainCovered.
-func (m *memoryDomainClaimStore) PromoteDomainClaim(_ context.Context, appID, id string, at time.Time) (store.Domain, bool, error) {
+func (m *memoryDomainClaimStore) PromoteDomainClaim(_ context.Context, appID, id string, at time.Time, partner string) (store.Domain, bool, error) {
 	for host, claim := range m.claims {
 		if claim.AppID != appID || claim.ID != id {
 			continue
 		}
 		if claim.ClaimState == "verified" {
 			return claim, false, nil
+		}
+		if other, ok := m.claims[partner]; ok && other.AppID != appID && other.ClaimState == "verified" {
+			return store.Domain{}, false, store.ErrDomainPartnerVerified
 		}
 		verified := hostClaims{}
 		for h, other := range m.claims {
@@ -360,7 +368,7 @@ func (m *memoryDomainClaimStore) ReplaceDomainClaims(_ context.Context, appID st
 	wanted := map[string]bool{}
 	for _, declaration := range declarations {
 		wanted[declaration.Host] = true
-		claim, _, err := m.AddDomainClaim(context.Background(), appID, declaration.Host, declaration.RedirectForName)
+		claim, _, err := m.AddDomainClaim(context.Background(), appID, declaration.Host, declaration.RedirectForName, "")
 		if err != nil {
 			return nil, err
 		}
@@ -1472,7 +1480,7 @@ func TestCreateServiceAutoPairsDomains(t *testing.T) {
 	t.Run("explicit dual, quotas, reserved sibling, and pending sibling collision at create", func(t *testing.T) {
 		claims := newMemoryDomainClaimStore()
 		claims.workspaces["srv-other"] = "tea-a"
-		if _, _, err := claims.AddDomainClaim(context.Background(), "srv-other", "www.taken-pending.com", ""); err != nil {
+		if _, _, err := claims.AddDomainClaim(context.Background(), "srv-other", "www.taken-pending.com", "", ""); err != nil {
 			t.Fatal(err)
 		}
 		svc, _ := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, claims)
@@ -1517,6 +1525,18 @@ func TestCreateServiceAutoPairsDomains(t *testing.T) {
 			if !errors.Is(err, core.ErrConflict) {
 				t.Fatalf("Create(dryRun=%v, sibling collision) = %v, want ErrConflict", dryRun, err)
 			}
+		}
+
+		// Blueprint validation and apply expand the pair too, so the pending
+		// partner blocks both entry points before anything is persisted.
+		manifest := domainsManifest("taken-pending.com")
+		validation, err := svc.ValidateBlueprint(ctx, "tea-a", manifest, "")
+		if err != nil || validation.Valid || len(validation.Errors) != 1 ||
+			!strings.Contains(validation.Errors[0].Error, "this domain already exists on another site") {
+			t.Fatalf("Blueprint partner validation = %+v, %v", validation, err)
+		}
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); !errors.Is(err, core.ErrConflict) {
+			t.Fatalf("Blueprint apply with a claimed partner = %v, want conflict", err)
 		}
 
 		// Per-service quota counts auto-paired sibling.
@@ -2420,7 +2440,7 @@ func TestGQLCustomDomainsFilters(t *testing.T) {
 	svc, _ := newService(claims, managedApp("web", "srv-1"))
 	svc.BaseDomain = "onbex.co"
 	for _, host := range []string{"foo.com", "api.example.com"} {
-		if _, _, err := claims.AddDomainClaim(context.Background(), "srv-1", host, ""); err != nil {
+		if _, _, err := claims.AddDomainClaim(context.Background(), "srv-1", host, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2428,7 +2448,7 @@ func TestGQLCustomDomainsFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := claims.PromoteDomainClaim(context.Background(), "srv-1", api.ID, time.Now()); err != nil {
+	if _, _, err := claims.PromoteDomainClaim(context.Background(), "srv-1", api.ID, time.Now(), ""); err != nil {
 		t.Fatal(err)
 	}
 	schema, err := graphql.NewSchema(graphql.SchemaConfig{
@@ -2536,7 +2556,7 @@ func TestMCPListCustomDomainsFilters(t *testing.T) {
 	svc, _ := newService(claims, managedApp("web", "srv-1"))
 	svc.BaseDomain = "onbex.co"
 	for _, host := range []string{"foo.com", "api.example.com"} {
-		if _, _, err := claims.AddDomainClaim(context.Background(), "srv-1", host, ""); err != nil {
+		if _, _, err := claims.AddDomainClaim(context.Background(), "srv-1", host, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2544,7 +2564,7 @@ func TestMCPListCustomDomainsFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := claims.PromoteDomainClaim(context.Background(), "srv-1", api.ID, time.Now()); err != nil {
+	if _, _, err := claims.PromoteDomainClaim(context.Background(), "srv-1", api.ID, time.Now(), ""); err != nil {
 		t.Fatal(err)
 	}
 	call, cleanup := appsMCPClient(t, svc)
@@ -2826,10 +2846,10 @@ func TestCreateHostSetPerWorkspaceQuota(t *testing.T) {
 	claims := newMemoryDomainClaimStore()
 	// Workspace tea-a already holds two claims on another service.
 	claims.workspaces["srv-other"] = "tea-a"
-	if _, _, err := claims.AddDomainClaim(context.Background(), "srv-other", "x.example.com", ""); err != nil {
+	if _, _, err := claims.AddDomainClaim(context.Background(), "srv-other", "x.example.com", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := claims.AddDomainClaim(context.Background(), "srv-other", "y.example.com", ""); err != nil {
+	if _, _, err := claims.AddDomainClaim(context.Background(), "srv-other", "y.example.com", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	claims.workspaces["srv-web"] = "tea-a"
@@ -2854,10 +2874,10 @@ func TestCreateHostSetPerWorkspaceQuota(t *testing.T) {
 
 	// A re-apply that re-declares the App's OWN existing claims is not
 	// double-counted: the workspace count already includes them.
-	if _, _, err := claims.AddDomainClaim(context.Background(), "srv-web", "a.example.com", ""); err != nil {
+	if _, _, err := claims.AddDomainClaim(context.Background(), "srv-web", "a.example.com", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := claims.AddDomainClaim(context.Background(), "srv-web", "b.example.com", ""); err != nil {
+	if _, _, err := claims.AddDomainClaim(context.Background(), "srv-web", "b.example.com", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	// Workspace count is now 4 (2 other + 2 own), cap 4: projected = 4 - 2 + 2 = 4.
@@ -4035,4 +4055,86 @@ func TestVerifyDomainCertRetryCrossSurfaceParity(t *testing.T) {
 	if got := appv1alpha1.CertRetryRequestsOf(getApp(t, cl, "web"))["api.example.com"]; !got.Equal(now) {
 		t.Fatalf("MCP verify retry stamp = %v, want %v", got, now)
 	}
+}
+
+func TestPendingDomainPartnerRefusalAcrossSurfaces(t *testing.T) {
+	for _, tc := range []struct {
+		name, held, attempted, otherWorkspace string
+	}{
+		{"same workspace apex first", "example.com", "www.example.com", "tea-a"},
+		{"same workspace www first", "www.example.com", "example.com", "tea-a"},
+		{"cross workspace apex first", "example.com", "www.example.com", "tea-b"},
+		{"cross workspace www first", "www.example.com", "example.com", "tea-b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			claims := newMemoryDomainClaimStore()
+			owner, other := managedApp("owner", "srv-1"), managedApp("web", "srv-2")
+			owner.Labels[core.LabelTenant], other.Labels[core.LabelTenant] = "tea-a", tc.otherWorkspace
+			claims.workspaces["srv-1"], claims.workspaces["srv-2"] = "tea-a", tc.otherWorkspace
+			svc, cl := newService(claims, owner, other)
+			if _, err := svc.AddDomain(ctx, "owner", tc.held); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.DeleteDomain(ctx, "owner", tc.attempted); err != nil {
+				t.Fatal(err)
+			}
+			var stored appv1alpha1.App
+			if err := cl.Get(ctx, client.ObjectKeyFromObject(owner), &stored); err != nil || len(appDomains(&stored)) != 0 {
+				t.Fatalf("pending owner already projects a host: %v, %v", appDomains(&stored), err)
+			}
+			const code, message = "CUSTOM_DOMAIN_IN_USE", "this domain already exists on another site"
+			mux := http.NewServeMux()
+			svc.RegisterREST(mux)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/v1/services/web/custom-domains", strings.NewReader(fmt.Sprintf(`{"name":%q}`, tc.attempted)))
+			req.Header.Set("Content-Type", "application/json")
+			validated(t, mux).ServeHTTP(rec, req)
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), message) {
+				t.Errorf("REST = %d %s, want conflict", rec.Code, rec.Body.String())
+			}
+			schema := blueprintSchema(t, svc)
+			out := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: fmt.Sprintf(
+				`mutation { addCustomDomain(id:"web", name:%q) { name } }`, tc.attempted)})
+			if len(out.Errors) != 1 || out.Errors[0].Extensions["code"] != code || !strings.Contains(out.Errors[0].Message, message) {
+				t.Fatalf("GraphQL = %v, want %s", out.Errors, code)
+			}
+			if tc.otherWorkspace != "tea-a" && out.Errors[0].Extensions["domainConflict"] != nil {
+				t.Fatal("GraphQL exposed the holder in another workspace")
+			}
+			mcp := callMCPTool(t, svc, "add_custom_domain", map[string]any{"serviceId": "web", "name": tc.attempted})
+			if !mcp.IsError || !strings.Contains(mcpResultText(mcp), code+": "+message) {
+				t.Errorf("MCP = %s, want %s", mcpResultText(mcp), code)
+			}
+			if _, err := claims.GetDomainClaim(ctx, "srv-2", tc.attempted); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("rejected writes left a claim: %v", err)
+			}
+		})
+	}
+}
+
+func TestSplitDomainPartnerStaysUnverifiedAcrossSurfaces(t *testing.T) {
+	ctx := t.Context()
+	claims := newMemoryDomainClaimStore()
+	const apex, www = "example.com", "www.example.com"
+	for _, claim := range []struct{ app, host string }{{"srv-1", apex}, {"srv-2", www}} {
+		if _, _, err := claims.AddDomainClaim(ctx, claim.app, claim.host, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner, other := managedApp("owner", "srv-1"), managedApp("web", "srv-2")
+	svc, cl := newService(claims, owner, other)
+	svc.DomainTraffic = allowDomainTraffic{}
+	if got, err := svc.VerifyDomain(ctx, "owner", apex); err != nil || got.VerificationStatus != "verified" {
+		t.Fatalf("first verify = %+v, %v", got, err)
+	}
+	if got, err := svc.VerifyDomain(ctx, "web", www); err != nil || got.VerificationStatus != "unverified" {
+		t.Fatalf("second verify = %+v, %v", got, err)
+	}
+	var stored appv1alpha1.App
+	if err := cl.Get(ctx, client.ObjectKeyFromObject(other), &stored); err != nil || len(appDomains(&stored)) != 0 {
+		t.Fatalf("refused promotion projected a host: %v, %v", appDomains(&stored), err)
+	}
+	assertVerificationReasonOnEverySurface(t, svc, "web", www, "unverified",
+		"The matching www or apex domain is already verified on another service.")
 }

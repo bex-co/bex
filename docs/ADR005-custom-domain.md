@@ -98,7 +98,7 @@ Direct add mirrors Render's pairing via the public-suffix list:
 - after the sibling is explicitly added and its redirect cleared, both claims are independent and deleting either preserves the other;
 - the same idempotent rule applies to pending and verified claims in both add directions.
 
-Cross-App collision covers both halves because each sibling is a real globally unique row. A wildcard has no sibling.
+A pending or verified claim reserves both the written host and its www/apex partner across Apps and workspaces, even after its generated sibling is removed (w33/m909). A pending reservation expires after 48 hours. The claim transaction serializes competing additions for the pair. For a split pair from before this rule, once either half verifies, the other stays pending and reports that its partner is already verified on another service. A wildcard has no sibling. [Render's domain pairing workflow](https://render.com/docs/custom-domains#1-add-your-domain-in-the-render-dashboard).
 
 **A service's own platform subdomain is not a custom domain (w4/558).** It already serves without a claim, and as one it could never verify: its DNS row would ask for a CNAME to itself in the platform zone. Adding it is `CUSTOM_DOMAIN_OWN_PLATFORM_HOST` on REST, GraphQL, MCP and the dashboard. A create or Blueprint that re-states it in `hosts` stays idempotent (`ensureHostsClaimable` exempts it) and records no claim for it (`claimDeclarations`).
 
