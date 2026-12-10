@@ -4,15 +4,11 @@
 
 ## Milestones
 
-- [x] **m900** — [Filter Total Requests from the chart (archived draft)](done/m900/README.md) — **CLOSED 2026-12-09** as a duplicate of [w37/m898](../w37/done/m898/README.md).
-
-- [ ] **m899** — [Count removed-domain traffic in its original hour](blocked/m899/README.md) (6 tasks) ← promoted from [w6/258](../w6/done/258.md) 2026-12-09 — **BLOCKED (pin must carry `532ec11fa1ee094633a68b2aff79c5dc62f9da83`)**. t001–t005 done; t006 is the production removal-hour replay.
-
-- [ ] **m896** — [Show Postgres replica apply lag beside replay lag](blocked/m896/README.md) (7 tasks) ← promoted from [w6/260](../w6/done/260.md) 2026-12-09 — **BLOCKED (w6/m871 owner to verify distinct production replay metrics for two read replicas)**. t001–t006 done; t007 checks the new collector and both views on production.
+- [x] **m894** — [Verify CLI compatibility at Render v2.42.0](done/m894/README.md) (6 tasks) ← promoted from [w6/249](../w6/done/249.md), [w6/252](../w6/done/252.md) 2026-12-09 — **DONE 2026-12-09**. Pinned v2.43.0 and recorded live fixture verdicts.
 
 - [x] **m895** — [Match Render’s outbound bandwidth chart](done/m895/README.md) (7 tasks) ← promoted from [w6/256](../w6/done/256.md), [w6/257](../w6/done/257.md) 2026-12-09 — **DONE 2026-12-09**. GraphQL reports MB, and the three chart surfaces share completed UTC-hour points.
 
-- [x] **m894** — [Verify CLI compatibility at Render v2.42.0](done/m894/README.md) (6 tasks) ← promoted from [w6/249](../w6/done/249.md), [w6/252](../w6/done/252.md) 2026-12-09 — **DONE 2026-12-09**. Pinned v2.43.0 and recorded live fixture verdicts.
+- [ ] **m896** — [Show Postgres replica apply lag beside replay lag](blocked/m896/README.md) (7 tasks) ← promoted from [w6/260](../w6/done/260.md) 2026-12-09 — **BLOCKED (w6/m871 owner to verify distinct production replay metrics for two read replicas)**. t001–t006 done; t007 checks the new collector and both views on production.
 
 - [ ] **m867** — [Compress native build caches with zstd](blocked/m867/README.md) (6 tasks) ← promoted from [w33/017](done/017.md) 2026-12-09 — **BLOCKED (product owner to accept the measured 26–31% export improvement or scope the next archive-solve optimization to reach roughly 50%)**. t001–t005 done, including live zstd format and warm restore.
 
@@ -30,8 +26,11 @@
 - [x] **m803** — [An env-var or secret-file write follows Render's value contract: it never wipes or invents a value it wasn't given](done/m803/README.md) (8 tasks) ← promotes w31/359, w31/358, w31/031, w31/513 via `/pm-brainstorm one aspect of render parity to w33` (2026-12-06, item 1, checked against Render's pinned OpenAPI and api-docs the same day; w34-routine/407 and w34-routine/281 left in w31), filed by `/pmx` 2026-12-06 — **DONE 2026-12-06**: t001–t007 shipped in `4b878c029f`; on production pin `915739057174`, `bex-canary` replayed every definition-of-done shape through REST, GraphQL and MCP on a disposable service, build source and environment group and through every create, 336 cases: 205 refusals left the stored variables and files byte-identical (every variable refusal on GraphQL, MCP and bex's own REST routes coded `ENVIRONMENT_VALUE_INPUT_INVALID`), and 131 accepted shapes generated, stored `""`, deleted, renamed or stored an empty file as specified. Fixtures deleted (404), key revoked, session logged out
 - [ ] **m804** — [A Blueprint sync rolls each changed service once, with its `fromService`/`fromGroup` copies already set](blocked/m804/README.md) (7 tasks) ← promotes w31/410, w31/411 via `/pm-brainstorm one aspect of render parity to w33` (2026-12-06, item 4), filed by `/pmx` 2026-12-06 — **BLOCKED (local cluster owner to provide a working Kubernetes API and an isolated w33 replay slot with OpenBao)**; t001 done, t002–t007 open.
 
-- [x] **m901** — [Accept service secrets when creating a Blueprint copy](done/m901/README.md) (6 tasks) ← transferred from w34-routine/318 — **DONE 2026-12-09**. One-step GraphQL and REST create accept declared and managed service names. Conflicting answers fail before writes.
+- [ ] **m899** — [Count removed-domain traffic in its original hour](blocked/m899/README.md) (6 tasks) ← promoted from [w6/258](../w6/done/258.md) 2026-12-09 — **BLOCKED (pin must carry `532ec11fa1ee094633a68b2aff79c5dc62f9da83`)**. t001–t005 done; t006 is the production removal-hour replay.
 
+- [x] **m900** — [Filter Total Requests from the chart (archived draft)](done/m900/README.md) — **CLOSED 2026-12-09** as a duplicate of [w37/m898](../w37/done/m898/README.md).
+
+- [x] **m901** — [Accept service secrets when creating a Blueprint copy](done/m901/README.md) (6 tasks) ← transferred from w34-routine/318 — **DONE 2026-12-09**. One-step GraphQL and REST create accept declared and managed service names. Conflicting answers fail before writes.
 - [x] **m902** — [Enforce Render reserved ports for configured services](done/m902/README.md) (6 tasks) ← transferred from w34-routine/383 — **DONE 2026-12-09**. Service writes reject reserved ports and legacy services can be corrected for Blueprint export.
 
 ## Inbox
