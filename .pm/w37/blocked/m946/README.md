@@ -1,6 +1,6 @@
 # w37 · m946 — `select_workspace` and `get_selected_workspace` hold an MCP session's workspace, as Render's do
 
-**Worker:** worker37 **Goal:** a Render-trained agent that selects a workspace for its session, as Render's server and its own `no workspace selected` text tell it to, keeps that workspace on whichever bex-api replica answers. **Status:** todo (t001–t003 and t005–t007 done; t004's live check on production remains)
+**Worker:** worker37 **Goal:** a Render-trained agent that selects a workspace for its session, as Render's server and its own `no workspace selected` text tell it to, keeps that workspace on whichever bex-api replica answers. **Status:** blocked (pin must carry `93a07db542`, then t004's live check on production; t001–t003 and t005–t007 done)
 
 ## Tasks (in order)
 
@@ -24,11 +24,11 @@
 ## Source + Goal linkage
 
 - **Source:** /pm-brainstorm one aspect of render parity for w37 (the MCP server's workspace and access contract), 2026-12-09, item 5. `render-oss/render-mcp-server` README and `pkg/workspace/tools.go`; `mcpKnownUpstreamOnly` (`lego/backend/internal/api/mcp_parity.go:113`); production evidence in w37/003 (was w34-routine/550).
-- **Goal linkage:** [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR006](../../../docs/ADR006-bex-api.md) (one Core, three adapters; the MCP adapter tracks Render's official server) and the MCP column of [ADR018](../../../docs/ADR018-render-parity.md).
+- **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR006](../../../../docs/ADR006-bex-api.md) (one Core, three adapters; the MCP adapter tracks Render's official server) and the MCP column of [ADR018](../../../../docs/ADR018-render-parity.md).
 - **Expected outcome:** agents and MCP hosts that rely on session state work against bex as they do against Render.
 - **Why now:** after w37/m943, bex returns Render's `no workspace selected`, whose last sentence points at `select_workspace`; the w1/m55 removal has no sign-off in ADR018.
 - **Render parity:** included (MCP).
-- **Open decision (recommendation, not a user sign-off):** building the tools is `/pm-brainstorm`'s recommendation under [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first) and AGENTS.md's rule against parking parity work on an optional decision; the user has not signed off either way. Render's README calls session-based selection deprecated and scheduled for removal, so if the drift job later reports the tools removed upstream, remove them here too. Declining them now is a divergence that stands only with the user's sign-off recorded in `docs/ADR018/identity-workspaces-account.md`; w37/m943's text then drops its `select_workspace` sentence.
+- **Open decision (recommendation, not a user sign-off):** building the tools is `/pm-brainstorm`'s recommendation under [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first) and AGENTS.md's rule against parking parity work on an optional decision; the user has not signed off either way. Render's README calls session-based selection deprecated and scheduled for removal, so if the drift job later reports the tools removed upstream, remove them here too. Declining them now is a divergence that stands only with the user's sign-off recorded in `docs/ADR018/identity-workspaces-account.md`; w37/m943's text then drops its `select_workspace` sentence.
 
 ## Evidence
 
