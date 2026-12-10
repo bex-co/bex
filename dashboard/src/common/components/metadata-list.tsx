@@ -51,7 +51,13 @@ export function MetadataList({ title, rows, lead, footer }: MetadataListProps) {
               key={row.label}
               className="flex justify-between gap-4 border-b pb-2 last:border-0 sm:last:border-b"
             >
-              <dt className="text-sm text-muted-foreground">{row.label}</dt>
+              {/* The label keeps its one-line width and the value wraps
+                  beside it. A shrinking label broke inside a word under the
+                  body's `overflow-wrap: anywhere`: "Stat / us" beside a
+                  status reason (w3-routine/235). */}
+              <dt className="shrink-0 text-sm text-muted-foreground">
+                {row.label}
+              </dt>
               <dd
                 className="min-w-0 text-sm font-medium"
                 suppressHydrationWarning

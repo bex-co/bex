@@ -94,6 +94,25 @@ describe("DatabaseMetadataCard", () => {
     expect(screen.getByText(/rejected its configuration/)).toBeInTheDocument();
   });
 
+  // w3-routine/235: beside a two-line status the label shrank, and the body's
+  // `overflow-wrap: anywhere` broke it to "Stat / us". The label keeps its
+  // one-line width; the value column takes the rest and wraps the reason.
+  it("keeps the Status label whole beside a status reason", () => {
+    renderCard(
+      db({
+        status: "unavailable",
+        statusReason:
+          "The database cluster rejected its configuration, so the latest change could not be applied.",
+      }),
+    );
+    const label = screen.getByText("Status", { selector: "dt" });
+    expect(label).toHaveClass("shrink-0");
+    const value = label.nextElementSibling!;
+    expect(value.tagName).toBe("DD");
+    expect(value).toHaveClass("min-w-0");
+    expect(value).toHaveTextContent(/rejected its configuration/);
+  });
+
   // w5/079: the reason is translated by its code; bex-api's sentence is the
   // fallback for a code this dashboard does not know.
   describe("unavailable reason by code", () => {

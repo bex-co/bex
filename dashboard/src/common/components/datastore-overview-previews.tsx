@@ -95,7 +95,9 @@ export function DatastoreMetadataPreview({ kind }: { kind: DatastoreKind }) {
               key={label}
               className="flex justify-between gap-4 border-b pb-2 last:border-0 sm:last:border-b"
             >
-              <dt className="text-sm text-muted-foreground">{t(label)}</dt>
+              <dt className="shrink-0 text-sm text-muted-foreground">
+                {t(label)}
+              </dt>
               <dd className="flex h-5 min-w-0 items-center text-sm font-medium">
                 <Skeleton className="h-3.5 w-20" />
               </dd>

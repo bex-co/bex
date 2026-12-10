@@ -217,6 +217,14 @@ describe("datastore Details and Connections previews (w4/298)", () => {
       for (const dd of pending.querySelectorAll("dd")) {
         expect(dd).toHaveClass("h-5", "min-w-0", "text-sm", "font-medium");
       }
+      // Every label keeps its one-line width in both frames, so a long value
+      // wraps beside it instead of breaking the label inside a word
+      // (w3-routine/235).
+      for (const frame of [pending, ready]) {
+        const labels = frame.querySelectorAll("dt");
+        expect(labels.length).toBeGreaterThan(0);
+        for (const dt of labels) expect(dt).toHaveClass("shrink-0");
+      }
     });
 
     it(`${name} Connections preview is the masked ready card`, () => {
