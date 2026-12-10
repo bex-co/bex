@@ -3124,7 +3124,9 @@ for required_guard in \
   "object.metadata.?labels['bex.co/sandbox-id'].orValue('') == oldObject.metadata.?labels['bex.co/sandbox-id'].orValue('')" \
   "object.metadata.?labels['bex.co/workspace'].orValue('') == oldObject.metadata.?labels['bex.co/workspace'].orValue('')" \
   "object.metadata.?labels['bex.co/agent-session'].orValue('') == oldObject.metadata.?labels['bex.co/agent-session'].orValue('')" \
-  "object.metadata.?labels['bex.co/egress'].orValue('') == oldObject.metadata.?labels['bex.co/egress'].orValue('')"; do
+  "object.metadata.?labels['bex.co/egress'].orValue('') == oldObject.metadata.?labels['bex.co/egress'].orValue('')" \
+  "(has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'shared-filesystems'))" \
+  "m.?subPath.orValue('').matches('^sfs-[0-9a-v]{20}\$')"; do
   grep -qF "$required_guard" deploy/gitops/base/sandbox-pod-admission.yaml \
     || { echo "FAIL: sandbox Pod admission guard lost: $required_guard" >&2; fail=1; }
 done
