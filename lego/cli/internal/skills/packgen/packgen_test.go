@@ -76,7 +76,7 @@ func TestRewriteDropsNonGoalsAndRenamesPaths(t *testing.T) {
 		t.Error("render-blueprints' preview-environments reference kept")
 	}
 	// bex serves Render's sandbox API, groups and snapshots (w4/791).
-	if path, _, keep, err := Rewrite("render-sandboxes/references/creation-options.md", []byte("x\n")); err != nil || !keep || path != "bex-sandboxes/references/creation-options.md" {
+	if path, _, keep, err := Rewrite("render-sandboxes/fixtures/legacy-python/pyproject.toml", []byte("x\n")); err != nil || !keep || path != "bex-sandboxes/fixtures/legacy-python/pyproject.toml" {
 		t.Errorf("Rewrite(render-sandboxes) = %q, %v, %v", path, keep, err)
 	}
 	path, out, keep, err := Rewrite("render-cli/references/render-access.md", []byte("x\n<!-- shared:render-access -->\nold\n<!-- /shared:render-access -->\n"))
@@ -126,7 +126,9 @@ var tokenExchange = []string{"oauth2/token", "client_credentials", "BEX_KEY_ID",
 // w7/m426: a bex API key is sent as the bearer, as a Render API key is, so
 // the CI example keeps Render's one-variable Deploy step.
 func TestCIExampleDeploysWithAnAPIKey(t *testing.T) {
-	_, out, keep, err := Rewrite("render-cli/SKILL.md", []byte(upstreamCIExample))
+	// The file's Related Skills line, which another of its patches needs.
+	const relatedSandboxes = "- **render-sandboxes** — Disposable microVMs via `render sandboxes`\n\n"
+	_, out, keep, err := Rewrite("render-cli/SKILL.md", []byte(relatedSandboxes+upstreamCIExample))
 	if err != nil || !keep {
 		t.Fatalf("Rewrite = %v, %v", keep, err)
 	}
@@ -143,8 +145,8 @@ func TestCIExampleDeploysWithAnAPIKey(t *testing.T) {
 			t.Errorf("the CI example contains %q:\n%s", word, out)
 		}
 	}
-	// The other two patches of the file still apply.
-	for _, want := range []string{"sigstore/cosign-installer@", "sudo BEX_INSTALL_DIR=/usr/local/bin sh /tmp/install-bex-cli.sh"} {
+	// The file's other patches still apply.
+	for _, want := range []string{"sigstore/cosign-installer@", "sudo BEX_INSTALL_DIR=/usr/local/bin sh /tmp/install-bex-cli.sh", "Disposable, isolated Linux environments via"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("the CI example lost %q:\n%s", want, out)
 		}

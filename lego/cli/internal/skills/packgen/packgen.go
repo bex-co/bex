@@ -34,7 +34,7 @@ import (
 )
 
 // UpstreamCommit is the render-oss/skills commit the pack is derived from.
-const UpstreamCommit = "11b5a64"
+const UpstreamCommit = "acc90c0"
 
 // droppedSkills are bex non-goals: Render Workflows (.pm/DO_NOT_DO.md).
 var droppedSkills = map[string]bool{"render-workflows": true}
@@ -86,6 +86,19 @@ var filePatches = map[string][]rule{
 		r(`(?m)^      - name: Install bex CLI\n`, "      - name: Install cosign (install-bex.sh verifies the release signature)\n"+
 			"        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2\n"+
 			"      - name: Install bex CLI\n"),
+		r(`Disposable microVMs via`, "Disposable, isolated Linux environments via"),
+	},
+	// A bex sandbox is a gVisor container, not a microVM (ADR104 D5, D6).
+	"render-cli/references/command-cheatsheet.md": {
+		r(`For untrusted or standalone isolated microVMs \(`, "For untrusted or standalone isolated Linux environments ("),
+	},
+	// Render Workflows are a bex non-goal (.pm/DO_NOT_DO.md) whose skill the
+	// pack drops.
+	"render-deploy/SKILL.md": {
+		r(`For disposable isolated Linux microVMs to run`, "For disposable, isolated Linux environments to run"),
+		r(" \\(and \\*\\*`bex-workflows`\\*\\* for durable multi-step task/flow orchestration\\)", ""),
+		r(`Disposable isolated microVMs for`, "Disposable, isolated Linux environments for"),
+		r(`(?m)^- \*\*bex-workflows\*\* — [^\n]*\n`, ""),
 	},
 	// Render's logical-replication guidance (render.com/docs/postgresql-logical-replication,
 	// read 2026-11-20), which upstream's Postgres skill lacks; bex enables it
@@ -134,15 +147,22 @@ var filePatches = map[string][]rule{
 	"render-networking/SKILL.md": {
 		r(`Background workers, cron jobs, and workflow runs can initiate`, "Background workers and cron jobs can initiate"),
 	},
-	"render-sandboxes/SKILL.md":                             sandboxesSkill,
-	"render-sandboxes/references/sdk-patterns.md":           sandboxesSDKPatterns,
-	"render-sandboxes/references/cli.md":                    sandboxesCLI,
-	"render-sandboxes/references/troubleshooting.md":        sandboxesTroubleshooting,
-	"render-sandboxes/references/snapshots.md":              sandboxesSnapshots,
-	"render-sandboxes/references/environment-and-access.md": sandboxesEnvironment,
-	"render-deploy/references/blueprints.md":                approvalSyncID,
-	"render-blueprints/references/blueprints.md":            approvalSyncID,
-	"render-migrate-from-heroku/references/blueprints.md":   approvalSyncID,
+	"render-sandboxes/SKILL.md":                                 sandboxesSkill,
+	"render-sandboxes/references/sdk-python.md":                 sandboxesSDKPython,
+	"render-sandboxes/references/sdk-typescript.md":             sandboxesSDKTypeScript,
+	"render-sandboxes/references/cli.md":                        sandboxesCLI,
+	"render-sandboxes/references/troubleshooting.md":            sandboxesTroubleshooting,
+	"render-sandboxes/references/snapshots.md":                  sandboxesSnapshots,
+	"render-sandboxes/references/credential-brokering.md":       sandboxesCredentials,
+	"render-sandboxes/references/networking-and-security.md":    sandboxesNetworking,
+	"render-sandboxes/references/shared-filesystems.md":         sandboxesSharedFilesystems,
+	"render-sandboxes/references/plans-and-limits.md":           sandboxesPlans,
+	"render-sandboxes/references/custom-images.md":              sandboxesImages,
+	"render-sandboxes/fixtures/legacy-python/sandbox_runner.py": sandboxesLegacyPython,
+	"render-sandboxes/fixtures/legacy-ts/runner.ts":             sandboxesLegacyTypeScript,
+	"render-deploy/references/blueprints.md":                    approvalSyncID,
+	"render-blueprints/references/blueprints.md":                approvalSyncID,
+	"render-migrate-from-heroku/references/blueprints.md":       approvalSyncID,
 	"render-migrate-from-heroku/references/service-mapping.md": {
 		r(`- \*\*Heroku Pipelines\*\* → [^\n]*`, "- **Heroku Pipelines** → separate bex services or projects per stage, promoted manually (bex has no preview environments)"),
 		r(`- \*\*Review Apps\*\* → [^\n]*`, "- **Review Apps** → no bex equivalent (bex has no pull request previews)"),
@@ -280,6 +300,8 @@ const (
 var referencePatches = map[string][]rule{
 	"references/service-types.md": {
 		r(`(?s)bex provides six public service types(.*?\n)- \*\*Workflow:\*\* [^\n]*\n`, "bex provides five public service types$1"),
+		r(`bex Sandboxes are disposable Linux microVMs`, "bex Sandboxes are disposable, isolated Linux environments"),
+		r(`instead of running untrusted code inside a service or workflow\.`, "instead of running untrusted code inside a service."),
 		r(` On-demand or distributed tasks for which bex should manage queuing and per-run compute belong in a workflow\.`,
 			" On-demand, distributed or bursty tasks belong on background workers too: enqueue them, and scale the worker out or autoscale it. "+
 				"bex does not offer Render Workflows, which the fetched reference lists as a sixth type."),
@@ -333,7 +355,7 @@ const disksRootDirectory = "A service with a root directory (`rootDir`) runs fro
 
 // cliCommands are the CLI's top-level commands a skill names; only these turn
 // `render <command>` into `bex <command>`, so prose ("render the page") stays.
-const cliCommands = `blueprints|deploys|docs|ea|environments|help|jobs|keyvalues|kv-cli|login|logout|logs|pgcli|postgres|projects|psql|restart|resume|sandbox-groups|sandboxes|services|skills|ssh|suspend|whoami|workspace|workspaces`
+const cliCommands = `blueprints|deploys|docs|ea|environments|help|jobs|keyvalues|kv-cli|login|logout|logs|pgcli|postgres|projects|psql|restart|resume|sandbox-groups|sandboxes|services|sfs|shared-filesystems|skills|ssh|suspend|whoami|workspace|workspaces`
 
 type rule struct {
 	re   *regexp.Regexp

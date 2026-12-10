@@ -68,7 +68,7 @@ On production, as the QA user in `bex-canary`, with a disposable sandbox:
 - **What w22 does not cover, kept as w9 notes:**
   - **execd's port.** w22/m939 t002 validates only 1–65535. The edge never serves `44772` (`lego/backend/internal/sandbox/ports.go:66`), so an expose of it would answer 200 with a URL that always answers 404. t001 asked for a 400, as m940's stash `loopx/w9/m940` did (`SANDBOX_PORT_RESERVED`). Filed as [152](../../blocked/152.md).
   - **The production walk.** w22 checks the suspend 503, Hide closing an open socket, and GraphQL and MCP agreement on dev-N or in tests only. Filed as [153](../../blocked/153.md).
-  - **The pack rule.** [w9/150](../../150.md) adds a packgen rule saying bex does not offer exposed ports "until w9/m941 (whose t004 removes the rule)". Filed as [154](../../blocked/154.md).
+  - **The pack rule.** [w9/150](../150.md) adds a packgen rule saying bex does not offer exposed ports "until w9/m941 (whose t004 removes the rule)". Filed as [154](../../blocked/154.md).
 - **Checked and left alone:**
   - t001 said to record no audit event, because Render's `auditLog.event` enum has no port event. w22/m939 t002 writes audit rows, which is safe: `renderEvents` in `lego/backend/internal/audit/service.go` is an allowlist, so a port verb is listed only for `includeBexEvents=true`.
   - [m942](../m942/README.md) depends on t001 and t005 here. Its own worker triages it.

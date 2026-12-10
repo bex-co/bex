@@ -12,7 +12,7 @@ license: MIT
 compatibility: bex CLI for validation and public-alpha Blueprint operations. Inspect installed help for current capabilities.
 metadata:
   author: bex
-  version: "1.1.0"
+  version: "1.1.1"
   category: operations
 ---
 
@@ -28,6 +28,7 @@ Before installing, authenticating, selecting a workspace, or running commands, r
 - **Tailing logs** in real time
 - **Opening psql** to a bex Postgres database
 - **SSHing** into a running service or launching an ephemeral shell
+- **Running isolated ephemeral workloads** via `bex sandboxes` and `bex sandbox-groups` (see **bex-sandboxes**)
 - **Validating, planning, and approving** a Blueprint
 - **Scripting** bex operations in CI/CD pipelines
 - **Installing** agent skills for AI coding tools
@@ -112,6 +113,7 @@ Override the configuration directory with `BEX_CLI_CONFIG_DIR`. `BEX_CLI_CONFIG_
 
 ## Related Skills
 
+- **bex-sandboxes** — Disposable, isolated Linux environments via `bex sandboxes` and `bex sandbox-groups` (use instead of `bex ssh --ephemeral` for untrusted or standalone isolated execution)
 - **bex-deploy** — End-to-end deployments, Blueprint planning and approval through MCP or CLI
 - **bex-blueprints** — `render.yaml` authoring and validation
 - **bex-postgres** — Database connections, `bex psql` usage

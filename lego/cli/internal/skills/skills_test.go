@@ -33,7 +33,7 @@ import (
 // userDirecting matches a reference that would send an agent to operate
 // Render instead of bex (w8/m143 definition of done). Render's docs stay
 // linked as the behavior reference, so render.com/docs itself is allowed.
-var userDirecting = regexp.MustCompile(`mcp\.render\.com|dashboard\.render\.com|api\.render\.com|onrender\.com|render\.com/(pricing|contact)|status\.render\.com|renderdns\.com|render\.com/docs/(cli|cli-reference|mcp-server)\b|RENDER_API_KEY|~/\.render/|brew install render\b|(^|[\s\x60$(|;&"'/])render (blueprints|deploys|docs|ea|environments|help|jobs|keyvalues|kv-cli|login|logout|logs|pgcli|postgres|projects|psql|restart|resume|services|skills|ssh|suspend|whoami|workspaces?|workflows|sandbox-groups|sandboxes|--version)\b|\brender-[a-z]+|bex-oss`)
+var userDirecting = regexp.MustCompile(`mcp\.render\.com|dashboard\.render\.com|api\.render\.com|onrender\.com|render\.com/(pricing|contact)|status\.render\.com|renderdns\.com|render\.com/docs/(cli|cli-reference|mcp-server)\b|RENDER_API_KEY|~/\.render/|brew install render\b|(^|[\s\x60$(|;&"'/])render (blueprints|deploys|docs|ea|environments|help|jobs|keyvalues|kv-cli|login|logout|logs|pgcli|postgres|projects|psql|restart|resume|services|skills|ssh|suspend|whoami|workspaces?|workflows|sandbox-groups|sandboxes|sfs|shared-filesystems|--version)\b|\brender-[a-z]+|bex-oss`)
 
 // renderSDKSource is Render's SDK repository, whose source the sandboxes
 // skill cites: bex serves those SDKs unchanged (w4/791), so it is the
@@ -77,10 +77,10 @@ var noPreviews = regexp.MustCompile(`\bbex has no (preview environments|pull req
 // previewExempt is the pack's preview text that offers none: a line saying
 // bex has none, bex-access's list of what bex does not offer, the top-level
 // opt-out bex accepts (inline or as a YAML block), and the sandboxes skill's
-// dry run and its denial of a preview URL.
+// dry runs and its denial of a preview URL.
 var previewExempt = regexp.MustCompile("(?m)^.*" + noPreviews.String() + ".*$|" +
 	"bex does not offer [^.;\\n]*\\bpreview environments\\b|" +
-	"previews:\\s*\\{?\\s*generation: off\\b\\s*\\}?|`stop` without `--confirm` only previews;|or a preview URL\\.")
+	"previews:\\s*\\{?\\s*generation: off\\b\\s*\\}?|`stop` without `--confirm` only previews;|previews without `--confirm`|or a preview URL\\.")
 
 // previewLines returns text's lines with previewExempt's text removed, so a
 // line renderPreview still matches offers a preview.
@@ -355,6 +355,7 @@ func TestRenderPreview(t *testing.T) {
 		"- Always include `previews: { generation: off }` at the root level.",
 		"Call `preview_blueprint` before syncing.",
 		"`stop` without `--confirm` only previews; `--confirm` terminates.",
+		"`images delete` previews without `--confirm` and refuses images still referenced by sandboxes or snapshots.",
 	} {
 		if offers(text) {
 			t.Errorf("%q offers no preview, but the check fails it", text)
@@ -429,9 +430,54 @@ func TestSandboxesSkillRunsAgainstBex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// SKILL.md's example and prose, and sdk-patterns.md's two examples.
-	if clients < 5 {
-		t.Errorf("bex-sandboxes constructs %d SDK clients, want at least 5", clients)
+	// SKILL.md's prose, both SDK references, the shared-filesystem table and
+	// upstream's legacy fixtures construct 14.
+	if clients < 10 {
+		t.Errorf("bex-sandboxes constructs %d SDK clients, want at least 10", clients)
+	}
+}
+
+// w9/150: bex-api refuses exposed public ports until w22/m939 serves them,
+// and a shared-filesystem mount until w6/m888 does, so bex-sandboxes names
+// either only to say so. Every line that teaches a ports call says bex does
+// not offer them (w9/154 drops this half with the rule), and every file that
+// names a mount says bex does not mount one yet.
+func TestSandboxesSkillSaysWhatBexRefuses(t *testing.T) {
+	portsCall := regexp.MustCompile("expose_ports|exposePorts|--expose-ports|exposed_ports|ports\\.(expose|list|get|hide)\\b|sandboxes ports\\b|`ports`: ")
+	const noPorts, noMount = "bex does not offer exposed public ports", "does not mount one in a sandbox yet"
+	mount := regexp.MustCompile(`shared_filesystems|sharedFilesystems|--shared-filesystem\b`)
+	saysPorts, saysMount := 0, 0
+	err := fs.WalkDir(pack, "pack/skills/bex-sandboxes", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
+			return err
+		}
+		data, err := pack.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for n, line := range strings.Split(string(data), "\n") {
+			if m := portsCall.FindString(line); m != "" && !strings.Contains(line, noPorts) {
+				t.Errorf("%s:%d: %q teaches exposed ports without saying %s", path, n+1, m, noPorts)
+			}
+			if strings.Contains(line, noPorts) {
+				saysPorts++
+			}
+		}
+		if mount.Match(data) {
+			if !strings.Contains(string(data), noMount) {
+				t.Errorf("%s names a shared-filesystem mount without saying %s", path, noMount)
+			}
+			saysMount++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// SKILL.md, the CLI, networking and troubleshooting references, and both
+	// SDK references.
+	if saysPorts < 6 || saysMount < 4 {
+		t.Errorf("bex-sandboxes says bex refuses ports %d times and names a mount in %d files, want at least 6 and 4", saysPorts, saysMount)
 	}
 }
 

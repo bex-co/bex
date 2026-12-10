@@ -30,6 +30,8 @@ Cron jobs use an invocation-based execution model. The ordinary instance-count a
 
 bex Postgres and bex Key Value are fully managed datastores, not general-purpose compute service types for running application code. Use bex Postgres for relational data and bex Key Value for use cases such as shared caching and job queues. An attached persistent disk is a storage feature of certain compute services, not a service type of its own.
 
+bex Sandboxes are disposable, isolated Linux environments created via SDK or CLI for running untrusted, user-submitted, or agent-generated code and isolated ephemeral environments. They are not deployed services or Blueprint types; use the `bex-sandboxes` skill instead of running untrusted code inside a service.
+
 After selecting a type, fetch the product article linked from the service-types reference before relying on details such as supported runtimes and sources, plans, scaling, networking, disks, health checks, deployment behavior, scheduling semantics, availability, or limits. These capabilities are not uniform across service types and can change independently.
 
 Human-facing service names do not always map directly to configuration identifiers or structure. When creating or editing a Blueprint, fetch the current Blueprint specification and use its service-type schema instead of inferring fields or values from this overview. In particular, do not assume that every Dashboard service type has a same-named Blueprint `type` or that managed datastores are declared like compute services.

@@ -59,6 +59,20 @@ bex ssh srv-xxx --ephemeral
 bex ssh srv-xxx -e
 ```
 
+## Sandboxes
+
+For untrusted or standalone isolated Linux environments (unlike `bex ssh --ephemeral`, which attaches to a deployed service's environment and private network), use `bex sandboxes` and `bex sandbox-groups` (see **bex-sandboxes** for full flags, snapshots, and egress safety):
+
+```bash
+bex sandboxes list -o json
+
+if sandbox=$(bex sandboxes create --timeout 600 --network-policy deny-all --wait -o json) &&
+   sandbox_id=$(jq -er '.id | strings | select(length > 0)' <<< "$sandbox"); then
+  bex sandboxes exec "$sandbox_id" -- bash -c 'echo hello'
+  bex sandboxes stop "$sandbox_id" --confirm
+fi
+```
+
 ## Database (psql)
 
 ```bash

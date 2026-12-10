@@ -5,7 +5,7 @@ license: MIT
 compatibility: Blueprint deployments require a pushed Git repository. MCP Blueprint tools or a CLI exposing bex ea blueprints are required for programmatic deployment; Dashboard is a fallback. Direct image-backed deployments can use the CLI without a Git repository.
 metadata:
   author: bex
-  version: "1.2.0"
+  version: "1.2.1"
   category: deployment
 ---
 
@@ -21,6 +21,8 @@ Analyze the repository using [references/codebase-analysis.md](references/codeba
 |------|----------|
 | Blueprint | An existing Blueprint manages the app; multiple services or datastores are needed; shared configuration, monorepos, or reproducible IaC matter |
 | Direct creation | A single web service or static site needs no separate infrastructure, or the user explicitly wants an individual resource |
+
+For disposable, isolated Linux environments to run untrusted, user-submitted, or agent-generated code rather than a deployed service, use **`bex-sandboxes`** instead.
 
 Prefer MCP when the required tools are available. Use the CLI when MCP is unavailable or lacks an operation; do not require MCP setup when the CLI can complete the task. Use the Dashboard or API for remaining gaps or when requested.
 
@@ -64,6 +66,12 @@ Read [references/deployments.md](references/deployments.md) to monitor the speci
 Use [references/post-deploy-checks.md](references/post-deploy-checks.md) for the checklist and [references/troubleshooting-basics.md](references/troubleshooting-basics.md) for basic triage. Use `bex-debug` for deeper diagnosis.
 
 Report the Blueprint/service IDs, useful Dashboard/application URLs, observed sync/deploy states, checks performed, and any unresolved failures or user action. Distinguish a prepared file, a pending plan, an approved sync, and a verified running application. Report which environment variables were supplied by name only; never echo their values.
+
+## Related Skills
+
+- **bex-sandboxes** — Disposable, isolated Linux environments for untrusted, user-submitted, or agent-generated code execution
+- **bex-blueprints** — Author and validate `render.yaml` Blueprints
+- **bex-debug** — Diagnose failed deploys, startup issues, and runtime errors
 
 <!-- shared:documentation-retrieval -->
 ## Current documentation retrieval

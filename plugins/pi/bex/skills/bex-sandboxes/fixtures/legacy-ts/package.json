@@ -1,0 +1,8 @@
+{
+  "name": "sandbox-ts-runner",
+  "version": "0.1.0",
+  "type": "module",
+  "dependencies": {
+    "@renderinc/sdk": "1.4.0"
+  }
+}

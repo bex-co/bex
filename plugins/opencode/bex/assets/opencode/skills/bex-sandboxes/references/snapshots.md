@@ -1,13 +1,13 @@
 # Snapshots and restore
 
-Baseline: SDKs 1.5.0 and the bex CLI, checked 2026-10-27. The runtime default captures memory and CPU state as well as files. Always set `kind` explicitly: `kind="filesystem"` for file-only capture. bex captures filesystem snapshots only for now: a `runtime` capture, and one that omits `kind`, answers `400 SANDBOX_SNAPSHOT_RUNTIME_UNSUPPORTED`, so pass `kind="filesystem"` (`--kind filesystem`). Follow the root retrieval workflow for the [current overview](https://render.com/docs/sandboxes.md) or [HTML fallback](https://render.com/docs/sandboxes).
+Baseline: Python SDK 1.13.0, TypeScript SDK 1.14.0, and the bex CLI, SDKs checked 2026-12-08, CLI checked 2026-12-09. The runtime default captures memory and CPU state as well as files. Always set `kind` explicitly: `kind="filesystem"` for file-only capture. bex captures filesystem snapshots only for now: a `runtime` capture, and one that omits `kind`, answers `400 SANDBOX_SNAPSHOT_RUNTIME_UNSUPPORTED`, so pass `kind="filesystem"` (`--kind filesystem`). Follow the root retrieval workflow for [managing snapshots](https://render.com/docs/sandboxes-snapshots.md) ([HTML](https://render.com/docs/sandboxes-snapshots)) and the [current overview](https://render.com/docs/sandboxes.md) ([HTML](https://render.com/docs/sandboxes)).
 
 | Kind | Captures | Restore constraint |
 | --- | --- | --- |
 | `filesystem` | Writable filesystem, saved files, installed dependencies | May use a different plan |
 | `runtime` | Filesystem plus memory and CPU state | Must match snapshot plan |
 
-On bex, use `filesystem` for reusable environments: it is the kind bex serves, and it restores onto any plan. Install dependencies and write files before the capture; processes do not survive it. External connections don't survive either kind, and neither gives you shared writable storage.
+On bex, use `filesystem` for reusable environments: it is the kind bex serves, and it restores onto any plan. Install dependencies and write files before the capture; processes do not survive it. External connections do not survive either kind, and snapshots do not include mounted [shared filesystems (public alpha)](shared-filesystems.md) (restoring a `runtime` snapshot whose source mounted an SFS must mount the exact same SFS at the exact same mount path).
 
 ## Keep secrets out of reusable snapshots
 
@@ -55,7 +55,7 @@ const restored = await sandboxes.create({
 // Wait for restored.id to become running before use.
 ```
 
-On bex a restore keeps the source's network policy, allow-list rules included, unless it passes another; pass the intended policy explicitly anyway. Newly executed commands use the environment supplied on restore. Processes resumed from a runtime snapshot retain their original environment and in-memory secrets; new env values do not replace those. After the restored sandbox is running, verify the policy with a bounded probe to a host that should be blocked, such as `curl -sS --max-time 5 https://example.com`, and check its exit code. A missing `curl` or an unrelated failure isn't proof of enforcement. For code-only requests, include the probe without running it.
+When omitted on restore, `network_policy` / `networkPolicy`, `timeout_seconds` / `timeoutSeconds`, and `idle_timeout_seconds` / `idleTimeoutSeconds` inherit the source sandbox's values by default (Python SDK fixed the timeout-override bug in 1.8.0). Always pass `network_policy` / `networkPolicy` explicitly whenever you want guaranteed isolation or a stricter policy than the source used during setup (for example, `allow-list` during package installation -> `deny-all` for untrusted runs). Newly executed commands use the environment supplied on restore. Processes resumed from a runtime snapshot retain their original environment and in-memory secrets; new env values do not replace those. After the restored sandbox is running, verify the policy with a bounded probe to a host that should be blocked, such as `curl -sS --max-time 5 https://example.com`, and check its exit code. A missing `curl` or an unrelated failure isn't proof of enforcement. For code-only requests, include the probe without running it.
 
 These fragments show bounded capture waits, not complete cleanup loops. Record the snapshot ID before waiting; a failed wait does not remove it. Restores must stay in the snapshot's sandbox group.
 
@@ -63,7 +63,7 @@ These fragments show bounded capture waits, not complete cleanup loops. Record t
 
 To fan out, create several sandboxes from the same snapshot; there's no `fork()` method. Record each ID as soon as its create returns. Keep both creation and readiness waits inside the cleanup guard: a failed readiness wait must clean up all successful creates too. For concurrent creates, wait for all of them to settle before cleaning up: `Promise.all` rejects on the first failure while other creates are still in flight, so recording IDs only after it succeeds loses the ones that did get created.
 
-This TypeScript helper uses the SDK 1.5.0 readiness helper with the `sandboxes` client from [SDK patterns](sdk-patterns.md#typescript-equivalent). The caller keeps the environments until testing is done, then terminates them. The source sandbox and the snapshot are not cleanup targets.
+This TypeScript helper uses the SDK readiness helper with the `sandboxes` client from [TypeScript SDK](sdk-typescript.md). The caller keeps the environments until testing is done, then terminates them. The source sandbox and the snapshot are not cleanup targets.
 
 ```typescript
 async function restoreTestEnvironments(snapshotId: string, sandboxGroupId: string, plan: string) {
@@ -101,13 +101,13 @@ A create that times out may still have created a sandbox. This helper cleans up 
 
 ## Names, expiration, deletion
 
-Capture accepts `name`. Restore takes a snapshot ID or a snapshot name, never both (`snapshot_id` / `snapshot_name` in Python, `snapshotId` / `snapshotName` in TypeScript). A name resolves to the newest available snapshot with that name, so rebuilding under the same name rolls new sandboxes forward; an ID pins one snapshot. Names are case-sensitive and can't start with `snp-`.
+Capture accepts `name`. Restore takes a snapshot ID or a snapshot name, never both (`snapshot_id` / `snapshot_name` in Python, `snapshotId` / `snapshotName` in TypeScript). A name resolves to the newest available snapshot with that name, so rebuilding under the same name rolls new sandboxes forward; an ID pins one snapshot. Names are case-sensitive, up to 64 characters, and can't start with `snp-`.
 
-Snapshots expire. Read `expires_at` (Python datetime) or `expiresAt` (TypeScript ISO 8601) rather than assuming a lifetime; the beta default is 30 days. For a base your product depends on, rebuild it on a schedule under the same name, for example with a bex cron job.
+**Breaking change in SDK 1.9.0:** `snapshots.create()` removed `expires_at` / `expiresAt` and replaced it with **`ttl_seconds` / `ttlSeconds`** (seconds after last use; omit for bex's 30-day default, or pass `0` to retain indefinitely until deleted, in which case `expires_at` / `expiresAt` has year `9999`). Each restore refreshes the snapshot's TTL and pushes `expires_at` (Python `datetime`) / `expiresAt` (TypeScript ISO 8601) forward. Read `expires_at` / `expiresAt` and `ttl_seconds` / `ttlSeconds` rather than assuming a lifetime. The CLI's `bex sandboxes snapshots create` does not expose a `--ttl` flag; use the SDK to customize or disable TTL. For a base your product depends on, still rebuild it periodically under the same name to keep dependencies fresh.
 
 - Python deletion: `await sandboxes.snapshots.delete(sandbox_group_id=group_id, snapshot_id=snapshot_id)`
 - TypeScript deletion: `await sandboxes.snapshots.delete({ sandboxGroupId, snapshotId })`
 
 Deleting a snapshot leaves sandboxes already restored from it intact. Missing, expired, deleted, or wrong-group snapshots can't start new sandboxes. Don't delete a reusable snapshot just because the source's job finished.
 
-Sources: [Python 1.5.0 release](https://github.com/render-oss/sdk/releases/tag/python/v1.5.0), [Python snapshot client](https://github.com/render-oss/sdk/blob/python/v1.5.0/python/render/experimental/sandbox/client.py), [TypeScript snapshot client](https://github.com/render-oss/sdk/blob/typescript/v1.5.0/typescript/src/experimental/sandboxes/index.ts).
+Sources: [Python 1.13.0 release](https://github.com/render-oss/sdk/releases/tag/python/v1.13.0), [Python snapshot client](https://github.com/render-oss/sdk/blob/python/v1.13.0/python/render/sandbox/client.py), [TypeScript snapshot client](https://github.com/render-oss/sdk/blob/typescript/v1.14.0/typescript/src/sandboxes/index.ts).
