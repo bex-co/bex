@@ -169,6 +169,36 @@ func ApplySecretFilePatch(files map[string]string, writes []SecretFilePatch) err
 	})
 }
 
+// PatchedNamesOnly narrows a patch answer's names (every variable key and
+// secret-file name the environment holds after the save) to those the
+// patch's own operations name, trimmed as the apply reads them. A caller
+// that may write the environment but not read its names learns from the
+// answer only what it sent (w36/006). A name the patch deleted or renamed
+// away is already gone from the answer's set.
+func PatchedNamesOnly(envVarKeys, secretFileNames []string, envVars []EnvVarPatch, secretFiles []SecretFilePatch) (keys, names []string) {
+	sentKeys := make(map[string]bool, len(envVars))
+	for _, op := range envVars {
+		sentKeys[strings.TrimSpace(op.Key)] = true
+	}
+	sentNames := make(map[string]bool, len(secretFiles))
+	for _, op := range secretFiles {
+		sentNames[strings.TrimSpace(op.Name)] = true
+	}
+	return onlySent(envVarKeys, sentKeys), onlySent(secretFileNames, sentNames)
+}
+
+// onlySent is names in order without those sent lacks, never nil: an
+// answer's lists are JSON arrays.
+func onlySent(names []string, sent map[string]bool) []string {
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if sent[name] {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 type mapPatchOp struct {
 	key        string
 	fromKey    string

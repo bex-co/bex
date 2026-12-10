@@ -390,6 +390,11 @@ func TestListEnvVarsPageVisitsEveryKeyExactlyOnce(t *testing.T) {
 // --- REST fragment ------------------------------------------------------------
 
 func serveREST(svc *Service, method, path, body string) *httptest.ResponseRecorder {
+	return serveRESTContext(context.Background(), svc, method, path, body)
+}
+
+// serveRESTContext serves one request as ctx's caller.
+func serveRESTContext(ctx context.Context, svc *Service, method, path, body string) *httptest.ResponseRecorder {
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	var r *http.Request
@@ -399,7 +404,7 @@ func serveREST(svc *Service, method, path, body string) *httptest.ResponseRecord
 		r = httptest.NewRequest(method, path, strings.NewReader(body))
 	}
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, r)
+	mux.ServeHTTP(rec, r.WithContext(ctx))
 	return rec
 }
 
@@ -558,7 +563,12 @@ func TestREST_GenerateValue(t *testing.T) {
 
 func mcpSession(t *testing.T, svc *Service) *mcp.ClientSession {
 	t.Helper()
-	ctx := context.Background()
+	return mcpSessionAs(t, svc, context.Background())
+}
+
+// mcpSessionAs connects a session whose tool calls run as ctx's caller.
+func mcpSessionAs(t *testing.T, svc *Service, ctx context.Context) *mcp.ClientSession {
+	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "bex", Version: "0"}, nil)
 	svc.RegisterMCP(srv)
 	serverT, clientT := mcp.NewInMemoryTransports()

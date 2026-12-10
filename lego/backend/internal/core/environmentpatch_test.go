@@ -460,3 +460,35 @@ func TestDeleteThenReAddSendsOneReplacingWrite(t *testing.T) {
 		}
 	}
 }
+
+// w36/006: a patch's answer narrowed for a caller not granted the names keeps
+// only what the patch itself left in place: a write, a rename's destination
+// and a name sent with surrounding spaces, never a name the environment held
+// apart from the patch, a deleted one or a rename's vacated source.
+func TestPatchedNamesOnlyKeepsWhatThePatchWrote(t *testing.T) {
+	env := map[string]string{"HELD": "h", "OLD": "o", "GONE": "g"}
+	files := map[string]string{"held.pem": "h", "old.pem": "o"}
+	envOps := []EnvVarPatch{
+		{Key: " SPACED ", Value: "s"},
+		{Key: "NEW", FromKey: "OLD"},
+		{Key: "GONE", Delete: true},
+	}
+	fileOps := []SecretFilePatch{{Name: "new.pem", FromName: "old.pem"}, {Name: "added.pem", Content: "a"}}
+	if err := ApplyEnvVarPatch(env, envOps); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplySecretFilePatch(files, fileOps); err != nil {
+		t.Fatal(err)
+	}
+	keys, names := PatchedNamesOnly(slices.Sorted(maps.Keys(env)), slices.Sorted(maps.Keys(files)), envOps, fileOps)
+	if want := []string{"NEW", "SPACED"}; !slices.Equal(keys, want) {
+		t.Errorf("keys = %v, want %v", keys, want)
+	}
+	if want := []string{"added.pem", "new.pem"}; !slices.Equal(names, want) {
+		t.Errorf("names = %v, want %v", names, want)
+	}
+	keys, names = PatchedNamesOnly([]string{"HELD"}, nil, nil, nil)
+	if keys == nil || names == nil || len(keys)+len(names) != 0 {
+		t.Errorf("an empty patch answers %#v %#v, want two empty lists", keys, names)
+	}
+}

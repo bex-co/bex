@@ -108,7 +108,30 @@ type EnvironmentPatchResult struct {
 // is restored best-effort and a compensation error is joined to the cause. A
 // write a newer one superseded is left to it instead, and the call answers
 // ENVIRONMENT_RESTORATION_FAILED, since its change may survive in that write.
+//
+// The answer lists every variable and secret file the environment holds
+// after the save only to a caller that may read those names (namesShown);
+// any other learns only the names its patch wrote (w36/006).
 func (s *Service) PatchEnvironment(ctx context.Context, service string, patch EnvironmentPatch) (EnvironmentPatchResult, error) {
+	result, err := s.saveEnvironment(ctx, service, patch)
+	if err != nil || s.namesShown(ctx, service) {
+		return result, err
+	}
+	result.EnvVarKeys, result.SecretFileNames = core.PatchedNamesOnly(result.EnvVarKeys, result.SecretFileNames, patch.EnvVars, patch.SecretFiles)
+	return result, nil
+}
+
+// namesShown reports whether a caller may learn service's variable and
+// secret-file names, which EnvVarKeys and SecretFileNames refuse a scoped API
+// key without the values read permission (envValueKeyGrant, w36/m921). A
+// grant that cannot be read shows none.
+func (s *Service) namesShown(ctx context.Context, service string) bool {
+	granted, err := s.KeyGrantAllows(ctx, envValueKeyGrant(service))
+	return err == nil && granted
+}
+
+// saveEnvironment is PatchEnvironment's save, answering every name.
+func (s *Service) saveEnvironment(ctx context.Context, service string, patch EnvironmentPatch) (EnvironmentPatchResult, error) {
 	// The rebuild runs with the caller's context: the scoped one defers
 	// allowed-write audits, which would drop the rebuild's own audit row.
 	callerCtx := ctx

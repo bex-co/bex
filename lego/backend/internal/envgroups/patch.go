@@ -167,6 +167,12 @@ func (s *Service) PatchEnvironment(ctx context.Context, gid string, patch Enviro
 	if result.stored || len(rolled.AffectedServiceIDs) > 0 {
 		s.recordGroupWrite(ctx, "envgroups.PatchEnvironment", g)
 	}
+	// A caller not shown the group's names (a key granted only to set its
+	// values) learns only the names it sent, and no revision (w36/006).
+	if !s.namesShown(ctx) {
+		rolled.EnvVarKeys, rolled.SecretFileNames = core.PatchedNamesOnly(rolled.EnvVarKeys, rolled.SecretFileNames, patch.EnvVars, patch.SecretFiles)
+		rolled.Revision = ""
+	}
 	return rolled, nil
 }
 

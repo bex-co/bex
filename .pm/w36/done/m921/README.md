@@ -40,4 +40,4 @@ Six tasks, 165m (2h45m).
 - Shipped as the definition of done states, on REST, MCP and GraphQL. A scoped key's withheld GraphQL group answers empty `envVars` and `secretFiles` and an empty `revision` (the shape a group held by a save already shows), while REST and MCP leave the three fields out. A REST write answer in `envGroupMeta` keeps a create's `pendingServiceIds`.
 - Beyond the task list: the rollback comparison's `secrets.EnvironmentKeysAccess`, which names a service's changed variable keys, now needs `services_env: read` too, like the Environment page's key read it mirrors.
 - The Blueprint apply now refuses a key without `services_env: read` whenever a `fromService.envVarKey` copies a group value from an existing service, whether or not the service's own store sets it. Before, it refused only when the store set it, which told the key that the store had it.
-- Drift filed: [w36/006](../../006.md), the sparse environment patches' answers still list every name to a values-write-only key.
+- Drift filed: [w36/006](../006.md), the sparse environment patches' answers still list every name to a values-write-only key.

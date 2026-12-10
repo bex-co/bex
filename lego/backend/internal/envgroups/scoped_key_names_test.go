@@ -244,3 +244,72 @@ func TestAScopedKeyLearnsGroupNamesOnlyWithTheValuesGrant(t *testing.T) {
 		}
 	})
 }
+
+// w36/006: an environment patch answers every name the group holds after
+// it, and its revision, only to a caller shown them (namesShown). A key
+// granted only to set the group's values patches it on every surface and
+// learns only the names it wrote: never the fixture's API_KEY or cert.pem,
+// nor a revision.
+func TestAPatchAnswersTheGroupsNamesOnlyToACallerShownThem(t *testing.T) {
+	keyCtx := func(svc *Service, entries ...string) context.Context {
+		svc.KeyGrants = coretest.KeyGrants{"key-1": core.KeyGrantFromEntries(entries)}
+		return core.WithIdentity(context.Background(), core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2})
+	}
+	patches := func(a *groupAnswers, id string) {
+		a.t.Helper()
+		a.rest(http.MethodPatch, "/v1/env-groups/"+id+"/contents",
+			`{"saveMode":"save_only","envVars":[{"key":"OTHER","value":"v"}],"secretFiles":[{"name":"other.txt","content":"c"}]}`)
+		a.tool("patch_env_group_environment", map[string]any{
+			"id": id, "saveMode": "save_only",
+			"envVars":     []map[string]any{{"key": "OTHER", "value": "v"}},
+			"secretFiles": []map[string]any{{"name": "other.txt", "content": "c"}},
+		})
+		a.graphql(`mutation { patchEnvGroupEnvironment(id: "` + id + `", saveMode: "save_only", envVars: [{key: "OTHER", value: "v"}],
+			secretFiles: [{name: "other.txt", content: "c"}]) { envVarKeys secretFileNames revision } }`)
+	}
+	// namesOnly fails each answer that lacks the patch's own names or carries
+	// one of the group's others, or its revision.
+	namesOnly := func(a *groupAnswers) {
+		a.t.Helper()
+		for _, ans := range a.out {
+			for _, name := range groupNames {
+				if strings.Contains(ans.body, name) {
+					a.t.Errorf("%s carries %q: %s", ans.surface, name, ans.body)
+				}
+			}
+			if !strings.Contains(ans.body, `"envVarKeys":["OTHER"]`) || !strings.Contains(ans.body, `"secretFileNames":["other.txt"]`) {
+				a.t.Errorf("%s does not name exactly what the patch wrote: %s", ans.surface, ans.body)
+			}
+		}
+	}
+
+	t.Run("env_group_values write", func(t *testing.T) {
+		svc, id, _ := viewOnlyGroup(t, nil)
+		a := newGroupAnswers(t, svc, keyCtx(svc, "env_groups:read_write", "env_group_values:write"))
+		patches(a, id)
+		namesOnly(a)
+	})
+
+	t.Run("grant unreadable", func(t *testing.T) {
+		svc, id, _ := viewOnlyGroup(t, nil)
+		key := keyCtx(svc)
+		svc.KeyGrants = failingKeyGrants{err: errors.New("grant store down")}
+		a := newGroupAnswers(t, svc, key)
+		patches(a, id)
+		namesOnly(a)
+	})
+
+	t.Run("env_group_values read_write", func(t *testing.T) {
+		svc, id, _ := viewOnlyGroup(t, nil)
+		a := newGroupAnswers(t, svc, keyCtx(svc, "env_groups:read_write", "env_group_values:read_write"))
+		patches(a, id)
+		a.shows()
+	})
+
+	t.Run("session", func(t *testing.T) {
+		svc, id, _ := viewOnlyGroup(t, nil)
+		a := newGroupAnswers(t, svc, testCtx())
+		patches(a, id)
+		a.shows()
+	})
+}
