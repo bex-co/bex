@@ -772,6 +772,33 @@ spec:
                   - source_labels: [__name__]
                     regex: bex_node_fence_.*
                     action: keep
+              # The shared-filesystems store's agent (w6/m888,
+              # lego/operator/config/sfs-store): the store volume's capacity
+              # and free bytes (SfsStoreFilling) and each workspace's usage,
+              # bex_sfs_workspace_used_bytes. up is SfsStoreDown's signal.
+              - job_name: bex-sfs-store
+                scrape_interval: 30s
+                kubernetes_sd_configs:
+                  - role: pod
+                    namespaces:
+                      names: [bex-sfs]
+                relabel_configs:
+                  - source_labels: [__meta_kubernetes_pod_label_app_bex_co_component]
+                    action: keep
+                    regex: sfs-store
+                  # One target per pod: the agent's metrics port, not nfs or api.
+                  - source_labels: [__meta_kubernetes_pod_container_port_name]
+                    action: keep
+                    regex: metrics
+                  - source_labels: [__meta_kubernetes_pod_ip]
+                    target_label: __address__
+                    replacement: ${1}:9100
+                  - source_labels: [__meta_kubernetes_pod_name]
+                    target_label: pod
+                metric_relabel_configs:
+                  - source_labels: [__name__]
+                    regex: bex_sfs_.*
+                    action: keep
               # One post-policy netfilter meter per untainted tenant node, serving-pool
               # node and sandbox-pool node. Pod discovery
               # (rather than the round-robin Service) preserves the node and

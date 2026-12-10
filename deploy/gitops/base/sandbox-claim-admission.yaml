@@ -1,0 +1,79 @@
+# API-server enforcement for shared-filesystems claims (w6/m888,
+# docs/ADR104-sandbox-render-parity.md § Shared filesystems).
+#
+# bex-sandbox-pods (sandbox-pod-admission.yaml) lets a sandbox Pod mount only
+# its namespace's claim `shared-filesystems`, at one sfs-<id> subPath. This
+# policy decides what that claim can be, whoever creates it (OpenSandbox
+# creates it on a sandbox's first mount; a compromised lifecycle server is in
+# scope):
+#
+#   - In a sandbox namespace (label app.bex.co/regime: sandbox, read from the
+#     Namespace itself, which no sandbox component can relabel), every claim
+#     created is `shared-filesystems` on the bex-sfs class, ReadWriteMany,
+#     with no volumeName, dataSource, dataSourceRef or selector. bex-sfs
+#     provisions the claim as its own namespace's directory of the store
+#     (subDir ${pvc.metadata.namespace}, sfs-csi-nfs.yaml), and each of those
+#     fields could otherwise bind or copy another workspace's volume.
+#   - A claim is bound by the PV controller, which sets spec.volumeName once,
+#     from empty, on an UPDATE. So on UPDATE spec.volumeName may change only
+#     from empty and only by the PV controller's own identity
+#     (use-service-account-credentials, infra/clusterapi/overlays/
+#     hetzner-caph/cluster.yaml); any other UPDATE keeps it. Status updates go
+#     through the status subresource, which this policy does not match.
+#   - An UPDATE to a sandbox namespace's claim that is not on bex-sfs is not
+#     refused, so a claim made before this policy can still lose its
+#     finalizer and its namespace can be deleted. The API server keeps a
+#     claim's class, access modes, selector and data sources immutable, except
+#     that a class may be set once on a claim that has none: that claim then
+#     meets the shape rule.
+#   - No other namespace may use bex-sfs: its directories are workspaces'.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-sandbox-claims
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["persistentvolumeclaims"]
+  variables:
+    - name: sandbox
+      expression: "namespaceObject.metadata.?labels['app.bex.co/regime'].orValue('') == 'sandbox'"
+    - name: sfsClass
+      expression: "object.spec.?storageClassName.orValue('') == 'bex-sfs'"
+    - name: oldVolumeName
+      expression: "request.operation == 'UPDATE' ? oldObject.spec.?volumeName.orValue('') : ''"
+  validations:
+    - expression: "variables.sandbox || !variables.sfsClass"
+      reason: Forbidden
+      message: the bex-sfs StorageClass serves only sandbox namespaces
+    - expression: >-
+        !variables.sandbox || (request.operation == 'UPDATE' && !variables.sfsClass) ||
+        (object.metadata.name == 'shared-filesystems' && variables.sfsClass &&
+         object.spec.accessModes == ['ReadWriteMany'] &&
+         !has(object.spec.dataSource) && !has(object.spec.dataSourceRef) && !has(object.spec.selector))
+      reason: Forbidden
+      message: a sandbox namespace's only claim is shared-filesystems on the bex-sfs StorageClass, ReadWriteMany, with no dataSource, dataSourceRef or selector
+    - expression: >-
+        !variables.sandbox ||
+        (request.operation == 'CREATE' ? object.spec.?volumeName.orValue('') == '' :
+          (object.spec.?volumeName.orValue('') == variables.oldVolumeName ||
+           (variables.oldVolumeName == '' &&
+            request.userInfo.username == 'system:serviceaccount:kube-system:persistent-volume-binder')))
+      reason: Forbidden
+      message: a sandbox namespace's claim names no volume; only the PV controller binds it, once
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-sandbox-claims
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-sandbox-claims
+  validationActions: [Deny, Audit]

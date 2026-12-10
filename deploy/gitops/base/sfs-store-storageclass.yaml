@@ -1,0 +1,38 @@
+# The shared-filesystems store's volume (w6/m888,
+# docs/ADR104-sandbox-render-parity.md § Shared filesystems): one Hetzner
+# volume, LUKS-encrypted as service disks are (disk-storageclass.yaml), with
+# XFS mounted with project quotas, so each shared filesystem's directory is
+# its own XFS project and a write past its limit fails with ENOSPC. The only
+# claim is the sfs-store StatefulSet's data-sfs-store-0
+# (lego/operator/config/sfs-store); its passphrase is the Secret
+# bex-sfs/data-sfs-store-0-luks, key encryption-passphrase, minted once by
+# scripts/sfs-store-secret.sh and never rotated.
+#
+# hcloud-csi v2.22.0 honours both on the encrypted path: NodePublishVolume
+# passes csi.storage.k8s.io/fstype as the filesystem and the class's
+# mountOptions (the volume capability's mount flags) to mount, after opening
+# the LUKS mapping; mkfs.xfs gets the driver's Linux 4.19 defaults
+# (XFSDefaultConfigPath, internal/volumes/mount.go). The bounded ext4 patch
+# (deploy/hcloud-csi/bounded-ext4.patch) changes only boundedFilesystem
+# volumes. XFS takes quota options only at mount time, which is the one place
+# the driver passes them.
+#
+# Retain, unlike the disk classes: tenant data must outlive a claim deleted by
+# mistake. Grow the volume as the store fills (allowVolumeExpansion).
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: bex-sfs-store
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+provisioner: csi.hetzner.cloud
+reclaimPolicy: Retain
+# A Hetzner volume attaches only to a server in its own location.
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+mountOptions:
+  - prjquota
+parameters:
+  csi.storage.k8s.io/fstype: xfs
+  csi.storage.k8s.io/node-publish-secret-name: ${pvc.name}-luks
+  csi.storage.k8s.io/node-publish-secret-namespace: ${pvc.namespace}

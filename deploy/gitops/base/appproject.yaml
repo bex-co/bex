@@ -21,6 +21,9 @@ spec:
     - { server: https://kubernetes.default.svc, namespace: auth }
     - { server: https://kubernetes.default.svc, namespace: bex-capi }
     - { server: https://kubernetes.default.svc, namespace: bex-registry }
+    # The shared-filesystems store (lego/operator/config/sfs-store, w6/m888);
+    # its namespace and CSI driver come from deploy/gitops/base/sfs-csi-nfs.yaml.
+    - { server: https://kubernetes.default.svc, namespace: bex-sfs }
     - { server: https://kubernetes.default.svc, namespace: bex-system }
     - { server: https://kubernetes.default.svc, namespace: cert-manager }
     - { server: https://kubernetes.default.svc, namespace: cnpg-system }

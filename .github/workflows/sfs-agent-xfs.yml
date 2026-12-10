@@ -1,0 +1,79 @@
+name: sfs-agent (XFS project quotas)
+
+# w6/m888 (ADR104 § Shared filesystems): the shared-filesystem store's agent
+# (lego/operator/cmd/sfs-agent, internal/sfsstore) caps every SFS with an XFS
+# project quota through raw ioctls and quotactl_fd(2). Its unit tests use a
+# fake kernel, and Docker Desktop's kernel has no XFS quotas, so this runs
+# TestXFSKernel against a real one: a loop-mounted XFS with prjquota, where a
+# write past an SFS's cap must fail with ENOSPC, Q_XGETQUOTA must read back
+# what was written, a rebalance must hold two SFSs to their workspace's cap,
+# and a delete must clear the limits and the tree. The test binary is built as
+# the runner user and only run as root (quotactl needs CAP_SYS_ADMIN), so no
+# root-owned file lands in the Go caches. xfsprogs refuses a filesystem under
+# 300 MB, hence the 512 MiB image (as scripts/sandbox-runsc-sfs-check.sh).
+# Run locally on Linux as root with: BEX_SFS_XFS_ROOT=<dir on such a mount>
+#   go test ./internal/sfsstore -run XFSKernel -v -count=1   (from lego/operator)
+on:
+  push:
+    branches: [main]
+    paths:
+      - "lego/operator/internal/sfsstore/**"
+      - "lego/operator/cmd/sfs-agent/**"
+      - ".github/workflows/sfs-agent-xfs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sfs-agent-xfs-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  xfs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The operator module resolves lego/types through its replace directive,
+      # as lego/Dockerfile builds it (operator-test.yml does the same).
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout: |
+            lego/operator
+            lego/types
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: lego/operator/go.mod
+          cache-dependency-path: |
+            lego/operator/go.sum
+            lego/types/go.sum
+      - name: install the XFS tools
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends xfsprogs
+      - name: build the test binary
+        working-directory: lego/operator
+        run: |
+          for i in 1 2 3; do
+            go mod download && break
+            [ "$i" -lt 3 ] || exit 1
+            echo "go mod download attempt $i failed, retrying in $((i * 15))s..."; sleep $((i * 15))
+          done
+          go test -c -o "$RUNNER_TEMP/sfsstore.test" ./internal/sfsstore
+      - name: mount a loop XFS with project quotas
+        run: |
+          truncate -s 512M "$RUNNER_TEMP/sfs.img"
+          mkfs.xfs -q "$RUNNER_TEMP/sfs.img"
+          sudo mkdir -p /mnt/sfs
+          sudo mount -o loop,prjquota "$RUNNER_TEMP/sfs.img" /mnt/sfs
+          findmnt /mnt/sfs
+      - name: the agent's quotas hold on a real XFS (TestXFSKernel)
+        run: |
+          set -o pipefail
+          sudo BEX_SFS_XFS_ROOT=/mnt/sfs "$RUNNER_TEMP/sfsstore.test" \
+            -test.run '^TestXFSKernel$' -test.v -test.count=1 | tee "$RUNNER_TEMP/xfs.log"
+          # A skipped test exits 0: the run must have passed against the kernel.
+          grep -q -- '--- PASS: TestXFSKernel ' "$RUNNER_TEMP/xfs.log"

@@ -4351,6 +4351,95 @@ dashboards:
                  "legendFormat": "Hetzner token works (1)"
                 }
               ]
+            },
+            {
+             "id": 36,
+             "type": "timeseries",
+             "title": "Shared-filesystems store: volume free, pod Ready, agent answering",
+             "description": "The shared-filesystems store (w6/m888, docs/ADR104-sandbox-render-parity.md § Shared filesystems) is one XFS volume under every workspace's shared filesystems, served by the sfs-store pod in bex-sfs. Free: the volume's free fraction; SfsStoreFilling fires after 15m under the 20% line, and a full volume answers ENOSPC to every workspace at once. Pod Ready: ready over desired sfs-store replicas; agent answering: Prometheus's scrape of the agent. SfsStoreDown fires after 10m of either at 0. No data before the store is deployed.",
+             "gridPos": { "h": 8, "w": 12, "x": 0, "y": 172 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": {
+                 "unit": "percentunit",
+                 "min": 0,
+                 "max": 1,
+                 "custom": { "thresholdsStyle": { "mode": "line" } },
+                 "thresholds": {
+                   "mode": "absolute",
+                   "steps": [
+                      { "color": "red", "value": null },
+                      { "color": "green", "value": 0.2 }
+                    ]
+                  }
+                },
+               "overrides": [
+                  {
+                   "matcher": { "id": "byFrameRefID", "options": "B" },
+                   "properties": [{ "id": "unit", "value": "short" }, { "id": "custom.thresholdsStyle", "value": { "mode": "off" } }]
+                  },
+                  {
+                   "matcher": { "id": "byFrameRefID", "options": "C" },
+                   "properties": [{ "id": "unit", "value": "short" }, { "id": "custom.thresholdsStyle", "value": { "mode": "off" } }]
+                  }
+                ]
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "bex_sfs_store_available_bytes{job=\"bex-sfs-store\"} / bex_sfs_store_capacity_bytes{job=\"bex-sfs-store\"}",
+                 "legendFormat": "volume free"
+                },
+                {
+                 "refId": "B",
+                 "expr": "max(kube_statefulset_status_replicas_ready{namespace=\"bex-sfs\", statefulset=\"sfs-store\"}) / max(kube_statefulset_replicas{namespace=\"bex-sfs\", statefulset=\"sfs-store\"})",
+                 "legendFormat": "pod Ready (1)"
+                },
+                {
+                 "refId": "C",
+                 "expr": "max(up{job=\"bex-sfs-store\"})",
+                 "legendFormat": "agent answering (1)"
+                }
+              ]
+            },
+            {
+             "id": 37,
+             "type": "timeseries",
+             "title": "Shared-filesystems store: bytes by workspace",
+             "description": "What fills the shared-filesystems store: its volume's size and free bytes, and the ten workspaces using the most (bex_sfs_workspace_used_bytes, ADR104 D11's storage gauge for shared filesystems; not billed, as on Render). Each workspace is held to 200 GB and each shared filesystem to 100 GB by XFS project quotas. Limit-pass errors: workspaces whose periodic quota pass failed in the last 15m, so their 200 GB may not hold; the agent's log names them (kubectl -n bex-sfs logs sfs-store-0 -c agent).",
+             "gridPos": { "h": 8, "w": 12, "x": 12, "y": 172 },
+             "datasource": { "type": "prometheus", "uid": "prometheus" },
+             "fieldConfig": {
+               "defaults": { "unit": "bytes", "min": 0 },
+               "overrides": [
+                  {
+                   "matcher": { "id": "byFrameRefID", "options": "D" },
+                   "properties": [{ "id": "unit", "value": "short" }]
+                  }
+                ]
+              },
+             "targets": [
+                {
+                 "refId": "A",
+                 "expr": "max(bex_sfs_store_capacity_bytes{job=\"bex-sfs-store\"})",
+                 "legendFormat": "volume size"
+                },
+                {
+                 "refId": "B",
+                 "expr": "max(bex_sfs_store_available_bytes{job=\"bex-sfs-store\"})",
+                 "legendFormat": "volume free"
+                },
+                {
+                 "refId": "C",
+                 "expr": "topk(10, max by (workspace) (bex_sfs_workspace_used_bytes{job=\"bex-sfs-store\"}))",
+                 "legendFormat": "{{workspace}}"
+                },
+                {
+                 "refId": "D",
+                 "expr": "sum(increase(bex_sfs_rebalance_errors_total{job=\"bex-sfs-store\"}[15m]))",
+                 "legendFormat": "limit-pass errors (15m)"
+                }
+              ]
             }
           ]
         }

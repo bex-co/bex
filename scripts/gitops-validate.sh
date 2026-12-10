@@ -3173,6 +3173,97 @@ if grep -qF "oldObject.metadata.?labels['bex.co/sandbox-group'].orValue('') == '
   echo "FAIL: sandbox-pod-admission allows adding bex.co/sandbox-group on UPDATE (ADR123 F4)" >&2
   fail=1
 fi
+
+# w6/m888 (ADR104 § Shared filesystems): bex-sandbox-claims decides what the
+# shared-filesystems claim a sandbox Pod may mount can be. A sandbox namespace
+# holds only shared-filesystems on bex-sfs (ReadWriteMany, no volume, data
+# source or selector at creation), only the PV controller binds it, and
+# bex-sfs serves no other namespace. Its envtest is
+# lego/operator/internal/controller/sandbox_claim_admission_test.go.
+echo "==> sandbox claim admission (bex-sandbox-claims) and the shared-filesystems store"
+sandbox_claim_admission_render="$(kubectl kustomize deploy/gitops/base | yq \
+  'select((.kind == "ValidatingAdmissionPolicy" or .kind == "ValidatingAdmissionPolicyBinding") and
+    .metadata.name == "bex-sandbox-claims")')"
+sandbox_claim_admission_objects="$(yq -N \
+  '[.kind, .metadata.name,
+    (.metadata.annotations."argocd.argoproj.io/sync-wave" // ""),
+    (.spec.failurePolicy // ""),
+    ((.spec.validationActions // []) | join(","))] | join(":")' \
+  - <<<"$sandbox_claim_admission_render" | sort)"
+expected_sandbox_claim_admission_objects=$'ValidatingAdmissionPolicy:bex-sandbox-claims:-3:Fail:\nValidatingAdmissionPolicyBinding:bex-sandbox-claims:-2::Deny,Audit'
+[ "$sandbox_claim_admission_objects" = "$expected_sandbox_claim_admission_objects" ] \
+  || { echo "FAIL: sandbox claim admission policy/binding shape drifted" >&2; fail=1; }
+# Every namespace, not a namespaceSelector: bex-sfs must be refused outside
+# sandbox namespaces too.
+sandbox_claim_admission_rule="$(yq -N \
+  'select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-sandbox-claims") |
+    [.spec.matchConstraints.resourceRules[0].resources[0],
+     (.spec.matchConstraints.resourceRules[0].operations | sort | join(",")),
+     ((.spec.matchConstraints.namespaceSelector // {}) | length)] | join(":")' \
+  - <<<"$sandbox_claim_admission_render" | tr -d '\n')"
+[ "$sandbox_claim_admission_rule" = "persistentvolumeclaims:CREATE,UPDATE:0" ] \
+  || { echo "FAIL: sandbox claim admission match is '$sandbox_claim_admission_rule'" >&2; fail=1; }
+for required_guard in \
+  "namespaceObject.metadata.?labels['app.bex.co/regime'].orValue('') == 'sandbox'" \
+  "object.spec.?storageClassName.orValue('') == 'bex-sfs'" \
+  "variables.sandbox || !variables.sfsClass" \
+  "object.metadata.name == 'shared-filesystems' && variables.sfsClass" \
+  "object.spec.accessModes == ['ReadWriteMany']" \
+  "!has(object.spec.dataSource) && !has(object.spec.dataSourceRef) && !has(object.spec.selector)" \
+  "request.operation == 'CREATE' ? object.spec.?volumeName.orValue('') == ''" \
+  "object.spec.?volumeName.orValue('') == variables.oldVolumeName" \
+  "request.userInfo.username == 'system:serviceaccount:kube-system:persistent-volume-binder'"; do
+  grep -qF "$required_guard" deploy/gitops/base/sandbox-claim-admission.yaml \
+    || { echo "FAIL: sandbox claim admission guard lost: $required_guard" >&2; fail=1; }
+done
+# The bex-sfs class provisions a claim as its own namespace's directory and
+# never deletes or chmods one; only sandbox nodes run the node plugin.
+sfs_render="$(kubectl kustomize deploy/gitops/base)"
+sfs_class="$(yq -N 'select(.kind == "StorageClass" and .metadata.name == "bex-sfs") |
+  [.provisioner, .parameters.server, .parameters.share, .parameters.subDir, .parameters.onDelete,
+   .parameters.mountPermissions, ((.parameters | keys) | length), .reclaimPolicy, .volumeBindingMode,
+   (.mountOptions | join(","))] | join("|")' - <<<"$sfs_render" | tr -d '\n')"
+[ "$sfs_class" = 'nfs.csi.k8s.io|sfs-store.bex-sfs.svc.cluster.local|/|${pvc.metadata.namespace}|retain|0|5|Delete|Immediate|nfsvers=4.2,hard' ] \
+  || { echo "FAIL: the bex-sfs StorageClass is '$sfs_class'" >&2; fail=1; }
+sfs_csi="$(yq -N '
+  (select(.kind == "Deployment" and .metadata.name == "bex-sfs-csi-controller") |
+    [.spec.template.spec.hostNetwork, .spec.template.spec.nodeSelector."bex.co/pool",
+     (.spec.template.spec.containers[] | select(.name == "csi-provisioner") | .args | contains(["--extra-create-metadata=true"]))] | join(",")),
+  (select(.kind == "DaemonSet" and .metadata.name == "bex-sfs-csi-node") |
+    [.spec.template.spec.hostNetwork, .spec.template.spec.nodeSelector."bex.co/pool"] | join(",")),
+  (select(.kind == "CSIDriver" and .metadata.name == "nfs.csi.k8s.io") | [.spec.attachRequired, .spec.fsGroupPolicy] | join(","))
+' - <<<"$sfs_render" | sed '/^$/d' | tr '\n' '|')"
+[ "$sfs_csi" = 'true,platform,true|true,sandbox|false,None|' ] \
+  || { echo "FAIL: the shared-filesystems CSI driver is '$sfs_csi' (want hostNetwork controller on platform with --extra-create-metadata, hostNetwork node plugin on sandbox only, no attach, no fsGroup changes)" >&2; fail=1; }
+# The store's volume: LUKS like the disk classes, XFS with project quotas,
+# kept if its claim goes. Its passphrase Secret is the claim's name plus
+# -luks: volumeClaimTemplate "data" of StatefulSet sfs-store, replica 0.
+sfs_store_class="$(yq -N 'select(.kind == "StorageClass" and .metadata.name == "bex-sfs-store") |
+  [.provisioner, .parameters."csi.storage.k8s.io/fstype", (.mountOptions | join(",")), .reclaimPolicy,
+   .allowVolumeExpansion, .volumeBindingMode,
+   .parameters."csi.storage.k8s.io/node-publish-secret-name", .parameters."csi.storage.k8s.io/node-publish-secret-namespace"] | join("|")' \
+  - <<<"$sfs_render" | tr -d '\n')"
+[ "$sfs_store_class" = 'csi.hetzner.cloud|xfs|prjquota|Retain|true|WaitForFirstConsumer|${pvc.name}-luks|${pvc.namespace}' ] \
+  || { echo "FAIL: the bex-sfs-store StorageClass is '$sfs_store_class'" >&2; fail=1; }
+sfs_store_render="$(kubectl kustomize lego/operator/config/sfs-store)"
+sfs_store_claim="$(yq -N 'select(.kind == "StatefulSet" and .metadata.name == "sfs-store") |
+  .metadata.namespace + "/" + .spec.volumeClaimTemplates[0].metadata.name + "-" + .metadata.name + "-0-luks:" +
+  .spec.volumeClaimTemplates[0].spec.storageClassName' - <<<"$sfs_store_render" | tr -d '\n')"
+sfs_store_secret="$(sed -n 's/^namespace="${BEX_SFS_NAMESPACE:-\(.*\)}"$/\1/p' scripts/sfs-store-secret.sh)/$(sed -n 's/^secret_name="\(.*\)"$/\1/p' scripts/sfs-store-secret.sh)"
+[ "$sfs_store_claim" = "$sfs_store_secret:bex-sfs-store" ] \
+  || { echo "FAIL: the store's claim needs Secret '$sfs_store_claim' on bex-sfs-store, but scripts/sfs-store-secret.sh mints '$sfs_store_secret'" >&2; fail=1; }
+grep -qx 'key="encryption-passphrase"' scripts/sfs-store-secret.sh \
+  || { echo "FAIL: scripts/sfs-store-secret.sh must mint hcloud-csi's key encryption-passphrase" >&2; fail=1; }
+# NFS only from the nodes; the agent only from bex-api and Prometheus.
+sfs_store_ingress="$(yq -N '
+  (select(.kind == "CiliumNetworkPolicy" and .metadata.name == "sfs-store-nfs-ingress") |
+    .spec.ingress[] | [(.fromEntities | sort | join(",")), (.toPorts[].ports[] | .port + "/" + .protocol)] | join(":")),
+  (select(.kind == "NetworkPolicy" and .metadata.name == "sfs-store-ingress") |
+    .spec.ingress[] | [(.from[0].namespaceSelector.matchLabels."kubernetes.io/metadata.name"),
+      (.from[0].podSelector.matchLabels."app.kubernetes.io/name" // "*"), (.ports[] | .port)] | join(":"))
+' - <<<"$sfs_store_render" | sed '/^$/d' | tr '\n' '|')"
+[ "$sfs_store_ingress" = 'host,remote-node:2049/TCP|bex-system:bex-api:8080|monitoring:*:9100|' ] \
+  || { echo "FAIL: the store's ingress is '$sfs_store_ingress'" >&2; fail=1; }
 controller_egress_selector="$(yq -N \
   'select(.kind == "CiliumClusterwideNetworkPolicy" and .metadata.name == "opensandbox-controller-egress") |
     [.spec.endpointSelector.matchLabels."k8s:io.kubernetes.pod.namespace",

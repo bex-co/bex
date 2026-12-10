@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The shared-filesystems store (w6/m888, docs/ADR104-sandbox-render-parity.md
+# § Shared filesystems): one NFS server over one XFS volume with project
+# quotas, and the agent that sizes and deletes its directories for bex-api.
+# The sandbox nodes mount it through csi-driver-nfs and the bex-sfs
+# StorageClass (deploy/gitops/base/sfs-csi-nfs.yaml), which also declares the
+# bex-sfs namespace: those objects are live before this tree is, and one
+# Namespace has one owner. The volume's class is
+# deploy/gitops/base/sfs-store-storageclass.yaml and its LUKS passphrase is
+# minted by scripts/sfs-store-secret.sh.
+#
+# Production only, once config/prod includes it: the nfs image's digest is
+# pinned by the commit after .github/workflows/sfs-store-image.yml publishes.
+# No namePrefix or namespace transformer reaches this tree, so names are
+# written in full, and the agent's `controller` image takes the operator
+# digest from the Application's kustomize images, as node-fence does.
+resources:
+  - statefulset.yaml
+  - services.yaml
+  - network-policies.yaml

@@ -1,0 +1,68 @@
+# Who reaches the shared-filesystems store (w6/m888,
+# docs/ADR104-sandbox-render-parity.md § Shared filesystems). Cilium enforces
+# both policies and admits the union of what they allow; selecting the pods
+# denies every other ingress.
+#
+#   - :8080, the agent's API, only from bex-api, which creates a shared
+#     filesystem's directory before the first mount and deletes a workspace's
+#     tree on purge;
+#   - :9100, the agent's metrics, only from Prometheus (namespace monitoring);
+#   - :2049, NFS, only from the nodes (the CiliumNetworkPolicy below).
+#
+# The kubelet's probes come from the local node, which Cilium always admits.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sfs-store-ingress
+  namespace: bex-sfs
+spec:
+  podSelector:
+    matchLabels:
+      app.bex.co/component: sfs-store
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: bex-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bex-api
+      ports:
+        - port: 8080
+          protocol: TCP
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 9100
+          protocol: TCP
+---
+# NFS from the nodes only. The NFS client is the kernel of a sandbox node: the
+# csi-driver-nfs node plugin mounts the store from the node's network
+# namespace, and the CSI controller mounts its root from a platform node to
+# create a workspace's directory, so both arrive as `host` (the store's own
+# node) or `remote-node`. No pod's identity is either, so no pod reaches
+# :2049: not a sandbox (which ADR104 D3's floor also keeps off every private
+# range), not a tenant service, not another platform pod. A k8s NetworkPolicy
+# cannot name the nodes, hence Cilium's entities, as in
+# deploy/gitops/base/tenant-node-egress.yaml.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sfs-store-nfs-ingress
+  namespace: bex-sfs
+spec:
+  endpointSelector:
+    matchLabels:
+      app.bex.co/component: sfs-store
+  ingress:
+    - fromEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "2049"
+              protocol: TCP

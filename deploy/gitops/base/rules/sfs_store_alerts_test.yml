@@ -1,0 +1,80 @@
+# The shared-filesystems store (w6/m888): SfsStoreFilling fires after 15m
+# under a fifth free and clears once the volume is grown; SfsStoreDown fires
+# after 10m of a silent agent or an unready or missing pod, and stays silent
+# before the store exists.
+rule_files:
+  - alerting_rules.yml
+evaluation_interval: 1m
+tests:
+  - name: SfsStoreFilling fires after 15m under 20% free and clears when the volume grows
+    interval: 1m
+    input_series:
+      # 100 GiB, 30% free for 10m, then 10% free for 30m; grown to 200 GiB
+      # (55% free) at minute 40.
+      - series: 'bex_sfs_store_capacity_bytes{job="bex-sfs-store", instance="10.0.0.5:9100", pod="sfs-store-0"}'
+        values: "107374182400x39 214748364800x20"
+      - series: 'bex_sfs_store_available_bytes{job="bex-sfs-store", instance="10.0.0.5:9100", pod="sfs-store-0"}'
+        values: "32212254720x9 10737418240x29 118111600640x20"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: SfsStoreFilling
+        exp_alerts: [] # 30% free
+      - eval_time: 20m
+        alertname: SfsStoreFilling
+        exp_alerts: [] # 10% free for 10m, under the 15m
+      - eval_time: 30m
+        alertname: SfsStoreFilling
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bex-sfs-store
+              instance: 10.0.0.5:9100
+              pod: sfs-store-0
+            exp_annotations:
+              summary: "The shared-filesystems store's volume is 10% free"
+              description: "Less than 20% of the sfs-store volume has been free for 15m. When it fills, every workspace's shared filesystems answer ENOSPC, whatever their own quotas. Grow the claim (the bex-sfs-store class expands LUKS and XFS online): kubectl -n bex-sfs patch pvc data-sfs-store-0 -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"<size>\"}}}}'. Per-workspace usage: bex_sfs_workspace_used_bytes. Design: docs/ADR104-sandbox-render-parity.md#shared-filesystems-w6m888"
+      - eval_time: 45m
+        alertname: SfsStoreFilling
+        exp_alerts: [] # grown
+
+  - name: SfsStoreDown fires on a silent agent and on an unready pod, never before the store exists
+    interval: 1m
+    input_series:
+      # No store until minute 10. Then the agent answers until minute 30 and
+      # is silent from minute 30 to 50 while the pod stays Ready.
+      - series: 'up{job="bex-sfs-store", instance="10.0.0.5:9100", pod="sfs-store-0"}'
+        values: "_x10 1x20 0x20 1x40"
+      - series: 'kube_statefulset_replicas{job="kube-state-metrics", namespace="bex-sfs", statefulset="sfs-store"}'
+        values: "_x10 1x80"
+      # Ready, then from minute 61 to 81 not Ready while the agent answers
+      # (an nfs container failing its probe; a pod gone or Pending reads the
+      # same here).
+      - series: 'kube_statefulset_status_replicas_ready{job="kube-state-metrics", namespace="bex-sfs", statefulset="sfs-store"}'
+        values: "_x10 1x50 0x20 1x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SfsStoreDown
+        exp_alerts: [] # not deployed yet
+      - eval_time: 25m
+        alertname: SfsStoreDown
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: SfsStoreDown
+        exp_alerts: [] # silent for 5m, under the 10m
+      - eval_time: 45m
+        alertname: SfsStoreDown
+        exp_alerts: &down
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "The shared-filesystems store is down"
+              description: "For 10m the sfs-store pod has not been Ready or its agent has not answered Prometheus. While its nfs container is down, every sandbox with a shared filesystem mounted stalls on I/O (the mounts are hard); while its agent is down, sandboxes that mount a new shared filesystem cannot start. Debug: kubectl -n bex-sfs get pods -o wide; kubectl -n bex-sfs describe pod sfs-store-0; kubectl -n bex-sfs logs sfs-store-0 -c nfs; kubectl -n bex-sfs logs sfs-store-0 -c agent. Design: docs/ADR104-sandbox-render-parity.md#shared-filesystems-w6m888"
+      - eval_time: 55m
+        alertname: SfsStoreDown
+        exp_alerts: [] # the agent answers again
+      - eval_time: 75m
+        alertname: SfsStoreDown
+        exp_alerts: *down # no ready replica, though up is 1
+      - eval_time: 85m
+        alertname: SfsStoreDown
+        exp_alerts: []

@@ -1,0 +1,314 @@
+# How sandbox nodes mount the shared-filesystems store (w6/m888,
+# docs/ADR104-sandbox-render-parity.md § Shared filesystems): csi-driver-nfs
+# v4.13.6, the upstream manifests (deploy/v4.13.6 in kubernetes-csi/
+# csi-driver-nfs) cut to what the store needs, in the store's namespace.
+#
+# A workspace's sandbox namespace <ws>-sandbox holds one ReadWriteMany claim,
+# shared-filesystems, on the bex-sfs class below (OpenSandbox creates it on
+# the first mount; bex-sandbox-claims admits nothing else there and the class
+# nowhere else, sandbox-claim-admission.yaml). The controller provisions it as
+# the store's directory /<ws>-sandbox (subDir from the claim's namespace,
+# which needs --extra-create-metadata), and the node plugin on the sandbox
+# node mounts that directory over NFSv4.2; each sandbox mounts one shared
+# filesystem from it with subPath sfs-<id> (bex-sandbox-pods admits nothing
+# else). So a claim can only ever name its own workspace's directory.
+#
+# Deleting a claim never deletes data (onDelete: retain): the workspace purge
+# deletes a workspace's tree through the store's agent. The PV object goes
+# with its claim (reclaimPolicy Delete). The driver never chmods a directory
+# (mountPermissions 0) and the kubelet never chowns one (fsGroupPolicy None):
+# the agent owns the store's modes and owners.
+#
+# Both the controller and the node plugin run in the node's network namespace
+# (hostNetwork), so their NFS traffic reaches the store as `host` or
+# `remote-node`, the only identities its CiliumNetworkPolicy admits on :2049
+# (lego/operator/config/sfs-store/network-policies.yaml). The node plugin runs
+# only on the sandbox pool; the controller, which mounts the store's root to
+# create a workspace's directory, on the platform pool.
+#
+# This file also declares the bex-sfs namespace for the store itself
+# (lego/operator/config/sfs-store): these objects go live first, and one
+# Namespace has one owner. Privileged: the store's nfs container and the CSI
+# plugins are privileged.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bex-sfs
+  labels:
+    app.kubernetes.io/part-of: bex
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bex-sfs-csi-controller
+  namespace: bex-sfs
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bex-sfs-csi-node
+  namespace: bex-sfs
+automountServiceAccountToken: false
+---
+# The external provisioner's grants (upstream nfs-external-provisioner-role
+# without the snapshot and secret rules: no snapshots and no provisioner
+# secret here).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bex-sfs-csi-controller
+rules:
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "update"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses", "csinodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bex-sfs-csi-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bex-sfs-csi-controller
+subjects:
+  - kind: ServiceAccount
+    name: bex-sfs-csi-controller
+    namespace: bex-sfs
+---
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: nfs.csi.k8s.io
+spec:
+  attachRequired: false
+  podInfoOnMount: false
+  volumeLifecycleModes: [Persistent]
+  fsGroupPolicy: None
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: bex-sfs
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+provisioner: nfs.csi.k8s.io
+parameters:
+  server: sfs-store.bex-sfs.svc.cluster.local
+  share: /
+  subDir: ${pvc.metadata.namespace}
+  onDelete: retain
+  mountPermissions: "0"
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+# hard: a store restart stalls I/O for its 10 s grace period instead of
+# failing it.
+mountOptions:
+  - nfsvers=4.2
+  - hard
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bex-sfs-csi-controller
+  namespace: bex-sfs
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.bex.co/component: sfs-csi-controller
+  template:
+    metadata:
+      labels:
+        app.bex.co/component: sfs-csi-controller
+    spec:
+      hostNetwork: true # it mounts the store's root to create a workspace's directory
+      dnsPolicy: ClusterFirstWithHostNet
+      serviceAccountName: bex-sfs-csi-controller
+      priorityClassName: system-cluster-critical
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        bex.co/pool: platform
+      tolerations:
+        - key: bex.co/platform
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      containers:
+        - name: csi-provisioner
+          image: registry.k8s.io/sig-storage/csi-provisioner:v6.3.0@sha256:a4b0b1a37605b7b04a293e136edf7006ec1786a8eb3f4e5a945f81d667dcc371
+          args:
+            - -v=2
+            - --csi-address=/csi/csi.sock
+            - --leader-election
+            - --leader-election-namespace=bex-sfs
+            - --extra-create-metadata=true
+            - --feature-gates=VolumeAttributesClass=false
+            - --timeout=1200s
+          resources:
+            requests:
+              cpu: 10m
+              memory: 20Mi
+            limits:
+              memory: 400Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+        - name: nfs
+          image: registry.k8s.io/sig-storage/nfsplugin:v4.13.6@sha256:40663419bac36836b8e4ef6929199e35920e28f6a74a46892e1c125ea5f0ce0b
+          args:
+            - -v=2
+            - --nodeid=$(NODE_ID)
+            - --endpoint=unix:///csi/csi.sock
+          env:
+            - name: NODE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          resources:
+            requests:
+              cpu: 10m
+              memory: 20Mi
+            limits:
+              memory: 200Mi
+          securityContext:
+            privileged: true
+            capabilities:
+              add: ["SYS_ADMIN"]
+              drop: ["ALL"]
+            allowPrivilegeEscalation: true
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+      volumes:
+        - name: socket-dir
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: bex-sfs-csi-node
+  namespace: bex-sfs
+spec:
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.bex.co/component: sfs-csi-node
+  template:
+    metadata:
+      labels:
+        app.bex.co/component: sfs-csi-node
+    spec:
+      hostNetwork: true # the node's NFS client mounts the store
+      dnsPolicy: ClusterFirstWithHostNet
+      serviceAccountName: bex-sfs-csi-node
+      automountServiceAccountToken: false
+      priorityClassName: system-node-critical
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        bex.co/pool: sandbox
+      tolerations:
+        - key: bex.co/sandbox
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+      containers:
+        - name: node-driver-registrar
+          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.17.0@sha256:f9de845b170155199f2a2a3f9531cf13d78e31235e9db6b6582a8b0db0a50dad
+          args:
+            - --v=2
+            - --csi-address=/csi/csi.sock
+            - --kubelet-registration-path=/var/lib/kubelet/plugins/csi-nfsplugin/csi.sock
+          resources:
+            requests:
+              cpu: 10m
+              memory: 20Mi
+            limits:
+              memory: 100Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+            - name: registration-dir
+              mountPath: /registration
+        - name: nfs
+          image: registry.k8s.io/sig-storage/nfsplugin:v4.13.6@sha256:40663419bac36836b8e4ef6929199e35920e28f6a74a46892e1c125ea5f0ce0b
+          args:
+            - -v=2
+            - --nodeid=$(NODE_ID)
+            - --endpoint=unix:///csi/csi.sock
+          env:
+            - name: NODE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          resources:
+            requests:
+              cpu: 10m
+              memory: 20Mi
+            limits:
+              memory: 300Mi
+          securityContext:
+            privileged: true
+            capabilities:
+              add: ["SYS_ADMIN"]
+              drop: ["ALL"]
+            allowPrivilegeEscalation: true
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+            - name: pods-mount-dir
+              mountPath: /var/lib/kubelet/pods
+              mountPropagation: Bidirectional
+      volumes:
+        - name: socket-dir
+          hostPath:
+            path: /var/lib/kubelet/plugins/csi-nfsplugin
+            type: DirectoryOrCreate
+        - name: pods-mount-dir
+          hostPath:
+            path: /var/lib/kubelet/pods
+            type: Directory
+        - name: registration-dir
+          hostPath:
+            path: /var/lib/kubelet/plugins_registry
+            type: Directory

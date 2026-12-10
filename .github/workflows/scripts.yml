@@ -296,6 +296,10 @@ jobs:
       # for a changed credential or a Deployment that did not converge.
       - name: OpenSandbox server restart guards self-test
         run: bash scripts/opensandbox-server-secret.test.sh
+      # w6/m888: the shared-filesystems store's LUKS passphrase is created
+      # once and never rewritten; stubbed kubectl, no cluster.
+      - name: Shared-filesystems store volume key self-test
+        run: bash scripts/sfs-store-secret.test.sh
       # w8/254: a deploy reuses the lifecycle server image built from the same
       # inputs, so an unchanged server is not restarted; stubbed docker/trivy.
       - name: OpenSandbox server image reuse self-test
@@ -499,6 +503,7 @@ jobs:
           scripts/gitleaks.sh scripts/gitleaks.test.sh scripts/secret-scan-alert.sh
           scripts/lib/image-digest-exists.sh
           scripts/disk-snapshot-secret.sh scripts/disk-snapshot-secret.test.sh
+          scripts/sfs-store-secret.sh scripts/sfs-store-secret.test.sh
           scripts/object-storage-s3-credentials.sh scripts/object-storage-s3-credentials.test.sh
           scripts/build-cache-s3-credentials.sh scripts/build-cache-s3-credentials.test.sh
           scripts/s3-contract.sh

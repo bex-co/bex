@@ -1,0 +1,132 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: sfs-store
+  namespace: bex-sfs
+  labels:
+    app.bex.co/component: sfs-store
+spec:
+  # One server: NFS locks and the XFS project quotas live on one filesystem.
+  # Storage grows by expanding the volume (bex-sfs-store allows it).
+  replicas: 1
+  serviceName: sfs-store-headless
+  selector:
+    matchLabels:
+      app.bex.co/component: sfs-store
+  # Tenant data: neither deleting the StatefulSet nor scaling it removes the
+  # claim, and the class keeps the volume if the claim goes (Retain).
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  template:
+    metadata:
+      labels:
+        app.bex.co/component: sfs-store
+    spec:
+      # Neither container talks to the API server.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Every sandbox's shared filesystem stalls while this pod is away.
+      priorityClassName: system-cluster-critical
+      # The nfs container removes its export and stops the kernel's nfsd
+      # threads on SIGTERM; the agent finishes its requests.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      nodeSelector:
+        bex.co/pool: platform
+      tolerations:
+        - key: bex.co/platform
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+      containers:
+        # The kernel's NFS server exports /srv/sfs/data as the NFSv4 root
+        # (fsid=0), NFSv4.2 over TCP only, grace and lease 10 s
+        # (deploy/sfs-store/entrypoint.sh). Starting nfsd, mounting the nfsd
+        # and rpc_pipefs filesystems and loading the export need a privileged
+        # container; the bex-sfs namespace admits it.
+        - name: nfs
+          image: ghcr.io/bex-co/bex-sfs-store@sha256:0000000000000000000000000000000000000000000000000000000000000000 # pinned by the commit after sfs-store-image.yml publishes (w6/m888)
+          ports:
+            - name: nfs
+              containerPort: 2049
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: nfs
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: data
+              mountPath: /srv/sfs
+        # The agent (lego/operator/cmd/sfs-agent): bex-api asks it to create a
+        # shared filesystem's directory with its own XFS project and limit
+        # before the first mount, and to delete a workspace's tree; it holds
+        # each workspace to 200 GB and exports bex_sfs_* on :9100. Root with
+        # SYS_ADMIN for project quotas, and CHOWN, DAC_OVERRIDE and FOWNER for
+        # files that sandboxes own; nothing else.
+        - name: agent
+          image: controller:latest # overridden by kustomize; same image as the manager, different entrypoint
+          # No args: the defaults are this pod's layout (--root=/srv/sfs/data,
+          # --listen=:8080, --metrics-listen=:9100, 100Gi / 200Gi, --quota=xfs).
+          command: ["/sfs-agent"]
+          ports:
+            - name: api
+              containerPort: 8080
+              protocol: TCP
+            - name: metrics
+              containerPort: 9100
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            runAsUser: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - SYS_ADMIN
+                - CHOWN
+                - DAC_OVERRIDE
+                - FOWNER
+          volumeMounts:
+            - name: data
+              mountPath: /srv/sfs
+  volumeClaimTemplates:
+    # Claim data-sfs-store-0; its LUKS passphrase is the Secret
+    # data-sfs-store-0-luks (scripts/sfs-store-secret.sh).
+    - metadata:
+        name: data
+      spec:
+        storageClassName: bex-sfs-store
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 100Gi

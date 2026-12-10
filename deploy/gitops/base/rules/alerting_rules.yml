@@ -180,6 +180,41 @@ groups:
           summary: "The node fence cannot use its Hetzner token"
           description: "Hetzner refused the node fence's credential (bex-capi/hetzner, key hcloud) at its last two checks, or the API was unreachable. Until it works, a node that fails outright keeps its Key Value, Postgres, Zot and disk-backed services down until CAPI replaces it. The log names the error: kubectl -n bex-capi logs deploy/bex-node-fence. Runbook: docs/runbooks/node-fence.md"
 
+      # The shared-filesystems store (w6/m888, lego/operator/config/sfs-store)
+      # is one XFS volume under every workspace's shared filesystems. Each has
+      # its own quota, but a full volume answers ENOSPC to all of them at once,
+      # so grow it while a fifth is still free.
+      - alert: SfsStoreFilling
+        expr: |
+          bex_sfs_store_available_bytes{job="bex-sfs-store"}
+          / bex_sfs_store_capacity_bytes{job="bex-sfs-store"} < 0.2
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The shared-filesystems store's volume is {{ $value | humanizePercentage }} free"
+          description: "Less than 20% of the sfs-store volume has been free for 15m. When it fills, every workspace's shared filesystems answer ENOSPC, whatever their own quotas. Grow the claim (the bex-sfs-store class expands LUKS and XFS online): kubectl -n bex-sfs patch pvc data-sfs-store-0 -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"<size>\"}}}}'. Per-workspace usage: bex_sfs_workspace_used_bytes. Design: docs/ADR104-sandbox-render-parity.md#shared-filesystems-w6m888"
+
+      # The agent's /metrics stops answering, or the pod is not Ready (its nfs
+      # container serves every mounted sandbox; its agent creates new shared
+      # filesystems). The second half also covers a pod that is gone or
+      # Pending, which leaves no target to report up == 0.
+      - alert: SfsStoreDown
+        expr: |
+          (max(up{job="bex-sfs-store"}) == 0)
+          or
+          (max(
+            kube_statefulset_replicas{namespace="bex-sfs", statefulset="sfs-store"}
+            - on (namespace, statefulset)
+            kube_statefulset_status_replicas_ready{namespace="bex-sfs", statefulset="sfs-store"}
+          ) > 0)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The shared-filesystems store is down"
+          description: "For 10m the sfs-store pod has not been Ready or its agent has not answered Prometheus. While its nfs container is down, every sandbox with a shared filesystem mounted stalls on I/O (the mounts are hard); while its agent is down, sandboxes that mount a new shared filesystem cannot start. Debug: kubectl -n bex-sfs get pods -o wide; kubectl -n bex-sfs describe pod sfs-store-0; kubectl -n bex-sfs logs sfs-store-0 -c nfs; kubectl -n bex-sfs logs sfs-store-0 -c agent. Design: docs/ADR104-sandbox-render-parity.md#shared-filesystems-w6m888"
+
       # etcd members (w7/m160), scraped per control-plane node through
       # deploy/gitops/charts/etcd-metrics. Telemetry loss and etcd health
       # are separate alerts: a member we cannot scrape is

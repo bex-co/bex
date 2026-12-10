@@ -161,6 +161,37 @@ patches:
         name: opensandbox-server
         namespace: argocd
       $patch: delete
+  # No shared-filesystems CSI driver locally (w6/m888): the mock has no sandbox
+  # pool for the node plugin and no store for the class to name, and the
+  # node-loss drill installs its own nfs.csi.k8s.io driver (attachRequired,
+  # scripts/node-loss-drill/csi-nfs.yaml) and deletes it afterwards, which
+  # this one would fight. A local SFS proof applies sfs-csi-nfs.yaml by hand.
+  - patch: |-
+      apiVersion: storage.k8s.io/v1
+      kind: CSIDriver
+      metadata:
+        name: nfs.csi.k8s.io
+      $patch: delete
+  - patch: |-
+      apiVersion: storage.k8s.io/v1
+      kind: StorageClass
+      metadata:
+        name: bex-sfs
+      $patch: delete
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: bex-sfs-csi-controller
+        namespace: bex-sfs
+      $patch: delete
+  - patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: bex-sfs-csi-node
+        namespace: bex-sfs
+      $patch: delete
   # No rollout headroom locally. The placeholder reserves a real standard-tier
   # slot (1 CPU / 2Gi) on bex.co/pool=tenant, and the CAPD workers are
   # containers sharing one laptop: reserving that much would either sit Pending

@@ -1194,6 +1194,12 @@ jobs:
           timeout 300 bash -c 'until kubectl get namespace bex-system >/dev/null 2>&1; do sleep 5; done'
           bash scripts/cp-token-secret.sh
 
+      # The shared-filesystems store's LUKS passphrase (w6/m888): created once,
+      # before the store's volume is first formatted, and never rotated (a new
+      # one would lock the volume). Creates bex-sfs if Argo has not yet.
+      - name: install shared-filesystems store volume key
+        run: bash scripts/sfs-store-secret.sh
+
       # The lifecycle server reuses the already-custodied internal control-plane
       # bearer, but receives it through a namespace-local out-of-band Secret.
       # Git owns the Secret reference and all non-secret config; CI never prints

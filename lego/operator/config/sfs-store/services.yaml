@@ -1,0 +1,53 @@
+# The sandbox nodes' NFS client (through csi-driver-nfs and the bex-sfs
+# StorageClass) mounts sfs-store.bex-sfs.svc.cluster.local:2049, and bex-api
+# calls the agent on :8080. A ClusterIP keeps one address when the pod moves to
+# another node, so a mounted client reconnects to the same server.
+#
+# Both Services publish the pod while it is not Ready: the pod's readiness
+# includes the agent's, and an agent restart must not take the NFS backend out
+# of the Service and stall every mounted sandbox. There is only one server, so
+# a client has nowhere else to go; it retries until nfsd answers.
+apiVersion: v1
+kind: Service
+metadata:
+  name: sfs-store
+  namespace: bex-sfs
+  labels:
+    app.bex.co/component: sfs-store
+spec:
+  type: ClusterIP
+  publishNotReadyAddresses: true
+  selector:
+    app.bex.co/component: sfs-store
+  ports:
+    - name: nfs
+      port: 2049
+      targetPort: nfs
+      protocol: TCP
+    - name: api
+      port: 8080
+      targetPort: api
+      protocol: TCP
+---
+# The StatefulSet's governing Service (spec.serviceName).
+apiVersion: v1
+kind: Service
+metadata:
+  name: sfs-store-headless
+  namespace: bex-sfs
+  labels:
+    app.bex.co/component: sfs-store
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.bex.co/component: sfs-store
+  ports:
+    - name: nfs
+      port: 2049
+      targetPort: nfs
+      protocol: TCP
+    - name: api
+      port: 8080
+      targetPort: api
+      protocol: TCP
