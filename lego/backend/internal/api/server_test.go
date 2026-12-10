@@ -1286,6 +1286,14 @@ func isVerbMethod(recv reflect.Type, m reflect.Method) bool {
 	if recv == reflect.TypeFor[*postgres.Service]() && m.Name == "SetLogicalReplication" {
 		return false
 	}
+	// The operators' hold on public sandbox URLs (`/api sandbox-port-hold`,
+	// w22/m938) is a kill switch for abuse, served only on the :8091 listener
+	// behind the control-plane bearer: no caller identity to authorize, and
+	// no tenant verb, as Render has none. Its bearer, validation and audit
+	// contracts live in sandbox/port_holds_test.go.
+	if recv == reflect.TypeFor[*sandbox.Service]() && m.Name == "SetPortHold" {
+		return false
+	}
 	// The agent's share verb (ADR095 D6) is reached only through the internal
 	// :8091 share handler, whose gateway HMAC envelope names a session the
 	// gateway verified from the sandbox Pod; it has no caller identity to
