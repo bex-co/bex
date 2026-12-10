@@ -2509,7 +2509,15 @@ func (r *DatabaseReconciler) updateExternalAddressStatus(db *appv1alpha1.Databas
 	db.Status.ReadReplicaStatuses = newStatuses
 }
 
+// dbFail records err as the database's failure and returns it. A transient API
+// error is no verdict (w3-routine/233): a write that lost a race with CNPG's own
+// writes to the Cluster, constant while it bootstraps, or a busy API server.
+// It is only returned, so the pass requeues with backoff and the database keeps
+// the phase it had: a new one stays creating, a served one available.
 func (r *DatabaseReconciler) dbFail(ctx context.Context, db *appv1alpha1.Database, reason string, err error) (ctrl.Result, error) {
+	if transientAPIError(err) {
+		return ctrl.Result{}, err
+	}
 	db.Status.Phase = appv1alpha1.DBPhaseFailed
 	setNotReadyCondition(ctx, r.Client, db, &db.Status.Conditions, reason, err)
 	return ctrl.Result{}, err

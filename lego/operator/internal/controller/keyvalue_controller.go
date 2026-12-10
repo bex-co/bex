@@ -1646,7 +1646,13 @@ func setKeyValueStorageCondition(kv *appv1alpha1.KeyValue, state keyValueStorage
 	})
 }
 
+// kvFail records err as the store's failure and returns it. A transient API
+// error is only returned, as dbFail does (w3-routine/233): the pass requeues and
+// the store keeps the phase it had.
 func (r *KeyValueReconciler) kvFail(ctx context.Context, kv *appv1alpha1.KeyValue, reason string, err error) (ctrl.Result, error) {
+	if transientAPIError(err) {
+		return ctrl.Result{}, err
+	}
 	kv.Status.Phase = appv1alpha1.KVPhaseFailed
 	setNotReadyCondition(ctx, r.Client, kv, &kv.Status.Conditions, reason, err)
 	return ctrl.Result{}, err
