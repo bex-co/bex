@@ -1,6 +1,6 @@
 # w37 · m943 — An MCP call with no `workspaceId` refuses to guess among several workspaces, as Render's does
 
-**Worker:** worker37 **Goal:** an MCP call that names no workspace runs only when the caller can reach exactly one; otherwise it gets Render's `no workspace selected` and changes nothing. **Status:** in progress (t001–t003, t005–t007 done; t004 waits for production to run the change)
+**Worker:** worker37 **Goal:** an MCP call that names no workspace runs only when the caller can reach exactly one; otherwise it gets Render's `no workspace selected` and changes nothing. **Status:** blocked (pin must carry `4332df2922`, then t004's live check on production; t001–t003, t005–t007 done)
 
 ## Tasks (in order)
 
@@ -24,7 +24,7 @@
 ## Source + Goal linkage
 
 - **Source:** /pm-brainstorm one aspect of render parity for w37 (the MCP server's workspace and access contract), 2026-12-09, item 1. `render-oss/render-mcp-server` #285 (`2824801`) and `pkg/config/config.go:21`; bex's `resolveWorkspace` (`lego/backend/internal/core/base.go:897`).
-- **Goal linkage:** [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR006](../../../docs/ADR006-bex-api.md) (one Core, three adapters; the MCP adapter tracks Render's official server) and the MCP column of [ADR018](../../../docs/ADR018-render-parity.md).
+- **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR006](../../../../docs/ADR006-bex-api.md) (one Core, three adapters; the MCP adapter tracks Render's official server) and the MCP column of [ADR018](../../../../docs/ADR018-render-parity.md).
 - **Expected outcome:** an agent connected over OAuth to a multi-workspace account asks which workspace to use, as Render's server makes it, instead of acting in the oldest one.
 - **Why now:** Render made the sole-workspace fallback unconditional on 2026-12-07 and kept the refusal for several workspaces; the `render-mcp` drift job has been red since 2026-12-09 (w6/251) and compares only tool arguments, so it would not see this anyway. w4/m629 is making Claude Code, Codex and Cursor connect over OAuth, which are exactly the multi-workspace callers this affects. The ledger calls it "Matched" and has no sign-off for the difference.
 - **Render parity:** included (MCP; REST and GraphQL unchanged by design).
