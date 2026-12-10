@@ -588,7 +588,7 @@ func (s *conformSandboxStore) SetSandboxExpiry(_ context.Context, _, sandboxID s
 func (s *conformSandboxStore) EndAbsentSandboxes(context.Context, string, []string, time.Time) error {
 	return nil
 }
-func (s *conformSandboxStore) EndedSandbox(_ context.Context, ws, sandboxID string) (store.SandboxRecord, error) {
+func (s *conformSandboxStore) EndedSandbox(_ context.Context, ws, sandboxID string, _ time.Time) (store.SandboxRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r, ok := s.records[sandboxID]; ok && r.WorkspaceID == ws && r.TerminatedAt != nil {
@@ -596,7 +596,7 @@ func (s *conformSandboxStore) EndedSandbox(_ context.Context, ws, sandboxID stri
 	}
 	return store.SandboxRecord{}, store.ErrNotFound
 }
-func (s *conformSandboxStore) EndedSandboxes(context.Context, string, bool) ([]store.SandboxRecord, error) {
+func (s *conformSandboxStore) EndedSandboxes(context.Context, string, bool, time.Time) ([]store.SandboxRecord, error) {
 	return nil, nil
 }
 func (s *conformSandboxStore) GetSandboxRecord(_ context.Context, ws, sandboxID string) (store.SandboxRecord, error) {
@@ -707,7 +707,7 @@ func (s *conformSandboxStore) ClearSandboxCreate(_ context.Context, _, sandboxID
 func (s *conformSandboxStore) EndErroredSandbox(context.Context, string, string, time.Time) (bool, error) {
 	return false, nil
 }
-func (s *conformSandboxStore) RecordedSandboxWorkspaces(context.Context, string) ([]string, error) {
+func (s *conformSandboxStore) RecordedSandboxWorkspaces(context.Context, string, time.Time) ([]string, error) {
 	return nil, nil
 }
 

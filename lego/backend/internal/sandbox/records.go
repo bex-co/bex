@@ -39,9 +39,12 @@ type RecordStore interface {
 	EndAbsentSandboxes(ctx context.Context, workspaceID string, live []string, at time.Time) error
 	ExpireSandboxRecords(ctx context.Context, now time.Time) error
 	GetSandboxRecord(ctx context.Context, workspaceID, sandboxID string) (store.SandboxRecord, error)
-	EndedSandbox(ctx context.Context, workspaceID, sandboxID string) (store.SandboxRecord, error)
-	EndedSandboxes(ctx context.Context, workspaceID string, erroredOnly bool) ([]store.SandboxRecord, error)
-	RecordedSandboxWorkspaces(ctx context.Context, sandboxID string) ([]string, error)
+	// The ended reads take the service's clock: a settled record past its
+	// lifetime deadline reads ended at that deadline before the sweep records
+	// it (w8-routine/434).
+	EndedSandbox(ctx context.Context, workspaceID, sandboxID string, now time.Time) (store.SandboxRecord, error)
+	EndedSandboxes(ctx context.Context, workspaceID string, erroredOnly bool, now time.Time) ([]store.SandboxRecord, error)
+	RecordedSandboxWorkspaces(ctx context.Context, sandboxID string, now time.Time) ([]string, error)
 	// The asynchronous create (w22/m791, creating.go).
 	CreatingSandboxes(ctx context.Context, workspaceID string) ([]store.SandboxRecord, error)
 	SettleSandboxCreate(ctx context.Context, workspaceID, sandboxID string) (bool, error)
@@ -107,8 +110,9 @@ func (s *Service) recordCreating(ctx context.Context, ws string, box Sandbox) er
 
 // recordExpiry moves a live sandbox's recorded lifetime deadline, as a suspend
 // or a resume moves its own (lifetimeDeadline), so the sweeper ends it at that
-// time once OpenSandbox deletes it (w32/017). Best effort, like the other
-// record writes: a sandbox whose deadline was not moved ends at the sweep.
+// time once OpenSandbox deletes it (w32/017), and reads answer that end
+// meanwhile (w8-routine/434). Best effort, like the other record writes: a
+// sandbox whose deadline was not moved ends at the sweep.
 func (s *Service) recordExpiry(ctx context.Context, raw osSandbox, expiresAt *time.Time) {
 	if s.Records == nil {
 		return
@@ -156,7 +160,7 @@ func (s *Service) endedSandbox(ctx context.Context, ws, id string) (Sandbox, err
 	if s.Records == nil {
 		return Sandbox{}, sandboxNotFound(id)
 	}
-	r, err := s.Records.EndedSandbox(ctx, ws, id)
+	r, err := s.Records.EndedSandbox(ctx, ws, id, s.Now())
 	if errors.Is(err, store.ErrNotFound) {
 		return Sandbox{}, sandboxNotFound(id)
 	}
@@ -202,7 +206,7 @@ func (s *Service) endedSandboxes(ctx context.Context, ws string, live []Sandbox,
 	if s.Records == nil {
 		return nil, nil
 	}
-	records, err := s.Records.EndedSandboxes(ctx, ws, erroredOnly)
+	records, err := s.Records.EndedSandboxes(ctx, ws, erroredOnly, s.Now())
 	if err != nil {
 		return nil, err
 	}

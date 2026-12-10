@@ -19,6 +19,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -191,13 +192,25 @@ func (s *PGStore) GetSandboxRecord(ctx context.Context, workspaceID, sandboxID s
 	return r, err
 }
 
+// pastDeadline is the SQL condition, with now as parameter $n, for a live
+// record whose create settled and whose lifetime deadline has passed
+// (w8-routine/434). OpenSandbox deleted its sandbox at that deadline, and the
+// next sweep's EndAbsentSandboxes writes it as the end; until then the ended
+// reads below answer that same end, not a sandbox that is not found. They
+// serve only a sandbox OpenSandbox does not answer for: their callers fall
+// back to them once the live lookup found nothing, or skip every id the live
+// list holds.
+func pastDeadline(n int) string {
+	return fmt.Sprintf(`(terminated_at IS NULL AND creating_until IS NULL AND expires_at <= $%d)`, n)
+}
+
 // EndedSandbox is one ended sandbox's record, or ErrNotFound when the sandbox
-// has none or has not ended.
-func (s *PGStore) EndedSandbox(ctx context.Context, workspaceID, sandboxID string) (SandboxRecord, error) {
+// has none or had not ended at now.
+func (s *PGStore) EndedSandbox(ctx context.Context, workspaceID, sandboxID string, now time.Time) (SandboxRecord, error) {
 	r := SandboxRecord{WorkspaceID: workspaceID, SandboxID: sandboxID}
 	err := s.Pool.QueryRow(ctx, `
-		SELECT owner, view, terminated_at, errored FROM sandbox_records
-		WHERE workspace_id = $1 AND sandbox_id = $2 AND terminated_at IS NOT NULL`, workspaceID, sandboxID).
+		SELECT owner, view, COALESCE(terminated_at, expires_at), errored FROM sandbox_records
+		WHERE workspace_id = $1 AND sandbox_id = $2 AND (terminated_at IS NOT NULL OR `+pastDeadline(3)+`)`, workspaceID, sandboxID, now).
 		Scan(&r.Owner, &r.View, &r.TerminatedAt, &r.Errored)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxRecord{}, ErrNotFound
@@ -205,20 +218,21 @@ func (s *PGStore) EndedSandbox(ctx context.Context, workspaceID, sandboxID strin
 	return r, err
 }
 
-// EndedSandboxes are one workspace's ended records, most recently ended first;
-// with erroredOnly, only those whose create failed after its answer, which a
-// list shows unless its status filter leaves errored out (w22/m791).
-func (s *PGStore) EndedSandboxes(ctx context.Context, workspaceID string, erroredOnly bool) ([]SandboxRecord, error) {
+// EndedSandboxes are one workspace's records ended at now, most recently
+// ended first; with erroredOnly, only those whose create failed after its
+// answer, which a list shows unless its status filter leaves errored out
+// (w22/m791).
+func (s *PGStore) EndedSandboxes(ctx context.Context, workspaceID string, erroredOnly bool, now time.Time) ([]SandboxRecord, error) {
 	// Two statements, so the errored read the default list makes on every call
 	// stays on the small partial index sandbox_records_errored.
-	ended := `terminated_at IS NOT NULL`
+	ended, args := `(terminated_at IS NOT NULL OR `+pastDeadline(2)+`)`, []any{workspaceID, now}
 	if erroredOnly {
-		ended = `errored`
+		ended, args = `errored`, args[:1]
 	}
 	rows, err := s.Pool.Query(ctx, `
-		SELECT sandbox_id, owner, view, terminated_at, errored FROM sandbox_records
+		SELECT sandbox_id, owner, view, COALESCE(terminated_at, expires_at), errored FROM sandbox_records
 		WHERE workspace_id = $1 AND `+ended+`
-		ORDER BY terminated_at DESC, sandbox_id`, workspaceID)
+		ORDER BY COALESCE(terminated_at, expires_at) DESC, sandbox_id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -234,14 +248,15 @@ func (s *PGStore) EndedSandboxes(ctx context.Context, workspaceID string, errore
 	return out, rows.Err()
 }
 
-// RecordedSandboxWorkspaces are the workspaces holding an ended record of
-// sandboxID, or one whose create is still in flight: the routing read that
+// RecordedSandboxWorkspaces are the workspaces holding a record of sandboxID
+// ended at now, or one whose create is still in flight: the routing read that
 // lets a by-id verb find the sandbox's workspace while OpenSandbox does not
-// answer for it, once it ended or before it lists it (w22/m791).
-func (s *PGStore) RecordedSandboxWorkspaces(ctx context.Context, sandboxID string) ([]string, error) {
+// answer for it, once it ended or before it lists it (w22/m791). Each
+// disjunct has a small partial index (migrations 0224, 0371 and 0395).
+func (s *PGStore) RecordedSandboxWorkspaces(ctx context.Context, sandboxID string, now time.Time) ([]string, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT workspace_id FROM sandbox_records WHERE sandbox_id = $1 AND (terminated_at IS NOT NULL OR creating_until IS NOT NULL)
-		ORDER BY workspace_id`, sandboxID)
+		SELECT workspace_id FROM sandbox_records WHERE sandbox_id = $1 AND (terminated_at IS NOT NULL OR creating_until IS NOT NULL OR `+pastDeadline(2)+`)
+		ORDER BY workspace_id`, sandboxID, now)
 	if err != nil {
 		return nil, err
 	}

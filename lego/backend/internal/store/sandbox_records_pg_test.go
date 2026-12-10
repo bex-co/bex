@@ -43,7 +43,7 @@ func TestSandboxRecordsPG(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := st.EndedSandbox(ctx, ws, ended); !errors.Is(err, ErrNotFound) {
+	if _, err := st.EndedSandbox(ctx, ws, ended, time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a live record read as ended: %v", err)
 	}
 
@@ -58,11 +58,11 @@ func TestSandboxRecordsPG(t *testing.T) {
 	if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: ws, SandboxID: ended, Owner: "usr-1", View: view("revived")}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := st.EndedSandbox(ctx, ws, ended)
+	got, err := st.EndedSandbox(ctx, ws, ended, time.Now())
 	if err != nil || got.TerminatedAt == nil || !got.TerminatedAt.Equal(first) || string(got.View) != `{"id": "created"}` || got.Owner != "usr-1" {
 		t.Fatalf("ended record = %+v %s (err %v), want the first end and the view written at create", got, got.View, err)
 	}
-	if _, err := st.EndedSandbox(ctx, other, ended); !errors.Is(err, ErrNotFound) {
+	if _, err := st.EndedSandbox(ctx, other, ended, time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("another workspace read the record: %v", err)
 	}
 	// A sandbox from before records existed is recorded at its end.
@@ -79,7 +79,7 @@ func TestSandboxRecordsPG(t *testing.T) {
 	if err := st.EndAbsentSandboxes(ctx, ws, nil, swept); err != nil {
 		t.Fatal(err)
 	}
-	list, err := st.EndedSandboxes(ctx, ws, false)
+	list, err := st.EndedSandboxes(ctx, ws, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestSandboxRecordsPG(t *testing.T) {
 	if want := []string{absent, ended, legacy}; !slices.Equal(listed, want) {
 		t.Fatalf("ended records = %v, want %v newest first and not the fresh %s", listed, want, fresh)
 	}
-	if workspaces, err := st.RecordedSandboxWorkspaces(ctx, absent); err != nil || !slices.Equal(workspaces, []string{ws}) {
+	if workspaces, err := st.RecordedSandboxWorkspaces(ctx, absent, time.Now()); err != nil || !slices.Equal(workspaces, []string{ws}) {
 		t.Fatalf("ended workspaces of %s = %v (err %v), want [%s]", absent, workspaces, err, ws)
 	}
 
@@ -112,10 +112,10 @@ func TestSandboxRecordsPG(t *testing.T) {
 	if err := st.ExpireSandboxRecords(ctx, first.Add(SandboxRecordRetention+time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.EndedSandbox(ctx, ws, ended); !errors.Is(err, ErrNotFound) {
+	if _, err := st.EndedSandbox(ctx, ws, ended, time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a record ended 30 days ago is still readable: %v", err)
 	}
-	if _, err := st.EndedSandbox(ctx, ws, absent); err != nil {
+	if _, err := st.EndedSandbox(ctx, ws, absent, time.Now()); err != nil {
 		t.Fatalf("a record ended within 30 days expired: %v", err)
 	}
 }
@@ -153,12 +153,12 @@ func TestEndAbsentSandboxesEndsAnExpiredRecordAtItsDeadline(t *testing.T) {
 	if err := st.EndAbsentSandboxes(ctx, ws, nil, now); err != nil {
 		t.Fatal(err)
 	}
-	got, err := st.EndedSandbox(ctx, ws, expired)
+	got, err := st.EndedSandbox(ctx, ws, expired, time.Now())
 	if err != nil || got.TerminatedAt == nil || !got.TerminatedAt.Equal(deadline) {
 		t.Fatalf("expired record = %+v (err %v), want ended at its deadline %s", got, err, deadline)
 	}
 	for _, id := range []string{moved, noDeadline, cleared} {
-		if _, err := st.EndedSandbox(ctx, ws, id); !errors.Is(err, ErrNotFound) {
+		if _, err := st.EndedSandbox(ctx, ws, id, time.Now()); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("young record %s ended before its deadline: %v", id, err)
 		}
 	}
@@ -171,7 +171,7 @@ func TestEndAbsentSandboxesEndsAnExpiredRecordAtItsDeadline(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{noDeadline, moved} {
-		if got, err := st.EndedSandbox(ctx, ws, id); err != nil || got.TerminatedAt == nil || !got.TerminatedAt.Equal(now) {
+		if got, err := st.EndedSandbox(ctx, ws, id, time.Now()); err != nil || got.TerminatedAt == nil || !got.TerminatedAt.Equal(now) {
 			t.Fatalf("old absent record %s = %+v (err %v), want ended at the sweep %s", id, got, err, now)
 		}
 	}
@@ -200,6 +200,100 @@ func TestEndAbsentSandboxesEndsAnExpiredRecordAtItsDeadline(t *testing.T) {
 	}
 	if _, err := st.GetSandboxRecord(ctx, ws, "sbx-nonexistent"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("GetSandboxRecord missing err = %v, want ErrNotFound", err)
+	}
+}
+
+// w8-routine/434: before the sweep records it, a settled live record past its
+// deadline already reads ended at that deadline on the three ended reads, as
+// the sweep then writes it; one before its deadline, without one, or still
+// creating does not, and a recorded end wins over the deadline.
+func TestEndedReadsAnswerADeadlineBeforeTheSweepPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-deadline-reads").ID
+	stamp := time.Now().UnixNano()
+	expired, future, noDeadline, creating, ended := fmt.Sprintf("sbx-x%d", stamp), fmt.Sprintf("sbx-u%d", stamp),
+		fmt.Sprintf("sbx-n%d", stamp), fmt.Sprintf("sbx-c%d", stamp), fmt.Sprintf("sbx-e%d", stamp)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	deadline, later, endedAt := now.Add(-30*time.Second), now.Add(time.Hour), now.Add(-time.Hour)
+	until := now.Add(7 * time.Minute)
+	for _, r := range []SandboxRecord{
+		{SandboxID: expired, ExpiresAt: &deadline},
+		{SandboxID: future, ExpiresAt: &later},
+		{SandboxID: noDeadline},
+		{SandboxID: creating, ExpiresAt: &deadline, CreatingUntil: &until},
+		{SandboxID: ended, ExpiresAt: &deadline, TerminatedAt: &endedAt},
+	} {
+		r.WorkspaceID, r.Owner, r.View = ws, "usr-1", []byte(`{}`)
+		if err := st.RecordSandbox(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := st.EndedSandbox(ctx, ws, expired, now)
+	if err != nil || got.TerminatedAt == nil || !got.TerminatedAt.Equal(deadline) || got.Errored || got.Owner != "usr-1" {
+		t.Fatalf("record past its deadline = %+v (err %v), want ended at %s", got, err, deadline)
+	}
+	if _, err := st.EndedSandbox(ctx, ws, expired, deadline.Add(-time.Second)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("record read a second before its deadline: %v, want not found", err)
+	}
+	for _, id := range []string{future, noDeadline, creating} {
+		if _, err := st.EndedSandbox(ctx, ws, id, now); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("record %s read as ended: %v", id, err)
+		}
+	}
+	if got, err := st.EndedSandbox(ctx, ws, ended, now); err != nil || !got.TerminatedAt.Equal(endedAt) {
+		t.Fatalf("ended record = %+v (err %v), want its recorded end %s, not its deadline", got, err, endedAt)
+	}
+
+	listed := func(erroredOnly bool, at time.Time) []string {
+		t.Helper()
+		records, err := st.EndedSandboxes(ctx, ws, erroredOnly, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range records {
+			out = append(out, r.SandboxID)
+		}
+		return out
+	}
+	if got, want := listed(false, now), []string{expired, ended}; !slices.Equal(got, want) {
+		t.Fatalf("ended records = %v, want %v, most recently ended first", got, want)
+	}
+	if got := listed(false, deadline.Add(-time.Second)); !slices.Equal(got, []string{ended}) {
+		t.Fatalf("ended records before the deadline = %v, want only %s", got, ended)
+	}
+	if got := listed(true, now); len(got) != 0 {
+		t.Fatalf("errored records = %v, want none: a deadline is not a failed create", got)
+	}
+
+	routes := func(id string, at time.Time) []string {
+		t.Helper()
+		workspaces, err := st.RecordedSandboxWorkspaces(ctx, id, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return workspaces
+	}
+	if got := routes(expired, now); !slices.Equal(got, []string{ws}) {
+		t.Fatalf("routing of a record past its deadline = %v, want [%s]", got, ws)
+	}
+	for _, id := range []string{future, noDeadline} {
+		if got := routes(id, now); len(got) != 0 {
+			t.Fatalf("routing of live record %s = %v, want none", id, got)
+		}
+	}
+	if got := routes(expired, deadline.Add(-time.Second)); len(got) != 0 {
+		t.Fatalf("routing before the deadline = %v, want none", got)
+	}
+
+	// The sweep then writes the end the reads answered.
+	if err := st.EndAbsentSandboxes(ctx, ws, []string{future, noDeadline}, now); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := st.GetSandboxRecord(ctx, ws, expired); err != nil || r.TerminatedAt == nil || !r.TerminatedAt.Equal(deadline) {
+		t.Fatalf("swept record = %+v (err %v), want ended at the deadline the reads answered, %s", r, err, deadline)
 	}
 }
 
@@ -236,7 +330,7 @@ func TestSandboxRecordCreatesInFlightPG(t *testing.T) {
 	if got, want := creating(), []string{ended, settled, failed}; !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
 		t.Fatalf("creates in flight = %v, want %v", got, want)
 	}
-	if workspaces, err := st.RecordedSandboxWorkspaces(ctx, settled); err != nil || !slices.Equal(workspaces, []string{ws}) {
+	if workspaces, err := st.RecordedSandboxWorkspaces(ctx, settled, time.Now()); err != nil || !slices.Equal(workspaces, []string{ws}) {
 		t.Fatalf("routing of a create in flight = %v (err %v), want [%s]", workspaces, err, ws)
 	}
 	// The sweep of absent records leaves a create in flight, however old.
@@ -246,7 +340,7 @@ func TestSandboxRecordCreatesInFlightPG(t *testing.T) {
 	if err := st.EndAbsentSandboxes(ctx, ws, nil, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.EndedSandbox(ctx, ws, settled); !errors.Is(err, ErrNotFound) {
+	if _, err := st.EndedSandbox(ctx, ws, settled, time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("the absent-record sweep ended a create in flight: %v", err)
 	}
 
@@ -270,7 +364,7 @@ func TestSandboxRecordCreatesInFlightPG(t *testing.T) {
 	if ok, _ := st.SettleSandboxCreate(ctx, ws, failed); ok {
 		t.Fatal("a settle claimed a failed create")
 	}
-	if r, err := st.EndedSandbox(ctx, ws, failed); err != nil || !r.Errored || r.TerminatedAt == nil || !r.TerminatedAt.Equal(at) {
+	if r, err := st.EndedSandbox(ctx, ws, failed, time.Now()); err != nil || !r.Errored || r.TerminatedAt == nil || !r.TerminatedAt.Equal(at) {
 		t.Fatalf("failed record = %+v (err %v), want errored, ended at %s", r, err, at)
 	}
 
@@ -292,22 +386,22 @@ func TestSandboxRecordCreatesInFlightPG(t *testing.T) {
 	if got := creating(); len(got) != 0 {
 		t.Fatalf("creates in flight after the clear = %v", got)
 	}
-	if r, err := st.EndedSandbox(ctx, ws, ended); err != nil || r.Errored {
+	if r, err := st.EndedSandbox(ctx, ws, ended, time.Now()); err != nil || r.Errored {
 		t.Fatalf("terminated record = %+v (err %v), want terminated, not errored", r, err)
 	}
 
-	errored, err := st.EndedSandboxes(ctx, ws, true)
+	errored, err := st.EndedSandboxes(ctx, ws, true, time.Now())
 	if err != nil || len(errored) != 1 || errored[0].SandboxID != failed {
 		t.Fatalf("errored records = %+v (err %v), want only %s", errored, err, failed)
 	}
-	if all, err := st.EndedSandboxes(ctx, ws, false); err != nil || len(all) != 2 {
+	if all, err := st.EndedSandboxes(ctx, ws, false, time.Now()); err != nil || len(all) != 2 {
 		t.Fatalf("ended records = %+v (err %v), want the errored and the terminated", all, err)
 	}
 	later := at.Add(time.Minute)
 	if ok, err := st.EndErroredSandbox(ctx, ws, failed, later); err != nil || !ok {
 		t.Fatalf("terminate of the errored = %v (err %v)", ok, err)
 	}
-	if r, err := st.EndedSandbox(ctx, ws, failed); err != nil || r.Errored || !r.TerminatedAt.Equal(later) {
+	if r, err := st.EndedSandbox(ctx, ws, failed, time.Now()); err != nil || r.Errored || !r.TerminatedAt.Equal(later) {
 		t.Fatalf("terminated errored record = %+v (err %v), want terminated at %s", r, err, later)
 	}
 	if ok, _ := st.EndErroredSandbox(ctx, ws, ended, later); ok {

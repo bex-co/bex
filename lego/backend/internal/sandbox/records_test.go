@@ -58,10 +58,10 @@ func (f *fakeRecords) EndAbsentSandboxes(context.Context, string, []string, time
 	return nil
 }
 func (f *fakeRecords) ExpireSandboxRecords(context.Context, time.Time) error { return nil }
-func (f *fakeRecords) EndedSandbox(context.Context, string, string) (store.SandboxRecord, error) {
+func (f *fakeRecords) EndedSandbox(context.Context, string, string, time.Time) (store.SandboxRecord, error) {
 	return store.SandboxRecord{}, store.ErrNotFound
 }
-func (f *fakeRecords) EndedSandboxes(context.Context, string, bool) ([]store.SandboxRecord, error) {
+func (f *fakeRecords) EndedSandboxes(context.Context, string, bool, time.Time) ([]store.SandboxRecord, error) {
 	return nil, nil
 }
 func (f *fakeRecords) GetSandboxRecord(context.Context, string, string) (store.SandboxRecord, error) {
@@ -80,7 +80,7 @@ func (f *fakeRecords) ClearSandboxCreate(context.Context, string, string) error 
 func (f *fakeRecords) EndErroredSandbox(context.Context, string, string, time.Time) (bool, error) {
 	return false, nil
 }
-func (f *fakeRecords) RecordedSandboxWorkspaces(context.Context, string) ([]string, error) {
+func (f *fakeRecords) RecordedSandboxWorkspaces(context.Context, string, time.Time) ([]string, error) {
 	return nil, nil
 }
 
@@ -214,6 +214,25 @@ func TestErroredSandboxRefusesConnectTokens(t *testing.T) {
 	}
 }
 
+// deletedByOpenSandbox creates a 60 s sandbox and one with the default
+// timeout, then deletes both from OpenSandbox, as its expireTime does, with
+// no sweep yet.
+func (f *groupFixture) deletedByOpenSandbox(t *testing.T) (short, fresh Sandbox) {
+	t.Helper()
+	code, body := f.do(t, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q,"timeoutSeconds":60}`, f.ws))
+	if err := json.Unmarshal([]byte(body), &short); code != http.StatusCreated || err != nil || short.CreatedAt == nil {
+		t.Fatalf("create 60 s sandbox = %d %s", code, body)
+	}
+	fresh = f.mustCreate(t, "")
+	for _, sb := range []Sandbox{short, fresh} {
+		substrate := f.os.idOf(sb.ID)
+		f.os.mu.Lock()
+		delete(f.os.boxes, substrate)
+		f.os.mu.Unlock()
+	}
+	return short, fresh
+}
+
 // w32/017: OpenSandbox deletes a sandbox at its lifetime deadline, before
 // bex's own reaper, and the sweeper is what records the end. A sandbox past
 // its deadline ends at that deadline as soon as it is absent, however young
@@ -221,18 +240,7 @@ func TestErroredSandboxRefusesConnectTokens(t *testing.T) {
 // may not show yet, and stays live.
 func TestSweeperEndsAnExpiredSandboxAtItsDeadline(t *testing.T) {
 	f := recordsFixture(t)
-	code, body := f.do(t, http.MethodPost, "/v1/sandboxes", fmt.Sprintf(`{"ownerId":%q,"timeoutSeconds":60}`, f.ws))
-	var short Sandbox
-	if err := json.Unmarshal([]byte(body), &short); code != http.StatusCreated || err != nil || short.CreatedAt == nil {
-		t.Fatalf("create 60 s sandbox = %d %s", code, body)
-	}
-	fresh := f.mustCreate(t, "")
-	for _, sb := range []Sandbox{short, fresh} {
-		substrate := f.os.idOf(sb.ID)
-		f.os.mu.Lock()
-		delete(f.os.boxes, substrate)
-		f.os.mu.Unlock()
-	}
+	short, fresh := f.deletedByOpenSandbox(t)
 	ctx := context.Background()
 	f.now = f.now.Add(90 * time.Second)
 	f.sweeper.Sweep(ctx)
@@ -248,6 +256,50 @@ func TestSweeperEndsAnExpiredSandboxAtItsDeadline(t *testing.T) {
 	}
 	if code, _, body := f.getSandbox(t, "id-a", fresh.ID); code != http.StatusNotFound {
 		t.Fatalf("GET of a young absent sandbox before its deadline = %d %s, want 404 (its create may not be listed yet)", code, body)
+	}
+}
+
+// w8-routine/434: between OpenSandbox's delete at the deadline and the next
+// sweep, the sandbox already reads as the sweep will record it: terminated at
+// its deadline on GET and the terminated list, a run mint answers 409 naming
+// it, and a terminate answers Render's idempotent 204. Before its deadline an
+// absent sandbox is still not found.
+func TestASandboxPastItsDeadlineReadsTerminatedBeforeTheSweep(t *testing.T) {
+	f := recordsFixture(t)
+	short, fresh := f.deletedByOpenSandbox(t)
+	deadline := short.CreatedAt.Add(60 * time.Second)
+
+	f.now = short.CreatedAt.Add(59 * time.Second)
+	if code, _, body := f.getSandbox(t, "id-a", short.ID); code != http.StatusNotFound {
+		t.Fatalf("GET of an absent sandbox a second before its deadline = %d %s, want 404", code, body)
+	}
+
+	f.now = short.CreatedAt.Add(61 * time.Second)
+	code, got, body := f.getSandbox(t, "id-a", short.ID)
+	if code != http.StatusOK || got.Status != StatusTerminated || got.TerminatedAt == nil || !got.TerminatedAt.Equal(deadline) {
+		t.Fatalf("GET a second past the deadline, before the sweep = %d %s, want 200 terminated at %s", code, body, deadline.Format(time.RFC3339Nano))
+	}
+	if ids := f.listIDs(t, "&status=terminated"); !slices.Equal(ids, []string{short.ID}) {
+		t.Fatalf("list status=terminated = %v, want [%s]", ids, short.ID)
+	}
+	if ids := f.listIDs(t, ""); slices.Contains(ids, short.ID) {
+		t.Fatalf("default list = %v, want the terminated sandbox hidden", ids)
+	}
+	if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+short.ID+"/runs/stream/token?ownerId="+f.ws, `{"command":"true"}`); code != http.StatusConflict ||
+		errCode(body) != CodeSandboxNotRunning || !strings.Contains(body, "was terminated at "+deadline.UTC().Format(time.RFC3339)) {
+		t.Fatalf("run mint = %d %s, want 409 naming the deadline", code, body)
+	}
+	if code, body := f.do(t, http.MethodPost, "/v1/sandboxes/"+short.ID+"/terminate?ownerId="+f.ws, ""); code != http.StatusNoContent {
+		t.Fatalf("terminate = %d %s, want Render's idempotent 204", code, body)
+	}
+	if code, _, body := f.getSandbox(t, "id-a", fresh.ID); code != http.StatusNotFound {
+		t.Fatalf("GET of a young absent sandbox before its deadline = %d %s, want 404", code, body)
+	}
+
+	// The sweep records the end every read answered.
+	f.sweeper.Sweep(context.Background())
+	if code, got, body := f.getSandbox(t, "id-a", short.ID); code != http.StatusOK || got.TerminatedAt == nil || !got.TerminatedAt.Equal(deadline) {
+		t.Fatalf("GET after the sweep = %d %s, want terminated at %s", code, body, deadline.Format(time.RFC3339Nano))
 	}
 }
 
