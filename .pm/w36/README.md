@@ -28,5 +28,5 @@
 - [x] **002** — [Pin `LC_ALL=C` in `lego/operator/internal/build` shell tests and `lego/operator/Makefile`](done/002.md) (~35m) ← from `w36` Build Sources retrospective 2026-12-07
 - [x] **003** — [Eliminate ephemeral-port reuse flake in `sniproxytest.RequireNothingOpensWhileTheListFails`](done/003.md) (~45m) ← from `w36` Build Sources retrospective 2026-12-07
 - [x] **004** — [Accept `--session` after subcommands in `scripts/loopx-guard.py` and document non-Claude harness usage in `/loopx`](done/004.md) (~35m) ← from `w36` Build Sources retrospective 2026-12-07
-- [ ] **005** — [The dashboard saves secret files up to Render's 1 MB limit: GraphQL reads a body as large as its route allows](005.md) (~30m) ← same brainstorm, item 2; transferred from w34-routine/227
+- [x] **005** — [The dashboard saves secret files up to Render's 1 MB limit: GraphQL reads a body as large as its route allows](done/005.md) (~30m) ← same brainstorm, item 2; transferred from w34-routine/227
 - [ ] **006** — [A values-write-only key learns no variable or file name from an environment patch's answer](006.md) (~45m) ← from w36/m921's Render parity task (t003), 2026-12-10

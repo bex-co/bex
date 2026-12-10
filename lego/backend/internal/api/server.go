@@ -2348,9 +2348,14 @@ type graphqlRequestBody struct {
 // members share one validation budget (gqlBudget).
 func (s *Server) serveGraphQL(w http.ResponseWriter, r *http.Request) (operation, opType, outcome string) {
 	operation, opType = gqlOperationOther, gqlTypeQuery
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20+1))
+	limit := graphqlBodyLimit(s.MaxBodyBytes)
+	raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		core.WriteErrStatus(w, http.StatusBadRequest, "bad request")
+		return operation, opType, gqlOutcomeInvalid
+	}
+	if int64(len(raw)) > limit {
+		core.WriteErrStatus(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body exceeds %d bytes", limit))
 		return operation, opType, gqlOutcomeInvalid
 	}
 	raw = bytes.TrimSpace(raw)
@@ -2981,6 +2986,17 @@ func environmentBodyLimit(global int64) int64 {
 		return global
 	}
 	return max(global, secrets.MaxEnvironmentBodyBytes)
+}
+
+// graphqlBodyLimit is how much of a body serveGraphQL reads: the environment
+// cap its route takes, since the dashboard saves secret files through it
+// (w36/005), and that cap's own size when the global cap is disabled, so the
+// read stays bounded.
+func graphqlBodyLimit(global int64) int64 {
+	if limit := environmentBodyLimit(global); limit > 0 {
+		return limit
+	}
+	return secrets.MaxEnvironmentBodyBytes
 }
 
 // writesSecretFiles reports whether a REST request is one of the environment

@@ -18,12 +18,16 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
 	"github.com/bex-co/bex/lego/backend/internal/secrets"
 )
 
@@ -97,5 +101,85 @@ func TestSecretFileWritesTakeTheEnvironmentBodyCap(t *testing.T) {
 	}
 	if got := environmentBodyLimit(8 << 20); got != 8<<20 {
 		t.Errorf("a global cap above the environment's = %d, want the global", got)
+	}
+}
+
+// w36/005: the dashboard saves secret files through POST /graphql, so a group
+// whose files total Render's 1 MB, 2 MiB once JSON escapes every quote, saves
+// there as it does on REST and MCP. A body past the environment cap answers
+// 413 whole, never 400 after a truncated read, and a disabled global cap
+// still leaves GraphQL a bound.
+func TestGraphQLTakesTheEnvironmentBodyCap(t *testing.T) {
+	half := strings.Repeat(`"`, 1<<19)
+	writers := []struct {
+		name, query string
+		variables   func(id string) map[string]any
+		files       map[string]string
+	}{
+		{
+			name:  "patchEnvGroupEnvironment",
+			query: `mutation($id: String!, $f: [EnvGroupSecretFilePatchInput!]) { patchEnvGroupEnvironment(id:$id, saveMode:"save_only", secretFiles:$f) { revision } }`,
+			variables: func(id string) map[string]any {
+				return map[string]any{"id": id, "f": []any{
+					map[string]any{"name": "a.pem", "content": half},
+					map[string]any{"name": "b.pem", "content": half},
+				}}
+			},
+			files: map[string]string{"a.pem": half, "b.pem": half},
+		},
+		{
+			name:  "setEnvGroupSecretFile",
+			query: `mutation($id: String!, $content: String) { setEnvGroupSecretFile(id:$id, name:"cert.pem", content:$content) }`,
+			variables: func(id string) map[string]any {
+				return map[string]any{"id": id, "content": half + half}
+			},
+			files: map[string]string{"cert.pem": half + half},
+		},
+	}
+	for _, global := range []int64{2 << 20, 0} {
+		t.Run(fmt.Sprintf("global=%d", global), func(t *testing.T) {
+			base := &core.Base{Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"client-1": "tea-cli"},
+				Clock: func() time.Time { return time.Unix(1_000_000, 0).UTC() }}
+			srv := NewServer(base, Deps{Secrets: newMemSecretStore(), EnvGroupsStore: envgroupstest.New()})
+			srv.HydraAdminURL = fakeHydraURL(t)
+			srv.MaxBodyBytes = global
+			h := buildHandler(t, srv)
+
+			for i, w := range writers {
+				rec := do(t, h, http.MethodPost, "/v1/env-groups", testToken, fmt.Sprintf(`{"name":"full-%d","ownerId":"tea-cli"}`, i))
+				var group struct{ ID string }
+				if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &group) != nil {
+					t.Fatalf("create group = %d %s", rec.Code, rec.Body)
+				}
+				body, err := json.Marshal(map[string]any{"query": w.query, "variables": w.variables(group.ID)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(body) <= 2<<20 {
+					t.Fatalf("%s body is %d bytes; the case needs one past the global cap", w.name, len(body))
+				}
+				rec = do(t, h, http.MethodPost, "/graphql", testToken, string(body))
+				if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"errors"`) {
+					t.Fatalf("%s with 1 MiB of quotes = %d %.300s", w.name, rec.Code, rec.Body)
+				}
+				for name, want := range w.files {
+					rec := do(t, h, http.MethodGet, "/v1/env-groups/"+group.ID+"/secret-files/"+name, testToken, "")
+					var file struct{ Content string }
+					if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &file) != nil || file.Content != want {
+						t.Fatalf("%s stored %s = %d (%d bytes), want the %d bytes written", w.name, name, rec.Code, len(file.Content), len(want))
+					}
+				}
+			}
+
+			// A valid query padded past the cap: only the cap can refuse it.
+			query := `{"query":"{ __typename }"}`
+			padded := query + strings.Repeat(" ", secrets.MaxEnvironmentBodyBytes+1-len(query))
+			if rec := do(t, h, http.MethodPost, "/graphql", testToken, padded); rec.Code != http.StatusRequestEntityTooLarge {
+				t.Errorf("a body past the environment cap = %d %.300s, want 413", rec.Code, rec.Body)
+			}
+			if rec := do(t, h, http.MethodPost, "/graphql", testToken, padded[:secrets.MaxEnvironmentBodyBytes]); rec.Code != http.StatusOK {
+				t.Errorf("a body at the environment cap = %d %.300s, want 200", rec.Code, rec.Body)
+			}
+		})
 	}
 }
