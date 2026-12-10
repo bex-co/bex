@@ -179,7 +179,7 @@ Approved by `$pm all for w7 and $land` after the four-item additional brainstorm
 
 ## Inbox
 
-- [ ] **099** — [`replication-lag` labels each series `host` with the read replica's ID, as Render now documents](099.md) (~45m).
+- [ ] **099** — [`replication-lag` labels each series `host` with the read replica's ID, as Render now documents](blocked/099.md) — **BLOCKED (OrbStack host storage for the real backend suite)**. Local candidate `loopx/w7/099-candidate` at `f8727416c8`.
 - [x] **098** — [Link the service that already holds a custom domain](done/098.md) — **DONE 2026-12-09**. Already shipped in `446d5bd75b` via [w2/099](../w2/done/099.md) and verified on dev-2.
 - [ ] **097** — **BLOCKED (date gate: 2026-12-16T15:14Z; run the full 30-day metrics and Prometheus replay check)** — [Verify 30 days of production metrics and Prometheus replay](blocked/097.md) (~45m) ← w7/m427 production acceptance, 2026-12-08.
 - [x] **096** — **DONE 2026-12-08** — [Fix `SliderInput` and `RangeSliderInput` mid-keystroke clamping so numeric scaling fields can be cleared and typed naturally](done/096.md) (~40m) ← `/pm-brainstorm one aspect of render parity for w7` (2026-12-07, item 5; verified against `origin/main@2133f907b6`)
