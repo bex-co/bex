@@ -262,16 +262,24 @@ func errUnknownDatastoreKind(kind string) error {
 
 func isDatastoreMetric(metric string) bool {
 	switch metric {
-	case MetricDiskCapacity, MetricDisk, MetricDBConnections, MetricReplicationLag, MetricReplicationApplyLag,
+	case MetricDiskCapacity, MetricDisk,
 		MetricKVMemory, MetricKVConnections,
-		MetricNetworkActivity, MetricTransactionVolume, MetricDiskActivity, MetricDiskOperations,
-		MetricLockDelayedQueries, MetricLockDelayedSeconds,
+		MetricDiskActivity, MetricDiskOperations,
 		MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit,
 		MetricMemoryRSS, MetricMemoryCache,
 		MetricBandwidth:
 		return true
 	default:
-		return false
+		return isPostgresOnlyMetric(metric)
+	}
+}
+
+func isPostgresOnlyMetric(metric string) bool {
+	switch metric {
+	case MetricDBConnections, MetricReplicationLag, MetricReplicationApplyLag, MetricNetworkActivity, MetricTransactionVolume, MetricLockDelayedQueries, MetricLockDelayedSeconds:
+		return true
+	default:
+		return isPostgresGaugeMetric(metric)
 	}
 }
 
@@ -585,10 +593,10 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		}
 		// Render's Key Value Metrics page has Disk Activity and none of the
 		// database-activity graphs.
-		switch q.Metric {
-		case MetricDBConnections, MetricReplicationLag, MetricReplicationApplyLag, MetricNetworkActivity, MetricTransactionVolume, MetricLockDelayedQueries, MetricLockDelayedSeconds:
+		if isPostgresOnlyMetric(q.Metric) {
 			return nil, fmt.Errorf("%w: metric %q is Postgres-only, not valid for a key-value resource", core.ErrBadRequest, q.Metric)
-		case MetricDiskOperations:
+		}
+		if q.Metric == MetricDiskOperations {
 			return nil, fmt.Errorf("%w: metric %q is not valid for a key-value resource; its disk graph is disk_activity", core.ErrBadRequest, q.Metric)
 		}
 	case DatastoreService:
@@ -699,6 +707,14 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		series, err = s.DBConnections(ctx, DBConnectionsRequest{
 			Namespace: namespace, Cluster: resource, Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
+	case MetricDatabaseSize, MetricDatabaseTransactionExhaustion, MetricDatabaseTransactionExhaustionLimit:
+		if s.PostgresGauges == nil {
+			return nil, core.ErrMetricsUnavailable
+		}
+		series, err = s.PostgresGauges(ctx, PostgresGaugeRequest{
+			Namespace: namespace, Cluster: resource, ReadReplica: pg.replica != "", Metric: q.Metric,
+			Start: q.Start, End: q.End, Resolution: q.Resolution,
+		})
 	case MetricReplicationLag, MetricReplicationApplyLag:
 		// Read replicas only, as Render's chart (w6/m871): a Postgres without
 		// one answers empty (nil) rather than querying Prometheus, and the HA
@@ -803,7 +819,9 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		// timelines' key); projection to public instance ids happens after.
 		series = normalizeUsageToPercentage(series, limitLookup)
 	}
-	setLabelOnEach(series, LabelResource, resourceID)
+	if !isPostgresExhaustionMetric(q.Metric) {
+		setLabelOnEach(series, LabelResource, resourceID)
+	}
 	projectInstanceLabels(resourceID, series)
 	return series, nil
 }

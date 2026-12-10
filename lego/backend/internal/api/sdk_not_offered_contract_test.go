@@ -27,8 +27,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/getkin/kin-openapi/openapi3"
-
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
@@ -40,9 +38,8 @@ import (
 // not offered, which both SDKs raise as a ClientError carrying it. The shared-filesystem list and
 // create are served since w6/m888 (TestSDKSharedFilesystemListAndCreateAreServed).
 // w22/053 added the run operations `sync` and `session` of the generated
-// clients' connect-sandbox-run, which bex does not serve either: the gate lets
-// `session` through ahead of the pin (renderPathParameterEnumCompatibility),
-// and neither refusal reads or resumes a sandbox.
+// clients' connect-sandbox-run. The pinned enum admits both operations to
+// the service, which refuses them before reading or resuming the sandbox.
 //
 // The contract's 404 routes are exactly the ones sandbox.NotOfferedRoutes
 // mounts, so a route added to either side without the other fails here. A
@@ -108,52 +105,8 @@ func TestSDKNotOfferedCallsAreRefusedByName(t *testing.T) {
 	}
 }
 
-// w22/053: renderPathParameterEnumCompatibility only adds values the pin
-// lacks, and the loaded gate keeps every pinned value beside them. A value the
-// pin carries is dead weight, so the re-pin that carries it fails here until
-// its entry goes. A run operation outside the widened enum still gets the
-// gate's own refusal, not the Service's.
-func TestRenderPathParameterEnumsOnlyWiden(t *testing.T) {
-	pristine, err := openapi3.NewLoader().LoadFromData(renderOpenAPISource)
-	if err != nil {
-		t.Fatal(err)
-	}
-	contract, err := renderContractOnce()
-	if err != nil {
-		t.Fatal(err)
-	}
-	pathEnum := func(item *openapi3.PathItem, operation *openapi3.Operation, name string) []any {
-		for _, ref := range slices.Concat(item.Parameters, operation.Parameters) {
-			if ref != nil && ref.Value != nil && ref.Value.In == openapi3.ParameterInPath && ref.Value.Name == name &&
-				ref.Value.Schema != nil && ref.Value.Schema.Value != nil {
-				return ref.Value.Schema.Value.Enum
-			}
-		}
-		return nil
-	}
-	for operationID, enums := range renderPathParameterEnumCompatibility {
-		item, operation := findRenderOperation(t, pristine, operationID)
-		widenedItem, widenedOperation := findRenderOperation(t, contract.document, operationID)
-		for name, values := range enums {
-			pinned := pathEnum(item, operation, name)
-			if len(pinned) == 0 {
-				t.Errorf("%s: path parameter %q has no pinned enum; the entry is dead weight", operationID, name)
-				continue
-			}
-			want := slices.Clone(pinned)
-			for _, value := range values {
-				if slices.Contains(pinned, any(value)) {
-					t.Errorf("%s: the pinned %q enum carries %q now; remove it from renderPathParameterEnumCompatibility", operationID, name, value)
-					continue
-				}
-				want = append(want, value)
-			}
-			if got := pathEnum(widenedItem, widenedOperation, name); !slices.Equal(got, want) {
-				t.Errorf("%s: the gate's %q enum is %v, want %v", operationID, name, got, want)
-			}
-		}
-	}
-
+// The pinned path enum rejects an unknown operation at the REST gate.
+func TestRenderRunOperationRejectsValueOutsidePinnedEnum(t *testing.T) {
 	rec := do(t, notOfferedServer(t), http.MethodPost, "/v1/sandboxes/sbx-"+strings.Repeat("s", 20)+"/runs/attach/token?ownerId=tea-bex", testToken, "")
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "operation must be one of sync|stream|session") {
 		t.Errorf("an unknown run operation = %d %s, want the gate's 400 naming the enum", rec.Code, rec.Body)

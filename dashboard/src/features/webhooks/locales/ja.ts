@@ -709,6 +709,10 @@ const jaWebhooks: Record<string, TranslationEntry> = {
     message: "Postgres クラスターリーダーの変更",
     description: "Event label — postgres_cluster_leader_changed",
   },
+  "webhooks.event.workflow_version_ended": {
+    message: "ワークフローのバージョンが終了しました",
+    description: "Label for a stored Render workflow version event filter",
+  },
   "webhooks.event.postgres_connection_pool_changed": {
     message: "Postgres コネクションプール設定の変更",
     description:

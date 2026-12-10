@@ -54,7 +54,7 @@ func loadRenderVocabularyFixture(t *testing.T) renderVocabularyFixture {
 	if !ok {
 		t.Fatal("resolve vocabulary test source")
 	}
-	path := filepath.Join(filepath.Dir(source), "..", "..", "..", "..", "docs", "render-artifacts", "fixtures", "render-webhook-vocabulary-2026-11-02.json")
+	path := filepath.Join(filepath.Dir(source), "..", "..", "..", "..", "docs", "render-artifacts", "fixtures", "render-webhook-vocabulary-2026-12-10.json")
 	contents, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -93,10 +93,10 @@ func difference(left, right []string) []string {
 
 func TestRenderDashboardAndAPIVocabulariesStayDistinct(t *testing.T) {
 	fixture := loadRenderVocabularyFixture(t)
-	// The public enum was re-captured by the round-5 drift (w2/m251); the
+	// The public enum was re-captured by the round-11 drift (w7/m905); the
 	// dashboard picker needs an authenticated walk and keeps its 2026-08-17 set.
-	if fixture.CapturedAt != "2026-11-02" || fixture.RenderDashboardCapturedAt != "2026-08-17" ||
-		len(fixture.RenderOpenAPI) != 68 || len(fixture.RenderDashboard) != 64 {
+	if fixture.CapturedAt != "2026-12-10" || fixture.RenderDashboardCapturedAt != "2026-08-17" ||
+		len(fixture.RenderOpenAPI) != 69 || len(fixture.RenderDashboard) != 64 {
 		t.Fatalf("dated Render counts = %s API=%d dashboard(%s)=%d", fixture.CapturedAt, len(fixture.RenderOpenAPI),
 			fixture.RenderDashboardCapturedAt, len(fixture.RenderDashboard))
 	}

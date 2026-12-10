@@ -85,12 +85,15 @@ var datastoreMetricNames = map[string]string{
 	"CONNECTIONS":  MetricKVConnections, // key-value only
 	"BANDWIDTH":    MetricBandwidth,     // its public proxy's egress (w6/m868)
 	// Render's database-activity and disk graphs (w7/m430).
-	"NETWORK_ACTIVITY":     MetricNetworkActivity,
-	"TRANSACTION_VOLUME":   MetricTransactionVolume,
-	"LOCK_DELAYED_QUERIES": MetricLockDelayedQueries,
-	"LOCK_DELAYED_SECONDS": MetricLockDelayedSeconds, // w2/104
-	"DISK_ACTIVITY":        MetricDiskActivity,
-	"DISK_OPERATIONS":      MetricDiskOperations,
+	"NETWORK_ACTIVITY":                      MetricNetworkActivity,
+	"TRANSACTION_VOLUME":                    MetricTransactionVolume,
+	"LOCK_DELAYED_QUERIES":                  MetricLockDelayedQueries,
+	"LOCK_DELAYED_SECONDS":                  MetricLockDelayedSeconds, // w2/104
+	"DISK_ACTIVITY":                         MetricDiskActivity,
+	"DISK_OPERATIONS":                       MetricDiskOperations,
+	"DATABASE_SIZE":                         MetricDatabaseSize,
+	"DATABASE_TRANSACTION_EXHAUSTION":       MetricDatabaseTransactionExhaustion,
+	"DATABASE_TRANSACTION_EXHAUSTION_LIMIT": MetricDatabaseTransactionExhaustionLimit,
 }
 
 // datastoreMetricsQueryInputType is datastoreMetrics' query input — the

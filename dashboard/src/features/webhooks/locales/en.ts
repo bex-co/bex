@@ -711,6 +711,10 @@ const enWebhooks: Record<string, TranslationEntry> = {
     message: "Postgres Cluster Leader Changed",
     description: "Event label — postgres_cluster_leader_changed",
   },
+  "webhooks.event.workflow_version_ended": {
+    message: "Workflow version ended",
+    description: "Label for a stored Render workflow version event filter",
+  },
   "webhooks.event.postgres_connection_pool_changed": {
     message: "Postgres Connection Pool Config Changed",
     description:

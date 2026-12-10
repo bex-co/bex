@@ -8,7 +8,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 script="$repo_root/scripts/render-schema-drift.sh"
 pinned="$repo_root/lego/backend/internal/apps/schema/render.yaml.json"
-fixture="$repo_root/docs/render-artifacts/fixtures/render-webhook-vocabulary-2026-11-02.json"
+fixture="$repo_root/docs/render-artifacts/fixtures/render-webhook-vocabulary-2026-12-10.json"
 pinned_openapi="$repo_root/lego/backend/internal/api/openapi/render-public-api-1.json"
 omissions="$repo_root/lego/backend/internal/api/render_operation_coverage_test.go"
 cli_pin="$repo_root/lego/cli/UPSTREAM_RENDER_CLI.md"
@@ -317,7 +317,7 @@ check "Blueprint drift names a removed definition" 1 "definition $first_definiti
 # Webhook vocabulary drift: upstream adds an event type the fixture lacks.
 jq '.paths["/events/{eventId}"].get.responses["200"].content["application/json"].schema.properties.type.enum += ["brand_new_event"]' \
   "$sandbox/openapi.json" >"$sandbox/openapi-drift.json"
-check "webhook enum drift fails and names the fixture" 1 "render-webhook-vocabulary-2026-11-02.json" \
+check "webhook enum drift fails and names the fixture" 1 "$(basename "$fixture")" \
   run_with "$pinned" "$sandbox/openapi-drift.json"
 check "webhook enum drift shows the new value" 1 "+brand_new_event" \
   run_with "$pinned" "$sandbox/openapi-drift.json"
@@ -485,20 +485,20 @@ vocabulary_with() { # vocabulary_with <name> <file> <text of the line to add aft
   return 0
 }
 tab=$'\t'
-vocabulary_with types-session sandboxes/sandboxes_gen.go 'ExecutionOperation = "upload"' "${tab}Session ExecutionOperation = \"session\""
+vocabulary_with types-operation-probe sandboxes/sandboxes_gen.go 'ExecutionOperation = "upload"' "${tab}BexProbeOperation ExecutionOperation = \"bexDriftProbe\""
 vocabulary_with types-field sandboxes/sandboxes_gen.go 'json:"userId"' "${tab}BexProbe *BexProbe \`json:\"bexProbe,omitempty\"\`"
 # The type a new field holds is new as a whole: only the field is reported,
 # though BexProbe shares half its fields with the execution.
 printf 'type BexProbe struct {\n\tId string `json:"id"`\n\tInner string `json:"inner"`\n}\n' >>"$sandbox/types-field/sandboxes/sandboxes_gen.go"
 vocabulary_with types-parameter vocabulary_gen.go 'form:"ownerId' "${tab}BexProbe *string \`form:\"bexProbe,omitempty\" json:\"bexProbe,omitempty\"\`"
-types_session() { sdk_types="$sandbox/types-session" with_clients; }
+types_operation_probe() { sdk_types="$sandbox/types-operation-probe" with_clients; }
 types_field() { cli_types="$sandbox/types-field" with_clients; }
 types_parameter() { sdk_types="$sandbox/types-parameter" with_clients; }
 check "a vocabulary the pinned OpenAPI has passes" 0 "Render client vocabulary (what render-oss/cli $pinned_cli_version's or render-oss/sdk $sdk_tag's client knows on the operations bex serves, outside the pinned OpenAPI) matches" with_clients
-check "a new enum value fails, naming the client, its release, the type and the value" 1 "::error title=Render client vocabulary::render-oss/sdk $sdk_tag's client knows \`enum ExecutionOperation session\` on GET /sandboxes/{sandboxId}/execs/{execId}" types_session
+check "a new enum value fails, naming the client, its release, the type and the value" 1 "::error title=Render client vocabulary::render-oss/sdk $sdk_tag's client knows \`enum ExecutionOperation bexDriftProbe\` on GET /sandboxes/{sandboxId}/execs/{execId}" types_operation_probe
 check "a new field fails" 1 "::error title=Render client vocabulary::render-oss/cli $pinned_cli_version's client knows \`field Execution bexProbe\`" types_field
 check "a new parameter fails" 1 "::error title=Render client vocabulary::render-oss/sdk $sdk_tag's client knows \`parameter RetrieveSandboxExecutionParams bexProbe\`" types_parameter
-check "a new value names the ledger to amend" 1 "give each value above a row in" types_session
+check "a new value names the ledger to amend" 1 "give each value above a row in" types_operation_probe
 inside_new_struct() {
   local output
   output="$(types_field 2>&1)" || true
@@ -518,7 +518,7 @@ check "a struct sharing under half its fields with every spec object is not pair
 # Acknowledged values pass and are listed with their dispositions and clients.
 {
   cat "$sandbox/vocabulary-ledger.md"
-  echo '| `enum ExecutionOperation session` | omitted | w22/053 |'
+  echo '| `enum ExecutionOperation bexDriftProbe` | omitted | a bex drift probe |'
   echo '| `field Execution bexProbe` | omitted | a bex drift probe |'
   echo '| `parameter RetrieveSandboxExecutionParams bexProbe` | non-goal | a bex drift probe |'
 } >"$sandbox/vocabulary-acknowledged.md"
@@ -526,39 +526,39 @@ mkdir -p "$sandbox/types-all"
 cp -R "$sandbox/types-field/." "$sandbox/types-all/"
 # A second const block in another file adds to the same enum, as in a client
 # split across files.
-printf 'package client\n\nconst (\n\tSession ExecutionOperation = "session"\n)\n' >"$sandbox/types-all/sandboxes/session_gen.go"
+printf 'package client\n\nconst (\n\tBexProbeOperation ExecutionOperation = "bexDriftProbe"\n)\n' >"$sandbox/types-all/sandboxes/operation_probe_gen.go"
 cp "$sandbox/types-parameter/vocabulary_gen.go" "$sandbox/types-all/vocabulary_gen.go"
 acknowledged() { vocabulary_ledger="$sandbox/vocabulary-acknowledged.md" sdk_types="$sandbox/types-all" with_clients; }
-check "an acknowledged enum value passes and is listed" 0 "  omitted   enum ExecutionOperation session on GET /sandboxes/{sandboxId}/execs/{execId}  (render-oss/sdk $sdk_tag)" acknowledged
+check "an acknowledged enum value passes and is listed" 0 "  omitted   enum ExecutionOperation bexDriftProbe on GET /sandboxes/{sandboxId}/execs/{execId}  (render-oss/sdk $sdk_tag)" acknowledged
 check "an acknowledged field passes and is listed" 0 "  omitted   field Execution bexProbe on GET /sandboxes/{sandboxId}/execs/{execId}  (render-oss/sdk $sdk_tag)" acknowledged
 check "an acknowledged parameter passes and is listed" 0 "  non-goal  parameter RetrieveSandboxExecutionParams bexProbe on GET /sandboxes/{sandboxId}/execs/{execId}  (render-oss/sdk $sdk_tag)" acknowledged
 both_know() { vocabulary_ledger="$sandbox/vocabulary-acknowledged.md" cli_types="$sandbox/types-all" sdk_types="$sandbox/types-all" with_clients; }
-check "a value both clients know names both" 0 "  omitted   enum ExecutionOperation session on GET /sandboxes/{sandboxId}/execs/{execId}  (render-oss/cli $pinned_cli_version, render-oss/sdk $sdk_tag)" both_know
+check "a value both clients know names both" 0 "  omitted   enum ExecutionOperation bexDriftProbe on GET /sandboxes/{sandboxId}/execs/{execId}  (render-oss/cli $pinned_cli_version, render-oss/sdk $sdk_tag)" both_know
 
 # The comparison is with the pinned OpenAPI, on the operations bex serves.
-jq '(.paths["/sandboxes/{sandboxId}/execs/{execId}"].get.responses["200"].content["application/json"].schema.properties.operation.enum) += ["session"]' \
-  "$sandbox/openapi.json" >"$sandbox/openapi-session.json"
-cmp -s "$sandbox/openapi.json" "$sandbox/openapi-session.json" && { echo "FAIL: the session mutation changed nothing" >&2; exit 1; }
-session_pinned() { pinned_spec="$sandbox/openapi-session.json" sdk_types="$sandbox/types-session" run_with "$pinned" "$sandbox/openapi-session.json"; }
-check "a value the pinned OpenAPI has needs no row" 0 "Render client vocabulary (what" session_pinned
+jq '(.paths["/sandboxes/{sandboxId}/execs/{execId}"].get.responses["200"].content["application/json"].schema.properties.operation.enum) += ["bexDriftProbe"]' \
+  "$sandbox/openapi.json" >"$sandbox/openapi-operation-probe.json"
+cmp -s "$sandbox/openapi.json" "$sandbox/openapi-operation-probe.json" && { echo "FAIL: the enum probe mutation changed nothing" >&2; exit 1; }
+operation_probe_pinned() { pinned_spec="$sandbox/openapi-operation-probe.json" sdk_types="$sandbox/types-operation-probe" run_with "$pinned" "$sandbox/openapi-operation-probe.json"; }
+check "a value the pinned OpenAPI has needs no row" 0 "Render client vocabulary (what" operation_probe_pinned
 grep -q '^var renderOperationOmissions = map\[string\]string{$' "$omissions" || { echo "FAIL: renderOperationOmissions moved; update this test" >&2; exit 1; }
 awk '{ print } /^var renderOperationOmissions = map\[string\]string\{$/ { print "\t\"retrieve-sandbox-execution\": \"bex drift probe\"," }' "$omissions" >"$sandbox/omissions-execution.go"
-session_omitted() { omissions_go="$sandbox/omissions-execution.go" sdk_types="$sandbox/types-session" with_clients; }
-check "a value only an operation bex omits reaches is not bex's" 0 "Render client vocabulary (what" session_omitted
+operation_probe_omitted() { omissions_go="$sandbox/omissions-execution.go" sdk_types="$sandbox/types-operation-probe" with_clients; }
+check "a value only an operation bex omits reaches is not bex's" 0 "Render client vocabulary (what" operation_probe_omitted
 
 # Rows: one the pinned OpenAPI now has, one no client knows, one malformed.
 { cat "$sandbox/vocabulary-ledger.md"; echo '| `enum ExecutionOperation upload` | served | a bex drift probe |'; } >"$sandbox/vocabulary-published.md"
 { cat "$sandbox/vocabulary-ledger.md"; echo '| `enum ExecutionOperation bexgone` | omitted | a bex drift probe |'; } >"$sandbox/vocabulary-gone.md"
-{ cat "$sandbox/vocabulary-ledger.md"; echo '| `enum ExecutionOperation session` | ignored | a bex drift probe |'; } >"$sandbox/vocabulary-malformed.md"
-{ cat "$sandbox/vocabulary-ledger.md"; echo '| `enum ExecutionOperation session` | omitted |  |'; } >"$sandbox/vocabulary-no-pointer.md"
+{ cat "$sandbox/vocabulary-ledger.md"; echo '| `enum ExecutionOperation bexDriftProbe` | ignored | a bex drift probe |'; } >"$sandbox/vocabulary-malformed.md"
+{ cat "$sandbox/vocabulary-ledger.md"; echo '| `enum ExecutionOperation bexDriftProbe` | omitted |  |'; } >"$sandbox/vocabulary-no-pointer.md"
 vocabulary_row_published() { vocabulary_ledger="$sandbox/vocabulary-published.md" with_clients; }
 vocabulary_row_gone() { vocabulary_ledger="$sandbox/vocabulary-gone.md" with_clients; }
-vocabulary_row_malformed() { vocabulary_ledger="$sandbox/vocabulary-malformed.md" sdk_types="$sandbox/types-session" with_clients; }
-vocabulary_row_no_pointer() { vocabulary_ledger="$sandbox/vocabulary-no-pointer.md" sdk_types="$sandbox/types-session" with_clients; }
+vocabulary_row_malformed() { vocabulary_ledger="$sandbox/vocabulary-malformed.md" sdk_types="$sandbox/types-operation-probe" with_clients; }
+vocabulary_row_no_pointer() { vocabulary_ledger="$sandbox/vocabulary-no-pointer.md" sdk_types="$sandbox/types-operation-probe" with_clients; }
 check "a vocabulary row the pinned OpenAPI now has fails" 1 "::error title=Render client vocabulary published::\`enum ExecutionOperation upload\` is in the pinned OpenAPI now" vocabulary_row_published
 check "a vocabulary row no client knows fails" 1 "::error title=Render client vocabulary gone::\`enum ExecutionOperation bexgone\` is no longer known" vocabulary_row_gone
-check "a vocabulary row with an unknown disposition fails" 1 "::error title=Render client vocabulary row malformed::\`enum ExecutionOperation session\`" vocabulary_row_malformed
-check "a vocabulary row without a pointer fails" 1 "::error title=Render client vocabulary row malformed::\`enum ExecutionOperation session\`" vocabulary_row_no_pointer
+check "a vocabulary row with an unknown disposition fails" 1 "::error title=Render client vocabulary row malformed::\`enum ExecutionOperation bexDriftProbe\`" vocabulary_row_malformed
+check "a vocabulary row without a pointer fails" 1 "::error title=Render client vocabulary row malformed::\`enum ExecutionOperation bexDriftProbe\`" vocabulary_row_no_pointer
 
 # Types the reader cannot parse fail rather than passing on nothing.
 mkdir -p "$sandbox/types-broken"

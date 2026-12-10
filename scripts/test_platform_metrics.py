@@ -234,6 +234,22 @@ def verify_datastore_activity_scrapes(prometheus):
             "The auth namespace's platform clusters keep no transaction series"
         platform_backends = dict(platform, __name__="cnpg_backends_total", datname="kratos")
         assert relabel(cnpg, platform_backends) == platform_backends
+    replica = dict(identity, cnpg_io_cluster=identity["cnpg_io_cluster"] + "-r-0123456789")
+    replica["pod"] = replica["cnpg_io_cluster"] + "-1"
+    for instance in (identity, replica):
+        for name in ("cnpg_pg_database_size_bytes", "cnpg_pg_database_xid_age"):
+            row = dict(instance, __name__=name, datname="app")
+            assert relabel(cnpg, row) == row, f"{name} must reach both Postgres clusters"
+            assert relabel(cnpg, dict(row, namespace="auth")) is None
+            assert relabel(cnpg, dict(row, pod="kratos-db-1")) is None
+        for database in ("postgres", "template0", "template1"):
+            assert relabel(cnpg, dict(instance, __name__="cnpg_pg_database_size_bytes", datname=database)) is None
+            system_age = dict(instance, __name__="cnpg_pg_database_xid_age", datname=database)
+            assert relabel(cnpg, system_age) == system_age
+        freeze = dict(instance, __name__="cnpg_pg_settings_setting", name="autovacuum_freeze_max_age")
+        assert relabel(cnpg, freeze) == freeze
+        assert relabel(cnpg, dict(freeze, name="max_connections")) is None
+        assert relabel(cnpg, dict(freeze, namespace="auth")) is None
     for name in ("cnpg_pg_stat_database_tup_inserted", "cnpg_pg_stat_database_blks_read"):
         assert relabel(cnpg, dict(identity, __name__=name, datname="dpg_x")) is None, f"{name} is not kept"
     backends = dict(identity, __name__="cnpg_backends_total", datname="dpg_x")

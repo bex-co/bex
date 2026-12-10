@@ -997,6 +997,14 @@ func TestRenderConformanceMetricsRemaining(t *testing.T) {
 					Points: []metrics.MetricPoint{{Timestamp: metricsNow.Format(time.RFC3339), Value: 10 * 1024 * 1024 * 1024}},
 				}}, nil
 			},
+			PostgresGauges: func(_ context.Context, req metrics.PostgresGaugeRequest) ([]metrics.MetricSeries, error) {
+				series := metrics.MetricSeries{Unit: "unitless", Points: []metrics.MetricPoint{{Timestamp: end, Value: 10}}}
+				if req.Metric == metrics.MetricDatabaseSize {
+					series.Unit = "bytes"
+					series.Labels = map[string]string{metrics.LabelDatabaseName: "app"}
+				}
+				return []metrics.MetricSeries{series}, nil
+			},
 			MetricsFilterValues: func(_ context.Context, req metrics.MetricsFilterValuesRequest) ([]string, error) {
 				switch req.Label {
 				case "host":
@@ -1026,6 +1034,9 @@ func TestRenderConformanceMetricsRemaining(t *testing.T) {
 
 	conformDo(t, h, http.MethodGet, "/v1/metrics/bandwidth-sources?resource="+webID+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
 	conformDo(t, h, http.MethodGet, "/v1/metrics/disk-capacity?resource="+db.Name+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
+	for _, path := range []string{"postgres-database-size", "postgres-transaction-id-exhaustion", "postgres-transaction-id-exhaustion-limit"} {
+		conformDo(t, h, http.MethodGet, "/v1/metrics/"+path+"?resource="+db.Name+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
+	}
 	conformDo(t, h, http.MethodGet, "/v1/metrics/filters/application?resource="+webID+"&startTime="+start+"&endTime="+end, "", http.StatusOK)
 	conformDo(t, h, http.MethodGet, "/v1/metrics/filters/http?resource="+webID+"&startTime="+start+"&endTime="+end+"&host=metrics-web.onbex.co&statusCode=200", "", http.StatusOK)
 	conformDo(t, h, http.MethodGet, "/v1/metrics/filters/path?resource="+webID+"&startTime="+start+"&endTime="+end+"&host=metrics-web.onbex.co&statusCode=200&path=/api/*", "", http.StatusOK)

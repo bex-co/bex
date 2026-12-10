@@ -396,3 +396,17 @@ Read without sign-in from Render's public dashboard bundle on 2026-12-09: `Servi
 - **Not built.** "No data captured in the last …": bex's empty chart still reads "No data in range". Render's bundle disables Host and Path below the Pro workspace plan while its service-metrics docs say "Teams can filter"; bex offers them on every plan, and gating Hobby is left for the user to decide (w6/m870's README).
 
 Tests: `components/__tests__/network-metrics-card.test.tsx` pins the three filters, their lists, the Path picker and Reset; `components/__tests__/metrics-url-sync.test.tsx` the comma lists in and out of the URL; `hooks/__tests__/use-metrics-path-suggestions.test.tsx` the suggestion reads; `components/__tests__/application-metrics-card.test.tsx` Disk Usage; and `routes/__tests__/services.$serviceId.metrics.test.tsx` the empty states.
+
+## Postgres database size and transaction ID exhaustion (w7/m905, 2026-12-10)
+
+Render's December 10 OpenAPI capture, SHA-256 `909eb0a01beb3e70aacc937759a388a9bdf3634507adc373923cc8892f1c5be9`, documents these operations.
+
+| REST path under `/v1/metrics/` | GraphQL `datastoreMetrics` name | Series |
+| --- | --- | --- |
+| `postgres-database-size` | `DATABASE_SIZE` | Bytes for each logical database, labeled `resource` and `databaseName`. The size of `postgres`, `template0` and `template1` is excluded. |
+| `postgres-transaction-id-exhaustion` | `DATABASE_TRANSACTION_EXHAUSTION` | One unlabeled `unitless` series with the oldest unfrozen transaction ID age expressed as a whole-number percent of two billion IDs. |
+| `postgres-transaction-id-exhaustion-limit` | `DATABASE_TRANSACTION_EXHAUSTION_LIMIT` | One unlabeled `unitless` series with the forced autovacuum threshold on the same scale. The default setting of 200,000,000 gives 10. |
+
+REST accepts `startTime`, `endTime`, `resolutionSeconds` (30 minimum, 60 by default), and `resource`. The size endpoint combines repeated IDs. Render directs callers to query one ID per exhaustion request. bex returns a named 400 for multiple IDs. Render's response to that specific request is unverified. [Size](https://api-docs.render.com/reference/get-postgres-database-size), [exhaustion](https://api-docs.render.com/reference/get-postgres-transaction-id-exhaustion), [limit](https://api-docs.render.com/reference/get-postgres-transaction-id-exhaustion-limit).
+
+The three lowercase equivalents are available through bex's `get_datastore_metrics` tool. A size series uses `DATABASE_NAME` for its GraphQL label. Primary and read replica IDs query their own CNPG measurements. Every surface uses the caller's normal plan retention. The Dashboard Metrics cards and index size are tracked by w7/m908. [Scrape and calculation](../ADR010-observability.md#postgres-size-and-transaction-id-gauges-w7m905-2026-12-10).

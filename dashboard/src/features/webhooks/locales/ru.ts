@@ -719,6 +719,10 @@ const ruWebhooks: Record<string, TranslationEntry> = {
     message: "Лидер кластера Postgres изменён",
     description: "Event label — postgres_cluster_leader_changed",
   },
+  "webhooks.event.workflow_version_ended": {
+    message: "Выполнение версии рабочего процесса завершено",
+    description: "Label for a stored Render workflow version event filter",
+  },
   "webhooks.event.postgres_connection_pool_changed": {
     message: "Конфигурация пула подключений Postgres изменена",
     description:

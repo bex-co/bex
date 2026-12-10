@@ -889,6 +889,7 @@ func wireObservability(deps *api.Deps, cfg *Config) {
 		// A Free web service's traffic to the public internet (w5/m777).
 		deps.DirectEgress = highegress.PrometheusMeter{Base: promURL}
 		deps.DBConnections = metrics.NewPrometheusDBConnectionsSource(promURL, nil)
+		deps.PostgresGauges = metrics.NewPrometheusPostgresGaugeSource(promURL, nil)
 		deps.ReplicationLag = metrics.NewPrometheusReplicationLagSource(promURL, nil)
 		deps.KeyValueStats = metrics.NewPrometheusKeyValueStatsSource(promURL, nil)
 		deps.DatastoreResource = metrics.NewPrometheusDatastoreResourceSource(promURL, nil)

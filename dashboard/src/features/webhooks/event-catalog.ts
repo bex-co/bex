@@ -98,6 +98,7 @@ const SINGLES = new Set<string>([
   "branch_deleted",
   "job_run_ended",
   "service_moved",
+  "workflow_version_ended",
 ]);
 
 /**

@@ -349,6 +349,7 @@ var EventTypes = func() []string {
 // Render configurations apply cleanly, without entering the advertised
 // EventTypes vocabulary.
 var renderUnemittedEventTypes = []string{
+	"workflow_version_ended",
 	TypeMaintenanceEnded,
 	TypeMaintenanceStarted,
 	TypePostgresConnectionPoolChanged,

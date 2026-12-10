@@ -99,6 +99,9 @@ var emptyListCases = []emptyListCase{
 	{route: "GET /v1/metrics/bandwidth", path: "/v1/metrics/bandwidth?resource=web", withApp: true},
 	{route: "GET /v1/metrics/active-connections", path: "/v1/metrics/active-connections?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/db-connections", path: "/v1/metrics/db-connections?resource=pg1", withApp: true},
+	{route: "GET /v1/metrics/postgres-database-size", path: "/v1/metrics/postgres-database-size?resource=pg1", withApp: true},
+	{route: "GET /v1/metrics/postgres-transaction-id-exhaustion", path: "/v1/metrics/postgres-transaction-id-exhaustion?resource=pg1", withApp: true},
+	{route: "GET /v1/metrics/postgres-transaction-id-exhaustion-limit", path: "/v1/metrics/postgres-transaction-id-exhaustion-limit?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/replication-apply-lag", path: "/v1/metrics/replication-apply-lag?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/replication-lag", path: "/v1/metrics/replication-lag?resource=pg1", withApp: true},
 	{route: "GET /v1/metrics/disk-usage", path: "/v1/metrics/disk-usage?resource=pg1", withApp: true},
@@ -318,6 +321,9 @@ func emptyListFixture(t *testing.T, withApp bool) (http.Handler, *Server) {
 			return nil, nil
 		},
 		DBConnections: func(context.Context, metrics.DBConnectionsRequest) ([]metrics.MetricSeries, error) {
+			return nil, nil
+		},
+		PostgresGauges: func(context.Context, metrics.PostgresGaugeRequest) ([]metrics.MetricSeries, error) {
 			return nil, nil
 		},
 		ReplicationLag: func(context.Context, metrics.ReplicationLagRequest) ([]metrics.MetricSeries, error) {

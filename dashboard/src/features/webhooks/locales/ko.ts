@@ -706,6 +706,10 @@ const koWebhooks: Record<string, TranslationEntry> = {
     message: "Postgres 클러스터 리더 변경됨",
     description: "Event label — postgres_cluster_leader_changed",
   },
+  "webhooks.event.workflow_version_ended": {
+    message: "워크플로 버전 종료",
+    description: "Label for a stored Render workflow version event filter",
+  },
   "webhooks.event.postgres_connection_pool_changed": {
     message: "Postgres 커넥션 풀 설정 변경됨",
     description:

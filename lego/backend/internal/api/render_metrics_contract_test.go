@@ -38,13 +38,6 @@ import (
 // path or parameter fails here until it has a verdict. At filing time REST
 // silently ignored aggregateBy and eight Render /metrics paths were bare 404s.
 
-// renderMetricsNonGoals are Render /metrics paths bex deliberately does not
-// serve (.pm/DO_NOT_DO.md: workflows).
-var renderMetricsNonGoals = map[string]string{
-	"/metrics/task-runs-queued":    "workflows are a non-goal (DO_NOT_DO.md)",
-	"/metrics/task-runs-completed": "workflows are a non-goal (DO_NOT_DO.md)",
-}
-
 const (
 	metricsParamServed = "served"
 )
@@ -52,9 +45,17 @@ const (
 // renderMetricsParamVerdicts records, per Render /metrics path, what each
 // documented query parameter does: served (it changes the read), refused (a
 // coded 400/501), or ignored with the reason.
+var postgresGaugeParamVerdicts = map[string]string{
+	"startTime": metricsParamServed, "endTime": metricsParamServed,
+	"resolutionSeconds": metricsParamServed, "resource": metricsParamServed,
+}
+
 var renderMetricsParamVerdicts = map[string]map[string]string{
-	"/metrics/active-connections": {"startTime": metricsParamServed, "endTime": metricsParamServed, "resolutionSeconds": metricsParamServed, "resource": metricsParamServed, "project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed},
-	"/metrics/bandwidth":          {"startTime": metricsParamServed, "endTime": metricsParamServed, "resource": metricsParamServed, "service": metricsParamServed, "project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed},
+	"/metrics/postgres-database-size":                   postgresGaugeParamVerdicts,
+	"/metrics/postgres-transaction-id-exhaustion":       postgresGaugeParamVerdicts,
+	"/metrics/postgres-transaction-id-exhaustion-limit": postgresGaugeParamVerdicts,
+	"/metrics/active-connections":                       {"startTime": metricsParamServed, "endTime": metricsParamServed, "resolutionSeconds": metricsParamServed, "resource": metricsParamServed, "project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed},
+	"/metrics/bandwidth":                                {"startTime": metricsParamServed, "endTime": metricsParamServed, "resource": metricsParamServed, "service": metricsParamServed, "project": metricsParamServed, "environment": metricsParamServed, "region": metricsParamServed},
 	"/metrics/bandwidth-sources": {
 		"startTime": "served: hourly points; an earlier start than 2025-03-09 is a 400", "endTime": metricsParamServed,
 		"resource": metricsParamServed, "service": metricsParamServed,
@@ -126,6 +127,9 @@ var renderMetricsParamSamples = map[string]string{
 var renderMetricsDatastorePaths = map[string]bool{
 	"/metrics/active-connections": true, "/metrics/disk-capacity": true,
 	"/metrics/disk-usage": true, "/metrics/replication-lag": true,
+	"/metrics/postgres-database-size":                   true,
+	"/metrics/postgres-transaction-id-exhaustion":       true,
+	"/metrics/postgres-transaction-id-exhaustion-limit": true,
 }
 
 func TestEveryRenderMetricsPathAndParameterHasAVerdict(t *testing.T) {
@@ -149,11 +153,11 @@ func TestEveryRenderMetricsPathAndParameterHasAVerdict(t *testing.T) {
 	}
 
 	for _, path := range paths {
-		if reason, ok := renderMetricsNonGoals[path]; ok {
-			t.Logf("%s: recorded non-goal (%s)", path, reason)
+		item := contract.document.Paths.Find(path)
+		if reason, omitted := renderOperationOmissions[item.Get.OperationID]; omitted {
+			t.Logf("%s: recorded omission (%s)", path, reason)
 			continue
 		}
-		item := contract.document.Paths.Find(path)
 		verdicts, ok := renderMetricsParamVerdicts[path]
 		if !ok {
 			t.Errorf("%s: no verdict table — serve it, refuse it with a code, or record it as a non-goal", path)
@@ -243,7 +247,10 @@ func TestRenderMetricsResolutionSecondsIsANumber(t *testing.T) {
 	checked := 0
 	for path := range contract.document.Paths.Map() {
 		item := contract.document.Paths.Find(path)
-		if _, nonGoal := renderMetricsNonGoals[path]; nonGoal || !strings.HasPrefix(path, "/metrics/") || item.Get == nil {
+		if !strings.HasPrefix(path, "/metrics/") || item.Get == nil {
+			continue
+		}
+		if _, omitted := renderOperationOmissions[item.Get.OperationID]; omitted {
 			continue
 		}
 		if item.Get.Parameters.GetByInAndName("query", "resolutionSeconds") == nil && item.Parameters.GetByInAndName("query", "resolutionSeconds") == nil {

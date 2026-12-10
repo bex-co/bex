@@ -311,6 +311,10 @@ var callerScopedRoutes = map[string]bool{
 	"GET /v1/metrics/lock-delayed-seconds": true,
 	"GET /v1/metrics/disk-activity":        true,
 	"GET /v1/metrics/disk-operations":      true,
+	// The database gauges authorize the Postgres named in the query.
+	"GET /v1/metrics/postgres-database-size":                   true,
+	"GET /v1/metrics/postgres-transaction-id-exhaustion":       true,
+	"GET /v1/metrics/postgres-transaction-id-exhaustion-limit": true,
 }
 
 // restMatrixFixture builds the mux from the guarded canonical service inventory
@@ -373,6 +377,13 @@ func TestCrossWorkspaceRESTMatrix(t *testing.T) {
 			if !callerScopedRoutes[p] {
 				t.Errorf("route %q addresses no resource by path and is not a documented caller-scoped/public route — "+
 					"classify it (add to callerScopedRoutes with a justification, or give it a resource path segment)", p)
+			}
+			if strings.HasPrefix(path, "/v1/metrics/postgres-") {
+				code := driveNonMember(mux, method, path+"?resource="+crossWorkspaceTarget, "")
+				if code != http.StatusForbidden && code != http.StatusNotFound {
+					t.Errorf("%s returned %d to a non-member reading another workspace's Postgres", p, code)
+				}
+				asserted++
 			}
 			continue
 		}

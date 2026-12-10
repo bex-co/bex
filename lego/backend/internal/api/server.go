@@ -447,6 +447,7 @@ type Deps struct {
 	// App-scoped Prometheus-backed metrics above.
 	DiskUsage      metrics.DiskUsageSource
 	DBConnections  metrics.DBConnectionsSource
+	PostgresGauges metrics.PostgresGaugeSource
 	ReplicationLag metrics.ReplicationLagSource
 	KeyValueStats  metrics.KeyValueStatsSource
 	// DatastoreResource backs a datastore's own cpu/memory and their limits
@@ -1557,6 +1558,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 			HTTPFilterValuesSource:      d.HTTPFilterValues,
 			DiskUsage:                   d.DiskUsage,
 			DBConnections:               d.DBConnections,
+			PostgresGauges:              d.PostgresGauges,
 			ReplicationLag:              d.ReplicationLag,
 			KeyValueStats:               d.KeyValueStats,
 			DatastoreResource:           d.DatastoreResource,

@@ -44,12 +44,13 @@ import (
 )
 
 const (
-	renderOpenAPISHA256 = "8965bb509e00aa540b5ab577fded9fb0dcbd67ab05024a623d7dc842d3b05d0c"
+	renderOpenAPISHA256 = "909eb0a01beb3e70aacc937759a388a9bdf3634507adc373923cc8892f1c5be9"
 	renderAPIPrefix     = "/v1"
 )
 
 // renderOpenAPISource is Render's complete, unversioned public contract,
-// fetched on 2026-12-03 (round-10 drift, w3/m746: 265 -> 267 operations,
+// fetched on 2026-12-10 (round-11 drift, w7/m905: 267 -> 275 operations,
+// seven Postgres metrics and bulk build-source linking; round-10 drift, w3/m746: 265 -> 267 operations,
 // the Workflows deliverFlowRunSignal and stop-sandbox-execution, both
 // omissions, and create-sandbox's idleTimeoutSeconds description; round 9 on
 // 2026-11-23, w4/m596: 264 -> 265 operations,
@@ -180,19 +181,6 @@ var renderPathParameterPatternCompatibility = map[string]map[string]string{
 	// own- ids it handed out before (w6/m7) must keep resolving.
 	"update-workspace-member": {"userId": renderUserIDPattern},
 	"remove-workspace-member": {"userId": renderUserIDPattern},
-}
-
-// renderPathParameterEnumCompatibility adds to a path parameter's enum the
-// values Render's live API takes ahead of the pin, keyed operationId →
-// parameter name → values. Render's OpenAPI of 2026-12-09 adds `session` to
-// connect-sandbox-run's operation; the gate lets it through to the Service,
-// which refuses it by name once the caller is authorized, as it refuses
-// `sync` (w22/053), where the gate alone answered "operation must be one of
-// sync|stream". Each value must be one the pin lacks
-// (TestRenderPathParameterEnumsOnlyWiden), so the re-pin that carries
-// `session` (w2/m910) removes the entry.
-var renderPathParameterEnumCompatibility = map[string]map[string][]string{
-	"connect-sandbox-run": {"operation": {"session"}},
 }
 
 // renderQueryMaximumCompatibility raises a query parameter's declared maximum
@@ -571,7 +559,6 @@ func applyRenderCompatibility(doc *openapi3.T) {
 			patterns := renderPathParameterPatternCompatibility[operationID]
 			commaLists := renderCommaListQueryCompatibility[operationID]
 			maxima := renderQueryMaximumCompatibility[operationID]
-			enums := renderPathParameterEnumCompatibility[operationID]
 			for _, parameters := range []openapi3.Parameters{item.Parameters, operation.Parameters} {
 				for i, ref := range parameters {
 					if ref == nil || ref.Value == nil {
@@ -586,12 +573,6 @@ func applyRenderCompatibility(doc *openapi3.T) {
 					}
 					if maximum, ok := maxima[ref.Value.Name]; ok && ref.Value.In == openapi3.ParameterInQuery {
 						ref = &openapi3.ParameterRef{Value: withMaximum(ref.Value, maximum)}
-						parameters[i] = ref
-					}
-					if values, ok := enums[ref.Value.Name]; ok && ref.Value.In == openapi3.ParameterInPath && ref.Value.Schema != nil && ref.Value.Schema.Value != nil {
-						widened := *ref.Value
-						widened.Schema = withExtendedEnum(ref.Value.Schema, values)
-						ref = &openapi3.ParameterRef{Value: &widened}
 						parameters[i] = ref
 					}
 					if slices.Contains(optional, ref.Value.Name) {

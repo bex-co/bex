@@ -718,6 +718,10 @@ const ptWebhooks: Record<string, TranslationEntry> = {
     message: "Líder do cluster Postgres alterado",
     description: "Event label — postgres_cluster_leader_changed",
   },
+  "webhooks.event.workflow_version_ended": {
+    message: "Versão do fluxo de trabalho encerrada",
+    description: "Label for a stored Render workflow version event filter",
+  },
   "webhooks.event.postgres_connection_pool_changed": {
     message: "Configuração do pool de conexões do Postgres alterada",
     description:

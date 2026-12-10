@@ -1004,7 +1004,7 @@ spec:
                   # its own databases: postgres and the templates hold the
                   # instance manager's and this exporter's queries.
                   - source_labels: [__name__]
-                    regex: cnpg_backends_total|cnpg_pg_replication_.*|cnpg_pg_stat_replication_(replay|flush)_lag_seconds|cnpg_collector_pg_wal_archive_status|cnpg_pg_stat_archiver_seconds_since_last_archival|cnpg_pg_stat_database_xact_(commit|rollback)
+                    regex: cnpg_backends_total|cnpg_pg_replication_.*|cnpg_pg_stat_replication_(replay|flush)_lag_seconds|cnpg_collector_pg_wal_archive_status|cnpg_pg_stat_archiver_seconds_since_last_archival|cnpg_pg_stat_database_xact_(commit|rollback)|cnpg_pg_database_(size_bytes|xid_age)|cnpg_pg_settings_setting
                     action: keep
                   # Keep sender lag only for bex-managed read replicas.
                   - source_labels: [__name__, usename, application_name]
@@ -1024,6 +1024,22 @@ spec:
                     regex: cnpg_pg_stat_database_xact_(commit|rollback);(;.*|1;(postgres|template0|template1)?)
                     action: drop
                   - regex: __tmp_tenant_xact
+                    action: labeldrop
+                  # Database size and xid age are gauges for each database.
+                  # Keep only the freeze threshold from pg_settings.
+                  - source_labels: [__name__, name, pod, namespace]
+                    regex: cnpg_pg_(database_(size_bytes|xid_age);[^;]*|settings_setting;autovacuum_freeze_max_age);dpg-[0-9a-z]+(-r-[0-9a-f]{10})?-[0-9]+;tea-[0-9a-z]+
+                    target_label: __tmp_tenant_db_gauge
+                    replacement: "1"
+                  - source_labels: [__name__, __tmp_tenant_db_gauge]
+                    regex: cnpg_pg_(database_(size_bytes|xid_age)|settings_setting);
+                    action: drop
+                  # Size excludes maintenance databases. Their age still
+                  # contributes to the oldest unfrozen transaction.
+                  - source_labels: [__name__, datname]
+                    regex: cnpg_pg_database_size_bytes;(postgres|template0|template1)?
+                    action: drop
+                  - regex: __tmp_tenant_db_gauge
                     action: labeldrop
               # Managed Key Value (Valkey) instances: the redis_exporter sidecar
               # the operator attaches to every KeyValue StatefulSet pod (w5/011),

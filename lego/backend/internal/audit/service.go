@@ -355,7 +355,7 @@ var renderEvents = map[string]string{
 	"projects.DeleteSavedSearch":    "DeleteSavedSearchEvent",
 
 	// A sandbox group credential's create, update, delete and restore
-	// (w22/m903), Render's names since render-sdk v1.14.0 (sdkOnlyEvents).
+	// (w22/m903), in Render's published audit event enum.
 	"sandbox.CreateGroupCredential":  "CreateSandboxCredentialEvent",
 	"sandbox.UpdateGroupCredential":  "UpdateSandboxCredentialEvent",
 	"sandbox.DeleteGroupCredential":  "DeleteSandboxCredentialEvent",
@@ -372,17 +372,6 @@ var docsOnlyEvents = map[string]bool{
 	"CreateCustomDomainEvent":        true,
 	"DeleteCustomDomainEvent":        true,
 	"UpdateEnvironmentIsolatedEvent": true,
-}
-
-// sdkOnlyEvents are Render events the AuditLogEvent enum of Render's own SDK
-// carries (render-oss/sdk python/v1.14.0, 2026-12-08) and the pinned OpenAPI
-// enum does not yet; the re-pin of Render's 2026-12-09 OpenAPI (w2/m910)
-// removes them from here.
-var sdkOnlyEvents = map[string]bool{
-	"CreateSandboxCredentialEvent":  true,
-	"UpdateSandboxCredentialEvent":  true,
-	"DeleteSandboxCredentialEvent":  true,
-	"RestoreSandboxCredentialEvent": true,
 }
 
 // renderEventVerbs are renderEvents' keys: the verbs whose rows read as one of

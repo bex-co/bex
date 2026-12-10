@@ -93,6 +93,7 @@ func restStatusCode(s MetricSeries, groupBy string) MetricSeries {
 // label names).
 var graphqlLabelFields = map[string]string{
 	LabelResource:         filterFieldResource,
+	LabelDatabaseName:     "DATABASE_NAME",
 	"instance":            filterFieldInstance,
 	groupByHost:           filterFieldHost,
 	groupByMethod:         filterFieldMethod,

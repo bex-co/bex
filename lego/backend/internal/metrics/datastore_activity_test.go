@@ -184,6 +184,9 @@ func readActivitySurfaces(t *testing.T, svc *Service, kind, resource, metric, re
 	out := map[string]surfaceRead{}
 	flatten := func(labels map[string]string, values []float64) string {
 		delete(labels, LabelMetric) // MCP names the metric on each series
+		if labels == nil {
+			labels = map[string]string{}
+		}
 		b, _ := json.Marshal(struct {
 			L map[string]string
 			V []float64
@@ -228,7 +231,7 @@ func readActivitySurfaces(t *testing.T, svc *Service, kind, resource, metric, re
 			s := raw.(map[string]any)
 			// GraphQL names these two by Render's MetricQueryFilter (w3/087,
 			// TestGraphQLMetricLabelNames); read back in REST's names to compare.
-			restName := map[string]string{"RESOURCE": LabelResource, "INSTANCE": "instance"}
+			restName := map[string]string{"RESOURCE": LabelResource, "INSTANCE": "instance", "DATABASE_NAME": LabelDatabaseName}
 			labels := map[string]string{}
 			for _, l := range s["labels"].([]any) {
 				field := l.(map[string]any)["field"].(string)
@@ -263,8 +266,12 @@ func readActivitySurfaces(t *testing.T, svc *Service, kind, resource, metric, re
 		}
 		r := surfaceRead{series: []string{}}
 		for _, s := range got.Series {
-			if s.Labels[LabelMetric] != metric {
-				t.Errorf("MCP series does not name its metric: %v", s.Labels)
+			wantMetricLabel := metric
+			if isPostgresGaugeMetric(metric) {
+				wantMetricLabel = ""
+			}
+			if s.Labels[LabelMetric] != wantMetricLabel {
+				t.Errorf("MCP metric label = %q, want %q", s.Labels[LabelMetric], wantMetricLabel)
 			}
 			var values []float64
 			for _, p := range s.Points {

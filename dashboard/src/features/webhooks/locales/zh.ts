@@ -698,6 +698,10 @@ const zhWebhooks: Record<string, TranslationEntry> = {
     message: "Postgres 主节点切换",
     description: "Event label — postgres_cluster_leader_changed",
   },
+  "webhooks.event.workflow_version_ended": {
+    message: "工作流版本已结束",
+    description: "Label for a stored Render workflow version event filter",
+  },
   "webhooks.event.postgres_connection_pool_changed": {
     message: "Postgres 连接池配置变更",
     description:

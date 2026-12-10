@@ -503,6 +503,7 @@ var emittedRenderErrorCodes = map[string]emittedErrorCodeRef{
 	"sandbox_group_limit_reached":         {file: "sandbox/groups.go", symbol: "sandbox.CodeSandboxGroupLimitReached"},
 	"default_sandbox_group_not_deletable": {file: "core/errors.go", symbol: "core.DefaultSandboxGroupNotDeletableCode"},
 	"invalid_sandbox_plan":                {file: "sandbox/service.go", symbol: "sandbox.CodeInvalidSandboxPlan"},
+	"invalid_idle_timeout_seconds":        {file: "sandbox/service.go", symbol: "sandbox.CodeInvalidIdleTimeoutSeconds"},
 	"invalid_timeout_seconds":             {file: "sandbox/service.go", symbol: "sandbox.CodeInvalidTimeoutSeconds"},
 	"build_source_region_mismatch":        {file: "apps/build_sources.go", symbol: "apps.BuildSourceRegionMismatchCode"},
 	"image_in_use":                        {file: "sandbox/images.go", symbol: "sandbox.CodeImageInUse"},
@@ -511,6 +512,8 @@ var emittedRenderErrorCodes = map[string]emittedErrorCodeRef{
 // notApplicableRenderErrorCodes accounts for pinned Render errorCode values
 // that have no enforced bex counterpart today, with the exact rationale.
 var notApplicableRenderErrorCodes = map[string]string{
+	"repo_in_use":                   "the public spec defines this code but documents no operation that emits it; hosted Git operations remain outside the public pin and are not served (w22/027)",
+	"snapshot_mount_mismatch":       "shared filesystems are still refused on sandbox create; matching a snapshot's mounts belongs to w6/m888",
 	"snapshot_plan_mismatch":        "applies only to runtime (memory+CPU) sandbox snapshots; bex currently serves filesystem snapshots only (runtime snapshots tracked in w2/m322)",
 	"sandbox_group_suspended":       "bex has no suspended sandbox-group state (ADR104 D7, docs/render-artifacts/sandbox-groups.md)",
 	"preauth_consent_required":      "Render card spend-preauthorization billing flow; bex uses Stripe SetupIntent + metered billing (ADR040)",
@@ -523,8 +526,7 @@ var notApplicableRenderErrorCodes = map[string]string{
 }
 
 // TestEveryPinnedRenderErrorCodeIsClassified guards all values of Render's
-// pinned components.schemas.errorCode enum (33 values at the current pin,
-// w5/m583 t003). Future OpenAPI re-pins cannot silently add an unhandled code,
+// pinned components.schemas.errorCode enum (w5/m583 t003; re-pinned in w7/m905). Future OpenAPI re-pins cannot silently add an unhandled code,
 // and moving an N/A code to an emitted one is caught automatically.
 func TestEveryPinnedRenderErrorCodeIsClassified(t *testing.T) {
 	contract, err := renderContractOnce()

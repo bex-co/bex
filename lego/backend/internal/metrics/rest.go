@@ -74,6 +74,10 @@ var datastoreMetricPaths = map[string]string{
 	"lock-delayed-seconds": MetricLockDelayedSeconds, // Postgres only (w2/104)
 	"disk-activity":        MetricDiskActivity,       // Postgres, Key Value, a service's disk
 	"disk-operations":      MetricDiskOperations,     // Postgres, a service's disk
+	// Render's documented Postgres gauges use the same datastore read.
+	"postgres-database-size":                   MetricDatabaseSize,
+	"postgres-transaction-id-exhaustion":       MetricDatabaseTransactionExhaustion,
+	"postgres-transaction-id-exhaustion-limit": MetricDatabaseTransactionExhaustionLimit,
 }
 
 // RegisterREST mounts the Render metrics endpoints plus bex's datastore-metric
@@ -263,7 +267,7 @@ func (s *Service) datastoreAppMetricInWindow(ctx context.Context, q MetricQuery,
 }
 
 func (s *Service) activeConnectionsQuery(w http.ResponseWriter, r *http.Request) {
-	s.serveDatastoreResources(w, r, keepActiveConnectionsResource, activeConnectionsMetric)
+	s.serveDatastoreResources(w, r, false, keepActiveConnectionsResource, activeConnectionsMetric)
 }
 
 // renderFilterValues is one entry of Render's filters/application and
@@ -465,17 +469,25 @@ func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric str
 // `resource` (and `service`) and Render's `project`/`environment`/`region`
 // query parameters (w34/m589, w4/m596).
 func (s *Service) datastoreMetricQuery(w http.ResponseWriter, r *http.Request, metric string) {
-	s.serveDatastoreResources(w, r, keepMetricResource(metric), func(_, _ string) (string, error) { return metric, nil })
+	s.serveDatastoreResources(w, r, isPostgresExhaustionMetric(metric), keepMetricResource(metric), func(_, _ string) (string, error) { return metric, nil })
 }
 
-func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request, keep func(savedsearch.Resource) bool, metricFor func(kind, resource string) (string, error)) {
+func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request, singlePostgres bool, keep func(savedsearch.Resource) bool, metricFor func(kind, resource string) (string, error)) {
 	scopeReq, base, err := parseDatastoreMetricParams(r)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keep)
+	maxResources := maxMetricResources
+	if singlePostgres {
+		maxResources = 1
+	}
+	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxResources, keep)
 	if err != nil {
+		var coded *core.CodedError
+		if singlePostgres && errors.As(err, &coded) && coded.Code == TooManyResourcesCode {
+			err = fmt.Errorf("%w: query one Postgres ID at a time for transaction ID exhaustion metrics", core.ErrBadRequest)
+		}
 		core.WriteErr(w, err)
 		return
 	}

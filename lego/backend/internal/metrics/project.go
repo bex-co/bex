@@ -63,6 +63,9 @@ const maxMetricResources = 50
 // when a metrics query is scoped by project or environment without an explicit
 // `resource` filter.
 func keepMetricResource(metric string) func(savedsearch.Resource) bool {
+	if isPostgresOnlyMetric(metric) {
+		return func(r savedsearch.Resource) bool { return r.Type == savedsearch.KindPostgres }
+	}
 	return func(r savedsearch.Resource) bool {
 		switch metric {
 		case MetricCPU, MetricMemory, MetricCPULimit, MetricMemoryLimit:
@@ -75,8 +78,6 @@ func keepMetricResource(metric string) func(savedsearch.Resource) bool {
 			return r.Type != savedsearch.KindPostgres && r.Type != savedsearch.KindKeyValue
 		case MetricDisk, MetricDiskCapacity:
 			return r.Type != appv1alpha1.TypeStaticSite
-		case MetricDBConnections, MetricNetworkActivity, MetricTransactionVolume, MetricLockDelayedQueries, MetricLockDelayedSeconds, MetricReplicationLag, MetricReplicationApplyLag:
-			return r.Type == savedsearch.KindPostgres
 		case MetricKVMemory, MetricKVConnections:
 			return r.Type == savedsearch.KindKeyValue
 		case MetricMemoryRSS, MetricMemoryCache:

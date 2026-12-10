@@ -21,7 +21,7 @@ import { readFileSync } from "node:fs";
 // (w4/039 service_moved, w21/021 disk_snapshot_restored); this is the guard.
 const fixture = JSON.parse(
   readFileSync(
-    `${process.cwd()}/../docs/render-artifacts/fixtures/render-webhook-vocabulary-2026-11-02.json`,
+    `${process.cwd()}/../docs/render-artifacts/fixtures/render-webhook-vocabulary-2026-12-10.json`,
     "utf8",
   ),
 ) as {
