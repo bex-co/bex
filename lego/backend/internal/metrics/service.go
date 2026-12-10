@@ -752,44 +752,8 @@ func (s *Service) metricsInWindow(ctx context.Context, q MetricQuery) ([]MetricS
 			return nil, err
 		}
 	}
-	statusCodes, err := normalizeStatusCodeFilters(q.StatusCodes)
-	if err != nil {
+	if q, err = checkMetricFilters(q); err != nil {
 		return nil, err
-	}
-	q.StatusCodes = statusCodes
-	// Only the two request metrics have a per-request status axis
-	// (Prometheus `code` / Loki `status`). Any other metric must refuse the
-	// filter like the sibling host/path filters — never answer unfiltered.
-	if len(statusCodes) > 0 && q.Metric != MetricHTTPRequests && q.Metric != MetricHTTPLatency {
-		return nil, fmt.Errorf("%w: statusCode filters apply only to http_requests and http_latency", core.ErrBadRequest)
-	}
-	if len(q.Hosts) > 0 || len(q.Paths) > 0 {
-		// host/path narrow request traffic only — they have no meaning for a
-		// resource metric, and bandwidth (egress L3/L7) carries no per-request
-		// host/path axis. Reject anything but the two request metrics up front,
-		// with a named error, before touching a store (w5/m58).
-		if q.Metric != MetricHTTPRequests && q.Metric != MetricHTTPLatency {
-			return nil, fmt.Errorf("%w: host/path filters apply only to http_requests and http_latency", core.ErrBadRequest)
-		}
-		hosts, err := normalizeHostFilters(q.Hosts)
-		if err != nil {
-			return nil, err
-		}
-		q.Hosts = hosts
-		paths, err := normalizePathFilters(q.Paths)
-		if err != nil {
-			return nil, err
-		}
-		q.Paths = paths
-	}
-	if err := checkCPUAggregation(q.Metric, q.CPUAggregation); err != nil {
-		return nil, err
-	}
-	if err := checkGroupBy(q.Metric, q.GroupBy); err != nil {
-		return nil, err
-	}
-	if q.Percentage && q.Metric != MetricCPU && q.Metric != MetricMemory {
-		return nil, errPercentageNotApplicable
 	}
 	if err := checkQuantileRange(q); err != nil {
 		return nil, err
@@ -797,6 +761,11 @@ func (s *Service) metricsInWindow(ctx context.Context, q MetricQuery) ([]MetricS
 	q = q.normalized(s.Now())
 	if q.Resolution, err = checkReadWindow(q.Metric, q.Start, q.End, q.Resolution); err != nil {
 		return nil, err
+	}
+	// An unknown metric is refused before a window the service or its plan
+	// holds nothing in answers empty below (w34-routine/153).
+	if !isAppMetric(q.Metric) {
+		return nil, unknownMetricError{metric: q.Metric}
 	}
 	// Nothing an App owns predates it: a service recreated under a deleted
 	// one's name charts from its own creation (w8/m124). The window stays as
@@ -852,6 +821,54 @@ func (s *Service) metricsInWindow(ctx context.Context, q MetricQuery) ([]MetricS
 		}
 	}
 	return applyInstanceSelection(q, series, live)
+}
+
+// checkMetricFilters normalizes q's request filters and judges every argument
+// against q.Metric: what a read of any one service refuses past its
+// authorization, so a scope with none to read refuses the same input
+// (checkEmptyMetricRead, w37/m927).
+func checkMetricFilters(q MetricQuery) (MetricQuery, error) {
+	statusCodes, err := normalizeStatusCodeFilters(q.StatusCodes)
+	if err != nil {
+		return q, err
+	}
+	q.StatusCodes = statusCodes
+	// Only the two request metrics have a per-request status axis
+	// (Prometheus `code` / Loki `status`). Any other metric must refuse the
+	// filter like the sibling host/path filters — never answer unfiltered.
+	if len(statusCodes) > 0 && q.Metric != MetricHTTPRequests && q.Metric != MetricHTTPLatency {
+		return q, fmt.Errorf("%w: statusCode filters apply only to http_requests and http_latency", core.ErrBadRequest)
+	}
+	if len(q.Hosts) > 0 || len(q.Paths) > 0 {
+		// host/path narrow request traffic only — they have no meaning for a
+		// resource metric, and bandwidth (egress L3/L7) carries no per-request
+		// host/path axis. Reject anything but the two request metrics up front,
+		// with a named error, before touching a store (w5/m58).
+		if q.Metric != MetricHTTPRequests && q.Metric != MetricHTTPLatency {
+			return q, fmt.Errorf("%w: host/path filters apply only to http_requests and http_latency", core.ErrBadRequest)
+		}
+		if q.Hosts, err = normalizeHostFilters(q.Hosts); err != nil {
+			return q, err
+		}
+		if q.Paths, err = normalizePathFilters(q.Paths); err != nil {
+			return q, err
+		}
+	}
+	if err := checkCPUAggregation(q.Metric, q.CPUAggregation); err != nil {
+		return q, err
+	}
+	if err := checkGroupBy(q.Metric, q.GroupBy); err != nil {
+		return q, err
+	}
+	if q.Percentage && q.Metric != MetricCPU && q.Metric != MetricMemory {
+		return q, errPercentageNotApplicable
+	}
+	// applyInstanceSelection judges the selection again on the series; here
+	// it is judged before a window with nothing in it answers empty.
+	if err := validateInstanceSelection(q.Instances); err != nil {
+		return q, err
+	}
+	return q, checkInstanceFilter(q.Metric, q.Instances)
 }
 
 // dropPointsBefore removes the points timestamped before an App's creation and
@@ -1807,22 +1824,9 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
 		return nil, err
 	}
-	if len(q.OutputFilters) > maxMetricsOutputFilters {
-		return nil, fmt.Errorf("%w: outputFilters accepts at most %d entries", core.ErrBadRequest, maxMetricsOutputFilters)
-	}
-	seenField := make(map[string]struct{}, len(q.OutputFilters))
-	var needsStatusCode, needsHost bool
-	for _, field := range q.OutputFilters {
-		if _, ok := seenField[field]; ok {
-			return nil, fmt.Errorf("%w: outputFilters contains duplicate %q", core.ErrBadRequest, field)
-		}
-		seenField[field] = struct{}{}
-		switch field {
-		case filterFieldStatusCode:
-			needsStatusCode = true
-		case filterFieldHost:
-			needsHost = true
-		}
+	needsStatusCode, needsHost, err := checkOutputFilters(q.OutputFilters)
+	if err != nil {
+		return nil, err
 	}
 
 	resources := nonBlankStrings(q.Resources)
@@ -1903,6 +1907,28 @@ func (s *Service) MetricsFilters(ctx context.Context, q MetricsFiltersQuery) ([]
 		}
 	}
 	return out, nil
+}
+
+// checkOutputFilters refuses more than maxMetricsOutputFilters output fields
+// or one named twice, and reports whether the HTTP fields are among them.
+func checkOutputFilters(fields []string) (needsStatusCode, needsHost bool, err error) {
+	if len(fields) > maxMetricsOutputFilters {
+		return false, false, fmt.Errorf("%w: outputFilters accepts at most %d entries", core.ErrBadRequest, maxMetricsOutputFilters)
+	}
+	seen := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		if _, ok := seen[field]; ok {
+			return false, false, fmt.Errorf("%w: outputFilters contains duplicate %q", core.ErrBadRequest, field)
+		}
+		seen[field] = struct{}{}
+		switch field {
+		case filterFieldStatusCode:
+			needsStatusCode = true
+		case filterFieldHost:
+			needsHost = true
+		}
+	}
+	return needsStatusCode, needsHost, nil
 }
 
 // authorizeFilterTargets authorizes the caller on each resource a filter
@@ -2246,15 +2272,7 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 	if err := savedsearch.SameRegion(regions); err != nil {
 		return nil, err
 	}
-	statusCodes, err := normalizeStatusCodeFilters(q.StatusCodes)
-	if err != nil {
-		return nil, err
-	}
-	hosts, err := normalizeHostFilters(q.Hosts)
-	if err != nil {
-		return nil, err
-	}
-	paths, err := normalizePathFilters(q.Paths)
+	statusCodes, hosts, paths, err := pathSuggestionFilters(q)
 	if err != nil {
 		return nil, err
 	}
@@ -2292,6 +2310,21 @@ func (s *Service) PathFilterSuggestions(ctx context.Context, q PathFilterSuggest
 		}
 	}
 	return mergePathSuggestions(perApp, maxPathFilterSuggestions), nil
+}
+
+// pathSuggestionFilters normalizes a path-suggestion query's statusCode, host
+// and path filters, refusing a malformed or oversized one.
+func pathSuggestionFilters(q PathFilterSuggestionsQuery) (statusCodes, hosts, paths []string, err error) {
+	if statusCodes, err = normalizeStatusCodeFilters(q.StatusCodes); err != nil {
+		return nil, nil, nil, err
+	}
+	if hosts, err = normalizeHostFilters(q.Hosts); err != nil {
+		return nil, nil, nil, err
+	}
+	if paths, err = normalizePathFilters(q.Paths); err != nil {
+		return nil, nil, nil, err
+	}
+	return statusCodes, hosts, paths, nil
 }
 
 // mergePathSuggestions combines per-App ranked suggestion lists into one

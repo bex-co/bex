@@ -255,6 +255,11 @@ func datastoreLimitMetric(metric string) (string, bool) {
 
 var errDatastoreMetricInapplicable = errors.New("is not served for")
 
+// errUnknownDatastoreKind refuses a `kind` that names no datastore.
+func errUnknownDatastoreKind(kind string) error {
+	return fmt.Errorf("%w: unknown datastore kind %q", core.ErrBadRequest, kind)
+}
+
 func isDatastoreMetric(metric string) bool {
 	switch metric {
 	case MetricDiskCapacity, MetricDisk, MetricDBConnections, MetricReplicationLag, MetricReplicationApplyLag,
@@ -533,6 +538,8 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 	// notBefore drops a same-named earlier service's pods from its disk I/O,
 	// as it does from the service's CPU and memory (w8/m124).
 	var notBefore time.Time
+	// noDisk is a service without a disk, which has nothing to read.
+	var noDisk bool
 	switch q.Kind {
 	case DatastoreDatabase:
 		db, err := s.AuthorizeDatabaseAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity, postgresName(q.Resource))
@@ -607,13 +614,9 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		default:
 			return nil, fmt.Errorf("%w: metric %q is not valid for a service resource; only disk, disk_capacity, disk_activity and disk_operations are", core.ErrBadRequest, q.Metric)
 		}
-		// A service without a disk has no claim to measure. Report absence as
-		// an empty series, not an error: the Disk tab asks for the graph
-		// before it knows whether one exists, and a 4xx there would render as
-		// a failure rather than "no disk yet".
-		if app.Spec.Disk == nil {
-			return nil, nil
-		}
+		// A service without a disk has no claim to measure: it answers empty
+		// below, once the query itself is valid (w34-routine/153).
+		noDisk = app.Spec.Disk == nil
 		// A service disk shares the datastore split: its logical/billed size is
 		// spec.disk.sizeGB — the size the user asked for, grow-only by the CRD's
 		// own rule and never grown by the platform — while its PVC sits on the
@@ -621,7 +624,9 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		// and the meter (w8/215). status.disk.allocatedSizeGB is deliberately not
 		// consulted: an operator before w8/215 folded the physical 10 GB volume
 		// into it, so a 1 GB disk created then would read 10 GB.
-		logicalDiskGB = app.Spec.Disk.SizeGB
+		if app.Spec.Disk != nil {
+			logicalDiskGB = app.Spec.Disk.SizeGB
+		}
 	default:
 		// An unknown kind names no resource to authorize against (there is no
 		// AuthorizeDatabase/AuthorizeKeyValue call to make) — fall back to a
@@ -630,13 +635,27 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		if err := s.AuthorizeAs(ctx, AuditVerbDatastoreMetrics, core.RelCanViewActivity); err != nil {
 			return nil, err
 		}
-		return nil, fmt.Errorf("%w: unknown datastore kind %q", core.ErrBadRequest, q.Kind)
+		return nil, errUnknownDatastoreKind(q.Kind)
 	}
 
 	q = q.normalized(s.Now())
 	var err error
 	if q.Resolution, err = checkReadWindow(q.Metric, q.Start, q.End, q.Resolution); err != nil {
 		return nil, err
+	}
+	if !isDatastoreMetric(q.Metric) {
+		return nil, fmt.Errorf("%w: metric %q %w %s %s", core.ErrBadRequest, q.Metric, errDatastoreMetricInapplicable, datastoreNoun(q.Kind), q.Resource)
+	}
+	limitMetric, canPercentage := datastoreLimitMetric(q.Metric)
+	if q.Percentage && !canPercentage {
+		return nil, errPercentageNotApplicable
+	}
+	// Only a valid query reaches the answers with nothing to read: a service
+	// with no disk (the Disk tab asks for the graph before it knows whether
+	// one exists, so its absence is an empty series, not a 4xx) and a window
+	// the plan keeps nothing of (w34-routine/153).
+	if noDisk {
+		return nil, nil
 	}
 	// The workspace plan's window floors the read, as it does Metrics (w7/m427).
 	start, kept, err := s.withinRetention(ctx, workspaceID, q.Start, q.End, q.Resolution)
@@ -645,13 +664,6 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 	}
 	q.Start = start
 
-	if !isDatastoreMetric(q.Metric) {
-		return nil, fmt.Errorf("%w: metric %q %w %s %s", core.ErrBadRequest, q.Metric, errDatastoreMetricInapplicable, datastoreNoun(q.Kind), q.Resource)
-	}
-	limitMetric, canPercentage := datastoreLimitMetric(q.Metric)
-	if q.Percentage && !canPercentage {
-		return nil, errPercentageNotApplicable
-	}
 	var series []MetricSeries
 	switch q.Metric {
 	case MetricDiskCapacity:

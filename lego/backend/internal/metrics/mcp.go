@@ -369,6 +369,18 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if q.End, err = core.ParseTime("endTime", in.EndTime); err != nil {
 			return nil, nil, err
 		}
+		if scoped && len(explicit) == 0 {
+			// A scope is authorized as a whole, so each metric's arguments are
+			// judged before any resource is read: one with nothing to read
+			// refuses them as one with a service does (w37/m927). Its window,
+			// plan and percentiles are w34-routine/033's.
+			for _, metricType := range in.MetricTypes {
+				if err := checkMetricArgs(scope.forMetric(q, metricIDFor(metricType))); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+
 		// The percentile dimension applies whenever the metric list includes
 		// http_latency; a mixed list over-approximates the product, which only
 		// errs toward refusing extreme requests.

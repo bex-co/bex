@@ -1,0 +1,147 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package metrics
+
+import (
+	"context"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+)
+
+// A project, environment or region scope with nothing to read answers empty,
+// but only after refusing what a read of any one of its resources would
+// refuse, so bad input is the same 400 whether or not the scope holds data
+// (w37/m927, w34-routine/479). Each check below is the one the per-resource
+// read itself runs. The scope is already authorized as a whole
+// (resolveMetricScope), so judging the input first leaks nothing.
+
+// checkEmptyMetricRead refuses, for a scope with no resource to read, what a
+// read of q.Metric refuses past authorization: the window, the workspace
+// plan's latency gate, the arguments and the step. Percentiles are judged
+// where they are parsed: REST's parseMetricParams, and GraphQL's and MCP's in
+// w34-routine/033.
+func (s *Service) checkEmptyMetricRead(ctx context.Context, workspace string, q MetricQuery) error {
+	var err error
+	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+		return err
+	}
+	if q.Metric == MetricHTTPLatency && workspace != "" {
+		if err := s.RequirePlanFeature(ctx, workspace, core.FeatureLatencyMetrics); err != nil {
+			return err
+		}
+	}
+	if err := checkMetricArgs(q); err != nil {
+		return err
+	}
+	q = q.normalized(s.Now())
+	_, err = checkReadWindow(q.Metric, q.Start, q.End, q.Resolution)
+	return err
+}
+
+// checkMetricArgs judges q's arguments against q.Metric whichever resource
+// the read names: a service metric by checkMetricFilters, and a datastore's
+// own series (active connections, disk usage, replication lag) by what their
+// reads refuse. activeConnections and diskUsage call it themselves.
+func checkMetricArgs(q MetricQuery) error {
+	switch q.Metric {
+	case renderActiveConnections, MetricDisk:
+		if q.Percentage {
+			return errPercentageNotApplicable
+		}
+		// A Key Value's kv_connections takes the arguments a Postgres's
+		// db_connections does.
+		read := q.Metric
+		if read == renderActiveConnections {
+			read = MetricDBConnections
+		}
+		if err := checkGroupBy(read, q.GroupBy); err != nil {
+			return err
+		}
+		if err := validateInstanceSelection(q.Instances); err != nil {
+			return err
+		}
+		return checkInstanceFilter(read, q.Instances)
+	case MetricReplicationLag, MetricReplicationApplyLag:
+		if q.Percentage {
+			return errPercentageNotApplicable
+		}
+		return nil
+	}
+	_, err := checkMetricFilters(q)
+	return err
+}
+
+// checkEmptyDatastoreRead refuses, for a scope with no datastore to read,
+// what DatastoreMetrics refuses of q whichever resource it names: an unknown
+// kind, the window and step, and a percentage with no limit to divide by.
+// q.Metric is "" when the read's metric depends on the resource's kind
+// (active connections with no kind given); neither of those has a limit.
+func (s *Service) checkEmptyDatastoreRead(q DatastoreMetricQuery) error {
+	var err error
+	if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+		return err
+	}
+	switch q.Kind {
+	case "", DatastoreDatabase, DatastoreKeyValue, DatastoreService:
+	default:
+		return errUnknownDatastoreKind(q.Kind)
+	}
+	q = q.normalized(s.Now())
+	if _, err := checkReadWindow(q.Metric, q.Start, q.End, q.Resolution); err != nil {
+		return err
+	}
+	if _, canPercentage := datastoreLimitMetric(q.Metric); q.Percentage && !canPercentage {
+		return errPercentageNotApplicable
+	}
+	return nil
+}
+
+// checkEmptyMetricsFilters refuses, for a scope with no resource to list
+// filter values of, what MetricsFilters refuses of any resource: the output
+// fields, the statusCode and host cross-filters, and the window.
+func (s *Service) checkEmptyMetricsFilters(q MetricsFiltersQuery) error {
+	start, err := s.capStart(q.Start, q.End)
+	if err != nil {
+		return err
+	}
+	if _, _, err := checkOutputFilters(q.OutputFilters); err != nil {
+		return err
+	}
+	if _, err := normalizeStatusCodeFilters(q.StatusCodes); err != nil {
+		return err
+	}
+	if _, err := normalizeHostFilters(q.Hosts); err != nil {
+		return err
+	}
+	_, _, err = s.normalizeFilterWindow(start, q.End)
+	return err
+}
+
+// checkEmptyPathFilterSuggestions refuses, for a scope with no service to
+// suggest paths of, what PathFilterSuggestions refuses of any service: its
+// statusCode, host and path filters, and the window.
+func (s *Service) checkEmptyPathFilterSuggestions(q PathFilterSuggestionsQuery) error {
+	start, err := s.capStart(q.Start, q.End)
+	if err != nil {
+		return err
+	}
+	if _, _, _, err := pathSuggestionFilters(q); err != nil {
+		return err
+	}
+	_, _, err = s.normalizeFilterWindow(start, q.End)
+	return err
+}

@@ -535,7 +535,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					}
 				}
 				if len(q.Resources) == 0 {
-					if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
+					if err := s.checkEmptyMetricsFilters(q); err != nil {
 						return nil, err
 					}
 					empty := make([]MetricsFilterValues, len(q.OutputFilters))
@@ -592,13 +592,8 @@ func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery) ([]Qua
 	}
 	out := []QuantileSeries{}
 	if len(resolved.IDs) == 0 {
-		if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
+		if err := s.checkEmptyMetricRead(ctx, resolved.WorkspaceID, q); err != nil {
 			return nil, err
-		}
-		if q.Metric == MetricHTTPLatency && resolved.WorkspaceID != "" {
-			if err := s.RequirePlanFeature(ctx, resolved.WorkspaceID, core.FeatureLatencyMetrics); err != nil {
-				return nil, err
-			}
 		}
 		return out, nil
 	}
@@ -709,10 +704,8 @@ func (s *Service) diskUsage(ctx context.Context, q MetricQuery, resource string)
 	if err := s.authorizeDatastoreResource(ctx, kind, resource); err != nil {
 		return nil, err
 	}
-	if q.Percentage {
-		return nil, errPercentageNotApplicable
-	}
-	if err := checkGroupBy(MetricDisk, q.GroupBy); err != nil {
+	q.Metric = MetricDisk
+	if err := checkMetricArgs(q); err != nil {
 		return nil, err
 	}
 	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{

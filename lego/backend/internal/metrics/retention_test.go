@@ -30,6 +30,7 @@ import (
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -554,4 +555,109 @@ func TestGraphQLMetricsRetention(t *testing.T) {
 	if _, err := svc.MetricsRetention(context.Background(), "missing"); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("unknown resource: %v, want not found", err)
 	}
+}
+
+// w37/m927 (w34-routine/153): a window before the service existed, one the
+// plan keeps nothing of, and a disk read of a service with no disk answer
+// empty only once the query itself is valid.
+func TestEmptyWindowsAnswerOnlyAValidQuery(t *testing.T) {
+	ctx := context.Background()
+	bad := func(t *testing.T, what string, err error) {
+		t.Helper()
+		if !errors.Is(err, core.ErrBadRequest) {
+			t.Errorf("%s: %v, want a bad request", what, err)
+		}
+	}
+	empty := func(t *testing.T, what string, series []MetricSeries, err error) {
+		t.Helper()
+		if err != nil || len(series) != 0 {
+			t.Errorf("%s: %v, %v; want no series and no error", what, series, err)
+		}
+	}
+
+	t.Run("before the service existed", func(t *testing.T) {
+		app := sampleApp("web")
+		app.Labels = map[string]string{core.LabelTenant: retentionTea}
+		app.CreationTimestamp = metav1.NewTime(retentionNow.Add(-time.Hour))
+		svc := rangeService(gridSource(&[]ResourceMetricsRangeRequest{}), nil, app)
+		svc.Clock = func() time.Time { return retentionNow }
+		window := MetricQuery{App: "web", Start: retentionNow.Add(-3 * time.Hour), End: retentionNow.Add(-2 * time.Hour)}
+
+		q := window
+		q.Metric = "totally_bogus"
+		_, err := svc.Metrics(ctx, q)
+		bad(t, "unknown metric", err)
+		q = window
+		q.Metric, q.Instances = MetricCPU, []string{""}
+		_, err = svc.Metrics(ctx, q)
+		bad(t, "blank instance", err)
+		q = window
+		q.Metric = MetricCPU
+		series, err := svc.Metrics(ctx, q)
+		empty(t, "cpu", series, err)
+
+		res, err := mcpSession(t, svc).CallTool(ctx, &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
+			"resourceId": "web", "metricTypes": []string{"totally_bogus"},
+			"startTime": rfc(window.Start), "endTime": rfc(window.End),
+		}})
+		if err != nil || !res.IsError {
+			t.Errorf("MCP get_metrics of an unknown metric before the service existed = %v, %+v; want refused", err, res)
+		}
+	})
+
+	t.Run("past the plan's window", func(t *testing.T) {
+		const kvID = "red-d0000000000000000153"
+		kv := samplePaidKeyValue(kvID)
+		kv.Labels = map[string]string{core.LabelTenant: retentionTea}
+		svc, _, got := retentionService("hobby", kv)
+		start, end := retentionNow.Add(-14*retentionDay), retentionNow.Add(-8*retentionDay)
+
+		_, err := svc.Metrics(ctx, MetricQuery{App: "web", Metric: "totally_bogus", Start: start, End: end})
+		bad(t, "service unknown metric", err)
+		_, err = svc.DatastoreMetrics(ctx, DatastoreMetricQuery{Kind: DatastoreKeyValue, Resource: kvID, Metric: "totally_bogus", Start: start, End: end})
+		bad(t, "Key Value unknown metric", err)
+		_, err = svc.DatastoreMetrics(ctx, DatastoreMetricQuery{Kind: DatastoreKeyValue, Resource: kvID, Metric: MetricCPULimit, Percentage: true, Start: start, End: end})
+		bad(t, "Key Value cpu_limit percentage", err)
+		series, err := svc.Metrics(ctx, MetricQuery{App: "web", Metric: MetricCPU, Start: start, End: end})
+		empty(t, "service cpu", series, err)
+		series, err = svc.DatastoreMetrics(ctx, DatastoreMetricQuery{Kind: DatastoreKeyValue, Resource: kvID, Metric: MetricCPULimit, Start: start, End: end})
+		empty(t, "Key Value cpu_limit", series, err)
+
+		gql := `{ metrics(query: {name: "CPU_LIMIT", percentage: true, filters: [{field: "RESOURCE", values: ["` + kvID + `"]}], start: "` + rfc(start) + `", end: "` + rfc(end) + `"}) { series { unit } } }`
+		schema, err := gqlSchema(svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := graphql.Do(graphql.Params{Schema: schema, Context: ctx, RequestString: gql}); len(res.Errors) == 0 {
+			t.Errorf("GraphQL CPU_LIMIT percentage past the plan's window answered %v, want refused", res.Data)
+		}
+		if len(*got) != 0 {
+			t.Errorf("a window the plan keeps nothing of reached the store: %+v", *got)
+		}
+	})
+
+	t.Run("a service with no disk", func(t *testing.T) {
+		svc, _, _ := retentionService("scale")
+		disk := DatastoreMetricQuery{Kind: DatastoreService, Resource: "web", Metric: MetricDisk}
+
+		q := disk
+		q.Start = retentionNow.Add(time.Hour)
+		_, err := svc.DatastoreMetrics(ctx, q)
+		bad(t, "a start after now with no end", err)
+		q = disk
+		q.Percentage = true
+		_, err = svc.DatastoreMetrics(ctx, q)
+		bad(t, "percentage", err)
+		q = disk
+		q.Start, q.End, q.Resolution = retentionNow.Add(-30*retentionDay), retentionNow, time.Second
+		_, err = svc.DatastoreMetrics(ctx, q)
+		bad(t, "past the point budget", err)
+		series, err := svc.DatastoreMetrics(ctx, disk)
+		empty(t, "disk", series, err)
+
+		rec := serveREST(svc, "/v1/metrics/disk-usage?kind=service&resource=web&startTime="+rfc(retentionNow.Add(time.Hour)))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("REST disk-usage of a diskless service from after now = %d %s, want 400", rec.Code, rec.Body.String())
+		}
+	})
 }

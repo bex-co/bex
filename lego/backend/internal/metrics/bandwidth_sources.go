@@ -177,7 +177,10 @@ func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
 		core.WriteErr(w, err)
 		return
 	}
-	if !q.Start.IsZero() && q.Start.Before(bandwidthSourcesSince) {
+	// The floor holds for the window as requested, before the cap moves its
+	// start: an omitted startTime opens it an hour before endTime, as the
+	// read does (w34-routine/478).
+	if q.normalized(s.Now()).Start.Before(bandwidthSourcesSince) {
 		core.WriteErrStatus(w, http.StatusBadRequest, "bandwidth sources data is only available after 2025-03-09")
 		return
 	}

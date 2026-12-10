@@ -7,7 +7,7 @@
 - [ ] **m889** — **BLOCKED (user: authorize a push of the Free limits guide and its sidebar entry to the private `bex-co/eden-cms-v2` docs repository, or publish the guide there directly)** — [Publish Free limits and link them from service settings](blocked/m889/README.md) (7 tasks; Create picker placement done)
 - [ ] **m890** — **BLOCKED (needs sanitized Render list/retrieve captures, or a Render test workspace and API key from the user with permission to use paid pre-deploy compute)** — [Match Render’s terminal deploy-event payloads](blocked/m890/README.md) (7 tasks) ← /pm-brainstorm for w37
 - [x] **m926** — [GraphQL and MCP refuse what REST refuses, and read the percentile asked for](done/m926/README.md) (7 tasks) — **DONE 2026-12-10** ← /pm-brainstorm for w37, 2026-12-09 (absorbs w34-routine/154, w34-routine/280, w34-routine/547)
-- [ ] **m927** — [A metrics query is fully validated before an empty answer](m927/README.md) (7 tasks) ← /pm-brainstorm for w37, 2026-12-09 (absorbs w34-routine/479, w34-routine/153, w34-routine/478)
+- [x] **m927** — [A metrics query is fully validated before an empty answer](done/m927/README.md) (7 tasks) — **DONE 2026-12-10** ← /pm-brainstorm for w37, 2026-12-09 (absorbs w34-routine/479, w34-routine/153, w34-routine/478)
 - [ ] **m923** — [A resource named twice is read once](m923/README.md) (7 tasks) ← /pm-brainstorm for w37, 2026-12-09 (absorbs w34-routine/414, w34-routine/541)
 - [ ] **m924** — [Host and Path filters and Group by host are Pro features, as on Render](m924/README.md) (7 tasks) ← /pm-brainstorm for w37, 2026-12-09
 - [ ] **m925** — [Zoom a Metrics chart to an event cluster or a dragged span, as Render's does](m925/README.md) (7 tasks) ← /pm-brainstorm for w37, 2026-12-09

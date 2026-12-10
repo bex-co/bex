@@ -234,6 +234,8 @@ func TestHourlyReadSpansTheWholeHoursUpToNow(t *testing.T) {
 
 func TestBandwidthSourcesRefusals(t *testing.T) {
 	svc := newService(nil, func(context.Context, RequestMetricsRequest) ([]MetricSeries, error) { return nil, nil }, sampleApp("web"))
+	// The default window ends now, which must be past the 2025-03-09 floor.
+	svc.Clock = func() time.Time { return sourcesNow }
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
 	limit := make([]string, maxBandwidthSourceResources)
@@ -245,9 +247,25 @@ func TestBandwidthSourcesRefusals(t *testing.T) {
 	if rrOK.Code != http.StatusOK {
 		t.Fatalf("at limit (%d resources): %d %s, want 200", maxBandwidthSourceResources, rrOK.Code, rrOK.Body.String())
 	}
+	svc.Projects = fakeProjects{workspace: "tea-a"}
+	for _, query := range []string{
+		"resource=web&endTime=2025-03-09T01:00:00Z", // the default hour starts on the floor
+		"resource=web&startTime=2025-03-09T00:00:00Z&endTime=2025-03-09T02:00:00Z",
+		"project=prj-x&endTime=2025-03-09T01:00:00Z",
+	} {
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/metrics/bandwidth-sources?"+query, nil))
+		if rr.Code != http.StatusOK {
+			t.Errorf("%s: %d %s, want 200", query, rr.Code, rr.Body.String())
+		}
+	}
 	many := append(limit, "resource=web")
 	for _, tc := range []struct{ name, query, want, wantCode string }{
 		{"before the data begins", "resource=web&startTime=2025-03-08T00:00:00Z&endTime=2025-03-10T00:00:00Z", "only available after 2025-03-09", ""},
+		// An omitted start opens the window an hour before the end (w34-routine/478).
+		{"an end alone before the data begins", "resource=web&endTime=2025-03-08T12:00:00Z", "only available after 2025-03-09", ""},
+		{"an end alone across the floor", "resource=web&endTime=2025-03-09T00:30:00Z", "only available after 2025-03-09", ""},
+		{"an end alone on an empty project", "project=prj-x&endTime=2025-03-08T12:00:00Z", "only available after 2025-03-09", ""},
 		{"too many resources", strings.Join(many, "&"), "at most 30 resources", TooManyResourcesCode},
 		{"no resource", "startTime=2026-10-10T15:00:00Z", "resource is required", ""},
 	} {

@@ -173,10 +173,8 @@ func (s *Service) activeConnections(ctx context.Context, q MetricQuery, resource
 	if err != nil {
 		return nil, err
 	}
-	if q.Percentage {
-		return nil, errPercentageNotApplicable
-	}
-	if err := checkGroupBy(metric, q.GroupBy); err != nil {
+	q.Metric = renderActiveConnections
+	if err := checkMetricArgs(q); err != nil {
 		return nil, err
 	}
 	series, err := s.DatastoreMetrics(ctx, DatastoreMetricQuery{
@@ -297,8 +295,16 @@ func (s *Service) filterValues(w http.ResponseWriter, r *http.Request, httpOnly 
 			return nil, false
 		}
 	}
+	q := MetricsFiltersQuery{
+		Resources:     resources,
+		Start:         start,
+		End:           end,
+		Hosts:         hosts,
+		StatusCodes:   statusCodes,
+		OutputFilters: fields,
+	}
 	if len(resources) == 0 {
-		if err := core.ValidateQueryRange(start, end); err != nil {
+		if err := s.checkEmptyMetricsFilters(q); err != nil {
 			core.WriteErr(w, err)
 			return nil, false
 		}
@@ -308,14 +314,7 @@ func (s *Service) filterValues(w http.ResponseWriter, r *http.Request, httpOnly 
 		}
 		return empty, true
 	}
-	values, err := s.MetricsFilters(r.Context(), MetricsFiltersQuery{
-		Resources:     resources,
-		Start:         start,
-		End:           end,
-		Hosts:         hosts,
-		StatusCodes:   statusCodes,
-		OutputFilters: fields,
-	})
+	values, err := s.MetricsFilters(r.Context(), q)
 	if err != nil {
 		core.WriteErr(w, err)
 		return nil, false
@@ -372,22 +371,23 @@ func (s *Service) pathFilters(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if len(resources) == 0 {
-		if err := core.ValidateQueryRange(start, end); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		core.WriteJSON(w, http.StatusOK, []string{})
-		return
-	}
-	paths, err := s.PathFilterSuggestions(r.Context(), PathFilterSuggestionsQuery{
+	q := PathFilterSuggestionsQuery{
 		Apps:        resources,
 		Start:       start,
 		End:         end,
 		Hosts:       nonEmptyValues(v["host"]),
 		StatusCodes: nonEmptyValues(v["statusCode"]),
 		Paths:       nonEmptyValues(v["path"]),
-	})
+	}
+	if len(resources) == 0 {
+		if err := s.checkEmptyPathFilterSuggestions(q); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		core.WriteJSON(w, http.StatusOK, []string{})
+		return
+	}
+	paths, err := s.PathFilterSuggestions(r.Context(), q)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
@@ -417,15 +417,9 @@ func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric str
 	}
 	q.Metric = metric
 	if len(resolved.IDs) == 0 {
-		if err := core.ValidateQueryRange(q.Start, q.End); err != nil {
+		if err := s.checkEmptyMetricRead(r.Context(), resolved.WorkspaceID, q); err != nil {
 			core.WriteErr(w, err)
 			return
-		}
-		if metric == MetricHTTPLatency && resolved.WorkspaceID != "" {
-			if err := s.RequirePlanFeature(r.Context(), resolved.WorkspaceID, core.FeatureLatencyMetrics); err != nil {
-				core.WriteErr(w, err)
-				return
-			}
 		}
 		core.WriteJSON(w, http.StatusOK, toRenderMetrics(nil))
 		return
@@ -490,7 +484,11 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if len(resolved.IDs) == 0 {
-		if err := core.ValidateQueryRange(base.Start, base.End); err != nil {
+		q := base
+		// metricFor names the route's metric; active connections' depends on
+		// a kind the request may leave to each resource, and reads as "".
+		q.Metric, _ = metricFor(base.Kind, "")
+		if err := s.checkEmptyDatastoreRead(q); err != nil {
 			core.WriteErr(w, err)
 			return
 		}
