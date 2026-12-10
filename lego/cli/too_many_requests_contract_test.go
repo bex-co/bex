@@ -43,7 +43,7 @@ func TestPinnedClientPrintsBexTooManyRequestsMessages(t *testing.T) {
 	}{{
 		name: "image imports in progress (SANDBOX_BUILD_LIMIT)",
 		args: []string{"sandbox-groups", "images", "import", "python:3.13", "--name", "python", "--group", group},
-		body: `{"id":"too_many_requests","code":"SANDBOX_BUILD_LIMIT","error":"this sandbox group already has 2 images importing, its limit; wait for one to finish, then import again","message":"this sandbox group already has 2 images importing, its limit; wait for one to finish, then import again","params":{"limit":2}}`,
+		body: `{"id":"too_many_requests","code":"SANDBOX_BUILD_LIMIT","error":"this sandbox group already has 2 images importing, its limit; wait for one to finish, then import again","message":"this sandbox group already has 2 images importing, its limit; wait for one to finish, then import again","params":{"limit":2,"retryAfterSeconds":30}}`,
 		code: "SANDBOX_BUILD_LIMIT",
 		line: "too many requests: this sandbox group already has 2 images importing, its limit; wait for one to finish, then import again",
 	}, {

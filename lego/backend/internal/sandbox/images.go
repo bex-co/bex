@@ -100,8 +100,11 @@ const (
 	importStaleAfter = 5 * time.Minute
 	importSweepEvery = time.Minute
 	// defaultImportsInFlight is how many imports of one group may be pending or
-	// running at once (Render's limit is unpublished; its 429 names the limit).
-	defaultImportsInFlight = 5
+	// running at once, and importLimitRetryAfterSeconds the Retry-After of the
+	// 429 past it: Render's 2 and 30 (render.com/docs/sandboxes-limits § Image
+	// import limits, read 2026-12-10; w8-routine/438).
+	defaultImportsInFlight       = 2
+	importLimitRetryAfterSeconds = 30
 	// defaultMaxImageBytes caps an image's compressed size (10 GB, a quarter of
 	// a sandbox's 40 GB filesystem).
 	defaultMaxImageBytes = 10 * store.BytesPerDecimalGB
@@ -696,7 +699,7 @@ func (s *Service) ImportImage(ctx context.Context, groupID string, req ImportIma
 	case errors.Is(err, store.ErrSandboxBuildLimit):
 		return Build{}, core.NewTooManyRequestsError(CodeSandboxBuildLimit,
 			fmt.Sprintf("this sandbox group already has %d images importing, its limit; wait for one to finish, then import again", s.Images.maxInFlight()),
-			map[string]any{"limit": s.Images.maxInFlight()})
+			map[string]any{"limit": s.Images.maxInFlight(), "retryAfterSeconds": importLimitRetryAfterSeconds})
 	case errors.Is(err, store.ErrNotFound):
 		return Build{}, core.SandboxGroupNotFound(groupID)
 	case err != nil:

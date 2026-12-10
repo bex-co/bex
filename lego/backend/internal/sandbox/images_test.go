@@ -519,6 +519,79 @@ func TestImageReadsAndCreateRefusals(t *testing.T) {
 	}
 }
 
+// w8-routine/438: a group runs two imports at once, and a third sent with them
+// is Render's 429 naming the limit with `Retry-After: 30`
+// (render.com/docs/sandboxes-limits § Image import limits). Once the two
+// finish, the retry is accepted.
+func TestAGroupImportsTwoImagesAtOnceAndTheNextRetriesAfter30Seconds(t *testing.T) {
+	f := newImageFixture(t)
+	ref := hostOf(f.source) + "/library/py:3.13"
+	pushImage(t, ref, linuxAMD64, 256)
+	// Holding the workspace's import slot keeps every accepted import pending.
+	hold, ok := f.svc.Images.tenants.acquire(context.Background(), f.ws)
+	if !ok {
+		t.Fatal("the workspace's import slot is taken")
+	}
+	var once sync.Once
+	release := func() { once.Do(hold) }
+	t.Cleanup(release)
+
+	path := "/v1/sandbox-groups/" + f.group.ID + "/builds"
+	importBody := func(i int) string { return fmt.Sprintf(`{"name":"py-%d","sourceImage":%q}`, i, ref) }
+	recs := make([]*httptest.ResponseRecorder, 3)
+	var wg sync.WaitGroup
+	for i := range recs {
+		wg.Go(func() { recs[i] = f.record("id-a", http.MethodPost, path, importBody(i)) })
+	}
+	wg.Wait()
+
+	var accepted []Build
+	refused := -1
+	for i, rec := range recs {
+		switch rec.Code {
+		case http.StatusCreated:
+			var b Build
+			if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil {
+				t.Fatal(err)
+			}
+			accepted = append(accepted, b)
+		case http.StatusTooManyRequests:
+			refused = i
+		default:
+			t.Fatalf("import %d = %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	if len(accepted) != 2 || refused < 0 {
+		t.Fatalf("three imports at once: %d accepted, want 2 and one 429", len(accepted))
+	}
+	rec := recs[refused]
+	if got := rec.Header().Get("Retry-After"); got != "30" {
+		t.Errorf("the 429's Retry-After = %q, want Render's 30", got)
+	}
+	var envelope struct {
+		ID, Code, Message string
+		Params            struct {
+			Limit             int `json:"limit"`
+			RetryAfterSeconds int `json:"retryAfterSeconds"`
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.ID != "too_many_requests" || envelope.Code != CodeSandboxBuildLimit || envelope.Params.Limit != 2 ||
+		envelope.Params.RetryAfterSeconds != 30 || !strings.Contains(envelope.Message, "already has 2 images importing") {
+		t.Fatalf("the 429 = %s, want %s naming the limit 2", rec.Body, CodeSandboxBuildLimit)
+	}
+
+	release()
+	for _, b := range accepted {
+		if done := f.waitBuild(t, b.ID); done.Status != store.SandboxBuildSucceeded {
+			t.Fatalf("accepted import = %+v", done)
+		}
+	}
+	f.waitBuild(t, f.mustImport(t, importBody(refused)).ID)
+}
+
 // The default source transport refuses a private destination, so an import
 // cannot reach the cluster or cloud metadata (the in-process registry here
 // listens on loopback).

@@ -40,7 +40,7 @@ Create "starts converting an OCI image into a sandbox image, and returns the bui
 
 ### Errors
 
-- Create: `400 invalid_sandbox_group_id` for a malformed group id, or a message when "the image is invalid or its registry can't serve it"; `409 sandbox_group_suspended`; `429` when "the group already has as many builds pending or running as its limit allows. The message includes the limit."
+- Create: `400 invalid_sandbox_group_id` for a malformed group id, or a message when "the image is invalid or its registry can't serve it"; `409 sandbox_group_suspended`; `429` when "the group already has as many builds pending or running as its limit allows. The message includes the limit." render.com/docs/sandboxes-limits § Image import limits (read 2026-12-10) puts that limit at 2 concurrent imports per group, and its `429` carries a `Retry-After: 30` header.
 - List: `400 invalid_sandbox_group_id`, `invalid_status`, `invalid_cursor`, `invalid_limit`.
 - Retrieve: `404 build_not_found` when the build "doesn't exist or belongs to another sandbox group"; `400 invalid_sandbox_group_id`, or `invalid build ID` for a malformed `sbb-` id.
 
@@ -65,5 +65,5 @@ The page does not say when these are checked or what a failed import reads. The 
 
 - `sandbox_group_suspended` is never produced: bex has no suspended sandbox groups.
 - `invalid_cursor` and `invalid_limit` (w22/004 and w22/016): a limit outside 1 to 100 or not a number is `400 invalid_limit`, and a cursor that is not an `sbb-` id (the pin says "malformed") is `400 invalid_cursor`; a well-formed cursor naming no build is an empty page, Render's end of list. GraphQL and MCP keep clamping, as Render has neither surface.
-- A refused image (a manifest that cannot be read, a blob bex would not hold, over the size cap) is a `400 SANDBOX_IMAGE_INVALID` with no build; an unreachable source is `400 SANDBOX_IMAGE_UNAVAILABLE`; the in-flight limit is `429 SANDBOX_BUILD_LIMIT`.
+- A refused image (a manifest that cannot be read, a blob bex would not hold, over the size cap) is a `400 SANDBOX_IMAGE_INVALID` with no build; an unreachable source is `400 SANDBOX_IMAGE_UNAVAILABLE`; the in-flight limit (2, w8-routine/438) is `429 SANDBOX_BUILD_LIMIT` with `Retry-After: 30`.
 - A source with no linux/amd64 image, without the six tools, or whose config or layers cannot be read is accepted (`201`, `pending`) and its build fails with `unsupported_platform`, `missing_boot_tools` or `invalid_image` and a `failureReason` naming the problem (w22/m785). Whether Render refuses some sources with no linux/amd64 image at the request instead is not established; see ADR104 § Images.
