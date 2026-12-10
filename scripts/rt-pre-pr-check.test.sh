@@ -21,8 +21,9 @@ init_repo() {
 
 assert_rc() {
   local name="$1" want="$2" dir="$3" needle="${4:-}"
+  shift 4 || shift $#
   local out rc=0
-  out="$(cd "$dir" && bash scripts/rt-pre-pr-check.sh main 2>&1)" || rc=$?
+  out="$(cd "$dir" && bash scripts/rt-pre-pr-check.sh "$@" main 2>&1)" || rc=$?
   if [ "$rc" -ne "$want" ]; then
     echo "FAIL [$name]: got rc=$rc want rc=$want; output: $out" >&2
     exit 1
@@ -106,4 +107,61 @@ assert_rc "Bearer [REDACTED] in prod source rejected" 1 "$d7" "Bearer [REDACTED]
 d8="$tmp/redacted-test"
 init_repo "$d8"
 printf 'package types\n\nconst want = "Bearer [REDACTED]"\n' >"$d8/lego/types/x_test.go"
-assert_rc "Bearer [REDACTED] in test source allowed" 0 "$d8" "rt-pre-pr-check: OK"
+assert_rc "Bearer [REDACTED] in test source allowed" 0 "$d8" "rt-pre-pr-check: OK" --allow-test-only
+
+# 9. A diff that changes only tests is padding: rejected unless the routine's job
+#    is the tests themselves and it passes --allow-test-only.
+d9="$tmp/test-only"
+init_repo "$d9"
+mkdir -p "$(dirname "$d9/lego/types/x_test.go")"
+printf 'package types\n\nfunc helper() {}\n' >"$d9/lego/types/x_test.go"
+git -C "$d9" add .
+git -C "$d9" commit -q -m "test: pin an invariant"
+assert_rc "test-only diff rejected" 1 "$d9" "changes only tests"
+assert_rc "test-only diff allowed with --allow-test-only" 0 "$d9" "rt-pre-pr-check: OK" --allow-test-only
+
+# 10. A closed, unmerged bex-agent PR from the past 14 days that touched the same
+#     files fails the gate and prints its closing reason. Merged PRs and closed
+#     PRs from non-agent branches never count.
+make_fake_gh() {
+  local dir="$1" fake
+  fake="$tmp/fake-gh-$(basename "$1")"
+  mkdir -p "$fake"
+  cat >"$fake/gh" <<'GH'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "pr list") cat "$FAKE_GH_DIR/closed.json" ;;
+  "pr view") echo "Closing: guards an input no caller can send (fake reason for $3)." ;;
+  *) exit 1 ;;
+esac
+GH
+  chmod +x "$fake/gh"
+  cat >"$fake/closed.json" <<'JSON'
+[
+  {"number": 41, "title": "fix: refuse X", "mergedAt": null, "headRefName": "bex-agent/ags-old", "files": [{"path": "lego/types/x.go"}]},
+  {"number": 42, "title": "fix: merged", "mergedAt": "2026-12-01T00:00:00Z", "headRefName": "bex-agent/ags-merged", "files": [{"path": "lego/types/x.go"}]},
+  {"number": 43, "title": "human PR", "mergedAt": null, "headRefName": "feature/human", "files": [{"path": "lego/types/x.go"}]}
+]
+JSON
+  git -C "$dir" remote add origin https://github.com/example/repo.git
+}
+
+d10="$tmp/rejected"
+init_repo "$d10"
+make_fake_gh "$d10"
+printf 'package types\n\nconst X = 3\n' >"$d10/lego/types/x.go"
+git -C "$d10" commit -q -am "fix: refuse X again"
+export FAKE_GH_DIR="$tmp/fake-gh-rejected" RT_GH="$tmp/fake-gh-rejected/gh"
+assert_rc "rejected PR overlap fails with its closing reason" 1 "$d10" "fake reason for 41"
+
+# 11. A commit trailer answering the rejected PR passes (and #42/#43 never fire).
+d11="$tmp/rejected-answered"
+init_repo "$d11"
+make_fake_gh "$d11"
+printf 'package types\n\nconst X = 3\n' >"$d11/lego/types/x.go"
+git -C "$d11" commit -q -am "fix: refuse X where #41 could not reach
+
+Addresses-closed: #41"
+export FAKE_GH_DIR="$tmp/fake-gh-rejected-answered" RT_GH="$tmp/fake-gh-rejected-answered/gh"
+assert_rc "answered rejected PR passes" 0 "$d11" "rt-pre-pr-check: OK"
+unset FAKE_GH_DIR RT_GH

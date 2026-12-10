@@ -34,7 +34,7 @@ Parse `$ARGUMENTS`: any path, directory, package, or logic topic. Scope is **all
 
 When `$ARGUMENTS` is empty, discover the target dynamically from git history:
 
-1. **Check recent routine history:** run `git log origin/main --since=14.days --author='bex agent' --stat --oneline` (and optionally `gh pr list --state all --author "app/bex-co" --limit 20 --json number,state,title` if `gh` is available and authenticated) to see which packages and invariants were recently fixed or rejected.
+1. **Check recent routine history:** run `git log origin/main --since=14.days --author='bex agent' --stat --oneline` to see which packages and invariants were recently fixed, then read the past 14 days' rejected PRs and their closing reasons as the shared contract's **Read what was rejected** step says: a rejected approach is not a candidate.
 2. **Prefer recently changed production logic:** run `git log origin/main --since=7.days --name-only --diff-filter=AMCR` across the whole repo, exclude tests and non-production trees above, group by package/feature directory, and filter out units already fixed by `bex agent` unless their production code changed _after_ that fix. Among the remaining high-risk logic units, pick by UTC time slot (`$(date -u +%H) % N`) so consecutive empty runs rotate across packages instead of re-auditing the same clean unit.
 3. **Fallback when quiet:** if no logic-bearing production code changed in the past 7 days, survey the repo's production source trees (excluding non-production trees above), skip units touched by `bex agent` in the past 14 days, and pick a high-risk logic unit by UTC time slot.
 4. Announce the chosen target and invariant before modeling.

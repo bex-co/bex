@@ -5,20 +5,33 @@
 # Modules are discovered dynamically from nearest go.mod / package.json files so
 # newly added modules need no edits here.
 #
-# Usage: bash scripts/rt-pre-pr-check.sh [<base-ref>]   (default: origin/main)
+# Usage: bash scripts/rt-pre-pr-check.sh [--allow-test-only] [<base-ref>]   (default: origin/main)
 set -euo pipefail
 
-base="${1:-origin/main}"
+allow_test_only=0
+base=""
+for arg in "$@"; do
+  case "$arg" in
+    --allow-test-only) allow_test_only=1 ;;
+    -*)
+      echo "rt-pre-pr-check: unknown flag $arg" >&2
+      exit 2
+      ;;
+    *) base="$arg" ;;
+  esac
+done
+base="${base:-origin/main}"
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 
 collect_changed_files() {
+  local filter="${1:-ACMRTUXB}"
   {
     if git rev-parse --verify --quiet "$base" >/dev/null 2>&1; then
-      git diff --name-only --diff-filter=ACMRTUXB "$base...HEAD" 2>/dev/null || true
+      git diff --name-only --diff-filter="$filter" "$base...HEAD" 2>/dev/null || true
     fi
-    git diff --name-only --diff-filter=ACMRTUXB --cached 2>/dev/null || true
-    git diff --name-only --diff-filter=ACMRTUXB 2>/dev/null || true
+    git diff --name-only --diff-filter="$filter" --cached 2>/dev/null || true
+    git diff --name-only --diff-filter="$filter" 2>/dev/null || true
     git ls-files --others --exclude-standard 2>/dev/null || true
   } | awk 'NF' | LC_ALL=C sort -u
 }
@@ -82,6 +95,93 @@ done <<<"$changed"
 if [ "${#retired_ledgers[@]}" -gt 0 ]; then
   echo "rt-pre-pr-check: FAIL — routine ledger.md files are retired (use git history instead). Remove additions/edits to:" >&2
   printf '  %s\n' "${retired_ledgers[@]}" >&2
+  exit 1
+fi
+
+# A routine that finds no bug ships nothing. A diff whose every changed path is
+# a test is padding unless the routine's job is the tests themselves
+# (rt-prune-useless-tests, rt-useless-test-pruner, rt-flaky-test-fixer), which
+# pass --allow-test-only.
+is_test_only_path() {
+  local p="$1"
+  is_test_source "$p" && return 0
+  case "$p" in
+    */testdata/* | testdata/* | */fixtures/* | fixtures/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+if [ "$allow_test_only" = 0 ]; then
+  only_tests=1
+  while IFS= read -r path; do
+    if ! is_test_only_path "$path"; then
+      only_tests=0
+      break
+    fi
+  done <<<"$(collect_changed_files ACDMRTUXB)"
+  if [ "$only_tests" = 1 ]; then
+    echo "rt-pre-pr-check: FAIL — this diff changes only tests:" >&2
+    printf '%s\n' "$changed" | sed 's/^/  /' >&2
+    echo "  A run that finds no real bug ships nothing: discard the tests and end with no commit and no PR." >&2
+    echo "  Only routines whose job is the tests themselves pass --allow-test-only." >&2
+    exit 1
+  fi
+fi
+
+# A closed, unmerged bex-agent PR from the past 14 days that touched the same
+# files was rejected for a reason. Resubmitting the area, narrower or wider,
+# must answer that reason: read it, then either drop the change or add a
+# commit trailer `Addresses-closed: #N`. Skipped when there is no GitHub
+# origin or no working gh (RT_GH overrides the binary, for tests).
+rejected_overlaps() {
+  local gh_bin="${RT_GH:-gh}" origin_url slug since closed acked branch changed_list
+  origin_url="$(git remote get-url origin 2>/dev/null || true)"
+  case "$origin_url" in
+    *github.com[:/]*)
+      slug="${origin_url#*github.com[:/]}"
+      slug="${slug%.git}"
+      ;;
+    *) return 0 ;;
+  esac
+  command -v "$gh_bin" >/dev/null 2>&1 || return 0
+  since="$(date -u -d '14 days ago' +%F 2>/dev/null || date -u -v-14d +%F)"
+  closed="$("$gh_bin" pr list --repo "$slug" --state closed --author app/bex-co \
+    --search "closed:>=$since" --limit 100 \
+    --json number,title,mergedAt,headRefName,files 2>/dev/null)" || return 0
+  [ -n "$closed" ] || return 0
+  acked="$(git log --format=%B "$base..HEAD" 2>/dev/null \
+    | grep -iE '^Addresses-closed:' | grep -oE '[0-9]+' | tr '\n' ' ' || true)"
+  branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+  changed_list="$(mktemp)"
+  printf '%s\n' "$changed" >"$changed_list"
+  printf '%s' "$closed" | python3 -c '
+import json, sys
+changed = {line for line in open(sys.argv[1]).read().splitlines() if line}
+acked = set(sys.argv[2].split())
+branch = sys.argv[3]
+for pr in json.load(sys.stdin):
+    head = pr.get("headRefName") or ""
+    if pr.get("mergedAt") or not head.startswith("bex-agent/") or head == branch:
+        continue
+    common = sorted({f["path"] for f in pr.get("files") or []} & changed)
+    if common and str(pr["number"]) not in acked:
+        print("%d\t%s\t%s" % (pr["number"], pr["title"], ", ".join(common[:5])))
+' "$changed_list" "$acked" "$branch" | while IFS="$(printf '\t')" read -r num title files; do
+    printf '  #%s %s\n    files: %s\n' "$num" "$title" "$files"
+    "$gh_bin" pr view "$num" --repo "$slug" --json comments \
+      --jq '.comments[-1].body // "(no closing comment)"' 2>/dev/null \
+      | head -c 900 | sed 's/^/    | /'
+    printf '\n'
+  done
+  rm -f "$changed_list"
+}
+
+overlaps="$(rejected_overlaps)"
+if [ -n "$overlaps" ]; then
+  echo "rt-pre-pr-check: FAIL — closed, unmerged bex-agent PRs from the past 14 days touched the same files. Each was rejected for a reason:" >&2
+  printf '%s\n' "$overlaps" >&2
+  echo "  A rejected approach stays rejected, narrower or wider redos included. If this diff repeats one, drop it and ship nothing." >&2
+  echo "  If it is a different finding, or it removes the reason that PR was closed, add a commit trailer 'Addresses-closed: #<n>' and say how in the PR body." >&2
   exit 1
 fi
 
