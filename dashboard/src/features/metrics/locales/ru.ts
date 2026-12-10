@@ -125,6 +125,56 @@ const ruMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible name of one focusable bar: its formatted value (e.g. 42 or 1.2K) and its local sample time",
   },
+  "metrics.chartEmptyRange.30m": {
+    message: "За последние 30 минут данные не собраны",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.1h": {
+    message: "За последний час данные не собраны",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.4h": {
+    message: "За последние 4 часа данные не собраны",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.12h": {
+    message: "За последние 12 часов данные не собраны",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.24h": {
+    message: "За последние 24 часа данные не собраны",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.2d": {
+    message: "За последние 2 дня данные не собраны",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.7d": {
+    message: "За последние 7 дней данные не собраны",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.14d": {
+    message: "За последние 14 дней данные не собраны",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.30d": {
+    message: "За последние 30 дней данные не собраны",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.custom": {
+    message: "За период {range} данные не собраны",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
   "metrics.chartEmpty": {
     message: "Нет данных за период",
     description:

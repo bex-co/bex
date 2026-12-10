@@ -1,5 +1,5 @@
 import { useCallback, useContext, useId, useMemo, useState } from "react";
-import { Maximize2, Minimize2 } from "lucide-react";
+import { Clock, Maximize2, Minimize2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatAxisTime, formatTimeOfDay } from "@/common/lib/format";
@@ -187,7 +187,7 @@ export function SvgLineChart({
       : undefined;
   const hasInstanceSeries = Boolean(
     instanceActions &&
-    series.some((s) => Boolean(s.label) && s.points.length > 0),
+      series.some((s) => Boolean(s.label) && s.points.length > 0),
   );
   const tooltipHint =
     activeLabeledRow?.label && instanceActions
@@ -519,10 +519,11 @@ export function EmptyChart({
         className="flex w-full items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground"
         style={chartFrameStyle(height)}
       >
-        {empty.body ? (
+        {empty.body || empty.showClock ? (
           <div className="flex flex-col items-center gap-1 px-4 text-center">
+            {empty.showClock && <Clock className="size-4" aria-hidden />}
             <span>{empty.title}</span>
-            <span className="text-xs">{empty.body}</span>
+            {empty.body && <span className="text-xs">{empty.body}</span>}
           </div>
         ) : (
           empty.title

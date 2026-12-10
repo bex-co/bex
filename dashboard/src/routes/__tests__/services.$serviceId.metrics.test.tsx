@@ -8,6 +8,7 @@ import {
   createRoute,
   createRouter,
 } from "@tanstack/react-router";
+import { formatTimeWindow } from "@/common/lib/format";
 import { Route, ServiceMetricsPage } from "../services.$serviceId.metrics";
 import {
   CLEARED_SERVICE_METRICS_SEARCH,
@@ -750,10 +751,12 @@ describe("ServiceMetricsPage empty charts (w6/m870)", () => {
     expect(screen.getByText("No activity to show")).toBeInTheDocument();
   });
 
-  it("keeps the ordinary empty chart for an older running service, and a cron job's for suspension", () => {
+  it("names the default range for an older service and a suspended cron job", () => {
     serverState.service = service({});
     const view = render(<ServiceMetricsPage serviceId="srv-1" />);
-    expect(screen.getByText("No data in range")).toBeInTheDocument();
+    expect(
+      screen.getByText("No data captured in the last 12 hours"),
+    ).toBeInTheDocument();
     view.unmount();
 
     serverState.service = service({
@@ -762,7 +765,9 @@ describe("ServiceMetricsPage empty charts (w6/m870)", () => {
       manuallySuspended: true,
     });
     const cron = render(<ServiceMetricsPage serviceId="srv-1" />);
-    expect(screen.getByText("No data in range")).toBeInTheDocument();
+    expect(
+      screen.getByText("No data captured in the last 12 hours"),
+    ).toBeInTheDocument();
     cron.unmount();
 
     serverState.service = service({
@@ -771,6 +776,25 @@ describe("ServiceMetricsPage empty charts (w6/m870)", () => {
     });
     render(<ServiceMetricsPage serviceId="srv-1" />);
     expect(screen.getByText("No activity to show")).toBeInTheDocument();
+  });
+
+  it("names the custom time window for an empty chart", () => {
+    serverState.service = service({});
+    const start = minutesAgo(180);
+    const end = minutesAgo(60);
+    render(
+      <ServiceMetricsPage
+        serviceId="srv-1"
+        search={{ range: "custom", rangeStart: start, rangeEnd: end }}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        `No data captured ${formatTimeWindow(start, end, "en")}`,
+        { normalizer: (text) => text },
+      ),
+    ).toBeInTheDocument();
   });
 
   it("names the disk's size to the Application card", () => {

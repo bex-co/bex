@@ -46,6 +46,8 @@ import {
   ChartEmptyContext,
   type ChartEmptyState,
 } from "@/features/metrics/components/chart-layout";
+import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
+import { formatTimeWindow } from "@/common/lib/format";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { EventTimeline } from "@/features/events/components/event-timeline";
 import type { EventTimelineFilter } from "@/features/events/lib/timeline";
@@ -210,22 +212,30 @@ function ServiceMetrics({
   // forces a refetch by changing startTime/endTime; Apollo's poll timer would
   // just be a second, redundant schedule.
   const window = { ...useLiveRange(range), pollIntervalMs: 0 };
-  // What every empty chart on the page says for a just-created or suspended
-  // service, as Render's do (w6/m870).
-  const { t } = useTranslations();
+  const { t, i18n } = useTranslations();
+  const hydrated = useIsHydrated();
+  const customWindow =
+    hydrated && range.id === "custom"
+      ? formatTimeWindow(range.startTime, range.endTime, i18n.language)
+      : null;
   const emptyKind = serviceMetricsEmptyKind(service, openedAtMs);
-  const chartEmpty = useMemo<ChartEmptyState | null>(
-    () =>
-      emptyKind === "new"
-        ? {
-            title: t("metrics.emptyNewServiceTitle"),
-            body: t("metrics.emptyNewServiceBody"),
-          }
-        : emptyKind === "suspended"
-          ? { title: t("metrics.emptySuspended") }
-          : null,
-    [emptyKind, t],
-  );
+  const chartEmpty: ChartEmptyState =
+    emptyKind === "new"
+      ? {
+          title: t("metrics.emptyNewServiceTitle"),
+          body: t("metrics.emptyNewServiceBody"),
+        }
+      : emptyKind === "suspended"
+        ? { title: t("metrics.emptySuspended") }
+        : {
+            title:
+              range.id === "custom"
+                ? customWindow
+                  ? t("metrics.chartEmptyRange.custom", { range: customWindow })
+                  : t("metrics.chartEmpty")
+                : t(`metrics.chartEmptyRange.${range.id}`),
+            showClock: true,
+          };
 
   // Render's cron job Metrics page (`CronJobMetrics`, read from its public
   // bundle 2026-11-25) is the range picker and Network Metrics → Outbound

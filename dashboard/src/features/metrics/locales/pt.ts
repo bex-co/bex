@@ -110,6 +110,56 @@ const ptMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible name of one focusable bar: its formatted value (e.g. 42 or 1.2K) and its local sample time",
   },
+  "metrics.chartEmptyRange.30m": {
+    message: "Nenhum dado coletado nos últimos 30 minutos",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.1h": {
+    message: "Nenhum dado coletado na última hora",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.4h": {
+    message: "Nenhum dado coletado nas últimas 4 horas",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.12h": {
+    message: "Nenhum dado coletado nas últimas 12 horas",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.24h": {
+    message: "Nenhum dado coletado nas últimas 24 horas",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.2d": {
+    message: "Nenhum dado coletado nos últimos 2 dias",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.7d": {
+    message: "Nenhum dado coletado nos últimos 7 dias",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.14d": {
+    message: "Nenhum dado coletado nos últimos 14 dias",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.30d": {
+    message: "Nenhum dado coletado nos últimos 30 dias",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.custom": {
+    message: "Nenhum dado coletado no intervalo {range}",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
   "metrics.chartEmpty": {
     message: "Sem dados no intervalo",
     description:

@@ -95,6 +95,56 @@ const enMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible name of one focusable bar: its formatted value (e.g. 42 or 1.2K) and its local sample time",
   },
+  "metrics.chartEmptyRange.30m": {
+    message: "No data captured in the last 30 min",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.1h": {
+    message: "No data captured in the last hour",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.4h": {
+    message: "No data captured in the last 4 hours",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.12h": {
+    message: "No data captured in the last 12 hours",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.24h": {
+    message: "No data captured in the last 24 hours",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.2d": {
+    message: "No data captured in the last 2 days",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.7d": {
+    message: "No data captured in the last 7 days",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.14d": {
+    message: "No data captured in the last 14 days",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.30d": {
+    message: "No data captured in the last 30 days",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.custom": {
+    message: "No data captured {range}",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
   "metrics.chartEmpty": {
     message: "No data in range",
     description:

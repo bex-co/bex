@@ -80,6 +80,56 @@ const jaMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible name of one focusable bar: its formatted value (e.g. 42 or 1.2K) and its local sample time",
   },
+  "metrics.chartEmptyRange.30m": {
+    message: "過去30分のデータはありません",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.1h": {
+    message: "過去1時間のデータはありません",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.4h": {
+    message: "過去4時間のデータはありません",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.12h": {
+    message: "過去12時間のデータはありません",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.24h": {
+    message: "過去24時間のデータはありません",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.2d": {
+    message: "過去2日間のデータはありません",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.7d": {
+    message: "過去7日間のデータはありません",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.14d": {
+    message: "過去14日間のデータはありません",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.30d": {
+    message: "過去30日間のデータはありません",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.custom": {
+    message: "{range}のデータはありません",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
   "metrics.chartEmpty": {
     message: "期間内のデータなし",
     description:

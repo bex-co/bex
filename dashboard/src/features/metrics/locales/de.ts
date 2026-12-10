@@ -95,6 +95,56 @@ const deMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible name of one focusable bar: its formatted value (e.g. 42 or 1.2K) and its local sample time",
   },
+  "metrics.chartEmptyRange.30m": {
+    message: "Keine Daten in den letzten 30 Minuten erfasst",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.1h": {
+    message: "Keine Daten in der letzten Stunde erfasst",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.4h": {
+    message: "Keine Daten in den letzten 4 Stunden erfasst",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.12h": {
+    message: "Keine Daten in den letzten 12 Stunden erfasst",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.24h": {
+    message: "Keine Daten in den letzten 24 Stunden erfasst",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.2d": {
+    message: "Keine Daten in den letzten 2 Tagen erfasst",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.7d": {
+    message: "Keine Daten in den letzten 7 Tagen erfasst",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.14d": {
+    message: "Keine Daten in den letzten 14 Tagen erfasst",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.30d": {
+    message: "Keine Daten in den letzten 30 Tagen erfasst",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
+  "metrics.chartEmptyRange.custom": {
+    message: "Keine Daten für {range} erfasst",
+    description:
+      "Empty service or cron Metrics chart for the selected time range",
+  },
   "metrics.chartEmpty": {
     message: "Keine Daten im Zeitraum",
     description:

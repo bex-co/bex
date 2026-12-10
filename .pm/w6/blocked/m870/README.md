@@ -29,7 +29,7 @@
 - **t001 was already met:** w34/010 (`ffc0499035`) and w4/401 had made GraphQL keep and OR every `STATUS_CODE`, `HOST` and `PATH` value; the milestone's "refuses several STATUS_CODE values" premise was stale. The backend is unchanged.
 - **"Limit", not "Size":** Render's bundle draws Disk Usage with a "Limit" link to the service's Disks page and then the size (`${sizeGB} GB`); the Definition of done's "Size N GB" paraphrased it. bex reads "Limit 10 GB", the link going to the Disk tab.
 - **Suspended means manually suspended:** Render's predicate is its `User` suspender, so a billing- or crash-loop-suspended service keeps the ordinary empty chart, and a cron job's page has only "No activity to show".
-- **Not built here:** Render's third empty state, "No data captured in the last …", is [w37/002](../../../w37/002.md).
+- **Not built here:** Render's third empty state, "No data captured in the last …", is [w37/002](../../../w37/done/002.md).
 
 ## Source + Goal linkage
 

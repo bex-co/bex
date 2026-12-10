@@ -197,6 +197,7 @@ export function useEventLane() {
 export interface ChartEmptyState {
   title: string;
   body?: string;
+  showClock?: boolean;
 }
 
 export const ChartEmptyContext = createContext<ChartEmptyState | null>(null);
