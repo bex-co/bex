@@ -147,6 +147,53 @@ func TestResolveScopeRules(t *testing.T) {
 	}
 }
 
+// TestResolveScopeCountsEachResourceOnce (w4/m886): a resource named twice
+// counts once against MaxResources on every surface sharing ResolveScope —
+// Render's API admits a repeated `resource` (a read-only GET /v1/logs naming
+// nine services admitted 101 `resource` values). Logs pre-dedupes in
+// resolveLogScope, but metrics and bandwidth-sources call ResolveScope
+// directly, so the dedupe belongs here, not in each caller.
+func TestResolveScopeCountsEachResourceOnce(t *testing.T) {
+	lister := stubScopeLister{
+		workspace: "tea-1",
+		resources: []Resource{
+			{ID: "srv-a", Type: "web_service", EnvironmentID: "evm-prod"},
+			{ID: "srv-b", Type: "web_service", EnvironmentID: "evm-prod"},
+			{ID: "srv-c", Type: "web_service", EnvironmentID: "evm-prod"},
+		},
+	}
+	policy := ScopePolicy{MaxResources: 2}
+	repeated := []string{"srv-a", "srv-a", "srv-a"}
+
+	// A named resource repeated past the raw count still reads.
+	got, err := ResolveScope(context.Background(), lister, ScopeRequest{Resources: repeated}, policy)
+	if err != nil || !slices.Equal(got.IDs, []string{"srv-a"}) {
+		t.Errorf("unscoped repeats = %+v, %v; want [srv-a]", got, err)
+	}
+	got, err = ResolveScope(context.Background(), lister, ScopeRequest{Project: "prj-1", Resources: repeated}, policy)
+	if err != nil || !got.Scoped || !slices.Equal(got.IDs, []string{"srv-a"}) {
+		t.Errorf("scoped repeats = %+v, %v; want scoped [srv-a]", got, err)
+	}
+
+	// The boundary counts distinct resources: exactly the cap reads, one
+	// more distinct resource is refused with the coded 400.
+	got, err = ResolveScope(context.Background(), lister, ScopeRequest{Resources: []string{"srv-a", "srv-b"}}, policy)
+	if err != nil || !slices.Equal(got.IDs, []string{"srv-a", "srv-b"}) {
+		t.Errorf("at-cap distinct = %+v, %v; want [srv-a srv-b]", got, err)
+	}
+	for _, req := range []ScopeRequest{
+		{Resources: []string{"srv-a", "srv-b", "srv-c"}},
+		{Resources: []string{"srv-a", "srv-b", "srv-b", "srv-c"}},
+		{Project: "prj-1", Resources: []string{"srv-a", "srv-b", "srv-c"}},
+	} {
+		_, err := ResolveScope(context.Background(), lister, req, policy)
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != TooManyResourcesCode {
+			t.Errorf("%+v = %v, want 400 %s", req, err, TooManyResourcesCode)
+		}
+	}
+}
+
 // TestResolveScopeRegion (w8/426): `region` keeps the resources in that region,
 // the region each reads back, with an unstamped one in oregon; with no region
 // a scope over more than one region is Render's 400 `multiple_regions`.

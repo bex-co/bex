@@ -98,9 +98,10 @@ type ResolvedScope struct {
 //     Without `region`, a scope whose resources are in more than one region is
 //     400 `multiple_regions`, as on Render.
 //   - When neither `project` nor `environment` is set, at least one `resource`
-//     is required; raw length is checked against MaxResources before deduping.
-//     The named resources are returned unread: their regions are checked by
-//     the read, once it has authorized the caller on each (CheckRegions).
+//     is required; each distinct resource counts once against MaxResources,
+//     as Render's API admits a repeated one. The named resources are returned
+//     unread: their regions are checked by the read, once it has authorized
+//     the caller on each (CheckRegions).
 //   - When `project` or `environment` is set, explicit `resource` IDs narrow
 //     the scope and every named resource must belong to that scope (else 400).
 //     When `resource` is omitted, policy.Keep filters out resource kinds the
@@ -122,6 +123,11 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 		}
 	}
 
+	// A resource named twice counts once against MaxResources on every
+	// surface sharing ResolveScope (logs, metrics, bandwidth-sources), as
+	// Render's API admits a repeated `resource`.
+	req.Resources = Distinct(req.Resources)
+
 	if req.Project == "" && req.Environment == "" {
 		if req.Narrow != nil {
 			return ResolvedScope{}, fmt.Errorf("%w: narrowing a read by resource type or filter document needs a project or environment", core.ErrBadRequest)
@@ -135,7 +141,7 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 		if policy.MaxResources > 0 && len(req.Resources) > policy.MaxResources {
 			return ResolvedScope{}, tooManyResourcesError(len(req.Resources), policy.MaxResources)
 		}
-		return ResolvedScope{IDs: Distinct(req.Resources)}, nil
+		return ResolvedScope{IDs: req.Resources}, nil
 	}
 
 	if lister == nil {
@@ -163,7 +169,7 @@ func ResolveScope(ctx context.Context, lister ScopeLister, req ScopeRequest, pol
 		for _, r := range all {
 			byID[r.ID] = r
 		}
-		want := Distinct(req.Resources)
+		want := req.Resources
 		selected = make([]Resource, 0, len(want))
 		for _, id := range want {
 			r, ok := byID[id]

@@ -697,9 +697,10 @@ func TestGraphQLMetricsPathFilterSuggestionsResourceCap(t *testing.T) {
 		t.Errorf("duplicate serviceIDs executed %d reads, want 1", reads)
 	}
 
-	// 51 serviceIDs fail with too_many_resources and zero Loki reads.
+	// 51 distinct serviceIDs fail with too_many_resources and zero Loki reads
+	// (repeats count once, so repeats cannot reach the cap).
 	reads = 0
-	over := strings.Repeat(`"web",`, maxMetricResources) + `"web"`
+	over := `"` + strings.Join(distinctWebIDs(maxMetricResources+1), `","`) + `"`
 	res = graphql.Do(graphql.Params{
 		Schema:        schema,
 		Context:       context.Background(),

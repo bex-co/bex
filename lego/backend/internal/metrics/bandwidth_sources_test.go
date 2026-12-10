@@ -245,7 +245,12 @@ func TestBandwidthSourcesRefusals(t *testing.T) {
 	if rrOK.Code != http.StatusOK {
 		t.Fatalf("at limit (%d resources): %d %s, want 200", maxBandwidthSourceResources, rrOK.Code, rrOK.Body.String())
 	}
-	many := append(limit, "resource=web")
+	// Repeats count once, so the over-cap query names distinct resources.
+	overIDs := distinctWebIDs(maxBandwidthSourceResources + 1)
+	many := make([]string, len(overIDs))
+	for i, id := range overIDs {
+		many[i] = "resource=" + id
+	}
 	for _, tc := range []struct{ name, query, want, wantCode string }{
 		{"before the data begins", "resource=web&startTime=2025-03-08T00:00:00Z&endTime=2025-03-10T00:00:00Z", "only available after 2025-03-09", ""},
 		{"too many resources", strings.Join(many, "&"), "at most 30 resources", TooManyResourcesCode},

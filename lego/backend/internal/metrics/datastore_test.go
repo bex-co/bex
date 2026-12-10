@@ -712,13 +712,15 @@ func TestRESTMultiResourceDatastoreMetrics(t *testing.T) {
 		t.Errorf("empty replication-lag = %d %q, want 200 []", rec.Code, rec.Body.String())
 	}
 
-	// Over-cap resource array (> 50) fails with 400 too_many_resources.
+	// Over-cap resource array (> 50 distinct) fails with 400
+	// too_many_resources; repeats count once, so the over-cap array names
+	// distinct resources.
 	var over strings.Builder
 	for i := 0; i <= maxMetricResources; i++ {
 		if i > 0 {
 			over.WriteByte('&')
 		}
-		over.WriteString("resource=" + pgA)
+		fmt.Fprintf(&over, "resource=dpg-overcap-%02d", i)
 	}
 	for _, path := range []string{"disk-usage", "disk-capacity", "active-connections", "replication-lag"} {
 		rec := serveREST(svc, "/v1/metrics/"+path+"?"+over.String())

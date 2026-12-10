@@ -246,12 +246,10 @@ func TestMCPGetMetricsUnscopedDedupeAndCap(t *testing.T) {
 		t.Errorf("duplicate [web, web] decoded = %+v, want single web cpu_usage response", one)
 	}
 
-	// 51 resources refuse with too_many_resources before any backend read.
+	// 51 distinct resources refuse with too_many_resources before any
+	// backend read (repeats count once, so repeats cannot reach the cap).
 	reads = 0
-	over := make([]string, maxMetricResources+1)
-	for i := range over {
-		over[i] = "web"
-	}
+	over := distinctWebIDs(maxMetricResources + 1)
 	res, err = cs.CallTool(ctx, &mcp.CallToolParams{
 		Name: "get_metrics",
 		Arguments: map[string]any{

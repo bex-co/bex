@@ -329,7 +329,13 @@ func TestBandwidthSourcesTooManyResourcesCode(t *testing.T) {
 		t.Fatalf("30 resources = %d %s, want 200", okRes.Code, okRes.Body.String())
 	}
 
-	res := do(t, h, http.MethodGet, query(31), testToken, "")
+	// Repeats count once against the cap, so the over-cap query names
+	// distinct resources; the cap fires before any of them is looked up.
+	over := make([]string, 31)
+	for i := range over {
+		over[i] = "resource=" + srvID + fmt.Sprintf("-%02d", i)
+	}
+	res := do(t, h, http.MethodGet, "/v1/metrics/bandwidth-sources?"+strings.Join(over, "&"), testToken, "")
 	var body map[string]any
 	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
 		t.Fatalf("31 resources answered %d %s: %v", res.Code, res.Body.String(), err)

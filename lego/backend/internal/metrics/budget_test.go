@@ -19,6 +19,7 @@ package metrics
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -138,13 +139,25 @@ func TestInvertedWindowRefusedAcrossAllAdapters(t *testing.T) {
 	}
 }
 
+// distinctWebIDs names n distinct resources. The budget fixtures carry a
+// single app, so repeats of "web" were the only way to build a long list —
+// but a repeated resource counts once against the caps (w4/m886), so every
+// over-cap or over-budget case below must exceed them with distinct ids.
+func distinctWebIDs(n int) []string {
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("web-%02d", i)
+	}
+	return ids
+}
+
 func TestMetricsFanOutBudget(t *testing.T) {
 	svc := budgetService(t)
 
-	// REST: > 50 resources hits Render's too_many_resources cap (50).
+	// REST: > 50 distinct resources hits Render's too_many_resources cap (50).
 	v := url.Values{}
-	for i := 0; i < maxMetricResources+1; i++ {
-		v.Add("resource", "web")
+	for _, id := range distinctWebIDs(maxMetricResources + 1) {
+		v.Add("resource", id)
 	}
 	rec := serveREST(svc, "/v1/metrics/cpu?"+v.Encode())
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), TooManyResourcesCode) {
@@ -154,8 +167,8 @@ func TestMetricsFanOutBudget(t *testing.T) {
 	// REST: the latency-percentile multiplier counts toward the fan-out budget
 	// within the 50-resource cap (11 resources × 10 quantiles = 110 reads > 100).
 	v = url.Values{}
-	for i := 0; i < 11; i++ {
-		v.Add("resource", "web")
+	for _, id := range distinctWebIDs(11) {
+		v.Add("resource", id)
 	}
 	for i := 1; i <= 10; i++ {
 		v.Add("quantile", "0."+strings.Repeat("9", i))
@@ -165,30 +178,27 @@ func TestMetricsFanOutBudget(t *testing.T) {
 		t.Errorf("REST latency-quantile fan-out = %d %q, want 400", rec.Code, rec.Body.String())
 	}
 
-	// GraphQL: > 50 resources hits too_many_resources; 11 resources × 10 quantiles hits fan-out.
+	// GraphQL: > 50 distinct resources hits too_many_resources; 11 resources × 10 quantiles hits fan-out.
 	schema, err := gqlSchema(svc)
 	if err != nil {
 		t.Fatalf("schema: %v", err)
 	}
-	overCapValues := strings.Repeat(`"web",`, maxMetricResources) + `"web"`
+	overCapValues := `"` + strings.Join(distinctWebIDs(maxMetricResources+1), `","`) + `"`
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
 		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: [` + overCapValues + `]}], name: "CPU"}) { series { unit } } }`})
 	if len(res.Errors) == 0 || res.Errors[0].Extensions["code"] != TooManyResourcesCode {
 		t.Errorf("GraphQL >50 resources errors = %v (ext %v), want %s", res.Errors, res.Errors[0].Extensions, TooManyResourcesCode)
 	}
-	elevenValues := strings.Repeat(`"web",`, 10) + `"web"`
+	elevenValues := `"` + strings.Join(distinctWebIDs(11), `","`) + `"`
 	res = graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
 		RequestString: `{ metrics(query: {filters: [{field: "RESOURCE", values: [` + elevenValues + `]}], name: "HTTP_LATENCY", parameters: [{quantile:0.1},{quantile:0.2},{quantile:0.3},{quantile:0.4},{quantile:0.5},{quantile:0.6},{quantile:0.7},{quantile:0.8},{quantile:0.9},{quantile:0.99}]}) { series { unit } } }`})
 	if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "limit") {
 		t.Errorf("GraphQL latency-quantile fan-out errors = %v, want a budget refusal", res.Errors)
 	}
 
-	// MCP: > 50 resources hits too_many_resources; 11 resources × 10 metricTypes hits fan-out.
+	// MCP: > 50 distinct resources hits too_many_resources; 11 resources × 10 metricTypes hits fan-out.
 	cs := mcpSession(t, svc)
-	overCap := make([]string, maxMetricResources+1)
-	for i := range overCap {
-		overCap[i] = "web"
-	}
+	overCap := distinctWebIDs(maxMetricResources + 1)
 	result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
 		"resource":    overCap,
 		"metricTypes": []string{MetricCPU},
@@ -197,10 +207,7 @@ func TestMetricsFanOutBudget(t *testing.T) {
 		t.Errorf("MCP >50 resources = err %v result %+v, want %s", err, result, TooManyResourcesCode)
 	}
 
-	resources := make([]string, 11)
-	for i := range resources {
-		resources[i] = "web"
-	}
+	resources := distinctWebIDs(11)
 	result, err = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
 		"resource":    resources,
 		"metricTypes": []string{MetricCPU, MetricMemory, MetricInstanceCount, MetricHTTPRequests, MetricHTTPLatency, MetricBandwidth, MetricCPUTarget, MetricMemoryTarget, MetricCPULimit, MetricMemoryLimit},

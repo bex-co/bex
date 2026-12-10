@@ -294,9 +294,9 @@ func keepLogResourceForQuery(q LogQuery) func(savedsearch.Resource) bool {
 // for GET /v1/logs, GET /v1/logs/values, GET /v1/logs/subscribe, GraphQL, and
 // MCP (w4/m596). When project-scoped, it checks the request-log plan gate and
 // drops resources the caller cannot read logs for. A resource named twice
-// counts once against maxLogResources, as Render's API admits a repeated one.
+// counts once against maxLogResources (ResolveScope dedupes before capping),
+// as Render's API admits a repeated one.
 func (s *Service) resolveLogScope(ctx context.Context, req savedsearch.ScopeRequest, q *LogQuery, followed map[string]bool) (savedsearch.ResolvedScope, error) {
-	req.Resources = savedsearch.Distinct(req.Resources)
 	resolved, err := savedsearch.ResolveScope(ctx, s.Projects, req, savedsearch.ScopePolicy{
 		RequireProjectForEnvironment: true,
 		MaxResources:                 maxLogResources,
