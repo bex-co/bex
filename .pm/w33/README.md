@@ -43,7 +43,7 @@
 
 - [x] **022** — [Custom-domain lists filter and page the same on REST, GraphQL and MCP, as Render's list does](done/022.md) (~1h) ← transferred from w34-routine/293, same brainstorm, item 4 — **DONE 2026-12-10**. MCP pages every call in name order like REST, and GraphQL and MCP take `name`, `createdBefore` and `createdAfter` through REST's filter.
 
-- [ ] **023** — [Record the user's sign-off, or a Render capture, for the four custom-domain rules bex defined itself](023.md) (~30m; needs the user's answer) ← same brainstorm, item 5
+- [ ] **023** — [Record the user's sign-off, or a Render capture, for the four custom-domain rules bex defined itself](blocked/023.md) (~30m; needs the user's answer) ← same brainstorm, item 5 — **BLOCKED (user to sign off the four custom-domain rules or provide Render access)**. Render's custom-domains page, read again 2026-12-10, still says nothing on any of the four.
 
 - [ ] **024** — [A service create or Blueprint that declares custom domains past the plan's allowance asks for a payment method while the meter is live](024.md) (~1h) ← follow-up from w33/m919 t003 (2026-12-10): only the Add Custom Domain verb asks today
 
