@@ -29,7 +29,7 @@ set -euo pipefail
 # git, and the script prints their sha256.
 
 provider_repo=https://github.com/render-oss/terraform-provider-render.git
-provider_commit=06af456d9bdb1b839f29923ac7e435c4a1f01f3c # tip on 2026-11-16
+provider_commit=49d7c48f05108ce6adc213e08370b561ba6a193e # release v1.9.2, tip on 2026-12-07
 terraform_version=1.17.2
 terraform_sha256() {
   case "$1" in
