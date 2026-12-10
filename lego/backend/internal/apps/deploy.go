@@ -2478,6 +2478,9 @@ func (s *Service) previewBlueprintHosts(ctx context.Context, name string, desire
 		if err := s.checkHostsClaimable(ctx, probe, true, existing); err != nil {
 			return err
 		}
+		if err := s.checkPendingDomainClaims(ctx, probe, current); err != nil {
+			return err
+		}
 	}
 	if !existing {
 		return s.checkNewServingDomain(ctx, probe, probe.Labels[core.LabelTenant])
@@ -2503,6 +2506,42 @@ func (s *Service) previewBlueprintHosts(ctx context.Context, name string, desire
 		}
 	}
 	return s.checkServingDomain(ctx, probe)
+}
+
+// checkPendingDomainClaims is planNewApp's DomainHostsClaimed read for the
+// Blueprint validate path: the hosts the apply's ReplaceDomainClaims will
+// write — the declaration set, auto-paired siblings included — read against
+// durable claims. checkHostsClaimable's index above reads serving spec, which
+// never carries a pending claim (projectDomainClaims), so without this a
+// manifest declaring a host (or its www/apex partner) another app holds
+// pending validates clean and fails at apply. The service's own rows are
+// excluded, so a re-sync re-stating its hosts is not self-refused.
+func (s *Service) checkPendingDomainClaims(ctx context.Context, probe *appv1alpha1.App, current *appv1alpha1.App) error {
+	if s.Store == nil {
+		return nil // storeless: no durable claims to consult
+	}
+	declarations := s.claimDeclarations(probe)
+	hosts := make([]string, 0, len(declarations))
+	for _, declaration := range declarations {
+		hosts = append(hosts, declaration.Host)
+	}
+	if len(hosts) == 0 {
+		return nil
+	}
+	self := ""
+	if current != nil {
+		self = managedAppID(current)
+	}
+	claimed, err := s.Store.DomainHostsClaimedExcept(ctx, hosts, self)
+	if err != nil {
+		return errClaimServiceDomains(err)
+	}
+	if len(claimed) > 0 {
+		// Names the caller's own host, as the host gate does, so a Blueprint
+		// refusal locates it at its domains entry (w8/055).
+		return fmt.Errorf("%w: %q", errDomainInUse(), claimed[0])
+	}
+	return nil
 }
 
 // blueprintResourceError ties a semantic-stage refusal to the declaration that

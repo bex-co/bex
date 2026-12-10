@@ -431,6 +431,11 @@ type IntentStore interface {
 	// them before its first write (w5/m116).
 	ServiceNameTaken(ctx context.Context, tenantID, selfID, name string) (bool, error)
 	DomainHostsClaimed(ctx context.Context, hosts []string) ([]string, error)
+	// DomainHostsClaimedExcept is DomainHostsClaimed excluding one service's
+	// own rows, so Blueprint validation of an existing service refuses what
+	// its apply's ReplaceDomainClaims will without tripping on the hosts the
+	// service already holds.
+	DomainHostsClaimedExcept(ctx context.Context, hosts []string, exceptAppID string) ([]string, error)
 	// CreateDeploy opens a new deploy row (created when idle, queued behind an
 	// active release) — called on redeploy of a store-managed App so the deploys
 	// API reflects the push.
