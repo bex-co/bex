@@ -205,6 +205,85 @@ func TestValueRevealSeamsNeedTheKeyGrant(t *testing.T) {
 	}
 }
 
+// untouchedStore fails the test on any read or write: the store a refused
+// caller must never reach.
+type untouchedStore struct{ t *testing.T }
+
+func (u untouchedStore) Get(_ context.Context, path string) (map[string]string, error) {
+	u.t.Errorf("store read %s", path)
+	return nil, errors.New("store read")
+}
+
+func (u untouchedStore) Put(_ context.Context, path string, _ map[string]string) error {
+	u.t.Errorf("store write %s", path)
+	return errors.New("store write")
+}
+
+func (u untouchedStore) Delete(_ context.Context, path string) error {
+	u.t.Errorf("store delete %s", path)
+	return errors.New("store delete")
+}
+
+func (u untouchedStore) List(_ context.Context, path string) ([]string, error) {
+	u.t.Errorf("store list %s", path)
+	return nil, errors.New("store list")
+}
+
+// w36/m921: a service's variable and secret-file names are Render's "View
+// environment variables and secret files" as much as its values are, so the
+// name seams (GraphQL envVarKeys and secretFileNames, the Blueprint's
+// ListEnvVarNames, the rollback comparison's EnvironmentKeysAccess) refuse a
+// key without services_env: read before the store is read, and a granted key
+// reads them as before.
+func TestNameSeamsNeedTheKeyGrantBeforeAnyStoreRead(t *testing.T) {
+	grants := coretest.KeyGrants{"key-1": core.KeyGrantFromEntries([]string{"services:read"})}
+	key := core.WithIdentity(context.Background(), core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2})
+	refused := newService(untouchedStore{t}, sampleApp("web"))
+	refused.KeyGrants = grants
+	denied := func(seam string, err error) {
+		t.Helper()
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != core.KeyPermissionDeniedCode {
+			t.Errorf("Services Read only key %s = %v, want the %s refusal", seam, err, core.KeyServicesEnv)
+			return
+		}
+		if required, _ := coded.Params["required"].([]string); !slices.Equal(required, []string{string(core.KeyServicesEnv)}) {
+			t.Errorf("Services Read only key %s refusal requires %v, want [%s]", seam, required, core.KeyServicesEnv)
+		}
+	}
+	keys, err := refused.EnvVarKeys(key, "web")
+	denied("EnvVarKeys", err)
+	files, err := refused.SecretFileNames(key, "web")
+	denied("SecretFileNames", err)
+	names, err := refused.ListEnvVarNames(key, "web")
+	denied("ListEnvVarNames", err)
+	denied("EnvironmentKeysAccess", EnvironmentKeysAccess(refused)(key, "web"))
+	if len(keys)+len(files)+len(names) != 0 {
+		t.Errorf("a refused key got names: %v %v %v", keys, files, names)
+	}
+
+	store := newFakeSecretStore()
+	store.m[envPath("web")] = map[string]string{"FOO": "env-s3cret"}
+	store.m[filesPath("web")] = map[string]string{"a.txt": "file-s3cret"}
+	svc := newService(store, sampleApp("web"))
+	svc.KeyGrants = grants
+	grants["key-1"] = core.KeyGrantFromEntries([]string{"services:read", "services_env:read"})
+	for _, ctx := range []context.Context{key, context.Background()} {
+		if keys, err := svc.EnvVarKeys(ctx, "web"); err != nil || len(keys) != 1 || keys[0].Key != "FOO" || keys[0].Value != "" {
+			t.Errorf("EnvVarKeys = %+v, %v; want FOO without its value", keys, err)
+		}
+		if files, err := svc.SecretFileNames(ctx, "web"); err != nil || len(files) != 1 || files[0].Name != "a.txt" || files[0].Content != "" {
+			t.Errorf("SecretFileNames = %+v, %v; want a.txt without its content", files, err)
+		}
+		if names, err := svc.ListEnvVarNames(ctx, "web"); err != nil || !slices.Equal(names, []string{"FOO"}) {
+			t.Errorf("ListEnvVarNames = %v, %v; want [FOO]", names, err)
+		}
+		if err := EnvironmentKeysAccess(svc)(ctx, "web"); err != nil {
+			t.Errorf("EnvironmentKeysAccess = %v", err)
+		}
+	}
+}
+
 func TestSecretFiles_Authorization(t *testing.T) {
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "c1", Method: "oauth2"})
 	chk := &fakeChecker{allow: false}

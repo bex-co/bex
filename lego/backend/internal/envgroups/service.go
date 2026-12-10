@@ -2430,6 +2430,37 @@ func baseView(g store.EnvGroup) EnvGroupView {
 	}
 }
 
+// namesShown reports whether an answer may name a group's variables and
+// secret files and carry its revision. Render's envGroup omits envVars and
+// secretFiles "if the caller doesn't have the permission to read the
+// environment group's secret values", so a scoped API key not granted "View
+// environment group variable and secret file values", or whose grant cannot
+// be read, sees every group without them, on every surface (w36/m921).
+func (s *Service) namesShown(ctx context.Context) bool {
+	granted, err := s.KeyGrantAllows(ctx, core.KeyEnvGroupsValues)
+	return err == nil && granted
+}
+
+// withheld is view without its variable keys, secret-file names and
+// revision, as a group held by a save shows (baseView): what a caller
+// namesShown refuses sees.
+func withheld(view EnvGroupView) EnvGroupView {
+	view.EnvVars, view.SecretFiles, view.Revision, view.writtenContents = []EnvVarView{}, []SecretFileView{}, "", nil
+	return view
+}
+
+// shown passes a verb's group through as ctx's caller may see it
+// (namesShown), so each answer stays one call:
+// s.shown(ctx)(s.GetEnvGroup(ctx, id)).
+func (s *Service) shown(ctx context.Context) func(EnvGroupView, error) (EnvGroupView, error) {
+	return func(view EnvGroupView, err error) (EnvGroupView, error) {
+		if err != nil || s.namesShown(ctx) {
+			return view, err
+		}
+		return withheld(view), nil
+	}
+}
+
 // envGroupQuota refuses a create that would push workspace past its env-group
 // cap. MaxEnvGroups > 0 enables (production wires the env default of 100; 0
 // leaves tests uncapped).

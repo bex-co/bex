@@ -158,8 +158,23 @@ func TestScopedKeyIsRefusedOutsideItsGrantOnEverySurface(t *testing.T) {
 				t.Errorf("Services Read only key ran %s: %v", doc, out)
 			}
 		}
-		if doc := fragmentSpreadChain(maxGraphQLSensitiveWalkDepth+1, `envVarKeys { key }`); graphqlCode(graphqlDo(t, srv, key, doc)) == core.KeyPermissionDeniedCode {
+		if doc := fragmentSpreadChain(maxGraphQLSensitiveWalkDepth+1, `name`); graphqlCode(graphqlDo(t, srv, key, doc)) == core.KeyPermissionDeniedCode {
 			t.Errorf("Services Read only key refused a long fragment chain that reveals no value")
+		}
+		// A service's variable and secret-file names are Render's "View
+		// environment variables and secret files" too (w36/m921), on every
+		// root that reaches a service.
+		for _, doc := range []string{
+			`{ service(id: "web") { envVarKeys { key } } }`,
+			`{ service(id: "web") { secretFileNames { name } } }`,
+			`{ server(id: "web") { envVarKeys { key } } }`,
+			`{ services { secretFileNames { name } } }`,
+			fragmentSpreadChain(maxGraphQLSensitiveWalkDepth+1, `envVarKeys { key }`),
+		} {
+			out := graphqlDo(t, srv, key, doc)
+			if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{string(core.KeyServicesEnv)}) {
+				t.Errorf("Services Read only key read names with %s: %v", doc, out)
+			}
 		}
 	})
 

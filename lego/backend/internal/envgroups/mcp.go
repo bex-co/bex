@@ -111,8 +111,45 @@ type linkEnvGroupArgs struct {
 }
 
 type listEnvGroupsResult struct {
-	EnvGroups []renderEnvGroup `json:"envGroups"`
-	Cursor    string           `json:"cursor,omitempty"`
+	EnvGroups []mcpEnvGroup `json:"envGroups"`
+	Cursor    string        `json:"cursor,omitempty"`
+}
+
+// mcpEnvGroup is the group MCP answers: Render's envGroup, which leaves out
+// envVars and secretFiles, as REST's envGroupMeta does, for a caller not
+// shown them (namesShown, w36/m921). A caller shown them reads them as
+// before.
+type mcpEnvGroup struct {
+	renderEnvGroup
+	EnvVars     *[]EnvVarView     `json:"envVars,omitempty"`
+	SecretFiles *[]SecretFileView `json:"secretFiles,omitempty"`
+}
+
+// mcpGroups is groups as MCP answers them to ctx's caller.
+func (s *Service) mcpGroups(ctx context.Context, groups []renderEnvGroup) []mcpEnvGroup {
+	shown := s.namesShown(ctx)
+	out := make([]mcpEnvGroup, 0, len(groups))
+	for _, group := range groups {
+		if !shown {
+			group.EnvGroupView = withheld(group.EnvGroupView)
+			out = append(out, mcpEnvGroup{renderEnvGroup: group})
+			continue
+		}
+		out = append(out, mcpEnvGroup{renderEnvGroup: group, EnvVars: &group.EnvVars, SecretFiles: &group.SecretFiles})
+	}
+	return out
+}
+
+// mcpAnswered is a group tool's result: the group a verb returned, as ctx's
+// caller may see it, passing its error through:
+// s.mcpAnswered(ctx)(s.rendered(ctx)(s.GetEnvGroup(ctx, id))).
+func (s *Service) mcpAnswered(ctx context.Context) func(renderEnvGroup, error) (*mcp.CallToolResult, mcpEnvGroup, error) {
+	return func(group renderEnvGroup, err error) (*mcp.CallToolResult, mcpEnvGroup, error) {
+		if err != nil {
+			return nil, mcpEnvGroup{}, err
+		}
+		return nil, s.mcpGroups(ctx, []renderEnvGroup{group})[0], nil
+	}
 }
 
 type okResult struct {
@@ -124,7 +161,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_env_groups",
 		Title:       "List environment groups",
-		Description: "List one workspace's environment groups with cursor paging (names, linked services, and env-var keys / secret-file names — no values); Render's name, environment, and timestamp filters are REST-only.",
+		Description: "List one workspace's environment groups with cursor paging (names, linked services, and env-var keys / secret-file names — no values; an API key without env_group_values: read gets no keys or names); Render's name, environment, and timestamp filters are REST-only.",
 		InputSchema: mcputil.InputSchema[listEnvGroupsArgs](
 			mcputil.NonNullProps("limit"),
 		),
@@ -145,7 +182,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, listEnvGroupsResult{}, err
 		}
-		result := listEnvGroupsResult{EnvGroups: page}
+		result := listEnvGroupsResult{EnvGroups: s.mcpGroups(ctx, page)}
 		if requested && len(page) > 0 {
 			result.Cursor = page[len(page)-1].ID
 		}
@@ -155,10 +192,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_env_group",
 		Title:       "Get environment group",
-		Description: "Get one environment group by id (keys/names + linked services, no values).",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupArgs) (*mcp.CallToolResult, renderEnvGroup, error) {
-		g, err := s.rendered(ctx)(s.GetEnvGroup(ctx, in.ID))
-		return nil, g, err
+		Description: "Get one environment group by id (keys/names + linked services, no values; an API key without env_group_values: read gets no keys or names).",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in envGroupArgs) (*mcp.CallToolResult, mcpEnvGroup, error) {
+		return s.mcpAnswered(ctx)(s.rendered(ctx)(s.GetEnvGroup(ctx, in.ID)))
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -166,13 +202,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title:       "Create environment group",
 		Description: "Create an environment group, optionally with initial variables, secret files, and service links in one atomic operation.",
 		InputSchema: mcputil.InputSchema[createEnvGroupArgs](mcputil.NullableEnvVarValue("envVars")),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createEnvGroupArgs) (*mcp.CallToolResult, renderEnvGroup, error) {
-		g, err := s.committed(ctx)(s.CreateEnvGroup(ctx, CreateEnvGroupRequest{
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createEnvGroupArgs) (*mcp.CallToolResult, mcpEnvGroup, error) {
+		return s.mcpAnswered(ctx)(s.committed(ctx)(s.CreateEnvGroup(ctx, CreateEnvGroupRequest{
 			Name: in.Name, OwnerID: core.NamedWorkspace(ctx),
 			EnvironmentID: in.EnvironmentID, EnvVars: in.EnvVars,
 			SecretFiles: in.SecretFiles, ServiceIDs: in.ServiceIDs,
-		}))
-		return nil, g, err
+		})))
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -189,9 +224,8 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title:       "Rename environment group",
 		Description: "Rename an environment group without changing its id, contents, or service links.",
 		Annotations: mcputil.NonDestructiveAnnotations(true, false),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in renameEnvGroupArgs) (*mcp.CallToolResult, renderEnvGroup, error) {
-		g, err := s.committed(ctx)(s.RenameEnvGroup(ctx, in.ID, in.Name))
-		return nil, g, err
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in renameEnvGroupArgs) (*mcp.CallToolResult, mcpEnvGroup, error) {
+		return s.mcpAnswered(ctx)(s.committed(ctx)(s.RenameEnvGroup(ctx, in.ID, in.Name)))
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -199,24 +233,22 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Title:       "Move environment group",
 		Description: "Move an environment group to a compatible Environment or back to workspace scope without changing sibling memberships. As on Render, a group linked to a service in its environment cannot leave it (ENV_GROUP_MOVE_LINKED_SERVICES): unlink the service first, or clone the group into the other environment.",
 		Annotations: mcputil.NonDestructiveAnnotations(true, false),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in moveEnvGroupArgs) (*mcp.CallToolResult, renderEnvGroup, error) {
-		group, err := s.committed(ctx)(s.MoveEnvGroup(ctx, in.ID, in.EnvironmentID))
-		return nil, group, err
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in moveEnvGroupArgs) (*mcp.CallToolResult, mcpEnvGroup, error) {
+		return s.mcpAnswered(ctx)(s.committed(ctx)(s.MoveEnvGroup(ctx, in.ID, in.EnvironmentID)))
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "clone_env_group",
 		Title:       "Clone environment group",
 		Description: "Clone variables and secret files server-side into a new group in the selected workspace without copying service links or returning values.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cloneEnvGroupArgs) (*mcp.CallToolResult, renderEnvGroup, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in cloneEnvGroupArgs) (*mcp.CallToolResult, mcpEnvGroup, error) {
 		ownerID := in.OwnerID
 		if ownerID == "" {
 			ownerID = core.NamedWorkspace(ctx)
 		}
-		group, err := s.committed(ctx)(s.CloneEnvGroup(ctx, in.ID, CloneEnvGroupRequest{
+		return s.mcpAnswered(ctx)(s.committed(ctx)(s.CloneEnvGroup(ctx, in.ID, CloneEnvGroupRequest{
 			Name: in.Name, OwnerID: ownerID, EnvironmentID: in.EnvironmentID,
-		}))
-		return nil, group, err
+		})))
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{

@@ -291,13 +291,17 @@ func (s *Service) scopeAuthorized(ctx context.Context, a *appv1alpha1.App, reque
 }
 
 // EnvironmentKeysAccess is the access a service's env var keys and secret
-// file names are read with on its Environment page: can_view_sensitive, and
-// the Admin role in a protected environment. deploys.RollbackComparison names
+// file names are read with on its Environment page: can_view_sensitive, the
+// Admin role in a protected environment, and a scoped API key's
+// services_env: read (w36/m921). deploys.RollbackComparison names
 // those keys, so it asks this first (w1/m646). Nothing is read. A function,
 // not a Service method, so the verb sweeps do not take it for a verb: its
 // check belongs to the verb that asks.
 func EnvironmentKeysAccess(s *Service) func(ctx context.Context, service string) error {
 	return func(ctx context.Context, service string) error {
+		if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
+			return err
+		}
 		// A closure names no verb, so the check records this function's name (w21/093).
 		_, _, _, err := s.scope(core.WithAuditVerb(ctx, AuditVerbEnvironmentKeysAccess), core.RelCanViewSensitive, service)
 		return err
@@ -1006,8 +1010,14 @@ func (s *Service) SeedEnvVars(ctx context.Context, service string, literals map[
 // --- core.EnvVarReader: the seam apps' GraphQL uses to nest env vars ------------
 
 // EnvVarKeys lists a service's env-var keys only (value empty), the Render
-// dashboard shape (`service{ envVarKeys{ id key } }`). id == key.
+// dashboard shape (`service{ envVarKeys{ id key } }`). id == key. The names
+// are Render's "View environment variables and secret files" as much as the
+// values are, so a scoped API key needs the same grant as EnvVarValue, checked
+// before any store read (w36/m921).
 func (s *Service) EnvVarKeys(ctx context.Context, service string) ([]core.EnvVar, error) {
+	if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
+		return nil, err
+	}
 	env, a, revision, err := s.readAuthorizedEnv(ctx, service)
 	if err != nil {
 		return nil, err
@@ -1579,8 +1589,12 @@ var (
 // and the manifest's, sorted — the Blueprint generator's seam (w8/m22):
 // generated manifests emit sync:false name-only entries, so values must never
 // leave this package for that path, and no referenced Secret is read for it.
-// MCP list_environment_variables answers these names too (w5/205).
+// MCP list_environment_variables answers these names too (w5/205). A scoped
+// API key needs EnvVarKeys' grant for them (w36/m921).
 func (s *Service) ListEnvVarNames(ctx context.Context, service string) ([]string, error) {
+	if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
+		return nil, err
+	}
 	vars, _, err := s.listEnvVars(ctx, service, false)
 	if err != nil {
 		return nil, err

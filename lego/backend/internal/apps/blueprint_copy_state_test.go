@@ -340,6 +340,73 @@ func TestBlueprintCopiesFollowTheSourcesEffectiveConfiguration(t *testing.T) {
 		})
 	}
 
+	// w36/m921: whether the source's own store sets the copied key is a
+	// variable name, Render's "View environment variables and secret files".
+	// A caller refused the names learns nothing from validation: it answers
+	// the same whether the store sets the key or not, the copy is left to the
+	// apply to read live, and the apply refuses a key without the read before
+	// any write, whichever the store holds.
+	t.Run("own store unread without the env read grant", func(t *testing.T) {
+		svc, _ := newServices()
+		owner := core.WithIdentity(context.Background(), core.Identity{Subject: "owner", Method: "session"})
+		manifest := doc(link("a"))
+		if _, err := svc.DeployStack(owner, DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatalf("first apply: %v", err)
+		}
+		svc.KeyGrants = keyGrantsFunc(func(context.Context, string) (core.KeyGrant, error) {
+			return core.KeyGrantFromEntries([]string{"services:read_write", "blueprints:read_write", "services_env:write", "env_groups:read_write", "env_group_values:read_write"}), nil
+		})
+		key := core.WithIdentity(context.Background(), core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2})
+		validated := func(step string) string {
+			t.Helper()
+			v, err := svc.ValidateBlueprint(key, "", manifest, "")
+			if err != nil || !v.Valid {
+				t.Fatalf("%s: validation = %+v, %v; want valid", step, v, err)
+			}
+			out, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(out)
+		}
+		refusedApply := func(step string) {
+			t.Helper()
+			before := getApp(t, svc.Client, core.CRName(core.DefaultTenant, "consumer")).ResourceVersion
+			_, err := svc.DeployStack(key, DeployRequest{Manifest: manifest})
+			var coded *core.CodedError
+			if !errors.As(err, &coded) || coded.Code != core.KeyPermissionDeniedCode || !strings.Contains(err.Error(), "View environment variables") {
+				t.Fatalf("%s: reapply = %v, want api_key_permission_denied for %s", step, err, core.KeyServicesEnv)
+			}
+			if after := getApp(t, svc.Client, core.CRName(core.DefaultTenant, "consumer")).ResourceVersion; after != before {
+				t.Fatalf("%s: a refused reapply wrote the consumer (%s -> %s)", step, before, after)
+			}
+		}
+		setOwn(t, svc, owner, "OTHER", "x")
+		unset := validated("the key unset")
+		refusedApply("the key unset")
+		setOwn(t, svc, owner, "VALUE", "edited")
+		if set := validated("the key set"); set != unset {
+			t.Fatalf("validation tells whether the source's own store sets VALUE:\nunset %s\nset   %s", unset, set)
+		}
+		refusedApply("the key set")
+	})
+
+	// A Viewer may not read the source's names either, and validates rather
+	// than being refused the whole validation.
+	t.Run("viewer validates over an existing source", func(t *testing.T) {
+		svc, _ := newServices()
+		owner := core.WithIdentity(context.Background(), core.Identity{Subject: "owner", Method: "session"})
+		manifest := doc(link("a"))
+		if _, err := svc.DeployStack(owner, DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatalf("first apply: %v", err)
+		}
+		setOwn(t, svc, owner, "VALUE", "edited")
+		svc.Authz = denyRelationChecker{deny: core.RelCanViewSensitive}
+		if v, err := svc.ValidateBlueprint(owner, "", manifest, ""); err != nil || !v.Valid {
+			t.Fatalf("a viewer's validation = %+v, %v; want valid", v, err)
+		}
+	})
+
 	// A second declaration of the consumer's key would shadow the copy's
 	// store value, so a copy that turns live is refused at its own entry.
 	t.Run("live copy shadowed by the consumer's own literal", func(t *testing.T) {

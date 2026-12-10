@@ -2368,9 +2368,9 @@ type existingSourceEnv struct {
 	// gives it (knownServiceEnv over its current and declared links).
 	known map[string]knownValue
 	// own is the names its own env store holds, read once a group value
-	// needs them.
-	own     []string
-	ownRead bool
+	// needs them; ownRefused, that the caller may not read them.
+	own                 []string
+	ownRead, ownRefused bool
 }
 
 // fileGivenValue is key's value on an existing source once the apply is done,
@@ -2378,7 +2378,12 @@ type existingSourceEnv struct {
 // been edited since), set by exactly one of its links (its current ones, then
 // those the file declares, LinkEnvGroup), all of them groups the file
 // declares, and not set over that group by its own store, which projects
-// after its groups (w8/m64 t007). Names only: no value is read here.
+// after its groups (w8/m64 t007). Names only: no value is read here. A
+// caller refused those names (a scoped key without services_env: read, a
+// Viewer, a non-Admin in a protected environment) learns nothing from them:
+// the copy is left to the apply to read live, so validation answers the same
+// whatever the store holds, and the apply's strict liveCopyProblems refuses
+// the caller before any write (w36/m921).
 func (s *Service) fileGivenValue(ctx context.Context, state *existingSourceEnv, key string, groups []parsedEnvGroup) (string, bool, error) {
 	if _, seeded := state.source.env.seedLiterals[key]; seeded {
 		return "", false, nil
@@ -2403,12 +2408,12 @@ func (s *Service) fileGivenValue(ctx context.Context, state *existingSourceEnv, 
 	if v.group != "" && s.EnvNames != nil {
 		if !state.ownRead {
 			names, err := s.EnvNames.ListEnvVarNames(ctx, state.app.Name)
-			if err != nil {
+			if err != nil && !errors.Is(err, core.ErrForbidden) {
 				return "", false, err
 			}
-			state.own, state.ownRead = names, true
+			state.own, state.ownRefused, state.ownRead = names, err != nil, true
 		}
-		if slices.Contains(state.own, key) {
+		if state.ownRefused || slices.Contains(state.own, key) {
 			return "", false, nil
 		}
 	}

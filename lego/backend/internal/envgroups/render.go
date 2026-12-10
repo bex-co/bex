@@ -223,11 +223,11 @@ func (s *Service) revealGroups(ctx context.Context, groups []renderEnvGroup, rea
 // cannot be revealed: a retry cannot repeat the write.
 func (s *Service) revealedOne(ctx context.Context, group renderEnvGroup, committed bool) (any, error) {
 	// A write's response reveals the whole group's values, not only the ones
-	// the write set, so a scoped key not granted them gets it masked (w9/m496).
-	if committed {
-		if granted, err := s.KeyGrantAllows(ctx, core.KeyEnvGroupsValues); err != nil || !granted {
-			return group, nil
-		}
+	// the write set, so a scoped key not granted them, or whose grant cannot
+	// be read, gets the group a read gives it: without its variables, files
+	// or revision (w9/m496, w36/m921).
+	if committed && !s.namesShown(ctx) {
+		return envGroupMeta(group), nil
 	}
 	out, err := s.revealGroups(ctx, []renderEnvGroup{group}, !committed)
 	if err != nil {

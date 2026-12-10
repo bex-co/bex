@@ -799,7 +799,7 @@ func TestMCP_EnvGroupEditingRoundTrip(t *testing.T) {
 	var secondPage listEnvGroupsResult
 	call("list_env_groups", map[string]any{"limit": 2, "cursor": firstPage.Cursor}, &secondPage)
 	if len(secondPage.EnvGroups) != 1 || secondPage.Cursor != secondPage.EnvGroups[0].ID ||
-		slices.ContainsFunc(firstPage.EnvGroups, func(g renderEnvGroup) bool { return g.ID == secondPage.EnvGroups[0].ID }) {
+		slices.ContainsFunc(firstPage.EnvGroups, func(g mcpEnvGroup) bool { return g.ID == secondPage.EnvGroups[0].ID }) {
 		t.Fatalf("list_env_groups paging overlapped or lost a group: first=%+v second=%+v", firstPage, secondPage)
 	}
 	call("link_env_group", map[string]any{"id": group.ID, "serviceId": "web"}, nil)

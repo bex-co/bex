@@ -17,6 +17,7 @@ limitations under the License.
 package envgroups
 
 import (
+	"context"
 	"errors"
 
 	"github.com/graphql-go/graphql"
@@ -28,8 +29,10 @@ import (
 // graphql.go is the env-groups GraphQL fragment. Types carry distinct names
 // (EnvGroupVar/EnvGroupSecretFile, not the apps feature's EnvVar/SecretFile) so
 // the single merged schema has no duplicate-type collision. Group list/detail
-// reads are keys/names-only; the top-level per-value queries reveal sensitive
-// values on demand. Mutations return a success boolean except create/rename.
+// reads are keys/names-only, and empty, with no revision, for a scoped API key
+// not granted the values (namesShown, w36/m921); the top-level per-value
+// queries reveal sensitive values on demand. Mutations return a success
+// boolean except create/rename/move/clone, which answer the group as a read.
 
 var envGroupVarGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "EnvGroupVar",
@@ -274,10 +277,17 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
+				if !s.namesShown(p.Context) {
+					for i := range groups {
+						groups[i] = withheld(groups[i])
+					}
+				}
 				return gqlutil.Page(p, groups, func(group EnvGroupView) string { return group.ID }), nil
 			},
 		},
-		"envGroup": gqlutil.IDVerb(envGroupGQLType, s.GetEnvGroup),
+		"envGroup": gqlutil.IDVerb(envGroupGQLType, func(ctx context.Context, id string) (EnvGroupView, error) {
+			return s.shown(ctx)(s.GetEnvGroup(ctx, id))
+		}),
 		// envGroupActions projects the group's restricted verbs' decisions
 		// (ADR087; w4/m594): revealing its values, changing them and deleting
 		// it, Admin-only in a protected environment. A bex extension.
@@ -325,18 +335,22 @@ func (s *Service) graphQLMutation() graphql.Fields {
 				"serviceIds":    gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.CreateEnvGroup(p.Context, CreateEnvGroupRequest{
+				return s.shown(p.Context)(s.CreateEnvGroup(p.Context, CreateEnvGroupRequest{
 					Name:          p.Args["name"].(string),
 					OwnerID:       gqlutil.Str(p.Args, "ownerId"),
 					EnvironmentID: gqlutil.Str(p.Args, "environmentId"),
 					EnvVars:       createVarsFromArgs(p.Args["envVars"]),
 					SecretFiles:   createFilesFromArgs(p.Args["secretFiles"]),
 					ServiceIDs:    gqlutil.StringList(p.Args["serviceIds"]),
-				})
+				}))
 			},
 		},
-		"renameEnvGroup": gqlutil.ArgMutation(envGroupGQLType, "name", s.RenameEnvGroup),
-		"moveEnvGroup":   gqlutil.ArgMutation(envGroupGQLType, "environmentId", s.MoveEnvGroup),
+		"renameEnvGroup": gqlutil.ArgMutation(envGroupGQLType, "name", func(ctx context.Context, id, name string) (EnvGroupView, error) {
+			return s.shown(ctx)(s.RenameEnvGroup(ctx, id, name))
+		}),
+		"moveEnvGroup": gqlutil.ArgMutation(envGroupGQLType, "environmentId", func(ctx context.Context, id, environmentID string) (EnvGroupView, error) {
+			return s.shown(ctx)(s.MoveEnvGroup(ctx, id, environmentID))
+		}),
 		"cloneEnvGroup": &graphql.Field{
 			Type: envGroupGQLType,
 			Args: graphql.FieldConfigArgument{
@@ -346,10 +360,10 @@ func (s *Service) graphQLMutation() graphql.Fields {
 				"environmentId": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.CloneEnvGroup(p.Context, p.Args["id"].(string), CloneEnvGroupRequest{
+				return s.shown(p.Context)(s.CloneEnvGroup(p.Context, p.Args["id"].(string), CloneEnvGroupRequest{
 					Name: p.Args["name"].(string), OwnerID: gqlutil.Str(p.Args, "ownerId"),
 					EnvironmentID: gqlutil.Str(p.Args, "environmentId"),
-				})
+				}))
 			},
 		},
 		"deleteEnvGroup": &graphql.Field{

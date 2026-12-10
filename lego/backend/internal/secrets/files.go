@@ -739,8 +739,13 @@ func (s *Service) DeleteSecretFile(ctx context.Context, service, name string) er
 // --- core.SecretFileReader: the seam apps' GraphQL uses to nest secret files ----
 
 // SecretFileNames lists a service's secret-file names only (content empty), the
-// dashboard shape (`service{ secretFileNames{ id name } }`). id == name.
+// dashboard shape (`service{ secretFileNames{ id name } }`). id == name. Under
+// the same key grant as SecretFileContent, checked before any store read
+// (w36/m921).
 func (s *Service) SecretFileNames(ctx context.Context, service string) ([]core.SecretFile, error) {
+	if err := s.RequireKeyGrant(ctx, envValueKeyGrant(service)); err != nil {
+		return nil, err
+	}
 	files, err := s.ListSecretFiles(ctx, service)
 	if err != nil {
 		return nil, err

@@ -64,6 +64,10 @@ type renderEnvGroupMeta struct {
 	CreatedAt     string        `json:"createdAt,omitempty"`
 	UpdatedAt     string        `json:"updatedAt,omitempty"`
 	ServiceLinks  []serviceLink `json:"serviceLinks"`
+	// PendingServiceIDs is a create-with-services answer's, as on
+	// EnvGroupView: a write answering this shape keeps it (w36/m921), and a
+	// read never has it.
+	PendingServiceIDs []string `json:"pendingServiceIds,omitempty"`
 }
 
 type metaGroupWithCursor struct {
@@ -88,7 +92,7 @@ func envGroupMeta(group renderEnvGroup) renderEnvGroupMeta {
 	return renderEnvGroupMeta{
 		ID: group.ID, Name: group.Name, OwnerID: group.OwnerID,
 		EnvironmentID: group.EnvironmentID, CreatedAt: group.CreatedAt,
-		UpdatedAt: group.UpdatedAt, ServiceLinks: links,
+		UpdatedAt: group.UpdatedAt, ServiceLinks: links, PendingServiceIDs: group.PendingServiceIDs,
 	}
 }
 

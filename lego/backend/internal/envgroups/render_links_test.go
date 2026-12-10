@@ -38,7 +38,12 @@ import (
 // mcpSession connects an in-memory MCP client to svc's tools.
 func mcpSession(t *testing.T, svc *Service) *mcp.ClientSession {
 	t.Helper()
-	ctx := testCtx()
+	return mcpSessionAs(t, svc, testCtx())
+}
+
+// mcpSessionAs is mcpSession whose tools run as ctx's caller.
+func mcpSessionAs(t *testing.T, svc *Service, ctx context.Context) *mcp.ClientSession {
+	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "bex", Version: "0"}, nil)
 	svc.RegisterMCP(srv)
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
