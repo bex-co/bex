@@ -35,6 +35,7 @@ import (
 	"log"
 	"maps"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -749,6 +750,9 @@ type Deps struct {
 	// EdgeIPv4 is BEX_EDGE_IPV4: the committed edge address an apex custom
 	// domain's A-record fallback names (w4/740). Empty shows none.
 	EdgeIPv4 string
+	// MCPEgressIPs is BEX_MCP_EGRESS_IPS: the addresses query_render_postgres
+	// names when a database's IP allowlist misses one (w37/m944). nil: unknown.
+	MCPEgressIPs []netip.Addr
 	// ProxiedHosts detects Cloudflare-proxied custom domains so the service
 	// and environment allowlist responses can warn that the allowlist sees
 	// Cloudflare's edge there (w1/m171). nil (tests) detects nothing.
@@ -1203,6 +1207,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		Owners:       workspaceSvc,
 		Metadata:     resourceMetadata,
 		PodLogs:      d.PodLogs,
+		MCPEgressIPs: d.MCPEgressIPs,
 	}
 	pg.DatabaseLogs = datastoreLogsAdapter(logSvc)
 	// The almost-full warning's usage read: the disk graph's own series

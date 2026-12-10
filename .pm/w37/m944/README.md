@@ -1,23 +1,23 @@
 # w37 · m944 — `query_render_postgres` honors the database's IP allowlist, as Render's does
 
-**Worker:** worker37 **Goal:** MCP `query_render_postgres` refuses a database its owner closed to external connections, and names the addresses an allowlist misses, in Render's words. **Status:** todo
+**Worker:** worker37 **Goal:** MCP `query_render_postgres` refuses a database its owner closed to external connections, and names the addresses an allowlist misses, in Render's words. **Status:** todo (t001–t003, t005–t007 done; t004's live check waits for the deploy)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Record Render's allowlist behaviour for query_render_postgres](t001.md) | 30m | — |
-| t002 | [Refuse a database whose allowlist is empty](t002.md) | 60m | t001 |
-| t003 | [Name the egress addresses the allowlist misses](t003.md) | 75m | t002 |
-| t004 | [Live check on dev-37](t004.md) | 30m | t003 |
-| t005 | [Render parity](t005.md) | 30m | t004 |
-| t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 45m | t005 |
+| t001 | [Record Render's allowlist behaviour for query_render_postgres](done/t001.md) — **DONE** | 30m | — |
+| t002 | [Refuse a database whose allowlist is empty](done/t002.md) — **DONE** | 60m | t001 |
+| t003 | [Name the egress addresses the allowlist misses](done/t003.md) — **DONE** | 75m | t002 |
+| t004 | [Live check on production](t004.md) | 30m | t003 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 30m | t004 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 45m | t005 |
 | t008 | [Closeout](t008.md) | 15m | t007 |
 
 ## Definition of done
 
-1. On dev-37, `query_render_postgres` on a private database (served `ipAllowList: []`) answers Render's refusal and runs no SQL; on a database whose allowlist holds `0.0.0.0/0` it answers rows.
+1. On production, `query_render_postgres` on a private database (served `ipAllowList: []`) answers Render's refusal and runs no SQL; on a database whose allowlist holds `0.0.0.0/0` it answers rows. Amended 2026-12-10: dev-37 cannot exist (`scripts/dev-env.sh` takes N from 1 to 10, and the worker host has no kind, kubectl or helm), so the walk runs on production, as w37/m943's does; the same three answers already pass against a real PostgreSQL (`TestMCPQueryAllowlistIntegration`).
 2. With `BEX_MCP_EGRESS_IPS` set, an allowlist that misses a listed address is refused with Render's connection-failure text naming the missing blocks; a malformed value stops startup.
 3. The ADR018 Read-only SQL query row records Render's behaviour at `ac41a6c` and any residual with its trigger; `go test ./...` passes in `lego/backend`.
 

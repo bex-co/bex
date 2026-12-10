@@ -49,6 +49,9 @@ func TestComposedMCPQueryKeepsExactNumbers(t *testing.T) {
 	ws := mustCreate(t, workspaceStore, "exact", "hobby", "client-1")
 	db := ownedDB("exact-db", ws.ID)
 	db.Spec.Plan = "free"
+	// Public with no saved rules, as a new database is: its served allowlist
+	// admits query_render_postgres (w37/m944).
+	db.Spec.Public = true
 	db.Status = appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady, SecretName: "exact-db-app"}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "exact-db-app", Namespace: "default"},

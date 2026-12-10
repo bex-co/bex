@@ -41,6 +41,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/logs"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage"
 	"github.com/bex-co/bex/lego/backend/internal/oidcissuer"
+	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/registryread"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sessionegress"
@@ -96,6 +97,15 @@ type Config struct {
 	// load balancer's address (output traefik_load_balancer_ipv4). Unset: no
 	// A-record fallback is shown. Not a public IPv4: startup is refused.
 	EdgeIPv4 string
+	// BEX_MCP_EGRESS_IPS is Render's MCP_EGRESS_IPS (render-mcp-server #301,
+	// w37/m944): the comma-separated addresses the MCP server would connect to
+	// databases from. Set, query_render_postgres refuses a database whose IP
+	// allowlist misses any of them and names the missing /32 or /128 blocks,
+	// as Render's hosted server does. Unset (production: bex-api queries
+	// in-cluster, and has no stable external address until ADR125), only an
+	// empty allowlist is refused. Anything but distinct plain IPv4 or IPv6
+	// addresses refuses startup, in stdio mode too, as Render's server does.
+	MCPEgressIPs []netip.Addr
 	// BEX_PUBLIC_IMAGE_REGISTRIES ("true" unless "false") accepts images from
 	// any public registry, as on Render (w5/171). A cluster whose nodes do not
 	// all carry the containerd link-local deny yet pins it false.
@@ -476,6 +486,11 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 		}
 	}
 	cfg.EdgeIPv4 = p.edgeIPv4("BEX_EDGE_IPV4")
+	if ips, err := postgres.ParseMCPEgressIPs(getenv(postgres.MCPEgressIPsEnv)); err != nil {
+		p.err(err)
+	} else {
+		cfg.MCPEgressIPs = ips
+	}
 	cfg.PublicImageRegistries = getenv("BEX_PUBLIC_IMAGE_REGISTRIES") != "false"
 	if platform, err := registryread.ParsePlatform(getenv("BEX_IMAGE_PLATFORM")); err != nil {
 		p.errorf("invalid BEX_IMAGE_PLATFORM: %v", err)

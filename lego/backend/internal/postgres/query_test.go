@@ -503,11 +503,13 @@ var testDBServesTLS = sync.OnceValue(func() bool {
 
 // seedDatabaseAt seeds a Ready Database whose "<name>-app" Secret uri points at
 // the given target, so svc.Query exercises the full secret→dial→execute stack.
+// It is public with no saved rules, as a new database is (CreateExposure), so
+// its served allowlist (0.0.0.0/0, ::/0) admits query_render_postgres.
 func seedDatabaseAt(t *testing.T, svc *Service, name, uri string) {
 	t.Helper()
 	db := &appv1alpha1.Database{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
-		Spec:       appv1alpha1.DatabaseSpec{Plan: "free"},
+		Spec:       appv1alpha1.DatabaseSpec{Plan: "free", Public: true},
 		Status:     appv1alpha1.DatabaseStatus{Phase: appv1alpha1.DBPhaseReady, SecretName: name + "-app"},
 	}
 	sec := &corev1.Secret{

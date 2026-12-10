@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -631,6 +632,29 @@ func TestLoadConfigOutboundIPs(t *testing.T) {
 		if _, _, err := loadFor(t, map[string]string{"BEX_OUTBOUND_IPS": "198.51.100.7," + bad}); err == nil ||
 			!strings.Contains(err.Error(), "BEX_OUTBOUND_IPS") {
 			t.Errorf("%q: err = %v, want a startup refusal", bad, err)
+		}
+	}
+}
+
+// BEX_MCP_EGRESS_IPS is Render's MCP_EGRESS_IPS (w37/m944): unset leaves the
+// addresses unknown, a list is kept in order, and anything but distinct plain
+// addresses refuses startup, in stdio mode too, as Render's server refuses to
+// start.
+func TestLoadConfigMCPEgressIPs(t *testing.T) {
+	cfg, _, err := loadFor(t, map[string]string{})
+	if err != nil || cfg.MCPEgressIPs != nil {
+		t.Fatalf("unset: MCPEgressIPs=%v err=%v, want nil", cfg.MCPEgressIPs, err)
+	}
+	cfg, _, err = loadFor(t, map[string]string{"BEX_MCP_EGRESS_IPS": " 203.0.113.7, 2001:db8::7 "})
+	if err != nil || !slices.Equal(cfg.MCPEgressIPs, []netip.Addr{netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("2001:db8::7")}) {
+		t.Fatalf("MCPEgressIPs=%v err=%v, want both addresses in order", cfg.MCPEgressIPs, err)
+	}
+	for _, bad := range []string{"203.0.113.7,203.0.113.7", "203.0.113.0/24", "203.0.113.7,", "::ffff:203.0.113.7", "mcp.bex.co"} {
+		for _, stdio := range []string{"", "1"} {
+			if _, _, err := loadFor(t, map[string]string{"BEX_MCP_EGRESS_IPS": bad, "BEX_MCP_STDIO": stdio}); err == nil ||
+				!strings.Contains(err.Error(), "BEX_MCP_EGRESS_IPS") {
+				t.Errorf("%q (stdio %q): err = %v, want a startup refusal", bad, stdio, err)
+			}
 		}
 	}
 }

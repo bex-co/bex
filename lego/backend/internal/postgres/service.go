@@ -26,6 +26,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,6 +126,10 @@ type Service struct {
 	// StorageUsed reads a database's current used bytes for GraphQL's
 	// storageUsed and storageUsedPercent (w3/m656). nil reads them as null.
 	StorageUsed StorageUsedSource
+	// MCPEgressIPs is BEX_MCP_EGRESS_IPS: the addresses query_render_postgres
+	// names when a database's allowlist misses one (w37/m944). nil means
+	// unknown, as Render's MCP_EGRESS_IPS unset.
+	MCPEgressIPs []netip.Addr
 }
 
 // PostgresView is the Render-shaped "postgres" object.

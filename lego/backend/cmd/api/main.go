@@ -341,6 +341,7 @@ func main() {
 		ReservedDomains:    cfg.ReservedDomains,
 		ACMEDelegationZone: cfg.ACMEDelegationZone,
 		EdgeIPv4:           cfg.EdgeIPv4,
+		MCPEgressIPs:       cfg.MCPEgressIPs,
 		// One shared detector (and DNS cache) for the allowlist's
 		// Cloudflare-proxied-domain warning on services and environments.
 		ProxiedHosts: core.NewProxiedHostDetector(),
