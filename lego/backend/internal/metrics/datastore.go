@@ -18,6 +18,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -248,6 +249,8 @@ func datastoreLimitMetric(metric string) (string, bool) {
 		return "", false
 	}
 }
+
+var errDatastoreMetricInapplicable = errors.New("is not served for")
 
 func isDatastoreMetric(metric string) bool {
 	switch metric {
@@ -640,7 +643,7 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 	q.Start = start
 
 	if !isDatastoreMetric(q.Metric) {
-		return nil, fmt.Errorf("%w: metric %q is not served for %s %s", core.ErrBadRequest, q.Metric, datastoreNoun(q.Kind), q.Resource)
+		return nil, fmt.Errorf("%w: metric %q %w %s %s", core.ErrBadRequest, q.Metric, errDatastoreMetricInapplicable, datastoreNoun(q.Kind), q.Resource)
 	}
 	limitMetric, canPercentage := datastoreLimitMetric(q.Metric)
 	if q.Percentage && !canPercentage {

@@ -111,8 +111,9 @@ func TestBandwidthRefusesStepsAndWindowsBelowOneMinute(t *testing.T) {
 // Render's project Service Metrics page asks GraphQL for bandwidth at its CPU
 // step, 30 seconds up to a 12-hour window (w2/m852): GraphQL reads a step
 // below the minimum at the minimum instead of failing the chart, and still
-// refuses a window shorter than one bucket. MCP keeps the refusal.
-func TestBandwidthMinimumOnGraphQLAndMCP(t *testing.T) {
+// refuses a window shorter than one bucket. MCP delegates step selection to
+// the bandwidth endpoint.
+func TestBandwidthStepsOnGraphQLAndMCP(t *testing.T) {
 	svc, got := bandwidthGranularityService(t)
 	end := time.Now().UTC().Truncate(time.Second)
 	start := end.Add(-5 * time.Minute)
@@ -154,23 +155,21 @@ func TestBandwidthMinimumOnGraphQLAndMCP(t *testing.T) {
 	cs := mcpSession(t, svc)
 	for _, metricType := range []string{"bandwidth", "bandwidth_usage"} {
 		for _, spelling := range []string{"resolution", "resolutionSeconds"} {
-			for _, tc := range []struct {
-				seconds float64
-				wantErr bool
-			}{{3, true}, {60, false}} {
+			for _, seconds := range []float64{30, 300} {
+				*got = nil
 				result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
 					Name: "get_metrics",
 					Arguments: map[string]any{
 						"resourceId": "web", "metricTypes": []string{metricType},
 						"startTime": start.Format(time.RFC3339), "endTime": end.Format(time.RFC3339),
-						spelling: tc.seconds,
+						spelling: seconds,
 					},
 				})
-				if err != nil {
-					t.Fatalf("%s %s=%v: %v", metricType, spelling, tc.seconds, err)
+				if err != nil || result.IsError {
+					t.Fatalf("%s %s=%v: err=%v result=%+v", metricType, spelling, seconds, err, result)
 				}
-				if result.IsError != tc.wantErr {
-					t.Errorf("%s %s=%v: IsError=%v, want %v (%+v)", metricType, spelling, tc.seconds, result.IsError, tc.wantErr, result.Content)
+				if len(*got) != 1 || (*got)[0].Resolution != time.Minute {
+					t.Errorf("%s %s=%v: source requests=%+v, want step 1m", metricType, spelling, seconds, *got)
 				}
 			}
 		}

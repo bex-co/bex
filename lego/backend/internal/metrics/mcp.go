@@ -218,6 +218,9 @@ func (sc mcpReadScope) forMetric(q MetricQuery, metric string) MetricQuery {
 		q.GroupBy, q.Hosts, q.Paths = sc.groupBy, sc.hosts, sc.paths
 	case MetricHTTPLatency:
 		q.Hosts, q.Paths = sc.hosts, sc.paths
+	case MetricBandwidth:
+		// Render’s MCP bandwidth read lets the endpoint pick the step.
+		q.Resolution = 0
 	}
 	return q
 }
@@ -248,6 +251,25 @@ func mcpMetricsError(err error, metricType string) error {
 	var ue unknownMetricError
 	if errors.As(err, &ue) {
 		return core.BadRequestSentence(fmt.Sprintf("invalid metric type: %s. Must be one of: %s", metricType, renderMCPMetricTypesList))
+	}
+	return err
+}
+
+func mcpMetricReadError(q MetricQuery, err error) error {
+	if err == nil {
+		return nil
+	}
+	switch q.Metric {
+	case MetricHTTPLatency, MetricCPUTarget, MetricMemoryTarget, MetricInstanceCount:
+		if errors.Is(err, errDatastoreMetricInapplicable) {
+			return nil
+		}
+	}
+	var coded *core.CodedError
+	if q.Metric == MetricHTTPLatency && errors.As(err, &coded) &&
+		coded.Code == core.PlanFeatureRequiredCode && coded.Params["feature"] == "latencyMetrics" {
+		// The shared read checks the workspace's plan before its arguments.
+		return checkQuantileRange(q)
 	}
 	return err
 }
@@ -381,6 +403,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 						series = append(series, restStatusCode(withQuantiles[i].MetricSeries, read.GroupBy))
 					}
 				}
+				// An unavailable metric must not erase the series that were
+				// successfully read for this resource.
+				err = mcpMetricReadError(read, err)
 				if err != nil {
 					if skipUnreadable && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrForbidden)) {
 						skipped = true

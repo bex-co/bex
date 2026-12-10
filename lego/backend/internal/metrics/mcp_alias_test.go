@@ -297,3 +297,72 @@ func TestMCPGetMetricsUnscopedDedupeAndCap(t *testing.T) {
 		t.Errorf("empty metricTypes = %v %q", err, rendertest.MCPText(t, res))
 	}
 }
+
+func TestMCPGetMetricsKeepsApplicableSeries(t *testing.T) {
+	const pgID = "dpg-c185th5c2rvvnhbfiltg"
+	app := sampleApp("web")
+	app.Labels = map[string]string{core.LabelTenant: "tea-a"}
+	resourceSrc := func(context.Context, ResourceMetricsRangeRequest) ([]MetricSeries, error) {
+		return []MetricSeries{{Unit: unitCores, Points: []MetricPoint{{Value: 0.1}}}}, nil
+	}
+	requestSrc := func(_ context.Context, req RequestMetricsRequest) ([]MetricSeries, error) {
+		if req.Metric != MetricBandwidth || req.Resolution != time.Minute {
+			return nil, errors.New("unexpected source call")
+		}
+		return []MetricSeries{{Unit: unitBytes, Points: []MetricPoint{{Value: 245}}}}, nil
+	}
+	svc := newService(nil, requestSrc, app, sampleDatabase(pgID, false))
+	svc.ResourceMetricsRange = resourceSrc
+	svc.Plans = core.WorkspacePlanFunc(func(context.Context, string) (string, error) { return "hobby", nil })
+	var asked []DatastoreResourceRequest
+	svc.DatastoreResource = recordingResourceSource(&asked)
+	cs := mcpSession(t, svc)
+
+	for _, tc := range []struct {
+		id    string
+		types []string
+		want  []int
+	}{
+		{"web", []string{"cpu_usage", "http_latency", "bandwidth_usage"}, []int{1, 0, 1}},
+		{pgID, []string{"cpu_usage", "cpu_target", "memory_target", "instance_count", "http_latency"}, []int{1, 0, 0, 0, 0}},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+				Name:      "get_metrics",
+				Arguments: map[string]any{"resourceId": tc.id, "metricTypes": tc.types, "resolution": 30},
+			})
+			if err != nil || result.IsError {
+				t.Fatalf("get_metrics: err=%v result=%s", err, rendertest.MCPText(t, result))
+			}
+			var got renderMetricsResponse
+			raw := rendertest.MCPText(t, result)
+			if err := json.Unmarshal([]byte(raw), &got); err != nil || len(got.Metrics) != len(tc.types) {
+				t.Fatalf("get_metrics: result=%s err=%v", raw, err)
+			}
+			for i, series := range got.Metrics {
+				if series.Type != tc.types[i] || series.Data == nil || len(series.Data) != tc.want[i] {
+					t.Errorf("metric %q: got %+v, want %d series", tc.types[i], series, tc.want[i])
+				}
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		id       string
+		types    []string
+		quantile float64
+		want     string
+	}{
+		{"web", []string{"http_latency"}, 2, "invalid httpLatencyQuantile"},
+		{pgID, []string{"unknown"}, 0.5, "invalid metric type"},
+		{"dpg-missing", []string{"cpu_target"}, 0.5, "not found"},
+	} {
+		result, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+			Name:      "get_metrics",
+			Arguments: map[string]any{"resourceId": tc.id, "metricTypes": tc.types, "httpLatencyQuantile": tc.quantile},
+		})
+		if err != nil || !result.IsError || !strings.Contains(rendertest.MCPText(t, result), tc.want) {
+			t.Errorf("get_metrics(%s, %v): err=%v result=%+v, want %q", tc.id, tc.types, err, result, tc.want)
+		}
+	}
+}

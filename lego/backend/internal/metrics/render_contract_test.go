@@ -30,6 +30,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -656,8 +657,8 @@ func TestMCPGetMetricsAnswersForDatastores(t *testing.T) {
 	}
 	result := call("instance_count")
 	raw, _ := json.Marshal(result.Content)
-	if !result.IsError || !strings.Contains(string(raw), "is not served for Key Value") {
-		t.Errorf("instance_count on a Key Value = %s, want a refusal naming the pair", raw)
+	if result.IsError || !strings.Contains(rendertest.MCPText(t, result), `"metrics":[{"type":"instance_count","data":[]}]`) {
+		t.Errorf("instance_count on a Key Value = %s, want an empty series", raw)
 	}
 }
 

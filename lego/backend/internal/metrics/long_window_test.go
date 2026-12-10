@@ -252,9 +252,9 @@ func TestBandwidthPicksItsStepServerSide(t *testing.T) {
 		{"MCP 14 days on Pro", "pro", func(t *testing.T, svc *Service) {
 			mcpOK(t, svc, "get_metrics", mcpWindow(14*retentionDay, 0))
 		}, retentionNow.Add(-14 * retentionDay), 2 * time.Minute},
-		{"MCP named step", "pro", func(t *testing.T, svc *Service) {
+		{"MCP delegates named step", "pro", func(t *testing.T, svc *Service) {
 			mcpOK(t, svc, "get_metrics", mcpWindow(14*retentionDay, 300))
-		}, retentionNow.Add(-14 * retentionDay), 5 * time.Minute},
+		}, retentionNow.Add(-14 * retentionDay), 2 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, got := bandwidthReads(t, tc.plan)
