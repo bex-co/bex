@@ -14,3 +14,8 @@
 
 - [x] **m915** — [Require a first environment when creating a project](done/m915/README.md) (7 tasks) ← from `/pm-brainstorm` and Render parity recheck
 - [ ] **m916** — **BLOCKED (Release and verify an iOS and Android build containing t001, then establish when v0.3.1 and earlier can stop using the existing compatibility behavior; t001 is done; `/unblock w35`)** — [Require ownerId on public REST log queries and live tails](blocked/m916/README.md) (7 tasks)
+- [ ] **m932** — [A cron run whose image can't be pulled fails within minutes with Image Pull Failed](m932/README.md) (8 tasks) ← from `/pm-brainstorm one aspect of render parity to w35` 2026-12-10 (cron jobs)
+- [ ] **m933** — [bex's own node scale-down and drains no longer kill cron runs or blame the customer](m933/README.md) (6 tasks) ← from `/pm-brainstorm one aspect of render parity to w35` 2026-12-10 (cron jobs)
+- [ ] **m934** — [Cron run duration and billing start when the command starts](m934/README.md) (8 tasks) ← from `/pm-brainstorm one aspect of render parity to w35` 2026-12-10 (cron jobs)
+- [ ] **m935** — [Cron dashboard: Render's Command, Docker Command and Schedule fields, and Render's cron Logs](m935/README.md) (8 tasks) ← from `/pm-brainstorm one aspect of render parity to w35` 2026-12-10 (cron jobs)
+- [ ] **m936** — [Cron job ids use Render's `crn-` prefix](m936/README.md) (9 tasks) ← from `/pm-brainstorm one aspect of render parity to w35` 2026-12-10 (cron jobs)
