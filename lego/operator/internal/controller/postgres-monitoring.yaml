@@ -74,6 +74,9 @@ bex_postgres_load:
 # databases a zero and leave maintenance databases and system indexes out.
 bex_database_indexes_size:
   target_databases: ["*"]
+  # CloudNativePG runs the predicate in the same read-only transaction.
+  # Bound the index query's relation locks so other metrics stay available.
+  predicate_query: SELECT pg_catalog.set_config('lock_timeout', '200ms', true) IS NOT NULL
   query: |
     SELECT pg_catalog.current_database() AS datname,
            (SELECT COALESCE(pg_catalog.sum(pg_catalog.pg_indexes_size(rel.oid)), 0)::bigint
