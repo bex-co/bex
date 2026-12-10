@@ -30,7 +30,7 @@ Total: **8 tasks, ~4h35m**.
   - "the average number of active sessions on a Postgres database over each step, by what each session was waiting on. A session that is running and not waiting counts as `CPU`".
   - "one time series per wait event, labeled `waitEventType` and `waitEvent` … in `unitless`. Sessions in all of the instance's databases are added together. An idle database returns no series. For a high availability database, only the primary is counted; pass a read replica's ID to get that replica's load. Query one Postgres ID at a time".
   - render-oss/cli v2.43.0, bex's CLI pin, already sends it.
-- **Board state:** [w2/m910](../m910/README.md) t001 pins the operation as an omission owned here. [w2/m912](../m912/README.md) t001 adds the per-Cluster custom-queries ConfigMap this milestone extends. CNPG's default queries have no wait-event breakdown.
+- **Board state:** [w2/m910](../done/m910/README.md) t001 pins the operation as an omission owned here. [w2/m912](../m912/README.md) t001 adds the per-Cluster custom-queries ConfigMap this milestone extends. CNPG's default queries have no wait-event breakdown.
 - **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); ADR006; ADR018 [Metrics](../../../docs/ADR018/metrics.md).
 - **Expected outcome:** a tenant diagnosing a slow database sees where sessions wait, through Render's own API and CLI.
 - **Why now:** it follows m912's mechanism directly. Without it, the one Render Postgres metric that explains slowness stays an omission.

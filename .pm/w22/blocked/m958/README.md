@@ -43,7 +43,7 @@
   - **Board at filing:**
     - `python3 scripts/pm-search.py` finds no owner for `sandboxes-brokered-credentials`, `validateAddress`, the new Workflows guides or the `oidc` change.
     - [w22/058](../../done/058.md) re-hashed the sandbox rows earlier on 2026-12-10, and Render changed those pages again afterwards.
-    - The OpenAPI's new `passwordEncryption` on Postgres (Render's spec of 2026-12-10T14:23:38Z) is [w2/m910](../../../w2/m910/README.md)'s, as [w22/055](../055.md) records.
+    - The OpenAPI's new `passwordEncryption` on Postgres (Render's spec of 2026-12-10T14:23:38Z) is [w2/m910](../../../w2/done/m910/README.md)'s, as [w22/055](../055.md) records.
     - The Node rows are [w22/063](../063.md)'s, and the recommended-services entries are [w6/255](../../../w6/255.md)'s.
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)). bex knows what Render ships through these records:
   - the ledgers [`docs/render-artifacts/docs-pages.md`](../../../../docs/render-artifacts/docs-pages.md) and [`dashboard-operations.md`](../../../../docs/render-artifacts/dashboard-operations.md);

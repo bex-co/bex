@@ -38,7 +38,7 @@ Total: **9 tasks, ~5h55m**.
   - `services` is "One entry per requested service, in request order. A repeated ID has one entry", and `status` is one of `linked`, `linked_deploy_queued`, `linked_deploy_not_started` and `not_linked`.
   - `deploy` is the same schema object as trigger-build's (a `$ref` to it), and `deploySkippedReason` is trigger-build's `skippedServices[].reason`.
 - **Board state:**
-  - [w2/m910](../m910/README.md) t001 pins the operation as an omission owned here.
+  - [w2/m910](../done/m910/README.md) t001 pins the operation as an omission owned here.
   - [w36/m838](../../w36/done/m838/README.md) built the 150 cap: `MaxBuildSourceLinkedServices` (`lego/backend/internal/apps/build_sources.go:184`), with `checkBuildSourceLinkedServicesCap` (`:1342`) on both link paths (`:1561`, `service.go:2850`). It also built the dashboard's Link services modal, which links one service at a time from the browser: `runBatchLinkServices`, `dashboard/src/features/build-sources/lib/linkable-services.ts:442`, links one auto-deploying service first and then fans out six at a time.
   - Trigger-build already parses and resolves the same `deploy` object: `parseBuildDeployScope` and `resolveBuildDeployTargets`, `lego/backend/internal/deploys/build_sources.go:156,334`.
   - [w2/m862](../done/m862/README.md) deploys a chosen build to picked services.

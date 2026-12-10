@@ -32,7 +32,7 @@ Total: **8 tasks, ~4h10m**.
   - exhaustion: "the age of the oldest unfrozen transaction ID … as a whole-number percentage of 2 billion … Postgres stops accepting writes at about 107 … one time series with no labels … Query one Postgres ID at a time".
   - limit: "`autovacuum_freeze_max_age`, on the same scale".
   - render-oss/cli v2.43.0, bex's CLI pin, already sends all three.
-- **Board state:** [w2/m910](../m910/README.md) t001 pins the operations and lists them as omissions owned here. CNPG 1.30.1's default exporter already produces `cnpg_pg_database_size_bytes`, `cnpg_pg_database_xid_age` and `cnpg_pg_settings_setting`. The keep-list of Prometheus job `cnpg-tenant-db` drops them (`deploy/gitops/base/prometheus.yaml`, ~lines 974–1014).
+- **Board state:** [w2/m910](../done/m910/README.md) t001 pins the operations and lists them as omissions owned here. CNPG 1.30.1's default exporter already produces `cnpg_pg_database_size_bytes`, `cnpg_pg_database_xid_age` and `cnpg_pg_settings_setting`. The keep-list of Prometheus job `cnpg-tenant-db` drops them (`deploy/gitops/base/prometheus.yaml`, ~lines 974–1014).
 - **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); ADR006, one Core and three adapters; ADR018 [Metrics](../../../docs/ADR018/metrics.md) "Extended metrics".
 - **Expected outcome:** a Render client or script that watches database growth or wraparound risk works against bex unchanged.
 - **Why now:** this is the cheapest of the four Postgres metric milestones, because the series exist and only the keep-list drops them. Transaction ID wraparound stops writes, so tenants need the warning before they need the chart.
