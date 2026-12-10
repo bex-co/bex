@@ -1,6 +1,6 @@
 # w9 · m940 — Sandbox exposed ports reach the sandbox: one HTTPS URL per port for HTTP and WebSocket, 503 while suspended, as on Render
 
-**Worker:** worker9 **Goal:** a sandbox port marked exposed is reachable at `https://{sandboxId}--{port}.<sandbox ports domain>` over HTTP and WebSocket with no credential, the way Render serves `https://{SANDBOX_ID}--{PORT_NUMBER}.onrender.run`. A suspended sandbox answers 503 and is not resumed; a port that is not exposed, the sandbox's other ports and every other tenant stay unreachable. This milestone builds the data path and the port state; [m941](../../m941/README.md) puts them on REST, GraphQL and MCP. **Status:** done (closed 2026-12-10 as a duplicate of [w22/m937](../../../w22/blocked/m937/README.md), which shipped the same data path first)
+**Worker:** worker9 **Goal:** a sandbox port marked exposed is reachable at `https://{sandboxId}--{port}.<sandbox ports domain>` over HTTP and WebSocket with no credential, the way Render serves `https://{SANDBOX_ID}--{PORT_NUMBER}.onrender.run`. A suspended sandbox answers 503 and is not resumed; a port that is not exposed, the sandbox's other ports and every other tenant stay unreachable. This milestone builds the data path and the port state; [m941](../m941/README.md) puts them on REST, GraphQL and MCP. **Status:** done (closed 2026-12-10 as a duplicate of [w22/m937](../../../w22/blocked/m937/README.md), which shipped the same data path first)
 
 ## Tasks (in order)
 
@@ -64,5 +64,5 @@
 - **Findings w22/m937 leaves open:**
   - **Render's 404.** An unknown `onrender.run` sandbox host answers `404` with `Not Found`, `text/plain; charset=utf-8` and `x-render-routing: no-server` (captured 2026-12-10, below). w22's edge answers its own sentences without the header. Filed as [151](../../151.md).
   - **The evidence.** Captured with `curl -si https://<well-formed unknown sbx id>--8080.onrender.run/` and `https://foo.onrender.run/`: both returned `HTTP/2 404`, `content-length: 10`, `x-content-type-options: nosniff`, `x-render-routing: no-server`, body `Not Found`.
-- **The rest of the w9 filing.** [m941](../../m941/README.md) and [m942](../../m942/README.md) cover what [w22/m939](../../../w22/m939/README.md) does (the verbs on every surface, driven by the pinned CLI and SDKs). Their own workers triage them; nothing here changes them.
+- **The rest of the w9 filing.** [m941](../m941/README.md) and [m942](../../m942/README.md) cover what [w22/m939](../../../w22/m939/README.md) does (the verbs on every surface, driven by the pinned CLI and SDKs). Their own workers triage them; nothing here changes them.
 
