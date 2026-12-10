@@ -42,6 +42,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/egressquery"
+	"github.com/bex-co/bex/lego/backend/internal/metrics"
 	"github.com/bex-co/bex/lego/backend/internal/pricing"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -97,6 +98,7 @@ type memUsageStore struct {
 	egressIdentities      map[string]store.EgressIdentity
 	egressIdentityErr     error
 	egressIdentityRecords int
+	routerHistory         func(string, time.Time) ([]string, error)
 	// holes is what UnmeteredUsageHoles answers, or holesErr fails it;
 	// closedAtLast captures each CloseUsageSourceStreamsAtLastReading call.
 	holes        []store.UsageHole
@@ -119,6 +121,13 @@ func (m *memUsageStore) UnmeteredUsageHoles(_ context.Context, _ time.Time) ([]s
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.holes), m.holesErr
+}
+
+func (m *memUsageStore) AppRouterNamesSince(_ context.Context, id string, since time.Time) ([]string, error) {
+	if m.routerHistory == nil {
+		return nil, nil
+	}
+	return m.routerHistory(id, since)
 }
 
 func (m *memUsageStore) RecordAppEgressIdentity(_ context.Context, appID string, identity store.EgressIdentity) error {
@@ -654,6 +663,135 @@ func TestQueryEgressBytesUsesExactRoutersForSharedBackend(t *testing.T) {
 	}
 	if strings.Contains(gotQuery, `service=~`) || strings.Contains(gotQuery, `.*`) {
 		t.Errorf("query retained a broad service matcher: %q", gotQuery)
+	}
+}
+
+func TestRemovedRouterTrafficMatchesMetricsAndMetersOnce(t *testing.T) {
+	for _, keepRouter := range []bool{true, false} {
+		t.Run(fmt.Sprintf("has-current-router=%v", keepRouter), func(t *testing.T) {
+			ctx := context.Background()
+			window := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+			end := window.Add(time.Hour)
+			app := store.App{ID: "srv-fixture", TenantID: "tea-fixture", Name: "meter", CreatedAt: window}
+			crName := app.TenantID + "-" + app.Name
+			removed := "default-" + crName + "-retired-example-com@kubernetes"
+			current := "default-" + crName + "-current-example-com@kubernetes"
+			st := newMemUsageStore(app)
+			st.routerHistory = func(id string, since time.Time) ([]string, error) {
+				if id != app.ID || !since.Equal(window) {
+					t.Errorf("history read = %q %s, want %q %s", id, since, app.ID, window)
+				}
+				if keepRouter {
+					return []string{current, removed, removed}, nil
+				}
+				return []string{removed, removed}, nil
+			}
+			routerNames := []string{removed}
+			client := appMeterClient(t, app)
+			if keepRouter {
+				routerNames = append(routerNames, current, "web-"+current)
+				client = publicAppMeterClient(t, app, crName, crName, "current.example.com")
+			}
+			wantMatcher := egressquery.RouterMatcher(routerNames)
+			prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				query := r.URL.Query().Get("query")
+				value := 0
+				if isEgressHealthQuery(query) {
+					value = 1
+				} else {
+					if strings.Contains(query, "traefik_router_responses_bytes_total") {
+						if !strings.Contains(query, wantMatcher) {
+							t.Errorf("HTTP query lacks exact deduplicated router matcher %q: %s", wantMatcher, query)
+						}
+						value += 420
+						if keepRouter {
+							value += 80
+						}
+					}
+					if strings.Contains(query, "bex_websocket_egress_bytes_total") {
+						value += 37
+					}
+					if strings.Contains(query, "bex_app_direct_egress_bytes_total") {
+						value += 5
+					}
+				}
+				if r.URL.Path == "/api/v1/query_range" {
+					fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[[%d,"%d"]]}]}}`, end.Unix(), value)
+					return
+				}
+				fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":[{"value":[%d,"%d"]}]}}`, end.Unix(), value)
+			}))
+			t.Cleanup(prom.Close)
+			base := &core.Base{Client: client, Namespace: "default", Clock: func() time.Time { return end.Add(time.Hour) }}
+			meter := NewService(base, st, prom.URL, prom.Client())
+			meter.catchUpAppMeterThrough(ctx, app, store.UsageKindEgressBytes, window)
+			if !meter.processAppMeterWindow(ctx, app, store.UsageKindEgressBytes, window) {
+				t.Fatal("reprocessed hour did not succeed")
+			}
+			key := usageKey{store.ResourceKindService, app.ID, store.UsageKindEgressBytes, "", window}
+			recorded := st.rows[key].Quantity
+			want := int64(462)
+			if keepRouter {
+				want += 80
+			}
+			if len(st.rows) != 1 || recorded != want {
+				t.Fatalf("metered rows = %+v, want one row for %d bytes", st.rows, want)
+			}
+			chart := &metrics.Service{
+				Base: base, RouterHistory: st,
+				RequestMetrics: metrics.NewPrometheusRequestSource(prom.URL, prom.Client()),
+			}
+			series, err := chart.Metrics(ctx, metrics.MetricQuery{
+				App: crName, Metric: metrics.MetricBandwidth, Start: window, End: end, Resolution: time.Hour,
+			})
+			if err != nil || len(series) != 1 || len(series[0].Points) != 1 || series[0].Points[0].Value != float64(recorded) {
+				t.Errorf("Metrics series = %+v err=%v, want %d bytes", series, err, recorded)
+			}
+		})
+	}
+}
+
+func TestEgressHistoryReadFailurePreservesCursorIncludingInitialization(t *testing.T) {
+	for _, priorReading := range []bool{false, true} {
+		t.Run(fmt.Sprintf("has-existing-cursor=%v", priorReading), func(t *testing.T) {
+			ctx := context.Background()
+			failed := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+			last := failed.Add(time.Hour)
+			app := store.App{ID: "srv-meter", TenantID: "tea-fixture", Name: "meter", CreatedAt: failed}
+			st := newMemUsageStore(app)
+			if priorReading {
+				app.CreatedAt = failed.Add(-time.Hour)
+				err := st.UpsertUsageHourly(ctx, store.HourlyRow{
+					WorkspaceID: app.TenantID, ServiceID: app.ID, ResourceKind: store.ResourceKindService,
+					Kind: store.UsageKindEgressBytes, WindowStart: app.CreatedAt, Quantity: 8,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			var attempted []time.Time
+			st.routerHistory = func(_ string, since time.Time) ([]string, error) {
+				attempted = append(attempted, since)
+				return nil, errors.New("router history store unavailable")
+			}
+			meter := NewService(&core.Base{Client: appMeterClient(t, app), Namespace: "default"}, st, "", nil)
+			meter.catchUpAppMeterThrough(ctx, app, store.UsageKindEgressBytes, last)
+			latest, err := st.LatestUsageWindow(ctx, store.ResourceKindService, app.ID, store.UsageKindEgressBytes)
+			if err != nil || len(attempted) != 1 || !attempted[0].Equal(failed) ||
+				(priorReading && !latest.Equal(app.CreatedAt)) || (!priorReading && !latest.IsZero()) {
+				t.Fatalf("history attempts = %v, latest = %s, err = %v", attempted, latest, err)
+			}
+			prom := fakeProm(0)
+			t.Cleanup(prom.Close)
+			meter = NewService(meter.Base, st, prom.URL, prom.Client())
+			st.routerHistory = nil
+			meter.catchUpAppMeterThrough(ctx, app, store.UsageKindEgressBytes, last)
+			for _, hour := range []time.Time{failed, last} {
+				if _, ok := st.rows[usageKey{store.ResourceKindService, app.ID, store.UsageKindEgressBytes, "", hour}]; !ok {
+					t.Errorf("no row after retry of %s", hour)
+				}
+			}
+		})
 	}
 }
 

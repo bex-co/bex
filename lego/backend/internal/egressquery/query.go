@@ -20,11 +20,34 @@ limitations under the License.
 package egressquery
 
 import (
+	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 )
+
+// RouterHistory returns the routers that were still attached at or after since.
+type RouterHistory interface {
+	AppRouterNamesSince(ctx context.Context, serviceID string, since time.Time) ([]string, error)
+}
+
+// RoutersSince combines the attached routers and persisted history for a read.
+// Including a router outside its lifetime adds no samples to the window.
+func RoutersSince(ctx context.Context, history RouterHistory, serviceID string, current []string, since time.Time) ([]string, error) {
+	if history == nil || serviceID == "" {
+		return current, nil
+	}
+	past, err := history.AppRouterNamesSince(ctx, serviceID, since)
+	if err != nil {
+		return nil, fmt.Errorf("router history of %s: %w", serviceID, err)
+	}
+	names := slices.Concat(current, past)
+	slices.Sort(names)
+	return slices.Compact(names), nil
+}
 
 type Source string
 

@@ -53,6 +53,7 @@ import (
 // write/read methods over the usage_hourly + usage_monthly tables, plus a
 // read for the store's apps list (workspace attribution) and tenant lookup.
 type UsageStore interface {
+	egressquery.RouterHistory
 	ListApps(ctx context.Context) ([]store.App, error)
 	// Build source carriers (w2/m254): metered for their builds alone.
 	ListBuildSourceCarriers(ctx context.Context) ([]store.App, error)
@@ -1351,7 +1352,12 @@ func (s *Service) processAppMeterWindowResult(ctx context.Context, app store.App
 			health = degradeSourceHealth(health)
 		}
 	case store.UsageKindEgressBytes:
-		quantity, health, ok = s.queryEgressBytesEvidence(ctx, app, window, end)
+		var err error
+		quantity, health, ok, err = s.queryEgressBytesEvidence(ctx, app, window, end)
+		if err != nil {
+			log.Printf("usage: egress_bytes %v", err)
+			return appMeterWindowStoreFailure
+		}
 		for i := range health {
 			health[i].ExpectedFrom = expectedFrom
 		}
@@ -1631,8 +1637,8 @@ func (s *Service) queryInstanceSecondsByMatcher(ctx context.Context, matchers st
 // bytes. Static sites have no tenant pod, so direct is explicit N/A. A failed
 // required source or health signal rejects the whole sum.
 func (s *Service) queryEgressBytes(ctx context.Context, app store.App, start, end time.Time) (int64, bool) {
-	quantity, _, ok := s.queryEgressBytesEvidence(ctx, app, start, end)
-	return quantity, ok
+	quantity, _, ok, err := s.queryEgressBytesEvidence(ctx, app, start, end)
+	return quantity, ok && err == nil
 }
 
 // resolveAppCR returns the projected App CR for a control-plane row, resolved
@@ -1784,25 +1790,32 @@ func degradeSourceHealth(health []store.UsageSourceObservation) []store.UsageSou
 	return out
 }
 
-func (s *Service) queryEgressBytesEvidence(ctx context.Context, app store.App, start, end time.Time) (int64, []store.UsageSourceObservation, bool) {
+func (s *Service) queryEgressBytesEvidence(ctx context.Context, app store.App, start, end time.Time) (int64, []store.UsageSourceObservation, bool, error) {
 	identity, ok := s.appEgressIdentity(ctx, app)
 	if !ok {
-		return 0, unavailableAppEgressSources(false), false
+		return 0, unavailableAppEgressSources(false), false, nil
 	}
-	specs := egressquery.App(app.ID, identity.Routers, identity.Direct)
+	routers, err := egressquery.RoutersSince(ctx, s.Store, app.ID, identity.Routers, start)
+	if err != nil {
+		// A database failure is retryable even during cursor initialization,
+		// unlike older hours before the Prometheus sources existed.
+		return 0, nil, false, err
+	}
+	specs := egressquery.App(app.ID, routers, identity.Direct)
 	if len(specs) == 0 {
 		// A private/no-router static site has explicit healthy zero egress; it is
 		// not missing evidence merely because no public counter applies.
-		return 0, []store.UsageSourceObservation{{Source: store.UsageSourceHTTP, State: store.UsageSourceHealthy}}, true
+		return 0, []store.UsageSourceObservation{{Source: store.UsageSourceHTTP, State: store.UsageSourceHealthy}}, true, nil
 	}
 	if s.PromBase == "" {
 		observations := make([]store.UsageSourceObservation, 0, len(specs))
 		for _, spec := range specs {
 			observations = append(observations, store.UsageSourceObservation{Source: string(spec.Source), State: store.UsageSourceUnavailable})
 		}
-		return 0, observations, false
+		return 0, observations, false, nil
 	}
-	return s.queryEgressSourcesEvidence(ctx, app.ID, specs, start, end)
+	quantity, observations, ok := s.queryEgressSourcesEvidence(ctx, app.ID, specs, start, end)
+	return quantity, observations, ok, nil
 }
 
 // appEgressIdentity is the router names and direct flag app's egress is read

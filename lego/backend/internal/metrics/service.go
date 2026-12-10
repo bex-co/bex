@@ -360,13 +360,6 @@ type BandwidthBytes struct {
 	HTTP, NAT, WebSocket float64
 }
 
-// RouterHistory reads the Traefik router names a service's Ingresses carried
-// at or after a time, current and since removed (w6/m869);
-// *store.PGStore satisfies it.
-type RouterHistory interface {
-	AppRouterNamesSince(ctx context.Context, serviceID string, since time.Time) ([]string, error)
-}
-
 // AttackWindowReader reads the live attack windows that take a service's
 // bandwidth hours off the bill; *store.PGStore satisfies it.
 type AttackWindowReader interface {
@@ -519,7 +512,7 @@ type Service struct {
 	// Ingress, so a removed custom domain's or disabled subdomain's traffic
 	// stays in its Prometheus reads (routersSince, w6/m869). nil reads the
 	// current Ingress's names only.
-	RouterHistory RouterHistory
+	RouterHistory egressquery.RouterHistory
 	// MetricsFilterValuesSource discovers a Prometheus label's observed values.
 	MetricsFilterValuesSource MetricsFilterValuesSource
 	// InstanceFilterValuesSource discovers historical pod names observed in
@@ -1464,15 +1457,10 @@ func (s *Service) requestMetric(ctx context.Context, q MetricQuery, app *appv1al
 // never served adds nothing: its counter holds only its own host's traffic.
 func (s *Service) routersSince(ctx context.Context, app *appv1alpha1.App, since time.Time) ([]string, error) {
 	routers, err := s.TraefikRouterNames(ctx, app)
-	id := app.Labels[core.LabelAppID]
-	if err != nil || s.RouterHistory == nil || id == "" {
-		return routers, err
-	}
-	past, err := s.RouterHistory.AppRouterNamesSince(ctx, id, since)
 	if err != nil {
-		return nil, fmt.Errorf("router history of %s: %w", id, err)
+		return nil, err
 	}
-	return slices.Compact(slices.Sorted(slices.Values(append(routers, past...)))), nil
+	return egressquery.RoutersSince(ctx, s.RouterHistory, app.Labels[core.LabelAppID], routers, since)
 }
 
 // readRequestSeries issues one request-metric read against the chosen backend

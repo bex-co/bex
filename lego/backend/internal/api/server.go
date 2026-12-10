@@ -64,6 +64,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/datastorelogs"
 	"github.com/bex-co/bex/lego/backend/internal/deploys"
 	"github.com/bex-co/bex/lego/backend/internal/diskusage"
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	"github.com/bex-co/bex/lego/backend/internal/envgroups"
 	"github.com/bex-co/bex/lego/backend/internal/environments"
 	"github.com/bex-co/bex/lego/backend/internal/events"
@@ -431,7 +432,7 @@ type Deps struct {
 	// RouterHistory, when set (BEX_CP_DB_URI), keeps a removed custom
 	// domain's or disabled subdomain's traffic in a service's metrics
 	// (w6/m869).
-	RouterHistory       metrics.RouterHistory
+	RouterHistory       egressquery.RouterHistory
 	MetricsFilterValues metrics.MetricsFilterValuesSource
 	// InstanceFilterValues, when set (BEX_PROM_URL), discovers historical pod
 	// names from Prometheus cAdvisor series over [start, end] (w34/m588).
