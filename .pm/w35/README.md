@@ -12,3 +12,4 @@
 
 - [ ] **m915** — [Require a first environment when creating a project](m915/README.md) (7 tasks) ← from `/pm-brainstorm` and Render parity recheck
 - [ ] **m916** — [Require ownerId on public REST log queries and live tails](m916/README.md) (7 tasks) ← from `/pm-brainstorm` and Render parity recheck
+- [ ] **m917** — **BLOCKED (needs an authenticated Render Developer and Admin fixture to verify edits to a workspace-scoped environment group linked to a protected service)** — [Verify protected-environment gating on linked workspace-scoped env-group content writes](blocked/m917/README.md) (7 tasks)
