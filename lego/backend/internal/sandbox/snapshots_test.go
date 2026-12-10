@@ -19,9 +19,11 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -33,6 +35,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/backend/internal/sessionegress"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -461,6 +464,81 @@ func TestCaptureRefusals(t *testing.T) {
 	rows, err := f.st.SandboxSnapshots(context.Background(), f.ws, f.group.ID, "raced", nil, f.now)
 	if err != nil || len(rows) != 1 || rows[0].Status != store.SandboxSnapshotFailed {
 		t.Fatalf("the refused capture's snapshot = %+v, %v; want one failed", rows, err)
+	}
+}
+
+// Render's snapshot name rule is 1 to 64 characters not starting snp-, and
+// nothing more (w6/246): the pinned OpenAPI gives `name` no pattern, and the
+// pinned CLI's fake API (render-oss/cli v2.43.0,
+// internal/fakes/renderapi/sandboxsnapshots.go invalidSnapshotName) refuses
+// only an empty, over-long or snp- name. A NUL, which no Postgres text holds,
+// is the one more refusal.
+var (
+	renderSnapshotNames = []string{"gold", " gold ", "\tgold", "gold\n", "go\u0007ld", "\u0085gold", "go\u2028ld",
+		strings.Repeat("é", 63) + "\x1b", "SNP-gold", "snp"}
+	malformedSnapshotNames = []string{"", strings.Repeat("n", 65), "snp-gold", "go\x00ld"}
+)
+
+func TestValidateSnapshotNameIsRendersRule(t *testing.T) {
+	for _, n := range renderSnapshotNames {
+		if err := validateSnapshotName(n, "name"); err != nil {
+			t.Errorf("validateSnapshotName(%q) = %v, want it accepted as Render accepts it", n, err)
+		}
+	}
+	for _, n := range malformedSnapshotNames {
+		var ce *core.CodedError
+		if err := validateSnapshotName(n, "snapshotName"); !errors.As(err, &ce) || ce.Code != CodeInvalidSnapshotName || ce.Params["field"] != "snapshotName" {
+			t.Errorf("validateSnapshotName(%q) = %v, want %s on snapshotName", n, err, CodeInvalidSnapshotName)
+		}
+	}
+}
+
+// A name with a leading or trailing space or a control character is captured,
+// kept and matched exactly as sent, on REST, GraphQL and MCP, as on Render.
+func TestSnapshotNamesKeepSpacesAndControlCharacters(t *testing.T) {
+	f := newSnapshotFixture(t)
+	f.svc.Snapshots.Limits = store.SandboxSnapshotLimits{}
+	padded, _ := f.available(t, f.sandbox(t, "").ID, `{"kind":"filesystem","name":" gold "}`)
+	if padded.Name == nil || *padded.Name != " gold " {
+		t.Fatalf("a padded name reads %v, want \" gold \"", padded.Name)
+	}
+	for _, name := range renderSnapshotNames[2:] {
+		body, _ := json.Marshal(map[string]string{"kind": "filesystem", "name": name})
+		snap := f.mustCapture(t, f.sandbox(t, "").ID, string(body))
+		if _, got, out := f.get(t, f.group.ID, snap.ID); got.Name == nil || *got.Name != name {
+			t.Errorf("a capture named %q reads %s", name, out)
+		}
+	}
+	// A restore and a list match the name exactly: no trimming on either side.
+	code, out := f.restore(t, `"snapshotName":" gold "`)
+	var sb Sandbox
+	if err := json.Unmarshal([]byte(out), &sb); code != http.StatusCreated || err != nil || sb.Image != padded.ID {
+		t.Fatalf("restore by the padded name = %d %s, want a sandbox from %s", code, out, padded.ID)
+	}
+	if code, out := f.restore(t, `"snapshotName":"gold"`); code != http.StatusNotFound || errCode(out) != CodeSnapshotNotFound {
+		t.Errorf("restore by the trimmed name = %d %s, want 404 %s", code, out, CodeSnapshotNotFound)
+	}
+	if got := f.list(t, "?name="+url.QueryEscape(" gold ")); len(got) != 1 || got[0].ID != padded.ID {
+		t.Errorf("list by the padded name = %+v, want only %s", got, padded.ID)
+	}
+	// A NUL is malformed on the capture and on the restore, never a 500.
+	if code, out := f.capture(t, f.sandbox(t, "").ID, `{"kind":"filesystem","name":"go\u0000ld"}`); code != http.StatusBadRequest || errCode(out) != CodeInvalidSnapshotName {
+		t.Errorf("a capture named with a NUL = %d %s, want 400 %s", code, out, CodeInvalidSnapshotName)
+	}
+	if code, out := f.restore(t, `"snapshotName":"go\u0000ld"`); code != http.StatusBadRequest || errCode(out) != CodeInvalidSnapshotName {
+		t.Errorf("a restore named with a NUL = %d %s, want 400 %s", code, out, CodeInvalidSnapshotName)
+	}
+
+	gql := newGQLDriver(t, f.svc)
+	viaGQL := gql.run("createSandboxSnapshot", `mutation($id: String!, $n: String) { createSandboxSnapshot(sandboxId: $id, kind: "filesystem", name: $n) { name } }`,
+		map[string]any{"id": f.sandbox(t, "").ID, "n": " gql\t"})
+	if res, _ := viaGQL.Raw["result"].(map[string]any); viaGQL.Code != "" || res["name"] != " gql\t" {
+		t.Errorf("GraphQL capture named \" gql\\t\" = %+v", viaGQL)
+	}
+	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+	viaMCP := mcpd.call("create_sandbox_snapshot", map[string]any{"sandboxId": f.sandbox(t, "").ID, "kind": "filesystem", "name": "mcp\n"})
+	if res, _ := viaMCP.Raw["result"].(map[string]any); viaMCP.Code != "" || res["name"] != "mcp\n" {
+		t.Errorf("MCP capture named \"mcp\\n\" = %+v", viaMCP)
 	}
 }
 

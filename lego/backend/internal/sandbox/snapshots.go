@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
@@ -280,8 +281,14 @@ func validateSnapshotID(id string) error {
 
 // validateSnapshotName applies Render's name rule: 1 to 64 characters, not
 // beginning with the snapshot id prefix (a name must never read as an id).
+// Render takes a name with a leading or trailing space or a control character
+// as it is (w6/246): its pinned OpenAPI has no pattern, and the pinned CLI's
+// fake API, which mirrors the server, refuses only an empty, over-long or
+// `snp-` name. A NUL is refused too, because no Postgres text holds one (the
+// GraphQL and MCP boundary answers it INVALID_TEXT first, w4/519).
 func validateSnapshotName(n, field string) error {
-	if labelOK(n, maxSnapshotName) && !strings.HasPrefix(n, ids.SandboxSnapshot.Prefix()+"-") {
+	if n != "" && utf8.RuneCountInString(n) <= maxSnapshotName && core.ValidText(n) &&
+		!strings.HasPrefix(n, ids.SandboxSnapshot.Prefix()+"-") {
 		return nil
 	}
 	return InvalidSnapshotNameError(field)
@@ -291,7 +298,7 @@ func validateSnapshotName(n, field string) error {
 // field, which the REST gate also answers for a name its schema refuses.
 func InvalidSnapshotNameError(field string) error {
 	return core.NewBadRequestError(CodeInvalidSnapshotName,
-		fmt.Sprintf("a snapshot name must be 1 to %d characters, with no leading or trailing space and no control characters, and must not start with %s-",
+		fmt.Sprintf("a snapshot name must be 1 to %d characters with no NUL, and must not start with %s-",
 			maxSnapshotName, ids.SandboxSnapshot.Prefix()),
 		map[string]any{"field": field, "maxLength": maxSnapshotName})
 }
