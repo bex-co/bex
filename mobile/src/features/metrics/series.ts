@@ -1,11 +1,9 @@
 export type MetricWireSeries = {
   unit: string | null;
   labels:
-    | readonly ({ field: string | null; value: string | null } | null)[]
-    | null;
+    readonly ({ field: string | null; value: string | null } | null)[] | null;
   values:
-    | readonly ({ time: string | null; value: number | null } | null)[]
-    | null;
+    readonly ({ time: string | null; value: number | null } | null)[] | null;
 };
 
 export type MetricPoint = { timestamp: string; value: number };
