@@ -505,6 +505,9 @@ func deref(s *string) string {
 // the same failureReason.
 func TestAFailedImportReadsTheSameOnEverySurface(t *testing.T) {
 	f := newImageFixture(t)
+	// The three imports go in before any has failed, past Render's two in
+	// flight (TestAGroupImportsTwoImagesAtOnceAndTheNextRetriesAfter30Seconds).
+	f.svc.Images.MaxInFlight = 3
 	gql := newGQLDriver(t, f.svc)
 	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
 	rest := restDriver{t: t, f: f.groupFixture}
