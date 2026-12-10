@@ -118,7 +118,7 @@ function AllowListSection({
   const [draft, setDraft] = useState<IPAllowListEntryDraft[] | null>(null);
   return (
     <section className="space-y-2">
-      <h4 className="text-sm font-medium">{t("databases.accessAllowList")}</h4>
+      <h3 className="text-sm font-medium">{t("databases.accessAllowList")}</h3>
       {access.isPublic === false ? (
         <p className="text-xs text-muted-foreground">
           {t("databases.accessAllowListInternalOnly")}
@@ -137,6 +137,7 @@ function AllowListSection({
           saved={access.allowList}
           draft={draft ?? access.allowList}
           ownType={t("common.inboundIpTypePostgres")}
+          headingLevel="h4"
         />
       )}
       <IPAllowListEditor
@@ -206,9 +207,9 @@ function CredentialsSection({
 
   return (
     <section className="space-y-2">
-      <h4 className="text-sm font-medium">
+      <h3 className="text-sm font-medium">
         {t("databases.accessCredentials")}
-      </h4>
+      </h3>
       <p className="text-xs text-muted-foreground">
         {t("databases.accessCredentialsHint")}
       </p>
@@ -373,7 +374,7 @@ function PoolerSection({
   return (
     <section className="space-y-2">
       <div className="flex items-center justify-between gap-4">
-        <h4 className="text-sm font-medium">{t("databases.accessPooler")}</h4>
+        <h3 className="text-sm font-medium">{t("databases.accessPooler")}</h3>
         <PermissionTooltip reason={createReason}>
           <Switch
             aria-label={t("databases.poolerToggleLabel")}

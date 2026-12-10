@@ -48,6 +48,13 @@ const SOURCE_HEAD_CLASS = "w-1/3 whitespace-nowrap";
 const ROW_CLASS = "hover:bg-transparent";
 
 /**
+ * The element of the view's own headings ("Affected by:", the own-rules
+ * heading), one level under the heading of the panel it is mounted in: `h3`
+ * directly under a card's `h2`, `h4` inside a panel's `h3` sub-section.
+ */
+type InboundIPHeading = "h3" | "h4";
+
+/**
  * The header of an "Affected by:" section: the label, Render's breadcrumb
  * (Workspace, or Workspace › Environment, the edited level a link) and a View
  * rules link that opens where the level is edited in a new tab. With no
@@ -57,10 +64,12 @@ function AffectedByHeader({
   level,
   href,
   headingId,
+  headingLevel: Heading = "h3",
 }: {
   level: InboundIPLevel;
   href?: string;
   headingId?: string;
+  headingLevel?: InboundIPHeading;
 }) {
   const { t } = useTranslations();
   const workspace = (
@@ -111,9 +120,9 @@ function AffectedByHeader({
   }
   return (
     <header className={HEADER_CLASS}>
-      <h5 id={headingId} className={LABEL_CLASS}>
+      <Heading id={headingId} className={LABEL_CLASS}>
         {t("common.inboundIpAffectedBy")}
-      </h5>
+      </Heading>
       <ol className="flex min-w-0 items-center gap-1 [&_svg]:size-3.5 [&_svg]:shrink-0">
         <li className="flex items-center gap-1">
           {level === "workspace" ? (
@@ -160,10 +169,12 @@ function InboundIPAffectedBy({
   level,
   entries,
   href,
+  headingLevel,
 }: {
   level: InboundIPLevel;
   entries: ReadonlyArray<IPAllowListEntryDraft>;
   href: string;
+  headingLevel: InboundIPHeading;
 }) {
   const { t } = useTranslations();
   const headingId = useId();
@@ -173,7 +184,12 @@ function InboundIPAffectedBy({
       className="space-y-2"
       data-testid={`inbound-ip-affected-by-${level}`}
     >
-      <AffectedByHeader level={level} href={href} headingId={headingId} />
+      <AffectedByHeader
+        level={level}
+        href={href}
+        headingId={headingId}
+        headingLevel={headingLevel}
+      />
       {entries.length > 0 ? (
         <Table>
           <TableHeader>
@@ -304,9 +320,11 @@ function ValidateIPAddress({
 function OwnRulesHeading({
   ownType,
   reserved = false,
+  headingLevel: Heading = "h3",
 }: {
   ownType: string;
   reserved?: boolean;
+  headingLevel?: InboundIPHeading;
 }) {
   const { t } = useTranslations();
   const text = t("common.inboundIpOwnRules", { type: ownType });
@@ -315,7 +333,7 @@ function OwnRulesHeading({
       <ReservedText>{text}</ReservedText>
     </p>
   ) : (
-    <h5 className={LABEL_CLASS}>{text}</h5>
+    <Heading className={LABEL_CLASS}>{text}</Heading>
   );
 }
 
@@ -337,12 +355,15 @@ export function InboundIPLevels({
   saved,
   draft,
   ownType,
+  headingLevel = "h3",
 }: {
   environmentId?: string | null;
   saved: ReadonlyArray<IPAllowListEntryDraft>;
   draft: ReadonlyArray<IPAllowListEntryDraft>;
   /** The resource's type as the refusal names it ("Web Service", "PostgreSQL"). */
   ownType: string;
+  /** `h4` when mounted inside a panel's `h3` sub-section (Postgres). */
+  headingLevel?: InboundIPHeading;
 }) {
   const { t } = useTranslations();
   const levels = useInboundIPLevels(environmentId);
@@ -396,15 +417,17 @@ export function InboundIPLevels({
         level="workspace"
         entries={workspace}
         href={WORKSPACE_IP_RULES_HREF}
+        headingLevel={headingLevel}
       />
       {environment ? (
         <InboundIPAffectedBy
           level="environment"
           entries={environment.entries}
           href={environment.href}
+          headingLevel={headingLevel}
         />
       ) : null}
-      <OwnRulesHeading ownType={ownType} />
+      <OwnRulesHeading ownType={ownType} headingLevel={headingLevel} />
     </div>
   );
 }

@@ -95,6 +95,12 @@ function renderLevels(draft: IPAllowListEntryDraft[] = service) {
 const section = (level: "workspace" | "environment") =>
   screen.getByTestId(`inbound-ip-affected-by-${level}`);
 
+// Every heading under `root`, in document order, as "H2:Networking".
+const outline = (root: ParentNode) =>
+  [...root.querySelectorAll("h1, h2, h3, h4, h5, h6")].map(
+    (heading) => `${heading.tagName}:${heading.textContent?.trim()}`,
+  );
+
 describe("InboundIPLevels", () => {
   it("shows each higher level read-only with Render's breadcrumb and a View rules link to where it is edited", () => {
     levels(bothLevels);
@@ -149,6 +155,33 @@ describe("InboundIPLevels", () => {
         "All internet traffic is blocked by Environment inbound IP rules.",
       ),
     ).toBeVisible();
+  });
+
+  // w3-routine/231: the view's headings sit one level under the panel's
+  // heading, never at a fixed h5 that skips levels.
+  it("titles its sections h3 under a card's h2, and h4 inside a panel's h3 sub-section", () => {
+    levels(bothLevels);
+    const { container, rerender } = renderLevels();
+    expect(outline(container)).toEqual([
+      "H3:Affected by:",
+      "H3:Affected by:",
+      "H3:Web Service Inbound IP Rules",
+    ]);
+
+    rerender(
+      <InboundIPLevels
+        environmentId="evm-1"
+        saved={service}
+        draft={service}
+        ownType="Web Service"
+        headingLevel="h4"
+      />,
+    );
+    expect(outline(container)).toEqual([
+      "H4:Affected by:",
+      "H4:Affected by:",
+      "H4:Web Service Inbound IP Rules",
+    ]);
   });
 
   it("shows only the workspace level outside an environment", () => {
@@ -326,6 +359,40 @@ describe("InboundIPLevelsSkeleton", () => {
   );
 });
 
+const environmentCard = () => (
+  <EnvironmentNetworkingCard
+    environment={{
+      id: "evm-1",
+      projectId: "prj-1",
+      name: "staging",
+      ownerId: "tea-1",
+      createdAt: null,
+      serviceIds: [],
+      databaseIds: [],
+      keyValueIds: [],
+      envGroupIds: [],
+      protectedStatus: "unprotected",
+      networkIsolationEnabled: false,
+      ipAllowListEntries: rules("10.1.0.0/16"),
+    }}
+    belowScale={false}
+  />
+);
+
+const postgresPanel = () => (
+  <AccessControlPanel
+    database={{
+      id: "dpg-1",
+      name: "db",
+      plan: "basic_256mb",
+      poolerEnabled: false,
+      highAvailabilityEnabled: false,
+      databaseUser: "db_user",
+    }}
+    onChanged={() => undefined}
+  />
+);
+
 describe("every Networking panel mounts the levels", () => {
   beforeEach(() => {
     state.entries = rules("10.1.2.0/24");
@@ -361,19 +428,7 @@ describe("every Networking panel mounts the levels", () => {
     {
       name: "a Postgres database",
       ownType: "PostgreSQL",
-      panel: () => (
-        <AccessControlPanel
-          database={{
-            id: "dpg-1",
-            name: "db",
-            plan: "basic_256mb",
-            poolerEnabled: false,
-            highAvailabilityEnabled: false,
-            databaseUser: "db_user",
-          }}
-          onChanged={() => undefined}
-        />
-      ),
+      panel: postgresPanel,
     },
     {
       name: "a Key Value instance",
@@ -412,6 +467,87 @@ describe("every Networking panel mounts the levels", () => {
     },
   );
 
+  // w3-routine/231: no panel skips a heading level between its card title
+  // and the levels' headings.
+  it.each([
+    {
+      name: "a web service",
+      panel: () => (
+        <ServiceNetworkingPanel
+          serviceId="srv-1"
+          serviceType="web_service"
+          environmentId="evm-1"
+          currentAllowList={state.entries}
+        />
+      ),
+      headings: [
+        "H2:Networking",
+        "H3:Affected by:",
+        "H3:Affected by:",
+        "H3:Web Service Inbound IP Rules",
+      ],
+    },
+    {
+      name: "a static site",
+      panel: () => (
+        <ServiceNetworkingPanel
+          serviceId="srv-1"
+          serviceType="static_site"
+          environmentId="evm-1"
+          currentAllowList={state.entries}
+        />
+      ),
+      headings: [
+        "H2:Networking",
+        "H3:Affected by:",
+        "H3:Affected by:",
+        "H3:Static Site Inbound IP Rules",
+      ],
+    },
+    {
+      name: "a Key Value instance",
+      panel: () => <KeyValueNetworkingPanel id="red-1" />,
+      headings: [
+        "H2:Networking",
+        "H3:Affected by:",
+        "H3:Affected by:",
+        "H3:Key Value Inbound IP Rules",
+      ],
+    },
+    {
+      // An environment's own card has no environment level above it.
+      name: "an environment",
+      panel: environmentCard,
+      read: { state: "ready", workspace } satisfies InboundIPLevelsRead,
+      headings: [
+        "H2:Networking",
+        "H3:Affected by:",
+        "H3:Environment Inbound IP Rules",
+      ],
+    },
+    {
+      // The levels sit inside the IP allowlist sub-section, one deeper.
+      name: "a Postgres database",
+      panel: postgresPanel,
+      headings: [
+        "H2:Access control",
+        "H3:IP allowlist",
+        "H4:Affected by:",
+        "H4:Affected by:",
+        "H4:PostgreSQL Inbound IP Rules",
+        "H3:Credentials",
+        "H3:Connection pooling",
+      ],
+    },
+  ])(
+    "$name outlines its headings without skipping a level",
+    ({ panel, headings, read }) => {
+      if (read) levels(read);
+      const { container } = render(panel());
+      expect(outline(container)).toEqual(headings);
+    },
+  );
+
   it("a service outside any environment reads no environment level", () => {
     levels({ state: "ready", workspace });
     render(
@@ -431,25 +567,7 @@ describe("every Networking panel mounts the levels", () => {
   it("an environment's card shows the workspace level only, and names the environment in a refusal", async () => {
     levels({ state: "ready", workspace });
     const user = userEvent.setup();
-    render(
-      <EnvironmentNetworkingCard
-        environment={{
-          id: "evm-1",
-          projectId: "prj-1",
-          name: "staging",
-          ownerId: "tea-1",
-          createdAt: null,
-          serviceIds: [],
-          databaseIds: [],
-          keyValueIds: [],
-          envGroupIds: [],
-          protectedStatus: "unprotected",
-          networkIsolationEnabled: false,
-          ipAllowListEntries: rules("10.1.0.0/16"),
-        }}
-        belowScale={false}
-      />,
-    );
+    render(environmentCard());
     expect(vi.mocked(useInboundIPLevels)).toHaveBeenCalledWith(undefined);
     expect(section("workspace")).toBeVisible();
     expect(
