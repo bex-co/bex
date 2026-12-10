@@ -5,6 +5,8 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { formatTimeOfDay } from "@/common/lib/format";
 import { useServiceBase } from "@/features/services/lib/service-base";
 import { CHART_PAD as PAD } from "@/features/metrics/components/chart-layout";
+import { useChartZoom } from "@/features/metrics/hooks/use-chart-zoom";
+import { clusterZoomWindow } from "@/features/metrics/lib/range";
 import type {
   ChartEventKind,
   ChartEventMarker,
@@ -65,7 +67,9 @@ const DEPLOY_KINDS = new Set<ChartEventKind>(["start", "success", "failure"]);
 /**
  * The icon-badge strip above a chart: one badge per cluster, a count badge
  * when events collapse together. Hover shows the events' labels + times;
- * click goes to the deploy (single deploy event) or the Events tab.
+ * click goes to the deploy (single deploy event) or the Events tab. On a page
+ * whose charts zoom, a count badge is a button zooming the page to the
+ * cluster's window instead, as Render's (w37/m925).
  */
 export function ChartEventStrip({
   clusters,
@@ -80,6 +84,7 @@ export function ChartEventStrip({
   const { t, i18n } = useTranslations();
   const base = useServiceBase();
   const [active, setActive] = useState<number | null>(null);
+  const zoom = useChartZoom();
 
   if (clusters.length === 0) return <EventLaneSlot />;
 
@@ -91,11 +96,19 @@ export function ChartEventStrip({
     >
       {clusters.map((cluster, i) => {
         const single = cluster.markers.length === 1 ? cluster.markers[0] : null;
+        const count = cluster.markers.length;
+        const zoomsHere = !single && zoom != null;
+        const focusProps = {
+          className:
+            "block rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          onFocus: () => setActive(i),
+          onBlur: () => setActive((cur) => (cur === i ? null : cur)),
+        };
         const badge = (
           <span
             className={`flex h-5 w-5 items-center justify-center rounded-sm border text-[10px] font-medium ${badgeClass(cluster)}`}
           >
-            {single ? <BadgeIcon kind={single.kind} /> : cluster.markers.length}
+            {single ? <BadgeIcon kind={single.kind} /> : count}
           </span>
         );
         return (
@@ -107,14 +120,23 @@ export function ChartEventStrip({
             onPointerEnter={() => setActive(i)}
             onPointerLeave={() => setActive((cur) => (cur === i ? null : cur))}
           >
-            {single?.deployId ? (
+            {zoomsHere ? (
+              <button
+                type="button"
+                aria-label={t("metrics.eventMarkerClusterZoom", { count })}
+                {...focusProps}
+                onClick={() =>
+                  zoom(...clusterZoomWindow(cluster.markers.map((m) => m.time)))
+                }
+              >
+                {badge}
+              </button>
+            ) : single?.deployId ? (
               <Link
                 to={`${base}/$serviceId/deploys/$deployId`}
                 params={{ serviceId, deployId: single.deployId }}
                 aria-label={markerLabel(single, t)}
-                className="block rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onFocus={() => setActive(i)}
-                onBlur={() => setActive((cur) => (cur === i ? null : cur))}
+                {...focusProps}
               >
                 {badge}
               </Link>
@@ -125,13 +147,9 @@ export function ChartEventStrip({
                 aria-label={
                   single
                     ? markerLabel(single, t)
-                    : t("metrics.eventMarkerCluster", {
-                        count: cluster.markers.length,
-                      })
+                    : t("metrics.eventMarkerCluster", { count })
                 }
-                className="block rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onFocus={() => setActive(i)}
-                onBlur={() => setActive((cur) => (cur === i ? null : cur))}
+                {...focusProps}
               >
                 {badge}
               </Link>
@@ -150,7 +168,9 @@ export function ChartEventStrip({
                   </div>
                 ))}
                 <div className="mt-0.5 text-muted-foreground">
-                  {t("metrics.eventMarkerHint")}
+                  {zoomsHere
+                    ? t("metrics.eventMarkerClusterHint", { count })
+                    : t("metrics.eventMarkerHint")}
                 </div>
               </div>
             )}

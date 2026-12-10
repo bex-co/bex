@@ -60,6 +60,16 @@ const jaMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible label for a clustered chart event marker (count badge, plural)",
   },
+  "metrics.eventMarkerClusterHint_other": {
+    message: "クリックして {count} 件のイベントを表示",
+    description:
+      "Footer line of a chart event cluster's hover tooltip on a page whose charts zoom: clicking the count badge zooms to the cluster's events (Render's wording, w37/m925)",
+  },
+  "metrics.eventMarkerClusterZoom_other": {
+    message: "{count} 件のイベントにズーム",
+    description:
+      "Accessible label for a chart event cluster's count badge that zooms the page's time range to the cluster's events (w37/m925)",
+  },
   "metrics.lineChartLabel_other": {
     message: "{count} 個のデータポイントを持つ折れ線グラフ",
     description:

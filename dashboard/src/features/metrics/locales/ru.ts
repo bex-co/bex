@@ -75,6 +75,46 @@ const ruMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible label for a clustered chart event marker (count badge, plural)",
   },
+  "metrics.eventMarkerClusterHint_one": {
+    message: "Нажмите, чтобы посмотреть {count} событие",
+    description:
+      "Footer line of a chart event cluster's hover tooltip on a page whose charts zoom: clicking the count badge zooms to the cluster's events (Render's wording, w37/m925)",
+  },
+  "metrics.eventMarkerClusterHint_few": {
+    message: "Нажмите, чтобы посмотреть {count} события",
+    description:
+      "Footer line of a chart event cluster's hover tooltip on a page whose charts zoom: clicking the count badge zooms to the cluster's events (Render's wording, w37/m925)",
+  },
+  "metrics.eventMarkerClusterHint_many": {
+    message: "Нажмите, чтобы посмотреть {count} событий",
+    description:
+      "Footer line of a chart event cluster's hover tooltip on a page whose charts zoom: clicking the count badge zooms to the cluster's events (Render's wording, w37/m925)",
+  },
+  "metrics.eventMarkerClusterHint_other": {
+    message: "Нажмите, чтобы посмотреть {count} события",
+    description:
+      "Footer line of a chart event cluster's hover tooltip on a page whose charts zoom: clicking the count badge zooms to the cluster's events (Render's wording, w37/m925)",
+  },
+  "metrics.eventMarkerClusterZoom_one": {
+    message: "Увеличить масштаб: {count} событие",
+    description:
+      "Accessible label for a chart event cluster's count badge that zooms the page's time range to the cluster's events (w37/m925)",
+  },
+  "metrics.eventMarkerClusterZoom_few": {
+    message: "Увеличить масштаб: {count} события",
+    description:
+      "Accessible label for a chart event cluster's count badge that zooms the page's time range to the cluster's events (w37/m925)",
+  },
+  "metrics.eventMarkerClusterZoom_many": {
+    message: "Увеличить масштаб: {count} событий",
+    description:
+      "Accessible label for a chart event cluster's count badge that zooms the page's time range to the cluster's events (w37/m925)",
+  },
+  "metrics.eventMarkerClusterZoom_other": {
+    message: "Увеличить масштаб: {count} события",
+    description:
+      "Accessible label for a chart event cluster's count badge that zooms the page's time range to the cluster's events (w37/m925)",
+  },
   "metrics.lineChartLabel_one": {
     message: "Линейный график с {count} точкой данных",
     description:

@@ -29,6 +29,8 @@ import {
   ChartEventLines,
   ChartEventStrip,
 } from "@/features/metrics/components/chart-event-markers";
+import { ChartZoomSelection } from "@/features/metrics/components/chart-zoom-selection";
+import { useDragZoom } from "@/features/metrics/hooks/use-chart-zoom";
 import {
   clusterMarkers,
   type ChartEventMarker,
@@ -103,18 +105,32 @@ export function SvgBarChart({
   // Bars are slot-positioned by index, so a time's x interpolates a
   // fractional index from the frame times (frames share one query step, so
   // index is linear in time) and lands on that slot's center — for event
-  // markers and time ticks alike.
-  const xForT = useMemo(() => {
-    if (frames.length === 0) return null;
+  // markers and time ticks alike. tForX is its inverse, for a drag's span; a
+  // single bar spans no time.
+  const { xForT, tForX } = useMemo(() => {
+    if (frames.length === 0) return { xForT: null, tForX: null };
     const innerWidth = WIDTH - left - PAD.right;
     const slot = innerWidth / frames.length;
     const t0 = frames[0].time;
     const tN = frames[frames.length - 1].time;
-    return (t: number) =>
-      tN === t0
-        ? left + innerWidth / 2
-        : left + (((t - t0) / (tN - t0)) * (frames.length - 1) + 0.5) * slot;
+    const steps = frames.length - 1;
+    return {
+      xForT: (t: number) =>
+        tN === t0
+          ? left + innerWidth / 2
+          : left + (((t - t0) / (tN - t0)) * steps + 0.5) * slot,
+      tForX:
+        tN === t0
+          ? null
+          : (x: number) => t0 + (((x - left) / slot - 0.5) / steps) * (tN - t0),
+    };
   }, [frames, left, WIDTH]);
+  const drag = useDragZoom({
+    width: WIDTH,
+    minX: left,
+    maxX: WIDTH - PAD.right,
+    timeForX: tForX,
+  });
 
   const eventClusters = useMemo(
     () =>
@@ -163,10 +179,11 @@ export function SvgBarChart({
       <svg
         ref={svgRef}
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-        className="block w-full"
+        className={drag.enabled ? "block w-full select-none" : "block w-full"}
         style={CHART_FRAME_STYLE}
         role={onFilterSeries ? "group" : "img"}
         aria-label={t("metrics.barChartLabel", { count: frames.length })}
+        {...drag.handlers}
       >
         {/* Keyed by position, not value — an all-zero series repeats 0 at every tick. */}
         {yTicks.map((tick, i) => {
@@ -274,6 +291,12 @@ export function SvgBarChart({
             </g>
           );
         })}
+
+        <ChartZoomSelection
+          selection={drag.selection}
+          top={PAD.top}
+          bottom={baseline}
+        />
       </svg>
 
       {active && (

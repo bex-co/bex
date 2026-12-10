@@ -70,6 +70,36 @@ const esMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible label for a clustered chart event marker (count badge, plural)",
   },
+  "metrics.eventMarkerClusterHint_one": {
+    message: "Haz clic para ver {count} evento",
+    description:
+      "Footer line of a chart event cluster's hover tooltip on a page whose charts zoom: clicking the count badge zooms to the cluster's events (Render's wording, w37/m925)",
+  },
+  "metrics.eventMarkerClusterHint_many": {
+    message: "Haz clic para ver {count} de eventos",
+    description:
+      "Footer line of a chart event cluster's hover tooltip on a page whose charts zoom: clicking the count badge zooms to the cluster's events (Render's wording, w37/m925)",
+  },
+  "metrics.eventMarkerClusterHint_other": {
+    message: "Haz clic para ver {count} eventos",
+    description:
+      "Footer line of a chart event cluster's hover tooltip on a page whose charts zoom: clicking the count badge zooms to the cluster's events (Render's wording, w37/m925)",
+  },
+  "metrics.eventMarkerClusterZoom_one": {
+    message: "Ampliar a {count} evento",
+    description:
+      "Accessible label for a chart event cluster's count badge that zooms the page's time range to the cluster's events (w37/m925)",
+  },
+  "metrics.eventMarkerClusterZoom_many": {
+    message: "Ampliar a {count} de eventos",
+    description:
+      "Accessible label for a chart event cluster's count badge that zooms the page's time range to the cluster's events (w37/m925)",
+  },
+  "metrics.eventMarkerClusterZoom_other": {
+    message: "Ampliar a {count} eventos",
+    description:
+      "Accessible label for a chart event cluster's count badge that zooms the page's time range to the cluster's events (w37/m925)",
+  },
   "metrics.lineChartLabel_one": {
     message: "Gráfico de líneas con {count} punto de datos",
     description:

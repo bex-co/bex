@@ -60,6 +60,16 @@ const zhMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible label for a clustered chart event marker (count badge)",
   },
+  "metrics.eventMarkerClusterHint_other": {
+    message: "点击查看 {count} 个事件",
+    description:
+      "Footer line of a chart event cluster's hover tooltip on a page whose charts zoom: clicking the count badge zooms to the cluster's events (Render's wording, w37/m925)",
+  },
+  "metrics.eventMarkerClusterZoom_other": {
+    message: "缩放到 {count} 个事件",
+    description:
+      "Accessible label for a chart event cluster's count badge that zooms the page's time range to the cluster's events (w37/m925)",
+  },
   "metrics.lineChartLabel_other": {
     message: "包含 {count} 个数据点的折线图",
     description:

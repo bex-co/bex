@@ -6,6 +6,7 @@ import {
   DEFAULT_RANGE_PRESET,
   MAX_CUSTOM_RANGE_HOURS,
   boundFloorMs,
+  clusterZoomWindow,
   makeCustomRange,
   metricsPeriodSearch,
   parseCustomRange,
@@ -18,6 +19,8 @@ import {
   resolutionForSpan,
   resolveRange,
   youngServiceRangePreset,
+  zoomRange,
+  zoomWindow,
 } from "../range";
 
 describe("RANGE_PRESETS", () => {
@@ -335,9 +338,9 @@ describe("Render's Metrics URL (w3/m707)", () => {
     expect(parseMetricsRangeSearch({ range: "1h", t: "7d" })).toMatchObject({
       range: "1h",
     });
-    expect(
-      parseMetricsRangeSearch({ range: "custom", t: "7d" }),
-    ).toStrictEqual({ ...CLEARED_RANGE_SEARCH, t: undefined });
+    expect(parseMetricsRangeSearch({ range: "custom", t: "7d" })).toStrictEqual(
+      { ...CLEARED_RANGE_SEARCH, t: undefined },
+    );
   });
 
   it.each([
@@ -392,5 +395,60 @@ describe("youngServiceRangePreset", () => {
     ["with an unreadable creation time", "yesterday", at(0)],
   ])("opens a service %s on the default", (_name, createdAt, nowMs) => {
     expect(youngServiceRangePreset(createdAt, nowMs)).toBeNull();
+  });
+});
+
+// w37/m925: a chart zoom, Render's `ut` and `rn` (metrics-*.js, 2026-12-10).
+describe("chart zoom windows", () => {
+  const T = Date.parse("2026-12-10T12:00:00Z");
+  const S = 1000;
+  const MIN = 60 * S;
+  const H = 60 * MIN;
+
+  it("orders a window and keeps one 30 s or wider as it is", () => {
+    expect(zoomWindow(T + 30 * S, T)).toEqual([T, T + 30 * S]);
+    expect(zoomWindow(T, T + 5 * MIN)).toEqual([T, T + 5 * MIN]);
+  });
+
+  it("widens a window under 30 s to 30 s about its midpoint", () => {
+    expect(zoomWindow(T, T + 10 * S)).toEqual([T - 10 * S, T + 20 * S]);
+    expect(zoomWindow(T, T)).toEqual([T - 15 * S, T + 15 * S]);
+  });
+
+  it.each([
+    ["under 5 minutes", 2 * MIN, 10 * S],
+    ["of 5 minutes", 5 * MIN, MIN],
+    ["under an hour", 30 * MIN, MIN],
+    ["under a day", 3 * H, 10 * MIN],
+    ["of a day or more", 24 * H, H],
+  ])("pads a cluster spanning %s as Render pads it", (_name, span, pad) => {
+    // Events out of order: the window runs from the first to the last.
+    expect(clusterZoomWindow([T + span, T, T + span / 2])).toEqual([
+      T - pad,
+      T + span + pad,
+    ]);
+  });
+
+  it("widens a cluster of events a moment apart to Render's 30 s", () => {
+    expect(clusterZoomWindow([T, T + 2 * S])).toEqual([T - 14 * S, T + 16 * S]);
+  });
+
+  it("makes a zoom the page's custom range, in either order", () => {
+    expect(zoomRange(T + 40 * MIN, T + 10 * MIN)).toEqual({
+      id: "custom",
+      startTime: "2026-12-10T12:10:00.000Z",
+      endTime: "2026-12-10T12:40:00.000Z",
+      resolutionSeconds: 15,
+    });
+    // A drag lands between milliseconds; the range holds whole ones.
+    expect(zoomRange(T + 0.4, T + MIN + 0.6)).toMatchObject({
+      startTime: "2026-12-10T12:00:00.000Z",
+      endTime: "2026-12-10T12:01:00.001Z",
+    });
+  });
+
+  it("makes no range of a window it cannot read", () => {
+    expect(zoomRange(Number.NaN, T)).toBeNull();
+    expect(zoomRange(T, Number.POSITIVE_INFINITY)).toBeNull();
   });
 });

@@ -10,7 +10,7 @@
 - [x] **m927** — [A metrics query is fully validated before an empty answer](done/m927/README.md) (7 tasks) — **DONE 2026-12-10** ← /pm-brainstorm for w37, 2026-12-09 (absorbs w34-routine/479, w34-routine/153, w34-routine/478)
 - [x] **m923** — [A resource named twice is read once](done/m923/README.md) (7 tasks) — **DONE 2026-12-10** ← /pm-brainstorm for w37, 2026-12-09 (absorbs w34-routine/414, w34-routine/541)
 - [x] **m924** — [Host and Path filters and Group by host are Pro features, as on Render](done/m924/README.md) (7 tasks) — **DONE 2026-12-10** ← /pm-brainstorm for w37, 2026-12-09
-- [ ] **m925** — [Zoom a Metrics chart to an event cluster or a dragged span, as Render's does](m925/README.md) (7 tasks) ← /pm-brainstorm for w37, 2026-12-09
+- [x] **m925** — [Zoom a Metrics chart to an event cluster or a dragged span, as Render's does](done/m925/README.md) (7 tasks) — **DONE 2026-12-10** ← /pm-brainstorm for w37, 2026-12-09
 - [ ] **m943** — [An MCP call with no `workspaceId` refuses to guess among several workspaces, as Render's does](m943/README.md) (8 tasks) ← /pm-brainstorm one aspect of render parity for w37, 2026-12-09 (the MCP server's workspace and access contract, item 1)
 - [ ] **m944** — [`query_render_postgres` honors the database's IP allowlist, as Render's does](m944/README.md) (8 tasks) ← /pm-brainstorm one aspect of render parity for w37, 2026-12-09 (the MCP server's workspace and access contract, item 2)
 - [ ] **m945** — [A call naming one workspace and a resource in another gets Render's answer, not not-found](m945/README.md) (7 tasks) ← /pm-brainstorm one aspect of render parity for w37, 2026-12-09 (the MCP server's workspace and access contract, item 3; after m943 t002)
@@ -26,4 +26,7 @@
 
 - [ ] **001** — **BLOCKED (needs an authorized disposable Render upload endpoint with origin byte counts, or access to a Render test workspace from the user)** — [Measure Render’s slow-upload cutoff against bex](blocked/001.md) (~45m active) ← /pm-brainstorm for w37
 - [ ] **003** — [Unknown MCP tools and GraphQL root fields answer as unknown for scoped keys and narrow OAuth tokens, not `api_key_permission_denied`](003.md) (~35m) ← transferred from w34-routine/550 (/pm-brainstorm one aspect of render parity for w37, 2026-12-09 (the MCP server's workspace and access contract, item 4); after m943 t002
+- [ ] **004** — [A Postgres's Metrics charts mark its database events, and a cluster's badge zooms, as Render's do](004.md) (~2h; may promote) ← w37/m925 t004 (Render parity follow-up), 2026-12-10
+- [ ] **005** — [The Scaling and Disk pages' Recent Metrics charts zoom on a drag, with Render's Reset zoom](005.md) (~1h) ← w37/m925 t004 (Render parity follow-up), 2026-12-10
+- [ ] **006** — [A single event's badge on a Metrics chart opens that event in the timeline, as Render's does](006.md) (~1h) ← w37/m925 t004 (Render parity follow-up), 2026-12-10
 - [x] **002** — [Name the selected range in empty charts](done/002.md) (~45–60m) ← transferred from w6/259

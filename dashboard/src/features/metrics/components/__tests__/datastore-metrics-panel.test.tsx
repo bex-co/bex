@@ -27,6 +27,11 @@ import {
 } from "@/features/metrics/lib/range";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
+  CHART_PLOT_RIGHT,
+  dragAcrossChart,
+  measureChart,
+} from "@/test/chart-drag";
+import {
   ACTIVITY_REASON,
   billingCapabilities,
   viewerCapabilities,
@@ -1788,5 +1793,61 @@ describe("DatastoreMetricsPanel in-memory Free Key Value (w5/m855)", () => {
       "href",
       "/keyvalue/red-free123/plan",
     );
+  });
+});
+
+// w37/m925: a Postgres's and a Key Value's charts zoom the page on a drag, as
+// Render's; a service's disk chart, which is not a Metrics page's, does not.
+describe("DatastoreMetricsPanel zoom", () => {
+  beforeEach(() => {
+    mockUseDatastoreMetrics.mockReset();
+    mockUseMetricsRetentionBound.mockReset();
+    mockUseDatastoreMetrics.mockReturnValue(seriesResult("bytes", [1, 2, 3]));
+  });
+
+  function dragAcrossFirstChart() {
+    const [svg] = screen.getAllByRole("img", { name: /^Line chart/ });
+    dragAcrossChart(measureChart(svg), CHART_PLOT_RIGHT, 0);
+  }
+
+  it.each(["database", "keyvalue"] as const)(
+    "hands a drag across a %s's chart to the host as its custom range",
+    (kind) => {
+      const onRangeChange = vi.fn();
+      render(
+        <DatastoreMetricsPanel
+          kind={kind}
+          resource="dpg-abc"
+          range={RANGE_PRESETS[2]}
+          onRangeChange={onRangeChange}
+        />,
+      );
+
+      dragAcrossFirstChart();
+
+      // The samples' three minutes.
+      expect(onRangeChange).toHaveBeenCalledWith({
+        id: "custom",
+        startTime: new Date(1_751_800_000_000).toISOString(),
+        endTime: new Date(1_751_800_000_000 + 2 * 60_000).toISOString(),
+        resolutionSeconds: 1,
+      });
+    },
+  );
+
+  it("does not zoom a service's disk chart", () => {
+    const onRangeChange = vi.fn();
+    render(
+      <DatastoreMetricsPanel
+        kind="service"
+        resource="srv-x"
+        range={RANGE_PRESETS[2]}
+        onRangeChange={onRangeChange}
+      />,
+    );
+
+    dragAcrossFirstChart();
+
+    expect(onRangeChange).not.toHaveBeenCalled();
   });
 });

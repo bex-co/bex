@@ -1,6 +1,7 @@
 import { useCallback, useContext, useId, useMemo, useState } from "react";
 import { Clock, Maximize2, Minimize2 } from "lucide-react";
 import { Button } from "@/common/components/ui/button";
+import { cn } from "@/common/lib/utils/utils";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatAxisTime, formatTimeOfDay } from "@/common/lib/format";
 import {
@@ -35,6 +36,8 @@ import {
   ChartInstanceMenu,
   type ChartInstanceActions,
 } from "@/features/metrics/components/chart-instance-menu";
+import { ChartZoomSelection } from "@/features/metrics/components/chart-zoom-selection";
+import { useDragZoom } from "@/features/metrics/hooks/use-chart-zoom";
 import {
   clusterMarkers,
   type ChartEventMarker,
@@ -118,6 +121,12 @@ export function SvgLineChart({
   );
 
   const closeMenu = useCallback(() => setOpenMenu(null), []);
+  const drag = useDragZoom({
+    width: WIDTH,
+    minX: geo?.left ?? 0,
+    maxX: WIDTH - PAD.right,
+    timeForX: geo?.tForX ?? null,
+  });
 
   if (!geo) {
     return <EmptyChart message={emptyMessage} />;
@@ -212,14 +221,18 @@ export function SvgLineChart({
       <svg
         ref={svgRef}
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-        className={
-          hasInstanceSeries ? "block w-full cursor-pointer" : "block w-full"
-        }
+        className={cn(
+          "block w-full",
+          hasInstanceSeries && "cursor-pointer",
+          drag.enabled && "select-none",
+        )}
         style={CHART_FRAME_STYLE}
         role="img"
         aria-label={t("metrics.lineChartLabel", { count: frames.length })}
         tabIndex={0}
+        {...drag.handlers}
         onPointerMove={(e) => {
+          drag.handlers.onPointerMove(e);
           if (visibleMenu) return;
           const { frameIndex, rowIndex } = nearestPointForPointer(
             e.clientX,
@@ -410,6 +423,12 @@ export function SvgLineChart({
             ))}
           </g>
         )}
+
+        <ChartZoomSelection
+          selection={drag.selection}
+          top={PAD.top}
+          bottom={HEIGHT - PAD.bottom}
+        />
       </svg>
 
       {visibleMenu && instanceActions ? (
@@ -642,6 +661,8 @@ interface LineGeometry {
   /** The time domain the x axis spans. */
   minT: number;
   maxT: number;
+  /** xForT's inverse; null for a single sample time, which spans no time. */
+  tForX: ((x: number) => number) | null;
 }
 
 /**
@@ -735,5 +756,9 @@ function buildGeometry(
     left,
     minT,
     maxT,
+    tForX:
+      maxT === minT
+        ? null
+        : (x: number) => minT + ((x - left) / innerWidth) * (maxT - minT),
   };
 }

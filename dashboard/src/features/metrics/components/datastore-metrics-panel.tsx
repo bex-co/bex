@@ -30,6 +30,10 @@ import { DatabaseChartPicker } from "@/features/metrics/components/database-char
 import { DatastoreNetworkMetricsCard } from "@/features/metrics/components/outbound-bandwidth";
 import { RangeSelect } from "@/features/metrics/components/range-select";
 import {
+  ChartZoomContext,
+  useZoomToRange,
+} from "@/features/metrics/hooks/use-chart-zoom";
+import {
   CHART_FRAME_STYLE,
   LEAD_HUE,
   READ_HUE,
@@ -408,6 +412,9 @@ function DatastoreMetrics({
   const [localRange, setLocalRange] = useState<RangeSelection>(defaultRange);
   const range = rangeProp ?? localRange;
   const setRange = onRangeChange ?? setLocalRange;
+  // A Postgres's and a Key Value's charts zoom the page on a drag, as
+  // Render's (w37/m925); a service's disk chart is not a Metrics page's.
+  const zoom = useZoomToRange(setRange);
   // Percentage first, Render's default on both datastore pages.
   const [localPercentage, setLocalPercentage] = useState(true);
   const percentage = isDatastore && (percentageProp ?? localPercentage);
@@ -1087,13 +1094,17 @@ function DatastoreMetrics({
   // card with Outbound Bandwidth (w6/m868); a service's disk has none, and a
   // read replica's egress is metered with its Postgres's, whose card counts
   // it (w6/m871).
-  return isDatastore && !replica ? (
-    <div className="space-y-6">
-      {panel}
-      <DatastoreNetworkMetricsCard resource={resource} window={live} />
-    </div>
-  ) : (
-    panel
+  return (
+    <ChartZoomContext value={isDatastore ? zoom : null}>
+      {isDatastore && !replica ? (
+        <div className="space-y-6">
+          {panel}
+          <DatastoreNetworkMetricsCard resource={resource} window={live} />
+        </div>
+      ) : (
+        panel
+      )}
+    </ChartZoomContext>
   );
 }
 

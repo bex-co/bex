@@ -22,6 +22,11 @@ import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-r
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { viewerCapabilities } from "@/test/mocks/capabilities";
 import type { ServiceView } from "@/features/services/types";
+import {
+  CHART_PLOT_RIGHT,
+  dragAcrossChart,
+  measureChart,
+} from "@/test/chart-drag";
 
 beforeAll(() => {
   if (!Element.prototype.hasPointerCapture) {
@@ -489,5 +494,117 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
     expect(
       screen.queryByText(/unavailable in this window/),
     ).not.toBeInTheDocument();
+  });
+  // w37/m925: a drag across a chart and a click on an event cluster's badge
+  // zoom the page as Render's do, into its custom range in the URL, replacing
+  // the history entry as every Metrics range change does (Render writes its
+  // filters with history.replaceState).
+  describe("zoom", () => {
+    const AT = (hhmmss: string) => `2026-12-10T${hhmmss}.000Z`;
+    const PAGE = `/services/srv-1/metrics?range=custom&rangeStart=${AT("12:00:00")}&rangeEnd=${AT("13:00:00")}`;
+
+    // Every chart's samples, 12:10 to 12:50 in the page's hour.
+    const sampled = (labels: Record<string, string> = {}) => ({
+      ...emptyResult(),
+      series: [
+        {
+          unit: "ms",
+          labels,
+          points: ["12:10:00", "12:30:00", "12:50:00"].map((t, i) => ({
+            timestamp: AT(t),
+            value: i + 1,
+          })),
+        },
+      ],
+    });
+
+    beforeEach(() => {
+      mockUseMetrics.mockReturnValue(sampled());
+    });
+
+    function searchOf(router: Awaited<ReturnType<typeof mountMetricsRoute>>) {
+      return router.state.location.search as Record<string, unknown>;
+    }
+
+    it("zooms to the span dragged across a chart, in the URL, without a history entry", async () => {
+      const router = await mountMetricsRoute(PAGE);
+      const charts = await screen.findAllByRole("img", {
+        name: /^Line chart with 3 data points/,
+      });
+      const entries = router.history.length;
+
+      dragAcrossChart(measureChart(charts[0]), CHART_PLOT_RIGHT, 0);
+
+      await waitFor(() =>
+        expect(searchOf(router)).toMatchObject({
+          range: "custom",
+          rangeStart: AT("12:10:00"),
+          rangeEnd: AT("12:50:00"),
+        }),
+      );
+      expect(router.history.length).toBe(entries);
+      // Every chart reads the zoomed window.
+      expect(latestMetricCall("http_latency")).toMatchObject({
+        startTime: AT("12:10:00"),
+        endTime: AT("12:50:00"),
+      });
+    });
+
+    it("zooms to an event cluster's window from its count badge", async () => {
+      vi.mocked(useServiceEvents).mockReturnValue({
+        events: [
+          { id: "evt-1", type: "deploy_started", timestamp: AT("12:20:00") },
+          {
+            id: "evt-2",
+            type: "deploy_ended",
+            timestamp: AT("12:21:00"),
+            details: { deployStatus: "succeeded" },
+          },
+        ],
+        loading: false,
+        loadingMore: false,
+        hasMore: false,
+        error: undefined,
+        loadMore: vi.fn(),
+        refetch: vi.fn(),
+      } as never);
+      const router = await mountMetricsRoute(PAGE);
+
+      const [badge] = await screen.findAllByRole("button", {
+        name: "Zoom to 2 events",
+      });
+      await userEvent.click(badge);
+
+      // Two events a minute apart, padded 10 s each side as Render pads them.
+      await waitFor(() =>
+        expect(searchOf(router)).toMatchObject({
+          range: "custom",
+          rangeStart: AT("12:19:50"),
+          rangeEnd: AT("12:21:10"),
+        }),
+      );
+    });
+
+    it("does not zoom a cron job's chart, as Render's CronJobMetrics does not", async () => {
+      serverState.service = {
+        ...serverState.service,
+        type: "cron_job",
+      } as ServiceView;
+      // Its one chart, Outbound Bandwidth, draws the egress series.
+      mockUseMetrics.mockReturnValue(
+        sampled({ TRAFFIC_SOURCE: "http", TRAFFIC_DIRECTION: "egress" }),
+      );
+      const router = await mountMetricsRoute(PAGE);
+      const [chart] = await screen.findAllByRole("img", {
+        name: /^Line chart with 3 data points/,
+      });
+
+      dragAcrossChart(measureChart(chart), CHART_PLOT_RIGHT, 0);
+
+      expect(searchOf(router)).toMatchObject({
+        rangeStart: AT("12:00:00"),
+        rangeEnd: AT("13:00:00"),
+      });
+    });
   });
 });

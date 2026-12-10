@@ -65,6 +65,26 @@ const deMetrics: Record<string, TranslationEntry> = {
     description:
       "Accessible label for a clustered chart event marker (count badge, plural)",
   },
+  "metrics.eventMarkerClusterHint_one": {
+    message: "Klicke, um {count} Ereignis anzuzeigen",
+    description:
+      "Footer line of a chart event cluster's hover tooltip on a page whose charts zoom: clicking the count badge zooms to the cluster's events (Render's wording, w37/m925)",
+  },
+  "metrics.eventMarkerClusterHint_other": {
+    message: "Klicke, um {count} Ereignisse anzuzeigen",
+    description:
+      "Footer line of a chart event cluster's hover tooltip on a page whose charts zoom: clicking the count badge zooms to the cluster's events (Render's wording, w37/m925)",
+  },
+  "metrics.eventMarkerClusterZoom_one": {
+    message: "Auf {count} Ereignis zoomen",
+    description:
+      "Accessible label for a chart event cluster's count badge that zooms the page's time range to the cluster's events (w37/m925)",
+  },
+  "metrics.eventMarkerClusterZoom_other": {
+    message: "Auf {count} Ereignisse zoomen",
+    description:
+      "Accessible label for a chart event cluster's count badge that zooms the page's time range to the cluster's events (w37/m925)",
+  },
   "metrics.lineChartLabel_one": {
     message: "Liniendiagramm mit {count} Datenpunkt",
     description:

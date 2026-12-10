@@ -46,6 +46,10 @@ import {
   ChartEmptyContext,
   type ChartEmptyState,
 } from "@/features/metrics/components/chart-layout";
+import {
+  ChartZoomContext,
+  useZoomToRange,
+} from "@/features/metrics/hooks/use-chart-zoom";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { formatTimeWindow } from "@/common/lib/format";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -246,7 +250,8 @@ function ServiceMetrics({
   // Render's cron job Metrics page (`CronJobMetrics`, read from its public
   // bundle 2026-11-25) is the range picker and Network Metrics → Outbound
   // Bandwidth: no Application card, no event timeline or its toggle, and no
-  // event markers on the chart, so no event read either (w3/103).
+  // event markers on the chart, so no event read either (w3/103). Its chart
+  // does not zoom either (w37/m925).
   return (
     <ChartEmptyContext value={chartEmpty}>
       {service != null && isCron(service) ? (
@@ -346,9 +351,12 @@ function ServiceMetricsCharts({
   const showApplicationCard =
     service != null && !isStaticSite(service) && !free;
   const shellEligible = Boolean(service?.sshAddress);
+  // Every chart zooms the page on a drag, and an event cluster's badge to
+  // the cluster's window, as Render's ServiceMetrics (w37/m925).
+  const zoom = useZoomToRange(onRangeChange);
 
   return (
-    <>
+    <ChartZoomContext value={zoom}>
       <MetricsFilters
         resource={serviceId}
         range={range}
@@ -431,6 +439,6 @@ function ServiceMetricsCharts({
         }
       />
       {free && <FreeApplicationMetricsCard serviceId={serviceId} />}
-    </>
+    </ChartZoomContext>
   );
 }

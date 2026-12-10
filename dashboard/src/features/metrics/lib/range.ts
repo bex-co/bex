@@ -181,6 +181,55 @@ export function makeCustomRange(
   };
 }
 
+// A chart zoom (w37/m925), as Render's Metrics pages zoom (its `ut` and `rn`,
+// `metrics-*.js`, read 2026-12-10; docs/render-artifacts/metrics-page.md).
+const SECOND_MS = 1000;
+const MINUTE_MS = 60 * SECOND_MS;
+const HOUR_MS = 60 * MINUTE_MS;
+/** Render's narrowest zoom: a narrower one widens to this about its midpoint. */
+export const MIN_ZOOM_SPAN_MS = 30 * SECOND_MS;
+
+/** [startMs, endMs] in order, at least MIN_ZOOM_SPAN_MS wide (Render's `ut`). */
+export function zoomWindow(aMs: number, bMs: number): [number, number] {
+  const start = Math.min(aMs, bMs);
+  const end = Math.max(aMs, bMs);
+  if (end - start >= MIN_ZOOM_SPAN_MS) return [start, end];
+  const mid = start + (end - start) / 2;
+  return [mid - MIN_ZOOM_SPAN_MS / 2, mid + MIN_ZOOM_SPAN_MS / 2];
+}
+
+/**
+ * The window an event cluster's badge zooms to: its first event to its last,
+ * each side padded by Render's `rn` for the cluster's span (under 5 minutes
+ * 10 seconds, under an hour a minute, under a day 10 minutes, else an hour),
+ * then no narrower than Render's 30 seconds.
+ */
+export function clusterZoomWindow(timesMs: number[]): [number, number] {
+  const first = Math.min(...timesMs);
+  const last = Math.max(...timesMs);
+  const span = last - first;
+  const pad =
+    span < 5 * MINUTE_MS
+      ? 10 * SECOND_MS
+      : span < HOUR_MS
+        ? MINUTE_MS
+        : span < 24 * HOUR_MS
+          ? 10 * MINUTE_MS
+          : HOUR_MS;
+  return zoomWindow(first - pad, last + pad);
+}
+
+/** A zoom as the page's custom range, or null for a window it cannot hold. */
+export function zoomRange(aMs: number, bMs: number): CustomRange | null {
+  if (!Number.isFinite(aMs) || !Number.isFinite(bMs)) return null;
+  const [start, end] = zoomWindow(aMs, bMs);
+  const made = makeCustomRange(
+    new Date(Math.round(start)).toISOString(),
+    new Date(Math.round(end)).toISOString(),
+  );
+  return typeof made === "string" ? null : made;
+}
+
 /** Reconstructs a stored custom range from ISO start/end, or null if invalid. */
 export function parseCustomRange(
   startTime: unknown,
