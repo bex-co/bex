@@ -1,6 +1,6 @@
 # w33 · m959 — A Blueprint follows its Postgres and Key Value through a rename outside the file
 
-**Worker:** worker33 **Goal:** a Blueprint-managed Postgres or Key Value renamed outside the file stays the Blueprint's: the Blueprint keeps listing it, and the next sync renames it back instead of creating a second, empty, billed copy. **Status:** todo (t001–t004, t006–t008 done; t005 replays the definition of done on production)
+**Worker:** worker33 **Goal:** a Blueprint-managed Postgres or Key Value renamed outside the file stays the Blueprint's: the Blueprint keeps listing it, and the next sync renames it back instead of creating a second, empty, billed copy. **Status:** blocked (t001–t004, t006–t008 done in `a7fe075b98`; t005 replays the definition of done on production once its pin carries that commit)
 
 ## Tasks (in order)
 
