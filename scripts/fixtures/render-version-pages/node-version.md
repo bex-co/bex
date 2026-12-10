@@ -5,7 +5,7 @@
 
 | Current default Node.js version |
 | --- |
-| *`24.22.1`* Services created before *2026-10-21* have a different default version. [See below](<https://render.com/docs/node-version.md#history-of-default-nodejs-versions>). |
+| *`24.24.0`* Services created before *2026-12-09* have a different default version. [See below](<https://render.com/docs/node-version.md#history-of-default-nodejs-versions>). |
 
 *Set a different Node.js version in _any_ of the following ways* (in descending order of precedence):
 
@@ -45,7 +45,8 @@ If you don't set a Node.js version for your service, Render's default version de
 
 | Service Creation Date | Default Node.js Version |
 |---|---|
-| 2026-10-21 and later | `24.22.1` |
+| 2026-12-09 and later | `24.24.0` |
+| 2026-10-21 | `24.22.1` |
 | 2026-09-17 | `24.21.0` |
 | 2026-04-21 | `24.14.1` |
 | 2026-01-14 | `22.22.0` |

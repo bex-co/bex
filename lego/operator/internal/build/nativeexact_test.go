@@ -404,8 +404,8 @@ func TestRubyDefaultIsRendersExactPatch(t *testing.T) {
 	}
 }
 
-// w6/m291: Render's default Node (24.22.1 since 2026-10-21) and Elixir (1.18.4
-// since 2025-06-12) are exact steps, so refreshing a line to a newer patch
+// w6/m291: Render's default Node (24.22.1 from 2026-10-21 to 2026-12-08) and
+// Elixir (1.18.4 since 2025-06-12) are exact steps, so refreshing a line to a newer patch
 // leaves a new service's default where Render has it. An explicit line request,
 // an unknown-age service, one older than the runtime's first step and a
 // missing tag keep the reviewed patch.
@@ -856,10 +856,12 @@ func TestRubyDatedDefaultsSurviveALineRefreshToTheirNewestStep(t *testing.T) {
 // w3/m636: a Node service, and the companion Node of every other runtime,
 // created on any date since bex's first service (2026-06-05) builds on the
 // patch Render's node-version table gives that date: 24.14.1 from 2026-04-21,
-// 24.21.0 from 2026-09-17 and 24.22.1 from 2026-10-21, never the 24 line's pin.
+// 24.21.0 from 2026-09-17, 24.22.1 from 2026-10-21 and 24.24.0 from 2026-12-09
+// (w22/063), never the 24 line's pin. A service of unknown age keeps the pin.
 func TestNodeDefaultFollowsRendersDatedRows(t *testing.T) {
 	fake := &fakeExact{digests: map[string]string{
-		"node:24.14.1-bookworm": exactDigest, "node:24.21.0-bookworm": exactDigest, "node:24.22.1-bookworm": exactDigest}}
+		"node:24.14.1-bookworm": exactDigest, "node:24.21.0-bookworm": exactDigest,
+		"node:24.22.1-bookworm": exactDigest, "node:24.24.0-bookworm": exactDigest}}
 	for _, tc := range []struct {
 		name    string
 		created time.Time
@@ -873,6 +875,10 @@ func TestNodeDefaultFollowsRendersDatedRows(t *testing.T) {
 		{"created just before 2026-10-21", renderNodeDefault20261021.Add(-time.Hour), "24.21.0"},
 		{"created at 2026-10-21", renderNodeDefault20261021, "24.22.1"},
 		{"created 2026-11-20", on2026(time.November, 20), "24.22.1"},
+		{"created 2026-12-08", on2026(time.December, 8), "24.22.1"},
+		{"created just before 2026-12-09", renderNodeDefault20261209.Add(-time.Second), "24.22.1"},
+		{"created at 2026-12-09", renderNodeDefault20261209, "24.24.0"},
+		{"created 2026-12-10", on2026(time.December, 10), "24.24.0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			image := "node:" + tc.want + "-bookworm@" + exactDigest
@@ -893,6 +899,13 @@ func TestNodeDefaultFollowsRendersDatedRows(t *testing.T) {
 			}
 		})
 	}
+	t.Run("unknown age", func(t *testing.T) {
+		reviewed, _ := nativeToolchains[nativeNodeRuntime].find("24")
+		choices, _ := resolveExactAt(t, fake, time.Time{}, nativeNodeRuntime, nil, nil)
+		if c := choices[0]; c.Line != "24" || c.Image != reviewed.image || shown(c.Narration()) != "==> Using Node.js version "+reviewed.version+" (default)"+nodeDocs {
+			t.Errorf("a service of unknown age must keep the 24 line's reviewed %s: %+v narration %q", reviewed.version, c, shown(c.Narration()))
+		}
+	})
 }
 
 // w3/m636 (the w8/217 regression class): refreshing a line's reviewed patch

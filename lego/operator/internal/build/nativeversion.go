@@ -354,9 +354,9 @@ func ResolveNativeVersion(runtime string, env map[string]string, readFile func(s
 //
 //   - renderDefaults20250612: Ruby 3.4.4, Elixir 1.18.4 and Erlang/OTP 28.0.2
 //     (render.com/docs/ruby-version, elixir-erlang-versions; w8/198, w8/333);
-//   - renderNodeDefault20260421, renderNodeDefault20260917 and
-//     renderNodeDefault20261021: Node 24.14.1, 24.21.0 and 24.22.1
-//     (render.com/docs/node-version);
+//   - renderNodeDefault20260421, renderNodeDefault20260917,
+//     renderNodeDefault20261021 and renderNodeDefault20261209: Node 24.14.1,
+//     24.21.0, 24.22.1 and 24.24.0 (render.com/docs/node-version; w22/063);
 //   - renderUVDefault20260909: uv 0.12.10 (render.com/docs/uv-version);
 //   - renderRubyDefault20261119: Ruby 3.4.13 (w9/138).
 var (
@@ -366,6 +366,7 @@ var (
 	renderNodeDefault20260917 = time.Date(2026, time.September, 17, 0, 0, 0, 0, time.UTC)
 	renderNodeDefault20261021 = time.Date(2026, time.October, 21, 0, 0, 0, 0, time.UTC)
 	renderRubyDefault20261119 = time.Date(2026, time.November, 19, 0, 0, 0, 0, time.UTC)
+	renderNodeDefault20261209 = time.Date(2026, time.December, 9, 0, 0, 0, 0, time.UTC)
 )
 
 // ResolveNativeVersionAt is ResolveNativeVersion for a service created at
@@ -434,6 +435,7 @@ var exactDefaults = map[string][]toolchains.DatedDefault{
 		{From: renderNodeDefault20260421, Version: "24.14.1"},
 		{From: renderNodeDefault20260917, Version: "24.21.0"},
 		{From: renderNodeDefault20261021, Version: "24.22.1"},
+		{From: renderNodeDefault20261209, Version: "24.24.0"},
 	},
 	nativeElixirRuntime: {{From: renderDefaults20250612, Version: "1.18.4"}},
 	nativeRubyRuntime: {

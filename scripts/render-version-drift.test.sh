@@ -90,8 +90,8 @@ check "the real pages match bex's tables" 0 "every default from 2026-06-05 on ma
 
 # Comparison failures: the page parses, bex's table no longer matches it.
 check "a moved current default fails naming the page and the table" 1 \
-  "render.com/docs/node-version, Node.js current default: Render's current default moved: 24.22.2 from 2026-10-21, where exactDefaults[nativeNodeRuntime] (nativeversion.go)'s newest step is 24.22.1" \
-  run_with "$(pages_with moved-default node-version.md 's/24\.22\.1/24.22.2/g')"
+  "render.com/docs/node-version, Node.js current default: Render's current default moved: 24.24.1 from 2026-12-09, where exactDefaults[nativeNodeRuntime] (nativeversion.go)'s newest step is 24.24.0" \
+  run_with "$(pages_with moved-default node-version.md 's/24\.24\.0/24.24.1/g')"
 
 check "a new row fails naming the row and the table" 1 \
   "render.com/docs/ruby-version, Ruby row 2026-12-01: new row: Render gives 3.4.14 to services created from 2026-12-01; exactDefaults[nativeRubyRuntime] (nativeversion.go) has no step that day" \
@@ -145,8 +145,8 @@ check "a current default the history table does not start with fails" 1 \
   run_with "$(pages_with header-moved ruby-version.md 's/^| \*`3\.4\.13`\*/| *`3.4.14`*/')"
 
 check "a header date the history table does not start with fails" 1 \
-  "node-version: the header dates the current default from 2026-10-22, the history table from 2026-10-21" \
-  run_with "$(pages_with header-date node-version.md 's/before \*2026-10-21\*/before *2026-10-22*/')"
+  "node-version: the header dates the current default from 2026-12-10, the history table from 2026-12-09" \
+  run_with "$(pages_with header-date node-version.md 's/before \*2026-12-09\*/before *2026-12-10*/')"
 
 check "rows out of date order fail" 1 "bun-version: history row 2026-10-15 is not older than the row above it (2026-10-12)" \
   run_with "$(pages_with unordered bun-version.md 's/^| 2026-09-09 |/| 2026-10-15 |/')"
