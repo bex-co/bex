@@ -112,6 +112,9 @@ elif path == "/v1/blueprints/exs-1/approve":
 elif path == "/v1/blueprints/exs-1":
     if not gone("exs-1"):
         code, body = 200, {"id": "exs-1", "resources": resources if os.path.exists(os.path.join(state, "approved")) else []}
+elif path.endswith("/deploys") and scenario == "blip" and count("blip") == 1:
+    # The edge answers one poll with a page that is not JSON (w22/m961).
+    code, body = 502, "<html><body>502 Bad Gateway</body></html>"
 elif path.endswith("/deploys"):
     rid = path.split("/")[3]
     status = "live"
@@ -279,6 +282,9 @@ expect "a template with no listed check is live when its web service answers" 0 
   "GET https://web.test/" "cleanup: ok, deleted the Blueprint and 1 resource(s)"
 cleaned "a live run"
 
+run blip fixture-a
+expect "a poll the edge answers with a page that is not JSON is polled again" 0 "fixture-a live - 1 resource(s)"
+
 CHECKS=$'http web / Hello from Render!\nlog wrk worker ready.' run worker fixture-w
 expect "an http and a log check pass" 0 "fixture-w live - 2 resource(s)" "type=app&text=worker%20ready."
 CHECKS='log wrk never logged' run worker fixture-w
@@ -349,6 +355,22 @@ expect "a header whose value lacks the text fails the check" 1 \
   "fixture-h failed check web: GET https://web.test/ answered Content-Security-Policy: default-src 'self'; connect-src 'self' data: blob:, without \"frame-ancestors 'none'\""
 CHECKS='header web / Content-Security-Policy connect-src' run check-failed fixture-h
 expect "a header check needs a 2xx answer" 1 "fixture-h failed check web: GET https://web.test/ answered 500"
+
+# A README's promised refusal (rss-bridge's 401 without a token, w22/m961).
+CHECKS='status web / 500 oops' run check-failed fixture-r
+expect "a status check passes on exactly its code and text" 0 "fixture-r live - 1 resource(s)" "GET https://web.test/"
+CHECKS='status web / 401' run live fixture-r
+expect "a status check fails on a 2xx it did not name" 1 \
+  "fixture-r failed check web: GET https://web.test/ answered 200: <h1>Hello from Render!</h1>"
+cleaned "a failed status check"
+CHECKS='status web / 500 Authentication with token required' run check-failed fixture-r
+expect "a status check fails when its code comes without its text" 1 \
+  'fixture-r failed check web: GET https://web.test/ answered 500 without "Authentication with token required"'
+CHECKS='status web / ok' run live fixture-r
+expect "a status check without a code fails the check" 1 'fixture-r failed check web: a status check needs a code, not "ok"'
+CHECKS='htpp web / Hello' run live fixture-r
+expect "a check of no known kind fails instead of passing unread" 1 'fixture-r failed check web: no check is called "htpp"'
+cleaned "an unknown check"
 
 run build-failed fixture-a --keep
 expect "--keep leaves a failed run's resources" 1 "fixture-a failed build" "cleanup: kept for triage, delete by hand: Blueprint exs-1 srv-web"

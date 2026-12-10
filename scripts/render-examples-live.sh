@@ -106,7 +106,9 @@ api() {
   status="$(printf 'header = "Authorization: Bearer %s"\nheader = "User-Agent: render-examples-live"\n' "$BEX_API_TOKEN" |
     curl "${args[@]}" "$api_url$2" 2>"$tmp/curl.err")" || status=000
 }
-body() { jq -r "$@" "$tmp/body" 2>/dev/null; }
+# body FILTER: an answer that is not JSON (an edge's error page) reads as empty,
+# so the caller's status logic decides instead of jq's exit ending the run.
+body() { jq -r "$@" "$tmp/body" 2>/dev/null || true; }
 # error_text: the API's message, or the start of the body.
 error_text() { body '.message // .error // empty' | head -n1 | grep . || head -c 200 "$tmp/body"; }
 q() { jq -rn --arg v "$1" '$v|@uri'; }
@@ -501,6 +503,10 @@ fi
 #                                  and its body contains text
 #   post <service> <path> <json> <text>
 #                                  the same for a POST with a JSON body
+#   status <service> <path> <code> [text]
+#                                  GET answers exactly code and its body
+#                                  contains text: a refusal the README
+#                                  promises, such as 401 without a token
 #   header <service> <path> <name> <text>
 #                                  GET answers 2xx and its <name> header (any
 #                                  case) contains text: a render.yaml headers
@@ -528,7 +534,8 @@ fi
 #                                  cannot open in one command
 # A template not listed gets the default: every web service answers 2xx on /.
 # RENDER_EXAMPLES_LIVE_CHECKS (lines in the same form) replaces the table's
-# entry, to try a template with checks of your own.
+# entry, to try a template with checks of your own. A line of any other kind
+# fails the run at stage check, so a misspelt check never passes unread.
 checks_for() {
   case "$1" in
     express-hello-world) echo 'http express-hello-world / Hello from Render!' ;;
@@ -678,6 +685,44 @@ checks_for() {
       ;;
     cronjob-scaler) echo 'cron cron-scaler-9am-weekdays' ;;
     descope-render) echo 'http descope-render /health "status":"ok"' ;;
+    # --- no-value templates the first rule left out (w22/m961) -------------
+    blinko) echo 'http blinko /health {"status":"ok"}' ;;
+    dify-render-template)
+      # The install page reads /console/api/setup, which answers once migrations ran.
+      printf '%s\n' 'http dify-api /health "status": "ok"' 'http dify-api /console/api/setup not_started' \
+        'http dify-web /install Dify' 'log dify-worker ready.'
+      ;;
+    evolution-api)
+      printf '%s\n' 'http evolution-api / Welcome to the Evolution API, it is working!' \
+        'http evolution-api / "clientName":"evolution_render"' 'http evolution-api /manager/ <title>Evolution Manager</title>'
+      ;;
+    flowise-render-template | flowise-render-template-postgres)
+      printf '%s\n' 'http flowise /api/v1/ping pong' 'http flowise / <title>Flowise'
+      ;;
+    fusion) printf '%s\n' 'http fusion /api/oidc/enabled {"data":{"enabled":false}}' 'http fusion / <title>Fusion</title>' ;;
+    imessage-codex-agent-render-template)
+      # A fresh deploy answers /readyz 503 until the dashboard's setup is done.
+      printf '%s\n' 'http imessage-codex-agent /healthz {"status":"ok"}' \
+        'http imessage-codex-agent /agent/dashboard <title>iMessage Agent</title>' 'status imessage-codex-agent /readyz 503 "ready":false'
+      ;;
+    infisical) printf '%s\n' 'http infisical /api/status "message":"Ok"' 'http infisical / Infisical</title>' ;;
+    langflow) printf '%s\n' 'http langflow /health_check "db":"ok"' 'http langflow / <title>Langflow</title>' ;;
+    # nginx in nofx-web proxies /api/ to the private service at http://nofx:8080.
+    nofx-render-template) printf '%s\n' 'http nofx-web /health OK' 'http nofx-web /api/health "status":"ok"' ;;
+    # Every request but a bearer-token one is refused, as the README says.
+    playwright-mcp-render)
+      printf '%s\n' 'log playwright-mcp Bearer-token gate listening on 0.0.0.0:10000' 'status playwright-mcp /mcp 401'
+      ;;
+    pocket-id) printf '%s\n' 'http pocket-id /healthz' 'http pocket-id /.well-known/openid-configuration "issuer":"https://' ;;
+    rss-bridge) echo 'status rss-bridge / 401 Authentication with token required' ;;
+    vane) echo 'http vane / Vane - Direct your curiosity' ;;
+    web-check-render-template)
+      # web-check 2.1.10 redirects / to /check.
+      printf '%s\n' 'http web-check /check <title>Web Check</title>' 'log web-check Web-Check is up and running'
+      ;;
+    forem)
+      printf '%s\n' 'http forem / Forem on Render' 'peer redis redis:10000 PONG' 'peer elasticsearch 9200 You Know, for Search'
+      ;;
   esac
 }
 
@@ -945,11 +990,13 @@ retry() {
 
 check_detail=""
 http_check() {
-  # http_check METHOD URL BODY TEXT
-  local code args=(--silent --show-error --max-time 30 -X "$1" -o "$tmp/check" -D "$tmp/headers" -w '%{http_code}')
+  # http_check METHOD URL BODY TEXT [CODE]: the answer is 2xx, or exactly CODE
+  # when one is given, and its body contains TEXT.
+  local code want="${5:-2*}" args=(--silent --show-error --max-time 30 -X "$1" -o "$tmp/check" -D "$tmp/headers" -w '%{http_code}')
   [ -z "$3" ] || args+=(-H 'Content-Type: application/json' --data "$3")
   code="$(curl "${args[@]}" "$2" 2>"$tmp/curl.err")" || code=000
-  if [[ "$code" != 2* ]]; then
+  # shellcheck disable=SC2053 # $want is a pattern: any 2xx unless a code is named
+  if [[ "$code" != $want ]]; then
     check_detail="$1 $2 answered $code: $(head -c 160 "$tmp/check" 2>/dev/null)$(cat "$tmp/curl.err")"
     return 1
   fi
@@ -1121,6 +1168,11 @@ while IFS= read -r check; do
       read -r path json text <<<"$rest"
       retry "$check_window" http_check POST "$url$path" "$json" "$text" || fail check "$svc: $check_detail"
       ;;
+    status)
+      read -r path code text <<<"$rest"
+      [[ "$code" =~ ^[1-5][0-9][0-9]$ ]] || fail check "$svc: a status check needs a code, not \"$code\""
+      retry "$check_window" http_check GET "$url$path" "" "$text" "$code" || fail check "$svc: $check_detail"
+      ;;
     header)
       read -r path hname text <<<"$rest"
       retry "$check_window" header_check "$url$path" "$hname" "$text" || fail check "$svc: $check_detail"
@@ -1148,6 +1200,7 @@ while IFS= read -r check; do
         fail check "$svc: its internal address is ${url:-empty}, not on port $rest"
       fi
       ;;
+    *) fail check "$svc: no check is called \"$kind\"" ;;
   esac
 done <<<"$checks"
 
