@@ -550,6 +550,7 @@ func (s *Service) serveDatastoreResources(w http.ResponseWriter, r *http.Request
 			core.WriteErr(w, err)
 			return
 		}
+		projectPublicReplicaLagLabels(q.Metric, series)
 		all = append(all, series...)
 	}
 	core.WriteJSON(w, http.StatusOK, toRenderMetrics(all))

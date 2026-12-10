@@ -211,7 +211,8 @@ func TestReadReplicaIDOnRESTGraphQLAndMCP(t *testing.T) {
 		t.Fatalf("REST cpu for a replica = %+v", rest)
 	}
 	rec = serveREST(svc, "/v1/metrics/replication-lag?resource="+replicaID)
-	if lag := seriesFrom(t, rec.Body.Bytes()); rec.Code != http.StatusOK || len(lag) != 1 || labelValue(lag[0].Labels, LabelReplica) != replicaName {
+	if lag := seriesFrom(t, rec.Body.Bytes()); rec.Code != http.StatusOK || len(lag) != 1 ||
+		labelValue(lag[0].Labels, "host") != replicaID || labelValue(lag[0].Labels, LabelReplica) != "" {
 		t.Errorf("REST replication-lag for a replica = %d %s", rec.Code, rec.Body)
 	}
 	if rec := serveREST(svc, "/v1/metrics/cpu?resource="+core.ReadReplicaID(replicaPrimaryID, "gone")); rec.Code != http.StatusNotFound {
@@ -262,7 +263,8 @@ func TestReadReplicaIDOnRESTGraphQLAndMCP(t *testing.T) {
 	}
 	var out datastoreMetricsResult
 	b, _ := json.Marshal(res.StructuredContent)
-	if err := json.Unmarshal(b, &out); err != nil || len(out.Series) != 1 || out.Series[0].Labels[LabelReplica] != replicaName {
+	if err := json.Unmarshal(b, &out); err != nil || len(out.Series) != 1 ||
+		out.Series[0].Labels["host"] != replicaID || out.Series[0].Labels[LabelReplica] != "" {
 		t.Errorf("MCP get_datastore_metrics lag for a replica = %+v (%v)", out.Series, err)
 	}
 }

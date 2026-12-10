@@ -319,9 +319,8 @@ func TestReplicationLagUnavailableWithReadReplicasButNoSource(t *testing.T) {
 }
 
 // w34/011, w6/m871: a Postgres with read replicas serves one replication_lag
-// series per replica, named by the replica, identically across REST, GraphQL,
-// and MCP, and reports ErrMetricsUnavailable when no Prometheus source is
-// wired.
+// series per replica across REST, GraphQL and MCP, and reports
+// ErrMetricsUnavailable when no Prometheus source is wired.
 func TestReplicationLagServedForNonHAWithReadReplicasAcrossSurfaces(t *testing.T) {
 	const dbID = "dpg-nonhareplica00000000"
 	db := sampleDatabase(dbID, false)
@@ -366,9 +365,12 @@ func TestReplicationLagServedForNonHAWithReadReplicasAcrossSurfaces(t *testing.T
 	if len(restSeries) != 2 || restSeries[0].Values[0].Value != 0.3 || restSeries[1].Values[0].Value != 1.2 {
 		t.Fatalf("REST replication-lag series = %+v", restSeries)
 	}
-	if labelValue(restSeries[0].Labels, LabelResource) != dbID || labelValue(restSeries[0].Labels, "instance") == "" ||
-		labelValue(restSeries[0].Labels, LabelReplica) != "a" || labelValue(restSeries[1].Labels, LabelReplica) != "b" {
-		t.Errorf("REST labels = %+v / %+v, want resource=%s, an instance and replica a, b", restSeries[0].Labels, restSeries[1].Labels, dbID)
+	for i, name := range []string{"a", "b"} {
+		labels := restSeries[i].Labels
+		if labelValue(labels, LabelResource) != dbID || labelValue(labels, "instance") == "" ||
+			labelValue(labels, "host") != core.ReadReplicaID(dbID, name) || labelValue(labels, LabelReplica) != "" {
+			t.Errorf("REST replica %s labels = %+v, want its host ID", name, labels)
+		}
 	}
 
 	// GraphQL datastoreMetrics(name: REPLICATION_LAG).
@@ -417,8 +419,11 @@ func TestReplicationLagServedForNonHAWithReadReplicasAcrossSurfaces(t *testing.T
 	if len(mcpOut.Series) != 2 || mcpOut.Series[0].Points[0].Value != 0.3 || mcpOut.Series[1].Points[0].Value != 1.2 {
 		t.Fatalf("MCP replication_lag series = %+v", mcpOut.Series)
 	}
-	if mcpOut.Series[0].Labels[LabelReplica] != "a" || mcpOut.Series[1].Labels[LabelReplica] != "b" {
-		t.Errorf("MCP replica labels = %v, %v; want a, b", mcpOut.Series[0].Labels, mcpOut.Series[1].Labels)
+	for i, name := range []string{"a", "b"} {
+		labels := mcpOut.Series[i].Labels
+		if _, oldLabel := labels[LabelReplica]; oldLabel || labels["host"] != core.ReadReplicaID(dbID, name) {
+			t.Errorf("MCP replica %s labels = %v, want its host ID", name, labels)
+		}
 	}
 }
 
@@ -452,7 +457,8 @@ func TestReplicationApplyLagScopesBothReplicaViewsAcrossSurfaces(t *testing.T) {
 		}
 		series := seriesFrom(t, rec.Body.Bytes())
 		if len(series) != count || series[0].Unit != unitSeconds || series[0].Values[0].Value != 4.1 ||
-			labelValue(series[0].Labels, LabelReplica) != "a" || labelValue(series[0].Labels, LabelResource) != resource {
+			labelValue(series[0].Labels, "host") != replicaA || labelValue(series[0].Labels, LabelReplica) != "" ||
+			labelValue(series[0].Labels, LabelResource) != resource {
 			t.Errorf("REST apply lag for %s: %+v", resource, series)
 		}
 	}
@@ -495,7 +501,7 @@ func TestReplicationApplyLagScopesBothReplicaViewsAcrossSurfaces(t *testing.T) {
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Series) != 1 || out.Series[0].Labels[LabelReplica] != "a" || out.Series[0].Points[0].Value != 4.1 {
+	if len(out.Series) != 1 || out.Series[0].Labels["host"] != replicaA || out.Series[0].Labels[LabelReplica] != "" || out.Series[0].Points[0].Value != 4.1 {
 		t.Errorf("MCP apply lag: %+v", out)
 	}
 }

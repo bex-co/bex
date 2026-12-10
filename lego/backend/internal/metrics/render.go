@@ -16,7 +16,11 @@ limitations under the License.
 
 package metrics
 
-import "sort"
+import (
+	"sort"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+)
 
 // render.go maps MetricSeries onto Render's metrics-API array shape: each series
 // carries a `labels` array ({field, value}), a `unit`, and `values`
@@ -80,6 +84,21 @@ func restStatusCode(s MetricSeries, groupBy string) MetricSeries {
 		s.SetLabel(restStatusCodeLabel, code)
 	}
 	return s
+}
+
+// projectPublicReplicaLagLabels gives REST and MCP the replica's public ID.
+// The datastore query also feeds GraphQL, which uses the name and ID separately.
+func projectPublicReplicaLagLabels(metric string, series []MetricSeries) {
+	if metric != MetricReplicationLag && metric != MetricReplicationApplyLag {
+		return
+	}
+	for _, pointSeries := range series {
+		labels := pointSeries.Labels
+		if name := labels[LabelReplica]; name != "" {
+			labels[groupByHost] = core.ReadReplicaID(postgresName(labels[LabelResource]), name)
+			delete(labels, LabelReplica)
+		}
+	}
 }
 
 // graphqlLabelFields is how GraphQL names each label Render's MetricQueryFilter
