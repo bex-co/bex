@@ -35,7 +35,7 @@
 
 - [ ] **m909** — [A pending custom domain reserves its www/apex partner, as a verified one does](blocked/m909/README.md) (8 tasks) ← transferred from w34-routine/302 by `/pm-brainstorm one aspect render parity aspect for w33` (custom domains, item 1), 2026-12-09; reproduced on `e4f90afd1d` — **BLOCKED (pin must carry `15b07c6f0d3f0ea4ec07c0f316f19d9918dfdd4a`)**. t004 and t008 remain. Production inventory found zero split pairs.
 
-- [ ] **m918** — [Adding the other half of a domain the service already serves leaves that domain alone](m918/README.md) (7 tasks) ← transferred from w34-routine/335, same brainstorm, item 2; reproduced on `e4f90afd1d`
+- [ ] **m918** — [Adding the other half of a domain the service already serves leaves that domain alone](blocked/m918/README.md) (7 tasks) ← transferred from w34-routine/335, same brainstorm, item 2; reproduced on `e4f90afd1d` — **BLOCKED (pin must carry `31e3304f634c5eb7c4e69c7995402d3d9cf5f07c`)**. t003 and t007 remain. Production inventory found zero rows to repair.
 
 - [ ] **m919** — [Adding and verifying a custom domain pass the billing gates](m919/README.md) (9 tasks) ← transferred from w34-routine/356, same brainstorm, item 3; reproduced on `e4f90afd1d`. The `402` past the allowance while the meter is live, and holding the sweep under enforcement, are the proposal's choices
 
