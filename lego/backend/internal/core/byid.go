@@ -20,6 +20,11 @@ import (
 	"context"
 	"errors"
 	"slices"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // ResourceOwner reads the workspaces a by-id resource belongs to, unscoped:
@@ -114,4 +119,89 @@ func (b *Base) pickOwner(ctx context.Context, caller Identity, workspaces []stri
 		return "", nil
 	}
 	return workspaces[0], nil
+}
+
+// ServiceWorkspace reads the workspace holding the live service whose srv- id
+// is id, unscoped, as a ResourceOwner does: "" when no live service has that
+// id, when it carries no workspace, or when its copies disagree. Only the id
+// label matches, never a name, so a service name a named workspace would
+// resolve is never routed to another workspace. Like DatabaseWorkspace and
+// KeyValueWorkspace it only routes: ViewableWorkspace decides whether the
+// caller may be told the answer.
+func (b *Base) ServiceWorkspace(ctx context.Context, id string) (string, error) {
+	if b == nil || b.Client == nil || !validLabelLookupValue(id) {
+		return "", nil
+	}
+	var list appv1alpha1.AppList
+	if err := b.Client.List(ctx, &list, client.MatchingLabels{LabelAppID: id}); err != nil {
+		return "", err
+	}
+	apps := serviceAppsFor(ctx, list.Items)
+	objs := make([]client.Object, len(apps))
+	for i := range apps {
+		objs[i] = &apps[i]
+	}
+	return liveWorkspace(objs...), nil
+}
+
+// DatabaseWorkspace is ServiceWorkspace for the Postgres whose id (its CR
+// name) is id.
+func (b *Base) DatabaseWorkspace(ctx context.Context, id string) (string, error) {
+	if b == nil || b.Client == nil {
+		return "", nil
+	}
+	return foundWorkspace(b.findDatabase(ctx, id))
+}
+
+// KeyValueWorkspace is ServiceWorkspace for the Key Value whose id (its CR
+// name) is id.
+func (b *Base) KeyValueWorkspace(ctx context.Context, id string) (string, error) {
+	if b == nil || b.Client == nil {
+		return "", nil
+	}
+	return foundWorkspace(b.findKeyValue(ctx, id))
+}
+
+func foundWorkspace(obj client.Object, err error) (string, error) {
+	if apierrors.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return liveWorkspace(obj), nil
+}
+
+// liveWorkspace is the workspace the live objects share: "" when none is live
+// (a deleting resource reads as gone, NotFoundIfDeleting), when one carries no
+// workspace, or when two disagree.
+func liveWorkspace(objs ...client.Object) string {
+	workspace := ""
+	for _, obj := range objs {
+		if NotFoundIfDeleting(obj) != nil {
+			continue
+		}
+		owner := obj.GetLabels()[LabelTenant]
+		if owner == "" || workspace != "" && owner != workspace {
+			return ""
+		}
+		workspace = owner
+	}
+	return workspace
+}
+
+// ViewableWorkspace reports whether the caller may view what workspace holds:
+// a member of it who holds can_view there, past its two-factor requirement,
+// which is the test a by-id read of a resource held there passes
+// (checkWorkspaceAccess). It writes no audit row, so an adapter may ask it
+// before deciding what an answer can name; it is never a verb's gate. With no
+// membership store or no caller identity it answers false.
+func (b *Base) ViewableWorkspace(ctx context.Context, workspace string) bool {
+	if b == nil || b.Workspace == nil || workspace == "" {
+		return false
+	}
+	if _, ok := IdentityFrom(ctx); !ok {
+		return false
+	}
+	return b.checkWorkspaceAccess(ctx, RelCanView, workspace) == nil
 }

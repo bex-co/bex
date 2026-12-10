@@ -2728,14 +2728,17 @@ func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
 			r.RegisterMCP(srv)
 		}
 	}
-	var base *core.Base
+	var gate mcpWorkspaceGate
 	if s.Apps != nil {
-		base = s.Apps.Base
+		gate.base = s.Apps.Base
+		if s.Apps.Blueprints != nil {
+			gate.blueprints = s.Apps.Blueprints.BlueprintWorkspace
+		}
 	}
 	// Innermost: the SDK validates the call it hands over.
 	srv.AddReceivingMiddleware(mcpNormalizeRenderArguments)
 	srv.AddReceivingMiddleware(mcpArgumentRefusal(s.DashboardURL))
-	srv.AddReceivingMiddleware(mcpWorkspaceMiddleware(base, s.requireMCPScope))
+	srv.AddReceivingMiddleware(mcpWorkspaceMiddleware(gate, s.requireMCPScope))
 	// Outside the workspace and scope gate, as the REST limiter is: a Render
 	// tool call spends its row whether or not the gate then refuses it.
 	srv.AddReceivingMiddleware(s.mcpRenderRateLimits)

@@ -31,6 +31,8 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // mcpWorkspaceIDDescription is applied to every workspace-scoped tool schema,
@@ -82,7 +84,7 @@ var mcpCallerScopedTools = map[string]struct{}{
 	"list_workspaces":                 {},
 }
 
-func mcpWorkspaceMiddleware(base *core.Base, checkScope func(context.Context, string, json.RawMessage) error) mcp.Middleware {
+func mcpWorkspaceMiddleware(gate mcpWorkspaceGate, checkScope func(context.Context, string, json.RawMessage) error) mcp.Middleware {
 	listing := &mcpToolListing{tools: map[*mcp.Tool]*mcp.Tool{}}
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -98,7 +100,7 @@ func mcpWorkspaceMiddleware(base *core.Base, checkScope func(context.Context, st
 				}
 				return listing.list(listed), nil
 			case "tools/call":
-				return mcpBindCallWorkspace(ctx, base, method, req, next, checkScope)
+				return mcpBindCallWorkspace(ctx, gate, method, req, next, checkScope)
 			default:
 				return next(ctx, method, req)
 			}
@@ -108,10 +110,12 @@ func mcpWorkspaceMiddleware(base *core.Base, checkScope func(context.Context, st
 
 // mcpBindCallWorkspace binds a tool call's explicit workspaceId onto the context
 // after checking the caller may act in it, and strips the argument before the
-// tool sees it. A call that names none runs only if the caller has a sole
-// workspace (mcpRequireSoleWorkspace). A caller-scoped tool (one that answers
-// about the caller rather than a workspace) passes straight through, as does
-// any request shape that isn't a tool call.
+// tool sees it. A resource the call names that the caller can see in another
+// workspace is refused first, in Render's words (gate.requireNamedResource).
+// A call that names none runs only if the caller has a sole workspace
+// (mcpRequireSoleWorkspace). A caller-scoped tool (one that answers about the
+// caller rather than a workspace) passes straight through, as does any request
+// shape that isn't a tool call.
 //
 // The order is capability before existence on every path: the scope check runs
 // before the workspace is bound or validated, so a narrowed token reads
@@ -119,7 +123,7 @@ func mcpWorkspaceMiddleware(base *core.Base, checkScope func(context.Context, st
 // depends on which workspace was named. REST (withScopeClassREST ahead of
 // withCLIWorkspace) and GraphQL (the pre-execution scope gate) already order it
 // this way.
-func mcpBindCallWorkspace(ctx context.Context, base *core.Base, method string, req mcp.Request, next mcp.MethodHandler, checkScope func(context.Context, string, json.RawMessage) error) (mcp.Result, error) {
+func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method string, req mcp.Request, next mcp.MethodHandler, checkScope func(context.Context, string, json.RawMessage) error) (mcp.Result, error) {
 	call, ok := req.(*mcp.CallToolRequest)
 	if !ok || call.Params == nil {
 		return next(ctx, method, req)
@@ -138,11 +142,14 @@ func mcpBindCallWorkspace(ctx context.Context, base *core.Base, method string, r
 		return mcpCallError(ctx, err), nil
 	}
 	if workspaceID != "" {
+		if err := gate.requireNamedResource(ctx, resolved.Params.Arguments, workspaceID); err != nil {
+			return mcpCallError(ctx, err), nil
+		}
 		ctx = core.WithWorkspace(ctx, workspaceID)
-		if err := base.ValidateNamedWorkspace(ctx); err != nil {
+		if err := gate.base.ValidateNamedWorkspace(ctx); err != nil {
 			return mcpCallError(ctx, fmt.Errorf("cannot access workspace %s: %w", workspaceID, err)), nil
 		}
-	} else if err := mcpRequireSoleWorkspace(ctx, base, call.Params.Name); err != nil {
+	} else if err := mcpRequireSoleWorkspace(ctx, gate.base, call.Params.Name); err != nil {
 		return mcpCallError(ctx, err), nil
 	}
 	return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, resolved)
@@ -195,6 +202,115 @@ func mcpRequireSoleWorkspace(ctx context.Context, base *core.Base, tool string) 
 		return errNoWorkspace
 	}
 	return nil
+}
+
+// mcpResourceArguments are the arguments Render's validateResourceWorkspace
+// reads (render-mcp-server pkg/workspace/tools.go at 11c519d), in its order:
+// only the first one a call carries is checked. The logs tools' resource
+// array is not among them, as on Render, whose logs API authorizes each
+// resource itself.
+var mcpResourceArguments = []string{"serviceId", "postgresId", "keyValueId", "blueprintId", "resourceId"}
+
+// mcpWorkspaceGate is what mcpBindCallWorkspace checks a call against: the
+// Base that resolves workspaces and the services and datastores a call names,
+// and the Blueprint store's owner lookup. base is nil when no feature carries
+// one (store-off tests), and blueprints when no Blueprint store is wired.
+type mcpWorkspaceGate struct {
+	base       *core.Base
+	blueprints func(ctx context.Context, id string) (string, error)
+}
+
+// requireNamedResource is Render's resource check for a call that names a
+// workspace (Resolve's validateResourceWorkspace, which runs before the
+// workspace's own lookup): a resource the call names that the caller can view
+// in another workspace answers validate.WorkspaceMatches' sentence, and the
+// tool does not run. A resource the caller cannot view, one that does not
+// exist and a value that is no id pass, and the tool answers as it does today
+// (not found in the named workspace, or forbidden for a non-member of it), as
+// Render's 404 skips the check. So does a lookup that fails: the tool's own
+// read meets the same failure.
+func (o mcpWorkspaceGate) requireNamedResource(ctx context.Context, arguments json.RawMessage, named string) error {
+	if o.base == nil {
+		return nil
+	}
+	var args map[string]json.RawMessage
+	if json.Unmarshal(arguments, &args) != nil {
+		return nil
+	}
+	for _, arg := range mcpResourceArguments {
+		raw, ok := args[arg]
+		if !ok {
+			continue
+		}
+		var id string
+		if json.Unmarshal(raw, &id) != nil {
+			return nil // a value of another type is the tool's argument validation's to refuse
+		}
+		owner, err := o.workspaceOf(ctx, arg, id)
+		if err != nil || owner == "" || owner == named || !o.base.ViewableWorkspace(ctx, owner) {
+			return nil
+		}
+		return errResourceInAnotherWorkspace(owner, named)
+	}
+	return nil
+}
+
+// workspaceOf reads which workspace holds the resource arg names, as Render's
+// validate*Workspace lookups do: a serviceId or blueprintId is trimmed, a dpg-
+// or red- id passed as serviceId is no service, and a resourceId is read by
+// its prefix. Render's discovery for other resourceId shapes (ids newer than
+// its server) has no bex counterpart: bex knows every id it mints, and any
+// other value is a name the named workspace resolves.
+func (o mcpWorkspaceGate) workspaceOf(ctx context.Context, arg, id string) (string, error) {
+	switch arg {
+	case "serviceId":
+		return o.service(ctx, strings.TrimSpace(id))
+	case "postgresId":
+		return o.base.DatabaseWorkspace(ctx, id)
+	case "keyValueId":
+		return o.base.KeyValueWorkspace(ctx, id)
+	case "blueprintId":
+		return o.blueprint(ctx, strings.TrimSpace(id))
+	case "resourceId":
+		switch {
+		case strings.HasPrefix(id, "srv-"):
+			return o.service(ctx, id)
+		case strings.HasPrefix(id, "dpg-"):
+			return o.base.DatabaseWorkspace(ctx, id)
+		case strings.HasPrefix(id, "red-"):
+			return o.base.KeyValueWorkspace(ctx, id)
+		}
+	}
+	return "", nil
+}
+
+func (o mcpWorkspaceGate) service(ctx context.Context, id string) (string, error) {
+	if strings.HasPrefix(id, "dpg-") || strings.HasPrefix(id, "red-") {
+		return "", nil
+	}
+	return o.base.ServiceWorkspace(ctx, id)
+}
+
+// blueprint reads a Blueprint's workspace by its exs- id or the legacy blp-
+// key; any other value is refused by the tool before it reads anything.
+func (o mcpWorkspaceGate) blueprint(ctx context.Context, id string) (string, error) {
+	if o.blueprints == nil || !strings.HasPrefix(id, "exs-") && !strings.HasPrefix(id, "blp-") {
+		return "", nil
+	}
+	owner, err := o.blueprints(ctx, ids.BlueprintStorageID(id))
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	return owner, err
+}
+
+// errResourceInAnotherWorkspace is Render's validate.WorkspaceMatches word for
+// word (render-mcp-server pkg/validate/workspace.go, unchanged since #91,
+// 48a3578): the resource's workspace first, then the one the call named.
+func errResourceInAnotherWorkspace(owner, named string) error {
+	return fmt.Errorf("resource belongs to workspace %s, but this tool call targets workspace %s. "+
+		"Ask the user to confirm the intended workspace before retrying with the matching `workspaceId`",
+		owner, named)
 }
 
 func mcpRequireScope(ctx context.Context, checkScope func(context.Context, string, json.RawMessage) error, tool string, args json.RawMessage) error {

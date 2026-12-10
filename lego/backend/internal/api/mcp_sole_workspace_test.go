@@ -215,7 +215,7 @@ func TestMCPNoWorkspaceRefusalNeverRunsTheTool(t *testing.T) {
 		return &mcp.CallToolResult{}, nil
 	}
 	req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: "delete_service", Arguments: json.RawMessage(`{"serviceId":"web"}`)}}
-	result, err := mcpBindCallWorkspace(ctx, base, "tools/call", req, next, nil)
+	result, err := mcpBindCallWorkspace(ctx, mcpWorkspaceGate{base: base}, "tools/call", req, next, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

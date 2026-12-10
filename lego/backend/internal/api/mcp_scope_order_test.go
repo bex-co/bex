@@ -53,7 +53,7 @@ func TestMCPWorkspaceScopeBeforeMembership(t *testing.T) {
 			nextCalled = true
 			return &mcp.CallToolResult{}, nil
 		}
-		res, err := mcpBindCallWorkspace(ctx, base, "tools/call", mcpScopeOrderRequest(tool, workspaceID), next, checkScope)
+		res, err := mcpBindCallWorkspace(ctx, mcpWorkspaceGate{base: base}, "tools/call", mcpScopeOrderRequest(tool, workspaceID), next, checkScope)
 		if err != nil {
 			t.Fatalf("%s on %s: bind returned error %v, want a tool result", tool, workspaceID, err)
 		}

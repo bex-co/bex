@@ -79,7 +79,7 @@ func TestMCPCloudAgentsScopeReachesTheRelationGate(t *testing.T) {
 				seen, _ = core.IdentityFrom(ctx)
 				return &mcp.CallToolResult{}, nil
 			}
-			if _, err := mcpBindCallWorkspace(ctx, &core.Base{}, "tools/call", req, next, nil); err != nil {
+			if _, err := mcpBindCallWorkspace(ctx, mcpWorkspaceGate{base: &core.Base{}}, "tools/call", req, next, nil); err != nil {
 				t.Fatalf("bind: %v", err)
 			}
 			if seen.CloudAgentsToolset != tc.marked {

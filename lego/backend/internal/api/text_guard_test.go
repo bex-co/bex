@@ -101,7 +101,7 @@ func TestMCPCallRefusesUnbindableText(t *testing.T) {
 		t.Helper()
 		reached = false
 		req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: "get_service", Arguments: json.RawMessage(args)}}
-		res, err := mcpBindCallWorkspace(context.Background(), &core.Base{}, "tools/call", req, next, nil)
+		res, err := mcpBindCallWorkspace(context.Background(), mcpWorkspaceGate{base: &core.Base{}}, "tools/call", req, next, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
