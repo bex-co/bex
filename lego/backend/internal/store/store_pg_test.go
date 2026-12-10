@@ -2430,17 +2430,6 @@ func assertDomainClaimLifecycle(ctx context.Context, t *testing.T, s *PGStore, t
 	if err != nil || gotClaim.VerificationReason != conflictReason || gotClaim.VerificationAttempts != 1 {
 		t.Fatalf("after conflict attempt = %+v err=%v, want reason=%q attempts=1", gotClaim, err, conflictReason)
 	}
-	// w33/m919: a claim the sweep holds for billing enforcement moves back in
-	// the due list with no attempt counted and its reason kept.
-	deferredAt := time.Now().Add(time.Minute).UTC().Truncate(time.Microsecond)
-	if err := s.DeferDomainVerification(ctx, claim.AppID, claim.ID, deferredAt); err != nil {
-		t.Fatalf("DeferDomainVerification: %v", err)
-	}
-	gotClaim, err = s.GetDomainClaim(ctx, claim.AppID, claim.Host)
-	if err != nil || gotClaim.VerificationAttempts != 1 || gotClaim.VerificationReason != conflictReason ||
-		gotClaim.LastVerificationAt == nil || !gotClaim.LastVerificationAt.Equal(deferredAt) {
-		t.Fatalf("after deferral = %+v err=%v, want attempts=1 reason=%q lastVerificationAt=%v", gotClaim, err, conflictReason, deferredAt)
-	}
 	if err := s.RecordDomainVerificationAttempt(ctx, claim.AppID, claim.ID, time.Now(), ""); err != nil {
 		t.Fatalf("RecordDomainVerificationAttempt(clear): %v", err)
 	}

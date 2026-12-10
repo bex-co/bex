@@ -316,18 +316,6 @@ func (m *memoryDomainClaimStore) RecordDomainVerificationAttempt(_ context.Conte
 	return nil
 }
 
-// DeferDomainVerification mirrors PGStore's: the claim moves to the back of
-// the due list with no attempt counted and its reason kept.
-func (m *memoryDomainClaimStore) DeferDomainVerification(_ context.Context, appID, id string, at time.Time) error {
-	for host, claim := range m.claims {
-		if claim.AppID == appID && claim.ID == id && claim.ClaimState == "pending" {
-			claim.LastVerificationAt = &at
-			m.claims[host] = claim
-		}
-	}
-	return nil
-}
-
 func (m *memoryDomainClaimStore) ListPendingDomainClaims(_ context.Context, limit int) ([]store.Domain, error) {
 	var out []store.Domain
 	for _, claim := range m.claims {

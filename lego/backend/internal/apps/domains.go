@@ -69,11 +69,10 @@ type domainClaimStore interface {
 }
 
 // pendingDomainClaimStore is the verification sweep's cross-App read: every
-// still-unverified claim, oldest-checked first, bounded per tick; and the
-// deferral of a claim the sweep held without checking.
+// due unverified claim in an eligible workspace, oldest-checked first,
+// bounded per tick.
 type pendingDomainClaimStore interface {
 	ListPendingDomainClaims(ctx context.Context, limit int) ([]store.Domain, error)
-	DeferDomainVerification(ctx context.Context, appID, id string, at time.Time) error
 }
 
 // domainVerificationStore is what the sweep needs in one assertion: the due

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -931,6 +932,8 @@ func (s *PGStore) PurgeStripeBillingEvents(ctx context.Context, before time.Time
 	return cmd.RowsAffected(), nil
 }
 
+var billingMutationHeldStatuses = [...]string{BillingEnforcing, BillingEnforced, BillingRecovering}
+
 // CheckBillingMutationAllowed is the feature-service gate for billable creates,
 // upgrades, deploys, and tenant resume attempts. Grace remains usable; the
 // gate begins only once enforcement is due/active.
@@ -943,12 +946,10 @@ func (s *PGStore) CheckBillingMutationAllowed(ctx context.Context, workspaceID s
 	if err != nil {
 		return err
 	}
-	switch status {
-	case BillingEnforcing, BillingEnforced, BillingRecovering:
+	if slices.Contains(billingMutationHeldStatuses[:], status) {
 		return fmt.Errorf("%w: workspace billing state is %s", core.ErrBillingEnforced, status)
-	default:
-		return nil
 	}
+	return nil
 }
 
 // billingExceptionOutcome is billingExceptionTransition's computed transition.

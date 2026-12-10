@@ -2014,6 +2014,8 @@ func (s *PGStore) CountWorkspaceDomainClaims(ctx context.Context, workspaceID st
 // an exponential backoff from the recorded attempts (30s doubling, capped at
 // 1h), so a claim whose tenant never creates the record decays to one DNS
 // check + one attempt write per hour instead of one per sweep tick forever.
+// Workspaces held by billing do not occupy a slot or change a claim's backoff.
+// Once enforcement lifts, any claim that was due remains eligible.
 // A manual Verify bypasses this list entirely and always checks now.
 func (s *PGStore) ListPendingDomainClaims(ctx context.Context, limit int) ([]Domain, error) {
 	if limit <= 0 {
@@ -2025,7 +2027,13 @@ func (s *PGStore) ListPendingDomainClaims(ctx context.Context, limit int) ([]Dom
 		   AND (last_verification_at IS NULL
 		        OR last_verification_at <= now() - LEAST(interval '1 hour',
 		             interval '30 seconds' * power(2, LEAST(verification_attempts, 7)::double precision)))
-		 ORDER BY last_verification_at ASC NULLS FIRST, created_at, id LIMIT $1`, limit))
+		   AND NOT EXISTS (
+		         SELECT 1
+		         FROM apps a
+		         JOIN billing_lifecycles b ON b.workspace_id = a.tenant_id
+		         WHERE a.id = domains.app_id AND a.tenant_id <> $3 AND b.status = ANY($2))
+		 ORDER BY last_verification_at ASC NULLS FIRST, created_at, id LIMIT $1`,
+		limit, billingMutationHeldStatuses[:], core.DefaultTenant))
 }
 
 // RecordDomainVerificationAttempt records a failed resolver attempt and its
@@ -2038,18 +2046,6 @@ func (s *PGStore) RecordDomainVerificationAttempt(ctx context.Context, appID, id
 		     last_verification_at = $3,
 		     verification_reason = $4
 		 WHERE app_id = $1 AND id = $2 AND claim_state = 'pending'`, appID, id, at, reason)
-	return err
-}
-
-// DeferDomainVerification moves a pending claim the sweep held without
-// checking (its workspace under billing enforcement, w33/m919) to the back of
-// the due list. It counts no attempt and keeps the reason, so the hold never
-// ages the claim's backoff, while a workspace's held claims cannot fill every
-// batch ListPendingDomainClaims hands the sweep.
-func (s *PGStore) DeferDomainVerification(ctx context.Context, appID, id string, at time.Time) error {
-	_, err := s.Pool.Exec(ctx,
-		`UPDATE domains SET last_verification_at = $3
-		 WHERE app_id = $1 AND id = $2 AND claim_state = 'pending'`, appID, id, at)
 	return err
 }
 

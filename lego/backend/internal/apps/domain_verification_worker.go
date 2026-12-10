@@ -98,9 +98,6 @@ func (w *DomainVerificationWorker) tick(ctx context.Context) error {
 			held[workspace] = hold
 		}
 		if hold {
-			if err := claims0.DeferDomainVerification(ctx, claim.AppID, claim.ID, w.Svc.Now()); err != nil {
-				log.Printf("domain verification: defer %s on %s: %v", claim.Host, claim.AppID, err)
-			}
 			continue
 		}
 		w.checkOne(ctx, claims0, app, claim)
@@ -108,11 +105,9 @@ func (w *DomainVerificationWorker) tick(ctx context.Context) error {
 	return nil
 }
 
-// billingHolds reports whether the sweep leaves workspace's pending claims
-// unchecked this tick (w33/m919): a verified domain is served and metered, so
-// while billing enforcement refuses the Verify verb the sweep promotes
-// nothing either, and the first tick after enforcement lifts checks them
-// again. A billing state it cannot read holds too, and is logged.
+// billingHolds rechecks the gate before DNS verification in case enforcement
+// began after the due-list query. A billing state it cannot read holds too,
+// and is logged.
 func (w *DomainVerificationWorker) billingHolds(ctx context.Context, workspace string) bool {
 	err := w.Svc.RequireBillingMutation(ctx, workspace)
 	if err != nil && !errors.Is(err, core.ErrBillingEnforced) {

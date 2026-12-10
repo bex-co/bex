@@ -516,3 +516,61 @@ func TestGeneratedDomainPartnerPreservesExistingClaim(t *testing.T) {
 		t.Fatalf("deleting a newly added apex deleted the direct www: %+v, %v", got, err)
 	}
 }
+
+func TestPendingDomainClaimsKeepTheirDueTimeAcrossBillingEnforcement(t *testing.T) {
+	f := newClaimExpiryFixture(t, "held")
+	ctx := t.Context()
+	held, _, err := f.s.AddDomainClaim(ctx, f.apps["held"], "held.example.com", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readySince := time.Now().Add(-2 * time.Hour).UTC().Truncate(time.Microsecond)
+	const conflictReason = "Conflicting AAAA DNS records detected."
+	if _, err := f.pool.Exec(ctx, `UPDATE domains SET verification_attempts = 8,
+		last_verification_at = $2, verification_reason = $3 WHERE id = $1`, held.ID, readySince, conflictReason); err != nil {
+		t.Fatal(err)
+	}
+
+	otherTenant, err := f.s.CreateTenantWithMember(ctx, "identity-other", PlanHobby)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherApp, err := f.s.CreateApp(ctx, App{TenantID: otherTenant.ID, Name: "other", Image: "traefik/whoami", Branch: "main", Port: 80, Replicas: 1, Tier: "starter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := f.s.AddDomainClaim(ctx, otherApp.ID, "other.example.com", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.s.EnsureBillingLifecycle(ctx, f.tenant); err != nil {
+		t.Fatal(err)
+	}
+	setBillingStatus := func(status string) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, `UPDATE billing_lifecycles SET status = $2 WHERE workspace_id = $1`, f.tenant, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkOnlyClaim := func(wantID string) Domain {
+		t.Helper()
+		rows, err := f.s.ListPendingDomainClaims(ctx, 2)
+		if err != nil || len(rows) != 1 || rows[0].ID != wantID {
+			t.Fatalf("due claims = %+v, err=%v, want only %s", rows, err, wantID)
+		}
+		return rows[0]
+	}
+	for _, status := range []string{BillingEnforcing, BillingEnforced, BillingRecovering} {
+		setBillingStatus(status)
+		checkOnlyClaim(other.ID)
+	}
+	if err := f.s.RecordDomainVerificationAttempt(ctx, other.AppID, other.ID, time.Now(), ""); err != nil {
+		t.Fatal(err)
+	}
+	setBillingStatus(BillingHealthy)
+	got := checkOnlyClaim(held.ID)
+	if got.LastVerificationAt == nil || !got.LastVerificationAt.Equal(readySince) || got.VerificationAttempts != 8 || got.VerificationReason != conflictReason {
+		t.Fatalf("restored due claim = %+v, want original backoff and reason", got)
+	}
+}

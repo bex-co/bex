@@ -143,8 +143,8 @@ func TestDomainVerificationSweepHoldsAnEnforcedWorkspace(t *testing.T) {
 		if err != nil || got.ClaimState != "pending" || got.VerificationAttempts != 0 || got.VerificationReason != "" {
 			t.Fatalf("held %s = %+v err=%v, want pending with no attempt or reason", host, got, err)
 		}
-		if got.LastVerificationAt == nil {
-			t.Fatalf("held %s was not moved back in the due list", host)
+		if got.LastVerificationAt != nil {
+			t.Fatalf("held %s recorded a check at %v", host, got.LastVerificationAt)
 		}
 	}
 	if got, err := claims.GetDomainClaim(ctx, "srv-2", "paid.example.com"); err != nil || got.ClaimState != "verified" {
