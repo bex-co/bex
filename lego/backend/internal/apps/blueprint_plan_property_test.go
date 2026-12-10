@@ -307,8 +307,7 @@ func blueprintPlanService(t *testing.T, manifest string) parsedService {
 
 // blueprintPlanWant projects a compiled service as the planner does:
 // blueprintReadSpec over the declared request, the build source link the
-// declared buildSource names, the sync's own hook reconciliation, and the
-// served-PORT drop.
+// declared buildSource names, and the sync's own hook reconciliation.
 func blueprintPlanWant(t *testing.T, svc parsedService, app *appv1alpha1.App) appv1alpha1.AppSpec {
 	t.Helper()
 	ctx := context.WithValue(context.Background(), unresolvedRepoKey{}, true)
@@ -318,7 +317,6 @@ func blueprintPlanWant(t *testing.T, svc parsedService, app *appv1alpha1.App) ap
 	}
 	want.BuildSource = desiredBuildSourceLink(svc, nil)
 	initialDeployHookState(svc.req, app, &want)
-	dropServedPortEnv(&want, app)
 	return want
 }
 

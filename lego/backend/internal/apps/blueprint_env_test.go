@@ -229,6 +229,19 @@ func (f *fakeSeeder) SeedEnvVars(_ context.Context, service string, literals map
 	return nil
 }
 
+// ListEnvVarNames is the names service holds once its seeds land, as the
+// real store (which serves both seams in production) lists them.
+func (f *fakeSeeder) ListEnvVarNames(_ context.Context, service string) ([]string, error) {
+	var names []string
+	for _, seed := range f.seeds {
+		if seed.service == service {
+			names = slices.AppendSeq(names, maps.Keys(seed.literals))
+			names = append(names, seed.generates...)
+		}
+	}
+	return names, nil
+}
+
 // newBlueprintEnvService builds an apps.Service wired with the two blueprint env
 // seams (both nil unless supplied), over a fake client seeded with objs.
 func newBlueprintEnvService(groups EnvGroupApplier, seeder EnvSeeder, objs ...*appv1alpha1.App) (*Service, client.Client) {

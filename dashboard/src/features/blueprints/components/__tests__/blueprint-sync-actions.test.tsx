@@ -315,7 +315,10 @@ describe("BlueprintSyncActions (w3/m719)", () => {
         actionsRecorded
         hasErrors={false}
         actions={[
-          makeAction({ operation: "create", kind: "service", name: "legacy" }, "success"),
+          makeAction(
+            { operation: "create", kind: "service", name: "legacy" },
+            "success",
+          ),
           makeAction(
             {
               operation: "update",
@@ -421,6 +424,42 @@ describe("BlueprintSyncActions (w3/m719)", () => {
     expect(items).toEqual([
       "Associate web service api with this Blueprint",
       "Update web service api plan to starter",
+    ]);
+  });
+
+  it("reads the env writes a plan names for a service and a build source as their environment variables row (w36/m952)", () => {
+    render(
+      <BlueprintSyncActions
+        state="created"
+        actionsRecorded
+        hasErrors={false}
+        actions={[
+          makeAction({
+            operation: "update",
+            kind: "service",
+            serviceType: "web_service",
+            name: "api",
+            resourceId: "srv-api",
+            changedFields: [{ path: "envVars" }],
+            message:
+              "adds environment group shared; creates environment variable SESSION_SECRET",
+          }),
+          makeAction({
+            operation: "update",
+            kind: "build_source",
+            name: "mono",
+            resourceId: "bsr-1",
+            changedFields: [{ path: "git.envVars" }],
+            message: "creates environment variable TOKEN",
+          }),
+        ]}
+      />,
+    );
+
+    const items = screen.getAllByRole("listitem").map((el) => el.textContent);
+    expect(items).toEqual([
+      "Update environment variables for web service api",
+      "Update environment variables for build source mono",
     ]);
   });
 });

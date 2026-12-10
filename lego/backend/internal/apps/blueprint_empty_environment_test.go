@@ -94,7 +94,7 @@ func TestBlueprintEmptyInlineEnvironmentKeepsGroupAndSeedOwnership(t *testing.T)
 			svc.Workspace = coretest.Workspaces{core.DefaultTenant}
 			groups := &envgroups.Service{Base: svc.Base, Store: kv, Groups: envgroupstest.New()}
 			sec := &secrets.Service{Base: svc.Base, Store: kv}
-			svc.EnvGroups, svc.EnvSeeder = groups, sec
+			svc.EnvGroups, svc.EnvSeeder, svc.EnvNames = groups, sec, sec
 			svc.EnvGroupWritesOwed = envgroups.GroupWritesOwed(groups)
 			ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "owner", Method: "session"})
 			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: tc.manifest}); err != nil {

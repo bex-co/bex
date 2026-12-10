@@ -1693,3 +1693,72 @@ services:
 		t.Fatalf("legacy renamed resources = %+v, want legacy-bds-renamed (%s)", view.Resources, core.AppPublicID(carrier))
 	}
 }
+
+// w36/m952 t002 (w34-routine/307): an existing build source's plan probed its
+// literal build variables alone, while its apply also resolves fromDatabase
+// and Key Value references onto the carrier, links its fromGroup groups and
+// seeds its generateValue and sync: false keys. Each of those plans an update
+// of git.envVars now, which the apply then writes, so the same file afterwards
+// plans no change.
+func TestBlueprintBuildSourcePlanListsTheEnvWritesItsApplyMakes(t *testing.T) {
+	const base = `envVarGroups:
+  - name: shared
+    envVars: [{key: FLAG, value: "1"}]
+databases:
+  - name: db
+    plan: free
+services:
+  - type: keyvalue
+    name: cache
+    plan: free
+    ipAllowList: []
+buildSources:
+  - name: mono
+    git:
+      repo: https://github.com/acme/mono
+      runtime: docker
+      envVars:
+        - {key: NODE_ENV, value: production}`
+	with := func(entries ...string) string {
+		out := base
+		for _, e := range entries {
+			out += "\n        - " + e
+		}
+		return out + "\n"
+	}
+	cases := []struct{ name, planned, message string }{
+		{name: "adds fromDatabase", planned: with("{key: DATABASE_URL, fromDatabase: {name: db, property: connectionString}}")},
+		{name: "adds a Key Value reference", planned: with("{key: CACHE_URL, fromService: {name: cache, type: keyvalue, property: connectionString}}")},
+		{name: "adds fromDatabase to a database the sync creates", planned: strings.Replace(with("{key: DATABASE_URL, fromDatabase: {name: fresh, property: connectionString}}"), "databases:\n", "databases:\n  - name: fresh\n    plan: basic-256mb\n", 1)},
+		{name: "links an env group", planned: with("{fromGroup: shared}"), message: "adds environment group shared"},
+		{name: "mints a generateValue key", planned: with("{key: TOKEN, generateValue: true}"), message: "creates environment variable TOKEN"},
+		{name: "seeds a sync: false value", planned: with("{key: SEEDED, value: once, sync: false}"), message: "creates environment variable SEEDED"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, ctx := newBuildSourceService(t)
+			groups, seeder := newFakeEnvGroups(), &fakeSeeder{}
+			svc.EnvGroups, svc.EnvGroupWritesOwed, svc.EnvSeeder, svc.EnvNames = groups, groups.writesOwed, seeder, seeder
+			if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: with()}); err != nil {
+				t.Fatalf("first apply: %v", err)
+			}
+			mono := func() BlueprintPlanAction {
+				t.Helper()
+				v, err := svc.ValidateBlueprint(ctx, "tea-a", tc.planned, "")
+				if err != nil || !v.Valid || v.Plan == nil {
+					t.Fatalf("validate = %+v, %v", v, err)
+				}
+				return planAction(t, v.Plan.Actions, "mono")
+			}
+			if a := mono(); a.Operation != BlueprintPlanUpdate || len(a.ChangedFields) != 1 || a.ChangedFields[0].Path != "git.envVars" || a.Message != tc.message {
+				t.Fatalf("build source plan = %+v, want an update of git.envVars saying %q", a, tc.message)
+			}
+			if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: tc.planned}); err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+			if a := mono(); a.Operation != BlueprintPlanNoop || len(a.ChangedFields) != 0 || a.Message != "" {
+				t.Fatalf("re-plan of the applied file = %+v, want no change", a)
+			}
+		})
+	}
+}

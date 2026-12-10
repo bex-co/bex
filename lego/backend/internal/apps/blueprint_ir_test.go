@@ -18,6 +18,7 @@ package apps
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -188,5 +189,56 @@ services:
 	}
 	if _, problems = NormalizeBlueprintIR(source); len(problems) != 0 {
 		t.Fatalf("NormalizeBlueprintIR() problems = %+v", problems)
+	}
+}
+
+// refusingActionResolver refuses each resource named in refuse, fails on the
+// one named fatal, and plans every other a no-op.
+type refusingActionResolver struct {
+	refuse map[string]error
+	fatal  string
+}
+
+func (f refusingActionResolver) ResolveBlueprintResource(context.Context, BlueprintResourceKind, string) (BlueprintCurrentResource, bool, error) {
+	return BlueprintCurrentResource{}, true, nil
+}
+
+func (f refusingActionResolver) PlanBlueprintResource(_ context.Context, resource BlueprintResourceIR, _ BlueprintCurrentResource, _ bool) (BlueprintPlanAction, error) {
+	if resource.Name == f.fatal {
+		return BlueprintPlanAction{}, errors.New("cluster unreachable")
+	}
+	if err := f.refuse[resource.Name]; err != nil {
+		return BlueprintPlanAction{}, blueprintResourceErrors{{kind: resource.Kind, name: resource.Name, err: err}}
+	}
+	return BlueprintPlanAction{Operation: BlueprintPlanNoop}, nil
+}
+
+// w36/m952 t004: each resource's refusal is returned together, reading as
+// the first under its resource's name, as the apply reported it; an error
+// that is no refusal stops the plan, behind any refusal found before it.
+func TestPlanBlueprintIRReturnsEveryRefusal(t *testing.T) {
+	ir := BlueprintIR{Resources: []BlueprintResourceIR{
+		{Kind: BlueprintResourceEnvVarGroup, Name: "shared"},
+		{Kind: BlueprintResourcePostgres, Name: "db"},
+		{Kind: BlueprintResourceService, Name: "api"},
+		{Kind: BlueprintResourceService, Name: "web"},
+	}}
+	dbErr, webErr := errors.New("db refused"), errors.New("web refused")
+	_, err := PlanBlueprintIR(context.Background(), ir, refusingActionResolver{refuse: map[string]error{"db": dbErr, "web": webErr}})
+	var refused blueprintResourceErrors
+	if !errors.As(err, &refused) || len(refused) != 2 || refused[0].name != "db" || refused[1].name != "web" {
+		t.Fatalf("PlanBlueprintIR = %v (%+v), want db's and web's refusals", err, refused)
+	}
+	if want := `plan postgres "db": db refused`; err.Error() != want || !errors.Is(err, dbErr) {
+		t.Fatalf("error reads %q, want %q unwrapping to the first refusal", err, want)
+	}
+
+	_, err = PlanBlueprintIR(context.Background(), ir, refusingActionResolver{fatal: "api"})
+	if err == nil || errors.As(err, &refused) || !strings.Contains(err.Error(), "cluster unreachable") {
+		t.Fatalf("PlanBlueprintIR with a fatal error = %v, want it alone", err)
+	}
+	_, err = PlanBlueprintIR(context.Background(), ir, refusingActionResolver{refuse: map[string]error{"db": dbErr, "web": webErr}, fatal: "api"})
+	if !errors.As(err, &refused) || len(refused) != 1 || refused[0].name != "db" {
+		t.Fatalf("PlanBlueprintIR = %v, want the refusal found before the fatal error", err)
 	}
 }

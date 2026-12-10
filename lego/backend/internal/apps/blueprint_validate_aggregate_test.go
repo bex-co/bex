@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -386,6 +387,123 @@ func TestValidateBlueprintReportsEveryDanglingWorkspaceReference(t *testing.T) {
 		_, _, err := svc.resolveExistingBlueprintReferences(ownershipCtx(), st, svc.newWorkspaceSnapshot(ownershipCtx()))
 		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), `"qa-bp4-missing-a"`) {
 			t.Fatalf("apply resolver run %d = %v, want the sorted-first missing database", run, err)
+		}
+	}
+}
+
+// w36/m952 t004 (w34-routine/445): the current-state plan stopped at the
+// first resource it refused, so a file with two such refusals answered one
+// and was fixed one round trip at a time. Render's validation answers "a list
+// of validation errors", and its sync page lists each under "There were a few
+// problems". Each free database and Key Value past the workspace's one free
+// slot is refused by its own resource's plan.
+const twoFreeSlotRefusals = `databases:
+  - name: db1
+    plan: free
+  - name: db2
+    plan: free
+services:
+  - type: keyvalue
+    name: kv1
+    plan: free
+    ipAllowList: []
+  - type: keyvalue
+    name: kv2
+    plan: free
+    ipAllowList: []
+`
+
+func TestValidateBlueprintReportsEveryResourcesPlanRefusal(t *testing.T) {
+	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default"}}
+	want := []string{"databases[1].plan", "services[1].plan"}
+	paths := func(surface string, got []string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s error paths = %v, want %v", surface, got, want)
+		}
+	}
+	v, err := svc.ValidateBlueprint(context.Background(), "", twoFreeSlotRefusals, "")
+	if err != nil || v.Valid {
+		t.Fatalf("ValidateBlueprint = %+v, %v; want invalid", v, err)
+	}
+	var got []string
+	for _, e := range v.Errors {
+		if e.Path == nil || e.Line == nil || !strings.Contains(e.Error, "already has a free") {
+			t.Errorf("error = %+v, want a located free-slot refusal", e)
+			continue
+		}
+		got = append(got, *e.Path)
+	}
+	paths("ValidateBlueprint", got)
+
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	rec := httptest.NewRecorder()
+	validated(t, mux).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/blueprints/validate", strings.NewReader(fmt.Sprintf(`{"bexYaml":%q}`, twoFreeSlotRefusals))))
+	var rest BlueprintValidation
+	if err := json.Unmarshal(rec.Body.Bytes(), &rest); err != nil {
+		t.Fatalf("REST unmarshal: %v (%s)", err, rec.Body.String())
+	}
+	got = nil
+	for _, e := range rest.Errors {
+		got = append(got, *e.Path)
+	}
+	paths("REST", got)
+
+	res := graphql.Do(graphql.Params{Schema: blueprintSchema(t, svc), Context: context.Background(),
+		RequestString: fmt.Sprintf(`{ validateBlueprint(bexYaml: %q) { valid errorDetails { path line } } }`, twoFreeSlotRefusals)})
+	if len(res.Errors) > 0 {
+		t.Fatalf("GraphQL: %v", res.Errors)
+	}
+	details, _ := res.Data.(map[string]any)["validateBlueprint"].(map[string]any)["errorDetails"].([]any)
+	got = nil
+	for _, d := range details {
+		got = append(got, d.(map[string]any)["path"].(string))
+	}
+	paths("GraphQL", got)
+
+	call, cleanup := appsMCPClient(t, svc)
+	defer cleanup()
+	mcpErrors, _ := call("validate_bex_yml", map[string]any{"bexYaml": twoFreeSlotRefusals})["errors"].([]any)
+	got = nil
+	for _, e := range mcpErrors {
+		got = append(got, e.(map[string]any)["path"].(string))
+	}
+	paths("MCP", got)
+
+	// A sync planned from the file fails with both, each a notice.
+	onboarding, _, ctx := newOnboardingService(t, twoFreeSlotRefusals)
+	failed, err := onboarding.CreatePlannedBlueprint(ctx, RenderCreateBlueprintRequest{Name: "stack", OwnerID: "tea-a", Source: RenderBlueprintSource{Repo: "https://github.com/a/app"}})
+	if err != nil || failed.PlanningOutcome != PlanningFailed {
+		t.Fatalf("plan = %+v, %v; want failed", failed, err)
+	}
+	got = nil
+	for _, n := range failed.Notices {
+		if n.Path != nil {
+			got = append(got, *n.Path)
+		}
+	}
+	paths("the failed plan's notices", got)
+}
+
+// A refusal list whose first entry is a conflict is located like any other:
+// it used to escape validation as the conflict alone (an HTTP 409).
+func TestBlueprintRefusalValidationLocatesAConflictFirst(t *testing.T) {
+	source, ir, problems := CompileBlueprintIR(twoFreeSlotRefusals)
+	if len(problems) > 0 {
+		t.Fatalf("compile: %+v", problems)
+	}
+	refused := blueprintResourceErrors{
+		{kind: BlueprintResourcePostgres, name: "db1", err: fmt.Errorf("%w: database %q is taken", core.ErrConflict, "db1")},
+		{kind: BlueprintResourceKeyValue, name: "kv2", err: fmt.Errorf("%w: key value %q is refused", core.ErrBadRequest, "kv2")},
+	}
+	v, err := blueprintRefusalValidation(source, ir, fmt.Errorf("plan postgres %q: %w", "db1", refused))
+	if err != nil || v.Valid || len(v.Errors) != 2 {
+		t.Fatalf("validation = %+v, %v; want both refusals as entries", v, err)
+	}
+	for i, want := range []string{"databases[0]", "services[1]"} {
+		if p := v.Errors[i].Path; p == nil || *p != want || v.Errors[i].Line == nil {
+			t.Errorf("entry %d = %+v, want located at %s", i, v.Errors[i], want)
 		}
 	}
 }

@@ -685,7 +685,6 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			}
 			r.service.pruneUnpairableSiblings(&want, r.service.ownPlatformHost(r.services[resource.Name]))
 		}
-		dropServedPortEnv(&want, r.services[resource.Name])
 		probe := *served.DeepCopy()
 		changed, err := ApplyBlueprintServiceSpec(&probe, want, svc.fields)
 		if err != nil {
@@ -714,22 +713,23 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 		if refsPending {
 			addChangedFields(&action, "envVars")
 		}
+		current := r.services[resource.Name]
+		writes, err := r.plannedEnvWrites(ctx, svc, current, false)
+		if err != nil {
+			return BlueprintPlanAction{}, err
+		}
+		writes.addTo(&action, "envVars")
 		// A release the sync rolls runs the declared image, replacing a
 		// per-deploy image override the service serves; the spec diff cannot
 		// see that override (spec.releaseConfig), so name it (w4/m418).
-		current := r.services[resource.Name]
-		rolls := len(svc.generatedCopies) > 0 || refsPending || (changed && appv1alpha1.SpecRollsRelease(current.Spec, probe))
+		rolls := len(svc.generatedCopies) > 0 || refsPending || writes.any() || (changed && appv1alpha1.SpecRollsRelease(current.Spec, probe))
 		if running := servingImage(current); rolls && running != "" {
 			setChangedField(&action, BlueprintFieldChange{
 				Path: "image",
 				From: store.PublicImageRef(running),
 				To:   store.PublicImageRef(probe.Image),
 			})
-			message := imageOverrideMessage(running, probe.Image)
-			if action.Message != "" {
-				message = action.Message + "; " + message
-			}
-			action.Message = message
+			appendPlanMessage(&action, imageOverrideMessage(running, probe.Image))
 		}
 		if err := r.planMoves(ctx, &action, svc.grouping, svc.ungrouped, true, r.services[resource.Name].Labels); err != nil {
 			return BlueprintPlanAction{}, err
@@ -883,6 +883,108 @@ func (r *blueprintActionResolver) withPlannedRefs(svc parsedService) (req Create
 		return CreateRequest{}, false, err
 	}
 	return svc.req, len(later) > 0, nil
+}
+
+// plannedEnvWrite is what the apply writes into an existing service's or build
+// source's environment beside its spec, as Render's plan names it: each
+// fromGroup link it does not have yet ("Add environment group <eg> to ...",
+// LinkEnvGroup), and each generateValue or sync: false key it does not hold
+// ("Create environment variable with key <key> for ...", SeedEnvVars, which
+// seeds once). unread is set when the plan may not read which keys the
+// resource holds: keys then lists every declared one, as a possible change.
+type plannedEnvWrite struct {
+	links, keys []string
+	unread      bool
+}
+
+func (w plannedEnvWrite) any() bool { return len(w.links)+len(w.keys) > 0 }
+
+// addTo lists path changed on action and names the writes, keys only, after
+// any message it already has.
+func (w plannedEnvWrite) addTo(action *BlueprintPlanAction, path string) {
+	if !w.any() {
+		return
+	}
+	addChangedFields(action, path)
+	if len(w.links) > 0 {
+		appendPlanMessage(action, pluralPhrase("adds environment group", "adds environment groups", w.links))
+	}
+	switch {
+	case w.unread:
+		appendPlanMessage(action, "creates whichever of "+strings.Join(w.keys, ", ")+" it does not hold (this plan cannot read its variable names)")
+	case len(w.keys) > 0:
+		appendPlanMessage(action, pluralPhrase("creates environment variable", "creates environment variables", w.keys))
+	}
+}
+
+// appendPlanMessage adds message to action's, after "; " when it has one.
+func appendPlanMessage(action *BlueprintPlanAction, message string) {
+	if action.Message != "" {
+		message = action.Message + "; " + message
+	}
+	action.Message = message
+}
+
+func pluralPhrase(one, many string, names []string) string {
+	if len(names) == 1 {
+		return one + " " + names[0]
+	}
+	return many + " " + strings.Join(names, ", ")
+}
+
+// plannedEnvWrites is decl's plannedEnvWrite against live, its existing
+// service or (buildSource) build source carrier. A key is judged by its
+// presence alone, never its value (w34-routine/219). A caller refused the
+// names (a scoped key without the env grant, a Viewer, a non-Admin in a
+// protected environment) learns nothing from them: every declared key is
+// listed, whatever the resource holds (w36/m921), as planEnvGroupVars lists a
+// group it cannot read; so is one when no name source is wired.
+func (r *blueprintActionResolver) plannedEnvWrites(ctx context.Context, decl parsedService, live *appv1alpha1.App, buildSource bool) (plannedEnvWrite, error) {
+	var w plannedEnvWrite
+	if live == nil || r.service == nil {
+		return w, nil
+	}
+	if buildSource {
+		ctx = core.WithBuildSources(ctx)
+	}
+	verbCtx, ref := stackServiceTarget(ctx, live)
+	if len(decl.groupLinks) > 0 && r.service.EnvGroups != nil {
+		linked, err := r.service.EnvGroups.LinkedGroupNames(verbCtx, live)
+		if err != nil {
+			return w, err
+		}
+		for _, name := range decl.groupLinks {
+			if !slices.Contains(linked, r.liveEnvGroupName(name)) && !slices.Contains(w.links, name) {
+				w.links = append(w.links, name)
+			}
+		}
+	}
+	declared := slices.Concat(decl.seedGenerates, slices.Collect(maps.Keys(decl.seedLiterals)))
+	if len(declared) == 0 {
+		return w, nil
+	}
+	slices.Sort(declared)
+	declared = slices.Compact(declared)
+	var held []string
+	if r.service.EnvNames == nil {
+		w.unread = true
+	} else {
+		names, err := r.service.EnvNames.ListEnvVarNames(verbCtx, ref)
+		switch {
+		case errors.Is(err, core.ErrForbidden):
+			w.unread = true
+		case err != nil:
+			return w, err
+		default:
+			held = names
+		}
+	}
+	for _, key := range declared {
+		if w.unread || !slices.Contains(held, key) {
+			w.keys = append(w.keys, key)
+		}
+	}
+	return w, nil
 }
 
 // planMoves adds to an existing resource's action the placement its apply

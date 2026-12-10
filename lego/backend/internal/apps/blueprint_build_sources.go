@@ -512,7 +512,10 @@ func (s *Service) buildSourceScope(ctx context.Context, carrier *appv1alpha1.App
 }
 
 // planBlueprintBuildSource is a build source's plan action: a create, or an
-// update naming each git/image field whose declared value would change it.
+// update naming each git/image field whose declared value would change it,
+// and git.envVars when the apply writes a reference, links a group or seeds
+// a key the carrier does not hold (plannedEnvWrites), as a service's plan
+// does.
 //
 // A build source's project cannot change (ADR097 §2), and the apply refuses
 // a carrier re-declared outside its own project before any write — so the
@@ -527,6 +530,13 @@ func (r *blueprintActionResolver) planBlueprintBuildSource(ctx context.Context, 
 		return BlueprintPlanAction{}, err
 	}
 	current := r.buildSources[resource.Name]
+	// Its fromDatabase and Key Value references resolve as the apply writes
+	// them (applyStackBuildSources), so the envVars probe compares them too.
+	refsPending := false
+	var err error
+	if b.svc.req, refsPending, err = r.withPlannedRefs(b.svc); err != nil {
+		return BlueprintPlanAction{}, err
+	}
 	want, err := blueprintReadSpec(ctx, b.svc.req)
 	if err != nil {
 		return BlueprintPlanAction{}, err
@@ -537,24 +547,34 @@ func (r *blueprintActionResolver) planBlueprintBuildSource(ctx context.Context, 
 	if err != nil {
 		return BlueprintPlanAction{}, blueprintServiceResourceError(resource, err)
 	}
-	if !changed {
-		action.Operation = BlueprintPlanNoop
-		return action, nil
-	}
-	action.Operation = BlueprintPlanUpdate
-	changes := blueprintPlanFieldChanges(blueprintServiceProbePaths(b.svc.fields), func(name string) (bool, error) {
-		probe := *current.Spec.DeepCopy()
-		return probeBlueprintServiceSpec(&probe, want, b.svc.fields, name)
-	})
-	seen := map[string]bool{}
-	for _, change := range changes {
-		if path := buildSourceFieldPath(b.svc.fields, change.Path); !seen[path] {
-			seen[path] = true
-			action.ChangedFields = append(action.ChangedFields, BlueprintFieldChange{Path: path})
+	if changed {
+		action.Operation = BlueprintPlanUpdate
+		changes := blueprintPlanFieldChanges(blueprintServiceProbePaths(b.svc.fields), func(name string) (bool, error) {
+			probe := *current.Spec.DeepCopy()
+			return probeBlueprintServiceSpec(&probe, want, b.svc.fields, name)
+		})
+		seen := map[string]bool{}
+		for _, change := range changes {
+			if path := buildSourceFieldPath(b.svc.fields, change.Path); !seen[path] {
+				seen[path] = true
+				action.ChangedFields = append(action.ChangedFields, BlueprintFieldChange{Path: path})
+			}
 		}
+		sort.Slice(action.ChangedFields, func(i, j int) bool { return action.ChangedFields[i].Path < action.ChangedFields[j].Path })
+		enrichBuildSourceFieldChanges(action.ChangedFields, current.Spec, probe, b.svc.registryCredentialName)
 	}
-	sort.Slice(action.ChangedFields, func(i, j int) bool { return action.ChangedFields[i].Path < action.ChangedFields[j].Path })
-	enrichBuildSourceFieldChanges(action.ChangedFields, current.Spec, probe, b.svc.registryCredentialName)
+	envPath := buildSourceFieldPath(b.svc.fields, "envVars")
+	if refsPending {
+		addChangedFields(&action, envPath)
+	}
+	writes, err := r.plannedEnvWrites(ctx, b.svc, current, true)
+	if err != nil {
+		return BlueprintPlanAction{}, err
+	}
+	writes.addTo(&action, envPath)
+	if action.Operation != BlueprintPlanUpdate {
+		action.Operation = BlueprintPlanNoop
+	}
 	return action, nil
 }
 

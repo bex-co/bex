@@ -277,35 +277,45 @@ func (s *Service) CreatePlannedBlueprint(ctx context.Context, req RenderCreateBl
 const DefaultBlueprintBranch = "main"
 
 // PlanBlueprint plans a sync of an existing Blueprint at its branch head.
+// Render's answer carries no Blueprint (CreateBlueprintSyncResponse).
 func (s *Service) PlanBlueprint(ctx context.Context, bpID, ownerID string) (BlueprintPlanResult, error) {
+	res, _, err := s.planStoredBlueprint(ctx, bpID, ownerID)
+	return res, err
+}
+
+// planStoredBlueprint is PlanBlueprint with the Blueprint as the plan left
+// it: a plan with no changes settles a created one (planBlueprintSync).
+func (s *Service) planStoredBlueprint(ctx context.Context, bpID, ownerID string) (BlueprintPlanResult, store.Blueprint, error) {
 	ctx, bpID, err := s.blueprintScope(ctx, core.RelCanCreate, bpID, ownerID)
 	if err != nil {
-		return BlueprintPlanResult{}, err
+		return BlueprintPlanResult{}, store.Blueprint{}, err
 	}
 	if err := s.RequireMissingKeyGrants(ctx, core.KeyBlueprintsManage, core.KeyGitView); err != nil {
-		return BlueprintPlanResult{}, err
+		return BlueprintPlanResult{}, store.Blueprint{}, err
 	}
 	plans, err := s.blueprintPlans()
 	if err != nil {
-		return BlueprintPlanResult{}, err
+		return BlueprintPlanResult{}, store.Blueprint{}, err
 	}
 	tenantID := s.resolveTenantID(ctx)
 	b, err := s.Blueprints.GetBlueprint(ctx, bpID, tenantID)
 	if err != nil {
-		return BlueprintPlanResult{}, store.MapError(err)
+		return BlueprintPlanResult{}, store.Blueprint{}, store.MapError(err)
 	}
 	if b.Repo == "" {
-		return BlueprintPlanResult{}, fmt.Errorf("%w: planning a sync requires a Git-backed Blueprint", core.ErrBadRequest)
+		return BlueprintPlanResult{}, b, fmt.Errorf("%w: planning a sync requires a Git-backed Blueprint", core.ErrBadRequest)
 	}
 	if s.GitFetcher == nil {
-		return BlueprintPlanResult{}, ErrBlueprintFetchUnavailable
+		return BlueprintPlanResult{}, b, ErrBlueprintFetchUnavailable
 	}
 	contents, commitSHA, _, fetchErr := discoverBlueprintFile(ctx, s.GitFetcher, tenantID, b.Repo, b.Branch, b.Path)
 	if fetchErr != nil {
 		reason, message := classifyBlueprintFetchError(fetchErr, b.Repo, b.Path, b.Branch)
-		return s.recordFailedPlan(ctx, plans, b, commitSHA, []BlueprintNotice{{Severity: "error", Message: message}}, reason)
+		res, err := s.recordFailedPlan(ctx, plans, b, commitSHA, []BlueprintNotice{{Severity: "error", Message: message}}, reason)
+		return res, b, err
 	}
-	return s.planBlueprintSync(ctx, plans, &b, contents, commitSHA)
+	res, err := s.planBlueprintSync(ctx, plans, &b, contents, commitSHA)
+	return res, b, err
 }
 
 // planBlueprintSync validates manifest against the resources the workspace has
@@ -1164,12 +1174,17 @@ func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArg
 	}
 	out.Blueprint = toRenderBlueprint(updated)
 	if branchChanged || pathChanged {
-		plan, err := s.PlanBlueprint(ctx, bpID, owner)
+		// An unexported helper names no audit verb of its own: the plan
+		// records PlanBlueprint's.
+		plan, planned, err := s.planStoredBlueprint(core.WithAuditVerb(ctx, "apps.PlanBlueprint"), bpID, owner)
 		if err != nil {
 			out.Error = &updateBlueprintFailed{Stage: "planning", Message: fmt.Sprintf(
 				"The Blueprint was updated, but no planning result is available: %v. Review the error before calling plan_blueprint again. Do not approve changes based on this response.", core.MCPError(err))}
 			return nil, out, nil
 		}
+		// A plan with no changes settles a created Blueprint, so the answer
+		// reads it as get_blueprint does next (w36/m952).
+		out.Blueprint = toRenderBlueprint(toBlueprintView(planned))
 		out.PlanningOutcome, out.Sync, out.Notices = &plan.PlanningOutcome, plan.Sync, plan.Notices
 	}
 	return nil, out, nil

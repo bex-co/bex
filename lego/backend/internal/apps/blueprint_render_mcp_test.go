@@ -18,6 +18,7 @@ package apps
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -543,5 +544,76 @@ func TestMCPBlueprintByIDTrimsAndValidatesPrefix(t *testing.T) {
 		if len(sink.events) <= before || sink.events[len(sink.events)-1].Outcome != core.AuditDenied {
 			t.Errorf("unauthorized %s(exe-) emitted no denied audit row", tc.tool)
 		}
+	}
+}
+
+// w36/m952 t005 (w34-routine/288): update_blueprint answered the Blueprint as
+// it read before planning, so a branch or path change whose plan changed
+// nothing settled the created Blueprint (in_sync, or paused without
+// auto-sync, with its lastSync stamped) while the answer still said created,
+// contradicting the next get_blueprint. The answer is the Blueprint the plan
+// left, as create_blueprint's is.
+func TestUpdateBlueprintAnswersTheBlueprintItsPlanSettled(t *testing.T) {
+	for _, autoSync := range []bool{true, false} {
+		t.Run(fmt.Sprintf("autoSync %v", autoSync), func(t *testing.T) {
+			svc, st, ctx := newOnboardingService(t, onboardingManifest)
+			server := mcp.NewServer(&mcp.Implementation{Name: "m952", Version: "0"}, nil)
+			svc.RegisterMCP(server)
+			a, b := mcp.NewInMemoryTransports()
+			if _, err := server.Connect(ctx, a, nil); err != nil {
+				t.Fatal(err)
+			}
+			session, err := mcp.NewClient(&mcp.Implementation{Name: "m952", Version: "0"}, nil).Connect(ctx, b, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = session.Close() })
+			call := func(tool string, args map[string]any) map[string]any {
+				t.Helper()
+				res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+				if err != nil || res.IsError {
+					var text string
+					if res != nil && len(res.Content) > 0 {
+						if c, ok := res.Content[0].(*mcp.TextContent); ok {
+							text = c.Text
+						}
+					}
+					t.Fatalf("%s: err=%v refused %q", tool, err, text)
+				}
+				rendertest.AssertRenderMCPResult(t, tool, res)
+				var out map[string]any
+				raw, _ := json.Marshal(res.StructuredContent)
+				_ = json.Unmarshal(raw, &out)
+				return out
+			}
+			created := call("create_blueprint", map[string]any{"repoUrl": "https://github.com/a/app", "autoSync": autoSync, "existingResources": store.BlueprintExistingAdopt})
+			id := created["blueprint"].(map[string]any)["id"].(string)
+			if created["planningOutcome"] != PlanningPlanned || created["blueprint"].(map[string]any)["status"] != store.BlueprintStatusCreated {
+				t.Fatalf("create_blueprint = %v, want a created Blueprint with a planned sync", created)
+			}
+			// The file's service is already this Blueprint's, so a plan of it
+			// changes nothing.
+			if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: onboardingManifest}); err != nil {
+				t.Fatal(err)
+			}
+			st.claims[claimKey("tea-a", store.BlueprintClaimService, "api")] = ids.BlueprintStorageID(id)
+
+			moved := call("update_blueprint", map[string]any{"blueprintId": id, "branch": "release"})
+			if moved["planningOutcome"] != PlanningNoChanges {
+				t.Fatalf("update_blueprint = %v, want a plan with no changes", moved)
+			}
+			answered := moved["blueprint"].(map[string]any)
+			read := call("get_blueprint", map[string]any{"blueprintId": id})
+			want := store.BlueprintStatusInSync
+			if !autoSync {
+				want = store.BlueprintStatusPaused
+			}
+			if answered["status"] != want || read["status"] != want {
+				t.Errorf("status answered %v, read next %v; want both %s", answered["status"], read["status"], want)
+			}
+			if answered["lastSync"] == nil || answered["lastSync"] != read["lastSync"] {
+				t.Errorf("lastSync answered %v, read next %v; want the same stamp", answered["lastSync"], read["lastSync"])
+			}
+		})
 	}
 }

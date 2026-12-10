@@ -850,21 +850,6 @@ func generatedPortEnv(a *appv1alpha1.App, envVars []map[string]any) map[string]a
 	return map[string]any{"key": "PORT", "sync": false}
 }
 
-// dropServedPortEnv removes a literal PORT from a manifest's compiled spec
-// when it only restates the port the service already serves (w4/411): the
-// exporter spells a configured port that way, so without this a generated
-// manifest would re-plan and re-apply as an env change against its own
-// source. A PORT naming any other port is a real change and stays.
-func dropServedPortEnv(want *appv1alpha1.AppSpec, app *appv1alpha1.App) {
-	if app == nil || app.Spec.UsesImagePorts() {
-		return
-	}
-	served := strconv.Itoa(int(app.ServingPort()))
-	want.Env = slices.DeleteFunc(want.Env, func(env appv1alpha1.EnvVar) bool {
-		return env.Name == "PORT" && env.ValueFrom == nil && env.Value == served
-	})
-}
-
 // blueprintDomainList flattens a spec's two host fields into the one list a
 // manifest's `domains:` carries. The exporter writes it and the planner
 // compares against it, so the flattening lives in one place: an exporter and a

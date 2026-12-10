@@ -955,14 +955,7 @@ func (s *Service) blueprintValidationWithSuffix(ctx context.Context, repo, branc
 	if err == nil {
 		plan := blueprintValidationPlanFromIR(ir, st)
 		if actionPlan, available, planErr := s.blueprintActionPlan(ctx, ir, st, blueprintID, snap); planErr != nil {
-			if !errors.Is(planErr, core.ErrBadRequest) {
-				return BlueprintValidation{}, planErr
-			}
-			if errors.As(planErr, &refused) {
-				return BlueprintValidation{Errors: blueprintResourceValidationErrors(source, ir, refused)}, nil
-			}
-			msg := blueprintManifestCreateMessage(blueprintValidationMessage(planErr))
-			return BlueprintValidation{Errors: []BlueprintValidationError{blueprintValidationError(ir, msg)}}, nil
+			return blueprintRefusalValidation(source, ir, planErr)
 		} else if available {
 			creates, createErr := s.previewStackCreates(ctx, st, actionPlan, snap)
 			if createErr != nil {
@@ -986,8 +979,16 @@ func (s *Service) blueprintValidationWithSuffix(ctx context.Context, repo, branc
 		return BlueprintValidation{Valid: true, Plan: &plan, EstimatedPricing: blueprintEstimatedPricing(kept),
 			warnings: append(warnings, blueprintInertPreviewWarnings(source)...)}, nil
 	}
-	// Per-resource refusals (a host another site serves is a 409, w8/055) are
-	// located entries whatever their sentinel.
+	return blueprintRefusalValidation(source, ir, err)
+}
+
+// blueprintRefusalValidation is a stage's refusal of the file as validation
+// answers it. Per-resource refusals are located entries whatever their
+// sentinel (a host another site serves is a 409, w8/055), every one of them
+// even when the first is a conflict (w36/m952); any other bad request is one
+// entry, and anything else is not the file's problem.
+func blueprintRefusalValidation(source *BlueprintSource, ir BlueprintIR, err error) (BlueprintValidation, error) {
+	var refused blueprintResourceErrors
 	if errors.As(err, &refused) {
 		return BlueprintValidation{Errors: blueprintResourceValidationErrors(source, ir, refused)}, nil
 	}

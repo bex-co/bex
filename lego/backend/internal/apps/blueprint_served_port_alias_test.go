@@ -101,3 +101,47 @@ services:
 		t.Fatalf("web env = %+v, want APP_ENV alone", env)
 	}
 }
+
+// w36/m952 t003 (w34-routine/420): dropServedPortEnv struck a declared PORT
+// equal to the port the service reads as served. An image or Docker web
+// service whose image still chooses its port reads 10000 there, so PORT:
+// "10000" planned no change and the sync never wrote it, leaving the service
+// on its image's port where Render binds "the port specified by the PORT
+// environment variable". A PORT the service does not hold is an envVars
+// change on every service type, and the sync writes it.
+func TestBlueprintPlansAndWritesADeclaredPort(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		imagePorts   bool
+	}{
+		{"image", "runtime: image\n    image: {url: nginx:1.27}", true},
+		{"docker", "runtime: docker\n    repo: https://github.com/bex/stack", true},
+		{"native", "runtime: node\n    repo: https://github.com/bex/stack\n    buildCommand: npm ci\n    startCommand: node server.js", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := "services:\n  - name: web\n    type: web\n    " + tc.source + "\n    envVars:\n      - {key: APP_ENV, value: prod}\n"
+			declared := first + "      - {key: PORT, value: \"10000\"}\n"
+			svc, cl := newService(nil)
+			ctx := context.Background()
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: first}); err != nil {
+				t.Fatalf("first apply: %v", err)
+			}
+			if app := getApp(t, cl, "web"); app.Spec.UsesWebImagePorts() != tc.imagePorts || app.ServingPort() != appv1alpha1.DefaultPort {
+				t.Fatalf("fixture port mode %q serving %d, want image ports %v reading the default", app.Spec.PortMode, app.ServingPort(), tc.imagePorts)
+			}
+			web := planAction(t, planActionsForTest(ctx, t, svc, declared), "web")
+			if web.Operation != BlueprintPlanUpdate || len(web.ChangedFields) != 1 || web.ChangedFields[0].Path != "envVars" {
+				t.Fatalf("web plan = %+v, want an update of envVars", web)
+			}
+			if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: declared}); err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+			if got := findEnv(t, getApp(t, cl, "web").Spec.Env, "PORT").Value; got != "10000" {
+				t.Fatalf("PORT = %q, want the declared 10000 written", got)
+			}
+			if web := planAction(t, planActionsForTest(ctx, t, svc, declared), "web"); web.Operation != BlueprintPlanNoop {
+				t.Fatalf("re-plan of the PORT the service holds = %+v, want no change", web)
+			}
+		})
+	}
+}

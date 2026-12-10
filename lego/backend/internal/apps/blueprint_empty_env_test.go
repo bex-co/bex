@@ -47,7 +47,7 @@ func TestBlueprintEmptyEnvironmentSerializedReapply(t *testing.T) {
 				rec := &recordingStore{}
 				svc, cl := newService(rec)
 				groups, seeds := newFakeEnvGroups(), &fakeSeeder{}
-				svc.EnvGroups, svc.EnvSeeder = groups, seeds
+				svc.EnvGroups, svc.EnvSeeder, svc.EnvNames = groups, seeds, seeds
 				ctx := context.Background()
 				result, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest})
 				if err != nil {
