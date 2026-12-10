@@ -6,7 +6,7 @@ This record is the breaking-change boundary for w1/m55. The cleanup follows Rend
 
 | Removed contract | Canonical replacement |
 | --- | --- |
-| MCP `select_workspace`, `get_selected_workspace`, and implicit transport-session selection | Call `list_workspaces`, confirm an id, then pass that `workspaceId` on every related resource-tool call. Omission uses the deterministic default workspace. |
+| MCP `select_workspace`, `get_selected_workspace`, and implicit transport-session selection | Call `list_workspaces`, confirm an id, then pass that `workspaceId` on every related resource-tool call. Omission uses the deterministic default workspace. Both tools are served again since w37/m946, as Render still serves them; per-call `workspaceId` remains the path to use. |
 | MCP `ownerId` arguments | MCP `workspaceId`. REST and GraphQL continue to use their Render-native `ownerId` spellings. |
 | MCP `list_key_value_instances` | `list_key_value` |
 | Public `/v1/apps` and subresources | `/v1/services` and the same subresources. The internal control-plane listener on port 8091 intentionally retains its private `/v1/apps` API. |

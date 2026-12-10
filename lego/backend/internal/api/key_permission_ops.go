@@ -916,6 +916,8 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"MCP list_workspace_invites":                                            {core.KeyWorkspaceMembers},
 	"MCP list_workspace_members":                                            {core.KeyWorkspaceMembers},
 	"MCP list_workspaces":                                                   {core.KeyAnyGrant},
+	"MCP get_selected_workspace":                                            {core.KeyAnyGrant},
+	"MCP select_workspace":                                                  {core.KeyAnyGrant},
 	"MCP move_agent_session_queued_message":                                 {core.KeyAgentsManage},
 	"MCP move_env_group":                                                    {core.KeyProjectsMove},
 	"MCP patch_env_group_environment":                                       {core.KeyEnvGroupsValuesSet},

@@ -62,7 +62,12 @@ func mcpStreamableHandler(srv *mcp.Server) http.Handler {
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		if mcpAsksForProgress(body) {
+		initialize, asksForProgress := peekMCPMessages(body)
+		r, ok := mcpHTTPSession(w, r, initialize)
+		if !ok {
+			return
+		}
+		if asksForProgress {
 			stream.ServeHTTP(w, r)
 			return
 		}
@@ -74,38 +79,40 @@ type errReader struct{ err error }
 
 func (e errReader) Read([]byte) (int, error) { return 0, e.err }
 
-// mcpAsksForProgress reports whether a POSTed JSON-RPC message, or any message
-// of a batch, carries params._meta.progressToken. A body that does not parse
-// is answered as JSON: the SDK refuses it either way.
-func mcpAsksForProgress(body []byte) bool {
-	if !bytes.Contains(body, []byte(`"progressToken"`)) {
-		return false
+// peekMCPMessages reports whether a POSTed JSON-RPC message, or any message of
+// a batch, is an initialize request, and whether any carries
+// params._meta.progressToken. A body that does not parse is neither: the SDK
+// refuses it either way.
+func peekMCPMessages(body []byte) (initialize, asksForProgress bool) {
+	if !bytes.Contains(body, []byte(`"progressToken"`)) && !bytes.Contains(body, []byte(`"initialize"`)) {
+		return false, false
 	}
 	type message struct {
+		Method string `json:"method"`
 		Params struct {
 			Meta struct {
 				ProgressToken json.RawMessage `json:"progressToken"`
 			} `json:"_meta"`
 		} `json:"params"`
 	}
-	asks := func(m message) bool {
-		token := bytes.TrimSpace(m.Params.Meta.ProgressToken)
-		return len(token) > 0 && !bytes.Equal(token, []byte("null"))
-	}
+	var batch []message
 	if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 && trimmed[0] == '[' {
-		var batch []message
 		if json.Unmarshal(trimmed, &batch) != nil {
-			return false
+			return false, false
 		}
-		for _, m := range batch {
-			if asks(m) {
-				return true
-			}
+	} else {
+		var m message
+		if json.Unmarshal(body, &m) != nil {
+			return false, false
 		}
-		return false
+		batch = []message{m}
 	}
-	var m message
-	return json.Unmarshal(body, &m) == nil && asks(m)
+	for _, m := range batch {
+		token := bytes.TrimSpace(m.Params.Meta.ProgressToken)
+		initialize = initialize || m.Method == "initialize"
+		asksForProgress = asksForProgress || len(token) > 0 && !bytes.Equal(token, []byte("null"))
+	}
+	return initialize, asksForProgress
 }
 
 // mcpJSONResponseWriter drops the SDK's no-transform from a JSON answer. The

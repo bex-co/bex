@@ -167,11 +167,11 @@ Render's [request-scoped workspace change](https://github.com/render-oss/render-
 
 bex completed that transition in w1/m55:
 
-- `list_workspaces` is the only workspace discovery tool and returns `{workspaces: […]}` without selecting one.
+- `list_workspaces` is the only workspace discovery tool and returns `{workspaces: […]}` without selecting one. Since w37/m946 a listing of exactly one workspace selects it for the MCP session, as Render's does.
 - Every workspace-resource tool exposes optional `workspaceId`. The API middleware strips it before feature-specific schema decoding, binds it to the request context, validates membership, and verifies that any resource id belongs to that workspace.
-- `select_workspace` and `get_selected_workspace` are absent. There is no in-memory or Postgres selection backend; migration `0050_drop_mcp_workspace_selections` removes the old table.
+- `select_workspace` and `get_selected_workspace` are absent. There is no in-memory or Postgres selection backend; migration `0050_drop_mcp_workspace_selections` removes the old table. **Reversed by w37/m946 (2026-12-10) under ADR008:** both tools are served again, and the selection lives in `mcp_session_workspaces` (migration `0401`), which every replica reads.
 - Omitted `workspaceId` resolves the caller's deterministic default workspace. Unknown, inaccessible, or resource-mismatched ids fail closed. Since w37/m943 (render-mcp-server #285) an omitted `workspaceId` runs only for a caller with a single workspace; a caller with several gets Render's `no workspace selected` sentence ([surface-pins-and-corrections.md](../ADR018/surface-pins-and-corrections.md)).
-- MCP transport sessions continue to exist for the protocol, but carry no bex-owned workspace state. Two HTTP replicas therefore need no sticky routing or shared selection store.
+- MCP transport sessions continue to exist for the protocol, but carry no bex-owned workspace state. Two HTTP replicas therefore need no sticky routing or shared selection store. Since w37/m946 the selected workspace is that state, kept in the control-plane Postgres, so replicas still need no sticky routing ([ADR006 § Transports & auth](../ADR006-bex-api.md)).
 
 The older session-selection capture is historical evidence only; it is superseded by [the removal record](deprecated-surface-removal-2026-07-27.md).
 

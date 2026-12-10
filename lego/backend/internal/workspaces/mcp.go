@@ -27,7 +27,8 @@ import (
 
 // mcp.go exposes workspace discovery plus bex's resource-limit extension.
 // Resource tools take Render's optional per-call workspaceId at the API
-// composition root; there is deliberately no transport-session selection.
+// composition root, which also serves Render's session selection
+// (select_workspace, get_selected_workspace; api/mcp_session.go).
 
 // RegisterMCP adds workspace discovery and limits to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
@@ -35,6 +36,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_workspaces",
 		Title:       "List workspaces",
 		Description: "List the workspaces the caller has access to, as Render's owner objects (id, name, email, type), each with its inbound IP rules (ipAllowList; the seeded allow-all when none were set). Pass a returned id as workspaceId on each resource-tool call.",
+		// Not read-only, as on Render: a listing of exactly one workspace
+		// selects it for the MCP session (api/mcp_session.go).
+		Annotations: mcputil.NonDestructiveAnnotations(true, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 		owners, err := s.ListOwners(ctx, OwnerFilter{})
 		if err != nil {

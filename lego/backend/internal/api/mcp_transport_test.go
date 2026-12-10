@@ -245,7 +245,7 @@ func TestMCPRoutingAgreesWithTheNotifier(t *testing.T) {
 	}
 }
 
-func TestMCPAsksForProgress(t *testing.T) {
+func TestPeekMCPMessagesProgress(t *testing.T) {
 	for body, want := range map[string]bool{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":"a"}}}`:                                 true,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","_meta":{"progressToken":7}}}`:                                   true,
@@ -257,8 +257,23 @@ func TestMCPAsksForProgress(t *testing.T) {
 		`{"jsonrpc":`: false,
 		``:            false,
 	} {
-		if got := mcpAsksForProgress([]byte(body)); got != want {
-			t.Errorf("mcpAsksForProgress(%s) = %v, want %v", body, got, want)
+		if _, got := peekMCPMessages([]byte(body)); got != want {
+			t.Errorf("peekMCPMessages(%s) asks for progress = %v, want %v", body, got, want)
+		}
+	}
+}
+
+func TestPeekMCPMessagesInitialize(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`:                true,
+		`[{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":1,"method":"initialize"}]`: true,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`:                                                  false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"initialize"}}`:                           false,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","arguments":{"note":"initialize"}}}`:  false,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize"`:                                                           false,
+	} {
+		if got, _ := peekMCPMessages([]byte(body)); got != want {
+			t.Errorf("peekMCPMessages(%s) initialize = %v, want %v", body, got, want)
 		}
 	}
 }

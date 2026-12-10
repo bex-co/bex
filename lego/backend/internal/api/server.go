@@ -38,6 +38,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -383,6 +384,8 @@ type Server struct {
 
 	mcpOnce   sync.Once
 	mcpServer *mcp.Server
+	// mcpSessions is Deps.MCPSessions, or this process's own store.
+	mcpSessions MCPSessionStore
 	// toolsetServers holds the narrow per-toolset MCP servers (ADR094 D1),
 	// built once on first use like mcpServer.
 	toolsetMu      sync.Mutex
@@ -986,6 +989,10 @@ type Deps struct {
 	// ObjectAccessKeys holds the S3 access keys (ADR112 D3). Nil, with no OpenBao, leaves
 	// the key routes answering 503 and the disposal of a person's keys a no-op.
 	ObjectAccessKeys *objectstorage.AccessKeys
+	// MCPSessions holds each MCP session's selected workspace (w37/m946) where
+	// every replica reads it: the control-plane store. Nil keeps it in this
+	// process's memory.
+	MCPSessions MCPSessionStore
 }
 
 // hostOf extracts the bare hostname (no scheme/port) from a URL like
@@ -1652,6 +1659,7 @@ func NewServer(base *core.Base, d Deps) *Server {
 		Audit:         cmp.Or(d.Audit, &audit.Service{Base: base}),
 		StripeWebhook: d.StripeWebhook,
 		OIDCIssuer:    d.OIDCIssuer,
+		mcpSessions:   cmp.Or[MCPSessionStore](d.MCPSessions, newMemMCPSessions()),
 	}
 	// Request-time deploy-start notifications use the same feature service as
 	// the reconciler's close-time success/failure fan-out, but are wired at the
@@ -2716,25 +2724,40 @@ func (s *Server) MCPServer() *mcp.Server {
 // and resolving every tool's schemas each time was most of their CPU (w5/107).
 var mcpSchemaCache = mcp.NewSchemaCache()
 
+// mcpProtocolVersions are the MCP protocol versions bex speaks: the
+// session-based ones, before 2026-07-28 removed sessions. Render's server
+// restricts HTTP to them (mcp.LegacyProtocolVersions, render-mcp-server
+// cmd/server.go) so that workspace selection, which lives in the session, keeps
+// working; a client that would speak 2026-07-28 falls back to initialize and
+// gets a session (w37/m946).
+var mcpProtocolVersions = slices.DeleteFunc(mcp.SupportedProtocolVersions(), func(v string) bool { return v >= mcpSessionlessProtocol })
+
 func (s *Server) buildMCPServer() *mcp.Server { return s.buildMCPServerFor(nil) }
 
 // buildMCPServerFor builds the MCP server with every feature registered; a
 // non-nil toolset narrows it to those tool names (list and call), so a narrow
 // mount can never drift from /mcp: it is the same registration, filtered.
 func (s *Server) buildMCPServerFor(toolset map[string]struct{}) *mcp.Server {
-	srv := mcp.NewServer(&mcp.Implementation{Name: mcpServerName, Version: mcpVersion}, &mcp.ServerOptions{SchemaCache: mcpSchemaCache})
+	srv := mcp.NewServer(&mcp.Implementation{Name: mcpServerName, Version: mcpVersion}, &mcp.ServerOptions{
+		SchemaCache:               mcpSchemaCache,
+		SupportedProtocolVersions: mcpProtocolVersions,
+	})
 	for _, f := range s.features() {
 		if r, ok := f.(mcpRegistrar); ok {
 			r.RegisterMCP(srv)
 		}
 	}
-	var gate mcpWorkspaceGate
+	gate := mcpWorkspaceGate{sessions: mcpSessions{store: s.mcpSessions, now: time.Now}}
 	if s.Apps != nil {
 		gate.base = s.Apps.Base
+		if gate.base != nil {
+			gate.sessions.now = gate.base.Now
+		}
 		if s.Apps.Blueprints != nil {
 			gate.blueprints = s.Apps.Blueprints.BlueprintWorkspace
 		}
 	}
+	registerMCPSessionTools(srv, gate)
 	// Innermost: the SDK validates the call it hands over.
 	srv.AddReceivingMiddleware(mcpNormalizeRenderArguments)
 	srv.AddReceivingMiddleware(mcpArgumentRefusal(s.DashboardURL))
@@ -2958,7 +2981,7 @@ func (s *Server) RunStdioToolset(ctx context.Context, name string) error {
 	if srv == nil {
 		return fmt.Errorf("unknown MCP toolset %q", name)
 	}
-	return srv.Run(ctx, &mcp.StdioTransport{})
+	return srv.Run(withMCPSession(ctx, newMCPSessionID()), &mcp.StdioTransport{})
 }
 
 // mcpHTTPHandler serves the MCP streamable-HTTP transport (mounted at /mcp behind
@@ -2969,10 +2992,11 @@ func (s *Server) mcpHTTPHandler() http.Handler {
 
 // RunStdio serves the MCP adapter over stdio — the transport a local agent
 // launches bex as a subprocess with. The trust boundary is the process itself
-// (no bearer applies); the HTTP transport keeps the gate. Blocks until the
-// client disconnects or ctx is cancelled.
+// (no bearer applies); the HTTP transport keeps the gate. The process is one
+// MCP session, which select_workspace selects for. Blocks until the client
+// disconnects or ctx is cancelled.
 func (s *Server) RunStdio(ctx context.Context) error {
-	return s.MCPServer().Run(ctx, &mcp.StdioTransport{})
+	return s.MCPServer().Run(withMCPSession(ctx, newMCPSessionID()), &mcp.StdioTransport{})
 }
 
 // Blueprint validation owns a manifest limit and a JSON/multipart envelope

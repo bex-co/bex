@@ -155,8 +155,8 @@ func TestMCPRenderToolsAdvertiseUpstreamsTopLevel(t *testing.T) {
 			t.Errorf("%s: top-level additionalProperties = %q, want upstream's %q", tool.Name, got, want)
 		}
 	}
-	if shared != 33 || envVarTools != 4 || manualEnvVarTools != 1 {
-		t.Errorf("checked %d tools sharing Render's name, %d with envVars, %d with manualEnvVars, want 33, 4 and 1 (check the upstream pin)", shared, envVarTools, manualEnvVarTools)
+	if shared != 35 || envVarTools != 4 || manualEnvVarTools != 1 {
+		t.Errorf("checked %d tools sharing Render's name, %d with envVars, %d with manualEnvVars, want 35, 4 and 1 (check the upstream pin)", shared, envVarTools, manualEnvVarTools)
 	}
 }
 

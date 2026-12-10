@@ -102,7 +102,9 @@ func TestMCPNoWorkspaceRefusesACallerWithSeveral(t *testing.T) {
 
 // Every workspace-scoped tool the server lists refuses the same way, Render's
 // and bex's own alike, except the Render tools whose handlers never read the
-// workspace and the caller-scoped tools, which run.
+// workspace and the caller-scoped tools, which run. get_selected_workspace is
+// caller-scoped and answers the same sentence: with nothing selected, it is
+// Render's answer too.
 func TestMCPNoWorkspaceRefusalCoversEveryWorkspaceScopedTool(t *testing.T) {
 	srv, _, _, _ := soleWorkspaceServer(t)
 	cs := mcpSessionIdentity(t, srv, core.Identity{Subject: "person", Method: "session", Human: true})
@@ -117,6 +119,10 @@ func TestMCPNoWorkspaceRefusalCoversEveryWorkspaceScopedTool(t *testing.T) {
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool.Name, Arguments: map[string]any{}})
 		refused := err == nil && res.IsError && mcpText(res) == renderNoWorkspace
 		switch {
+		case tool.Name == "get_selected_workspace":
+			if !refused {
+				t.Errorf("get_selected_workspace with nothing selected = %v %+v, want Render's no-workspace sentence", err, res)
+			}
 		case callerScoped || free:
 			if refused {
 				t.Errorf("%s answered Render's no-workspace refusal; it needs no workspace", tool.Name)

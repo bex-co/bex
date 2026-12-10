@@ -82,6 +82,8 @@ var mcpCallerScopedTools = map[string]struct{}{
 	"delete_ssh_key":                  {},
 	"list_ssh_keys":                   {},
 	"list_workspaces":                 {},
+	"select_workspace":                {},
+	"get_selected_workspace":          {},
 }
 
 func mcpWorkspaceMiddleware(gate mcpWorkspaceGate, checkScope func(context.Context, string, json.RawMessage) error) mcp.Middleware {
@@ -112,10 +114,13 @@ func mcpWorkspaceMiddleware(gate mcpWorkspaceGate, checkScope func(context.Conte
 // after checking the caller may act in it, and strips the argument before the
 // tool sees it. A resource the call names that the caller can see in another
 // workspace is refused first, in Render's words (gate.requireNamedResource).
-// A call that names none runs only if the caller has a sole workspace
-// (mcpRequireSoleWorkspace). A caller-scoped tool (one that answers about the
-// caller rather than a workspace) passes straight through, as does any request
-// shape that isn't a tool call.
+// A call that names none uses the workspace its MCP session selected, checked
+// the same way (w37/m946), and with no selection runs only if the caller has a
+// sole workspace (mcpRequireSoleWorkspace), as Render's Resolve orders them.
+// A caller-scoped tool (one that answers about the caller rather than a
+// workspace) passes straight through, as does any request shape that isn't a
+// tool call; list_workspaces then selects a sole listed workspace for the
+// session, as Render's does.
 //
 // The order is capability before existence on every path: the scope check runs
 // before the workspace is bound or validated, so a narrowed token reads
@@ -135,20 +140,32 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 		return mcpCallError(ctx, err), nil
 	}
 	if _, callerScoped := mcpCallerScopedTools[call.Params.Name]; callerScoped {
-		return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, req)
+		ctx = mcpMarkCloudAgentsToolset(ctx, call.Params.Name)
+		result, err := next(ctx, method, req)
+		if call.Params.Name == "list_workspaces" && err == nil {
+			if err := gate.sessions.rememberSoleWorkspace(ctx, result); err != nil {
+				return mcpCallError(ctx, core.MCPError(err)), nil
+			}
+		}
+		return result, err
 	}
 	resolved, workspaceID, err := takeMCPWorkspaceID(call)
 	if err != nil {
 		return mcpCallError(ctx, err), nil
 	}
+	if _, free := mcpWorkspaceFreeTools[call.Params.Name]; workspaceID == "" && !free {
+		if workspaceID, err = gate.sessions.selected(ctx); err != nil {
+			return mcpCallError(ctx, core.MCPError(err)), nil
+		}
+	}
 	if workspaceID != "" {
 		if err := gate.requireNamedResource(ctx, resolved.Params.Arguments, workspaceID); err != nil {
 			return mcpCallError(ctx, err), nil
 		}
-		ctx = core.WithWorkspace(ctx, workspaceID)
-		if err := gate.base.ValidateNamedWorkspace(ctx); err != nil {
-			return mcpCallError(ctx, fmt.Errorf("cannot access workspace %s: %w", workspaceID, err)), nil
+		if err := gate.canAccessWorkspace(ctx, workspaceID); err != nil {
+			return mcpCallError(ctx, err), nil
 		}
+		ctx = core.WithWorkspace(ctx, workspaceID)
 	} else if err := mcpRequireSoleWorkspace(ctx, gate.base, call.Params.Name); err != nil {
 		return mcpCallError(ctx, err), nil
 	}
@@ -184,10 +201,11 @@ var mcpWorkspaceFreeTools = map[string]struct{}{
 
 // mcpRequireSoleWorkspace is Render's sole-workspace rule (render-mcp-server
 // #285, pkg/workspace/tools.go withSoleWorkspace) for a call that names no
-// workspace: it runs only when the caller belongs to exactly one, in that one,
-// which is what the caller's default resolves to. Several, or a membership
-// lookup that fails, answers errNoWorkspace before the tool runs, never the
-// oldest of them. Nothing is stored: the next call decides again.
+// workspace and whose session selected none: it runs only when the caller
+// belongs to exactly one, in that one, which is what the caller's default
+// resolves to. Several, or a membership lookup that fails, answers
+// errNoWorkspace before the tool runs, never the oldest of them. Nothing is
+// stored: the next call decides again.
 //
 // The membership set is ListOwnerIDs', the one REST's lists span. A caller
 // with no membership of its own (the platform bootstrap client), the
@@ -218,6 +236,23 @@ var mcpResourceArguments = []string{"serviceId", "postgresId", "keyValueId", "bl
 type mcpWorkspaceGate struct {
 	base       *core.Base
 	blueprints func(ctx context.Context, id string) (string, error)
+	sessions   mcpSessions
+}
+
+// canAccessWorkspace is Render's check of a workspace a call names or selects:
+// the caller must be able to act in it, or the call answers "cannot access
+// workspace <id>: …" (render-mcp-server pkg/workspace/tools.go Resolve,
+// pkg/owner/tools.go selectWorkspace). An empty id names none, and none is
+// found.
+func (o mcpWorkspaceGate) canAccessWorkspace(ctx context.Context, workspaceID string) error {
+	err := core.ErrNotFound
+	if workspaceID != "" {
+		err = o.base.ValidateNamedWorkspace(core.WithWorkspace(ctx, workspaceID))
+	}
+	if err != nil {
+		return fmt.Errorf("cannot access workspace %s: %w", workspaceID, err)
+	}
+	return nil
 }
 
 // requireNamedResource is Render's resource check for a call that names a

@@ -1110,6 +1110,7 @@ func wireControlPlaneFeatures(cfg *Config, deps *api.Deps, base *core.Base, st *
 	deps.RouterMembers = st
 	deps.SSHKeysStore = st    // identity-scoped SSH public-key registry
 	deps.AppearanceStore = st // an account's Dashboard and Log Explorer themes (w3/m531)
+	deps.MCPSessions = st     // each MCP session's selected workspace, read by every replica (w37/m946)
 	deps.AvatarStore = st     // account and workspace avatars (w1/m648)
 	deps.DeployStore = st     // deploy history (w2/m5): list/get/trigger read+write the same rows
 	// Cancel (w2/m10) needs to compute a repo-backed App's in-flight build

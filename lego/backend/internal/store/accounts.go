@@ -392,6 +392,9 @@ func (s *PGStore) CleanupAccountSubject(ctx context.Context, subject, marker str
 			`DELETE FROM notification_settings WHERE subject = $1`,
 			// The account's Dashboard and Log Explorer themes (w3/m531).
 			`DELETE FROM user_theme_settings WHERE subject = $1`,
+			// The workspaces the account selected in its MCP sessions
+			// (w37/m946), which expire within 24 hours anyway.
+			`DELETE FROM mcp_session_workspaces WHERE subject = $1`,
 			// The account's avatar and its open upload slots (w1/m648). The
 			// avatar is keyed by the own- id, which owner_ids still maps to
 			// the subject here: the marker swap below runs after the deletes.

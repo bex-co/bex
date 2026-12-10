@@ -465,9 +465,11 @@ func TestEveryRenderMCPToolHasARow(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range pin.Tools {
-		if _, upstreamOnly := mcpKnownUpstreamOnly[tool.Name]; upstreamOnly {
+		_, upstreamOnly := mcpKnownUpstreamOnly[tool.Name]
+		_, noRequest := renderMCPToolsWithoutRequest[tool.Name]
+		if upstreamOnly || noRequest {
 			if _, ok := renderMCPToolRows[tool.Name]; ok {
-				t.Errorf("%s is not served but has a row", tool.Name)
+				t.Errorf("%s spends no row of Render's table but has one", tool.Name)
 			}
 			continue
 		}

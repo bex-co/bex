@@ -44,7 +44,7 @@ import (
 )
 
 // mcp_result_conformance_test.go — composed-server MCP result-shape and
-// structuredContent conformance suite covering all 33 shared Render tools
+// structuredContent conformance suite covering all 35 shared Render tools
 // through Server.MCPServer() (w5/m601 t003). Every answer runs through the
 // full MCP middleware, workspace binding, and JSON-RPC transport, and is
 // asserted against rendertest.AssertRenderMCPResult. A coverage guard fails
@@ -294,7 +294,7 @@ func (s *conformMCPBlueprintStore) RecordBlueprintEnvGroupClaims(context.Context
 	return nil
 }
 
-// TestMCPResultConformance exercises every one of the 33 shared Render MCP
+// TestMCPResultConformance exercises every one of the 35 shared Render MCP
 // tools through Server.MCPServer() over an in-memory JSON-RPC transport,
 // validating result forms, keys, nested types, and structuredContent rules
 // against rendertest.AssertRenderMCPResult, and guards that zero shared tools
@@ -638,6 +638,16 @@ func TestMCPResultConformance(t *testing.T) {
 	}
 	suspension("resume_service", webID, "resume_started")
 	suspension("resume_service", cronID, "not_suspended")
+
+	// 11. The session's selection (pkg/owner/tools.go), in a session that
+	// has an id to hold it.
+	cs = mcpSelectingSession(t, srv, core.Identity{Subject: subject, Method: "session"})
+	if got := rendertest.MCPText(t, call(t, "select_workspace", map[string]any{"ownerID": ws.ID})); got != "Workspace "+ws.ID+" selected" {
+		t.Fatalf("select_workspace = %q, want Render's sentence", got)
+	}
+	if got := rendertest.MCPText(t, call(t, "get_selected_workspace", nil)); got != "The currently selected workspace is: "+ws.ID {
+		t.Fatalf("get_selected_workspace = %q, want Render's sentence", got)
+	}
 
 	// Suite-wide coverage guard: every tool in render-mcp-results.json must be
 	// exercised above and every form:"object" tool must carry a non-empty type.

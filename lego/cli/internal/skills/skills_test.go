@@ -44,8 +44,10 @@ var renderSDKSource = regexp.MustCompile(`render-oss/(skills|sdk)\b`)
 // reads as "your bex v0.x is too old" to an agent (w8/233).
 var renderVersionFloor = regexp.MustCompile(`\bv2\.\d+\.\d+`)
 
-// sessionWorkspace matches Render's session workspace-selection tools, which
-// bex removed in w1/m55: every bex MCP tool takes workspaceId (w4/m630).
+// sessionWorkspace matches Render's session workspace-selection tools. bex
+// serves them for clients that rely on session state (w37/m946), but Render
+// deprecates them and every bex MCP tool takes workspaceId, so the pack never
+// sends an agent to them (w4/m630).
 var sessionWorkspace = regexp.MustCompile(`\b(get_)?select(ed)?_workspace\b`)
 
 // tokenExchange matches the client_credentials recipe the pack carried while

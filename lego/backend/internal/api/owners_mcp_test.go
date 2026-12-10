@@ -44,9 +44,23 @@ func mcpSessionAs(t *testing.T, srv *Server, subject string) *mcp.ClientSession 
 	return mcpSessionIdentity(t, srv, core.Identity{Subject: subject, Method: "session"})
 }
 
+// mcpSessionIdentity connects a client as id over an in-memory transport,
+// sessionless, as an HTTP client that sends no Mcp-Session-Id is.
 func mcpSessionIdentity(t *testing.T, srv *Server, id core.Identity) *mcp.ClientSession {
 	t.Helper()
-	ctx := core.WithIdentity(context.Background(), id)
+	return mcpConnect(t, srv, core.WithIdentity(context.Background(), id))
+}
+
+// mcpSelectingSession connects a client as id in an MCP session of its own,
+// as an HTTP client that initialized is, or the stdio process: the session
+// select_workspace selects for.
+func mcpSelectingSession(t *testing.T, srv *Server, id core.Identity) *mcp.ClientSession {
+	t.Helper()
+	return mcpConnect(t, srv, withMCPSession(core.WithIdentity(context.Background(), id), newMCPSessionID()))
+}
+
+func mcpConnect(t *testing.T, srv *Server, ctx context.Context) *mcp.ClientSession {
+	t.Helper()
 	serverT, clientT := mcp.NewInMemoryTransports()
 	if _, err := srv.MCPServer().Connect(ctx, serverT, nil); err != nil {
 		t.Fatalf("server connect: %v", err)
@@ -214,10 +228,8 @@ func TestMCPWorkspaceSchemasAreStatelessAndCanonical(t *testing.T) {
 			t.Errorf("%s still exposes an MCP ownerId alias", tool.Name)
 		}
 	}
-	for _, removed := range []string{"select_workspace", "get_selected_workspace", "list_key_value_instances"} {
-		if seen[removed] {
-			t.Errorf("deprecated tool %s is still registered", removed)
-		}
+	if seen["list_key_value_instances"] {
+		t.Errorf("deprecated tool list_key_value_instances is still registered")
 	}
 }
 

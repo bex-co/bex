@@ -95,8 +95,8 @@ func renderOperationRow(operationID, method string) renderRateRow {
 // renderMCPToolRows gives each Render MCP tool bex serves the row of the REST
 // request render-oss/render-mcp-server makes for it, one call one request:
 // its tools call Render's public API with the caller's API key. The tools bex
-// does not serve (mcpKnownUpstreamOnly: the workflow and workspace-selection
-// tools) have none. TestEveryRenderMCPToolHasARow
+// does not serve (mcpKnownUpstreamOnly: the workflow tools) have none, and
+// neither do renderMCPToolsWithoutRequest. TestEveryRenderMCPToolHasARow
 // holds this against the pin.
 var renderMCPToolRows = map[string]renderRateRow{
 	"create_web_service":           renderRowServiceCreate,
@@ -132,6 +132,14 @@ var renderMCPToolRows = map[string]renderRateRow{
 	"list_services":                renderRowRead,
 	"list_workspaces":              renderRowRead,
 	"query_render_postgres":        renderRowRead,
+	"select_workspace":             renderRowRead, // RetrieveOwner
+}
+
+// renderMCPToolsWithoutRequest are the Render MCP tools that make no request
+// of Render's API, so spend no row of its table: get_selected_workspace reads
+// the session alone (render-mcp-server pkg/owner/tools.go).
+var renderMCPToolsWithoutRequest = map[string]struct{}{
+	"get_selected_workspace": {},
 }
 
 // RenderRateLimits holds Render's public API buckets: one keyed limiter per

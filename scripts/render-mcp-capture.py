@@ -266,6 +266,8 @@ RESULT_FORMS = {
     "get_key_value": {"form": "object", "type": "KeyValueDetail"},
     "get_metrics": {"form": "object", "type": "MetricsResponse"},
     "get_postgres": {"form": "object", "type": "PostgresDetail"},
+    # pkg/owner/tools.go getSelectedWorkspace: "The currently selected workspace is: <id>".
+    "get_selected_workspace": {"form": "text"},
     "get_service": {"form": "object", "type": "Service"},
     "list_deploys": {"form": "arrayCursor", "type": "Deploy"},
     "list_events": {"form": "arrayCursor", "type": "ServiceEvent"},
@@ -295,6 +297,8 @@ RESULT_FORMS = {
     # pkg/service/tools.go suspensionHandler (#291), behind service-suspend.
     "resume_service": {"form": "object", "type": "SuspensionResult"},
     "run_cron_job": {"form": "object", "type": "CronJobRunResult"},
+    # pkg/owner/tools.go selectWorkspace: "Workspace <id> selected".
+    "select_workspace": {"form": "text"},
     "suspend_service": {"form": "object", "type": "SuspensionResult"},
     # A 202 Queued trigger has no deploy to marshal: the handler answers a sentence.
     "trigger_deploy": {

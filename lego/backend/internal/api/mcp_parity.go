@@ -111,12 +111,10 @@ var mcpAcceptedDivergences = map[string]string{
 // An upstream tool that is neither implemented nor listed here fails the guard,
 // so a new Render tool cannot land unnoticed.
 var mcpKnownUpstreamOnly = map[string]string{
-	// w1/m55 (2026-07-27) adopted Render's request-scoped workspace contract and
-	// removed the session-selection tools; every bex tool takes an optional
-	// workspaceId instead. Upstream still ships both but treats selection as
-	// transitional.
-	"select_workspace":       "w1/m55 adopted the request-scoped workspaceId contract and removed session selection; upstream calls its own selection tools transitional",
-	"get_selected_workspace": "w1/m55 — see select_workspace",
+	// select_workspace and get_selected_workspace were listed here from w1/m55
+	// (2026-07-27), which removed session selection, until w37/m946 served them
+	// again under ADR008: upstream still ships both, and its own no-workspace
+	// sentence names select_workspace.
 
 	// Render Workflows (render-mcp-server #189, re-pinned by w3/m367): an
 	// orchestration product, not a hosting primitive, and a recorded non-goal.
@@ -171,11 +169,9 @@ var mcpAcceptedEnumDivergences = map[string]string{}
 // to per-hint keys in w5/m602). A hint mismatch not listed here fails
 // TestMCPAnnotationsMatchUpstream, and a stale entry fails too.
 var mcpAcceptedAnnotationDivergences = map[string]string{
-	// Upstream marks list_workspaces readOnlyHint:false (its session-selection
-	// lineage); listing workspaces modifies nothing, and bex has no selection.
-	// Its other three hints (destructiveHint:false, idempotentHint:true,
-	// openWorldHint:false) still match upstream and remain guarded.
-	"list_workspaces.readOnlyHint": "a pure read in bex (no session selection); upstream's readOnlyHint:false is its select_workspace lineage",
+	// list_workspaces read readOnlyHint:true here until w37/m946: it now
+	// selects a sole listed workspace for the session, as upstream's does, so
+	// it takes upstream's readOnlyHint:false.
 }
 
 // mcpAnnotationMismatches lists the MCP behavior hints pinned in up.Annotations

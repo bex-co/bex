@@ -32,6 +32,10 @@ var scopeClassOverrides = map[string]string{
 	"MCP preview_organization_invite": core.OpClassRead,
 	// wait_ blocks on state but writes nothing (ADR094 D6).
 	"MCP wait_agent_sessions": core.OpClassRead,
+	// Selecting a workspace for an MCP session writes only the session's own
+	// state, and needs no more than the read it does of the workspace, as
+	// list_workspaces does (w37/m946).
+	"MCP select_workspace": core.OpClassRead,
 	// Blueprint validation is a read-only dry-run (can_view, KeyBlueprintsView,
 	// readOnlyHint: true); REST uses POST for the manifest body and MCP uses
 	// validate_ rather than get_/list_ (w34/012).
