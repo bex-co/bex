@@ -1670,7 +1670,9 @@ describe("a sync's page (w3/m678)", () => {
     renderDetailPage(PAGE);
 
     expect(
-      await screen.findByText(/A planned sync not approved within 24 hours/),
+      await screen.findByText(
+        /A planned sync is deleted once a newer plan replaces it, or if it isn.t approved within 24 hours/,
+      ),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Go to Syncs" })).toHaveAttribute(
       "href",
