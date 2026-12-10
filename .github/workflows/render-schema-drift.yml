@@ -1,9 +1,15 @@
 name: Render schema drift
 
+# render-schema runs every day, so a Render CLI, SDK or Terraform provider
+# release, or a value or field Render's generated clients add, is on the board
+# within a day (w22/m904): SDK v1.14.0 and v1.15.0, provider v1.9.2 and four
+# audit-log events went a week unnoticed under the Monday-only run. The other
+# jobs still run on Mondays: each is skipped by the second cron.
 on:
   workflow_dispatch:
   schedule:
     - cron: "17 6 * * 1"
+    - cron: "17 6 * * 0,2-6"
 
 permissions:
   contents: read
@@ -22,12 +28,13 @@ jobs:
             /*
             !/.pm/
       - name: Compare Render's published schemas with reviewed pins
-        # The token only lifts the anonymous rate limit on the CLI release read.
+        # The token only lifts the anonymous rate limit on the release reads.
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: scripts/render-schema-drift.sh
 
   render-mcp:
+    if: github.event.schedule != '17 6 * * 0,2-6'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
@@ -52,6 +59,7 @@ jobs:
   # moves none of the contracts above, so every changelog entry needs a row in
   # docs/render-artifacts/render-changelog.md: an owner, a non-goal or n/a.
   render-changelog:
+    if: github.event.schedule != '17 6 * * 0,2-6'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -75,6 +83,7 @@ jobs:
   # docs/render-artifacts/dashboard-routes.md (w3/m704), so a page Render adds
   # is found here within a week instead of by a user's 404.
   render-dashboard-ops:
+    if: github.event.schedule != '17 6 * * 0,2-6'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -101,6 +110,7 @@ jobs:
   # changed since its row was read, and uploads the updated set whenever it is
   # complete.
   render-docs:
+    if: github.event.schedule != '17 6 * * 0,2-6'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
@@ -154,6 +164,7 @@ jobs:
   # it moves. The comparison is the backend's TestRenderPricingDrift, on the
   # backend's own go.mod (the script sets GOWORK=off).
   render-pricing:
+    if: github.event.schedule != '17 6 * * 0,2-6'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
@@ -178,6 +189,7 @@ jobs:
   # behind Render's Blueprint plan-and-approve rewrite of the deploy skill.
   # Fails while upstream has an unreviewed commit to a skill bex ships.
   render-skills:
+    if: github.event.schedule != '17 6 * * 0,2-6'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -197,6 +209,7 @@ jobs:
   # gap; anything else is a new class to triage. Nothing ran this opt-in test
   # before, and it went red unseen.
   render-examples:
+    if: github.event.schedule != '17 6 * * 0,2-6'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:

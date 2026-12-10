@@ -92,6 +92,9 @@ github-repo-security-drift.yml 40
 render-version-drift.yml 40
 # w4/737. Daily; no history yet, so the daily workflows' window.
 cloudflare-ranges-drift.yml 40
+# w22/m904. Daily since 2026-12-10, weekly before; no daily history yet, so
+# the daily workflows' window.
+render-schema-drift.yml 40
 # Weekly. Worst measured 178h30m (build-toolchain-freshness); one skipped week
 # (~336h) must still trip.
 build-toolchain-freshness.yml 216
@@ -99,7 +102,6 @@ cli-release-staleness.yml 216
 deploy-canary.yml 216
 isolation-matrix.yml 216
 render-examples-live.yml 216
-render-schema-drift.yml 216
 # w21/m499. Weekly; no history yet, so the weekly workflows' window.
 s3-contract.yml 216
 # This checker. It cannot observe its own absence, and its first run would see

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Check, but never update, Render's pinned Blueprint schema, webhook-event
-# fixture, REST operations and their schemas, the upstream CLI release, and the
-# operations Render's generated CLI and SDK clients send outside its OpenAPI.
+# fixture, REST operations and their schemas, the upstream CLI, SDK and
+# Terraform provider releases bex pins, and the operations, enum values, fields
+# and parameters Render's generated CLI and SDK clients know outside its OpenAPI.
 # The repository bytes remain the runtime contract; temporary downloads are
 # removed even when Render has changed upstream.
 set -euo pipefail
@@ -16,8 +17,14 @@ pinned_openapi="$repo_root/lego/backend/internal/api/openapi/render-public-api-1
 omissions_file="$repo_root/lego/backend/internal/api/render_operation_coverage_test.go"
 cli_pin_file="$repo_root/lego/cli/UPSTREAM_RENDER_CLI.md"
 cli_latest_url="${RENDER_CLI_LATEST_URL:-https://api.github.com/repos/render-oss/cli/releases/latest}"
-sdk_latest_url="${RENDER_SDK_LATEST_URL:-https://api.github.com/repos/render-oss/sdk/releases/latest}"
+sdk_releases_url="${RENDER_SDK_RELEASES_URL:-https://api.github.com/repos/render-oss/sdk/releases?per_page=100}"
+sdk_pin_file="$repo_root/scripts/render-sdk-compat.sh"
+terraform_pin_file="$repo_root/scripts/terraform-provider-verify.sh"
+terraform_latest_url="${RENDER_TERRAFORM_LATEST_URL:-https://api.github.com/repos/render-oss/terraform-provider-render/releases/latest}"
+terraform_compare_url="${RENDER_TERRAFORM_COMPARE_URL:-https://api.github.com/repos/render-oss/terraform-provider-render/compare}"
 client_ops_file="$repo_root/docs/render-artifacts/render-client-operations.md"
+client_vocabulary_file="$repo_root/docs/render-artifacts/render-client-vocabulary.md"
+vocabulary_reader="$repo_root/scripts/lib/render_client_vocabulary.py"
 render_openapi_go="$repo_root/lego/backend/internal/api/render_openapi.go"
 
 if [[ ! -f "$pinned" ]]; then
@@ -218,25 +225,78 @@ MSG
   fi
 fi
 
-# Render CLI release drift (w3/m303): bex's launcher imports the upstream CLI
-# at a reviewed release, and a newer upstream release went unreported for days.
-pinned_cli="$(sed -nE 's/^- \*\*Render release:\*\* `(v[0-9][0-9.]*)`.*/\1/p' "$cli_pin_file" | head -1)"
-cli_auth=()
+# Render's releases bex pins (w3/m303, w22/m904). bex's launcher imports the
+# CLI at a reviewed release, render-sdk-compat.sh installs one Python and one
+# TypeScript SDK release, and terraform-provider-verify.sh builds the provider
+# at one commit. Each fails here once Render releases past it: a newer CLI went
+# unreported for days before this check, and SDK v1.14.0/v1.15.0 and provider
+# v1.9.2 for a week, because it read only the CLI.
+github_auth=()
 if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-  cli_auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+  github_auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
 fi
-# ${a[@]+...}: an empty array under set -u is an unbound variable on bash 3.2.
-latest_cli="$(curl --fail --location --retry 2 --silent --show-error ${cli_auth[@]+"${cli_auth[@]}"} "$cli_latest_url" | jq -r '.tag_name // empty')" || latest_cli=""
+github_json() { # github_json <url>: the token only lifts the anonymous rate limit
+  # ${a[@]+...}: an empty array under set -u is an unbound variable on bash 3.2.
+  curl --fail --location --retry 2 --silent --show-error ${github_auth[@]+"${github_auth[@]}"} "$1"
+}
+newer() { # newer <a> <b>: version a sorts after version b
+  [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" == "$1" ]]
+}
+
+pinned_cli="$(sed -nE 's/^- \*\*Render release:\*\* `(v[0-9][0-9.]*)`.*/\1/p' "$cli_pin_file" | head -1)"
+latest_cli="$(github_json "$cli_latest_url" | jq -r '.tag_name // empty')" || latest_cli=""
 if [[ -z "$pinned_cli" || -z "$latest_cli" ]]; then
   echo "::error title=Render CLI release unreadable::pinned='$pinned_cli' (from $cli_pin_file) latest='$latest_cli' (from $cli_latest_url)" >&2
   failed=1
-elif [[ "$(printf '%s\n%s\n' "$pinned_cli" "$latest_cli" | sort -V | tail -1)" == "$pinned_cli" ]]; then
-  echo "Render CLI pin $pinned_cli is the latest upstream release"
-else
+elif newer "$latest_cli" "$pinned_cli"; then
   echo "::error title=Render CLI release drift::render-oss/cli $latest_cli is newer than bex's pin $pinned_cli ($cli_pin_file)" >&2
   echo "Action: bump the pin per \"Updating the pin\" in $cli_pin_file and walk docs/cli-compatibility-checklist.md with the new binary." >&2
   failed=1
+else
+  echo "Render CLI pin $pinned_cli is the latest upstream release"
 fi
+
+# render-oss/sdk tags each language's releases on their own (python/v1.14.0
+# and typescript/v1.15.0 came out together), and the harness pins each.
+sdk_releases="$(github_json "$sdk_releases_url" | jq -c '[.[] | select((.draft or .prerelease) | not)]')" || sdk_releases="[]"
+for language in python typescript; do
+  pinned_sdk="$(sed -nE "s/^${language}_sdk_version=([0-9][0-9.]*)\$/\\1/p" "$sdk_pin_file" | head -1)"
+  latest_sdk="$(jq -r --arg prefix "$language/v" '.[].tag_name | select(startswith($prefix)) | ltrimstr($prefix)' <<<"$sdk_releases" | sort -V | tail -1)"
+  if [[ -z "$pinned_sdk" || -z "$latest_sdk" ]]; then
+    echo "::error title=Render SDK release unreadable::pinned $language SDK='$pinned_sdk' (from $sdk_pin_file) latest='$latest_sdk' (from $sdk_releases_url)" >&2
+    failed=1
+  elif newer "$latest_sdk" "$pinned_sdk"; then
+    echo "::error title=Render SDK pin trails::render-oss/sdk $language/v$latest_sdk is newer than bex's pin ${language}_sdk_version=$pinned_sdk ($sdk_pin_file)" >&2
+    echo "Action: move the pin, run $sdk_pin_file against production and grade it in docs/cli-compatibility-checklist.md § Render SDK (sandboxes), re-reading lego/backend/internal/sandbox/testdata/sdk-v*-contract.json when the release changes a sandbox call." >&2
+    failed=1
+  else
+    echo "Render $language SDK pin $pinned_sdk is the latest upstream release"
+  fi
+done
+
+# The provider pin is a commit, not a tag. GitHub's compare of
+# <release>...<pin> answers ahead or identical exactly when the pin contains
+# the release.
+pinned_provider="$(sed -nE 's/^provider_commit=([0-9a-f]{40}).*/\1/p' "$terraform_pin_file" | head -1)"
+latest_provider="$(github_json "$terraform_latest_url" | jq -r '.tag_name // empty')" || latest_provider=""
+provider_status=""
+if [[ -n "$pinned_provider" && -n "$latest_provider" ]]; then
+  provider_status="$(github_json "$terraform_compare_url/$latest_provider...$pinned_provider" | jq -r '.status // empty')" || provider_status=""
+fi
+case "$provider_status" in
+  ahead | identical)
+    echo "Render Terraform provider pin ${pinned_provider:0:12} contains the latest release $latest_provider"
+    ;;
+  behind | diverged)
+    echo "::error title=Render Terraform provider pin trails::render-oss/terraform-provider-render $latest_provider is not in bex's pin provider_commit=$pinned_provider ($terraform_pin_file; compare: $provider_status)" >&2
+    echo "Action: move provider_commit to a commit that contains $latest_provider, run $terraform_pin_file and grade the run in docs/terraform-compatibility-checklist.md." >&2
+    failed=1
+    ;;
+  *)
+    echo "::error title=Render Terraform provider release unreadable::pinned='$pinned_provider' (from $terraform_pin_file) latest='$latest_provider' (from $terraform_latest_url) compare='$provider_status' (from $terraform_compare_url)" >&2
+    failed=1
+    ;;
+esac
 
 # Render's generated clients (w22/027). Render's CLI and SDK are generated from
 # a spec that runs ahead of the public one: SDK v1.10.0 sent Render Hosted Git
@@ -265,13 +325,12 @@ client_operations() { # METHOD path, with Render's parameter names, from an oapi
 by_position() { # an operation's path parameters compared by position, not by name
   sed -E 's/\{[^}]*\}/{}/g'
 }
-ledger_rows() { # by-position key<TAB>METHOD path<TAB>disposition<TAB>pointer, one per table row of the ledger
-  awk -F'|' '/^\| *`(GET|POST|PUT|PATCH|DELETE) [^`]+` *\|/ {
-      op = $2; disposition = $3; pointer = $4
-      gsub(/^[[:space:]]*`|`[[:space:]]*$/, "", op); gsub(/^[[:space:]]+|[[:space:]]+$/, "", disposition); gsub(/^[[:space:]]+|[[:space:]]+$/, "", pointer)
-      key = op; gsub(/\{[^}]*\}/, "{}", key)
-      print key "\t" op "\t" disposition "\t" pointer
-    }' "$client_ops_file"
+ledger_rows() { # ledger_rows <ledger> <first words>: cell<TAB>disposition<TAB>pointer for each table row keyed by a `<first word> ...` code span
+  awk -F'|' -v pattern='^ *`('"$2"') [^`]+` *$' '/^\|/ && $2 ~ pattern {
+      cell = $2; disposition = $3; pointer = $4
+      gsub(/^[[:space:]]*`|`[[:space:]]*$/, "", cell); gsub(/^[[:space:]]+|[[:space:]]+$/, "", disposition); gsub(/^[[:space:]]+|[[:space:]]+$/, "", pointer)
+      print cell "\t" disposition "\t" pointer
+    }' "$1"
 }
 outside_spec_routes() { # renderCLIOperationsOutsideSpec's keys, as Render's paths (no /v1)
   awk '/^var renderCLIOperationsOutsideSpec = map\[string\]bool\{/ { inside = 1; next }
@@ -281,23 +340,30 @@ outside_spec_routes() { # renderCLIOperationsOutsideSpec's keys, as Render's pat
 }
 
 pinned_cli_commit="$(sed -nE 's/^- \*\*Upstream commit:\*\* `([0-9a-f]{40})`.*/\1/p' "$cli_pin_file" | head -1)"
-cli_client_url="${RENDER_CLI_CLIENT_URL:-https://raw.githubusercontent.com/render-oss/cli/$pinned_cli_commit/pkg/client/client_gen.go}"
-sdk_latest="$(curl --fail --location --retry 2 --silent --show-error ${cli_auth[@]+"${cli_auth[@]}"} "$sdk_latest_url" | jq -r '.tag_name // empty')" || sdk_latest=""
-sdk_client_url="${RENDER_SDK_CLIENT_URL:-https://raw.githubusercontent.com/render-oss/sdk/$sdk_latest/go/pkg/render/internal/client/client_gen.go}"
+# The SDK client is read at the release with the newest commit, whichever
+# language it is.
+sdk_latest="$(jq -r 'max_by(.created_at) | .tag_name // empty' <<<"$sdk_releases")"
+cli_source_url="${RENDER_CLI_SOURCE_URL:-https://codeload.github.com/render-oss/cli/tar.gz/$pinned_cli_commit}"
+sdk_source_url="${RENDER_SDK_SOURCE_URL:-https://codeload.github.com/render-oss/sdk/tar.gz/refs/tags/$sdk_latest}"
 temporary_clients="$(mktemp -d -t bex-render-clients.XXXXXX)"
 trap 'rm -f "$temporary_schema" "$temporary_openapi"; rm -rf "$temporary_clients"' EXIT
 
 clients_read=1
 spec_by_position="$(by_position <<<"$pinned_operations" | sort -u)"
 : >"$temporary_clients/operations"
-read_client() { # read_client <label> <url>: appends "METHOD path<TAB>label" for each operation the client sends
-  local label="$1" url="$2" operations shared
-  if ! curl --fail --location --retry 2 --silent --show-error "$url" --output "$temporary_clients/client_gen.go"; then
-    echo "::error title=Render client unreadable::could not download $label's generated client from $url" >&2
+: >"$temporary_clients/vocabulary"
+printf '%s\n' "$omitted" >"$temporary_clients/omitted"
+read_client() { # read_client <cli|sdk> <label> <source tarball URL> <client package directory in it>
+  local name="$1" label="$2" url="$3" client="$temporary_clients/$1/$4" operations shared
+  mkdir -p "$temporary_clients/$name"
+  if ! curl --fail --location --retry 2 --silent --show-error "$url" --output "$temporary_clients/$name.tar.gz" ||
+    ! tar -xzf "$temporary_clients/$name.tar.gz" -C "$temporary_clients/$name" --strip-components=1 ||
+    [[ ! -f "$client/client_gen.go" ]]; then
+    echo "::error title=Render client unreadable::could not read $label's generated client $4/client_gen.go from $url" >&2
     clients_read=0
     return
   fi
-  operations="$(client_operations "$temporary_clients/client_gen.go")"
+  operations="$(client_operations "$client/client_gen.go")"
   # A client generated from Render's spec sends nearly every public operation;
   # one sharing under half of them is a generator change this parser misreads.
   shared="$(comm -12 <(by_position <<<"$operations" | sort -u) <(echo "$spec_by_position") | grep -c . || true)"
@@ -308,16 +374,22 @@ read_client() { # read_client <label> <url>: appends "METHOD path<TAB>label" for
     return
   fi
   awk -v label="$label" '{ print $0 "\t" label }' <<<"$operations" >>"$temporary_clients/operations"
-  if [[ "$label" == render-oss/cli* ]]; then
+  if [[ "$name" == cli ]]; then
     echo "$operations" >"$temporary_clients/cli-operations"
   fi
+  if ! python3 -I "$vocabulary_reader" "$pinned_openapi" "$temporary_clients/omitted" "$client" >"$temporary_clients/$name.vocabulary"; then
+    echo "::error title=Render client unreadable::could not read the enum values, fields and parameters of $label's client from $url" >&2
+    clients_read=0
+    return
+  fi
+  awk -v label="$label" '{ print $0 "\t" label }' "$temporary_clients/$name.vocabulary" >>"$temporary_clients/vocabulary"
 }
 if [[ -z "$pinned_cli_commit" || -z "$sdk_latest" ]]; then
-  echo "::error title=Render client unreadable::pinned CLI commit='$pinned_cli_commit' (from $cli_pin_file) latest SDK release='$sdk_latest' (from $sdk_latest_url)" >&2
+  echo "::error title=Render client unreadable::pinned CLI commit='$pinned_cli_commit' (from $cli_pin_file) latest SDK release='$sdk_latest' (from $sdk_releases_url)" >&2
   clients_read=0
 else
-  read_client "render-oss/cli $pinned_cli" "$cli_client_url"
-  read_client "render-oss/sdk $sdk_latest" "$sdk_client_url"
+  read_client cli "render-oss/cli $pinned_cli" "$cli_source_url" pkg/client
+  read_client sdk "render-oss/sdk $sdk_latest" "$sdk_source_url" go/pkg/render/internal/client
 fi
 
 if ((clients_read == 0)); then
@@ -335,7 +407,7 @@ else
     { clients[key] = clients[key] ", " $2 }
     END { for (key in clients) print operation[key] "\t" key "\t" clients[key] }' \
     <(echo "$spec_by_position") "$temporary_clients/operations" | sort)"
-  rows="$(ledger_rows)"
+  rows="$(ledger_rows "$client_ops_file" 'GET|POST|PUT|PATCH|DELETE' | awk -F'\t' '{ key = $1; gsub(/\{[^}]*\}/, "{}", key); print key "\t" $0 }')"
   served_row_keys="$(awk -F'\t' '$3 == "served" { print $1 }' <<<"$rows")"
   served_routes="$(outside_spec_routes | by_position | sort -u)"
   client_failed=0
@@ -402,6 +474,73 @@ line. An operation Render has not announced is omitted with an ADR018 row of its
 own, and becomes a parity decision when Render publishes it.
 MSG
     failed=1
+  fi
+fi
+
+# The vocabulary inside those operations (w22/m904). The operation check
+# compares operations only, so SDK v1.14.0's `session` execution operation and
+# its four sandbox credential audit events, inside operations bex serves, went
+# unnoticed for a week. render_client_vocabulary.py reads each client's types
+# and lists, for every operation bex serves, each enum value, field and query
+# or header parameter the client knows and whether the pinned OpenAPI has it.
+# Each one the pinned OpenAPI lacks needs a row in $client_vocabulary_file.
+if ((clients_read == 1)); then
+  if [[ ! -f "$client_vocabulary_file" ]]; then
+    echo "::error title=Render client vocabulary ledger missing::$client_vocabulary_file" >&2
+    failed=1
+  else
+    # kind Type value<TAB>new or pinned<TAB>operation<TAB>clients that know it
+    # outside the pinned OpenAPI. A value one client knows outside it is new.
+    vocabulary="$(awk -F'\t' '$1 == "new" && !($2 in clients) { operation[$2] = $3; clients[$2] = $4; next }
+      $1 == "new" { clients[$2] = clients[$2] ", " $4; next }
+      { pinned[$2] = $3 }
+      END {
+        for (value in clients) print value "\tnew\t" operation[value] "\t" clients[value]
+        for (value in pinned) if (!(value in clients)) print value "\tpinned\t" pinned[value] "\t"
+      }' "$temporary_clients/vocabulary" | sort)"
+    vocabulary_rows="$(ledger_rows "$client_vocabulary_file" 'enum|field|parameter')"
+    vocabulary_failed=0
+    vocabulary_listing=""
+    while IFS=$'\t' read -r value state operation clients; do
+      [[ "$state" == new ]] || continue
+      row="$(awk -F'\t' -v value="$value" '$1 == value { print; exit }' <<<"$vocabulary_rows")"
+      if [[ -z "$row" ]]; then
+        echo "::error title=Render client vocabulary::$clients's client knows \`$value\` on $operation, but neither the pinned OpenAPI nor $client_vocabulary_file has it" >&2
+        vocabulary_failed=1
+        continue
+      fi
+      vocabulary_listing+="$(printf '  %-9s %s on %s  (%s)' "$(cut -f2 <<<"$row")" "$value" "$operation" "$clients")"$'\n'
+    done <<<"$vocabulary"
+    while IFS=$'\t' read -r value disposition pointer; do
+      [[ -n "$value" ]] || continue
+      if [[ ! "$disposition" =~ ^(served|omitted|non-goal)$ || -z "$pointer" ]]; then
+        echo "::error title=Render client vocabulary row malformed::\`$value\` in $client_vocabulary_file has disposition '$disposition' and pointer '$pointer'; want served, omitted or non-goal, and a pointer" >&2
+        vocabulary_failed=1
+      fi
+      case "$(awk -F'\t' -v value="$value" '$1 == value { print $2; exit }' <<<"$vocabulary")" in
+        pinned)
+          echo "::error title=Render client vocabulary published::\`$value\` is in the pinned OpenAPI now; remove its row from $client_vocabulary_file" >&2
+          vocabulary_failed=1
+          ;;
+        "")
+          echo "::error title=Render client vocabulary gone::\`$value\` is no longer known to the pinned CLI's client or the latest SDK's on an operation bex serves; remove its row from $client_vocabulary_file" >&2
+          vocabulary_failed=1
+          ;;
+      esac
+    done <<<"$vocabulary_rows"
+    if ((vocabulary_failed == 0)); then
+      echo "Render client vocabulary (what render-oss/cli $pinned_cli's or render-oss/sdk $sdk_latest's client knows on the operations bex serves, outside the pinned OpenAPI) matches $client_vocabulary_file:"
+      printf '%s' "$vocabulary_listing"
+    else
+      cat >&2 <<MSG
+
+Action: give each value above a row in $client_vocabulary_file. Served points at
+the code that answers it; omitted at the board item or ADR018 row that owns it;
+non-goal at the DO_NOT_DO.md line. A row whose value the pinned OpenAPI now has,
+or that no client knows any more, is removed.
+MSG
+      failed=1
+    fi
   fi
 fi
 

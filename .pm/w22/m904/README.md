@@ -1,17 +1,17 @@
 # w22 · m904 — The render-schema drift job notices Render SDK and Terraform releases and the enum values and fields their generated clients add
 
-**Worker:** worker22 **Goal:** a Render SDK or Terraform provider release past bex's pins, or a new enum value or field in Render's generated clients for an operation bex serves, turns the drift job red within a day, naming the source. **Status:** todo
+**Worker:** worker22 **Goal:** a Render SDK or Terraform provider release past bex's pins, or a new enum value or field in Render's generated clients for an operation bex serves, turns the drift job red within a day, naming the source. **Status:** todo (t001, t002, t003, t005, t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Fail when the SDK harness pins or the Terraform provider pin trail Render's latest release, as the CLI check does, with `.test.sh` cases | 1h | — |
-| [t002](t002.md) | For operations bex serves, compare the latest SDK's and the pinned CLI's generated enum values, parameters and fields with the pinned OpenAPI, and list those not yet acknowledged | 2h | t001 |
-| [t003](t003.md) | Acknowledge the 2026-12-09 findings in the client ledger, each pointing at its board item | 30m | t002 |
+| [t001](done/t001.md) | Fail when the SDK harness pins or the Terraform provider pin trail Render's latest release, as the CLI check does, with `.test.sh` cases — **DONE** | 1h | — |
+| [t002](done/t002.md) | For operations bex serves, compare the latest SDK's and the pinned CLI's generated enum values, parameters and fields with the pinned OpenAPI, and list those not yet acknowledged — **DONE** | 2h | t001 |
+| [t003](done/t003.md) | Acknowledge the 2026-12-09 findings in the client ledger, each pointing at its board item — **DONE** | 30m | t002 |
 | [t004](t004.md) | Run the job daily; dispatch it on `main` with injected drift (red) and without (green) | 30m | t003 |
-| [t005](t005.md) | Simplify | 20m | t004 |
-| [t006](t006.md) | Test coverage | 30m | t004 |
+| [t005](done/t005.md) | Simplify — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004 |
 | [t007](t007.md) | Closeout | 10m | t006 |
 
 Total: **7 tasks, ~5h**.

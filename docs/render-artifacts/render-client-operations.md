@@ -2,13 +2,15 @@
 
 Render's CLI and SDK are generated from a spec that runs ahead of its public OpenAPI, so an operation their clients send can reach a bex user's code before Render publishes it, and the REST operation drift check, which reads only the public spec, never sees it (w22/027). SDK v1.10.0 sent Render Hosted Git (`/hosted-repos`) while neither the public OpenAPI nor Render's docs had it.
 
-`scripts/render-schema-drift.sh` reads the operations two generated Go clients send: the pinned CLI's `pkg/client/client_gen.go`, at the commit [`UPSTREAM_RENDER_CLI.md`](../../lego/cli/UPSTREAM_RENDER_CLI.md) names, and the latest Render SDK release's `go/pkg/render/internal/client/client_gen.go`. Each one the pinned OpenAPI ([`render-public-api-1.json`](../../lego/backend/internal/api/openapi/render-public-api-1.json)) lacks needs a row below. The `render-schema` job in [`render-schema-drift.yml`](../../.github/workflows/render-schema-drift.yml) runs it every Monday and lists every such operation with its disposition and the clients that send it. It fails on:
+`scripts/render-schema-drift.sh` reads the operations two generated Go clients send: the pinned CLI's `pkg/client/client_gen.go`, at the commit [`UPSTREAM_RENDER_CLI.md`](../../lego/cli/UPSTREAM_RENDER_CLI.md) names, and the `go/pkg/render/internal/client/client_gen.go` of the Render SDK release with the newest commit. Each one the pinned OpenAPI ([`render-public-api-1.json`](../../lego/backend/internal/api/openapi/render-public-api-1.json)) lacks needs a row below. The `render-schema` job in [`render-schema-drift.yml`](../../.github/workflows/render-schema-drift.yml) runs it every day and lists every such operation with its disposition and the clients that send it. It fails on:
 
 - an operation a client sends that is in neither the pinned OpenAPI nor this table, naming the client and version that sends it;
 - a row that no client sends any more, or that the pinned OpenAPI now has;
 - a `served` row that is not in `renderCLIOperationsOutsideSpec` ([`render_openapi.go`](../../lego/backend/internal/api/render_openapi.go)), an entry of that map whose row is not `served`, and an entry the pinned CLI's client no longer sends.
 
 Path parameters are compared by position, not by name, so bex's `{id}` matches Render's `{postgresId}`.
+
+The enum values, fields and parameters the same clients know inside the operations bex serves have their own ledger, [render-client-vocabulary.md](render-client-vocabulary.md) (w22/m904).
 
 Read 2026-12-04: render-oss/cli v2.40.0 and render-oss/sdk v1.13.0 send 27 operations outside the pinned OpenAPI. Re-read 2026-12-05 at the v2.41.1 pin (w8-routine/m783): the same 27, with `POST /shared-filesystems` now sent by the CLI too (`shared-filesystems create`); its other new operation, `stop-sandbox-execution`, is in the pinned OpenAPI.
 
