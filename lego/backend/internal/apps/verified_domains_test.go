@@ -122,7 +122,7 @@ func TestDeletingServiceHasNoVerifiedDomains(t *testing.T) {
 	a := deletingApp("torn")
 	a.Status.URL = "https://torn.onbex.co"
 	a.Status.URLs = []string{"https://torn.onbex.co"}
-	if got := view(a).VerifiedDomains(); len(got) != 0 {
-		t.Fatalf("VerifiedDomains() of a deleting service = %q, want none", got)
+	if got := view(a).VerifiedDomains; len(got) != 0 {
+		t.Fatalf("VerifiedDomains of a deleting service = %q, want none", got)
 	}
 }

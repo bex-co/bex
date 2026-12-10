@@ -619,6 +619,10 @@ type AppView struct {
 	ServingImage string   `json:"servingImage,omitempty"`
 	URL          string   `json:"url"`
 	URLs         []string `json:"urls"`
+	// VerifiedDomains is Render's GraphQL Server.verifiedDomains, the hosts of
+	// URLs, which Render's Logs page names in the Request host filter's
+	// example (w4/817). None for a deleting or private service.
+	VerifiedDomains []string `json:"-"`
 	// PublicRoutingNotice explains why a service that asked to be publicly
 	// reachable has no public address (bex extra, w7/m79). Empty when the
 	// service is routed, or is not the kind that carries a public URL.
@@ -1423,6 +1427,7 @@ func viewAt(a *appv1alpha1.App, now time.Time) AppView {
 		OpenPorts:            serverPorts(a.OpenPorts()),
 		ImagePorts:           a.Spec.HasImagePorts(),
 		URLs:                 urls,
+		VerifiedDomains:      verifiedDomains(urls),
 		Image:                store.PublicImageRef(a.Status.Image),
 		SourceImage:          store.RenderImagePath(a.Spec.Image),
 		RegistryCredentialID: clonePtr(a.Spec.RegistryCredentialID),
@@ -1556,14 +1561,12 @@ func (v AppView) Suspenders() []string {
 	return core.SuspendersFor(v.Suspended, v.UserSuspended, v.BillingSuspension != "" || v.BillingEnforced, v.CrashLoopSuspended)
 }
 
-// VerifiedDomains is Render's Server.verifiedDomains: the hosts v serves
-// publicly, its platform subdomain and verified custom domains, in the order
-// of its public URLs. Render's Logs page formats them as the Request host
-// filter's example (w4/817). An internal address is no domain, and a deleting
-// or private service has none.
-func (v AppView) VerifiedDomains() []string {
-	domains := make([]string, 0, len(v.URLs))
-	for _, u := range v.URLs {
+// verifiedDomains is Render's Server.verifiedDomains for a service's public
+// URLs: the hosts it serves, its platform subdomain and verified custom
+// domains, in the URLs' order. An internal address is no domain.
+func verifiedDomains(urls []string) []string {
+	domains := make([]string, 0, len(urls))
+	for _, u := range urls {
 		if host, ok := strings.CutPrefix(u, "https://"); ok && host != "" {
 			domains = append(domains, host)
 		}
