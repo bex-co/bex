@@ -6,25 +6,25 @@
 
 | id   | title | est | depends_on |
 | ---- | ----- | --- | ---------- |
-| t001 | Drift round: re-pin Render's OpenAPI and give every added or changed operation an owner | 75m | — |
+| [t001](done/t001.md) | Drift round: re-pin Render's OpenAPI and give every added or changed operation an owner — **DONE** | 75m | — |
 | t002 | Keep database size, transaction ID age and `autovacuum_freeze_max_age` for tenant Postgres pods in Prometheus | 45m | t001 |
-| t003 | Sources: per-database size, transaction ID exhaustion and its limit | 75m | t002 |
-| t004 | REST, GraphQL and MCP serve the three metrics as Render's API does | 60m | t003 |
+| [t003](done/t003.md) | Sources: per-database size, transaction ID exhaustion and its limit — **DONE** | 75m | t002 |
+| [t004](done/t004.md) | REST, GraphQL and MCP serve the three metrics as Render's API does — **DONE** | 60m | t003 |
 | t005 | Live check on dev-7, then on production in `bex-canary` | 45m | t004 |
 | t006 | Render parity | 30m | t005 |
-| t007 | Simplify | 20m | t006 |
-| t008 | Test coverage | 45m | t006 |
+| [t007](done/t007.md) | Simplify — **DONE** | 20m | t006 |
+| [t008](done/t008.md) | Test coverage — **DONE** | 45m | t006 |
 | t009 | Closeout | 15m | t008 |
 
-## Blocked on the landing and live checks
+## Landing and live verification
 
-On 2026-12-10, the candidate re-pinned the 275-operation OpenAPI and served database size and both transaction ID metrics. The CLI, GitOps, pinned REST response schemas, full API, webhooks and metrics packages, mutation spot-checks, and all 16,178 dashboard tests passed. The required backend suite could not start its real dependencies when the Docker socket dropped during a host disk outage. The candidate is preserved locally on `loopx/w7/m905-candidate` at `945127cf6c`, with implementation `06b94d8281` and API inventory checks `86292feb9e`.
+The code and re-pin landed in `6262a8f0c7`. The 275-operation contract and the 69-value webhook vocabulary match Render’s public pin. The new metrics use the same underlying reads on REST, GraphQL, and MCP. The test suite uses real Postgres, OpenFGA, OpenBao, and Loki dependencies.
 
-The disposable dev-7 primary and replica reached Ready before the connection dropped during the scrape. The database was deleted. The disposable workspace and identity cleanup still need dev-7 authentication to recover. The local Kubernetes host endpoint was refreshed after Docker restarted. The dev-7 database pods still time out reaching the in-cluster Kubernetes API, including after one scoped pod recreation. A real series comparison, size growth and the live exhaustion trend remain to be observed.
+An isolated PostgreSQL 17 fixture started with an oldest age of 10 and exhaustion of 0%. After consuming 22,000,000 transaction IDs, the age was 22,000,010 and exhaustion was 1%. After `VACUUM FREEZE` on the connectable databases, both read 0. The default threshold was 200,000,000, or 10%. The Prometheus test exercises the same transition through the production expression. A second isolated fixture grew from 7,689,907 to 14,546,611 bytes after inserting 100,000 rows. Its included databases were app and reporting.
 
-Production baseline at **2026-12-10T06:43:17Z** was 133,394 Prometheus head series and zero series for the three new gauge names in the tenant scrape job. After the implementation lands, verify the new series count after GitOps sync and repeat the canary reads once the image carries the code. Promtool already verifies the integer percentage rising and falling across the threshold. The live integer change still needs a controlled fixture.
+Production had 133,394 head series at **2026-12-10T06:43:17Z** and 147,254 at **2026-12-10T10:29:33Z**, with zero series for all three new gauge names in the tenant scrape job at both checks. After GitOps sync, record the exact per-gauge counts and the total head count here and in w7/m427. Head counts also change with other jobs. After the image pin carries `6262a8f0c7`, run the disposable `bex-canary` API walk.
 
-The next worker needs host disk space for the backend suite and healthy dev-7 authentication and networking for the live checks. The schema and webhook evidence is in the candidate. Recheck any concurrent upstream re-pin before replaying it.
+The dev-7 primary and read replica reached Ready during the first retry. Docker storage interrupted the scrape, and the database was deleted. The disposable workspace and identity cleanup still need dev-7 authentication. The ordered mock-cluster restart corrected the load balancer and control-plane addresses. Worker kubelets still target a stale endpoint. The managed dev-7 series comparison remains open.
 
 ## Definition of done
 

@@ -15,7 +15,7 @@ Develop against `.pm/w7/dev-7/`, this worker's own isolated stack on the shared 
 
 ## Milestones
 
-- [ ] **m905** — [Database size and transaction ID exhaustion metrics, as Render's API serves them](blocked/m905/README.md) **BLOCKED (host disk space for the real backend suite and working dev-7 database networking)**. Candidate `loopx/w7/m905-candidate` at `945127cf6c` is local. Render schema, API, metrics, CLI, GitOps, and dashboard checks passed.
+- [ ] **m905** — [Database size and transaction ID exhaustion metrics, as Render's API serves them](blocked/m905/README.md) **BLOCKED (pin must carry `6262a8f0c7` for the production checks and dev-7 networking must recover for the local check)**. t001, t003, t004, t007 and t008 are done.
 - [ ] **m906** — [Logical replication slot metrics: active, lag and retained WAL, as on Render](m906/README.md) (8 tasks). Next: t001 once `w7/m905` t001 lands; slot lag needs bex's first custom exporter query.
 - [ ] **m907** — [Postgres load by wait event, as Render's `/metrics/postgres-load` serves it](m907/README.md) (8 tasks). Next: t001 once `w7/m906` t002 lands.
 - [ ] **m908** — [The Postgres Metrics page draws Database Size, Transaction Exhaustion and the Replication Slot charts, as Render's does](m908/README.md) (8 tasks). Next: t001 once `w7/m905` t004 and `w7/m906` t003 land. Shows the charts to every workspace though Render still flags them (`more_postgres_metrics`): the proposal's recommendation under ADR008, sign-off still open.
@@ -179,7 +179,7 @@ Approved by `$pm all for w7 and $land` after the four-item additional brainstorm
 
 ## Inbox
 
-- [ ] **099** — [`replication-lag` labels each series `host` with the read replica's ID, as Render now documents](blocked/099.md) (~45m). **BLOCKED (the OpenAPI re-pin in w7/m905 t001 must land)**.
+- [ ] **099** — [`replication-lag` labels each series `host` with the read replica's ID, as Render now documents](099.md) (~45m).
 - [x] **098** — [Link the service that already holds a custom domain](done/098.md) — **DONE 2026-12-09**. Already shipped in `446d5bd75b` via [w2/099](../w2/done/099.md) and verified on dev-2.
 - [ ] **097** — **BLOCKED (date gate: 2026-12-16T15:14Z; run the full 30-day metrics and Prometheus replay check)** — [Verify 30 days of production metrics and Prometheus replay](blocked/097.md) (~45m) ← w7/m427 production acceptance, 2026-12-08.
 - [x] **096** — **DONE 2026-12-08** — [Fix `SliderInput` and `RangeSliderInput` mid-keystroke clamping so numeric scaling fields can be cleared and typed naturally](done/096.md) (~40m) ← `/pm-brainstorm one aspect of render parity for w7` (2026-12-07, item 5; verified against `origin/main@2133f907b6`)
