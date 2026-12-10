@@ -1,6 +1,6 @@
 # w8-routine · m818 — An image web service that starts listening on `$PORT` after 90 seconds is served on that port, as on Render, and a redeploy looks for its port again
 
-**Worker:** worker8 **Goal:** a web service on a prebuilt image or a Docker build, with no port and no `PORT` of its own, is routed and health-checked on the port its process actually listens on, even when it starts listening after bex's 90-second HTTP discovery window, for as long as Render's port scan would still find it. A redeploy of the same image looks for the port again instead of keeping a fallback nothing listens on, and no release reads `live` while its routed port has no listener. **Status:** blocked (t001–t007 done in `3011ffd54d`; pin must carry `3011ffd54d`, then t008 replays the three fixtures on production)
+**Worker:** worker8 **Goal:** a web service on a prebuilt image or a Docker build, with no port and no `PORT` of its own, is routed and health-checked on the port its process actually listens on, even when it starts listening after bex's 90-second HTTP discovery window, for as long as Render's port scan would still find it. A redeploy of the same image looks for the port again instead of keeping a fallback nothing listens on, and no release reads `live` while its routed port has no listener. **Status:** done (t001–t007 shipped in `3011ffd54d`; t008 replayed on production pin `9ef8575b234c` on 2026-12-10)
 
 ## Tasks (in order)
 
@@ -13,7 +13,7 @@
 | [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
 | [t006](done/t006.md) | Simplify — **DONE** | 15m | t005 |
 | [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005, t006 |
-| [t008](t008.md) | Closeout: production replay of the three fixtures | 30m | t007 |
+| [t008](done/t008.md) | Closeout: production replay of the three fixtures — **DONE** | 30m | t007 |
 
 Total: **8 tasks, about 4h15m**.
 
@@ -28,6 +28,37 @@ Total: **8 tasks, about 4h15m**.
 ## Production count (t004, 2026-12-06)
 
 A read-only count on production, before the fix: 36 Apps, 12 of them `web-image-v1`, and 1 with `httpSelection: fallback`, in a customer workspace (not first-party). It is Running with a Health Check Path that passes, on primary 3000 with no recorded `processPort`: it was resolved before w4/615, so its process was given `PORT=3000` and listens there. It serves, and its next deploy discovers its port again under `PORT=10000`. None is on 10000 and none serves nothing, so there is no follow-up.
+
+## Unblocked (2026-12-10)
+
+- **Affected:** t008. **Source:** verified evidence. The gate `pin must carry 3011ffd54d` cleared by itself: production pin `9ef8575b234c` carries it (`git merge-base --is-ancestor 3011ffd54d 9ef8575b234c` succeeds). No decision was needed and none was made. Next step: t008's production replay, recorded below.
+
+## Production replay (t008, 2026-12-10)
+
+Pin `9ef8575b234c`. The QA user by device login, bex v0.9.0 with an isolated config, workspace `bex-canary`, Free plans in `oregon`, 06:45–07:01 UTC. Every fixture is named `qa-20261210-m818-*` (disposable). Image `ghcr.io/umami-software/umami:3` throughout (`EXPOSE 3000`); bex started each process with `PORT=10000`. The `dockerCommand` services were created with `POST /v1/services`, and the HTTP server is `node -e` on `process.env.PORT`, as in the sweep.
+
+| fixture | what it did | what bex did |
+| --- | --- | --- |
+| `umami` (`srv-dcd4lum58ujs73c7ulg0`) | `bex services create --type web_service --image ghcr.io/umami-software/umami:3 --plan free --region oregon --health-check-path /api/heartbeat` at 06:47:21, with `DATABASE_URL` and `REDIS_URL` set to the internal URLs of `qa-20261210-m818-pg` (`dpg-dcd4kr9ivvnc73bhguag`, Free, Postgres 17) and `qa-20261210-m818-kv` (`red-dcd4krm58ujs73c7ul8g`, Free), and `APP_SECRET`. First line 06:47:47, 27 migrations applied by 06:48:34, `- Network: http://0.0.0.0:10000` and `✓ Ready` at 06:48:42 | deploy `dep-dcd4lum58ujs73c7ulgg`: port chosen 10000 (REST `port` 10000 by 06:49:36); the release rolled once onto it (second start 06:49:30, `Ready` on 10000 at 06:50:21); `==> Detected service running on port 10000` and `live` at 06:50:54. `GET /api/heartbeat` `200 {"ok":true}`; REST `port` 10000, `openPorts [10000]`; GraphQL `port` 10000, `openPorts [10000]` |
+| same, redeployed | `bex deploys create … --confirm -o json` at 06:52:18 | `dep-dcd4o8m58ujs73c7ulmg`: `Ready` on 10000 at 06:53:13, `live` at 06:53:44; `/api/heartbeat` answered 200 on every read through the roll |
+| `late30` (`srv-dcd4l5e58ujs73c7ula0`), control | `sleep 30`, then HTTP on `$PORT`; started 06:46:01, `binding 10000` at 06:46:31 | `dep-dcd4l5e58ujs73c7ulag`: `==> Detected service running on port 10000` and `live` at 06:46:42; URL 200; REST `port` 10000, `openPorts [10000]`; GraphQL `port` 10000, `portDetected` false, `openPorts [10000]` |
+| `late150` (`srv-dcd4l5hivvnc73bhgucg`) | `sleep 150`, no Health Check Path; started 06:46:52, `binding 10000` at 06:49:22 | `dep-dcd4l5hivvnc73bhgud0`: `==> No open ports detected, continuing to scan...` at 06:47:15, 06:48:15 and 06:49:15, then `==> Detected service running on port 10000` and `live` at 06:49:33, `deploy_ended` `succeeded`; URL 200 from then on; REST and GraphQL read as the control |
+| `late150hc` (`srv-dcd4o5e58ujs73c7ulig`) | the same with `healthCheckPath: /`, created 06:52:04; started 06:52:09, `binding 10000` at 06:54:39 | `dep-dcd4o5e58ujs73c7ulj0`: port chosen 10000, the release rolled once onto it (second start 06:54:49, `binding 10000` at 06:57:19); `Detected … 10000` and `live` at 06:57:31; URL 200; REST and GraphQL 10000 |
+| `fallback` (`srv-dcd4l5m58ujs73c7ulcg`) | a Node TCP server on `0.0.0.0:3000` that accepts and never answers, nothing on `$PORT`; `listening tcp 3000` at 06:46:01 | `dep-dcd4l5m58ujs73c7uld0`: `==> No open HTTP ports detected on 0.0.0.0, continuing to scan...` at 06:46:46, then `live` on the fallback 3000 at 06:47:33, 92 s after the listener started, with no `Detected` line; REST and GraphQL `port` 3000, `openPorts [3000]`; URL requests hung on the silent listener |
+| same, redeployed | `PATCH /v1/services/<id>` to an HTTP server on `$PORT` at 06:52:10 (no deploy started), then `bex deploys create … --confirm -o json` at 06:52:13; `quick-http port=10000` at 06:52:18 | `dep-dcd4o7m58ujs73c7ullg`: `==> Detected service running on port 10000` and `live` at 06:52:39; URL 200; REST and GraphQL `port` 10000, `openPorts [10000]` |
+| `never` (`srv-dcd4l5pivvnc73bhgueg`) | `sleep`, never listens, no Health Check Path; started 06:46:02 | `dep-dcd4l5pivvnc73bhguf0`: five `No open ports detected` lines, `==> Port scan timeout reached, no open ports detected. …` at 06:51:38, `==> Timed Out` and `update_failed` at 07:00:51, `deploy_ended` `failed`; never `live`, no `Your service is live` line; URL 502 throughout |
+
+**Against the definition of done:**
+
+1. Met. Umami on Free went `live` on its first deploy with `GET /api/heartbeat` 200, after running its migrations and listening on `0.0.0.0:10000`. This time its first start listened about 55 s in (81 s after the deploy began, against about 150 s in the sweep), inside the 90-second window; a listener past the window with a Health Check Path is `late150hc`, which went `live` on 10000.
+2. Met. `late150` and the control both logged `==> Detected service running on port 10000`, went `live` and answered 200, with REST `port`/`openPorts` and GraphQL `port`/`openPorts` at 10000. GraphQL `portDetected` reads `false` on both, the control included: the field marks a Settings port detected for a native-runtime service (w8-routine/338, `AppView.PortDetected`), not an image's HTTP port, so it has no 10000 to read.
+3. Met. After `fallback`'s first release ended on the fallback port 3000, `bex deploys create` of a process listening on `$PORT` at once went `live` on 10000 in 26 s. Since t001, a service that never listened cannot end on the fallback (it keeps looking, as `never` did), so the fixture that falls back listened on its `EXPOSE` port without answering HTTP.
+4. Met. No fixture read `live` or logged `Your service is live 🎉` before a listener was on its routed port. `late150` stayed `update_in_progress` until its listener was detected, and `never` failed at its budget with `deploy_ended` `failed`.
+5. Met in the operator suite at `e4f90afd1d` (`go test ./internal/controller/ -run 'TestWebHTTP|TestWebImage|Localhost|TestStallWithoutALocalhostFindingKeepsTheImageHint|PortDetect|Recreate|RabbitMQ|Explicit'`, all passing): RabbitMQ's slower lower port, nginx on 80 (sticky), whoami's partial scan, no `EXPOSE`, localhost-only listeners, a disk's `Recreate` candidate, and an explicit port or `PORT` clearing detection. The one later commit to the discovery files, `25566eab8f` (w34-routine/074), is in the pin.
+
+**Follow-up:** `never`'s `failureReason` tells the user to "Bind the server to 0.0.0.0 on one of those ports" (3000) and never names the `PORT` (10000) bex gave the process. Filed as [w8-routine/431](../../431.md).
+
+**Cleanup:** the six services, the Postgres and the Key Value were deleted by id at 07:01:50–07:01:53 and each read 404. `bex-canary` is back to its four earlier resources. The CLI session was logged out, and the Kratos session was revoked and its jar removed.
 
 ## Source + Goal linkage
 
@@ -70,7 +101,7 @@ The late150 stall walked `No port answers HTTP yet; continuing to scan while the
 
 - "The default value of `PORT` is `10000` for all Render web services", and "If you bind your HTTP server to a different port, Render is _usually_ able to detect and use it. If Render fails to detect a bound port, your web service's deploy fails" ([web-services § Port binding](https://render.com/docs/web-services#port-binding), read 2026-12-07). Render's docs never mention `EXPOSE`.
 - Render's troubleshooting page names the failure "`Port scan timeout reached`: … Render's port scan timed out before your service started listening on a port" ([troubleshooting-deploys](https://render.com/docs/troubleshooting-deploys), read 2026-12-07). So a service that starts listening while the scan runs is served.
-- Render's scan runs about five minutes: deploy logs users posted show `==> No open ports detected, continuing to scan...` once a minute, five times, then `==> Port scan timeout reached …` about five minutes after the first ([w8-routine/385](../../done/385.md), [ADR018 § Logs](../../../../docs/ADR018/logs.md)); bex's own deploy log narrates that cadence (w8-routine/389). That it would detect a port bound at 100 s or 150 s is inferred from that cadence, not observed on Render.
+- Render's scan runs about five minutes: deploy logs users posted show `==> No open ports detected, continuing to scan...` once a minute, five times, then `==> Port scan timeout reached …` about five minutes after the first ([w8-routine/385](../385.md), [ADR018 § Logs](../../../../docs/ADR018/logs.md)); bex's own deploy log narrates that cadence (w8-routine/389). That it would detect a port bound at 100 s or 150 s is inferred from that cadence, not observed on Render.
 - Render's `render-examples/umami` template runs this image as a web service with `healthCheckPath: /api/heartbeat` and no `PORT`, and its README says to log in "when the deploy is live". So on Render the health check follows the port the process listens on, not the image's `EXPOSE 3000`.
 
 **Dedupe:** w9/072 (done) fixed the port scan itself; w8-routine/m141 (done) designed the window and the fallback; w4/m350 (done) the single roll; w6/184 (done) walked this template on Starter, where Umami listens well inside 90 s; w8-routine/394 (blocked) is a localhost-only listener read `live` once, a different path; w34-routine/373 (open) is `PortMode` not updated on source changes. None covers a listener that appears after the window or the kept fallback. Searched `.pm` and `docs` for `fallback port`, `HTTPSelectionFallback`, `webHTTPDiscoveryWindow`, `discovery window`, `EXPOSE`, `umami`.
