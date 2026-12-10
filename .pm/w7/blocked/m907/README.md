@@ -29,7 +29,7 @@ Pin `f1bb378f3af3` served the load read for disposable `bex-canary` fixture `dpg
 
 In the tenant load job, production went from 0 load series before the pin to 8 series across 7 healthy targets at 2026-12-10T18:58:35+00:00. Scrapes averaged 1.61 seconds and fetched 507.9 samples, retaining 1.14 after relabeling. Prometheus's total head count across all jobs went from 135,942 to 158,303. The fixture's exporter had a `25s` query cache. Six idle reads spanned 34 seconds, with hits rising from 2 to 5 before the counter reset on a refresh. The last-update timestamp advanced by 29 seconds. Raw responses were 47,008–47,011 bytes.
 
-An `ACCESS EXCLUSIVE` table lock on the disposable fixture exposed a separate issue. `pg_indexes_size` waited on that lock inside the CloudNativePG exporter, and Prometheus briefly marked the whole scrape down. [w7/100](../../100.md) owns bounding the index query so other metrics stay available. The managed dev-7 walk remains open while both workers report `Unknown`.
+An `ACCESS EXCLUSIVE` table lock on the disposable fixture exposed a separate issue. `pg_indexes_size` waited on that lock inside the CloudNativePG exporter, and Prometheus briefly marked the whole scrape down. [w7/100](../100.md) owns bounding the index query so other metrics stay available. The managed dev-7 walk remains open while both workers report `Unknown`.
 
 ## Definition of done
 
