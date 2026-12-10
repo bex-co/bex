@@ -41,6 +41,34 @@ spec:
           operator: Equal
           value: "true"
           effect: NoSchedule
+      initContainers:
+        # The kernel's inotify instances are counted per user, and every
+        # root process on the node (containerd, the kubelet, root containers)
+        # shares one budget. The platform nodes keep the default of 128, and
+        # on the store's first production start (2026-12-10) it was used up:
+        # nfsdcld and rpc.mountd each need one, failed with "Too many open
+        # files", and the nfs container crash-looped. This raises the node's
+        # limit to 8192, as the EKS node AMI sets it, and never lowers a
+        # higher one. fs.inotify.* is not a sysctl a pod may set through its
+        # securityContext, so it takes a privileged container, as nfs is.
+        - name: inotify-limit
+          image: ghcr.io/bex-co/bex-sfs-store@sha256:2eb80ca724fa7ee1de56b94f02dc139e018c5a896d1827a186f5cb7a1f975f22 # the nfs container's image, for its shell
+          command:
+            - /bin/sh
+            - -c
+            - |
+              f=/proc/sys/fs/inotify/max_user_instances
+              was=$(cat "$f")
+              [ "$was" -ge 8192 ] || echo 8192 >"$f"
+              echo "fs.inotify.max_user_instances: $was -> $(cat "$f")"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              memory: 32Mi
+          securityContext:
+            privileged: true
       containers:
         # The kernel's NFS server exports /srv/sfs/data as the NFSv4 root
         # (fsid=0), NFSv4.2 over TCP only, grace and lease 10 s
