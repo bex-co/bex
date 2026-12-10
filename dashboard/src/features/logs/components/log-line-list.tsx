@@ -41,7 +41,9 @@ import { lineLevel, lineLevelText, type LineLevel } from "../lib/log-levels";
 import {
   logLineText,
   logListRows,
+  LOG_SCROLL_STEPS,
   logRowsText,
+  sameSecond,
   type LogOrder,
 } from "../lib/log-rows";
 import { type LogResourceLabel } from "../lib/resource-labels";
@@ -100,7 +102,7 @@ const LEVEL_ROW_CLASS: Partial<Record<LineLevel, string>> = {
 
 // The level gutter's mark (w3/m509): Render's icon per level. As on Render's
 // log (its LogLevel marks, w3/086), the debug, info and notice marks show only
-// while the row is hovered or under the keyboard's cursor, and `notice` is the
+// while the row is hovered or the keyboard's focus is on it, and `notice` is the
 // info mark in debug's grey.
 const LEVEL_ICONS: Record<LineLevel, LucideIcon> = {
   debug: Bug,
@@ -138,6 +140,8 @@ const fromBottom = (el: HTMLElement) =>
 export interface LogLineListHandle {
   /** Home and End: the list's first or last row. */
   jump: (edge: "top" | "bottom") => void;
+  /** The arrow and Page keys from the page: scroll by `top` pixels. */
+  scrollBy: (top: number) => void;
   /** The records shown, in Render's copied format (`logRowsText`): what
    *  Options ▸ Copy logs writes. */
   text: () => string;
@@ -231,6 +235,11 @@ interface LogLineListProps {
    *  page passes it): each line's time card then says how long after it the
    *  line came, Render's From start (w4/716). Absent on every other log. */
   startedAt?: string;
+  /** A build log: a line in the same whole second as the line before it
+   *  leaves its time blank, as Render's build explorer does (`Logs-*.js`:
+   *  the build type, or a view whose one type is build). The time stays in
+   *  the row's text and in what Copy logs writes. */
+  omitRepeatedTimes?: boolean;
 }
 
 /**
@@ -278,13 +287,13 @@ function shownWhileHeld(lines: LogLine[], view: HeldView): LogLine[] {
  * today's behavior.
  *
  * Render's explorer pieces (w3/m528): a row menu (…) on the hovered row or
- * the keyboard's (Shift+F10), a live tail that holds new lines behind a "New
+ * the keyboard's focused line (Shift+F10), a live tail that holds new lines behind a "New
  * logs" button while the reader is away, a paused explorer's "New logs in
  * Live Tail", and View in context's marked line.
  *
  * Each row leads with its level's mark (Render's gutter: warning and error
  * rows tinted, the info mark shown on hover), its time opens Render's time
- * card on hover (or under the keyboard's row cursor; w4/716), and a list
+ * card on hover (or on the keyboard's focused line; w4/716), and a list
  * spanning several days marks each with a date row (w3/m509).
  *
  * The rows are **virtualized** (`@tanstack/react-virtual`, w9/m83): only the
@@ -320,6 +329,7 @@ export function LogLineList({
   markedKey,
   newLogsInLiveTail,
   startedAt,
+  omitRepeatedTimes = false,
 }: LogLineListProps) {
   const { t, i18n } = useTranslations();
   const language = i18n.language;
@@ -360,19 +370,26 @@ export function LogLineList({
     () => logListRows(shownLines, order),
     [shownLines, order],
   );
-  // The keyboard's row cursor in the focused list, by row key so it stays on
-  // its line as lines arrive or the order flips: ↑/↓ move it, Enter shows
-  // only its line's instance (the tags themselves are out of the Tab order),
-  // Escape lets it go.
+  // The row the keyboard's focus is in, by row key. The arrow and Page keys
+  // scroll the list, as Render's do, so the keyboard moves between the lines
+  // in view with Tab instead: the focused line shows its time card and row
+  // menu, Enter shows only its instance (the tags themselves are out of the
+  // Tab order), Shift+F10 opens its menu and Escape returns to the list.
   const [cursor, setCursor] = useState<string | null>(null);
+  // A click focuses the line under it too; that line is the pointer's, and
+  // the hover already shows its card and menu.
+  const pointerFocus = useRef(false);
+  const focusRow = useCallback((key: string) => {
+    if (!pointerFocus.current) setCursor(key);
+  }, []);
   // The row under the pointer and the row whose menu is open (w3/m528): the
-  // row menu mounts on those and the cursor's row only, so an appended or
+  // row menu mounts on those and the focused row only, so an appended or
   // scrolled-in row never pays for one. One hovered row at a time, so a tap
   // on a phone (whose pointer never leaves) shows one row's button.
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [menuKey, setMenuKey] = useState<string | null>(null);
-  // The menu opened from the keyboard returns focus to the list, not to its
-  // button, so ↑/↓ keep moving the cursor.
+  // The menu opened from the keyboard returns focus to its line, not to its
+  // button, so Tab goes on to the next line.
   const keyboardMenu = useRef(false);
   const onMenuOpenChange = useCallback(
     (key: string, open: boolean) =>
@@ -383,7 +400,9 @@ export function LogLineList({
     if (!keyboardMenu.current) return;
     keyboardMenu.current = false;
     event.preventDefault();
-    viewportRef.current?.focus();
+    const viewport = viewportRef.current;
+    const row = viewport?.querySelector<HTMLElement>("[data-active]");
+    (row ?? viewport)?.focus({ preventScroll: true });
   }, []);
   const { copy: copyText } = useCopyToClipboard({
     successText: t("logs.lineCopied"),
@@ -686,6 +705,10 @@ export function LogLineList({
         // causes (a log that fits its panel never scrolls, and stays pinned).
         if ((edge === "top") === descending) setPinned(true);
       },
+      scrollBy: (top) => {
+        endSettling();
+        if (viewportRef.current) viewportRef.current.scrollTop += top;
+      },
       text: () =>
         logRowsText(
           rows,
@@ -720,14 +743,11 @@ export function LogLineList({
       ? totalSize - virtualRows[virtualRows.length - 1].end
       : 0;
 
-  // The keyboard cursor's next line row from `from` in `step`'s direction,
-  // passing over date rows; `from` itself when there is none.
-  const nextLine = (from: number, step: 1 | -1) => {
-    for (let i = from + step; i >= 0 && i < rows.length; i += step) {
-      if (rows[i].kind === "line") return i;
-    }
-    return from;
-  };
+  // The lines in view are the keyboard's Tab stops: one further off would
+  // scroll the list to itself as it took focus. Every line is one until the
+  // panel has been measured.
+  const viewTop = virtualizer.scrollOffset ?? 0;
+  const viewHeight = virtualizer.scrollRect?.height ?? 0;
   // Return to Bottom/Top and the held-lines button: back to the newest line,
   // which releases any held lines. Outside the viewport, so their pointer
   // does not end a reflow's settling; returning must (w4/m228).
@@ -759,35 +779,29 @@ export function LogLineList({
         // Any reader input ends a display reflow's settling at once.
         onWheel={endSettling}
         onTouchStart={endSettling}
-        onPointerDown={endSettling}
+        onPointerDown={() => {
+          endSettling();
+          pointerFocus.current = true;
+        }}
         onKeyDown={(event) => {
           // A row menu's keys reach here through its portal; they are the
           // menu's own (w3/m528).
           if (!event.currentTarget.contains(event.target as Node)) return;
+          pointerFocus.current = false;
           endSettling();
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            const step = event.key === "ArrowDown" ? 1 : -1;
-            const current =
-              cursor === null
-                ? -1
-                : rows.findIndex((row) => row.key === cursor);
-            let next: number;
-            if (current < 0) {
-              // The first move lands on the first or last line in view.
-              const visible = virtualizer.getVirtualItems();
-              const edge =
-                step === 1
-                  ? (visible[0]?.index ?? 0)
-                  : (visible.at(-1)?.index ?? rows.length - 1);
-              next = rows[edge]?.kind === "line" ? edge : nextLine(edge, step);
-            } else {
-              next = nextLine(current, step);
+          const step = LOG_SCROLL_STEPS.get(event.key);
+          if (step !== undefined) {
+            // Shift and the modifiers keep the browser's own meanings.
+            if (
+              event.shiftKey ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey
+            ) {
+              return;
             }
-            const row = rows[next];
-            if (row?.kind !== "line") return;
-            setCursor(row.key);
-            virtualizer.scrollToIndex(next, { align: "auto" });
+            event.preventDefault();
+            event.currentTarget.scrollTop += step;
           } else if (event.key === "Enter" && cursor !== null) {
             if (event.target instanceof Element && event.target.closest("a")) {
               return;
@@ -802,25 +816,32 @@ export function LogLineList({
             (event.key === "F10" && event.shiftKey) ||
             event.key === "ContextMenu"
           ) {
-            // The row menu of the line under the cursor (w3/m528).
+            // The focused line's row menu (w3/m528).
             if (cursor === null) return;
             event.preventDefault();
             keyboardMenu.current = true;
             setMenuKey(cursor);
-          } else if (event.key === "Escape") {
-            setCursor(null);
+          } else if (
+            event.key === "Escape" &&
+            event.target !== event.currentTarget
+          ) {
+            event.currentTarget.focus({ preventScroll: true });
           }
         }}
         onBlur={(event) => {
-          // Focus going into the cursor row's menu keeps the cursor.
           const next = event.relatedTarget;
+          // Focus going to another line moves the cursor there, and focus
+          // going into the focused line's menu keeps it.
           if (
             next instanceof Element &&
-            next.closest(`[${LOG_ROW_MENU_ATTRIBUTE}]`)
+            next !== event.currentTarget &&
+            (event.currentTarget.contains(next) ||
+              next.closest(`[${LOG_ROW_MENU_ATTRIBUTE}]`))
           ) {
             return;
           }
           setCursor(null);
+          pointerFocus.current = false;
         }}
         onPointerLeave={(event) => {
           // A touch's pointer leaves when the finger lifts: the tapped row
@@ -866,6 +887,12 @@ export function LogLineList({
               <LogRow
                 key={virtualRow.key}
                 index={virtualRow.index}
+                tabbable={
+                  viewHeight === 0 ||
+                  (virtualRow.end > viewTop &&
+                    virtualRow.start < viewTop + viewHeight)
+                }
+                onFocusRow={focusRow}
                 active={cursor === row.key}
                 hovered={hoveredKey === row.key}
                 menuOpen={menuKey === row.key}
@@ -878,6 +905,10 @@ export function LogLineList({
                 measureRef={virtualizer.measureElement}
                 line={row.line}
                 previousTimestamp={row.previous}
+                omitTime={
+                  omitRepeatedTimes &&
+                  sameSecond(row.line.timestamp, row.previous)
+                }
                 startedAt={startedAt}
                 wrap={wrap}
                 showTimestamps={showTimestamps}
@@ -977,6 +1008,8 @@ function DayRow({
 // measurement (w9/m83) — `data-index` is how it identifies the measured row.
 const LogRow = memo(function LogRow({
   index,
+  tabbable,
+  onFocusRow,
   active,
   hovered,
   menuOpen,
@@ -989,6 +1022,7 @@ const LogRow = memo(function LogRow({
   measureRef,
   line,
   previousTimestamp,
+  omitTime,
   startedAt,
   wrap,
   showTimestamps,
@@ -999,7 +1033,10 @@ const LogRow = memo(function LogRow({
   language,
 }: {
   index: number;
-  /** The keyboard's row cursor is on this row. */
+  /** In view: one of the keyboard's Tab stops. */
+  tabbable: boolean;
+  onFocusRow: (key: string) => void;
+  /** The keyboard's focus is in this row. */
   active: boolean;
   /** The pointer is on this row (the list's one hovered row). */
   hovered: boolean;
@@ -1017,6 +1054,8 @@ const LogRow = memo(function LogRow({
   /** The time of the line before this one (empty for the first): the time
    *  card's From previous. */
   previousTimestamp: string;
+  /** A build line in the same second as the line before: its time blank. */
+  omitTime: boolean;
   /** A deploy log's start: the time card's From start. */
   startedAt: string | undefined;
   wrap: boolean;
@@ -1041,13 +1080,19 @@ const LogRow = memo(function LogRow({
       data-active={active ? "" : undefined}
       data-marked={marked ? "" : undefined}
       ref={measureRef}
+      // A Tab stop while in view, so the keyboard reaches each line's time
+      // card, instance filter and row menu (the list's own keys), now that
+      // the arrow keys scroll as Render's do.
+      // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- see above
+      tabIndex={tabbable ? 0 : -1}
+      onFocus={() => onFocusRow(line.key)}
       onPointerEnter={() => onHover(line.key)}
       className={cn(
         // Every cell reads from the first line: a tag centred against a
         // wrapped message sat a line below its time.
         "group/row relative flex items-baseline gap-3 px-4 py-0.5 hover:bg-muted/60",
-        // The keyboard's row cursor (↑/↓ in the focused list).
-        active && "outline-2 -outline-offset-2 outline-ring",
+        // The keyboard's line.
+        "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
         // Errors and warnings stand out as Render's log does: a tinted row
         // with a rule at its edge; the text keeps its colour.
         level ? LEVEL_ROW_CLASS[level] : undefined,
@@ -1076,6 +1121,7 @@ const LogRow = memo(function LogRow({
       {showTimestamps ? (
         <LineTime
           timestamp={line.timestamp}
+          omit={omitTime}
           previous={previousTimestamp}
           startedAt={startedAt}
           active={active}
@@ -1091,10 +1137,9 @@ const LogRow = memo(function LogRow({
             type="button"
             // Part of the line's text, not a control row: exempt from the
             // touch region's 44px control height, with its own 44px-tall
-            // hit area on touch widths instead. Out of the Tab order: one
-            // stop per line made the log hundreds of stops long; the focused
-            // list's Enter (and Filters ▸ Instance) is the keyboard's way to
-            // the same filter.
+            // hit area on touch widths instead. Out of the Tab order: the
+            // line is the stop, and Enter on it (or Filters ▸ Instance) is
+            // the keyboard's way to the same filter.
             data-touch-exempt=""
             tabIndex={-1}
             className="relative shrink-0 cursor-pointer rounded-sm px-0.5 text-muted-foreground underline decoration-muted-foreground/50 decoration-dotted underline-offset-2 hover:bg-muted hover:text-foreground max-lg:after:absolute max-lg:after:-inset-y-3.5 max-lg:after:-inset-x-0 max-lg:after:content-['']"
@@ -1223,17 +1268,21 @@ function LevelMark({
 
 // A row's time. Render's time card (the full timestamp, From previous and,
 // on a deploy's log, From start, each with a copy button; w4/716) opens on
-// hover, or under the keyboard's row cursor (the time is out of the Tab
-// order, like the instance tag). The tooltip mounts only then: a Radix
+// hover, or while the keyboard's focus is on its line (the time is out of
+// the Tab order, like the instance tag). The tooltip mounts only then: a Radix
 // tooltip in every row cost each appended or scrolled-in row its mount.
 function LineTime({
   timestamp,
+  omit,
   previous,
   startedAt,
   active,
   language,
 }: {
   timestamp: string;
+  /** Render's blank time on a build line in the second before's: the cell
+   *  keeps its width and its words for a screen reader, and opens no card. */
+  omit: boolean;
   previous: string;
   startedAt: string | undefined;
   active: boolean;
@@ -1244,6 +1293,17 @@ function LineTime({
   // An empty cell for a line without a time keeps the row's gaps the same.
   if (!timestamp) return <span className={className} />;
   const time = formatClockTime(timestamp, language);
+  if (omit) {
+    return (
+      <time
+        dateTime={timestamp}
+        data-omitted=""
+        className={cn(className, "text-transparent")}
+      >
+        {time}
+      </time>
+    );
+  }
   if (!hovered && !active) {
     return (
       <time

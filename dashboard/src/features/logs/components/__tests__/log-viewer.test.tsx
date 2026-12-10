@@ -874,6 +874,28 @@ describe("LogViewer combined live reader (w4/m192)", () => {
   });
 });
 
+// Render's search box (w4/m887): a field picked in the box is a chip, the
+// same structured filter the URL carries, so the log narrows to it.
+describe("LogViewer search box chips (w4/m887)", () => {
+  it("narrows the log to a chip typed in the search box and writes it to the URL", async () => {
+    const user = userEvent.setup();
+    const onFiltersChange = vi.fn();
+    render(<LogViewer resource="web" onFiltersChange={onFiltersChange} />);
+    await user.click(screen.getByLabelText("Search logs"));
+    await user.keyboard("level:error{Enter}");
+    expect(useHistorySpy.mock.calls.at(-1)?.[1]).toMatchObject({
+      level: "error",
+      text: "",
+    });
+    expect(onFiltersChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ level: "error" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "level: error" }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("LogViewer adopts navigation it did not write (w4/m204)", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
@@ -1487,9 +1509,11 @@ describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", ()
     // Search, range, Filters and the actions, in that order, in both.
     expect(dock(ready)).toHaveLength(4);
     expect(dock(pending)).toHaveLength(4);
-    const search = ready.querySelector<HTMLElement>(
-      '[data-log-dock] input[aria-label="Search logs"]',
-    )!.parentElement!;
+    const search = ready
+      .querySelector<HTMLElement>(
+        '[data-log-dock] input[aria-label="Search logs"]',
+      )!
+      .closest<HTMLElement>("[data-log-search]")!;
     expect(dock(ready)[0]).toBe(search);
     for (const slot of [dock(ready)[0], dock(pending)[0]]) {
       expect(slot.className).toContain("max-sm:col-span-2");

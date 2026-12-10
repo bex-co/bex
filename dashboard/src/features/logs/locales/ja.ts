@@ -103,6 +103,41 @@ const jaLogs: Record<string, TranslationEntry> = {
     description:
       "Accessible label for an active-filter chip's clear button; {label} is the filter's field name",
   },
+  "logs.addFilter": {
+    message: "フィルターを追加",
+    description:
+      "Search box menu (w4/m887): Render's heading over the fields a search can filter on (level:, status_code:, ...)",
+  },
+  "logs.commonFilterValues": {
+    message: "よく使われるフィルター値",
+    description:
+      "Search box (w4/m887): Render's heading over the values a filter chip being edited can take",
+  },
+  "logs.syntaxTips": {
+    message: "構文のヒント",
+    description:
+      "Search box menu (w4/m887): Render's link to the logging docs on wildcards and regular expressions",
+  },
+  "logs.enterToAddFilter": {
+    message: "{key} でフィルターとして追加",
+    description:
+      "Search box menu (w4/m887): hint on the highlighted field; {key} is the Enter key drawn as a key cap",
+  },
+  "logs.enterToSearch": {
+    message: "{key} で検索",
+    description:
+      "Search box (w4/m887): hint on a filter chip's highlighted value; {key} is the Enter key drawn as a key cap",
+  },
+  "logs.arrowsToNavigate": {
+    message: "{key} でオプションを移動",
+    description:
+      "Search box menus (w4/m887): footer hint; {key} is the up and down arrow keys drawn as key caps",
+  },
+  "logs.filterValueLabel": {
+    message: "{label} フィルターの値",
+    description:
+      "Search box (w4/m887): accessible name of the value field inside a filter chip; {label} is the field's name, such as level or status_code",
+  },
   "logs.pathPlaceholder": {
     message: "パスで絞り込み",
     description: "Placeholder for the request-path filter input",
@@ -154,15 +189,15 @@ const jaLogs: Record<string, TranslationEntry> = {
   },
   "logs.linesKeysHint": {
     message:
-      "上下の矢印キーで行を移動し、Enter でその行のインスタンスだけを表示し、Shift+F10 でその行のメニューを開きます。",
+      "矢印キーと Page Up/Page Down でスクロールし、Tab で行を移動、Enter でその行のインスタンスのみ表示、Shift+F10 でメニューを開きます。",
     description:
-      "Logs tab: screen-reader description of the focused log list's keys - arrows move the row cursor, Enter shows only that line's instance, Shift+F10 opens the line's menu (w3/m528)",
+      "Log list: screen-reader description of the focused log list's keys (w4/m887) - the arrow and Page keys scroll it as Render's do, Tab moves between the lines in view, Enter shows only the focused line's instance, Shift+F10 opens its menu",
   },
   "logs.linesKeysShort": {
     message:
-      "↑↓ 行を移動 · Enter: このインスタンスのみ表示 · Shift+F10: メニュー",
+      "↑↓ PgUp PgDn スクロール · Tab: 次の行 · Enter: このインスタンスのみ表示 · Shift+F10: メニュー",
     description:
-      "Logs tab: the keys of the focused log list, shown in its corner while it has keyboard focus - arrows move between lines, Enter shows only that line's instance, Shift+F10 opens the line's menu",
+      "Log list: the keys of the focused log list, shown in its corner while it has keyboard focus (w4/m887) - the arrow and Page keys scroll, Tab moves to the next line, Enter shows only that line's instance, Shift+F10 opens the line's menu",
   },
   "logs.returnToBottom": {
     message: "一番下に戻る",
@@ -237,14 +272,14 @@ const jaLogs: Record<string, TranslationEntry> = {
   },
   "logs.linesKeysHintMenu": {
     message:
-      "上下の矢印キーで行を移動し、Shift+F10 でその行のメニューを開きます。",
+      "矢印キーと Page Up/Page Down でスクロールし、Tab で行を移動、Shift+F10 でその行のメニューを開きます。",
     description:
-      "Log list without an instance filter (w3/m528): screen-reader description of its keys - arrows move the row cursor, Shift+F10 opens the line's menu",
+      "Log list without an instance filter: screen-reader description of its keys (w4/m887) - the arrow and Page keys scroll, Tab moves between lines, Shift+F10 opens the line's menu",
   },
   "logs.linesKeysShortMenu": {
-    message: "↑↓ 行を移動 · Shift+F10: メニュー",
+    message: "↑↓ PgUp PgDn スクロール · Tab: 次の行 · Shift+F10: メニュー",
     description:
-      "Log list without an instance filter (w3/m528): its keys, shown in its corner while it has keyboard focus",
+      "Log list without an instance filter: its keys, shown in its corner while it has keyboard focus (w4/m887)",
   },
   "logs.themeSettings": {
     message: "テーマ設定",

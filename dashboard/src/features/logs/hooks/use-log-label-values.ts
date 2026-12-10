@@ -154,17 +154,19 @@ export interface ProjectLogLabelDiscovery {
  * caller may read, in `region`: the region the open view's picker names, else
  * the project's first (w8/427), the one a view opens on. One read while a
  * picker is shown, over the same seven days a resource's discovery covers; a
- * reopened picker shows the cached answer and refreshes.
+ * reopened picker shows the cached answer and refreshes. `skip` reads
+ * nothing (a view's search box while no chip is typed, w4/m887).
  */
 export function useProjectLogLabelDiscovery(
   project: string,
   label: string,
   logType: string,
   region?: string,
+  { skip = false }: { skip?: boolean } = {},
 ): ProjectLogLabelDiscovery {
   const startTime = discoveryStartTime(useNow(HOUR_MS));
   const projectRegions = useProjectRegions(project, {
-    skip: region !== undefined,
+    skip: skip || region !== undefined,
   });
   const { data, loading, error } = useQuery(ProjectLogLabelValuesDocument, {
     variables: {
@@ -175,7 +177,7 @@ export function useProjectLogLabelDiscovery(
       region: region ?? projectRegions.regions[0],
     },
     // The project's first region is known before the read names it.
-    skip: region === undefined && projectRegions.loading,
+    skip: skip || (region === undefined && projectRegions.loading),
     fetchPolicy: "cache-and-network",
   });
   if (data?.logLabelValues) {

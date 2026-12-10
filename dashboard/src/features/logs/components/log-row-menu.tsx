@@ -41,7 +41,7 @@ export interface LogRowMenuItems {
   shell?: (line: LogLine) => LogLineShellTarget | null;
 }
 
-/** Marks the menu's content, so the list keeps its row cursor while the
+/** Marks the menu's content, so the list keeps its focused line while the
  *  keyboard's focus is in the menu. */
 export const LOG_ROW_MENU_ATTRIBUTE = "data-log-row-menu";
 
@@ -49,7 +49,7 @@ export const LOG_ROW_MENU_ATTRIBUTE = "data-log-row-menu";
  * Render's row menu (`LogLineOverflowMenu`): a "…" button at the row's top
  * right with Copy log line, View in context and SSH into instance. A blank
  * line with neither of the last two has no menu. The list mounts it only on
- * the hovered row, the keyboard's row, or the row whose menu is open.
+ * the hovered row, the keyboard's focused line, or the row whose menu is open.
  */
 export function LogRowMenu({
   line,
@@ -86,8 +86,8 @@ export function LogRowMenu({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            // Out of the Tab order, like the row's instance tag: the focused
-            // list's Shift+F10 opens the menu of the line under its cursor.
+            // Out of the Tab order, like the row's instance tag: Shift+F10
+            // on the focused line opens it.
             tabIndex={-1}
             data-touch-exempt=""
             aria-label={t("logs.lineMenu")}

@@ -123,6 +123,41 @@ const esLogs: Record<string, TranslationEntry> = {
     description:
       "Accessible label for an active-filter chip's clear button; {label} is the filter's field name",
   },
+  "logs.addFilter": {
+    message: "Añadir un filtro",
+    description:
+      "Search box menu (w4/m887): Render's heading over the fields a search can filter on (level:, status_code:, ...)",
+  },
+  "logs.commonFilterValues": {
+    message: "Valores de filtro comunes",
+    description:
+      "Search box (w4/m887): Render's heading over the values a filter chip being edited can take",
+  },
+  "logs.syntaxTips": {
+    message: "Consejos de sintaxis",
+    description:
+      "Search box menu (w4/m887): Render's link to the logging docs on wildcards and regular expressions",
+  },
+  "logs.enterToAddFilter": {
+    message: "Pulsa {key} para añadirlo como filtro",
+    description:
+      "Search box menu (w4/m887): hint on the highlighted field; {key} is the Enter key drawn as a key cap",
+  },
+  "logs.enterToSearch": {
+    message: "Pulsa {key} para buscar",
+    description:
+      "Search box (w4/m887): hint on a filter chip's highlighted value; {key} is the Enter key drawn as a key cap",
+  },
+  "logs.arrowsToNavigate": {
+    message: "Pulsa {key} para moverte por las opciones",
+    description:
+      "Search box menus (w4/m887): footer hint; {key} is the up and down arrow keys drawn as key caps",
+  },
+  "logs.filterValueLabel": {
+    message: "Valor del filtro {label}",
+    description:
+      "Search box (w4/m887): accessible name of the value field inside a filter chip; {label} is the field's name, such as level or status_code",
+  },
   "logs.pathPlaceholder": {
     message: "Filtrar por ruta",
     description: "Placeholder for the request-path filter input",
@@ -174,15 +209,15 @@ const esLogs: Record<string, TranslationEntry> = {
   },
   "logs.linesKeysHint": {
     message:
-      "Usa las flechas arriba y abajo para moverte entre líneas, Intro para mostrar solo la instancia de esa línea y Mayús+F10 para abrir su menú.",
+      "Usa las flechas y Re Pág/Av Pág para desplazarte, Tab para pasar de una línea a otra, Intro para mostrar solo la instancia de esa línea y Mayús+F10 para abrir su menú.",
     description:
-      "Logs tab: screen-reader description of the focused log list's keys - arrows move the row cursor, Enter shows only that line's instance, Shift+F10 opens the line's menu (w3/m528)",
+      "Log list: screen-reader description of the focused log list's keys (w4/m887) - the arrow and Page keys scroll it as Render's do, Tab moves between the lines in view, Enter shows only the focused line's instance, Shift+F10 opens its menu",
   },
   "logs.linesKeysShort": {
     message:
-      "↑↓ moverse entre líneas · Intro: solo esta instancia · Mayús+F10: menú",
+      "↑↓ Re Pág Av Pág desplazarse · Tab: siguiente línea · Intro: solo esta instancia · Mayús+F10: menú",
     description:
-      "Logs tab: the keys of the focused log list, shown in its corner while it has keyboard focus - arrows move between lines, Enter shows only that line's instance, Shift+F10 opens the line's menu",
+      "Log list: the keys of the focused log list, shown in its corner while it has keyboard focus (w4/m887) - the arrow and Page keys scroll, Tab moves to the next line, Enter shows only that line's instance, Shift+F10 opens the line's menu",
   },
   "logs.returnToBottom": {
     message: "Volver al final",
@@ -267,14 +302,15 @@ const esLogs: Record<string, TranslationEntry> = {
   },
   "logs.linesKeysHintMenu": {
     message:
-      "Usa las flechas arriba y abajo para moverte entre líneas, y Mayús+F10 para abrir el menú de una línea.",
+      "Usa las flechas y Re Pág/Av Pág para desplazarte, Tab para pasar de una línea a otra y Mayús+F10 para abrir el menú de una línea.",
     description:
-      "Log list without an instance filter (w3/m528): screen-reader description of its keys - arrows move the row cursor, Shift+F10 opens the line's menu",
+      "Log list without an instance filter: screen-reader description of its keys (w4/m887) - the arrow and Page keys scroll, Tab moves between lines, Shift+F10 opens the line's menu",
   },
   "logs.linesKeysShortMenu": {
-    message: "↑↓ moverse entre líneas · Mayús+F10: menú",
+    message:
+      "↑↓ Re Pág Av Pág desplazarse · Tab: siguiente línea · Mayús+F10: menú",
     description:
-      "Log list without an instance filter (w3/m528): its keys, shown in its corner while it has keyboard focus",
+      "Log list without an instance filter: its keys, shown in its corner while it has keyboard focus (w4/m887)",
   },
   "logs.themeSettings": {
     message: "Ajustes de tema",

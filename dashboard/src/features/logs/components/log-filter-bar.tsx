@@ -1,5 +1,5 @@
-import { type ReactNode, type Ref, useId, useState } from "react";
-import { Search, SlidersHorizontal } from "lucide-react";
+import { type ReactNode, useId, useState } from "react";
+import { SlidersHorizontal } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -30,9 +30,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/common/components/ui/tooltip";
-import { cn } from "@/common/lib/utils/utils";
 import { Badge } from "@/common/components/ui/badge";
-import { RemovableChip } from "@/common/components/removable-chip";
 import {
   Popover,
   PopoverContent,
@@ -44,6 +42,7 @@ import type { en } from "@/i18n";
 import { Button } from "@/common/components/ui/button";
 import { DEFAULT_LOG_RANGE, type LogRange } from "../lib/log-range";
 import { LogRangeSelect } from "./log-range-select";
+import { LogSearchBox } from "./log-search-box";
 import { UpdatePlanLink } from "./update-plan-link";
 import {
   useLogLabelDiscovery,
@@ -52,6 +51,7 @@ import {
   type LogLineFilters,
 } from "../hooks/use-log-label-values";
 import { useLogRetentionBound } from "../hooks/use-log-retention";
+import { searchFields } from "../lib/log-search-operators";
 import {
   APP_LOG_LEVELS,
   LOG_LABEL_HOST,
@@ -64,7 +64,6 @@ import {
   LOG_TYPE_FILTERS,
   LOG_TYPE_REQUEST,
   STRUCTURED_FILTER_KEYS,
-  STRUCTURED_LABEL_KEYS,
   type LogFilters,
   type LogTypeFilter,
   LOG_METHODS,
@@ -74,9 +73,10 @@ import {
 // structured filters of .pm/w5/008, simplified to Render's minimal default in
 // w7/m42): the always-visible primary toolbar carries only what Render's does —
 // the type dropdown, the wide search box and the range picker, Live tail
-// first (w3/m537). The five structured filters (level/method/status/instance/path) live
-// behind one "Filters" popover with an active-count badge, and any active
-// structured filter surfaces as a removable chip so nothing is hidden when set.
+// first (w3/m537). The structured filters (level/method/status/instance/
+// path/host) live behind one "Filters" popover with an active-count badge,
+// and each active one is a removable chip inside the search box, as on
+// Render, which also offers them from the box ("Add a filter", w4/m887).
 // Every value bex-api honors (w3/m8); the dropdowns discover real observed
 // values rather than guessing.
 // LOG_TYPE_BUILD is not a user-selectable filter in the Logs tab — it is only
@@ -187,7 +187,7 @@ interface LogFilterBarProps {
    */
   requestLogsLocked?: boolean;
   /** The search box, which the explorer's `/` shortcut focuses (w3/m509). */
-  searchRef?: Ref<HTMLInputElement>;
+  searchRef?: (input: HTMLInputElement | null) => void;
   /** The explorer's Maximize and Options buttons (w3/m509), at the bar's
    *  end, in `LOG_FILTER_ACTIONS_CLASS`'s wrapper. */
   actions?: ReactNode;
@@ -275,7 +275,7 @@ export function LogFilterBar({
       <SlidersHorizontal className="h-4 w-4 shrink-0" />
       <span className="truncate">{t("logs.filtersButton")}</span>
       {active.length > 0 ? (
-        // On a phone the chips under the bar list each filter already.
+        // On a phone the chips in the search box list each filter already.
         <Badge
           variant="secondary"
           className="h-5 min-w-5 rounded-full px-1.5 max-sm:hidden"
@@ -382,25 +382,31 @@ export function LogFilterBar({
         </Select>
       ) : null}
 
-      <div
-        className={cn(
-          "relative min-w-48 flex-1 max-sm:min-w-0",
-          !servesRequests && LOG_SEARCH_ALONE_CLASS,
+      <LogSearchBox
+        text={filters.text}
+        onTextChange={(text) => onChange({ text })}
+        filters={filters}
+        onFilterChange={(key, value) => onChange({ [key]: value })}
+        fields={searchFields(
+          servesRequests &&
+            (filters.type === LOG_TYPE_REQUEST ||
+              (filters.type === LOG_TYPE_ALL && !requestLogsLocked)),
         )}
-      >
-        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          ref={searchRef}
-          value={filters.text}
-          // Uneditable until handlers attach: text typed into the server HTML
-          // is wiped by hydration (w4/m219).
-          disabled={!hydrated}
-          onChange={(e) => onChange({ text: e.target.value })}
-          placeholder={t("logs.searchPlaceholder")}
-          aria-label={t("logs.searchPlaceholder")}
-          className="h-8 pl-8"
-        />
-      </div>
+        values={{
+          level: levels,
+          method: methods,
+          statusCode: statuses,
+          instance: instances,
+          host: hosts,
+        }}
+        examples={{ host: formatHostPlaceholder(hosts, "") }}
+        inputRef={searchRef}
+        // Uneditable until handlers attach: text typed into the server HTML
+        // is wiped by hydration (w4/m219).
+        disabled={!hydrated}
+        placeholder={t("logs.searchPlaceholder")}
+        className={servesRequests ? undefined : LOG_SEARCH_ALONE_CLASS}
+      />
 
       <LogRangeSelect
         range={range}
@@ -472,23 +478,6 @@ export function LogFilterBar({
       )}
 
       {actions}
-
-      {active.length > 0 ? (
-        <div className="flex w-full flex-wrap items-center gap-1.5 max-sm:col-span-full">
-          {active.map((key) => {
-            const label = t(STRUCTURED_LABEL_KEYS[key]);
-            return (
-              <RemovableChip
-                key={key}
-                removeLabel={t("logs.chipRemove", { label })}
-                onRemove={() => onChange({ [key]: "" })}
-              >
-                {label}: {filters[key]}
-              </RemovableChip>
-            );
-          })}
-        </div>
-      ) : null}
     </div>
   );
 }

@@ -113,6 +113,41 @@ const deLogs: Record<string, TranslationEntry> = {
     description:
       "Accessible label for an active-filter chip's clear button; {label} is the filter's field name",
   },
+  "logs.addFilter": {
+    message: "Filter hinzufügen",
+    description:
+      "Search box menu (w4/m887): Render's heading over the fields a search can filter on (level:, status_code:, ...)",
+  },
+  "logs.commonFilterValues": {
+    message: "Häufige Filterwerte",
+    description:
+      "Search box (w4/m887): Render's heading over the values a filter chip being edited can take",
+  },
+  "logs.syntaxTips": {
+    message: "Syntax-Tipps",
+    description:
+      "Search box menu (w4/m887): Render's link to the logging docs on wildcards and regular expressions",
+  },
+  "logs.enterToAddFilter": {
+    message: "{key} drücken, um als Filter hinzuzufügen",
+    description:
+      "Search box menu (w4/m887): hint on the highlighted field; {key} is the Enter key drawn as a key cap",
+  },
+  "logs.enterToSearch": {
+    message: "{key} drücken, um zu suchen",
+    description:
+      "Search box (w4/m887): hint on a filter chip's highlighted value; {key} is the Enter key drawn as a key cap",
+  },
+  "logs.arrowsToNavigate": {
+    message: "{key} drücken, um durch die Optionen zu navigieren",
+    description:
+      "Search box menus (w4/m887): footer hint; {key} is the up and down arrow keys drawn as key caps",
+  },
+  "logs.filterValueLabel": {
+    message: "Wert des Filters {label}",
+    description:
+      "Search box (w4/m887): accessible name of the value field inside a filter chip; {label} is the field's name, such as level or status_code",
+  },
   "logs.pathPlaceholder": {
     message: "Nach Pfad filtern",
     description: "Placeholder for the request-path filter input",
@@ -164,15 +199,15 @@ const deLogs: Record<string, TranslationEntry> = {
   },
   "logs.linesKeysHint": {
     message:
-      "Mit den Pfeiltasten nach oben und unten zwischen Zeilen wechseln, mit Enter nur die Instanz dieser Zeile anzeigen und mit Umschalt+F10 ihr Menü öffnen.",
+      "Mit den Pfeil- und Bildlauftasten scrollen, mit Tab zwischen Zeilen wechseln, mit Enter nur die Instanz dieser Zeile anzeigen und mit Umschalt+F10 ihr Menü öffnen.",
     description:
-      "Logs tab: screen-reader description of the focused log list's keys - arrows move the row cursor, Enter shows only that line's instance, Shift+F10 opens the line's menu (w3/m528)",
+      "Log list: screen-reader description of the focused log list's keys (w4/m887) - the arrow and Page keys scroll it as Render's do, Tab moves between the lines in view, Enter shows only the focused line's instance, Shift+F10 opens its menu",
   },
   "logs.linesKeysShort": {
     message:
-      "↑↓ zwischen Zeilen wechseln · Enter: nur diese Instanz · Umschalt+F10: Menü",
+      "↑↓ Bild↑ Bild↓ scrollen · Tab: nächste Zeile · Enter: nur diese Instanz · Umschalt+F10: Menü",
     description:
-      "Logs tab: the keys of the focused log list, shown in its corner while it has keyboard focus - arrows move between lines, Enter shows only that line's instance, Shift+F10 opens the line's menu",
+      "Log list: the keys of the focused log list, shown in its corner while it has keyboard focus (w4/m887) - the arrow and Page keys scroll, Tab moves to the next line, Enter shows only that line's instance, Shift+F10 opens the line's menu",
   },
   "logs.returnToBottom": {
     message: "Zurück nach unten",
@@ -252,14 +287,15 @@ const deLogs: Record<string, TranslationEntry> = {
   },
   "logs.linesKeysHintMenu": {
     message:
-      "Mit den Pfeiltasten nach oben und unten zwischen Zeilen wechseln und mit Umschalt+F10 das Menü einer Zeile öffnen.",
+      "Mit den Pfeil- und Bildlauftasten scrollen, mit Tab zwischen Zeilen wechseln und mit Umschalt+F10 das Menü einer Zeile öffnen.",
     description:
-      "Log list without an instance filter (w3/m528): screen-reader description of its keys - arrows move the row cursor, Shift+F10 opens the line's menu",
+      "Log list without an instance filter: screen-reader description of its keys (w4/m887) - the arrow and Page keys scroll, Tab moves between lines, Shift+F10 opens the line's menu",
   },
   "logs.linesKeysShortMenu": {
-    message: "↑↓ zwischen Zeilen wechseln · Umschalt+F10: Menü",
+    message:
+      "↑↓ Bild↑ Bild↓ scrollen · Tab: nächste Zeile · Umschalt+F10: Menü",
     description:
-      "Log list without an instance filter (w3/m528): its keys, shown in its corner while it has keyboard focus",
+      "Log list without an instance filter: its keys, shown in its corner while it has keyboard focus (w4/m887)",
   },
   "logs.themeSettings": {
     message: "Theme-Einstellungen",

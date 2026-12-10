@@ -64,6 +64,17 @@ vi.mock("../../hooks/use-live-logs", () => ({
     return watchState;
   },
 }));
+// A chip's values (Render's "Common filter values"): the view's own
+// discovery, read only while a chip is typed (w4/m887).
+const discoverySpy = vi.fn();
+vi.mock("../../hooks/use-log-label-values", () => ({
+  useProjectLogLabelDiscovery: (...args: unknown[]) => {
+    discoverySpy(...args);
+    return args[1] === "instance"
+      ? { values: ["srv-web-ab1cd", "srv-web-xy9zq"], status: "ready" }
+      : { values: [], status: "loading" };
+  },
+}));
 const retentionSpy = vi.fn();
 vi.mock("../../hooks/use-log-retention", () => ({
   useLogRetentionBound: (resource: string) => {
@@ -323,7 +334,12 @@ describe("ProjectLogViewer", () => {
       await act(async () => vi.advanceTimersByTime(300));
       const filters = useHistorySpy.mock.calls.at(-1)![1];
       expect(filters).toMatchObject({ level: "error", text: "timeout" });
-      expect(screen.getByText("Level: error")).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "level: error" }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("textbox", { name: "Search logs" })).toHaveValue(
+        "timeout",
+      );
       // Application Logs carry no request line, so a request operator is
       // not sent.
       fireEvent.change(screen.getByRole("textbox", { name: "Search logs" }), {
@@ -334,6 +350,73 @@ describe("ProjectLogViewer", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // Render's project views pass their log type's fields (`ProjectLogs-*.js`:
+  // Application Logs `app`, Request Logs `request`; w4/m887).
+  it("offers level: and instance: in Application Logs, every request field in Request Logs", async () => {
+    const user = userEvent.setup();
+    const fields = async () => {
+      await user.click(screen.getByRole("textbox", { name: "Search logs" }));
+      return within(screen.getByRole("listbox", { name: "Add a filter" }))
+        .getAllByRole("option")
+        .map((option) => option.textContent);
+    };
+    const { unmount } = viewer(LOG_TYPE_APP);
+    expect(await fields()).toEqual([
+      "level:info, debug, warning, error, ...",
+      "instance:lqtnn, 22nrk, sn5g9, jjfpc, ...",
+    ]);
+    expect(screen.getByRole("link", { name: "Syntax tips" })).toHaveAttribute(
+      "href",
+      "https://bex.co/docs/platform/logging",
+    );
+    unmount();
+    viewer(LOG_TYPE_REQUEST);
+    expect((await fields()).map((field) => field?.split(":")[0])).toEqual([
+      "level",
+      "method",
+      "status_code",
+      "host",
+      "path",
+      "instance",
+    ]);
+  });
+
+  it("lists a chip's values from the view's discovery while it is typed, and filters by the one picked", async () => {
+    const user = userEvent.setup();
+    viewer(LOG_TYPE_APP);
+    // Nothing is read while no chip is typed.
+    expect(discoverySpy).toHaveBeenLastCalledWith(
+      "prj-observed",
+      "",
+      "app",
+      undefined,
+      { skip: true },
+    );
+    await user.click(screen.getByRole("textbox", { name: "Search logs" }));
+    await user.keyboard("instance:");
+    expect(discoverySpy).toHaveBeenLastCalledWith(
+      "prj-observed",
+      "instance",
+      "app",
+      undefined,
+      { skip: false },
+    );
+    const values = screen.getByRole("listbox", {
+      name: "Common filter values",
+    });
+    // Each instance by the slug its lines show.
+    expect(
+      within(values)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["ab1cd", "xy9zq"]);
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(useHistorySpy.mock.calls.at(-1)![1].instance).toBe("srv-web-xy9zq");
+    expect(
+      screen.getByRole("button", { name: "instance: xy9zq" }),
+    ).toBeInTheDocument();
   });
 
   // The loading panel fills the screen, so a read that answers without lines

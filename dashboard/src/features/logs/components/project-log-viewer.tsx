@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Boxes, Database, LockKeyhole, ScrollText, Search } from "lucide-react";
+import { Boxes, Database, LockKeyhole, ScrollText } from "lucide-react";
 import { PlanBillingLink } from "@/common/components/plan-billing-link";
-import { RemovableChip } from "@/common/components/removable-chip";
-import { Input } from "@/common/components/ui/input.tsx";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -19,6 +17,7 @@ import {
   type EventSourceFactory,
 } from "../hooks/use-live-logs";
 import { useLogHistory } from "../hooks/use-log-history";
+import { useProjectLogLabelDiscovery } from "../hooks/use-log-label-values";
 import { useLogRetentionBound } from "../hooks/use-log-retention";
 import { useMostRecentLog } from "../hooks/use-most-recent-log";
 import {
@@ -29,7 +28,10 @@ import {
   logRangeEndMs,
   type LogRange,
 } from "../lib/log-range";
-import { parseSearchOperators } from "../lib/log-search-operators";
+import {
+  parseSearchOperators,
+  searchFields,
+} from "../lib/log-search-operators";
 import { mergeLogLines } from "../lib/map";
 import { resourceLabels } from "../lib/resource-labels";
 import {
@@ -39,7 +41,6 @@ import {
   LOG_TYPE_APP,
   LOG_TYPE_REQUEST,
   STRUCTURED_FILTER_KEYS,
-  STRUCTURED_LABEL_KEYS,
   lineFilterKey,
   withoutRequestFilters,
   type LogFilters,
@@ -55,6 +56,7 @@ import { LogLineList } from "./log-line-list";
 import { LogPanelSkeleton } from "./log-panel-skeleton";
 import { LogPanelState } from "./log-panel-state";
 import { LogRangeSelect } from "./log-range-select";
+import { LogSearchBox } from "./log-search-box";
 import {
   LOG_ACTIONS_CLASS,
   LOG_MAXIMIZED_BODY_CLASS,
@@ -154,6 +156,18 @@ export function ProjectLogViewer({
     return logType === LOG_TYPE_APP ? withoutRequestFilters(filters) : filters;
   }, [committed, logType]);
   const picks = STRUCTURED_FILTER_KEYS.filter((key) => queryFilters[key]);
+  // The values a chip being typed lists (Render's "Common filter values"),
+  // read across the view's resources while one is.
+  const [valueField, setValueField] = useState<StructuredFilterKey | null>(
+    null,
+  );
+  const discovered = useProjectLogLabelDiscovery(
+    scope.project,
+    valueField ?? "",
+    logType,
+    scope.region,
+    { skip: !valueField },
+  );
 
   // A view's filters never stop its tail: Application Logs carry no request
   // filter and Request Logs read request lines. Live tail tails, and every
@@ -412,20 +426,27 @@ export function ProjectLogViewer({
       {/* A phone gets [search] then [range | Maximize | Options]; the
           skeleton (ProjectLogViewPageSkeleton) holds the same two rows. */}
       <div className="flex flex-wrap items-center gap-3 max-sm:gap-2">
-        <div className="relative min-w-48 flex-1 max-sm:min-w-0 max-sm:basis-full">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            ref={attachSearch}
-            value={draft}
-            // Uneditable until handlers attach: text typed into the server
-            // HTML is wiped by hydration (w4/m219).
-            disabled={!hydrated}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder={t("logs.searchPlaceholder")}
-            aria-label={t("logs.searchPlaceholder")}
-            className="h-9 pl-8"
-          />
-        </div>
+        <LogSearchBox
+          text={draft}
+          onTextChange={setDraft}
+          filters={queryFilters}
+          onFilterChange={(key, value) =>
+            setCommitted((previous) => ({
+              ...previous,
+              picks: { ...previous.picks, [key]: value },
+            }))
+          }
+          fields={searchFields(logType === LOG_TYPE_REQUEST)}
+          values={valueField ? { [valueField]: discovered.values } : undefined}
+          onEditField={setValueField}
+          inputRef={attachSearch}
+          // Uneditable until handlers attach: text typed into the server
+          // HTML is wiped by hydration (w4/m219).
+          disabled={!hydrated}
+          placeholder={t("logs.searchPlaceholder")}
+          className="max-sm:basis-full"
+          heightClassName="min-h-9"
+        />
         <LogRangeSelect
           range={range}
           onRangeChange={onRangeChange}
@@ -440,27 +461,6 @@ export function ProjectLogViewer({
           className={LOG_ACTIONS_CLASS}
         />
         {regionPicker}
-        {picks.length > 0 ? (
-          <div className="flex w-full flex-wrap items-center gap-1.5">
-            {picks.map((key) => {
-              const label = t(STRUCTURED_LABEL_KEYS[key]);
-              return (
-                <RemovableChip
-                  key={key}
-                  removeLabel={t("logs.chipRemove", { label })}
-                  onRemove={() =>
-                    setCommitted((previous) => ({
-                      ...previous,
-                      picks: { ...previous.picks, [key]: "" },
-                    }))
-                  }
-                >
-                  {label}: {queryFilters[key]}
-                </RemovableChip>
-              );
-            })}
-          </div>
-        ) : null}
       </div>
       {body}
     </LogThemeFrame>

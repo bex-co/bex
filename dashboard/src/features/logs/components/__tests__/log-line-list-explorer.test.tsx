@@ -145,7 +145,7 @@ describe("LogLineList timestamp hover (w3/m509)", () => {
       <LogLineList lines={[line({ key: "a", message: "first" })]} />,
     );
     const time = container.querySelector("time")!;
-    // Out of the Tab order: the row cursor opens it for the keyboard.
+    // Out of the Tab order: its line's focus opens it for the keyboard.
     expect(time.tabIndex).toBe(-1);
     // No tooltip machinery in a row until it is hovered.
     expect(time).not.toHaveAttribute("data-state");
@@ -159,16 +159,15 @@ describe("LogLineList timestamp hover (w3/m509)", () => {
     ]);
   });
 
-  it("opens it for the keyboard's row cursor", async () => {
+  it("opens it while the keyboard's focus is on its line (w4/m887)", async () => {
     const { container } = render(
       <LogLineList
         lines={[line({ key: "a", message: "first" })]}
         onInstanceFilter={vi.fn()}
       />,
     );
-    const viewport = viewportOf(container);
-    act(() => viewport.focus());
-    fireEvent.keyDown(viewport, { key: "ArrowDown" });
+    const row = container.querySelector<HTMLElement>("[data-index]")!;
+    act(() => row.focus());
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Timestamp:1795084561709",
     );
@@ -262,7 +261,7 @@ describe("LogLineList date separators (w3/m509)", () => {
     expect(days(container)).toEqual([]);
   });
 
-  it("moves the keyboard's row cursor over a separator, never onto it", () => {
+  it("makes each line a Tab stop and never a separator (w4/m887)", () => {
     const onInstanceFilter = vi.fn();
     const { container } = render(
       <LogLineList
@@ -274,11 +273,19 @@ describe("LogLineList date separators (w3/m509)", () => {
       />,
     );
     const viewport = viewportOf(container);
-    act(() => viewport.focus());
-    fireEvent.keyDown(viewport, { key: "ArrowDown" });
-    fireEvent.keyDown(viewport, { key: "ArrowDown" });
+    const stops = [
+      ...viewport.querySelectorAll<HTMLElement>("[data-index]"),
+    ].filter((row) => row.tabIndex === 0);
+    expect(stops.map((row) => row.textContent)).toEqual([
+      expect.stringContaining("late"),
+      expect.stringContaining("early"),
+    ]);
+    expect(viewport.querySelector("[data-log-day]")).not.toHaveAttribute(
+      "tabindex",
+    );
+    act(() => rowOf("early").focus());
     expect(rowOf("early")).toHaveAttribute("data-active");
-    fireEvent.keyDown(viewport, { key: "Enter" });
+    fireEvent.keyDown(rowOf("early"), { key: "Enter" });
     expect(onInstanceFilter).toHaveBeenCalledWith("web-2");
   });
 });

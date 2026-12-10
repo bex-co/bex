@@ -387,6 +387,40 @@ describe("DeployLogPanel", () => {
     expect(screen.getByText("running migration")).toBeInTheDocument();
   });
 
+  // Render's deploy page leaves a build line's time blank in the second
+  // before's, under its Build logs type only (`Logs-*.js`, w4/m887).
+  it("blanks a repeated second's time under Build logs, and under no other type", async () => {
+    logState.lines = [
+      {
+        ...line("==> Cloning", "build"),
+        timestamp: "2026-07-14T00:01:00.100Z",
+      },
+      {
+        ...line("==> Building", "build"),
+        timestamp: "2026-07-14T00:01:00.600Z",
+      },
+      { ...line("listening", "app"), timestamp: "2026-07-14T00:01:00.800Z" },
+    ];
+    render(
+      <DeployLogPanel
+        resource="web"
+        startTime="2026-07-14T00:00:00Z"
+        endTime="2026-07-14T00:05:00Z"
+        hasPreDeploy={false}
+        followBuild={false}
+      />,
+    );
+    const blank = () =>
+      [...document.querySelectorAll("time")].map((time) =>
+        time.hasAttribute("data-omitted"),
+      );
+    expect(blank()).toEqual([false, false, false]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Log type" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Build logs" }));
+    expect(blank()).toEqual([false, true]);
+  });
+
   // w4/m216 (a743): the panel lowercased with JavaScript, which folds a final
   // Σ to ς, so "QA_A743 οσ" lost the uppercase ΟΣ line and "QA_A743 ος" wrongly
   // gained it. It now folds like the server's log search (Go, per rune).

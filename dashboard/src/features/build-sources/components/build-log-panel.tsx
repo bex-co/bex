@@ -134,6 +134,9 @@ export function BuildLogPanel({
         loadingOlder={loadingOlder}
         onLoadOlder={loadOlder}
         startedAt={startedAt}
+        // A build's one log type: Render leaves a line's time blank in the
+        // second before's.
+        omitRepeatedTimes
       />
     );
   }

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { LogFilterBar } from "../log-filter-bar";
@@ -281,27 +281,137 @@ describe("LogFilterBar (w5/008, simplified w7/m42)", () => {
     expect(trigger).toHaveTextContent("2");
   });
 
-  it("renders active structured filters as chips and clears one via its ✕", () => {
+  it("draws each active structured filter as a chip in the search box, cleared by its ✕ (w4/m887)", () => {
     const { onChange } = renderBar({
       filters: { level: "error", statusCode: "5xx" },
     });
-    expect(screen.getByText("Level: error")).toBeInTheDocument();
-    expect(screen.getByText("Status code: 5xx")).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("Remove Level filter"));
+    const box = screen
+      .getByLabelText("Search logs")
+      .closest<HTMLElement>("[data-log-search]")!;
+    expect(
+      within(box).getByRole("button", { name: "level: error" }),
+    ).toBeInTheDocument();
+    expect(
+      within(box).getByRole("button", { name: "status_code: 5xx" }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Remove level filter"));
     expect(onChange).toHaveBeenCalledWith({ level: "" });
     expect(onChange).not.toHaveBeenCalledWith({ statusCode: "" });
   });
 
-  it("keeps a long chip's full value inspectable and removes only it (w4/324)", () => {
+  it("names an instance chip by its slug, its full value inspectable, and removes only it (w4/324)", () => {
     const instance = "srv-db8tm129cl7s73ae4cm0-n0dcsp78kvbge9eodeos";
     const { onChange } = renderBar({ filters: { level: "error", instance } });
-    // The chip ellipsizes on a phone (a real-browser measurement: 406px → the
-    // 358px row); the value itself is never shortened.
-    const label = screen.getByText(`Instance: ${instance}`);
-    expect(label).toHaveAttribute("title", `Instance: ${instance}`);
-    fireEvent.click(screen.getByLabelText("Remove Instance filter"));
+    // The slug a log row shows (Render's chip shows the id's last part); the
+    // whole id stays in the tooltip.
+    const chip = screen.getByRole("button", { name: "instance: n0dcs" });
+    expect(chip).toHaveAttribute("title", `instance: ${instance}`);
+    fireEvent.click(screen.getByLabelText("Remove instance filter"));
     expect(onChange).toHaveBeenCalledWith({ instance: "" });
     expect(onChange).not.toHaveBeenCalledWith({ level: "" });
+  });
+
+  it("offers the fields of the picked log type, a request view's host by the service's own hosts (w4/m887)", async () => {
+    const user = userEvent.setup();
+    discovered.mockImplementation((label) =>
+      label === "host" ? ["web.onbex.co", "www.example.com"] : [],
+    );
+    renderBar({ filters: { type: LOG_TYPE_REQUEST } });
+    await user.click(screen.getByLabelText("Search logs"));
+    expect(
+      within(screen.getByRole("listbox", { name: "Add a filter" }))
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual([
+      "level:info, debug, warning, error, ...",
+      "method:GET, POST, PATCH, DELETE, ...",
+      "status_code:200, 404, 500, ...",
+      "host:web.onbex.co, www.example.com",
+      "path:/, /index.html, ...",
+      "instance:lqtnn, 22nrk, sn5g9, jjfpc, ...",
+    ]);
+  });
+
+  it("offers only level and instance on Application logs and where request logs are not offered", async () => {
+    const user = userEvent.setup();
+    const fields = async () => {
+      await user.click(screen.getByLabelText("Search logs"));
+      return within(screen.getByRole("listbox", { name: "Add a filter" }))
+        .getAllByRole("option")
+        .map((option) => option.textContent?.split(":")[0]);
+    };
+    const app = render(
+      <LogFilterBar
+        resource="web"
+        filters={{ ...EMPTY_LOG_FILTERS, type: LOG_TYPE_APP }}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(await fields()).toEqual(["level", "instance"]);
+    app.unmount();
+    // All logs on a plan without request logs carries application lines only.
+    const locked = render(
+      <LogFilterBar
+        resource="web"
+        filters={EMPTY_LOG_FILTERS}
+        onChange={vi.fn()}
+        requestLogsLocked
+      />,
+    );
+    expect(await fields()).toEqual(["level", "instance"]);
+    locked.unmount();
+    render(
+      <LogFilterBar
+        resource="worker"
+        filters={EMPTY_LOG_FILTERS}
+        onChange={vi.fn()}
+        servesRequests={false}
+      />,
+    );
+    expect(await fields()).toEqual(["level", "instance"]);
+  });
+
+  it("types level:error into a chip that filters the view, and Backspace removes it (w4/m887)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    function Bar() {
+      const [filters, setFilters] = useState(EMPTY_LOG_FILTERS);
+      return (
+        <LogFilterBar
+          resource="web"
+          filters={filters}
+          onChange={(patch) => {
+            onChange(patch);
+            setFilters((previous) => ({ ...previous, ...patch }));
+          }}
+        />
+      );
+    }
+    render(<Bar />);
+    const search = screen.getByLabelText("Search logs");
+    await user.click(search);
+    await user.keyboard("level:");
+    // The field left the text for a chip whose value is typed next.
+    expect(search).toHaveValue("");
+    const value = screen.getByRole("textbox", {
+      name: "Value of the level filter",
+    });
+    expect(value).toHaveFocus();
+    // Its menu lists the levels the bar knows.
+    expect(
+      within(
+        screen.getByRole("listbox", { name: "Common filter values" }),
+      ).getByRole("option", { name: "error" }),
+    ).toBeInTheDocument();
+    await user.keyboard("error{Enter}");
+    expect(onChange).toHaveBeenLastCalledWith({ level: "error" });
+    expect(
+      screen.getByRole("button", { name: "level: error" }),
+    ).toBeInTheDocument();
+    expect(search).toHaveFocus();
+    await user.keyboard("{Backspace}");
+    expect(onChange).toHaveBeenLastCalledWith({ level: "" });
+    expect(screen.queryByRole("button", { name: "level: error" })).toBeNull();
   });
 
   it("emits a text patch from the search box", () => {
@@ -415,7 +525,8 @@ describe("LogFilterBar without request logs", () => {
     expect(screen.queryByText("Application logs")).toBeNull();
     // Its search takes the type's column on a phone.
     expect(
-      screen.getByLabelText("Search logs").parentElement!.className,
+      screen.getByLabelText("Search logs").closest("[data-log-search]")!
+        .className,
     ).toContain("max-sm:col-span-2");
     await userEvent.click(screen.getByRole("button", { name: /filters/i }));
     expect(screen.getByText("Level")).toBeInTheDocument();
@@ -455,7 +566,8 @@ describe("LogFilterBar on a plan without request logs", () => {
     const { onChange } = renderBar({ requestLogsLocked: true });
     const picker = screen.getByRole("combobox", { name: "Log type" });
     expect(
-      screen.getByLabelText("Search logs").parentElement!.className,
+      screen.getByLabelText("Search logs").closest("[data-log-search]")!
+        .className,
     ).not.toContain("max-sm:col-span-2");
     await user.click(picker);
     expect(

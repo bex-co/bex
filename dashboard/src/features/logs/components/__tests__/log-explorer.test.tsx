@@ -242,6 +242,35 @@ describe("log explorer shortcuts (w3/m509)", () => {
     fireEvent.keyDown(window, { key: "Home" });
     expect(viewport.scrollTop).toBe(0);
   });
+
+  // Render's NAVIGATE_VIEWER keys (`Logs-*.js`): from the page itself, 50px
+  // an arrow and 200px a Page key (w4/m887).
+  it("scrolls the list on the arrow and Page keys from the page, as Render's does", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<Explorer />);
+    const viewport = container.querySelector<HTMLElement>(
+      "[data-log-viewport]",
+    )!;
+    viewport.scrollTop = 100;
+    expect(document.activeElement).toBe(document.body);
+    await user.keyboard("{ArrowDown}");
+    expect(viewport.scrollTop).toBe(150);
+    await user.keyboard("{PageDown}");
+    expect(viewport.scrollTop).toBe(350);
+    await user.keyboard("{ArrowUp}{PageUp}");
+    expect(viewport.scrollTop).toBe(100);
+    // Shift and the modifiers keep the browser's meanings.
+    await user.keyboard(
+      "{Shift>}{ArrowDown}{/Shift}{Control>}{PageDown}{/Control}",
+    );
+    expect(viewport.scrollTop).toBe(100);
+    // A focused control keeps its own arrows, and a field its own.
+    act(() => screen.getByRole("button", { name: "Maximize" }).focus());
+    await user.keyboard("{ArrowDown}");
+    act(() => screen.getByRole("textbox", { name: "Search logs" }).focus());
+    await user.keyboard("{PageDown}");
+    expect(viewport.scrollTop).toBe(100);
+  });
 });
 
 describe("log explorer Options (w3/m509)", () => {

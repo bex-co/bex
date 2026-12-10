@@ -113,6 +113,41 @@ const enLogs: Record<string, TranslationEntry> = {
     description:
       "Accessible label for an active-filter chip's clear button; {label} is the filter's field name",
   },
+  "logs.addFilter": {
+    message: "Add a filter",
+    description:
+      "Search box menu (w4/m887): Render's heading over the fields a search can filter on (level:, status_code:, ...)",
+  },
+  "logs.commonFilterValues": {
+    message: "Common filter values",
+    description:
+      "Search box (w4/m887): Render's heading over the values a filter chip being edited can take",
+  },
+  "logs.syntaxTips": {
+    message: "Syntax tips",
+    description:
+      "Search box menu (w4/m887): Render's link to the logging docs on wildcards and regular expressions",
+  },
+  "logs.enterToAddFilter": {
+    message: "Press {key} to add as a filter",
+    description:
+      "Search box menu (w4/m887): hint on the highlighted field; {key} is the Enter key drawn as a key cap",
+  },
+  "logs.enterToSearch": {
+    message: "Press {key} to search",
+    description:
+      "Search box (w4/m887): hint on a filter chip's highlighted value; {key} is the Enter key drawn as a key cap",
+  },
+  "logs.arrowsToNavigate": {
+    message: "Press {key} to navigate options",
+    description:
+      "Search box menus (w4/m887): footer hint; {key} is the up and down arrow keys drawn as key caps",
+  },
+  "logs.filterValueLabel": {
+    message: "Value of the {label} filter",
+    description:
+      "Search box (w4/m887): accessible name of the value field inside a filter chip; {label} is the field's name, such as level or status_code",
+  },
   "logs.pathPlaceholder": {
     message: "Filter by path",
     description: "Placeholder for the request-path filter input",
@@ -164,15 +199,15 @@ const enLogs: Record<string, TranslationEntry> = {
   },
   "logs.linesKeysHint": {
     message:
-      "Use the up and down arrow keys to move between lines, Enter to show only that line's instance, and Shift+F10 to open its menu.",
+      "Use the arrow and Page keys to scroll, Tab to move between lines, Enter to show only that line's instance, and Shift+F10 to open its menu.",
     description:
-      "Logs tab: screen-reader description of the focused log list's keys - arrows move the row cursor, Enter shows only that line's instance, Shift+F10 opens the line's menu (w3/m528)",
+      "Log list: screen-reader description of the focused log list's keys (w4/m887) - the arrow and Page keys scroll it as Render's do, Tab moves between the lines in view, Enter shows only the focused line's instance, Shift+F10 opens its menu",
   },
   "logs.linesKeysShort": {
     message:
-      "↑↓ move between lines · Enter: only this instance · Shift+F10: menu",
+      "↑↓ PgUp PgDn scroll · Tab: next line · Enter: only this instance · Shift+F10: menu",
     description:
-      "Logs tab: the keys of the focused log list, shown in its corner while it has keyboard focus - arrows move between lines, Enter shows only that line's instance, Shift+F10 opens the line's menu",
+      "Log list: the keys of the focused log list, shown in its corner while it has keyboard focus (w4/m887) - the arrow and Page keys scroll, Tab moves to the next line, Enter shows only that line's instance, Shift+F10 opens the line's menu",
   },
   "logs.returnToBottom": {
     message: "Return to Bottom",
@@ -252,14 +287,14 @@ const enLogs: Record<string, TranslationEntry> = {
   },
   "logs.linesKeysHintMenu": {
     message:
-      "Use the up and down arrow keys to move between lines, and Shift+F10 to open a line's menu.",
+      "Use the arrow and Page keys to scroll, Tab to move between lines, and Shift+F10 to open a line's menu.",
     description:
-      "Log list without an instance filter (w3/m528): screen-reader description of its keys - arrows move the row cursor, Shift+F10 opens the line's menu",
+      "Log list without an instance filter: screen-reader description of its keys (w4/m887) - the arrow and Page keys scroll, Tab moves between lines, Shift+F10 opens the line's menu",
   },
   "logs.linesKeysShortMenu": {
-    message: "↑↓ move between lines · Shift+F10: menu",
+    message: "↑↓ PgUp PgDn scroll · Tab: next line · Shift+F10: menu",
     description:
-      "Log list without an instance filter (w3/m528): its keys, shown in its corner while it has keyboard focus",
+      "Log list without an instance filter: its keys, shown in its corner while it has keyboard focus (w4/m887)",
   },
   "logs.themeSettings": {
     message: "Theme Settings",

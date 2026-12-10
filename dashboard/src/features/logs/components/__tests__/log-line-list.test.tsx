@@ -442,10 +442,33 @@ describe("LogLineList ended (a finished deploy's log)", () => {
   });
 });
 
-describe("LogLineList keyboard row cursor", () => {
+// Render's list scrolls on the arrow and Page keys (`Logs-*.js`: 50px an
+// arrow, 200px a Page key) and has no row cursor; the keyboard moves between
+// the lines in view with Tab instead (w4/m887).
+describe("LogLineList keyboard (w4/m887)", () => {
   setupVirtualGeometry();
 
-  it("moves a row cursor with the arrow keys and filters by its instance on Enter", () => {
+  it("scrolls 50px on an arrow and 200px on a Page key, and moves no cursor", () => {
+    const { container } = render(<LogLineList lines={buffer(100)} />);
+    const viewport = viewportOf(container);
+    act(() => viewport.focus());
+    viewport.scrollTop = 600;
+    fireEvent.keyDown(viewport, { key: "ArrowDown" });
+    expect(viewport.scrollTop).toBe(650);
+    fireEvent.keyDown(viewport, { key: "PageDown" });
+    expect(viewport.scrollTop).toBe(850);
+    fireEvent.keyDown(viewport, { key: "ArrowUp" });
+    fireEvent.keyDown(viewport, { key: "PageUp" });
+    expect(viewport.scrollTop).toBe(600);
+    // Shift keeps the browser's own meaning (selection).
+    expect(
+      fireEvent.keyDown(viewport, { key: "ArrowDown", shiftKey: true }),
+    ).toBe(true);
+    expect(viewport.scrollTop).toBe(600);
+    expect(container.querySelector("[data-active]")).toBeNull();
+  });
+
+  it("makes each line in view a Tab stop: Enter shows only its instance, Escape returns to the list", () => {
     const onInstanceFilter = vi.fn();
     const lines = [
       line({ key: "a", message: "first", instance: "web-1" }),
@@ -457,21 +480,81 @@ describe("LogLineList keyboard row cursor", () => {
     const viewport = viewportOf(container);
     // The region names its keys for a screen reader.
     expect(viewport).toHaveAccessibleDescription(
-      "Use the up and down arrow keys to move between lines, Enter to show only that line's instance, and Shift+F10 to open its menu.",
+      "Use the arrow and Page keys to scroll, Tab to move between lines, Enter to show only that line's instance, and Shift+F10 to open its menu.",
     );
+    const rows = container.querySelectorAll<HTMLElement>("[data-index]");
+    expect([...rows].map((row) => row.tabIndex)).toEqual([0, 0]);
 
-    act(() => viewport.focus());
-    fireEvent.keyDown(viewport, { key: "ArrowDown" });
-    fireEvent.keyDown(viewport, { key: "ArrowDown" });
-    const rows = container.querySelectorAll("[data-index]");
-    expect(rows[1]).toHaveClass("outline-ring");
-    expect(rows[0]).not.toHaveClass("outline-ring");
+    act(() => rows[1].focus());
+    expect(rows[1]).toHaveAttribute("data-active");
+    expect(rows[0]).not.toHaveAttribute("data-active");
+    // ↓ on a line scrolls the list rather than moving to the next one.
+    fireEvent.keyDown(rows[1], { key: "ArrowDown" });
+    expect(rows[1]).toHaveFocus();
 
-    fireEvent.keyDown(viewport, { key: "Enter" });
+    fireEvent.keyDown(rows[1], { key: "Enter" });
     expect(onInstanceFilter).toHaveBeenCalledWith("web-2");
 
-    fireEvent.keyDown(viewport, { key: "Escape" });
-    expect(rows[1]).not.toHaveClass("outline-ring");
+    fireEvent.keyDown(rows[1], { key: "Escape" });
+    expect(viewport).toHaveFocus();
+    expect(rows[1]).not.toHaveAttribute("data-active");
+  });
+
+  it("leaves the lines scrolled out of view out of the Tab order", () => {
+    const { container } = render(<LogLineList lines={buffer(100)} />);
+    const viewport = viewportOf(container);
+    scrollViewport(viewport, {
+      scrollTop: 1200,
+      scrollHeight: 100 * 24 + 24,
+      clientHeight: VIRTUAL_VIEWPORT_HEIGHT,
+    });
+    const stops = [
+      ...container.querySelectorAll<HTMLElement>("[data-index]"),
+    ].filter((row) => row.tabIndex === 0);
+    const mounted = renderedRowCount(container);
+    // The overscan is mounted but not a stop: focusing it would scroll.
+    expect(stops.length).toBeGreaterThan(0);
+    expect(stops.length).toBeLessThan(mounted);
+    for (const row of stops) {
+      const index = Number(row.dataset.index);
+      expect(12 + (index + 1) * 24).toBeGreaterThan(1200);
+      expect(12 + index * 24).toBeLessThan(1200 + VIRTUAL_VIEWPORT_HEIGHT);
+    }
+  });
+});
+
+// Render's build log leaves a line's time blank in the same whole second as
+// the line before (`Logs-*.js`, w4/m887); every other log prints each time.
+describe("LogLineList repeated build times (w4/m887)", () => {
+  setupVirtualGeometry();
+
+  const second = [
+    line({ key: "a", message: "one", timestamp: "2026-07-05T10:36:01.100Z" }),
+    line({ key: "b", message: "two", timestamp: "2026-07-05T10:36:01.500Z" }),
+    line({ key: "c", message: "three", timestamp: "2026-07-05T10:36:01.900Z" }),
+    line({ key: "d", message: "four", timestamp: "2026-07-05T10:36:02.000Z" }),
+  ];
+  const omitted = (container: HTMLElement) =>
+    [...container.querySelectorAll("time")].map((time) =>
+      time.hasAttribute("data-omitted"),
+    );
+
+  it("shows a build line's time only when its second changes", () => {
+    const { container } = render(
+      <LogLineList lines={second} omitRepeatedTimes />,
+    );
+    expect(omitted(container)).toEqual([false, true, true, false]);
+    // The blank time keeps its words for a screen reader and Copy logs.
+    const blank = container.querySelectorAll("time")[1];
+    expect(blank).toHaveTextContent(/\d/);
+    expect(blank).toHaveAttribute("datetime", second[1].timestamp);
+  });
+
+  it("shows every time on a runtime log, and in descending order compares the line before in time", () => {
+    const { container, rerender } = render(<LogLineList lines={second} />);
+    expect(omitted(container)).toEqual([false, false, false, false]);
+    rerender(<LogLineList lines={second} omitRepeatedTimes order="desc" />);
+    expect(omitted(container)).toEqual([false, true, true, false]);
   });
 });
 
@@ -586,7 +669,7 @@ describe("LogLineList URL linkification (w32/095)", () => {
     ).toBeInTheDocument();
   });
 
-  it("preserves keyboard row navigation and lets Enter activate a focused link without triggering instance filtering", () => {
+  it("lets Enter activate a focused link on a line without triggering instance filtering", () => {
     const onInstanceFilter = vi.fn();
     const { container } = render(
       <LogLineList
@@ -605,18 +688,13 @@ describe("LogLineList URL linkification (w32/095)", () => {
         onInstanceFilter={onInstanceFilter}
       />,
     );
-    const viewport = viewportOf(container);
-
-    act(() => viewport.focus());
-    fireEvent.keyDown(viewport, { key: "ArrowDown" });
-    fireEvent.keyDown(viewport, { key: "ArrowDown" });
-    const rows = container.querySelectorAll("[data-index]");
-    expect(rows[1]).toHaveClass("outline-ring");
-
+    const rows = container.querySelectorAll<HTMLElement>("[data-index]");
     const link = screen.getByRole("link", {
       name: "https://hello-go.onbex.co",
     });
     act(() => link.focus());
+    // Focus in a line's link makes it the keyboard's line.
+    expect(rows[0]).toHaveAttribute("data-active");
     fireEvent.keyDown(link, { key: "Enter" });
     expect(onInstanceFilter).not.toHaveBeenCalled();
   });

@@ -242,6 +242,9 @@ export function DeployLogPanel({
         loadingOlder={loadingOlder}
         onLoadOlder={loadOlder}
         startedAt={startedAt}
+        // Build logs leave a line's time blank in the second before's, as
+        // Render's deploy page does for its Build logs type.
+        omitRepeatedTimes={typeChoice === "build"}
       />
     );
   }

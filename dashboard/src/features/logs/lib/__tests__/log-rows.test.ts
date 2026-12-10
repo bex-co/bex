@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseAnsi } from "../ansi";
-import { logLineText, logListRows, logRowsText } from "../log-rows";
+import { logLineText, logListRows, logRowsText, sameSecond } from "../log-rows";
 import type { LogLine } from "../../types";
 
 // Tests run in UTC (vitest.config.ts pins TZ), so a local day is a UTC day.
@@ -249,5 +249,20 @@ describe("logLineText (w3/m528)", () => {
     expect(
       logLineText(line("d", "2026-11-18T10:00:00Z", { message: "" })).trim(),
     ).toBe("");
+  });
+});
+
+// Render's build log compares whole seconds (`utils-*.js`, w4/m887).
+describe("sameSecond", () => {
+  it("compares whole seconds, never a line with no line before it", () => {
+    expect(
+      sameSecond("2026-11-19T10:36:01.900Z", "2026-11-19T10:36:01.000Z"),
+    ).toBe(true);
+    expect(
+      sameSecond("2026-11-19T10:36:02.000Z", "2026-11-19T10:36:01.999Z"),
+    ).toBe(false);
+    expect(sameSecond("2026-11-19T10:36:01.000Z", "")).toBe(false);
+    expect(sameSecond("", "2026-11-19T10:36:01.000Z")).toBe(false);
+    expect(sameSecond("not a time", "not a time")).toBe(false);
   });
 });

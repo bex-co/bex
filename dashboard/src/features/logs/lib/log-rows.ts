@@ -84,6 +84,30 @@ export function logListRows(
   return rows;
 }
 
+/**
+ * Render's scroll keys (`Logs-*.js`, its `NAVIGATE_VIEWER` keys): 50px an
+ * arrow and 200px a Page key, in the focused list or from the page.
+ */
+export const LOG_SCROLL_STEPS: ReadonlyMap<string, number> = new Map([
+  ["ArrowUp", -50],
+  ["ArrowDown", 50],
+  ["PageUp", -200],
+  ["PageDown", 200],
+]);
+
+/**
+ * Whether a line's time falls in the same whole second as the line before it
+ * (`previous`, empty for none): Render's build log leaves such a line's time
+ * blank (its `utils-*.js` compares whole seconds).
+ */
+export function sameSecond(timestamp: string, previous: string): boolean {
+  if (!timestamp || !previous) return false;
+  return (
+    Math.floor(Date.parse(timestamp) / 1000) ===
+    Math.floor(Date.parse(previous) / 1000)
+  );
+}
+
 /** What a row shows of its message: the text, as its spans when styled. */
 function shownMessage(line: Pick<LogLine, "message" | "spans">) {
   return line.spans

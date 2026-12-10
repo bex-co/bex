@@ -13,7 +13,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import type { LogLineListHandle } from "../components/log-line-list";
 import { logDisplaySetting, type LogDisplay } from "../lib/log-display";
 import { logOrderSetting } from "../lib/log-order";
-import type { LogOrder } from "../lib/log-rows";
+import { LOG_SCROLL_STEPS, type LogOrder } from "../lib/log-rows";
 
 /** What one log explorer's toolbar, options and shortcuts drive (w3/m509). */
 export interface LogExplorer {
@@ -40,7 +40,16 @@ const OWNS_ITS_KEYS =
 const TYPING =
   'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="searchbox"]';
 // The keys the explorer answers, lowercased.
-const SHORTCUT_KEYS = new Set(["/", "m", "home", "end", "escape", "c", "l"]);
+const SHORTCUT_KEYS = new Set([
+  "/",
+  "m",
+  "home",
+  "end",
+  "escape",
+  "c",
+  "l",
+  ...[...LOG_SCROLL_STEPS.keys()].map((key) => key.toLowerCase()),
+]);
 // A modal open over the page, wherever focus has gone.
 const OPEN_MODAL =
   '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
@@ -48,17 +57,18 @@ const OPEN_MODAL =
 /**
  * One log explorer's display options and Render's keyboard shortcuts
  * (render.com/docs/logging): `/` focuses search, `M` toggles full screen and
- * `Esc` leaves it, `Home`/`End` jump to the list's top and bottom,
- * `⌘/Ctrl ⇧ C` copies every line shown, and `Shift+L` clears a live tail's
- * lines (`clear` is only given while the tail is live). No shortcut fires
- * while the reader types in a field, nor while a menu, dialog or other
- * widget that moves its own focus has it; `Esc` alone still leaves full
- * screen from a field.
+ * `Esc` leaves it, `Home`/`End` jump to the list's top and bottom, the arrow
+ * and Page keys scroll it (Render's 50px and 200px, while nothing on the
+ * page has focus; the focused list scrolls itself), `⌘/Ctrl ⇧ C` copies
+ * every line shown, and `Shift+L` clears a live tail's lines (`clear` is
+ * only given while the tail is live). No shortcut fires while the reader
+ * types in a field, nor while a menu, dialog or other widget that moves its
+ * own focus has it; `Esc` alone still leaves full screen from a field.
  */
 export function useLogExplorer({ clear }: { clear?: () => void } = {}): {
   explorer: LogExplorer;
   /** Attach the explorer's line list (LogLineList's `handleRef`), for
-   *  Home/End and Copy logs. */
+   *  Home/End, the scroll keys and Copy logs. */
   attachList: (handle: LogLineListHandle | null) => void;
   /** Attach the explorer's search box (its `ref`), which `/` focuses. */
   attachSearch: (input: HTMLInputElement | null) => void;
@@ -97,6 +107,17 @@ export function useLogExplorer({ clear }: { clear?: () => void } = {}): {
     if (target?.closest(OWNS_ITS_KEYS) || document.querySelector(OPEN_MODAL))
       return;
     const modified = event.metaKey || event.ctrlKey || event.altKey;
+    const step = LOG_SCROLL_STEPS.get(event.key);
+    if (step !== undefined) {
+      // As Render's: only from the page itself, so a focused control keeps
+      // its own arrows, and Shift keeps the browser's.
+      const focused = document.activeElement;
+      if (event.shiftKey || modified || !listRef.current) return;
+      if (focused && focused !== document.body) return;
+      event.preventDefault();
+      listRef.current.scrollBy(step);
+      return;
+    }
     if (key === "escape") {
       if (!modified && maximized) {
         event.preventDefault();

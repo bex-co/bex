@@ -104,6 +104,41 @@ const koLogs: Record<string, TranslationEntry> = {
     description:
       "Accessible label for an active-filter chip's clear button; {label} is the filter's field name",
   },
+  "logs.addFilter": {
+    message: "필터 추가",
+    description:
+      "Search box menu (w4/m887): Render's heading over the fields a search can filter on (level:, status_code:, ...)",
+  },
+  "logs.commonFilterValues": {
+    message: "자주 쓰는 필터 값",
+    description:
+      "Search box (w4/m887): Render's heading over the values a filter chip being edited can take",
+  },
+  "logs.syntaxTips": {
+    message: "구문 팁",
+    description:
+      "Search box menu (w4/m887): Render's link to the logging docs on wildcards and regular expressions",
+  },
+  "logs.enterToAddFilter": {
+    message: "{key} 키를 눌러 필터로 추가",
+    description:
+      "Search box menu (w4/m887): hint on the highlighted field; {key} is the Enter key drawn as a key cap",
+  },
+  "logs.enterToSearch": {
+    message: "{key} 키를 눌러 검색",
+    description:
+      "Search box (w4/m887): hint on a filter chip's highlighted value; {key} is the Enter key drawn as a key cap",
+  },
+  "logs.arrowsToNavigate": {
+    message: "{key} 키로 옵션 이동",
+    description:
+      "Search box menus (w4/m887): footer hint; {key} is the up and down arrow keys drawn as key caps",
+  },
+  "logs.filterValueLabel": {
+    message: "{label} 필터 값",
+    description:
+      "Search box (w4/m887): accessible name of the value field inside a filter chip; {label} is the field's name, such as level or status_code",
+  },
   "logs.pathPlaceholder": {
     message: "경로로 필터링",
     description: "Placeholder for the request-path filter input",
@@ -155,14 +190,15 @@ const koLogs: Record<string, TranslationEntry> = {
   },
   "logs.linesKeysHint": {
     message:
-      "위아래 화살표 키로 줄 사이를 이동하고, Enter로 해당 줄의 인스턴스만 표시하며, Shift+F10으로 해당 줄의 메뉴를 엽니다.",
+      "화살표 키와 Page Up/Page Down으로 스크롤하고, Tab으로 줄 사이를 이동하고, Enter로 해당 줄의 인스턴스만 표시하고, Shift+F10으로 메뉴를 엽니다.",
     description:
-      "Logs tab: screen-reader description of the focused log list's keys - arrows move the row cursor, Enter shows only that line's instance, Shift+F10 opens the line's menu (w3/m528)",
+      "Log list: screen-reader description of the focused log list's keys (w4/m887) - the arrow and Page keys scroll it as Render's do, Tab moves between the lines in view, Enter shows only the focused line's instance, Shift+F10 opens its menu",
   },
   "logs.linesKeysShort": {
-    message: "↑↓ 줄 이동 · Enter: 이 인스턴스만 보기 · Shift+F10: 메뉴",
+    message:
+      "↑↓ PgUp PgDn 스크롤 · Tab: 다음 줄 · Enter: 이 인스턴스만 보기 · Shift+F10: 메뉴",
     description:
-      "Logs tab: the keys of the focused log list, shown in its corner while it has keyboard focus - arrows move between lines, Enter shows only that line's instance, Shift+F10 opens the line's menu",
+      "Log list: the keys of the focused log list, shown in its corner while it has keyboard focus (w4/m887) - the arrow and Page keys scroll, Tab moves to the next line, Enter shows only that line's instance, Shift+F10 opens the line's menu",
   },
   "logs.returnToBottom": {
     message: "맨 아래로 돌아가기",
@@ -237,14 +273,14 @@ const koLogs: Record<string, TranslationEntry> = {
   },
   "logs.linesKeysHintMenu": {
     message:
-      "위아래 화살표 키로 줄 사이를 이동하고, Shift+F10으로 해당 줄의 메뉴를 엽니다.",
+      "화살표 키와 Page Up/Page Down으로 스크롤하고, Tab으로 줄 사이를 이동하고, Shift+F10으로 해당 줄의 메뉴를 엽니다.",
     description:
-      "Log list without an instance filter (w3/m528): screen-reader description of its keys - arrows move the row cursor, Shift+F10 opens the line's menu",
+      "Log list without an instance filter: screen-reader description of its keys (w4/m887) - the arrow and Page keys scroll, Tab moves between lines, Shift+F10 opens the line's menu",
   },
   "logs.linesKeysShortMenu": {
-    message: "↑↓ 줄 이동 · Shift+F10: 메뉴",
+    message: "↑↓ PgUp PgDn 스크롤 · Tab: 다음 줄 · Shift+F10: 메뉴",
     description:
-      "Log list without an instance filter (w3/m528): its keys, shown in its corner while it has keyboard focus",
+      "Log list without an instance filter: its keys, shown in its corner while it has keyboard focus (w4/m887)",
   },
   "logs.themeSettings": {
     message: "테마 설정",

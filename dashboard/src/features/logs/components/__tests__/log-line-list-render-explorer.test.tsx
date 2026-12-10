@@ -422,27 +422,39 @@ describe("the row menu (w3/m528 t005-t007)", () => {
     ).toHaveAttribute("href", "/ctx/k0");
   });
 
-  it("opens the keyboard cursor's row menu on Shift+F10, as the hint says, and keeps the cursor", async () => {
+  it("opens the focused line's row menu on Shift+F10, as the hint says, and gives the line its focus back", async () => {
     const user = userEvent.setup();
     const { container } = render(<LogLineList lines={range(0, 5)} />);
     const viewport = viewportOf(container);
     expect(viewport).toHaveAccessibleDescription(
-      "Use the up and down arrow keys to move between lines, and Shift+F10 to open a line's menu.",
+      "Use the arrow and Page keys to scroll, Tab to move between lines, and Shift+F10 to open a line's menu.",
     );
-    act(() => viewport.focus());
-    fireEvent.keyDown(viewport, { key: "ArrowDown" });
-    const active = container.querySelector<HTMLElement>("[data-active]")!;
-    // The cursor's row shows the button too, with no pointer on it.
-    expect(active).toContainElement(menuButton());
-    fireEvent.keyDown(viewport, { key: "F10", shiftKey: true });
+    const row = rowOf(container, 1);
+    act(() => row.focus());
+    expect(row).toHaveAttribute("data-active");
+    // The focused line shows the button too, with no pointer on it.
+    expect(row).toContainElement(menuButton());
+    fireEvent.keyDown(row, { key: "F10", shiftKey: true });
     expect(
       await screen.findByRole("menuitem", { name: "Copy log line" }),
     ).toBeInTheDocument();
-    expect(container.querySelector("[data-active]")).toBe(active);
+    expect(container.querySelector("[data-active]")).toBe(row);
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menuitem")).toBeNull();
-    expect(viewport).toHaveFocus();
-    expect(container.querySelector("[data-active]")).toBe(active);
+    expect(row).toHaveFocus();
+    expect(container.querySelector("[data-active]")).toBe(row);
+  });
+
+  it("leaves a clicked line to the pointer, with no keyboard focus of its own (w4/m887)", () => {
+    const { container } = render(<LogLineList lines={range(0, 5)} />);
+    const row = rowOf(container, 2);
+    fireEvent.pointerDown(viewportOf(container));
+    act(() => row.focus());
+    expect(container.querySelector("[data-active]")).toBeNull();
+    // A key afterwards is the keyboard's again.
+    fireEvent.keyDown(row, { key: "Shift" });
+    act(() => rowOf(container, 3).focus());
+    expect(rowOf(container, 3)).toHaveAttribute("data-active");
   });
 
   it("offers SSH into instance as a link on a running instance, disabled with Render's reason otherwise, and not without an instance", async () => {
