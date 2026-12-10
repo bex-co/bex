@@ -173,7 +173,6 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/eventvocab"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
-	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -754,17 +753,28 @@ type OOMKilledInfo struct {
 }
 
 // withMemoryLimit fills the memory limit of an instance or pre-deploy command
-// that was killed for memory from the service's plan: a running instance's
-// (server_failed, Details.MemoryLimit), a release's that ran out while
-// starting (deploy_ended's reason.failure.oomKilled, w4/630), or a pre-deploy
+// that was killed for memory: a running instance's (server_failed,
+// Details.MemoryLimit), a release's that ran out while starting
+// (deploy_ended's reason.failure.oomKilled, w4/630), or a pre-deploy
 // command's (pre_deploy_ended and pre_deploy_failed deploy_ended, w33/m751).
-// An unknown plan leaves it empty.
-func withMemoryLimit(ev *Event, tier string) {
+// It is the limit recorded with the event: the plan the deploy's release ran
+// (store.ServiceEventRow.DeployPlan), or the one a server_failed recorded as
+// it happened, so neither a plan saved since nor one deployed since rewrites
+// it (w5/m930). A row recorded before either was kept reads the plan a's
+// instances run (App.RunningTier); with no service (a nil a) and no record,
+// or an unknown plan, it stays empty.
+func withMemoryLimit(ev *Event, r store.ServiceEventRow, a *appv1alpha1.App) {
 	if !memoryKilled(*ev) {
 		return
 	}
-	_, memory, _, ok := tiers.Compute.Resources(cmp.Or(tier, "free"))
-	if !ok {
+	memory := r.FactMemoryLimit
+	if ev.Type != TypeServerFailed && r.DeployPlan != "" {
+		memory = store.PlanMemoryLimit(r.DeployPlan)
+	}
+	if memory == "" && a != nil {
+		memory = store.PlanMemoryLimit(a.RunningTier())
+	}
+	if memory == "" {
 		return
 	}
 	if ev.Type == TypeServerFailed {
@@ -1272,7 +1282,7 @@ func (s *Service) List(ctx context.Context, service string, filter Filter) ([]Ev
 		// the serviceId GET /v1/events/{id} answers (w8/380).
 		ev := view(r, appID)
 		withoutGitImage(&ev, r, a)
-		withMemoryLimit(&ev, a.Spec.Tier)
+		withMemoryLimit(&ev, r, a)
 		out = append(out, ev)
 	}
 	s.resolveUsers(ctx, out)
@@ -1367,9 +1377,7 @@ func (s *Service) Get(ctx context.Context, eventID string) (Event, error) {
 		}
 	}
 	withoutGitImage(&event, lookup.Event, a)
-	if a != nil {
-		withMemoryLimit(&event, a.Spec.Tier)
-	}
+	withMemoryLimit(&event, lookup.Event, a)
 	page := []Event{event}
 	s.resolveUsers(ctx, page)
 	event = page[0]

@@ -75,6 +75,14 @@ func TestInstanceExitFactsCarryTheCauseAndTheInstance(t *testing.T) {
 	if !facts[2].At.Equal(at) {
 		t.Errorf("the fact is dated %s, want the exit's own time %s", facts[2].At, at)
 	}
+	// w5/m930: a memory kill records the limit of the plan the instances run
+	// as it happens, never a plan only saved for the next deploy (w6/m609).
+	app.Spec.Tier, app.Status.ServedTier = "standard", "free"
+	for i, f := range instanceExitFacts("srv-1", app) {
+		if want := map[bool]string{true: "512Mi"}[i == 1]; f.MemoryLimit != want {
+			t.Errorf("fact %d memory limit = %q, want %q", i, f.MemoryLimit, want)
+		}
+	}
 	// w10/m780: an eviction is Render's evicted with its evictionReason, under
 	// a key of its own, and records no exit status.
 	evicted := &appv1alpha1.App{}

@@ -476,7 +476,7 @@ func (s *Service) openRelease(ctx context.Context, a *appv1alpha1.App, appID str
 			return err
 		}
 		var err error
-		d, err = open(store.WithAdoptedRelease(ctx, a), patchedGeneration(previous, a.Generation))
+		d, err = open(store.WithReleasePlan(store.WithAdoptedRelease(ctx, a), a), patchedGeneration(previous, a.Generation))
 		return err
 	})
 	if err == nil {
@@ -1689,14 +1689,8 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 	if !BuildStored(a, target) {
 		return DeployView{}, fmt.Errorf("%w: the build of deploy %q (%s) is no longer stored — only a service's recent builds are kept. %s instead", core.ErrConflict, deployID, store.PublicImageRef(target.ResolvedImage), redeployHint(a, target, true))
 	}
-	if target.Status == store.DeployDeactivated {
-		ids, limited, err := s.freeRollbackTargets(ctx, a)
-		if err != nil {
-			return DeployView{}, err
-		}
-		if limited && !slices.Contains(ids, deployID) {
-			return DeployView{}, fmt.Errorf("%w: a Free web service can roll back only to its two most recent previous deploys, and deploy %q is older. Upgrade the compute plan to roll back further, or %s", core.ErrConflict, deployID, redeployHint(a, target, false))
-		}
+	if err := s.requireWithinFreeDepth(ctx, a, target); err != nil {
+		return DeployView{}, err
 	}
 	// A static site restores the target's retained publication, built or
 	// published straight from its repository (w4/m197): today's saved publish
@@ -1724,8 +1718,13 @@ func (s *Service) rollbackFetched(ctx context.Context, service string, a *appv1a
 	}
 	disablesAutoDeploy := o.DisableAutoDeploy && a.Spec.AutoDeploy
 	fromTrigger := core.RenderAutoDeployTrigger(a.Spec.AutoDeploy, a.Spec.AutoDeployTrigger)
-	d, err := s.openSelectedRelease(ctx, a, func(*appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
-		return target, selected, nil
+	// The release runs the plan saved on the App its write changes, so the
+	// depth is judged again on that App, read under the trigger lock: a plan
+	// saved since the check above cannot take a deep target onto Free. A save
+	// that lands after the write is held for the next deploy, and the operator
+	// runs this release on the spec it was requested with (w22/m787, w5/m930).
+	d, err := s.openSelectedRelease(ctx, a, func(a *appv1alpha1.App) (store.Deploy, *appv1alpha1.ReleaseConfigReference, error) {
+		return target, selected, s.requireWithinFreeDepth(ctx, a, target)
 	}, selectedOpening{rowTrigger: store.TriggerRollback, disableAutoDeploy: o.DisableAutoDeploy})
 	if err != nil {
 		return DeployView{}, err

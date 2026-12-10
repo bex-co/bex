@@ -18,12 +18,14 @@ package deploys
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -156,13 +158,25 @@ func BuildStored(a *appv1alpha1.App, d store.Deploy) bool {
 // instances" (render.com/docs/free, w8/262).
 const freeRollbackDepth = 2
 
+// freeRollbackLimited reports whether a's rollbacks keep to Free's depth: a
+// web service whose instances run Free (App.RunningTier) or whose saved plan
+// is Free. A rollback stamps a release, which runs the saved plan, so a saved
+// Free plan is the one a deep target would run on; and while a paid plan saved
+// on a Free service waits for its deploy, the service is still a Free one
+// (w6/m609). Either plan being Free limits it, w6/m795's convention for a plan
+// change waiting for its deploy (w5/m930).
+func freeRollbackLimited(a *appv1alpha1.App) bool {
+	return core.FreeWebService(a.Spec.Type, a.Spec.Tier) || core.FreeWebService(a.Spec.Type, a.RunningTier())
+}
+
 // freeRollbackTargets is the set of deploy ids a Free web service may roll
 // back to: its freeRollbackDepth most recent deploys that went live and were
 // since replaced. limited is false for every other service, which has no
-// depth rule. The deploy that is still live is not a step back and is never
-// judged by depth (RollbackActionable decides whether it is a recovery).
+// depth rule (freeRollbackLimited). The deploy that is still live is not a
+// step back and is never judged by depth (RollbackActionable decides whether
+// it is a recovery).
 func (s *Service) freeRollbackTargets(ctx context.Context, a *appv1alpha1.App) (ids []string, limited bool, err error) {
-	if !core.FreeWebService(a.Spec.Type, a.Spec.Tier) {
+	if !freeRollbackLimited(a) {
 		return nil, false, nil
 	}
 	previous, err := s.Store.ListDeploys(ctx, appStoreID(a), store.DeployFilter{
@@ -176,6 +190,29 @@ func (s *Service) freeRollbackTargets(ctx context.Context, a *appv1alpha1.App) (
 		ids[i] = p.ID
 	}
 	return ids, true, nil
+}
+
+// requireWithinFreeDepth refuses a rollback to target, a previous deploy, past
+// Free's depth (freeRollbackTargets), with the way to roll back further: the
+// deploy that applies a saved paid plan, or an upgrade.
+func (s *Service) requireWithinFreeDepth(ctx context.Context, a *appv1alpha1.App, target store.Deploy) error {
+	if target.Status != store.DeployDeactivated {
+		return nil
+	}
+	ids, limited, err := s.freeRollbackTargets(ctx, a)
+	if err != nil || !limited || slices.Contains(ids, target.ID) {
+		return err
+	}
+	further := "Upgrade the compute plan to roll back further"
+	switch saved := a.Spec.Tier; {
+	case core.PaidPlan(saved):
+		plan, _ := tiers.Compute.ByID(saved)
+		further = "Deploy the saved " + plan.RenderPlan + " plan to roll back further"
+	case core.PaidPlan(a.RunningTier()):
+		further = "A rollback runs the saved free plan. Upgrade the compute plan to roll back further"
+	}
+	return fmt.Errorf("%w: a Free web service can roll back only to its two most recent previous deploys, and deploy %q is older. %s, or %s",
+		core.ErrConflict, target.ID, further, redeployHint(a, target, false))
 }
 
 // beyondFreeDepth reports whether d is a previous deploy a Free web service

@@ -51,8 +51,12 @@ type RollbackComparison struct {
 	// CurrentLiveDeploy is nil when no release serves.
 	CurrentLiveDeploy *ComparedDeploy
 	Deploy            ComparedDeploy
-	// CurrentPlanLower is Render's plan warning: the saved plan, which a
-	// rollback keeps, sits below the target's in the compute ladder.
+	// CurrentPlanLower is Render's plan warning: the plan the rollback runs
+	// sits below the target's in the compute ladder. That is the saved plan:
+	// a rollback uses the current compute plan, not the target's
+	// (render.com/docs/rollbacks, "What's rolled back?"), and while a saved
+	// plan waits for its deploy, the rollback is that deploy, not the plan the
+	// instances run now (w5/m930).
 	CurrentPlanLower bool
 }
 

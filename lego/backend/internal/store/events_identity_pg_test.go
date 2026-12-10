@@ -116,10 +116,10 @@ func TestPGServiceEventsKeepAuditOwnershipAcrossNameReuse(t *testing.T) {
 					{Key: legacyID + ":", At: createdAt.Add(5 * time.Minute), Source: EventSourceAudit, Verb: "apps.Restart", Caller: "fixture-owner"},
 					factRows[1], factRows[0],
 					{Key: app.FirstDeployID + ":ended", At: finishedAt, Source: EventSourceDeploy, Phase: EventPhaseEnded,
-						DeployID: app.FirstDeployID, Status: DeployLive, Image: "nginx:1", CommitID: "abc123", CommitMessage: "fixture rollout",
+						DeployID: app.FirstDeployID, Status: DeployLive, DeployPlan: app.Tier, Image: "nginx:1", CommitID: "abc123", CommitMessage: "fixture rollout",
 						Caller: "fixture-owner", StartedAt: &startedAt, FinishedAt: &finishedAt},
 					{Key: app.FirstDeployID + ":started", At: startedAt, Source: EventSourceDeploy, Phase: EventPhaseStarted,
-						DeployID: app.FirstDeployID, Trigger: TriggerCreate, Image: "nginx:1", CommitID: "abc123", CommitMessage: "fixture rollout",
+						DeployID: app.FirstDeployID, Trigger: TriggerCreate, DeployPlan: app.Tier, Image: "nginx:1", CommitID: "abc123", CommitMessage: "fixture rollout",
 						Caller: "fixture-owner", StartedAt: &startedAt, FinishedAt: &finishedAt},
 				}
 				filter := ServiceEventFilter{

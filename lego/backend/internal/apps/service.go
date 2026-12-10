@@ -5155,7 +5155,8 @@ func (s *Service) redeployFetched(ctx context.Context, a *appv1alpha1.App, commi
 			// make the git host redeliver the push, re-bumping every matched App.
 			// The reconciler's superseded-row cancel is the backstop for the
 			// open row this row would have replaced.
-			if _, err := s.Store.CreateDeploy(store.WithDeployRuntime(store.WithAdoptedRelease(ctx, a), core.EffectiveRuntime(a.Spec, a.Spec.Type)), appID, store.TriggerNewCommit, a.Spec.Image, releaseGeneration, commit, "", false); err != nil {
+			rowCtx := store.WithReleasePlan(store.WithAdoptedRelease(ctx, a), a)
+			if _, err := s.Store.CreateDeploy(store.WithDeployRuntime(rowCtx, core.EffectiveRuntime(a.Spec, a.Spec.Type)), appID, store.TriggerNewCommit, a.Spec.Image, releaseGeneration, commit, "", false); err != nil {
 				log.Printf("webhook: recording redeploy of %s: %v", a.Name, err)
 			}
 		}

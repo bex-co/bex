@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // server_failed_reason_test.go is w8/m158 t003. A running service's process
@@ -46,7 +47,7 @@ func TestServerFailedReasonNamesTheCause(t *testing.T) {
 		tc.row.Source, tc.row.FactType, tc.row.Key = store.EventSourceFact, TypeServerFailed, "k:"+tc.name
 		tc.row.InstanceID = "web-7d9f5c-abcde"
 		ev := view(tc.row, "srv-1")
-		withMemoryLimit(&ev, tc.tier)
+		withMemoryLimit(&ev, tc.row, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Tier: tc.tier}})
 		body, err := json.Marshal(toRenderEvent(ev))
 		if err != nil {
 			t.Fatal(err)
@@ -61,7 +62,7 @@ func TestServerFailedReasonNamesTheCause(t *testing.T) {
 	}
 	// The limit belongs to a memory kill of a service: no other event gets it.
 	other := view(store.ServiceEventRow{Source: store.EventSourceFact, FactType: TypeServerFailed, ReasonCode: store.EventReasonNonZeroExit, FactExitCode: &exit, Key: "k"}, "srv-1")
-	withMemoryLimit(&other, "free")
+	withMemoryLimit(&other, store.ServiceEventRow{}, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Tier: "free"}})
 	if other.Details.MemoryLimit != "" {
 		t.Errorf("a crash carries a memory limit %q", other.Details.MemoryLimit)
 	}

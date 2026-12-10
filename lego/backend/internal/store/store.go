@@ -564,11 +564,19 @@ type Deploy struct {
 	// notice. Not Render deploy fields on REST.
 	BlueprintID     string `json:"-"`
 	BlueprintSyncID string `json:"-"`
-	// FreePlanTransition records a settings deploy that moved the service
-	// from a paid plan to the free one (w1/m659): Render's
-	// triggerDetails.isTransitionToFreeTier, the deploy page's "Updated to a
-	// free compute plan" notice.
+	// FreePlanTransition records a deploy that moves the service from the
+	// paid plan its instances ran onto the Free plan it applies (w1/m659,
+	// w5/m930): Render's triggerDetails.isTransitionToFreeTier, the deploy
+	// page's "Updated to a free compute plan" notice. Written when the
+	// deploy's release opens (WithReleasePlan).
 	FreePlanTransition bool `json:"-"`
+	// Plan is the compute plan the deploy's release runs, a tier id
+	// (WithReleasePlan, w5/m930): the one its instances' memory limit is, so
+	// an out-of-memory event of this deploy names the limit it ran out of,
+	// whatever plan is saved or deployed since. "" for a deploy that has not
+	// opened its release and for rows written before it was recorded. Not a
+	// Render deploy field.
+	Plan string `json:"-"`
 }
 
 type blueprintSyncKey struct{}
@@ -593,18 +601,40 @@ func BlueprintSyncOf(ctx context.Context) (blueprintID, syncID string) {
 	return ref.blueprintID, ref.syncID
 }
 
-type freePlanTransitionKey struct{}
+type releasePlanKey struct{}
 
-// WithFreePlanTransition marks the deploy row opened under ctx as one that
-// moves its service from a paid plan to the free one (w1/m659).
-func WithFreePlanTransition(ctx context.Context) context.Context {
-	return context.WithValue(ctx, freePlanTransitionKey{}, true)
+// releasePlan is what WithReleasePlan recorded: the plan a's instances ran
+// and the plan its new release runs.
+type releasePlan struct{ running, applied string }
+
+// WithReleasePlan tells the deploy row whose release opens under ctx the plan
+// that release runs and the plan the service's instances ran until then
+// (w5/m930). a is the App as the write opening the release leaves it: the
+// release runs its saved plan, as every release does (the operator adopts the
+// saved spec, or the spec the release was requested with when a later save
+// waits for the next deploy, w22/m787), and its instances run
+// App.RunningTier (w6/m609). Every path that opens a release passes it, so
+// the row records Plan and FreePlanTransition alike on each.
+func WithReleasePlan(ctx context.Context, a *appv1alpha1.App) context.Context {
+	if a == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, releasePlanKey{}, releasePlan{running: a.RunningTier(), applied: a.Spec.Tier})
 }
 
-// FreePlanTransition reports a ctx WithFreePlanTransition marked.
+// ReleasePlan is the plan WithReleasePlan recorded the release runs, or "".
+func ReleasePlan(ctx context.Context) string {
+	plan, _ := ctx.Value(releasePlanKey{}).(releasePlan)
+	return plan.applied
+}
+
+// FreePlanTransition reports whether the release WithReleasePlan recorded
+// moves the service from the paid plan its instances ran onto Free: Render's
+// "Updated to a free compute plan" (w1/m659). A service that never ran a paid
+// plan never moves onto Free, whatever was saved in between (w5/m930).
 func FreePlanTransition(ctx context.Context) bool {
-	marked, _ := ctx.Value(freePlanTransitionKey{}).(bool)
-	return marked
+	plan, _ := ctx.Value(releasePlanKey{}).(releasePlan)
+	return core.PaidPlan(plan.running) && !core.PaidPlan(plan.applied)
 }
 
 type deployUpdatedPropertyKey struct{}
@@ -1583,10 +1613,11 @@ func (s *PGStore) CreateApp(ctx context.Context, a App) (App, error) {
 			if _, err := tx.Exec(ctx,
 				// The resolved commit's author time and build, as every other
 				// deploy insert writes them (w4/638).
-				`INSERT INTO deploys (id, app_id, trigger, image, repo, branch, runtime, generation, commit, commit_message, commit_author_at, build_id, status, triggered_by)
-				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14)`,
+				// The first release runs the plan the service is created on.
+				`INSERT INTO deploys (id, app_id, trigger, image, repo, branch, runtime, generation, commit, commit_message, commit_author_at, build_id, status, triggered_by, plan)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15)`,
 				deployID, a.ID, TriggerCreate, a.Image, deployRepo, deployBranch, deployRuntime, FirstDeployGeneration, a.FirstDeployCommit.Hash, a.FirstDeployCommit.Message,
-				a.FirstDeployCommit.AuthorAt, a.FirstDeployCommit.BuildID, DeployCreated, core.SubjectFrom(ctx)); err != nil {
+				a.FirstDeployCommit.AuthorAt, a.FirstDeployCommit.BuildID, DeployCreated, core.SubjectFrom(ctx), a.Tier); err != nil {
 				return err
 			}
 			// Retain the name now, in the same transaction, so the service's
@@ -3047,7 +3078,8 @@ func (s *PGStore) CreateDeploy(ctx context.Context, appID, trigger, image string
 // uncertain database commit, including after the deploy has become terminal.
 // The app row lock serializes the lookup and insert with every deploy creator.
 func (s *PGStore) EnsureCheckedDeploy(ctx context.Context, appID string, generation int64, commit CommitInfo) (Deploy, error) {
-	d := Deploy{ID: ids.New(ids.Deploy), AppID: appID, Trigger: TriggerNewCommit, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt, Status: DeployCreated}
+	d := Deploy{ID: ids.New(ids.Deploy), AppID: appID, Trigger: TriggerNewCommit, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt,
+		FreePlanTransition: FreePlanTransition(ctx), Plan: ReleasePlan(ctx), Status: DeployCreated}
 	if err := s.awaitDeployAheadRecorded(ctx, appID); err != nil {
 		return Deploy{}, classify("checked deploy", err)
 	}
@@ -3095,7 +3127,7 @@ func (s *PGStore) createDeploy(ctx context.Context, appID, trigger, image string
 	if id := AwaitingBuildDeployID(ctx); id != "" {
 		return s.promoteAwaitingBuildDeploy(ctx, id, appID, image, generation, commit, replaced)
 	}
-	d := Deploy{ID: ids.New(ids.Deploy), AppID: appID, Trigger: trigger, Image: image, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt, BuildID: commit.BuildID, BuildDeployScope: BuildDeployScopeFrom(ctx), TriggeredBy: triggeredBy, ClearCache: clearCache, FreePlanTransition: FreePlanTransition(ctx), Status: DeployCreated}
+	d := Deploy{ID: ids.New(ids.Deploy), AppID: appID, Trigger: trigger, Image: image, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt, BuildID: commit.BuildID, BuildDeployScope: BuildDeployScopeFrom(ctx), TriggeredBy: triggeredBy, ClearCache: clearCache, FreePlanTransition: FreePlanTransition(ctx), Plan: ReleasePlan(ctx), Status: DeployCreated}
 	if trigger == TriggerBlueprintSync {
 		d.BlueprintID, d.BlueprintSyncID = BlueprintSyncOf(ctx)
 	}
@@ -3128,10 +3160,10 @@ func insertDeploy(ctx context.Context, tx pgx.Tx, d *Deploy, replacedReason stri
 		updatedProperty = DeployUpdatedProperty(ctx)
 	}
 	return tx.QueryRow(ctx,
-		`INSERT INTO deploys (id, app_id, trigger, image, repo, branch, runtime, generation, commit, commit_message, commit_author_at, triggered_by, status, overlap_pending, finished_at, cancel_reason, clear_cache, build_id, build_deploy_scope, blueprint_id, blueprint_sync_id, free_plan_transition, triggered_with_api_key, trigger_user_agent, updated_property)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CASE WHEN $13 = $15 THEN clock_timestamp() END, $16, $17, NULLIF($18, ''), $19, NULLIF($20, ''), NULLIF($21, ''), $22, $23, $24, $25)
+		`INSERT INTO deploys (id, app_id, trigger, image, repo, branch, runtime, generation, commit, commit_message, commit_author_at, triggered_by, status, overlap_pending, finished_at, cancel_reason, clear_cache, build_id, build_deploy_scope, blueprint_id, blueprint_sync_id, free_plan_transition, triggered_with_api_key, trigger_user_agent, updated_property, plan)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CASE WHEN $13 = $15 THEN clock_timestamp() END, $16, $17, NULLIF($18, ''), $19, NULLIF($20, ''), NULLIF($21, ''), $22, $23, $24, $25, $26)
 		 RETURNING created_at, updated_at, finished_at`,
-		d.ID, d.AppID, d.Trigger, d.Image, d.Repo, d.Branch, d.Runtime, d.Generation, d.Commit, d.CommitMessage, d.CommitAuthorAt, d.TriggeredBy, d.Status, d.OverlapPending, DeployCanceled, d.CancelReason, d.ClearCache, d.BuildID, d.BuildDeployScope, d.BlueprintID, d.BlueprintSyncID, d.FreePlanTransition, d.TriggeredWithAPIKey, d.TriggerUserAgent, updatedProperty,
+		d.ID, d.AppID, d.Trigger, d.Image, d.Repo, d.Branch, d.Runtime, d.Generation, d.Commit, d.CommitMessage, d.CommitAuthorAt, d.TriggeredBy, d.Status, d.OverlapPending, DeployCanceled, d.CancelReason, d.ClearCache, d.BuildID, d.BuildDeployScope, d.BlueprintID, d.BlueprintSyncID, d.FreePlanTransition, d.TriggeredWithAPIKey, d.TriggerUserAgent, updatedProperty, d.Plan,
 	).Scan(&d.CreatedAt, &d.UpdatedAt, &d.FinishedAt)
 }
 
@@ -3411,10 +3443,12 @@ func (s *PGStore) promoteDeferredDeploy(ctx context.Context, id, appID, image st
 			     generation = $3, commit = $4, commit_message = $5, commit_author_at = $6,
 			     build_id = NULLIF($7, ''), build_deploy_scope = COALESCE(NULLIF(build_deploy_scope, ''), $13),
 			     status = $8, overlap_pending = false, restart_deferred = false,
+			     free_plan_transition = $15, plan = $16,
 			     updated_at = GREATEST(updated_at + interval '1 microsecond', clock_timestamp())
 			 WHERE id = $1
 			 RETURNING `+deployColumns,
-			id, image, generation, commit.Hash, commit.Message, commit.AuthorAt, commit.BuildID, DeployCreated, TriggerRollback, TriggerRestart, promoRepo, promoBranch, BuildDeployScopeFrom(ctx), promoRuntime))
+			id, image, generation, commit.Hash, commit.Message, commit.AuthorAt, commit.BuildID, DeployCreated, TriggerRollback, TriggerRestart, promoRepo, promoBranch, BuildDeployScopeFrom(ctx), promoRuntime,
+			FreePlanTransition(ctx), ReleasePlan(ctx)))
 		return err
 	})
 	if err != nil {
@@ -3736,7 +3770,8 @@ func (s *PGStore) CreateRollbackDeploy(ctx context.Context, appID, image, rollba
 	if id := DeferredDeployID(ctx); id != "" {
 		return s.promoteDeferredDeploy(ctx, id, appID, image, generation, commit)
 	}
-	d := Deploy{ID: ids.New(ids.Deploy), AppID: appID, Trigger: TriggerRollback, Image: image, ResolvedImage: image, RollbackOf: rollbackOf, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt, BuildID: commit.BuildID, TriggeredBy: triggeredBy, Status: DeployCreated}
+	d := Deploy{ID: ids.New(ids.Deploy), AppID: appID, Trigger: TriggerRollback, Image: image, ResolvedImage: image, RollbackOf: rollbackOf, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt, BuildID: commit.BuildID, TriggeredBy: triggeredBy,
+		FreePlanTransition: FreePlanTransition(ctx), Plan: ReleasePlan(ctx), Status: DeployCreated}
 	stampTriggerOrigin(ctx, &d)
 	if err := s.awaitDeployAheadRecorded(ctx, appID); err != nil {
 		return Deploy{}, classify("deploy", err)
@@ -3749,10 +3784,10 @@ func (s *PGStore) CreateRollbackDeploy(ctx context.Context, appID, image, rollba
 		d.Status, d.CancelReason = status, cancelReason
 		d.OverlapPending = status == DeployQueued
 		return tx.QueryRow(ctx,
-			`INSERT INTO deploys (id, app_id, trigger, image, resolved_image, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, status, overlap_pending, finished_at, cancel_reason, build_id, triggered_with_api_key, trigger_user_agent)
-			 VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11, $12, CASE WHEN $11 = $13 THEN clock_timestamp() END, $14, NULLIF($15, ''), $16, $17)
+			`INSERT INTO deploys (id, app_id, trigger, image, resolved_image, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, status, overlap_pending, finished_at, cancel_reason, build_id, triggered_with_api_key, trigger_user_agent, free_plan_transition, plan)
+			 VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11, $12, CASE WHEN $11 = $13 THEN clock_timestamp() END, $14, NULLIF($15, ''), $16, $17, $18, $19)
 			 RETURNING created_at, updated_at, finished_at`,
-			d.ID, d.AppID, d.Trigger, image, rollbackOf, generation, d.Commit, d.CommitMessage, d.CommitAuthorAt, d.TriggeredBy, d.Status, d.OverlapPending, DeployCanceled, d.CancelReason, d.BuildID, d.TriggeredWithAPIKey, d.TriggerUserAgent,
+			d.ID, d.AppID, d.Trigger, image, rollbackOf, generation, d.Commit, d.CommitMessage, d.CommitAuthorAt, d.TriggeredBy, d.Status, d.OverlapPending, DeployCanceled, d.CancelReason, d.BuildID, d.TriggeredWithAPIKey, d.TriggerUserAgent, d.FreePlanTransition, d.Plan,
 		).Scan(&d.CreatedAt, &d.UpdatedAt, &d.FinishedAt)
 	})
 	if err != nil {
@@ -4097,7 +4132,7 @@ func pageKeyset(query string, args []any, table, sortCol, cursor string, limit i
 	return query, args
 }
 
-const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, runtime, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, app_restart_observed_at, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost, clone_started_at, clone_checked_out_at, triggered_with_api_key, trigger_user_agent`
+const deployColumns = `id, app_id, trigger, image, resolved_image, repo, branch, runtime, image_sha, rollback_of, generation, commit, commit_message, commit_author_at, triggered_by, clear_cache, status, overlap_pending, created_at, updated_at, started_at, finished_at, pre_deploy_status, failure_reason, cancel_reason, stall_reason, port_scan_since, port_scan_until, COALESCE(port_scan_found, ''), port_scan_found_at, detected_http_port, COALESCE(build_id, ''), restart_deferred, build_deploy_scope, awaiting_build, end_exit_code, end_oom_killed, end_timed_out_seconds, end_eviction_reason, rollout_started_at, app_started_at, COALESCE(rollout_command, ''), COALESCE(rollout_web_concurrency, 0), COALESCE(rollout_instance_announces, false), rollout_first_exit_at, rollout_first_exit_code, app_restarted_at, app_restart_instances, app_restart_observed_at, live_urls, pre_deploy_started_at, pre_deploy_container_started_at, pre_deploy_finished_at, COALESCE(pre_deploy_command, ''), COALESCE(pre_deploy_native, false), pre_deploy_exit_code, COALESCE(pre_deploy_oom_killed, false), COALESCE(blueprint_id, ''), COALESCE(blueprint_sync_id, ''), free_plan_transition, canceled_by, canceled_with_api_key, COALESCE(clone_lines, ''), clone_access_lost, clone_started_at, clone_checked_out_at, triggered_with_api_key, trigger_user_agent, plan`
 
 // scanDeploy scans deployColumns, then any extra columns a query appends.
 func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
@@ -4108,7 +4143,7 @@ func scanDeploy(row pgx.Row, extra ...any) (Deploy, error) {
 	err := row.Scan(append([]any{&d.ID, &d.AppID, &d.Trigger, &d.Image, &d.ResolvedImage, &d.Repo, &d.Branch, &d.Runtime, &d.ImageSHA, &d.RollbackOf, &d.Generation, &d.Commit, &d.CommitMessage, &d.CommitAuthorAt, &d.TriggeredBy, &d.ClearCache, &d.Status, &d.OverlapPending, &d.CreatedAt, &d.UpdatedAt, &d.StartedAt, &d.FinishedAt, &d.PreDeployStatus, &d.FailureReason, &d.CancelReason, &d.StallReason, &d.PortScanSince, &d.PortScanUntil, &d.PortScanFound, &d.PortScanFoundAt, &d.DetectedHTTPPort, &d.BuildID, &d.Deferred, &d.BuildDeployScope, &d.AwaitingBuild, &d.End.ExitCode, &d.End.OOMKilled, &d.End.TimedOutSeconds, &d.End.EvictionReason,
 		&d.Rollout.StartedAt, &d.Rollout.AppStarts, &d.Rollout.Command, &d.Rollout.WebConcurrency, &d.Rollout.InstanceAnnounces, &d.Rollout.FirstExitAt, &d.Rollout.FirstExitCode, &restartedAt, &restartInstances, &restartObservedAt, &d.LiveURLs,
 		&d.PreDeployRun.StartedAt, &d.PreDeployRun.ContainerStartedAt, &d.PreDeployRun.FinishedAt, &d.PreDeployRun.Command, &d.PreDeployRun.Native,
-		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines, &d.CloneAccessLost, &d.CloneStartedAt, &d.CloneCheckedOutAt, &d.TriggeredWithAPIKey, &d.TriggerUserAgent}, extra...)...)
+		&d.PreDeployRun.ExitCode, &d.PreDeployRun.OOMKilled, &d.BlueprintID, &d.BlueprintSyncID, &d.FreePlanTransition, &d.CanceledBy.Subject, &d.CanceledBy.APIKey, &d.CloneLines, &d.CloneAccessLost, &d.CloneStartedAt, &d.CloneCheckedOutAt, &d.TriggeredWithAPIKey, &d.TriggerUserAgent, &d.Plan}, extra...)...)
 	for i := range min(len(restartedAt), len(restartInstances)) {
 		var observed time.Time
 		if i < len(restartObservedAt) && restartObservedAt[i] != nil {

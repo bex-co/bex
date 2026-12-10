@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w1/m659: a Blueprint sync's deploy row keeps the Blueprint and the sync run
@@ -47,7 +48,7 @@ func TestPGDeployRowKeepsItsNoticeFacts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.BlueprintID != d.BlueprintID || got.BlueprintSyncID != d.BlueprintSyncID || got.FreePlanTransition != d.FreePlanTransition {
+		if got.BlueprintID != d.BlueprintID || got.BlueprintSyncID != d.BlueprintSyncID || got.FreePlanTransition != d.FreePlanTransition || got.Plan != d.Plan {
 			t.Fatalf("read back %+v, created %+v", got, d)
 		}
 		return got
@@ -61,8 +62,9 @@ func TestPGDeployRowKeepsItsNoticeFacts(t *testing.T) {
 	if d := open(ctx, TriggerBlueprintSync, first.Generation+3); d.BlueprintID != "" || d.BlueprintSyncID != "" {
 		t.Fatalf("a sync deploy with no sync named recorded blueprint %q sync %q", d.BlueprintID, d.BlueprintSyncID)
 	}
-	if d := open(WithFreePlanTransition(ctx), TriggerSettingsChange, first.Generation+4); !d.FreePlanTransition || d.BlueprintID != "" {
-		t.Fatalf("plan move deploy = %+v, want only the free plan move", d)
+	ontoFree := &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Tier: "free"}, Status: appv1alpha1.AppStatus{ServedTier: "starter"}}
+	if d := open(WithReleasePlan(ctx, ontoFree), TriggerSettingsChange, first.Generation+4); !d.FreePlanTransition || d.Plan != "free" || d.BlueprintID != "" {
+		t.Fatalf("plan move deploy = %+v, want only the free plan move, on free", d)
 	}
 	history, err := st.ListDeploys(ctx, row.ID, DeployFilter{})
 	if err != nil {

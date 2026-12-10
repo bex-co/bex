@@ -237,7 +237,8 @@ func (f *fakeStore) CreateDeploy(ctx context.Context, appID, trigger, image stri
 	if f.mintIDs {
 		id = ids.New(ids.Deploy)
 	}
-	d := store.Deploy{ID: id, AppID: appID, Trigger: trigger, Image: image, Runtime: store.DeployRuntimeFrom(ctx), Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, BuildID: commit.BuildID, BuildDeployScope: store.BuildDeployScopeFrom(ctx), TriggeredBy: triggeredBy, ClearCache: len(clearCache) > 0 && clearCache[0], Status: status, OverlapPending: status == store.DeployQueued, CreatedAt: now, UpdatedAt: now}
+	d := store.Deploy{ID: id, AppID: appID, Trigger: trigger, Image: image, Runtime: store.DeployRuntimeFrom(ctx), Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, BuildID: commit.BuildID, BuildDeployScope: store.BuildDeployScopeFrom(ctx), TriggeredBy: triggeredBy, ClearCache: len(clearCache) > 0 && clearCache[0], Status: status, OverlapPending: status == store.DeployQueued, CreatedAt: now, UpdatedAt: now,
+		FreePlanTransition: store.FreePlanTransition(ctx), Plan: store.ReleasePlan(ctx)}
 	if status == store.DeployCanceled {
 		d.FinishedAt = &now
 	}
@@ -352,7 +353,7 @@ func (f *fakeStore) CreateRestartDeploy(ctx context.Context, appID, image string
 	return f.CreateDeploy(ctx, appID, store.TriggerAPI, image, generation, commit, triggeredBy)
 }
 
-func (f *fakeStore) CreateRollbackDeploy(_ context.Context, appID, image, rollbackOf string, generation int64, commit store.CommitInfo, triggeredBy string) (store.Deploy, error) {
+func (f *fakeStore) CreateRollbackDeploy(ctx context.Context, appID, image, rollbackOf string, generation int64, commit store.CommitInfo, triggeredBy string) (store.Deploy, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	now := time.Now()
@@ -385,6 +386,7 @@ func (f *fakeStore) CreateRollbackDeploy(_ context.Context, appID, image, rollba
 	d := store.Deploy{
 		ID: fmt.Sprintf("dep-%d", f.nextID), AppID: appID, Trigger: "rollback", Image: image, ResolvedImage: image,
 		RollbackOf: rollbackOf, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, BuildID: commit.BuildID, TriggeredBy: triggeredBy, Status: status, OverlapPending: status == store.DeployQueued, CreatedAt: now, UpdatedAt: now,
+		FreePlanTransition: store.FreePlanTransition(ctx), Plan: store.ReleasePlan(ctx),
 	}
 	if status == store.DeployCanceled {
 		d.FinishedAt = &now

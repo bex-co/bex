@@ -2186,7 +2186,10 @@ func instanceExitFacts(appID string, app *appv1alpha1.App) []ServiceEventFact {
 				fact.ExitCode = &code
 			}
 		case e.OOMKilled:
-			fact.ReasonCode = EventReasonOOMKilled
+			// The limit it ran out of: its plan's, the one the instances
+			// run (App.RunningTier), recorded now so no later plan change
+			// rewrites the event (w5/m930).
+			fact.ReasonCode, fact.MemoryLimit = EventReasonOOMKilled, PlanMemoryLimit(app.RunningTier())
 		case e.ExitCode != 0:
 			code := e.ExitCode
 			fact.ReasonCode, fact.ExitCode = EventReasonNonZeroExit, &code

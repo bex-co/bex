@@ -1,0 +1,164 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package store
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// w5/m930: every row that opens a release records the plan the release runs
+// and whether it moves the service off the paid plan its instances ran onto
+// Free (Render's "Updated to a free compute plan"): a new deploy, a rollback,
+// a checked commit's deploy, and a waiting row promoted into its release,
+// deferred or awaiting a build. A service's first deploy runs the plan it is
+// created on. Every read returns what was written.
+func TestPGEveryReleaseRowRecordsItsPlan(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	row, first := deferredRestartApp(t, st)
+	if first.Plan != "free" || first.FreePlanTransition {
+		t.Fatalf("first deploy plan %q, move %v; want the free plan it was created on, no move", first.Plan, first.FreePlanTransition)
+	}
+	ontoFree := WithReleasePlan(ctx, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Tier: "free"}, Status: appv1alpha1.AppStatus{ServedTier: "starter"}})
+	onStandard := WithReleasePlan(ctx, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Tier: "standard"}, Status: appv1alpha1.AppStatus{ServedTier: "starter"}})
+	want := func(what string, d Deploy, plan string, move bool) {
+		t.Helper()
+		got, err := st.GetDeploy(ctx, row.ID, d.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Plan != plan || d.FreePlanTransition != move || got.Plan != plan || got.FreePlanTransition != move {
+			t.Fatalf("%s: written plan %q move %v, read %q %v; want %q %v", what, d.Plan, d.FreePlanTransition, got.Plan, got.FreePlanTransition, plan, move)
+		}
+	}
+	settle := func(d Deploy) {
+		t.Helper()
+		if _, err := st.TransitionDeploy(ctx, d.ID, DeployLive, RanImage{Ref: "img:1"}, "", "", "", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle(first)
+	gen := first.Generation
+
+	gen++
+	deployed, err := st.CreateDeploy(ontoFree, row.ID, TriggerAPI, "img:1", gen, CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want("a new deploy", deployed, "free", true)
+
+	// Behind it, a deferred deploy waits with no release, then is promoted.
+	waiting, deferred, err := st.CreateDeferredDeploy(ctx, Deploy{AppID: row.ID, Trigger: TriggerAPI}, DeferredRequest{})
+	if err != nil || !deferred {
+		t.Fatalf("deferred=%v err=%v, want a waiting deploy", deferred, err)
+	}
+	want("a deferred deploy still waiting", waiting, "", false)
+	settle(deployed)
+	gen++
+	promoted, err := st.CreateDeploy(WithDeferredDeploy(onStandard, waiting.ID), row.ID, TriggerAPI, "img:1", gen, CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want("a promoted deferred deploy", promoted, "standard", false)
+	settle(promoted)
+
+	gen++
+	rollback, err := st.CreateRollbackDeploy(ontoFree, row.ID, "img:1", deployed.ID, gen, CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want("a rollback", rollback, "free", true)
+	settle(rollback)
+
+	gen++
+	checked, err := st.EnsureCheckedDeploy(ontoFree, row.ID, gen, CommitInfo{Hash: "3597548b2424b9dee1ce4b07820b0f8cb007f747"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want("a checked commit's deploy", checked, "free", true)
+	settle(checked)
+
+	planned, err := st.CreateAwaitingBuildDeploy(ctx, row.ID, TriggerAPI, "bld-"+checked.ID[len("dep-"):], CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen++
+	built, err := st.CreateDeploy(WithAwaitingBuildDeploy(ontoFree, planned.ID), row.ID, TriggerAPI, "img:2", gen, CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want("a promoted awaiting-build deploy", built, "free", true)
+}
+
+// w5/m930: the feed and the by-id read carry what an out-of-memory event
+// recorded: the plan of the deploy whose release ran out (deploys.plan) and
+// the limit a server_failed recorded as it happened (memory_limit).
+func TestPGOutOfMemoryEventsCarryTheirRecordedLimit(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	row, first := deferredRestartApp(t, st)
+	if _, err := st.TransitionDeploy(ctx, first.ID, DeployLive, RanImage{Ref: "img:1"}, "", "", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	onFree := WithReleasePlan(ctx, &appv1alpha1.App{Spec: appv1alpha1.AppSpec{Tier: "free"}, Status: appv1alpha1.AppStatus{ServedTier: "free"}})
+	ran, err := st.CreateDeploy(onFree, row.ID, TriggerAPI, "img:1", first.Generation+1, CommitInfo{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exit := int32(137)
+	if _, err := st.TransitionDeploy(ctx, ran.ID, DeployUpdateFailed, RanImage{}, "out of memory", "", "", nil, DeployEnd{ExitCode: &exit, OOMKilled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertServiceEventFacts(ctx, []ServiceEventFact{{
+		SourceKey: "exit:" + row.ID + ":web-a:1", AppID: row.ID, Type: EventFactServerFailed, At: time.Now().UTC(),
+		ReasonCode: EventReasonOOMKilled, MemoryLimit: "512Mi",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.ListServiceEvents(ctx, row.ID, row.TenantID, ServiceEventFilter{
+		Phases: []string{EventPhaseEnded}, FactTypes: []string{string(EventFactServerFailed)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deployEnded, serverFailed *ServiceEventRow
+	for i, r := range rows {
+		switch {
+		case r.Source == EventSourceDeploy && r.DeployID == ran.ID:
+			deployEnded = &rows[i]
+		case r.FactType == string(EventFactServerFailed):
+			serverFailed = &rows[i]
+		}
+	}
+	if deployEnded == nil || deployEnded.DeployPlan != "free" || serverFailed == nil || serverFailed.FactMemoryLimit != "512Mi" {
+		t.Fatalf("feed = %+v, want the deploy's free plan and the server_failed's 512Mi", rows)
+	}
+	for _, r := range []*ServiceEventRow{deployEnded, serverFailed} {
+		got, err := st.GetServiceEvent(ctx, row.TenantID, ids.Derive(ids.Event, r.Key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Event.DeployPlan != r.DeployPlan || got.Event.FactMemoryLimit != r.FactMemoryLimit {
+			t.Fatalf("by id %s = plan %q limit %q, want %q %q", r.Key, got.Event.DeployPlan, got.Event.FactMemoryLimit, r.DeployPlan, r.FactMemoryLimit)
+		}
+	}
+}

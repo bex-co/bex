@@ -17,6 +17,7 @@ limitations under the License.
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,10 +27,22 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
+
+// PlanMemoryLimit is the memory limit ("512Mi") of an instance on the compute
+// plan tier, "" being Free: the limit an out-of-memory event names. "" for a
+// plan the catalog does not know.
+func PlanMemoryLimit(tier string) string {
+	_, memory, _, ok := tiers.Compute.Resources(cmp.Or(tier, "free"))
+	if !ok {
+		return ""
+	}
+	return memory
+}
 
 // ServiceEventFactType is the closed vocabulary persisted outside deploy and
 // audit rows. Keep this in the store package: the control-plane reconciler and
@@ -277,7 +290,8 @@ type ServiceEventFact struct {
 	// container exit status (with ReasonCode non_zero_exit or oom_killed).
 	// RunID is the run's public crr- id on both cron_job_run_started (w4/259)
 	// and cron_job_run_ended. MemoryLimit is the killed container's memory
-	// limit (e.g. "512Mi") on an OOM-killed cron_job_run_ended (w22/m848).
+	// limit (e.g. "512Mi") on an OOM-killed cron_job_run_ended (w22/m848) or
+	// server_failed (w5/m930).
 	ExitCode    *int32
 	RunID       string
 	MemoryLimit string

@@ -948,6 +948,7 @@ func (r *recordingStore) CreateDeploy(ctx context.Context, appID, trigger, image
 	}
 	d := store.Deploy{ID: "dep-test", AppID: appID, Trigger: trigger, Image: image, Generation: generation, Commit: commit.Hash, CommitMessage: commit.Message, TriggeredBy: triggeredBy, Status: store.DeployUpdateInProgress}
 	d.BlueprintID, d.BlueprintSyncID = store.BlueprintSyncOf(ctx)
+	d.FreePlanTransition, d.Plan = store.FreePlanTransition(ctx), store.ReleasePlan(ctx)
 	r.deployCalls = append(r.deployCalls, d)
 	return d, nil
 }

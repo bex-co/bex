@@ -124,3 +124,83 @@ func TestUpdateServiceBehindAnUnadoptedDeployAnswersAtOnceOnRESTAndMCP(t *testin
 		})
 	})
 }
+
+// w5/m930: a Free plan saved through Update Service after a rollback opened on
+// a paid service, before the operator adopted it, cannot make that rollback
+// run on Free. The save waits for the next deploy, and the record keeps the
+// plan and the release selection the rollback was requested with, which the
+// operator runs it on (w22/m787): its depth was judged on that plan.
+func TestAFreePlanSavedBehindAnUnadoptedRollbackLeavesTheRollbackOnItsPlan(t *testing.T) {
+	ws := ids.New(ids.Workspace)
+	selection := &appv1alpha1.ReleaseConfigReference{Generation: 5, SourceGeneration: 1, Image: "docker.io/traefik/whoami@sha256:" + strings.Repeat("1", 64)}
+	mk := func(name string) *appv1alpha1.App {
+		a := &appv1alpha1.App{}
+		a.Name, a.Namespace = core.CRName(ws, name), "default"
+		a.Generation = 5
+		a.Labels = map[string]string{
+			core.LabelTenant:      ws,
+			core.LabelServiceName: name,
+			store.LabelAppID:      ids.New(ids.Service),
+			store.LabelManagedBy:  store.ManagedByValue,
+		}
+		// The rollback to release 1 stamped release 5; release 4 serves.
+		a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "5"}
+		a.Status.ReleaseGeneration, a.Status.ServedTier = 4, "starter"
+		a.Spec = appv1alpha1.AppSpec{
+			Type: appv1alpha1.TypeWebService, Image: "docker.io/traefik/whoami:v1.10.4", Tier: "starter",
+			ReleaseConfig: selection.DeepCopy(),
+		}
+		return a
+	}
+	restApp, mcpApp := mk("rest-web"), mk("mcp-web")
+	cl := fakeClient(restApp, mcpApp)
+	h, _ := serverWith(t, &core.Base{
+		Client:    cl,
+		Namespace: "default",
+		Authz:     &fakeChecker{allow: true},
+		Workspace: fakeWorkspace{"client-1": ws},
+	}, Deps{DeployStore: newConformMutableDeployStore()})
+
+	held := func(t *testing.T, a *appv1alpha1.App, send func(id string)) {
+		t.Helper()
+		send(a.Labels[store.LabelAppID])
+		got := &appv1alpha1.App{}
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(a), got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Spec.Tier != "free" || got.Annotations[appv1alpha1.AnnotationPendingSourceGeneration] == "" {
+			t.Fatalf("plan %q, annotations %v; want Free saved for the next deploy", got.Spec.Tier, got.Annotations)
+		}
+		rec, err := appv1alpha1.RequestedReleaseOf(got)
+		if err != nil || rec == nil || rec.Generation != 5 || rec.Spec.Tier != "starter" || rec.Spec.ReleaseConfig == nil || *rec.Spec.ReleaseConfig != *selection {
+			t.Fatalf("record %+v, %v; want the rollback's release 5 on the starter plan and selection it was requested with", rec, err)
+		}
+	}
+
+	t.Run("REST PATCH", func(t *testing.T) {
+		held(t, restApp, func(id string) {
+			res := do(t, h, http.MethodPatch, "/v1/services/"+id, testToken, `{"serviceDetails":{"plan":"free"}}`)
+			if res.Code != http.StatusOK {
+				t.Fatalf("PATCH = %d %s", res.Code, res.Body)
+			}
+		})
+	})
+
+	t.Run("MCP update_service", func(t *testing.T) {
+		held(t, mcpApp, func(id string) {
+			payload, _ := json.Marshal(map[string]any{
+				"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+				"params": map[string]any{"name": "update_service", "arguments": map[string]any{"serviceId": id, "plan": "free"}},
+			})
+			req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(string(payload)))
+			req.Header.Set("Authorization", "Bearer "+testToken)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"isError":true`) {
+				t.Fatalf("update_service = %d %s", rec.Code, rec.Body.String())
+			}
+		})
+	})
+}

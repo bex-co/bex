@@ -817,3 +817,34 @@ func TestPreviewInstanceCountMirrorsTheSelectionGuard(t *testing.T) {
 		})
 	}
 }
+
+// w5/m930: the plan warning compares the plan the rollback runs, the saved
+// one, with the target's, whatever the instances run while a saved plan
+// waits for its deploy (w6/m609): the rollback is that deploy.
+func TestRollbackComparisonWarnsOnThePlanTheRollbackRuns(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		saved, running string
+		lower          bool
+	}{
+		"Pro saved on a Starter service":   {"pro", "starter", false},
+		"Starter saved on a Pro service":   {"starter", "pro", true},
+		"Starter, with nothing waiting":    {"starter", "starter", true},
+		"Pro, with nothing waiting":        {"pro", "pro", false},
+		"Pro saved before any plan served": {"pro", "", false},
+	} {
+		f := newComparisonFixture(t)
+		app := getApp(t, f.svc.Client, "web")
+		app.Spec.Tier, app.Status.ServedTier = tc.saved, tc.running
+		if err := f.svc.Client.Update(ctx, app); err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.svc.RollbackComparison(ctx, "web", f.target.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.CurrentPlanLower != tc.lower {
+			t.Errorf("%s: plan warning against the target's pro = %v, want %v", name, got.CurrentPlanLower, tc.lower)
+		}
+	}
+}

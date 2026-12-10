@@ -449,11 +449,10 @@ func (t *Tracker) Open(ctx context.Context, snapshot Snapshot, a *appv1alpha1.Ap
 			commit = live.CommitInfo()
 		}
 	}
-	// A patch that moved the service from a paid plan to the free one is
-	// the deploy page's "Updated to a free compute plan" (w1/m659).
-	if core.PaidPlan(snapshot.spec.Tier) && !core.PaidPlan(a.Spec.Tier) {
-		ctx = store.WithFreePlanTransition(ctx)
-	}
+	// The plan the release runs, and whether it moves the service off the
+	// paid plan its instances ran: the deploy page's "Updated to a free
+	// compute plan" (w1/m659, w5/m930).
+	ctx = store.WithReleasePlan(ctx, a)
 	if trigger == store.TriggerSettingsChange {
 		ctx = store.WithDeployUpdatedProperty(ctx, updatedProperty(snapshot.spec, a.Spec))
 	}

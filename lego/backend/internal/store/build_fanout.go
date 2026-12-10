@@ -315,10 +315,12 @@ func (s *PGStore) promoteAwaitingBuildDeploy(ctx context.Context, id, appID, ima
 			     build_id = NULLIF($7, ''), status = $8, overlap_pending = $9, awaiting_build = false,
 			     cancel_reason = $10,
 			     finished_at = CASE WHEN $8 = $11 THEN clock_timestamp() END,
+			     free_plan_transition = $12, plan = $13,
 			     updated_at = GREATEST(updated_at + interval '1 microsecond', clock_timestamp())
 			 WHERE id = $1
 			 RETURNING `+deployColumns,
-			id, image, generation, commit.Hash, commit.Message, commit.AuthorAt, commit.BuildID, status, overlapPending, cancelReason, DeployCanceled))
+			id, image, generation, commit.Hash, commit.Message, commit.AuthorAt, commit.BuildID, status, overlapPending, cancelReason, DeployCanceled,
+			FreePlanTransition(ctx), ReleasePlan(ctx)))
 		return err
 	})
 	if err != nil {

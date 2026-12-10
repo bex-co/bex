@@ -62,8 +62,76 @@ func TestDeployEndedOOMNamesThePlansMemoryLimit(t *testing.T) {
 	crash := oom
 	crash.End = store.DeployEnd{ExitCode: new(int32(3))}
 	ev := view(crash, "srv-1")
-	withMemoryLimit(&ev, "free")
+	withMemoryLimit(&ev, crash, app)
 	if f := ev.Details.EndReason.Failure; f == nil || f.OOMKilled != nil || ev.Details.MemoryLimit != "" {
 		t.Errorf("a crash reads %+v, want no memory limit", ev.Details)
+	}
+}
+
+// w5/m930 (w34-routine/399): an out-of-memory event names the limit of the
+// release that ran when it happened, on the feed and by id, whatever plan is
+// saved since (w6/m609) or deployed since: the deploy's own plan for a
+// deploy_ended or pre_deploy_ended, the limit a server_failed recorded as it
+// happened. A row recorded before either was kept reads the plan the
+// instances run, never a plan only saved.
+func TestAnOOMEventKeepsTheLimitOfTheReleaseThatRan(t *testing.T) {
+	exit := int32(137)
+	deployEnded := store.ServiceEventRow{Key: "dep-oom:ended", At: now, Source: store.EventSourceDeploy, Phase: store.EventPhaseEnded,
+		DeployID: "dep-oom", Status: store.DeployUpdateFailed, End: store.DeployEnd{ExitCode: &exit, OOMKilled: true}, DeployPlan: "free"}
+	preDeploy := store.ServiceEventRow{Key: "fact:pre:dep-pre", At: now, Source: store.EventSourceFact, FactType: string(store.EventFactPreDeployEnded),
+		FactStatus: store.EventStatusFailed, DeployID: "dep-pre", PreDeployEnd: store.DeployEnd{ExitCode: &exit, OOMKilled: true}, DeployPlan: "free"}
+	serverFailed := store.ServiceEventRow{Key: "fact:exit:srv-1:web-1:0", At: now, Source: store.EventSourceFact, FactType: string(store.EventFactServerFailed),
+		ReasonCode: store.EventReasonOOMKilled, FactMemoryLimit: "512Mi"}
+	legacy := deployEnded
+	legacy.Key, legacy.DeployID, legacy.DeployPlan = "dep-old:ended", "dep-old", ""
+	limit := func(ev Event) string {
+		if ev.Type == TypeServerFailed {
+			return ev.Details.MemoryLimit
+		}
+		if r := ev.Details.EndReason; r != nil && r.Failure != nil && r.Failure.OOMKilled != nil {
+			return r.Failure.OOMKilled.MemoryLimit
+		}
+		return "none"
+	}
+	for name, tc := range map[string]struct {
+		saved, running string
+		legacy         string
+	}{
+		"before any change":          {"free", "free", "512Mi"},
+		"after a save-only Standard": {"standard", "free", "512Mi"},
+		"after a deployed Standard":  {"standard", "standard", "2Gi"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := sampleApp("web", "srv-1", "")
+			app.Spec.Tier, app.Status.ServedTier = tc.saved, tc.running
+			listed, err := newService(&fakeStore{rows: []store.ServiceEventRow{deployEnded, preDeploy, serverFailed, legacy}}, app).List(t.Context(), "web", Filter{})
+			if err != nil || len(listed) != 4 {
+				t.Fatalf("List = %+v, %v", listed, err)
+			}
+			for i, want := range []string{"512Mi", "512Mi", "512Mi", tc.legacy} {
+				if got := limit(listed[i]); got != want {
+					t.Errorf("listed %s memoryLimit = %q, want %q", listed[i].Type, got, want)
+				}
+			}
+			for _, row := range []store.ServiceEventRow{deployEnded, preDeploy, serverFailed} {
+				st := &fakeStore{lookup: store.ServiceEventLookup{Event: row, ServiceID: "srv-1"}}
+				got, err := newService(st, app).Get(t.Context(), ids.Derive(ids.Event, row.Key))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := limit(got); got != "512Mi" {
+					t.Errorf("by-id %s memoryLimit = %q, want 512Mi", row.Key, got)
+				}
+			}
+		})
+	}
+	// A service that is gone still names the recorded limit by id.
+	st := &fakeStore{lookup: store.ServiceEventLookup{Event: deployEnded, ServiceID: "srv-gone"}}
+	got, err := newService(st).Get(t.Context(), ids.Derive(ids.Event, deployEnded.Key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := limit(got); got != "512Mi" {
+		t.Errorf("a deleted service's deploy_ended memoryLimit = %q, want the recorded 512Mi", got)
 	}
 }

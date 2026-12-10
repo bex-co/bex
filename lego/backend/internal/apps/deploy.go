@@ -5578,7 +5578,9 @@ func (s *Service) recordBlueprintRedeploy(ctx context.Context, existing *appv1al
 		return nil
 	}
 	if id := managedAppID(existing); id != "" {
-		if _, err := s.Store.CreateDeploy(store.WithDeployRuntime(store.WithAdoptedRelease(ctx, existing), core.EffectiveRuntime(existing.Spec, existing.Spec.Type)), id, store.TriggerBlueprintSync, existing.Spec.Image, existing.Generation+1, commit, core.SubjectFrom(ctx), false); err != nil {
+		// existing carries the synced spec, and the status its instances run.
+		rowCtx := store.WithReleasePlan(store.WithAdoptedRelease(ctx, existing), existing)
+		if _, err := s.Store.CreateDeploy(store.WithDeployRuntime(rowCtx, core.EffectiveRuntime(existing.Spec, existing.Spec.Type)), id, store.TriggerBlueprintSync, existing.Spec.Image, existing.Generation+1, commit, core.SubjectFrom(ctx), false); err != nil {
 			return fmt.Errorf("recording redeploy: %w", err)
 		}
 	}
