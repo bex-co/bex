@@ -440,24 +440,6 @@ const zh: Record<string, TranslationEntry> = {
     description:
       "Sandbox Logs tab: empty-state body for a range that has ended, Render's",
   },
-  "sandboxGroupPages.logsUnavailableTitle": {
-    message: "日志不可用",
-    description: "Sandbox Logs tab: title when the log store is not available",
-  },
-  "sandboxGroupPages.logsUnavailableBody": {
-    message: "日志暂时不可用。请几分钟后再试。",
-    description:
-      "Sandbox Logs tab: body when the log store is not available, Render's",
-  },
-  "sandboxGroupPages.logsUnauthorizedBody": {
-    message: "你没有查看这些日志的权限。",
-    description:
-      "Sandbox Logs tab: body when the caller may not read the logs, Render's",
-  },
-  "sandboxGroupPages.logsErrorTitle": {
-    message: "加载日志时出了问题",
-    description: "Sandbox Logs tab: error-state title, Render's",
-  },
   "sandboxGroupPages.logsLoading": {
     message: "加载日志中…",
     description: "Sandbox Logs tab: loading status",

@@ -1,19 +1,13 @@
 import type { ReactNode } from "react";
-import {
-  AlertCircle,
-  Clock,
-  Hourglass,
-  RefreshCcw,
-  ScrollText,
-} from "lucide-react";
+import { AlertCircle, Clock, ScrollText } from "lucide-react";
 import { EmptyState } from "@/common/components/empty-state";
 import { Button } from "@/common/components/ui/button";
 import { useNow } from "@/common/hooks/use-now";
-import { useTranslations } from "@/common/hooks/use-translations";
 import {
-  mutationErrorMessage,
-  relayableReason,
-} from "@/common/lib/graphql-error";
+  useTranslations,
+  type Translate,
+} from "@/common/hooks/use-translations";
+import { relayableReason } from "@/common/lib/graphql-error";
 import { formatWholeUnitsAgo } from "@/common/lib/format";
 import { withNodes } from "@/common/lib/i18n-placeholder";
 import { cn } from "@/common/lib/utils/utils";
@@ -30,6 +24,7 @@ import {
   isPresetRange,
   type LogRange,
 } from "../lib/log-range";
+import { logReadFailure } from "../lib/log-read-failure";
 import { jumpRange } from "../lib/most-recent-log";
 
 /** An empty explorer's newest line (useMostRecentLog), and the range picker
@@ -54,24 +49,19 @@ const DAY_SECONDS = 24 * 60 * 60;
 const LOG_RETENTION_DOCS_URL = "https://bex.co/docs/platform/logging";
 
 /**
- * A log view with no lines to show: its search timed out, failed, matched
- * nothing, or found no logs at all. The service, datastore and deploy log
- * views all render it (w5/m125), each naming its own failed and empty copy.
+ * A log view with no lines to show: its read failed, matched nothing, or
+ * found no logs at all. The service, datastore, project, sandbox and deploy
+ * log views all render it (w5/m125), each naming its own empty copy; a
+ * failed read reads Render's words in every one (w4/821).
  * A view whose panel fills the screen (the service Logs tab) passes its
  * `fillViewport`, and the state takes the panel's own box instead of a card.
  */
 export function LogEmptyState(
   props: { fillViewport?: LogPanelFill } & (
-    | { reason: "timeout" }
     | {
         reason: "failed";
-        title: string;
-        /** The failed read: its server refusal is shown, else generic copy. */
+        /** The failed read: its kind's sentence, else its server refusal. */
         error: unknown;
-        /** Reads the history again; shown as Try again in the panel. */
-        onRetry?: () => void;
-        /** The live tail is still streaming: new lines will land here. */
-        liveTailing?: boolean;
       }
     | {
         reason: "empty";
@@ -103,57 +93,30 @@ export function LogEmptyState(
   const { t } = useTranslations();
   const fill = props.fillViewport;
   switch (props.reason) {
-    case "timeout":
-      // The search could not cover any of the range in the server's budget;
-      // the same search would time out again (w4/m140).
+    case "failed": {
+      // Render's ghost state: one title, and a sentence for the failure's
+      // kind or the server's own words, with no button (`Logs-*.js`, read
+      // 2026-12-10).
+      const title = t("logs.errorTitle");
+      const body = logReadFailureBody(props.error, t);
       return fill !== undefined ? (
-        <LogPanelState
-          fillViewport={fill}
-          role="alert"
-          icon={Hourglass}
-          title={t("logs.timeoutTitle")}
-          body={t("logs.timeoutBody")}
-        />
-      ) : (
-        <EmptyState
-          role="alert"
-          iconName="AlertCircle"
-          title={t("logs.timeoutTitle")}
-          description={t("logs.timeoutBody")}
-        />
-      );
-    case "failed":
-      return fill !== undefined ? (
-        // What failed and what to do, then the server's own words, for
-        // support; a read that never got an answer has none (w5/167).
         <LogPanelState
           fillViewport={fill}
           role="alert"
           icon={AlertCircle}
           tone="destructive"
-          title={props.title}
-          body={t(props.liveTailing ? "logs.errorBodyLive" : "logs.errorBody")}
-          detail={relayableReason(props.error) || undefined}
-          action={
-            props.onRetry ? (
-              <Button variant="outline" size="sm" onClick={props.onRetry}>
-                <RefreshCcw className="size-3.5" aria-hidden="true" />
-                {t("common.tryAgain")}
-              </Button>
-            ) : undefined
-          }
+          title={title}
+          body={body}
         />
       ) : (
         <EmptyState
           role="alert"
           iconName="AlertCircle"
-          title={props.title}
-          description={mutationErrorMessage(
-            props.error,
-            t("common.loadErrorRetry"),
-          )}
+          title={title}
+          description={body}
         />
       );
+    }
     case "empty": {
       // A search that matched nothing is not an empty store (w4/195).
       const title = props.filtered
@@ -200,6 +163,30 @@ export function LogEmptyState(
         empty
       );
     }
+  }
+}
+
+/**
+ * The sentence under a failed read's title: Render's for the failure's kind,
+ * else the server's refusal as a sentence, as Render shows the error's own
+ * message. A read with no answer to relay (a transport failure, bex-api's
+ * redacted internal error) asks for a refresh in the dashboard's language
+ * instead of the browser's English (w5/167).
+ */
+function logReadFailureBody(error: unknown, t: Translate): string {
+  switch (logReadFailure(error)) {
+    case "timeout":
+      return t("logs.errorTimeout");
+    case "unavailable":
+      return t("logs.errorUnavailable");
+    case "not-found":
+      return t("logs.errorNotFound");
+    case "forbidden":
+      return t("logs.errorForbidden");
+    case "rate-limited":
+      return t("logs.errorRateLimited");
+    case null:
+      return relayableReason(error) || t("logs.errorBody");
   }
 }
 

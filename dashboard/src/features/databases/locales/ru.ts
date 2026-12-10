@@ -2411,28 +2411,6 @@ const ruDatabases: Record<string, TranslationEntry> = {
     message: "Здесь появится вывод Postgres за выбранный период.",
     description: "Managed Postgres logs empty-state body",
   },
-  "databases.logsUnavailableTitle": {
-    message: "Логи базы данных не настроены",
-    description: "Managed Postgres logs unavailable-state title",
-  },
-  "databases.logsUnavailableBody": {
-    message:
-      "В этой установке не настроены ни постоянная история логов, ни источник живых логов подов CNPG.",
-    description: "Managed Postgres logs unavailable-state body",
-  },
-  "databases.logsUnauthorizedTitle": {
-    message: "У вас нет доступа к этим логам",
-    description: "Managed Postgres logs unauthorized-state title",
-  },
-  "databases.logsUnauthorizedBody": {
-    message:
-      "Для просмотра логов базы данных нужен доступ участника-разработчика в этом рабочем пространстве.",
-    description: "Managed Postgres logs unauthorized-state body",
-  },
-  "databases.logsErrorTitle": {
-    message: "Не удалось загрузить логи базы данных",
-    description: "Managed Postgres logs generic error title",
-  },
   "databases.fieldNameDescription": {
     message: "Уникальное название инстанса Postgres.",
     description: "Create-Postgres Name row description",

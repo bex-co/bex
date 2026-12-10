@@ -2317,28 +2317,6 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message: "この期間の Postgres の出力がここに表示されます。",
     description: "Managed Postgres logs empty-state body",
   },
-  "databases.logsUnavailableTitle": {
-    message: "データベースログが設定されていません",
-    description: "Managed Postgres logs unavailable-state title",
-  },
-  "databases.logsUnavailableBody": {
-    message:
-      "このインストールでは、永続的なログ履歴も、CNPG Pod のライブログソースも設定されていません。",
-    description: "Managed Postgres logs unavailable-state body",
-  },
-  "databases.logsUnauthorizedTitle": {
-    message: "これらのログを表示できません",
-    description: "Managed Postgres logs unauthorized-state title",
-  },
-  "databases.logsUnauthorizedBody": {
-    message:
-      "データベースログの表示には、このワークスペースでのコントリビューター権限が必要です。",
-    description: "Managed Postgres logs unauthorized-state body",
-  },
-  "databases.logsErrorTitle": {
-    message: "データベースログを読み込めませんでした",
-    description: "Managed Postgres logs generic error title",
-  },
   "databases.fieldNameDescription": {
     message: "Postgres インスタンスの一意な名前。",
     description: "Create-Postgres Name row description",

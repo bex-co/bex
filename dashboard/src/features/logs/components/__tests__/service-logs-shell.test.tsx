@@ -47,12 +47,10 @@ vi.mock("@/features/logs/hooks/use-log-history", () => ({
     loading: false,
     error: undefined,
     storeUnavailable: false,
-    timedOut: false,
     hasMore: false,
     loadingOlder: false,
     loadOlder: () => undefined,
     resources: undefined,
-    retry: () => undefined,
   }),
 }));
 vi.mock("@/features/logs/hooks/use-live-logs", () => ({

@@ -528,25 +528,6 @@ const pt: Record<string, TranslationEntry> = {
     description:
       "Sandbox Logs tab: empty-state body for a range that has ended, Render's",
   },
-  "sandboxGroupPages.logsUnavailableTitle": {
-    message: "Logs indisponíveis",
-    description: "Sandbox Logs tab: title when the log store is not available",
-  },
-  "sandboxGroupPages.logsUnavailableBody": {
-    message:
-      "Os logs estão temporariamente indisponíveis. Tente novamente em alguns minutos.",
-    description:
-      "Sandbox Logs tab: body when the log store is not available, Render's",
-  },
-  "sandboxGroupPages.logsUnauthorizedBody": {
-    message: "Você não tem permissão para ver estes logs.",
-    description:
-      "Sandbox Logs tab: body when the caller may not read the logs, Render's",
-  },
-  "sandboxGroupPages.logsErrorTitle": {
-    message: "Algo deu errado ao carregar seus logs",
-    description: "Sandbox Logs tab: error-state title, Render's",
-  },
   "sandboxGroupPages.logsLoading": {
     message: "Carregando logs…",
     description: "Sandbox Logs tab: loading status",

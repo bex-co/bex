@@ -5,6 +5,10 @@ import { SandboxLogViewer } from "../datastore-log-viewer";
 import { useMostRecentLog } from "../../hooks/use-most-recent-log";
 import userEvent from "@testing-library/user-event";
 import { codedGraphQLError } from "@/test/mocks/apollo";
+import {
+  LOG_READ_FAILURE_TITLE,
+  LOG_READ_FAILURES,
+} from "@/test/log-read-failures";
 import type { LogLine } from "../../types";
 import { FakeEventSource } from "@/test/mocks/event-source";
 import { setupVirtualGeometry } from "@/test/virtual-geometry";
@@ -32,12 +36,10 @@ const state: UseLogHistoryResult = {
   loading: false,
   error: undefined,
   storeUnavailable: false,
-  timedOut: false,
   hasMore: false,
   loadingOlder: false,
   loadOlder: () => undefined,
   resources: undefined,
-  retry: () => undefined,
 };
 const useHistorySpy = vi.fn();
 vi.mock("../../hooks/use-log-history", () => ({
@@ -182,6 +184,38 @@ describe("SandboxLogViewer", () => {
       "The time range is outside your log retention period. Consider upgrading your workspace.",
     );
   });
+
+  // w4/821: the drawer's tab is the same explorer, so it reads every
+  // failure as every other tab does, in English and in Chinese.
+  it.each(LOG_READ_FAILURES)(
+    "reads $name in Render's words",
+    ({ error, en }) => {
+      state.error = error();
+      render(<SandboxLogViewer group={GROUP} sandbox={SANDBOX} />);
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        LOG_READ_FAILURE_TITLE.en,
+      );
+      expect(screen.getByText(en)).toBeVisible();
+    },
+  );
+
+  it.each(LOG_READ_FAILURES)(
+    "reads $name in Chinese",
+    async ({ error, zh }) => {
+      const i18n = (await import("@/i18n/init")).default;
+      await i18n.changeLanguage("zh");
+      try {
+        state.error = error();
+        render(<SandboxLogViewer group={GROUP} sandbox={SANDBOX} />);
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          LOG_READ_FAILURE_TITLE.zh,
+        );
+        expect(screen.getByText(zh)).toBeVisible();
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    },
+  );
 
   it("names a failed read in Render's words, and a refused one", () => {
     state.error = new Error("boom");

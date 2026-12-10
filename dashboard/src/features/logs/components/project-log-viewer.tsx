@@ -279,7 +279,6 @@ export function ProjectLogViewer({
         lines.length > 0 ||
         planRefused ||
         history.storeUnavailable ||
-        history.timedOut ||
         Boolean(history.error) ||
         history.loading ||
         cleared.cleared,
@@ -324,17 +323,9 @@ export function ProjectLogViewer({
         body={t("logs.storeRequiredBody")}
       />
     );
-  } else if (history.timedOut && history.lines.length === 0) {
-    body = <LogEmptyState reason="timeout" fillViewport />;
   } else if (history.error && history.lines.length === 0) {
-    body = (
-      <LogEmptyState
-        reason="failed"
-        fillViewport
-        title={t("logs.errorTitle")}
-        error={history.error}
-      />
-    );
+    // Render's words for a failed read (w4/821).
+    body = <LogEmptyState reason="failed" fillViewport error={history.error} />;
   } else if (history.loading && history.lines.length === 0) {
     body = <LogPanelSkeleton fillViewport />;
   } else if (cleared.cleared && cleared.lines.length === 0) {

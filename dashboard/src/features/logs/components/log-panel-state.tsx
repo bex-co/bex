@@ -18,7 +18,6 @@ export function LogPanelState({
   tone = "muted",
   title,
   body,
-  detail,
   action,
   role,
 }: {
@@ -28,9 +27,7 @@ export function LogPanelState({
   tone?: "muted" | "destructive";
   title: string;
   body: ReactNode;
-  /** The server's own words, for support, in mono under the body. */
-  detail?: string;
-  /** The way forward: Try again, Turn on Live, Clear filters. */
+  /** The way forward: Clear filters, Jump to most recent logs. */
   action?: ReactNode;
   /** `alert` for a failure, so assistive technology announces it. */
   role?: "alert";
@@ -57,11 +54,6 @@ export function LogPanelState({
       <p className="mt-1 max-w-sm text-sm text-balance text-muted-foreground">
         {body}
       </p>
-      {detail ? (
-        <p className="mt-2 max-w-full truncate font-mono text-xs text-muted-foreground">
-          {detail}
-        </p>
-      ) : null}
       {action ? (
         <div className="mt-4 flex flex-wrap justify-center gap-2">{action}</div>
       ) : null}

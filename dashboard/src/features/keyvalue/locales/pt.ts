@@ -860,23 +860,6 @@ const ptKeyValue: Record<string, TranslationEntry> = {
       "Nenhuma linha de log neste intervalo de tempo. O Valkey registra eventos do espaço de chaves, consultas lentas e mensagens de inicialização.",
     description: "Empty state body when no log lines and no filters active",
   },
-  "keyvalue.logsUnavailableTitle": {
-    message: "Logs indisponíveis",
-    description: "Empty state title when the logs source is not configured",
-  },
-  "keyvalue.logsUnavailableBody": {
-    message:
-      "A fonte de logs da plataforma não está configurada. Contate o administrador da plataforma para ativar BEX_LOKI_URL.",
-    description: "Empty state body when BEX_LOKI_URL is not set",
-  },
-  "keyvalue.logsUnauthorizedTitle": {
-    message: "Acesso negado",
-    description: "Empty state title when the caller lacks can_view_logs",
-  },
-  "keyvalue.logsUnauthorizedBody": {
-    message: "Você não tem permissão para ver os logs deste store Key Value.",
-    description: "Empty state body for a 403 on the logs query",
-  },
   "keyvalue.fieldNameDescription": {
     message: "Um nome único para sua instância Key Value.",
     description: "Create-Key-Value Name row description",

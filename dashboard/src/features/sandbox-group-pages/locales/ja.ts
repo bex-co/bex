@@ -458,24 +458,6 @@ const ja: Record<string, TranslationEntry> = {
     description:
       "Sandbox Logs tab: empty-state body for a range that has ended, Render's",
   },
-  "sandboxGroupPages.logsUnavailableTitle": {
-    message: "ログを利用できません",
-    description: "Sandbox Logs tab: title when the log store is not available",
-  },
-  "sandboxGroupPages.logsUnavailableBody": {
-    message: "ログは一時的に利用できません。数分後にもう一度お試しください。",
-    description:
-      "Sandbox Logs tab: body when the log store is not available, Render's",
-  },
-  "sandboxGroupPages.logsUnauthorizedBody": {
-    message: "このログを表示する権限がありません。",
-    description:
-      "Sandbox Logs tab: body when the caller may not read the logs, Render's",
-  },
-  "sandboxGroupPages.logsErrorTitle": {
-    message: "ログの読み込み中に問題が発生しました",
-    description: "Sandbox Logs tab: error-state title, Render's",
-  },
   "sandboxGroupPages.logsLoading": {
     message: "ログを読み込み中…",
     description: "Sandbox Logs tab: loading status",

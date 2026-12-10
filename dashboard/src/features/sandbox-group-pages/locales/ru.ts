@@ -574,25 +574,6 @@ const ru: Record<string, TranslationEntry> = {
     description:
       "Sandbox Logs tab: empty-state body for a range that has ended, Render's",
   },
-  "sandboxGroupPages.logsUnavailableTitle": {
-    message: "Логи недоступны",
-    description: "Sandbox Logs tab: title when the log store is not available",
-  },
-  "sandboxGroupPages.logsUnavailableBody": {
-    message:
-      "Логи временно недоступны. Повторите попытку через несколько минут.",
-    description:
-      "Sandbox Logs tab: body when the log store is not available, Render's",
-  },
-  "sandboxGroupPages.logsUnauthorizedBody": {
-    message: "У вас нет прав на просмотр этих логов.",
-    description:
-      "Sandbox Logs tab: body when the caller may not read the logs, Render's",
-  },
-  "sandboxGroupPages.logsErrorTitle": {
-    message: "При загрузке логов что-то пошло не так",
-    description: "Sandbox Logs tab: error-state title, Render's",
-  },
   "sandboxGroupPages.logsLoading": {
     message: "Загрузка логов…",
     description: "Sandbox Logs tab: loading status",

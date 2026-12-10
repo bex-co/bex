@@ -445,25 +445,6 @@ const ko: Record<string, TranslationEntry> = {
     description:
       "Sandbox Logs tab: empty-state body for a range that has ended, Render's",
   },
-  "sandboxGroupPages.logsUnavailableTitle": {
-    message: "로그를 사용할 수 없습니다",
-    description: "Sandbox Logs tab: title when the log store is not available",
-  },
-  "sandboxGroupPages.logsUnavailableBody": {
-    message:
-      "로그를 일시적으로 사용할 수 없습니다. 몇 분 후에 다시 시도하세요.",
-    description:
-      "Sandbox Logs tab: body when the log store is not available, Render's",
-  },
-  "sandboxGroupPages.logsUnauthorizedBody": {
-    message: "이 로그를 볼 권한이 없습니다.",
-    description:
-      "Sandbox Logs tab: body when the caller may not read the logs, Render's",
-  },
-  "sandboxGroupPages.logsErrorTitle": {
-    message: "로그를 불러오는 중에 문제가 발생했습니다",
-    description: "Sandbox Logs tab: error-state title, Render's",
-  },
   "sandboxGroupPages.logsLoading": {
     message: "로그를 불러오는 중…",
     description: "Sandbox Logs tab: loading status",

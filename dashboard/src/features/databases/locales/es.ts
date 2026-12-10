@@ -2393,28 +2393,6 @@ const esDatabases: Record<string, TranslationEntry> = {
       "La salida de Postgres de este intervalo de tiempo aparecerá aquí.",
     description: "Managed Postgres logs empty-state body",
   },
-  "databases.logsUnavailableTitle": {
-    message: "Los logs de la base de datos no están configurados",
-    description: "Managed Postgres logs unavailable-state title",
-  },
-  "databases.logsUnavailableBody": {
-    message:
-      "Esta instalación no tiene configurado ni un historial de logs duradero ni una fuente de logs de pods de CNPG en vivo.",
-    description: "Managed Postgres logs unavailable-state body",
-  },
-  "databases.logsUnauthorizedTitle": {
-    message: "No puedes ver estos logs",
-    description: "Managed Postgres logs unauthorized-state title",
-  },
-  "databases.logsUnauthorizedBody": {
-    message:
-      "Los logs de la base de datos requieren acceso de colaborador en este espacio de trabajo.",
-    description: "Managed Postgres logs unauthorized-state body",
-  },
-  "databases.logsErrorTitle": {
-    message: "No se pudieron cargar los logs de la base de datos",
-    description: "Managed Postgres logs generic error title",
-  },
   "databases.fieldNameDescription": {
     message: "Un nombre único para tu instancia de Postgres.",
     description: "Create-Postgres Name row description",

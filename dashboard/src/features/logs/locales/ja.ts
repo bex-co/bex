@@ -317,15 +317,6 @@ const jaLogs: Record<string, TranslationEntry> = {
     description:
       "Banner when a time-boxed search returned less than a page but hasMore is true: the older part of the range is unsearched, not empty (w4/m140)",
   },
-  "logs.timeoutTitle": {
-    message: "この検索に時間がかかりすぎました",
-    description:
-      "State title when the logs query ran out of the server's time budget (QUERY_TIMEOUT, w4/m140)",
-  },
-  "logs.timeoutBody": {
-    message: "期間を短くするか、より具体的な検索語を試してください。",
-    description: "State body under logs.timeoutTitle",
-  },
   "logs.streaming": {
     message: "ライブ — 新しい行をストリーミング中",
     description: "Status under the log list when the SSE tail is connected",
@@ -355,20 +346,40 @@ const jaLogs: Record<string, TranslationEntry> = {
       "Empty-state title when a type/text/structured filter yields nothing",
   },
   "logs.errorTitle": {
-    message: "ログを読み込めませんでした",
-    description: "Error-state title when the logs query fails",
+    message: "ログの読み込み中に問題が発生しました",
+    description:
+      "Log explorer: title when a log read fails, whatever the reason, Render's (w4/821)",
   },
   "logs.errorBody": {
-    message:
-      "この期間のリクエストに失敗しました。もう一度試すか、より短い期間を選んでください。",
+    message: "ページを更新して、もう一度お試しください。",
     description:
-      "Logs tab: body when the log history read failed, under logs.errorTitle; the server's own reason follows as a detail line",
+      "Log explorer: body under logs.errorTitle when the read has no reason to show (a transport failure, an internal error)",
   },
-  "logs.errorBodyLive": {
-    message:
-      "新しい行は届きしだいここに表示されます。もう一度試すと、この期間の履歴を読み込みます。",
+  "logs.errorTimeout": {
+    message: "検索がタイムアウトしました。期間を絞り込んでみてください。",
     description:
-      "Logs tab: body when the history read failed while the live tail still streams \u2014 new lines will still land in the panel",
+      "Log explorer: body under logs.errorTitle when the search ran out of the server's time budget (QUERY_TIMEOUT), Render's (w4/821)",
+  },
+  "logs.errorUnavailable": {
+    message: "ログは一時的に利用できません。数分後にもう一度お試しください。",
+    description:
+      "Log explorer: body under logs.errorTitle when the log source is unavailable (a 502 to 504, or no log source), Render's (w4/821)",
+  },
+  "logs.errorNotFound": {
+    message: "このリソースはもう存在しないため、表示するログはありません。",
+    description:
+      "Log explorer: body under logs.errorTitle when the resource is gone (NOT_FOUND), Render's (w4/821)",
+  },
+  "logs.errorForbidden": {
+    message: "このログを表示する権限がありません。",
+    description:
+      "Log explorer: body under logs.errorTitle when the caller may not read the logs (FORBIDDEN), Render's (w4/821)",
+  },
+  "logs.errorRateLimited": {
+    message:
+      "ログのリクエストが多すぎます。少し待ってから、もう一度お試しください。",
+    description:
+      "Log explorer: body under logs.errorTitle when the read was rate limited (a 429), Render's (w4/821)",
   },
   "logs.filtersDone": {
     message: "完了",

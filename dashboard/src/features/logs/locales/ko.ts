@@ -318,15 +318,6 @@ const koLogs: Record<string, TranslationEntry> = {
     description:
       "Banner when a time-boxed search returned less than a page but hasMore is true: the older part of the range is unsearched, not empty (w4/m140)",
   },
-  "logs.timeoutTitle": {
-    message: "검색 시간이 너무 오래 걸렸습니다",
-    description:
-      "State title when the logs query ran out of the server's time budget (QUERY_TIMEOUT, w4/m140)",
-  },
-  "logs.timeoutBody": {
-    message: "시간 범위를 줄이거나 검색어를 더 구체적으로 입력해 보세요.",
-    description: "State body under logs.timeoutTitle",
-  },
   "logs.streaming": {
     message: "실시간 — 새 줄을 스트리밍하는 중",
     description: "Status under the log list when the SSE tail is connected",
@@ -356,20 +347,40 @@ const koLogs: Record<string, TranslationEntry> = {
       "Empty-state title when a type/text/structured filter yields nothing",
   },
   "logs.errorTitle": {
-    message: "로그를 불러오지 못했습니다",
-    description: "Error-state title when the logs query fails",
+    message: "로그를 불러오는 중에 문제가 발생했습니다",
+    description:
+      "Log explorer: title when a log read fails, whatever the reason, Render's (w4/821)",
   },
   "logs.errorBody": {
-    message:
-      "이 시간 범위에 대한 요청이 실패했습니다. 다시 시도하거나 더 짧은 범위를 선택하세요.",
+    message: "페이지를 새로 고친 후 다시 시도하세요.",
     description:
-      "Logs tab: body when the log history read failed, under logs.errorTitle; the server's own reason follows as a detail line",
+      "Log explorer: body under logs.errorTitle when the read has no reason to show (a transport failure, an internal error)",
   },
-  "logs.errorBodyLive": {
-    message:
-      "새 줄은 도착하는 대로 여기에 계속 표시됩니다. 다시 시도하면 이 범위의 기록을 불러옵니다.",
+  "logs.errorTimeout": {
+    message: "검색 시간이 초과되었습니다. 시간 범위를 좁혀 보세요.",
     description:
-      "Logs tab: body when the history read failed while the live tail still streams \u2014 new lines will still land in the panel",
+      "Log explorer: body under logs.errorTitle when the search ran out of the server's time budget (QUERY_TIMEOUT), Render's (w4/821)",
+  },
+  "logs.errorUnavailable": {
+    message:
+      "로그를 일시적으로 사용할 수 없습니다. 몇 분 후에 다시 시도하세요.",
+    description:
+      "Log explorer: body under logs.errorTitle when the log source is unavailable (a 502 to 504, or no log source), Render's (w4/821)",
+  },
+  "logs.errorNotFound": {
+    message: "이 리소스는 더 이상 존재하지 않으므로 표시할 로그가 없습니다.",
+    description:
+      "Log explorer: body under logs.errorTitle when the resource is gone (NOT_FOUND), Render's (w4/821)",
+  },
+  "logs.errorForbidden": {
+    message: "이 로그를 볼 권한이 없습니다.",
+    description:
+      "Log explorer: body under logs.errorTitle when the caller may not read the logs (FORBIDDEN), Render's (w4/821)",
+  },
+  "logs.errorRateLimited": {
+    message: "로그 요청이 너무 많습니다. 잠시 기다린 후 다시 시도하세요.",
+    description:
+      "Log explorer: body under logs.errorTitle when the read was rate limited (a 429), Render's (w4/821)",
   },
   "logs.filtersDone": {
     message: "완료",

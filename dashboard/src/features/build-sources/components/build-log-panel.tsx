@@ -92,13 +92,7 @@ export function BuildLogPanel({
 
   let body;
   if (error) {
-    body = (
-      <LogEmptyState
-        reason="failed"
-        title={t("logs.errorTitle")}
-        error={error}
-      />
-    );
+    body = <LogEmptyState reason="failed" error={error} />;
   } else if ((loading || startTime === undefined) && lines.length === 0) {
     body = <LogPanelSkeleton fillViewport="flush" />;
   } else if (buildStoreUnavailable && lines.length === 0) {

@@ -847,22 +847,6 @@ const zhKeyValue: Record<string, TranslationEntry> = {
       "此时间范围内没有日志。Valkey 会记录键空间事件、慢查询和启动消息。",
     description: "Empty state body when no log lines and no filters active",
   },
-  "keyvalue.logsUnavailableTitle": {
-    message: "日志不可用",
-    description: "Empty state title when the logs source is not configured",
-  },
-  "keyvalue.logsUnavailableBody": {
-    message: "平台日志源未配置。请联系平台管理员启用 BEX_LOKI_URL。",
-    description: "Empty state body when BEX_LOKI_URL is not set",
-  },
-  "keyvalue.logsUnauthorizedTitle": {
-    message: "访问被拒绝",
-    description: "Empty state title when the caller lacks can_view_logs",
-  },
-  "keyvalue.logsUnauthorizedBody": {
-    message: "你没有权限查看此 Key Value 存储的日志。",
-    description: "Empty state body for a 403 on the logs query",
-  },
   "keyvalue.fieldNameDescription": {
     message: "Key Value 实例的唯一名称。",
     description: "Create-Key-Value Name row description",

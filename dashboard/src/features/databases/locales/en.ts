@@ -2354,27 +2354,6 @@ const enDatabases: Record<string, TranslationEntry> = {
     message: "Postgres output in this time range will appear here.",
     description: "Managed Postgres logs empty-state body",
   },
-  "databases.logsUnavailableTitle": {
-    message: "Database logs aren't configured",
-    description: "Managed Postgres logs unavailable-state title",
-  },
-  "databases.logsUnavailableBody": {
-    message:
-      "This installation has neither durable log history nor a live CNPG pod-log source configured.",
-    description: "Managed Postgres logs unavailable-state body",
-  },
-  "databases.logsUnauthorizedTitle": {
-    message: "You can't view these logs",
-    description: "Managed Postgres logs unauthorized-state title",
-  },
-  "databases.logsUnauthorizedBody": {
-    message: "Database logs require contributor access in this workspace.",
-    description: "Managed Postgres logs unauthorized-state body",
-  },
-  "databases.logsErrorTitle": {
-    message: "Couldn't load database logs",
-    description: "Managed Postgres logs generic error title",
-  },
   "databases.fieldNameDescription": {
     message: "A unique name for your Postgres instance.",
     description: "Create-Postgres Name row description",

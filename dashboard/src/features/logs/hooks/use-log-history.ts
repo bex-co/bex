@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@apollo/client/react";
 import { LogsDocument } from "@/graphql/definitions";
-import { hasGraphQLErrorCode } from "@/common/lib/graphql-error";
 import { isLogStoreUnavailable } from "../lib/log-store";
 import { dedupeLogLines, mergeLogLines, toLogLines } from "../lib/map";
 import { logReadAccessDenied, useOlderLogPages } from "./use-older-log-pages";
@@ -21,9 +20,6 @@ import {
 // over.
 const HISTORY_LIMIT = LOG_PAGE_SIZE;
 
-// bex-api's code for a read that ran out of its time budget (w4/m140).
-const QUERY_TIMEOUT = "QUERY_TIMEOUT";
-
 export interface UseLogHistoryResult {
   lines: LogLine[];
   loading: boolean;
@@ -34,12 +30,6 @@ export interface UseLogHistoryResult {
    * (local dev). A distinct, non-error state — not "logs are broken".
    */
   storeUnavailable: boolean;
-  /**
-   * True when the search ran out of the server's time budget before covering
-   * any of the range (`QUERY_TIMEOUT`, w4/m140). Retrying the same search times
-   * out again, so the viewer asks for a narrower one instead.
-   */
-  timedOut: boolean;
   /** True when the server says more history exists older than the loaded pages. */
   hasMore: boolean;
   loadingOlder: boolean;
@@ -51,8 +41,6 @@ export interface UseLogHistoryResult {
    * first page arrives.
    */
   resources: LogResource[] | undefined;
-  /** Read the first page again, after a failed read. */
-  retry: () => void;
 }
 
 // A structured filter is single-valued in the UI; bex-api takes lists, so send a
@@ -137,7 +125,7 @@ export function useLogHistory(
     ],
   );
 
-  const { data, loading, error, refetch } = useQuery(LogsDocument, {
+  const { data, loading, error } = useQuery(LogsDocument, {
     variables,
     fetchPolicy: "cache-and-network",
     errorPolicy: "all",
@@ -204,7 +192,6 @@ export function useLogHistory(
   );
 
   const storeUnavailable = isLogStoreUnavailable(readError);
-  const timedOut = hasGraphQLErrorCode(readError, QUERY_TIMEOUT);
   const resources =
     projectID && !blocked ? (data?.logs?.resources ?? undefined) : undefined;
 
@@ -213,11 +200,9 @@ export function useLogHistory(
     loading: loading && lines.length === 0,
     error: readError,
     storeUnavailable,
-    timedOut,
     hasMore: pages.hasMore,
     loadingOlder: pages.loadingOlder,
     loadOlder: pages.loadOlder,
     resources,
-    retry: () => void refetch(),
   };
 }

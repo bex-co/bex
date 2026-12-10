@@ -874,24 +874,6 @@ const deKeyValue: Record<string, TranslationEntry> = {
       "Keine Log-Zeilen in diesem Zeitraum. Valkey protokolliert Key-Space-Ereignisse, langsame Abfragen und Startmeldungen.",
     description: "Empty state body when no log lines and no filters active",
   },
-  "keyvalue.logsUnavailableTitle": {
-    message: "Logs nicht verfügbar",
-    description: "Empty state title when the logs source is not configured",
-  },
-  "keyvalue.logsUnavailableBody": {
-    message:
-      "Die Log-Quelle der Plattform ist nicht konfiguriert. Wende dich an deinen Plattform-Admin, um BEX_LOKI_URL zu aktivieren.",
-    description: "Empty state body when BEX_LOKI_URL is not set",
-  },
-  "keyvalue.logsUnauthorizedTitle": {
-    message: "Zugriff verweigert",
-    description: "Empty state title when the caller lacks can_view_logs",
-  },
-  "keyvalue.logsUnauthorizedBody": {
-    message:
-      "Du hast keine Berechtigung, die Logs dieses Key-Value-Stores anzusehen.",
-    description: "Empty state body for a 403 on the logs query",
-  },
   "keyvalue.fieldNameDescription": {
     message: "Ein eindeutiger Name für Ihre Key-Value-Instanz.",
     description: "Create-Key-Value Name row description",

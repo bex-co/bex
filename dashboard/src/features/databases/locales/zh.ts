@@ -2258,26 +2258,6 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "此时间范围内的 Postgres 输出将显示在这里。",
     description: "Managed Postgres logs empty-state body",
   },
-  "databases.logsUnavailableTitle": {
-    message: "尚未配置数据库日志",
-    description: "Managed Postgres logs unavailable-state title",
-  },
-  "databases.logsUnavailableBody": {
-    message: "此安装未配置持久日志历史或实时 CNPG Pod 日志源。",
-    description: "Managed Postgres logs unavailable-state body",
-  },
-  "databases.logsUnauthorizedTitle": {
-    message: "你无权查看这些日志",
-    description: "Managed Postgres logs unauthorized-state title",
-  },
-  "databases.logsUnauthorizedBody": {
-    message: "数据库日志需要此工作区的贡献者权限。",
-    description: "Managed Postgres logs unauthorized-state body",
-  },
-  "databases.logsErrorTitle": {
-    message: "无法加载数据库日志",
-    description: "Managed Postgres logs generic error title",
-  },
   "databases.fieldNameDescription": {
     message: "Postgres 实例的唯一名称。",
     description: "Create-Postgres Name row description",

@@ -857,23 +857,6 @@ const ruKeyValue: Record<string, TranslationEntry> = {
       "За этот период нет строк логов. Valkey логирует события пространства ключей, медленные запросы и сообщения при запуске.",
     description: "Empty state body when no log lines and no filters active",
   },
-  "keyvalue.logsUnavailableTitle": {
-    message: "Логи недоступны",
-    description: "Empty state title when the logs source is not configured",
-  },
-  "keyvalue.logsUnavailableBody": {
-    message:
-      "Источник логов платформы не настроен. Обратитесь к администратору платформы, чтобы включить BEX_LOKI_URL.",
-    description: "Empty state body when BEX_LOKI_URL is not set",
-  },
-  "keyvalue.logsUnauthorizedTitle": {
-    message: "Доступ запрещён",
-    description: "Empty state title when the caller lacks can_view_logs",
-  },
-  "keyvalue.logsUnauthorizedBody": {
-    message: "У вас нет прав на просмотр логов этого хранилища Key Value.",
-    description: "Empty state body for a 403 on the logs query",
-  },
   "keyvalue.fieldNameDescription": {
     message: "Уникальное название инстанса Key Value.",
     description: "Create-Key-Value Name row description",

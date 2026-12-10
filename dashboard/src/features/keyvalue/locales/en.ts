@@ -865,23 +865,6 @@ const enKeyValue: Record<string, TranslationEntry> = {
       "No log lines in this time range. Valkey logs key-space events, slow queries, and startup messages.",
     description: "Empty state body when no log lines and no filters active",
   },
-  "keyvalue.logsUnavailableTitle": {
-    message: "Logs not available",
-    description: "Empty state title when the logs source is not configured",
-  },
-  "keyvalue.logsUnavailableBody": {
-    message:
-      "The platform's log source is not configured. Contact your platform admin to enable BEX_LOKI_URL.",
-    description: "Empty state body when BEX_LOKI_URL is not set",
-  },
-  "keyvalue.logsUnauthorizedTitle": {
-    message: "Access denied",
-    description: "Empty state title when the caller lacks can_view_logs",
-  },
-  "keyvalue.logsUnauthorizedBody": {
-    message: "You don't have permission to view logs for this Key Value store.",
-    description: "Empty state body for a 403 on the logs query",
-  },
   "keyvalue.fieldNameDescription": {
     message: "A unique name for your Key Value instance.",
     description: "Create-Key-Value Name row description",

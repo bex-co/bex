@@ -858,23 +858,6 @@ const jaKeyValue: Record<string, TranslationEntry> = {
       "この期間にログ行はありません。Valkey は、キースペースのイベント、スロークエリ、起動メッセージをログに記録します。",
     description: "Empty state body when no log lines and no filters active",
   },
-  "keyvalue.logsUnavailableTitle": {
-    message: "ログを利用できません",
-    description: "Empty state title when the logs source is not configured",
-  },
-  "keyvalue.logsUnavailableBody": {
-    message:
-      "プラットフォームのログソースが設定されていません。BEX_LOKI_URL を有効にするには、プラットフォームの管理者にお問い合わせください。",
-    description: "Empty state body when BEX_LOKI_URL is not set",
-  },
-  "keyvalue.logsUnauthorizedTitle": {
-    message: "アクセスが拒否されました",
-    description: "Empty state title when the caller lacks can_view_logs",
-  },
-  "keyvalue.logsUnauthorizedBody": {
-    message: "この Key Value ストアのログを表示する権限がありません。",
-    description: "Empty state body for a 403 on the logs query",
-  },
   "keyvalue.fieldNameDescription": {
     message: "Key Value インスタンスの一意な名前。",
     description: "Create-Key-Value Name row description",

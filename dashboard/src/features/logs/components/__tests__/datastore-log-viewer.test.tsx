@@ -20,7 +20,11 @@ import { useMostRecentLog } from "../../hooks/use-most-recent-log";
 import type { RangeBound } from "@/features/metrics/lib/range";
 import userEvent from "@testing-library/user-event";
 import { serverRendered } from "@/test/hydration";
-import { codedGraphQLError, uncodedGraphQLError } from "@/test/mocks/apollo";
+import { uncodedGraphQLError } from "@/test/mocks/apollo";
+import {
+  LOG_READ_FAILURE_TITLE,
+  LOG_READ_FAILURES,
+} from "@/test/log-read-failures";
 import { EMPTY_LOG_FILTERS, type LogLine } from "../../types";
 import { FakeEventSource } from "@/test/mocks/event-source";
 import {
@@ -64,12 +68,10 @@ const state: UseLogHistoryResult = {
   loading: false,
   error: undefined,
   storeUnavailable: false,
-  timedOut: false,
   hasMore: false,
   loadingOlder: false,
   loadOlder: () => undefined,
   resources: undefined,
-  retry: () => undefined,
 };
 const useHistorySpy = vi.fn();
 
@@ -126,7 +128,6 @@ beforeEach(() => {
   state.loading = false;
   state.error = undefined;
   state.hasMore = false;
-  state.timedOut = false;
   state.loadingOlder = false;
   state.loadOlder = () => undefined;
   useHistorySpy.mockReset();
@@ -142,31 +143,19 @@ describe("DatastoreLogViewer", () => {
     expect(screen.getByText("12:00:00 PM")).toBeInTheDocument();
   });
 
-  it("distinguishes empty, unavailable, unauthorized, and generic errors", () => {
+  it("tells an empty tab from a failed read", () => {
     const { rerender } = render(
       <DatastoreLogViewer kind="databases" resource="dpg-example" />,
     );
     expect(screen.getByText("No database logs yet")).toBeInTheDocument();
 
-    state.error = codedGraphQLError("logs_unavailable");
-    rerender(<DatastoreLogViewer kind="databases" resource="dpg-example" />);
-    expect(
-      screen.getByText("Database logs aren't configured"),
-    ).toBeInTheDocument();
-
-    state.error = codedGraphQLError("FORBIDDEN");
-    rerender(<DatastoreLogViewer kind="databases" resource="dpg-example" />);
-    expect(screen.getByText("You can't view these logs")).toBeInTheDocument();
-
     // A read that never reached bex-api shows translated copy, not the
     // browser's transport text (w5/167).
     state.error = new TypeError("Failed to fetch");
     rerender(<DatastoreLogViewer kind="databases" resource="dpg-example" />);
-    expect(screen.getByText("Couldn't load database logs")).toBeInTheDocument();
+    expect(screen.getByText(LOG_READ_FAILURE_TITLE.en)).toBeInTheDocument();
     expect(
-      screen.getByText(
-        "Something went wrong while loading. Refresh the page to try again.",
-      ),
+      screen.getByText("Refresh the page to try again."),
     ).toBeInTheDocument();
     expect(screen.queryByText("Failed to fetch")).toBeNull();
 
@@ -174,21 +163,49 @@ describe("DatastoreLogViewer", () => {
     // it is still the reason shown.
     state.error = uncodedGraphQLError("forbidden: logs source not configured");
     rerender(<DatastoreLogViewer kind="databases" resource="dpg-example" />);
-    expect(screen.getByText("Couldn't load database logs")).toBeInTheDocument();
+    expect(screen.getByText(LOG_READ_FAILURE_TITLE.en)).toBeInTheDocument();
     expect(
       screen.getByText("Forbidden: logs source not configured"),
     ).toBeInTheDocument();
   });
 
-  it("uses Key Value copy for a red- resource", () => {
-    const { rerender } = render(
-      <DatastoreLogViewer kind="keyvalue" resource="red-example" />,
-    );
-    expect(screen.getByText("No log lines")).toBeInTheDocument();
+  // w4/821: a Postgres and a Key Value tab read every failure in Render's
+  // explorer's words, in English and in the dashboard's language.
+  describe.each([
+    ["databases", "dpg-example"],
+    ["keyvalue", "red-example"],
+  ] as const)("a %s tab's failed read", (kind, resource) => {
+    it.each(LOG_READ_FAILURES)("reads $name", ({ error, en }) => {
+      state.error = error();
+      render(<DatastoreLogViewer kind={kind} resource={resource} />);
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        LOG_READ_FAILURE_TITLE.en,
+      );
+      expect(screen.getByText(en)).toBeInTheDocument();
+    });
 
-    state.error = codedGraphQLError("FORBIDDEN");
-    rerender(<DatastoreLogViewer kind="keyvalue" resource="red-example" />);
-    expect(screen.getByText("Access denied")).toBeInTheDocument();
+    it.each(LOG_READ_FAILURES)(
+      "reads $name in Chinese",
+      async ({ error, zh }) => {
+        const i18n = (await import("@/i18n/init")).default;
+        await i18n.changeLanguage("zh");
+        try {
+          state.error = error();
+          render(<DatastoreLogViewer kind={kind} resource={resource} />);
+          expect(screen.getByRole("alert")).toHaveTextContent(
+            LOG_READ_FAILURE_TITLE.zh,
+          );
+          expect(screen.getByText(zh)).toBeInTheDocument();
+        } finally {
+          await i18n.changeLanguage("en");
+        }
+      },
+    );
+  });
+
+  it("uses Key Value copy for a red- resource", () => {
+    render(<DatastoreLogViewer kind="keyvalue" resource="red-example" />);
+    expect(screen.getByText("No log lines")).toBeInTheDocument();
   });
 
   it.each([

@@ -845,23 +845,6 @@ const koKeyValue: Record<string, TranslationEntry> = {
       "이 시간 범위에는 로그 줄이 없습니다. Valkey는 키 공간 이벤트, 느린 쿼리, 시작 메시지를 로그로 남깁니다.",
     description: "Empty state body when no log lines and no filters active",
   },
-  "keyvalue.logsUnavailableTitle": {
-    message: "로그를 사용할 수 없습니다",
-    description: "Empty state title when the logs source is not configured",
-  },
-  "keyvalue.logsUnavailableBody": {
-    message:
-      "플랫폼의 로그 소스가 구성되어 있지 않습니다. 플랫폼 관리자에게 BEX_LOKI_URL을 활성화해 달라고 요청하세요.",
-    description: "Empty state body when BEX_LOKI_URL is not set",
-  },
-  "keyvalue.logsUnauthorizedTitle": {
-    message: "액세스가 거부되었습니다",
-    description: "Empty state title when the caller lacks can_view_logs",
-  },
-  "keyvalue.logsUnauthorizedBody": {
-    message: "이 Key Value 스토어의 로그를 볼 권한이 없습니다.",
-    description: "Empty state body for a 403 on the logs query",
-  },
   "keyvalue.fieldNameDescription": {
     message: "Key Value 인스턴스의 고유한 이름입니다.",
     description: "Create-Key-Value Name row description",

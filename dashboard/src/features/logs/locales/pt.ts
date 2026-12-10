@@ -347,16 +347,6 @@ const ptLogs: Record<string, TranslationEntry> = {
     description:
       "Banner when a time-boxed search returned less than a page but hasMore is true: the older part of the range is unsearched, not empty (w4/m140)",
   },
-  "logs.timeoutTitle": {
-    message: "Esta pesquisa demorou demais",
-    description:
-      "State title when the logs query ran out of the server's time budget (QUERY_TIMEOUT, w4/m140)",
-  },
-  "logs.timeoutBody": {
-    message:
-      "Tente um intervalo de tempo menor ou um termo de pesquisa mais específico.",
-    description: "State body under logs.timeoutTitle",
-  },
   "logs.streaming": {
     message: "Ao vivo — recebendo novas linhas",
     description: "Status under the log list when the SSE tail is connected",
@@ -386,20 +376,41 @@ const ptLogs: Record<string, TranslationEntry> = {
       "Empty-state title when a type/text/structured filter yields nothing",
   },
   "logs.errorTitle": {
-    message: "Não foi possível carregar os logs",
-    description: "Error-state title when the logs query fails",
+    message: "Algo deu errado ao carregar seus logs",
+    description:
+      "Log explorer: title when a log read fails, whatever the reason, Render's (w4/821)",
   },
   "logs.errorBody": {
-    message:
-      "A solicitação para este intervalo falhou. Tente novamente ou escolha um intervalo menor.",
+    message: "Atualize a página para tentar novamente.",
     description:
-      "Logs tab: body when the log history read failed, under logs.errorTitle; the server's own reason follows as a detail line",
+      "Log explorer: body under logs.errorTitle when the read has no reason to show (a transport failure, an internal error)",
   },
-  "logs.errorBodyLive": {
-    message:
-      "As novas linhas continuarão aparecendo aqui à medida que chegarem. Tente novamente para carregar o histórico deste intervalo.",
+  "logs.errorTimeout": {
+    message: "Sua pesquisa expirou. Tente restringir o intervalo de tempo.",
     description:
-      "Logs tab: body when the history read failed while the live tail still streams \u2014 new lines will still land in the panel",
+      "Log explorer: body under logs.errorTitle when the search ran out of the server's time budget (QUERY_TIMEOUT), Render's (w4/821)",
+  },
+  "logs.errorUnavailable": {
+    message:
+      "Os logs estão temporariamente indisponíveis. Tente novamente em alguns minutos.",
+    description:
+      "Log explorer: body under logs.errorTitle when the log source is unavailable (a 502 to 504, or no log source), Render's (w4/821)",
+  },
+  "logs.errorNotFound": {
+    message: "Este recurso não existe mais, então não há logs para mostrar.",
+    description:
+      "Log explorer: body under logs.errorTitle when the resource is gone (NOT_FOUND), Render's (w4/821)",
+  },
+  "logs.errorForbidden": {
+    message: "Você não tem permissão para ver estes logs.",
+    description:
+      "Log explorer: body under logs.errorTitle when the caller may not read the logs (FORBIDDEN), Render's (w4/821)",
+  },
+  "logs.errorRateLimited": {
+    message:
+      "Muitas solicitações de logs. Aguarde um momento e tente novamente.",
+    description:
+      "Log explorer: body under logs.errorTitle when the read was rate limited (a 429), Render's (w4/821)",
   },
   "logs.filtersDone": {
     message: "Concluído",

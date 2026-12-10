@@ -2306,28 +2306,6 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "이 시간 범위의 Postgres 출력이 여기에 표시됩니다.",
     description: "Managed Postgres logs empty-state body",
   },
-  "databases.logsUnavailableTitle": {
-    message: "데이터베이스 로그가 구성되지 않았습니다",
-    description: "Managed Postgres logs unavailable-state title",
-  },
-  "databases.logsUnavailableBody": {
-    message:
-      "이 설치에는 영구 로그 기록도, 실시간 CNPG 파드 로그 소스도 구성되어 있지 않습니다.",
-    description: "Managed Postgres logs unavailable-state body",
-  },
-  "databases.logsUnauthorizedTitle": {
-    message: "이 로그를 볼 수 없습니다",
-    description: "Managed Postgres logs unauthorized-state title",
-  },
-  "databases.logsUnauthorizedBody": {
-    message:
-      "데이터베이스 로그를 보려면 이 워크스페이스에서 기여자 권한이 필요합니다.",
-    description: "Managed Postgres logs unauthorized-state body",
-  },
-  "databases.logsErrorTitle": {
-    message: "데이터베이스 로그를 불러오지 못했습니다",
-    description: "Managed Postgres logs generic error title",
-  },
   "databases.fieldNameDescription": {
     message: "Postgres 인스턴스의 고유한 이름입니다.",
     description: "Create-Postgres Name row description",

@@ -2373,28 +2373,6 @@ const deDatabases: Record<string, TranslationEntry> = {
     message: "Postgres-Ausgaben in diesem Zeitraum erscheinen hier.",
     description: "Managed Postgres logs empty-state body",
   },
-  "databases.logsUnavailableTitle": {
-    message: "Datenbank-Logs sind nicht konfiguriert",
-    description: "Managed Postgres logs unavailable-state title",
-  },
-  "databases.logsUnavailableBody": {
-    message:
-      "In dieser Installation ist weder ein dauerhafter Log-Verlauf noch eine Live-CNPG-Pod-Log-Quelle konfiguriert.",
-    description: "Managed Postgres logs unavailable-state body",
-  },
-  "databases.logsUnauthorizedTitle": {
-    message: "Du kannst diese Logs nicht ansehen",
-    description: "Managed Postgres logs unauthorized-state title",
-  },
-  "databases.logsUnauthorizedBody": {
-    message:
-      "Datenbank-Logs erfordern Contributor-Zugriff in diesem Workspace.",
-    description: "Managed Postgres logs unauthorized-state body",
-  },
-  "databases.logsErrorTitle": {
-    message: "Datenbank-Logs konnten nicht geladen werden",
-    description: "Managed Postgres logs generic error title",
-  },
   "databases.fieldNameDescription": {
     message: "Ein eindeutiger Name für Ihre Postgres-Instanz.",
     description: "Create-Postgres Name row description",

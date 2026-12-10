@@ -3,6 +3,11 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
+import { codedGraphQLError } from "@/test/mocks/apollo";
+import {
+  LOG_READ_FAILURE_TITLE,
+  LOG_READ_FAILURES,
+} from "@/test/log-read-failures";
 import { ProjectLogViewer } from "../project-log-viewer";
 import { useMostRecentLog } from "../../hooks/use-most-recent-log";
 import type { UseLogHistoryResult } from "../../hooks/use-log-history";
@@ -39,12 +44,10 @@ const historyState: UseLogHistoryResult = {
   loading: false,
   error: undefined,
   storeUnavailable: false,
-  timedOut: false,
   hasMore: false,
   loadingOlder: false,
   loadOlder: () => undefined,
   resources: undefined,
-  retry: () => undefined,
 };
 const useHistorySpy = vi.fn();
 vi.mock("../../hooks/use-log-history", () => ({
@@ -176,7 +179,6 @@ beforeEach(() => {
     loading: false,
     error: undefined,
     storeUnavailable: false,
-    timedOut: false,
     hasMore: false,
     resources: undefined,
   });
@@ -296,7 +298,7 @@ describe("ProjectLogViewer", () => {
         "Logs can show up to 100 resources at a time. Use filters to narrow this view by environment, resource type, or resource.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Couldn't load logs")).not.toBeInTheDocument();
+    expect(screen.queryByText(LOG_READ_FAILURE_TITLE.en)).toBeNull();
     expect(useLiveLogsSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({ enabled: false }),
     );
@@ -311,15 +313,14 @@ describe("ProjectLogViewer", () => {
     historyState.error = new Error("upstream exploded");
     historyState.resources = [];
     const { unmount } = viewer(LOG_TYPE_APP);
-    expect(screen.getByText("Couldn't load logs")).toBeInTheDocument();
+    expect(screen.getByText(LOG_READ_FAILURE_TITLE.en)).toBeInTheDocument();
     expect(
       screen.queryByText("Nothing to read in this view yet"),
     ).not.toBeInTheDocument();
     expect(screen.queryByText("No logs in this range")).not.toBeInTheDocument();
     unmount();
 
-    historyState.error = undefined;
-    historyState.timedOut = true;
+    historyState.error = codedGraphQLError("QUERY_TIMEOUT");
     viewer(LOG_TYPE_APP);
     expect(screen.queryByText("No logs in this range")).not.toBeInTheDocument();
   });
@@ -459,15 +460,15 @@ describe("ProjectLogViewer", () => {
     [
       "a timed-out read",
       LOG_TYPE_APP,
-      "This search took too long",
+      "Your search timed out. Try narrowing the time range.",
       () => {
-        historyState.timedOut = true;
+        historyState.error = codedGraphQLError("QUERY_TIMEOUT");
       },
     ],
     [
       "a failed read",
       LOG_TYPE_APP,
-      "Couldn't load logs",
+      LOG_READ_FAILURE_TITLE.en,
       () => {
         historyState.error = new Error("upstream exploded");
       },
@@ -819,4 +820,35 @@ describe("ProjectLogViewer Live tail and custom range empty states (w4/819)", ()
     // The plan is any of the view's resources', as the picker reads it.
     expect(retentionSpy).toHaveBeenLastCalledWith("srv-web");
   });
+});
+
+// w4/821: every failed read reads Render's explorer's title and its kind's
+// sentence, in English and in the dashboard's language.
+describe("ProjectLogViewer failed read in Render's words", () => {
+  it.each(LOG_READ_FAILURES)("reads $name", ({ error, en }) => {
+    historyState.error = error();
+    viewer(LOG_TYPE_APP);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      LOG_READ_FAILURE_TITLE.en,
+    );
+    expect(screen.getByText(en)).toBeInTheDocument();
+  });
+
+  it.each(LOG_READ_FAILURES)(
+    "reads $name in Chinese",
+    async ({ error, zh }) => {
+      const i18n = (await import("@/i18n/init")).default;
+      await i18n.changeLanguage("zh");
+      try {
+        historyState.error = error();
+        viewer(LOG_TYPE_APP);
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          LOG_READ_FAILURE_TITLE.zh,
+        );
+        expect(screen.getByText(zh)).toBeInTheDocument();
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    },
+  );
 });

@@ -286,10 +286,12 @@ describe("DeployLogPanel", () => {
       />,
     );
 
+    // Render's explorer's state, as every log view reads it (w4/821).
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Something went wrong while loading your logs",
+    );
     expect(
-      screen.getByText(
-        "Something went wrong while loading. Refresh the page to try again.",
-      ),
+      screen.getByText("Refresh the page to try again."),
     ).toBeInTheDocument();
     expect(screen.queryByText("logs query unavailable")).toBeNull();
     expect(

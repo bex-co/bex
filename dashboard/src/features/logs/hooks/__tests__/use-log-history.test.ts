@@ -263,7 +263,6 @@ describe("useLogHistory without a durable log store", () => {
       useLogHistory("srv-x", EMPTY_LOG_FILTERS, WINDOW),
     );
     expect(result.current.storeUnavailable).toBe(true);
-    expect(result.current.timedOut).toBe(false);
   });
 
   it("does not read the store's absence from the wording", () => {

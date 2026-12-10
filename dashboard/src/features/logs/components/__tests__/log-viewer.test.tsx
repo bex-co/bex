@@ -17,6 +17,11 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
+import { codedGraphQLError } from "@/test/mocks/apollo";
+import {
+  LOG_READ_FAILURE_TITLE,
+  LOG_READ_FAILURES,
+} from "@/test/log-read-failures";
 import userEvent from "@testing-library/user-event";
 import { LogViewer } from "../log-viewer";
 import { useMostRecentLog } from "../../hooks/use-most-recent-log";
@@ -57,12 +62,10 @@ const historyState: UseLogHistoryResult = {
   loading: false,
   error: undefined,
   storeUnavailable: false,
-  timedOut: false,
   hasMore: false,
   loadingOlder: false,
   loadOlder: () => undefined,
   resources: undefined,
-  retry: () => undefined,
 };
 const useHistorySpy = vi.fn();
 vi.mock("../../hooks/use-log-history", () => ({
@@ -150,11 +153,9 @@ beforeEach(() => {
   historyState.loading = false;
   historyState.error = undefined;
   historyState.storeUnavailable = false;
-  historyState.timedOut = false;
   historyState.hasMore = false;
   historyState.loadingOlder = false;
   historyState.loadOlder = () => undefined;
-  historyState.retry = () => undefined;
   liveState.lines = [];
   retention.locked = false;
   retention.asked = [];
@@ -170,24 +171,21 @@ describe("LogViewer store-unavailable state (w5/008)", () => {
       screen.getByText("Request logs need the log store"),
     ).toBeInTheDocument();
     // Not the generic error title.
-    expect(screen.queryByText("Couldn't load logs")).not.toBeInTheDocument();
+    expect(screen.queryByText(LOG_READ_FAILURE_TITLE.en)).toBeNull();
   });
 
-  it("shows the generic error state for a non-store error, with a retry", async () => {
-    const retry = vi.fn();
+  it("shows Render's error state for a non-store error, with no button (w4/821)", () => {
     historyState.error = new Error("upstream exploded");
-    historyState.retry = retry;
     render(<LogViewer resource="web" />);
-    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load logs");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      LOG_READ_FAILURE_TITLE.en,
+    );
     expect(
-      screen.getByText(
-        "The request for this range failed. Try again, or pick a shorter range.",
-      ),
+      screen.getByText("Refresh the page to try again."),
     ).toBeInTheDocument();
     // A read that never got an answer shows no raw transport text (w5/167).
     expect(screen.queryByText("upstream exploded")).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(retry).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("shows the Pro-plan notice, not a load failure, when request logs are plan-refused (w8/m138)", () => {
@@ -220,7 +218,7 @@ describe("LogViewer store-unavailable state (w5/008)", () => {
       "href",
       "/billing",
     );
-    expect(screen.queryByText("Couldn't load logs")).not.toBeInTheDocument();
+    expect(screen.queryByText(LOG_READ_FAILURE_TITLE.en)).toBeNull();
     // No live tail retrying against the refusal: a Live tail link reads
     // Last hour there (w3/m537).
     expect(useLiveLogsSpy).toHaveBeenLastCalledWith(
@@ -239,7 +237,8 @@ describe("LogViewer store-unavailable state (w5/008)", () => {
       ],
     } as never);
     render(<LogViewer resource="web" />);
-    expect(screen.getByText("Couldn't load logs")).toBeInTheDocument();
+    expect(screen.getByText(LOG_READ_FAILURE_TITLE.en)).toBeInTheDocument();
+    expect(screen.getByText("Nope")).toBeInTheDocument();
     expect(
       screen.queryByText("HTTP request logs require the Pro plan"),
     ).toBeNull();
@@ -387,17 +386,13 @@ describe("LogViewer store-unavailable state (w5/008)", () => {
     expect(historyState.loadOlder).toHaveBeenCalled();
   });
 
-  it("shows a search timeout as advice to narrow it, not a transport error (w4/m140)", () => {
-    historyState.timedOut = true;
-    historyState.error = new Error("query timed out");
+  it("shows a search timeout as advice to narrow it, in Render's words (w4/m140, w4/821)", () => {
+    historyState.error = codedGraphQLError("QUERY_TIMEOUT");
     render(<LogViewer resource="web" />);
-    expect(screen.getByText("This search took too long")).toBeInTheDocument();
+    expect(screen.getByText(LOG_READ_FAILURE_TITLE.en)).toBeInTheDocument();
     expect(
-      screen.getByText(
-        "Try a shorter time range or a more specific search term.",
-      ),
+      screen.getByText("Your search timed out. Try narrowing the time range."),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Couldn't load logs")).not.toBeInTheDocument();
   });
 
   it("keeps the truncation notice while live tail remains available (w4/m107)", () => {
@@ -809,8 +804,10 @@ describe("LogViewer populated background failures", () => {
       ];
       const { container, rerender } = render(<LogViewer resource="web" />);
       const viewport = container.querySelector("[data-log-viewport]");
-      historyState.error = new Error("background request failed");
-      historyState.timedOut = failure === "timeout";
+      historyState.error =
+        failure === "timeout"
+          ? codedGraphQLError("QUERY_TIMEOUT")
+          : new Error("background request failed");
       historyState.storeUnavailable = failure === "no-store";
       rerender(<LogViewer resource="web" />);
       expect(container.querySelector("[data-log-viewport]")).toBe(viewport);
@@ -2066,4 +2063,35 @@ describe("LogViewer Open in metrics (w4/m884)", () => {
       endTime: new Date("2026-07-01T06:00").toISOString(),
     });
   });
+});
+
+// w4/821: every failed read reads Render's explorer's title and its kind's
+// sentence, in English and in the dashboard's language.
+describe("LogViewer failed read in Render's words", () => {
+  it.each(LOG_READ_FAILURES)("reads $name", ({ error, en }) => {
+    historyState.error = error();
+    render(<LogViewer resource="web" />);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      LOG_READ_FAILURE_TITLE.en,
+    );
+    expect(screen.getByText(en)).toBeInTheDocument();
+  });
+
+  it.each(LOG_READ_FAILURES)(
+    "reads $name in Chinese",
+    async ({ error, zh }) => {
+      const i18n = (await import("@/i18n/init")).default;
+      await i18n.changeLanguage("zh");
+      try {
+        historyState.error = error();
+        render(<LogViewer resource="web" />);
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          LOG_READ_FAILURE_TITLE.zh,
+        );
+        expect(screen.getByText(zh)).toBeInTheDocument();
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    },
+  );
 });

@@ -362,16 +362,6 @@ const ruLogs: Record<string, TranslationEntry> = {
     description:
       "Banner when a time-boxed search returned less than a page but hasMore is true: the older part of the range is unsearched, not empty (w4/m140)",
   },
-  "logs.timeoutTitle": {
-    message: "Этот поиск занял слишком много времени",
-    description:
-      "State title when the logs query ran out of the server's time budget (QUERY_TIMEOUT, w4/m140)",
-  },
-  "logs.timeoutBody": {
-    message:
-      "Попробуйте выбрать более короткий период или более точный поисковый запрос.",
-    description: "State body under logs.timeoutTitle",
-  },
   "logs.streaming": {
     message: "В реальном времени — поступают новые строки",
     description: "Status under the log list when the SSE tail is connected",
@@ -401,20 +391,41 @@ const ruLogs: Record<string, TranslationEntry> = {
       "Empty-state title when a type/text/structured filter yields nothing",
   },
   "logs.errorTitle": {
-    message: "Не удалось загрузить логи",
-    description: "Error-state title when the logs query fails",
+    message: "При загрузке логов что-то пошло не так",
+    description:
+      "Log explorer: title when a log read fails, whatever the reason, Render's (w4/821)",
   },
   "logs.errorBody": {
-    message:
-      "Запрос за этот период не выполнен. Повторите попытку или выберите более короткий период.",
+    message: "Обновите страницу и повторите попытку.",
     description:
-      "Logs tab: body when the log history read failed, under logs.errorTitle; the server's own reason follows as a detail line",
+      "Log explorer: body under logs.errorTitle when the read has no reason to show (a transport failure, an internal error)",
   },
-  "logs.errorBodyLive": {
-    message:
-      "Новые строки по-прежнему будут появляться здесь по мере поступления. Повторите попытку, чтобы загрузить историю за этот период.",
+  "logs.errorTimeout": {
+    message: "Время поиска истекло. Попробуйте сузить период.",
     description:
-      "Logs tab: body when the history read failed while the live tail still streams \u2014 new lines will still land in the panel",
+      "Log explorer: body under logs.errorTitle when the search ran out of the server's time budget (QUERY_TIMEOUT), Render's (w4/821)",
+  },
+  "logs.errorUnavailable": {
+    message:
+      "Логи временно недоступны. Повторите попытку через несколько минут.",
+    description:
+      "Log explorer: body under logs.errorTitle when the log source is unavailable (a 502 to 504, or no log source), Render's (w4/821)",
+  },
+  "logs.errorNotFound": {
+    message: "Этот ресурс больше не существует, поэтому логов для показа нет.",
+    description:
+      "Log explorer: body under logs.errorTitle when the resource is gone (NOT_FOUND), Render's (w4/821)",
+  },
+  "logs.errorForbidden": {
+    message: "У вас нет прав на просмотр этих логов.",
+    description:
+      "Log explorer: body under logs.errorTitle when the caller may not read the logs (FORBIDDEN), Render's (w4/821)",
+  },
+  "logs.errorRateLimited": {
+    message:
+      "Слишком много запросов логов. Подождите немного и повторите попытку.",
+    description:
+      "Log explorer: body under logs.errorTitle when the read was rate limited (a 429), Render's (w4/821)",
   },
   "logs.filtersDone": {
     message: "Готово",

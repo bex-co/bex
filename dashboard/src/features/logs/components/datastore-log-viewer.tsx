@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Loader2, Search } from "lucide-react";
-import { EmptyState } from "@/common/components/empty-state";
-import { classifyRefusal } from "@/common/lib/graphql-error";
 import { LogsGate } from "@/features/capabilities/components/logs-gate";
 import { Input } from "@/common/components/ui/input.tsx";
 import {
@@ -86,11 +84,6 @@ type LogPanelKind = DatastoreLogKind | "sandbox";
 type Translate = ReturnType<typeof useTranslations>["t"];
 
 type DatastoreLogCopy = Record<
-  | "unavailableTitle"
-  | "unavailableBody"
-  | "unauthorizedTitle"
-  | "unauthorizedBody"
-  | "errorTitle"
   | "loading"
   | "emptyTitle"
   | "emptyBody"
@@ -105,11 +98,6 @@ type DatastoreLogCopy = Record<
 function datastoreLogCopy(kind: LogPanelKind, t: Translate): DatastoreLogCopy {
   if (kind === "sandbox") {
     return {
-      unavailableTitle: t("sandboxGroupPages.logsUnavailableTitle"),
-      unavailableBody: t("sandboxGroupPages.logsUnavailableBody"),
-      unauthorizedTitle: t("sandboxGroupPages.logsErrorTitle"),
-      unauthorizedBody: t("sandboxGroupPages.logsUnauthorizedBody"),
-      errorTitle: t("sandboxGroupPages.logsErrorTitle"),
       loading: t("sandboxGroupPages.logsLoading"),
       emptyTitle: t("sandboxGroupPages.logsEmptyTitle"),
       emptyBody: t("sandboxGroupPages.logsEmptyBody"),
@@ -121,11 +109,6 @@ function datastoreLogCopy(kind: LogPanelKind, t: Translate): DatastoreLogCopy {
   }
   return kind === "databases"
     ? {
-        unavailableTitle: t("databases.logsUnavailableTitle"),
-        unavailableBody: t("databases.logsUnavailableBody"),
-        unauthorizedTitle: t("databases.logsUnauthorizedTitle"),
-        unauthorizedBody: t("databases.logsUnauthorizedBody"),
-        errorTitle: t("databases.logsErrorTitle"),
         loading: t("databases.logsLoading"),
         emptyTitle: t("databases.logsEmptyTitle"),
         emptyBody: t("databases.logsEmptyBody"),
@@ -135,11 +118,6 @@ function datastoreLogCopy(kind: LogPanelKind, t: Translate): DatastoreLogCopy {
         searchPlaceholder: t("databases.logsSearchPlaceholder"),
       }
     : {
-        unavailableTitle: t("keyvalue.logsUnavailableTitle"),
-        unavailableBody: t("keyvalue.logsUnavailableBody"),
-        unauthorizedTitle: t("keyvalue.logsUnauthorizedTitle"),
-        unauthorizedBody: t("keyvalue.logsUnauthorizedBody"),
-        errorTitle: t("logs.errorTitle"),
         loading: t("keyvalue.logsLoading"),
         emptyTitle: t("keyvalue.logsEmptyTitle"),
         emptyBody: t("keyvalue.logsEmptyBody"),
@@ -386,7 +364,6 @@ function DatastoreLogs({
     resetKey: reader,
     createEventSource,
   });
-  const refusal = classifyRefusal(history.error, "logs_unavailable");
   // A preset range that came back empty with nothing searched or picked asks
   // for the newest line, to say when it was captured and jump to it (w4/m884,
   // Render's `mostRecentLog`). A sandbox's tab, and a viewer embedded with its
@@ -404,7 +381,6 @@ function DatastoreLogs({
         lines.length > 0 ||
         history.loading ||
         Boolean(history.error) ||
-        history.timedOut ||
         cleared.cleared,
     },
   );
@@ -423,32 +399,9 @@ function DatastoreLogs({
 
   let body: ReactNode;
   let listShown = false;
-  if (refusal === "unavailable") {
-    body = (
-      <EmptyState
-        iconName="Database"
-        title={copy.unavailableTitle}
-        description={copy.unavailableBody}
-      />
-    );
-  } else if (refusal === "forbidden") {
-    body = (
-      <EmptyState
-        iconName="LockKeyhole"
-        title={copy.unauthorizedTitle}
-        description={copy.unauthorizedBody}
-      />
-    );
-  } else if (history.timedOut) {
-    body = <LogEmptyState reason="timeout" />;
-  } else if (history.error) {
-    body = (
-      <LogEmptyState
-        reason="failed"
-        title={copy.errorTitle}
-        error={history.error}
-      />
-    );
+  if (history.error) {
+    // Render's words for a failed read, in every explorer (w4/821).
+    body = <LogEmptyState reason="failed" error={history.error} />;
   } else if (history.loading && lines.length === 0) {
     // A sandbox's panel loads at the height its lines take, with the status
     // line under it reserved, so nothing moves when they land (w1/m757).

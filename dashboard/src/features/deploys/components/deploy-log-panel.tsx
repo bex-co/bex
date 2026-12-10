@@ -189,13 +189,7 @@ export function DeployLogPanel({
 
   let body;
   if (error) {
-    body = (
-      <LogEmptyState
-        reason="failed"
-        title={t("logs.errorTitle")}
-        error={error}
-      />
-    );
+    body = <LogEmptyState reason="failed" error={error} />;
   } else if ((loading || startTime === undefined) && lines.length === 0) {
     // `startTime === undefined` = still awaiting the deploy's window (the panel
     // mounts in parallel with the header query, w9/m62 t002); show the same

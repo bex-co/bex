@@ -314,15 +314,6 @@ const zhLogs: Record<string, TranslationEntry> = {
     description:
       "Banner when a time-boxed search returned less than a page but hasMore is true: the older part of the range is unsearched, not empty (w4/m140)",
   },
-  "logs.timeoutTitle": {
-    message: "此搜索耗时过长",
-    description:
-      "State title when the logs query ran out of the server's time budget (QUERY_TIMEOUT, w4/m140)",
-  },
-  "logs.timeoutBody": {
-    message: "请缩短时间范围，或使用更具体的搜索词。",
-    description: "State body under logs.timeoutTitle",
-  },
   "logs.streaming": {
     message: "实时——正在接收新日志",
     description: "Status under the log list when the SSE tail is connected",
@@ -352,18 +343,39 @@ const zhLogs: Record<string, TranslationEntry> = {
       "Empty-state title when a type/text/structured filter yields nothing",
   },
   "logs.errorTitle": {
-    message: "无法加载日志",
-    description: "Error-state title when the logs query fails",
+    message: "加载日志时出了问题",
+    description:
+      "Log explorer: title when a log read fails, whatever the reason, Render's (w4/821)",
   },
   "logs.errorBody": {
-    message: "此时间范围的请求失败。请重试，或选择更短的时间范围。",
+    message: "请刷新页面重试。",
     description:
-      "Logs tab: body when the log history read failed, under logs.errorTitle; the server's own reason follows as a detail line",
+      "Log explorer: body under logs.errorTitle when the read has no reason to show (a transport failure, an internal error)",
   },
-  "logs.errorBodyLive": {
-    message: "新日志到达后仍会显示在这里。重试即可加载此时间范围的历史记录。",
+  "logs.errorTimeout": {
+    message: "你的搜索已超时。请尝试缩小时间范围。",
     description:
-      "Logs tab: body when the history read failed while the live tail still streams \u2014 new lines will still land in the panel",
+      "Log explorer: body under logs.errorTitle when the search ran out of the server's time budget (QUERY_TIMEOUT), Render's (w4/821)",
+  },
+  "logs.errorUnavailable": {
+    message: "日志暂时不可用。请几分钟后再试。",
+    description:
+      "Log explorer: body under logs.errorTitle when the log source is unavailable (a 502 to 504, or no log source), Render's (w4/821)",
+  },
+  "logs.errorNotFound": {
+    message: "此资源已不存在，因此没有可显示的日志。",
+    description:
+      "Log explorer: body under logs.errorTitle when the resource is gone (NOT_FOUND), Render's (w4/821)",
+  },
+  "logs.errorForbidden": {
+    message: "你没有查看这些日志的权限。",
+    description:
+      "Log explorer: body under logs.errorTitle when the caller may not read the logs (FORBIDDEN), Render's (w4/821)",
+  },
+  "logs.errorRateLimited": {
+    message: "日志请求过多。请稍等片刻，然后重试。",
+    description:
+      "Log explorer: body under logs.errorTitle when the read was rate limited (a 429), Render's (w4/821)",
   },
   "logs.filtersDone": {
     message: "完成",
