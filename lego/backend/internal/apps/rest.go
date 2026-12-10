@@ -1471,18 +1471,14 @@ func (s *Service) registerDomainRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		q := r.URL.Query()
-		domains, err = filterDomains(domains, q.Get("verificationStatus"), q.Get("domainType"))
-		if err != nil {
-			return nil, err
-		}
-		names := core.QueryNameList(r.URL, "name")
-		created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
-		if err != nil {
-			return nil, err
-		}
-		domains = core.Filter(domains, func(d DomainView) bool {
-			return (len(names) == 0 || slices.Contains(names, d.Name)) && created.Contains(d.CreatedAt)
+		domains, err = filterDomains(domains, domainFilter{
+			Names:              core.QueryNameList(r.URL, "name"),
+			VerificationStatus: q.Get("verificationStatus"), DomainType: q.Get("domainType"),
+			CreatedBefore: q.Get("createdBefore"), CreatedAfter: q.Get("createdAfter"),
 		})
+		if err != nil {
+			return nil, err
+		}
 		// Cursor/limit pagination — cursor is the domain name, matching the per-item cursor
 		// emitted by toCustomDomainList. Omitted cursor and limit are the first page of 20,
 		// as on Render (w8/191).

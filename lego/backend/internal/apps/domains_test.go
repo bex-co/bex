@@ -2657,7 +2657,7 @@ func TestFilterDomainsComposesBothFilters(t *testing.T) {
 		{"unverified", "subdomain", []string{"www.sub-pending.com"}},
 	}
 	for _, c := range cases {
-		got, err := filterDomains(domains, c.status, c.dtype)
+		got, err := filterDomains(domains, domainFilter{VerificationStatus: c.status, DomainType: c.dtype})
 		if err != nil {
 			t.Fatalf("filterDomains(%q, %q): %v", c.status, c.dtype, err)
 		}
@@ -2675,7 +2675,7 @@ func TestFilterDomainsComposesBothFilters(t *testing.T) {
 	for _, bad := range []struct{ status, dtype string }{
 		{"unknown", ""}, {"VERIFIED", ""}, {"", "unknown"}, {"", "APEX"},
 	} {
-		if _, err := filterDomains(domains, bad.status, bad.dtype); !errors.Is(err, core.ErrBadRequest) {
+		if _, err := filterDomains(domains, domainFilter{VerificationStatus: bad.status, DomainType: bad.dtype}); !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("filterDomains(%q, %q) = %v, want ErrBadRequest", bad.status, bad.dtype, err)
 		}
 	}

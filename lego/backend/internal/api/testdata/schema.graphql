@@ -2928,7 +2928,7 @@ type Query {
   cronJobRun(runId: String!, serviceId: String!): CronRun
   cronJobRuns(cursor: String, limit: Int, serviceId: String!): [CronRun]
   customDomain(confirm: String, id: String!, name: String!): CustomDomain
-  customDomains(cursor: String, domainType: String, id: String!, limit: Int, verificationStatus: String): [CustomDomain]
+  customDomains(createdAfter: String, createdBefore: String, cursor: String, domainType: String, id: String!, limit: Int, name: [String!], verificationStatus: String): [CustomDomain]
   database(id: String!): Database
   databaseActions(id: String!, ownerId: String): [ActionDecision!]!
   databaseConnectionInfo(id: String!): PostgresConnectionInfo

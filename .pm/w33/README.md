@@ -41,7 +41,7 @@
 
 ## Inbox
 
-- [ ] **022** — [Custom-domain lists filter and page the same on REST, GraphQL and MCP, as Render's list does](022.md) (~1h) ← transferred from w34-routine/293, same brainstorm, item 4
+- [x] **022** — [Custom-domain lists filter and page the same on REST, GraphQL and MCP, as Render's list does](done/022.md) (~1h) ← transferred from w34-routine/293, same brainstorm, item 4 — **DONE 2026-12-10**. MCP pages every call in name order like REST, and GraphQL and MCP take `name`, `createdBefore` and `createdAfter` through REST's filter.
 
 - [ ] **023** — [Record the user's sign-off, or a Render capture, for the four custom-domain rules bex defined itself](023.md) (~30m; needs the user's answer) ← same brainstorm, item 5
 

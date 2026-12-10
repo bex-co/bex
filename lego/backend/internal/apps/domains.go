@@ -1318,14 +1318,24 @@ func (s *Service) ListDomains(ctx context.Context, appName string) ([]DomainView
 	return out, nil
 }
 
-// filterDomains applies Render's two custom-domain list filters. Both are
-// optional ("" ⇒ unfiltered) and an unrecognized value is a named
+// domainFilter is Render's list-custom-domains filter set, each field by its
+// Render name. Every field is optional (empty ⇒ unfiltered).
+type domainFilter struct {
+	Names                                                       []string
+	VerificationStatus, DomainType, CreatedBefore, CreatedAfter string
+}
+
+// filterDomains applies Render's custom-domain list filters: exact names (any
+// of), verificationStatus, domainType and the exclusive createdBefore/
+// createdAfter window. An unrecognized enum or a malformed timestamp is a named
 // core.ErrBadRequest. REST, GraphQL, and MCP all route through here so the
-// accepted vocabulary and its 400 cannot drift between the three surfaces.
-func filterDomains(domains []DomainView, verificationStatus, domainType string) ([]DomainView, error) {
+// accepted vocabulary, its 400 and the rows it keeps cannot drift between the
+// three surfaces.
+func filterDomains(domains []DomainView, f domainFilter) ([]DomainView, error) {
 	// Render's public API calls the pre-verification value "unverified" — the
 	// wire spelling bex now emits. Keep bex's established "pending" as an
 	// additive alias so older bex clients keep filtering.
+	verificationStatus := f.VerificationStatus
 	if verificationStatus == "pending" {
 		verificationStatus = "unverified"
 	}
@@ -1333,13 +1343,22 @@ func filterDomains(domains []DomainView, verificationStatus, domainType string) 
 	if err != nil {
 		return nil, err
 	}
-	dtype, err := core.ParseEnum("domainType", domainType, "apex", "subdomain")
+	dtype, err := core.ParseEnum("domainType", f.DomainType, "apex", "subdomain")
 	if err != nil {
+		return nil, err
+	}
+	var created core.TimeWindow
+	if created.Before, err = core.ParseTime("createdBefore", f.CreatedBefore); err != nil {
+		return nil, err
+	}
+	if created.After, err = core.ParseTime("createdAfter", f.CreatedAfter); err != nil {
 		return nil, err
 	}
 	return core.Filter(domains, func(d DomainView) bool {
 		return (status == "" || d.VerificationStatus == status) &&
-			(dtype == "" || d.DomainType == dtype)
+			(dtype == "" || d.DomainType == dtype) &&
+			(len(f.Names) == 0 || slices.Contains(f.Names, d.Name)) &&
+			created.Contains(d.CreatedAt)
 	}), nil
 }
 

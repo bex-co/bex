@@ -625,14 +625,17 @@ type domainArgs struct {
 	Name      string `json:"name" jsonschema:"the custom domain FQDN, e.g. www.example.com"`
 }
 
-// listCustomDomainsArgs extends serviceId with the pagination + filter params
-// w7/m40 added to match REST (w7/m38).
+// listCustomDomainsArgs extends serviceId with Render's list-custom-domains
+// pagination + filter params, as REST takes them (w7/m40, w33/022).
 type listCustomDomainsArgs struct {
-	ServiceID          string `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
-	Cursor             string `json:"cursor,omitempty" jsonschema:"resume after this cursor; omit for the first page"`
-	Limit              *int   `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
-	VerificationStatus string `json:"verificationStatus,omitempty" jsonschema:"filter by DNS verification status: unverified (traffic record not pointing here yet) or verified"`
-	DomainType         string `json:"domainType,omitempty" jsonschema:"filter by domain type: apex or subdomain"`
+	ServiceID          string   `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
+	Cursor             string   `json:"cursor,omitempty" jsonschema:"resume after this cursor; omit for the first page"`
+	Limit              *int     `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
+	Name               []string `json:"name,omitempty" jsonschema:"only custom domains with these exact names"`
+	VerificationStatus string   `json:"verificationStatus,omitempty" jsonschema:"filter by DNS verification status: unverified (traffic record not pointing here yet) or verified"`
+	DomainType         string   `json:"domainType,omitempty" jsonschema:"filter by domain type: apex or subdomain"`
+	CreatedBefore      string   `json:"createdBefore,omitempty" jsonschema:"RFC3339; only custom domains created before this time"`
+	CreatedAfter       string   `json:"createdAfter,omitempty" jsonschema:"RFC3339; only custom domains created after this time"`
 }
 
 // staticRouteArg / staticHeaderArg are the MCP shapes of a static_site's edge
@@ -1191,27 +1194,29 @@ func (s *Service) registerCustomDomainTools(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_custom_domains",
 		Title:       "List custom domains",
-		Description: "List custom domains configured for a service. Each carries its DNS verification status (unverified until its traffic record points at the service), certificate status, and the exact traffic DNS record to create (dnsRecord); an apex also carries edgeAddresses, the IP an A record at @ points to when the DNS provider has no ALIAS, ANAME or CNAME flattening. Optional verificationStatus (unverified|pending|verified; pending is a bex alias) and domainType (apex|subdomain) filters narrow the result; cursor/limit page it (default 20 per page).",
+		Description: "List custom domains configured for a service. Each carries its DNS verification status (unverified until its traffic record points at the service), certificate status, and the exact traffic DNS record to create (dnsRecord); an apex also carries edgeAddresses, the IP an A record at @ points to when the DNS provider has no ALIAS, ANAME or CNAME flattening. Optional name (exact names), verificationStatus (unverified|pending|verified; pending is a bex alias), domainType (apex|subdomain) and createdBefore/createdAfter (RFC3339) filters narrow the result; it comes in name order, and cursor/limit page it (default 20 per page).",
 		InputSchema: mcputil.InputSchema[listCustomDomainsArgs](
 			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listCustomDomainsArgs) (*mcp.CallToolResult, domainListResult, error) {
-		limit, limitSet, err := core.ValidateOptionalPageLimit(in.Limit)
+		limit, err := core.ValidatePageLimitOrDefault(in.Limit)
 		if err != nil {
 			return nil, domainListResult{}, err
-		}
-		if !limitSet {
-			limit = core.DefaultPageLimit
 		}
 		domains, err := s.ListDomains(ctx, in.ServiceID)
 		if err != nil {
 			return nil, domainListResult{}, err
 		}
-		domains, err = filterDomains(domains, in.VerificationStatus, in.DomainType)
+		domains, err = filterDomains(domains, domainFilter{
+			Names: in.Name, VerificationStatus: in.VerificationStatus, DomainType: in.DomainType,
+			CreatedBefore: in.CreatedBefore, CreatedAfter: in.CreatedAfter,
+		})
 		if err != nil {
 			return nil, domainListResult{}, err
 		}
-		page := core.StablePage(domains, in.Cursor, limit, in.Cursor != "" || limitSet,
+		// Every call pages in name order, as REST does, so the cursor the
+		// first page returns continues the same walk.
+		page := core.StablePage(domains, in.Cursor, limit, true,
 			func(d DomainView) string { return d.Name })
 		out := make([]renderCustomDomain, 0, len(page))
 		for _, d := range page {

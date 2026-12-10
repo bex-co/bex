@@ -1576,13 +1576,17 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 		},
 		// Custom domains — Render-dashboard-shaped queries.
 		// cursor/limit + verificationStatus/domainType added in w7/m40 to match
-		// the REST filters w7/m38 shipped.
+		// the REST filters w7/m38 shipped; name and createdBefore/createdAfter in
+		// w33/022. Omitting both cursor and limit keeps the full list (w2/m43).
 		"customDomains": &graphql.Field{
 			Type: graphql.NewList(customDomainGQLType),
 			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{
 				"id":                 gqlutil.ReqArg(graphql.String),
+				"name":               gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
 				"verificationStatus": gqlutil.Arg(graphql.String),
 				"domainType":         gqlutil.Arg(graphql.String),
+				"createdBefore":      gqlutil.Arg(graphql.String),
+				"createdAfter":       gqlutil.Arg(graphql.String),
 			}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
@@ -1592,7 +1596,11 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				out, err = filterDomains(out, gqlutil.Str(p.Args, "verificationStatus"), gqlutil.Str(p.Args, "domainType"))
+				out, err = filterDomains(out, domainFilter{
+					Names:              gqlutil.StringList(p.Args["name"]),
+					VerificationStatus: gqlutil.Str(p.Args, "verificationStatus"), DomainType: gqlutil.Str(p.Args, "domainType"),
+					CreatedBefore: gqlutil.Str(p.Args, "createdBefore"), CreatedAfter: gqlutil.Str(p.Args, "createdAfter"),
+				})
 				if err != nil {
 					return nil, err
 				}
