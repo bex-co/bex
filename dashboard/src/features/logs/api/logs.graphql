@@ -172,6 +172,16 @@ query LogLabelValues(
   )
 }
 
+# Render's Logs page query of the same name: the service's verified domains
+# (its platform subdomain and verified custom domains), which the Request host
+# filter's example names whatever traffic the window holds (w4/817).
+query ServerVerifiedDomains($id: String!) {
+  server(id: $id) {
+    id
+    verifiedDomains
+  }
+}
+
 # The same discovery across a project's view (w3/079), as Render's
 # `logValues(input: {label, logQuery: {project, region, …}})` feeds its Edit
 # view's value pickers: the server resolves the project's resources in the

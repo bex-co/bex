@@ -52,6 +52,17 @@ vi.mock("../../hooks/use-log-label-values", () => ({
   ) => (options?.skip ? [] : discovered(label, options)),
 }));
 
+// The service's verified domains (Render's ServerVerifiedDomains, w4/817):
+// undefined until the read answers.
+let verifiedDomains: readonly string[] | undefined;
+const verifiedDomainsAsked = vi.fn();
+vi.mock("../../hooks/use-verified-domains", () => ({
+  useVerifiedDomains: (id: string, options?: { skip?: boolean }) => {
+    verifiedDomainsAsked(id, options);
+    return options?.skip ? undefined : verifiedDomains;
+  },
+}));
+
 // The locked Request logs tooltip links to the plan page (w3/122); render the
 // router Link as its anchor.
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
@@ -99,6 +110,8 @@ function renderBar(
 beforeEach(() => {
   discovered.mockReturnValue([]);
   discoveryResolved = false;
+  verifiedDomains = undefined;
+  verifiedDomainsAsked.mockClear();
   retention.bound = undefined;
 });
 
@@ -311,11 +324,9 @@ describe("LogFilterBar (w5/008, simplified w7/m42)", () => {
     expect(onChange).not.toHaveBeenCalledWith({ level: "" });
   });
 
-  it("offers the fields of the picked log type, a request view's host by the service's own hosts (w4/m887)", async () => {
+  it("offers the fields of the picked log type, a request view's host by the service's own domains (w4/m887, w4/817)", async () => {
     const user = userEvent.setup();
-    discovered.mockImplementation((label) =>
-      label === "host" ? ["web.onbex.co", "www.example.com"] : [],
-    );
+    verifiedDomains = ["web.onbex.co", "example.com", "www.example.com"];
     renderBar({ filters: { type: LOG_TYPE_REQUEST } });
     await user.click(screen.getByLabelText("Search logs"));
     expect(
@@ -326,7 +337,7 @@ describe("LogFilterBar (w5/008, simplified w7/m42)", () => {
       "level:info, debug, warning, error, ...",
       "method:GET, POST, PATCH, DELETE, ...",
       "status_code:200, 404, 500, ...",
-      "host:web.onbex.co, www.example.com",
+      "host:web.onbex.co, example.com, ...",
       "path:/, /index.html, ...",
       "instance:lqtnn, 22nrk, sn5g9, jjfpc, ...",
     ]);
@@ -650,65 +661,62 @@ describe("LogFilterBar Filters panel", () => {
   });
 });
 
-// w3-routine/201: Render's `ServerVerifiedDomains` hints the web service's own
-// verified domains in the Request host filter instead of a generic placeholder.
-describe("LogFilterBar Request host placeholder (w3-routine/201)", () => {
-  it("falls back to the generic placeholder when no verified domains are available", async () => {
+// w3-routine/201, w4/817: Render's Logs page reads the service's verified
+// domains (`ServerVerifiedDomains`) and names them in the host filter's example
+// (`formatLabelValue`), whatever traffic the window holds.
+describe("LogFilterBar Request host hint (w3-routine/201, w4/817)", () => {
+  const placeholder = async () => {
     const user = userEvent.setup();
-    renderBar();
     await user.click(screen.getByRole("button", { name: "Filters" }));
-    expect(screen.getByLabelText("Request host")).toHaveAttribute(
-      "placeholder",
-      "Filter by host",
-    );
+    return screen.getByLabelText("Request host").getAttribute("placeholder");
+  };
+
+  it("names a service's domains while its window holds no request lines", async () => {
+    discoveryResolved = true;
+    discovered.mockReturnValue([]);
+    verifiedDomains = ["web.onbex.co"];
+    renderBar();
+    expect(await placeholder()).toBe("web.onbex.co");
+    expect(verifiedDomainsAsked).toHaveBeenCalledWith("web", { skip: false });
   });
 
-  it("shows a single verified domain as the placeholder", async () => {
-    const user = userEvent.setup();
+  it("names the service's domains, not the hosts its requests used", async () => {
+    discoveryResolved = true;
     discovered.mockImplementation((label: string) =>
-      label === "host" ? ["web.onbex.co"] : [],
+      label === "host" ? ["198.51.100.7", "stale.example.com"] : [],
     );
+    verifiedDomains = ["web.onbex.co"];
     renderBar();
-    await user.click(screen.getByRole("button", { name: "Filters" }));
-    expect(screen.getByLabelText("Request host")).toHaveAttribute(
-      "placeholder",
-      "web.onbex.co",
-    );
+    expect(await placeholder()).toBe("web.onbex.co");
   });
 
-  it("joins two verified domains with a comma and ignores blank/duplicate entries", async () => {
-    const user = userEvent.setup();
-    discovered.mockImplementation((label: string) =>
-      label === "host"
-        ? ["", "web.onbex.co", "web.onbex.co", "api.example.com"]
-        : [],
-    );
+  it("keeps the generic placeholder until the domains are read", async () => {
     renderBar();
-    await user.click(screen.getByRole("button", { name: "Filters" }));
-    expect(screen.getByLabelText("Request host")).toHaveAttribute(
-      "placeholder",
-      "web.onbex.co, api.example.com",
-    );
+    expect(await placeholder()).toBe("Filter by host");
   });
 
-  it("shows the first two verified domains followed by ', ...' when more than two exist", async () => {
-    const user = userEvent.setup();
-    discovered.mockImplementation((label: string) =>
-      label === "host"
-        ? ["web.onbex.co", "api.example.com", "www.example.com"]
-        : [],
-    );
+  it("keeps the generic placeholder for a service with no domain", async () => {
+    verifiedDomains = [];
     renderBar();
-    await user.click(screen.getByRole("button", { name: "Filters" }));
-    expect(screen.getByLabelText("Request host")).toHaveAttribute(
-      "placeholder",
-      "web.onbex.co, api.example.com, ...",
-    );
+    expect(await placeholder()).toBe("Filter by host");
   });
 
-  it("skips host discovery for services that do not serve public requests", () => {
+  it("shows only the first of two domains, as Render's formatLabelValue does", async () => {
+    verifiedDomains = ["web.onbex.co", "api.example.com"];
+    renderBar();
+    expect(await placeholder()).toBe("web.onbex.co");
+  });
+
+  it("shows the first two domains and '...' when there are more", async () => {
+    verifiedDomains = ["web.onbex.co", "example.com", "www.example.com"];
+    renderBar();
+    expect(await placeholder()).toBe("web.onbex.co, example.com, ...");
+  });
+
+  it("reads no domains or hosts for a service that serves no public requests", () => {
     discovered.mockClear();
     renderBar({ servesRequests: false });
     expect(discovered).not.toHaveBeenCalledWith("host", expect.anything());
+    expect(verifiedDomainsAsked).toHaveBeenCalledWith("web", { skip: true });
   });
 });

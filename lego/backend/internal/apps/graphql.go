@@ -349,6 +349,10 @@ var serviceGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"billingSuspension": gqlutil.OptionalStrField(func(a AppView) any { return a.BillingSuspension }),
 		"dashboardUrl":      gqlutil.StrField(func(a AppView) any { return a.DashboardURL }),
 		"url":               gqlutil.StrField(func(a AppView) any { return a.URL }),
+		// verifiedDomains is Render's field of that name: the hosts the
+		// service is served at, which the Logs page's Request host hint names
+		// (Render's ServerVerifiedDomains, w4/817).
+		"verifiedDomains": gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String))), func(a AppView) any { return a.VerifiedDomains() }),
 		// internalAddress is the private-network "<slug>:<port>" for web/private
 		// services (empty otherwise) — the dashboard's Service Address / Connect
 		// data source; a bex extension (docs/ADR041-service-addresses.md D4).

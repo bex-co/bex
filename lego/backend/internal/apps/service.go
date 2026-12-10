@@ -1556,6 +1556,21 @@ func (v AppView) Suspenders() []string {
 	return core.SuspendersFor(v.Suspended, v.UserSuspended, v.BillingSuspension != "" || v.BillingEnforced, v.CrashLoopSuspended)
 }
 
+// VerifiedDomains is Render's Server.verifiedDomains: the hosts v serves
+// publicly, its platform subdomain and verified custom domains, in the order
+// of its public URLs. Render's Logs page formats them as the Request host
+// filter's example (w4/817). An internal address is no domain, and a deleting
+// or private service has none.
+func (v AppView) VerifiedDomains() []string {
+	domains := make([]string, 0, len(v.URLs))
+	for _, u := range v.URLs {
+		if host, ok := strings.CutPrefix(u, "https://"); ok && host != "" {
+			domains = append(domains, host)
+		}
+	}
+	return domains
+}
+
 func publicID(a *appv1alpha1.App) string {
 	if appID := a.Labels[core.LabelAppID]; appID != "" {
 		return appID

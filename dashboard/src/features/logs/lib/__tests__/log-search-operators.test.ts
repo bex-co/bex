@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  hostExample,
   parseSearchOperators,
   SEARCH_FIELD_NAMES,
   searchFields,
@@ -62,5 +63,26 @@ describe("searchFields", () => {
         filters: { [key]: "x" },
       });
     }
+  });
+});
+
+// w4/817: Render's formatLabelValue for the host field's example.
+describe("hostExample", () => {
+  it("leaves Render's [domain name] example in place with no domains", () => {
+    expect(hostExample(undefined)).toBeUndefined();
+    expect(hostExample([])).toBeUndefined();
+  });
+
+  it("names the first domain while there are one or two", () => {
+    expect(hostExample(["web.onbex.co"])).toBe("web.onbex.co");
+    expect(hostExample(["web.onbex.co", "api.example.com"])).toBe(
+      "web.onbex.co",
+    );
+  });
+
+  it("names the first two and '...' past two", () => {
+    expect(
+      hostExample(["web.onbex.co", "example.com", "www.example.com"]),
+    ).toBe("web.onbex.co, example.com, ...");
   });
 });

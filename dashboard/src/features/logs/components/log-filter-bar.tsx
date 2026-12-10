@@ -51,7 +51,8 @@ import {
   type LogLineFilters,
 } from "../hooks/use-log-label-values";
 import { useLogRetentionBound } from "../hooks/use-log-retention";
-import { searchFields } from "../lib/log-search-operators";
+import { useVerifiedDomains } from "../hooks/use-verified-domains";
+import { hostExample, searchFields } from "../lib/log-search-operators";
 import {
   APP_LOG_LEVELS,
   LOG_LABEL_HOST,
@@ -126,30 +127,9 @@ function mergeOptions(
   return [...fallback, ...extra];
 }
 
-// Render's `ServerVerifiedDomains` / `formatLabelValue` hint (w3-routine/201):
-// show the web service's domains in the Request host placeholder — first
-// domain, first two joined by ", ", or first two plus ", ..." when more than
-// two — falling back to the generic placeholder when none are available. Since
-// w4/m883 the domains are the hosts its request lines used over the discovery
-// window, not Render's verified domains (w4/817).
-function formatHostPlaceholder(
-  hosts: readonly string[],
-  fallback: string,
-): string {
-  const unique: string[] = [];
-  for (const host of hosts) {
-    const trimmed = host.trim();
-    if (trimmed !== "" && !unique.includes(trimmed)) {
-      unique.push(trimmed);
-    }
-  }
-  if (unique.length === 0) return fallback;
-  if (unique.length <= 2) return unique.join(", ");
-  return `${unique[0]}, ${unique[1]}, ...`;
-}
-
 interface LogFilterBarProps {
-  /** App name — scopes the `logLabelValues` discovery queries. */
+  /** App name — scopes the `logLabelValues` discovery queries and names the
+   *  service whose verified domains the Request host hint reads. */
   resource: string;
   filters: LogFilters;
   /**
@@ -239,9 +219,11 @@ export function LogFilterBar({
   const hosts = useLogLabelValues(resource, LOG_LABEL_HOST, {
     skip: !servesRequests,
   });
-  const hostPlaceholder = formatHostPlaceholder(
-    hosts,
-    t("logs.hostPlaceholder"),
+  // The Request host hint names the service's verified domains, as Render's
+  // `ServerVerifiedDomains` does, not the hosts requests used: a quiet
+  // service still shows its domains (w3-routine/201, w4/817).
+  const hostHint = hostExample(
+    useVerifiedDomains(resource, { skip: !servesRequests }),
   );
 
   const rangeBound = useLogRetentionBound(resource);
@@ -335,7 +317,7 @@ export function LogFilterBar({
             <Input
               value={filters.host}
               onChange={(e) => onChange({ host: e.target.value })}
-              placeholder={hostPlaceholder}
+              placeholder={hostHint ?? t("logs.hostPlaceholder")}
               aria-label={t("logs.hostLabel")}
               className="h-8"
             />
@@ -399,7 +381,7 @@ export function LogFilterBar({
           instance: instances,
           host: hosts,
         }}
-        examples={{ host: formatHostPlaceholder(hosts, "") }}
+        examples={hostHint ? { host: hostHint } : undefined}
         inputRef={searchRef}
         // Uneditable until handlers attach: text typed into the server HTML
         // is wiped by hydration (w4/m219).

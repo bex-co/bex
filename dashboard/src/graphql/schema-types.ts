@@ -7347,6 +7347,7 @@ export type Service = {
   undeployedChangesReason: Maybe<Scalars['String']['output']>;
   updatedAt: Maybe<Scalars['String']['output']>;
   url: Maybe<Scalars['String']['output']>;
+  verifiedDomains: Array<Scalars['String']['output']>;
 };
 
 

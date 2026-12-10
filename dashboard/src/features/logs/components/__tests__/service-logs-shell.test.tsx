@@ -67,6 +67,9 @@ vi.mock("@/features/logs/hooks/use-log-label-values", () => ({
   useLogLabelDiscovery: () => ({ values: [], resolved: false }),
   useLogLabelValues: () => [],
 }));
+vi.mock("@/features/logs/hooks/use-verified-domains", () => ({
+  useVerifiedDomains: () => undefined,
+}));
 
 setupVirtualGeometry();
 

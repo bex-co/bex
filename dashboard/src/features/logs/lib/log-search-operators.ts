@@ -26,8 +26,8 @@ export const SEARCH_FIELD_NAMES: Record<StructuredFilterKey, string> = {
 
 /**
  * The example values "Add a filter" shows beside each field: Render's table,
- * its first four values and `, ...` when it has more. A service's host
- * names replace `[domain name]`, as Render's verified domains do.
+ * its first four values and `, ...` when it has more. A service's verified
+ * domains replace `[domain name]` (hostExample).
  */
 export const SEARCH_FIELD_EXAMPLES: Record<StructuredFilterKey, string> = {
   level: "info, debug, warning, error, ...",
@@ -37,6 +37,21 @@ export const SEARCH_FIELD_EXAMPLES: Record<StructuredFilterKey, string> = {
   path: "/, /index.html, ...",
   instance: "lqtnn, 22nrk, sn5g9, jjfpc, ...",
 };
+
+/**
+ * The `host` field's example for a service's verified domains, as Render's
+ * `formatLabelValue` writes it (its `log-filters-*.js`, read 2026-12-09): the
+ * first domain while there are one or two, the first two and `...` past
+ * that. Undefined with none, where `[domain name]` stays (w4/817).
+ */
+export function hostExample(
+  domains: readonly string[] | undefined,
+): string | undefined {
+  if (!domains || domains.length === 0) return undefined;
+  return domains.length > 2
+    ? [...domains.slice(0, 2), "..."].join(", ")
+    : domains[0];
+}
 
 /**
  * The fields a log view's search offers, as Render's do per log type:

@@ -117,6 +117,9 @@ vi.mock("../../hooks/use-log-label-values", () => ({
   },
   useLogLabelValues: () => [],
 }));
+vi.mock("../../hooks/use-verified-domains", () => ({
+  useVerifiedDomains: () => undefined,
+}));
 
 // The viewer embeds the virtualized LogLineList (w9/m83): give jsdom the layout
 // geometry the virtualizer needs, or the rendered rows never mount.

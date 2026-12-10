@@ -3651,6 +3651,7 @@ type Service {
   undeployedChangesReason: String
   updatedAt: String
   url: String
+  verifiedDomains: [String!]!
 }
 
 type ServiceConfigSnapshot {
