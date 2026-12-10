@@ -19,6 +19,7 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxhost"
+	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
 // w22/m939: Render's sandbox ports API on the Service and its three surfaces.
@@ -193,6 +195,52 @@ func TestASuspendedSandboxKeepsAndTakesPorts(t *testing.T) {
 	var box Sandbox
 	if err := json.Unmarshal(rec.Body.Bytes(), &box); err != nil || box.ExposedPorts == nil || !slices.Equal(*box.ExposedPorts, []ExposedPort{portView(8080)}) {
 		t.Fatalf("get = %d %s, want exposedPorts [8080]", rec.Code, rec.Body)
+	}
+}
+
+// The suspend and resume verbs leave the exposed set alone, and an expose and
+// a hide taken while the sandbox is suspended are what the edge serves once it
+// resumes (Render's ports.expose: "If the specified sandbox is currently
+// suspended, this change takes effect when the sandbox resumes"; w33/m956).
+func TestPortChangesWhileSuspendedApplyOnResume(t *testing.T) {
+	f := newExposedPortsFixture(t, "Running")
+	f.svc.Keys = &byIDKeys{keys: map[string]string{"tea-a": "key-a"}}
+	pod := portPod("os-1-0", portsTestSbx, "10.0.0.7", true, nil)
+	pod.Namespace = store.SandboxNamespace("tea-a")
+	f.svc.Pods = podReader(t, pod)
+	resolve := func(port int) (sandboxhost.Target, error) {
+		return f.svc.resolvePort(context.Background(), portsTestSbx, port)
+	}
+
+	decodePort(t, f.port(http.MethodPut, 8080))
+	if rec := f.do(http.MethodPost, "/v1/sandboxes/"+portsTestSbx+"/suspend?ownerId=tea-a"); rec.Code != http.StatusAccepted {
+		t.Fatalf("suspend = %d %s", rec.Code, rec.Body)
+	}
+	f.os.set("os-1", func(b *fakeBox) { b.state = "Paused" })
+	if got := f.list(t); !slices.Equal(got, []ExposedPort{portView(8080)}) {
+		t.Fatalf("suspended = %+v, want 8080 kept", got)
+	}
+
+	decodePort(t, f.port(http.MethodPut, 3000))
+	if rec := f.port(http.MethodDelete, 8080); rec.Code != http.StatusNoContent {
+		t.Fatalf("hide 8080 while suspended = %d %s", rec.Code, rec.Body)
+	}
+	if target, err := resolve(3000); err != nil || target.Serves() || target.Status != string(StatusSuspended) {
+		t.Fatalf("3000 while suspended = %+v, %v; want the 503 of a suspended sandbox", target, err)
+	}
+
+	if rec := f.do(http.MethodPost, "/v1/sandboxes/"+portsTestSbx+"/resume?ownerId=tea-a"); rec.Code >= http.StatusMultipleChoices {
+		t.Fatalf("resume = %d %s", rec.Code, rec.Body)
+	}
+	f.os.set("os-1", func(b *fakeBox) { b.state = "Running" })
+	if got := f.list(t); !slices.Equal(got, []ExposedPort{portView(3000)}) {
+		t.Fatalf("after the resume = %+v, want 3000 only", got)
+	}
+	if target, err := resolve(3000); err != nil || !target.Serves() || target.PodIP != "10.0.0.7" {
+		t.Fatalf("3000 after the resume = %+v, %v; want the resumed pod", target, err)
+	}
+	if _, err := resolve(8080); !errors.Is(err, errPortNotExposed) {
+		t.Fatalf("8080, hidden while suspended, resolves after the resume: %v", err)
 	}
 }
 

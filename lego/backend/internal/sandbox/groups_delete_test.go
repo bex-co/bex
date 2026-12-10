@@ -19,6 +19,7 @@ package sandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -152,6 +153,42 @@ func TestDeleteGroupTerminatesItsSandboxesAndDeletesItsImages(t *testing.T) {
 	}
 	if code, body := f.create(t, doomed.ID); code != http.StatusNotFound || errCode(body) != CodeSandboxGroupNotFound {
 		t.Fatalf("a create into the deleted group = %d %s", code, body)
+	}
+}
+
+// A group delete ends its sandboxes' public URLs with them, running and
+// suspended alike: their exposed sets are dropped and the edge resolves
+// nothing for them, while another group's sandbox keeps its port (w33/m956).
+func TestDeleteGroupEndsItsSandboxesPorts(t *testing.T) {
+	f := newGroupFixture(t)
+	f.svc.ExposedPorts, f.svc.PortsDomain = f.st, portsTestDomain
+	f.svc.Keys = &byIDKeys{keys: map[string]string{f.ws: "key-a"}}
+	ctx := context.Background()
+	f.createGroup(t, "home") // the first group is the default, which no delete takes
+	doomed := f.createGroup(t, "doomed")
+	running := f.mustCreate(t, doomed.ID)
+	suspended := f.mustCreate(t, doomed.ID)
+	keep := f.mustCreate(t, "")
+	for _, sb := range []Sandbox{running, suspended, keep} {
+		if code, body := f.do(t, http.MethodPut, "/v1/sandboxes/"+sb.ID+"/ports/8080?ownerId="+f.ws, ""); code != http.StatusOK {
+			t.Fatalf("expose 8080 of %s = %d %s", sb.ID, code, body)
+		}
+	}
+	f.suspend(t, suspended)
+
+	if code, body := f.do(t, http.MethodDelete, "/v1/sandbox-groups/"+doomed.ID, ""); code != http.StatusNoContent {
+		t.Fatalf("delete = %d %s", code, body)
+	}
+	for _, sb := range []Sandbox{running, suspended} {
+		if ports, err := f.st.SandboxExposedPorts(ctx, f.ws, sb.ID); err != nil || len(ports) != 0 {
+			t.Fatalf("sandbox %s of the deleted group still exposes %v (%v)", sb.ID, ports, err)
+		}
+		if _, err := f.svc.resolvePort(ctx, sb.ID, 8080); !errors.Is(err, errPortNotExposed) {
+			t.Fatalf("the edge still resolves sandbox %s of the deleted group: %v", sb.ID, err)
+		}
+	}
+	if ports, err := f.st.SandboxExposedPorts(ctx, f.ws, keep.ID); err != nil || !slices.Equal(ports, []int{8080}) {
+		t.Fatalf("a sandbox of another group exposes %v (%v), want [8080]", ports, err)
 	}
 }
 

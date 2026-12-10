@@ -213,10 +213,6 @@ func newPortsFixture(t *testing.T, pods ...client.Object) *portsFixture {
 		_ = json.NewEncoder(w).Encode(rows)
 	}))
 	t.Cleanup(srv.Close)
-	scheme := runtime.NewScheme()
-	if err := corev1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
 	f.svc = &Service{
 		Base:   &core.Base{Namespace: "default"},
 		Client: NewClient(srv.URL),
@@ -226,10 +222,20 @@ func newPortsFixture(t *testing.T, pods ...client.Object) *portsFixture {
 			portsSbx + ":" + strconv.Itoa(sandboxhost.ExecdPort): portsWS,
 			portsAgent + ":8080": portsWS, portsOther + ":8080": portsWS,
 		}, held: map[string]bool{}},
-		Pods:     fake.NewClientBuilder().WithScheme(scheme).WithObjects(pods...).Build(),
+		Pods:     podReader(t, pods...),
 		Activity: untouchedActivity{t},
 	}
 	return f
+}
+
+// podReader reads pods as the resolve verb reads a sandbox's pod.
+func podReader(t *testing.T, pods ...client.Object) client.Reader {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(pods...).Build()
 }
 
 func resolveOverHTTP(t *testing.T, svc *Service, sandboxID string, port int) (int, sandboxhost.Target) {

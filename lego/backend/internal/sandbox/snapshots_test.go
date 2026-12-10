@@ -337,6 +337,51 @@ func TestCaptureAFilesystemSnapshotAndStartSandboxesFromIt(t *testing.T) {
 	}
 }
 
+// A restore starts with none of its source's exposed ports, and with exactly
+// the ones its own create lists (Render's sandboxes-snapshots: "Exposed ports:
+// Not preserved"; the SDK's exposePorts: "If omitted, the sandbox starts with
+// no public ports, including when restoring from a snapshot"; w33/m956). The
+// source keeps its own.
+func TestARestoreExposesOnlyThePortsItLists(t *testing.T) {
+	f := newSnapshotFixture(t)
+	f.svc.ExposedPorts, f.svc.PortsDomain = f.st, portsTestDomain
+	ctx := context.Background()
+	source := f.sandbox(t, `"exposedPorts":[{"protocol":"tcp","port":8080},{"protocol":"tcp","port":6080}]`)
+	f.available(t, source.ID, `{"kind":"filesystem","name":"ports"}`)
+
+	restored := func(fields string) Sandbox {
+		t.Helper()
+		code, out := f.restore(t, fields)
+		var sb Sandbox
+		if err := json.Unmarshal([]byte(out), &sb); code != http.StatusCreated || err != nil {
+			t.Fatalf("restore with %s = %d %s", fields, code, out)
+		}
+		f.settleCreates()
+		return sb
+	}
+	stored := func(id string) []int {
+		t.Helper()
+		ports, err := f.st.SandboxExposedPorts(ctx, f.ws, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ports
+	}
+
+	bare := restored(`"snapshotName":"ports"`)
+	if bare.ExposedPorts == nil || len(*bare.ExposedPorts) != 0 || len(stored(bare.ID)) != 0 {
+		t.Fatalf("a restore without exposedPorts exposes %+v (stored %v), want none", bare.ExposedPorts, stored(bare.ID))
+	}
+	listed := restored(`"snapshotName":"ports","exposedPorts":[{"protocol":"tcp","port":3000}]`)
+	want := []ExposedPort{{PortProtocolTCP, 3000, fmt.Sprintf("https://%s--3000.%s", listed.ID, portsTestDomain)}}
+	if listed.ExposedPorts == nil || !slices.Equal(*listed.ExposedPorts, want) || !slices.Equal(stored(listed.ID), []int{3000}) {
+		t.Fatalf("a restore listing 3000 exposes %+v (stored %v), want %+v", listed.ExposedPorts, stored(listed.ID), want)
+	}
+	if got := stored(source.ID); !slices.Equal(got, []int{6080, 8080}) {
+		t.Fatalf("the source exposes %v after its restores, want [6080 8080]", got)
+	}
+}
+
 // Render's default kind is runtime, which bex cannot capture yet: an omitted
 // kind and `runtime` are refused by name and never downgraded, as are a bad
 // name and lifetime, a sandbox that is not running, and a capture past a limit.

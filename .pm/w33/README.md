@@ -39,7 +39,7 @@
 
 - [ ] **m919** — [Adding and verifying a custom domain pass the billing gates](blocked/m919/README.md) (9 tasks) ← transferred from w34-routine/356, same brainstorm, item 3; reproduced on `e4f90afd1d`. The `402` past the allowance while the meter is live, and holding the sweep under enforcement, are the proposal's choices — **BLOCKED (local cluster owner to provide a working Kubernetes API and an isolated w33 dev slot for the replay)**. t001–t004 and t006–t008 done; t005 is the dev replay of both refusals, then closeout.
 
-- [ ] **m956** — [Exposed sandbox ports follow Render's lifecycle rules](m956/README.md) (9 tasks) ← same brainstorm, item 3; after m955
+- [ ] **m956** — [Exposed sandbox ports follow Render's lifecycle rules](blocked/m956/README.md) (9 tasks) ← same brainstorm, item 3; its code shipped in w22/m939 and w22/m937, and m955, which it followed, was dropped as w22/m939's duplicate — **BLOCKED (pin must carry `5cce7315d4`, then replay on production the three lines no other walk covers: an expose and a hide made while suspended apply on resume, a restore that lists `exposedPorts` has exactly those, and a sandbox under port traffic alone idles out; record them on t005 and close t005 and t009; nothing is needed from the user)**. t001–t004 and t006–t008 done: the missing tests for a hide while suspended, a restore that lists ports and a group delete were added, and the rest was already met by w22/m939 t002 and t007 and w22/m937
 
 ## Inbox
 
