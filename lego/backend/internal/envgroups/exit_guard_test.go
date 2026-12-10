@@ -67,6 +67,13 @@ func TestMoveEnvGroupChecksTheEnvironmentItLeaves(t *testing.T) {
 	if _, err := svc.MoveEnvGroup(ctx, group.ID, ""); !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("unscope out of prod = %v, want ErrForbidden", err)
 	}
+	// So is a Blueprint's ungrouped.envVarGroups, which unscopes by name.
+	if err := svc.SetGroupEnvironment(ctx, "shared", ""); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("Blueprint unscope out of prod = %v, want ErrForbidden", err)
+	}
+	if got, _ := svc.GetEnvGroup(ctx, group.ID); got.EnvironmentID != "env-prod" {
+		t.Fatalf("a refused unscope changed the group's environment to %q", got.EnvironmentID)
+	}
 }
 
 // SetEnvironmentID moves a group only while it is still in the environment the

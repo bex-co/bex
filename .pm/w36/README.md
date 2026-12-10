@@ -20,7 +20,7 @@
 - [x] **m892** — [Make exported Blueprints round-trip for cron and Postgres](done/m892/README.md) (6 tasks) ← from the w36 Render parity brainstorm
 - [x] **m893** — [Make HTTP request log validation and eligibility consistent](done/m893/README.md) (6 tasks) ← from the w36 Render parity brainstorm
 - [x] **m921** — [Scoped API keys see environment names and values only with Render's values permissions](done/m921/README.md) (6 tasks, ~2h45m) ← from `/pm-brainstorm one aspect of render parity for w36` 2026-12-09 (environment variables, secret files and environment groups), item 1, filed by `/pmx 1,2,3 to w36`; absorbs w34-routine/254, 249, 403
-- [ ] **m922** — [A `render.yaml` that ungroups or renames an env group plans and syncs as Render says](m922/README.md) (6 tasks, ~2h40m) ← same brainstorm, item 3; absorbs w34-routine/317, 305
+- [x] **m922** — [A `render.yaml` that ungroups or renames an env group plans and syncs as Render says](done/m922/README.md) (6 tasks, ~2h40m) ← same brainstorm, item 3; absorbs w34-routine/317, 305
 
 ## Inbox
 

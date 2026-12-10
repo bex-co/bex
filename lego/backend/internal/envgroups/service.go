@@ -955,10 +955,13 @@ func (s *Service) DetachEnvironment(ctx context.Context, gid, expectedEnvironmen
 	return nil
 }
 
-// SetGroupEnvironment assigns the named env group to an Environment, satisfying
-// the apps.EnvGroupApplier seam called by the Blueprint apply path when a group is
-// declared under projects[].environments[].envVarGroups. The lookup-by-name is
-// workspace-scoped (the caller's tenant context), matching ApplyEnvGroup's contract.
+// SetGroupEnvironment assigns the named env group to an Environment, or to
+// workspace scope for "", satisfying the apps.EnvGroupApplier seam called by the
+// Blueprint apply path when a group is declared under
+// projects[].environments[].envVarGroups or ungrouped.envVarGroups. It moves
+// through moveGroup, so the exit guard and the linked-service checks apply. The
+// lookup-by-name is workspace-scoped (the caller's tenant context), matching
+// ApplyEnvGroup's contract.
 func (s *Service) SetGroupEnvironment(ctx context.Context, name, environmentID string) error {
 	if err := s.Authorize(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate); err != nil {
 		return err

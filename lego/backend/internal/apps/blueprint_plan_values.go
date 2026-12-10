@@ -281,6 +281,15 @@ func protectionLabel(protected bool) string {
 	return "unprotected"
 }
 
+// blueprintPlacementDisplayName is where a declaration places a resource, as
+// a plan's environment change shows it: its grouping, or "ungrouped".
+func blueprintPlacementDisplayName(grouping string, ungrouped bool) string {
+	if ungrouped {
+		return "ungrouped"
+	}
+	return blueprintGroupingDisplayName(grouping)
+}
+
 func blueprintGroupingDisplayName(grouping string) string {
 	if grouping == "" {
 		return ""

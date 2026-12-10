@@ -1975,7 +1975,11 @@ func (s *Service) prepareSyncManifest(ctx context.Context, b store.Blueprint, br
 	if err := s.requireStackBilling(ctx, parsed, snap); err != nil {
 		return store.Blueprint{}, nil, nil, err
 	}
-	plan, _, err := s.blueprintActionPlan(ctx, ir, parsed, "", snap)
+	// Planned for this Blueprint, as validation plans it: a group renamed
+	// outside the file plans the update that renames it back, and a declared
+	// name another group has taken is refused here, before the manifest is
+	// staged (w34-routine/305).
+	plan, _, err := s.blueprintActionPlan(ctx, ir, parsed, b.ID, snap)
 	if err != nil {
 		return store.Blueprint{}, nil, nil, err
 	}
@@ -2242,7 +2246,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 		if applyErr == nil {
 			prepared = &parsed
 			var plan BlueprintPlan
-			plan, _, applyErr = s.blueprintActionPlan(ctx, ir, parsed, "", snap)
+			plan, _, applyErr = s.blueprintActionPlan(ctx, ir, parsed, b.ID, snap)
 			planned = plan.Actions
 		}
 	}
@@ -2259,10 +2263,11 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 		}); err != nil {
 			return settleStage(err, "")
 		}
+		// The plan already lists each detach action (blueprintActionPlan
+		// with this Blueprint's id); these are the note's and the result's.
 		baseline = make([]BlueprintResource, 0, len(detached))
 		for _, resource := range detached {
 			baseline = append(baseline, resource.BlueprintResource)
-			planned = append(planned, blueprintDetachAction(resource))
 		}
 		// An approved plan already carries the actions it was approved with,
 		// so action_states stays parallel to that stored plan (w3/136).

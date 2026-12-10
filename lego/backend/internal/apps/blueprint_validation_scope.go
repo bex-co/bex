@@ -237,7 +237,7 @@ func (st parsedStack) hasPlacementIntent() bool {
 		}
 	}
 	for _, g := range st.envGroups {
-		if g.grouping != "" {
+		if g.grouping != "" || g.ungrouped {
 			return true
 		}
 	}

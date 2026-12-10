@@ -103,9 +103,9 @@ func (s *Service) blueprintProtectedPlacementProblems(ctx context.Context, st pa
 			}
 		}
 		for _, g := range st.envGroups {
-			// A group declared outside any environment keeps its scope: the
-			// apply only ever assigns one (applyStackEnvGroups).
-			if g.grouping == "" {
+			// A group declared at the top level keeps its scope: the apply
+			// moves only a grouped or ungrouped one (applyStackEnvGroups).
+			if g.grouping == "" && !g.ungrouped {
 				continue
 			}
 			// A group renamed outside the file reads by its live name, as
@@ -118,7 +118,7 @@ func (s *Service) blueprintProtectedPlacementProblems(ctx context.Context, st pa
 				name = renamed.current
 			}
 			envID, exists := current[name]
-			if envID, refused := placements.check(g.grouping, false, placementOf{exists: exists, environmentID: envID, unknown: current == nil}); refused {
+			if envID, refused := placements.check(g.grouping, g.ungrouped, placementOf{exists: exists, environmentID: envID, unknown: current == nil}); refused {
 				refuse(BlueprintResourceEnvVarGroup, g.name, envID)
 			}
 		}

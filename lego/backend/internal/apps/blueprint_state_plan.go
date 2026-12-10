@@ -809,10 +809,7 @@ func (r *blueprintActionResolver) planMoves(ctx context.Context, action *Bluepri
 		return nil
 	}
 	fromEnv := placements.envLabels[labels[core.LabelEnvironment]]
-	toEnv := blueprintGroupingDisplayName(grouping)
-	if ungrouped {
-		toEnv = "ungrouped"
-	}
+	toEnv := blueprintPlacementDisplayName(grouping, ungrouped)
 	for _, path := range moves {
 		switch path {
 		case "environment":
@@ -873,16 +870,17 @@ func (r *blueprintActionResolver) planEnvGroupVars(ctx context.Context, action *
 }
 
 // planEnvGroupMove names the environment move the apply makes for an existing
-// group declared under a projects[].environments[] nesting
-// (applyStackEnvGroups' SetGroupEnvironment), as planMoves does for the
-// kinds the regroup moves. A group declared at the top level keeps its scope,
-// so nothing is named; a grouping the apply has yet to create is always a
-// move. The group's current environment comes from the EnvGroupPlacements
+// group declared under a projects[].environments[] nesting, or under
+// ungrouped.envVarGroups (applyStackEnvGroups' SetGroupEnvironment), as
+// planMoves does for the kinds the regroup moves. A group declared at the top
+// level keeps its scope, so nothing is named; a grouping the apply has yet to
+// create is always a move, and an ungrouped group already at workspace scope
+// never is. The group's current environment comes from the EnvGroupPlacements
 // seam; when it is unavailable the move is named, as a move the plan cannot
 // prove absent must not pass as a value-only update.
 func (r *blueprintActionResolver) planEnvGroupMove(ctx context.Context, action *BlueprintPlanAction, name string) error {
 	group, ok := parsedBlueprintEnvGroup(r.parsed, name)
-	if !ok || group.grouping == "" {
+	if !ok || (group.grouping == "" && !group.ungrouped) {
 		return nil
 	}
 	if r.service == nil {
@@ -903,7 +901,7 @@ func (r *blueprintActionResolver) planEnvGroupMove(ctx context.Context, action *
 		}
 		current, unknown = byName[r.liveEnvGroupName(name)], false
 	}
-	if target := placements.targets[group.grouping]; !unknown && target.environmentID == current && target.environmentID != "" {
+	if !unknown && envMoveToken(group.grouping, group.ungrouped, placements.targets, "") == envMoveToken("", false, placements.targets, current) {
 		return nil // stays put
 	}
 	// A move the apply would refuse for stranded links is refused here with
@@ -919,7 +917,7 @@ func (r *blueprintActionResolver) planEnvGroupMove(ctx context.Context, action *
 	setChangedField(action, BlueprintFieldChange{
 		Path: "environment",
 		From: placements.envLabels[current],
-		To:   blueprintGroupingDisplayName(group.grouping),
+		To:   blueprintPlacementDisplayName(group.grouping, group.ungrouped),
 	})
 	return nil
 }
@@ -1014,11 +1012,11 @@ func (r *blueprintActionResolver) refuseServiceMoveFromLinkedGroups(ctx context.
 		return err
 	}
 	// Where the file leaves each group it declares: one declared at the top
-	// level keeps its environment. A declared group with no live group of
-	// its name may be one renamed outside the file that a plan read without
-	// the Blueprint's claims cannot follow (w8/382), so a link to a group the
-	// file does not name is then left to the apply, which renames it back
-	// first.
+	// level keeps its environment, one declared ungrouped leaves it. A
+	// declared group with no live group of its name may be one renamed
+	// outside the file that a plan read without the Blueprint's claims cannot
+	// follow (w8/382), so a link to a group the file does not name is then
+	// left to the apply, which renames it back first.
 	leftIn := make(map[string]string, len(r.parsed.envGroups))
 	renamesUnknown := false
 	for _, group := range r.parsed.envGroups {
@@ -1027,8 +1025,8 @@ func (r *blueprintActionResolver) refuseServiceMoveFromLinkedGroups(ctx context.
 			renamesUnknown = true
 		}
 		leftIn[name] = from
-		if group.grouping != "" {
-			leftIn[name] = envMoveToken(group.grouping, false, placements.targets, "")
+		if group.grouping != "" || group.ungrouped {
+			leftIn[name] = envMoveToken(group.grouping, group.ungrouped, placements.targets, "")
 		}
 	}
 	var holding []string
@@ -1066,7 +1064,8 @@ func (r *blueprintActionResolver) refuseServiceMoveFromLinkedGroups(ctx context.
 // outside it, as the apply's validateLinkedServiceEnvironments refuses it. A
 // linked service the file leaves in current, the group's environment now (""
 // for workspace scope or unknown), holds the group there: the apply refuses
-// that first, with Render's own refusal (w1/191), and so does the plan.
+// that first, with Render's own refusal (w1/191), and so does the plan. A
+// move to workspace scope (ungrouped) strands no link, but is held the same.
 // Service links are additive at apply (an existing source keeps its current
 // links and appends newly declared ones), so the stranded set is the current
 // links plus the file's new fromGroup links, each judged on the environment
@@ -1077,10 +1076,7 @@ func (r *blueprintActionResolver) refuseServiceMoveFromLinkedGroups(ctx context.
 // read is unavailable the move is still named: a move the plan cannot prove
 // stranded must not pass as no change, and the apply still guards it.
 func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context, name string, group parsedEnvGroup, placements blueprintPlacements, current string) error {
-	target := envMoveToken(group.grouping, false, placements.targets, "")
-	if target == "none" {
-		return nil // workspace scope never strands a link
-	}
+	target := envMoveToken(group.grouping, group.ungrouped, placements.targets, "")
 	byService := make(map[string]parsedService, len(r.parsed.services))
 	for _, svc := range r.parsed.services {
 		byService[svc.req.Name] = svc
@@ -1088,7 +1084,8 @@ func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context
 	var stranded, holding []string
 	from := envMoveToken("", false, placements.targets, current)
 	addStranded := func(manifestName, token string) {
-		if token != target && !slices.Contains(stranded, manifestName) {
+		// Workspace scope never strands a link.
+		if target != "none" && token != target && !slices.Contains(stranded, manifestName) {
 			stranded = append(stranded, manifestName)
 		}
 		if current != "" && token == from && !slices.Contains(holding, manifestName) {
@@ -1176,7 +1173,7 @@ func (r *blueprintActionResolver) refuseStrandedEnvGroupMove(ctx context.Context
 			}
 		}
 	}
-	if len(stranded) == 0 {
+	if len(stranded) == 0 && len(holding) == 0 {
 		return nil
 	}
 	named := func(names []string) (string, string) {

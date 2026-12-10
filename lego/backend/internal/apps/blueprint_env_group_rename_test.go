@@ -18,6 +18,7 @@ package apps
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -53,7 +54,13 @@ services:
 // the real env-groups service, wired as the composition root wires it.
 func renamedGroupBlueprint(t *testing.T) (*Service, *envgroups.Service, context.Context, string) {
 	t.Helper()
-	svc, _, ctx := newOnboardingService(t, renamedGroupManifest)
+	return renamedGroupBlueprintOf(t, renamedGroupManifest)
+}
+
+// renamedGroupBlueprintOf is renamedGroupBlueprint of manifest.
+func renamedGroupBlueprintOf(t *testing.T, manifest string) (*Service, *envgroups.Service, context.Context, string) {
+	t.Helper()
+	svc, _, ctx := newOnboardingService(t, manifest)
 	groups := &envgroups.Service{Base: svc.Base, Store: newMemKV(), Groups: envgroupstest.New()}
 	svc.EnvGroups = groups
 	svc.EnvGroupWritesOwed = envgroups.GroupWritesOwed(groups)
@@ -223,6 +230,161 @@ func TestASyncRefusesWhenItsEnvGroupsNameWasTakenMeanwhile(t *testing.T) {
 	}
 	if got := webGroupSecrets(t, svc, ctx); len(got) != 1 || got[0] != original.ID+"-env" {
 		t.Fatalf("after the refusal web links %v, want only %s", got, original.ID)
+	}
+}
+
+// w34-routine/305: a sync planned without its Blueprint's id, so it followed
+// no rename. The plan it recorded for the sync's page read `create` with no
+// resource id for the group the apply then renamed back, unlike validation's
+// `update`, and a declared name another group had taken was refused only
+// after the sync had staged the manifest. Both sync paths now plan for the
+// Blueprint, as validation plans it.
+
+// recordingSyncPlans keeps each plan a sync of svc records.
+func recordingSyncPlans(svc *Service) *planRecordingBlueprints {
+	rec := &planRecordingBlueprints{fakeBlueprintStore: svc.Blueprints.(*fakeBlueprintStore)}
+	svc.Blueprints = rec
+	return rec
+}
+
+// lastRecordedPlan is the plan the latest sync recorded.
+func lastRecordedPlan(t *testing.T, rec *planRecordingBlueprints) []BlueprintPlanAction {
+	t.Helper()
+	if len(rec.recorded) == 0 {
+		t.Fatal("no sync recorded a plan")
+	}
+	return rec.recorded[len(rec.recorded)-1]
+}
+
+// A manual sync (REST, GraphQL and MCP's SyncBlueprint), a push's auto-sync
+// and a legacy Blueprint's sync of its stored manifest, each of a group
+// renamed outside the file, record the update that renames it back, on the
+// group's id, exactly as validation plans it.
+func TestASyncRecordsTheRenameBackAsValidationPlansIt(t *testing.T) {
+	manual := func(ctx context.Context, svc *Service, bpID string) {
+		if _, err := svc.SyncBlueprint(ctx, bpID, "tea-a", "", "", nil); err != nil {
+			t.Fatalf("sync: %v", err)
+		}
+	}
+	for _, path := range []struct {
+		name string
+		sync func(ctx context.Context, svc *Service, bpID string)
+	}{
+		{"manual", manual},
+		{"stored manifest", func(ctx context.Context, svc *Service, bpID string) {
+			// A row with no repository syncs the manifest it stores.
+			fs := svc.Blueprints.(*planRecordingBlueprints).fakeBlueprintStore
+			fs.mu.Lock()
+			b := fs.blueprints[ids.BlueprintStorageID(bpID)]
+			b.Repo = ""
+			fs.blueprints[b.ID] = b
+			fs.mu.Unlock()
+			manual(ctx, svc, bpID)
+		}},
+		{"push", func(ctx context.Context, svc *Service, bpID string) {
+			pushTriggeredSync(ctx, svc, "tea-a", ids.BlueprintStorageID(bpID))
+		}},
+	} {
+		t.Run(path.name, func(t *testing.T) {
+			svc, groups, ctx, bpID := renamedGroupBlueprint(t)
+			rec := recordingSyncPlans(svc)
+			original := onlyGroup(t, groups, ctx)
+			if _, err := groups.RenameEnvGroup(ctx, original.ID, "renamed-outside"); err != nil {
+				t.Fatal(err)
+			}
+			v, err := svc.ValidateBlueprint(ctx, "tea-a", renamedGroupManifest, bpID)
+			if err != nil || !v.Valid || v.Plan == nil {
+				t.Fatalf("validate = %+v err=%v", v, err)
+			}
+			validated := planAction(t, v.Plan.Actions, "shared")
+			want := []BlueprintFieldChange{{Path: "name", From: "renamed-outside", To: "shared"}}
+			if validated.Operation != BlueprintPlanUpdate || validated.ResourceID != original.ID || !slices.Equal(validated.ChangedFields, want) {
+				t.Fatalf("validation planned %+v, want an update of name on %s", validated, original.ID)
+			}
+
+			path.sync(ctx, svc, bpID)
+			if recorded := planAction(t, lastRecordedPlan(t, rec), "shared"); !reflect.DeepEqual(recorded, validated) {
+				t.Fatalf("the sync recorded %+v, validation planned %+v", recorded, validated)
+			}
+			if got := onlyGroup(t, groups, ctx); got.ID != original.ID || got.Name != "shared" {
+				t.Fatalf("after the sync the group is %s=%q, want %s=shared", got.ID, got.Name, original.ID)
+			}
+		})
+	}
+}
+
+// renamedGroupWithWorker is renamedGroupManifest plus a worker service the
+// next file drops.
+const renamedGroupWithWorker = renamedGroupManifest + `  - name: worker
+    type: worker
+    runtime: image
+    image: {url: nginx:1}
+`
+
+// A sync that renames a group back and detaches a dropped service records
+// the rename's update and one detach action: the plan made for the
+// Blueprint lists the detach, so the sync does not list it again.
+func TestASyncRenamingBackAndDetachingRecordsEachActionOnce(t *testing.T) {
+	svc, groups, ctx, bpID := renamedGroupBlueprintOf(t, renamedGroupWithWorker)
+	rec := recordingSyncPlans(svc)
+	original := onlyGroup(t, groups, ctx)
+	if _, err := groups.RenameEnvGroup(ctx, original.ID, "renamed-outside"); err != nil {
+		t.Fatal(err)
+	}
+	svc.GitFetcher = fakeBlueprintFetcher{contents: renamedGroupManifest}
+
+	res, err := svc.SyncBlueprint(ctx, bpID, "tea-a", "", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := lastRecordedPlan(t, rec)
+	if got := planAction(t, actions, "shared"); got.Operation != BlueprintPlanUpdate || got.ResourceID != original.ID ||
+		!slices.Equal(changedPaths(got), []string{"name"}) {
+		t.Fatalf("the sync recorded %+v for the renamed group, want an update of name on %s", got, original.ID)
+	}
+	var detaches []string
+	for _, a := range actions {
+		if a.Operation == BlueprintPlanDetach {
+			detaches = append(detaches, string(a.Kind)+" "+a.Name)
+		}
+	}
+	if !slices.Equal(detaches, []string{"service worker"}) {
+		t.Fatalf("the sync recorded detach actions %q, want one for worker", detaches)
+	}
+	if len(res.DetachedResources) != 1 || res.DetachedResources[0].Name != "worker" {
+		t.Fatalf("detachedResources = %+v, want worker", res.DetachedResources)
+	}
+}
+
+// A declared name another group took after the rename is refused before the
+// sync stages its manifest: the Blueprint keeps the file it last applied,
+// not the one it could not.
+func TestASyncRefusingATakenDeclaredNameKeepsTheManifest(t *testing.T) {
+	svc, groups, ctx, bpID := renamedGroupBlueprint(t)
+	original := onlyGroup(t, groups, ctx)
+	if _, err := groups.RenameEnvGroup(ctx, original.ID, "renamed-outside"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := groups.CreateEnvGroup(ctx, envgroups.CreateEnvGroupRequest{Name: "shared", OwnerID: "tea-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := svc.Blueprints.GetBlueprint(ctx, ids.BlueprintStorageID(bpID), "tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(renamedGroupManifest, "value: info", "value: debug", 1)
+	svc.GitFetcher = fakeBlueprintFetcher{contents: changed}
+
+	if _, err := svc.SyncBlueprint(ctx, bpID, "tea-a", "", "", nil); err == nil || !strings.Contains(err.Error(), other.ID) {
+		t.Fatalf("sync err = %v, want the refusal naming %s", err, other.ID)
+	}
+	after, err := svc.Blueprints.GetBlueprint(ctx, ids.BlueprintStorageID(bpID), "tea-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Manifest != before.Manifest {
+		t.Fatalf("the refused sync staged its manifest:\n%s\nwant the one last applied:\n%s", after.Manifest, before.Manifest)
 	}
 }
 

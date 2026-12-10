@@ -216,9 +216,10 @@ type EnvGroupApplier interface {
 	// LinkEnvGroup links the named group to a service. Idempotent (an already-linked
 	// service is not re-patched, so a re-apply doesn't roll the pod).
 	LinkEnvGroup(ctx context.Context, name, service string) error
-	// SetGroupEnvironment assigns the named group to an environment. Called after
-	// ApplyEnvGroup when a Blueprint env group is declared under a
-	// projects[].environments[] nesting. Idempotent when already assigned.
+	// SetGroupEnvironment assigns the named group to an environment, or to
+	// workspace scope for "". Called after ApplyEnvGroup when a Blueprint env
+	// group is declared under a projects[].environments[] nesting, or under
+	// ungrouped.envVarGroups. Idempotent when already assigned.
 	SetGroupEnvironment(ctx context.Context, name, environmentID string) error
 }
 
@@ -692,6 +693,10 @@ type parsedEnvGroup struct {
 	literals  map[string]string
 	generates []string
 	grouping  string
+	// ungrouped is a group declared under `ungrouped.envVarGroups`, which
+	// the apply takes out of its environment (w34-routine/317); a top-level
+	// group keeps its scope.
+	ungrouped bool
 	// ignored are the sync:false entries, which Render ignores in a group
 	// (w8/293), each as its located notice; a sync leaves those keys as they
 	// are.
@@ -1230,7 +1235,8 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 }
 
 // envGroupMove is an applied env group's deferred environment assignment,
-// placed after the services linked to it are.
+// placed after the services linked to it are; an empty environmentID is
+// workspace scope (ungrouped.envVarGroups).
 type envGroupMove struct {
 	name          string
 	environmentID string
@@ -1338,10 +1344,15 @@ func (s *Service) applyStackEnvGroups(ctx context.Context, envGroups []parsedEnv
 		if roll != nil {
 			rolls = append(rolls, roll)
 		}
-		if g.grouping != "" {
+		switch {
+		case g.grouping != "":
 			if assignment := assignments[g.grouping]; assignment.ID != "" {
 				moves = append(moves, envGroupMove{name: g.name, environmentID: assignment.ID})
 			}
+		case g.ungrouped:
+			// Out of its environment to workspace scope, after the linked
+			// services that leave with it (applyStackEnvGroupMoves).
+			moves = append(moves, envGroupMove{name: g.name})
 		}
 		if !moveOnly {
 			tracker.succeed(ctx, BlueprintResourceEnvVarGroup, g.name)
@@ -1376,7 +1387,11 @@ func (s *Service) applyStackEnvGroupMoves(ctx context.Context, moves []envGroupM
 			tracker.start(ctx, BlueprintResourceEnvVarGroup, m.name)
 		}
 		if err := s.EnvGroups.SetGroupEnvironment(ctx, m.name, m.environmentID); err != nil {
-			err = fmt.Errorf("assigning env group %q to environment: %w", m.name, err)
+			if m.environmentID == "" {
+				err = fmt.Errorf("moving env group %q out of its environment: %w", m.name, err)
+			} else {
+				err = fmt.Errorf("assigning env group %q to environment: %w", m.name, err)
+			}
 			tracker.fail(ctx, BlueprintResourceEnvVarGroup, m.name, err)
 			return err
 		}
@@ -3124,7 +3139,9 @@ func appendDecls[T any](decls []decl[T], values []T, ungrouped bool) []decl[T] {
 
 // mergeDecls seeds one manifest section's decl list: the grouped (top-level)
 // declarations first, then the legacy `ungrouped:` extras, marked ungrouped
-// only when the section distinguishes them (env groups intentionally do not).
+// only when the section distinguishes them. Services, databases and env groups
+// do: Render's `ungrouped` "removes it from its current environment", while a
+// root-level definition keeps its environment (render.com/docs/blueprint-spec).
 func mergeDecls[T any](grouped, extra []T, markUngrouped bool) []decl[T] {
 	decls := make([]decl[T], 0, len(grouped)+len(extra))
 	decls = appendDecls(decls, grouped, false)
@@ -3195,7 +3212,7 @@ func parseCompiledStack(overrides blueprintParseOverrides, source *BlueprintSour
 	}
 	services := mergeDecls(m.Services, ungrouped.Services, true)
 	databases := mergeDecls(m.Databases, ungrouped.Databases, true)
-	envGroups := mergeDecls(m.EnvVarGroups, ungrouped.EnvVarGroups, false)
+	envGroups := mergeDecls(m.EnvVarGroups, ungrouped.EnvVarGroups, true)
 	services, databases, envGroups, groupings, err := flattenProjectDecls(m.Projects, services, databases, envGroups)
 	if err != nil {
 		return parsedStack{}, err
@@ -3238,6 +3255,7 @@ func parseCompiledStack(overrides blueprintParseOverrides, source *BlueprintSour
 			continue
 		}
 		pg.grouping = egDecl.grouping
+		pg.ungrouped = egDecl.ungrouped
 		st.envGroups = append(st.envGroups, pg)
 	}
 
