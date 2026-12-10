@@ -38,6 +38,7 @@ import (
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	"github.com/bex-co/bex/lego/types/tiers"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -948,8 +949,20 @@ func (s *Service) validateTrigger(service string, a *appv1alpha1.App, p TriggerP
 	if s.Store == nil {
 		return core.ErrDeploysUnavailable
 	}
-	if a.Spec.Suspended && !core.DeployLiftsFreePlanSuspension(a) && p.resume == nil {
-		return fmt.Errorf("%w: service %q is suspended", core.ErrConflict, service)
+	if a.Spec.Suspended && p.resume == nil {
+		// A deploy that applies a paid plan saved on a service its Free plan
+		// alone holds lifts that hold (w6/m609). A restart lifts nothing: it
+		// runs the Free release again, so it names that deploy as the way
+		// back, as Render restores such a service only "by moving it to any
+		// paid compute plan" (render.com/docs/free, w5/m929).
+		if !core.DeployLiftsFreePlanSuspension(a) {
+			return fmt.Errorf("%w: service %q is suspended", core.ErrConflict, service)
+		}
+		if p.restart {
+			plan, _ := tiers.Compute.ByID(a.Spec.Tier)
+			return fmt.Errorf("%w: service %q is suspended; deploy it to apply its saved %s plan and run it again",
+				core.ErrConflict, service, plan.RenderPlan)
+		}
 	}
 	if appStoreID(a) == "" {
 		return fmt.Errorf("%w: service %q is not store-managed", core.ErrBadRequest, service)

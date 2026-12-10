@@ -1,17 +1,17 @@
 # w5 · m929 — A Free web service held for spent Free hours or high egress runs again only through a paid plan's deploy
 
-**Worker:** worker5 **Goal:** no resume, restart or canceled deploy lets a Free web service run on Free while its workspace's Free hours are spent or its high-egress hold stands; the deploy that applies a saved paid plan is the way back, as on Render. **Status:** todo
+**Worker:** worker5 **Goal:** no resume, restart or canceled deploy lets a Free web service run on Free while its workspace's Free hours are spent or its high-egress hold stands; the deploy that applies a saved paid plan is the way back, as on Render. **Status:** todo (t001–t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Resume checks the month's Free hours as the meter reads them | 45m | — |
-| [t002](t002.md) | Restart of a held Free service is refused; only a deploy applying the saved paid plan lifts the hold | 45m | — |
-| [t003](t003.md) | The sweepers find the open paid-plan deploy, not the newest deploy row | 45m | — |
-| [t004](t004.md) | Render parity | 20m | t001, t002, t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 30m | t004, t005 |
+| [t001](done/t001.md) | Resume checks the month's Free hours as the meter reads them — **DONE** | 45m | — |
+| [t002](done/t002.md) | Restart of a held Free service is refused; only a deploy applying the saved paid plan lifts the hold — **DONE** | 45m | — |
+| [t003](done/t003.md) | The sweepers find the open paid-plan deploy, not the newest deploy row — **DONE** | 45m | — |
+| [t004](done/t004.md) | Render parity — **DONE** | 20m | t001, t002, t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004, t005 |
 | [t007](t007.md) | Closeout | 10m | t006 |
 
 Total: **7 tasks, about 3h30m**.
@@ -21,6 +21,14 @@ Total: **7 tasks, about 3h30m**.
 1. On production in `bex-canary`, on a disposable Free web service with a saved Starter plan and the Free-hours hold placed by hand (as w5/m777 did): restart is refused with 409 on REST, GraphQL and MCP; a deploy applies Starter and lifts the hold; a deploy queued behind it and canceled does not make the next sweep re-suspend it.
 2. A real-DB test shows resume of a user-suspended Free web service refused with `FREE_INSTANCE_HOURS_EXHAUSTED` when the month's meter reads 750 h (production cannot spend 750 h for a check).
 3. ADR018 § Services & lifecycle: Suspend / Resume records it, and w34-routine/366, 393 and 496 are closed by this milestone.
+
+## Implementation (2026-12-10, t001–t006)
+
+- **t001:** `requireFreeHoursAvailable` (`lego/backend/internal/apps/free_hours.go`) also reads the month's meter (`spentFreeHoursMonth`, shared with `requireFreeHoursLeft`) for a suspended service whose saved and running plans are both Free, so Resume answers 400 `FREE_INSTANCE_HOURS_EXHAUSTED` on REST, GraphQL and MCP and `serverActions` reads `free_hours_exhausted` (`unavailable` when the meter cannot be read, which refuses too). REST leaves a billing hold in place only when one exists (`resumeLifts`), so the meter's refusal is 400 there as well. A saved paid plan resumes through the deploy that applies it.
+- **t002:** `validateTrigger` (`lego/backend/internal/deploys/service.go`) refuses a restart of a suspended service even when the deploy would lift a Free plan's hold, with 409 "… is suspended; deploy it to apply its saved starter plan and run it again"; `ActionCapabilities` reads Restart `suspended`.
+- **t003:** `PaidPlanDeployLive` asks for an open deploy (`store.OpenDeployStatuses()`), and the `freehours` and `highegress` test fakes honor `Statuses` and `Limit`.
+- **t004:** ADR018 § Services & lifecycle: Suspend / Resume and Restart record it; the dashboard already renders both preconditions (`dashboard/src/features/capabilities/lib/resource-actions.ts`), so it needed no change.
+- **Tests:** `TestAResumeOntoFreeIsRefusedOnceTheMeterReadsTheFreeHoursSpentPG` (DoD 2, real Postgres meter at 750 h), `TestARestartOfAServiceItsFreePlanHoldsIsRefusedOnEverySurface`, `TestAResumeOntoFreeReadsTheMonthsMeter`, `TestActionCapabilities_RestartAgreesWithTheVerb`, `TestSweepHoldsOffWhileALiftingDeployIsLive`, `TestSweepSuspendsFreeWebServicesOverTheThreshold`; each fails with its fix reverted.
 
 ## Source + Goal linkage
 

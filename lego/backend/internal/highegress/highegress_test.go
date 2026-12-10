@@ -19,6 +19,7 @@ package highegress
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -51,8 +52,20 @@ func (m *meter) DirectEgress(_ context.Context, window time.Duration, _ time.Tim
 
 type deploys map[string][]store.Deploy
 
-func (d deploys) ListDeploys(_ context.Context, appID string, _ store.DeployFilter) ([]store.Deploy, error) {
-	return d[appID], nil
+// ListDeploys answers as PGStore.ListDeploys does for the filter's statuses
+// and limit, over the rows newest first: a fake that ignored them hid
+// PaidPlanDeployLive reading only the newest row (w5/m929).
+func (d deploys) ListDeploys(_ context.Context, appID string, filter store.DeployFilter) ([]store.Deploy, error) {
+	var out []store.Deploy
+	for _, row := range d[appID] {
+		if len(filter.Statuses) == 0 || slices.Contains(filter.Statuses, row.Status) {
+			out = append(out, row)
+		}
+	}
+	if filter.Limit > 0 && len(out) > filter.Limit {
+		out = out[:filter.Limit]
+	}
+	return out, nil
 }
 
 // app is a service named and identified by name in workspace tea-a; served
@@ -101,17 +114,27 @@ func sweep(t *testing.T, sw *Sweeper) {
 
 // A Free web service at or over the threshold over the last day is suspended
 // under its own billing hold; one under it, a paid one, another type, and one
-// whose saved paid plan is deploying are not (w5/m777).
+// whose saved paid plan is deploying are not (w5/m777). The deploy applying
+// that plan need not be the newest: one queued behind it and canceled leaves
+// it open, and the sweep holds off (w5/m929).
 func TestSweepSuspendsFreeWebServicesOverTheThreshold(t *testing.T) {
 	now := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 	m := &meter{sent: map[string]int64{
 		"over": threshold, "under": threshold - 1, "paid": 50 * threshold, "private": 50 * threshold,
-		"site": 50 * threshold, "deploying": 50 * threshold, "deployed": 50 * threshold, "user": 50 * threshold,
+		"site": 50 * threshold, "deploying": 50 * threshold, "queued": 50 * threshold, "deployed": 50 * threshold,
+		"user": 50 * threshold,
 	}}
 	finished := now.Add(-time.Hour)
 	sw, cl := newSweeper(t, &now, m, deploys{
-		"deploying": {{ID: "dep-1"}},
-		"deployed":  {{ID: "dep-2", FinishedAt: &finished}},
+		"deploying": {{ID: "dep-1", Status: store.DeployBuildInProgress}},
+		"queued": {
+			{ID: "dep-4", Status: store.DeployCanceled, FinishedAt: &finished},
+			{ID: "dep-3", Status: store.DeployUpdateInProgress},
+		},
+		"deployed": {
+			{ID: "dep-6", Status: store.DeployCanceled, FinishedAt: &finished},
+			{ID: "dep-5", Status: store.DeployLive, FinishedAt: &finished},
+		},
 	},
 		app("over", appv1alpha1.TypeWebService, "free", "", nil),
 		app("under", appv1alpha1.TypeWebService, "free", "", nil),
@@ -119,6 +142,7 @@ func TestSweepSuspendsFreeWebServicesOverTheThreshold(t *testing.T) {
 		app("private", appv1alpha1.TypePrivateService, "starter", "", nil),
 		app("site", appv1alpha1.TypeStaticSite, "free", "", nil),
 		app("deploying", appv1alpha1.TypeWebService, "starter", "free", nil),
+		app("queued", appv1alpha1.TypeWebService, "starter", "free", nil),
 		app("deployed", appv1alpha1.TypeWebService, "starter", "free", nil),
 		app("user", appv1alpha1.TypeWebService, "free", "", map[string]string{core.AnnotUserSuspended: "2026-12-04T00:00:00Z"}),
 	)
@@ -137,7 +161,7 @@ func TestSweepSuspendsFreeWebServicesOverTheThreshold(t *testing.T) {
 			t.Errorf("%s suspenders = %v, want [billing]", name, s)
 		}
 	}
-	for _, name := range []string{"under", "paid", "private", "site", "deploying"} {
+	for _, name := range []string{"under", "paid", "private", "site", "deploying", "queued"} {
 		if got := get(t, cl, name); got.Spec.Suspended {
 			t.Errorf("%s must keep running: %v", name, got.Annotations)
 		}

@@ -18,6 +18,7 @@ package freehours
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -58,8 +59,20 @@ func (f *fakeStore) ClaimFreeHoursNotice(_ context.Context, ws string, _ time.Ti
 	return true, nil
 }
 
-func (f *fakeStore) ListDeploys(_ context.Context, appID string, _ store.DeployFilter) ([]store.Deploy, error) {
-	return f.deploys[appID], nil
+// ListDeploys answers as PGStore.ListDeploys does for the filter's statuses
+// and limit, over the rows newest first: a fake that ignored them hid
+// PaidPlanDeployLive reading only the newest row (w5/m929).
+func (f *fakeStore) ListDeploys(_ context.Context, appID string, filter store.DeployFilter) ([]store.Deploy, error) {
+	var out []store.Deploy
+	for _, d := range f.deploys[appID] {
+		if len(filter.Statuses) == 0 || slices.Contains(filter.Statuses, d.Status) {
+			out = append(out, d)
+		}
+	}
+	if filter.Limit > 0 && len(out) > filter.Limit {
+		out = out[:filter.Limit]
+	}
+	return out, nil
 }
 
 type recordingNotifier struct{ stages []string }
@@ -193,24 +206,35 @@ func TestSweepFollowsThePlanTheServiceRuns(t *testing.T) {
 // applies a saved paid plan opens, minutes before the operator rolls the paid
 // template (recordServedTier). Until that deploy settles the service still
 // runs Free, and suspending it now would undo the lift and park the rollout,
-// so the sweep holds the suspension off. A saved plan with no live deploy
+// so the sweep holds the suspension off. A saved plan with no open deploy
 // still suspends, as does a service whose lifting deploy already settled
-// without moving it off Free; a live deploy moves nothing for a service with
+// without moving it off Free; an open deploy moves nothing for a service with
 // no paid plan saved, and a hand-applied service keeps no deploy rows.
+//
+// w5/m929: the open deploy need not be the newest. A deploy queued behind
+// the lifting one and canceled is newer and closed while the lifting one
+// still rolls, and the sweep holds off for the one still open.
 func TestSweepHoldsOffWhileALiftingDeployIsLive(t *testing.T) {
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	finished := now.Add(-time.Minute)
-	live := func(id string) store.Deploy { return store.Deploy{ID: "dep-live-" + id, AppID: id} }
+	live := func(id string) store.Deploy {
+		return store.Deploy{ID: "dep-live-" + id, AppID: id, Status: store.DeployUpdateInProgress}
+	}
 	settled := func(id string) store.Deploy {
-		return store.Deploy{ID: "dep-done-" + id, AppID: id, FinishedAt: &finished}
+		return store.Deploy{ID: "dep-done-" + id, AppID: id, Status: store.DeployLive, FinishedAt: &finished}
+	}
+	canceled := func(id string) store.Deploy {
+		return store.Deploy{ID: "dep-canceled-" + id, AppID: id, Status: store.DeployCanceled, FinishedAt: &finished}
 	}
 	st := &fakeStore{
 		claimed: map[string]bool{},
 		seconds: map[string]int64{"tea-b": 11 * 3600},
 		deploys: map[string][]store.Deploy{
-			"srv-lifting": {live("srv-lifting")},
-			"srv-settled": {settled("srv-settled")},
-			"srv-free":    {live("srv-free")},
+			"srv-lifting":  {live("srv-lifting")},
+			"srv-queued":   {canceled("srv-queued"), live("srv-queued")},
+			"srv-settled":  {settled("srv-settled")},
+			"srv-canceled": {canceled("srv-canceled"), settled("srv-canceled")},
+			"srv-free":     {live("srv-free")},
 		},
 	}
 	managed := func(a *appv1alpha1.App, id, served string) *appv1alpha1.App {
@@ -222,7 +246,9 @@ func TestSweepHoldsOffWhileALiftingDeployIsLive(t *testing.T) {
 	}
 	sw, cl, _ := newSweeper(t, now, st,
 		managed(app("lifting", "tea-b", "starter", appv1alpha1.TypeWebService, false, ""), "srv-lifting", "free"),
+		managed(app("queued", "tea-b", "starter", appv1alpha1.TypeWebService, false, ""), "srv-queued", "free"),
 		managed(app("settled", "tea-b", "starter", appv1alpha1.TypeWebService, false, ""), "srv-settled", "free"),
+		managed(app("canceled", "tea-b", "starter", appv1alpha1.TypeWebService, false, ""), "srv-canceled", "free"),
 		managed(app("unsaved", "tea-b", "starter", appv1alpha1.TypeWebService, false, ""), "srv-unsaved", "free"),
 		managed(app("free", "tea-b", "free", appv1alpha1.TypeWebService, false, ""), "srv-free", "free"),
 		managed(app("unlabeled", "tea-b", "starter", appv1alpha1.TypeWebService, false, ""), "", "free"),
@@ -233,7 +259,7 @@ func TestSweepHoldsOffWhileALiftingDeployIsLive(t *testing.T) {
 		}
 	}
 	wantSuspended := map[string]bool{
-		"lifting": false, "settled": true, "unsaved": true, "free": true, "unlabeled": true,
+		"lifting": false, "queued": false, "settled": true, "canceled": true, "unsaved": true, "free": true, "unlabeled": true,
 	}
 	var held, suspended int
 	for name, want := range wantSuspended {
@@ -253,8 +279,19 @@ func TestSweepHoldsOffWhileALiftingDeployIsLive(t *testing.T) {
 			}
 		}
 	}
-	if held != 1 || suspended != 4 {
-		t.Errorf("held = %d, suspended = %d; want only the lifting deploy held off", held, suspended)
+	if held != 2 || suspended != 5 {
+		t.Errorf("held = %d, suspended = %d; want only the open lifting deploys held off", held, suspended)
+	}
+	// Once the lifting deploy fails, nothing open applies the paid plan, and
+	// the next sweep suspends the service still on Free.
+	failed := live("srv-queued")
+	failed.Status, failed.FinishedAt = store.DeployUpdateFailed, &now
+	st.deploys["srv-queued"] = []store.Deploy{canceled("srv-queued"), failed}
+	if err := sw.SweepOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(t, cl, "tea-b", "queued"); !got.Spec.Suspended || got.Annotations[core.AnnotFreeHoursSuspended] != "2026-11" {
+		t.Errorf("after the lifting deploy failed: suspended %v %v, want suspended for 2026-11", got.Spec.Suspended, got.Annotations)
 	}
 }
 

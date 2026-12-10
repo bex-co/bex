@@ -7312,7 +7312,9 @@ func apiResumeRefusal(a *appv1alpha1.App) error {
 // overdue-invoice hold no longer applies and goes with the rest. A spent
 // allowance's hold, and a Free web service's high egress (w5/m777), goes once
 // it no longer applies; while it does, it refuses the resume with what lifts
-// it, or under api stays in place.
+// it, or under api stays in place. Spent Free hours the sweeper has not held
+// the service for yet (w5/m929) leave no hold to keep, so they refuse under
+// api too.
 func (s *Service) resumeLifts(ctx context.Context, a *appv1alpha1.App, api bool) ([]string, error) {
 	if err := s.RequireBillingMutation(ctx, a.Labels[core.LabelTenant]); err != nil {
 		return nil, err
@@ -7322,7 +7324,7 @@ func (s *Service) resumeLifts(ctx context.Context, a *appv1alpha1.App, api bool)
 		annotation string
 		check      func() error
 	}{
-		{core.AnnotFreeHoursSuspended, func() error { return s.requireFreeHoursAvailable(a) }},
+		{core.AnnotFreeHoursSuspended, func() error { return s.requireFreeHoursAvailable(ctx, a) }},
 		{core.AnnotBandwidthSuspended, func() error { return s.requireBandwidthAvailable(ctx, a) }},
 		{core.AnnotHighEgressSuspended, func() error { return s.requireHighEgressLifted(a) }},
 	} {
@@ -7331,7 +7333,7 @@ func (s *Service) resumeLifts(ctx context.Context, a *appv1alpha1.App, api bool)
 		switch {
 		case err == nil:
 			lifted = append(lifted, allowance.annotation)
-		case !api || !errors.As(err, &coded) || !slices.Contains(billingHoldCodes, coded.Code):
+		case !api || !a.HeldByAny(allowance.annotation) || !errors.As(err, &coded) || !slices.Contains(billingHoldCodes, coded.Code):
 			return nil, err
 		}
 	}

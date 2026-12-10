@@ -165,6 +165,98 @@ func wantFreeHoursExhausted(t *testing.T, what string, err error) {
 	}
 }
 
+// w5/m929: Render suspends "all Free web services until next month" once the
+// Free hours are spent (render.com/docs/free), while the sweeper holds each
+// one only at its next pass. So a resume of a Free web service its owner
+// suspended reads the month's meter itself: while the hours are spent it is
+// refused in every surface's mode (the dashboard's and GraphQL's, REST's and
+// MCP's) with nothing written, and serverActions reads Resume blocked for the
+// same reason. A meter that cannot be read refuses too, and reads
+// unavailable. With hours left, or with a paid plan saved that the resume's
+// deploy applies, it resumes as before.
+func TestAResumeOntoFreeReadsTheMonthsMeter(t *testing.T) {
+	ctx := ctxAs("developer-1")
+	setup := func(t *testing.T, saved string, used int64) (*Service, client.Client) {
+		t.Helper()
+		a := managedApp("web", "srv-1")
+		a.Labels[core.LabelTenant] = "tea-a"
+		a.Spec.Type, a.Spec.Tier = appv1alpha1.TypeWebService, saved
+		a.Spec.Suspended = true
+		a.Status.ServedTier = "free"
+		a.Annotations = map[string]string{core.AnnotUserSuspended: "2026-11-29T00:00:00Z"}
+		svc, cl := newService(&recordingStore{}, a)
+		svc.Workspace = fakeWorkspace{"developer-1": "tea-a"}
+		asNonAdmin(svc)
+		meterFreeHours(svc, used)
+		return svc, cl
+	}
+	resumePre := func(t *testing.T, svc *Service) string {
+		t.Helper()
+		acts, err := svc.ActionCapabilities(ctx, "web")
+		if err != nil {
+			t.Fatalf("ActionCapabilities: %v", err)
+		}
+		return actionByID(t, acts, core.ActionResume).Precondition
+	}
+
+	for name, mode := range map[string]resumeMode{"dashboard and GraphQL": resumeDefault, "REST": resumeREST, "MCP": resumeMCP} {
+		t.Run("hours spent: "+name, func(t *testing.T) {
+			svc, cl := setup(t, "free", 3600)
+			before := getApp(t, cl, "web")
+			_, _, err := svc.resumeService(ctx, "web", mode)
+			var coded *core.CodedError
+			if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &coded) || coded.Code != FreeHoursErrorCode ||
+				coded.Params["month"] != "2026-11" || !strings.Contains(err.Error(), `upgrade "web" to a paid plan to run it now`) {
+				t.Fatalf("resume = %v, want %s for 2026-11 naming the upgrade", err, FreeHoursErrorCode)
+			}
+			if after := getApp(t, cl, "web"); after.ResourceVersion != before.ResourceVersion || !after.Spec.Suspended {
+				t.Fatalf("a refused resume changed the App: suspended %v annotations %v", after.Spec.Suspended, after.Annotations)
+			}
+			if pre := resumePre(t, svc); pre != core.PrecondFreeHoursExhausted {
+				t.Fatalf("serverActions resume = %q, want %s as the verb refuses", pre, core.PrecondFreeHoursExhausted)
+			}
+		})
+	}
+
+	t.Run("meter unreadable", func(t *testing.T) {
+		svc, cl := setup(t, "free", 0)
+		svc.FreeInstanceSeconds = func(context.Context, string, time.Time, time.Time) (int64, error) {
+			return 0, errors.New("usage store down")
+		}
+		if _, err := svc.Resume(ctx, "web"); err == nil || errors.Is(err, core.ErrBadRequest) {
+			t.Fatalf("resume on an unreadable meter = %v, want the read's failure", err)
+		}
+		if !getApp(t, cl, "web").Spec.Suspended {
+			t.Fatal("a resume that could not read the meter brought the service back")
+		}
+		if pre := resumePre(t, svc); pre != core.PrecondUnavailable {
+			t.Fatalf("serverActions resume = %q, want %s", pre, core.PrecondUnavailable)
+		}
+	})
+
+	for _, tc := range []struct {
+		name  string
+		saved string
+		used  int64
+	}{
+		{"hours left", "free", 3599},
+		{"a paid plan saved for the resume's deploy", "starter", 3600},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, cl := setup(t, tc.saved, tc.used)
+			if pre := resumePre(t, svc); pre != "" {
+				t.Fatalf("serverActions resume = %q, want ready", pre)
+			}
+			if _, err := svc.Resume(ctx, "web"); err != nil {
+				t.Fatalf("resume = %v, want it to go ahead as the projection says", err)
+			}
+			if getApp(t, cl, "web").Spec.Suspended {
+				t.Fatal("the resume left the service suspended")
+			}
+		})
+	}
+}
+
 func appCount(t *testing.T, cl client.Client) int {
 	t.Helper()
 	var list appv1alpha1.AppList

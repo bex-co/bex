@@ -80,19 +80,35 @@ func startsFreeWebService(next appv1alpha1.AppSpec, current *appv1alpha1.App) bo
 // not see the workspace's usage (core.BillingHiddenFromPreview) refuses
 // nothing.
 func (s *Service) requireFreeHoursLeft(ctx context.Context, workspaceID string, next appv1alpha1.AppSpec, current *appv1alpha1.App) error {
-	if !startsFreeWebService(next, current) || s.FreeInstanceSeconds == nil || workspaceID == "" || core.BillingHiddenFromPreview(ctx) {
+	if !startsFreeWebService(next, current) || core.BillingHiddenFromPreview(ctx) {
 		return nil
+	}
+	month, err := s.spentFreeHoursMonth(ctx, workspaceID)
+	if err != nil || month == "" {
+		return err
+	}
+	return core.NewBadRequestError(FreeHoursErrorCode, freeHoursExhaustedMessage, map[string]any{"month": month})
+}
+
+// spentFreeHoursMonth is this UTC month ("2006-01") when the meter the
+// sweeper reads says workspaceID's Free instance hours for it are spent,
+// against the same budget, and "" while hours are left. No reader (store
+// off) or no workspace reads as hours left; a failed read is an error, so a
+// caller refuses rather than run Free compute it cannot account.
+func (s *Service) spentFreeHoursMonth(ctx context.Context, workspaceID string) (string, error) {
+	if s.FreeInstanceSeconds == nil || workspaceID == "" {
+		return "", nil
 	}
 	now := s.Now().UTC()
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	seconds, err := s.FreeInstanceSeconds(ctx, workspaceID, monthStart, now)
 	if err != nil {
-		return fmt.Errorf("free instance hours: %w", err)
+		return "", fmt.Errorf("free instance hours: %w", err)
 	}
 	if !FreeHoursSpent(seconds, s.FreeInstanceHours) {
-		return nil
+		return "", nil
 	}
-	return core.NewBadRequestError(FreeHoursErrorCode, freeHoursExhaustedMessage, map[string]any{"month": FreeHoursMonth(now)})
+	return FreeHoursMonth(now), nil
 }
 
 // The causes a "billing" suspension can have, in the words Render's dashboard
@@ -183,15 +199,35 @@ func (s *Service) recordPlatformSuspenders(ctx context.Context, a *appv1alpha1.A
 	store.RecordPlatformSuspenders(ctx, s.EventFacts, appID, before, core.AppSuspenders(a), s.Now())
 }
 
-// requireFreeHoursAvailable refuses a manual resume of a service the budget
-// suspended while it is still the same month and the service still runs the
-// free plan. A paid plan saved for the next deploy does not count: the service
-// would resume on Free (w6/m609), so the refusal names the deploy that applies
-// the saved plan and lifts the suspension instead.
-func (s *Service) requireFreeHoursAvailable(a *appv1alpha1.App) error {
-	month := a.Annotations[core.AnnotFreeHoursSuspended]
-	if month == "" || month != FreeHoursMonth(s.Now()) || core.PaidPlan(a.RunningTier()) {
+// requireFreeHoursAvailable refuses a manual resume of a Free web service
+// while its workspace's Free instance hours for the month are spent, as
+// Render suspends "all Free web services until next month"
+// (render.com/docs/free):
+//
+//   - one the budget suspended, while it is still that month and the service
+//     still runs the free plan. A paid plan saved for the next deploy does
+//     not count: the service would resume on Free (w6/m609), so the refusal
+//     names the deploy that applies the saved plan and lifts the suspension
+//     instead.
+//   - one that would come back on Free, its saved and running plans both
+//     Free, while the meter reads the hours spent, before the sweeper's next
+//     pass has held it (w5/m929). One with a paid plan saved resumes through
+//     the deploy that applies it (resume), so it runs no Free hours.
+//
+// A failed meter read refuses too (spentFreeHoursMonth).
+func (s *Service) requireFreeHoursAvailable(ctx context.Context, a *appv1alpha1.App) error {
+	if !a.Spec.Suspended || core.PaidPlan(a.RunningTier()) {
 		return nil
+	}
+	month := a.Annotations[core.AnnotFreeHoursSuspended]
+	if month != FreeHoursMonth(s.Now()) {
+		if !core.FreeWebService(a.Spec.Type, a.Spec.Tier) {
+			return nil
+		}
+		var err error
+		if month, err = s.spentFreeHoursMonth(ctx, a.Labels[core.LabelTenant]); err != nil || month == "" {
+			return err
+		}
 	}
 	return core.NewBadRequestError(FreeHoursErrorCode,
 		"this workspace has used its monthly Free instance hours; Free web services resume at the start of next month, or "+paidPlanNext(a, "run it now"),
@@ -209,11 +245,13 @@ func paidPlanNext(a *appv1alpha1.App, outcome string) string {
 }
 
 // PaidPlanDeployLive reports whether a has a paid plan saved that its
-// instances do not run yet while one of its deploys is still live: the
+// instances do not run yet while one of its deploys is still open: the
 // deploy's lift of a Free plan's suspension (core.DeployLiftsFreePlanSuspension)
 // is in flight, and a sweeper must not suspend the service again before the
-// paid template rolls. A hand-applied app keeps no deploy rows and never reads
-// as lifting.
+// paid template rolls. It asks for an open deploy, not the newest one: a
+// deploy queued behind the lifting one and then canceled is newer and closed
+// while the lifting one still rolls (w5/m929). A hand-applied app keeps no
+// deploy rows and never reads as lifting.
 func PaidPlanDeployLive(ctx context.Context, deploys rollout.DeployLister, a *appv1alpha1.App) (bool, error) {
 	if !core.PaidPlan(a.Spec.Tier) || core.PaidPlan(a.RunningTier()) {
 		return false, nil
@@ -222,16 +260,8 @@ func PaidPlanDeployLive(ctx context.Context, deploys rollout.DeployLister, a *ap
 	if id == "" || deploys == nil {
 		return false, nil
 	}
-	rows, err := deploys.ListDeploys(ctx, id, store.DeployFilter{Limit: 1})
-	if err != nil {
-		return false, err
-	}
-	for _, d := range rows {
-		if d.FinishedAt == nil {
-			return true, nil
-		}
-	}
-	return false, nil
+	open, err := deploys.ListDeploys(ctx, id, store.DeployFilter{Statuses: store.OpenDeployStatuses(), Limit: 1})
+	return len(open) > 0, err
 }
 
 // BillingSuspensionWorker exposes one billing suspension to its sweeper:

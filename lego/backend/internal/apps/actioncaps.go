@@ -79,10 +79,10 @@ func (s *Service) restartReleasePrecondition(ctx context.Context, a *appv1alpha1
 // can_create, and add/delete/restore carry the protected-environment Admin
 // gate while update stays open to Developers. Restart reads with the wired verb's guards:
 // a cron job has no restart so the row is absent there, a suspended service
-// reports suspended unless a saved paid plan waits for the deploy that lifts
-// it, an unmanaged service reports unavailable, and otherwise the billing
-// gate; store-off (RestartDeploy nil) the verb runs no guards, so the row
-// stays unconditioned. Delete reads the same way, with
+// reports suspended (a saved paid plan included, w5/m929), an unmanaged
+// service reports unavailable, and otherwise the billing gate; store-off
+// (RestartDeploy nil) the verb runs no guards, so the row stays
+// unconditioned. Delete reads the same way, with
 // Delete's own permission (can_create), on every type, so a Developer on a
 // protected member sees Delete disabled before typing its phrase (w4/724).
 // Read-only and non-auditing: can_view gates the projection itself; a
@@ -128,8 +128,14 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		// order: a service the monthly Free instance hours, the included
 		// bandwidth or its high egress suspended reports why, so the button
 		// is disabled with the reason instead of failing after the click.
-		if ferr := s.requireFreeHoursAvailable(a); ferr != nil {
+		// So does a Free web service the meter says would spend hours that
+		// are already gone (w5/m929), and a meter that cannot be read
+		// reads unavailable, as Resume refuses then too.
+		if ferr := s.requireFreeHoursAvailable(ctx, a); ferr != nil {
 			resumePre = core.PrecondFreeHoursExhausted
+			if !errors.Is(ferr, core.ErrBadRequest) {
+				resumePre = core.PrecondUnavailable
+			}
 		} else if berr := s.requireBandwidthAvailable(ctx, a); berr != nil {
 			if errors.Is(berr, core.ErrBillingUnavailable) {
 				resumePre = core.PrecondUnavailable
@@ -148,16 +154,17 @@ func (s *Service) ActionCapabilities(ctx context.Context, name string) ([]core.A
 		// REST and MCP run) refuses a suspended service, an unmanaged one,
 		// a billing-blocked workspace, and a service with no live release;
 		// the projection names the first stable block in the usual
-		// state-then-dunning order, exempting the saved paid plan
-		// validateTrigger lifts past. The verb reads billing before its
-		// live lookup, and so does this switch. A first deploy still in
-		// flight has no live row yet (deferRestart also requires one), so
-		// both the projection and the verb treat it as no running instance;
-		// only a deploy in flight over an existing live release defers the
-		// restart behind it. The store-off verb runs no guards, so its row
+		// state-then-dunning order. A saved paid plan exempts no restart: a
+		// restart runs the Free release again, and only the deploy that
+		// applies the plan lifts a Free plan's hold (w5/m929). The verb
+		// reads billing before its live lookup, and so does this switch. A
+		// first deploy still in flight has no live row yet (deferRestart
+		// also requires one), so both the projection and the verb treat it
+		// as no running instance; only a deploy in flight over an existing
+		// live release defers the restart behind it. The store-off verb runs no guards, so its row
 		// stays unconditioned.
 		switch {
-		case a.Spec.Suspended && !core.DeployLiftsFreePlanSuspension(a):
+		case a.Spec.Suspended:
 			restartPre = core.PrecondSuspended
 		case a.Labels[core.LabelAppID] == "":
 			restartPre = core.PrecondUnavailable

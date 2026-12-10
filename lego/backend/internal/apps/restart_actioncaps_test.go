@@ -116,24 +116,33 @@ func TestActionCapabilities_RestartAgreesWithTheVerb(t *testing.T) {
 		}
 	})
 
-	t.Run("a saved paid plan lifting the suspension names only billing", func(t *testing.T) {
-		a := tenantApp()
-		a.Spec.Suspended = true
-		a.Spec.Tier = "starter"
-		a.Status.ServedTier = "free"
-		a.Annotations = map[string]string{core.AnnotFreeHoursSuspended: FreeHoursMonth(time.Now())}
-		svc := wiredService(&recordingStore{liveDeploys: []store.Deploy{liveRestartRow("srv-1")}}, a)
-		asNonAdmin(svc)
-		got, ok := restartOf(t, svc, "web")
-		if !ok {
-			t.Fatal("lift-state service projects no restart row")
-		}
-		// validateTrigger exempts exactly this state, so the verb proceeds
-		// past the suspended check to the billing gate, which passes here.
-		if got.Outcome != core.DecisionAllowed || got.Precondition != "" {
-			t.Fatalf("restart = %+v, want allowed with no precondition", got)
-		}
-	})
+	// w5/m929: a restart runs the Free release again and lifts no hold, so a
+	// saved paid plan that the next deploy would apply exempts no restart.
+	// The verb refuses it 409 suspended, and the row says so.
+	for name, hold := range map[string]string{
+		"spent Free hours": core.AnnotFreeHoursSuspended,
+		"high egress":      core.AnnotHighEgressSuspended,
+	} {
+		t.Run("a saved paid plan leaves a restart of a service held for "+name+" suspended", func(t *testing.T) {
+			a := tenantApp()
+			a.Spec.Suspended = true
+			a.Spec.Tier = "starter"
+			a.Status.ServedTier = "free"
+			a.Annotations = map[string]string{hold: FreeHoursMonth(time.Now())}
+			if !core.DeployLiftsFreePlanSuspension(a) {
+				t.Fatal("fixture: the deploy that applies the saved plan must lift this hold")
+			}
+			svc := wiredService(&recordingStore{liveDeploys: []store.Deploy{liveRestartRow("srv-1")}}, a)
+			asNonAdmin(svc)
+			got, ok := restartOf(t, svc, "web")
+			if !ok {
+				t.Fatal("lift-state service projects no restart row")
+			}
+			if got.Outcome != core.DecisionAllowed || got.Precondition != core.PrecondSuspended {
+				t.Fatalf("restart = %+v, want allowed/suspended like the verb's 409", got)
+			}
+		})
+	}
 
 	t.Run("billing-blocked workspace names dunning", func(t *testing.T) {
 		svc := wiredService(&recordingStore{}, tenantApp())
