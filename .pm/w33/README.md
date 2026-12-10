@@ -39,8 +39,6 @@
 
 - [ ] **m919** — [Adding and verifying a custom domain pass the billing gates](blocked/m919/README.md) (9 tasks) ← transferred from w34-routine/356, same brainstorm, item 3; reproduced on `e4f90afd1d`. The `402` past the allowance while the meter is live, and holding the sweep under enforcement, are the proposal's choices — **BLOCKED (local cluster owner to provide a working Kubernetes API and an isolated w33 dev slot for the replay)**. t001–t004 and t006–t008 done; t005 is the dev replay of both refusals, then closeout.
 
-- [ ] **m955** — [Render's sandbox ports API works unmodified from the Render CLI and SDK](m955/README.md) (8 tasks) ← same brainstorm, item 2; after m954; absorbs the `exposedPorts` half of w34-routine/431
-
 - [ ] **m956** — [Exposed sandbox ports follow Render's lifecycle rules](m956/README.md) (9 tasks) ← same brainstorm, item 3; after m955
 
 ## Inbox
