@@ -13,6 +13,7 @@ import { planFeatureRequired } from "@/common/lib/graphql-error";
 interface MetricSectionProps {
   title: string;
   result: UseMetricsResult;
+  description?: string;
   /** Rendered beside the title: a control, the latest value, a limit label… */
   headerExtra?: React.ReactNode;
   /** Overrides the generic error-card copy for a section that wants a
@@ -44,6 +45,7 @@ interface MetricSectionProps {
 export function MetricSection({
   title,
   result,
+  description,
   headerExtra,
   errorMessage,
   planFeature,
@@ -110,6 +112,9 @@ export function MetricSection({
         </div>
         {headerExtra}
       </div>
+      {description && (
+        <p className="mb-2 text-xs text-muted-foreground">{description}</p>
+      )}
       <EventLaneContext value={eventLane}>
         {/* A stand-in frame reserves the lane; the chart draws its own. */}
         {eventLane && body && <EventLaneSlot />}

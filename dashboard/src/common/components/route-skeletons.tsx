@@ -279,6 +279,7 @@ import {
   DEPLOY_PAGE_TOP_CLASS,
 } from "@/features/deploys/components/deploy-page-layout";
 import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
+import { DATABASE_CHARTS } from "@/features/metrics/lib/database-charts";
 import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
 import { MonthToDateUsageSkeleton } from "@/features/metrics/components/month-to-date-usage";
 import { showsRequestMetrics } from "@/features/metrics/lib/free-plan";
@@ -4823,24 +4824,22 @@ export function DatastoreLogsSkeleton() {
 // DatastoreMetricsPanel's sections, in its order.
 const DATASTORE_METRIC_SECTIONS = {
   keyvalue: [
-    "metrics.diskTitle",
-    "metrics.diskActivityTitle",
-    "metrics.datastoreCpuTitle",
-    "metrics.memoryTitle",
-    "metrics.connectionsTitle",
+    { title: "metrics.diskTitle" },
+    { title: "metrics.diskActivityTitle" },
+    { title: "metrics.datastoreCpuTitle" },
+    { title: "metrics.memoryTitle" },
+    { title: "metrics.connectionsTitle" },
   ],
   database: [
-    "metrics.diskTitle",
-    "metrics.diskActivityTitle",
-    "metrics.diskOperationsTitle",
-    "metrics.datastoreCpuTitle",
-    "metrics.memoryTitle",
-    "metrics.connectionsTitle",
-    "metrics.networkActivityTitle",
-    "metrics.transactionVolumeTitle",
+    { title: "metrics.diskTitle" },
+    { title: "metrics.diskActivityTitle" },
+    { title: "metrics.diskOperationsTitle" },
+    { title: "metrics.datastoreCpuTitle" },
+    { title: "metrics.memoryTitle" },
+    { title: "metrics.networkActivityTitle" },
     // Replication Lag appears only with a read replica (w6/m871), which the
     // preview cannot know of, so it previews the database without one.
-    "metrics.lockDelayedQueriesTitle",
+    ...DATABASE_CHARTS.filter((chart) => chart.id !== "replication-lag"),
   ],
 } as const;
 
@@ -4888,15 +4887,45 @@ function DatastoreMetricsCardSkeleton({
           className="flex flex-wrap items-center gap-3"
         >
           <Skeleton className="h-8 w-40" />
-          <Skeleton className="h-8 w-44" />
+          {kind === "database" ? (
+            <>
+              <span
+                aria-hidden
+                className="relative inline-flex h-9 shrink-0 items-center p-[3px] text-sm font-medium max-lg:h-[50px] pointer-coarse:h-[50px]"
+              >
+                <span className="invisible whitespace-nowrap border border-transparent px-2">
+                  {t("metrics.filterPercentage")}
+                </span>
+                <span className="invisible whitespace-nowrap border border-transparent px-2">
+                  {t("metrics.filterTotal")}
+                </span>
+                <SkeletonSpan className="rounded-lg" />
+              </span>
+              <ReservedButton
+                variant="outline"
+                size="sm"
+                className="font-normal"
+              >
+                {t("metrics.databaseChartPicker")}
+                <ChevronDown aria-hidden />
+              </ReservedButton>
+            </>
+          ) : (
+            <Skeleton className="h-8 w-44" />
+          )}
         </Region>
-        {DATASTORE_METRIC_SECTIONS[kind].map((titleKey) => (
-          <div key={titleKey}>
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <div className="text-sm font-medium text-foreground">
-                {t(titleKey)}
+        {DATASTORE_METRIC_SECTIONS[kind].map((chart) => (
+          <div key={chart.title}>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <div className="text-sm font-medium text-foreground [overflow-wrap:normal]">
+                {t(chart.title)}
               </div>
             </div>
+            {"description" in chart && (
+              <p className="mb-2 text-xs text-muted-foreground">
+                {t(chart.description)}
+              </p>
+            )}
             <Skeleton className="w-full rounded-md" style={CHART_FRAME_STYLE} />
           </div>
         ))}

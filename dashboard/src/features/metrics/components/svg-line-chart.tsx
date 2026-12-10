@@ -41,12 +41,13 @@ import {
 } from "@/features/metrics/lib/chart-events";
 
 /** One line of a (possibly multi-series) chart — e.g. one App instance. */
-export type LineSeriesInput = SeriesInput;
+export type LineSeriesInput = SeriesInput & { dashed?: boolean };
 
 interface SvgLineChartProps {
   unit: string;
   /** One line per entry (e.g. one per instance); one entry = a plain chart. */
   series: LineSeriesInput[];
+  emptyMessage?: string;
   /** Dashed horizontal reference (e.g. a resource limit), drawn when within ~2x the data max. */
   referenceValue?: number;
   /** Service events to mark on the chart (vertical line + badge strip). */
@@ -76,6 +77,7 @@ interface OpenInstanceMenu {
 export function SvgLineChart({
   unit,
   series,
+  emptyMessage,
   referenceValue,
   markers,
   markersServiceId,
@@ -118,7 +120,7 @@ export function SvgLineChart({
   const closeMenu = useCallback(() => setOpenMenu(null), []);
 
   if (!geo) {
-    return <EmptyChart />;
+    return <EmptyChart message={emptyMessage} />;
   }
 
   const { frames, xForT, yFor, yTicks, paths, referenceY, left } = geo;
@@ -187,7 +189,7 @@ export function SvgLineChart({
       : undefined;
   const hasInstanceSeries = Boolean(
     instanceActions &&
-      series.some((s) => Boolean(s.label) && s.points.length > 0),
+    series.some((s) => Boolean(s.label) && s.points.length > 0),
   );
   const tooltipHint =
     activeLabeledRow?.label && instanceActions
@@ -372,6 +374,7 @@ export function SvgLineChart({
               fill="none"
               stroke={p.color}
               strokeWidth={2}
+              strokeDasharray={p.dashed ? "4 3" : undefined}
               strokeLinejoin="round"
               strokeLinecap="round"
             />
@@ -626,7 +629,12 @@ interface LineGeometry {
   xForT: (t: number) => number;
   yFor: (v: number) => number;
   yTicks: { value: number; label: string; y: number }[];
-  paths: { linePath: string; areaPath: string; color: string }[];
+  paths: {
+    linePath: string;
+    areaPath: string;
+    color: string;
+    dashed?: boolean;
+  }[];
   /** y of the reference line, when one is drawn. */
   referenceY: number | null;
   /** The plot's left gutter, sized for its tick labels. */
@@ -650,17 +658,23 @@ function buildGeometry(
   HEIGHT: number,
 ): LineGeometry | null {
   const drawn = seriesList.filter((s) => s.points.length > 0);
-  const allPoints = drawn.flatMap((s) => s.points);
-  if (allPoints.length === 0) {
+  if (drawn.length === 0) {
     return null;
   }
 
-  const times = allPoints.map((p) => Date.parse(p.timestamp));
-  const minT = Math.min(...times);
-  const maxT = Math.max(...times);
-  const values = allPoints.map((p) => p.value);
-  const dataMax = Math.max(...values, 0);
-  const minVal = Math.min(...values, 0);
+  let minT = Infinity;
+  let maxT = -Infinity;
+  let dataMax = 0;
+  let minVal = 0;
+  for (const { points } of drawn) {
+    for (const { timestamp, value } of points) {
+      const time = Date.parse(timestamp);
+      minT = Math.min(minT, time);
+      maxT = Math.max(maxT, time);
+      dataMax = Math.max(dataMax, value);
+      minVal = Math.min(minVal, value);
+    }
+  }
   // Include a nearby reference (limit) in the domain; a far-away one (usage
   // at 1% of limit) would flatten the data to a hairline, so it's dropped.
   const showReference =
@@ -698,10 +712,10 @@ function buildGeometry(
     const first = s.points[0];
     const last = s.points[s.points.length - 1];
     const area =
-      drawn.length === 1
+      drawn.length === 1 && !s.dashed
         ? `${line} L${xForT(Date.parse(last.timestamp))},${PAD.top + innerHeight} L${xForT(Date.parse(first.timestamp))},${PAD.top + innerHeight} Z`
         : "";
-    return { linePath: line, areaPath: area, color: s.color };
+    return { linePath: line, areaPath: area, color: s.color, dashed: s.dashed };
   });
 
   const yTicks = tickValues.map((v, i) => ({

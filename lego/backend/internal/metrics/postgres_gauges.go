@@ -28,6 +28,7 @@ import (
 
 const (
 	MetricDatabaseSize                       = "database_size"
+	MetricDatabaseIndexesSize                = "database_indexes_size"
 	MetricDatabaseTransactionExhaustion      = "database_transaction_exhaustion"
 	MetricDatabaseTransactionExhaustionLimit = "database_transaction_exhaustion_limit"
 	MetricDatabaseReplicationSlotActive      = "database_replication_slot_active"
@@ -56,7 +57,7 @@ type PostgresGaugeRequest struct {
 type PostgresGaugeSource func(context.Context, PostgresGaugeRequest) ([]MetricSeries, error)
 
 func isPostgresGaugeMetric(metric string) bool {
-	return metric == MetricDatabaseSize || requiresSinglePostgresID(metric)
+	return metric == MetricDatabaseSize || metric == MetricDatabaseIndexesSize || requiresSinglePostgresID(metric)
 }
 
 func requiresSinglePostgresID(metric string) bool {
@@ -106,7 +107,7 @@ func NewPrometheusPostgresGaugeSource(base string, hc *http.Client) PostgresGaug
 		for i := range series {
 			series[i].Unit = unit
 			switch {
-			case req.Metric == MetricDatabaseSize:
+			case req.Metric == MetricDatabaseSize || req.Metric == MetricDatabaseIndexesSize:
 				series[i].Labels = map[string]string{LabelDatabaseName: series[i].Labels["datname"]}
 			case isPostgresSlotMetric(req.Metric):
 				series[i].Labels = map[string]string{LabelSlotName: series[i].Labels["slot_name"]}
@@ -128,7 +129,9 @@ func promPostgresGaugeQuery(req PostgresGaugeRequest) (query, unit string, err e
 	}
 	switch req.Metric {
 	case MetricDatabaseSize:
-		return fmt.Sprintf(`max by (datname) (cnpg_pg_database_size_bytes{%s,datname!="",datname!~"postgres|template0|template1"}%s)`, cluster, primary), unitBytes, nil
+		return promPostgresSizeQuery("cnpg_pg_database_size_bytes", cluster, primary), unitBytes, nil
+	case MetricDatabaseIndexesSize:
+		return promPostgresSizeQuery("cnpg_bex_database_indexes_size_bytes", cluster, primary), unitBytes, nil
 	case MetricDatabaseTransactionExhaustion:
 		return fmt.Sprintf(`floor(max(cnpg_pg_database_xid_age{%s}%s) * 100 / %d)`, cluster, primary, postgresXIDScale), unitUnitless, nil
 	case MetricDatabaseTransactionExhaustionLimit:
@@ -144,6 +147,10 @@ func promPostgresGaugeQuery(req PostgresGaugeRequest) (query, unit string, err e
 	default:
 		return "", "", fmt.Errorf("%w: unknown Postgres gauge %q", core.ErrBadRequest, req.Metric)
 	}
+}
+
+func promPostgresSizeQuery(gauge, cluster, primary string) string {
+	return fmt.Sprintf(`max by (datname) (%s{%s,datname!="",datname!~"postgres|template0|template1"}%s)`, gauge, cluster, primary)
 }
 
 // The custom CNPG query emits -1 when a value is unavailable. Filtering it

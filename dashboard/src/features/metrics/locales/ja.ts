@@ -453,6 +453,65 @@ const jaMetrics: Record<string, TranslationEntry> = {
       "適用遅延は、レプリカ上のクエリがレプリケーションを遅らせていることを示す場合があります。",
     description: "Replication Lag chart explanation",
   },
+  "metrics.replicationSlotLagTitle": {
+    message: "レプリケーションスロットの遅延",
+    description: "Title of the Postgres replication slot lag chart",
+  },
+  "metrics.replicationSlotLagDescription": {
+    message:
+      "論理レプリケーションの各クライアントがまだ確認していない WAL のバイト数です。増え続ける場合は、クライアントの処理が止まっているか、接続が切れている可能性があります。",
+    description: "Explains lag for logical replication slots",
+  },
+  "metrics.replicationSlotRetainedWalTitle": {
+    message: "レプリケーションスロットが保持する WAL",
+    description: "Title of the Postgres replication slot retained WAL chart",
+  },
+  "metrics.replicationSlotRetainedWalDescription": {
+    message:
+      "論理レプリケーションスロットごとにディスク上に保持されている WAL のバイト数です。WAL の上限を超えるとスロットが無効になることがあります。",
+    description: "Explains retained WAL for logical replication slots",
+  },
+  "metrics.noLogicalReplicationSlots": {
+    message: "論理レプリケーションスロットはありません。",
+    description: "Empty state on the logical replication slot charts",
+  },
+  "metrics.transactionExhaustionTitle": {
+    message: "トランザクション ID の枯渇",
+    description: "Title of the Postgres transaction exhaustion chart",
+  },
+  "metrics.transactionExhaustionDescription": {
+    message:
+      "トランザクション ID の周回にどの程度近づいているかを示します。Postgres は古い行を凍結して ID を再利用します。強制 VACUUM はデフォルトで 10% から始まり、100% に達すると書き込みを受け付けなくなります。",
+    description: "Explains the exhaustion percentage and its effect on writes",
+  },
+  "metrics.forcedVacuum": {
+    message: "強制 VACUUM",
+    description: "Name of the forced vacuum threshold series",
+  },
+  "metrics.forcedVacuumValue": {
+    message: "強制 VACUUM {value}",
+    description: "Exhaustion chart subtitle, with a localized percentage",
+  },
+  "metrics.databaseSizeTitle": {
+    message: "データベースサイズ",
+    description: "Title of the Postgres database size chart",
+  },
+  "metrics.databaseIndexesLine": {
+    message: "{database} のインデックス",
+    description: "Tooltip label for a database's index-size series",
+  },
+  "metrics.databaseChartPicker": {
+    message: "グラフ",
+    description: "Button to pick the visible Postgres metrics charts",
+  },
+  "metrics.databaseChartSearch": {
+    message: "グラフを検索",
+    description: "Search field in the Postgres chart picker",
+  },
+  "metrics.databaseChartSearchEmpty": {
+    message: "一致するグラフがありません。",
+    description: "Shown when no chart matches the search",
+  },
   "metrics.replicationLagTitle": {
     message: "レプリケーション遅延",
     description:

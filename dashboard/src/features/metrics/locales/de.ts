@@ -478,6 +478,65 @@ const deMetrics: Record<string, TranslationEntry> = {
       "Eine Anwendungsverzögerung kann darauf hindeuten, dass Abfragen am Replikat die Replikation verzögern.",
     description: "Replication Lag chart explanation",
   },
+  "metrics.replicationSlotLagTitle": {
+    message: "Verzögerung der Replikationsslots",
+    description: "Title of the Postgres replication slot lag chart",
+  },
+  "metrics.replicationSlotLagDescription": {
+    message:
+      "WAL-Bytes, die der Client eines logischen Replikationsslots noch bestätigen muss. Ein stetiger Anstieg kann auf einen blockierten oder getrennten Client hinweisen.",
+    description: "Explains lag for logical replication slots",
+  },
+  "metrics.replicationSlotRetainedWalTitle": {
+    message: "Zurückgehaltenes WAL der Replikationsslots",
+    description: "Title of the Postgres replication slot retained WAL chart",
+  },
+  "metrics.replicationSlotRetainedWalDescription": {
+    message:
+      "WAL-Bytes, die für jeden logischen Replikationsslot auf dem Datenträger bleiben. Ein Slot kann ungültig werden, wenn er sein WAL-Limit überschreitet.",
+    description: "Explains retained WAL for logical replication slots",
+  },
+  "metrics.noLogicalReplicationSlots": {
+    message: "Keine logischen Replikationsslots.",
+    description: "Empty state on the logical replication slot charts",
+  },
+  "metrics.transactionExhaustionTitle": {
+    message: "Ausschöpfung der Transaktions-IDs",
+    description: "Title of the Postgres transaction exhaustion chart",
+  },
+  "metrics.transactionExhaustionDescription": {
+    message:
+      "Der Fortschritt bis zum Überlauf der Transaktions-IDs. Postgres friert alte Zeilen ein, um IDs zurückzugewinnen. Das erzwungene Vacuum beginnt standardmäßig bei 10 %. Bei 100 % sind keine Schreibvorgänge mehr möglich.",
+    description: "Explains the exhaustion percentage and its effect on writes",
+  },
+  "metrics.forcedVacuum": {
+    message: "Erzwungenes Vacuum",
+    description: "Name of the forced vacuum threshold series",
+  },
+  "metrics.forcedVacuumValue": {
+    message: "Erzwungenes Vacuum {value}",
+    description: "Exhaustion chart subtitle, with a localized percentage",
+  },
+  "metrics.databaseSizeTitle": {
+    message: "Datenbankgröße",
+    description: "Title of the Postgres database size chart",
+  },
+  "metrics.databaseIndexesLine": {
+    message: "Indizes von {database}",
+    description: "Tooltip label for a database's index-size series",
+  },
+  "metrics.databaseChartPicker": {
+    message: "Diagramme",
+    description: "Button to pick the visible Postgres metrics charts",
+  },
+  "metrics.databaseChartSearch": {
+    message: "Diagramme durchsuchen",
+    description: "Search field in the Postgres chart picker",
+  },
+  "metrics.databaseChartSearchEmpty": {
+    message: "Keine passenden Diagramme.",
+    description: "Shown when no chart matches the search",
+  },
   "metrics.replicationLagTitle": {
     message: "Replikationsverzögerung",
     description:

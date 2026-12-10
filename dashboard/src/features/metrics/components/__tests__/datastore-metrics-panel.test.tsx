@@ -23,6 +23,7 @@ import {
   DISK_DEFAULT_RANGE_PRESET,
   RANGE_PRESETS,
   type RangeBound,
+  type RangeSelection,
 } from "@/features/metrics/lib/range";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import {
@@ -815,10 +816,14 @@ describe("DatastoreMetricsPanel", () => {
       "Disk Operations",
       "CPU",
       "Memory",
-      "Active Connections",
       "Network Activity",
+      "Active Connections",
+      "Replication Slot Lag",
+      "Replication Slot Retained WAL",
+      "Transaction Exhaustion",
       "Transaction Volume",
       "Lock-Delayed Queries",
+      "Database Size",
       "Outbound Bandwidth",
     ]);
     for (const metric of [
@@ -841,6 +846,118 @@ describe("DatastoreMetricsPanel", () => {
       "disk_activity",
       expect.not.objectContaining({ skip: true }),
     );
+  });
+
+  it("reserves both slot charts and renders their empty state after loading", () => {
+    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+    const ready = render(
+      <DatastoreMetricsPanel kind="database" resource="pg" />,
+    );
+    const slotTitles = [
+      "Replication Slot Lag",
+      "Replication Slot Retained WAL",
+    ];
+    for (const title of slotTitles) {
+      expect(
+        within(section(title)).getByText("No logical replication slots."),
+      ).toBeVisible();
+    }
+    ready.unmount();
+    mockUseDatastoreMetrics.mockReturnValue({
+      ...emptyResult(),
+      loading: true,
+    });
+    render(<DatastoreMetricsPanel kind="database" resource="pg" />);
+    for (const title of slotTitles) {
+      expect(
+        within(section(title)).getByRole("status", { name: "Loading…" }),
+      ).toBeVisible();
+      expect(
+        within(section(title)).queryByText("No logical replication slots."),
+      ).toBeNull();
+    }
+  });
+
+  it("draws the sampled forced vacuum limit above low exhaustion values", () => {
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) => {
+      if (metric === "database_transaction_exhaustion")
+        return seriesResult("unitless", [0, 1]);
+      if (metric === "database_transaction_exhaustion_limit")
+        return seriesResult("unitless", [10, 12]);
+      return emptyResult();
+    });
+    render(<DatastoreMetricsPanel kind="database" resource="pg" />);
+    const chart = section("Transaction Exhaustion");
+    expect(within(chart).getByText("Forced vacuum 12%")).toBeVisible();
+    expect(
+      within(chart).getByText("12%", { selector: "text" }),
+    ).toBeInTheDocument();
+    const threshold = chart.querySelector("svg path[stroke-dasharray='4 3']");
+    expect(threshold?.getAttribute("d")).toMatch(/M[^ ]+ L/);
+  });
+
+  it("draws every database and its index series in the size chart", () => {
+    const size = (database: string, bytes: number) => ({
+      ...seriesResult("bytes", [bytes, bytes + 1024]).series[0],
+      labels: { DATABASE_NAME: database },
+    });
+    mockUseDatastoreMetrics.mockImplementation((_kind, _resource, metric) => {
+      if (metric === "database_size") {
+        return {
+          ...emptyResult(),
+          series: [size("app", 8192), size("analytics", 12288)],
+        };
+      }
+      if (metric === "database_indexes_size") {
+        return {
+          ...emptyResult(),
+          series: [size("app", 1024), size("analytics", 2048)],
+        };
+      }
+      return emptyResult();
+    });
+    render(<DatastoreMetricsPanel kind="database" resource="pg" />);
+    expect(strokes("Database Size")).toEqual([
+      seriesHue("app"),
+      seriesHue("analytics"),
+      seriesHue("app:indexes"),
+      seriesHue("analytics:indexes"),
+    ]);
+  });
+
+  it("finds charts by Render's keywords and toggles the matching chart", async () => {
+    const user = userEvent.setup();
+    mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+    const { container } = render(
+      <DatastoreMetricsPanel kind="database" resource="pg" />,
+    );
+    await user.click(screen.getByRole("button", { name: "Charts" }));
+    const search = screen.getByRole("combobox", { name: "Search charts" });
+    for (const keyword of ["logical replication", "CDC", "WAL"]) {
+      await user.clear(search);
+      await user.type(search, keyword);
+      expect(
+        screen.getAllByRole("option").map((option) => option.textContent),
+      ).toEqual(["Replication Slot Lag", "Replication Slot Retained WAL"]);
+    }
+    for (const keyword of ["wraparound", "XID"]) {
+      await user.clear(search);
+      await user.type(search, keyword);
+      expect(
+        screen.getAllByRole("option").map((option) => option.textContent),
+      ).toEqual(["Transaction Exhaustion"]);
+    }
+    const exhaustion = screen.getByRole("option", {
+      name: "Transaction Exhaustion",
+    });
+    expect(exhaustion).toHaveAttribute("aria-checked", "true");
+    await user.click(exhaustion);
+    expect(exhaustion).toHaveAttribute("aria-checked", "false");
+    expect(
+      within(container).queryByText("Transaction Exhaustion", {
+        selector: "div.text-sm",
+      }),
+    ).toBeNull();
   });
 
   it("gives a Key Value Disk Activity and none of Postgres's activity graphs", () => {
@@ -1269,13 +1386,44 @@ describe("DatastoreMetricsPanel", () => {
       const windows = readWindows();
       // Every metric a Postgres page reads, Memory's three lines (w6/m871)
       // and Lock-Delayed Queries' two (w2/104) included.
-      expect(windows.size).toBe(18);
+      expect(windows.size).toBe(24);
       for (const [metric, window] of windows) {
         expect([metric, window]).toEqual([
           metric,
           { span: 12 * HOUR_MS, step: 300, poll: 0 },
         ]);
       }
+    });
+
+    it.each<RangeSelection>([
+      RANGE_PRESETS[0],
+      {
+        id: "custom",
+        startTime: "2026-12-09T10:00:00Z",
+        endTime: "2026-12-09T10:05:00Z",
+        resolutionSeconds: 5,
+      },
+    ])("uses the Postgres gauge floor for a $id window", (range) => {
+      mockUseDatastoreMetrics.mockReturnValue(emptyResult());
+      render(
+        <DatastoreMetricsPanel kind="database" resource="pg" range={range} />,
+      );
+      const windows = readWindows();
+      for (const metric of [
+        "database_replication_slot_lag",
+        "database_replication_slot_retained_wal",
+        "database_transaction_exhaustion",
+        "database_transaction_exhaustion_limit",
+        "database_size",
+        "database_indexes_size",
+      ]) {
+        expect(windows.get(metric)).toEqual(
+          expect.objectContaining({ step: 30 }),
+        );
+      }
+      expect(windows.get("db_connections")).toEqual(
+        expect.objectContaining({ step: range.resolutionSeconds }),
+      );
     });
 
     it("moves every read, limits and capacity included, to the range picked", async () => {

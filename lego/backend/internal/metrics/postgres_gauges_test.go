@@ -44,6 +44,11 @@ func TestPostgresGaugeSource(t *testing.T) {
 			unit:   unitBytes, database: "web",
 		},
 		{
+			metric: MetricDatabaseIndexesSize,
+			query:  `max by (datname) (cnpg_bex_database_indexes_size_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",datname!="",datname!~"postgres|template0|template1"})`,
+			unit:   unitBytes, database: "web", replica: true,
+		},
+		{
 			metric: MetricDatabaseTransactionExhaustion,
 			query:  `floor(max(cnpg_pg_database_xid_age{namespace="tea-a",cnpg_io_cluster="dpg-a"}) * 100 / 2000000000)`,
 			unit:   unitUnitless, replica: true,
@@ -111,7 +116,7 @@ func TestPostgresGaugesAgreeAcrossSurfaces(t *testing.T) {
 			t.Errorf("unexpected Postgres cluster %q", req.Cluster)
 		}
 		series := MetricSeries{Unit: unitUnitless, Points: []MetricPoint{{Timestamp: "2026-12-09T00:00:00Z", Value: 10}}}
-		if req.Metric == MetricDatabaseSize {
+		if req.Metric == MetricDatabaseSize || req.Metric == MetricDatabaseIndexesSize {
 			series.Unit = unitBytes
 			series.Labels = map[string]string{LabelDatabaseName: "app"}
 		}
@@ -131,6 +136,7 @@ func TestPostgresGaugesAgreeAcrossSurfaces(t *testing.T) {
 	}
 	for _, tt := range []struct{ metric, rest, graphql, want string }{
 		{MetricDatabaseSize, "postgres-database-size", "DATABASE_SIZE", `{"L":{"databaseName":"app","resource":"dpg-fixture"},"V":[10]}`},
+		{MetricDatabaseIndexesSize, "postgres-database-indexes-size", "DATABASE_INDEXES_SIZE", `{"L":{"databaseName":"app","resource":"dpg-fixture"},"V":[10]}`},
 		{MetricDatabaseTransactionExhaustion, "postgres-transaction-id-exhaustion", "DATABASE_TRANSACTION_EXHAUSTION", `{"L":{},"V":[10]}`},
 		{MetricDatabaseTransactionExhaustionLimit, "postgres-transaction-id-exhaustion-limit", "DATABASE_TRANSACTION_EXHAUSTION_LIMIT", `{"L":{},"V":[10]}`},
 		{MetricDatabaseReplicationSlotActive, "postgres-replication-slot-active", "DATABASE_REPLICATION_SLOT_ACTIVE", `{"L":{"slotName":"cdc"},"V":[1]}`},
@@ -140,6 +146,12 @@ func TestPostgresGaugesAgreeAcrossSurfaces(t *testing.T) {
 	} {
 		t.Run(tt.metric, func(t *testing.T) {
 			for surface, got := range readActivitySurfaces(t, svc, DatastoreDatabase, "dpg-fixture", tt.metric, tt.rest, tt.graphql) {
+				if tt.metric == MetricDatabaseIndexesSize && surface != "graphql" {
+					if got.err == "" {
+						t.Errorf("%s exposed the GraphQL-only index gauge: %+v", surface, got)
+					}
+					continue
+				}
 				if surface == "graphql" && (tt.metric == MetricDatabaseReplicationSlotActive || tt.metric == MetricDatabaseLoad) {
 					if !strings.Contains(got.err, "unknown datastore metrics name") {
 						t.Errorf("GraphQL metric %s = %+v, want the unknown-metric refusal", tt.metric, got)
@@ -225,6 +237,14 @@ tests:
         values: '40 40 40'
       - series: 'cnpg_pg_database_size_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-2",datname="app"}'
         values: '80 80 80'
+      - series: 'cnpg_bex_database_indexes_size_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",datname="app"}'
+        values: '2 4 8'
+      - series: 'cnpg_bex_database_indexes_size_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-2",datname="app"}'
+        values: '80 80 80'
+      - series: 'cnpg_bex_database_indexes_size_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",datname="postgres"}'
+        values: '20 20 20'
+      - series: 'cnpg_bex_database_indexes_size_bytes{namespace="tea-a",cnpg_io_cluster="dpg-a-r-0123456789",pod="dpg-a-r-0123456789-1",datname="app"}'
+        values: '3 5 9'
       - series: 'cnpg_pg_database_xid_age{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",datname="app"}'
         values: '100 15 42'
       - series: 'cnpg_pg_database_xid_age{namespace="tea-a",cnpg_io_cluster="dpg-a",pod="dpg-a-1",datname="reporting"}'
@@ -258,6 +278,8 @@ tests:
 		samples             []promTestSample
 	}{
 		{MetricDatabaseSize, "dpg-a", "1m", []promTestSample{{`{datname="app"}`, 8}, {`{datname="reporting"}`, 11}}},
+		{MetricDatabaseIndexesSize, "dpg-a", "1m", []promTestSample{{`{datname="app"}`, 4}}},
+		{MetricDatabaseIndexesSize, "dpg-a-r-0123456789", "1m", []promTestSample{{`{datname="app"}`, 5}}},
 		{MetricDatabaseTransactionExhaustion, "dpg-a", "0m", []promTestSample{{"{}", 0}}},
 		{MetricDatabaseTransactionExhaustion, "dpg-a", "1m", []promTestSample{{"{}", 1}}},
 		{MetricDatabaseTransactionExhaustion, "dpg-a", "2m", []promTestSample{{"{}", 0}}},

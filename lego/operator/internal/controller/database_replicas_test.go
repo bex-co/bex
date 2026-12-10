@@ -96,6 +96,8 @@ func TestReadReplicaClusterSpec(t *testing.T) {
 		Spec: appv1alpha1.DatabaseSpec{Plan: "basic-1gb", Public: true, Pooler: true, HighAvailability: true,
 			ReadReplicas: []appv1alpha1.DatabaseReadReplica{{Name: "a"}}}}
 	primary, _, _ := unstructured.NestedMap(replicaPrimary(t, db, 2, 18).Object, "spec")
+	monitoring := map[string]any{"customQueriesConfigMap": []any{map[string]any{"name": db.Name + "-monitoring", cnpgSelectorKey: postgresMonitoringKey}}}
+	primary["monitoring"] = monitoring
 	public := readReplicaPublicNames(db, "db.example", "a")
 	if want := []string{replicaDB + "-ro-a.db.example", replicaDB + "-rp-a.db.example"}; !reflect.DeepEqual(public, want) {
 		t.Fatalf("replica public names = %v, want %v", public, want)
@@ -115,6 +117,7 @@ func TestReadReplicaClusterSpec(t *testing.T) {
 		{[]string{"imageName"}, primary["imageName"]},
 		{[]string{"storage"}, primary["storage"]},
 		{[]string{"resources"}, primary["resources"]},
+		{[]string{"monitoring"}, monitoring},
 		{[]string{"postgresql", "parameters", "max_connections"}, "100"},
 		{[]string{"certificates", "serverCASecret"}, replicaDB + "-ca"},
 		{[]string{"certificates", "serverAltDNSNames"}, stringsAsAny(public)},

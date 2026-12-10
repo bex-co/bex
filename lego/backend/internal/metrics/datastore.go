@@ -706,7 +706,7 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 		series, err = s.DBConnections(ctx, DBConnectionsRequest{
 			Namespace: namespace, Cluster: resource, Start: q.Start, End: q.End, Resolution: q.Resolution,
 		})
-	case MetricDatabaseSize, MetricDatabaseTransactionExhaustion, MetricDatabaseTransactionExhaustionLimit,
+	case MetricDatabaseSize, MetricDatabaseIndexesSize, MetricDatabaseTransactionExhaustion, MetricDatabaseTransactionExhaustionLimit,
 		MetricDatabaseReplicationSlotActive, MetricDatabaseReplicationSlotLag, MetricDatabaseReplicationSlotRetainedWAL, MetricDatabaseLoad:
 		if pg.replica != "" && isPostgresSlotMetric(q.Metric) {
 			return nil, nil

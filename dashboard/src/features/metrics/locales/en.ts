@@ -472,6 +472,65 @@ const enMetrics: Record<string, TranslationEntry> = {
       "Apply lag can indicate that queries on a replica are delaying replication.",
     description: "Replication Lag chart explanation",
   },
+  "metrics.replicationSlotLagTitle": {
+    message: "Replication Slot Lag",
+    description: "Title of the Postgres replication slot lag chart",
+  },
+  "metrics.replicationSlotLagDescription": {
+    message:
+      "WAL bytes that each logical replication client has yet to confirm. A steady increase can indicate a stalled or disconnected client.",
+    description: "Explains lag for logical replication slots",
+  },
+  "metrics.replicationSlotRetainedWalTitle": {
+    message: "Replication Slot Retained WAL",
+    description: "Title of the Postgres replication slot retained WAL chart",
+  },
+  "metrics.replicationSlotRetainedWalDescription": {
+    message:
+      "WAL bytes kept on disk for each logical replication slot. A slot can become invalid if it exceeds its WAL limit.",
+    description: "Explains retained WAL for logical replication slots",
+  },
+  "metrics.noLogicalReplicationSlots": {
+    message: "No logical replication slots.",
+    description: "Empty state on the logical replication slot charts",
+  },
+  "metrics.transactionExhaustionTitle": {
+    message: "Transaction Exhaustion",
+    description: "Title of the Postgres transaction exhaustion chart",
+  },
+  "metrics.transactionExhaustionDescription": {
+    message:
+      "How close Postgres is to transaction ID wraparound. Postgres freezes old rows to reclaim IDs. Forced vacuum starts at 10% by default, and writes stop at 100%.",
+    description: "Explains the exhaustion percentage and its effect on writes",
+  },
+  "metrics.forcedVacuum": {
+    message: "Forced vacuum",
+    description: "Name of the forced vacuum threshold series",
+  },
+  "metrics.forcedVacuumValue": {
+    message: "Forced vacuum {value}",
+    description: "Exhaustion chart subtitle, with a localized percentage",
+  },
+  "metrics.databaseSizeTitle": {
+    message: "Database Size",
+    description: "Title of the Postgres database size chart",
+  },
+  "metrics.databaseIndexesLine": {
+    message: "{database} indexes",
+    description: "Tooltip label for a database's index-size series",
+  },
+  "metrics.databaseChartPicker": {
+    message: "Charts",
+    description: "Button to pick the visible Postgres metrics charts",
+  },
+  "metrics.databaseChartSearch": {
+    message: "Search charts",
+    description: "Search field in the Postgres chart picker",
+  },
+  "metrics.databaseChartSearchEmpty": {
+    message: "No matching charts.",
+    description: "Shown when no chart matches the search",
+  },
   "metrics.replicationLagTitle": {
     message: "Replication Lag",
     description:

@@ -450,6 +450,65 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "应用延迟可能表示副本上的查询正在阻碍复制。",
     description: "Replication Lag chart explanation",
   },
+  "metrics.replicationSlotLagTitle": {
+    message: "复制槽延迟",
+    description: "Title of the Postgres replication slot lag chart",
+  },
+  "metrics.replicationSlotLagDescription": {
+    message:
+      "各逻辑复制客户端尚未确认的 WAL 字节数。持续增长可能意味着客户端停滞或已断开连接。",
+    description: "Explains lag for logical replication slots",
+  },
+  "metrics.replicationSlotRetainedWalTitle": {
+    message: "复制槽保留的 WAL",
+    description: "Title of the Postgres replication slot retained WAL chart",
+  },
+  "metrics.replicationSlotRetainedWalDescription": {
+    message:
+      "磁盘为每个逻辑复制槽保留的 WAL 字节数。超过 WAL 上限可能导致复制槽失效。",
+    description: "Explains retained WAL for logical replication slots",
+  },
+  "metrics.noLogicalReplicationSlots": {
+    message: "没有逻辑复制槽。",
+    description: "Empty state on the logical replication slot charts",
+  },
+  "metrics.transactionExhaustionTitle": {
+    message: "事务 ID 耗尽",
+    description: "Title of the Postgres transaction exhaustion chart",
+  },
+  "metrics.transactionExhaustionDescription": {
+    message:
+      "距离事务 ID 回卷的进度。Postgres 冻结旧行以回收 ID。默认在 10% 时启动强制清理，在 100% 时停止接受写入。",
+    description: "Explains the exhaustion percentage and its effect on writes",
+  },
+  "metrics.forcedVacuum": {
+    message: "强制清理",
+    description: "Name of the forced vacuum threshold series",
+  },
+  "metrics.forcedVacuumValue": {
+    message: "强制清理 {value}",
+    description: "Exhaustion chart subtitle, with a localized percentage",
+  },
+  "metrics.databaseSizeTitle": {
+    message: "数据库大小",
+    description: "Title of the Postgres database size chart",
+  },
+  "metrics.databaseIndexesLine": {
+    message: "{database} 的索引",
+    description: "Tooltip label for a database's index-size series",
+  },
+  "metrics.databaseChartPicker": {
+    message: "图表",
+    description: "Button to pick the visible Postgres metrics charts",
+  },
+  "metrics.databaseChartSearch": {
+    message: "搜索图表",
+    description: "Search field in the Postgres chart picker",
+  },
+  "metrics.databaseChartSearchEmpty": {
+    message: "没有匹配的图表。",
+    description: "Shown when no chart matches the search",
+  },
   "metrics.replicationLagTitle": {
     message: "复制延迟",
     description:

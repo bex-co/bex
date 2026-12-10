@@ -87,7 +87,7 @@ describe("Key Value metrics preview", () => {
 });
 
 describe("Postgres metrics preview", () => {
-  it("previews the real panel's nine sections in order, without a read replica's Replication Lag, then Network Metrics' Outbound Bandwidth", () => {
+  it("reserves the Postgres chart order and responsive plot frames", () => {
     const { container } = render(<DatastoreMetricsSkeleton kind="database" />);
     const headings = Array.from(
       container.querySelectorAll("div.text-sm.font-medium"),
@@ -98,12 +98,23 @@ describe("Postgres metrics preview", () => {
       "Disk Operations",
       "CPU",
       "Memory",
-      "Active Connections",
       "Network Activity",
+      "Active Connections",
+      "Replication Slot Lag",
+      "Replication Slot Retained WAL",
+      "Transaction Exhaustion",
       "Transaction Volume",
       "Lock-Delayed Queries",
+      "Database Size",
       "Outbound Bandwidth",
     ]);
+    const plots = Array.from(
+      container.querySelectorAll<HTMLElement>("[data-slot=skeleton]"),
+    ).filter((el) => el.style.aspectRatio === RATIO);
+    expect(plots).toHaveLength(14);
+    expect(
+      container.querySelectorAll("[data-skeleton-region=metrics-range] > *"),
+    ).toHaveLength(3);
   });
 });
 

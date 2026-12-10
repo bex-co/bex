@@ -92,6 +92,7 @@ var datastoreMetricNames = map[string]string{
 	"DISK_ACTIVITY":                          MetricDiskActivity,
 	"DISK_OPERATIONS":                        MetricDiskOperations,
 	"DATABASE_SIZE":                          MetricDatabaseSize,
+	"DATABASE_INDEXES_SIZE":                  MetricDatabaseIndexesSize,
 	"DATABASE_TRANSACTION_EXHAUSTION":        MetricDatabaseTransactionExhaustion,
 	"DATABASE_TRANSACTION_EXHAUSTION_LIMIT":  MetricDatabaseTransactionExhaustionLimit,
 	"DATABASE_REPLICATION_SLOT_LAG":          MetricDatabaseReplicationSlotLag,

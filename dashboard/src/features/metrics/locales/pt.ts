@@ -495,6 +495,65 @@ const ptMetrics: Record<string, TranslationEntry> = {
       "O atraso de aplicação pode indicar que consultas na réplica estão atrasando a replicação.",
     description: "Replication Lag chart explanation",
   },
+  "metrics.replicationSlotLagTitle": {
+    message: "Atraso dos slots de replicação",
+    description: "Title of the Postgres replication slot lag chart",
+  },
+  "metrics.replicationSlotLagDescription": {
+    message:
+      "Bytes de WAL que cada cliente de replicação lógica ainda não confirmou. Um aumento contínuo pode indicar que um cliente está travado ou desconectado.",
+    description: "Explains lag for logical replication slots",
+  },
+  "metrics.replicationSlotRetainedWalTitle": {
+    message: "WAL retido pelos slots de replicação",
+    description: "Title of the Postgres replication slot retained WAL chart",
+  },
+  "metrics.replicationSlotRetainedWalDescription": {
+    message:
+      "Bytes de WAL mantidos em disco para cada slot de replicação lógica. Um slot pode ser invalidado se exceder seu limite de WAL.",
+    description: "Explains retained WAL for logical replication slots",
+  },
+  "metrics.noLogicalReplicationSlots": {
+    message: "Nenhum slot de replicação lógica.",
+    description: "Empty state on the logical replication slot charts",
+  },
+  "metrics.transactionExhaustionTitle": {
+    message: "Esgotamento de IDs de transação",
+    description: "Title of the Postgres transaction exhaustion chart",
+  },
+  "metrics.transactionExhaustionDescription": {
+    message:
+      "Proximidade da volta dos IDs de transação. O Postgres congela linhas antigas para recuperar IDs. Por padrão, o vacuum forçado começa aos 10% e as gravações param aos 100%.",
+    description: "Explains the exhaustion percentage and its effect on writes",
+  },
+  "metrics.forcedVacuum": {
+    message: "Vacuum forçado",
+    description: "Name of the forced vacuum threshold series",
+  },
+  "metrics.forcedVacuumValue": {
+    message: "Vacuum forçado {value}",
+    description: "Exhaustion chart subtitle, with a localized percentage",
+  },
+  "metrics.databaseSizeTitle": {
+    message: "Tamanho do banco de dados",
+    description: "Title of the Postgres database size chart",
+  },
+  "metrics.databaseIndexesLine": {
+    message: "Índices de {database}",
+    description: "Tooltip label for a database's index-size series",
+  },
+  "metrics.databaseChartPicker": {
+    message: "Gráficos",
+    description: "Button to pick the visible Postgres metrics charts",
+  },
+  "metrics.databaseChartSearch": {
+    message: "Pesquisar gráficos",
+    description: "Search field in the Postgres chart picker",
+  },
+  "metrics.databaseChartSearchEmpty": {
+    message: "Nenhum gráfico correspondente.",
+    description: "Shown when no chart matches the search",
+  },
   "metrics.replicationLagTitle": {
     message: "Atraso de replicação",
     description:

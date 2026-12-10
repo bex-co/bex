@@ -26,6 +26,7 @@ import {
 } from "@/features/metrics/components/svg-line-chart";
 import { SvgBarChart } from "@/features/metrics/components/svg-bar-chart";
 import { MetricSection } from "@/features/metrics/components/metric-section";
+import { DatabaseChartPicker } from "@/features/metrics/components/database-chart-picker";
 import { DatastoreNetworkMetricsCard } from "@/features/metrics/components/outbound-bandwidth";
 import { RangeSelect } from "@/features/metrics/components/range-select";
 import {
@@ -55,6 +56,10 @@ import {
 } from "@/features/metrics/lib/range";
 import { latestValue } from "@/features/metrics/lib/series";
 import type { ChartSeries, DatastoreKind } from "@/features/metrics/types";
+import {
+  DATABASE_CHARTS,
+  type DatabaseChartId,
+} from "@/features/metrics/lib/database-charts";
 
 /** A chart's hue for its i-th series. */
 type SeriesHue = (s: ChartSeries, i: number) => string;
@@ -76,6 +81,9 @@ const instanceHue: SeriesHue = (s, i) =>
 const REPLICA_LABEL = "replica";
 const replicaHue: SeriesHue = (s, i) =>
   seriesHue(s.labels[REPLICA_LABEL] ?? `series-${i}`);
+const slotName = (series: ChartSeries) => series.labels["SLOT_NAME"];
+const slotHue: SeriesHue = (series, index) =>
+  seriesHue(slotName(series) ?? `series-${index}`);
 
 /** A series Render's page names: its name's translation key and hue. */
 interface NamedLine {
@@ -405,6 +413,11 @@ function DatastoreMetrics({
   const percentage = isDatastore && (percentageProp ?? localPercentage);
   const setPercentage = onPercentageChange ?? setLocalPercentage;
   const [localReplica, setLocalReplica] = useState<string>();
+  const [hiddenCharts, setHiddenCharts] = useState<DatabaseChartId[]>([]);
+  const chartVisible = (id: DatabaseChartId) => !hiddenCharts.includes(id);
+  const chartOptions = DATABASE_CHARTS.filter(
+    (chart) => chart.id !== "replication-lag" || replicas.length > 0,
+  );
   const replicaName = onReplicaChange ? replicaProp : localReplica;
   const setReplica = onReplicaChange ?? setLocalReplica;
   // A name the Postgres no longer has reads the Postgres itself.
@@ -422,6 +435,21 @@ function DatastoreMetrics({
   // limit and capacity reads take it too, so a past custom range labels the
   // limit that applied then.
   const live = { ...useLiveRange(range), pollIntervalMs: 0 };
+  const databaseChartReadOptions = (
+    id: DatabaseChartId,
+    inapplicable = false,
+  ) => ({
+    ...live,
+    skip: !isDatabase || inapplicable || !chartVisible(id),
+  });
+  const databaseGaugeReadOptions = (
+    id: DatabaseChartId,
+    inapplicable = false,
+  ) => ({
+    ...databaseChartReadOptions(id, inapplicable),
+    // Postgres gauges share the API's 30-second minimum, including the 30m chart window.
+    resolutionSeconds: Math.max(live.resolutionSeconds, 30),
+  });
 
   const disk = useDatastoreMetrics(kind, target, "disk", {
     ...live,
@@ -431,19 +459,29 @@ function DatastoreMetrics({
     ...live,
     skip: isInMemoryKeyValue,
   });
-  const connections = useDatastoreMetrics(kind, target, "db_connections", {
-    ...live,
-    skip: !isDatabase,
-  });
+  const connections = useDatastoreMetrics(
+    kind,
+    target,
+    "db_connections",
+    databaseChartReadOptions("active-connections"),
+  );
   // Each read replica's lag, or the selected replica's (w6/m871).
-  const replicationLag = useDatastoreMetrics(kind, target, "replication_lag", {
-    ...live,
-    skip: replicas.length === 0,
-  });
-  const applyLag = useDatastoreMetrics(kind, target, "replication_apply_lag", {
-    ...live,
-    skip: replicas.length === 0,
-  });
+  const lagOptions = databaseChartReadOptions(
+    "replication-lag",
+    replicas.length === 0,
+  );
+  const replicationLag = useDatastoreMetrics(
+    kind,
+    target,
+    "replication_lag",
+    lagOptions,
+  );
+  const applyLag = useDatastoreMetrics(
+    kind,
+    target,
+    "replication_apply_lag",
+    lagOptions,
+  );
   // Key Value only: connected-clients count (w5/011).
   const kvConnections = useDatastoreMetrics(kind, target, "kv_connections", {
     ...live,
@@ -488,7 +526,7 @@ function DatastoreMetrics({
     kind,
     target,
     "transaction_volume",
-    { ...live, skip: !isDatabase },
+    databaseChartReadOptions("transaction-volume"),
   );
   // Render's Lock-Delayed Queries reads the count and the seconds waited
   // together (w2/104).
@@ -496,13 +534,51 @@ function DatastoreMetrics({
     kind,
     target,
     "lock_delayed_queries",
-    { ...live, skip: !isDatabase },
+    databaseChartReadOptions("lock-delayed-queries"),
   );
   const lockDelayedSeconds = useDatastoreMetrics(
     kind,
     target,
     "lock_delayed_seconds",
-    { ...live, skip: !isDatabase },
+    databaseChartReadOptions("lock-delayed-queries"),
+  );
+  const slotLag = useDatastoreMetrics(
+    kind,
+    target,
+    "database_replication_slot_lag",
+    databaseGaugeReadOptions("replication-slot-lag", !!replica),
+  );
+  const slotWal = useDatastoreMetrics(
+    kind,
+    target,
+    "database_replication_slot_retained_wal",
+    databaseGaugeReadOptions("replication-slot-retained-wal", !!replica),
+  );
+  const exhaustionOptions = databaseGaugeReadOptions("transaction-exhaustion");
+  const exhaustion = useDatastoreMetrics(
+    kind,
+    target,
+    "database_transaction_exhaustion",
+    exhaustionOptions,
+  );
+  const vacuumLimit = useDatastoreMetrics(
+    kind,
+    target,
+    "database_transaction_exhaustion_limit",
+    exhaustionOptions,
+  );
+  const sizeOptions = databaseGaugeReadOptions("database-size");
+  const databaseSize = useDatastoreMetrics(
+    kind,
+    target,
+    "database_size",
+    sizeOptions,
+  );
+  const indexesSize = useDatastoreMetrics(
+    kind,
+    target,
+    "database_indexes_size",
+    sizeOptions,
   );
 
   const diskCapacityValue = latestValue(diskCapacity.series);
@@ -636,6 +712,158 @@ function DatastoreMetrics({
     ],
     [replicationLag.series, applyLag.series, t],
   );
+  const slotLagSeries = useMemo(
+    () => toLineSeries(slotLag.series, slotHue, slotName),
+    [slotLag.series],
+  );
+  const slotWalSeries = useMemo(
+    () => toLineSeries(slotWal.series, slotHue, slotName),
+    [slotWal.series],
+  );
+  const databaseSizeSeries = useMemo(() => {
+    const sizeName = (series: ChartSeries) => series.labels["DATABASE_NAME"];
+    const indexesName = (series: ChartSeries) =>
+      t("metrics.databaseIndexesLine", { database: sizeName(series) });
+    return [
+      ...toLineSeries(
+        databaseSize.series,
+        (series, index) => seriesHue(sizeName(series) ?? `series-${index}`),
+        sizeName,
+      ),
+      ...toLineSeries(
+        indexesSize.series,
+        (series) => seriesHue(`${sizeName(series)}:indexes`),
+        indexesName,
+      ),
+    ];
+  }, [databaseSize.series, indexesSize.series, t]);
+  const { lines: exhaustionSeries, limit: vacuumLimitValue } = useMemo(() => {
+    const limit = vacuumLimit.series[0]?.points;
+    const fallback =
+      !vacuumLimit.loading &&
+      !vacuumLimit.error &&
+      !vacuumLimit.unavailable &&
+      !vacuumLimit.throttled;
+    const limitPoints = limit?.length
+      ? limit
+      : fallback
+        ? exhaustion.series[0]?.points.map((point) => ({ ...point, value: 10 }))
+        : undefined;
+    const lines = toLineSeries(exhaustion.series, leadHue, () =>
+      t("metrics.transactionExhaustionTitle"),
+    );
+    if (limitPoints?.length) {
+      lines.push({
+        points: limitPoints,
+        color: "var(--muted-foreground)",
+        label: t("metrics.forcedVacuum"),
+        dashed: true,
+      });
+    }
+    return { lines, limit: limitPoints?.at(-1)?.value };
+  }, [
+    exhaustion.series,
+    vacuumLimit.series,
+    vacuumLimit.loading,
+    vacuumLimit.error,
+    vacuumLimit.unavailable,
+    vacuumLimit.throttled,
+    t,
+  ]);
+  const emptySlotMessage = t("metrics.noLogicalReplicationSlots");
+
+  const databaseCharts: Record<
+    DatabaseChartId,
+    {
+      result: UseMetricsResult;
+      headerExtra?: ReactNode;
+      storeUnavailableMessage?: string;
+      children: ReactNode;
+    }
+  > = {
+    "active-connections": {
+      result: connections,
+      headerExtra: connectionLimitLabel,
+      children: (
+        <SvgLineChart
+          unit={connections.series[0]?.unit ?? "count"}
+          series={connectionSeries}
+        />
+      ),
+    },
+    "replication-lag": {
+      result: lag,
+      children: (
+        <>
+          <SvgLineChart unit="seconds" series={replicationLagSeries} />
+          <p className="text-muted-foreground mt-2 text-xs">
+            {t("metrics.replicationLagApplyHint")}
+          </p>
+        </>
+      ),
+    },
+    "replication-slot-lag": {
+      result: slotLag,
+      children: (
+        <SvgLineChart
+          unit="bytes"
+          series={slotLagSeries}
+          emptyMessage={emptySlotMessage}
+        />
+      ),
+    },
+    "replication-slot-retained-wal": {
+      result: slotWal,
+      children: (
+        <SvgLineChart
+          unit="bytes"
+          series={slotWalSeries}
+          emptyMessage={emptySlotMessage}
+        />
+      ),
+    },
+    "transaction-exhaustion": {
+      result: mergeReads(exhaustion, vacuumLimit),
+      headerExtra: (
+        <span className="min-h-4 text-xs text-muted-foreground">
+          {vacuumLimitValue != null &&
+            t("metrics.forcedVacuumValue", {
+              value: new Intl.NumberFormat(i18n.language, {
+                style: "percent",
+                maximumFractionDigits: 2,
+              }).format(vacuumLimitValue / 100),
+            })}
+        </span>
+      ),
+      children: <SvgLineChart unit="percentage" series={exhaustionSeries} />,
+    },
+    "transaction-volume": {
+      result: transactionVolume,
+      children: (
+        <>
+          <SvgBarChart
+            unit={transactionVolume.series[0]?.unit ?? "count"}
+            series={transactionSeries}
+          />
+          <ChartLegend entries={transactionSeries} />
+        </>
+      ),
+    },
+    "lock-delayed-queries": {
+      result: mergeReads(lockDelayedQueries, lockDelayedSeconds),
+      storeUnavailableMessage: t("metrics.lockDelayedStoreUnavailable"),
+      children: (
+        <>
+          <SvgBarChart unit="count" series={lockDelayedSeries} />
+          <ChartLegend entries={lockDelayedSeries} />
+        </>
+      ),
+    },
+    "database-size": {
+      result: mergeReads(databaseSize, indexesSize),
+      children: <SvgLineChart unit="bytes" series={databaseSizeSeries} />,
+    },
+  };
 
   const panel = (
     <Card>
@@ -701,6 +929,19 @@ function DatastoreMetrics({
               </TabsList>
             </Tabs>
           ) : null}
+          {isDatabase && (
+            <DatabaseChartPicker
+              charts={chartOptions}
+              visible={chartVisible}
+              onToggle={(id) =>
+                setHiddenCharts((hidden) =>
+                  hidden.includes(id)
+                    ? hidden.filter((chart) => chart !== id)
+                    : [...hidden, id],
+                )
+              }
+            />
+          )}
         </div>
 
         {isInMemoryKeyValue ? (
@@ -804,17 +1045,6 @@ function DatastoreMetrics({
         {isDatabase && (
           <>
             <MetricSection
-              title={t("metrics.connectionsTitle")}
-              result={connections}
-              headerExtra={connectionLimitLabel}
-            >
-              <SvgLineChart
-                unit={connections.series[0]?.unit ?? "count"}
-                series={connectionSeries}
-              />
-            </MetricSection>
-
-            <MetricSection
               title={t("metrics.networkActivityTitle")}
               result={networkActivity}
             >
@@ -823,42 +1053,18 @@ function DatastoreMetrics({
                 series={networkSeries}
               />
             </MetricSection>
-
-            <MetricSection
-              title={t("metrics.transactionVolumeTitle")}
-              result={transactionVolume}
-            >
-              <SvgBarChart
-                unit={transactionVolume.series[0]?.unit ?? "count"}
-                series={transactionSeries}
-              />
-              <ChartLegend entries={transactionSeries} />
-            </MetricSection>
-
-            {/* Replication Lag appears only when the database has a read replica. */}
-            {replicas.length > 0 ? (
-              <MetricSection
-                title={t("metrics.replicationLagTitle")}
-                result={lag}
-              >
-                <SvgLineChart unit="seconds" series={replicationLagSeries} />
-                <p className="text-muted-foreground mt-2 text-xs">
-                  {t("metrics.replicationLagApplyHint")}
-                </p>
-              </MetricSection>
-            ) : null}
-
-            {/* Counted when a wait ends, so its bars are events, not a level.
-                Render stacks the count and the seconds waited and prints
-                both as plain numbers, the name saying "(s)". */}
-            <MetricSection
-              title={t("metrics.lockDelayedQueriesTitle")}
-              result={mergeReads(lockDelayedQueries, lockDelayedSeconds)}
-              storeUnavailableMessage={t("metrics.lockDelayedStoreUnavailable")}
-            >
-              <SvgBarChart unit="count" series={lockDelayedSeries} />
-              <ChartLegend entries={lockDelayedSeries} />
-            </MetricSection>
+            {chartOptions
+              .filter((chart) => chartVisible(chart.id))
+              .map((chart) => (
+                <MetricSection
+                  key={chart.id}
+                  title={t(chart.title)}
+                  description={
+                    "description" in chart ? t(chart.description) : undefined
+                  }
+                  {...databaseCharts[chart.id]}
+                />
+              ))}
           </>
         )}
 

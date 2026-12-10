@@ -69,3 +69,25 @@ bex_postgres_load:
     - in_recovery:
         usage: LABEL
         description: Whether the instance was in recovery at the time of the observation
+
+# Index sizes are local to a database. Catalog-only reads give empty tenant
+# databases a zero and leave maintenance databases and system indexes out.
+bex_database_indexes_size:
+  target_databases: ["*"]
+  query: |
+    SELECT pg_catalog.current_database() AS datname,
+           (SELECT COALESCE(pg_catalog.sum(pg_catalog.pg_indexes_size(rel.oid)), 0)::bigint
+            FROM pg_catalog.pg_class AS rel
+            JOIN pg_catalog.pg_namespace AS ns ON ns.oid = rel.relnamespace
+            WHERE rel.relkind IN ('r', 'm')
+              AND rel.relhasindex
+              AND ns.nspname !~ '^pg_'
+              AND ns.nspname <> 'information_schema') AS bytes
+    WHERE pg_catalog.current_database() NOT IN ('postgres', 'template0', 'template1');
+  metrics:
+    - datname:
+        usage: LABEL
+        description: Name of the database
+    - bytes:
+        usage: GAUGE
+        description: Total bytes used by indexes on user tables and materialized views

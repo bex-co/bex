@@ -62,6 +62,12 @@ export const DATASTORE_METRIC_IDS = [
   "transaction_volume",
   "lock_delayed_queries",
   "lock_delayed_seconds",
+  "database_size",
+  "database_indexes_size",
+  "database_transaction_exhaustion",
+  "database_transaction_exhaustion_limit",
+  "database_replication_slot_lag",
+  "database_replication_slot_retained_wal",
   "disk_activity",
   "disk_operations",
 ] as const;
@@ -93,6 +99,14 @@ export const RENDER_DATASTORE_METRIC_NAMES: Record<DatastoreMetricId, string> =
     transaction_volume: "TRANSACTION_VOLUME",
     lock_delayed_queries: "LOCK_DELAYED_QUERIES",
     lock_delayed_seconds: "LOCK_DELAYED_SECONDS",
+    database_size: "DATABASE_SIZE",
+    database_indexes_size: "DATABASE_INDEXES_SIZE",
+    database_transaction_exhaustion: "DATABASE_TRANSACTION_EXHAUSTION",
+    database_transaction_exhaustion_limit:
+      "DATABASE_TRANSACTION_EXHAUSTION_LIMIT",
+    database_replication_slot_lag: "DATABASE_REPLICATION_SLOT_LAG",
+    database_replication_slot_retained_wal:
+      "DATABASE_REPLICATION_SLOT_RETAINED_WAL",
     disk_activity: "DISK_ACTIVITY",
     disk_operations: "DISK_OPERATIONS",
   };

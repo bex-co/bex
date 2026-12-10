@@ -454,6 +454,65 @@ const koMetrics: Record<string, TranslationEntry> = {
       "적용 지연은 복제본의 쿼리가 복제를 지연하고 있음을 나타낼 수 있습니다.",
     description: "Replication Lag chart explanation",
   },
+  "metrics.replicationSlotLagTitle": {
+    message: "복제 슬롯 지연",
+    description: "Title of the Postgres replication slot lag chart",
+  },
+  "metrics.replicationSlotLagDescription": {
+    message:
+      "각 논리 복제 클라이언트가 아직 확인하지 않은 WAL 바이트입니다. 계속 증가하면 클라이언트가 멈췄거나 연결이 끊겼을 수 있습니다.",
+    description: "Explains lag for logical replication slots",
+  },
+  "metrics.replicationSlotRetainedWalTitle": {
+    message: "복제 슬롯에 보관된 WAL",
+    description: "Title of the Postgres replication slot retained WAL chart",
+  },
+  "metrics.replicationSlotRetainedWalDescription": {
+    message:
+      "각 논리 복제 슬롯을 위해 디스크에 보관된 WAL 바이트입니다. WAL 한도를 초과하면 슬롯이 무효화될 수 있습니다.",
+    description: "Explains retained WAL for logical replication slots",
+  },
+  "metrics.noLogicalReplicationSlots": {
+    message: "논리 복제 슬롯이 없습니다.",
+    description: "Empty state on the logical replication slot charts",
+  },
+  "metrics.transactionExhaustionTitle": {
+    message: "트랜잭션 ID 고갈",
+    description: "Title of the Postgres transaction exhaustion chart",
+  },
+  "metrics.transactionExhaustionDescription": {
+    message:
+      "트랜잭션 ID 순환 한계에 얼마나 가까운지 나타냅니다. Postgres는 오래된 행을 동결해 ID를 회수합니다. 기본적으로 10%에서 강제 VACUUM이 시작되고 100%에서 쓰기가 중단됩니다.",
+    description: "Explains the exhaustion percentage and its effect on writes",
+  },
+  "metrics.forcedVacuum": {
+    message: "강제 VACUUM",
+    description: "Name of the forced vacuum threshold series",
+  },
+  "metrics.forcedVacuumValue": {
+    message: "강제 VACUUM {value}",
+    description: "Exhaustion chart subtitle, with a localized percentage",
+  },
+  "metrics.databaseSizeTitle": {
+    message: "데이터베이스 크기",
+    description: "Title of the Postgres database size chart",
+  },
+  "metrics.databaseIndexesLine": {
+    message: "{database} 인덱스",
+    description: "Tooltip label for a database's index-size series",
+  },
+  "metrics.databaseChartPicker": {
+    message: "차트",
+    description: "Button to pick the visible Postgres metrics charts",
+  },
+  "metrics.databaseChartSearch": {
+    message: "차트 검색",
+    description: "Search field in the Postgres chart picker",
+  },
+  "metrics.databaseChartSearchEmpty": {
+    message: "일치하는 차트가 없습니다.",
+    description: "Shown when no chart matches the search",
+  },
   "metrics.replicationLagTitle": {
     message: "복제 지연",
     description:

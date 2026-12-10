@@ -497,6 +497,65 @@ const esMetrics: Record<string, TranslationEntry> = {
       "El retraso de aplicación puede indicar que las consultas en una réplica demoran la replicación.",
     description: "Replication Lag chart explanation",
   },
+  "metrics.replicationSlotLagTitle": {
+    message: "Retraso de las ranuras de replicación",
+    description: "Title of the Postgres replication slot lag chart",
+  },
+  "metrics.replicationSlotLagDescription": {
+    message:
+      "Bytes de WAL que cada cliente de replicación lógica aún no ha confirmado. Un aumento sostenido puede indicar un cliente bloqueado o desconectado.",
+    description: "Explains lag for logical replication slots",
+  },
+  "metrics.replicationSlotRetainedWalTitle": {
+    message: "WAL retenido por las ranuras de replicación",
+    description: "Title of the Postgres replication slot retained WAL chart",
+  },
+  "metrics.replicationSlotRetainedWalDescription": {
+    message:
+      "Bytes de WAL que se conservan en disco para cada ranura de replicación lógica. Una ranura puede quedar invalidada si supera su límite de WAL.",
+    description: "Explains retained WAL for logical replication slots",
+  },
+  "metrics.noLogicalReplicationSlots": {
+    message: "No hay ranuras de replicación lógica.",
+    description: "Empty state on the logical replication slot charts",
+  },
+  "metrics.transactionExhaustionTitle": {
+    message: "Agotamiento de ID de transacción",
+    description: "Title of the Postgres transaction exhaustion chart",
+  },
+  "metrics.transactionExhaustionDescription": {
+    message:
+      "Proximidad al desbordamiento de los ID de transacción. Postgres congela filas antiguas para recuperar ID. El vacuum forzado empieza al 10% de forma predeterminada y las escrituras se detienen al 100%.",
+    description: "Explains the exhaustion percentage and its effect on writes",
+  },
+  "metrics.forcedVacuum": {
+    message: "Vacuum forzado",
+    description: "Name of the forced vacuum threshold series",
+  },
+  "metrics.forcedVacuumValue": {
+    message: "Vacuum forzado {value}",
+    description: "Exhaustion chart subtitle, with a localized percentage",
+  },
+  "metrics.databaseSizeTitle": {
+    message: "Tamaño de la base de datos",
+    description: "Title of the Postgres database size chart",
+  },
+  "metrics.databaseIndexesLine": {
+    message: "Índices de {database}",
+    description: "Tooltip label for a database's index-size series",
+  },
+  "metrics.databaseChartPicker": {
+    message: "Gráficos",
+    description: "Button to pick the visible Postgres metrics charts",
+  },
+  "metrics.databaseChartSearch": {
+    message: "Buscar gráficos",
+    description: "Search field in the Postgres chart picker",
+  },
+  "metrics.databaseChartSearchEmpty": {
+    message: "No hay gráficos que coincidan.",
+    description: "Shown when no chart matches the search",
+  },
   "metrics.replicationLagTitle": {
     message: "Retraso de replicación",
     description:

@@ -543,6 +543,9 @@ func RegisterDatastoreMetricsMCP(s *Service, srv *mcp.Server) {
 		}
 		var all []MetricSeries
 		for _, metric := range in.MetricTypes {
+			if metric == MetricDatabaseIndexesSize {
+				return nil, datastoreMetricsResult{}, fmt.Errorf("%w: unknown datastore metric %q", core.ErrBadRequest, metric)
+			}
 			q.Metric = metric
 			series, err := s.DatastoreMetrics(ctx, q)
 			if err != nil {

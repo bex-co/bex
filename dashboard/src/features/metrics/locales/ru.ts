@@ -515,6 +515,65 @@ const ruMetrics: Record<string, TranslationEntry> = {
       "Задержка применения может указывать на то, что запросы на реплике замедляют репликацию.",
     description: "Replication Lag chart explanation",
   },
+  "metrics.replicationSlotLagTitle": {
+    message: "Отставание слотов репликации",
+    description: "Title of the Postgres replication slot lag chart",
+  },
+  "metrics.replicationSlotLagDescription": {
+    message:
+      "Байты WAL, которые клиенты логической репликации ещё не подтвердили. Постоянный рост может означать остановку или отключение клиента.",
+    description: "Explains lag for logical replication slots",
+  },
+  "metrics.replicationSlotRetainedWalTitle": {
+    message: "WAL, удерживаемый слотами репликации",
+    description: "Title of the Postgres replication slot retained WAL chart",
+  },
+  "metrics.replicationSlotRetainedWalDescription": {
+    message:
+      "Байты WAL, которые хранятся на диске для каждого слота логической репликации. При превышении лимита WAL слот может стать недействительным.",
+    description: "Explains retained WAL for logical replication slots",
+  },
+  "metrics.noLogicalReplicationSlots": {
+    message: "Нет слотов логической репликации.",
+    description: "Empty state on the logical replication slot charts",
+  },
+  "metrics.transactionExhaustionTitle": {
+    message: "Исчерпание идентификаторов транзакций",
+    description: "Title of the Postgres transaction exhaustion chart",
+  },
+  "metrics.transactionExhaustionDescription": {
+    message:
+      "Приближение к переполнению идентификаторов транзакций. Postgres замораживает старые строки для повторного использования ID. По умолчанию принудительный VACUUM запускается при 10%, а запись прекращается при 100%.",
+    description: "Explains the exhaustion percentage and its effect on writes",
+  },
+  "metrics.forcedVacuum": {
+    message: "Принудительный VACUUM",
+    description: "Name of the forced vacuum threshold series",
+  },
+  "metrics.forcedVacuumValue": {
+    message: "Принудительный VACUUM {value}",
+    description: "Exhaustion chart subtitle, with a localized percentage",
+  },
+  "metrics.databaseSizeTitle": {
+    message: "Размер базы данных",
+    description: "Title of the Postgres database size chart",
+  },
+  "metrics.databaseIndexesLine": {
+    message: "Индексы {database}",
+    description: "Tooltip label for a database's index-size series",
+  },
+  "metrics.databaseChartPicker": {
+    message: "Графики",
+    description: "Button to pick the visible Postgres metrics charts",
+  },
+  "metrics.databaseChartSearch": {
+    message: "Поиск графиков",
+    description: "Search field in the Postgres chart picker",
+  },
+  "metrics.databaseChartSearchEmpty": {
+    message: "Подходящих графиков нет.",
+    description: "Shown when no chart matches the search",
+  },
   "metrics.replicationLagTitle": {
     message: "Задержка репликации",
     description:

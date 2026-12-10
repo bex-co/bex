@@ -237,13 +237,16 @@ def verify_datastore_activity_scrapes(prometheus):
     replica = dict(identity, cnpg_io_cluster=identity["cnpg_io_cluster"] + "-r-0123456789")
     replica["pod"] = replica["cnpg_io_cluster"] + "-1"
     for instance in (identity, replica):
-        for name in ("cnpg_pg_database_size_bytes", "cnpg_pg_database_xid_age"):
+        for name in ("cnpg_pg_database_size_bytes", "cnpg_pg_database_xid_age", "cnpg_bex_database_indexes_size_bytes"):
             row = dict(instance, __name__=name, datname="app")
             assert relabel(cnpg, row) == row, f"{name} must reach both Postgres clusters"
             assert relabel(cnpg, dict(row, namespace="auth")) is None
             assert relabel(cnpg, dict(row, pod="kratos-db-1")) is None
-        for database in ("postgres", "template0", "template1"):
-            assert relabel(cnpg, dict(instance, __name__="cnpg_pg_database_size_bytes", datname=database)) is None
+        for database in ("postgres", "template0", "template1", ""):
+            for name in ("cnpg_pg_database_size_bytes", "cnpg_bex_database_indexes_size_bytes"):
+                assert relabel(cnpg, dict(instance, __name__=name, datname=database)) is None
+            if not database:
+                continue
             system_age = dict(instance, __name__="cnpg_pg_database_xid_age", datname=database)
             assert relabel(cnpg, system_age) == system_age
         freeze = dict(instance, __name__="cnpg_pg_settings_setting", name="autovacuum_freeze_max_age")
