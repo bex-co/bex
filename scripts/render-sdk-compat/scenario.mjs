@@ -8,11 +8,15 @@
 // Reads RENDER_API_KEY,
 // RENDER_WORKSPACE_ID, BEX_API_URL (bare origin) and, optionally,
 // SDK_COMPAT_IMAGE (a public linux/amd64 Alpine image to import, whose
-// WORKDIR is SDK_COMPAT_IMAGE_WORKDIR).
+// WORKDIR is SDK_COMPAT_IMAGE_WORKDIR) and SDK_COMPAT_PORTS_DIAL (host:port to
+// dial a public sandbox URL at, for a dev stack whose sandbox hosts do not
+// resolve; its certificate is then not checked).
 import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { connect } from "node:tls";
 import {
   ClientError,
   Render,
@@ -23,6 +27,8 @@ import {
   SandboxImageNotFoundError,
   SandboxImageNotReadyError,
   SandboxNotFoundError,
+  SandboxPortLimitExceededError,
+  SandboxPortNotExposedError,
   SandboxSnapshotNotFoundError,
   SandboxSnapshotNotReadyError,
 } from "@renderinc/sdk";
@@ -100,6 +106,76 @@ const text = (download) => new TextDecoder().decode(download.data);
 const assert = (ok, detail) => {
   if (!ok) throw new Error(JSON.stringify(detail));
 };
+
+// A sandbox's public ports (w22/m939). The server answers HTTP with the run's
+// token on both ports and, after an upgrade, echoes what it reads. The edge
+// copies an upgraded connection's bytes both ways, so a bare echo shows the
+// WebSocket path.
+const portsServer = `const http = require("http");
+for (const port of [8080, 6080]) {
+  const srv = http.createServer((req, res) => res.end("sdk-compat ${run}\\n"));
+  srv.on("upgrade", (req, sock) => {
+    sock.write("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\n\\r\\n");
+    sock.on("data", (d) => sock.write(d));
+    sock.on("error", () => {});
+  });
+  srv.listen(port, "0.0.0.0");
+}
+`;
+
+// Sends request to a public sandbox URL over TLS. Resolves with everything
+// read once the server closes, or, with `echo`, sends it after the upgrade
+// and resolves with the answer's head and the bytes echoed back.
+function publicExchange(url, request, echo) {
+  const host = new URL(url).hostname;
+  const dial = process.env.SDK_COMPAT_PORTS_DIAL;
+  const [name, port] = dial ? [dial.slice(0, dial.lastIndexOf(":")), Number(dial.slice(dial.lastIndexOf(":") + 1))] : [host, 443];
+  return new Promise((resolve, reject) => {
+    const sock = connect({ host: name, port, servername: host, rejectUnauthorized: !dial }, () => sock.write(request(host)));
+    let data = "";
+    let head;
+    sock.setTimeout(15000, () => sock.destroy(new Error(`timed out reading ${url}`)));
+    sock.on("data", (chunk) => {
+      data += chunk.toString();
+      if (!echo) return;
+      if (head === undefined && data.includes("\r\n\r\n")) {
+        head = data.slice(0, data.indexOf("\r\n"));
+        data = "";
+        if (!head.startsWith("HTTP/1.1 101")) return sock.destroy(new Error(head));
+        sock.write(echo);
+      } else if (head !== undefined && data.length >= echo.length) {
+        sock.destroy();
+        resolve({ head, data });
+      }
+    });
+    sock.on("end", () => resolve({ data }));
+    sock.on("error", reject);
+  });
+}
+
+async function publicGet(url) {
+  const { data } = await publicExchange(url, (host) => `GET / HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+  return { status: Number(data.split(" ")[1]), body: data.slice(data.indexOf("\r\n\r\n") + 4) };
+}
+
+const publicEcho = (url, payload) =>
+  publicExchange(
+    url,
+    (host) =>
+      `GET / HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+    payload,
+  );
+
+// Calls fn once a second until done(answer) or seconds pass; returns the last answer.
+async function until(fn, done, seconds = 30) {
+  const deadline = Date.now() + seconds * 1000;
+  for (;;) {
+    const got = await fn();
+    if (done(got) || Date.now() > deadline) return got;
+    await sleep(1000);
+  }
+}
 
 await step("create", async () => {
   const box = await sandboxes.create({
@@ -199,6 +275,82 @@ if (state.id) {
     await raises(SandboxNotFoundError, () => sandboxes.suspend(missingSandbox));
     return said;
   });
+  await step("create({exposePorts}) / waitUntilRunning", async () => {
+    const box = await sandboxes.create({ name: `${state.name}-ports`, plan: "1c-2g", timeoutSeconds: 900, networkPolicy: denyAll, exposePorts: [8080] });
+    created.add(box.id);
+    state.ports = box.id;
+    const ports = box.exposedPorts ?? [];
+    assert(ports.length === 1 && ports[0].protocol === "tcp" && ports[0].port === 8080, ports);
+    assert(ports[0].url.startsWith(`https://${box.id}--8080.`), ports[0].url);
+    state.url = ports[0].url;
+    const running = await sandboxes.waitUntilRunning(box.id);
+    assert((running.exposedPorts ?? []).map((p) => p.url).join() === state.url, running.exposedPorts);
+    return state.url;
+  });
+  if (state.ports) {
+    const sandboxId = state.ports;
+    const listed = async () => (await sandboxes.ports.list({ sandboxId })).map((p) => p.port).join();
+    await step("ports.list / ports.get / SandboxPortNotExposedError", async () => {
+      const ports = await sandboxes.ports.list({ sandboxId });
+      assert(ports.length === 1 && ports[0].port === 8080 && ports[0].url === state.url, ports);
+      const got = await sandboxes.ports.get({ sandboxId, port: 8080 });
+      assert(got.protocol === "tcp" && got.port === 8080 && got.url === state.url, got);
+      return raises(SandboxPortNotExposedError, () => sandboxes.ports.get({ sandboxId, port: 6080 }), "port_not_exposed");
+    });
+    await step("ports.expose twice", async () => {
+      const first = await sandboxes.ports.expose({ sandboxId, port: 6080 });
+      const again = await sandboxes.ports.expose({ sandboxId, port: 6080 });
+      assert(first.url === again.url && first.url.startsWith(`https://${sandboxId}--6080.`), { first, again });
+      state.url6080 = first.url;
+      assert((await listed()) === "6080,8080", await listed());
+      return "a second expose answers the same URL";
+    });
+    await step("ports.expose past the limit / SandboxPortLimitExceededError", async () => {
+      const extra = [3001, 3002, 3003, 3004, 3005, 3006, 3007, 3008]; // with 6080 and 8080, ten
+      for (const port of extra) await sandboxes.ports.expose({ sandboxId, port });
+      let said;
+      try {
+        await sandboxes.ports.expose({ sandboxId, port: 3009 });
+      } catch (err) {
+        if (!(err instanceof SandboxPortLimitExceededError)) throw err;
+        assert(err.code === "port_limit_exceeded" && err.limit === 10 && err.usage === 10, { code: err.code, limit: err.limit, usage: err.usage });
+        said = `${err.constructor.name}: limit ${err.limit}, usage ${err.usage}`;
+      }
+      assert(said, "an eleventh port was exposed");
+      await sandboxes.ports.expose({ sandboxId, port: 8080 });
+      for (const port of extra) await sandboxes.ports.hide({ sandboxId, port });
+      return `${said}; an exposed port still exposes at the limit`;
+    });
+    if (state.url6080) {
+      await step("public URL over HTTPS and an upgraded connection", async () => {
+        await sandboxes.upload(sandboxId, "/tmp/sdk-compat-ports.js", portsServer);
+        const { code } = await runCommand(sandboxId, "nohup node /tmp/sdk-compat-ports.js >/dev/null 2>&1 &");
+        assert(code === 0, code);
+        const { status, body } = await until(() => publicGet(state.url), (got) => got.status === 200);
+        assert(status === 200 && body.includes(`sdk-compat ${run}`), { status, body });
+        const { data } = await publicEcho(state.url6080, run);
+        assert(data === run, data);
+        return "HTTPS 200 from the sandbox; the upgraded connection echoed";
+      });
+      await step("ports.hide / hidden URL", async () => {
+        await sandboxes.ports.hide({ sandboxId, port: 6080 });
+        const said = await raises(SandboxPortNotExposedError, () => sandboxes.ports.get({ sandboxId, port: 6080 }), "port_not_exposed");
+        await sandboxes.ports.hide({ sandboxId, port: 6080 }); // hiding a port that is not exposed succeeds
+        assert((await listed()) === "8080", await listed());
+        const { status } = await until(() => publicGet(state.url6080), (got) => got.status === 404, 10);
+        assert(status === 404, status);
+        return `its URL answers 404, a second hide succeeds; get: ${said}`;
+      });
+    }
+    await step("terminate drops the ports", async () => {
+      await sandboxes.terminate(sandboxId);
+      created.delete(sandboxId);
+      assert((await listed()) === "", await listed());
+      const { status } = await until(() => publicGet(state.url), (got) => got.status === 404, 10);
+      assert(status === 404, status);
+      return "lists no port and its URL answers 404";
+    });
+  }
   if (state.defaultGroup) {
     await step("listGroups", async () => {
       const list = await sandboxes.listGroups();
@@ -411,6 +563,8 @@ if (state.id) {
           `printf ${run} > $HOME/sdk-compat-marker.txt && printf ${run} > /tmp/sdk-compat-marker.txt`,
         );
         assert(code === 0, code);
+        // The source exposes a port, which a restore does not take (w22/m939).
+        await sandboxes.ports.expose({ sandboxId: state.grouped, port: 8080 });
         const snap = await sandboxes.snapshots.create({ sandboxId: state.grouped, kind: "filesystem", name: snapshotName, wait: true });
         state.snapshot = snap.id;
         assert(snap.status === "available" && snap.kind === "filesystem" && snap.sizeBytes && snap.capturedAt, snap);
@@ -439,10 +593,11 @@ if (state.id) {
             const { out, code } = await runCommand(box.id, "cat $HOME/sdk-compat-marker.txt /tmp/sdk-compat-marker.txt");
             assert(out === run + run && code === 0, { label, out, code });
             assert(box.networkPolicy.type === "deny-all", box.networkPolicy);
+            assert((box.exposedPorts ?? []).length === 0, box.exposedPorts);
             // The group's concurrency limit is 3 (updateGroup): make room again.
             await sandboxes.terminate(box.id);
             created.delete(box.id);
-            said.push(`${label}: $HOME and /tmp markers back`);
+            said.push(`${label}: $HOME and /tmp markers back, no exposed port`);
           }
           await sandboxes.snapshots.get({ sandboxGroupId: group, snapshotId: state.snapshot });
           return `${said.join("; ")}; the snapshot remains`;

@@ -2309,7 +2309,7 @@ type Mutation {
   createRegistryCredential(authToken: String!, expiresAt: String, host: String, name: String, ownerId: String, registry: String, username: String!): RegistryCredential
   createRouterKey(name: String!, ownerId: String!): Boolean
   createSSHKey(name: String!, publicKey: String!): SSHKey
-  createSandbox(buildId: String, buildName: String, env: [EnvVarInput!], idleTimeoutSeconds: Int, name: String, networkPolicy: SandboxNetworkPolicyInput, ownerId: String, plan: String, region: String, sandboxGroupId: String, snapshotId: String, snapshotName: String, template: String, timeoutSeconds: Int): Sandbox
+  createSandbox(buildId: String, buildName: String, env: [EnvVarInput!], exposedPorts: [SandboxPortInput!], idleTimeoutSeconds: Int, name: String, networkPolicy: SandboxNetworkPolicyInput, ownerId: String, plan: String, region: String, sandboxGroupId: String, snapshotId: String, snapshotName: String, template: String, timeoutSeconds: Int): Sandbox
   createSandboxGroup(environmentId: String, name: String!, ownerId: String, region: String): SandboxGroup
   createSandboxGroupCredential(input: CreateSandboxGroupCredentialInput!, ownerId: String, sandboxGroupId: String!): SandboxGroupCredential
   createSandboxSnapshot(expiresAt: String, kind: String, name: String, ownerId: String, sandboxId: String!, ttlSeconds: Int): SandboxSnapshot
@@ -2360,8 +2360,10 @@ type Mutation {
   editQueuedAgentSessionMessage(id: String!, messageId: String!, prompt: String!): AgentSessionQueuedMessage!
   enableKeyValueInternalAuth(id: String!): KeyValue
   executeDatabaseQuery(allowWrites: Boolean, confirm: String, id: String!, sql: String!): DatabaseQueryResult
+  exposeSandboxPort(id: String!, ownerId: String, port: Int!): SandboxExposedPort!
   failoverDatabase(confirm: String, id: String!): Boolean
   finalizeWorkspaceCreation(attemptId: String!): Workspace
+  hideSandboxPort(id: String!, ownerId: String, port: Int!): Boolean!
   importSandboxImage(name: String!, ownerId: String, registryPassword: String, registryUsername: String, sandboxGroupId: String!, sourceImage: String!): SandboxImage
   interruptAgentSession(id: String!): AgentSession
   inviteOrganizationMember(email: String!, organizationId: String!, role: String!): OrganizationInvite
@@ -3236,6 +3238,7 @@ type Sandbox {
   createdAt: String
   endedAt: String
   errorReason: String
+  exposedPorts: [SandboxExposedPort!]
   id: String!
   idleTimeoutSeconds: Int
   image: String
@@ -3326,6 +3329,12 @@ type SandboxExecutionEvent implements SandboxEvent {
   startedAt: String
   summary: String!
   timestamp: String!
+}
+
+type SandboxExposedPort {
+  port: Int!
+  protocol: String!
+  url: String!
 }
 
 type SandboxGroup {
@@ -3443,6 +3452,11 @@ type SandboxPlanSpec {
   cpus: Float
   memoryGb: Float
   name: String!
+}
+
+input SandboxPortInput {
+  port: Int!
+  protocol: String
 }
 
 type SandboxRunBucket {

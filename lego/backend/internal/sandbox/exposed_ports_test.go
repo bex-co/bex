@@ -1,0 +1,398 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package sandbox
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/agentsession"
+	"github.com/bex-co/bex/lego/backend/internal/sandboxhost"
+)
+
+// w22/m939: Render's sandbox ports API on the Service and its three surfaces.
+
+const (
+	portsTestSbx    = "sbx-d4mvfo6vpot3h9ff2aaa"
+	portsTestDomain = "ports.bex.test"
+)
+
+type exposedPortsFixture struct {
+	*idleFixture
+	ports *exposedSet
+	mux   *http.ServeMux
+}
+
+// newExposedPortsFixture serves sandbox URLs under portsTestDomain, with one
+// sandbox of tea-a, owned by the caller, in state.
+func newExposedPortsFixture(t *testing.T, state string) *exposedPortsFixture {
+	t.Helper()
+	f := &exposedPortsFixture{idleFixture: newIdleFixture(t), ports: newExposedSet(), mux: http.NewServeMux()}
+	f.svc.ExposedPorts, f.svc.PortsDomain, f.svc.PortRevokeWait = f.ports, portsTestDomain, time.Millisecond
+	f.svc.Templates = map[string]Template{"node": {Image: "node:20", Entrypoint: []string{"sh"}, CPU: "500m", Memory: "512Mi"}}
+	f.svc.DefaultTemplate = "node"
+	f.svc.RegisterREST(f.mux)
+	if state != "" {
+		f.os.add("os-1", state, f.now.Add(-time.Minute), "900", map[string]string{metadataPublicID: portsTestSbx})
+	}
+	return f
+}
+
+func (f *exposedPortsFixture) do(method, path string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	f.mux.ServeHTTP(rec, httptest.NewRequest(method, path, nil).WithContext(callerCtx()))
+	return rec
+}
+
+func (f *exposedPortsFixture) port(method string, port any) *httptest.ResponseRecorder {
+	return f.do(method, fmt.Sprintf("/v1/sandboxes/%s/ports/%v?ownerId=tea-a", portsTestSbx, port))
+}
+
+func (f *exposedPortsFixture) list(t *testing.T) []ExposedPort {
+	t.Helper()
+	rec := f.do(http.MethodGet, "/v1/sandboxes/"+portsTestSbx+"/ports?ownerId=tea-a")
+	var out []ExposedPort
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK || out == nil {
+		t.Fatalf("list = %d %s, want 200 and an array", rec.Code, rec.Body)
+	}
+	return out
+}
+
+func portView(port int) ExposedPort {
+	return ExposedPort{Protocol: PortProtocolTCP, Port: port, URL: fmt.Sprintf("https://%s--%d.%s", portsTestSbx, port, portsTestDomain)}
+}
+
+func decodePort(t *testing.T, rec *httptest.ResponseRecorder) ExposedPort {
+	t.Helper()
+	var p ExposedPort
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("= %d %s, want 200 and a port", rec.Code, rec.Body)
+	}
+	return p
+}
+
+// A port is exposed at its URL, exposing it again is the same URL, a read of
+// it is that port, the list is the set lowest port first, and a hide removes
+// it and succeeds again once it is gone, after which a read is Render's 404
+// port_not_exposed.
+func TestPortVerbsFollowRendersContract(t *testing.T) {
+	f := newExposedPortsFixture(t, "Running")
+	if got := f.list(t); len(got) != 0 {
+		t.Fatalf("a new sandbox exposes %v, want none", got)
+	}
+	for _, port := range []int{8080, 3000, 8080} {
+		if got := decodePort(t, f.port(http.MethodPut, port)); got != portView(port) {
+			t.Fatalf("expose %d = %+v, want %+v", port, got, portView(port))
+		}
+	}
+	if got := decodePort(t, f.port(http.MethodGet, 3000)); got != portView(3000) {
+		t.Fatalf("get 3000 = %+v", got)
+	}
+	if got := f.list(t); !slices.Equal(got, []ExposedPort{portView(3000), portView(8080)}) {
+		t.Fatalf("list = %+v, want 3000 then 8080", got)
+	}
+	for range 2 {
+		if rec := f.port(http.MethodDelete, 3000); rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+			t.Fatalf("hide = %d %q, want 204 and no body", rec.Code, rec.Body)
+		}
+	}
+	rec := f.port(http.MethodGet, 3000)
+	if _, code, msg := errorBody(t, rec); rec.Code != http.StatusNotFound || code != CodePortNotExposed || !strings.Contains(msg, "3000") {
+		t.Fatalf("get of a hidden port = %d %s, want 404 %s", rec.Code, rec.Body, CodePortNotExposed)
+	}
+	if got := f.list(t); !slices.Equal(got, []ExposedPort{portView(8080)}) {
+		t.Fatalf("list after the hide = %+v", got)
+	}
+	// The hidden port no longer resolves at the edge; the other still does.
+	if _, err := f.ports.ExposedSandboxPort(context.Background(), portsTestSbx, 3000); err == nil {
+		t.Error("the hidden port still resolves")
+	}
+	if got, err := f.ports.ExposedSandboxPort(context.Background(), portsTestSbx, 8080); err != nil || got.Workspace != "tea-a" {
+		t.Errorf("8080 resolves to %+v, %v; want tea-a", got, err)
+	}
+}
+
+// A port Render would refuse is a 400 on every verb, and so is execd's,
+// which no URL ever serves; nothing is written.
+func TestPortVerbsRefuseAPortOutsideTheRange(t *testing.T) {
+	f := newExposedPortsFixture(t, "Running")
+	for _, port := range []any{0, -1, 65536, "http", sandboxhost.ExecdPort} {
+		for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
+			rec := f.port(method, port)
+			if _, code, _ := errorBody(t, rec); rec.Code != http.StatusBadRequest || code != CodeSandboxPortInvalid {
+				t.Errorf("%s port %v = %d %s, want 400 %s", method, port, rec.Code, rec.Body, CodeSandboxPortInvalid)
+			}
+		}
+	}
+	if got := f.list(t); len(got) != 0 {
+		t.Fatalf("refused exposes wrote %v", got)
+	}
+}
+
+// Render's limit: a sandbox exposes at most 10 ports, and an expose past it is
+// 409 port_limit_exceeded whose body carries limit and usage beside the
+// message and code (sandboxPortLimitError). An exposed port at the limit is
+// still its URL, and a hide makes room.
+func TestExposePastTheLimitIsRendersConflict(t *testing.T) {
+	f := newExposedPortsFixture(t, "Running")
+	for port := 3000; port < 3000+MaxExposedPorts; port++ {
+		decodePort(t, f.port(http.MethodPut, port))
+	}
+	rec := f.port(http.MethodPut, 9000)
+	var body struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+		Limit   *int   `json:"limit"`
+		Usage   *int   `json:"usage"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusConflict || body.Code != CodePortLimitExceeded ||
+		body.Limit == nil || *body.Limit != MaxExposedPorts || body.Usage == nil || *body.Usage != MaxExposedPorts || body.Message == "" {
+		t.Fatalf("an eleventh port = %d %s, want 409 %s with limit and usage 10", rec.Code, rec.Body, CodePortLimitExceeded)
+	}
+	if got := decodePort(t, f.port(http.MethodPut, 3000)); got != portView(3000) {
+		t.Fatalf("an exposed port at the limit = %+v", got)
+	}
+	f.port(http.MethodDelete, 3000)
+	if got := decodePort(t, f.port(http.MethodPut, 9000)); got != portView(9000) {
+		t.Fatalf("an expose after a hide = %+v", got)
+	}
+}
+
+// A suspended sandbox's ports can be exposed, and they stay through its
+// resume, as Render's "if the sandbox is suspended, the change applies when it
+// resumes". The sandbox's read carries them.
+func TestASuspendedSandboxKeepsAndTakesPorts(t *testing.T) {
+	f := newExposedPortsFixture(t, "Paused")
+	decodePort(t, f.port(http.MethodPut, 8080))
+	f.os.set("os-1", func(b *fakeBox) { b.state = "Running" })
+	if got := f.list(t); !slices.Equal(got, []ExposedPort{portView(8080)}) {
+		t.Fatalf("after the resume = %+v, want 8080", got)
+	}
+	rec := f.do(http.MethodGet, "/v1/sandboxes/"+portsTestSbx+"?ownerId=tea-a")
+	var box Sandbox
+	if err := json.Unmarshal(rec.Body.Bytes(), &box); err != nil || box.ExposedPorts == nil || !slices.Equal(*box.ExposedPorts, []ExposedPort{portView(8080)}) {
+		t.Fatalf("get = %d %s, want exposedPorts [8080]", rec.Code, rec.Body)
+	}
+}
+
+// A hide of a running sandbox's port answers once the edge can no longer
+// serve it (Render: it "returns only after routing to the port is revoked");
+// a suspended sandbox serves nothing, so its hide does not wait.
+func TestHideWaitsForTheEdgeOnlyWhileTheSandboxRuns(t *testing.T) {
+	f := newExposedPortsFixture(t, "Running")
+	f.svc.PortRevokeWait = 50 * time.Millisecond
+	decodePort(t, f.port(http.MethodPut, 8080))
+	start := time.Now()
+	f.port(http.MethodDelete, 8080)
+	if waited := time.Since(start); waited < f.svc.PortRevokeWait {
+		t.Fatalf("a running sandbox's hide answered after %v, before the edge's %v", waited, f.svc.PortRevokeWait)
+	}
+
+	f.svc.PortRevokeWait = 5 * time.Second
+	decodePort(t, f.port(http.MethodPut, 8080))
+	f.os.set("os-1", func(b *fakeBox) { b.state = "Paused" })
+	start = time.Now()
+	f.port(http.MethodDelete, 8080)
+	if waited := time.Since(start); waited >= time.Second {
+		t.Fatalf("a suspended sandbox's hide waited %v", waited)
+	}
+}
+
+// A terminate deletes the sandbox's ports with it.
+func TestTerminateDropsTheSandboxsPorts(t *testing.T) {
+	f := newExposedPortsFixture(t, "Running")
+	decodePort(t, f.port(http.MethodPut, 8080))
+	if rec := f.do(http.MethodPost, "/v1/sandboxes/"+portsTestSbx+"/terminate?ownerId=tea-a"); rec.Code != http.StatusNoContent {
+		t.Fatalf("terminate = %d %s", rec.Code, rec.Body)
+	}
+	if ports, _ := f.ports.SandboxExposedPorts(context.Background(), "tea-a", portsTestSbx); len(ports) != 0 {
+		t.Fatalf("a terminated sandbox still exposes %v", ports)
+	}
+}
+
+// An ended sandbox exposes nothing, even where the sweeper ended it and its
+// rows remain.
+func TestAnEndedSandboxExposesNothing(t *testing.T) {
+	f := newExposedPortsFixture(t, "")
+	for _, status := range []Status{StatusTerminated, StatusErrored} {
+		box := Sandbox{ID: portsTestSbx, Workspace: "tea-a", Status: status}
+		if _, _, err := f.ports.ExposeSandboxPort(context.Background(), "tea-a", portsTestSbx, 8080, MaxExposedPorts); err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.svc.withExposedPorts(context.Background(), box)
+		if err != nil || got.ExposedPorts == nil || len(*got.ExposedPorts) != 0 {
+			t.Fatalf("a %s sandbox's read = %+v, %v; want an empty exposedPorts", status, got.ExposedPorts, err)
+		}
+	}
+}
+
+// A create's exposedPorts are exposed before the sandbox starts and listed on
+// its answer, lowest first; a create without them, as a restore from a
+// snapshot is, exposes none. A create whose start fails keeps none.
+func TestCreateExposesItsPorts(t *testing.T) {
+	f := newExposedPortsFixture(t, "")
+	box, err := f.svc.Create(callerCtx(), CreateRequest{ExposedPorts: []PortRequest{{Protocol: "tcp", Port: 8080}, {Port: 6080}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := func(port int) string { return fmt.Sprintf("https://%s--%d.%s", box.ID, port, portsTestDomain) }
+	want := []ExposedPort{{PortProtocolTCP, 6080, url(6080)}, {PortProtocolTCP, 8080, url(8080)}}
+	if box.ExposedPorts == nil || !slices.Equal(*box.ExposedPorts, want) {
+		t.Fatalf("create answered ports %+v, want %+v", box.ExposedPorts, want)
+	}
+	if ports, _ := f.ports.SandboxExposedPorts(context.Background(), "tea-a", box.ID); !slices.Equal(ports, []int{6080, 8080}) {
+		t.Fatalf("the store holds %v", ports)
+	}
+
+	plain, err := f.svc.Create(callerCtx(), CreateRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.ExposedPorts == nil || len(*plain.ExposedPorts) != 0 {
+		t.Fatalf("a create without ports answered %+v, want an empty exposedPorts", plain.ExposedPorts)
+	}
+
+	f.os.mu.Lock()
+	f.os.createStatus, f.os.createBody = http.StatusInternalServerError, `{"code":"boom","message":"boom"}`
+	f.os.mu.Unlock()
+	if _, err := f.svc.Create(callerCtx(), CreateRequest{ExposedPorts: []PortRequest{{Port: 7000}}}); err == nil {
+		t.Fatal("the create succeeded on a failed start")
+	}
+	f.ports.mu.Lock()
+	defer f.ports.mu.Unlock()
+	for key := range f.ports.ports {
+		if strings.HasSuffix(key, ":7000") {
+			t.Fatalf("a failed create left the port %s", key)
+		}
+	}
+}
+
+// A create's exposedPorts follow Render's sandboxPorts schema, and a
+// deployment that serves no sandbox URL refuses them by name; neither reaches
+// the runtime.
+func TestCreateRefusesPortsItCannotServe(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ports []PortRequest
+		code  string
+	}{
+		{"a port out of range", []PortRequest{{Port: 0}}, CodeSandboxPortInvalid},
+		{"execd's port", []PortRequest{{Port: sandboxhost.ExecdPort}}, CodeSandboxPortInvalid},
+		{"a port twice", []PortRequest{{Port: 8080}, {Port: 8080}}, CodeSandboxPortInvalid},
+		{"udp", []PortRequest{{Protocol: "udp", Port: 8080}}, CodeSandboxPortInvalid},
+		{"eleven ports", func() []PortRequest {
+			out := []PortRequest{}
+			for port := range MaxExposedPorts + 1 {
+				out = append(out, PortRequest{Port: 3000 + port})
+			}
+			return out
+		}(), CodeSandboxPortInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := refusingUpstream(t)
+			svc.ExposedPorts, svc.PortsDomain = newExposedSet(), portsTestDomain
+			_, err := svc.Create(callerCtx(), CreateRequest{Template: "node", ExposedPorts: tc.ports})
+			wantCode(t, err, tc.code)
+		})
+	}
+	svc := refusingUpstream(t)
+	_, err := svc.Create(callerCtx(), CreateRequest{Template: "node", ExposedPorts: []PortRequest{{Port: 8080}}})
+	wantCode(t, err, CodeSandboxPortsUnavailable)
+}
+
+// A deployment that serves no sandbox URL answers every ports verb with a
+// named 404, as Render answers a workspace that "can't use sandbox ingress",
+// and its sandbox reads carry no exposedPorts. An agent session's sandbox has
+// no public ports and is not found.
+func TestPortVerbsNeedSandboxURLsAndAnOrdinarySandbox(t *testing.T) {
+	f := newExposedPortsFixture(t, "Running")
+	f.svc.PortsDomain = ""
+	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
+		rec := f.port(method, 8080)
+		if _, code, _ := errorBody(t, rec); rec.Code != http.StatusNotFound || code != CodeSandboxPortsUnavailable {
+			t.Errorf("%s without sandbox URLs = %d %s", method, rec.Code, rec.Body)
+		}
+	}
+	if rec := f.do(http.MethodGet, "/v1/sandboxes/"+portsTestSbx+"?ownerId=tea-a"); strings.Contains(rec.Body.String(), "exposedPorts") {
+		t.Errorf("get without sandbox URLs = %s, want no exposedPorts", rec.Body)
+	}
+
+	f = newExposedPortsFixture(t, "")
+	f.os.add("os-agent", "Running", f.now, "900", map[string]string{metadataPublicID: portsTestSbx, agentsession.LabelSession: "ags-a"})
+	if rec := f.port(http.MethodPut, 8080); rec.Code != http.StatusNotFound {
+		t.Errorf("expose on an agent session's sandbox = %d %s, want 404", rec.Code, rec.Body)
+	}
+}
+
+// GraphQL and MCP answer the ports verbs as REST does, with the same codes.
+func TestPortVerbsAgreeAcrossGraphQLAndMCP(t *testing.T) {
+	f := newExposedPortsFixture(t, "Running")
+	gql := newGQLDriver(t, f.svc)
+	vars := map[string]any{"id": portsTestSbx}
+	exposed := gql.run("exposeSandboxPort", `mutation($id: String!) { exposeSandboxPort(id: $id, port: 8080, ownerId: "tea-a") { protocol port url } }`, vars)
+	if want := map[string]any{"protocol": "tcp", "port": 8080, "url": portView(8080).URL}; fmt.Sprint(exposed.Raw["result"]) != fmt.Sprint(want) {
+		t.Fatalf("GraphQL expose = %+v, want %v", exposed, want)
+	}
+	read := gql.run("sandbox", `query($id: String!) { sandbox(id: $id) { exposedPorts { port url } } }`, vars)
+	if !strings.Contains(fmt.Sprint(read.Raw["result"]), portView(8080).URL) {
+		t.Fatalf("GraphQL sandbox.exposedPorts = %+v", read)
+	}
+	if got := gql.run("exposeSandboxPort", `mutation($id: String!) { exposeSandboxPort(id: $id, port: 0) { url } }`, vars); got.Code != CodeSandboxPortInvalid {
+		t.Fatalf("GraphQL expose of port 0 = %+v", got)
+	}
+
+	mcpd := mcpDriver{t: t, client: mcpClient(t, f.svc)}
+	for port := 3000; port < 3000+MaxExposedPorts-1; port++ {
+		if got := mcpd.call("expose_sandbox_port", map[string]any{"id": portsTestSbx, "port": port}); got.Code != "" {
+			t.Fatalf("MCP expose %d = %+v", port, got)
+		}
+	}
+	var listed listSandboxPortsResult
+	raw, _ := json.Marshal(mcpd.call("list_sandbox_ports", map[string]any{"id": portsTestSbx}).Raw["result"])
+	if err := json.Unmarshal(raw, &listed); err != nil || len(listed.Ports) != MaxExposedPorts || listed.Ports[MaxExposedPorts-1] != portView(8080) {
+		t.Fatalf("MCP list = %s", raw)
+	}
+	if got := mcpd.call("expose_sandbox_port", map[string]any{"id": portsTestSbx, "port": 9000}); got.Code != CodePortLimitExceeded {
+		t.Fatalf("MCP expose past the limit = %+v", got)
+	}
+	if got := mcpd.call("hide_sandbox_port", map[string]any{"id": portsTestSbx, "port": 8080}); got.Code != "" {
+		t.Fatalf("MCP hide = %+v", got)
+	}
+	if got := gql.run("hideSandboxPort", `mutation($id: String!) { hideSandboxPort(id: $id, port: 3000) }`, vars); got.Code != "" {
+		t.Fatalf("GraphQL hide = %+v", got)
+	}
+	if got := f.list(t); len(got) != MaxExposedPorts-2 {
+		t.Fatalf("after both hides the sandbox exposes %d ports, want %d", len(got), MaxExposedPorts-2)
+	}
+}
+
+// createPorts reads Render's sandboxPorts: an omitted protocol is tcp.
+func TestCreatePortsTakesAnOmittedProtocolAsTCP(t *testing.T) {
+	ports, err := createPorts([]PortRequest{{Port: 8080}, {Protocol: "tcp", Port: 6080}})
+	if err != nil || !slices.Equal(ports, []int{8080, 6080}) {
+		t.Fatalf("= %v, %v", ports, err)
+	}
+	_, err = createPorts([]PortRequest{{Protocol: "TCP", Port: 8080}})
+	wantCode(t, err, CodeSandboxPortInvalid)
+}

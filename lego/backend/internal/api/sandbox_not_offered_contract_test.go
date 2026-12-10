@@ -89,26 +89,23 @@ func notOfferedServer(t *testing.T) http.Handler {
 	return handler
 }
 
-// w3/m747 t004, t005: the requests Render CLI v2.40.0 sends for sandbox ports
-// at a public URL and for shared filesystems, both early access on Render and
-// not offered by bex, go through the composed server (auth gate, scope gate,
-// Render request validator, strict decoding) and each gets the refusal the
-// contract records, which lego/cli/sandbox_not_offered_contract_test.go proves
-// the pinned client prints. Before, the routes answered the router's bare
-// "not found" and the create answered `unknown field "exposedPorts"`. w8/m783
-// added v2.41.0's `shared-filesystems create`, whose POST answered the
-// router's 405 "method not allowed".
+// w3/m747 t004, t005: the request Render CLI v2.40.0 sends for a sandbox
+// create that mounts a shared filesystem, early access on Render and not
+// offered by bex, goes through the composed server (auth gate, scope gate,
+// Render request validator, strict decoding) and gets the refusal the
+// contract records, which lego/cli/sandbox_not_offered_contract_test.go
+// proves the pinned client prints. Before, the create answered `unknown field
+// "sharedFilesystems"`. Sandbox ports, refused here from w3/m747, are served
+// since w22/m939 (sandbox_ports_contract_test.go).
 //
-// No refusal reads a sandbox: the runtime is never asked, a caller with no
-// credential gets the 401 every route gives, and a sandbox id that does not
-// exist gets the same answer as one that does, so the refusal tells nobody
-// whether an id exists.
+// The refusal reads no sandbox: the runtime is never asked, and a caller with
+// no credential gets the 401 every route gives.
 //
 // w6/m888 t003 serves `shared-filesystems create` and `list`
 // (TestPinnedCLISharedFilesystemCommandsAreServed). The contract still records
 // their old refusal, which lego/cli's test prints, until t007 rewrites it; a
 // sandbox create that mounts one stays refused here.
-func TestPinnedCLIPortsAndASharedFilesystemMountAreRefusedByName(t *testing.T) {
+func TestPinnedCLISharedFilesystemMountIsRefusedByName(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "cli", "testdata", "sandbox-not-offered-contract.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -116,18 +113,15 @@ func TestPinnedCLIPortsAndASharedFilesystemMountAreRefusedByName(t *testing.T) {
 	var c struct {
 		Sandbox  string                       `json:"sandbox"`
 		Commands map[string]notOfferedRequest `json:"commands"`
-		Routes   map[string]notOfferedRequest `json:"routes"`
 	}
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	requests := maps.Clone(c.Routes)
-	maps.Copy(requests, c.Commands)
+	requests := maps.Clone(c.Commands)
 	maps.DeleteFunc(requests, func(_ string, r notOfferedRequest) bool { return r.Request.Path == "/v1/shared-filesystems" })
-	// Every route sandbox.NotOfferedRoutes mounts is in the contract, and so
-	// are the two create fields.
-	if want := len(sandbox.NotOfferedRoutes) + 2; len(requests) != want {
-		t.Fatalf("the contract has %d requests, want %d: one per not-offered route and one per refused create field", len(requests), want)
+	// The one refused create field.
+	if len(requests) != 1 {
+		t.Fatalf("the contract has %d refused requests, want the one refused create field", len(requests))
 	}
 	handler := notOfferedServer(t)
 

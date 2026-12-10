@@ -122,9 +122,14 @@ func (s *Service) recordExpiry(ctx context.Context, raw osSandbox, expiresAt *ti
 
 // recordEnded records a sandbox's end now. raw is the sandbox as last read;
 // its view is kept only for a sandbox created before records existed.
+// An ended sandbox serves no port: Render deletes its ports with it.
 func (s *Service) recordEnded(ctx context.Context, ws string, raw osSandbox) {
 	at := s.Now().UTC()
-	s.writeRecord(ctx, ws, s.sandboxView(raw, ws), &at, nil)
+	box := s.sandboxView(raw, ws)
+	if box.ID != "" {
+		s.dropExposedPorts(ctx, ws, box.ID)
+	}
+	s.writeRecord(ctx, ws, box, &at, nil)
 }
 
 func (s *Service) writeRecord(ctx context.Context, ws string, box Sandbox, endedAt, expiresAt *time.Time) {

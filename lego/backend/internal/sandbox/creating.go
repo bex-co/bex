@@ -58,12 +58,12 @@ type pendingCreate struct {
 }
 
 // prepareCreate resolves a Render create and takes what it holds before
-// OpenSandbox is asked: the sandbox's name, written under the id about to be
-// created so a listed sandbox never appears without it, and an allow-list
-// sandbox's own policy, which exists before the Pod does so the Pod is never
-// selected by anything looser than its own rules. Nothing is held when it
-// fails, except the slot, which the caller gives back.
-func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publicID, groupID, template string, tmpl Template, plan Plan, timeout, idle int, policy *NetworkPolicy) (*pendingCreate, error) {
+// OpenSandbox is asked: the sandbox's name and its exposed ports, written
+// under the id about to be created so a listed sandbox never appears without
+// them, and an allow-list sandbox's own policy, which exists before the Pod
+// does so the Pod is never selected by anything looser than its own rules.
+// Nothing is held when it fails, except the slot, which the caller gives back.
+func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publicID, groupID, template string, tmpl Template, plan Plan, timeout, idle int, policy *NetworkPolicy, ports []int) (*pendingCreate, error) {
 	p := &pendingCreate{ws: ws, id: publicID, groupID: groupID, policy: policy}
 	allowList := policy.Default == NetworkPolicyAllowList
 	if allowList && s.SandboxEgress == nil {
@@ -89,6 +89,10 @@ func (s *Service) prepareCreate(ctx context.Context, req CreateRequest, ws, publ
 			return nil, err
 		}
 		p.name = &req.Name
+	}
+	if err := s.exposeCreatePorts(ctx, ws, publicID, ports); err != nil {
+		s.dropHolds(ctx, ws, Sandbox{ID: publicID, Name: p.name})
+		return nil, err
 	}
 	if allowList {
 		if err := s.SandboxEgress.Apply(ctx, store.SandboxNamespace(ws), publicID, ruleDomains(policy.Rules)); err != nil {
@@ -296,9 +300,9 @@ func (s *Service) terminateCreated(ctx context.Context, key, id string) error {
 	return nil
 }
 
-// dropHolds removes a create's name and an allow-list sandbox's own policy.
-// Each is best effort: a name the create left is pruned with its sandbox, and
-// a policy that selects nothing only takes room.
+// dropHolds removes a create's name, its exposed ports and an allow-list
+// sandbox's own policy. Each is best effort: a name the create left is pruned
+// with its sandbox, and ports or a policy that select nothing only take room.
 func (s *Service) dropHolds(ctx context.Context, ws string, box Sandbox) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), egressCleanupTimeout)
 	defer cancel()
@@ -312,6 +316,7 @@ func (s *Service) dropHolds(ctx context.Context, ws string, box Sandbox) {
 			log.Printf("sandbox: remove allow-list policy of failed create %s: %v", box.ID, err)
 		}
 	}
+	s.dropExposedPorts(cleanupCtx, ws, box.ID)
 }
 
 // settleCreates settles the creates of one workspace no replica is waiting

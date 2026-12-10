@@ -20,18 +20,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
 
-// A create that asks for a port at a public URL or for a shared filesystem
-// (Render CLI v2.40.0's --expose-ports and --shared-filesystem, w3/m747) is
-// refused before the runtime is asked, with the feature, the field and the
-// flag named: a sandbox never starts without something its caller asked for.
-// An empty list asks for nothing, so that create goes ahead.
-func TestCreateRefusesPortsAndSharedFilesystemsAndTakesAnEmptyList(t *testing.T) {
+// A create that asks for a shared filesystem (Render CLI v2.40.0's
+// --shared-filesystem, w3/m747) is refused before the runtime is asked, with
+// the feature, the field and the flag named: a sandbox never starts without
+// something its caller asked for. An empty list asks for nothing, so that
+// create goes ahead, and so does one with an empty exposedPorts (w22/m939).
+func TestCreateRefusesASharedFilesystemMountAndTakesAnEmptyList(t *testing.T) {
 	post := func(svc *Service, body string) *httptest.ResponseRecorder {
 		mux := http.NewServeMux()
 		svc.RegisterREST(mux)
@@ -39,38 +40,23 @@ func TestCreateRefusesPortsAndSharedFilesystemsAndTakesAnEmptyList(t *testing.T)
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/sandboxes", strings.NewReader(body)).WithContext(callerCtx()))
 		return rec
 	}
-	for _, tc := range []struct {
-		name, body, code, feature, field, flag string
-	}{
-		{"one port", `{"template":"node","exposedPorts":[{"port":8080,"protocol":"tcp"}]}`,
-			CodeSandboxPortsUnsupported, "sandbox ports at a public URL are not available on bex yet", "exposedPorts", "--expose-ports"},
-		{"one mount", `{"template":"node","sharedFilesystems":[{"name":"data","mountPath":"/data"}]}`,
-			CodeSharedFilesystemsUnsupported, "shared filesystems are not available on bex yet", "sharedFilesystems", "--shared-filesystem"},
-		// A port the schema would refuse is still this refusal: nothing
-		// about the entry is read.
-		{"a port of the wrong shape", `{"template":"node","exposedPorts":["8080"]}`,
-			CodeSandboxPortsUnsupported, "sandbox ports at a public URL are not available on bex yet", "exposedPorts", "--expose-ports"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rec := post(refusingUpstream(t), tc.body)
-			var got struct {
-				Code    string         `json:"code"`
-				Message string         `json:"message"`
-				Params  map[string]any `json:"params"`
-			}
-			_ = json.Unmarshal(rec.Body.Bytes(), &got)
-			if rec.Code != http.StatusBadRequest || got.Code != tc.code {
-				t.Fatalf("= %d %s, want 400 %s", rec.Code, rec.Body, tc.code)
-			}
-			for _, want := range []string{tc.feature, tc.field, tc.flag} {
-				if !strings.Contains(got.Message, want) {
-					t.Errorf("message %q does not name %q", got.Message, want)
-				}
-			}
-			if got.Params["field"] != tc.field || got.Params["flag"] != tc.flag {
-				t.Errorf("params = %v, want the field %s and the flag %s", got.Params, tc.field, tc.flag)
-			}
-		})
+	rec := post(refusingUpstream(t), `{"template":"node","sharedFilesystems":[{"name":"data","mountPath":"/data"}]}`)
+	var got struct {
+		Code    string         `json:"code"`
+		Message string         `json:"message"`
+		Params  map[string]any `json:"params"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if rec.Code != http.StatusBadRequest || got.Code != CodeSharedFilesystemsUnsupported {
+		t.Fatalf("= %d %s, want 400 %s", rec.Code, rec.Body, CodeSharedFilesystemsUnsupported)
+	}
+	for _, want := range []string{"shared filesystems are not available on bex yet", "sharedFilesystems", "--shared-filesystem"} {
+		if !strings.Contains(got.Message, want) {
+			t.Errorf("message %q does not name %q", got.Message, want)
+		}
+	}
+	if got.Params["field"] != "sharedFilesystems" || got.Params["flag"] != "--shared-filesystem" {
+		t.Errorf("params = %v, want the field and the flag", got.Params)
 	}
 
 	svc, sent := recordingUpstream(t)
@@ -85,9 +71,15 @@ func TestCreateRefusesPortsAndSharedFilesystemsAndTakesAnEmptyList(t *testing.T)
 // w34-routine/431: a create that asks for a sandbox port or a shared
 // filesystem is authorized first, like every other create field. In a
 // workspace the caller cannot create in it is a 403 with a denied audit row,
-// not the named 400, which only the workspace's own members get.
+// not the named 400, which only the workspace's own members get: here a
+// shared filesystem's refusal, a port bex never serves and a port on a
+// deployment with no sandbox URLs (w22/m939).
 func TestCreateFieldRefusalsComeAfterAuthorization(t *testing.T) {
-	for _, field := range []string{`"exposedPorts":[8080]`, `"sharedFilesystems":[{"name":"data","mountPath":"/data"}]`} {
+	for _, field := range []string{
+		`"exposedPorts":[{"port":8080,"protocol":"tcp"}]`,
+		`"exposedPorts":[{"port":44772,"protocol":"tcp"}]`,
+		`"sharedFilesystems":[{"name":"data","mountPath":"/data"}]`,
+	} {
 		f := newSharedFilesystemFixture(t)
 		rec := f.serve(http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-b",`+field+`}`)
 		if rec.Code != http.StatusForbidden {
@@ -101,7 +93,7 @@ func TestCreateFieldRefusalsComeAfterAuthorization(t *testing.T) {
 		}
 		rec = f.serve(http.MethodPost, "/v1/sandboxes", `{"ownerId":"tea-a",`+field+`}`)
 		if _, code, _ := errorBody(t, rec); rec.Code != http.StatusBadRequest ||
-			(code != CodeSandboxPortsUnsupported && code != CodeSharedFilesystemsUnsupported) {
+			!slices.Contains([]string{CodeSandboxPortsUnavailable, CodeSandboxPortInvalid, CodeSharedFilesystemsUnsupported}, code) {
 			t.Fatalf("create in tea-a with %s = %d %s, want the named 400", field, rec.Code, rec.Body)
 		}
 	}

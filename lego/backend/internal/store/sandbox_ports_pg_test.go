@@ -19,7 +19,10 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 )
@@ -172,5 +175,112 @@ func TestSandboxWorkspacesPG(t *testing.T) {
 	}
 	if got, err := st.SandboxWorkspaces(ctx, ids.New(ids.Sandbox)); err != nil || len(got) != 0 {
 		t.Fatalf("an unknown sandbox = %v, %v; want none", got, err)
+	}
+}
+
+// w22/m939: the verbs' writes. An expose adds a port once and answers the
+// set's size; past the limit it adds nothing and says so with the size that
+// refused it; concurrent exposes of one sandbox never pass the limit. A hide
+// removes only that port and says whether it was there; an ended sandbox's
+// set is dropped; a sandbox's set is read in its own workspace only.
+func TestSandboxExposedPortSetPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-port-set").ID
+	peer := lifecycleTenant(t, st, "sandbox-port-set-peer").ID
+	box, crowded := ids.New(ids.Sandbox), ids.New(ids.Sandbox)
+
+	expose := func(sandbox string, port, limit int) (int, bool) {
+		t.Helper()
+		usage, exceeded, err := st.ExposeSandboxPort(ctx, ws, sandbox, port, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return usage, exceeded
+	}
+	if usage, exceeded := expose(box, 8080, 2); usage != 1 || exceeded {
+		t.Fatalf("first expose = %d, %v; want 1, false", usage, exceeded)
+	}
+	if usage, exceeded := expose(box, 8080, 2); usage != 1 || exceeded {
+		t.Fatalf("the same port again = %d, %v; want 1 unchanged", usage, exceeded)
+	}
+	if usage, exceeded := expose(box, 3000, 2); usage != 2 || exceeded {
+		t.Fatalf("second port = %d, %v; want 2, false", usage, exceeded)
+	}
+	if usage, exceeded := expose(box, 6080, 2); usage != 2 || !exceeded {
+		t.Fatalf("a port past the limit = %d, %v; want 2, exceeded", usage, exceeded)
+	}
+	if usage, exceeded := expose(box, 8080, 2); usage != 2 || exceeded {
+		t.Fatalf("an exposed port at the limit = %d, %v; want 2, no change", usage, exceeded)
+	}
+	if ports, err := st.SandboxExposedPorts(ctx, ws, box); err != nil || !slices.Equal(ports, []int{3000, 8080}) {
+		t.Fatalf("set = %v, %v; want [3000 8080]", ports, err)
+	}
+	if ports, err := st.SandboxExposedPorts(ctx, peer, box); err != nil || len(ports) != 0 || ports == nil {
+		t.Fatalf("another workspace read %v, %v; want an empty list", ports, err)
+	}
+
+	var wg sync.WaitGroup
+	for port := 1; port <= 12; port++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, _, err := st.ExposeSandboxPort(ctx, ws, crowded, port, 10); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if ports, err := st.SandboxExposedPorts(ctx, ws, crowded); err != nil || len(ports) != 10 {
+		t.Fatalf("12 concurrent exposes left %v, %v; want exactly 10", ports, err)
+	}
+
+	if removed, err := st.HideSandboxPort(ctx, ws, box, 8080); err != nil || !removed {
+		t.Fatalf("hide = %v, %v", removed, err)
+	}
+	if removed, err := st.HideSandboxPort(ctx, ws, box, 8080); err != nil || removed {
+		t.Fatalf("a second hide = %v, %v; want nothing removed", removed, err)
+	}
+	if _, err := st.ExposedSandboxPort(ctx, box, 8080); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a hidden port still resolves: %v", err)
+	}
+	if removed, err := st.HideSandboxPort(ctx, peer, box, 3000); err != nil || removed {
+		t.Fatalf("another workspace hid %v, %v", removed, err)
+	}
+	if err := st.DropSandboxExposedPorts(ctx, ws, box); err != nil {
+		t.Fatal(err)
+	}
+	if ports, err := st.SandboxExposedPorts(ctx, ws, box); err != nil || len(ports) != 0 {
+		t.Fatalf("an ended sandbox kept %v, %v", ports, err)
+	}
+}
+
+// w22/m939: the record sweep drops the exposed ports of every sandbox whose
+// record has ended, however it ended, and leaves a live sandbox's alone.
+func TestEndedSandboxRecordsDropTheirExposedPortsPG(t *testing.T) {
+	ctx := context.Background()
+	st := openLifecyclePG(t)
+	ws := lifecycleTenant(t, st, "sandbox-port-sweep").ID
+	live, ended := ids.New(ids.Sandbox), ids.New(ids.Sandbox)
+	now := time.Now().UTC()
+	for _, id := range []string{live, ended} {
+		if _, _, err := st.ExposeSandboxPort(ctx, ws, id, 8080, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: ws, SandboxID: live, Owner: "usr-a", View: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordSandbox(ctx, SandboxRecord{WorkspaceID: ws, SandboxID: ended, Owner: "usr-a", View: []byte(`{}`), TerminatedAt: &now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ExpireSandboxRecords(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if ports, err := st.SandboxExposedPorts(ctx, ws, ended); err != nil || len(ports) != 0 {
+		t.Fatalf("the ended sandbox's ports = %v, %v; want none", ports, err)
+	}
+	if ports, err := st.SandboxExposedPorts(ctx, ws, live); err != nil || !slices.Equal(ports, []int{8080}) {
+		t.Fatalf("the live sandbox's ports = %v, %v; want [8080]", ports, err)
 	}
 }

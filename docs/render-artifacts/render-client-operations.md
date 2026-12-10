@@ -45,9 +45,9 @@ Read 2026-12-04: render-oss/cli v2.40.0 and render-oss/sdk v1.13.0 send 27 opera
 | `GET /hosted-repos/{hostedRepoId}` | omitted | ADR018 § Render operation omissions: Render Hosted Git |
 | `DELETE /hosted-repos/{hostedRepoId}` | omitted | ADR018 § Render operation omissions: Render Hosted Git |
 | `POST /hosted-repos/{hostedRepoId}/git-credentials` | omitted | ADR018 § Render operation omissions: Render Hosted Git |
-| `GET /sandboxes/{sandboxId}/ports` | omitted | ADR018 § Render operation omissions: Render sandbox ports at a public URL |
-| `GET /sandboxes/{sandboxId}/ports/{port}` | omitted | ADR018 § Render operation omissions: Render sandbox ports at a public URL |
-| `PUT /sandboxes/{sandboxId}/ports/{port}` | omitted | ADR018 § Render operation omissions: Render sandbox ports at a public URL |
-| `DELETE /sandboxes/{sandboxId}/ports/{port}` | omitted | ADR018 § Render operation omissions: Render sandbox ports at a public URL |
+| `GET /sandboxes/{sandboxId}/ports` | served | [ADR104 § Ports and public URLs](../ADR104-sandbox-render-parity.md#the-verbs-w22m939) (w22/m939): `sandboxes ports list`, `ports.list` |
+| `GET /sandboxes/{sandboxId}/ports/{port}` | served | [ADR104 § Ports and public URLs](../ADR104-sandbox-render-parity.md#the-verbs-w22m939) (w22/m939): `ports.get` |
+| `PUT /sandboxes/{sandboxId}/ports/{port}` | served | [ADR104 § Ports and public URLs](../ADR104-sandbox-render-parity.md#the-verbs-w22m939) (w22/m939): `sandboxes ports expose`, `ports.expose` |
+| `DELETE /sandboxes/{sandboxId}/ports/{port}` | served | [ADR104 § Ports and public URLs](../ADR104-sandbox-render-parity.md#the-verbs-w22m939) (w22/m939): `sandboxes ports hide`, `ports.hide` |
 | `GET /shared-filesystems` | omitted | ADR018 § Render operation omissions: Render shared filesystems |
 | `POST /shared-filesystems` | omitted | ADR018 § Render operation omissions: Render shared filesystems |

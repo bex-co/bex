@@ -498,8 +498,11 @@ type Deps struct {
 	// answers an ended sandbox as not found.
 	SandboxRecords sandbox.RecordStore
 	// SandboxExposedPorts is the exposed set the sandbox-ports edge serves
-	// (w22/m937); nil exposes nothing.
+	// (w22/m937) and the ports verbs write (w22/m939); nil exposes nothing.
 	SandboxExposedPorts sandbox.ExposedPortStore
+	// SandboxPortsDomain is the domain of sandbox port hosts; empty serves no
+	// ports verb (w22/m939).
+	SandboxPortsDomain string
 	// SandboxLifecycle holds each sandbox's lifecycle events, the timeline of
 	// the dashboard's sandbox drawer (w1/m658); nil records none.
 	SandboxLifecycle sandbox.LifecycleStore
@@ -1764,6 +1767,7 @@ func sandboxService(base *core.Base, d Deps, resolver core.EnvironmentResolver, 
 		Names:           d.SandboxNames,
 		Records:         d.SandboxRecords,
 		ExposedPorts:    d.SandboxExposedPorts,
+		PortsDomain:     d.SandboxPortsDomain,
 		Lifecycle:       d.SandboxLifecycle,
 		BilledUsage:     d.SandboxBilledUsage,
 		Executions:      d.SandboxExecutions,
@@ -2254,34 +2258,8 @@ func (s *Server) restHandler(extra ...restRegistrar) *http.ServeMux {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte("[]")) //nolint:errcheck
 	})
-	// Render routes bex deliberately does not serve each answer a named 404
-	// rather than the router's bare one (a Render CLI prints a 404's message).
-	mountNotOffered(mux, notOfferedRefusals)
 	return mux
 }
-
-func mountNotOffered(mux *http.ServeMux, routes map[string]core.NotOffered) {
-	for pattern, refusal := range routes {
-		mux.HandleFunc(pattern, func(w http.ResponseWriter, _ *http.Request) {
-			core.WriteErr(w, core.NewNotFoundError(refusal.Code, refusal.Message, nil))
-		})
-	}
-}
-
-// notOfferedRefusals maps every not-offered Render route pattern to its named
-// 404: sandbox ports at a public URL, early access on Render
-// (sandbox.NotOfferedRoutes, w3/m747).
-var notOfferedRefusals = maps.Clone(sandbox.NotOfferedRoutes)
-
-// notOfferedRoutes are answered before the Render request gate runs: a body
-// the gate would refuse must still get the named 404.
-var notOfferedRoutes = func() map[string]bool {
-	set := make(map[string]bool, len(notOfferedRefusals))
-	for pattern := range notOfferedRefusals {
-		set[pattern] = true
-	}
-	return set
-}()
 
 // newSchema merges every feature's GraphQL fragments into the single root Query
 // and Mutation objects — the one schema the /graphql handler serves.

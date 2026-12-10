@@ -44,12 +44,18 @@ import (
 // resumes it: Render's "Incoming requests to a sandbox URL do not reset the
 // sandbox's idle timeout or resume a suspended sandbox."
 
-// ExposedPortStore reads the exposed set the edge serves.
+// ExposedPortStore is each sandbox's exposed set: the edge reads it, and the
+// ports verbs (exposed_ports.go, w22/m939) write it. *store.PGStore
+// implements it.
 type ExposedPortStore interface {
 	// ExposedSandboxPort is the workspace of the sandbox whose port is
 	// exposed and whether an operator holds its public URLs (w22/m938);
 	// store.ErrNotFound when the port is not exposed.
 	ExposedSandboxPort(ctx context.Context, sandboxID string, port int) (store.ExposedSandboxPort, error)
+	SandboxExposedPorts(ctx context.Context, workspaceID, sandboxID string) ([]int, error)
+	ExposeSandboxPort(ctx context.Context, workspaceID, sandboxID string, port, limit int) (usage int, exceeded bool, err error)
+	HideSandboxPort(ctx context.Context, workspaceID, sandboxID string, port int) (removed bool, err error)
+	DropSandboxExposedPorts(ctx context.Context, workspaceID, sandboxID string) error
 }
 
 // errPortNotExposed is a host that serves nothing: a port the sandbox has not

@@ -29,6 +29,7 @@ package sandboxhost
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/objectstorage/publichost"
@@ -42,6 +43,20 @@ const separator = "--"
 const (
 	MinPort = 1
 	MaxPort = 65535
+)
+
+// How long the edge keeps serving a port after its row is gone. One resolve
+// answers new requests for CacheTTL, and every WatchInterval the edge re-asks
+// about each port with open requests, past its cache, and ends those the new
+// answer no longer serves. So a hidden port stops serving, open WebSockets
+// included, within RevokeWithin of its row's delete: the watch interval and a
+// second for the resolve. A hide waits that long before it answers, as
+// Render's "returns only after routing to the port is revoked and its open
+// connections ... are disconnected".
+const (
+	CacheTTL      = 2 * time.Second
+	WatchInterval = 2 * time.Second
+	RevokeWithin  = max(CacheTTL, WatchInterval) + time.Second
 )
 
 // ExecdPort is the port of the OpenSandbox execution daemon inside every

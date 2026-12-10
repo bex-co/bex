@@ -56,6 +56,8 @@ type spawnSandboxArgs struct {
 	// (create_sandbox_snapshot, w32/m285).
 	SnapshotID   string `json:"snapshotId,omitempty"`
 	SnapshotName string `json:"snapshotName,omitempty"`
+	// ExposedPorts are served at public URLs from the start (w22/m939).
+	ExposedPorts []PortRequest `json:"exposedPorts,omitempty"`
 }
 
 // listSandboxesArgs is the MCP input for list_sandboxes: Render's list
@@ -122,7 +124,7 @@ type execSandboxArgs struct {
 // Render `ea sandbox create` intent; sandbox_exec runs a command via the same
 // authorized gateway path the CLI uses, returning buffered output (no SSE dance).
 func (s *Service) RegisterMCP(server *mcp.Server) {
-	addTool(s, server, &mcp.Tool{Name: "spawn_sandbox", Title: "Spawn sandbox", Description: fmt.Sprintf("Create a hosted agent sandbox from a registered template and return its id and status. As on Render, the sandbox is returned creating while its image is pulled and it starts; list_sandboxes reads it running once it runs, and sandbox_exec waits for it. A create that fails after that reads errored. networkPolicy is Render's: omitted means allow-all (any public destination); {type:\"deny-all\"} blocks all outbound traffic; {type:\"allow-list\", rules:[{domain}]} allows only HTTPS to the listed hostnames (a leading *. covers one subdomain level). env sets environment variables inside the sandbox (at most %d, %d KB across names and values); values are never returned. sandboxGroupId puts it in one of the workspace's sandbox groups (list_sandbox_groups); omitted, it goes in the default group, which a workspace gets when it first needs one. A group at its concurrencyLimit refuses the create with SANDBOX_GROUP_CONCURRENCY_LIMIT. buildId (an sbb- id) or buildName starts it from an image imported into its group (import_sandbox_image); a name uses that group's newest succeeded import of it. snapshotId (an snp- id) or snapshotName starts it from a snapshot of its group (create_sandbox_snapshot) instead: it has the snapshot's files, and its plan, networkPolicy, timeoutSeconds and idleTimeoutSeconds default to the snapshot's source sandbox's; a name uses the group's newest available snapshot of it.", maxSandboxEnvVars, maxSandboxEnvBytes/1024)},
+	addTool(s, server, &mcp.Tool{Name: "spawn_sandbox", Title: "Spawn sandbox", Description: fmt.Sprintf("Create a hosted agent sandbox from a registered template and return its id and status. As on Render, the sandbox is returned creating while its image is pulled and it starts; list_sandboxes reads it running once it runs, and sandbox_exec waits for it. A create that fails after that reads errored. networkPolicy is Render's: omitted means allow-all (any public destination); {type:\"deny-all\"} blocks all outbound traffic; {type:\"allow-list\", rules:[{domain}]} allows only HTTPS to the listed hostnames (a leading *. covers one subdomain level). env sets environment variables inside the sandbox (at most %d, %d KB across names and values); values are never returned. sandboxGroupId puts it in one of the workspace's sandbox groups (list_sandbox_groups); omitted, it goes in the default group, which a workspace gets when it first needs one. A group at its concurrencyLimit refuses the create with SANDBOX_GROUP_CONCURRENCY_LIMIT. buildId (an sbb- id) or buildName starts it from an image imported into its group (import_sandbox_image); a name uses that group's newest succeeded import of it. snapshotId (an snp- id) or snapshotName starts it from a snapshot of its group (create_sandbox_snapshot) instead: it has the snapshot's files, and its plan, networkPolicy, timeoutSeconds and idleTimeoutSeconds default to the snapshot's source sandbox's; a name uses the group's newest available snapshot of it. exposedPorts ([{port}], at most %d) serves those ports at public https URLs from the start, which the answer lists; expose_sandbox_port and hide_sandbox_port change them later.", maxSandboxEnvVars, maxSandboxEnvBytes/1024, MaxExposedPorts)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in spawnSandboxArgs) (*mcp.CallToolResult, Sandbox, error) {
 			sb, err := s.Create(ctx, CreateRequest{
 				OwnerID:            in.OwnerID,
@@ -139,6 +141,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 				BuildName:          in.BuildName,
 				SnapshotID:         in.SnapshotID,
 				SnapshotName:       in.SnapshotName,
+				ExposedPorts:       in.ExposedPorts,
 			})
 			return nil, sb, err
 		})
@@ -172,6 +175,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			err := s.StopExecution(core.WithWorkspace(ctx, in.OwnerID), in.SandboxID, in.ExecutionID)
 			return nil, stopSandboxResult{Stopped: err == nil}, err
 		})
+	s.registerPortMCP(server)
 	s.registerGroupMCP(server)
 	s.registerCredentialMCP(server)
 	s.registerImageMCP(server)

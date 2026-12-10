@@ -180,9 +180,17 @@ type Service struct {
 	// w10/m497): bex-tenant-sandbox-api's pods get/list there, and the
 	// namespace's ResourceQuotas. nil names every timeout's cause unknown.
 	Pods client.Reader
-	// ExposedPorts reads the exposed set the sandbox-ports edge serves
-	// (w22/m937); nil exposes nothing.
+	// ExposedPorts is the exposed set the sandbox-ports edge serves (w22/m937)
+	// and the ports verbs write (w22/m939); nil exposes nothing.
 	ExposedPorts ExposedPortStore
+	// PortsDomain is the domain a sandbox port's host is a label of
+	// (BEX_SANDBOX_PORTS_DOMAIN, else BEX_BASE_DOMAIN), set where the
+	// sandbox-ports edge can resolve hosts. Empty serves no ports verb, as
+	// Render answers a workspace that "can't use sandbox ingress".
+	PortsDomain string
+	// PortRevokeWait is how long a hide of a running sandbox's port waits for
+	// the edge to stop serving it; zero waits sandboxhost.RevokeWithin.
+	PortRevokeWait time.Duration
 	// RateLimits holds Render's per-user, per-operation rate limits
 	// (w22/m443). nil limits nothing, as BEX_RATE_LIMIT=0 asks.
 	RateLimits *RateLimits
@@ -313,10 +321,12 @@ type CreateRequest struct {
 	// wherever the request leaves them out.
 	SnapshotID   string
 	SnapshotName string
-	// ExposedPorts and SharedFilesystems are Render's `--expose-ports` and
-	// `--shared-filesystem` (CLI v2.40). create refuses either by name once
-	// the caller is authorized (refuseNotOfferedCreateFields; w34-routine/431).
-	ExposedPorts      []json.RawMessage
+	// ExposedPorts is Render's `exposedPorts` (CLI `--expose-ports`): the
+	// ports to serve at public URLs from the start (w22/m939).
+	ExposedPorts []PortRequest
+	// SharedFilesystems is Render's `--shared-filesystem` (CLI v2.40), which
+	// create refuses by name once the caller is authorized
+	// (refuseNotOfferedCreateFields; w34-routine/431).
 	SharedFilesystems []json.RawMessage
 }
 
@@ -894,8 +904,17 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	if err := s.Authorize(ctx, core.RelCanCreate); err != nil {
 		return Sandbox{}, err
 	}
-	if err := refuseNotOfferedCreateFields(req.ExposedPorts, req.SharedFilesystems); err != nil {
+	if err := refuseNotOfferedCreateFields(req.SharedFilesystems); err != nil {
 		return Sandbox{}, err
+	}
+	ports, err := createPorts(req.ExposedPorts)
+	if err != nil {
+		return Sandbox{}, err
+	}
+	if len(ports) > 0 && !s.portsOffered() {
+		return Sandbox{}, core.NewBadRequestError(CodeSandboxPortsUnavailable,
+			portsUnavailableMessage+": create the sandbox without exposedPorts (--expose-ports)",
+			map[string]any{"field": "exposedPorts", "flag": "--expose-ports"})
 	}
 	if !s.enabled() {
 		return Sandbox{}, core.ErrSandboxesUnavailable
@@ -985,16 +1004,26 @@ func (s *Service) create(ctx context.Context, req CreateRequest, started time.Ti
 	if err != nil {
 		return Sandbox{}, err
 	}
-	p, err := s.prepareCreate(ctx, req, ws, publicID, group.ID, name, tmpl, plan, timeout, idle, policy)
+	p, err := s.prepareCreate(ctx, req, ws, publicID, group.ID, name, tmpl, plan, timeout, idle, policy, ports)
 	if err != nil {
 		s.releaseSlot(ctx, ws, publicID)
 		return Sandbox{}, err
 	}
 	p.restored, p.started = restored, started
+	var box Sandbox
 	if s.Records == nil {
-		return s.createNow(ctx, p)
+		box, err = s.createNow(ctx, p)
+	} else {
+		box, err = s.answerCreate(ctx, p)
 	}
-	return s.answerCreate(ctx, p)
+	if err != nil {
+		return Sandbox{}, err
+	}
+	if s.portsOffered() {
+		views := s.portViews(box.ID, ports)
+		box.ExposedPorts = &views
+	}
+	return box, nil
 }
 
 // withImageWorkingDir passes a build's saved OCI Config.WorkingDir to a
@@ -1967,7 +1996,10 @@ func newestFirst(a, b Sandbox) int {
 // the sandbox's own workspace when the caller is a member there (w4/m172).
 func (s *Service) Get(ctx context.Context, id string) (Sandbox, error) {
 	box, _, err := s.getLive(ctx, id)
-	return box, err
+	if err != nil {
+		return Sandbox{}, err
+	}
+	return s.withExposedPorts(ctx, box)
 }
 
 // getLive is Get, with the live sandbox it read: nil for one still being

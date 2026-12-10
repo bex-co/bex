@@ -163,8 +163,16 @@ func (s *PGStore) EndAbsentSandboxes(ctx context.Context, workspaceID string, li
 }
 
 // ExpireSandboxRecords deletes every record ended more than
-// SandboxRecordRetention before now.
+// SandboxRecordRetention before now, and the exposed ports of every sandbox
+// whose record has ended (w22/m939): a terminate drops them itself, and this
+// catches the ends no verb saw, a sandbox OpenSandbox deleted at its deadline
+// (EndAbsentSandboxes) or a create that failed after its answer.
 func (s *PGStore) ExpireSandboxRecords(ctx context.Context, now time.Time) error {
+	if _, err := s.Pool.Exec(ctx, `
+		DELETE FROM sandbox_exposed_ports p USING sandbox_records r
+		WHERE r.workspace_id = p.workspace_id AND r.sandbox_id = p.sandbox_id AND r.terminated_at IS NOT NULL`); err != nil {
+		return err
+	}
 	_, err := s.Pool.Exec(ctx, `DELETE FROM sandbox_records WHERE terminated_at < $1`, now.Add(-SandboxRecordRetention))
 	return err
 }

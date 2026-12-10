@@ -1,5 +1,5 @@
 {
-  "_comment": "Render's Python SDK v1.14.0 and TypeScript SDK v1.15.0 sandbox contract (w22/052; w3/182 read v1.13.0, w22/m445 t001 froze v1.10.0): which API error code each SDK turns into a named error class, how they read a sandbox that never existed and one that has ended, what an image's failureCode is read from, the requests of the calls v1.9.0 to v1.14.0 added, how exec's result() reads a stream, how often a wait reads the sandbox, the alpha calls bex refuses by name, and what the regenerated REST clients added since v1.13.0 (generated). Read from the SDKs' source at the commits below on 2026-12-09 (v1.13.0 was read on 2026-12-04 and re-verified 2026-12-06). sdk_compat_test.go drives bex into the situation behind every code (or reads its reason in cannotOccurOnBex), replays the requests against bex-api's REST routes and spends a wait's reads from the read rate class; file_not_found is answered by the ssh-gateway's file gateway and pinned in internal/sshgateway/sandboxfiles; the notOffered requests go through bex-api's composed server in internal/api (sdk_not_offered_contract_test.go). Paths are relative to the API base (bex serves them under /v1); $OWNER, $GROUP, $SANDBOX, $EXEC, $IMAGE, $SOURCE and $ENV stand for the workspace, a group, a sandbox, a command run (exe-…), an image, the reference an import names and an environment. The group environment calls are in group-environment-contract.json (w22/m603 t001), not repeated here. To regenerate: clone render-oss/sdk at the two tags and re-read the files named in each SDK's source; the two languages release separately, so each SDK names its own tag.",
+  "_comment": "Render's Python SDK v1.14.0 and TypeScript SDK v1.15.0 sandbox contract (w22/052; w3/182 read v1.13.0, w22/m445 t001 froze v1.10.0): which API error code each SDK turns into a named error class, how they read a sandbox that never existed and one that has ended, what an image's failureCode is read from, the requests of the calls v1.9.0 to v1.14.0 added, how exec's result() reads a stream, how often a wait reads the sandbox, the sandbox ports calls bex serves (ports), the alpha calls bex refuses by name, and what the regenerated REST clients added since v1.13.0 (generated). Read from the SDKs' source at the commits below on 2026-12-09 (v1.13.0 was read on 2026-12-04 and re-verified 2026-12-06). sdk_compat_test.go drives bex into the situation behind every code (or reads its reason in cannotOccurOnBex), replays the requests against bex-api's REST routes and spends a wait's reads from the read rate class; file_not_found is answered by the ssh-gateway's file gateway and pinned in internal/sshgateway/sandboxfiles; the notOffered requests and the ports calls go through bex-api's composed server in internal/api (sdk_not_offered_contract_test.go, sdk_ports_contract_test.go). Paths are relative to the API base (bex serves them under /v1); $OWNER, $GROUP, $SANDBOX, $EXEC, $IMAGE, $SOURCE and $ENV stand for the workspace, a group, a sandbox, a command run (exe-…), an image, the reference an import names and an environment, and $PORT a port number. The group environment calls are in group-environment-contract.json (w22/m603 t001), not repeated here. To regenerate: clone render-oss/sdk at the two tags and re-read the files named in each SDK's source; the two languages release separately, so each SDK names its own tag.",
   "sdks": {
     "typescript": {
       "package": "@renderinc/sdk",
@@ -409,57 +409,104 @@
       "bex": "w22/m903 maps bex's sandbox credential verbs to these four names"
     }
   },
-  "notOffered": {
-    "_comment": "Calls Render labels private alpha (ports, v1.12.0) or alpha (shared filesystems, v1.13.0), which bex does not offer (ADR104 § Out of scope); the shared-filesystem list and create are served since w6/m888 (requests), and a sandbox create that mounts one is still refused. None is in Render's public OpenAPI. bex-api refuses each by name, never with the router's bare answer: a route with 404 and bex's code, the create field with 400 and the sentence alone (create-sandbox is a Render operation, whose errors carry only Render's codes, w8/411). The run operations sync and session of the generated clients' connect-sandbox-run (generated.runOperations) are not offered either (w22/053): each is refused by name with 400 and the sentence alone, once the caller is authorized and before any sandbox is read; neither SDK's exec sends them. Both SDKs raise a ClientError that carries the message. $PORT stands for a port number.",
-    "requests": {
-      "ports.expose": {
-        "method": "PUT",
-        "path": "/sandboxes/$SANDBOX/ports/$PORT?ownerId=$OWNER",
-        "refusal": {
-          "status": 404,
-          "code": "SANDBOX_PORTS_UNSUPPORTED",
-          "message": "sandbox ports at a public URL are not available on bex yet"
+  "ports": {
+    "_comment": "Render's sandbox ports (private alpha on Render; TypeScript SandboxPortsClient and Python SandboxApi.expose_port, hide_port, get_port and list_ports since v1.12.0), served since w22/m939 (ADR104 § Ports and public URLs). Read from the generated clients (TypeScript src/generated/schema.ts paths /sandboxes/{sandboxId}/ports and /sandboxes/{sandboxId}/ports/{port}; Python render.public_api.api.sandboxes list_sandbox_ports, retrieve_sandbox_port, expose_sandbox_port and hide_sandbox_port, _parse_response) and the hand-written calls (TypeScript sandboxes/index.ts getPortApiError, unwrapPort, SandboxPortsClient, SandboxesClient.create's exposePorts; Python render/sandbox/api.py _handle_port_api_error and the four calls). None of these operations is in Render's public OpenAPI, so bex-api's Render error-code filter lets this section's two codes through on their routes (internal/api sdkContractErrorCodes): every other code stays off them, as on any Render operation the pin lacks. Every route takes an optional ownerId query. A port path parameter is an integer; Render answers 400 for one outside 1 to 65535.",
+    "schemas": {
+      "sandboxPort": {
+        "_comment": "one entry of a create's exposedPorts: an object, never a bare integer; both SDKs send protocol tcp (TypeScript tcpPort)",
+        "required": ["port"],
+        "properties": {
+          "protocol": ["tcp"],
+          "port": "integer, 1 to 65535"
         }
       },
-      "ports.hide": {
-        "method": "DELETE",
-        "path": "/sandboxes/$SANDBOX/ports/$PORT?ownerId=$OWNER",
-        "refusal": {
-          "status": 404,
-          "code": "SANDBOX_PORTS_UNSUPPORTED",
-          "message": "sandbox ports at a public URL are not available on bex yet"
+      "sandboxExposedPort": {
+        "required": ["protocol", "port", "url"],
+        "properties": {
+          "protocol": ["tcp"],
+          "port": "integer",
+          "url": "the port's public https URL"
         }
+      },
+      "sandboxExposedPorts": "a JSON array of sandboxExposedPort; [] when the sandbox exposes none",
+      "sandboxPortLimitError": {
+        "_comment": "Python's 409 parser tries this schema first and raises PortLimitExceededError only when the whole body parses (message, code port_limit_exceeded, limit and usage, each at the top of the body); otherwise it parses Error and raises ClientError. TypeScript raises SandboxPortLimitExceededError whenever the code is port_limit_exceeded, with limit and usage when the body has them as numbers",
+        "required": ["message", "code", "limit", "usage"],
+        "properties": {
+          "code": ["port_limit_exceeded"],
+          "limit": "integer",
+          "usage": "integer"
+        }
+      },
+      "sandboxDetailResponse.exposedPorts": "the sandbox's sandboxExposedPorts beside the sandbox on a create's answer and a get, optional (\"when the workspace can use sandbox ingress\"); a list item never carries it"
+    },
+    "requests": {
+      "ports.list": {
+        "method": "GET",
+        "path": "/sandboxes/$SANDBOX/ports?ownerId=$OWNER",
+        "success": [200],
+        "returns": "sandboxExposedPorts",
+        "errors": [400, 401, 403, 404, 429, 500]
       },
       "ports.get": {
         "method": "GET",
         "path": "/sandboxes/$SANDBOX/ports/$PORT?ownerId=$OWNER",
-        "refusal": {
-          "status": 404,
-          "code": "SANDBOX_PORTS_UNSUPPORTED",
-          "message": "sandbox ports at a public URL are not available on bex yet"
-        }
+        "success": [200],
+        "returns": "sandboxExposedPort",
+        "errors": [400, 401, 403, 404, 429, 500]
       },
-      "ports.list": {
-        "method": "GET",
-        "path": "/sandboxes/$SANDBOX/ports?ownerId=$OWNER",
-        "refusal": {
-          "status": 404,
-          "code": "SANDBOX_PORTS_UNSUPPORTED",
-          "message": "sandbox ports at a public URL are not available on bex yet"
-        }
+      "ports.expose": {
+        "method": "PUT",
+        "path": "/sandboxes/$SANDBOX/ports/$PORT?ownerId=$OWNER",
+        "success": [200],
+        "returns": "sandboxExposedPort: the same URL when the port is already exposed",
+        "errors": [400, 401, 403, 404, 409, 429, 500, 503]
+      },
+      "ports.hide": {
+        "method": "DELETE",
+        "path": "/sandboxes/$SANDBOX/ports/$PORT?ownerId=$OWNER",
+        "success": [204],
+        "returns": "nothing; a port that is not exposed succeeds",
+        "errors": [400, 401, 403, 404, 409, 429, 500, 503]
       },
       "create(exposePorts)": {
         "method": "POST",
         "path": "/sandboxes",
         "body": {
           "ownerId": "$OWNER",
-          "exposedPorts": [{ "protocol": "tcp", "port": 8080 }]
+          "exposedPorts": [
+            {
+              "protocol": "tcp",
+              "port": 8080
+            }
+          ]
         },
-        "refusal": {
-          "status": 400,
-          "message": "sandbox ports at a public URL are not available on bex yet: create the sandbox without exposedPorts (--expose-ports)"
-        }
+        "success": [201],
+        "returns": "sandboxDetailResponse whose exposedPorts lists the port and its URL"
+      }
+    },
+    "codes": [
+      {
+        "code": "port_not_exposed",
+        "status": 404,
+        "typescript": "SandboxPortNotExposedError",
+        "python": "PortNotExposedError",
+        "when": "ports.get of a port the sandbox does not expose"
       },
+      {
+        "code": "port_limit_exceeded",
+        "status": 409,
+        "typescript": "SandboxPortLimitExceededError",
+        "python": "PortLimitExceededError",
+        "when": "ports.expose of a port past the sandbox's tenth",
+        "body": "sandboxPortLimitError",
+        "limit": 10
+      }
+    ]
+  },
+  "notOffered": {
+    "_comment": "Calls of an alpha feature (shared filesystems, v1.13.0) bex does not offer whole (ADR104 § Out of scope): the shared-filesystem list and create are served since w6/m888 (requests), and a sandbox create that mounts one is still refused. Render keeps them outside its public OpenAPI. bex-api refuses each by name, never with the router's bare answer: the create field with 400 and the sentence alone (create-sandbox is a Render operation, whose errors carry only Render's codes, w8/411). The run operations sync and session of the generated clients' connect-sandbox-run (generated.runOperations) are not offered either (w22/053): each is refused by name with 400 and the sentence alone, once the caller is authorized and before any sandbox is read; neither SDK's exec sends them. Both SDKs raise a ClientError that carries the message. Sandbox ports, refused here from w3/182, are served since w22/m939 (ports).",
+    "requests": {
       "create(sharedFilesystems)": {
         "method": "POST",
         "path": "/sandboxes",
@@ -488,22 +535,7 @@
           "message": "sandbox run sessions over a WebSocket (operation \"session\") are not available on bex yet: use the \"stream\" operation"
         }
       }
-    },
-    "codes": [
-      {
-        "code": "port_not_exposed",
-        "typescript": "SandboxPortNotExposedError",
-        "python": "PortNotExposedError",
-        "on": "any call"
-      },
-      {
-        "code": "port_limit_exceeded",
-        "typescript": "SandboxPortLimitExceededError",
-        "python": "PortLimitExceededError",
-        "on": "the ports calls; the error carries limit and usage"
-      }
-    ],
-    "codesNote": "bex answers neither code: every ports call is refused before a sandbox is read, so these classes are never raised against bex."
+    }
   },
   "cannotOccurOnBex": {
     "snapshot_plan_mismatch": "bex captures filesystem snapshots only (a runtime capture is refused with SANDBOX_SNAPSHOT_RUNTIME_UNSUPPORTED, ADR104 D4), and only a runtime snapshot is tied to a plan; runtime snapshots wait on w2/m322",

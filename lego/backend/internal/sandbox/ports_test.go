@@ -22,7 +22,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -42,15 +44,83 @@ import (
 // exposedSet is the store's exposed set: "<sandbox>:<port>" -> workspace,
 // and the sandboxes and workspaces an operator holds.
 type exposedSet struct {
+	mu    sync.Mutex
 	ports map[string]string
 	held  map[string]bool // sandbox id or workspace id
 }
 
-func (e exposedSet) ExposedSandboxPort(_ context.Context, sandboxID string, port int) (store.ExposedSandboxPort, error) {
-	if ws, ok := e.ports[sandboxID+":"+strconv.Itoa(port)]; ok {
+func newExposedSet() *exposedSet {
+	return &exposedSet{ports: map[string]string{}, held: map[string]bool{}}
+}
+
+func portKey(sandboxID string, port int) string { return sandboxID + ":" + strconv.Itoa(port) }
+
+func (e *exposedSet) ExposedSandboxPort(_ context.Context, sandboxID string, port int) (store.ExposedSandboxPort, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if ws, ok := e.ports[portKey(sandboxID, port)]; ok {
 		return store.ExposedSandboxPort{Workspace: ws, Held: e.held[ws] || e.held[sandboxID]}, nil
 	}
 	return store.ExposedSandboxPort{}, store.ErrNotFound
+}
+
+func (e *exposedSet) SandboxExposedPorts(_ context.Context, workspaceID, sandboxID string) ([]int, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.set(workspaceID, sandboxID), nil
+}
+
+// set is the sandbox's ports, lowest first; e.mu is held.
+func (e *exposedSet) set(workspaceID, sandboxID string) []int {
+	ports := []int{}
+	for key, ws := range e.ports {
+		id, port, _ := strings.Cut(key, ":")
+		if id == sandboxID && ws == workspaceID {
+			n, _ := strconv.Atoi(port)
+			ports = append(ports, n)
+		}
+	}
+	slices.Sort(ports)
+	return ports
+}
+
+func (e *exposedSet) ExposeSandboxPort(_ context.Context, workspaceID, sandboxID string, port, limit int) (int, bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	set := e.set(workspaceID, sandboxID)
+	if slices.Contains(set, port) {
+		return len(set), false, nil
+	}
+	if len(set) >= limit {
+		return len(set), true, nil
+	}
+	e.ports[portKey(sandboxID, port)] = workspaceID
+	return len(set) + 1, false, nil
+}
+
+func (e *exposedSet) HideSandboxPort(_ context.Context, workspaceID, sandboxID string, port int) (bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ports[portKey(sandboxID, port)] != workspaceID {
+		return false, nil
+	}
+	delete(e.ports, portKey(sandboxID, port))
+	return true, nil
+}
+
+func (e *exposedSet) DropSandboxExposedPorts(_ context.Context, workspaceID, sandboxID string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, port := range e.set(workspaceID, sandboxID) {
+		delete(e.ports, portKey(sandboxID, port))
+	}
+	return nil
+}
+
+func (e *exposedSet) hold(id string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.held[id] = true
 }
 
 // untouchedActivity fails a test that records activity: a public URL request
@@ -151,7 +221,7 @@ func newPortsFixture(t *testing.T, pods ...client.Object) *portsFixture {
 		Base:   &core.Base{Namespace: "default"},
 		Client: NewClient(srv.URL),
 		Keys:   &byIDKeys{keys: map[string]string{portsWS: "key-" + portsWS}},
-		ExposedPorts: exposedSet{ports: map[string]string{
+		ExposedPorts: &exposedSet{ports: map[string]string{
 			portsSbx + ":8080": portsWS, portsSbx + ":6080": portsWS,
 			portsSbx + ":" + strconv.Itoa(sandboxhost.ExecdPort): portsWS,
 			portsAgent + ":8080": portsWS, portsOther + ":8080": portsWS,
@@ -269,13 +339,14 @@ func TestResolvePortSkipsPodsThatCannotServe(t *testing.T) {
 // edge the port is gone.
 func TestResolvePortReadFailureIsUnavailable(t *testing.T) {
 	f := newPortsFixture(t)
-	f.svc.ExposedPorts = failingPorts{}
+	f.svc.ExposedPorts = failingPorts{newExposedSet()}
 	if code, _ := resolveOverHTTP(t, f.svc, portsSbx, 8080); code != http.StatusServiceUnavailable {
 		t.Fatalf("a failed store read answered %d, want 503", code)
 	}
 }
 
-type failingPorts struct{}
+// failingPorts is a store whose resolve read fails.
+type failingPorts struct{ *exposedSet }
 
 func (failingPorts) ExposedSandboxPort(context.Context, string, int) (store.ExposedSandboxPort, error) {
 	return store.ExposedSandboxPort{}, errors.New("connection refused")
@@ -288,7 +359,7 @@ func (failingPorts) ExposedSandboxPort(context.Context, string, int) (store.Expo
 func TestResolvePortAnswersAHold(t *testing.T) {
 	for _, holder := range []string{portsSbx, portsWS} {
 		f := newPortsFixture(t, portPod("os-sbx-0", portsSbx, "10.0.0.7", true, nil))
-		f.svc.ExposedPorts.(exposedSet).held[holder] = true
+		f.svc.ExposedPorts.(*exposedSet).hold(holder)
 		f.svc.Client = NewClient("http://127.0.0.1:1") // a read would fail the resolve
 		code, target := resolveOverHTTP(t, f.svc, portsSbx, 8080)
 		if code != http.StatusOK || !target.Held || target.Serves() || target.PodIP != "" ||

@@ -28,9 +28,9 @@ Read 2026-12-10: render-oss/cli v2.43.0 and render-oss/sdk typescript/v1.15.0 kn
 | `field ReadReplica parameterOverrides` | omitted | ADR018 § Render operation omissions: Render Postgres operations only in its generated clients (bex retired the field, w2/066, D2=A) |
 | `field ReadReplicaInput parameterOverrides` | omitted | ADR018 § Render operation omissions: Render Postgres operations only in its generated clients (bex retired the field, w2/066, D2=A) |
 | `field Sandbox sharedFilesystems` | omitted | ADR018 § Render operation omissions: Render shared filesystems (w6/m888) |
-| `field SandboxDetailResponse exposedPorts` | omitted | ADR018 § Render operation omissions: Render sandbox ports at a public URL |
+| `field SandboxDetailResponse exposedPorts` | served | [ADR104 § Ports and public URLs](../ADR104-sandbox-render-parity.md#the-verbs-w22m939) (w22/m939): the create's answer and the detail read carry the sandbox's exposed ports (`withExposedPorts`) |
 | `field SandboxDetailResponse sharedFilesystems` | omitted | ADR018 § Render operation omissions: Render shared filesystems (w6/m888) |
-| `field SandboxPOST exposedPorts` | omitted | ADR018 § Render operation omissions: Render sandbox ports at a public URL; refused by name (`refuseNotOfferedCreateFields`) |
+| `field SandboxPOST exposedPorts` | served | [ADR104 § Ports and public URLs](../ADR104-sandbox-render-parity.md#the-verbs-w22m939) (w22/m939): a create exposes them (`createPorts`) |
 | `field SandboxPOST sharedFilesystems` | omitted | ADR018 § Render operation omissions: Render shared filesystems (w6/m888); refused by name (`refuseNotOfferedCreateFields`) |
 | `field WebServiceDetails internalRouting` | omitted | w22/056: Render's `internalRouting` (`ipOnly`), granted per workspace |
 | `field WebServiceDetailsPOST internalRouting` | omitted | w22/056: Render's `internalRouting` (`ipOnly`), granted per workspace |

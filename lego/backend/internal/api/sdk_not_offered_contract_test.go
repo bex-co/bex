@@ -18,7 +18,6 @@ package api
 
 import (
 	"encoding/json"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,25 +25,23 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 )
 
-// w3/182: the calls of Render's SDK v1.13.0 for sandbox ports at a public URL
-// (private alpha on Render) and a sandbox create that mounts a shared
-// filesystem (alpha), as internal/sandbox/testdata/sdk-v1.15.0-contract.json
-// records them (unchanged since v1.13.0), go through the composed server and
-// each gets the refusal the contract names: a sentence saying the feature is
-// not offered, which both SDKs raise as a ClientError carrying it. The shared-filesystem list and
-// create are served since w6/m888 (TestSDKSharedFilesystemListAndCreateAreServed).
-// w22/053 added the run operations `sync` and `session` of the generated
-// clients' connect-sandbox-run. The pinned enum admits both operations to
-// the service, which refuses them before reading or resuming the sandbox.
+// w3/182: the SDK v1.13.0 call of a sandbox create that mounts a shared
+// filesystem (alpha on Render), as internal/sandbox/testdata/sdk-v1.15.0-contract.json
+// records it (unchanged since v1.13.0), goes through the composed server and
+// gets the refusal the contract names: a sentence saying the feature is not
+// offered, which both SDKs raise as a ClientError carrying it. The
+// shared-filesystem list and create are served since w6/m888
+// (TestSDKSharedFilesystemListAndCreateAreServed), and sandbox ports since
+// w22/m939 (TestSDKPortsCallsAreServed). w22/053 added the run operations
+// `sync` and `session` of the generated clients' connect-sandbox-run. The
+// pinned enum admits both operations to the service, which refuses them
+// before reading or resuming the sandbox.
 //
-// The contract's 404 routes are exactly the ones sandbox.NotOfferedRoutes
-// mounts, so a route added to either side without the other fails here. A
-// refused input of an operation bex serves (a create field, a run operation)
-// answers 400 on its own route.
+// Every refusal is a refused input of an operation bex serves (a create
+// field, a run operation), so it answers 400 on its own route: bex mounts no
+// route only to refuse it.
 func TestSDKNotOfferedCallsAreRefusedByName(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "sandbox", "testdata", "sdk-v1.15.0-contract.json"))
 	if err != nil {
@@ -68,13 +65,11 @@ func TestSDKNotOfferedCallsAreRefusedByName(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := notOfferedServer(t)
-	bind := strings.NewReplacer("$SANDBOX", "sbx-"+strings.Repeat("s", 20), "$OWNER", "tea-bex", "$PORT", "8080").Replace
-	pattern := strings.NewReplacer("$SANDBOX", "{id}", "$PORT", "{port}").Replace
+	bind := strings.NewReplacer("$SANDBOX", "sbx-"+strings.Repeat("s", 20), "$OWNER", "tea-bex").Replace
 
-	var routes []string
 	for name, tc := range c.NotOffered.Requests {
-		if path, _, _ := strings.Cut(tc.Path, "?"); tc.Refusal.Status == http.StatusNotFound {
-			routes = append(routes, tc.Method+" /v1"+pattern(path))
+		if tc.Refusal.Status != http.StatusBadRequest {
+			t.Errorf("%s is refused with %d, want the 400 of a refused input on a route bex serves", name, tc.Refusal.Status)
 		}
 		t.Run(name, func(t *testing.T) {
 			body := ""
@@ -98,10 +93,6 @@ func TestSDKNotOfferedCallsAreRefusedByName(t *testing.T) {
 				t.Errorf("with no credential = %d %s, want 401", anonymous.Code, anonymous.Body)
 			}
 		})
-	}
-	slices.Sort(routes)
-	if mounted := slices.Sorted(maps.Keys(sandbox.NotOfferedRoutes)); !slices.Equal(routes, mounted) {
-		t.Errorf("the SDK contract refuses the routes %v, and bex-api mounts %v", routes, mounted)
 	}
 }
 

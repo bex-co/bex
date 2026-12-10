@@ -1,0 +1,241 @@
+{
+  "_comment": "The wire contract between the pinned Render CLI's sandbox ports commands (render-oss/cli since v2.40.0: cmd/sandboxports*.go, cmd/sandboxcreate.go --expose-ports, pkg/sandbox/ports.go, pkg/text/sandbox.go SandboxPortTable, SandboxPortDetail and SandboxDetailWithPorts) and bex-api's four sandbox port routes and create-sandbox (w22/m939; refused by name from w3/m747). lego/cli/sandbox_ports_contract_test.go runs each step that has args, the pinned command, against the step's answer and compares the request it sends and what it prints; lego/backend/internal/api/sandbox_ports_contract_test.go sends every step, in order, through bex-api's composed server, which must answer each status and body, with the created sandbox's id and the deployment's ports domain in place of `sandbox` and `domain`. A step with no args is a request the client's generated code can build but no command sends. `exposedBefore` is how many ports the sandbox exposes when the step is sent. `body` is the part of the request body the answer depends on: the client sends at least these fields. A refusal's `code` is written only where REST writes one: on these routes, which Render's public OpenAPI lacks, only Render's errorCode values and the two port codes Render's SDKs map (w8/411). The port limit's refusal carries limit and usage beside its message, as Render's sandboxPortLimitError does. Ids, timestamps and the domain are fixtures.",
+  "workspace": "tea-bex",
+  "sandbox": "sbx-daoco4pjg4r481aljit0",
+  "domain": "bex.test",
+  "steps": [
+    {
+      "name": "sandboxes create --expose-ports",
+      "args": ["sandboxes", "create", "--expose-ports", "8080,6080"],
+      "request": {
+        "method": "POST",
+        "path": "/v1/sandboxes",
+        "body": {
+          "ownerId": "tea-bex",
+          "exposedPorts": [
+            {
+              "port": 8080,
+              "protocol": "tcp"
+            },
+            {
+              "port": 6080,
+              "protocol": "tcp"
+            }
+          ]
+        },
+        "status": 201
+      },
+      "response": {
+        "id": "sbx-daoco4pjg4r481aljit0",
+        "name": null,
+        "plan": "starter",
+        "status": "creating",
+        "region": "oregon",
+        "timeoutSeconds": 86400,
+        "idleTimeoutSeconds": 900,
+        "networkPolicy": {
+          "type": "deny-all",
+          "default": "deny-all"
+        },
+        "owner": "id-a",
+        "workspace": "tea-bex",
+        "createdAt": "2026-12-10T11:59:00Z",
+        "terminatedAt": null,
+        "exposedPorts": [
+          {
+            "protocol": "tcp",
+            "port": 6080,
+            "url": "https://sbx-daoco4pjg4r481aljit0--6080.bex.test"
+          },
+          {
+            "protocol": "tcp",
+            "port": 8080,
+            "url": "https://sbx-daoco4pjg4r481aljit0--8080.bex.test"
+          }
+        ]
+      }
+    },
+    {
+      "name": "sandboxes ports list",
+      "args": ["sandboxes", "ports", "list", "sbx-daoco4pjg4r481aljit0"],
+      "request": {
+        "method": "GET",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports",
+        "query": "ownerId=tea-bex",
+        "status": 200
+      },
+      "response": [
+        {
+          "protocol": "tcp",
+          "port": 6080,
+          "url": "https://sbx-daoco4pjg4r481aljit0--6080.bex.test"
+        },
+        {
+          "protocol": "tcp",
+          "port": 8080,
+          "url": "https://sbx-daoco4pjg4r481aljit0--8080.bex.test"
+        }
+      ]
+    },
+    {
+      "name": "sandboxes ports expose",
+      "args": [
+        "sandboxes",
+        "ports",
+        "expose",
+        "sbx-daoco4pjg4r481aljit0",
+        "3000"
+      ],
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/3000",
+        "query": "ownerId=tea-bex",
+        "status": 200
+      },
+      "response": {
+        "protocol": "tcp",
+        "port": 3000,
+        "url": "https://sbx-daoco4pjg4r481aljit0--3000.bex.test"
+      }
+    },
+    {
+      "name": "sandboxes ports expose, again",
+      "args": [
+        "sandboxes",
+        "ports",
+        "expose",
+        "sbx-daoco4pjg4r481aljit0",
+        "3000"
+      ],
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/3000",
+        "query": "ownerId=tea-bex",
+        "status": 200
+      },
+      "response": {
+        "protocol": "tcp",
+        "port": 3000,
+        "url": "https://sbx-daoco4pjg4r481aljit0--3000.bex.test"
+      }
+    },
+    {
+      "name": "retrieve-sandbox-port",
+      "request": {
+        "method": "GET",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/3000",
+        "query": "ownerId=tea-bex",
+        "status": 200
+      },
+      "response": {
+        "protocol": "tcp",
+        "port": 3000,
+        "url": "https://sbx-daoco4pjg4r481aljit0--3000.bex.test"
+      }
+    },
+    {
+      "name": "sandboxes ports hide",
+      "args": [
+        "sandboxes",
+        "ports",
+        "hide",
+        "sbx-daoco4pjg4r481aljit0",
+        "3000"
+      ],
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/3000",
+        "query": "ownerId=tea-bex",
+        "status": 204
+      }
+    },
+    {
+      "name": "sandboxes ports hide, again",
+      "args": [
+        "sandboxes",
+        "ports",
+        "hide",
+        "sbx-daoco4pjg4r481aljit0",
+        "3000"
+      ],
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/3000",
+        "query": "ownerId=tea-bex",
+        "status": 204
+      }
+    },
+    {
+      "name": "retrieve-sandbox-port of a hidden port",
+      "request": {
+        "method": "GET",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/3000",
+        "query": "ownerId=tea-bex",
+        "status": 404
+      },
+      "refusal": {
+        "id": "not_found",
+        "code": "port_not_exposed",
+        "message": "port 3000 of sandbox sbx-daoco4pjg4r481aljit0 is not exposed"
+      }
+    },
+    {
+      "name": "sandboxes ports expose past the limit",
+      "args": [
+        "sandboxes",
+        "ports",
+        "expose",
+        "sbx-daoco4pjg4r481aljit0",
+        "9000"
+      ],
+      "exposedBefore": 10,
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/9000",
+        "query": "ownerId=tea-bex",
+        "status": 409
+      },
+      "refusal": {
+        "id": "conflict",
+        "code": "port_limit_exceeded",
+        "message": "sandbox sbx-daoco4pjg4r481aljit0 already exposes 10 ports, the most a sandbox can expose: hide one before you expose another",
+        "limit": 10,
+        "usage": 10
+      }
+    },
+    {
+      "name": "sandboxes ports expose 0",
+      "args": ["sandboxes", "ports", "expose", "sbx-daoco4pjg4r481aljit0", "0"],
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/0",
+        "query": "ownerId=tea-bex",
+        "status": 400
+      },
+      "refusal": {
+        "id": "bad_request",
+        "message": "port 0 is outside the supported range: use a port from 1 to 65535"
+      }
+    },
+    {
+      "name": "sandboxes ports expose execd's port",
+      "args": [
+        "sandboxes",
+        "ports",
+        "expose",
+        "sbx-daoco4pjg4r481aljit0",
+        "44772"
+      ],
+      "request": {
+        "method": "PUT",
+        "path": "/v1/sandboxes/sbx-daoco4pjg4r481aljit0/ports/44772",
+        "query": "ownerId=tea-bex",
+        "status": 400
+      },
+      "refusal": {
+        "id": "bad_request",
+        "message": "port 44772 is reserved for the sandbox's command runner: expose another port"
+      }
+    }
+  ]
+}

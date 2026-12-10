@@ -358,6 +358,9 @@ func WriteErr(w http.ResponseWriter, err error) {
 			w.Header().Set("Retry-After", strconv.Itoa(seconds))
 		}
 		body := map[string]any{"error": msg, "message": msg, "id": statusErrID(code)}
+		for k, v := range ce.Fields {
+			body[k] = v
+		}
 		addErrorCode(w, body, ce.Code)
 		if ce.Params != nil {
 			body["params"] = ce.Params

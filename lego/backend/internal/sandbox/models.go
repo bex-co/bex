@@ -191,6 +191,11 @@ type Sandbox struct {
 	// `sandboxGroupId`, w22/m311). Empty, so omitted, for an agent-session
 	// sandbox, which has none, and when the deployment has no group store.
 	SandboxGroupID string `json:"sandboxGroupId,omitempty"`
+	// ExposedPorts are the sandbox's public ports and their URLs (w22/m939),
+	// on a detail read only (create and get), as Render's
+	// sandboxDetailResponse carries them and its list items do not. nil,
+	// omitted, on a list and where no sandbox URL is served.
+	ExposedPorts *[]ExposedPort `json:"exposedPorts,omitempty"`
 	// ungrouped marks an agent-session sandbox, which belongs to no group. It is
 	// not part of any wire shape.
 	ungrouped bool

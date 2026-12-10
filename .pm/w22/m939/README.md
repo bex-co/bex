@@ -1,20 +1,20 @@
 # w22 · m939 — Render's sandbox ports API on bex: `exposedPorts` on create, `ports.expose/get/list/hide` and `exposedPorts` on every read, over REST, GraphQL and MCP, driven by the unmodified Render CLI and SDKs
 
-**Worker:** worker22 **Goal:** a bex user following Render's sandbox docs exposes, lists and hides sandbox ports with Render's CLI or SDKs unchanged, and the URLs they get back serve. **Status:** todo
+**Worker:** worker22 **Goal:** a bex user following Render's sandbox docs exposes, lists and hides sandbox ports with Render's CLI or SDKs unchanged, and the URLs they get back serve. **Status:** in progress (t001–t005 and t007–t009 done; t006's production walk waits for the pin)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Freeze Render's ports contract from the pinned CLI and SDK generated clients into the sandbox contract fixture | 45m | — |
-| [t002](t002.md) | Core: the exposed set with Render's validation, idempotency, limit, suspend, restore and terminate rules, authorized and audited | 2h | t001 |
-| [t003](t003.md) | REST: the four routes and `exposedPorts` on create and every read; retire `SANDBOX_PORTS_UNSUPPORTED` and keep `port_limit_exceeded` through the error-code filter | 1h | t002, w22/m938/t004 |
-| [t004](t004.md) | GraphQL and MCP: `Sandbox.exposedPorts`, expose and hide mutations, and MCP tools named after the REST verbs | 1h | t002 |
-| [t005](t005.md) | The unmodified Render CLI v2.43.0: `sandboxes create --expose-ports` and `sandboxes ports list\|expose\|hide` walked on dev-N; checklist rows to `[x]` | 45m | t003 |
+| [t001](done/t001.md) | Freeze Render's ports contract from the pinned CLI and SDK generated clients into the sandbox contract fixture — **DONE** | 45m | — |
+| [t002](done/t002.md) | Core: the exposed set with Render's validation, idempotency, limit, suspend, restore and terminate rules, authorized and audited — **DONE** | 2h | t001 |
+| [t003](done/t003.md) | REST: the four routes and `exposedPorts` on create and every read; retire `SANDBOX_PORTS_UNSUPPORTED` and keep `port_limit_exceeded` through the error-code filter — **DONE** | 1h | t002, w22/m938/t004 |
+| [t004](done/t004.md) | GraphQL and MCP: `Sandbox.exposedPorts`, expose and hide mutations, and MCP tools named after the REST verbs — **DONE** | 1h | t002 |
+| [t005](done/t005.md) | The unmodified Render CLI v2.43.0: `sandboxes create --expose-ports` and `sandboxes ports list\|expose\|hide` walked on dev-N; checklist rows to `[x]` — **DONE** | 45m | t003 |
 | [t006](t006.md) | SDK harness: ports steps in both SDKs, walked on production once the pin carries this milestone | 1h | t003 |
-| [t007](t007.md) | Render parity | 30m | t004, t005, t006 |
-| [t008](t008.md) | Simplify | 20m | t007 |
-| [t009](t009.md) | Test coverage | 30m | t007 |
+| [t007](done/t007.md) | Render parity — **DONE** | 30m | t004, t005, t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 30m | t007 |
 | [t010](t010.md) | Closeout | 10m | t009 |
 
 Total: **10 tasks, ~8h**.

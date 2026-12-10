@@ -139,6 +139,8 @@ var sandboxGQLType = graphql.NewObject(graphql.ObjectConfig{
 		// The group the sandbox belongs to (w22/m311); null for an agent-session
 		// sandbox and when the deployment has no group store.
 		"sandboxGroupId": gqlutil.OptionalStrField(func(s Sandbox) any { return s.SandboxGroupID }),
+		// Its public ports (w22/m939), on the detail read.
+		"exposedPorts": sandboxExposedPortsField,
 	}),
 })
 
@@ -284,6 +286,9 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"snapshotName": gqlutil.Arg(graphql.String),
 				// Render's create-time env; write-only, so no read field.
 				"env": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(gqlutil.EnvVarInputType))),
+				// Render's exposedPorts (w22/m939): ports served at public
+				// URLs from the start.
+				"exposedPorts": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(sandboxPortInput))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
 				env, err := envFromArgs(p.Args["env"])
@@ -309,6 +314,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 					BuildName:          gqlutil.Str(p.Args, "buildName"),
 					SnapshotID:         gqlutil.Str(p.Args, "snapshotId"),
 					SnapshotName:       gqlutil.Str(p.Args, "snapshotName"),
+					ExposedPorts:       portsFromArgs(p.Args["exposedPorts"]),
 				})
 			},
 		},
@@ -355,6 +361,7 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 			},
 		},
 	}
+	maps.Copy(fields, s.portMutationFields())
 	maps.Copy(fields, s.groupMutationFields())
 	maps.Copy(fields, s.credentialMutationFields())
 	maps.Copy(fields, s.imageMutationFields())

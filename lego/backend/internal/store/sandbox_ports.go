@@ -45,6 +45,73 @@ func (s *PGStore) ExposedSandboxPort(ctx context.Context, sandboxID string, port
 	return p, classify("sandbox exposed port", err)
 }
 
+// SandboxExposedPorts is one sandbox's exposed set, lowest port first (w22/m939).
+func (s *PGStore) SandboxExposedPorts(ctx context.Context, workspaceID, sandboxID string) ([]int, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT port FROM sandbox_exposed_ports
+		WHERE workspace_id = $1 AND sandbox_id = $2 ORDER BY port`, workspaceID, sandboxID)
+	if err != nil {
+		return nil, classify("sandbox exposed ports", err)
+	}
+	ports, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	if ports == nil {
+		ports = []int{}
+	}
+	return ports, err
+}
+
+// ExposeSandboxPort adds port to the sandbox's exposed set unless the set
+// already holds limit other ports. usage is the set's size afterwards, or, when
+// exceeded, the size that refused it. A port already in the set is no change
+// (Render: "Returns the same URL if already exposed"). Concurrent exposes of
+// one sandbox are serialized, so the set never grows past limit.
+func (s *PGStore) ExposeSandboxPort(ctx context.Context, workspaceID, sandboxID string, port, limit int) (usage int, exceeded bool, err error) {
+	err = s.withTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "sandbox-exposed-ports:"+sandboxID); err != nil {
+			return err
+		}
+		var exposed bool
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*), coalesce(bool_or(port = $3), false) FROM sandbox_exposed_ports
+			WHERE workspace_id = $1 AND sandbox_id = $2`, workspaceID, sandboxID, port).Scan(&usage, &exposed); err != nil {
+			return err
+		}
+		if exposed {
+			return nil
+		}
+		if usage >= limit {
+			exceeded = true
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO sandbox_exposed_ports (workspace_id, sandbox_id, port) VALUES ($1, $2, $3)`,
+			workspaceID, sandboxID, port); err != nil {
+			return err
+		}
+		usage++
+		return nil
+	})
+	return usage, exceeded, classify("sandbox exposed port", err)
+}
+
+// HideSandboxPort removes port from the sandbox's exposed set; removed is false
+// when it was not exposed.
+func (s *PGStore) HideSandboxPort(ctx context.Context, workspaceID, sandboxID string, port int) (removed bool, err error) {
+	tag, err := s.Pool.Exec(ctx, `
+		DELETE FROM sandbox_exposed_ports WHERE workspace_id = $1 AND sandbox_id = $2 AND port = $3`,
+		workspaceID, sandboxID, port)
+	if err != nil {
+		return false, classify("sandbox exposed port", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// DropSandboxExposedPorts empties an ended sandbox's exposed set.
+func (s *PGStore) DropSandboxExposedPorts(ctx context.Context, workspaceID, sandboxID string) error {
+	_, err := s.Pool.Exec(ctx, `DELETE FROM sandbox_exposed_ports WHERE workspace_id = $1 AND sandbox_id = $2`, workspaceID, sandboxID)
+	return classify("sandbox exposed ports", err)
+}
+
 // SandboxPortHold is one operator hold on public sandbox URLs. Sandbox is ""
 // for a hold on every sandbox of the workspace.
 type SandboxPortHold struct {

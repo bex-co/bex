@@ -299,6 +299,10 @@ type Config struct {
 	// ADR104 § Ports and public URLs). It is a port of its own so the Cilium
 	// policy that admits only the edge's identity covers it and nothing else.
 	SandboxPortsResolveAddr string
+	// SandboxPortsDomain is the domain a sandbox port's host is a label of
+	// (BEX_SANDBOX_PORTS_DOMAIN, else BEX_BASE_DOMAIN; w22/m939), where the
+	// ports verbs print a port's URL. The edge's route serves the same one.
+	SandboxPortsDomain string
 
 	ShellTicketSecret      string
 	ShellWSURL             string
@@ -700,6 +704,10 @@ func loadConfig(getenv func(string) string, now time.Time, args []string) (*Conf
 		// The sandbox-ports edge's resolve listener (w22/m937): unset, no
 		// listener and no public sandbox port serves.
 		cfg.SandboxPortsResolveAddr = strings.TrimSpace(getenv("BEX_SANDBOX_PORTS_RESOLVE_ADDR"))
+		cfg.SandboxPortsDomain = strings.TrimSpace(getenv("BEX_SANDBOX_PORTS_DOMAIN"))
+		if cfg.SandboxPortsDomain == "" {
+			cfg.SandboxPortsDomain = strings.TrimSpace(cfg.BaseDomain)
+		}
 		brokerURL, err := sandbox.ValidateBrokerProxyURL(getenv("BEX_SANDBOX_BROKER_URL"))
 		p.err(err)
 		cfg.SandboxBrokerURL = brokerURL

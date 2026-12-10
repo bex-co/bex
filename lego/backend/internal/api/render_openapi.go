@@ -1073,14 +1073,11 @@ func (v *renderRequestValidator) ServeHTTP(w http.ResponseWriter, r *http.Reques
 
 // renderOperation resolves the Render operation a request that bex's REST mux
 // routed to pattern is validated as, together with the /v1-stripped clone the
-// validator reads. ok is false for a route outside the contract: one bex
-// answers as not offered, one the pinned spec has no path for, or a bex-native
-// route that merely looks like a Render path. The test-only response
+// validator reads. ok is false for a route outside the contract: one the
+// pinned spec has no path for, or a bex-native route that merely looks like a
+// Render path. The test-only response
 // validator calls it too, so requests and responses are matched alike.
 func (c *renderOpenAPIContract) renderOperation(pattern string, r *http.Request) (route *routers.Route, pathParams map[string]string, validationRequest *http.Request, ok bool) {
-	if notOfferedRoutes[pattern] {
-		return nil, nil, nil, false
-	}
 	validationRequest = r.Clone(r.Context())
 	urlCopy := *validationRequest.URL
 	urlCopy.Path = strings.TrimPrefix(urlCopy.Path, renderAPIPrefix)
@@ -1125,6 +1122,24 @@ var renderCLIOperationsOutsideSpec = map[string]bool{
 	"GET /v1/postgres/{id}/parameter-overrides":            true,
 	"POST /v1/cli-telemetry-events":                        true,
 	"POST /v1/services/{id}/ephemeral-shell":               true,
+	// Render's sandbox ports (w22/m939), in its CLI's and SDKs' generated
+	// clients and not yet in its public OpenAPI.
+	"GET /v1/sandboxes/{id}/ports":           true,
+	"GET /v1/sandboxes/{id}/ports/{port}":    true,
+	"PUT /v1/sandboxes/{id}/ports/{port}":    true,
+	"DELETE /v1/sandboxes/{id}/ports/{port}": true,
+}
+
+// sdkContractErrorCodes are codes outside the pinned spec's errorCode
+// vocabulary that Render's SDKs read from an operation of
+// renderCLIOperationsOutsideSpec and raise a named error class on: the
+// TypeScript SDK's clientErrorForCode and the Python SDK's
+// _CLIENT_ERRORS_BY_CODE map port_not_exposed, and both raise their port
+// limit class only when the code is port_limit_exceeded
+// (internal/sandbox/testdata/sdk-v1.15.0-contract.json, w22/m939).
+var sdkContractErrorCodes = map[string]bool{
+	sandbox.CodePortNotExposed:    true,
+	sandbox.CodePortLimitExceeded: true,
 }
 
 // withRenderErrorCodes drops from an error on one of Render's operations any
@@ -1150,7 +1165,7 @@ func withRenderErrorCodes(rest *http.ServeMux, contract *renderOpenAPIContract, 
 					}
 				}
 			}
-			return !onRender || contract.errorCodes[code]
+			return !onRender || contract.errorCodes[code] || sdkContractErrorCodes[code]
 		}
 		next.ServeHTTP(core.FilterErrorCodes(w, keep), r)
 	})

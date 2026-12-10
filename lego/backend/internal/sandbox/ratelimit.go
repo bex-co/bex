@@ -100,6 +100,10 @@ const (
 // as the API's scope matrix names it. An operation missing here cannot be
 // mounted: registration panics (handle, limitedFields, addTool).
 //
+// Render's table has no row for a sandbox's ports (w22/m939): their reads take
+// the read row with every other sandbox read, and expose and hide take the
+// terminate row with suspend, the other write to one sandbox.
+//
 // A group's brokered credentials (ADR122) are sandbox group resources: their
 // reads and writes take those two rows. Render's table has no row for shared
 // filesystems (w6/m888), which sandboxes mount as they do a group's images, so
@@ -110,6 +114,8 @@ var rateClasses = map[string]RateClass{
 	"REST POST /v1/sandboxes/{id}/resume":                  RateClassCreate,
 	"REST POST /v1/sandboxes/{id}/terminate":               RateClassTerminate,
 	"REST POST /v1/sandboxes/{id}/suspend":                 RateClassTerminate,
+	"REST PUT /v1/sandboxes/{id}/ports/{port}":             RateClassTerminate,
+	"REST DELETE /v1/sandboxes/{id}/ports/{port}":          RateClassTerminate,
 	"REST POST /v1/sandboxes/{id}/exec":                    RateClassExec,
 	"REST POST /v1/sandboxes/{id}/runs/{operation}/token":  RateClassExec,
 	"REST POST /v1/sandboxes/{id}/execs/{execId}/stop":     RateClassExec,
@@ -120,6 +126,8 @@ var rateClasses = map[string]RateClass{
 	"REST GET /v1/sandboxes/{id}":                                                      RateClassRead,
 	"REST GET /v1/sandboxes/{id}/execs":                                                RateClassRead,
 	"REST GET /v1/sandboxes/{id}/execs/{execId}":                                       RateClassRead,
+	"REST GET /v1/sandboxes/{id}/ports":                                                RateClassRead,
+	"REST GET /v1/sandboxes/{id}/ports/{port}":                                         RateClassRead,
 	"REST GET /v1/sandbox-groups":                                                      RateClassRead,
 	"REST GET /v1/sandbox-groups/{sandboxGroupId}":                                     RateClassRead,
 	"REST GET /v1/sandbox-groups/{sandboxGroupId}/builds":                              RateClassRead,
@@ -147,6 +155,8 @@ var rateClasses = map[string]RateClass{
 	"GQL Mutation.createSandbox":                 RateClassCreate,
 	"GQL Mutation.suspendSandbox":                RateClassTerminate,
 	"GQL Mutation.terminateSandbox":              RateClassTerminate,
+	"GQL Mutation.exposeSandboxPort":             RateClassTerminate,
+	"GQL Mutation.hideSandboxPort":               RateClassTerminate,
 	"GQL Mutation.stopSandboxExecution":          RateClassExec,
 	"GQL Mutation.createSandboxSnapshot":         RateClassCapture,
 	"GQL Query.sandboxes":                        RateClassRead,
@@ -183,11 +193,14 @@ var rateClasses = map[string]RateClass{
 	"MCP spawn_sandbox":                          RateClassCreate,
 	"MCP stop_sandbox":                           RateClassTerminate,
 	"MCP suspend_sandbox":                        RateClassTerminate,
+	"MCP expose_sandbox_port":                    RateClassTerminate,
+	"MCP hide_sandbox_port":                      RateClassTerminate,
 	"MCP sandbox_exec":                           RateClassExec,
 	"MCP stop_sandbox_execution":                 RateClassExec,
 	"MCP create_sandbox_snapshot":                RateClassCapture,
 	"MCP list_sandboxes":                         RateClassRead,
 	"MCP list_sandbox_executions":                RateClassRead,
+	"MCP list_sandbox_ports":                     RateClassRead,
 	"MCP list_sandbox_groups":                    RateClassRead,
 	"MCP get_sandbox_group":                      RateClassRead,
 	"MCP list_sandbox_group_credentials":         RateClassRead,

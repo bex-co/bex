@@ -12,7 +12,10 @@ Reads RENDER_API_KEY (a bex bearer token), RENDER_WORKSPACE_ID, BEX_API_URL
 (the bare origin; the SDK appends /v1 itself) and, optionally,
 SDK_COMPAT_IMAGE (a public linux/amd64 Alpine image to import, whose WORKDIR
 is SDK_COMPAT_IMAGE_WORKDIR) and SDK_COMPAT_SUSPEND (set to also wait out an
-idle suspension, about six minutes, and resume). The audit-log steps page
+idle suspension, about six minutes, and resume), and SDK_COMPAT_PORTS_DIAL
+(host:port to dial a public sandbox URL at, for a dev stack whose sandbox
+hosts do not resolve; its certificate is then not checked). The audit-log
+steps page
 both audit-log lists over the run's window (w22/m903); the organization's
 needs SDK_COMPAT_ORG_ID and SDK_COMPAT_ORG_API_KEY, one of that
 organization's audit-log keys, and is skipped without them.
@@ -22,11 +25,14 @@ import asyncio
 import datetime
 import os
 import secrets
+import socket
+import ssl
 import sys
 import tempfile
 import threading
 import time
 import traceback
+import urllib.parse
 import warnings
 
 from render import Render, RenderAsync
@@ -39,6 +45,8 @@ from render.sandbox import (
     ImageInUseError,
     ImageNotFoundError,
     ImageNotReadyError,
+    PortLimitExceededError,
+    PortNotExposedError,
     SandboxEndedError,
     SandboxExecExit,
     SandboxExecOutput,
@@ -337,6 +345,159 @@ def unknown_sandbox():
     raises(SandboxNotFoundError, lambda: sandboxes.terminate(missing_sandbox))
     raises(SandboxNotFoundError, lambda: sandboxes.suspend(missing_sandbox))
     return f"from_id, terminate and suspend: {said}"
+
+
+# --- a sandbox's public ports (w22/m939) -----------------------------------
+
+# Answers HTTP with the run's token on both ports and, after an upgrade,
+# echoes what it reads. The edge copies an upgraded connection's bytes both
+# ways, so a bare echo shows the WebSocket path.
+PORTS_SERVER = """const http = require("http");
+for (const port of [8080, 6080]) {
+  const srv = http.createServer((req, res) => res.end("sdk-compat RUN\\n"));
+  srv.on("upgrade", (req, sock) => {
+    sock.write("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\n\\r\\n");
+    sock.on("data", (d) => sock.write(d));
+    sock.on("error", () => {});
+  });
+  srv.listen(port, "0.0.0.0");
+}
+"""
+
+
+def dial(url):
+    host = urllib.parse.urlsplit(url).hostname
+    ctx = ssl.create_default_context()
+    target = os.environ.get("SDK_COMPAT_PORTS_DIAL")
+    if target:
+        name, port = target.rsplit(":", 1)
+        addr = (name, int(port))
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    else:
+        addr = (host, 443)
+    return host, ctx.wrap_socket(socket.create_connection(addr, timeout=15), server_hostname=host)
+
+
+def public_get(url):
+    """GET / at a public sandbox URL: (status, body)."""
+    host, sock = dial(url)
+    with sock:
+        sock.sendall(f"GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+        data = b""
+        while chunk := sock.recv(65536):
+            data += chunk
+    head, _, body = data.partition(b"\r\n\r\n")
+    return int(head.split()[1]), body.decode(errors="replace")
+
+
+def public_echo(url, payload):
+    """Upgrade a connection to a public sandbox URL and read the echo back."""
+    host, sock = dial(url)
+    with sock:
+        sock.sendall(
+            f"GET / HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n".encode()
+        )
+        head = sock.recv(4096)
+        assert head.startswith(b"HTTP/1.1 101"), head[:120]
+        sock.sendall(payload)
+        return sock.recv(len(payload))
+
+
+def until(fn, done, seconds=30):
+    """Call fn once a second until done(answer) or seconds pass; returns the
+    last answer."""
+    deadline = time.time() + seconds
+    while True:
+        got = fn()
+        if done(got) or time.time() > deadline:
+            return got
+        time.sleep(1)
+
+
+def ports_create():
+    box = sandboxes.create(name=f"sdk-compat-py-ports-{run}", plan="1c-2g", timeout_seconds=900, network_policy="deny-all", expose_ports=[8080])
+    created.append(box.id)
+    state["ports"] = box.id
+    assert [(p.protocol, p.port) for p in box.exposed_ports] == [("tcp", 8080)], box.exposed_ports
+    url = box.exposed_ports[0].url
+    assert url.startswith(f"https://{box.id}--8080."), url
+    state["url"] = url
+    box = sandboxes.wait_until_running(box.id)
+    assert [p.url for p in box.exposed_ports] == [url], box.exposed_ports
+    return url
+
+
+def ports_read():
+    box_id = state["ports"]
+    assert [(p.port, p.url) for p in sandboxes.ports.list(box_id)] == [(8080, state["url"])]
+    got = sandboxes.ports.get(box_id, 8080)
+    assert (got.protocol, got.port, got.url) == ("tcp", 8080, state["url"]), got
+    return raises(PortNotExposedError, lambda: sandboxes.ports.get(box_id, 6080), code="port_not_exposed")
+
+
+def ports_expose():
+    box_id = state["ports"]
+    first = sandboxes.ports.expose(box_id, 6080)
+    again = sandboxes.ports.expose(box_id, 6080)
+    assert first.url == again.url and first.url.startswith(f"https://{box_id}--6080."), (first, again)
+    state["url6080"] = first.url
+    assert [p.port for p in sandboxes.ports.list(box_id)] == [6080, 8080]
+    return "a second expose answers the same URL"
+
+
+def ports_limit():
+    box_id = state["ports"]
+    extra = list(range(3001, 3009))  # with 6080 and 8080, ten
+    for port in extra:
+        sandboxes.ports.expose(box_id, port)
+    try:
+        sandboxes.ports.expose(box_id, 3009)
+    except PortLimitExceededError as exc:
+        assert (exc.code, exc.limit, exc.usage) == ("port_limit_exceeded", 10, 10), (exc.code, exc.limit, exc.usage)
+        said = f"PortLimitExceededError: limit {exc.limit}, usage {exc.usage}"
+    else:
+        raise AssertionError("an eleventh port was exposed")
+    sandboxes.ports.expose(box_id, 8080)
+    for port in extra:
+        sandboxes.ports.hide(box_id, port)
+    return said + "; an exposed port still exposes at the limit"
+
+
+def ports_serve():
+    box_id = state["ports"]
+    with tempfile.TemporaryDirectory() as tmp:
+        write(os.path.join(tmp, "server.js"), PORTS_SERVER.replace("RUN", run))
+        sandboxes.copy_to(box_id, os.path.join(tmp, "server.js"), "/tmp/sdk-compat-ports.js")
+    out, code = run_command(box_id, "nohup node /tmp/sdk-compat-ports.js >/dev/null 2>&1 &")
+    assert code == 0, (out, code)
+    status, body = until(lambda: public_get(state["url"]), lambda got: got[0] == 200)
+    assert status == 200 and f"sdk-compat {run}" in body, (status, body)
+    echo = public_echo(state["url6080"], run.encode())
+    assert echo == run.encode(), echo
+    return "HTTPS 200 from the sandbox; the upgraded connection echoed"
+
+
+def ports_hide():
+    box_id = state["ports"]
+    sandboxes.ports.hide(box_id, 6080)
+    said = raises(PortNotExposedError, lambda: sandboxes.ports.get(box_id, 6080), code="port_not_exposed")
+    sandboxes.ports.hide(box_id, 6080)  # hiding a port that is not exposed succeeds
+    assert [p.port for p in sandboxes.ports.list(box_id)] == [8080]
+    status = until(lambda: public_get(state["url6080"])[0], lambda got: got == 404, 10)
+    assert status == 404, status
+    return f"its URL answers 404, a second hide succeeds; get: {said}"
+
+
+def ports_terminate():
+    box_id = state["ports"]
+    sandboxes.terminate(box_id)
+    created.remove(box_id)
+    assert sandboxes.ports.list(box_id) == []
+    status = until(lambda: public_get(state["url"])[0], lambda got: got == 404, 10)
+    assert status == 404, status
+    return "lists no port and its URL answers 404"
 
 
 def suspend():
@@ -653,6 +814,8 @@ def snapshot_create():
     # included (w4/m819, ADR104 D4).
     out, code = run_command(state["grouped"], f"printf {run} > $HOME/sdk-compat-marker.txt && printf {run} > /tmp/sdk-compat-marker.txt")
     assert code == 0, (out, code)
+    # The source exposes a port, which a restore does not take (w22/m939).
+    sandboxes.ports.expose(state["grouped"], 8080)
     snap = sandboxes.snapshots.create(state["grouped"], kind="filesystem", name=f"sdk-compat-{run}", wait=True)
     state["snapshot"] = snap.id
     assert snap.status == "available" and snap.kind == "filesystem" and snap.size_bytes and snap.captured_at, snap
@@ -679,10 +842,11 @@ def snapshot_restore():
         out, code = run_command(box.id, "cat $HOME/sdk-compat-marker.txt /tmp/sdk-compat-marker.txt")
         assert (out, code) == (run + run, 0), (label, out, code)
         assert box.network_policy.type == "deny-all", box.network_policy
+        assert box.exposed_ports == [], box.exposed_ports
         # The group's concurrency limit is 3 (update_group): make room again.
         sandboxes.terminate(box.id)
         created.remove(box.id)
-        said.append(f"{label}: $HOME and /tmp markers back")
+        said.append(f"{label}: $HOME and /tmp markers back, no exposed port")
     sandboxes.snapshots.from_id(sandbox_group_id=state["group"], snapshot_id=state["snapshot"])
     return "; ".join(said) + "; the snapshot remains"
 
@@ -940,6 +1104,15 @@ if "id" in state:
     step("generated stop_sandbox_execution", stop_execution)
     step("create with idle_timeout_seconds=59 refused", idle_timeout_refused)
     step("from_id / terminate / suspend unknown sandbox", unknown_sandbox)
+    step("create(expose_ports) / wait_until_running", ports_create)
+    if "ports" in state:
+        step("ports.list / ports.get / PortNotExposedError", ports_read)
+        step("ports.expose twice", ports_expose)
+        step("ports.expose past the limit / PortLimitExceededError", ports_limit)
+        if "url6080" in state:
+            step("public URL over HTTPS and an upgraded connection", ports_serve)
+            step("ports.hide / hidden URL", ports_hide)
+        step("terminate drops the ports", ports_terminate)
     if "default_group" in state:
         step("list_groups", list_groups)
         step("set_default_group (current default)", set_default_unchanged)

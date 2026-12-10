@@ -61,11 +61,11 @@ const (
 	// defaultCacheTTL is how long one resolve answers the requests for its
 	// port. A port hidden or a sandbox suspended in that window still serves
 	// a new request for at most this long; open ones are ended by Run.
-	defaultCacheTTL = 2 * time.Second
+	defaultCacheTTL = sandboxhost.CacheTTL
 	// defaultWatchInterval is how often Run re-asks about each tracked port.
 	// With a resolve's few milliseconds, a hide ends the port's open
 	// connections within about this, inside the 5 s ADR104 allows.
-	defaultWatchInterval = 2 * time.Second
+	defaultWatchInterval = sandboxhost.WatchInterval
 	// watchParallelism bounds the re-asks one watch pass runs at once.
 	watchParallelism = 16
 	// dialTimeout bounds the connect to a sandbox pod.

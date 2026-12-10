@@ -29,10 +29,11 @@ import (
 )
 
 // notOfferedContract mirrors lego/cli/testdata/sandbox-not-offered-contract.json:
-// the commands and flags of sandbox ports and shared filesystems (v2.40.0, and
-// v2.41.0's shared-filesystems create), which bex does not offer, each with
-// the request the pinned client sends and the refusal bex-api answers
-// (lego/backend/internal/api/sandbox_not_offered_contract_test.go).
+// the commands and flags of shared filesystems (v2.40.0, and v2.41.0's
+// shared-filesystems create), which bex does not offer whole, each with the
+// request the pinned client sends and the refusal bex-api answers
+// (lego/backend/internal/api/sandbox_not_offered_contract_test.go). Sandbox
+// ports are served since w22/m939 (sandbox_ports_contract_test.go).
 type notOfferedContract struct {
 	Commands map[string]struct {
 		Args    []string        `json:"args"`
@@ -45,7 +46,7 @@ type notOfferedContract struct {
 // sentence, which names the feature, and exits non-zero. The client adds the
 // status and, when the answer has one, the code. A flag is never dropped: the
 // create carries it, and nothing is created.
-func TestPinnedPortsAndSharedFilesystemCommandsPrintBexRefusals(t *testing.T) {
+func TestPinnedSharedFilesystemCommandsPrintBexRefusals(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "sandbox-not-offered-contract.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -54,8 +55,8 @@ func TestPinnedPortsAndSharedFilesystemCommandsPrintBexRefusals(t *testing.T) {
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Commands) != 7 {
-		t.Fatalf("the contract has %d commands, want the six v2.40.0 added and v2.41.0's create", len(c.Commands))
+	if len(c.Commands) != 3 {
+		t.Fatalf("the contract has %d commands, want v2.40.0's list and create flag and v2.41.0's create", len(c.Commands))
 	}
 	for name, tc := range c.Commands {
 		t.Run(name, func(t *testing.T) {

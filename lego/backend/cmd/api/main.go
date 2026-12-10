@@ -1796,6 +1796,11 @@ func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.C
 		// that omits it, not the production value.
 		deps.SandboxTemplates = sandboxTemplateRegistry(cfg.SandboxImage, cfg.AgentSessionImage)
 		deps.SandboxDefaultPlan = sandbox.DefaultPlan
+		// The ports verbs print URLs only where the edge can resolve them: with
+		// no resolve listener every sandbox URL would answer 503 (w22/m939).
+		if cfg.SandboxPortsResolveAddr != "" {
+			deps.SandboxPortsDomain = cfg.SandboxPortsDomain
+		}
 		// The Render CLI's `ea sandbox create` sends no template (no such flag), so
 		// an empty template resolves to this registered default (w3/m32 t009).
 		deps.SandboxDefaultTemplate = "base"

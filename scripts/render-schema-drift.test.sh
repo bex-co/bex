@@ -417,7 +417,7 @@ check "an unreadable provider release fails" 1 "::error title=Render Terraform p
 # pinned CLI's client.
 check "matching clients pass and list each client-only operation" 0 "  served    POST /blueprints  (render-oss/cli $pinned_cli_version" with_clients
 check "the run log names an omitted operation and its clients" 0 "  omitted   POST /hosted-repos/{hostedRepoId}/git-credentials  (render-oss/cli $pinned_cli_version, render-oss/sdk $sdk_tag)" with_clients
-check "the verbatim oapi-codegen function is read" 0 "  omitted   $real_shape_operation  (render-oss/cli $pinned_cli_version, render-oss/sdk $sdk_tag)" with_clients
+check "the verbatim oapi-codegen function is read" 0 "  served    $real_shape_operation  (render-oss/cli $pinned_cli_version, render-oss/sdk $sdk_tag)" with_clients
 
 # An operation a client sends that is in neither the OpenAPI nor the ledger,
 # the way Hosted Git reached SDK v1.10.0: the failure names the client.

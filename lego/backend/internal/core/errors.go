@@ -277,8 +277,12 @@ func Err(msg string) error { return constErr(msg) }
 // checks working — e.g. errors.Is(err, ErrBadRequest) is true for a
 // *CodedError that wraps ErrBadRequest.
 type CodedError struct {
-	Code     string
-	Params   map[string]any
+	Code   string
+	Params map[string]any
+	// Fields are written at the top of a REST error body beside its message
+	// and code, for a contract whose error schema names fields of its own
+	// (Render's sandboxPortLimitError carries limit and usage there).
+	Fields   map[string]any
 	sentinel error
 	msg      string
 }
@@ -539,11 +543,6 @@ func NewForbiddenError(code, msg string, params map[string]any) *CodedError {
 func NewNotFoundError(code, msg string, params map[string]any) *CodedError {
 	return &CodedError{Code: code, Params: params, sentinel: ErrNotFound, msg: msg}
 }
-
-// NotOffered is the named 404 a Render route bex deliberately does not serve
-// answers (Code/Message feed NewNotFoundError), so a Render client prints why
-// instead of the router's bare 404.
-type NotOffered struct{ Code, Message string }
 
 // NotFoundCode is a missing resource's code: ErrNotFound's, and NotFound's.
 // A feature-specific not-found keeps its own (NewNotFoundError).

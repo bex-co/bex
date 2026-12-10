@@ -63,10 +63,10 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 			BuildName string `json:"buildName"`
 			// Render CLI v2.36 / SDK v1.8 `--name`.
 			Name string `json:"name"`
-			// Render CLI v2.40 `--expose-ports` and `--shared-filesystem`:
-			// declared so that create refuses them by name after
-			// authorization (refuseNotOfferedCreateFields).
-			ExposedPorts      []json.RawMessage `json:"exposedPorts"`
+			// Render CLI v2.40 `--expose-ports` (w22/m939).
+			ExposedPorts []PortRequest `json:"exposedPorts"`
+			// `--shared-filesystem`: declared so that create refuses it by
+			// name after authorization (refuseNotOfferedCreateFields).
 			SharedFilesystems []json.RawMessage `json:"sharedFilesystems"`
 		}
 		// A missing/empty body is fine — template+plan fall back to defaults —
@@ -248,6 +248,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	s.handle(mux, "POST /v1/sandboxes/{id}/resume", func(w http.ResponseWriter, r *http.Request) {
 		s.lifecycleREST(w, r, http.StatusNoContent, s.Resume)
 	})
+	s.registerPortREST(mux)
 	s.registerGroupREST(mux)
 	s.registerImageREST(mux)
 	s.registerSnapshotREST(mux)
