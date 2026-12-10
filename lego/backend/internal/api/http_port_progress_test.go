@@ -32,8 +32,8 @@ import (
 
 func TestHTTPPortProgressHistoryKeepsEachDeploysListener(t *testing.T) {
 	at := time.Date(2026, 10, 28, 16, 0, 0, 0, time.UTC)
-	oldEnd, newEnd := at.Add(-time.Minute), at
-	old := store.Deploy{ID: "dep-rabbitmq", Status: store.DeployDeactivated, DetectedHTTPPort: 15672, CreatedAt: at.Add(-2 * time.Minute), FinishedAt: &oldEnd}
+	oldEnd, newEnd := at.Add(-10*time.Minute), at
+	old := store.Deploy{ID: "dep-rabbitmq", Status: store.DeployDeactivated, DetectedHTTPPort: 15672, CreatedAt: oldEnd.Add(-time.Minute), FinishedAt: &oldEnd, UpdatedAt: newEnd}
 	latest := store.Deploy{ID: "dep-nginx", Status: store.DeployLive, DetectedHTTPPort: 80, CreatedAt: at.Add(-time.Minute), FinishedAt: &newEnd}
 	app := sampleApp("web")
 	// The App has already moved to a third image's candidate. Historical lines
@@ -43,7 +43,7 @@ func TestHTTPPortProgressHistoryKeepsEachDeploysListener(t *testing.T) {
 		DeployStore: &conformDeployStore{byApp: map[string][]store.Deploy{"web": {latest, old}}},
 		LogHistory:  func(context.Context, string, logs.LogQuery) ([]logs.LogEntry, error) { return nil, nil },
 	})
-	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{App: "web", Types: []string{logs.LogTypeBuild}, Since: at.Add(-3 * time.Minute), End: at.Add(time.Minute)})
+	entries, err := server.Logs.QueryLogs(context.Background(), logs.LogQuery{App: "web", Types: []string{logs.LogTypeBuild}, Since: oldEnd.Add(5 * time.Minute), End: at.Add(5 * time.Minute)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,10 +64,10 @@ func TestHTTPPortProgressHistoryKeepsEachDeploysListener(t *testing.T) {
 		}
 	}
 	oldLine, newLine := found[wantOld], found[wantNew]
-	if oldLine.Timestamp != oldEnd.Format(time.RFC3339Nano) || newLine.Timestamp != newEnd.Format(time.RFC3339Nano) || oldLine.Labels[logs.LabelInstance] == newLine.Labels[logs.LabelInstance] {
+	if oldLine.Timestamp != oldEnd.Add(5*time.Minute).Format(time.RFC3339Nano) || newLine.Timestamp != newEnd.Add(5*time.Minute).Format(time.RFC3339Nano) || oldLine.Labels[logs.LabelInstance] == newLine.Labels[logs.LabelInstance] {
 		t.Fatalf("historical narration=%v entries=%+v", found, entries)
 	}
-	if docsByDeploy[old.ID].Timestamp != oldEnd.Format(time.RFC3339Nano) || docsByDeploy[latest.ID].Timestamp != newEnd.Format(time.RFC3339Nano) {
+	if docsByDeploy[old.ID].Timestamp != oldEnd.Add(5*time.Minute).Format(time.RFC3339Nano) || docsByDeploy[latest.ID].Timestamp != newEnd.Add(5*time.Minute).Format(time.RFC3339Nano) {
 		t.Fatalf("port docs narration=%v entries=%+v", docsByDeploy, entries)
 	}
 }

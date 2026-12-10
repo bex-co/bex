@@ -41,53 +41,53 @@ func rendersDetectedPortLine(port int32) string {
 
 func TestHTTPPortNarrationUsesTheClosedDeployRecord(t *testing.T) {
 	finished := time.Date(2026, 10, 28, 16, 0, 0, 0, time.UTC)
+	due := finished.Add(5 * time.Minute)
+	fixture := DeployProgress{ID: "dep-record", Status: "live", CreatedAt: finished.Add(-time.Minute), FinishedAt: finished,
+		DetectedHTTPPort: 10000, ReadAt: due, LiveURLs: []string{"https://web.onbex.co"}}
 	for _, tc := range []struct {
-		name, status string
-		port         int32
-		finished     time.Time
-		want         bool
+		name, serviceType string
+		change            func(*DeployProgress)
+		want              bool
 	}{
-		{"live detected", "live", 15672, finished, true},
-		{"historical detected", "deactivated", 80, finished, true},
-		{"older unrecorded deploy", "deactivated", 0, finished, false},
-		{"failed candidate", "update_failed", 15672, finished, false},
-		{"pending candidate", "update_in_progress", 15672, time.Time{}, false},
-		{"invalid port", "live", 65536, finished, false},
+		{name: "default web port", want: true},
+		{name: "user PORT", change: func(d *DeployProgress) { d.DetectedHTTPPort = 8080 }, want: true},
+		{name: "image primary", change: func(d *DeployProgress) { d.DetectedHTTPPort = 8000 }, want: true},
+		{name: "before due", change: func(d *DeployProgress) { d.ReadAt = due.Add(-time.Nanosecond) }},
+		{name: "deactivated after due", change: func(d *DeployProgress) { d.Status, d.DeactivatedAt = "deactivated", due }, want: true},
+		{name: "deactivated before due", change: func(d *DeployProgress) { d.Status, d.DeactivatedAt = "deactivated", due.Add(-time.Second) }},
+		{name: "unrecorded port", change: func(d *DeployProgress) { d.DetectedHTTPPort = 0 }},
+		{name: "failed candidate", change: func(d *DeployProgress) { d.Status = "update_failed" }},
+		{name: "pending candidate", change: func(d *DeployProgress) { d.Status, d.FinishedAt = "update_in_progress", time.Time{} }},
+		{name: "invalid port", change: func(d *DeployProgress) { d.DetectedHTTPPort = 65536 }},
+		{name: "private", serviceType: "private_service"},
+		{name: "static", serviceType: "static_site"},
+		{name: "worker", serviceType: "background_worker"},
+		{name: "cron", serviceType: "cron_job"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			row := DeployProgress{ID: "dep-record", Status: tc.status, CreatedAt: finished.Add(-time.Minute), FinishedAt: tc.finished, DetectedHTTPPort: tc.port}
-			entries := progressLines(row, progressContext{})
-			wantDetected := rendersDetectedPortLine(tc.port)
-			found := -1
-			for i, entry := range entries {
-				if entry.Message != wantDetected && !strings.Contains(entry.Message, "Detected service running on port") && !strings.Contains(entry.Message, "Detected HTTP") {
-					continue
-				}
-				found = i
-				if entry.Message != wantDetected {
-					t.Fatalf("detected port message = %q, want Render's %q", entry.Message, wantDetected)
-				}
-				if entry.Timestamp != finished.Format(time.RFC3339Nano) || entry.Labels[LabelInstance] != row.ID || entry.Labels[LabelType] != LogTypeBuild || entry.Labels["container"] != progressContainer {
-					t.Fatalf("wrong narration identity: %+v", entry)
-				}
+			row := fixture
+			if tc.change != nil {
+				tc.change(&row)
 			}
-			if (found >= 0) != tc.want {
-				t.Fatalf("narration=%+v, wantedHTTP=%v", entries, tc.want)
-			}
+			entries := progressLines(row, progressContext{serviceType: tc.serviceType})
+			found := slices.IndexFunc(entries, func(e LogEntry) bool { return e.Message == rendersDetectedPortLine(row.DetectedHTTPPort) })
 			if !tc.want {
-				for _, entry := range entries {
-					if entry.Message == rendersDetectedPortDocs {
-						t.Fatalf("unexpected green port docs line: %+v", entries)
+				for _, e := range entries {
+					if strings.Contains(e.Message, "Detected service running on port") || e.Message == rendersDetectedPortDocs {
+						t.Fatalf("unexpected port confirmation: %+v", e)
 					}
 				}
 				return
 			}
-			if found+2 >= len(entries) || entries[found+1].Message != rendersDetectedPortDocs || entries[found+2].Message != rendersLive {
-				t.Fatalf("detected port + green docs must immediately precede live: %+v", entries)
+			if found < 1 || found != len(entries)-2 || entries[found+1].Message != rendersDetectedPortDocs ||
+				displayText(entries[found-1].Message) != primaryURLRule {
+				t.Fatalf("confirmation must follow the primary URL block: %+v", entries)
 			}
-			docs := entries[found+1]
-			if docs.Timestamp != finished.Format(time.RFC3339Nano) || docs.Labels[LabelInstance] != row.ID || docs.Labels[LabelType] != LogTypeBuild || docs.Labels["container"] != progressContainer {
-				t.Fatalf("wrong docs narration identity: %+v", docs)
+			for _, e := range entries[found:] {
+				if e.Timestamp != due.Format(time.RFC3339Nano) || e.Labels[LabelInstance] != row.ID ||
+					e.Labels[LabelType] != LogTypeBuild || e.Labels["container"] != progressContainer {
+					t.Fatalf("wrong confirmation identity: %+v", e)
+				}
 			}
 		})
 	}
@@ -96,12 +96,22 @@ func TestHTTPPortNarrationUsesTheClosedDeployRecord(t *testing.T) {
 func TestHTTPPortProgressFollowerEmitsOnce(t *testing.T) {
 	svc := newService(nil, sampleApp("web"))
 	at := time.Date(2026, 10, 28, 16, 0, 0, 0, time.UTC)
-	row := DeployProgress{ID: "dep-http", Status: "live", CreatedAt: at.Add(-time.Minute), FinishedAt: at, DetectedHTTPPort: 15672}
+	row := DeployProgress{ID: "dep-http", Status: "live", CreatedAt: at.Add(-time.Minute), FinishedAt: at, DetectedHTTPPort: 15672, ReadAt: at}
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{row}, nil }
 	follower := svc.newProgressFollower(LogQuery{App: "web", Types: []string{LogTypeBuild}}, "web", progressContext{})
 	var entries []LogEntry
+	emit := func(e LogEntry) error { entries = append(entries, e); return nil }
+	if err := follower.emitReached(t.Context(), emit); err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(entries, func(e LogEntry) bool {
+		return e.Message == rendersDetectedPortLine(15672) || e.Message == rendersDetectedPortDocs
+	}) {
+		t.Fatal("follower emitted a port confirmation before it was due")
+	}
+	row.ReadAt = at.Add(5 * time.Minute)
 	for range 3 {
-		if err := follower.emitReached(t.Context(), func(e LogEntry) error { entries = append(entries, e); return nil }); err != nil {
+		if err := follower.emitReached(t.Context(), emit); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -122,14 +132,14 @@ func TestHTTPPortProgressFollowerEmitsOnce(t *testing.T) {
 
 // w32/099: REST /v1/logs, SSE and WebSocket /v1/logs/subscribe, GraphQL logs
 // and MCP list_logs all return Render's two green port-detection lines in exact
-// byte order before `==> Your service is live 🎉`, with identical IDs.
+// byte order after `==> Your service is live 🎉`, with identical IDs.
 func TestDetectedPortLinesReadTheSameAcrossSurfaces(t *testing.T) {
 	app := sampleApp("web")
 	app.Spec.Repo = rolloutRepo
 	opened := time.Now()
 	soon := func(d time.Duration) time.Time { return opened.Add(d).UTC() }
 	created, started, finished := soon(30*time.Minute), soon(31*time.Minute), soon(72*time.Minute)
-	wantTriple := []string{rendersDetectedPortLine(8000), rendersDetectedPortDocs, rendersLive}
+	wantTriple := []string{rendersLive, rendersDetectedPortLine(8000), rendersDetectedPortDocs}
 
 	svc := newService(map[string][]string{
 		"bld-web-gen-4-a": {soon(time.Hour).Format(time.RFC3339Nano) + " ==> Build successful 🎉"},
@@ -139,17 +149,17 @@ func TestDetectedPortLinesReadTheSameAcrossSurfaces(t *testing.T) {
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 	var mu sync.Mutex
 	row := DeployProgress{ID: "dep-port", Generation: 4, Status: "live", Built: true, Commit: "abc1234def5678",
-		DetectedHTTPPort: 8000, CreatedAt: created, StartedAt: started, FinishedAt: finished}
+		DetectedHTTPPort: 8000, CreatedAt: created, StartedAt: started, FinishedAt: finished, ReadAt: finished.Add(5 * time.Minute)}
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		return []DeployProgress{row}, nil
 	}
 
-	start, end := finished.Add(-time.Second).Format(time.RFC3339), finished.Add(time.Second).Format(time.RFC3339)
+	start, end := finished.Add(-time.Second).Format(time.RFC3339), finished.Add(5*time.Minute+time.Second).Format(time.RFC3339)
 	extractTriple := func(surface string, messages, ids []string) []string {
 		t.Helper()
-		if di, li := slices.Index(messages, wantTriple[0]), slices.Index(messages, rendersLive); di >= 0 && li >= 0 && di > li {
+		if di, li := slices.Index(messages, wantTriple[1]), slices.Index(messages, rendersLive); di >= 0 && li >= 0 && di < li {
 			slices.Reverse(messages)
 			slices.Reverse(ids)
 		}
@@ -179,8 +189,8 @@ func TestDetectedPortLinesReadTheSameAcrossSurfaces(t *testing.T) {
 	if err := json.Unmarshal(recSearch.Body.Bytes(), &searchEnv); err != nil || recSearch.Code != http.StatusOK {
 		t.Fatalf("REST search = %d %s (%v)", recSearch.Code, recSearch.Body, err)
 	}
-	if len(searchEnv.Logs) != 1 || searchEnv.Logs[0].Message != wantTriple[0] || searchEnv.Logs[0].ID != restIDs[0] {
-		t.Fatalf("REST display search = %+v, want [%q / %s]", searchEnv.Logs, wantTriple[0], restIDs[0])
+	if len(searchEnv.Logs) != 1 || searchEnv.Logs[0].Message != wantTriple[1] || searchEnv.Logs[0].ID != restIDs[1] {
+		t.Fatalf("REST display search = %+v, want [%q / %s]", searchEnv.Logs, wantTriple[1], restIDs[1])
 	}
 
 	// GraphQL logs
@@ -293,10 +303,23 @@ func TestDetectedPortLinesReadTheSameAcrossSurfaces(t *testing.T) {
 	}
 	readWS(func() bool { return slices.Contains(messages, "==> Build successful 🎉") }, 5*time.Second)
 	mu.Lock()
-	row.Status, row.FinishedAt, row.DetectedHTTPPort = "live", finished, 8000
+	row.Status, row.FinishedAt, row.DetectedHTTPPort, row.ReadAt = "live", finished, 8000, finished.Add(5*time.Minute-time.Nanosecond)
 	mu.Unlock()
 	readWS(func() bool { return slices.Contains(messages, rendersLive) }, 5*time.Second)
+	if slices.Contains(messages, wantTriple[1]) || slices.Contains(messages, wantTriple[2]) {
+		t.Fatalf("WebSocket delivered a port confirmation before the delay elapsed: %q", messages)
+	}
+	mu.Lock()
+	row.ReadAt = finished.Add(5 * time.Minute)
+	mu.Unlock()
+	readWS(func() bool { return slices.Contains(messages, wantTriple[2]) }, 5*time.Second)
 	readWS(func() bool { return false }, 100*time.Millisecond)
+	pair := slices.DeleteFunc(slices.Clone(messages), func(msg string) bool {
+		return msg != wantTriple[1] && msg != wantTriple[2]
+	})
+	if !slices.Equal(pair, wantTriple[1:]) {
+		t.Fatalf("WebSocket confirmation = %q, want exactly one pair", pair)
+	}
 	if wsIDs := extractTriple("WebSocket", messages, ids); !slices.Equal(wsIDs, restIDs) {
 		t.Fatalf("WebSocket ids %q, REST %q", wsIDs, restIDs)
 	}

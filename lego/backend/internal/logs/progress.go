@@ -74,9 +74,10 @@ type DeployProgress struct {
 	// deploys, rollbacks, restarts, and pre-migration rows.
 	Repo             string
 	Branch           string
-	Commit           string // resolved commit sha; "" when unresolved
-	DetectedHTTPPort int32  // verified listener saved on this deploy, never borrowed from the current App
-	FailureReason    string // human-actionable cause on a failed deploy (w5/064); "" when none
+	Commit           string    // resolved commit sha; "" when unresolved
+	DetectedHTTPPort int32     // serving port saved on this deploy, never borrowed from the current App
+	DeactivatedAt    time.Time // when a newer release took over, if recorded
+	FailureReason    string    // human-actionable cause on a failed deploy (w5/064); "" when none
 	// Built reports that a build actually ran for this deploy — the same
 	// evidence the Events tab shows as Build started/ended (a `build_started`
 	// service event fact). Deploys that run no build (rollbacks, and any
@@ -831,9 +832,6 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 	out = append(out, rolloutLinesWith(d, deploying, includeClosing)...)
 	out = append(out, portScanLines(d)...)
 	if includeClosing && !d.FinishedAt.IsZero() {
-		for _, msg := range detectedPortLines(d) {
-			add(d.FinishedAt, msg)
-		}
 		for _, msg := range closingLines(d, pc.serviceType) {
 			add(d.FinishedAt, msg)
 		}
@@ -842,6 +840,12 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 		for i, msg := range primaryURLLines(d) {
 			add(d.FinishedAt.Add(time.Duration(i+1)*primaryURLLineStep), msg)
 		}
+	}
+	// The confirmation is earned at its own timestamp, independent of
+	// the deploy's verdict and the latter's catch-up window.
+	if at := portConfirmationAt(d, pc); !at.IsZero() && !at.After(d.ReadAt) {
+		add(at, styled(renderlog.PlatformSuccess, fmt.Sprintf(detectedPortLineFormat, d.DetectedHTTPPort)))
+		add(at, styled(renderlog.PlatformSuccess, portScanDocsLine))
 	}
 	return out
 }
@@ -1281,18 +1285,22 @@ func portScanWordingAt(d DeployProgress, t time.Time) portScanWording {
 	return portScanPlain
 }
 
-// detectedPortLines are Render's two green lines when a web service's deploy
-// detected its serving port (kush252/Sentry-AI investigation_data.jsonl at
-// 13d4e291cc; w32/099): `==> Detected service running on port <N>` followed by
-// the port-binding docs line, both in PlatformSuccess green.
-func detectedPortLines(d DeployProgress) []string {
-	if (d.Status != "live" && d.Status != "deactivated") || d.DetectedHTTPPort <= 0 || d.DetectedHTTPPort > 65535 {
-		return nil
+// Render's successful port scan reports the serving port about five minutes
+// after the live message (w33/021). A release replaced before then has no
+// confirmation. A confirmation that was already due survives replacement.
+const portConfirmationDelay = 5 * time.Minute
+
+func portConfirmationAt(d DeployProgress, pc progressContext) time.Time {
+	if (pc.serviceType != "" && pc.serviceType != appv1alpha1.TypeWebService) ||
+		(d.Status != "live" && d.Status != "deactivated") || d.FinishedAt.IsZero() ||
+		d.DetectedHTTPPort <= 0 || d.DetectedHTTPPort > 65535 {
+		return time.Time{}
 	}
-	return []string{
-		styled(renderlog.PlatformSuccess, fmt.Sprintf(detectedPortLineFormat, d.DetectedHTTPPort)),
-		styled(renderlog.PlatformSuccess, portScanDocsLine),
+	at := d.FinishedAt.Add(portConfirmationDelay)
+	if !d.DeactivatedAt.IsZero() && d.DeactivatedAt.Before(at) {
+		return time.Time{}
 	}
+	return at
 }
 
 // portScanLines are the scan lines d has earned: one when its stall first
@@ -1694,13 +1702,17 @@ func (q LogQuery) excludesProgressLines() bool {
 	return false
 }
 
-// rowStoryEnd is the moment of d's last line: a Build Source carrier's close,
-// else storyEnd.
+// rowStoryEnd bounds the history of d, including its delayed port
+// confirmation. An ongoing hook still leaves the end open.
 func rowStoryEnd(d DeployProgress, pc progressContext) time.Time {
 	if pc.isBuildSource() {
 		return d.FinishedAt
 	}
-	return storyEnd(d, pc.hook)
+	end := storyEnd(d, pc.hook)
+	if at := portConfirmationAt(d, pc); !end.IsZero() && at.After(end) {
+		return at
+	}
+	return end
 }
 
 // rowProgress splits d's platform lines into the story so far and the IDs of
@@ -1856,10 +1868,9 @@ func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource s
 	isBS := pc.isBuildSource()
 	for i, d := range rows {
 		// Skip rows that ended before the window opened; per-line keep()
-		// applies the exact bounds below. A row's primary URL block and its
-		// initial deploy hook come after the row itself closed, so it ends
-		// with them (Build Source carriers have neither), as does a verdict
-		// held after its canceled build's last line (closeAfterBuild).
+		// applies the exact bounds below. The row can earn lines after close:
+		// its primary URL block, port confirmation, hook, or a canceled
+		// build's verdict held until after its last line (closeAfterBuild).
 		if ended := rowEnd(d, pc); !q.Since.IsZero() && !ended.IsZero() && ended.Before(q.Since) {
 			continue
 		}

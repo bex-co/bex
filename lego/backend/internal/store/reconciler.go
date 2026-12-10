@@ -1353,7 +1353,7 @@ func (r *Reconciler) recordDeploy(ctx context.Context, d DesiredApp, open Deploy
 			ran.Ref = r.servedReleaseImage(ctx, cur, open.Generation)
 		}
 		ran.SHA = releaseImageDigest(cur, open.Generation)
-		ran.DetectedHTTPPort = releaseDetectedHTTPPort(cur, open.Generation, ran.Ref)
+		ran.DetectedHTTPPort = releaseHTTPPort(cur, open.Generation, ran.Ref)
 		ran.Commit = builtCommit(cur, ran.Ref)
 		ran.URLs = liveURLs(cur)
 	}
@@ -2736,23 +2736,26 @@ func (r *Reconciler) servedReleaseImage(ctx context.Context, app *appv1alpha1.Ap
 	return ""
 }
 
-// releaseDetectedHTTPPort accepts only a selected HTTP listener for this exact
-// release and image. A candidate's port must never narrate an older deploy.
-// A configured-port web service (a native one, or one switched to an image)
-// names the lone HTTP listener bound-port detection serves it on (w8/177,
-// w8/m504) when this release is the one the operator runs.
-func releaseDetectedHTTPPort(app *appv1alpha1.App, generation int64, image string) int32 {
-	if generation <= 0 || image == "" {
+// releaseHTTPPort snapshots the port of the web release that went live. A
+// configured service reads its serving settings only for the active revision.
+// Image networks are matched by both image and release so an older row cannot
+// pick up a newer candidate's port.
+func releaseHTTPPort(app *appv1alpha1.App, generation int64, image string) int32 {
+	if generation <= 0 || image == "" || app.Spec.Type != appv1alpha1.TypeWebService {
 		return 0
 	}
-	if !app.Spec.UsesWebImagePorts() {
-		if app.Spec.Type == appv1alpha1.TypeWebService && servesGeneration(app, generation) && app.ServingPortDetected() {
-			return app.Status.DetectedPort
+	if !app.RuntimeSpec().UsesWebImagePorts() {
+		if servesGeneration(app, generation) && (app.Status.ReleaseGeneration == 0 || app.Status.ReleaseGeneration == generation) {
+			port := app.ServingPort()
+			if port > 0 && port <= 65535 && !appv1alpha1.IsReservedImagePort(port) {
+				return port
+			}
 		}
 		return 0
 	}
 	for _, network := range []*appv1alpha1.ImageNetworkStatus{app.Status.ServingNetwork, app.Status.ImageNetwork} {
-		if network == nil || network.HTTPSelection != appv1alpha1.HTTPSelectionDetected || network.Image != image || network.PrimaryPort < 1 || network.PrimaryPort > 65535 {
+		if network == nil || network.HTTPSelection == "" || network.Image != image || network.PrimaryPort < 1 ||
+			network.PrimaryPort > 65535 || appv1alpha1.IsReservedImagePort(network.PrimaryPort) {
 			continue
 		}
 		if observed, ok := appv1alpha1.RevisionGeneration(network.Revision); ok && observed == generation {

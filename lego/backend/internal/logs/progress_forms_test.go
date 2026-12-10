@@ -88,7 +88,7 @@ func formStory() []LogEntry {
 	live := DeployProgress{
 		ID: "dep-live", Status: "live", Generation: 3, Commit: "90aff00645fe42f6", Built: true, DetectedHTTPPort: 8080,
 		CreatedAt: at(0), StartedAt: at(1), RolloutStartedAt: at(40), AppStartedAt: []time.Time{at(50)},
-		StartCommand: "node main.js", WebConcurrencyDefault: 1, FinishedAt: at(60),
+		StartCommand: "node main.js", WebConcurrencyDefault: 1, FinishedAt: at(60), ReadAt: at(360),
 		LiveURLs:  []string{"https://hello.onbex.co", "https://www.hello.example"},
 		PreDeploy: PreDeployRun{Status: preDeploySucceeded, StartedAt: at(20), ContainerStartedAt: at(25), FinishedAt: at(30), Command: "npm run migrate", Native: true},
 	}

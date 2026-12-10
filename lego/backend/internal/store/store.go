@@ -423,7 +423,7 @@ type Deploy struct {
 	// and forever for a deploy that never serves or whose digest the operator
 	// did not observe.
 	ImageSHA string `json:"-"`
-	// DetectedHTTPPort preserves this live deploy's verified HTTP listener for
+	// DetectedHTTPPort preserves this live web deploy's serving port for
 	// historical platform logs after another release replaces the App.
 	DetectedHTTPPort int32      `json:"-"`
 	RollbackOf       string     `json:"rollbackOf,omitempty"`
@@ -4188,7 +4188,7 @@ func (s *PGStore) DeployIDByGeneration(ctx context.Context, appID string, genera
 // RanImage is what a deploy put into the cluster, known once it goes live:
 // Ref is its resolved_image (Rollback's restore target) and SHA the digest
 // that reference resolved to (image_sha, w8/m122). DetectedHTTPPort is the
-// verified public HTTP listener. Zero values are unknown and leave stored
+// web release's serving port. Zero values are unknown and leave stored
 // values alone.
 type RanImage struct {
 	Ref              string
