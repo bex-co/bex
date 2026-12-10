@@ -13,7 +13,9 @@
 # 3. Verifies the same token against another workspace's issuer and requires
 #    the refusal: each workspace is its own identity provider.
 # 4. Compares the discovery document, the JWKS members and both documents'
-#    headers with Render's live ones.
+#    headers with Render's live ones, also as Python's urllib (PyJWT's
+#    PyJWKClient) and Perl's LWP, whose User-Agents an edge's browser check
+#    can refuse (w8-routine/435).
 # 5. Requires Go's 404 for malformed workspace ids and the host root.
 #
 # Exits 0 only when every check passes. Environment:
@@ -60,10 +62,11 @@ verify() { # verify <issuer> < token
   fi
 }
 
-# fetch <url> <body file> prints "<status> <content-type> <cache-control>".
+# fetch <url> <body file> [user agent] prints "<status> <content-type> <cache-control>".
 fetch() {
-  local headers
-  headers=$(curl -sS -D - -o "$2" "$1") || {
+  local headers agent=()
+  [ -z "${3:-}" ] || agent=(-A "$3")
+  headers=$(curl -sS ${agent[@]+"${agent[@]}"} -D - -o "$2" "$1") || {
     echo "000 - -"
     return
   }
@@ -73,6 +76,12 @@ fetch() {
     tolower($1) == "content-type:" { $1 = ""; t = substr($0, 2) }
     tolower($1) == "cache-control:" { $1 = ""; c = substr($0, 2) }
     END { print s " " t " " c }' <<<"$headers"
+}
+
+# documents <issuer> <user agent> <body file> prints the discovery and JWKS
+# fetch lines joined by "|"; the body file keeps the JWKS answer.
+documents() {
+  echo "$(fetch "$1/.well-known/openid-configuration" "$3" "$2")|$(fetch "$1/.well-known/jwks.json" "$3" "$2")"
 }
 
 tmp=$(mktemp -d)
@@ -119,6 +128,17 @@ if [ "$bex_disc" = "$ren_disc" ] && [ "$bex_jwks" = "$ren_jwks" ]; then
 else
   fail "headers differ from Render's: discovery $bex_disc vs $ren_disc, jwks $bex_jwks vs $ren_jwks"
 fi
+# Render serves these clients like any other; Cloudflare's Browser Integrity
+# Check answers them 403 "error code: 1010".
+for agent in Python-urllib/3.12 libwww-perl/6.77; do
+  bex_ua=$(documents "$issuer" "$agent" "$tmp/ua.json")
+  ren_ua=$(documents "$render/$render_workspace" "$agent" "$tmp/ua-ren.json")
+  if [ "$bex_ua" = "$ren_ua" ]; then
+    pass "User-Agent $agent gets Render's answers (discovery|jwks: $bex_ua)"
+  else
+    fail "User-Agent $agent: discovery|jwks $bex_ua vs Render's $ren_ua: $(head -c 200 "$tmp/ua.json")"
+  fi
+done
 shape='{keys: keys_unsorted, response_types_supported, subject_types_supported, id_token_signing_alg_values_supported}'
 if [ "$(jq -cS "$shape" "$tmp/bex-disc.json" 2>/dev/null)" = "$(jq -cS "$shape" "$tmp/ren-disc.json" 2>/dev/null)" ] &&
   jq -e --arg iss "$issuer" '.issuer == $iss and .jwks_uri == $iss + "/.well-known/jwks.json"' "$tmp/bex-disc.json" >/dev/null 2>&1; then

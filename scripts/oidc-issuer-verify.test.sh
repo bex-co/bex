@@ -2,7 +2,8 @@
 # Tests for scripts/oidc-issuer-verify.sh with kubectl, curl and the verifier
 # stubbed: a healthy issuer passes, and each failure the script exists to catch
 # (a token another workspace's issuer accepts, a claim off Render's template,
-# discovery drifting from Render's, a malformed id answering) fails it.
+# discovery drifting from Render's, a malformed id answering, an edge refusing
+# Python's urllib or Perl's LWP) fails it.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,10 +41,11 @@ jq -cn --arg iss "$OIDC_ISSUER_BASE/tea-d98210cbbpdc73dcrkvg" --arg sub "$sub" \
 EOF
 cat >"$tmp/bin/curl" <<'EOF'
 #!/usr/bin/env bash
-out="" url=""
+out="" url="" agent=curl/8.5.0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift 2 ;;
+    -A) agent=$2; shift 2 ;;
     -sS | -D) shift ;;
     -) shift ;;
     *) url=$1; shift ;;
@@ -55,6 +57,13 @@ discovery() {
   printf '{"issuer":"%s","jwks_uri":"%s/.well-known/jwks.json","response_types_supported":["id_token"],"subject_types_supported":["public"],"id_token_signing_alg_values_supported":["ES256"]}\n' "$iss" "$iss"
 }
 jwks='{"keys":[{"use":"sig","kty":"EC","kid":"k1","crv":"P-256","alg":"ES256","x":"x","y":"y"}]}'
+# Cloudflare's Browser Integrity Check on the issuer's edge (w8-routine/435).
+case "$TEST_MODE:$url:$agent" in
+  "bic:$OIDC_ISSUER_BASE/"*:Python-urllib/* | "bic:$OIDC_ISSUER_BASE/"*:libwww-perl/*)
+    printf 'HTTP/2 403\r\ncontent-type: text/plain; charset=UTF-8\r\ncache-control: private, max-age=0, no-store, no-cache, must-revalidate\r\nserver: cloudflare\r\n\r\n'
+    printf 'error code: 1010' >"$out"
+    exit 0 ;;
+esac
 case "$url" in
   "$RENDER_OIDC_BASE/tea-c0000000000000000000/.well-known/openid-configuration") json "$(discovery "$RENDER_OIDC_BASE/tea-c0000000000000000000")" ;;
   "$RENDER_OIDC_BASE/tea-c0000000000000000000/.well-known/jwks.json") json "$jwks" ;;
@@ -93,6 +102,13 @@ grep -q "every check passed for $base/$ws" "$tmp/out" || {
   echo "FAIL: missing the success line" >&2
   exit 1
 }
+for agent in Python-urllib/3.12 libwww-perl/6.77; do
+  grep -qF "PASS: User-Agent $agent gets Render's answers" "$tmp/out" || {
+    cat "$tmp/out" >&2
+    echo "FAIL: a healthy issuer was not checked as $agent" >&2
+    exit 1
+  }
+done
 
 expect_failure() { # expect_failure <mode> <message fragment>
   if run "$1"; then
@@ -110,6 +126,12 @@ expect_failure cross "accepted a token issued for $ws"
 expect_failure sub "the verified claims are not Render's"
 expect_failure drift "discovery differs from Render's"
 expect_failure malformed "/tea-abc/.well-known/openid-configuration answers 200"
+expect_failure bic "User-Agent Python-urllib/3.12: discovery|jwks 403"
+grep -qF "User-Agent libwww-perl/6.77: discovery|jwks 403" "$tmp/out" || {
+  cat "$tmp/out" >&2
+  echo "FAIL: mode bic did not name libwww-perl's refusal" >&2
+  exit 1
+}
 
 if bash "$script" tea-abc "$srv" >/dev/null 2>&1; then
   echo "FAIL: a malformed workspace argument was accepted" >&2
