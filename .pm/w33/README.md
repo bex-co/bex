@@ -32,6 +32,8 @@
 
 ## Inbox
 
+- [x] [020](done/020.md) — Mixed MCP metrics requests. **CLOSED 2026-12-09** as a duplicate of [w37/m897](../w37/m897/README.md).
+
 - [x] [013](done/013.md) — Refresh a private-repo build's GitHub clone token before its 1-hour expiry while a deploy stays open (~1h) ← from diagnosing a failed Vite SSR build in the first-party `bex` workspace (2026-11-23), filed by `/pmx them to w33`, item 2
 - [x] [014](done/014.md) — Prefer the 16 GB build node (`bex-tenant-lg`) for build pods and bound memory-pressure eviction retries (~1h) ← from diagnosing a failed Vite SSR build in the first-party `bex` workspace (2026-11-23), filed by `/pmx them to w33`, item 3a (pure code; burst node-type swap deferred per ADR053 `cx43` stock)
 - [x] [015](done/015.md) — Env-group link and unlink take only the deploy modes Render's dashboard offers each service, and a group save never rebuilds a service that can't build (~45m) ← promotes w31/394 via `/pm-brainstorm one aspect of render parity to w33` (2026-12-06, item 2), filed by `/pmx` 2026-12-06; refusing an unoffered mode is the proposal's recommendation, not a user decision
