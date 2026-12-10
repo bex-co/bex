@@ -48,7 +48,7 @@ spec:
         # and rpc_pipefs filesystems and loading the export need a privileged
         # container; the bex-sfs namespace admits it.
         - name: nfs
-          image: ghcr.io/bex-co/bex-sfs-store@sha256:0000000000000000000000000000000000000000000000000000000000000000 # pinned by the commit after sfs-store-image.yml publishes (w6/m888)
+          image: ghcr.io/bex-co/bex-sfs-store@sha256:2eb80ca724fa7ee1de56b94f02dc139e018c5a896d1827a186f5cb7a1f975f22 # sfs-store-image.yml run 48603621494 at 53537dadfb (w6/m888)
           ports:
             - name: nfs
               containerPort: 2049

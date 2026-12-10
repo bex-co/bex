@@ -1,6 +1,6 @@
 # w6 · m888 — Every workspace creates, lists and mounts shared filesystems in its sandboxes, as on Render's public alpha
 
-**Worker:** worker6 **Goal:** bex serves Render's shared-filesystem contract in every workspace: `GET`/`POST /v1/shared-filesystems`, `sharedFilesystems` on a sandbox create, and the Shared filesystems API-key area. A read-write-many store under the sandbox pool's gVisor backs it, so the pinned Render CLI and SDK v1.13.0 work unmodified, as they do against Render. **Status:** in progress (t001, t003, t007 done; t002, t004, t005 and t006 in progress)
+**Worker:** worker6 **Goal:** bex serves Render's shared-filesystem contract in every workspace: `GET`/`POST /v1/shared-filesystems`, `sharedFilesystems` on a sandbox create, and the Shared filesystems API-key area. A read-write-many store under the sandbox pool's gVisor backs it, so the pinned Render CLI and SDK v1.13.0 work unmodified, as they do against Render. **Status:** blocked (t001, t003, t006, t007 done; t002, t004 and t005 implemented, waiting for their production checks)
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | t003 | [`GET`/`POST /v1/shared-filesystems` and the Shared filesystems key area](done/t003.md) — **DONE**                                                      | 1h30m | t001             |
 | t004 | [`sharedFilesystems` on a sandbox create mounts it, creates an unknown name, allows one, and authorizes first](t004.md)                  | 2h    | t002, t003       |
 | t005 | [The mount survives suspend and resume, outlives every sandbox, and no snapshot captures or reverts it](t005.md)                        | 1h30m | t004             |
-| t006 | [100 GB per filesystem and 200 GB per workspace, no usage line, a gauge, and the workspace purge deletes the data](t006.md)             | 1h15m | t004             |
+| t006 | [100 GB per filesystem and 200 GB per workspace, no usage line, a gauge, and the workspace purge deletes the data](done/t006.md) — **DONE**             | 1h15m | t004             |
 | t007 | [The pinned CLI v2.41.1 and SDK v1.13.0 contracts serve shared filesystems instead of refusing them](done/t007.md) — **DONE**                           | 1h    | t003, t004       |
 | t008 | [Production walk with the unmodified Render CLI and SDK](t008.md)                                                                       | 1h30m | t005, t006, t007 |
 | t009 | [ADR104, the ADR018 rows, the CLI checklist and the docs-pages rows say what shipped](t009.md)                                          | 45m   | t008             |
@@ -29,10 +29,10 @@
 
 ## Source + Goal linkage
 
-- **Source:** Promoted from [w6/245](../done/245.md) on 2026-12-09 at `dde563d7a6` by `/loopx w6`. The note was found by [w6/m864](../done/m864/README.md) t003 that day.
+- **Source:** Promoted from [w6/245](../../done/245.md) on 2026-12-09 at `dde563d7a6` by `/loopx w6`. The note was found by [w6/m864](../../done/m864/README.md) t003 that day.
   - **Render:** `render.com/docs/shared-filesystems` (hash `acd5fce2f552`), `sandboxes-files` (`ddb958d477fe`) and both sandbox SDK reference pages (`f06201832142`, `9a5bc14677cf`) now say "public alpha" with no step that admits a workspace first. Every Render workspace can use shared filesystems, and "Render does not bill for shared filesystems at this time".
-  - **bex at `dde563d7a6`:** `lego/backend/internal/sandbox/notoffered.go:55-56` mounts both routes as `404 SHARED_FILESYSTEMS_UNSUPPORTED`, and `rest.go:79` refuses `sharedFilesystems` with a 400 before authorization (the `w34-routine/431` defect). `core/keygrant.go`'s `KeyPermissionCatalog` has no Shared filesystems area. Production has no read-write-many storage: Hetzner CSI is ReadWriteOnce only ([ADR082](../../../docs/ADR082-persistent-disks.md)).
-- **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first). [ADR104 § Out of scope](../../../docs/ADR104-sandbox-render-parity.md#out-of-scope) kept shared filesystems outside the parity bar only while Render gated them by workspace. That was the proposal's recommendation, never a user sign-off, and its basis is gone.
+  - **bex at `dde563d7a6`:** `lego/backend/internal/sandbox/notoffered.go:55-56` mounts both routes as `404 SHARED_FILESYSTEMS_UNSUPPORTED`, and `rest.go:79` refuses `sharedFilesystems` with a 400 before authorization (the `w34-routine/431` defect). `core/keygrant.go`'s `KeyPermissionCatalog` has no Shared filesystems area. Production has no read-write-many storage: Hetzner CSI is ReadWriteOnce only ([ADR082](../../../../docs/ADR082-persistent-disks.md)).
+- **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). [ADR104 § Out of scope](../../../../docs/ADR104-sandbox-render-parity.md#out-of-scope) kept shared filesystems outside the parity bar only while Render gated them by workspace. That was the proposal's recommendation, never a user sign-off, and its basis is gone.
 - **Expected outcome:** an agent workflow that runs on Render's sandboxes with a shared filesystem runs on bex with only the endpoint changed. Several sandboxes share one workspace-scoped directory that outlives them and coordinate through file locks.
 - **Why now:** Render opened the feature to every workspace on 2026-12-09. bex refuses it by name, so every pinned CLI and SDK call fails, and the API-key form lacks an area Render's has. The storage backend gates everything else, which is why it comes first (t001).
 - **Folds in:** `w34-routine/431` (authorization runs after the create-field refusal). t004 moves both create-field checks after `s.Authorize`. Its worker names that commit in `notes`, so 431's own queue closes it as already fixed.
@@ -43,5 +43,19 @@
 
 - **Affected:** t002, t004 and every task after them.
 - **Source:** verified finding. The parked gate was not external: the previous worker ran out of room after t001, t003 and part of t002/t004, and its handoff (t002's and t004's `## Progress`) names what is left. Nothing outside this repository gates the rest.
-- **Decision:** resume with a fresh `/loopx w6` worker on the design already decided in [ADR104 § Shared filesystems](../../../docs/ADR104-sandbox-render-parity.md#shared-filesystems-w6m888). No scope change.
+- **Decision:** resume with a fresh `/loopx w6` worker on the design already decided in [ADR104 § Shared filesystems](../../../../docs/ADR104-sandbox-render-parity.md#shared-filesystems-w6m888). No scope change.
 - **Next:** t002's NFS store (the `sfs-store` image with the kernel's NFS server and the quota agent, its build workflow and pin, the StatefulSet, `csi-driver-nfs` and the `bex-sfs` StorageClass, the Cilium policy, the OpenSandbox server's right to create the claim, and the local proof), then t004 steps 2–5, t005–t007 and t008's production walk. Acceptance stays as each task states it.
+
+## Park record (2026-12-10)
+
+- **Shipped:** `53537dadfb` (t002's store: the agent, the NFS image and its workflow, `csi-driver-nfs` and `bex-sfs`, the claim admission, policies, alerts and the LUKS key script) and `fca62ef85a` (t004–t007: the mount, purge and sweep, and the contracts). The commit that parks this pins the NFS image `ghcr.io/bex-co/bex-sfs-store@sha256:2eb80ca7…` (`sfs-store-image.yml` run 48603621494). `sfs-agent-xfs.yml` run 48603621230 passed the quota syscalls on a real XFS.
+- **Gate:** production's pin must carry `fca62ef85a`. Until then the operator image has no `/sfs-agent`, and adding the store to `config/prod` would crash-loop it for the hours until the next deploy. The same deploy mints `bex-sfs/data-sfs-store-0-luks` (`scripts/sfs-store-secret.sh`).
+- **Next, once the pin carries it:**
+  1. Add `- ../sfs-store` to `lego/operator/config/prod/kustomization.yaml`, and set `BEX_SFS_AGENT_URL=http://sfs-store.bex-sfs.svc:8080` on bex-api in the same overlay. Ship both. Argo applies manifests from `main` within minutes, so no further pin is needed. Before then the purge and the sweep skip the store, and a mount answers 503.
+  2. On production (`bash scripts/fetch-app-kubeconfig.sh <path outside the repo>`), check:
+     - the Secret exists;
+     - `sfs-store-0` is Ready (the `nfsd` module loads, and XFS with `prjquota` mounts on the LUKS volume; the agent exits on a root without enforced project quotas);
+     - the `csi-nfs-node` pods run on the sandbox pool;
+     - a claim on `bex-sfs` binds.
+  3. Walk t008. That walk includes t002's network check (a sandbox cannot reach `sfs-store:2049`) and t004's and t005's live acceptance lines. Then do t009–t013. t009 also covers the skill text `44bb6e4f0c` wrote ("say what bex refuses in its sandbox ports and mounts"), and t010 covers Render's new `snapshot_mount_mismatch` error code ([ADR018 § surface pins](../../../../docs/ADR018/surface-pins-and-corrections.md)).
+

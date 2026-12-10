@@ -47,14 +47,14 @@
 - **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)).
   - The sandbox ports row of [ADR018 Render operation omissions](../../../../docs/ADR018/render-operation-omissions.md) says the feature "becomes a gap with an owner when Render's docs drop the limitation or its OpenAPI carries the operations". The docs dropped it, so this milestone and m941 are that owner.
   - [ADR104 § Out of scope](../../../../docs/ADR104-sandbox-render-parity.md#out-of-scope) says the same.
-  - Shared filesystems took the same path: they became [w6/m888](../../../w6/m888/README.md) when Render's docs called them public alpha (w6/245).
+  - Shared filesystems took the same path: they became [w6/m888](../../../w6/blocked/m888/README.md) when Render's docs called them public alpha (w6/245).
 - **Expected outcome:** m941's port API returns URLs that work, so the first port a customer or an agent exposes serves their app.
 - **Why now:**
   - The trigger bex recorded fired on 2026-12-09.
   - Every Render client bex pins (CLI v2.43.0, SDK TypeScript v1.15.0 and Python v1.14.0), and Render's own skills, now teach the feature. bex answers it with `404 SANDBOX_PORTS_UNSUPPORTED`.
   - The data path is the long pole: m941 and m942 cannot ship without it.
 - **Render parity task omitted:** this milestone changes no REST, GraphQL, MCP or dashboard surface; the port state stays internal until m941. m941's production walk (t005) and its Render parity task (t006) check the customer-visible edge behavior against Render.
-- **Collisions:** [w6/m888](../../../w6/m888/README.md) also edits the sandbox create path and `lego/backend/internal/sandbox/notoffered.go`. This milestone adds internal state only and does not touch `notoffered.go`; m941 does.
+- **Collisions:** [w6/m888](../../../w6/blocked/m888/README.md) also edits the sandbox create path and `lego/backend/internal/sandbox/notoffered.go`. This milestone adds internal state only and does not touch `notoffered.go`; m941 does.
 
 ## Closure (2026-12-10, `/loopx w9`): duplicate of w22/m937
 

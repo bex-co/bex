@@ -49,7 +49,7 @@ On production, as the QA user in `bex-canary`, with a disposable sandbox:
   - Render's dashboard bundle of 2026-12-09 has no ports UI, so bex's dashboard does not change. t006 re-checks the latest bundle.
   - Render's MCP server has no sandbox tools; bex's sandbox MCP tools are bex's own, and t003 extends them.
 - **Collisions:**
-  - [w6/m888](../../../w6/m888/README.md) (shared filesystems, in progress) edits the same create path and `lego/backend/internal/sandbox/notoffered.go`; rebase on whatever it has landed.
+  - [w6/m888](../../../w6/blocked/m888/README.md) (shared filesystems, in progress) edits the same create path and `lego/backend/internal/sandbox/notoffered.go`; rebase on whatever it has landed.
   - The ports half of [w34-routine/431](../../../w34-routine/431.md) (refusal before authorization) becomes moot once the refusal goes. t001 authorizes before it validates `exposedPorts`.
 
 ## Closure (2026-12-10, `/loopx w9`): duplicate of w22/m939
