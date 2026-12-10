@@ -380,8 +380,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Miss: edge rules run in order, first match wins.
-	act, target, routeErr := matchRoutes(site.Routes, requestPath)
+	// Miss: edge rules run in order, first match wins. A same-site rewrite
+	// passes over a missing asset Render does not rewrite (w8-routine/432).
+	act, target, routeErr := matchRoutes(site.Routes, requestPath, renderUnrewrittenExtensions[path.Ext(requestPath)])
 	if act == actRedirect {
 		serveRedirect(w, r, site, requestPath, target, routeErr)
 		return
@@ -450,7 +451,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // anything else: Content-Length: 0, no body and none of the site's headers
 // (w8/319, captured on four Render static sites 2026-11-13).
 func (h *Handler) serveOtherMethod(w http.ResponseWriter, r *http.Request, site Site, requestPath string) {
-	act, target, err := matchRoutes(site.Routes, requestPath)
+	act, target, err := matchRoutes(site.Routes, requestPath, false)
 	switch {
 	case err == nil && isExternalRedirect(act, target) && !hasGitSegment(requestPath):
 		serveRedirect(w, r, site, requestPath, target, nil)
@@ -1056,8 +1057,9 @@ const (
 // matchRoutes evaluates the ordered routes against reqPath, first match wins,
 // returning the action and the expanded destination. matchRouteSource is the
 // source grammar; expandDestCaptures puts what it captured into the
-// destination.
-func matchRoutes(routes []appv1alpha1.StaticRoute, reqPath string) (routeAction, *url.URL, error) {
+// destination. skipLocalRewrites passes over every same-site rewrite, so a
+// later rule may still match (renderUnrewrittenExtensions).
+func matchRoutes(routes []appv1alpha1.StaticRoute, reqPath string, skipLocalRewrites bool) (routeAction, *url.URL, error) {
 	for _, rt := range routes {
 		stars, names, ok := matchRouteSource(rt.Source, reqPath)
 		if !ok {
@@ -1068,6 +1070,9 @@ func matchRoutes(routes []appv1alpha1.StaticRoute, reqPath string) (routeAction,
 		case "redirect":
 			action = actRedirect
 		case "rewrite":
+			if skipLocalRewrites && !hasHTTPScheme(rt.Destination) {
+				continue
+			}
 			action = actRewrite
 		default:
 			continue
@@ -1544,6 +1549,23 @@ var renderExtensionTypes = map[string]string{
 	".cjs":         "application/javascript",
 	".xml":         "application/xml",
 	".webmanifest": "binary/octet-stream",
+}
+
+// renderUnrewrittenExtensions are the extensions whose GET or HEAD miss no
+// same-site rewrite rule answers on Render, so a `/* → /index.html` site
+// answers a missing script, stylesheet, image or page 404 (its 404.html, else
+// the bare page) instead of serving the index (w8-routine/432). Captured
+// 2026-12-10 on Render's wrappedforlinkedin demo and five other Render static
+// sites, each extension with a unique missing name: these 23 skipped the rule,
+// while json, svg, ico, woff2, mjs, map, wasm, xml, webp and others, an
+// extensionless path and an uppercase .JS were rewritten. The key is path.Ext
+// of the request path, case-sensitive, query excluded. Redirect rules and
+// external rewrites still apply to these paths, as on Render.
+var renderUnrewrittenExtensions = map[string]bool{
+	".js": true, ".css": true, ".txt": true, ".png": true, ".html": true, ".htm": true,
+	".php": true, ".jpg": true, ".jpeg": true, ".gif": true, ".pdf": true, ".mp3": true,
+	".mp4": true, ".zip": true, ".doc": true, ".exe": true, ".wav": true, ".mov": true,
+	".tiff": true, ".rar": true, ".avi": true, ".mpeg": true, ".flv": true,
 }
 
 // defaultCacheControl is the browser/CDN policy for every successful response,

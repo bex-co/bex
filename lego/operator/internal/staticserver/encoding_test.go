@@ -357,7 +357,7 @@ func TestBrotliOnEveryServingCaller(t *testing.T) {
 	page := repeated("<p>index</p>\n")
 	docs := repeated("<p>docs</p>\n")
 	h, _ := newTestHandler(t, Site{
-		Routes:  []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/alias.js", Destination: "/app.js"}},
+		Routes:  []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/alias.mjs", Destination: "/app.js"}}, // a missing .js is not rewritten (w8-routine/432)
 		Headers: []appv1alpha1.StaticHeader{{Path: "/client/*", Name: "X-Route", Value: "spa"}},
 	}, map[string]Object{
 		key("index.html"):      {Body: page},
@@ -367,7 +367,7 @@ func TestBrotliOnEveryServingCaller(t *testing.T) {
 	assertBrotli(t, "root index", doWith(h, http.MethodGet, "/", brHeader("br")), page)
 	assertBrotli(t, "directory index", doWith(h, http.MethodGet, "/docs/", brHeader("br")), docs)
 	assertBrotli(t, "direct", doWith(h, http.MethodGet, "/app.js", brHeader("br")), repeated("console.log(1);\n"))
-	assertBrotli(t, "rewrite", doWith(h, http.MethodGet, "/alias.js", brHeader("br")), repeated("console.log(1);\n"))
+	assertBrotli(t, "rewrite", doWith(h, http.MethodGet, "/alias.mjs", brHeader("br")), repeated("console.log(1);\n"))
 	spa := doWith(h, http.MethodGet, "/client/route", brHeader("br"))
 	assertBrotli(t, "spa fallback", spa, page)
 	if spa.Header().Get("X-Route") != "spa" || !strings.HasPrefix(spa.Header().Get("Content-Type"), "text/html") {

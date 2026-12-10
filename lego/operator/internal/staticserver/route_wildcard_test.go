@@ -128,7 +128,7 @@ func TestRouteDestinationWildcardExpandsInPlace(t *testing.T) {
 		{"/*/:splat", "/:splat", "/a/b", "/a"},
 	} {
 		routes := []appv1alpha1.StaticRoute{{Type: "redirect", Source: tc.source, Destination: tc.destination}}
-		act, target, err := matchRoutes(routes, tc.path)
+		act, target, err := matchRoutes(routes, tc.path, false)
 		if err != nil || act != actRedirect || target == nil || target.Path != tc.want {
 			t.Errorf("%s → %s on %s: act=%v target=%v err=%v, want %q", tc.source, tc.destination, tc.path, act, target, err, tc.want)
 		}
@@ -149,7 +149,7 @@ func TestRouteDestinationWildcardKeepsTheExpansionBudget(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			routes := []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/*", Destination: tc.destination}}
-			_, target, err := matchRoutes(routes, "/"+strings.Repeat("a", tc.capture))
+			_, target, err := matchRoutes(routes, "/"+strings.Repeat("a", tc.capture), false)
 			if tc.invalid {
 				if err == nil {
 					t.Fatalf("oversized expansion accepted: %d bytes", len(target.Path))
@@ -171,9 +171,11 @@ func TestRouteWildcardRulesServeLikeRender(t *testing.T) {
 		{Type: "redirect", Source: "/old-*", Destination: "/new-*"},
 		{Type: "rewrite", Source: "/guides/*", Destination: "/*/index.html"},
 		{Type: "rewrite", Source: "/*.htm", Destination: "/*.html"},
+		{Type: "rewrite", Source: "/*.yml", Destination: "/*.yaml"},
 	}}, map[string]Object{
 		key("intro/index.html"): {Body: []byte("intro")},
 		key("a/b.html"):         {Body: []byte("b page")},
+		key("a/b.yaml"):         {Body: []byte("b data")},
 	})
 	for _, tc := range []struct {
 		path, location, body string
@@ -182,7 +184,8 @@ func TestRouteWildcardRulesServeLikeRender(t *testing.T) {
 		{"/old-page", "/new-page", "", http.StatusMovedPermanently},
 		{"/old-a/b", "/new-a/b", "", http.StatusMovedPermanently},
 		{"/guides/intro", "", "intro", http.StatusOK},
-		{"/a/b.htm", "", "b page", http.StatusOK},
+		{"/a/b.yml", "", "b data", http.StatusOK},
+		{"/a/b.htm", "", "", http.StatusNotFound}, // Render rewrites no missing .htm (w8-routine/432)
 		{"/old", "", "", http.StatusNotFound},
 		{"/guides", "", "", http.StatusNotFound},
 		{"/guides/missing", "", "", http.StatusNotFound},

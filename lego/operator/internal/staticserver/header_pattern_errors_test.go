@@ -28,8 +28,10 @@ import (
 
 func TestWildcardHeaderSelectorsPreserveErrorResponses(t *testing.T) {
 	for _, selector := range []struct{ pattern, path string }{
-		{"/*.css", "/error.css"},
-		{"/**/*.css", "/assets/nested/error.css"},
+		// A missing .css is never rewritten (w8-routine/432), so the rewrite
+		// scenario needs an extension Render rewrites.
+		{"/*.svg", "/error.svg"},
+		{"/**/*.svg", "/assets/nested/error.svg"},
 	} {
 		for _, scenario := range []struct {
 			name              string
@@ -72,7 +74,7 @@ func TestWildcardHeaderSelectorsPreserveErrorResponses(t *testing.T) {
 						origin.errs[key(objectPath)] = scenario.originErr
 					}
 					if scenario.liveBody {
-						origin.objs = map[string]Object{key(objectPath): {Body: []byte("too large for the live body lease"), ContentType: "text/css"}}
+						origin.objs = map[string]Object{key(objectPath): {Body: []byte("too large for the live body lease"), ContentType: "image/svg+xml"}}
 						h.liveBodies = semaphore.NewWeighted(1)
 					}
 					response := do(h, method, selector.path)

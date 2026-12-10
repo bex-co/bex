@@ -18,6 +18,7 @@ package staticserver
 
 import (
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -88,7 +89,7 @@ func FuzzMatchRoutes(f *testing.F) {
 	routeFuzzSeeds(f)
 	f.Fuzz(func(t *testing.T, typ, source, dest, reqPath string) {
 		routes := []appv1alpha1.StaticRoute{{Type: typ, Source: source, Destination: dest}}
-		action, target, err := matchRoutes(routes, reqPath)
+		action, target, err := matchRoutes(routes, reqPath, renderUnrewrittenExtensions[path.Ext(reqPath)])
 		if err != nil {
 			return
 		}

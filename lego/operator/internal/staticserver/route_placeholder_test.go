@@ -43,14 +43,14 @@ func TestRouteNamedPlaceholders(t *testing.T) {
 		{"/combo/9/", "/c/9/", actRedirect},
 		{"/a:b", "/literal", actRedirect},
 	} {
-		act, target, err := matchRoutes(routes, tc.path)
+		act, target, err := matchRoutes(routes, tc.path, false)
 		if err != nil || act != tc.act || target == nil || target.Path != tc.want {
 			t.Errorf("%s: act=%v target=%v err=%v, want %v %q", tc.path, act, target, err, tc.act, tc.want)
 		}
 	}
 	// A trailing "/*" never claims the bare path (w8/325).
 	for _, path := range []string{"/blog/posts/", "/blog/posts/a/b", "/blog/posts", "/combo/9"} {
-		if act, _, _ := matchRoutes(routes, path); act != actNone {
+		if act, _, _ := matchRoutes(routes, path, false); act != actNone {
 			t.Errorf("%s: matched, want no match", path)
 		}
 	}
@@ -58,7 +58,7 @@ func TestRouteNamedPlaceholders(t *testing.T) {
 
 func TestRouteNamedPlaceholderEncodedSegmentStaysPathData(t *testing.T) {
 	routes := []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/blog/:id", Destination: "/blog/:id"}}
-	_, target, err := matchRoutes(routes, "/blog/a?b")
+	_, target, err := matchRoutes(routes, "/blog/a?b", false)
 	if err != nil || target == nil {
 		t.Fatalf("target=%v err=%v", target, err)
 	}
@@ -69,7 +69,7 @@ func TestRouteNamedPlaceholderEncodedSegmentStaysPathData(t *testing.T) {
 
 func TestRouteNamedPlaceholderUndeclaredStaysLiteral(t *testing.T) {
 	routes := []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/a/:x", Destination: "/b/:y"}}
-	_, target, err := matchRoutes(routes, "/a/1")
+	_, target, err := matchRoutes(routes, "/a/1", false)
 	if err != nil || target == nil || target.Path != "/b/:y" {
 		t.Fatalf("target=%v err=%v, want literal /b/:y", target, err)
 	}
@@ -77,7 +77,7 @@ func TestRouteNamedPlaceholderUndeclaredStaysLiteral(t *testing.T) {
 
 func TestRouteNamedPlaceholderExpansionBudget(t *testing.T) {
 	routes := []appv1alpha1.StaticRoute{{Type: "redirect", Source: "/a/:x", Destination: "/" + strings.Repeat(":x/", 250)}}
-	if _, _, err := matchRoutes(routes, "/a/"+strings.Repeat("a", 100)); err == nil {
+	if _, _, err := matchRoutes(routes, "/a/"+strings.Repeat("a", 100), false); err == nil {
 		t.Fatal("oversized named-capture expansion accepted")
 	}
 }

@@ -123,7 +123,7 @@ func TestHeaderPatternsPreserveRouteContract(t *testing.T) {
 		{"/render.yaml", "original", "global", "yes", "", 200},
 		{"/missing.yaml", "yaml page", "global", "yes", "", 200},
 		{"/nested/missing.yaml", "yaml page", "nested", "", "", 200},
-		{"/missing.txt", "rewritten", "global", "", "", 200},
+		{"/missing.md", "rewritten", "global", "", "", 200},                 // a missing .txt is not rewritten (w8-routine/432)
 		{"/old/deep/file.yaml", "", "", "", "/archive/deep/file.yaml", 301}, // a 301 carries no rule (w8/324)
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {

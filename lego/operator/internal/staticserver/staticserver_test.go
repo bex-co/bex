@@ -240,15 +240,17 @@ func TestRewriteNeverFetchesAnUpstreamURL(t *testing.T) {
 	}
 }
 
+// A .html request skips a same-site rewrite (w8-routine/432), so the splat
+// carries a .json name.
 func TestSplatRewrite(t *testing.T) {
 	h, _ := newTestHandler(t, Site{
 		Routes: []appv1alpha1.StaticRoute{{Type: "rewrite", Source: "/docs/*", Destination: "/help/:splat"}},
 	}, map[string]Object{
-		key("help/intro.html"): {Body: []byte("INTRO"), ContentType: "text/html"},
+		key("help/intro.json"): {Body: []byte("INTRO"), ContentType: "application/json"},
 	})
-	rec := do(h, http.MethodGet, "/docs/intro.html")
+	rec := do(h, http.MethodGet, "/docs/intro.json")
 	if rec.Code != http.StatusOK || rec.Body.String() != "INTRO" {
-		t.Fatalf("GET /docs/intro.html => %d %q, want 200 INTRO", rec.Code, rec.Body)
+		t.Fatalf("GET /docs/intro.json => %d %q, want 200 INTRO", rec.Code, rec.Body)
 	}
 }
 
