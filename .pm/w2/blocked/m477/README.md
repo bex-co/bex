@@ -42,3 +42,7 @@
 - **Gate (clears by itself):** a production pin carrying this milestone's commit and w2/m476's `68b45459b`. Check: `curl -sS https://oidc.bex.co/tea-daif693dqjvc73e7as3g/.well-known/openid-configuration` answers 200, and production's `bex-operator` image is at or after this commit.
 - **Then:** t006's checks with their output in this README, t007's production walk (GraphQL, MCP and env-group writes, which dev-2 cannot make without OpenBao), t010.
 
+## Note 2026-12-10 (w22/m958)
+
+- Render's `oidc` page (hash `10fc957da14e`) now says `AWS_ROLE_ARN` names the service's default role and that one service can use several roles: each role gets the same trust relationship, and a command run as `AWS_ROLE_ARN=<another role> aws sts get-caller-identity` assumes that role from the same token file. "You can assign only one role per service" is gone. [ADR116 D9](../../../../docs/ADR116-managed-oidc.md#d9--runtime-delivery-w2m477) records why bex already matches: the token names no role.
+- When t007's production walk runs, add this case. With `AWS_ROLE_ARN` set to the role pinning the QA service's `sub`, run the command above inside the service with a second role that trusts the same issuer and `sub`. It must return the second role's ARN. The role pinning another service's `sub` must still refuse.
