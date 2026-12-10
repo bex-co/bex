@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { ReactNode } from "react";
 import { render } from "@testing-library/react";
 import { MockedProvider } from "@apollo/client/testing/react";
@@ -106,6 +114,17 @@ vi.mock("@/features/usage/components/billing-summary-cards", () => ({
 vi.mock("@/common/hooks/use-ory-flow", () => ({ useOryFlow: () => null }));
 
 const scrolled: string[] = [];
+
+// The pages' first import transforms their module graphs, about 4 s on its
+// own and past the 10 s test timeout on a loaded run, so it happens once here
+// (after the mocks above) and each case times only its own page.
+beforeAll(async () => {
+  await Promise.all([
+    import("@/features/usage/components/usage-page"),
+    import("@/features/auth/pages/settings-page"),
+    import("@/features/environments/pages/environment-settings-page"),
+  ]);
+}, 60_000);
 
 beforeEach(() => {
   scrolled.length = 0;
