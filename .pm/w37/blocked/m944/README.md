@@ -1,6 +1,6 @@
 # w37 · m944 — `query_render_postgres` honors the database's IP allowlist, as Render's does
 
-**Worker:** worker37 **Goal:** MCP `query_render_postgres` refuses a database its owner closed to external connections, and names the addresses an allowlist misses, in Render's words. **Status:** todo (t001–t003, t005–t007 done; t004's live check waits for the deploy)
+**Worker:** worker37 **Goal:** MCP `query_render_postgres` refuses a database its owner closed to external connections, and names the addresses an allowlist misses, in Render's words. **Status:** blocked (pin must carry `7416104012`, then t004's live check on production; t001–t003, t005–t007 done)
 
 ## Tasks (in order)
 
@@ -24,7 +24,7 @@
 ## Source + Goal linkage
 
 - **Source:** /pm-brainstorm one aspect of render parity for w37 (the MCP server's workspace and access contract), 2026-12-09, item 2. `render-oss/render-mcp-server` #301 (`ac41a6c`, 2026-12-08): `pkg/postgres/egress.go`, `pkg/postgres/tools.go`; bex's internal connection (`lego/backend/internal/postgres/query.go:143`).
-- **Goal linkage:** [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first), [ADR006](../../../docs/ADR006-bex-api.md) (one Core, three adapters; the MCP adapter tracks Render's official server) and the MCP column of [ADR018](../../../docs/ADR018-render-parity.md); `query_render_postgres` is one of Render's tools that bex serves under its own name.
+- **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), [ADR006](../../../../docs/ADR006-bex-api.md) (one Core, three adapters; the MCP adapter tracks Render's official server) and the MCP column of [ADR018](../../../../docs/ADR018-render-parity.md); `query_render_postgres` is one of Render's tools that bex serves under its own name.
 - **Expected outcome:** an agent cannot read a database through bex's MCP that its owner closed to external connections, as on Render, and is told what to allow when it needs to.
 - **Why now:** Render changed this tool on 2026-12-08, unseen by the `render-mcp` drift job (red since 2026-12-09, w6/251, and it compares only tool arguments). Today bex bypasses the allowlist, which the owner set expecting Render's behaviour.
 - **Render parity:** included (MCP).
