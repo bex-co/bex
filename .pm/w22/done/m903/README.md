@@ -1,6 +1,6 @@
 # w22 · m903 — Render's Python SDK reads a bex audit log: Render's event names for sandbox credentials, and REST lists only Render's vocabulary unless asked
 
-**Worker:** worker22 **Goal:** an unmodified `render-sdk==1.14.0` pages a bex workspace's and an organization's audit log to the end without raising, the four sandbox credential verbs read as Render's events, and bex's own event names stay one opt-in parameter away. **Status:** blocked (t001–t004, t006–t009 done; t005's production walk and t010 wait for a production pin carrying `71734a6489`)
+**Worker:** worker22 **Goal:** an unmodified `render-sdk==1.14.0` pages a bex workspace's and an organization's audit log to the end without raising, the four sandbox credential verbs read as Render's events, and bex's own event names stay one opt-in parameter away. **Status:** done
 
 ## Tasks (in order)
 
@@ -10,12 +10,12 @@
 | [t002](done/t002.md) | Map the four sandbox credential verbs to Render's `Create/Update/Delete/RestoreSandboxCredentialEvent`, with an SDK-only exception beside `docsOnlyEvents` — **DONE** | 45m | — |
 | [t003](done/t003.md) | REST owner and org audit-log lists return only Render's vocabulary by default, filtered in the store query; `includeBexEvents=true` returns today's rows — **DONE** | 2h | t002 |
 | [t004](done/t004.md) | The dashboard's two CSV exports send `includeBexEvents=true`, so their files do not change — **DONE** | 30m | t003 |
-| [t005](t005.md) | `render-sdk-compat.sh` walks both audit-log lists and a credential create, update, delete and restore | 1h | t003, w22/052 |
+| [t005](done/t005.md) | `render-sdk-compat.sh` walks both audit-log lists and a credential create, update, delete and restore — **DONE** | 1h | t003, w22/052 |
 | [t006](done/t006.md) | `docs/render-artifacts/audit-logs-api.md` and ADR018's Audit logs row describe the default and the opt-in — **DONE** | 30m | t005 |
 | [t007](done/t007.md) | Render parity — **DONE** | 30m | t004, t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 45m | t007 |
-| [t010](t010.md) | Closeout | 10m | t009 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t009 |
 
 Total: **10 tasks, ~7h**.
 
@@ -36,3 +36,11 @@ Total: **10 tasks, ~7h**.
 - **Why now:** SDK v1.14.0 shipped 2026-12-08 with the four credential events, which match bex's verbs exactly. Today, any page that holds an extension row makes both SDK list calls raise.
 - **Decision state:** the default of only Render's vocabulary, with an additive `includeBexEvents=true`, is this proposal's recommendation under ADR008 (the parity-sufficient choice). It is not a user decision. The alternative, keeping extension rows in the default, breaks Render's SDK and would be a divergence that needs the user's sign-off in `docs/ADR018/`. The opt-in parameter goes on `docs/ADR018/bex-ahead-of-render.md` as an additive extension.
 - **Render parity task:** included (t007). The change touches REST, GraphQL (the four names) and the dashboard's exports.
+
+## Unblock (2026-12-10, `/loopx w22`)
+
+- **Affected:** w22/m903 t005 and t010.
+- **Source:** verified evidence. The newest deploy pin on `origin/main` is `58b9a011d998` (`933fe620c7`), and `git merge-base --is-ancestor 71734a6489 58b9a011d998` holds. The running `bex-api` image is that pin's (`ghcr.io/bex-co/bex-operator@sha256:d71ac0fca63a…`, rolled out).
+- **Remaining gates:** none. The QA user's credentials are the only input the walk needs.
+- **Next:** run `bash scripts/render-sdk-compat.sh` against `https://api.bex.co` as the QA user in `bex-canary`, with an organization audit-log key where the workspace belongs to an organization. Record both audit-log steps and the pin in t005, flip the checklist row, then close out (t010).
+- **Closed (2026-12-10):** t005 walked both audit-log lists on production at pin `58b9a011d998`, and every DoD item holds (t010). Render's five docs-only events still make the SDK raise; w22/060 follows that up.
