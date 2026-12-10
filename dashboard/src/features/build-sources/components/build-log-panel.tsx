@@ -19,6 +19,8 @@ import { LogThemeFrame } from "@/features/logs/components/log-theme-frame";
 import { LogTruncationNotice } from "@/features/logs/components/log-truncation-notice";
 import type { EventSourceFactory } from "@/features/logs/hooks/use-live-logs";
 import { useLogExplorer } from "@/features/logs/hooks/use-log-explorer";
+import { useDownloadLogs } from "@/features/logs/hooks/use-download-logs";
+import type { LogDownloadTarget } from "@/features/logs/lib/log-download";
 import { stripAnsi } from "@/features/logs/lib/ansi";
 import { goLowercase } from "@/features/logs/lib/go-lowercase";
 import { useBuildLogs } from "@/features/build-sources/hooks/use-build-logs";
@@ -32,6 +34,9 @@ export interface BuildLogPanelProps {
   startedAt?: string;
   followBuild: boolean;
   createEventSource?: EventSourceFactory;
+  /** What Options ▸ Download logs saves: the build's window, as Render's
+   *  build drawer does (w4/m885). Omitted => no item. */
+  download?: LogDownloadTarget;
 }
 
 /**
@@ -47,6 +52,7 @@ export function BuildLogPanel({
   startedAt,
   followBuild,
   createEventSource,
+  download: downloadTarget,
 }: BuildLogPanelProps) {
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
@@ -56,6 +62,7 @@ export function BuildLogPanel({
   const [showTimestamps, setShowTimestamps] = useState(true);
   const { explorer, attachList, attachSearch } = useLogExplorer();
   const { maximized } = explorer;
+  const download = useDownloadLogs(downloadTarget);
 
   const {
     lines,
@@ -160,6 +167,7 @@ export function BuildLogPanel({
           <LogOptionsMenu
             explorer={explorer}
             canCopy={filtered.length > 0}
+            download={download}
             triggerClassName="size-9"
           >
             <DropdownMenuCheckboxItem

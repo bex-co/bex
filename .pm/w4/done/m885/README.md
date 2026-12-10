@@ -1,18 +1,18 @@
 # w4 · m885 — Deploy, cron deploy, build and build-source logs download as a file, as Render's Download logs does
 
-**Worker:** worker4 **Goal:** A deploy's, cron deploy's, build's or build-source build's logs save as a `.log` file from the Options menu, with Render's window, file name, 200,000-line cap, four states and expiry rule. **Status:** todo
+**Worker:** worker4 **Goal:** A deploy's, cron deploy's, build's or build-source build's logs save as a `.log` file from the Options menu, with Render's window, file name, 200,000-line cap, four states and expiry rule. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A deploy's or build's logs save as a `.log` file in Render's window, name and cap | 1h30m | — |
-| [t002](t002.md) | Download logs in the Options menu of deploy, cron deploy, build and build-source build logs | 1h30m | t001 |
-| [t003](t003.md) | The ledgers say what ships | 15m | t002 |
-| [t004](t004.md) | Render parity | 20m | t003 |
-| [t005](t005.md) | Simplify | 15m | t004 |
-| [t006](t006.md) | Test coverage | 30m | t004, t005 |
-| [t007](t007.md) | Closeout | 10m | t006 |
+| [t001](done/t001.md) | A deploy's or build's logs save as a `.log` file in Render's window, name and cap — **DONE** | 1h30m | — |
+| [t002](done/t002.md) | Download logs in the Options menu of deploy, cron deploy, build and build-source build logs — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | The ledgers say what ships — **DONE** | 15m | t002 |
+| [t004](done/t004.md) | Render parity — **DONE** | 20m | t003 |
+| [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
+| [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004, t005 |
+| [t007](done/t007.md) | Closeout — **DONE** | 10m | t006 |
 
 Total: **7 tasks, about 4h30m**.
 

@@ -17,6 +17,7 @@ import { BuildSourceDetailContext } from "../build-source-detail-context";
 import { BuildSourceBuildsTab } from "../build-source-builds-tab";
 import { BuildDetailPage } from "../build-detail-page";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
+import { useDownloadLogs } from "@/features/logs/hooks/use-download-logs";
 
 const buildsListState = vi.hoisted(() => ({
   builds: [] as BuildSourceBuildView[],
@@ -302,6 +303,34 @@ describe("BuildSourceBuildsTab & BuildDetailPage (w2/m614/t003-t004)", () => {
     });
     // w2/m862: Render's Commits, of the source's branch.
     expect(screen.getByTestId("build-commits")).toHaveTextContent("main");
+  });
+
+  // w4/m885: Render's build drawer offers Download logs: this build's lines,
+  // a minute before its creation to two hours after, in a file named for the
+  // build source, the commit and the build's creation.
+  it("offers Download logs of the build's window in its log's Options", async () => {
+    const user = userEvent.setup();
+    const download = vi.fn();
+    vi.mocked(useDownloadLogs).mockReturnValue({
+      state: "idle",
+      expiredAfterDays: null,
+      download,
+    });
+    singleBuildState.build = BUILD_ROW;
+    renderWithContext(
+      <BuildDetailPage buildSourceId="bds-git-1" buildId="bld-1" />,
+    );
+    const options = await screen.findByRole("button", { name: "Log options" });
+    expect(vi.mocked(useDownloadLogs).mock.lastCall?.[0]).toEqual({
+      retentionResource: "bds-git-1",
+      start: "2026-11-24T01:59:00.000Z",
+      end: "2026-11-24T04:00:00.000Z",
+      fileName: "shared-api-build-abcdef1-2026-11-24-0200.log",
+      legs: [{ resource: "bds-git-1", type: "build", build: ["bld-1"] }],
+    });
+    await user.click(options);
+    await user.click(screen.getByRole("menuitem", { name: "Download logs" }));
+    expect(download).toHaveBeenCalledOnce();
   });
 
   it("copies the full artifact reference separately from its digest", async () => {

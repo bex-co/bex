@@ -112,11 +112,17 @@ export function logRowsText(
         resource && line.resource
           ? (resource(line.resource) ?? line.resource)
           : undefined;
-      return [
-        [line.timestamp, logLineText(line, name)].filter(Boolean).join(" "),
-      ];
+      return [logRecordText(line, name)];
     })
     .join("\n");
+}
+
+/** One record as Copy logs and Download logs write it: its own timestamp,
+ *  then what Copy log line writes. */
+export function logRecordText(line: LogLine, resource?: string): string {
+  return [line.timestamp, logLineText(line, resource)]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /**

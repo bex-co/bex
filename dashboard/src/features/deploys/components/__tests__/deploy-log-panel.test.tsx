@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DeployLogPanel } from "../deploy-log-panel";
+import { useDownloadLogs } from "@/features/logs/hooks/use-download-logs";
+import type { LogDownloadTarget } from "@/features/logs/lib/log-download";
 import { serverRendered } from "@/test/hydration";
 import type { UseDeployLogsResult } from "../../hooks/use-deploy-logs";
 import type { LogLine } from "@/features/logs/types";
@@ -689,4 +691,96 @@ describe("DeployLogPanel under Log Explorer Theme (w3/m531)", () => {
       expect(explorerThemeClasses(container)).toEqual(classes);
     },
   );
+});
+
+// Render's deploy page offers Download logs under Copy logs (w4/m885): the
+// item stays open and says how the download went, and past the plan's window
+// it is disabled with Render's reason.
+describe("DeployLogPanel Download logs (w4/m885)", () => {
+  const target: LogDownloadTarget = {
+    retentionResource: "web",
+    start: "2026-07-13T23:59:00.000Z",
+    end: "2026-07-14T00:06:00.000Z",
+    fileName: "web-deploy-abc1234-2026-07-14-0000.log",
+    legs: [{ resource: "web", type: "app" }],
+  };
+
+  function renderPanel(download?: LogDownloadTarget) {
+    logState.lines = [line("hello", "app")];
+    return render(
+      <DeployLogPanel
+        resource="web"
+        deployId="dep-1"
+        startTime="2026-07-14T00:00:00Z"
+        endTime="2026-07-14T00:05:00Z"
+        hasPreDeploy={false}
+        followBuild={false}
+        download={download}
+      />,
+    );
+  }
+
+  it("lists Download logs right under Copy logs, and keeps the menu open on a click", async () => {
+    const user = userEvent.setup();
+    const download = vi.fn();
+    vi.mocked(useDownloadLogs).mockReturnValue({
+      state: "idle",
+      expiredAfterDays: null,
+      download,
+    });
+    renderPanel(target);
+    expect(vi.mocked(useDownloadLogs).mock.lastCall?.[0]).toBe(target);
+    await user.click(screen.getByRole("button", { name: "Log options" }));
+    const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
+    const copy = items.findIndex((text) => text?.startsWith("Copy logs"));
+    expect(items[copy + 1]).toBe("Download logs");
+    await user.click(screen.getByRole("menuitem", { name: "Download logs" }));
+    expect(download).toHaveBeenCalledOnce();
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["downloading", "Download logs", true],
+    ["downloaded", "Downloaded logs", false],
+    ["empty", "No logs to download", false],
+    ["failed", "Failed to download", false],
+  ] as const)("reads Render's %s state as %s", async (state, title, busy) => {
+    const user = userEvent.setup();
+    vi.mocked(useDownloadLogs).mockReturnValue({
+      state,
+      expiredAfterDays: null,
+      download: vi.fn(),
+    });
+    renderPanel(target);
+    await user.click(screen.getByRole("button", { name: "Log options" }));
+    const item = screen.getByRole("menuitem", { name: title });
+    if (busy) expect(item).toHaveAttribute("aria-disabled", "true");
+    else expect(item).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("is disabled with Logs expire after N days past the plan's window", async () => {
+    const user = userEvent.setup();
+    const download = vi.fn();
+    vi.mocked(useDownloadLogs).mockReturnValue({
+      state: "idle",
+      expiredAfterDays: 7,
+      download,
+    });
+    renderPanel(target);
+    await user.click(screen.getByRole("button", { name: "Log options" }));
+    const item = screen.getByRole("menuitem", { name: "Download logs" });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveAccessibleDescription("Logs expire after 7 days");
+    await user.click(item);
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it("offers no Download logs without a deploy to download", async () => {
+    const user = userEvent.setup();
+    renderPanel(undefined);
+    await user.click(screen.getByRole("button", { name: "Log options" }));
+    expect(
+      screen.queryByRole("menuitem", { name: /Download logs/ }),
+    ).toBeNull();
+  });
 });

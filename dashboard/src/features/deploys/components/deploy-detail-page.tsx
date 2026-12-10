@@ -29,6 +29,7 @@ import { deployBuildWindowEnd, deployWindowEnd } from "../lib/deploy-window";
 import { deployTitle } from "../lib/deploy-presentation";
 import { offersDashboardRollback } from "../lib/deploy-status";
 import { rangeStart, type LogRange } from "../lib/log-range";
+import { deployLogDownload } from "../lib/deploy-log-download";
 import { DeployHeader } from "./deploy-header";
 import { DeployHeaderFrame } from "./deploy-page-skeletons";
 import { DeployLogPanel } from "./deploy-log-panel";
@@ -274,6 +275,7 @@ function DeployDetail({
       ) : (
         <DeployBody
           serviceId={serviceId}
+          serviceName={service?.name}
           deployId={deployId}
           deploy={deploy}
           range={range}
@@ -286,6 +288,8 @@ function DeployDetail({
 
 interface DeployBodyProps {
   serviceId: string;
+  /** Names the downloaded log file; undefined until the service is read. */
+  serviceName?: string;
   deployId: string;
   deploy: DeployView | null;
   range?: LogRange;
@@ -296,6 +300,7 @@ interface DeployBodyProps {
  *  `/rollback` route. */
 function DeployBody({
   serviceId,
+  serviceName,
   deployId,
   deploy,
   range,
@@ -330,6 +335,23 @@ function DeployBody({
   const deployBuildEnd =
     stepEnd.status === "found" ? stepEnd.end : deployBuildWindowEnd(deploy);
 
+  const hasPreDeploy =
+    !!deploy?.preDeployStatus || !!deploy?.initialDeployHookStatus;
+  // Options ▸ Download logs saves the deploy's own window whatever range the
+  // log shows, as Render's deploy page does (w4/m885).
+  const download = useMemo(
+    () =>
+      deployLogDownload({
+        serviceId,
+        serviceName,
+        deploy,
+        end: deployEnd,
+        buildEnd: deployBuildEnd,
+        hasPreDeploy,
+      }),
+    [serviceId, serviceName, deploy, deployEnd, deployBuildEnd, hasPreDeploy],
+  );
+
   const limitedWindow =
     stepEnd.status === "error"
       ? { onRetry: stepEnd.retry }
@@ -360,13 +382,12 @@ function DeployBody({
           // Render's deploy page passes the deploy's creation whatever the
           // range: its log lines' From start (w4/716).
           startedAt={deploy?.createdAt ?? undefined}
-          hasPreDeploy={
-            !!deploy?.preDeployStatus || !!deploy?.initialDeployHookStatus
-          }
+          hasPreDeploy={hasPreDeploy}
           followBuild={deploy?.status === "build_in_progress"}
           range={range}
           onRangeChange={onRangeChange}
           limitedWindow={limitedWindow}
+          download={download}
         />
       </LogsGate>
       <DeployTimeline serviceId={serviceId} deploy={deploy} />

@@ -31,10 +31,12 @@ import { useIsMac } from "@/common/hooks/use-is-mac";
 import { useIsMobile } from "@/common/hooks/use-mobile";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils.ts";
+import type { LogDownload } from "../hooks/use-download-logs";
 import type { LogExplorer } from "../hooks/use-log-explorer";
 import { LOG_DISPLAYS, type LogDisplay } from "../lib/log-display";
 import type { LogOrder } from "../lib/log-rows";
 import type { LogPanelFill } from "../hooks/use-log-panel-height";
+import { DownloadLogsItem } from "./download-logs-item";
 import { LogPanelState } from "./log-panel-state";
 import { LOG_ICON_BUTTON_CLASS } from "./log-toolbar-layout";
 
@@ -113,13 +115,15 @@ const DISPLAY_LABEL_KEYS = {
  * everything; on a phone, where a side flyout has no room, its choices sit
  * in the menu itself, as the account menu's theme does (w4/302).
  * `children` are an explorer's own options, listed first (the deploy page's
- * range and wrap/timestamp toggles), and `phoneMaximizeItem` adds Maximize
- * as an item on a phone, for a toolbar with no room there for its own
- * button.
+ * range and wrap/timestamp toggles), `download` adds Render's Download logs
+ * under Copy logs (a deploy's or a build's log, w4/m885), and
+ * `phoneMaximizeItem` adds Maximize as an item on a phone, for a toolbar
+ * with no room there for its own button.
  */
 export function LogOptionsMenu({
   explorer,
   canCopy,
+  download,
   phoneMaximizeItem = false,
   triggerClassName,
   children,
@@ -127,6 +131,7 @@ export function LogOptionsMenu({
   explorer: LogExplorer;
   /** False while no line is shown. */
   canCopy: boolean;
+  download?: LogDownload;
   phoneMaximizeItem?: boolean;
   triggerClassName?: string;
   children?: ReactNode;
@@ -178,6 +183,7 @@ export function LogOptionsMenu({
             {isMac ? "⌘⇧C" : "Ctrl+Shift+C"}
           </DropdownMenuShortcut>
         </DropdownMenuItem>
+        {download ? <DownloadLogsItem download={download} /> : null}
         <DropdownMenuSeparator />
         <DropdownMenuLabel>{t("logs.orderBy")}</DropdownMenuLabel>
         <DropdownMenuRadioGroup

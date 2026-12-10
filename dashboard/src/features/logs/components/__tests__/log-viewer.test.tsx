@@ -20,6 +20,7 @@ import { CombinedGraphQLErrors } from "@apollo/client/errors";
 import userEvent from "@testing-library/user-event";
 import { LogViewer } from "../log-viewer";
 import { useMostRecentLog } from "../../hooks/use-most-recent-log";
+import { useDownloadLogs } from "../../hooks/use-download-logs";
 import type { UseLogHistoryResult } from "../../hooks/use-log-history";
 import {
   DEFAULT_RANGE_PRESET,
@@ -1342,6 +1343,24 @@ describe("LogViewer explorer controls (w3/m509)", () => {
     expect(frame.className).not.toContain("fixed inset-0");
     await user.keyboard("/");
     expect(screen.getByRole("textbox", { name: "Search logs" })).toHaveFocus();
+  });
+
+  // Render's service Logs explorer has no Download logs: only a deploy's,
+  // a cron deploy's and a build's log offer it (w4/m885).
+  it("offers no Download logs, even where a download could be read", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useDownloadLogs).mockReturnValue({
+      state: "idle",
+      expiredAfterDays: null,
+      download: vi.fn(),
+    });
+    historyState.lines = [appLine("a line", 1)];
+    render(<LogViewer resource="web" />);
+    await user.click(screen.getByRole("button", { name: "Log options" }));
+    expect(screen.getByRole("menuitem", { name: /Copy logs/ })).toBeVisible();
+    expect(
+      screen.queryByRole("menuitem", { name: /Download logs/ }),
+    ).toBeNull();
   });
 
   it("offers Copy logs only while lines are shown", async () => {

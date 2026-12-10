@@ -318,6 +318,21 @@ afterEach(() => {
   }
 });
 
+// A deploy's and a build's log panel offer Download logs (w4/m885), whose
+// hook reads the plan's window and the logs through Apollo, so every test
+// that renders a panel would otherwise need an ApolloProvider. Default to
+// "no item", the panel's menu without it; the item's tests override per file
+// with vi.mocked(useDownloadLogs).mockReturnValue, which the reset below
+// undoes after each test, and the hook's own test unmocks it.
+vi.mock("@/features/logs/hooks/use-download-logs", () => ({
+  useDownloadLogs: vi.fn(() => undefined),
+}));
+afterEach(() => {
+  if (vi.isMockFunction(useDownloadLogs)) {
+    vi.mocked(useDownloadLogs).mockReset();
+  }
+});
+
 import i18n from "@/i18n/init";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useFirstResource } from "@/features/projects/hooks/use-first-resource";
@@ -334,6 +349,7 @@ import { useViewerIPRule } from "@/common/hooks/use-viewer-ip-rule";
 import { usePipelineMinutesExceeded } from "@/features/usage/hooks/use-pipeline-minutes-exceeded";
 import { useOidcRecommendedProviders } from "@/features/services/hooks/use-oidc-recommendation";
 import { useMostRecentLog } from "@/features/logs/hooks/use-most-recent-log";
+import { useDownloadLogs } from "@/features/logs/hooks/use-download-logs";
 import zhResources from "@/i18n/resources-zh";
 
 // w9/m60 t003 made non-default locales lazy-loaded in the app (an `import()`

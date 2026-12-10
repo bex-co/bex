@@ -27,6 +27,10 @@
 # `sandbox` (w1/m757): Render's `sandbox` filter, the sandboxes of a sandbox
 # group `resource` whose command output to read.
 #
+# `direction` (w4/m885): `forward` reads oldest first from `startTime`, as
+# Render's Download logs pages a deploy's or build's window; omitted reads
+# newest first, as every viewer does.
+#
 # `project` + `filterDocument` (w3/m505): read a project's observability view
 # instead of one resource, as Render's `logs(query: {project, filterDocument})`
 # does. The server resolves the view's resources; `type` picks the view (`app`
@@ -55,6 +59,7 @@ query Logs(
   $deployId: String
   $build: [String!]
   $sandbox: [String!]
+  $direction: String
 ) {
   logs(
     resource: $resource
@@ -76,6 +81,7 @@ query Logs(
     deployId: $deployId
     build: $build
     sandbox: $sandbox
+    direction: $direction
   ) {
     hasMore
     nextStartTime

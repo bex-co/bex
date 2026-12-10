@@ -756,6 +756,52 @@ const esLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorer Options menu (w3/m509): item copying every line shown to the clipboard (Render's Copy logs)",
   },
+  "logs.downloadLogs": {
+    message: "Descargar logs",
+    description:
+      "Log explorer Options menu (w4/m885): item saving a deploy's or a build's logs as a .log file (Render's Download logs); also its title while the file is read",
+  },
+  "logs.downloadedLogs": {
+    message: "Logs descargados",
+    description:
+      "Log explorer Options menu (w4/m885): Download logs item's title for two seconds after the file was saved (Render's Downloaded logs)",
+  },
+  "logs.downloadEmpty": {
+    message: "No hay logs para descargar",
+    description:
+      "Log explorer Options menu (w4/m885): Download logs item's title for two seconds when the deploy's or build's window held no line (Render's No logs to download)",
+  },
+  "logs.downloadFailedItem": {
+    message: "No se pudo descargar",
+    description:
+      "Log explorer Options menu (w4/m885): Download logs item's title for two seconds when reading the logs failed (Render's Failed to download)",
+  },
+  "logs.downloadFailed": {
+    message: "No se pudieron descargar los logs",
+    description:
+      "Log explorer Options menu (w4/m885): error toast when reading the logs for Download logs failed (Render's Failed to download logs)",
+  },
+  "logs.downloadTruncated": {
+    message:
+      "Se descargaron las primeras {lines} líneas. Acota el rango de tiempo para obtener el resto.",
+    description:
+      "Log explorer Options menu (w4/m885): warning toast when a download stopped at its line cap; {lines} is the cap, 200,000, formatted in the dashboard language (Render's Downloaded the first 200,000 lines. Narrow the time range to get the rest.)",
+  },
+  "logs.downloadExpired_one": {
+    message: "Los logs caducan tras {count} día",
+    description:
+      "Log explorer Options menu (w4/m885): tooltip of the disabled Download logs item when the deploy or build ended before the workspace plan's log window; {count} is the plan's days (Render's Logs expire after N days)",
+  },
+  "logs.downloadExpired_many": {
+    message: "Los logs caducan tras {count} de días",
+    description:
+      "Log explorer Options menu (w4/m885): tooltip of the disabled Download logs item when the deploy or build ended before the workspace plan's log window; {count} is the plan's days (Render's Logs expire after N days)",
+  },
+  "logs.downloadExpired_other": {
+    message: "Los logs caducan tras {count} días",
+    description:
+      "Log explorer Options menu (w4/m885): tooltip of the disabled Download logs item when the deploy or build ended before the workspace plan's log window; {count} is the plan's days (Render's Logs expire after N days)",
+  },
   "logs.options": {
     message: "Opciones de log",
     description:

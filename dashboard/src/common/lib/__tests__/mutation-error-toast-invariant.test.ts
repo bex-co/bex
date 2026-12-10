@@ -53,6 +53,8 @@ const ALLOWED: Record<string, string> = {
     DEDICATED,
   'features/keyvalue/hooks/use-rename-key-value.ts: toast.error(t("keyvalue.nameInvalid"))':
     DEDICATED,
+  'features/logs/hooks/use-download-logs.ts: toast.error(t("logs.downloadFailed"))':
+    READ,
   'features/services/components/env-groups-panel.tsx: toast.error(t("services.envExportError"))':
     READ,
   'features/services/components/service-environment-editor.tsx: toast.error(t("services.envExportError"))':

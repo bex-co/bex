@@ -688,6 +688,41 @@ const zhLogs: Record<string, TranslationEntry> = {
     description:
       "Log explorer Options menu (w3/m509): item copying every line shown to the clipboard (Render's Copy logs)",
   },
+  "logs.downloadLogs": {
+    message: "下载日志",
+    description:
+      "Log explorer Options menu (w4/m885): item saving a deploy's or a build's logs as a .log file (Render's Download logs); also its title while the file is read",
+  },
+  "logs.downloadedLogs": {
+    message: "已下载日志",
+    description:
+      "Log explorer Options menu (w4/m885): Download logs item's title for two seconds after the file was saved (Render's Downloaded logs)",
+  },
+  "logs.downloadEmpty": {
+    message: "没有可下载的日志",
+    description:
+      "Log explorer Options menu (w4/m885): Download logs item's title for two seconds when the deploy's or build's window held no line (Render's No logs to download)",
+  },
+  "logs.downloadFailedItem": {
+    message: "下载失败",
+    description:
+      "Log explorer Options menu (w4/m885): Download logs item's title for two seconds when reading the logs failed (Render's Failed to download)",
+  },
+  "logs.downloadFailed": {
+    message: "无法下载日志",
+    description:
+      "Log explorer Options menu (w4/m885): error toast when reading the logs for Download logs failed (Render's Failed to download logs)",
+  },
+  "logs.downloadTruncated": {
+    message: "已下载前 {lines} 行。缩小时间范围以获取其余部分。",
+    description:
+      "Log explorer Options menu (w4/m885): warning toast when a download stopped at its line cap; {lines} is the cap, 200,000, formatted in the dashboard language (Render's Downloaded the first 200,000 lines. Narrow the time range to get the rest.)",
+  },
+  "logs.downloadExpired_other": {
+    message: "日志在 {count} 天后过期",
+    description:
+      "Log explorer Options menu (w4/m885): tooltip of the disabled Download logs item when the deploy or build ended before the workspace plan's log window; {count} is the plan's days (Render's Logs expire after N days)",
+  },
   "logs.options": {
     message: "日志选项",
     description:

@@ -38,6 +38,7 @@ import type { EventSourceFactory } from "@/features/logs/hooks/use-live-logs";
 import { useServices } from "@/features/services/hooks/use-services";
 import { repoCommitUrl } from "@/features/services/lib/repo";
 import { BuildLogPanel } from "@/features/build-sources/components/build-log-panel";
+import { buildLogDownload } from "@/features/build-sources/lib/build-log-download";
 import { BuildCommits } from "@/features/build-sources/components/build-commits";
 import { BuildLinkedServices } from "@/features/build-sources/components/build-linked-services";
 import { BuildStatusBadge } from "@/features/build-sources/components/build-source-builds-tab";
@@ -345,6 +346,11 @@ export function BuildDetailPage({
             startedAt={startedAt}
             followBuild={active}
             createEventSource={createEventSource}
+            download={buildLogDownload({
+              buildSourceId,
+              buildSourceName: buildSource.name,
+              build,
+            })}
           />
         </LogsGate>
       ) : (

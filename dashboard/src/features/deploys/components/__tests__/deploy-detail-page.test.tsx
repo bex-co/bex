@@ -189,11 +189,13 @@ vi.mock("../deploy-log-panel", async () => {
       endTime,
       startedAt,
       hasPreDeploy,
+      download,
     }: {
       followBuild: boolean;
       endTime: string | undefined;
       startedAt: string | undefined;
       hasPreDeploy: boolean;
+      download?: { fileName: string; start: string; end: string | null };
     }) => {
       const [mount] = useState(() => ++panelMounts);
       return (
@@ -204,6 +206,11 @@ vi.mock("../deploy-log-panel", async () => {
           data-started-at={startedAt ?? "none"}
           data-has-pre-deploy={String(hasPreDeploy)}
           data-mount={mount}
+          data-download={
+            download
+              ? `${download.fileName} ${download.start}..${download.end ?? "open"}`
+              : "none"
+          }
         />
       );
     },
@@ -217,6 +224,7 @@ beforeEach(() => {
     ...deployState.deploy,
     id: "dep-1",
     status: "live",
+    commitId: "",
     finishedAt: "2026-07-14T00:01:00Z",
     initialDeployHookStatus: "",
     initialDeployHookFinishedAt: null,
@@ -360,6 +368,28 @@ describe("DeployDetailPage", () => {
     expect(screen.getByTestId("build-log")).toHaveAttribute(
       "data-started-at",
       "2026-07-14T00:00:00Z",
+    );
+  });
+
+  // w4/m885: Render's deploy page downloads the deploy's own window, a
+  // minute either side, whatever range the log shows, into a file named for
+  // the service, the commit and the deploy's creation.
+  it("downloads the deploy's own window, under a picked range too", () => {
+    serverState.service = { id: "web", name: "My Web" };
+    deployState.deploy.commitId = "abc1234def";
+    const { rerender } = render(
+      <DeployDetailPage serviceId="web" deployId="dep-1" />,
+    );
+    const want =
+      "my-web-deploy-abc1234-2026-07-14-0000.log 2026-07-13T23:59:00.000Z..2026-07-14T00:02:00.007Z";
+    expect(screen.getByTestId("build-log")).toHaveAttribute(
+      "data-download",
+      want,
+    );
+    rerender(<DeployDetailPage serviceId="web" deployId="dep-1" range="1h" />);
+    expect(screen.getByTestId("build-log")).toHaveAttribute(
+      "data-download",
+      want,
     );
   });
 

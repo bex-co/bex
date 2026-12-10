@@ -21,6 +21,8 @@ import { LogEmptyState } from "@/features/logs/components/log-empty-state";
 import { LogOptionsMenu } from "@/features/logs/components/log-explorer";
 import { MaximizeButton } from "@/common/components/maximize-button";
 import { useLogExplorer } from "@/features/logs/hooks/use-log-explorer";
+import { useDownloadLogs } from "@/features/logs/hooks/use-download-logs";
+import type { LogDownloadTarget } from "@/features/logs/lib/log-download";
 import { LogLineList } from "@/features/logs/components/log-line-list";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
 import { LogTruncationNotice } from "@/features/logs/components/log-truncation-notice";
@@ -85,6 +87,9 @@ export interface DeployLogPanelProps {
    * (`onRetry` re-reads it). The wider ranges stay available in Log options.
    */
   limitedWindow?: { onRetry?: () => void };
+  /** What Options ▸ Download logs saves: the deploy's own window, whatever
+   *  range is shown, as on Render (w4/m885). Omitted => no item. */
+  download?: LogDownloadTarget;
 }
 
 /**
@@ -104,7 +109,8 @@ export interface DeployLogPanelProps {
  * button that expands the viewer into a full-screen overlay. w3/m509 gives
  * it every explorer's Options (Copy logs, Order by, Display, w3/088) and
  * Render's shortcuts (`/`, `M`, `Esc`, `Home`/`End`, `⌘/Ctrl ⇧ C`); it has
- * no live tail of its own, so no Clear logs or `Shift+L` (w3/092).
+ * no live tail of its own, so no Clear logs or `Shift+L` (w3/092). Render's
+ * Download logs saves the deploy's window as a file (w4/m885).
  */
 export function DeployLogPanel({
   resource,
@@ -120,6 +126,7 @@ export function DeployLogPanel({
   onRangeChange,
   createEventSource,
   limitedWindow,
+  download: downloadTarget,
 }: DeployLogPanelProps) {
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
@@ -131,6 +138,7 @@ export function DeployLogPanel({
   const [showTimestamps, setShowTimestamps] = useState(true);
   const { explorer, attachList, attachSearch } = useLogExplorer();
   const { maximized } = explorer;
+  const download = useDownloadLogs(downloadTarget);
 
   const {
     lines,
@@ -292,6 +300,7 @@ export function DeployLogPanel({
           <LogOptionsMenu
             explorer={explorer}
             canCopy={filtered.length > 0}
+            download={download}
             triggerClassName="size-9"
           >
             {onRangeChange && (
