@@ -121,7 +121,7 @@ func TestProjectWritePathsEmitRenderShape(t *testing.T) {
 	}
 
 	writes := []struct{ name, method, path, body string }{
-		{"create", http.MethodPost, "/v1/projects", `{"name":"api","ownerId":"tea-1"}`},
+		{"create", http.MethodPost, "/v1/projects", `{"name":"api","ownerId":"tea-1","environments":[{"name":"Production"}]}`},
 		{"rename", http.MethodPatch, "/v1/projects/prj-1", `{"name":"renamed"}`},
 		{"service-links", http.MethodPut, "/v1/projects/prj-1/service-links", `{"serviceIds":[]}`},
 		{"database-links", http.MethodPut, "/v1/projects/prj-1/database-links", `{"databaseIds":[]}`},

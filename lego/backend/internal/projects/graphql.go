@@ -130,7 +130,8 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"ownerId": gqlutil.ReqArg(graphql.String),
 				// environments creates the project's first environments in the
 				// same transaction, as Render's create-project does (w4/m264).
-				// Optional so older clients keep the empty-project shim REST has.
+				// Keep the argument type compatible with existing variables.
+				// The service rejects omitted and empty lists.
 				"environments": gqlutil.Arg(graphql.NewList(graphql.NewNonNull(projectEnvironmentInput))),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {

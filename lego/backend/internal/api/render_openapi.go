@@ -99,7 +99,6 @@ var renderRequiredCompatibility = map[string][]string{
 	"create-env-group": {"envVars"},
 	"create-key-value": {"plan"},
 	"create-postgres":  {"plan", "version"},
-	"create-project":   {"environments"},
 	"create-service":   {"type"},
 	"create-webhook":   {"ownerId", "enabled", "eventFilter"},
 	// bex names a registry by `host`, not Render's `registry` enum

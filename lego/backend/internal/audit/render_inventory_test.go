@@ -96,7 +96,7 @@ var renderWorkspaceEvents = map[string]renderWorkspaceEvent{
 	"DeleteOtelIntegrationEvent": {nonGoal: "external metrics streams (.pm/DO_NOT_DO.md, external log/metric drains)"},
 	"UpdateOtelIntegrationEvent": {nonGoal: "external metrics streams (.pm/DO_NOT_DO.md, external log/metric drains)"},
 	// Projects and environments.
-	"CreateProjectEvent":     {verbs: []string{"projects.Create", "projects.CreateWithEnvironments"}},
+	"CreateProjectEvent":     {verbs: []string{legacyVerbCreateProject, "projects.CreateWithEnvironments"}},
 	"DeleteProjectEvent":     {verbs: []string{"projects.Delete", "projects.DeleteIfEmpty"}},
 	"CreateEnvironmentEvent": {verbs: []string{"environments.Create", "environments.CreateWithACL"}},
 	"DeleteEnvironmentEvent": {verbs: []string{"environments.Delete", "environments.DeleteIfEmpty"}},

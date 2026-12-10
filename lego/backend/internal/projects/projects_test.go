@@ -315,13 +315,8 @@ func TestGetNonexistentIsNotFound(t *testing.T) {
 	}
 }
 
-// txProjectStore adds the transactional grouping runner to the plain fake —
-// the capability the direct-create quota keys on (the production *store.PGStore
-// has it structurally).
-type txProjectStore struct{ *fakeProjectStore }
-
-func (t txProjectStore) RunGroupingTx(ctx context.Context, fn func(store.GroupingStore) error) error {
-	return fn(fakeProjectGroupings{t.fakeProjectStore})
+func (f *fakeProjectStore) RunGroupingTx(ctx context.Context, fn func(store.GroupingStore) error) error {
+	return fn(fakeProjectGroupings{f})
 }
 
 // fakeProjectGroupings adapts the fake to the tx-scoped GroupingStore the
@@ -353,11 +348,11 @@ func (g fakeProjectGroupings) CountWorkspaceGroupings(ctx context.Context, tenan
 // workspace is refused with the same coded BLUEPRINT_GROUPING_LIMIT error
 // across every surface, and 0 disables the bound.
 func TestCreateEnforcesGroupingQuota(t *testing.T) {
-	st := &txProjectStore{newFakeProjectStore(store.Project{ID: "prj-held", TenantID: "tea-a", Name: "held"})}
+	st := newFakeProjectStore(store.Project{ID: "prj-held", TenantID: "tea-a", Name: "held"})
 	svc := &Service{Base: &core.Base{Authz: allowChecker{}}, Store: st, MaxGroupings: 1}
 	ctx := ctxAs("user-a")
 
-	_, err := svc.Create(ctx, "tea-a", "next")
+	_, err := svc.CreateWithEnvironments(ctx, "tea-a", "next", []EnvironmentInput{{Name: "Production"}})
 	var coded *core.CodedError
 	if !errors.As(err, &coded) || coded.Code != "BLUEPRINT_GROUPING_LIMIT" {
 		t.Fatalf("over-quota create = %v, want BLUEPRINT_GROUPING_LIMIT", err)
@@ -369,11 +364,11 @@ func TestCreateEnforcesGroupingQuota(t *testing.T) {
 	// 0 disables the cap (the documented boundary), and one below-cap create
 	// still succeeds through the transactional path.
 	svc.MaxGroupings = 0
-	if _, err := svc.Create(ctx, "tea-a", "next"); err != nil {
+	if _, err := svc.CreateWithEnvironments(ctx, "tea-a", "next", []EnvironmentInput{{Name: "Production"}}); err != nil {
 		t.Fatalf("uncapped create: %v", err)
 	}
 	svc.MaxGroupings = 3 // workspace now holds 2 projects — one more fits
-	if _, err := svc.Create(ctx, "tea-a", "another"); err != nil {
+	if _, err := svc.CreateWithEnvironments(ctx, "tea-a", "another", []EnvironmentInput{{Name: "Production"}}); err != nil {
 		t.Fatalf("below-cap create through the tx path: %v", err)
 	}
 }
@@ -387,10 +382,10 @@ func TestCreateDuplicateNameIsConflict(t *testing.T) {
 	svc := &Service{Base: &core.Base{Authz: allowChecker{}}, Store: st}
 	ctx := ctxAs("user-a")
 
-	if _, err := svc.Create(ctx, "tea-a", "dup"); err != nil {
+	if _, err := svc.CreateWithEnvironments(ctx, "tea-a", "dup", []EnvironmentInput{{Name: "Production"}}); err != nil {
 		t.Fatalf("first create: %v", err)
 	}
-	_, err := svc.Create(ctx, "tea-a", "dup")
+	_, err := svc.CreateWithEnvironments(ctx, "tea-a", "dup", []EnvironmentInput{{Name: "Production"}})
 	if !errors.Is(err, core.ErrConflict) {
 		t.Fatalf("duplicate name: got %v, want ErrConflict", err)
 	}

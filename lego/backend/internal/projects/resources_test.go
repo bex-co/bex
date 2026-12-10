@@ -473,7 +473,7 @@ func TestCreateReturnsEmptyMembershipSlices(t *testing.T) {
 	svc := projectServiceWith(newFakeProjectStore(), allowChecker{})
 	svc.Databases = newFakeResourceIndex("tea-a", projectResource{id: "dpg-1", projectID: "prj-old"})
 
-	v, err := svc.Create(ctxAs("user-a"), "tea-a", "fresh")
+	v, err := svc.CreateWithEnvironments(ctxAs("user-a"), "tea-a", "fresh", []EnvironmentInput{{Name: "Production"}})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}

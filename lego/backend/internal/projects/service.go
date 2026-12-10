@@ -39,7 +39,6 @@ import (
 // ProjectStore is the narrow persistence contract the projects feature needs.
 // *store.PGStore satisfies it structurally.
 type ProjectStore interface {
-	CreateProject(ctx context.Context, tenantID, name string) (store.Project, error)
 	GetProject(ctx context.Context, id string) (store.Project, error)
 	ListProjects(ctx context.Context, tenantID string) ([]store.Project, error)
 	RenameProject(ctx context.Context, id, name string) error
@@ -156,10 +155,8 @@ type Service struct {
 	MaxGroupings int
 }
 
-// groupingQuotaStore is the optional store capability behind the direct-create
-// grouping quota: it runs the workspace's durable grouping count and the
-// insert in ONE transaction, so concurrent creates cannot race past the cap
-// the way a count-then-insert would. *store.PGStore satisfies it structurally.
+// groupingQuotaStore keeps the grouping counts and inserts in one
+// transaction so simultaneous creates cannot race past the workspace quota.
 type groupingQuotaStore interface {
 	RunGroupingTx(ctx context.Context, fn func(store.GroupingStore) error) error
 }
@@ -449,11 +446,6 @@ type EnvironmentInput struct {
 	IPAllowList             []core.IPAllowListEntry `json:"ipAllowList"`
 }
 
-// Create creates a new project in the workspace named by workspaceID.
-func (s *Service) Create(ctx context.Context, workspaceID, name string) (ProjectView, error) {
-	return s.CreateWithEnvironments(ctx, workspaceID, name, nil)
-}
-
 // CreateWithEnvironments creates the project and requested environments in one transaction.
 func (s *Service) CreateWithEnvironments(ctx context.Context, workspaceID, name string, environments []EnvironmentInput) (ProjectView, error) {
 	// One CreateProjectEvent, once the project exists: the per-environment
@@ -499,10 +491,11 @@ func (s *Service) createWithEnvironments(ctx context.Context, workspaceID, name 
 	if name, err = requiredName(name); err != nil {
 		return ProjectView{}, "", err
 	}
-	if len(environments) > 0 {
-		if err := s.RequireEnvironmentCapacity(ctx, workspaceID, len(environments)-1); err != nil {
-			return ProjectView{}, "", fmt.Errorf("invalid request body at /environments: %w", err)
-		}
+	if len(environments) == 0 {
+		return ProjectView{}, "", fmt.Errorf("%w: invalid request body at /environments: a project must define at least one environment", core.ErrBadRequest)
+	}
+	if err := s.RequireEnvironmentCapacity(ctx, workspaceID, len(environments)-1); err != nil {
+		return ProjectView{}, "", fmt.Errorf("invalid request body at /environments: %w", err)
 	}
 	for i := range environments {
 		e := &environments[i]
@@ -531,75 +524,65 @@ func (s *Service) createWithEnvironments(ctx context.Context, workspaceID, name 
 			}
 		}
 	}
-	if _, ok := s.Store.(groupingQuotaStore); !ok && len(environments) > 0 {
+	runner, ok := s.Store.(groupingQuotaStore)
+	if !ok {
 		return ProjectView{}, "", ErrProjectsUnavailable
 	}
-	// codex-security round 12, finding 5: direct creates share the Blueprint
-	// grouping quota. Enforced transactionally (count + insert in one tx) when
-	// the store offers the runner; a store without it falls back to the plain
-	// create (test fakes) — the production store always has it.
-	if runner, ok := s.Store.(groupingQuotaStore); ok && (s.MaxGroupings > 0 || len(environments) > 0) {
-		var p store.Project
-		var createdEnvIDs []string
-		err := runner.RunGroupingTx(ctx, func(g store.GroupingStore) error {
-			createdEnvIDs = nil
-			projects, environmentCount, err := g.CountWorkspaceGroupings(ctx, workspaceID)
-			if err != nil {
-				return err
-			}
-			if s.MaxGroupings > 0 && projects >= s.MaxGroupings {
-				return core.NewConflictError("BLUEPRINT_GROUPING_LIMIT",
-					fmt.Sprintf("workspace already has the maximum number of projects (%d); remove unused projects or raise the limit", s.MaxGroupings),
-					map[string]any{"ownerId": workspaceID, "limit": s.MaxGroupings})
-			}
-			if s.MaxGroupings > 0 && len(environments) > 0 && len(environments) > s.MaxGroupings-environmentCount {
-				return core.NewConflictError("BLUEPRINT_GROUPING_LIMIT", "requested environments exceed the workspace environment limit",
-					map[string]any{"ownerId": workspaceID, "limit": s.MaxGroupings})
-			}
-			p, err = g.CreateProject(ctx, workspaceID, name)
-			if err != nil {
-				return err
-			}
-			for _, input := range environments {
-				e, err := g.CreateEnvironment(ctx, p.ID, workspaceID, input.Name)
-				if err != nil {
-					return envConflictOrMapError(err, input.Name)
-				}
-				createdEnvIDs = append(createdEnvIDs, ids.EnvironmentPublicID(e.ID))
-				if input.ProtectedStatus == "" && !input.NetworkIsolationEnabled && input.IPAllowList == nil {
-					continue
-				}
-				status := input.ProtectedStatus
-				if status == "" {
-					status = core.ProtectedStatusUnprotected
-				}
-				// No list keeps the seeded allow-all rules; a nil list would be stored
-				// as deny-all.
-				if err := g.SetEnvironmentACL(ctx, e.ID, status, input.NetworkIsolationEnabled, core.EnvironmentAllowListOrSeed(input.IPAllowList)); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
+	var p store.Project
+	var createdEnvIDs []string
+	err = runner.RunGroupingTx(ctx, func(g store.GroupingStore) error {
+		createdEnvIDs = nil
+		projects, environmentCount, err := g.CountWorkspaceGroupings(ctx, workspaceID)
 		if err != nil {
-			return ProjectView{}, "", conflictOrMapError(err, name)
+			return err
 		}
-		// An isolated environment's boundary must stand before its first
-		// service lands, not one namespace resync later (w4/m342).
-		if slices.ContainsFunc(environments, func(e EnvironmentInput) bool { return e.NetworkIsolationEnabled }) {
-			if err := s.EnforceEnvironmentIsolation(ctx, workspaceID); err != nil {
-				return ProjectView{}, "", err
+		if s.MaxGroupings > 0 && projects >= s.MaxGroupings {
+			return core.NewConflictError("BLUEPRINT_GROUPING_LIMIT",
+				fmt.Sprintf("workspace already has the maximum number of projects (%d); remove unused projects or raise the limit", s.MaxGroupings),
+				map[string]any{"ownerId": workspaceID, "limit": s.MaxGroupings})
+		}
+		if s.MaxGroupings > 0 && len(environments) > s.MaxGroupings-environmentCount {
+			return core.NewConflictError("BLUEPRINT_GROUPING_LIMIT", "requested environments exceed the workspace environment limit",
+				map[string]any{"ownerId": workspaceID, "limit": s.MaxGroupings})
+		}
+		p, err = g.CreateProject(ctx, workspaceID, name)
+		if err != nil {
+			return err
+		}
+		for _, input := range environments {
+			e, err := g.CreateEnvironment(ctx, p.ID, workspaceID, input.Name)
+			if err != nil {
+				return envConflictOrMapError(err, input.Name)
+			}
+			createdEnvIDs = append(createdEnvIDs, ids.EnvironmentPublicID(e.ID))
+			if input.ProtectedStatus == "" && !input.NetworkIsolationEnabled && input.IPAllowList == nil {
+				continue
+			}
+			status := input.ProtectedStatus
+			if status == "" {
+				status = core.ProtectedStatusUnprotected
+			}
+			// No list keeps the seeded allow-all rules; a nil list would be stored
+			// as deny-all.
+			if err := g.SetEnvironmentACL(ctx, e.ID, status, input.NetworkIsolationEnabled, core.EnvironmentAllowListOrSeed(input.IPAllowList)); err != nil {
+				return err
 			}
 		}
-		v := toView(p)
-		v.EnvironmentIDs = orEmpty(createdEnvIDs)
-		return v, workspaceID, nil
-	}
-	p, err := s.Store.CreateProject(ctx, workspaceID, name)
+		return nil
+	})
 	if err != nil {
 		return ProjectView{}, "", conflictOrMapError(err, name)
 	}
-	return toView(p), workspaceID, nil
+	// An isolated environment's boundary must stand before its first
+	// service lands, not one namespace resync later (w4/m342).
+	if slices.ContainsFunc(environments, func(e EnvironmentInput) bool { return e.NetworkIsolationEnabled }) {
+		if err := s.EnforceEnvironmentIsolation(ctx, workspaceID); err != nil {
+			return ProjectView{}, "", err
+		}
+	}
+	v := toView(p)
+	v.EnvironmentIDs = orEmpty(createdEnvIDs)
+	return v, workspaceID, nil
 }
 
 // envConflictOrMapError names the attempted inline environment name on a

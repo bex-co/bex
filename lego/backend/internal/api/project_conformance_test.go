@@ -144,6 +144,29 @@ func (s *conformProjectStore) ListEnvironmentsForProjects(_ context.Context, pro
 	return out, nil
 }
 
+func (s *conformProjectStore) RunGroupingTx(_ context.Context, fn func(store.GroupingStore) error) error {
+	return fn(s)
+}
+
+func (s *conformProjectStore) CountWorkspaceGroupings(ctx context.Context, tenantID string) (int, int, error) {
+	projects, err := s.ListProjects(ctx, tenantID)
+	var environments int
+	for _, project := range projects {
+		environments += len(s.envs[project.ID])
+	}
+	return len(projects), environments, err
+}
+
+func (s *conformProjectStore) CreateEnvironment(_ context.Context, projectID, tenantID, name string) (store.Environment, error) {
+	environment := store.Environment{ID: "env-created", ProjectID: projectID, TenantID: tenantID, Name: name}
+	s.envs[projectID] = append(s.envs[projectID], environment)
+	return environment, nil
+}
+
+func (*conformProjectStore) SetEnvironmentACL(context.Context, string, string, bool, []core.IPAllowListEntry) error {
+	return nil
+}
+
 // projectConformanceOwner is the resolvable workspace identity the value-level
 // conformance fixtures seed — reverting the owner-resolution fix turns these
 // assertions red (w4/m109/t003).
@@ -245,7 +268,7 @@ func TestProjectResponsesConformToRenderSchema(t *testing.T) {
 	})
 	t.Run("create-project", func(t *testing.T) {
 		assertConforms(t, "create-project", http.StatusCreated,
-			serveProject(t, mux, ctx, http.MethodPost, "/v1/projects", `{"name":"api","ownerId":"tea-1"}`))
+			serveProject(t, mux, ctx, http.MethodPost, "/v1/projects", `{"name":"api","ownerId":"tea-1","environments":[{"name":"Production"}]}`))
 	})
 	t.Run("update-project", func(t *testing.T) {
 		assertConforms(t, "update-project", http.StatusOK,
@@ -276,7 +299,7 @@ func TestProjectWriteResponsesMatchReadShape(t *testing.T) {
 		name, method, path, body string
 		status                   int
 	}{
-		{"create", http.MethodPost, "/v1/projects", `{"name":"api","ownerId":"tea-1"}`, http.StatusCreated},
+		{"create", http.MethodPost, "/v1/projects", `{"name":"api","ownerId":"tea-1","environments":[{"name":"Production"}]}`, http.StatusCreated},
 		{"rename", http.MethodPatch, "/v1/projects/prj-1", `{"name":"renamed"}`, http.StatusOK},
 		{"service-links", http.MethodPut, "/v1/projects/prj-1/service-links", `{"serviceIds":[]}`, http.StatusOK},
 		{"database-links", http.MethodPut, "/v1/projects/prj-1/database-links", `{"databaseIds":[]}`, http.StatusOK},
@@ -364,7 +387,7 @@ func TestProjectOwnerAndUpdatedAtValuesConform(t *testing.T) {
 		t.Fatalf("rename updatedAt=%v not after createdAt=%v", after, created)
 	}
 
-	create := serveProject(t, mux, ctx, http.MethodPost, "/v1/projects", `{"name":"api","ownerId":"tea-1"}`)
+	create := serveProject(t, mux, ctx, http.MethodPost, "/v1/projects", `{"name":"api","ownerId":"tea-1","environments":[{"name":"Production"}]}`)
 	if create.Code != http.StatusCreated {
 		t.Fatalf("POST => %d: %s", create.Code, create.Body.String())
 	}

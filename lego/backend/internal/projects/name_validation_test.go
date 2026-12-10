@@ -44,15 +44,15 @@ func TestNameValidation(t *testing.T) {
 				var err error
 				switch verb {
 				case "create":
-					view, err = svc.Create(ctx, "tea-a", name)
+					view, err = svc.CreateWithEnvironments(ctx, "tea-a", name, []EnvironmentInput{{Name: "Production"}})
 				case "rename":
 					view, err = svc.Rename(ctx, "prj-1", name)
 				case "restCreate", "restRename":
 					method, path := http.MethodPost, "/v1/projects"
-					args := map[string]any{"name": name, "ownerId": "tea-a"}
+					args := map[string]any{"name": name, "ownerId": "tea-a", "environments": []EnvironmentInput{{Name: "Production"}}}
 					if verb == "restRename" {
 						method, path = http.MethodPatch, "/v1/projects/prj-1"
-						delete(args, "ownerId")
+						args = map[string]any{"name": name}
 					}
 					raw, _ := json.Marshal(args)
 					mux := http.NewServeMux()
@@ -71,7 +71,7 @@ func TestNameValidation(t *testing.T) {
 					}
 				case "mcpCreate", "mcpRename":
 					tool := "create_project"
-					args := map[string]any{"name": name}
+					args := map[string]any{"name": name, "environmentName": "Production"}
 					if verb == "mcpRename" {
 						tool = "update_project"
 						args = map[string]any{"id": "prj-1", "name": name}
@@ -98,7 +98,7 @@ func TestNameValidation(t *testing.T) {
 						field = "renameProject"
 					}
 					var out any
-					out, err = svc.GraphQLMutation()[field].Resolve(graphql.ResolveParams{Context: ctx, Args: map[string]any{"id": "prj-1", "ownerId": "tea-a", "projectId": "prj-1", "name": name}})
+					out, err = svc.GraphQLMutation()[field].Resolve(graphql.ResolveParams{Context: ctx, Args: map[string]any{"id": "prj-1", "ownerId": "tea-a", "projectId": "prj-1", "name": name, "environments": []any{map[string]any{"name": "Production"}}}})
 					if err == nil {
 						view = out.(ProjectView)
 					}
@@ -136,7 +136,7 @@ func TestProjectNamesFollowTheLabelRule(t *testing.T) {
 		st.projects["prj-1"] = store.Project{ID: "prj-1", TenantID: "tea-a", Name: "original"}
 		svc := &Service{Base: &core.Base{Authz: allowChecker{}}, Store: st}
 		ctx := ctxAs("user-a")
-		_, createErr := svc.Create(ctx, "tea-a", name)
+		_, createErr := svc.CreateWithEnvironments(ctx, "tea-a", name, []EnvironmentInput{{Name: "Production"}})
 		_, renameErr := svc.Rename(ctx, "prj-1", name)
 		_, envErr := svc.CreateWithEnvironments(ctx, "tea-a", "with-env", []EnvironmentInput{{Name: name}})
 		for verb, err := range map[string]error{"create": createErr, "rename": renameErr, "inline environment": envErr} {
@@ -148,7 +148,7 @@ func TestProjectNamesFollowTheLabelRule(t *testing.T) {
 	}
 	st := newFakeProjectStore()
 	svc := &Service{Base: &core.Base{Authz: allowChecker{}}, Store: st}
-	if _, err := svc.Create(ctxAs("user-a"), "tea-a", strings.Repeat("é", 100)); err != nil {
+	if _, err := svc.CreateWithEnvironments(ctxAs("user-a"), "tea-a", strings.Repeat("é", 100), []EnvironmentInput{{Name: "Production"}}); err != nil {
 		t.Fatalf("a 100-code-point name = %v, want accepted", err)
 	}
 }

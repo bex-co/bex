@@ -130,7 +130,7 @@ func TestRenderGatedBexBodiesReachTheirHandlers(t *testing.T) {
 		{"create-postgres-user", http.MethodPost, "/v1/postgres/" + dpg + "/credentials", `{"username":"appuser"}`},
 
 		// Projects + environments + env groups
-		{"create-project", http.MethodPost, "/v1/projects", `{"name":"proj","ownerId":"` + own + `"}`},
+		{"create-project", http.MethodPost, "/v1/projects", `{"name":"proj","ownerId":"` + own + `","environments":[{"name":"Production"}]}`},
 		{"update-project", http.MethodPatch, "/v1/projects/" + prj, `{"name":"proj2"}`},
 		{"create-environment", http.MethodPost, "/v1/environments", `{"name":"staging","projectId":"` + prj + `"}`},
 		{"update-environment", http.MethodPatch, "/v1/environments/" + evm, `{"name":"prod"}`},
@@ -462,21 +462,19 @@ func TestRecoverPostgresEnvironmentIDThroughComposedStack(t *testing.T) {
 		},
 	)
 
-	// Create a project and target environment through the composed server.
-	w := do(t, h, http.MethodPost, "/v1/projects", testToken, `{"name":"proj","ownerId":"`+ws+`"}`)
-	var proj struct{ ID string }
-	if err := json.Unmarshal(w.Body.Bytes(), &proj); w.Code != http.StatusCreated || err != nil || proj.ID == "" {
-		t.Fatalf("create project = %d %s", w.Code, w.Body.String())
+	// Create a project and its first environment through the composed server.
+	w := do(t, h, http.MethodPost, "/v1/projects", testToken, `{"name":"proj","ownerId":"`+ws+`","environments":[{"name":"staging"}]}`)
+	var proj struct {
+		EnvironmentIDs []string
 	}
-	w = do(t, h, http.MethodPost, "/v1/environments", testToken, `{"name":"staging","projectId":"`+proj.ID+`"}`)
-	var env struct{ ID string }
-	if err := json.Unmarshal(w.Body.Bytes(), &env); w.Code != http.StatusCreated || err != nil || env.ID == "" {
-		t.Fatalf("create environment = %d %s", w.Code, w.Body.String())
+	if err := json.Unmarshal(w.Body.Bytes(), &proj); w.Code != http.StatusCreated || err != nil || len(proj.EnvironmentIDs) != 1 {
+		t.Fatalf("create project and environment = %d %s", w.Code, w.Body.String())
 	}
+	environmentID := proj.EnvironmentIDs[0]
 
 	// Recover into that environment through Render's POST /v1/postgres/{id}/recovery.
 	w = do(t, h, http.MethodPost, "/v1/postgres/"+db+"/recovery", testToken,
-		`{"restoreName":"orders-restored","environmentId":"`+env.ID+`"}`)
+		`{"restoreName":"orders-restored","environmentId":"`+environmentID+`"}`)
 	var recovered struct {
 		ID            string `json:"id"`
 		Name          string `json:"name"`
@@ -486,8 +484,8 @@ func TestRecoverPostgresEnvironmentIDThroughComposedStack(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &recovered); w.Code != http.StatusOK || err != nil {
 		t.Fatalf("POST /recovery = %d %s", w.Code, w.Body.String())
 	}
-	if recovered.Name != "orders-restored" || recovered.EnvironmentID != env.ID || recovered.Region != "frankfurt" {
-		t.Fatalf("recovered = %+v, want name=orders-restored environmentId=%q region=frankfurt", recovered, env.ID)
+	if recovered.Name != "orders-restored" || recovered.EnvironmentID != environmentID || recovered.Region != "frankfurt" {
+		t.Fatalf("recovered = %+v, want name=orders-restored environmentId=%q region=frankfurt", recovered, environmentID)
 	}
 
 	// Datadog fields remain refused by name through the composed stack.

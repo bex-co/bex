@@ -229,7 +229,7 @@ var renderEvents = map[string]string{
 	"keyvalue.DeleteKeyValue":     "DeleteRedisEvent",
 	"keyvalue.SetIPAllowList":     "UpdateIPAllowListEvent",
 	"keyvalue.EnableInternalAuth": "EnableRedisInternalAuthEvent",
-	"projects.Create":             "CreateProjectEvent",
+	legacyVerbCreateProject:       "CreateProjectEvent",
 	"projects.Delete":             "DeleteProjectEvent",
 	"workspaces.Create":           "CreateWorkspaceEvent",
 	"workspaces.Delete":           "DeleteWorkspaceEvent",
@@ -392,6 +392,10 @@ var renderEventVerbs = slices.Sorted(maps.Keys(renderEvents))
 // legacyVerbOperatorRevokeGrant is the verb the operator's revoke-oauth-grant
 // recorded before w4/m454 gave it RevokeOAuthAccessEvent's own.
 const legacyVerbOperatorRevokeGrant = "oauth.RevokeGrant"
+
+// legacyVerbCreateProject keeps older project-create audit rows readable after
+// removing the empty-project create method in w35/m915.
+const legacyVerbCreateProject = "projects.Create"
 
 func renderEvent(verb string) string {
 	if ev, ok := renderEvents[verb]; ok {

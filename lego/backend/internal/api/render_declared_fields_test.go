@@ -236,7 +236,7 @@ func TestRenderDeclaredRequestFieldsAreHandledOrRefusedByName(t *testing.T) {
 		{op: "update-env-group-secret-file", method: http.MethodPut, path: "/v1/env-groups/" + evg + "/secret-files/ca.pem", base: map[string]any{}},
 
 		// Projects + environments
-		{op: "create-project", method: http.MethodPost, path: "/v1/projects", base: map[string]any{"name": "proj", "ownerId": own}},
+		{op: "create-project", method: http.MethodPost, path: "/v1/projects", base: map[string]any{"name": "proj", "ownerId": own, "environments": []map[string]any{{"name": "Production"}}}},
 		{op: "update-project", method: http.MethodPatch, path: "/v1/projects/" + prj, base: map[string]any{"name": "proj2"}},
 		{op: "create-environment", method: http.MethodPost, path: "/v1/environments", base: map[string]any{"name": "staging", "projectId": prj}},
 		{op: "update-environment", method: http.MethodPatch, path: "/v1/environments/" + evm, base: map[string]any{"name": "prod"}},

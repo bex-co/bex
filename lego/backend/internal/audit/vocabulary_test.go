@@ -69,6 +69,7 @@ func TestRenderEventVerbsExist(t *testing.T) {
 		core.AuditVerbGrantOAuthAccess:  true,
 		core.AuditVerbRevokeOAuthAccess: true,
 		legacyVerbOperatorRevokeGrant:   true,
+		legacyVerbCreateProject:         true,
 		// w9/m451: the SSH gateway's shell session rows.
 		core.AuditVerbStartShell: true,
 		core.AuditVerbEndShell:   true,

@@ -580,6 +580,23 @@ func newConformProjectEnvStore() *conformProjectEnvStore {
 	}
 }
 
+func (s *conformProjectEnvStore) RunGroupingTx(_ context.Context, fn func(store.GroupingStore) error) error {
+	return fn(s)
+}
+
+func (s *conformProjectEnvStore) CountWorkspaceGroupings(ctx context.Context, tenantID string) (int, int, error) {
+	projects, err := s.ListProjects(ctx, tenantID)
+	if err != nil {
+		return 0, 0, err
+	}
+	environments, err := s.ListWorkspaceEnvironments(ctx, tenantID)
+	return len(projects), len(environments), err
+}
+
+func (*conformProjectEnvStore) SetEnvironmentACL(context.Context, string, string, bool, []core.IPAllowListEntry) error {
+	return nil
+}
+
 func (s *conformProjectEnvStore) CreateProject(_ context.Context, tenantID, name string) (store.Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1060,31 +1077,38 @@ func TestRenderConformanceEnvGroupsProjectsEnvironments(t *testing.T) {
 	conformDo(t, h, http.MethodDelete, "/v1/env-groups/"+evg.ID, "", http.StatusNoContent)
 
 	// Projects & Environments: full CRUD + add/remove resources.
+	for _, body := range []string{
+		`{"name":"no-env","ownerId":"` + ws + `"}`,
+		`{"name":"no-env","ownerId":"` + ws + `","environments":[]}`,
+	} {
+		refusal := conformDo(t, h, http.MethodPost, "/v1/projects", body, http.StatusBadRequest)
+		if !strings.Contains(refusal.Body.String(), "environments") {
+			t.Fatalf("create-project refusal does not name environments: %s", refusal.Body.String())
+		}
+	}
 	w = conformDo(t, h, http.MethodPost, "/v1/projects",
-		`{"name":"core-proj","ownerId":"`+ws+`"}`,
+		`{"name":"core-proj","ownerId":"`+ws+`","environments":[{"name":"prod"}]}`,
 		http.StatusCreated)
-	var prj struct{ ID string }
-	if err := json.Unmarshal(w.Body.Bytes(), &prj); err != nil || prj.ID == "" {
+	var prj struct {
+		ID             string
+		EnvironmentIDs []string
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &prj); err != nil || prj.ID == "" || len(prj.EnvironmentIDs) != 1 {
 		t.Fatalf("create-project body = %s", w.Body.String())
 	}
 	conformDo(t, h, http.MethodGet, "/v1/projects/"+prj.ID, "", http.StatusOK)
 	conformDo(t, h, http.MethodPatch, "/v1/projects/"+prj.ID, `{"name":"core-proj-v2"}`, http.StatusOK)
 
-	w = conformDo(t, h, http.MethodPost, "/v1/environments",
-		`{"name":"prod","projectId":"`+prj.ID+`"}`, http.StatusCreated)
-	var env struct{ ID string }
-	if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil || env.ID == "" {
-		t.Fatalf("create-environment body = %s", w.Body.String())
-	}
+	environmentID := prj.EnvironmentIDs[0]
 	conformDo(t, h, http.MethodGet, "/v1/environments?projectId="+prj.ID, "", http.StatusOK)
-	conformDo(t, h, http.MethodGet, "/v1/environments/"+env.ID, "", http.StatusOK)
-	conformDo(t, h, http.MethodPatch, "/v1/environments/"+env.ID, `{"name":"production"}`, http.StatusOK)
-	conformDo(t, h, http.MethodPost, "/v1/environments/"+env.ID+"/resources", `{"resourceIds":["`+svcID+`"]}`, http.StatusCreated)
-	conformDo(t, h, http.MethodDelete, "/v1/environments/"+env.ID+"/resources?resourceIds="+svcID, "", http.StatusNoContent)
+	conformDo(t, h, http.MethodGet, "/v1/environments/"+environmentID, "", http.StatusOK)
+	conformDo(t, h, http.MethodPatch, "/v1/environments/"+environmentID, `{"name":"production"}`, http.StatusOK)
+	conformDo(t, h, http.MethodPost, "/v1/environments/"+environmentID+"/resources", `{"resourceIds":["`+svcID+`"]}`, http.StatusCreated)
+	conformDo(t, h, http.MethodDelete, "/v1/environments/"+environmentID+"/resources?resourceIds="+svcID, "", http.StatusNoContent)
 	// A project's only environment cannot be deleted, as on Render (w1/181).
-	conformDo(t, h, http.MethodDelete, "/v1/environments/"+env.ID, "", http.StatusConflict)
+	conformDo(t, h, http.MethodDelete, "/v1/environments/"+environmentID, "", http.StatusConflict)
 	conformDo(t, h, http.MethodPost, "/v1/environments", `{"name":"staging","projectId":"`+prj.ID+`"}`, http.StatusCreated)
-	conformDo(t, h, http.MethodDelete, "/v1/environments/"+env.ID, "", http.StatusNoContent)
+	conformDo(t, h, http.MethodDelete, "/v1/environments/"+environmentID, "", http.StatusNoContent)
 	conformDo(t, h, http.MethodDelete, "/v1/projects/"+prj.ID, "", http.StatusNoContent)
 }
 

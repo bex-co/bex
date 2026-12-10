@@ -154,14 +154,12 @@ pass "three services created and projected as App CRs"
 
 # --- 1. create a project with two environments over REST ---------------------
 echo "==> creating a project with two environments over REST"
-request POST "/v1/projects" "{\"name\":\"web-platform\",\"ownerId\":\"$TENANT_ID\"}"
+request POST "/v1/projects" "{\"name\":\"web-platform\",\"ownerId\":\"$TENANT_ID\",\"environments\":[{\"name\":\"staging\"}]}"
 expect 201 "create project"
 PROJECT_ID="$(echo "$LAST_BODY" | jq -r '.id')"
 [ -n "$PROJECT_ID" ] && [ "$PROJECT_ID" != "null" ] || fail "no project id in response: $LAST_BODY"
 
-request POST "/v1/environments" "{\"projectId\":\"$PROJECT_ID\",\"name\":\"staging\"}"
-expect 201 "create staging environment"
-STAGING_ID="$(echo "$LAST_BODY" | jq -r '.id')"
+STAGING_ID="$(echo "$LAST_BODY" | jq -r '.environmentIds[0] // empty')"
 request POST "/v1/environments" "{\"projectId\":\"$PROJECT_ID\",\"name\":\"production\"}"
 expect 201 "create production environment"
 PRODUCTION_ID="$(echo "$LAST_BODY" | jq -r '.id')"

@@ -262,7 +262,7 @@ func TestProjectMutationsAdvanceUpdatedAt(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/v1/projects", strings.NewReader(`{"name":"fresh","ownerId":"tea-1"}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/projects", strings.NewReader(`{"name":"fresh","ownerId":"tea-1","environments":[{"name":"Production"}]}`))
 	mux.ServeHTTP(rec, req.WithContext(ctxAs("user-a")))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST = %d: %s", rec.Code, rec.Body.String())

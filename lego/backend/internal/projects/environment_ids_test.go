@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -109,7 +110,8 @@ func (g inlineEnvGroupingStore) CountWorkspaceGroupings(ctx context.Context, ten
 // return identical non-null environmentIds arrays, including the inline
 // environment created by create_project(environmentName).
 func TestProjectEnvironmentIDsConsistentAcrossRESTGraphQLAndMCP(t *testing.T) {
-	st := &inlineEnvStore{fakeProjectStore: newFakeProjectStore()}
+	legacy := store.Project{ID: "prj-legacy", TenantID: "tea-1", Name: "no-env"}
+	st := &inlineEnvStore{fakeProjectStore: newFakeProjectStore(legacy)}
 	svc := &Service{Base: &core.Base{Authz: allowChecker{}}, Store: st}
 
 	mux := http.NewServeMux()
@@ -176,13 +178,57 @@ func TestProjectEnvironmentIDsConsistentAcrossRESTGraphQLAndMCP(t *testing.T) {
 		t.Fatalf("create_project omitted environmentIds key: %v", rawCreated)
 	}
 
-	// 2. MCP create_project without environmentName returns non-null [].
-	emptyProj, rawEmpty := callMCP("create_project", map[string]any{"name": "no-env"})
-	if emptyProj.EnvironmentIDs == nil || len(emptyProj.EnvironmentIDs) != 0 {
-		t.Fatalf("create_project(empty) environmentIds = %#v, want non-nil []", emptyProj.EnvironmentIDs)
+	// 2. Each create surface rejects a project lacking a first environment.
+	for _, body := range []string{
+		`{"name":"rejected","ownerId":"tea-1"}`,
+		`{"name":"rejected","ownerId":"tea-1","environments":[]}`,
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/projects", strings.NewReader(body))
+		mux.ServeHTTP(rec, req.WithContext(ctx))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "environments") {
+			t.Fatalf("REST create %s returned %d: %s", body, rec.Code, rec.Body.String())
+		}
 	}
-	if string(rawEmpty["environmentIds"]) != "[]" {
-		t.Fatalf("create_project(empty) raw environmentIds = %s, want []", rawEmpty["environmentIds"])
+	for _, args := range []string{"", ", environments: []"} {
+		res := graphql.Do(graphql.Params{Schema: schema, RequestString: `mutation {
+			createProject(ownerId: "tea-1", name: "rejected"` + args + `) { id }
+		}`, Context: ctx})
+		if len(res.Errors) != 1 || !strings.Contains(res.Errors[0].Message, "environments") {
+			t.Fatalf("GraphQL create with args %q returned %+v", args, res)
+		}
+	}
+	for _, tc := range []struct {
+		args  map[string]any
+		field string
+	}{
+		{map[string]any{"name": "rejected"}, "environmentName"},
+		{map[string]any{"name": "rejected", "environmentName": ""}, "environments/0/name"},
+	} {
+		res, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "create_project", Arguments: tc.args})
+		if err == nil && (res == nil || !res.IsError) {
+			t.Fatalf("MCP create with args %v returned %+v", tc.args, res)
+		}
+		message := fmt.Sprint(err)
+		if err == nil {
+			body, marshalErr := json.Marshal(res.Content)
+			if marshalErr != nil {
+				t.Fatal(marshalErr)
+			}
+			message = string(body)
+		}
+		if !strings.Contains(message, tc.field) {
+			t.Fatalf("MCP create with args %v did not name %q: %s", tc.args, tc.field, message)
+		}
+	}
+	if len(st.projects) != 2 {
+		t.Fatalf("rejected creates changed stored projects: %v", st.projects)
+	}
+
+	// A project created before the requirement remains visible.
+	emptyProj, rawEmpty := callMCP("get_project", map[string]any{"id": legacy.ID})
+	if string(rawEmpty["environmentIds"]) != "[]" || len(emptyProj.EnvironmentIDs) != 0 {
+		t.Fatalf("legacy project environmentIds = %s, want []", rawEmpty["environmentIds"])
 	}
 
 	// 3. MCP get_project and update_project match REST GET /v1/projects/{id}.

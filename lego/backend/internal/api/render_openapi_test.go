@@ -1042,7 +1042,7 @@ func TestRenderCreatesRequireANamedOwner(t *testing.T) {
 		"/v1/env-groups":          `{"name":"shared"%s}`,
 		"/v1/build-sources":       `{"name":"src"%s}`,
 		"/v1/registrycredentials": `{"name":"x","registry":"DOCKER","username":"u","authToken":"t"%s}`,
-		"/v1/projects":            `{"name":"proj"%s}`,
+		"/v1/projects":            `{"name":"proj","environments":[{"name":"Production"}]%s}`,
 		"/v1/sandboxes":           `{"plan":"starter"%s}`,
 		"/v1/sandbox-groups":      `{"name":"group"%s}`,
 	}

@@ -59,7 +59,7 @@ type projectIDArgs struct {
 
 type createProjectArgs struct {
 	Name            string `json:"name" jsonschema:"the project name (unique within the workspace)"`
-	EnvironmentName string `json:"environmentName,omitempty" jsonschema:"the name of the project's first environment, created in the same transaction (Render requires one, e.g. Production). Omit it for an empty project"`
+	EnvironmentName string `json:"environmentName" jsonschema:"the name of the project's first environment, created in the same transaction (e.g. Production)"`
 }
 
 // updateProjectArgs is update_project's input: the patch-shaped fold of
@@ -112,13 +112,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_project",
 		Title:       "Create project",
-		Description: "Create a named project in a workspace to group services. Pass environmentName (e.g. Production) to create its first environment in the same transaction, as Render's create-project does. bex extension.",
+		Description: "Create a named project in a workspace to group services. The required environmentName (e.g. Production) creates its first environment in the same transaction. bex extension.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createProjectArgs) (*mcp.CallToolResult, ProjectView, error) {
-		var envs []EnvironmentInput
-		if in.EnvironmentName != "" {
-			envs = []EnvironmentInput{{Name: in.EnvironmentName}}
-		}
-		p, err := s.CreateWithEnvironments(ctx, core.NamedWorkspace(ctx), in.Name, envs)
+		p, err := s.CreateWithEnvironments(ctx, core.NamedWorkspace(ctx), in.Name, []EnvironmentInput{{Name: in.EnvironmentName}})
 		return nil, p, err
 	})
 
