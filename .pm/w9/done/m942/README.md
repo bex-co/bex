@@ -5,7 +5,7 @@
 - the pinned Render CLI v2.43.0: `sandboxes create --expose-ports` and `sandboxes ports expose|hide|list`;
 - Render's SDKs at TypeScript v1.15.0 and Python v1.14.0: `exposePorts`, `sandboxes.ports.*` and `SandboxPortLimitExceededError`.
 
-**Status:** done (closed 2026-12-10 as a duplicate of [w22/m939](../../../w22/m939/README.md), with [w22/058](../../../w22/058.md) for the ledgers; nothing shipped here, and what w22 does not cover is [155](../../blocked/155.md) and [156](../../blocked/156.md))
+**Status:** done (closed 2026-12-10 as a duplicate of [w22/m939](../../../w22/blocked/m939/README.md), with [w22/058](../../../w22/058.md) for the ledgers; nothing shipped here, and what w22 does not cover is [155](../../blocked/155.md) and [156](../../blocked/156.md))
 
 ## Tasks (in order)
 
@@ -40,7 +40,7 @@
 
 ## Closure (2026-12-10, `/loopx w9`): duplicate of w22/m939
 
-- **Verdict: duplicate, closed without shipping.** The same `/pm-brainstorm` aspect, sandbox public ports, was filed into w22 (m937–m939, 058 and 059, committed `500b19b924`) and into w9 (m940–m942 and 150) on 2026-12-10. [m940](../m940/README.md) and [m941](../m941/README.md) already closed as duplicates of [w22/m937](../../../w22/blocked/m937/README.md) and [w22/m939](../../../w22/m939/README.md). w22/m939's own goal is that the unmodified Render CLI and SDKs drive these verbs, and it owns the SDK half of this milestone task for task. On `origin/main@c8024a6422` nothing has shipped for it yet: `lego/backend/internal/sandbox/notoffered.go:86-91` still mounts the four port routes as `SANDBOX_PORTS_UNSUPPORTED`, and neither `scripts/render-sdk-compat/scenario.mjs` nor `scenario.py` has a port step.
+- **Verdict: duplicate, closed without shipping.** The same `/pm-brainstorm` aspect, sandbox public ports, was filed into w22 (m937–m939, 058 and 059, committed `500b19b924`) and into w9 (m940–m942 and 150) on 2026-12-10. [m940](../m940/README.md) and [m941](../m941/README.md) already closed as duplicates of [w22/m937](../../../w22/blocked/m937/README.md) and [w22/m939](../../../w22/blocked/m939/README.md). w22/m939's own goal is that the unmodified Render CLI and SDKs drive these verbs, and it owns the SDK half of this milestone task for task. On `origin/main@c8024a6422` nothing has shipped for it yet: `lego/backend/internal/sandbox/notoffered.go:86-91` still mounts the four port routes as `SANDBOX_PORTS_UNSUPPORTED`, and neither `scripts/render-sdk-compat/scenario.mjs` nor `scenario.py` has a port step.
 
   | m942 part | w22 owner |
   | --- | --- |
