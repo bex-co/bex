@@ -33,7 +33,17 @@
 - [x] **m901** — [Accept service secrets when creating a Blueprint copy](done/m901/README.md) (6 tasks) ← transferred from w34-routine/318 — **DONE 2026-12-09**. One-step GraphQL and REST create accept declared and managed service names. Conflicting answers fail before writes.
 - [x] **m902** — [Enforce Render reserved ports for configured services](done/m902/README.md) (6 tasks) ← transferred from w34-routine/383 — **DONE 2026-12-09**. Service writes reject reserved ports and legacy services can be corrected for Blueprint export.
 
+- [ ] **m909** — [A pending custom domain reserves its www/apex partner, as a verified one does](blocked/m909/README.md) (8 tasks) ← transferred from w34-routine/302 by `/pm-brainstorm one aspect render parity aspect for w33` (custom domains, item 1), 2026-12-09; reproduced on `e4f90afd1d` — **BLOCKED (pin must carry `15b07c6f0d3f0ea4ec07c0f316f19d9918dfdd4a`)**. t004 and t008 remain. Production inventory found zero split pairs.
+
+- [ ] **m918** — [Adding the other half of a domain the service already serves leaves that domain alone](m918/README.md) (7 tasks) ← transferred from w34-routine/335, same brainstorm, item 2; reproduced on `e4f90afd1d`
+
+- [ ] **m919** — [Adding and verifying a custom domain pass the billing gates](m919/README.md) (9 tasks) ← transferred from w34-routine/356, same brainstorm, item 3; reproduced on `e4f90afd1d`. The `402` past the allowance while the meter is live, and holding the sweep under enforcement, are the proposal's choices
+
 ## Inbox
+
+- [ ] **022** — [Custom-domain lists filter and page the same on REST, GraphQL and MCP, as Render's list does](022.md) (~1h) ← transferred from w34-routine/293, same brainstorm, item 4
+
+- [ ] **023** — [Record the user's sign-off, or a Render capture, for the four custom-domain rules bex defined itself](023.md) (~30m; needs the user's answer) ← same brainstorm, item 5
 
 - [ ] **021** — [Show the detected port after a successful web deploy](blocked/021.md) — **BLOCKED (pin must carry `02787536484a3698ab0639cbe378fa04e26c6a16`)**. Implementation and source tests complete. Production log replay remains.
 
