@@ -83,3 +83,7 @@ The full 30-day horizon can only be observed 30 days after the rollout. The clos
 - **Decision state:** the windows are Render's documented ones. One point is this proposal's recommendation, not a user decision: Render says an upgrade does not reveal older lines for logs, and says nothing for metrics, so this milestone applies the current plan's window with no memory of earlier plans. That is unverified against Render.
 - **Sequencing:** `w7/m430` adds datastore series. Its t002 records the added series so this milestone's sizing can be re-checked.
 - **Render parity:** included: metrics reads change on REST, GraphQL, MCP and the dashboard.
+
+## Postgres gauge measurements (2026-12-10)
+
+The [w7/m905 production walk](../../blocked/m905/README.md) used pin `f1bb378f3af3`. At 2026-12-10T18:11:32+00:00 before the pin, Prometheus had 135,942 head series. During the canary at 2026-12-10T18:34:47+00:00 it had 147,889, an increase of 11,947 across all scrape jobs. The tenant Postgres scrape moved from 6 to 7 database-size series, 18 to 21 transaction-age series and 6 to 7 freeze-threshold series.
