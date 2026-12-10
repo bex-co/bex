@@ -556,6 +556,22 @@ const (
 // (render.com/docs/postgresql-creating-connecting, read 2026-12-01).
 const StorageIncreaseWait = 6 * time.Hour
 
+// NextStorageIncrease is when storage may next grow: the last increase plus
+// StorageIncreaseWait, zero when an increase is allowed now. bex-api's
+// CheckStorageIncreaseWait and the Database view's nextStorageIncreaseAt
+// share it so the dashboard's storage control renders the same cooldown the
+// server enforces instead of reimplementing the wait.
+func (d *Database) NextStorageIncrease(now time.Time) time.Time {
+	last := d.LastStorageIncrease()
+	if last.IsZero() {
+		return time.Time{}
+	}
+	if next := last.Add(StorageIncreaseWait); now.Before(next) {
+		return next
+	}
+	return time.Time{}
+}
+
 // LastStorageIncrease is the later of the operator's autoscale stamp and
 // bex-api's manual-increase stamp, zero when neither is set or parses.
 func (d *Database) LastStorageIncrease() time.Time {

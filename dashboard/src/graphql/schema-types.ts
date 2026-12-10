@@ -1713,6 +1713,7 @@ export type Database = {
   ipAllowListEntries: Maybe<Array<Maybe<IpAllowListEntry>>>;
   lastUpgradeRun: Maybe<DatabaseUpgradeRun>;
   name: Maybe<Scalars['String']['output']>;
+  nextStorageIncreaseAt: Maybe<Scalars['String']['output']>;
   ownerId: Maybe<Scalars['String']['output']>;
   plan: Maybe<Scalars['String']['output']>;
   poolerEnabled: Maybe<Scalars['Boolean']['output']>;

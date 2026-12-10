@@ -1889,6 +1889,11 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message: "ストレージ (GB)",
     description: "Storage dialog size field label",
   },
+  "databases.storageCooldownLead": {
+    message: "ストレージは最近増加されたため、再び増加できます",
+    description:
+      "Plan page note while the server's 6-hour storage cooldown runs; a relative time (\"in 3 hours\") follows the sentence",
+  },
   "databases.storageEditStep": {
     message: "{step} GB の整数倍を入力してください。",
     description: "Storage dialog validation: not a whole multiple of 5 GB",

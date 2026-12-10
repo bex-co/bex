@@ -88,6 +88,11 @@ query Database($id: String!) {
       acknowledged
     }
     versionUpgradeAvailable
+    # When storage may next grow (RFC 3339), null when an increase is allowed
+    # now (bex-api nextStorageIncreaseAt): the Plan page's storage control
+    # reads the server's 6-hour cooldown from it instead of walking an edit
+    # into POSTGRES_STORAGE_INCREASE_TOO_SOON.
+    nextStorageIncreaseAt
   }
 }
 

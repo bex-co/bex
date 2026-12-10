@@ -22,7 +22,9 @@ import {
   ReviewChangesDialog,
   type ReviewLineItem,
 } from "@/common/components/review-changes-dialog";
+import { RelativeUntil } from "@/common/components/relative-time";
 import { useComputePlanFigures } from "@/common/hooks/use-compute-plan-figures";
+import { useNow } from "@/common/hooks/use-now";
 import { centsToUsd, usdToCents } from "@/common/lib/plan-list";
 import { ComputePlanList } from "@/common/components/compute-plan-list";
 import { FreePlanNote } from "@/common/components/free-plan-note";
@@ -278,6 +280,15 @@ function StorageRow({
   plan: DatabaseInstanceTypeView | undefined;
   onChanged: () => void;
 }) {
+  // The server's storage cooldown (bex-api nextStorageIncreaseAt, w2/m317's
+  // 6-hour rule): an increase inside it is refused with
+  // POSTGRES_STORAGE_INCREASE_TOO_SOON, so the edit waits for it instead of
+  // walking the review into that refusal. Compared against a ticking now so
+  // the control re-enables the minute the wait ends.
+  const now = useNow();
+  const cooldownUntil = database.nextStorageIncreaseAt ?? null;
+  const coolingDown =
+    cooldownUntil != null && Date.parse(cooldownUntil) > now;
   const { t } = useTranslations();
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
@@ -367,6 +378,12 @@ function StorageRow({
         <p className="text-muted-foreground text-sm">
           {current > 0 ? t("databases.storageSize", { size: current }) : "—"}
         </p>
+        {coolingDown && cooldownUntil ? (
+          <p className="text-muted-foreground text-sm">
+            {t("databases.storageCooldownLead")}{" "}
+            <RelativeUntil value={cooldownUntil} title={cooldownUntil} />
+          </p>
+        ) : null}
         {fixed ? (
           <p className="text-muted-foreground text-sm">
             {t("databases.storageFixed")}
@@ -379,8 +396,10 @@ function StorageRow({
           size="sm"
           aria-label={t("databases.storageEditAria")}
           // Until the catalog names the plan, a free database's fixed disk
-          // is unknown, so the edit waits for it.
-          disabled={createDenied || plan == null || fixed || busy}
+          // is unknown, so the edit waits for it. A cooldown also waits:
+          // the server refuses an increase inside it, and the note above
+          // says when it ends.
+          disabled={createDenied || plan == null || fixed || busy || coolingDown}
           onClick={startEditing}
         >
           {t("databases.storageEdit")}

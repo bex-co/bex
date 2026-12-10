@@ -115,6 +115,7 @@ describe("toDatabaseDetailView", () => {
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
+      nextStorageIncreaseAt: null,
     });
     expect(d.ownerId).toBe("tea-1");
     expect(d.databaseName).toBe("db1");
@@ -160,6 +161,7 @@ describe("toDatabaseDetailView", () => {
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
+      nextStorageIncreaseAt: null,
     });
     expect(d.externalHost).toBeNull();
   });
@@ -196,6 +198,7 @@ describe("toDatabaseDetailView", () => {
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
+      nextStorageIncreaseAt: null,
     });
     expect(d.region).toBe("fsn1");
   });
@@ -234,11 +237,56 @@ describe("toDatabaseDetailView", () => {
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
+      nextStorageIncreaseAt: null,
     });
     expect(d.statusReason).toBe(
       "The connection pooler could not be provisioned.",
     );
     expect(d.statusReasonCode).toBe("PoolerFailed");
+  });
+
+  it("carries the server's storage cooldown through to the view", () => {
+    const at = "2026-12-09T14:00:00Z";
+    const base = {
+      __typename: "Database" as const,
+      expiresAt: null,
+      statusReason: null,
+      statusReasonCode: null,
+      ownerId: "tea-1",
+      id: "db5",
+      name: "db5",
+      plan: "basic-1gb",
+      version: "18",
+      status: "available",
+      databaseName: "db5",
+      databaseUser: "db5_user",
+      defaultUser: null,
+      diskSizeGB: 10,
+      diskAutoscalingEnabled: false,
+      highAvailabilityEnabled: false,
+      highAvailabilityRequested: null,
+      highAvailabilityReady: null,
+      suspended: "not_suspended",
+      createdAt: null,
+      updatedAt: null,
+      externalHost: null,
+      public: false,
+      poolerEnabled: true,
+      backupsEnabled: null,
+      ipAllowList: null,
+      region: null,
+      readReplicas: null,
+      lastUpgradeRun: null,
+      versionUpgradeAvailable: null,
+    };
+    expect(
+      toDatabaseDetailView({ ...base, nextStorageIncreaseAt: at })
+        .nextStorageIncreaseAt,
+    ).toBe(at);
+    expect(
+      toDatabaseDetailView({ ...base, nextStorageIncreaseAt: null })
+        .nextStorageIncreaseAt,
+    ).toBeNull();
   });
 });
 
@@ -405,6 +453,7 @@ describe("toDatabaseDetailView high availability (w2/059)", () => {
       readReplicas: null,
       lastUpgradeRun: null,
       versionUpgradeAvailable: null,
+      nextStorageIncreaseAt: null,
     });
 
   it("treats the wire's enabled field as the request and ready as the standby", () => {

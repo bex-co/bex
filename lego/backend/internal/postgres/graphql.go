@@ -109,9 +109,14 @@ var postgresGQLType = graphql.NewObject(graphql.ObjectConfig{
 			return *v.LastUpgradeRun
 		}),
 		"versionUpgradeAvailable": gqlutil.OptionalStrField(func(v PostgresView) any { return v.VersionUpgradeAvailable }),
-		"storageTotal":            {Type: graphql.String, Resolve: resolveStorageTotal},
-		"storageUsed":             {Type: graphql.String, Resolve: resolveStorageUsed},
-		"storageUsedPercent":      {Type: graphql.Float, Resolve: resolveStorageUsedPercent},
+		// When storage may next grow (RFC 3339), null when an increase is
+		// allowed now. bex extension: the dashboard's storage control reads
+		// the server's cooldown from it (w2/m317's 6-hour rule) instead of
+		// walking an edit into POSTGRES_STORAGE_INCREASE_TOO_SOON.
+		"nextStorageIncreaseAt": gqlutil.OptionalStrField(func(v PostgresView) any { return v.NextStorageIncreaseAt }),
+		"storageTotal":          {Type: graphql.String, Resolve: resolveStorageTotal},
+		"storageUsed":           {Type: graphql.String, Resolve: resolveStorageUsed},
+		"storageUsedPercent":    {Type: graphql.Float, Resolve: resolveStorageUsedPercent},
 	},
 })
 

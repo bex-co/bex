@@ -1958,6 +1958,11 @@ const ruDatabases: Record<string, TranslationEntry> = {
     message: "Хранилище (ГБ)",
     description: "Storage dialog size field label",
   },
+  "databases.storageCooldownLead": {
+    message: "Хранилище недавно увеличили, повторное увеличение возможно",
+    description:
+      "Plan page note while the server's 6-hour storage cooldown runs; a relative time (\"in 3 hours\") follows the sentence",
+  },
   "databases.storageEditStep": {
     message: "Введите целое число, кратное {step} ГБ.",
     description: "Storage dialog validation: not a whole multiple of 5 GB",

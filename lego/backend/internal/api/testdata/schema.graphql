@@ -1389,6 +1389,7 @@ type Database {
   ipAllowListEntries: [IPAllowListEntry]
   lastUpgradeRun: DatabaseUpgradeRun
   name: String
+  nextStorageIncreaseAt: String
   ownerId: String
   plan: String
   poolerEnabled: Boolean

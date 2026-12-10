@@ -1837,6 +1837,11 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "存储（GB）",
     description: "Storage dialog size field label",
   },
+  "databases.storageCooldownLead": {
+    message: "存储最近已扩容，可以再次扩容",
+    description:
+      "Plan page note while the server's 6-hour storage cooldown runs; a relative time (\"in 3 hours\") follows the sentence",
+  },
   "databases.storageEditStep": {
     message: "请输入 {step} GB 的整数倍。",
     description: "Storage dialog validation: not a whole multiple of 5 GB",

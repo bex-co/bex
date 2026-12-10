@@ -1879,6 +1879,11 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "스토리지 (GB)",
     description: "Storage dialog size field label",
   },
+  "databases.storageCooldownLead": {
+    message: "스토리지가 최근에 증가했으며 다시 증가할 수 있습니다",
+    description:
+      "Plan page note while the server's 6-hour storage cooldown runs; a relative time (\"in 3 hours\") follows the sentence",
+  },
   "databases.storageEditStep": {
     message: "{step} GB의 정수 배수를 입력하세요.",
     description: "Storage dialog validation: not a whole multiple of 5 GB",

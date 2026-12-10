@@ -91,6 +91,13 @@ export interface DatabaseDetailView extends DatabaseView {
    * `versionUpgradeAvailable`). Absent on legacy fixtures.
    */
   versionUpgradeAvailable?: string | null;
+  /**
+   * When storage may next grow (RFC 3339; bex-api `nextStorageIncreaseAt`),
+   * null when an increase is allowed now. Absent on legacy fixtures. The
+   * Plan page's storage control renders the server's 6-hour cooldown from it
+   * instead of walking an edit into POSTGRES_STORAGE_INCREASE_TOO_SOON.
+   */
+  nextStorageIncreaseAt?: string | null;
 }
 
 /** One major-version upgrade's attempt, Render's lastUpgradeRun. */
