@@ -26,6 +26,8 @@ For a disposable service, the removal hour contains its eligible HTTP and WebSoc
 
 ## Production gate
 
-Production pin must carry `532ec11fa1ee094633a68b2aff79c5dc62f9da83`. Use a disposable service that serves HTTP and WebSocket traffic and disable its public subdomain before rollup. Compare the completed removal hour in Metrics and Usage and record the meter retry evidence without writing additional billable usage.
+The production pin `58b9a011d998` already carries `532ec11fa1`; two API replicas were available on 2026-12-10. The replay needs a disposable web service with a verified QA-owned custom hostname. The API requires a verified custom domain before disabling the platform subdomain, and no QA-managed DNS hostname or DNS credential was available in this session. No production fixture was created.
+
+Once a QA-owned hostname is available, serve HTTP and WebSocket traffic on the disposable service, disable its public subdomain before rollup, and compare the completed removal hour in Metrics and Usage. Record the retry evidence without writing additional billable usage.
 
 The w33 draft used m897. The workstream transfer in `81ebcd7d2b` assigned that number to a different item in w37, so this milestone uses m899.
