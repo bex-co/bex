@@ -57,6 +57,10 @@ describe("mobile metric snapshots", () => {
     );
   });
 
+  it("formats the GraphQL MB bandwidth unit", () => {
+    expect(formatMetricValue("MB", 0.5)).toBe("512.0 KiB");
+  });
+
   it("selects the newest real observation across sparse snapshots", () => {
     const older = adaptMetricSeries([
       {

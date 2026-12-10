@@ -213,6 +213,10 @@ const zhMetrics: Record<string, TranslationEntry> = {
     description:
       "Aggregate request count beside the Total Requests section title ({formatted} is the locale-formatted count)",
   },
+  "metrics.bandwidthResolution": {
+    message: "此图表固定每小时显示一个数据点。",
+    description: "Resolution note below the Outbound Bandwidth chart",
+  },
   "metrics.outboundBandwidth": {
     message: "出站带宽",
     description: "Network metrics chart section title",

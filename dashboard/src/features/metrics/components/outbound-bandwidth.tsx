@@ -28,9 +28,7 @@ import {
 import type { ChartEventMarker } from "@/features/metrics/lib/chart-events";
 import type { ChartSeries } from "@/features/metrics/types";
 
-// bex-api refuses a bandwidth step below one minute (lego/backend metrics
-// minBandwidthStep).
-const MIN_BANDWIDTH_RESOLUTION_SECONDS = 60;
+const SECONDS_PER_HOUR = 3600;
 
 /**
  * Render's traffic types (its `TRAFFIC_SOURCE` values), in the order its
@@ -109,16 +107,10 @@ export function OutboundBandwidth({
   eventLane?: boolean;
 }) {
   const { t } = useTranslations();
-  // A bandwidth bucket finer than the API's 60s minimum would fall between
-  // 15s counter scrapes and read as zero (w4/241), so only this call is
-  // coarsened; start/end and the other charts keep the window's resolution.
   const bandwidth = useMetrics(resource, "bandwidth", {
     ...window,
     byTrafficType: true,
-    resolutionSeconds: Math.max(
-      MIN_BANDWIDTH_RESOLUTION_SECONDS,
-      window.resolutionSeconds ?? MIN_BANDWIDTH_RESOLUTION_SECONDS,
-    ),
+    resolutionSeconds: SECONDS_PER_HOUR,
   });
   const monthToDate = useMonthToDateBandwidth(resource);
   const series = useMemo(
@@ -143,8 +135,6 @@ export function OutboundBandwidth({
         }
       >
         <SvgLineChart
-          // unit remains "bytes": each point is bytes in that step bucket
-          // (increase), not B/s — the unit of "Usage this month" (w4/m108).
           unit={bandwidth.series[0]?.unit ?? "bytes"}
           series={series}
           markers={markers}
@@ -152,6 +142,9 @@ export function OutboundBandwidth({
         />
         {/* Each type is named in the tooltip, with no legend, as Render's
             line charts name a series (w2/089). */}
+        <p className="text-muted-foreground mt-2 text-xs">
+          {t("metrics.bandwidthResolution")}
+        </p>
       </MetricSection>
       {/*
         Month-to-date figures (w4/090): three states, never conflated — known

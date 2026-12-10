@@ -213,6 +213,10 @@ const koMetrics: Record<string, TranslationEntry> = {
     description:
       "Aggregate request count beside the Total Requests section title (plural; {formatted} is the locale-formatted count)",
   },
+  "metrics.bandwidthResolution": {
+    message: "이 그래프는 시간당 데이터 포인트 하나를 표시합니다.",
+    description: "Resolution note below the Outbound Bandwidth chart",
+  },
   "metrics.outboundBandwidth": {
     message: "아웃바운드 대역폭",
     description: "Network metrics chart section title",

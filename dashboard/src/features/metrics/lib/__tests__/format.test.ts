@@ -30,6 +30,11 @@ describe("formatMetricValue", () => {
     );
   });
 
+  it("formats GraphQL bandwidth MB using binary byte units", () => {
+    expect(formatMetricValue("MB", 512 / 1024, en)).toBe("512 KiB");
+    expect(formatMetricShort("MB", 2048)).toBe("2.0 GiB");
+  });
+
   it("formats seconds as whole milliseconds", () => {
     expect(formatMetricValue("seconds", 0.095, en)).toBe("95 ms");
     expect(formatMetricValue("seconds", 1.5804, en)).toBe("1580 ms");

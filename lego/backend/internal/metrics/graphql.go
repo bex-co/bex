@@ -39,7 +39,7 @@ import (
 
 // renderMetricNames maps Render's uppercase dashboard `name` enum onto bex's
 // metric ids. ENRICHED_BANDWIDTH, the name Render's Outbound Bandwidth chart
-// reads, is bandwidth split by traffic type (trafficSourceSeries, w6/m868);
+// reads, is bandwidth split by traffic type (w6/m868);
 // BANDWIDTH, the project page's, is the total.
 var renderMetricNames = map[string]string{
 	"MEMORY":             MetricMemory,
@@ -465,7 +465,13 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.projectMetrics(p.Context, q)
+				result, err := s.projectMetrics(p.Context, q)
+				if err == nil && q.Metric == MetricBandwidth {
+					for i := range result.Series {
+						bandwidthInMB(&result.Series[i].MetricSeries)
+					}
+				}
+				return result, err
 			},
 		},
 		"datastoreMetrics": &graphql.Field{
@@ -484,6 +490,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				}
 				out := make([]QuantileSeries, 0, len(series))
 				for _, ser := range series {
+					if q.Metric == MetricBandwidth {
+						bandwidthInMB(&ser)
+					}
 					out = append(out, QuantileSeries{MetricSeries: ser})
 				}
 				return out, nil
@@ -592,11 +601,30 @@ func (s *Service) graphQLMetrics(ctx context.Context, in gqlMetricsQuery) ([]Qua
 	if err := s.checkNamedRegions(ctx, resolved, q.Start, q.End); err != nil {
 		return nil, err
 	}
+	isBandwidth := q.Metric == MetricBandwidth
+	var completeThrough time.Time
+	if isBandwidth {
+		if q.Start, err = s.capStart(q.Start, q.End); err != nil {
+			return nil, err
+		}
+		if q.Resolution == time.Hour {
+			now := s.Now()
+			q = q.normalized(now)
+			if err := checkBandwidthGranularity(q.Start, q.End, q.Resolution); err != nil {
+				return nil, err
+			}
+			completeThrough = q.End.UTC().Truncate(time.Hour)
+			if latest := now.UTC().Truncate(time.Hour); completeThrough.After(latest) {
+				completeThrough = latest
+			}
+			q.Start, q.End, q.Resolution = hourlyRead(q.Start, completeThrough, now)
+		}
+	}
 	skipUnreadable := resolved.Scoped && len(in.scope.Resources) == 0
 	for _, res := range resolved.IDs {
 		var series []QuantileSeries
-		if in.byTrafficSource {
-			series, err = s.trafficSourceSeries(ctx, q, res)
+		if isBandwidth {
+			series, err = s.graphQLBandwidth(core.WithAuditVerb(ctx, AuditVerbMetrics), q, res, in.byTrafficSource, completeThrough)
 		} else {
 			series, err = s.readGraphQLResource(ctx, q, res)
 		}

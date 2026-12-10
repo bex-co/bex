@@ -233,6 +233,10 @@ const enMetrics: Record<string, TranslationEntry> = {
     description:
       "Aggregate request count beside the Total Requests section title (plural; {formatted} is the locale-formatted count)",
   },
+  "metrics.bandwidthResolution": {
+    message: "This graph's resolution is fixed at one data point per hour.",
+    description: "Resolution note below the Outbound Bandwidth chart",
+  },
   "metrics.outboundBandwidth": {
     message: "Outbound Bandwidth",
     description: "Network metrics chart section title",

@@ -267,12 +267,12 @@ describe("NetworkMetricsCard", () => {
       "http_requests",
       expect.objectContaining(WINDOW),
     );
-    // Bandwidth keeps the window but never steps below the API's 60s minimum.
+    // Only bandwidth uses fixed hourly buckets.
     // Render's ENRICHED_BANDWIDTH: one line per traffic type (w6/m868).
     expect(mockUseMetrics).toHaveBeenCalledWith("beancount-cms", "bandwidth", {
       ...WINDOW,
       byTrafficType: true,
-      resolutionSeconds: 60,
+      resolutionSeconds: 3600,
     });
     expect(mockUseMetrics).toHaveBeenCalledWith(
       "beancount-cms",
@@ -398,9 +398,7 @@ describe("NetworkMetricsCard", () => {
     ]);
   });
 
-  // w4/241: a five-minute custom range resolves to a 3s step; a 3s byte bucket
-  // falls between 15s counter scrapes and read as a flat zero chart.
-  it("requests bandwidth at no finer than 60s while the other charts keep the window's step", () => {
+  it("uses hourly bandwidth buckets while the other charts keep the window step", () => {
     mockUseMetrics.mockReturnValue(emptyResult());
     const fiveMinutes = {
       startTime: "2026-10-10T16:10:00.000Z",
@@ -411,6 +409,10 @@ describe("NetworkMetricsCard", () => {
     const { unmount } = render(
       <NetworkMetricsCard resource="beancount-cms" window={fiveMinutes} />,
     );
+
+    expect(
+      screen.getByText(/fixed at one data point per hour/),
+    ).toBeInTheDocument();
 
     const optionsFor = (metric: string) => {
       const opts = mockUseMetrics.mock.calls
@@ -423,7 +425,7 @@ describe("NetworkMetricsCard", () => {
       expect(opts).toEqual({
         ...fiveMinutes,
         byTrafficType: true,
-        resolutionSeconds: 60,
+        resolutionSeconds: 3600,
       });
     }
     for (const metric of ["http_requests", "http_latency"]) {
@@ -433,14 +435,18 @@ describe("NetworkMetricsCard", () => {
     }
     unmount();
 
-    // A coarser window step is kept as-is.
+    // Changing the window step still leaves bandwidth hourly.
     mockUseMetrics.mockClear();
     const twelveHours = { ...fiveMinutes, resolutionSeconds: 300 };
     render(
       <NetworkMetricsCard resource="beancount-cms" window={twelveHours} />,
     );
     for (const opts of optionsFor("bandwidth")) {
-      expect(opts).toEqual({ ...twelveHours, byTrafficType: true });
+      expect(opts).toEqual({
+        ...twelveHours,
+        byTrafficType: true,
+        resolutionSeconds: 3600,
+      });
     }
   });
 
@@ -886,7 +892,9 @@ describe("NetworkMetricsCard", () => {
     );
     // 503 stacks under 201, so the legend lists 201 first.
     expect(requestLegend()).toEqual(["201", "503"]);
-    expect(screen.queryByText("503 Service Unavailable")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("503 Service Unavailable"),
+    ).not.toBeInTheDocument();
 
     fireEvent.focus(screen.getByRole("graphics-symbol"));
     expect(screen.getByText("503 Service Unavailable")).toBeInTheDocument();

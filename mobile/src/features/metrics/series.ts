@@ -1,9 +1,11 @@
 export type MetricWireSeries = {
   unit: string | null;
   labels:
-    readonly ({ field: string | null; value: string | null } | null)[] | null;
+    | readonly ({ field: string | null; value: string | null } | null)[]
+    | null;
   values:
-    readonly ({ time: string | null; value: number | null } | null)[] | null;
+    | readonly ({ time: string | null; value: number | null } | null)[]
+    | null;
 };
 
 export type MetricPoint = { timestamp: string; value: number };
@@ -84,6 +86,8 @@ export function formatMetricValue(unit: string, value: number): string {
   switch (unit) {
     case "cpu":
       return `${value.toFixed(3)} cores`;
+    case "MB":
+      return formatBytes(value * 1024 * 1024);
     case "bytes":
       return formatBytes(value);
     case "percentage":

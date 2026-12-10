@@ -113,38 +113,41 @@ var trafficSources = []string{trafficSourceHTTP, trafficSourceWebSocket, traffic
 // carries: Render's Outbound Bandwidth chart keeps the series labelled egress.
 const trafficDirectionEgress = "egress"
 
-// trafficSourceSeries answers Render's ENRICHED_BANDWIDTH for one resource
-// (w6/m868): its outbound bandwidth split by traffic type, one series per
-// type it has, labelled with the type and the direction as Render's Outbound
-// Bandwidth chart reads them (TRAFFIC_SOURCE, TRAFFIC_DIRECTION egress). A
-// service's types are source-narrowed bandwidth reads on the same grid, so
-// they add up to its BANDWIDTH series point by point; a Postgres's or Key
-// Value's whole egress is its one type, nat (trafficSourceOf).
-func (s *Service) trafficSourceSeries(ctx context.Context, q MetricQuery, res string) ([]QuantileSeries, error) {
-	label := func(series []MetricSeries, source string, out []QuantileSeries) []QuantileSeries {
-		for _, ser := range series {
-			ser.SetLabel(LabelTrafficSource, source)
-			ser.SetLabel(LabelTrafficDirection, trafficDirectionEgress)
-			out = append(out, QuantileSeries{MetricSeries: ser})
+// graphQLBandwidth reads one resource after the requested window has been
+// checked and capped. Only enriched reads label their individual traffic types.
+func (s *Service) graphQLBandwidth(ctx context.Context, q MetricQuery, res string, enriched bool, completeThrough time.Time) ([]QuantileSeries, error) {
+	sources := []string{""}
+	datastore := isDatastoreResource(res)
+	if enriched {
+		sources = trafficSources
+		if datastore {
+			sources = []string{trafficSourceNAT}
 		}
-		return out
 	}
 	out := []QuantileSeries{}
-	if isDatastoreResource(res) {
-		series, err := s.datastoreAppMetric(ctx, q, res)
+	for _, source := range sources {
+		var series []MetricSeries
+		var err error
+		if datastore {
+			series, err = s.datastoreAppMetricInWindow(ctx, q, res)
+		} else {
+			q.App, q.BandwidthSource = res, source
+			series, err = s.metricsInWindow(ctx, q)
+		}
 		if err != nil {
 			return nil, err
 		}
-		return label(series, trafficSourceNAT, out), nil
-	}
-	q.App = res
-	for _, source := range trafficSources {
-		q.BandwidthSource = source
-		series, err := s.Metrics(ctx, q)
-		if err != nil {
-			return nil, err
+		for _, ser := range series {
+			if enriched {
+				ser.SetLabel(LabelTrafficSource, source)
+				ser.SetLabel(LabelTrafficDirection, trafficDirectionEgress)
+			}
+			if !completeThrough.IsZero() {
+				ser.Points = completedBandwidthPoints(q, ser, completeThrough)
+			}
+			bandwidthInMB(&ser)
+			out = append(out, QuantileSeries{MetricSeries: ser})
 		}
-		out = label(series, source, out)
 	}
 	return out, nil
 }
@@ -272,7 +275,18 @@ func hourlyRead(start, end, now time.Time) (from, to time.Time, step time.Durati
 func bandwidthSourcesFor(resource, trafficSource string, from time.Time, step time.Duration, series []MetricSeries) bandwidthSourceSeries {
 	var out bandwidthSourceSeries
 	out.Labels.Resource, out.Labels.TrafficSource = resource, trafficSource
-	const bytesPerMiB = 1 << 20
+	hours := bandwidthHourTotals(from, step, series)
+	out.Values = make([]bandwidthSourcePoint, 0, len(hours))
+	for _, hour := range slices.Sorted(maps.Keys(hours)) {
+		out.Values = append(out.Values, bandwidthSourcePoint{Timestamp: hour, Value: hours[hour] / bytesPerMiB})
+	}
+	return out
+}
+
+const bytesPerMiB = 1 << 20
+
+// bandwidthHourTotals assigns each sample to the UTC hour when its step began.
+func bandwidthHourTotals(from time.Time, step time.Duration, series []MetricSeries) map[int64]float64 {
 	hours := map[int64]float64{}
 	for _, ser := range series {
 		for _, p := range ser.Points {
@@ -287,9 +301,29 @@ func bandwidthSourcesFor(resource, trafficSource string, from time.Time, step ti
 			hours[hour.Unix()] += p.Value
 		}
 	}
-	out.Values = make([]bandwidthSourcePoint, 0, len(hours))
+	return hours
+}
+
+// completedBandwidthPoints excludes the hour containing the query end.
+func completedBandwidthPoints(q MetricQuery, series MetricSeries, completeThrough time.Time) []MetricPoint {
+	hours := bandwidthHourTotals(q.Start, q.Resolution, []MetricSeries{series})
+	points := make([]MetricPoint, 0, len(hours))
 	for _, hour := range slices.Sorted(maps.Keys(hours)) {
-		out.Values = append(out.Values, bandwidthSourcePoint{Timestamp: hour, Value: hours[hour] / bytesPerMiB})
+		if hour >= completeThrough.Unix() {
+			break
+		}
+		points = append(points, MetricPoint{
+			Timestamp: time.Unix(hour, 0).UTC().Format(time.RFC3339),
+			Value:     hours[hour],
+		})
 	}
-	return out
+	return points
+}
+
+// bandwidthInMB applies the GraphQL projection; the shared reads store bytes.
+func bandwidthInMB(series *MetricSeries) {
+	series.Unit = "MB"
+	for i := range series.Points {
+		series.Points[i].Value /= bytesPerMiB
+	}
 }

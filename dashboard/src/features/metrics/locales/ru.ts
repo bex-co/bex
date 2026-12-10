@@ -273,6 +273,10 @@ const ruMetrics: Record<string, TranslationEntry> = {
     description:
       "Aggregate request count beside the Total Requests section title (plural; {formatted} is the locale-formatted count)",
   },
+  "metrics.bandwidthResolution": {
+    message: "На этом графике отображается одна точка данных в час.",
+    description: "Resolution note below the Outbound Bandwidth chart",
+  },
   "metrics.outboundBandwidth": {
     message: "Исходящий трафик",
     description: "Network metrics chart section title",

@@ -4,7 +4,7 @@
 
 ## Milestones
 
-- [ ] **m895** — [Match Render’s outbound bandwidth chart](m895/README.md) (7 tasks) ← promoted from [w6/256](../w6/done/256.md), [w6/257](../w6/done/257.md) 2026-12-09
+- [x] **m895** — [Match Render’s outbound bandwidth chart](done/m895/README.md) (7 tasks) ← promoted from [w6/256](../w6/done/256.md), [w6/257](../w6/done/257.md) 2026-12-09 — **DONE 2026-12-09**. GraphQL reports MB, and the three chart surfaces share completed UTC-hour points.
 
 - [x] **m894** — [Verify CLI compatibility at Render v2.42.0](done/m894/README.md) (6 tasks) ← promoted from [w6/249](../w6/done/249.md), [w6/252](../w6/done/252.md) 2026-12-09 — **DONE 2026-12-09**. Pinned v2.43.0 and recorded live fixture verdicts.
 

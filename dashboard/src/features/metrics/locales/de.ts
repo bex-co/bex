@@ -233,6 +233,10 @@ const deMetrics: Record<string, TranslationEntry> = {
     description:
       "Aggregate request count beside the Total Requests section title (plural; {formatted} is the locale-formatted count)",
   },
+  "metrics.bandwidthResolution": {
+    message: "Dieses Diagramm zeigt genau einen Datenpunkt pro Stunde.",
+    description: "Resolution note below the Outbound Bandwidth chart",
+  },
   "metrics.outboundBandwidth": {
     message: "Ausgehende Bandbreite",
     description: "Network metrics chart section title",

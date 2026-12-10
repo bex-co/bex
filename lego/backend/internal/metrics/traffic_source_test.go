@@ -96,7 +96,11 @@ func stubEgressProm(t *testing.T) (*httptest.Server, func() []string) {
 
 type gqlSeries struct {
 	Labels []struct{ Field, Value string }
-	Values []struct{ Value float64 }
+	Unit   string
+	Values []struct {
+		Time  string
+		Value float64
+	}
 }
 
 func (s gqlSeries) label(field string) string {
@@ -112,14 +116,19 @@ func (s gqlSeries) label(field string) string {
 // last ten minutes, at a one-minute step.
 func gqlMetricSeries(t *testing.T, svc *Service, resource, name string) []gqlSeries {
 	t.Helper()
+	end := time.Now().UTC().Truncate(time.Minute)
+	return gqlMetricSeriesWindow(t, svc, resource, name, end.Add(-10*time.Minute), end, 60)
+}
+
+func gqlMetricSeriesWindow(t *testing.T, svc *Service, resource, name string, start, end time.Time, step int) []gqlSeries {
+	t.Helper()
 	schema, err := gqlSchema(svc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	end := time.Now().UTC().Truncate(time.Minute)
 	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(
-		`{ metrics(query: {filters: [{field: "RESOURCE", values: [%q]}], name: %q, start: %q, end: %q, resolution: 60, aggregateBy: [], aggregationMethod: "NONE"}) { series { labels { field value } values { value } } } }`,
-		resource, name, end.Add(-10*time.Minute).Format(time.RFC3339), end.Format(time.RFC3339))})
+		`{ metrics(query: {filters: [{field: "RESOURCE", values: [%q]}], name: %q, start: %q, end: %q, resolution: %d, aggregateBy: [], aggregationMethod: "NONE"}) { series { unit labels { field value } values { time value } } } }`,
+		resource, name, start.Format(time.RFC3339), end.Format(time.RFC3339), step)})
 	if len(res.Errors) > 0 {
 		t.Fatalf("%s on %s: %v", name, resource, res.Errors)
 	}
@@ -162,8 +171,8 @@ func TestEnrichedBandwidthSplitsAServiceByTrafficType(t *testing.T) {
 	if !slices.Equal(types, []string{"http", "websocket", "nat"}) {
 		t.Fatalf("traffic types = %v, want http, websocket, nat", types)
 	}
-	if got := byType[0].Values[0].Value; got != 1000 {
-		t.Errorf("http bucket = %v, want only the router bytes (1000)", got)
+	if got := byType[0].Values[0].Value; got != 1000.0/bytesPerMiB {
+		t.Errorf("http bucket = %v, want 1000 router bytes in MB", got)
 	}
 
 	total := gqlMetricSeries(t, svc, "web", "BANDWIDTH")
@@ -171,9 +180,39 @@ func TestEnrichedBandwidthSplitsAServiceByTrafficType(t *testing.T) {
 		t.Fatalf("BANDWIDTH = %+v, want one unlabelled series of %d buckets", total, len(sums))
 	}
 	for i, p := range total[0].Values {
-		if p.Value != 1230 || sums[i] != p.Value {
-			t.Errorf("bucket %d: types add up to %v, total reads %v, want both 1230", i, sums[i], p.Value)
+		if p.Value != 1230.0/bytesPerMiB || sums[i] != p.Value {
+			t.Errorf("bucket %d: types add up to %v, total reads %v, want both 1230 bytes in MB", i, sums[i], p.Value)
 		}
+	}
+}
+
+func TestGraphQLBandwidthReadsCompletedUTCHours(t *testing.T) {
+	app := sampleApp("web")
+	const pgID, kvID = "dpg-c185th5c2rvvnhbfiltg", "red-c185th5c2rvvnhbfiltg"
+	svc, _ := egressService(t, app, ingressFor("web", "web", "web.onbex.co"), sampleDatabase(pgID, false), samplePaidKeyValue(kvID))
+	lastHour := svc.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
+	start, end := lastHour.Add(-2*time.Hour+11*time.Minute), lastHour.Add(42*time.Minute)
+	for res, bytesPerMinute := range map[string]float64{"web": 1230, pgID: 4000, kvID: 500} {
+		t.Run(res, func(t *testing.T) {
+			total := gqlMetricSeriesWindow(t, svc, res, "BANDWIDTH", start, end, 3600)
+			types := gqlMetricSeriesWindow(t, svc, res, "ENRICHED_BANDWIDTH", start, end, 3600)
+			if len(total) != 1 || total[0].Unit != "MB" || len(total[0].Values) != 2 || len(types) == 0 {
+				t.Fatalf("total = %+v; traffic sources = %+v", total, types)
+			}
+			for i, point := range total[0].Values {
+				wantTime := lastHour.Add(time.Duration(i-2) * time.Hour).Format(time.RFC3339)
+				var sum float64
+				for _, source := range types {
+					if source.Unit != "MB" || len(source.Values) != 2 || source.Values[i].Time != wantTime {
+						t.Fatalf("invalid traffic source: %+v", source)
+					}
+					sum += source.Values[i].Value
+				}
+				if want := bytesPerMinute * 60 / bytesPerMiB; point.Time != wantTime || point.Value != want || sum != want {
+					t.Errorf("hour %d: point = %+v, sum = %g, want %s = %g MB", i, point, sum, wantTime, want)
+				}
+			}
+		})
 	}
 }
 
@@ -205,10 +244,10 @@ func TestDatastoreBandwidthIsItsProxyEgressOnEverySurface(t *testing.T) {
 	for id, want := range map[string]float64{pgID: 4000, kvID: 500} {
 		series := gqlMetricSeries(t, svc, id, "ENRICHED_BANDWIDTH")
 		if len(series) != 1 || series[0].label("TRAFFIC_SOURCE") != "nat" || series[0].label("TRAFFIC_DIRECTION") != "egress" ||
-			series[0].label("RESOURCE") != id || series[0].Values[0].Value != want {
+			series[0].label("RESOURCE") != id || series[0].Unit != "MB" || series[0].Values[0].Value != want/bytesPerMiB {
 			t.Errorf("%s ENRICHED_BANDWIDTH = %+v, want one nat series of %v", id, series, want)
 		}
-		if total := gqlMetricSeries(t, svc, id, "BANDWIDTH"); len(total) != 1 || total[0].Values[0].Value != want {
+		if total := gqlMetricSeries(t, svc, id, "BANDWIDTH"); len(total) != 1 || total[0].Unit != "MB" || total[0].Values[0].Value != want/bytesPerMiB {
 			t.Errorf("%s BANDWIDTH = %+v, want %v", id, total, want)
 		}
 	}

@@ -213,6 +213,10 @@ const jaMetrics: Record<string, TranslationEntry> = {
     description:
       "Aggregate request count beside the Total Requests section title (plural; {formatted} is the locale-formatted count)",
   },
+  "metrics.bandwidthResolution": {
+    message: "このグラフは1時間につき1つのデータポイントを表示します。",
+    description: "Resolution note below the Outbound Bandwidth chart",
+  },
   "metrics.outboundBandwidth": {
     message: "送信帯域幅",
     description: "Network metrics chart section title",

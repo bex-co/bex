@@ -14,6 +14,8 @@ export function formatMetricValue(
   switch (unit) {
     case "cpu":
       return t("metrics.cpuCores", { value: toFixedNonzero(value, 3) });
+    case "MB":
+      return formatMegabytes(value);
     case "bytes":
       return formatBytes(value);
     case "seconds":
@@ -45,6 +47,8 @@ export function formatMetricShort(unit: string, value: number): string {
   switch (unit) {
     case "cpu":
       return toFixedNonzero(value, 2);
+    case "MB":
+      return formatMegabytes(value, 1);
     case "bytes":
       return formatBytes(value, 1);
     case "seconds":
@@ -106,6 +110,8 @@ function formatShortExtra(unit: string, value: number, extra: number): string {
   switch (unit) {
     case "cpu":
       return toFixedNonzero(value, 2 + extra);
+    case "MB":
+      return formatMegabytes(value, 1 + extra);
     case "bytes":
       return formatBytes(value, 1 + extra);
     case "seconds":
@@ -137,8 +143,8 @@ function toFixedNonzero(value: number, digits: number): string {
 }
 
 /** Formats a monthToDateBandwidth MB figure using the same byte-unit scaling. */
-export function formatMegabytes(mb: number): string {
-  return formatBytes(mb * 1024 * 1024);
+export function formatMegabytes(mb: number, digits?: number): string {
+  return formatBytes(mb * 1024 * 1024, digits);
 }
 
 function formatCount(value: number): string {

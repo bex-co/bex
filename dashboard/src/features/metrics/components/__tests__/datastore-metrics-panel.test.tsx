@@ -864,6 +864,9 @@ describe("DatastoreMetricsPanel", () => {
         .getByText("Network Metrics")
         .closest<HTMLElement>('[data-slot="card"]')!;
       expect(within(card).getByText("Outbound Bandwidth")).toBeInTheDocument();
+      expect(
+        within(card).getByText(/fixed at one data point per hour/),
+      ).toBeInTheDocument();
       const usage = within(card).getByRole("region", {
         name: "Usage this month",
       });
@@ -879,6 +882,7 @@ describe("DatastoreMetricsPanel", () => {
       expect(bandwidth[1]).toBe("bandwidth");
       expect(bandwidth[2]).toMatchObject({
         byTrafficType: true,
+        resolutionSeconds: 3600,
         startTime: diskWindow.startTime,
         endTime: diskWindow.endTime,
       });

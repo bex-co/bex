@@ -253,6 +253,10 @@ const ptMetrics: Record<string, TranslationEntry> = {
     description:
       "Aggregate request count beside the Total Requests section title (plural; {formatted} is the locale-formatted count)",
   },
+  "metrics.bandwidthResolution": {
+    message: "Este gráfico exibe um ponto de dados por hora.",
+    description: "Resolution note below the Outbound Bandwidth chart",
+  },
   "metrics.outboundBandwidth": {
     message: "Largura de banda de saída",
     description: "Network metrics chart section title",
