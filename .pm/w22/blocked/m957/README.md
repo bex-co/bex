@@ -1,12 +1,12 @@
 # w22 · m957 — A bex sandbox serves port 44772 like any other port, as on Render: sandbox Pods stop running OpenSandbox's execd, and the reservation goes
 
-**Worker:** worker22 **Goal:** every port from 1 to 65535 of a Render sandbox on bex is the user's: a server the user runs on 44772 binds it, `ports expose` takes it, and its public URL serves it, as on Render. **Status:** todo
+**Worker:** worker22 **Goal:** every port from 1 to 65535 of a Render sandbox on bex is the user's: a server the user runs on 44772 binds it, `ports expose` takes it, and its public URL serves it, as on Render. **Status:** blocked (6 GiB free on the shared colima Docker VM for t003's real-DB backend suite, from the user; t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Prove nothing bex runs reaches execd: an inventory of every caller, and a dev-N run with execd killed | 45m | — |
+| [t001](done/t001.md) | Prove nothing bex runs reaches execd: an inventory of every caller, and a dev-N run with execd killed — **DONE** | 45m | — |
 | [t002](t002.md) | Sandbox Pods stop running execd: bex's execd image installs a command runner that listens on nothing, pinned in `sandbox-cluster.toml` | 1h | t001 |
 | [t003](t003.md) | bex-api and the edge stop refusing 44772, except for a Pod that still runs execd | 1h | t002 |
 | [t004](t004.md) | Cilium: the execd ingress and the server's 44772 egress go, the edge reaches every TCP port of a new Pod; validators, the dev-env policy and the isolation matrix follow | 1h | t003 |
@@ -28,14 +28,20 @@ Total: **9 tasks, ~6h**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w22/062](../done/062.md) (found by w22/m939 t007, 2026-12-10): on dev-10 the unmodified Render CLI v2.43.0's `sandboxes ports expose <sandbox> 44772` printed `Error: received response code 400: port 44772 is reserved for the sandbox's command runner: expose another port`. The note offered moving execd off the user's ports or the user's sign-off on the reservation. No sign-off exists, and none is needed to reach Render's behavior, so this milestone takes the parity option ([AGENTS.md](../../../AGENTS.md) Rules: a divergence stands only with the user's sign-off, and parity work is never parked on an optional decision).
+- **Source:** promoted from inbox note [w22/062](../../done/062.md) (found by w22/m939 t007, 2026-12-10): on dev-10 the unmodified Render CLI v2.43.0's `sandboxes ports expose <sandbox> 44772` printed `Error: received response code 400: port 44772 is reserved for the sandbox's command runner: expose another port`. The note offered moving execd off the user's ports or the user's sign-off on the reservation. No sign-off exists, and none is needed to reach Render's behavior, so this milestone takes the parity option ([AGENTS.md](../../../../AGENTS.md) Rules: a divergence stands only with the user's sign-off, and parity work is never parked on an optional decision).
 - **Findings at promotion (2026-12-10):**
   - The refusal lives in three places: `validatePort` (`lego/backend/internal/sandbox/exposed_ports.go`), `resolvePort` (`internal/sandbox/ports.go`) and the edge (`internal/sandboxports/proxy.go`), all keyed on `sandboxhost.ExecdPort`.
   - bex-api calls only the OpenSandbox server's lifecycle routes (`internal/sandbox/client.go`: create, get, list, pause, resume, metadata, renew, delete, snapshots). Commands and file copies run through `bex-ssh-gateway` and `pods/exec` (`exec.go`'s `GatewayURL` and `FileGatewayURL`), not through execd.
   - The OpenSandbox server 0.2.2's Kubernetes provider makes no HTTP call to execd. Its only path there is its `/sandboxes/{id}/proxy/{port}` route (`opensandbox_server/api/proxy.py`), which bex-api never calls.
   - execd v1.0.16 listens on TCP only: `--port`, default 44772, with no Unix-socket option (`components/execd/pkg/flag/parser.go`). Moving it to another port would only reserve that port instead, so the parity fix is to stop starting it.
   - OpenSandbox's `bootstrap.sh` (v1.0.16) starts it as `$EXECD &`, with `EXECD=/opt/opensandbox/execd` set by the server, before it runs the user's command. The `execd-installer` init container copies `./execd` out of `execd_image`, and bex builds that image itself (`deploy/opensandbox/execd.Dockerfile`).
-- **Goal linkage:** Render parity first ([ADR008](../../../docs/ADR008-vision.md#render-parity-first)); ADR104 § Ports and public URLs (Reserved ports); ADR018's ports row ([render-operation-omissions.md](../../../docs/ADR018/render-operation-omissions.md)).
+- **Goal linkage:** Render parity first ([ADR008](../../../../docs/ADR008-vision.md#render-parity-first)); ADR104 § Ports and public URLs (Reserved ports); ADR018's ports row ([render-operation-omissions.md](../../../../docs/ADR018/render-operation-omissions.md)).
 - **Expected outcome:** code written against Render's docs that serves on 44772 runs on bex unchanged, and one less daemon runs in every sandbox, with one less inbound flow into it.
 - **Why now:** w22/m939 made the ports API live; 44772 is its one recorded drift, and ADR018's row stays ◐ until it goes. The production walk (t005) waits for the production pin to carry w22/m939 (`5cce7315d4`) as well as this milestone.
 - **Render parity task:** included (t006). The REST, GraphQL and MCP answers for 44772 change, and the URL behavior changes at the edge. The dashboard is `—` on both sides, because Render's dashboard has no sandbox port operation (w22/m939).
+
+## Parked 2026-12-10 (`/loopx w22`)
+
+- **Done:** t001. Nothing bex runs reaches execd, and dev-10 ran every flow with execd killed and with execd never started ([t001](done/t001.md), [ADR104 § Ports and public URLs](../../../../docs/ADR104-sandbox-render-parity.md#ports-and-public-urls-w22m937)). t002 keeps its plan; its Context records the no-op image t001 tried.
+- **Gate:** t003 changes `lego/backend`, so its ship runs `/land`'s real-DB backend suite, which needs at least 6 GiB free on the shared colima Docker VM's `/var/lib/docker`. It had 3.0 GiB when this run started and 1,606 MiB when it ended (this run's sandboxes and snapshots took part of it). The user frees other worktrees' images or volumes, or grows the VM disk; no worker frees another worktree's. t002 and t004 wait with t003: t004's policy for old Pods selects them by the label or annotation t003 chooses, and t002's pin ships with t004's matrix change (t002's Context).
+- **Next:** t002 to t004 in order, with t002's dev check on rebuilt dev-N OpenSandbox images, then t005's walk.
