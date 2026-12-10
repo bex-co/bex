@@ -386,7 +386,10 @@ func TestBlueprintSyncLinksOpenTheSyncOnEverySurfacePG(t *testing.T) {
 }
 
 // failAppCreateClient fails Create for one named App so a real-Postgres sync
-// test can fail deterministically at the second planned action.
+// test can fail deterministically at the second planned action. It fails the
+// write only: a dry run passes, as the API server's would for a failure
+// admission cannot foresee, so the apply's preview of its creates (w36/m951)
+// lets the sync reach the write.
 type failAppCreateClient struct {
 	client.Client
 	tenantID string
@@ -395,7 +398,8 @@ type failAppCreateClient struct {
 }
 
 func (c *failAppCreateClient) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
-	if app, ok := obj.(*appv1alpha1.App); ok && (app.Name == c.failName || app.Name == core.CRName(c.tenantID, c.failName)) {
+	dryRun := len((&client.CreateOptions{}).ApplyOptions(opts).DryRun) > 0
+	if app, ok := obj.(*appv1alpha1.App); ok && !dryRun && (app.Name == c.failName || app.Name == core.CRName(c.tenantID, c.failName)) {
 		return c.err
 	}
 	return c.Client.Create(ctx, obj, opts...)
