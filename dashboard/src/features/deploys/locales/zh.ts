@@ -930,6 +930,12 @@ const zhDeploys: Record<string, TranslationEntry> = {
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_image_declared_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
+  "deploys.reason.hint_web_image_declared_ports": {
+    message:
+      "端口 {port} 上没有任何进程接受 TCP 连接，它是从镜像声明的 TCP 端口（{ports}）中选出的主端口。服务器必须绑定到 0.0.0.0，并监听 PORT 环境变量指定的端口（{env}）或镜像声明的某个端口。",
+    description:
+      "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_web_image_declared_ports, w8-routine/431): a web service with no port of its own is given PORT whatever its image declares; en starts with the space that joins it to the sentence before; params are the sentence's values",
+  },
   "deploys.reason.hint_env_port_only": {
     message:
       "端口 {port} 上没有任何进程接受 TCP 连接，该端口由服务的 PORT 环境变量设定；镜像未声明其他 TCP 端口。请让服务器在端口 {port} 上绑定 0.0.0.0，或把服务的端口改为它实际监听的端口。",

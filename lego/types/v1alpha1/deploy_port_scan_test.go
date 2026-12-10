@@ -27,7 +27,7 @@ func TestPortScanOfTheOperatorsStalls(t *testing.T) {
 		out := ""
 		for _, code := range codes {
 			out += FormatDeployReason(code, port, DeployReasonParam{Name: "previous", Value: "3000"},
-				DeployReasonParam{Name: "ports", Value: "8000, 9000"})
+				DeployReasonParam{Name: "ports", Value: "8000, 9000"}, DeployReasonParam{Name: "env", Value: "10000"})
 		}
 		return out
 	}
@@ -64,6 +64,9 @@ func TestPortScanOfTheOperatorsStalls(t *testing.T) {
 		{"image TCP check: primary closed", tcp + hint(DeployReasonHintImageDefaultPort, DeployReasonHintBackgroundWorker), PortScanSilent},
 		{"image TCP check: declared primary closed", tcp + hint(DeployReasonHintImageDeclaredPorts, DeployReasonHintBackgroundWorker,
 			DeployReasonHintNoHTTPDiscovered), PortScanSilent},
+		// w8-routine/431: a web image's closed primary names its PORT too.
+		{"web image TCP check: declared primary closed", tcp + hint(DeployReasonHintWebImageDeclaredPorts, DeployReasonHintBackgroundWorker,
+			DeployReasonHintNoHTTPDiscovered), PortScanSilent},
 		{"configured port closed", tcp + hint(DeployReasonHintConfiguredPortOnly, DeployReasonHintBackgroundWorker), PortScanSilent},
 		{"configured port closed, the image declares others", tcp + hint(DeployReasonHintConfiguredPortDeclared, DeployReasonHintBackgroundWorker), PortScanSilent},
 		// w8/416: Render scans only the port PORT names once it is set.
@@ -74,6 +77,8 @@ func TestPortScanOfTheOperatorsStalls(t *testing.T) {
 		{"PORT closed with no port to name", tcp + FormatDeployReason(DeployReasonHintEnvPortClosed, DeployReasonParam{Name: "port", Value: "0"}), PortScanOver},
 		{"any-open-port check, no hint", openPort, PortScanNoOpenPort},
 		{"any-open-port check, image hints (w8/384's busybox)", openPort + hint(DeployReasonHintImageDefaultPort,
+			DeployReasonHintBackgroundWorker, DeployReasonHintNoHTTPDiscovered), PortScanNoOpenPort},
+		{"any-open-port check, a web image's declared ports (w8-routine/431)", openPort + hint(DeployReasonHintWebImageDeclaredPorts,
 			DeployReasonHintBackgroundWorker, DeployReasonHintNoHTTPDiscovered), PortScanNoOpenPort},
 		{"any-open-port check restarted", OpenPortProbeStallReason("readiness", 3), PortScanNoOpenPort},
 		{"failed half is not in flight", TerminalStallText(openPort), PortScanOver},

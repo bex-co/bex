@@ -953,6 +953,12 @@ const jaDeploys: Record<string, TranslationEntry> = {
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_image_declared_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
+  "deploys.reason.hint_web_image_declared_ports": {
+    message:
+      " ポート {port} で TCP 接続を受け付けたものはありませんでした。これはイメージが宣言した TCP ポート ({ports}) から選ばれたプライマリポートです。サーバーは PORT ({env}) のポート、またはイメージが宣言したいずれかのポートで、ホスト 0.0.0.0 にバインドする必要があります。",
+    description:
+      "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_web_image_declared_ports, w8-routine/431): a web service with no port of its own is given PORT whatever its image declares; en starts with the space that joins it to the sentence before; params are the sentence's values",
+  },
   "deploys.reason.hint_env_port_only": {
     message:
       " ポート {port} で TCP 接続を受け付けたものはありませんでした。これはサービスの環境変数 PORT で設定されており、イメージは他の TCP ポートを宣言していません。サーバーをポート {port} で 0.0.0.0 にバインドするか、サービスのポートをサーバーがリッスンしているポートに変更してください。",

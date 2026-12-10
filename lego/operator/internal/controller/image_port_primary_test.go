@@ -286,3 +286,48 @@ func TestImagePortStallHintOffersABackgroundWorker(t *testing.T) {
 		t.Errorf("an HTTP health check got a listener hint: %q", got)
 	}
 }
+
+// w8-routine/431: a web image service with no port of its own is given
+// Render's PORT whatever its image declares (w4/615), and a listener there is
+// served (w8-routine/m818), so a closed primary tells it to bind that PORT and
+// still names the declared ports. A network resolved before w4/615 gave the
+// process its primary as PORT, so that is the PORT it names. A private image
+// service's PORT is its primary, and its hint is unchanged.
+func TestImagePortStallHintNamesTheWebServicesPORT(t *testing.T) {
+	app := func(typ, mode string, primary, process int32, ports ...int32) *appv1alpha1.App {
+		return projectionApp(func(a *appv1alpha1.App) {
+			a.Spec.Type, a.Spec.PortMode = typ, mode
+			a.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "i", Revision: "r", PrimaryPort: primary, ProcessPort: process, Ports: ports}
+		})
+	}
+	for _, tc := range []struct {
+		name      string
+		app       *appv1alpha1.App
+		port      int
+		want, not []string
+	}{
+		{"web image, EXPOSE 3000", app(appv1alpha1.TypeWebService, appv1alpha1.PortModeWebImageV1, 3000, 10000, 3000), 3000,
+			[]string{"port 3000, the primary port selected from the image's declared TCP ports (3000)", "bind host 0.0.0.0 on the port in PORT (10000)",
+				"or on one of the image's declared ports", "create a background worker instead"},
+			[]string{"set the service's port"}},
+		{"web image, several declared", app(appv1alpha1.TypeWebService, appv1alpha1.PortModeWebImageV1, 80, 10000, 80, 8080), 80,
+			[]string{"declared TCP ports (80, 8080)", "the port in PORT (10000)"}, nil},
+		{"web image resolved before w4/615", app(appv1alpha1.TypeWebService, appv1alpha1.PortModeWebImageV1, 3000, 0, 3000), 3000,
+			[]string{"the port in PORT (3000)"}, []string{"10000"}},
+		{"private image", app(appv1alpha1.TypePrivateService, appv1alpha1.PortModeImageV1, 8123, 0, 8123, 9000), 8123,
+			[]string{"declared TCP ports (8123, 9000). Bind the server to 0.0.0.0 on one of those ports, or set the service's port"},
+			[]string{"PORT"}},
+	} {
+		hint := imagePortStallHint(tc.app, tc.port)
+		for _, want := range tc.want {
+			if !strings.Contains(hint, want) {
+				t.Errorf("%s: hint %q lacks %q", tc.name, hint, want)
+			}
+		}
+		for _, not := range tc.not {
+			if strings.Contains(hint, not) {
+				t.Errorf("%s: hint %q contains %q", tc.name, hint, not)
+			}
+		}
+	}
+}

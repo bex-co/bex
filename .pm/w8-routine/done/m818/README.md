@@ -56,7 +56,7 @@ Pin `9ef8575b234c`. The QA user by device login, bex v0.9.0 with an isolated con
 4. Met. No fixture read `live` or logged `Your service is live 🎉` before a listener was on its routed port. `late150` stayed `update_in_progress` until its listener was detected, and `never` failed at its budget with `deploy_ended` `failed`.
 5. Met in the operator suite at `e4f90afd1d` (`go test ./internal/controller/ -run 'TestWebHTTP|TestWebImage|Localhost|TestStallWithoutALocalhostFindingKeepsTheImageHint|PortDetect|Recreate|RabbitMQ|Explicit'`, all passing): RabbitMQ's slower lower port, nginx on 80 (sticky), whoami's partial scan, no `EXPOSE`, localhost-only listeners, a disk's `Recreate` candidate, and an explicit port or `PORT` clearing detection. The one later commit to the discovery files, `25566eab8f` (w34-routine/074), is in the pin.
 
-**Follow-up:** `never`'s `failureReason` tells the user to "Bind the server to 0.0.0.0 on one of those ports" (3000) and never names the `PORT` (10000) bex gave the process. Filed as [w8-routine/431](../../431.md).
+**Follow-up:** `never`'s `failureReason` tells the user to "Bind the server to 0.0.0.0 on one of those ports" (3000) and never names the `PORT` (10000) bex gave the process. Filed as [w8-routine/431](../431.md).
 
 **Cleanup:** the six services, the Postgres and the Key Value were deleted by id at 07:01:50–07:01:53 and each read 404. `bex-canary` is back to its four earlier resources. The CLI session was logged out, and the Kratos session was revoked and its jar removed.
 

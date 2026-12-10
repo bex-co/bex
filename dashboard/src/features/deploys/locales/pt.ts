@@ -978,6 +978,12 @@ const ptDeploys: Record<string, TranslationEntry> = {
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_image_declared_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
+  "deploys.reason.hint_web_image_declared_ports": {
+    message:
+      " Nada aceitou uma conexão TCP na porta {port}, a porta principal escolhida entre as portas TCP declaradas pela imagem ({ports}). O servidor deve escutar o host 0.0.0.0 na porta de PORT ({env}) ou em uma das portas declaradas pela imagem.",
+    description:
+      "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_web_image_declared_ports, w8-routine/431): a web service with no port of its own is given PORT whatever its image declares; en starts with the space that joins it to the sentence before; params are the sentence's values",
+  },
   "deploys.reason.hint_env_port_only": {
     message:
       " Nada aceitou uma conexão TCP na porta {port}, definida pela variável de ambiente PORT do serviço; a imagem não declara nenhuma outra porta TCP. Faça o servidor escutar 0.0.0.0 na porta {port}, ou altere a porta do serviço para aquela em que ele escuta.",

@@ -181,6 +181,7 @@ func TestDeployReasonsRoundTrip(t *testing.T) {
 		{Name: "cause", Value: "Waiting for build capacity: 4 of 4 builds are running"},
 		{Name: "code", Value: "137"}, {Name: "database", Value: "dpg-d1a2b3c4d5e6f7g8h9i0"}, {Name: "deploy", Value: "dep-d1a2b3c4d5e6f7g8h9i0"},
 		{Name: "detail", Value: "0/7 nodes are available: 7 Insufficient cpu"},
+		{Name: "env", Value: "10000"},
 		{Name: "hint", Value: " No open port was detected on the instance."},
 		{Name: "host", Value: "ghcr.io"}, {Name: "image", Value: "ghcr.io/acme/web:v1"},
 		{Name: "keyvalue", Value: "red-d1a2b3c4d5e6f7g8h9i0"},

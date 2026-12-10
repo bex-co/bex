@@ -120,7 +120,7 @@ var listeningHints = []string{
 // closed: an image service's primary, whose other ports nobody read. The env
 // ones are a private image service's since w8/416.
 var closedPortHints = []string{
-	DeployReasonHintImageDefaultPort, DeployReasonHintImageDeclaredPorts, DeployReasonHintEnvPortOnly,
+	DeployReasonHintImageDefaultPort, DeployReasonHintImageDeclaredPorts, DeployReasonHintWebImageDeclaredPorts, DeployReasonHintEnvPortOnly,
 	DeployReasonHintConfiguredPortOnly, DeployReasonHintEnvPortDeclared, DeployReasonHintConfiguredPortDeclared,
 }
 

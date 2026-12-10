@@ -199,6 +199,14 @@ const (
 	// A private image service keeps hint_env_port_only and
 	// hint_env_port_declared.
 	DeployReasonHintEnvPortClosed = "hint_env_port_closed"
+	// w8-routine/431: a web image service with no port of its own is given
+	// Render's PORT whatever its image declares (w4/615), "The default value
+	// of PORT is 10000 for all Render web services"
+	// (render.com/docs/web-services#port-binding), and a listener there is
+	// served (w8-routine/m818), so its closed primary names that PORT beside
+	// the declared ports. A private image service keeps
+	// hint_image_declared_ports.
+	DeployReasonHintWebImageDeclaredPorts = "hint_web_image_declared_ports"
 	// w6/m634: what the failing health check last got back, in Render's
 	// words (HealthCheckFailureStatus), ending a probe stall.
 	DeployReasonHintLastResult = "hint_last_result"
@@ -344,6 +352,7 @@ const (
 	hintSetByConfigured = "set by the service's configured port; "
 	hintNoOtherPort     = "the image declares no other TCP port. Bind the server to 0.0.0.0 on port {port}, or change the service's port to the one it listens on."
 	hintDeclaresPorts   = "the image declares TCP ports ({ports})."
+	hintDeclaredPrimary = "the primary port selected from the image's declared TCP ports ({ports})."
 	hintNoOpenPort      = " No open port was detected on the instance: the server must bind host 0.0.0.0 on "
 	queuedCapacity      = "waiting for build capacity: "
 	queuedNoBuildNode   = "no build node has room for it yet"
@@ -356,7 +365,8 @@ const (
 // parameter.
 var deployReasonPartTemplates = map[string]string{
 	DeployReasonHintImageDefaultPort:       hintNothingAccepted + "the default because the image declares no TCP ports. The server must bind host 0.0.0.0 on the port in PORT ({port}).",
-	DeployReasonHintImageDeclaredPorts:     hintNothingAccepted + "the primary port selected from the image's declared TCP ports ({ports}). Bind the server to 0.0.0.0 on one of those ports, or set the service's port to the one it listens on.",
+	DeployReasonHintImageDeclaredPorts:     hintNothingAccepted + hintDeclaredPrimary + " Bind the server to 0.0.0.0 on one of those ports, or set the service's port to the one it listens on.",
+	DeployReasonHintWebImageDeclaredPorts:  hintNothingAccepted + hintDeclaredPrimary + " The server must bind host 0.0.0.0 on the port in PORT ({env}), or on one of the image's declared ports.",
 	DeployReasonHintEnvPortOnly:            hintNothingAccepted + hintSetByEnv + hintNoOtherPort,
 	DeployReasonHintConfiguredPortOnly:     hintNothingAccepted + hintSetByConfigured + hintNoOtherPort,
 	DeployReasonHintEnvPortDeclared:        hintNothingAccepted + hintSetByEnv + hintDeclaresPorts + " Change the PORT environment variable to the port it listens on, or remove it to use the image's port.",

@@ -7449,7 +7449,10 @@ func imageStallNote(app *appv1alpha1.App, port int) string {
 // then calls it configured and lists only the others (w4/m243 t011).
 //
 // A web service's PORT is envPortStallHint's, so the env cases here are a
-// private image service's.
+// private image service's. A web service with no port of its own is given
+// Render's PORT whatever its image declares (w4/615), and a listener there is
+// served (w8-routine/m818), so its hint names that PORT beside the declared
+// ports (w8-routine/431).
 func imagePortStallHint(app *appv1alpha1.App, port int) string {
 	network := app.Status.ImageNetwork
 	if !app.Spec.HasImagePorts() || app.Spec.HTTPHealthCheckPath() != "" || network == nil || len(network.Ports) == 0 ||
@@ -7470,6 +7473,8 @@ func imagePortStallHint(app *appv1alpha1.App, port int) string {
 	switch {
 	case !configured && network.NoDeclaredPorts:
 		code = appv1alpha1.DeployReasonHintImageDefaultPort
+	case !configured && isWebService(app):
+		code = appv1alpha1.DeployReasonHintWebImageDeclaredPorts
 	case !configured:
 		code = appv1alpha1.DeployReasonHintImageDeclaredPorts
 	case len(declared) == 0 && env:
@@ -7482,7 +7487,8 @@ func imagePortStallHint(app *appv1alpha1.App, port int) string {
 		code = appv1alpha1.DeployReasonHintConfiguredPortDeclared
 	}
 	return appv1alpha1.FormatDeployReason(code, portParam(int32(port)),
-		appv1alpha1.DeployReasonParam{Name: "ports", Value: strings.Join(declared, ", ")}) + backgroundWorkerHint
+		appv1alpha1.DeployReasonParam{Name: "ports", Value: strings.Join(declared, ", ")},
+		appv1alpha1.DeployReasonParam{Name: "env", Value: strconv.Itoa(processPort(app, port))}) + backgroundWorkerHint
 }
 
 // envPortStallHint names the closed port of a web service whose PORT variable

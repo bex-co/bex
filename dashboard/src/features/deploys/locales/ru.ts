@@ -991,6 +991,12 @@ const ruDeploys: Record<string, TranslationEntry> = {
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_image_declared_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
+  "deploys.reason.hint_web_image_declared_ports": {
+    message:
+      " Ничто не приняло TCP-подключение на порту {port}, основном порту, выбранном из объявленных образом TCP-портов ({ports}). Сервер должен слушать хост 0.0.0.0 на порту из PORT ({env}) или на одном из объявленных образом портов.",
+    description:
+      "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_web_image_declared_ports, w8-routine/431): a web service with no port of its own is given PORT whatever its image declares; en starts with the space that joins it to the sentence before; params are the sentence's values",
+  },
   "deploys.reason.hint_env_port_only": {
     message:
       " Ничто не приняло TCP-подключение на порту {port}, заданном переменной окружения PORT сервиса; образ не объявляет других TCP-портов. Привяжите сервер к 0.0.0.0 на порту {port} или измените порт сервиса на тот, который он слушает.",

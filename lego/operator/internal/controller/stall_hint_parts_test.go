@@ -69,6 +69,9 @@ func TestStallHintsAndQueuedCausesAreTemplated(t *testing.T) {
 			a.Status.ImageNetwork = &appv1alpha1.ImageNetworkStatus{Image: "i", Revision: "r", PrimaryPort: 9999, Ports: ports}
 		})
 	}
+	// w8-routine/431: umami's EXPOSE 3000, its process given PORT=10000.
+	webDeclared := web(appv1alpha1.PortModeWebImageV1, 0, false, 3000)
+	webDeclared.Status.ImageNetwork.PrimaryPort, webDeclared.Status.ImageNetwork.ProcessPort = 3000, 10000
 	nativePORT := projectionApp(func(a *appv1alpha1.App) { a.Spec.Port, a.Status.EnvPort = 10000, 8080 })
 	fallback := web(appv1alpha1.PortModeWebImageV1, 0, true, 10000)
 	fallback.Status.ImageNetwork.HTTPSelection = appv1alpha1.HTTPSelectionFallback
@@ -107,6 +110,15 @@ func TestStallHintsAndQueuedCausesAreTemplated(t *testing.T) {
 			want: " Nothing accepted a TCP connection on port 8123, the primary port selected from the image's declared TCP ports (8123, 9000, 9009)." +
 				" Bind the server to 0.0.0.0 on one of those ports, or set the service's port to the one it listens on." + workerHint,
 			codes: []string{appv1alpha1.DeployReasonHintImageDeclaredPorts, appv1alpha1.DeployReasonHintBackgroundWorker},
+		},
+		// w8-routine/431: a web service is also told the PORT it was given;
+		// a private one's PORT is its primary, so its hint above is unchanged.
+		"a web image declares ports": {
+			got: imageStallNote(webDeclared, 3000),
+			want: " Nothing accepted a TCP connection on port 3000, the primary port selected from the image's declared TCP ports (3000)." +
+				" The server must bind host 0.0.0.0 on the port in PORT (10000), or on one of the image's declared ports." + workerHint +
+				" No port answered HTTP during startup discovery.",
+			codes: []string{appv1alpha1.DeployReasonHintWebImageDeclaredPorts, appv1alpha1.DeployReasonHintBackgroundWorker, appv1alpha1.DeployReasonHintNoHTTPDiscovered},
 		},
 		// w8/416: a web service's PORT is the one port Render scans, native
 		// or image, and Render's fix is to bind it or change it.

@@ -982,6 +982,12 @@ const esDeploys: Record<string, TranslationEntry> = {
     description:
       "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_image_declared_ports, w5/m356); en starts with the space that joins it to the sentence before; params are the sentence's values",
   },
+  "deploys.reason.hint_web_image_declared_ports": {
+    message:
+      " Nada aceptó una conexión TCP en el puerto {port}, el puerto principal elegido entre los puertos TCP declarados por la imagen ({ports}). El servidor debe enlazarse al host 0.0.0.0 en el puerto indicado en PORT ({env}) o en uno de los puertos declarados por la imagen.",
+    description:
+      "A port hint the operator appends to a health-check stall, by its code (bex-api DeployReason part hint_web_image_declared_ports, w8-routine/431): a web service with no port of its own is given PORT whatever its image declares; en starts with the space that joins it to the sentence before; params are the sentence's values",
+  },
   "deploys.reason.hint_env_port_only": {
     message:
       " Nada aceptó una conexión TCP en el puerto {port}, definido por la variable de entorno PORT del servicio; la imagen no declara ningún otro puerto TCP. Enlaza el servidor a 0.0.0.0 en el puerto {port} o cambia el puerto del servicio por aquel en el que escucha.",

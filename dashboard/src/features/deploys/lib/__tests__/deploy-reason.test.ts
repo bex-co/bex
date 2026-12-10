@@ -211,6 +211,35 @@ describe("deployReasonText", () => {
         }
       });
 
+      // w8-routine/431: a web image service's closed primary names the PORT
+      // it was given beside the image's declared ports.
+      it("words a web image's PORT beside its declared ports in zh", () => {
+        const text =
+          " Nothing accepted a TCP connection on port 3000, the primary port selected from the image's declared TCP ports (3000). The server must bind host 0.0.0.0 on the port in PORT (10000), or on one of the image's declared ports.";
+        const found = wire(
+          "probe_http_failed_restarted",
+          [...stallParams, { name: "hint", value: text }],
+          [
+            {
+              code: "hint_web_image_declared_ports",
+              params: [
+                { name: "port", value: "3000" },
+                { name: "ports", value: "3000" },
+                { name: "env", value: "10000" },
+              ],
+              text,
+            },
+          ],
+        );
+        expect(deployReasonText(translator("en"), sentence + text, found)).toBe(
+          sentence + text,
+        );
+        expect(deployReasonText(translator("zh"), sentence + text, found)).toBe(
+          zhSentence +
+            "端口 3000 上没有任何进程接受 TCP 连接，它是从镜像声明的 TCP 端口（3000）中选出的主端口。服务器必须绑定到 0.0.0.0，并监听 PORT 环境变量指定的端口（10000）或镜像声明的某个端口。",
+        );
+      });
+
       // A hint the dashboard does not word yet reads in bex-api's English,
       // and the tail no template words stays English after the worded ones.
       it("keeps an unworded hint and the remainder in English", () => {
