@@ -380,7 +380,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/settings` | `/settings` | matched | w1/m45 |
 | `/settings/spend-limit` | `settings_.spend-limit` → `/workspace/settings#build-pipeline` | matched | w3-routine/m705: Render's `AccountSpendLimitRedirect` sends a team's owner to its workspace settings' `#build-pipeline` |
 | `/shared-filesystem/new` | — | flagged | Render's New shared filesystem page (Alpha; CLI and SDK commands only), `shared_filesystems` |
-| `/signup-survey` | — | flagged | Render's sign-up survey, `signup_survey_oct_2026` |
+| `/signup-survey` | — | n/a | reached only from Render's own sign-up flow. It passes a team or org invite through, and sends every other new user on to `next` (default `/`) with `?signup-survey=true`, where the dashboard opens the "Welcome to Render" overlay and its marketing question "Where did you hear about Render?" (`userWithSignupSurvey`). No flag gates it since 2026-12-10, and the older page that asked where the project was migrating from and had the user name a first workspace is gone (w22/067). bex's sign-up (ADR012) lands the same way without the question: after email verification, on a pending invite, or through the card wall (ADR018 § Services & lifecycle: Card required for every workspace on hosted bex, signed off) on `next` (default `/`) in the personal workspace onboarding creates |
 | `/sso` | — | non-goal | DO_NOT_DO: SSO / SAML (ADR018 § Identity, workspaces & account: SSO / SAML · SCIM (—)) |
 | `/start` | — | n/a | reached only from Render's own sign-in flow and account emails; bex's are its own (`/auth/*`, ADR012) |
 | `/static/:param/*` | `/static/$serviceId/…` | matched | bex's static-site pages, `routes/static.$serviceId*.tsx` (w5/m39) |
