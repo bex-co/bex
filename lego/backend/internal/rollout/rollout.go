@@ -254,7 +254,8 @@ func beforeIn(ctx context.Context, a *appv1alpha1.App) Snapshot {
 // instead (the pending-source annotation), and Stamp reports false: nothing
 // deploys while the service is suspended, or until the caller deploys. A
 // held change behind a deploy the operator has not adopted yet records that
-// deploy's spec (RecordRequestedRelease), so the deploy still runs it.
+// deploy's spec (RecordRequestedRelease), so the deploy still runs it. A
+// release stamped over a held change restarts (restampHeldSaveRelease).
 func (s *Snapshot) Stamp(a *appv1alpha1.App) (bool, error) {
 	if s == nil || a == nil || s.appID == "" {
 		return false, nil
@@ -281,9 +282,29 @@ func (s *Snapshot) Stamp(a *appv1alpha1.App) (bool, error) {
 	// service had Auto-Deploy off (w4/m239), its group refs in creation order
 	// (w4/m355), and any save-only environment or secret-file projections.
 	PrepareGroupRefsForRelease(a)
+	restampHeldSaveRelease(a, s.spec)
 	a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = strconv.FormatInt(s.generation+1, 10)
 	ActivatePendingProjectionReferences(a)
 	return true, nil
+}
+
+// restampHeldSaveRelease gives the release a write stamps over a held save
+// (AnnotationPendingSourceGeneration newer than the release stamped last) a
+// restart stamp of its own, as the deploy verbs do. Stamp decides the write
+// rolls against the saved spec, the held save included, but the operator
+// compares the release with the one it runs: a write that puts a held save
+// back to the running value (Starter saved through Update Service, then the
+// dashboard's move back to Free) stamped a release the operator never adopted,
+// so its deploy row waited out the deploy gate and held every deploy behind it
+// (w5/215). This release is the deploy that consumes the held saves, and on
+// Render it runs whatever they add up to, the running configuration included.
+// A write that stamps its own restart keeps it.
+func restampHeldSaveRelease(a *appv1alpha1.App, before appv1alpha1.AppSpec) {
+	pending, held := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationPendingSourceGeneration)
+	stamped, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
+	if held && pending > stamped && a.Spec.RestartedAt == before.RestartedAt {
+		a.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
 }
 
 // ActivatePendingProjectionReferences folds prior save-only environment and

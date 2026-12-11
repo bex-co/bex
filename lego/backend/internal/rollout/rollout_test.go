@@ -453,6 +453,75 @@ func TestASaveOnlyRollingWriteIsHeldForTheNextDeploy(t *testing.T) {
 	}
 }
 
+// TestAWriteThatUndoesAHeldSaveStampsAReleaseTheOperatorAdopts is w5/215: a
+// Free service with Starter saved through Update Service, then moved back to
+// Free on the dashboard's Compute page. The write rolls against the saved
+// Starter, but the operator compares the release with the Free one it runs, so
+// a release with nothing else changed was never adopted and its deploy row
+// waited out the deploy gate. The release over a held save carries a restart
+// stamp of its own; a write with nothing held, or one that stamps its own
+// restart, keeps its spec as written.
+func TestAWriteThatUndoesAHeldSaveStampsAReleaseTheOperatorAdopts(t *testing.T) {
+	setPlan := func(plan string) func(*appv1alpha1.App) error {
+		return func(a *appv1alpha1.App) error {
+			a.Spec.Tier = plan
+			return nil
+		}
+	}
+	for name, patch := range trackerPatches {
+		t.Run(name, func(t *testing.T) {
+			cl, a := lockedPatchFixture(t, interceptor.Funcs{})
+			// Live on Free at its creation's release, generation 1. The fake
+			// client leaves metadata.generation where a test puts it.
+			a.Generation, a.Spec.Tier = 1, "free"
+			a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}
+			if err := cl.Update(context.Background(), a); err != nil {
+				t.Fatal(err)
+			}
+			running := a.Spec
+			ds := &fakeDeployStore{}
+			tr := &Tracker{Store: ds}
+			if err := patch(tr, WithSaveOnly(context.Background()), cl, a, setPlan("starter")); err != nil {
+				t.Fatal(err)
+			}
+			if err := patch(tr, context.Background(), cl, a, setPlan("free")); err != nil {
+				t.Fatal(err)
+			}
+			if len(ds.created) != 1 || a.Spec.Tier != "free" {
+				t.Fatalf("rows %d, plan %q; want one settings deploy on free", len(ds.created), a.Spec.Tier)
+			}
+			if a.Spec.RestartedAt == "" || !appv1alpha1.SpecRollsRelease(running, a.Spec) {
+				t.Fatalf("restartedAt %q: the release puts back the Free one running, which the operator never adopts", a.Spec.RestartedAt)
+			}
+
+			// The held save is consumed: the next write rolls as written.
+			stamp := a.Spec.RestartedAt
+			if err := patch(tr, context.Background(), cl, a, setPlan("starter")); err != nil {
+				t.Fatal(err)
+			}
+			if len(ds.created) != 2 || a.Spec.RestartedAt != stamp {
+				t.Fatalf("rows %d, restartedAt %q; want a second row and the restart stamp %q left alone", len(ds.created), a.Spec.RestartedAt, stamp)
+			}
+		})
+	}
+
+	// A write that stamps its own restart over a held save keeps it.
+	cl, a := lockedPatchFixture(t, interceptor.Funcs{})
+	tr := &Tracker{Store: &fakeDeployStore{}}
+	if err := tr.Patch(WithSaveOnly(context.Background()), cl, a, store.TriggerSettingsChange, setPlan("starter")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.PatchLocked(context.Background(), cl, a, store.TriggerConfigChange, func(a *appv1alpha1.App) error {
+		a.Spec.RestartedAt = "2026-12-11T01:45:34Z"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if a.Spec.RestartedAt != "2026-12-11T01:45:34Z" {
+		t.Fatalf("restartedAt = %q, want the write's own stamp", a.Spec.RestartedAt)
+	}
+}
+
 // TestStagedGroupLinksShipWithTheNextRollingWriteOnly (w4/m239): a staged link
 // changes no release-identity field, a write that does not roll leaves it
 // staged, and the write that rolls folds it into the spec under its own row.

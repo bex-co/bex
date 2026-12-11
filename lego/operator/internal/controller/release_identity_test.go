@@ -238,6 +238,57 @@ func TestPendingSourceWaitsForADeployGeneration(t *testing.T) {
 	}
 }
 
+// w5/215: Starter saved through Update Service on a Free service (held at
+// generation 2), then the dashboard's move back to Free, whose settings deploy
+// stamps release 3. The saved spec is the Free release running, so a release
+// with nothing else changed is no release at all: the operator left it
+// unadopted and its deploy row waited out the deploy gate. bex-api stamps a
+// release over a held save with a restart of its own, which the operator
+// adopts as release 3 and rolls.
+func TestASettingsDeployThatUndoesAHeldSaveIsAdopted(t *testing.T) {
+	running := appv1alpha1.AppSpec{Image: "python:3.12-alpine", StartCommand: "python -m http.server 10000", Port: 10000, Tier: "free"}
+	identity := desiredAppReleaseIdentity(running)
+	undone := func(restartedAt string) *appv1alpha1.App {
+		spec := running
+		spec.RestartedAt = restartedAt
+		return &appv1alpha1.App{
+			ObjectMeta: metav1.ObjectMeta{
+				Generation: 3,
+				Annotations: map[string]string{
+					appv1alpha1.AnnotationPendingSourceGeneration: "2",
+					appv1alpha1.AnnotationReleaseGeneration:       "3",
+				},
+			},
+			Spec: spec,
+			Status: appv1alpha1.AppStatus{
+				Image:               running.Image,
+				ArtifactImage:       running.Image,
+				ArtifactFingerprint: identity.artifact,
+				ReleaseFingerprint:  identity.release,
+				ReleaseGeneration:   1,
+				ActiveRevision:      "rev-1",
+				ObservedGeneration:  3,
+			},
+		}
+	}
+
+	app := undone("2026-12-11T01:45:34.000000001Z")
+	decision := prepareAppReleaseDecision(app, nil)
+	if decision.sourcePending || !decision.releaseChanged || app.Status.ReleaseGeneration != 3 {
+		t.Fatalf("decision=%+v releaseGeneration=%d, want release 3 adopted", decision, app.Status.ReleaseGeneration)
+	}
+	if image, resolved := reusableArtifactImage(app, decision); !resolved || image != running.Image {
+		t.Fatalf("image=%q resolved=%v, want the saved %q", image, resolved, running.Image)
+	}
+
+	// Without its restart stamp the release is the running one: nothing to adopt.
+	app = undone("")
+	decision = prepareAppReleaseDecision(app, nil)
+	if decision.releaseChanged || app.Status.ReleaseGeneration != 1 {
+		t.Fatalf("decision=%+v releaseGeneration=%d, want the running release 1 kept", decision, app.Status.ReleaseGeneration)
+	}
+}
+
 // w21/051: create then save is the standard IaC, CLI and agent sequence, and a
 // Render-shaped save (PATCH /v1/services/{id}) before the first build starts
 // stamps pending-source-generation one past the creation's own deploy stamp.
