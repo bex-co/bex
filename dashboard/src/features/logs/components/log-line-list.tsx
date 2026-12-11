@@ -1363,8 +1363,11 @@ function ResourceTag({
     if (armed === "focus") trigger.current?.focus({ preventScroll: true });
   }, [armed]);
   const name = label?.name ?? id;
+  // Render's LogLineFieldLabel (w4/831): at most 12rem, a long name ending
+  // in an ellipsis (its tooltip reads it whole), and out of a text
+  // selection, so selected lines copy without their labels.
   const className = cn(
-    "inline-flex shrink-0 items-center gap-1.5 rounded-sm text-muted-foreground",
+    "inline-flex max-w-[12rem] shrink-0 select-none items-center gap-1.5 rounded-sm text-muted-foreground",
     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
   );
   const content = (
@@ -1374,7 +1377,7 @@ function ResourceTag({
         className="size-1.5 shrink-0 rounded-full"
         style={{ backgroundColor: paletteHue(id) }}
       />
-      [{name}]
+      <span className="min-w-0 truncate">[{name}]</span>
     </>
   );
   const arm = armed

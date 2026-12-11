@@ -1,6 +1,6 @@
 import type { AnchorHTMLAttributes, ReactNode, Ref } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { LogLineList } from "../log-line-list";
 import { resourceLabels } from "../../lib/resource-labels";
@@ -99,12 +99,47 @@ describe("LogLineList resource labels (w3/m505)", () => {
         lines={[line({ resource: "srv-new", message: "joined later" })]}
       />,
     );
-    const tag = screen.getByText("[srv-new]");
+    const tag = screen.getByText("[srv-new]").parentElement!;
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     // Its dot is already its own color, which Render picks from the id.
     expect(
       tag.querySelector<HTMLElement>("[aria-hidden]")?.style.backgroundColor,
     ).toBe(paletteHue("srv-new"));
+  });
+
+  // Render's LogLineFieldLabel (w4/831): `max-w-[12rem]` and `select-none`,
+  // the bracketed name `min-w-0 truncate` beside a dot that keeps its size.
+  it("cuts a long name off at 12rem and leaves the label out of a selection", () => {
+    const long = "a-resource-name-long-enough-to-push-every-message-right";
+    render(
+      <LogLineList
+        resourceLabels={resourceLabels([
+          {
+            id: "srv-long",
+            name: long,
+            type: "web_service",
+            environmentId: null,
+          },
+        ])}
+        lines={[
+          line({ key: "1", resource: "srv-long", message: "named" }),
+          line({ key: "2", resource: "srv-new", message: "not yet named" }),
+        ]}
+      />,
+    );
+    const linked = screen.getByRole("link", { name: `[${long}]` });
+    const unlinked = screen.getByText("[srv-new]").parentElement!;
+    for (const [tag, text] of [
+      [linked, `[${long}]`],
+      [unlinked, "[srv-new]"],
+    ] as const) {
+      expect(tag).toHaveClass("max-w-[12rem]", "select-none");
+      const name = within(tag).getByText(text);
+      expect(name).toHaveClass("min-w-0", "truncate");
+      expect(tag.querySelector("[aria-hidden]")).toHaveClass("shrink-0");
+    }
+    // The message is outside the label: only the label leaves a selection.
+    expect(screen.getByText("named").closest(".select-none")).toBeNull();
   });
 
   it("leaves a single resource's log as it was: no resource label", () => {
