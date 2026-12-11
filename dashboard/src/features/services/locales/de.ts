@@ -789,6 +789,38 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the header's list of a service's other URLs",
   },
+  "services.headerInternalAddress": {
+    message: "Interne Adresse",
+    description:
+      "Label before a paid public service's internal <slug>:<port> under its URLs in the detail header, when it lists more than one (Render's \"Internal Address\", w4/835)",
+  },
+  "services.headerInternalAddresses": {
+    message: "Interne Adressen",
+    description:
+      'The same label when the service has more than one open port (Render\'s "Internal Addresses", w4/835)',
+  },
+  "services.headerInternalAddressHelp": {
+    message:
+      "Privater host:port-Wert, über den sich andere Services mit diesem Service verbinden.",
+    description:
+      "Tooltip on the info icon beside the header's Internal Address label (Render's note, w4/835)",
+  },
+  "services.headerInternalAddressesHelp": {
+    message:
+      "Private host:port-Werte, über die sich andere Services mit diesem Service verbinden.",
+    description:
+      "The same tooltip when the service has more than one open port (Render's note, w4/835)",
+  },
+  "services.headerInternalAddressesShowMore": {
+    message: "{count} weitere anzeigen",
+    description:
+      "After the header's first 12 internal addresses, as Render's: shows the rest; count is how many are hidden (w4/835)",
+  },
+  "services.headerInternalAddressesShowLess": {
+    message: "Weniger anzeigen",
+    description:
+      "At the end of the header's opened internal-address list of more than 12, as Render's: hides all but the first 12 again (w4/835)",
+  },
   "services.headerCopied": {
     message: "In die Zwischenablage kopiert",
     description: "Toast after copying a value from the service-detail header",

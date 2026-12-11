@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  internalAddressPorts,
   openPortsDisplay,
   settingsPort,
   type PortFacts,
@@ -102,5 +103,33 @@ describe("settingsPort", () => {
   it("falls back to port when configuredPort is absent", () => {
     expect(settingsPort({ port: 8080, configuredPort: null })).toBe(8080);
     expect(settingsPort({ port: 8080 })).toBe(8080);
+  });
+});
+
+// w4/835: Render's header lists a paid public service's open ports as its
+// Internal Address, `<slug>:<port>` by port number, the HTTP port badged.
+describe("internalAddressPorts", () => {
+  const web = {
+    internalAddress: "app-x1y2:3000",
+    port: 3000,
+    openPorts: tcp(9000, 3000),
+    plan: "starter",
+  };
+
+  it("lists each open port on the address's host, by port, marking the HTTP one", () => {
+    expect(internalAddressPorts(web)).toEqual([
+      { address: "app-x1y2:3000", port: 3000, http: true, protocol: "TCP" },
+      { address: "app-x1y2:9000", port: 9000, http: false, protocol: "TCP" },
+    ]);
+  });
+
+  it.each([
+    ["on Free", { ...web, plan: "free" }],
+    ["with no plan, which runs as Free", { ...web, plan: null }],
+    ["with no internal address", { ...web, internalAddress: null }],
+    ["with no open port", { ...web, openPorts: [] }],
+    ["whose ports were not read", { ...web, openPorts: null }],
+  ])("lists none %s", (_name, facts) => {
+    expect(internalAddressPorts(facts)).toEqual([]);
   });
 });

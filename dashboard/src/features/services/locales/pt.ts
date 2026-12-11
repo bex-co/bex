@@ -784,6 +784,37 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the header's list of a service's other URLs",
   },
+  "services.headerInternalAddress": {
+    message: "Endereço interno",
+    description:
+      "Label before a paid public service's internal <slug>:<port> under its URLs in the detail header, when it lists more than one (Render's \"Internal Address\", w4/835)",
+  },
+  "services.headerInternalAddresses": {
+    message: "Endereços internos",
+    description:
+      'The same label when the service has more than one open port (Render\'s "Internal Addresses", w4/835)',
+  },
+  "services.headerInternalAddressHelp": {
+    message: "Valor host:port privado usado para se conectar a este serviço.",
+    description:
+      "Tooltip on the info icon beside the header's Internal Address label (Render's note, w4/835)",
+  },
+  "services.headerInternalAddressesHelp": {
+    message:
+      "Valores host:port privados usados para se conectar a este serviço.",
+    description:
+      "The same tooltip when the service has more than one open port (Render's note, w4/835)",
+  },
+  "services.headerInternalAddressesShowMore": {
+    message: "Mostrar mais {count}",
+    description:
+      "After the header's first 12 internal addresses, as Render's: shows the rest; count is how many are hidden (w4/835)",
+  },
+  "services.headerInternalAddressesShowLess": {
+    message: "Mostrar menos",
+    description:
+      "At the end of the header's opened internal-address list of more than 12, as Render's: hides all but the first 12 again (w4/835)",
+  },
   "services.headerCopied": {
     message: "Copiado para a área de transferência",
     description: "Toast after copying a value from the service-detail header",

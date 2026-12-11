@@ -406,6 +406,88 @@ describe("ServiceDetailHeader", () => {
       expect(verifiedDomainsRead).toHaveBeenCalledWith("app", { skip: true });
     });
 
+    // w4/835: under several URLs Render's header adds a paid service's
+    // Internal Address, each open port as `<slug>:<port>` with its badge.
+    describe("Internal Address", () => {
+      const tcp = (...ports: number[]) =>
+        ports.map((port) => ({ port, protocol: "TCP" }));
+      const starter = {
+        plan: "starter",
+        internalAddress: "app-x1y2:10000",
+        port: 10000,
+        openPorts: tcp(10000),
+      } satisfies Partial<ServiceView>;
+
+      it("shows a Starter web service's internal address under its URLs", async () => {
+        verifiedDomains = ["app.onbex.co", "www.example.com"];
+        renderHeader(svc(starter));
+
+        const list = await screen.findByRole("list", {
+          name: "Internal Address",
+        });
+        const [item] = within(list).getAllByRole("listitem");
+        expect(item).toHaveTextContent("app-x1y2:10000");
+        expect(within(item).getByText("HTTP")).toBeInTheDocument();
+        expect(
+          within(item).getByRole("button", { name: "Copy app-x1y2:10000" }),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByRole("button", {
+            name: "Private host:port value used to connect to this service.",
+          }),
+        ).toBeInTheDocument();
+      });
+
+      it("lists every open port by number as Internal Addresses", async () => {
+        verifiedDomains = ["app.onbex.co", "www.example.com"];
+        renderHeader(svc({ ...starter, openPorts: tcp(9000, 10000) }));
+
+        const list = await screen.findByRole("list", {
+          name: "Internal Addresses",
+        });
+        expect(
+          within(list)
+            .getAllByRole("listitem")
+            .map((item) => item.textContent),
+        ).toEqual(["app-x1y2:9000TCP", "app-x1y2:10000HTTP"]);
+      });
+
+      it("keeps all but the first 12 behind Show more", async () => {
+        const user = userEvent.setup();
+        verifiedDomains = ["app.onbex.co", "www.example.com"];
+        const ports = Array.from({ length: 14 }, (_, i) => 9000 + i);
+        renderHeader(svc({ ...starter, openPorts: tcp(...ports) }));
+
+        const list = await screen.findByRole("list", {
+          name: "Internal Addresses",
+        });
+        expect(within(list).getAllByRole("listitem")).toHaveLength(12);
+        await user.click(screen.getByRole("button", { name: "Show 2 more" }));
+        expect(within(list).getAllByRole("listitem")).toHaveLength(14);
+        await user.click(screen.getByRole("button", { name: "Show less" }));
+        expect(within(list).getAllByRole("listitem")).toHaveLength(12);
+      });
+
+      it.each([
+        [
+          "a Free web service",
+          ["app.onbex.co", "www.example.com"],
+          { ...starter, plan: "free" },
+        ],
+        ["a single URL", ["app.onbex.co"], starter],
+        ["its domains still loading", undefined, starter],
+      ])("shows none for %s", async (_name, domains, facts) => {
+        verifiedDomains = domains;
+        renderHeader(svc(facts));
+
+        expect(
+          await screen.findByRole("link", { name: /app\.onbex\.co/ }),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/Internal Address/)).not.toBeInTheDocument();
+        expect(screen.queryByText("app-x1y2:10000")).not.toBeInTheDocument();
+      });
+    });
+
     it("does not read the domains of a private service", async () => {
       verifiedDomains = ["app.onbex.co", "www.example.com"];
       renderHeader(
@@ -506,17 +588,23 @@ describe("ServiceDetailHeader", () => {
         reason: "The service has no running instance yet.",
       });
       const user = userEvent.setup();
-      renderHeader(svc({ sshAddress: "srv-example@ssh.bex.co", phase, revision: "" }));
+      renderHeader(
+        svc({ sshAddress: "srv-example@ssh.bex.co", phase, revision: "" }),
+      );
 
       await user.click(await screen.findByRole("button", { name: "Connect" }));
 
       const panel = screen.getByRole("dialog", { name: "Connect" });
-      expect(panel).toHaveTextContent("Redeploy your service to enable SSH access.");
+      expect(panel).toHaveTextContent(
+        "Redeploy your service to enable SSH access.",
+      );
       expect(within(panel).getByRole("link", { name: "SSH" })).toHaveAttribute(
         "href",
         "https://bex.co/docs/platform/ssh",
       );
-      expect(within(panel).queryByRole("button", { name: "Copy SSH command" })).toBeNull();
+      expect(
+        within(panel).queryByRole("button", { name: "Copy SSH command" }),
+      ).toBeNull();
     },
   );
 
@@ -1429,20 +1517,23 @@ describe("ServiceDetailHeader", () => {
         buildSourceId: null,
       },
     ],
-  ])("enables Trigger Run on %s once a release has served", async (_, source) => {
-    renderHeader(
-      svc({
-        type: "cron_job",
-        url: null,
-        schedule: "* * * * *",
-        revision: "rev-1",
-        ...source,
-      }),
-    );
-    expect(
-      await screen.findByRole("button", { name: "Trigger Run" }),
-    ).toBeEnabled();
-  });
+  ])(
+    "enables Trigger Run on %s once a release has served",
+    async (_, source) => {
+      renderHeader(
+        svc({
+          type: "cron_job",
+          url: null,
+          schedule: "* * * * *",
+          revision: "rev-1",
+          ...source,
+        }),
+      );
+      expect(
+        await screen.findByRole("button", { name: "Trigger Run" }),
+      ).toBeEnabled();
+    },
+  );
 
   it("honors the server no_successful_build precondition even if client revision is stale", async () => {
     resourceActions = mockAllowedResourceActions("app", {
@@ -1482,18 +1573,28 @@ describe("ServiceDetailHeader", () => {
       { precondition: "suspended" },
       "Resume this cron job to trigger a run.",
     ],
-  ])("disables Trigger Run for %s, with its reason (even when unserved)", async (_, gate, text) => {
-    resourceActions = mockAllowedResourceActions("app", { cron_run_now: gate });
-    const user = userEvent.setup();
-    renderHeader(
-      svc({ type: "cron_job", url: null, schedule: "* * * * *", revision: "" }),
-    );
+  ])(
+    "disables Trigger Run for %s, with its reason (even when unserved)",
+    async (_, gate, text) => {
+      resourceActions = mockAllowedResourceActions("app", {
+        cron_run_now: gate,
+      });
+      const user = userEvent.setup();
+      renderHeader(
+        svc({
+          type: "cron_job",
+          url: null,
+          schedule: "* * * * *",
+          revision: "",
+        }),
+      );
 
-    const button = await screen.findByRole("button", { name: "Trigger Run" });
-    expect(button).toBeDisabled();
-    await user.hover(button.parentElement!);
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(text);
-  });
+      const button = await screen.findByRole("button", { name: "Trigger Run" });
+      expect(button).toBeDisabled();
+      await user.hover(button.parentElement!);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(text);
+    },
+  );
 
   // w3/107: Render's banner titles a suspension by who made it (`Lr`), and
   // an owner's by the current workspace's plan (w3/m643): "Suspended by you"

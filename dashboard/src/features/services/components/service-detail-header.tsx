@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ExternalLink,
   Globe,
+  Info,
   KeyRound,
   Network,
   SquareTerminal,
@@ -88,7 +89,9 @@ import { SshHelpMessage } from "@/features/services/components/ssh-help-message"
 import { computePlanLink } from "@/features/services/lib/compute-page";
 import { autoSleepEligible } from "@/features/services/lib/idle-timeout";
 import {
+  internalAddressPorts,
   openPortsDisplay,
+  type InternalAddressPort,
   type OpenPortsDisplay,
 } from "@/features/services/lib/port";
 import {
@@ -991,7 +994,8 @@ function ServiceAddressFact({
 /**
  * A public service's URL line, as Render's header draws it (w4/827): the
  * first of `headerUrls`' links and, when there are more, "Show more URLs"
- * listing the rest. The verified domains come from `ServerVerifiedDomains`,
+ * listing the rest, with a paid service's Internal Address line under it
+ * (w4/835). The verified domains come from `ServerVerifiedDomains`,
  * which Render's service page reads for its header. A deleting service's
  * route and certificate are withdrawn, so its URL is dead and shows as text
  * (w3/m81); the backend already blanks it then, so this guards a stale
@@ -1014,7 +1018,9 @@ function ServiceUrlFact({
     deleting ? undefined : verifiedDomains,
   );
   const href = deleting ? null : safeHttpHref(first.href);
-  return (
+  // Render adds the Internal Address line only under several URLs.
+  const internal = more.length > 0 ? internalAddressPorts(service) : [];
+  const urlLine = (
     <div className="flex min-w-0 items-center gap-1.5">
       {href ? (
         <a
@@ -1035,6 +1041,99 @@ function ServiceUrlFact({
         layout="standalone"
         errorText={t("services.headerCopyError")}
       />
+    </div>
+  );
+  if (internal.length === 0) return urlLine;
+  return (
+    <div className="min-w-0 space-y-1">
+      {urlLine}
+      <InternalAddressFact ports={internal} />
+    </div>
+  );
+}
+
+/** How many internal addresses Render's header shows before "Show N more". */
+const INTERNAL_ADDRESSES_SHOWN = 12;
+
+/**
+ * Render's Internal Address line under a paid service's URLs (w4/835): its
+ * label, "Internal Addresses" for more than one port, with Render's note on
+ * what they are, then each `<host>:<port>`, copyable, with an `HTTP` badge on
+ * the port the service's HTTP traffic reaches and its protocol on the others.
+ * Past 12 the rest wait behind Render's "Show N more".
+ */
+function InternalAddressFact({ ports }: { ports: InternalAddressPort[] }) {
+  const { t } = useTranslations();
+  const [expanded, setExpanded] = useState(false);
+  const labelId = useId();
+  const listId = useId();
+  const several = ports.length > 1;
+  const hidden = ports.length - INTERNAL_ADDRESSES_SHOWN;
+  const shown =
+    expanded || hidden <= 0 ? ports : ports.slice(0, INTERNAL_ADDRESSES_SHOWN);
+  const help = t(
+    several
+      ? "services.headerInternalAddressesHelp"
+      : "services.headerInternalAddressHelp",
+  );
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+      <div className="text-muted-foreground flex items-center gap-1">
+        <span id={labelId}>
+          {t(
+            several
+              ? "services.headerInternalAddresses"
+              : "services.headerInternalAddress",
+          )}
+        </span>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label={help}
+              className="hover:text-foreground focus-visible:ring-ring relative rounded-sm after:absolute after:-inset-2 after:content-[''] focus-visible:ring-2 focus-visible:outline-none"
+            >
+              <Info aria-hidden="true" className="size-3.5" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>{help}</TooltipContent>
+        </Tooltip>
+      </div>
+      <ul
+        id={listId}
+        aria-labelledby={labelId}
+        className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5"
+      >
+        {shown.map(({ address, port, http, protocol }) => (
+          <li key={port} className="flex min-w-0 items-center gap-1.5">
+            <span className="text-foreground truncate font-mono text-xs">
+              {address}
+            </span>
+            <CopyTooltipButton
+              value={address}
+              label={t("common.copyField", { field: address })}
+              layout="standalone"
+              errorText={t("services.internalCopyError")}
+            />
+            <Badge variant="secondary" className="px-1.5 py-0">
+              {http ? "HTTP" : protocol}
+            </Badge>
+          </li>
+        ))}
+      </ul>
+      {hidden > 0 ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={listId}
+          onClick={() => setExpanded((open) => !open)}
+          className="text-primary rounded-sm text-xs hover:underline focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none"
+        >
+          {expanded
+            ? t("services.headerInternalAddressesShowLess")
+            : t("services.headerInternalAddressesShowMore", { count: hidden })}
+        </button>
+      ) : null}
     </div>
   );
 }

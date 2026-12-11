@@ -780,6 +780,36 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Accessible name of the header's list of a service's other URLs",
   },
+  "services.headerInternalAddress": {
+    message: "Internal Address",
+    description:
+      "Label before a paid public service's internal <slug>:<port> under its URLs in the detail header, when it lists more than one (Render's \"Internal Address\", w4/835)",
+  },
+  "services.headerInternalAddresses": {
+    message: "Internal Addresses",
+    description:
+      'The same label when the service has more than one open port (Render\'s "Internal Addresses", w4/835)',
+  },
+  "services.headerInternalAddressHelp": {
+    message: "Private host:port value used to connect to this service.",
+    description:
+      "Tooltip on the info icon beside the header's Internal Address label (Render's note, w4/835)",
+  },
+  "services.headerInternalAddressesHelp": {
+    message: "Private host:port values used to connect to this service.",
+    description:
+      "The same tooltip when the service has more than one open port (Render's note, w4/835)",
+  },
+  "services.headerInternalAddressesShowMore": {
+    message: "Show {count} more",
+    description:
+      "After the header's first 12 internal addresses, as Render's: shows the rest; count is how many are hidden (w4/835)",
+  },
+  "services.headerInternalAddressesShowLess": {
+    message: "Show less",
+    description:
+      "At the end of the header's opened internal-address list of more than 12, as Render's: hides all but the first 12 again (w4/835)",
+  },
   "services.headerCopied": {
     message: "Copied to clipboard",
     description: "Toast after copying a value from the service-detail header",

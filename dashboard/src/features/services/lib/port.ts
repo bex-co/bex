@@ -57,6 +57,38 @@ export function openPortsDisplay(s: PortFacts): OpenPortsDisplay {
   return { kind: "list", ports };
 }
 
+/** One `<host>:<port>` of Render's Internal Address line (w4/835). */
+export interface InternalAddressPort {
+  address: string;
+  port: number;
+  /** The port the service's HTTP traffic reaches: Render's `HTTP` badge. */
+  http: boolean;
+  protocol: string;
+}
+
+/**
+ * The addresses Render's header lists as its Internal Address under a public
+ * service's URLs (`page-templates-*.js`, read 2026-12-11; w4/835): each open
+ * port as `<host>:<port>` on its internal address's host, by port number, the
+ * port bex routes the service's HTTP traffic to marked `http`. None on Free,
+ * which Render leaves out, or without an internal address or an open port.
+ */
+export function internalAddressPorts(
+  s: Pick<ServiceView, "internalAddress" | "port" | "openPorts" | "plan">,
+): InternalAddressPort[] {
+  if (!s.internalAddress || !s.openPorts?.length) return [];
+  if (s.plan == null || s.plan === "free") return [];
+  const host = s.internalAddress.replace(/:\d+$/, "");
+  return [...s.openPorts]
+    .sort((a, b) => a.port - b.port)
+    .map(({ port, protocol }) => ({
+      address: `${host}:${port}`,
+      port,
+      http: port === s.port,
+      protocol,
+    }));
+}
+
 /**
  * The port the Settings row shows: the saved one. bex-api's `port` moves to a
  * configured image port only once the deploy promotes it, so reading `port`
