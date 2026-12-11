@@ -81,35 +81,54 @@ export function axisTickValues(
   return snapped > min && snapped < max ? [min, snapped, max] : [min, max];
 }
 
+/** Extra fractional digits an axis may add before giving up (w4/381). */
+const MAX_EXTRA_DIGITS = 4;
+
 /**
- * Labels for one axis' tick values (w4/381). The compact formatter rounds
- * each tick independently, so a narrow range (midpoint ≈0.7%, max ≈1.4%)
- * labels two gridlines `1%`. Here the whole axis shares the smallest extra
- * precision that makes every differing value's label distinct; ordinary
- * magnitudes keep the compact labels unchanged, and a flat axis (all
- * values equal) keeps its single repeated label rather than inventing
- * precision. Capped escalation: past a few extra digits the values are
- * indistinguishable at chart scale anyway.
+ * Labels for one axis' tick values, at one precision for the whole axis
+ * (w4/381). The compact formatter rounds each tick on its own, so a narrow
+ * range (midpoint ≈0.7%, max ≈1.4%) labels two gridlines `1%`, and a cpu or
+ * percentage tick that rounds to zero falls back to three significant digits
+ * beside its neighbours' fixed ones (`0% | 0.458% | 1%`, w3-routine/244).
+ * Differing ticks share the smallest extra precision that keeps their labels
+ * distinct and, for cpu and percentage, every nonzero tick nonzero
+ * (`0.0% | 0.5% | 0.9%`). Ordinary magnitudes keep the compact labels, and a
+ * flat axis keeps its single repeated label rather than inventing precision.
+ * Past a few extra digits the values are indistinguishable at chart scale, so
+ * the escalation is capped; a cpu or percentage axis that reaches the cap
+ * keeps the compact labels, which never print a nonzero tick as zero.
  */
 export function formatAxisTickLabels(unit: string, values: number[]): string[] {
   const base = values.map((v) => formatMetricShort(unit, v));
-  if (new Set(base).size === base.length || new Set(values).size <= 1) {
-    return base;
-  }
-  for (let extra = 1; extra <= 4; extra++) {
+  if (new Set(values).size <= 1) return base;
+  // The units whose compact labels give a too-small tick its own precision.
+  const nonzero = unit === "cpu" || unit === "percentage";
+  if (!nonzero && allDistinct(base)) return base;
+  for (let extra = nonzero ? 0 : 1; extra <= MAX_EXTRA_DIGITS; extra++) {
     const labels = values.map((v) => formatShortExtra(unit, v, extra));
-    if (new Set(labels).size === labels.length) {
+    const readsZero = (v: number, i: number) =>
+      v !== 0 && Number.parseFloat(labels[i]) === 0;
+    if (allDistinct(labels) && !(nonzero && values.some(readsZero))) {
       return labels;
     }
   }
-  return values.map((v) => formatShortExtra(unit, v, 4));
+  return nonzero
+    ? base
+    : values.map((v) => formatShortExtra(unit, v, MAX_EXTRA_DIGITS));
 }
 
-/** formatMetricShort with `extra` more fractional digits than the base. */
+function allDistinct(labels: string[]): boolean {
+  return new Set(labels).size === labels.length;
+}
+
+/**
+ * formatMetricShort with `extra` more fractional digits than the base, every
+ * tick at the same precision (no significant-digit fallback).
+ */
 function formatShortExtra(unit: string, value: number, extra: number): string {
   switch (unit) {
     case "cpu":
-      return toFixedNonzero(value, 2 + extra);
+      return value.toFixed(2 + extra);
     case "MB":
       return formatMegabytes(value, 1 + extra);
     case "bytes":
@@ -117,7 +136,7 @@ function formatShortExtra(unit: string, value: number, extra: number): string {
     case "seconds":
       return `${(value * 1000).toFixed(extra)}ms`;
     case "percentage":
-      return `${toFixedNonzero(value, extra)}%`;
+      return `${value.toFixed(extra)}%`;
     case "count":
       return Math.abs(value) >= 1000
         ? `${(value / 1000).toFixed(1 + extra)}K`

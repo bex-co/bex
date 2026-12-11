@@ -164,6 +164,40 @@ describe("formatAxisTickLabels (w4/381)", () => {
       "0%",
     ]);
   });
+
+  // w3-routine/244: a top between half and one step of the base precision
+  // labelled `1%` beside a three-digit midpoint.
+  it("gives a top just under one base step the same precision as its midpoint", () => {
+    expect(formatAxisTickLabels("percentage", [0, 0.458, 0.916])).toEqual([
+      "0.0%",
+      "0.5%",
+      "0.9%",
+    ]);
+    expect(formatAxisTickLabels("cpu", [0, 0.0046, 0.0092])).toEqual([
+      "0.000",
+      "0.005",
+      "0.009",
+    ]);
+  });
+
+  it("puts an axis of only sub-step ticks on one fixed precision", () => {
+    expect(formatAxisTickLabels("percentage", [0, 0.11, 0.22])).toEqual([
+      "0.0%",
+      "0.1%",
+      "0.2%",
+    ]);
+    expect(
+      formatAxisTickLabels("percentage", [0, 0.0354766845703125, 0.0709533]),
+    ).toEqual(["0.00%", "0.04%", "0.07%"]);
+  });
+
+  it("keeps the compact labels past the cap rather than print a nonzero tick as zero", () => {
+    expect(formatAxisTickLabels("cpu", [0, 6e-10, 1.2e-9])).toEqual([
+      "0.00",
+      "6.00e-10",
+      "1.20e-9",
+    ]);
+  });
 });
 
 describe("METRIC_LABELS", () => {

@@ -64,7 +64,8 @@ describe("SvgLineChart small positive values", () => {
     const ticks = Array.from(container.querySelectorAll("svg text")).map(
       (t) => t.textContent,
     );
-    expect(ticks).toEqual(["0%", "0.125%", "0.251%"]);
+    // One precision for the whole axis (w3-routine/244), none of it zero.
+    expect(ticks).toEqual(["0.0%", "0.1%", "0.3%"]);
 
     fireEvent.keyDown(screen.getByRole("img"), { key: "ArrowRight" });
     expect(screen.getByText("0.0782%")).toBeInTheDocument();
