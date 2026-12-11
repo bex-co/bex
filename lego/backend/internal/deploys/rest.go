@@ -234,8 +234,10 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+base+"/{id}/deploys", func(w http.ResponseWriter, r *http.Request) {
 		// The service resolves (and authorizes) before the filter is
 		// judged, like the metrics surface: an unauthorized caller reads
-		// 403/404, never a 400 naming which argument was wrong.
-		a, err := s.AuthorizeApp(r.Context(), core.RelCanViewActivity, r.PathValue("id"))
+		// 403/404, never a 400 naming which argument was wrong. The As
+		// seam keeps the audit verb the s.List call recorded
+		// (deploys.List) instead of the closure's frame.
+		a, err := s.AuthorizeAppAs(r.Context(), "deploys.List", core.RelCanViewActivity, r.PathValue("id"))
 		if err != nil {
 			core.WriteErr(w, err)
 			return

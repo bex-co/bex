@@ -260,7 +260,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				// Authorize before judging the filter arguments, like the
 				// REST list and the metrics surface: an unauthorized
 				// caller reads forbidden, never the argument's refusal.
-				a, err := s.AuthorizeApp(p.Context, core.RelCanViewActivity, p.Args["serviceId"].(string))
+				// The As seam keeps the deploys.List audit verb the
+				// s.List call recorded instead of the closure's frame.
+				a, err := s.AuthorizeAppAs(p.Context, "deploys.List", core.RelCanViewActivity, p.Args["serviceId"].(string))
 				if err != nil {
 					return nil, err
 				}
