@@ -17,9 +17,9 @@ This is `bex-infra`; the bex control plane only observes the resulting `Node`s.
 
 ## Production version, bootstrap, and recovery
 
-Production is pinned to Kubernetes **v1.34.9** in the CAPH overlay and to the matching `bex-worker-k8s-1-34` baked-worker selector. A fresh bootstrap or disaster-recovery cluster applies that current declaration directly; it does not replay historical Kubernetes minors.
+Production is mid-hop from Kubernetes **v1.34.9** to **v1.35.12** (w5/m988). The control plane runs v1.35.12 on the `bex-worker-k8s-1-35` snapshot; the worker pools still run v1.34.9 on `bex-worker-k8s-1-34`, a supported kubelet skew, until fsn1 can create their `cx` servers again. `scripts/clusterapi-validate.sh` allows exactly this staged state. A fresh bootstrap or disaster-recovery cluster applies the current declaration directly; it does not replay historical Kubernetes minors.
 
-An existing cluster is different: Kubernetes and kubeadm upgrades must advance exactly one minor at a time. The completed production path was `1.31 → 1.32.13 → 1.33.13 → 1.34.9`. For a future upgrade:
+An existing cluster is different: Kubernetes and kubeadm upgrades must advance exactly one minor at a time. The completed production path was `1.31 → 1.32.13 → 1.33.13 → 1.34.9`, and the control plane is on 1.35.12. For a future upgrade:
 
 1. Take and verify fresh application-cluster etcd and OpenBao snapshots. Keep the preceding manifest commit and active worker snapshot selector as the rollback point.
 2. Bake the target-minor worker image, then stage control plane, burst canary, tenant baseline, and platform pools in separate reviewed commits. Never combine minors or roll every pool in one mutation.

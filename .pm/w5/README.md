@@ -17,7 +17,7 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 
 User request 2026-12-10: research how to fix CVE-2026-124275, code execution in kube-apiserver through a racy client-go jsonpath on CRD printer columns; then fix it and land. Production's apiservers run v1.34.9, which has no fix.
 
-- [ ] **m988** — [kube-apiserver on a CVE-2026-124275-fixed release: the advisory's admission policy now, then Cilium 1.20 and a staged hop to v1.35.12](m988/README.md) (11 tasks; 11h total) ← user request 2026-12-10
+- [ ] **m988** — **BLOCKED (date gate: 2026-12-14, then roll the worker pools to v1.35.12 once fsn1 can create `cx33`/`cx43` again (t007, stash `loopx/w5/m988`), or the user approves ADR053's `cpx` fallback for the worker pools; t001–t006 and t010 done: production's kube-apiserver runs v1.35.12 (CVE-2026-124275 fixed), Cilium 1.20.5, the stop-gap retired)** — [kube-apiserver on a CVE-2026-124275-fixed release: the advisory's admission policy now, then Cilium 1.20 and a staged hop to v1.35.12](blocked/m988/README.md) (11 tasks; 11h total) ← user request 2026-12-10
 
 ## Approved queue — 2026-12-10 (brainstorm round 17)
 

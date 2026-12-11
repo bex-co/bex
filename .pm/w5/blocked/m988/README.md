@@ -1,6 +1,6 @@
 # w5 · m988 — kube-apiserver on a CVE-2026-124275-fixed release
 
-**Worker:** worker5 **Goal:** production's kube-apiserver runs a release that fixes CVE-2026-124275 (v1.35.12 or later), and the advisory's admission policy guards the cluster until it does. **Status:** in progress (t001–t006 done)
+**Worker:** worker5 **Goal:** production's kube-apiserver runs a release that fixes CVE-2026-124275 (v1.35.12 or later), and the advisory's admission policy guards the cluster until it does. **Status:** blocked (t001–t006 and t010 done; t008 partly done; t007 waits for Hetzner `cx` stock)
 
 ## Tasks (in order)
 
@@ -12,10 +12,10 @@
 | t004 | [Let the Cluster API validator stage a one-minor hop](done/t004.md) — **DONE**                                           | 45m   | —          |
 | t005 | [Bake `bex-worker-k8s-1-35`](done/t005.md) — **DONE**                                                                    | 45m   | t003, t004 |
 | t006 | [Control plane to v1.35.12](done/t006.md) — **DONE**                                                                     | 1h30m | t002, t005 |
-| t007 | [Worker pools and Cluster Autoscaler to 1.35](t007.md)                                                   | 2h    | t006       |
-| t008 | [Verify the hop and retire the stop-gap policy](t008.md)                                                 | 1h    | t007       |
+| t007 | [Worker pools and Cluster Autoscaler to 1.35](t007.md) — **BLOCKED**                                                   | 2h    | t006       |
+| t008 | [Verify the hop and retire the stop-gap policy](t008.md) — **BLOCKED**                                                 | 1h    | t007       |
 | t009 | [Simplify](t009.md)                                                                                      | 20m   | t008       |
-| t010 | [Test coverage](t010.md)                                                                                 | 30m   | t008       |
+| t010 | [Test coverage](done/t010.md) — **DONE**                                                                                 | 30m   | t008       |
 | t011 | [Closeout](t011.md)                                                                                      | 10m   | t009, t010 |
 
 ## Definition of done
@@ -36,7 +36,7 @@
   - The apiserver keeps no audit log, and all three apiservers had 0 restarts.
   - None of bex's Go binaries (operator, backend, cli) links `client-go/util/jsonpath`.
 - **Goal linkage:** a secure, supported substrate under every workspace. An apiserver compromise exposes every tenant's Secrets.
-- **Expected outcome:** the exploit path is closed at once by t001. The durable fix, a fixed apiserver, follows by the staged hop the 1.31 → 1.34 upgrade used ([`infra/clusterapi/README.md`](../../../infra/clusterapi/README.md), [`docs/drills/2026-07-27-platform-deprecation-preflight.md`](../../../docs/drills/2026-07-27-platform-deprecation-preflight.md)).
+- **Expected outcome:** the exploit path is closed at once by t001. The durable fix, a fixed apiserver, follows by the staged hop the 1.31 → 1.34 upgrade used ([`infra/clusterapi/README.md`](../../../../infra/clusterapi/README.md), [`docs/drills/2026-07-27-platform-deprecation-preflight.md`](../../../../docs/drills/2026-07-27-platform-deprecation-preflight.md)).
 - **Why now, and in this order:**
   - Likelihood is low but the consequence is high, and 1.34 is past upstream support with no patch.
   - Cilium 1.19 is e2e-tested on Kubernetes 1.31–1.34 only (`Documentation/network/kubernetes/requirements.rst` on `v1.19`), and 1.20 on 1.33–1.36. So Cilium moves first (t002), as the 2026-07-27 preflight chose the smallest destination every component supports.
@@ -48,7 +48,13 @@
 
 ## Progress log
 
-- **2026-12-11, `bex-tenant-xl` cleared:** every `app-cluster (CAPH)` run since 2026-11-29 timed out at `wait for app cluster fleet rollout` on `bex-tenant-xl` ([w4/761](../../w4/blocked/761.md)). That blocks the Cilium install step behind it and every staged roll here. At 08:09Z production had 0 Pending pods, none targeting the xl serving pool, and no xl Node, yet the pool sat at 2 replicas whose servers Hetzner refused (`shared core limit exceeded`). Its joining MachineHealthCheck replaced them about every 10 minutes, before Cluster Autoscaler's 15-minute provision timeout. `kubectl -n bex-capi scale machinedeployment bex-tenant-xl --replicas=0` ran at 2026-12-11T08:10:11Z: replicas 2 → 0, bounds unchanged (min 0 / max 4). w4/761's gate stays open.
+- **2026-12-11, `bex-tenant-xl` cleared:** every `app-cluster (CAPH)` run since 2026-11-29 timed out at `wait for app cluster fleet rollout` on `bex-tenant-xl` ([w4/761](../../../w4/blocked/761.md)). That blocks the Cilium install step behind it and every staged roll here. At 08:09Z production had 0 Pending pods, none targeting the xl serving pool, and no xl Node, yet the pool sat at 2 replicas whose servers Hetzner refused (`shared core limit exceeded`). Its joining MachineHealthCheck replaced them about every 10 minutes, before Cluster Autoscaler's 15-minute provision timeout. `kubectl -n bex-capi scale machinedeployment bex-tenant-xl --replicas=0` ran at 2026-12-11T08:10:11Z: replicas 2 → 0, bounds unchanged (min 0 / max 4). w4/761's gate stays open.
 - **Hetzner headroom:** the fleet uses 76 of the project's 80 shared vCPUs. A `cx33` surge (control plane, platform, tenant-0, burst) fits. A `cx43` (tenant-lg) or `cpx42` (sandbox) surge needs 8, so it needs another node gone first.
 - **2026-12-11, Cilium 1.19.5 → 1.19.11 → 1.20.5 (t002):** the pre-flight check passed on production for both versions (17/17 DaemonSet pods and the policy validator Ready), and each roll came through `app-cluster (CAPH)`. The 1.19.11 roll stalled two workers in `Init:CrashLoopBackOff`: the agent's `config` init container dialing `10.96.0.1:443` sent its SYN out `enp7s0` with the node's public address, and nothing answered (the 1.19.5 `cilium-dbg` hung the same way on that node). `k8sServiceHost`/`k8sServicePort` now name the kubeconfig's server, the control-plane load balancer (f0c1965d4a, applied first by hand as Helm revision 97 to finish the roll). On 1.20.5, all 17 agents report `OK`, WireGuard has 16 peers, the egress meter is 8/8, and `scripts/verify-substrate.sh` passes every check.
 - **2026-12-11, pre-hop recovery point (t006):** `m988-preupgrade-etcd-20261211-0843` and `m988-preupgrade-openbao-20261211-0843` each completed with one success (08:43:33Z and 08:43:19Z).
+
+## Blocked (2026-12-11)
+
+- **Done:** t001–t006. Production's kube-apiserver runs v1.35.12, so CVE-2026-124275 is fixed (DoD 1 met on 2026-12-11, and the stop-gap is retired by 2fd82d27a6, which meets DoD 4). Cilium runs 1.20.5, and the 1.35 snapshot is baked.
+- **Gate (date gate: 2026-12-14):** the worker pools' roll (t007) needs Hetzner to create `cx33`/`cx43` again. On 2026-12-11 the whole `cx` line was unavailable in every EU location ([t007](t007.md)). On the gate date, check `GET https://api.hetzner.cloud/v1/server_types` for `cx33`/`cx43` `available: true` in fsn1. If they are, do t007 and t008. If not, park again with a later date.
+- **Or the user decides:** to finish sooner, approve ADR053's `cpx` fallback for the worker pools (`cpx32`, and `cpx42` for `bex-tenant-lg`), at about 4.7× the `cx33` price per node. The control plane already runs that fallback (dca41e934b).
