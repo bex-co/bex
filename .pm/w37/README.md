@@ -34,4 +34,5 @@
 - [ ] **010** — [An MCP request without a session, `DELETE`, `GET` and a selected workspace's edge cases answer as Render's server does](010.md) (~1h; may promote) ← w37/m946 t005 (Render parity follow-up), 2026-12-10
 - [ ] **011** — [A deploy an API key opened before w1/m805 names the key's creator on the deploy page, as the events feed does](011.md) (~45m) ← w37/m948 t005 (Render parity follow-up), 2026-12-10
 - [ ] **012** — [A Blueprint that creates or reclaims a project or environment logs Render's project and environment events](012.md) (~1h) ← w37/m949 t005 (Render parity follow-up), 2026-12-10
+- [ ] **013** — [A tool the MCP server does not register answers Render's `tool '<name>' not found: tool not found`](013.md) (~30m) ← w37/003 (Render parity follow-up), 2026-12-10
 - [x] **002** — [Name the selected range in empty charts](done/002.md) (~45–60m) ← transferred from w6/259

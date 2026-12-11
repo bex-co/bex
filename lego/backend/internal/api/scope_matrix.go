@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/graphql-go/graphql/language/ast"
@@ -414,6 +415,7 @@ func (s *Server) requireGraphQLScopeFrom(ctx context.Context, fragments map[stri
 	if !ok {
 		return nil
 	}
+	ops = s.declaredGraphQLOperations(fragments, ops)
 	if id.IsAPIKey() {
 		// Every top-level field of every selected operation, and a nested
 		// secret anywhere in them, against one read of the grant: a batch
@@ -439,6 +441,52 @@ func (s *Server) requireGraphQLScopeFrom(ctx context.Context, fragments map[stri
 		return err
 	}
 	return nil
+}
+
+// declaredGraphQLOperations is ops with each operation's top-level fields
+// narrowed to the ones its root type declares (w37/003). A root field the
+// schema does not have runs no resolver: graphql.Do refuses the document
+// "Cannot query field … on type …" in validation, whoever asks, as Render's
+// schema does. Held to the scope gate, it told a scoped key to "create a key
+// with All" for a typo, and a bex.read token that a misspelt mutation needs
+// bex.write, and audited a denial. Every declared field beside it, and every
+// nested selection under one, is still checked, so naming an unknown field
+// does not carry a real one past the gate. An operation whose root type the
+// schema lacks (a schema not built yet) is kept whole: unsure is closed.
+func (s *Server) declaredGraphQLOperations(fragments map[string]*ast.FragmentDefinition, ops []*ast.OperationDefinition) []*ast.OperationDefinition {
+	var out []*ast.OperationDefinition
+	for i, op := range ops {
+		root := s.schema.QueryType()
+		if op.Operation == gqlTypeMutation {
+			root = s.schema.MutationType()
+		}
+		if root == nil || op.SelectionSet == nil {
+			continue
+		}
+		rootFields := root.Fields()
+		var fields []*ast.Field
+		collectGraphQLTopLevelFields(op.SelectionSet, fragments, map[string]bool{}, &fields)
+		declared := make([]ast.Selection, 0, len(fields))
+		for _, f := range fields {
+			if _, ok := rootFields[f.Name.Value]; ok {
+				declared = append(declared, f)
+			}
+		}
+		if len(declared) == len(fields) {
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(ops)
+		}
+		narrowed, selections := *op, *op.SelectionSet
+		selections.Selections = declared
+		narrowed.SelectionSet = &selections
+		out[i] = &narrowed
+	}
+	if out == nil {
+		return ops
+	}
+	return out
 }
 
 func graphqlKeyGrantChecksFrom(fragments map[string]*ast.FragmentDefinition, ops []*ast.OperationDefinition, operationName string, variables map[string]any) []keyGrantCheck {

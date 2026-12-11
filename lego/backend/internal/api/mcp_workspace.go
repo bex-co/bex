@@ -89,6 +89,8 @@ var mcpCallerScopedTools = map[string]struct{}{
 func mcpWorkspaceMiddleware(gate mcpWorkspaceGate, checkScope func(context.Context, string, json.RawMessage) error) mcp.Middleware {
 	listing := &mcpToolListing{tools: map[*mcp.Tool]*mcp.Tool{}}
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		gate := gate
+		gate.registry = &mcpToolRegistry{list: next}
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			switch method {
 			case "tools/list":
@@ -128,6 +130,14 @@ func mcpWorkspaceMiddleware(gate mcpWorkspaceGate, checkScope func(context.Conte
 // depends on which workspace was named. REST (withScopeClassREST ahead of
 // withCLIWorkspace) and GraphQL (the pre-execution scope gate) already order it
 // this way.
+//
+// A tool the server does not register is the exception: it goes straight to
+// the SDK, which answers JSON-RPC -32602 `unknown tool "<name>"`, as Render's
+// server answers a tool it does not register before any credential or
+// workspace check (w37/003). Held to the scope gate, it told a scoped key to
+// "create a key with All" for a typo and audited a denial; held to the
+// workspace gate, it read "cannot access workspace". REST's unmatched path is
+// a 404 the same way (withScopeClassREST checks only a matched pattern).
 func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method string, req mcp.Request, next mcp.MethodHandler, checkScope func(context.Context, string, json.RawMessage) error) (mcp.Result, error) {
 	call, ok := req.(*mcp.CallToolRequest)
 	if !ok || call.Params == nil {
@@ -135,6 +145,9 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 	}
 	if name, bad := invalidMCPText(call.Params.Name, call.Params.Arguments); bad {
 		return mcpCallError(ctx, core.NewInvalidTextError("argument", name)), nil
+	}
+	if !gate.registry.registered(ctx, call) {
+		return next(ctx, method, req)
 	}
 	if err := mcpRequireScope(ctx, checkScope, call.Params.Name, call.Params.Arguments); err != nil {
 		return mcpCallError(ctx, err), nil
@@ -237,6 +250,56 @@ type mcpWorkspaceGate struct {
 	base       *core.Base
 	blueprints func(ctx context.Context, id string) (string, error)
 	sessions   mcpSessions
+	registry   *mcpToolRegistry
+}
+
+// mcpToolRegistry is the set of tool names the server registers, which the
+// SDK keeps to itself. It is read once, through the server's own tools/list
+// (list is the handler inside the workspace gate), the first time a call needs
+// it: no tool is registered or removed after buildMCPServerFor returns. The
+// scope table (registeredMCPTool) is not this list: a registered tool missing
+// from it would skip the gate it exists to fail closed.
+type mcpToolRegistry struct {
+	list  mcp.MethodHandler
+	once  sync.Once
+	names map[string]struct{}
+}
+
+// registered reports whether call names a tool the server registers. With no
+// listing to read (a gate built without the middleware, a request without a
+// session, a listing that failed) every name counts as registered, so the call
+// meets the scope and workspace gates as before: unsure is closed.
+func (r *mcpToolRegistry) registered(ctx context.Context, call *mcp.CallToolRequest) bool {
+	if r == nil || call.Session == nil {
+		return true
+	}
+	r.once.Do(func() { r.names = r.read(ctx, call.Session) })
+	if r.names == nil {
+		return true
+	}
+	_, ok := r.names[call.Params.Name]
+	return ok
+}
+
+func (r *mcpToolRegistry) read(ctx context.Context, session *mcp.ServerSession) map[string]struct{} {
+	names := map[string]struct{}{}
+	params := &mcp.ListToolsParams{}
+	for {
+		result, err := r.list(ctx, "tools/list", &mcp.ListToolsRequest{Session: session, Params: params})
+		listed, ok := result.(*mcp.ListToolsResult)
+		if err != nil || !ok || listed == nil {
+			return nil
+		}
+		for _, tool := range listed.Tools {
+			if tool != nil {
+				names[tool.Name] = struct{}{}
+			}
+		}
+		if listed.NextCursor == "" {
+			return names
+		}
+		params = &mcp.ListToolsParams{Cursor: listed.NextCursor}
+	}
 }
 
 // canAccessWorkspace is Render's check of a workspace a call names or selects:
