@@ -53,8 +53,8 @@ type KeyGrantGate struct {
 	Asker KeyGrantAsker
 }
 
-// RequireTicket refuses a ticket an API key minted under actions (its signed
-// KeyAction or KeyActions) once the key's grant no longer covers every one: a
+// RequireTicket refuses a ticket an API key minted under actions (what the
+// ticket signed) once the key's grant no longer covers every one: a
 // coded 403 that wraps core.ErrForbidden and names the action it lost, the
 // same refusal bex-api answers the key's requests with. An answer that cannot
 // be had is core.ErrAuthzUnavailable. A ticket that names no action (a
