@@ -1053,6 +1053,11 @@ const koServices: Record<string, TranslationEntry> = {
     message: "최근 48시간의 메트릭을 표시합니다.",
     description: "Scaling page: recent-metrics window note",
   },
+  "services.scalingMetricsNoteWindow": {
+    message: "{window}의 메트릭을 표시합니다.",
+    description:
+      "Scaling page: recent-metrics window note while a drag zooms the card; window is the zoomed span, e.g. Dec 9, 3:04 PM – 5:10 PM (Render's wording, w37/005)",
+  },
   "services.scalingMetricsViewAll": {
     message: "모든 메트릭 보기",
     description: "Scaling page: link to the full Metrics tab",

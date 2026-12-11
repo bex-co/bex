@@ -1069,6 +1069,11 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Angezeigt werden die Metriken der letzten 48 Stunden.",
     description: "Scaling page: recent-metrics window note",
   },
+  "services.scalingMetricsNoteWindow": {
+    message: "Angezeigt werden die Metriken für {window}.",
+    description:
+      "Scaling page: recent-metrics window note while a drag zooms the card; window is the zoomed span, e.g. Dec 9, 3:04 PM – 5:10 PM (Render's wording, w37/005)",
+  },
   "services.scalingMetricsViewAll": {
     message: "Alle Metriken ansehen.",
     description: "Scaling page: link to the full Metrics tab",

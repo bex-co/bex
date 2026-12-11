@@ -140,6 +140,11 @@ const zhMetrics: Record<string, TranslationEntry> = {
     description:
       "Empty service or cron Metrics chart for the selected time range",
   },
+  "metrics.resetZoom": {
+    message: "重置缩放",
+    description:
+      "Button on a Recent Metrics card while a drag zooms it: returns the card to its 48 hours (Render's wording, w37/005)",
+  },
   "metrics.chartEmpty": {
     message: "此时间范围内暂无数据",
     description:

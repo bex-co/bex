@@ -414,8 +414,9 @@ function DatastoreMetrics({
   const [localRange, setLocalRange] = useState<RangeSelection>(defaultRange);
   const range = rangeProp ?? localRange;
   const setRange = onRangeChange ?? setLocalRange;
-  // A Postgres's and a Key Value's charts zoom the page on a drag, as
-  // Render's (w37/m925); a service's disk chart is not a Metrics page's.
+  // A drag zooms the range, as on Render's Postgres and Key Value pages
+  // (w37/m925). A service's Disk tab zooms its range picker too (w37/005):
+  // Render's disk card has none, and its uPlot zooms only its own view.
   const zoom = useZoomToRange(setRange);
   // Percentage first, Render's default on both datastore pages.
   const [localPercentage, setLocalPercentage] = useState(true);
@@ -1149,7 +1150,7 @@ function DatastoreMetrics({
   // read replica's egress is metered with its Postgres's, whose card counts
   // it (w6/m871).
   return (
-    <ChartZoomContext value={isDatastore ? zoom : null}>
+    <ChartZoomContext value={zoom}>
       {isDatastore && !replica ? (
         <div className="space-y-6">
           {panel}

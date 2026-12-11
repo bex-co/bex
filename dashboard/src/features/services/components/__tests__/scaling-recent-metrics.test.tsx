@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {
   RouterProvider,
   createRouter,
@@ -13,20 +14,40 @@ import {
   type UseMetricsResult,
 } from "@/features/metrics/hooks/use-metrics";
 import type { MetricId } from "@/features/metrics/types";
+import { formatTimeWindow } from "@/common/lib/format";
+import {
+  CHART_PLOT_RIGHT,
+  dragAcrossChart,
+  measureChart,
+} from "@/test/chart-drag";
 
 vi.mock("@/features/metrics/hooks/use-metrics", () => ({
   useMetrics: vi.fn(),
 }));
 
+// The past 48 hours at a fixed clock; a zoom's custom window passes through,
+// as the real hook passes one.
 vi.mock("@/features/metrics/hooks/use-live-range", () => ({
-  useLiveRange: () => ({
-    startTime: "2026-08-21T00:00:00.000Z",
-    endTime: "2026-08-23T00:00:00.000Z",
-    resolutionSeconds: 24 * 60,
-  }),
+  useLiveRange: ({
+    startTime = "2026-08-21T00:00:00.000Z",
+    endTime = "2026-08-23T00:00:00.000Z",
+    resolutionSeconds,
+  }: {
+    startTime?: string;
+    endTime?: string;
+    resolutionSeconds: number;
+  }) => ({ startTime, endTime, resolutionSeconds }),
 }));
 
 const mockUseMetrics = vi.mocked(useMetrics);
+
+/** Every read's window while the card is not zoomed. */
+const PAST_48_HOURS = {
+  startTime: "2026-08-21T00:00:00.000Z",
+  endTime: "2026-08-23T00:00:00.000Z",
+  resolutionSeconds: 24 * 60,
+  pollIntervalMs: 0,
+};
 
 function emptyResult(): UseMetricsResult {
   return {
@@ -70,7 +91,8 @@ function renderPanel(
     history: createMemoryHistory({ initialEntries: ["/"] }),
     context: { client: {} as never, session: null },
   });
-  return render(<RouterProvider router={router} />);
+  render(<RouterProvider router={router} />);
+  return router;
 }
 
 beforeEach(() => {
@@ -218,13 +240,6 @@ describe("ScalingRecentMetrics utilization empty states", () => {
 // autoscaling targets onto the 48h utilization charts, matching the Metrics
 // tab's dashed reference line and Target label.
 describe("ScalingRecentMetrics autoscaling target overlays (w6/232)", () => {
-  const EXPECTED_WINDOW = {
-    startTime: "2026-08-21T00:00:00.000Z",
-    endTime: "2026-08-23T00:00:00.000Z",
-    resolutionSeconds: 24 * 60,
-    pollIntervalMs: 0,
-  };
-
   function sectionFor(title: string): HTMLElement {
     const heading = screen.getByText(title);
     return heading.parentElement!.parentElement!;
@@ -242,12 +257,12 @@ describe("ScalingRecentMetrics autoscaling target overlays (w6/232)", () => {
     expect(mockUseMetrics).toHaveBeenCalledWith(
       "app",
       "memory_target",
-      EXPECTED_WINDOW,
+      PAST_48_HOURS,
     );
     expect(mockUseMetrics).toHaveBeenCalledWith(
       "app",
       "cpu_target",
-      EXPECTED_WINDOW,
+      PAST_48_HOURS,
     );
   });
 
@@ -340,5 +355,96 @@ describe("ScalingRecentMetrics autoscaling target overlays (w6/232)", () => {
     expect(await screen.findByText("Target 70.0%")).toBeInTheDocument();
     const cpuSection = sectionFor("Average CPU Utilization");
     expect(dashedReferenceLines(cpuSection)).toHaveLength(1);
+  });
+});
+
+// w37/005: a drag across a Recent Metrics chart zooms the card, as Render's
+// Scaling page does (`Bt("2d")` with `onSelectRange`): the range is the
+// card's own, not the URL's, its note names the zoomed window, and "Reset
+// zoom" shows only while zoomed and returns to the past 48 hours.
+describe("ScalingRecentMetrics zoom (w37/005)", () => {
+  // The samples' hour, the span a drag across the whole plot selects.
+  const ZOOM = {
+    startTime: "2026-08-22T00:00:00.000Z",
+    endTime: "2026-08-22T01:00:00.000Z",
+    resolutionSeconds: 30,
+    pollIntervalMs: 0,
+  };
+  // The zoom as the card names it, to the minute, with the plain spaces a
+  // text query reads Intl's thin ones as.
+  const zoomed = formatTimeWindow(
+    ZOOM.startTime,
+    ZOOM.endTime,
+    "en",
+    "minute",
+  )!.replace(/\s+/g, " ");
+
+  const charted = (metric: MetricId, percentage: boolean) =>
+    (metric === "memory" || metric === "cpu") && percentage
+      ? withSeries(40, 60)
+      : metric === "instance_count"
+        ? withSeries(1, 2)
+        : emptyResult();
+
+  async function dragAcrossFirstChart() {
+    const [svg] = await screen.findAllByRole("img", { name: /^Line chart/ });
+    dragAcrossChart(measureChart(svg), CHART_PLOT_RIGHT, 0);
+  }
+
+  /** The window the card last read `metric`'s usage over. */
+  const lastRead = (metric: MetricId) =>
+    mockUseMetrics.mock.calls.filter(([, m]) => m === metric).at(-1)?.[2];
+
+  it("reads the past 48 hours with no Reset zoom until a drag", async () => {
+    renderPanel(charted);
+
+    expect(
+      await screen.findByText(/Showing metrics for the past 48 hours\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reset zoom" })).toBeNull();
+    expect(lastRead("instance_count")).toEqual(PAST_48_HOURS);
+  });
+
+  it("zooms every read to the dragged window, names it, and leaves the URL alone", async () => {
+    const router = renderPanel(charted);
+    await dragAcrossFirstChart();
+
+    expect(
+      await screen.findByRole("button", { name: "Reset zoom" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(`Showing metrics for ${zoomed}.`, { exact: false }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/the past 48 hours/)).toBeNull();
+    for (const metric of ["memory", "cpu", "instance_count"] as const) {
+      expect(lastRead(metric)).toMatchObject(ZOOM);
+    }
+    expect(router.state.location.href).toBe("/");
+    expect(router.history.length).toBe(1);
+  });
+
+  it("says the zoomed window is empty, not the past 48 hours", async () => {
+    renderPanel((metric, percentage) =>
+      metric === "memory" && percentage ? withSeries(40, 60) : emptyResult(),
+    );
+    await dragAcrossFirstChart();
+
+    await screen.findByRole("button", { name: "Reset zoom" });
+    expect(screen.getAllByText(`No data captured ${zoomed}`)).toHaveLength(2);
+    expect(screen.queryByText(/No data captured in the past/)).toBeNull();
+  });
+
+  it("returns to the past 48 hours on Reset zoom, which then hides", async () => {
+    const user = userEvent.setup();
+    renderPanel(charted);
+    await dragAcrossFirstChart();
+
+    await user.click(await screen.findByRole("button", { name: "Reset zoom" }));
+
+    expect(screen.queryByRole("button", { name: "Reset zoom" })).toBeNull();
+    expect(
+      screen.getByText(/Showing metrics for the past 48 hours\./),
+    ).toBeInTheDocument();
+    expect(lastRead("instance_count")).toEqual(PAST_48_HOURS);
   });
 });

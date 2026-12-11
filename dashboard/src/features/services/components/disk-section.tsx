@@ -38,7 +38,7 @@ import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { DatastoreMetricsPanel } from "@/features/metrics/components/datastore-metrics-panel";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
 import {
-  DISK_DEFAULT_RANGE_PRESET,
+  RECENT_METRICS_RANGE_PRESET,
   type RangeSelection,
 } from "@/features/metrics/lib/range";
 import { useUnsavedChangesWarning } from "@/common/providers/unsaved-changes-context";
@@ -232,7 +232,7 @@ export function DiskSection({
             <DatastoreMetricsPanel
               kind="service"
               resource={serviceId}
-              defaultRange={DISK_DEFAULT_RANGE_PRESET}
+              defaultRange={RECENT_METRICS_RANGE_PRESET}
               range={range}
               onRangeChange={onRangeChange}
               title={t("services.diskUsageTitle")}

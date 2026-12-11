@@ -190,6 +190,11 @@ const esMetrics: Record<string, TranslationEntry> = {
     description:
       "Empty service or cron Metrics chart for the selected time range",
   },
+  "metrics.resetZoom": {
+    message: "Restablecer zoom",
+    description:
+      "Button on a Recent Metrics card while a drag zooms it: returns the card to its 48 hours (Render's wording, w37/005)",
+  },
   "metrics.chartEmpty": {
     message: "Sin datos en el intervalo",
     description:

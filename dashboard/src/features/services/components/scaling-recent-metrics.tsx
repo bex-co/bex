@@ -1,6 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "@tanstack/react-router";
+import { ZoomOut } from "lucide-react";
+import { Button } from "@/common/components/ui/button";
 import { Card, CardContent } from "@/common/components/ui/card";
+import { formatTimeWindow } from "@/common/lib/format";
 import { ScalingRecentMetricsHeader } from "@/features/services/components/scaling-frames";
 import { Skeleton } from "@/common/components/ui/skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -16,6 +19,10 @@ import {
 } from "@/features/metrics/hooks/use-metrics";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
 import {
+  ChartZoomContext,
+  useZoomToRange,
+} from "@/features/metrics/hooks/use-chart-zoom";
+import {
   summarizeLimits,
   type LimitSummary,
 } from "@/features/metrics/lib/limit-summary";
@@ -23,15 +30,11 @@ import { formatMetricValue } from "@/features/metrics/lib/format";
 import { hasPoints, latestValue } from "@/features/metrics/lib/series";
 import { utilizationEmptyReason } from "@/features/metrics/lib/utilization";
 import type { ChartPoint, ChartSeries } from "@/features/metrics/types";
-import type { RangeWindow } from "@/features/metrics/lib/range";
-
-// Render's Recent Metrics window is a fixed "past 48 hours" (live capture
-// 2026-07-16). 24-minute buckets keep the series at ~120 points, the same
-// density the metrics page's presets aim for.
-const RECENT_WINDOW: RangeWindow = {
-  spanSeconds: 48 * 60 * 60,
-  resolutionSeconds: 24 * 60,
-};
+import {
+  isCustomRange,
+  RECENT_METRICS_RANGE_PRESET,
+  type RangeSelection,
+} from "@/features/metrics/lib/range";
 
 /**
  * Render's "Recent Metrics" section on the Compute page (w7/m43): average
@@ -39,6 +42,10 @@ const RECENT_WINDOW: RangeWindow = {
  * past 48 hours — the data behind an instance-count or autoscaling-target
  * choice, without leaving the page. Reuses the metrics feature's query hook
  * and chart primitives; "View all metrics" links to the full Metrics tab.
+ *
+ * A drag across a chart zooms the card, as Render's (w37/005): the range is
+ * the card's own, not the URL's (Render's `Bt("2d")`), its note names the
+ * zoomed window, and "Reset zoom" shows while zoomed and returns to 48 hours.
  */
 export function ScalingRecentMetrics({
   serviceId,
@@ -48,11 +55,23 @@ export function ScalingRecentMetrics({
   /** The service runs instances now: not suspended or asleep. */
   runsInstances: boolean;
 }) {
-  const { t } = useTranslations();
+  const { t, i18n } = useTranslations();
+  const [range, setRange] = useState<RangeSelection>(
+    RECENT_METRICS_RANGE_PRESET,
+  );
+  const zoom = useZoomToRange(setRange);
+  const zoomed = isCustomRange(range);
+  // Only a drag sets a custom range, so this never renders on the server.
+  const zoomedWindow = zoomed
+    ? formatTimeWindow(range.startTime, range.endTime, i18n.language, "minute")
+    : null;
+  const emptyMessage = zoomedWindow
+    ? t("metrics.chartEmptyRange.custom", { range: zoomedWindow })
+    : t("services.scalingMetricsEmpty");
   // pollIntervalMs: 0 — the live-range tick is the one refresh schedule;
   // the default baseline poll would be a second, redundant one re-sending the
   // same frozen bounds (the Metrics tab encodes the same decision).
-  const window = { ...useLiveRange(RECENT_WINDOW), pollIntervalMs: 0 };
+  const window = { ...useLiveRange(range), pollIntervalMs: 0 };
 
   // Utilization is read as server-side per-instance percentages (w5/m90),
   // whose points keep each pod's own limit history. The absolute and
@@ -98,36 +117,53 @@ export function ScalingRecentMetrics({
             {t("services.scalingMetricsViewAll")}
           </Link>
         }
+        zoomedWindow={zoomedWindow}
+        action={
+          zoomed ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setRange(RECENT_METRICS_RANGE_PRESET)}
+            >
+              {t("metrics.resetZoom")}
+              <ZoomOut aria-hidden="true" />
+            </Button>
+          ) : null
+        }
       />
       <CardContent className="space-y-6">
-        <AvgUtilizationSection
-          title={t("services.scalingMetricsMemory")}
-          usage={memory}
-          percentage={memoryPercentage}
-          limit={summarizeLimits(memoryLimit.series)}
-          target={latestValue(memoryTarget.series)}
-          runsInstances={runsInstances}
-        />
-        <AvgUtilizationSection
-          title={t("services.scalingMetricsCPU")}
-          usage={cpu}
-          percentage={cpuPercentage}
-          limit={summarizeLimits(cpuLimit.series)}
-          target={latestValue(cpuTarget.series)}
-          runsInstances={runsInstances}
-        />
-        <MetricSection title={t("metrics.totalInstances")} result={instances}>
-          {instances.loading && instances.series.length === 0 ? (
-            <Skeleton className="h-40 w-full" />
-          ) : instancePoints.length === 0 ? (
-            <EmptyChart message={t("services.scalingMetricsEmpty")} />
-          ) : (
-            <SvgLineChart
-              unit="count"
-              series={[{ points: instancePoints, color: "var(--chart-3)" }]}
-            />
-          )}
-        </MetricSection>
+        <ChartZoomContext value={zoom}>
+          <AvgUtilizationSection
+            title={t("services.scalingMetricsMemory")}
+            usage={memory}
+            percentage={memoryPercentage}
+            limit={summarizeLimits(memoryLimit.series)}
+            target={latestValue(memoryTarget.series)}
+            runsInstances={runsInstances}
+            emptyMessage={emptyMessage}
+          />
+          <AvgUtilizationSection
+            title={t("services.scalingMetricsCPU")}
+            usage={cpu}
+            percentage={cpuPercentage}
+            limit={summarizeLimits(cpuLimit.series)}
+            target={latestValue(cpuTarget.series)}
+            runsInstances={runsInstances}
+            emptyMessage={emptyMessage}
+          />
+          <MetricSection title={t("metrics.totalInstances")} result={instances}>
+            {instances.loading && instances.series.length === 0 ? (
+              <Skeleton className="h-40 w-full" />
+            ) : instancePoints.length === 0 ? (
+              <EmptyChart message={emptyMessage} />
+            ) : (
+              <SvgLineChart
+                unit="count"
+                series={[{ points: instancePoints, color: "var(--chart-3)" }]}
+              />
+            )}
+          </MetricSection>
+        </ChartZoomContext>
       </CardContent>
     </Card>
   );
@@ -165,6 +201,7 @@ function AvgUtilizationSection({
   limit,
   target,
   runsInstances,
+  emptyMessage,
 }: {
   title: string;
   usage: UseMetricsResult;
@@ -172,6 +209,8 @@ function AvgUtilizationSection({
   limit: LimitSummary;
   target: number | null;
   runsInstances: boolean;
+  /** No usage in the card's window: the past 48 hours, or the zoom's. */
+  emptyMessage: string;
 }) {
   const { t } = useTranslations();
   const hasTarget = target != null;
@@ -224,7 +263,7 @@ function AvgUtilizationSection({
           referenceValue={target ?? undefined}
         />
       ) : reason === "no-usage" ? (
-        <EmptyChart message={t("services.scalingMetricsEmpty")} />
+        <EmptyChart message={emptyMessage} />
       ) : reason === "no-limit" ? (
         <EmptyChart message={t("metrics.noLimitConfigured")} />
       ) : (

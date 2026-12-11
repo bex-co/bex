@@ -140,6 +140,11 @@ const koMetrics: Record<string, TranslationEntry> = {
     description:
       "Empty service or cron Metrics chart for the selected time range",
   },
+  "metrics.resetZoom": {
+    message: "확대/축소 재설정",
+    description:
+      "Button on a Recent Metrics card while a drag zooms it: returns the card to its 48 hours (Render's wording, w37/005)",
+  },
   "metrics.chartEmpty": {
     message: "해당 기간에 데이터 없음",
     description:

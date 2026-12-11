@@ -24,7 +24,7 @@ import {
   type DatabaseEventView,
 } from "@/features/metrics/hooks/use-database-events";
 import {
-  DISK_DEFAULT_RANGE_PRESET,
+  RECENT_METRICS_RANGE_PRESET,
   RANGE_PRESETS,
   clusterZoomWindow,
   zoomRange,
@@ -477,7 +477,7 @@ describe("DatastoreMetricsPanel", () => {
       <DatastoreMetricsPanel
         kind="service"
         resource="srv-x"
-        defaultRange={DISK_DEFAULT_RANGE_PRESET}
+        defaultRange={RECENT_METRICS_RANGE_PRESET}
         diskCapacityLabel={<span>Provisioned 10 GB</span>}
       />,
     );
@@ -497,7 +497,7 @@ describe("DatastoreMetricsPanel", () => {
       <DatastoreMetricsPanel
         kind="service"
         resource="srv-x"
-        defaultRange={DISK_DEFAULT_RANGE_PRESET}
+        defaultRange={RECENT_METRICS_RANGE_PRESET}
         diskCapacityLabel={<span>Provisioned 10 GB</span>}
       />,
     );
@@ -1810,7 +1810,8 @@ describe("DatastoreMetricsPanel in-memory Free Key Value (w5/m855)", () => {
 });
 
 // w37/m925: a Postgres's and a Key Value's charts zoom the page on a drag, as
-// Render's; a service's disk chart, which is not a Metrics page's, does not.
+// Render's. w37/005: a service's disk chart zooms too, through the range
+// picker bex's Disk tab has and Render's disk card has not.
 describe("DatastoreMetricsPanel zoom", () => {
   beforeEach(() => {
     mockUseDatastoreMetrics.mockReset();
@@ -1823,14 +1824,18 @@ describe("DatastoreMetricsPanel zoom", () => {
     dragAcrossChart(measureChart(svg), CHART_PLOT_RIGHT, 0);
   }
 
-  it.each(["database", "keyvalue"] as const)(
+  it.each([
+    ["database", "dpg-abc"],
+    ["keyvalue", "red-abc"],
+    ["service", "srv-abc"],
+  ] as const)(
     "hands a drag across a %s's chart to the host as its custom range",
-    (kind) => {
+    (kind, resource) => {
       const onRangeChange = vi.fn();
       render(
         <DatastoreMetricsPanel
           kind={kind}
-          resource="dpg-abc"
+          resource={resource}
           range={RANGE_PRESETS[2]}
           onRangeChange={onRangeChange}
         />,
@@ -1847,22 +1852,6 @@ describe("DatastoreMetricsPanel zoom", () => {
       });
     },
   );
-
-  it("does not zoom a service's disk chart", () => {
-    const onRangeChange = vi.fn();
-    render(
-      <DatastoreMetricsPanel
-        kind="service"
-        resource="srv-x"
-        range={RANGE_PRESETS[2]}
-        onRangeChange={onRangeChange}
-      />,
-    );
-
-    dragAcrossFirstChart();
-
-    expect(onRangeChange).not.toHaveBeenCalled();
-  });
 });
 
 // w37/m969: a Postgres's Metrics charts mark its events, as Render's do, and a

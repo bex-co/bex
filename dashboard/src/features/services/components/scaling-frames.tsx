@@ -4,6 +4,7 @@ import { PlanBillingLink } from "@/common/components/plan-billing-link";
 import { Alert, AlertDescription } from "@/common/components/ui/alert";
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -238,18 +239,30 @@ export function DiskScalingNoticeSkeleton() {
   );
 }
 
-/** The Recent Metrics card's header; `viewAll` is its link to the Metrics tab. */
+/**
+ * The Recent Metrics card's header; `viewAll` is its link to the Metrics tab.
+ * While a drag zooms the card (w37/005), its note names `zoomedWindow` and
+ * `action` is its Reset zoom, in the title row as Render's.
+ */
 export function ScalingRecentMetricsHeader({
   viewAll,
+  zoomedWindow,
+  action,
 }: {
   viewAll: ReactNode;
+  zoomedWindow?: string | null;
+  action?: ReactNode;
 }) {
   const { t } = useTranslations();
   return (
     <CardHeader>
       <CardTitle>{t("services.scalingMetricsTitle")}</CardTitle>
+      {action ? <CardAction>{action}</CardAction> : null}
       <CardDescription className="mt-1">
-        {t("services.scalingMetricsNote")} {viewAll}
+        {zoomedWindow
+          ? t("services.scalingMetricsNoteWindow", { window: zoomedWindow })
+          : t("services.scalingMetricsNote")}{" "}
+        {viewAll}
       </CardDescription>
     </CardHeader>
   );

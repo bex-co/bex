@@ -1075,6 +1075,11 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Показаны метрики за последние 48 часов.",
     description: "Scaling page: recent-metrics window note",
   },
+  "services.scalingMetricsNoteWindow": {
+    message: "Показаны метрики за {window}.",
+    description:
+      "Scaling page: recent-metrics window note while a drag zooms the card; window is the zoomed span, e.g. Dec 9, 3:04 PM – 5:10 PM (Render's wording, w37/005)",
+  },
   "services.scalingMetricsViewAll": {
     message: "Все метрики.",
     description: "Scaling page: link to the full Metrics tab",

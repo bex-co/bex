@@ -1058,6 +1058,11 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "過去 48 時間のメトリクスを表示しています。",
     description: "Scaling page: recent-metrics window note",
   },
+  "services.scalingMetricsNoteWindow": {
+    message: "{window} のメトリクスを表示しています。",
+    description:
+      "Scaling page: recent-metrics window note while a drag zooms the card; window is the zoomed span, e.g. Dec 9, 3:04 PM – 5:10 PM (Render's wording, w37/005)",
+  },
   "services.scalingMetricsViewAll": {
     message: "すべてのメトリクスを表示",
     description: "Scaling page: link to the full Metrics tab",
