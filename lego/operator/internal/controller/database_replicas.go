@@ -166,7 +166,7 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary ma
 		certificates["serverAltDNSNames"] = stringsAsAny(publicNames)
 	}
 	replication := db.Name + "-replication"
-	connection := libpqParameters(fmt.Sprintf("%s-rw.%s.svc", db.Name, db.Namespace), "streaming_replica", "postgres", "verify-ca")
+	connection := libpqParameters(clusterServiceHost(db), "streaming_replica", "postgres", "verify-ca")
 	// The external replica's sender reports this name in pg_stat_replication.
 	connection["application_name"] = appv1alpha1.ReadReplicaClusterName(db.Name, replica)
 	spec := map[string]any{
@@ -197,16 +197,7 @@ func readReplicaClusterSpec(db *appv1alpha1.Database, replica string, primary ma
 				},
 			}},
 		}},
-		"managed": map[string]any{"services": map[string]any{"additional": []any{map[string]any{
-			"selectorType": cnpgReadWrite,
-			// CNPG's defaults, spelled out: the list is replaced whole on every
-			// projection, so a defaulted field would be a write each pass.
-			"updateStrategy": "patch",
-			"serviceTemplate": map[string]any{
-				"metadata": map[string]any{"name": appv1alpha1.ReadReplicaServiceName(db.Name, replica)},
-				"spec":     map[string]any{},
-			},
-		}}}},
+		"managed": map[string]any{"services": readWriteServices(appv1alpha1.ReadReplicaServiceName(db.Name, replica))},
 	}
 	for _, key := range []string{"imageName", "storage", "resources", "inheritedMetadata", "monitoring"} {
 		if value, ok := primary[key]; ok {

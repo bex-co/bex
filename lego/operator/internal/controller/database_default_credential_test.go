@@ -297,7 +297,7 @@ func TestDefaultConnectionSecretFollowsTheRotation(t *testing.T) {
 		t.Fatalf("missing user Secret: current=%q err=%v", current, err)
 	}
 	db.Status.SecretName = "dpg-r-default-app"
-	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
+	r.stampConnectionStatus(db, clusterServiceHost(db), 1, databaseBackupIntent{}, current)
 	if db.Status.SecretName != "dpg-r-default-app" {
 		t.Fatalf("status.secretName = %q, want the previous value kept", db.Status.SecretName)
 	}
@@ -312,7 +312,7 @@ func TestDefaultConnectionSecretFollowsTheRotation(t *testing.T) {
 	if err != nil || current != "" {
 		t.Fatalf("unreconciled first rotation: current=%q err=%v, want empty", current, err)
 	}
-	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
+	r.stampConnectionStatus(db, clusterServiceHost(db), 1, databaseBackupIntent{}, current)
 	if db.Status.SecretName != "dpg-r-app" {
 		t.Fatalf("status.secretName = %q, want dpg-r-app kept while CNPG reconciles", db.Status.SecretName)
 	}
@@ -335,7 +335,7 @@ func TestDefaultConnectionSecretFollowsTheRotation(t *testing.T) {
 	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, reconciled1); err != nil || current != "dpg-r-default-1-app" {
 		t.Fatalf("reconciled first rotation: current=%q err=%v", current, err)
 	}
-	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
+	r.stampConnectionStatus(db, clusterServiceHost(db), 1, databaseBackupIntent{}, current)
 	if db.Status.SecretName != "dpg-r-default-1-app" || db.ConnectionSecretName() != db.Status.SecretName {
 		t.Fatalf("status.secretName = %q, ConnectionSecretName %q", db.Status.SecretName, db.ConnectionSecretName())
 	}
@@ -357,7 +357,7 @@ func TestDefaultConnectionSecretFollowsTheRotation(t *testing.T) {
 	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, reconciled1); err != nil || current != "" {
 		t.Fatalf("unreconciled second rotation: current=%q err=%v, want empty", current, err)
 	}
-	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
+	r.stampConnectionStatus(db, clusterServiceHost(db), 1, databaseBackupIntent{}, current)
 	if db.Status.SecretName != "dpg-r-default-1-app" {
 		t.Fatalf("status.secretName = %q, want dpg-r-default-1-app kept", db.Status.SecretName)
 	}
@@ -374,7 +374,7 @@ func TestDefaultConnectionSecretFollowsTheRotation(t *testing.T) {
 	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, reconciled2); err != nil || current != "dpg-r-default-2-app" {
 		t.Fatalf("reconciled second rotation: current=%q err=%v", current, err)
 	}
-	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
+	r.stampConnectionStatus(db, clusterServiceHost(db), 1, databaseBackupIntent{}, current)
 	assertDefaultSecretCreds(t, uncached, ns, "dpg-r-default-2-app", "rotated2", "newpw2",
 		"postgresql://rotated2:newpw2@dpg-r-rw."+ns+".svc:5432/d")
 	assertPoolerURIPrefix(t, r, uncached, db, "dpg-r-pooler-2-app", "postgresql://rotated2:newpw2@dpg-r-pooler.")

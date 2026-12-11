@@ -1,0 +1,128 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"fmt"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// A Postgres's private address is a bare host, as on Render (w22/072).
+// Render's internal host is the database id, `dpg-<id>-a`, and templates rely
+// on its having no dot: Render's `answer-arena` verifies TLS only for a host
+// with a dot, because "a bare hostname with no dots is a private-network
+// endpoint … whose self-signed certificate cannot chain to a public CA".
+// bex's id is `dpg-<id>` without the suffix, so the host is the id with
+// Render's `-a`: a second read-write Service CNPG keeps on the primary beside
+// its own `<id>-rw` (cnpgClusterSpec's managed services). Inside the workspace's
+// namespace the bare name resolves through the pod's DNS search path, as a
+// service's slug does (docs/ADR041 D2); a build outside it gets that search
+// path too (appNamespaceDNS).
+
+// internalAddressSuffix is Render's suffix on a primary's private host.
+const internalAddressSuffix = "-a"
+
+// databaseInternalServiceName is the Service that answers a Database's bare
+// private host, "<id>-a".
+func databaseInternalServiceName(database string) string {
+	return database + internalAddressSuffix
+}
+
+// readWriteServices is a Cluster's spec.managed.services: one additional
+// read-write Service called name, which CNPG keeps on the (designated)
+// primary across failovers. A primary's is its private host; a read
+// replica's, its direct Service (readReplicaClusterSpec).
+func readWriteServices(name string) map[string]any {
+	return map[string]any{"additional": []any{map[string]any{
+		"selectorType": cnpgReadWrite,
+		// CNPG's defaults, spelled out: the list is replaced whole on every
+		// projection, so a defaulted field would be a write each pass.
+		"updateStrategy": "patch",
+		"serviceTemplate": map[string]any{
+			"metadata": map[string]any{"name": name},
+			"spec":     map[string]any{},
+		},
+	}}}
+}
+
+// clusterServiceHost is the -rw Service's namespaced host: the private
+// address until CNPG has made the bare one, and the one bex-api, outside
+// the workspace's namespace, still dials.
+func clusterServiceHost(db *appv1alpha1.Database) string {
+	return fmt.Sprintf("%s-%s.%s.svc", db.Name, cnpgReadWrite, db.Namespace)
+}
+
+// databaseInternalHost is the host consumers reach db on: the bare "<id>-a"
+// once CNPG has created that Service for db's Cluster, else the -rw
+// Service's namespaced host, so no consumer is handed a name that does not
+// resolve yet. A read error keeps the host status already carries.
+func (r *DatabaseReconciler) databaseInternalHost(ctx context.Context, db *appv1alpha1.Database) string {
+	var svc corev1.Service
+	err := r.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: databaseInternalServiceName(db.Name)}, &svc)
+	switch {
+	case err == nil && svc.Labels[cnpgClusterLabel] == db.Name:
+		return svc.Name
+	case err == nil || apierrors.IsNotFound(err):
+		return clusterServiceHost(db)
+	default:
+		logf.FromContext(ctx).V(1).Info("reading the private host's Service failed", "database", db.Name, "error", err)
+		if db.Status.Host != "" {
+			return db.Status.Host
+		}
+		return clusterServiceHost(db)
+	}
+}
+
+// applicationSecretHost is the "host" key of CNPG's "<id>-app" Secret for
+// internalHost: the bare host once it exists, else CNPG's own "<id>-rw".
+func applicationSecretHost(db *appv1alpha1.Database, internalHost string) string {
+	if internalHost == databaseInternalServiceName(db.Name) {
+		return internalHost
+	}
+	return db.Name + "-" + cnpgReadWrite
+}
+
+// reconcileApplicationSecretHost writes the private host into CNPG's
+// "<id>-app" Secret, which a fromDatabase `host` reference reads, so a
+// service gets Render's `dpg-<id>-a` on its next deploy. CNPG writes that
+// Secret's data once and afterwards patches only its labels and annotations
+// (createOrPatchClusterCredentialSecret), so the value stays. A default
+// credential's own Secret copies it (defaultConnectionData). A Secret CNPG
+// has not generated yet is left for a later pass.
+func (r *DatabaseReconciler) reconcileApplicationSecretHost(ctx context.Context, db *appv1alpha1.Database, internalHost string) error {
+	sec, ok, err := r.optionalSecret(ctx, db.Namespace, appv1alpha1.ApplicationSecretName(db.Name))
+	if !ok || err != nil {
+		return err
+	}
+	want := applicationSecretHost(db, internalHost)
+	if string(sec.Data["host"]) == want {
+		return nil
+	}
+	patch := client.MergeFrom(sec.DeepCopy())
+	if sec.Data == nil {
+		sec.Data = map[string][]byte{}
+	}
+	sec.Data["host"] = []byte(want)
+	return r.secretClient().Patch(ctx, sec, patch)
+}

@@ -440,10 +440,10 @@ func TestManagedRolesNeverProjectReservedRoles(t *testing.T) {
 		}
 	}
 	extra := appv1alpha1.DatabaseUser{Name: "qa_extra", SecretName: "s4"}
-	// Nothing left to manage but reserved names: no managed block at all.
+	// Nothing left to manage but reserved names: no managed roles at all.
 	only := cnpgClusterSpec(clusterParams{plan: plan, storageGB: gb, dbname: "d", owner: "postgres", deletedUsers: []string{"postgres"}})
-	if m, ok := only["managed"]; ok {
-		t.Errorf("only reserved roles => managed block %v, want none", m)
+	if m, ok := only["managed"].(map[string]any)["roles"]; ok {
+		t.Errorf("only reserved roles => managed roles %v, want none", m)
 	}
 
 	db := &appv1alpha1.Database{Spec: appv1alpha1.DatabaseSpec{Users: []appv1alpha1.DatabaseUser{

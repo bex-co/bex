@@ -804,6 +804,7 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 	if p.plan.Backup && p.store != nil {
 		spec["plugins"] = []any{barmanCloudPlugin(p.backupServerName, true)}
 	}
+	managed := map[string]any{"services": readWriteServices(databaseInternalServiceName(p.name))}
 	if roles := managedRoles(p.owner, p.users, p.deletedUsers); roles != nil {
 		if lr := p.logicalReplication; lr != nil {
 			markPublisherRole(roles, lr.PublisherRole)
@@ -811,8 +812,9 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 				markSubscriberRole(roles, lr.SubscriberRole)
 			}
 		}
-		spec["managed"] = map[string]any{"roles": roles}
+		managed["roles"] = roles
 	}
+	spec["managed"] = managed
 	// The 13-15 subscriptions' publishers join a recovered database's source
 	// rather than replace it: the bootstrap stanza still names that entry.
 	if entries := subscriptionExternalClusters(p.logicalReplication, p.name); len(entries) > 0 {
@@ -1211,11 +1213,16 @@ func (r *DatabaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return r.dbFail(ctx, &db, appv1alpha1.ReasonNetworkPolicyFailed, err)
 	}
 
+	// CNPG's Secret first: a default credential's own Secret copies its host.
+	internalHost := r.databaseInternalHost(ctx, &db)
+	if err := r.reconcileApplicationSecretHost(ctx, &db, internalHost); err != nil {
+		return r.dbFail(ctx, &db, appv1alpha1.ReasonClusterFailed, err)
+	}
 	connectionSecret, err := r.reconcileDefaultConnectionSecret(ctx, &db, cluster)
 	if err != nil {
 		return r.dbFail(ctx, &db, appv1alpha1.ReasonClusterFailed, err)
 	}
-	r.stampConnectionStatus(&db, storageGB, backups, connectionSecret)
+	r.stampConnectionStatus(&db, internalHost, storageGB, backups, connectionSecret)
 
 	if reason, err := r.reconcileScheduledBackup(ctx, &db, backups.enabled); err != nil {
 		return r.dbFail(ctx, &db, reason, err)
@@ -1464,14 +1471,15 @@ func unobservedOperandPostgresql(cluster *unstructured.Unstructured) (map[string
 
 // stampConnectionStatus records how consumers reach this Database and what its
 // backups resolved to. CNPG generates Secret "<cluster>-app" (username/password/
-// dbname/host/port/uri) and Service "<cluster>-rw" — the internal Database URL
-// is that Secret's "uri".
+// dbname/host/port/uri) and Service "<cluster>-rw". host is the private host
+// (databaseInternalHost), which the internal Database URL bex-api answers
+// names.
 //
 // connectionSecret is the Secret now current for the default credential; empty
 // keeps the previous value, so a rotation never briefly hands consumers the
 // owner again.
-func (r *DatabaseReconciler) stampConnectionStatus(db *appv1alpha1.Database, storageGB int32, backups databaseBackupIntent, connectionSecret string) {
-	db.Status.Host = fmt.Sprintf("%s-rw.%s.svc", db.Name, db.Namespace)
+func (r *DatabaseReconciler) stampConnectionStatus(db *appv1alpha1.Database, host string, storageGB int32, backups databaseBackupIntent, connectionSecret string) {
+	db.Status.Host = host
 	db.Status.Port = pgPort
 	db.Status.SecretName = cmp.Or(connectionSecret, db.Status.SecretName, appv1alpha1.ApplicationSecretName(db.Name))
 	db.Status.AllocatedStorageGB = storageGB
