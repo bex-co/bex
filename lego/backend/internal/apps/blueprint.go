@@ -1913,6 +1913,17 @@ func (s *Service) listApprovedBlueprintViews(ctx context.Context, ownerID string
 // limit (1-100, default 20) after cursor. Authorizes workspace view before
 // validating limit so unauthorized callers receive 403 instead of 400
 // (w9/m801, w31/485).
+// pageLimit is list_blueprints' page size: limit, or 20 when it is absent.
+func (in listBlueprintsArgs) pageLimit() (int, error) {
+	if in.Limit == nil {
+		return core.DefaultPageLimit, nil
+	}
+	if limit := *in.Limit; limit >= 1 && limit <= core.MaxPageLimit {
+		return limit, nil
+	}
+	return 0, core.BadRequestSentence("limit must be an integer from 1 to 100") // upstream's sentence alone (w5/207)
+}
+
 func (s *Service) listApprovedBlueprints(ctx context.Context, in listBlueprintsArgs) ([]renderBlueprint, error) {
 	if ownerID := core.NamedWorkspace(ctx); ownerID != "" {
 		ctx = core.WithWorkspace(ctx, ownerID)
@@ -1920,11 +1931,9 @@ func (s *Service) listApprovedBlueprints(ctx context.Context, in listBlueprintsA
 	if err := s.AuthorizeAs(ctx, "apps.ListBlueprints", core.RelCanView); err != nil {
 		return nil, err
 	}
-	limit := core.DefaultPageLimit
-	if in.Limit != nil {
-		if limit = *in.Limit; limit < 1 || limit > core.MaxPageLimit {
-			return nil, core.BadRequestSentence("limit must be an integer from 1 to 100") // upstream's sentence alone (w5/207)
-		}
+	limit, err := in.pageLimit()
+	if err != nil {
+		return nil, err
 	}
 	views, err := s.listBlueprintsAuthorized(ctx)
 	if err != nil {

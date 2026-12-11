@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -32,6 +33,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/agentsessions"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -180,9 +182,102 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 		}
 		ctx = core.WithWorkspace(ctx, workspaceID)
 	} else if err := mcpRequireSoleWorkspace(ctx, gate.base, call.Params.Name); err != nil {
-		return mcpCallError(ctx, err), nil
+		if _, readsFirst := mcpReadBeforeWorkspace[call.Params.Name]; !readsFirst {
+			return mcpCallError(ctx, err), nil
+		}
+		// Render's handler checks some arguments before it reads the
+		// workspace, so the call goes on with only those and with the
+		// refusal on its context: the SDK checks their schema, the tool its
+		// own rules for them, and the handler never runs (w37/m971).
+		ctx = mcputil.WithRefusal(ctx, mcpNoWorkspaceRefusal(call.Params.Name))
+		resolved = withMCPArguments(resolved, mcpArgumentsReadBeforeWorkspace(call.Params.Name, resolved.Params.Arguments))
 	}
 	return next(mcpMarkCloudAgentsToolset(ctx, call.Params.Name), method, resolved)
+}
+
+// mcpReadBeforeWorkspace is, for each tool whose Render handler checks
+// arguments before it reads the workspace, those arguments in the order it
+// reads them (render-mcp-server 11c519d, under pkg/). With no workspace
+// selected and a caller with several, an invalid one answers its own refusal
+// and anything else answers the no-workspace sentence. A renderReadsFirst
+// stand-in for the first argument counts as that argument. Every other
+// workspace-scoped tool reads the workspace first, list_logs on its first line
+// and list_key_value and list_postgres_instances with no arguments, or never
+// (mcpWorkspaceFreeTools).
+var mcpReadBeforeWorkspace = map[string][]string{
+	"list_services": {"includePreviews", "type", "mode"}, // service/tools.go:78-104, repo.go:50
+	"list_projects": {"cursor"},                          // project/tools.go:74, :113
+	// service/tools.go:276-313, then validatedCreateServiceRequest's name
+	// (:404-440) and the workspace; repo, branch, autoDeploy and envVars
+	// come after it.
+	"create_web_service": {"runtime", "buildCommand", "startCommand", "dockerfilePath", "dockerContext", "dockerCommand", "plan", "region", "name"},
+	"create_cron_job":    {"runtime", "buildCommand", "startCommand", "dockerfilePath", "dockerContext", "dockerCommand", "schedule", "plan", "region", "name"}, // :667-713
+	"create_static_site": {"buildCommand", "publishPath", "name"},                                                                                               // :529-551
+	// The by-id tools read their arguments, look the resource up, and only
+	// then read the workspace (service/repo.go getCronJob, getOwnedService,
+	// UpdateEnvVars; deploy/repo.go TriggerDeploy).
+	"run_cron_job":                 {"serviceId", "cancelActiveRun"},              // service/tools.go:880-891
+	"cancel_cron_job_run":          {"serviceId"},                                 // :925-930
+	"suspend_service":              {"serviceId"},                                 // :1024-1036, repo.go:473 rejectDatastoreID
+	"resume_service":               {"serviceId"},                                 // :1024-1036, repo.go:549
+	"list_environment_variables":   {"serviceId"},                                 // :1074-1085, repo.go:102
+	"update_environment_variables": {"serviceId", "envVars", "replace", "deploy"}, // :1154-1193
+	"trigger_deploy":               {"serviceId", "clearCache"},                   // deploy/tools.go:167-177
+	// The datastore creates read the workspace right after name.
+	"create_key_value":      {"name"},  // keyvalue/tools.go:130-171
+	"create_postgres":       {"name"},  // postgres/tools.go:138-185
+	"list_log_label_values": {"label"}, // logs/tools.go:349-363: resource and every filter come after
+	// metrics/tools.go:117-228 reads every argument, then repo.go:79 the workspace.
+	"get_metrics":       {"resourceId", "metricTypes", "startTime", "endTime", "resolution", "cpuUsageAggregationMethod", "aggregateHttpRequestCountsBy", "httpLatencyQuantile", "httpHost", "httpPath"},
+	"list_blueprints":   {"limit", "cursor"},                                                    // blueprint/tools.go:98-114, repo.go:33
+	"create_blueprint":  {"repoUrl", "name", "branch", "path", "autoSync", "existingResources"}, // :437-529
+	"get_blueprint":     {"blueprintId"},                                                        // :155, id.go
+	"plan_blueprint":    {"blueprintId"},                                                        // :286
+	"update_blueprint":  {"blueprintId", "name", "branch", "path", "autoSync"},                  // update.go:26-63
+	"approve_blueprint": {"blueprintId", "manualEnvVars"},                                       // approve.go:21-80
+}
+
+// mcpReadsBeforeWorkspace reports whether tool's Render handler reads arg
+// before the workspace: arg is in its mcpReadBeforeWorkspace row, or stands in
+// for the first argument of its renderReadsFirst entry when that one is.
+func mcpReadsBeforeWorkspace(tool, arg string) bool {
+	row := mcpReadBeforeWorkspace[tool]
+	if slices.Contains(row, arg) {
+		return true
+	}
+	first := renderReadsFirst[tool]
+	return len(first) > 0 && slices.Contains(row, first[0]) && slices.Contains(first[1:], arg)
+}
+
+// mcpArgumentsReadBeforeWorkspace is args with only the arguments tool's
+// Render handler reads before the workspace: the call answers the no-workspace
+// sentence whatever the others hold, and the SDK, which names one refused
+// argument, cannot pick one of them over an invalid argument read first.
+func mcpArgumentsReadBeforeWorkspace(tool string, args json.RawMessage) json.RawMessage {
+	var all map[string]json.RawMessage
+	if json.Unmarshal(args, &all) != nil {
+		return args
+	}
+	maps.DeleteFunc(all, func(arg string, _ json.RawMessage) bool { return !mcpReadsBeforeWorkspace(tool, arg) })
+	kept, err := json.Marshal(all)
+	if err != nil {
+		return args
+	}
+	return kept
+}
+
+// mcpNoWorkspaceRefusal is errNoWorkspace as tool's Render handler answers
+// it. Two wrap it: get_metrics' repo.go:79-82 and tools.go:228-230, and
+// update_blueprint's Blueprint lookup (blueprint/tools.go:207-209). Every
+// other handler answers it bare.
+func mcpNoWorkspaceRefusal(tool string) error {
+	switch tool {
+	case "get_metrics":
+		return fmt.Errorf("failed to get metrics: failed to get workspace: %w", errNoWorkspace)
+	case "update_blueprint":
+		return fmt.Errorf("The Blueprint could not be retrieved: %w. This call did not update it or start planning.", errNoWorkspace)
+	}
+	return errNoWorkspace
 }
 
 // errNoWorkspace is Render's config.ErrNoWorkspace word for word

@@ -237,6 +237,11 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			return nil, envVarKeysResult{}, err
 		}
 		return nil, envVarKeysResult{Keys: keys, ServiceID: id}, nil
+	}, func(in listEnvironmentVariablesArgs) error {
+		// With no workspace selected (w37/m971), Render's handler refuses the
+		// id before it reads the workspace, with no check of the caller first.
+		_, err := envVarKeysServiceID(in.ServiceID)
+		return err
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -323,6 +328,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 				"Use list_deploys to check on the service's deploys."
 		}
 		return &mcp.CallToolResult{IsError: isError, Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
+	}, func(in updateEnvironmentVariablesArgs) error {
+		_, err := updateEnvVarsServiceID(in.ServiceID)
+		return err
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{

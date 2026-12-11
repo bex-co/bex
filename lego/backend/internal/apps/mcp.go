@@ -330,11 +330,24 @@ type listCronJobRunsResult struct {
 // matching render-oss/render-mcp-server pkg/service/tools.go (w9/m798 / w31/525).
 var errNoRuntime = core.BadRequestSentence("required parameter not present: runtime")
 
-func hasRuntimeOrStandIn(runtime, buildSourceID, image, builder string) bool {
-	return strings.TrimSpace(runtime) != "" ||
-		strings.TrimSpace(buildSourceID) != "" ||
-		strings.TrimSpace(image) != "" ||
-		strings.TrimSpace(builder) != ""
+func checkRuntimeOrStandIn(runtime, buildSourceID, image, builder string) error {
+	for _, v := range []string{runtime, buildSourceID, image, builder} {
+		if strings.TrimSpace(v) != "" {
+			return nil
+		}
+	}
+	return errNoRuntime
+}
+
+// checkRuntime refuses a create that sends no runtime and no stand-in; it is
+// also the check that runs ahead of a call naming no workspace, as Render
+// reads runtime first (w37/m971).
+func (a createWebServiceArgs) checkRuntime() error {
+	return checkRuntimeOrStandIn(a.Runtime, a.BuildSourceID, a.Image, a.Builder)
+}
+
+func (a createCronJobArgs) checkRuntime() error {
+	return checkRuntimeOrStandIn(a.Runtime, a.BuildSourceID, a.Image, a.Builder)
 }
 
 // createRequest is create_web_service's whole wire-to-request step: the
@@ -342,8 +355,8 @@ func hasRuntimeOrStandIn(runtime, buildSourceID, image, builder string) bool {
 // resolved allowlist and the checked instance count
 // (TestCreateWireFieldsReachTheRequest drives it).
 func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest, error) {
-	if !hasRuntimeOrStandIn(a.Runtime, a.BuildSourceID, a.Image, a.Builder) {
-		return CreateRequest{}, errNoRuntime
+	if err := a.checkRuntime(); err != nil {
+		return CreateRequest{}, err
 	}
 	if _, _, err := parseAutoDeploy(a.AutoDeploy, ""); err != nil {
 		return CreateRequest{}, err
@@ -458,8 +471,8 @@ type createCronJobArgs struct {
 
 // createRequest is create_cron_job's whole wire-to-request step.
 func (a createCronJobArgs) createRequest(ctx context.Context) (CreateRequest, error) {
-	if !hasRuntimeOrStandIn(a.Runtime, a.BuildSourceID, a.Image, a.Builder) {
-		return CreateRequest{}, errNoRuntime
+	if err := a.checkRuntime(); err != nil {
+		return CreateRequest{}, err
 	}
 	if _, _, err := parseAutoDeploy(a.AutoDeploy, ""); err != nil {
 		return CreateRequest{}, err
@@ -895,7 +908,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 			return nil, serviceAndDeploy{}, err
 		}
 		return s.createdServiceResult(ctx)(s.Create(ctx, req))
-	})
+	}, createWebServiceArgs.checkRuntime)
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_cron_job",
@@ -908,7 +921,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 			return nil, serviceAndDeploy{}, err
 		}
 		return s.createdServiceResult(ctx)(s.Create(ctx, req))
-	})
+	}, createCronJobArgs.checkRuntime, func(in createCronJobArgs) error { return checkCronJobSchedule(in.Schedule) })
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "create_static_site",
@@ -1055,7 +1068,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceConfirmArgs) (*mcp.CallToolResult, suspensionResult, error) {
 		out, err := s.suspendServiceMCP(ctx, in)
 		return nil, out, err
-	})
+	}, func(in serviceConfirmArgs) error { return checkSuspensionServiceID(in.ServiceID) })
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:  "resume_service",
@@ -1078,7 +1091,7 @@ func (s *Service) registerServiceTools(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, suspensionResult, error) {
 		out, err := s.resumeServiceMCP(ctx, in)
 		return nil, out, err
-	})
+	}, func(in serviceArgs) error { return checkSuspensionServiceID(in.ServiceID) })
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "scale_service",
@@ -1380,7 +1393,7 @@ func (s *Service) registerBlueprintTools(srv *mcp.Server) {
 			cursor = page[len(page)-1].ID
 		}
 		return mcputil.RenderListWithCursor(page, cursor)
-	})
+	}, func(in listBlueprintsArgs) error { _, err := in.pageLimit(); return err })
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_blueprint_syncs",

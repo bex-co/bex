@@ -2842,7 +2842,9 @@ func mcpNormalizeRenderArguments(next mcp.MethodHandler) mcp.MethodHandler {
 // SDK echoes, the MCP side of redactInvalidValue: the value may be a write-only
 // secret (an agent environment's modelApiKey) put in the wrong field.
 // dashboardURL is BEX_DASHBOARD_URL, which a sentence naming Render's
-// dashboard names instead.
+// dashboard names instead. A call the workspace gate let through with only the
+// arguments Render reads before the workspace (mcputil.Refusal) answers that
+// refusal where Render's handler would read past the SDK's (w37/m971).
 func mcpArgumentRefusal(dashboardURL string) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -2858,7 +2860,7 @@ func mcpArgumentRefusal(dashboardURL string) mcp.Middleware {
 			}
 			for _, c := range res.Content {
 				if text, ok := c.(*mcp.TextContent); ok {
-					if sentence, ok := renderArgumentRefusal(tool, args, text.Text, dashboardURL); ok {
+					if sentence, ok := renderArgumentRefusal(tool, args, text.Text, dashboardURL, mcputil.Refusal(ctx)); ok {
 						text.Text = sentence
 					} else {
 						text.Text = redactArgumentValue(text.Text)

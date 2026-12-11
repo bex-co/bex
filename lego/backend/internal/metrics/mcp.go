@@ -283,6 +283,52 @@ func mcpMetricReadError(q MetricQuery, err error) error {
 	return err
 }
 
+// scope is the resources a call reads, each value trimmed and a blank one
+// absent (w9/m801, w37/m923): resourceId wins over the legacy resource array.
+func (a getMetricsArgs) scope() savedsearch.ScopeRequest {
+	scope := savedsearch.ScopeRequest{
+		Project:     a.Project,
+		Environment: a.Environment,
+		Region:      a.Region,
+		Resources:   a.Resource,
+	}
+	if strings.TrimSpace(a.ResourceID) != "" {
+		scope.Resources = []string{a.ResourceID}
+	}
+	return scope.Trimmed()
+}
+
+// namesScope reports whether scope names a project, environment or region.
+func namesScope(scope savedsearch.ScopeRequest) bool {
+	return scope.Project != "" || scope.Environment != "" || scope.Region != ""
+}
+
+// checkBeforeWorkspace is get_metrics' check of a call that names no
+// workspace (mcputil.AddTool): the arguments Render's handler judges before
+// it reads the workspace, in its order (pkg/metrics/tools.go:117-228), each
+// answered as get_metrics answers it with a workspace (w37/m971). Render
+// checks resolution's type only and bex's legacy aliases not at all.
+func (a getMetricsArgs) checkBeforeWorkspace() error {
+	if scope := a.scope(); len(scope.Resources) == 0 && !namesScope(scope) {
+		return errNoResourceID
+	}
+	for _, mt := range a.MetricTypes {
+		if !isMCPMetricType(mt) {
+			return mcpMetricsError(unknownMetricError{metric: metricIDFor(mt)}, mt)
+		}
+	}
+	if len(a.MetricTypes) == 0 {
+		return errNoMetricTypes
+	}
+	if _, _, err := core.ParseTimeWindow(a.StartTime, a.EndTime); err != nil {
+		return err
+	}
+	if a.HTTPLatencyQuantile != nil {
+		return mcpMetricsError(checkQuantileRange(MetricQuery{Quantile: *a.HTTPLatencyQuantile}), "")
+	}
+	return nil
+}
+
 // RegisterMCP adds the get_metrics tool to the shared MCP server.
 func (s *Service) RegisterMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -297,18 +343,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getMetricsArgs) (*mcp.CallToolResult, any, error) {
 		// Each value is read trimmed, and a blank one is absent (w9/m801,
 		// w37/m923): the checks below and the read take the same scope.
-		scopeReq := savedsearch.ScopeRequest{
-			Project:     in.Project,
-			Environment: in.Environment,
-			Region:      in.Region,
-			Resources:   in.Resource,
-		}
-		if strings.TrimSpace(in.ResourceID) != "" {
-			scopeReq.Resources = []string{in.ResourceID}
-		}
-		scopeReq = scopeReq.Trimmed()
+		scopeReq := in.scope()
 		explicit := scopeReq.Resources
-		byScope := scopeReq.Project != "" || scopeReq.Environment != "" || scopeReq.Region != ""
+		byScope := namesScope(scopeReq)
 		if len(explicit) == 0 && !byScope {
 			return nil, nil, errNoResourceID
 		}
@@ -455,7 +492,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			return mcputil.RenderText(responses[0])
 		}
 		return mcputil.RenderText(responses)
-	})
+	}, getMetricsArgs.checkBeforeWorkspace)
 	RegisterDatastoreMetricsMCP(s, srv)
 }
 

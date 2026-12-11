@@ -19,6 +19,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"slices"
@@ -253,14 +254,60 @@ func TestRenderArgumentRefusalLeavesOtherTextAlone(t *testing.T) {
 		{"no_such_tool", `validating "arguments": validating root: required: missing properties: ["repoUrl"]`},
 		{"create_blueprint", `validating "arguments": validating root: required: missing properties: ["notUpstream"]`},
 	} {
-		if got, ok := renderArgumentRefusal(tc.tool, args, tc.text, testDashboardURL); ok {
+		if got, ok := renderArgumentRefusal(tc.tool, args, tc.text, testDashboardURL, nil); ok {
 			t.Errorf("%s %q => %q, want it left alone", tc.tool, tc.text, got)
 		}
 	}
 	// With no dashboard to name, a custom plan keeps the SDK's text.
 	custom := `validating "arguments": validating root: validating /properties/plan: enum: the value is not allowed`
-	if got, ok := renderArgumentRefusal("create_postgres", json.RawMessage(`{"name":"pg","plan":"custom"}`), custom, ""); ok {
+	if got, ok := renderArgumentRefusal("create_postgres", json.RawMessage(`{"name":"pg","plan":"custom"}`), custom, "", nil); ok {
 		t.Errorf("custom plan with no dashboard => %q, want it left alone", got)
+	}
+}
+
+// TestRenderArgumentRefusalWithNoWorkspace: for a call that names no workspace
+// (w37/m971), a refusal Render's handler would read past answers the
+// no-workspace refusal, and one it makes first keeps Render's sentence or the
+// SDK's text, as with a workspace.
+func TestRenderArgumentRefusalWithNoWorkspace(t *testing.T) {
+	noWorkspace := errors.New("no workspace")
+	const root = `validating "arguments": validating root: `
+	for _, tc := range []struct {
+		tool, args, text string
+		want             string // "" keeps the SDK's text
+	}{
+		// A type Render's handler takes: a fraction for a number it reads
+		// as a float64, which only a bex integer schema would refuse.
+		{"get_metrics", `{"resourceId":"srv-x","resolution":1.5}`, root + `validating /properties/resolution: type: 1.5 has type "number", want "integer"`, "no workspace"},
+		// list_blueprints refuses a fraction itself.
+		{"list_blueprints", `{"limit":1.5}`, root + `validating /properties/limit: type: 1.5 has type "number", want "integer"`, "limit must be an integer from 1 to 100"},
+		// A value Render forwards to its API, and one it reads after the workspace.
+		{"create_web_service", `{"name":"web","runtime":"docker","region":"mars"}`, root + `validating /properties/region: enum: "mars" not in [...]`, "no workspace"},
+		{"create_key_value", `{"name":"kv","plan":"bogus"}`, root + `validating /properties/plan: enum: "bogus" not in [...]`, "no workspace"},
+		// A missing argument Render reads after the workspace, and one it reads first.
+		{"create_key_value", `{}`, root + `required: missing properties: ["plan"]`, "no workspace"},
+		{"create_key_value", `{}`, root + `required: missing properties: ["plan", "name"]`, "required parameter not present: name"},
+		// list_log_label_values' resource is read after the workspace, so a
+		// call without it answers label's refusals, and otherwise the sentence.
+		{"list_log_label_values", `{"label":"color"}`, root + `validating /properties/label: enum: "color" not in [...]`, "no workspace"},
+		{"list_log_label_values", `{}`, root + `required: missing properties: ["label"]`, "required parameter not present: label"},
+		{"list_log_label_values", `{"label":"level"}`, root + `required: missing properties: ["resource"]`, "no workspace"},
+		// get_metrics' resourceId is read first, as are its stand-ins.
+		{"get_metrics", `{"metricTypes":[7]}`, root + `validating /properties/metricTypes: validating /properties/metricTypes/items: type: 7 has type "integer", want "string"`, "resourceId parameter error: required parameter not present: resourceId"},
+		{"get_metrics", `{"resource":[7]}`, root + `validating /properties/resource: validating /properties/resource/items: type: 7 has type "integer", want "string"`, ""},
+		// A refusal of no argument in particular.
+		{"create_web_service", `{"name":"web","runtime":"docker"}`, root + `unexpected additional properties ["x"]`, "no workspace"},
+	} {
+		got, ok := renderArgumentRefusal(tc.tool, json.RawMessage(tc.args), tc.text, testDashboardURL, noWorkspace)
+		if tc.want == "" {
+			if ok {
+				t.Errorf("%s %s => %q, want the SDK's text kept", tc.tool, tc.args, got)
+			}
+			continue
+		}
+		if !ok || got != tc.want {
+			t.Errorf("%s %s => %q %t, want %q", tc.tool, tc.args, got, ok, tc.want)
+		}
 	}
 }
 

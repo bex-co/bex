@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,9 +29,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/tenancy"
 	"github.com/bex-co/bex/lego/backend/internal/testenv"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // mcp_sole_workspace_test.go pins Render's sole-workspace rule (w37/m943): an
@@ -43,6 +46,48 @@ import (
 // (pkg/config/config.go:21), copied from upstream rather than from bex's
 // errNoWorkspace so that a change to bex's sentence fails here.
 const renderNoWorkspace = "no workspace selected. To resolve: (1) call the `list_workspaces` tool to see the workspaces this account has access to, (2) ask the user which workspace to use — do NOT pick one yourself, since acting on the wrong workspace can cause destructive changes to unintended resources, (3) once the user confirms, retry the original tool call with that `workspaceId`. The `select_workspace` tool remains available for clients that rely on MCP session state"
+
+// renderNoWorkspaceFor is what tool's Render handler answers for a valid call
+// with no workspace from a caller with several: get_metrics and
+// update_blueprint wrap config.ErrNoWorkspace (w37/m971), copied from
+// upstream at 11c519d; every other tool answers it bare.
+func renderNoWorkspaceFor(tool string) string {
+	switch tool {
+	case "get_metrics": // pkg/metrics/repo.go:79-82 under pkg/metrics/tools.go:228-230
+		return "failed to get metrics: failed to get workspace: " + renderNoWorkspace
+	case "update_blueprint": // pkg/blueprint/tools.go:207-209
+		return "The Blueprint could not be retrieved: " + renderNoWorkspace + ". This call did not update it or start planning."
+	}
+	return renderNoWorkspace
+}
+
+// validBeforeWorkspace holds, for each tool of mcpReadBeforeWorkspace, a call
+// whose arguments Render reads before the workspace are all valid, so with no
+// workspace selected it answers renderNoWorkspaceFor(tool) (w37/m971).
+var validBeforeWorkspace = map[string]map[string]any{
+	"list_services":                {"type": "web_service", "mode": "compact", "includePreviews": false},
+	"list_projects":                {"cursor": "prj-x"},
+	"create_web_service":           {"name": "web", "runtime": "docker", "plan": "starter", "region": "oregon"},
+	"create_cron_job":              {"name": "cron", "runtime": "docker", "schedule": "0 * * * *", "plan": "starter"},
+	"create_static_site":           {"name": "site", "buildCommand": "make", "publishPath": "dist"},
+	"run_cron_job":                 {"serviceId": "srv-x", "cancelActiveRun": true},
+	"cancel_cron_job_run":          {"serviceId": "srv-x"},
+	"suspend_service":              {"serviceId": "srv-x"},
+	"resume_service":               {"serviceId": "srv-x"},
+	"list_environment_variables":   {"serviceId": "srv-x"},
+	"update_environment_variables": {"serviceId": "srv-x", "envVars": []any{map[string]any{"key": "A", "value": "b"}}, "replace": false, "deploy": false},
+	"trigger_deploy":               {"serviceId": "srv-x", "clearCache": true},
+	"create_key_value":             {"name": "kv"},
+	"create_postgres":              {"name": "pg"},
+	"list_log_label_values":        {"label": "level"},
+	"get_metrics":                  {"resourceId": "srv-x", "metricTypes": []any{"cpu_usage", "http_latency"}, "startTime": "2026-12-01T00:00:00Z", "httpLatencyQuantile": 0.5},
+	"list_blueprints":              {"limit": 5, "cursor": "exs-x"},
+	"create_blueprint":             {"repoUrl": "https://github.com/bex-co/sample", "existingResources": "adopt"},
+	"get_blueprint":                {"blueprintId": "exs-x"},
+	"plan_blueprint":               {"blueprintId": "exs-x"},
+	"update_blueprint":             {"blueprintId": "exs-x", "autoSync": false},
+	"approve_blueprint":            {"blueprintId": "exs-x", "manualEnvVars": []any{map[string]any{"serviceType": "web", "serviceName": "web", "key": "A", "value": ""}}},
+}
 
 func requireNoWorkspaceSelected(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any) {
 	t.Helper()
@@ -104,20 +149,35 @@ func TestMCPNoWorkspaceRefusesACallerWithSeveral(t *testing.T) {
 // and bex's own alike, except the Render tools whose handlers never read the
 // workspace and the caller-scoped tools, which run. get_selected_workspace is
 // caller-scoped and answers the same sentence: with nothing selected, it is
-// Render's answer too.
+// Render's answer too. A tool whose Render handler checks arguments first is
+// called with valid ones, and answers the sentence as that handler words it.
 func TestMCPNoWorkspaceRefusalCoversEveryWorkspaceScopedTool(t *testing.T) {
-	srv, _, _, _ := soleWorkspaceServer(t)
+	srv, base, _, _ := soleWorkspaceServer(t)
 	cs := mcpSessionIdentity(t, srv, core.Identity{Subject: "person", Method: "session", Human: true})
 	listed, err := cs.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	for name := range mcpReadBeforeWorkspace {
+		if _, ok := validBeforeWorkspace[name]; !ok {
+			t.Errorf("validBeforeWorkspace has no call for %s", name)
+		}
+	}
+	for name := range validBeforeWorkspace {
+		if _, ok := mcpReadBeforeWorkspace[name]; !ok {
+			t.Errorf("validBeforeWorkspace names %s, which reads the workspace first", name)
+		}
+	}
 	scoped := 0
 	for _, tool := range listed.Tools {
 		_, callerScoped := mcpCallerScopedTools[tool.Name]
 		_, free := mcpWorkspaceFreeTools[tool.Name]
-		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool.Name, Arguments: map[string]any{}})
-		refused := err == nil && res.IsError && mcpText(res) == renderNoWorkspace
+		args := validBeforeWorkspace[tool.Name]
+		if args == nil {
+			args = map[string]any{}
+		}
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool.Name, Arguments: args})
+		refused := err == nil && res.IsError && mcpText(res) == renderNoWorkspaceFor(tool.Name)
 		switch {
 		case tool.Name == "get_selected_workspace":
 			if !refused {
@@ -135,6 +195,11 @@ func TestMCPNoWorkspaceRefusalCoversEveryWorkspaceScopedTool(t *testing.T) {
 	}
 	if scoped < 100 {
 		t.Fatalf("only %d workspace-scoped tools refused; the sweep did not reach the registry", scoped)
+	}
+	// No refused call ran its handler: the creates among them made nothing.
+	var apps appv1alpha1.AppList
+	if err := base.Client.List(context.Background(), &apps); err != nil || len(apps.Items) != 2 {
+		t.Fatalf("after the sweep the cluster holds %d apps (%v), want the fixture's 2", len(apps.Items), err)
 	}
 	for name := range mcpWorkspaceFreeTools {
 		found := false
@@ -305,6 +370,12 @@ func TestMCPSoleWorkspaceRuleOnRealMemberships(t *testing.T) {
 	} {
 		cs := mcpSessionIdentity(t, srv, id)
 		requireNoWorkspaceSelected(t, cs, "list_services", nil)
+		// Render's list_services judges type before it reads the workspace
+		// (w37/m971); mode, read the same way, is valid here.
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_services", Arguments: map[string]any{"type": "bogus", "mode": "compact"}})
+		if want := `invalid type "bogus": must be one of web_service, static_site, private_service, background_worker, cron_job`; err != nil || !res.IsError || mcpText(res) != want {
+			t.Fatalf("%s: list_services type bogus = %v %q, want %q", id.Method, err, mcpText(res), want)
+		}
 		for workspace, want := range map[string]string{first.ID: "first-web", second.ID: "second-web"} {
 			if got := serviceNames(t, cs, map[string]any{"workspaceId": workspace}); got != want {
 				t.Fatalf("%s: list_services in %s = %q, want %s", id.Method, workspace, got, want)
@@ -317,5 +388,277 @@ func TestMCPSoleWorkspaceRuleOnRealMemberships(t *testing.T) {
 		if got := serviceNames(t, cs, args); got != "first-web" {
 			t.Fatalf("API key list_services %v = %q, want its workspace's first-web", args, got)
 		}
+	}
+}
+
+// readsPast marks a case whose call Render's handler takes up to the
+// workspace: it answers the tool's no-workspace sentence.
+const readsPast = "(the tool's no-workspace sentence)"
+
+// With no workspace selected and a caller with several, an invalid argument
+// Render's handler reads before the workspace answers Render's refusal of it,
+// whether bex refuses it in the input schema or in the tool's own check, and
+// one it reads after the workspace, forwards to its API unchecked or does not
+// read at all answers the sentence (w37/m971, the milestone README's table).
+func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	cs := mcpSessionIdentity(t, srv, core.Identity{Subject: "person", Method: "session", Human: true})
+	envVar := []any{map[string]any{"key": "A", "value": "b"}}
+	metric := func(extra map[string]any) map[string]any {
+		args := map[string]any{"resourceId": "srv-x", "metricTypes": []any{"cpu_usage"}}
+		for k, v := range extra {
+			args[k] = v
+		}
+		return args
+	}
+	const notAService = " is a Postgres database or Key Value instance, not a service. Pass the ID of a service from list_services"
+	const blankServiceID = "serviceId is empty. Pass the ID of the service; list_services returns it"
+	const notABlueprintID = "blueprintId must be a Blueprint ID starting with exs-"
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"list_services", map[string]any{"type": "bogus"}, `invalid type "bogus": must be one of web_service, static_site, private_service, background_worker, cron_job`},
+		{"list_services", map[string]any{"mode": "tiny"}, `invalid mode "tiny": must be full or compact`},
+		{"list_services", map[string]any{"includePreviews": "yes"}, "parameter includePreviews is not of expected type: bool"},
+
+		{"list_projects", map[string]any{"cursor": 7}, "parameter cursor is not of expected type: string"},
+		{"list_projects", map[string]any{"limit": "ten"}, readsPast}, // bex's own argument
+
+		{"create_web_service", map[string]any{"name": "web"}, "required parameter not present: runtime"},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "plan": "bogus"}, "invalid service plan: bogus"},
+		{"create_web_service", map[string]any{"name": 7, "runtime": "docker"}, "parameter name is not of expected type: string"},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "node", "startCommand": 7}, "parameter startCommand is not of expected type: string"},
+		{"create_web_service", map[string]any{"name": "web", "runtime": "cobol"}, readsPast},                         // forwarded to Render's API
+		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "region": "mars"}, readsPast},      // forwarded too
+		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "autoDeploy": "maybe"}, readsPast}, // read after the workspace
+		{"create_web_service", map[string]any{"name": "web", "runtime": "docker", "envVars": "A=b", "plan": "bogus"}, "invalid service plan: bogus"},
+
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": "every day"}, "SCHEDULE_INVALID: schedule must be a valid 5-field cron expression (e.g. '0 * * * *')"},
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker"}, "required parameter not present: schedule"},
+		{"create_cron_job", map[string]any{"name": "cron", "schedule": "0 * * * *"}, "required parameter not present: runtime"},
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": "0 * * * *", "plan": "bogus"}, "invalid service plan: bogus"},
+		{"create_cron_job", map[string]any{"name": "cron", "runtime": "docker", "schedule": "0 * * * *", "envVars": "A=b"}, readsPast},
+
+		{"create_static_site", map[string]any{"name": 7}, "parameter name is not of expected type: string"},
+		{"create_static_site", map[string]any{"name": "site", "buildCommand": 7}, "parameter buildCommand is not of expected type: string"},
+		{"create_static_site", map[string]any{"name": "site", "autoDeploy": "maybe"}, readsPast},
+
+		{"run_cron_job", map[string]any{}, "required parameter not present: serviceId"},
+		{"run_cron_job", map[string]any{"serviceId": "srv-x", "cancelActiveRun": "yes"}, "parameter cancelActiveRun is not of expected type: bool"},
+
+		{"cancel_cron_job_run", map[string]any{"serviceId": 7}, "parameter serviceId is not of expected type: string"},
+		{"cancel_cron_job_run", map[string]any{"serviceId": "srv-x", "runId": 7}, readsPast}, // bex's own argument
+
+		{"suspend_service", map[string]any{"serviceId": " "}, blankServiceID},
+		{"suspend_service", map[string]any{"serviceId": "dpg-x"}, "dpg-x is a Postgres database, not a service. suspend_service and resume_service work on web services, private services, background workers, static sites, and cron jobs. Suspend or resume a datastore with suspend_postgres, resume_postgres, suspend_keyvalue or resume_keyvalue"},
+		{"suspend_service", map[string]any{"serviceId": "srv-x", "confirm": 7}, readsPast}, // bex's own argument
+		{"resume_service", map[string]any{"serviceId": "red-x"}, "red-x is a Key Value instance, not a service. suspend_service and resume_service work on web services, private services, background workers, static sites, and cron jobs. Suspend or resume a datastore with suspend_postgres, resume_postgres, suspend_keyvalue or resume_keyvalue"},
+
+		{"list_environment_variables", map[string]any{"serviceId": ""}, blankServiceID},
+		{"list_environment_variables", map[string]any{"serviceId": "dpg-x"}, "dpg-x" + notAService},
+
+		{"update_environment_variables", map[string]any{"serviceId": "srv-x"}, "Environment variables are required"},
+		{"update_environment_variables", map[string]any{"serviceId": " ", "envVars": envVar}, blankServiceID},
+		{"update_environment_variables", map[string]any{"serviceId": "srv-x", "envVars": "A=b"}, "parameter envVars is not of expected type"},
+		{"update_environment_variables", map[string]any{"serviceId": "srv-x", "envVars": envVar, "replace": "yes"}, "parameter replace is not of expected type: bool"},
+		{"update_environment_variables", map[string]any{"serviceId": "srv-x", "envVars": envVar, "deploy": "no"}, "parameter deploy is not of expected type: bool"},
+
+		{"trigger_deploy", map[string]any{"serviceId": "srv-x", "clearCache": 7}, "parameter clearCache is not of expected type: bool"},
+		{"trigger_deploy", map[string]any{"serviceId": "srv-x", "commitId": 7}, readsPast}, // bex's own argument
+
+		{"create_key_value", map[string]any{}, "required parameter not present: name"},
+		{"create_key_value", map[string]any{"name": 7}, "parameter name is not of expected type: string"},
+		{"create_key_value", map[string]any{"name": "kv", "plan": "bogus"}, readsPast},
+		{"create_postgres", map[string]any{"name": 7}, "parameter name is not of expected type: string"},
+		{"create_postgres", map[string]any{"name": "pg", "plan": "bogus"}, readsPast},
+		{"create_postgres", map[string]any{"name": "pg", "diskSizeGb": "big"}, readsPast},
+
+		{"list_log_label_values", map[string]any{}, "required parameter not present: label"},
+		{"list_log_label_values", map[string]any{"label": 7}, "parameter label is not of expected type: string"},
+		{"list_log_label_values", map[string]any{"label": "color"}, readsPast}, // forwarded to Render's API
+		{"list_log_label_values", map[string]any{"label": "level", "direction": "sideways"}, readsPast},
+
+		{"get_metrics", map[string]any{"metricTypes": []any{"cpu_usage"}}, "resourceId parameter error: required parameter not present: resourceId"},
+		{"get_metrics", map[string]any{"resourceId": "srv-x"}, "metricTypes parameter error: required parameter not present: metricTypes"},
+		{"get_metrics", map[string]any{"resourceId": "srv-x", "metricTypes": []any{7}}, "metricTypes must be an array of strings"},
+		{"get_metrics", map[string]any{"resourceId": "srv-x", "metricTypes": []any{"bogus"}}, "invalid metric type: bogus. Must be one of: cpu_usage, memory_usage, http_request_count, active_connections, instance_count, http_latency, cpu_limit, cpu_target, memory_limit, memory_target, bandwidth_usage"},
+		{"get_metrics", map[string]any{"resourceId": "srv-x", "metricTypes": []any{}}, "at least one metric type must be specified"},
+		{"get_metrics", metric(map[string]any{"startTime": "yesterday"}), "bad request: startTime must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)"},
+		{"get_metrics", metric(map[string]any{"cpuUsageAggregationMethod": "P99"}), "invalid cpuUsageAggregationMethod: P99. Must be one of: AVG, MAX, MIN"},
+		{"get_metrics", metric(map[string]any{"httpLatencyQuantile": 2}), "invalid httpLatencyQuantile: 2.000000. Must be between 0.0 and 1.0"},
+		{"get_metrics", metric(map[string]any{"httpPath": 7}), "httpPath parameter error: parameter httpPath is not of expected type: string"},
+		{"get_metrics", map[string]any{"project": "prj-x", "metricTypes": []any{"bogus"}}, "invalid metric type: bogus. Must be one of: cpu_usage, memory_usage, http_request_count, active_connections, instance_count, http_latency, cpu_limit, cpu_target, memory_limit, memory_target, bandwidth_usage"},
+		{"get_metrics", metric(map[string]any{"resolution": 5}), readsPast}, // Render's API judges the value
+		{"get_metrics", metric(map[string]any{"quantile": 5}), readsPast},   // bex's own alias
+
+		{"list_blueprints", map[string]any{"limit": 500}, "limit must be an integer from 1 to 100"},
+		{"list_blueprints", map[string]any{"limit": 1.5}, "limit must be an integer from 1 to 100"},
+		{"list_blueprints", map[string]any{"cursor": 7}, "parameter cursor is not of expected type: string"},
+
+		{"create_blueprint", map[string]any{}, "required parameter not present: repoUrl"},
+		{"create_blueprint", map[string]any{"repoUrl": "ftp://example.com/sample"}, "repoUrl must be an HTTPS or SSH repository URL starting with https:// or ssh://"},
+		{"create_blueprint", map[string]any{"repoUrl": "https://github.com/bex-co/sample", "name": " "}, "name cannot be empty; omit it to use the repository name"},
+		{"create_blueprint", map[string]any{"repoUrl": "https://github.com/bex-co/sample", "existingResources": "merge"}, "existingResources must be adopt or create_new"},
+
+		{"get_blueprint", map[string]any{"blueprintId": "x"}, notABlueprintID},
+		{"plan_blueprint", map[string]any{"blueprintId": " "}, notABlueprintID},
+
+		{"update_blueprint", map[string]any{"blueprintId": "x", "name": "n"}, notABlueprintID},
+		{"update_blueprint", map[string]any{"blueprintId": "exs-x"}, "Provide at least one of name, branch, path, or autoSync."},
+		{"update_blueprint", map[string]any{"blueprintId": "exs-x", "branch": " "}, "The branch setting cannot be empty or contain only whitespace. Omit it to keep its current value."},
+		{"update_blueprint", map[string]any{"blueprintId": "exs-x", "path": "../render.yaml"}, readsPast}, // Render's API judges the path
+
+		{"approve_blueprint", map[string]any{"blueprintId": "x"}, notABlueprintID},
+		{"approve_blueprint", map[string]any{"blueprintId": "exs-x", "manualEnvVars": []any{map[string]any{"serviceType": "web", "serviceName": "", "key": "A", "value": "b"}}}, "manualEnvVars[0].serviceName cannot be empty"},
+		{"approve_blueprint", map[string]any{"blueprintId": "exs-x", "manualEnvVars": []any{map[string]any{"serviceType": "db", "serviceName": "web", "key": "A", "value": "b"}}}, "manualEnvVars[0].serviceType must be one of: web, pserv, worker, cron, buildSource"},
+		{"approve_blueprint", map[string]any{"blueprintId": "exs-x", "syncId": 7}, readsPast}, // bex's own argument
+	} {
+		want := tc.want
+		if want == readsPast {
+			want = renderNoWorkspaceFor(tc.tool)
+		}
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tc.tool, Arguments: tc.args})
+		if err != nil {
+			t.Errorf("%s %v: %v", tc.tool, tc.args, err)
+			continue
+		}
+		if got := mcpText(res); !res.IsError || got != want {
+			t.Errorf("%s %v = error=%t %q\nwant %q", tc.tool, tc.args, res.IsError, got, want)
+		}
+	}
+}
+
+// Tools whose Render handler reads the workspace first keep refusing before
+// any argument: list_logs reads it on its first line (pkg/logs/tools.go:133).
+func TestMCPNoWorkspaceBeforeArgumentsWhereRenderReadsItFirst(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	cs := mcpSessionIdentity(t, srv, core.Identity{Subject: "person", Method: "session", Human: true})
+	requireNoWorkspaceSelected(t, cs, "list_logs", map[string]any{"direction": "sideways", "limit": 1.5})
+	requireNoWorkspaceSelected(t, cs, "list_key_value", map[string]any{"cursor": 7})
+	requireNoWorkspaceSelected(t, cs, "delete_service", map[string]any{"serviceId": 7}) // bex's own tools too
+}
+
+// mcpReadsWorkspaceFirst are the Render workspace-scoped tools whose handlers
+// read the workspace before any argument (render-mcp-server 11c519d:
+// pkg/logs/tools.go:133; list_key_value and list_postgres_instances take none).
+var mcpReadsWorkspaceFirst = []string{"list_logs", "list_key_value", "list_postgres_instances"}
+
+// mcpReadBeforeWorkspace names only Render's workspace-scoped tools that bex
+// registers, and only their upstream arguments or a declared stand-in; every
+// other such tool reads the workspace first or never.
+func TestMCPReadBeforeWorkspaceTableIsRenders(t *testing.T) {
+	pin, err := renderMCPPin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, _, _, _ := soleWorkspaceServer(t)
+	cs := mcpSessionIdentity(t, srv, core.Identity{Subject: "person", Method: "session", Human: true})
+	listed, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := map[string]bool{}
+	for _, tool := range listed.Tools {
+		registered[tool.Name] = true
+	}
+	for name, row := range mcpReadBeforeWorkspace {
+		up, ok := pin.Tool(name)
+		if !ok || !slices.Contains(up.Args, "workspaceId") || !registered[name] {
+			t.Errorf("mcpReadBeforeWorkspace names %s: in Render's pin %t, workspace-scoped there %t, registered %t", name, ok, slices.Contains(up.Args, "workspaceId"), registered[name])
+			continue
+		}
+		for _, arg := range row {
+			if !slices.Contains(up.Args, arg) {
+				t.Errorf("mcpReadBeforeWorkspace[%s] names %s, which Render's tool does not take", name, arg)
+			}
+		}
+		if first := renderReadsFirst[name]; len(first) > 0 && slices.Contains(row, first[0]) {
+			for _, standIn := range first[1:] {
+				if !mcpReadsBeforeWorkspace(name, standIn) {
+					t.Errorf("%s's stand-in %s for %s is not read before the workspace", name, standIn, first[0])
+				}
+			}
+		}
+	}
+	for _, up := range pin.Tools {
+		if !slices.Contains(up.Args, "workspaceId") || !registered[up.Name] {
+			continue
+		}
+		_, readsFirst := mcpReadBeforeWorkspace[up.Name]
+		_, free := mcpWorkspaceFreeTools[up.Name]
+		if !readsFirst && !free && !slices.Contains(mcpReadsWorkspaceFirst, up.Name) {
+			t.Errorf("Render's %s is in none of mcpReadBeforeWorkspace, mcpWorkspaceFreeTools and mcpReadsWorkspaceFirst", up.Name)
+		}
+	}
+	if !mcpReadsBeforeWorkspace("get_metrics", "project") || mcpReadsBeforeWorkspace("list_log_label_values", "resource") {
+		t.Error("a stand-in counts only where the argument it stands in for is read before the workspace")
+	}
+}
+
+// The handler of a call the gate lets through with no workspace never runs:
+// the tool's own check sees only the arguments Render reads first, and the
+// call answers its refusal or the sentence (w37/m971).
+func TestMCPNoWorkspaceRefusalNeverRunsTheHandler(t *testing.T) {
+	type kvArgs struct {
+		Name string `json:"name"`
+		Plan string `json:"plan,omitempty"`
+	}
+	var ran bool
+	var checked []kvArgs
+	srv := mcp.NewServer(&mcp.Implementation{Name: "stub", Version: "0"}, nil)
+	mcputil.AddTool(srv, &mcp.Tool{Name: "create_key_value"}, func(context.Context, *mcp.CallToolRequest, kvArgs) (*mcp.CallToolResult, any, error) {
+		ran = true
+		return mcputil.RenderPlainText("created")
+	}, func(in kvArgs) error {
+		checked = append(checked, in)
+		if in.Name == "taken" {
+			return core.BadRequestSentence("name taken")
+		}
+		return nil
+	})
+	base := &core.Base{
+		Workspace: fakeWorkspace{"person": "tea-a"},
+		MemberWorkspaceIDs: func(context.Context, core.Identity) ([]string, error) {
+			return []string{"tea-a", "tea-b"}, nil
+		},
+	}
+	srv.AddReceivingMiddleware(mcpArgumentRefusal(""))
+	srv.AddReceivingMiddleware(mcpWorkspaceMiddleware(mcpWorkspaceGate{base: base}, nil))
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "person", Method: "session", Human: true})
+	serverT, clientT := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(ctx, serverT, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(ctx, clientT, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"name": "kv", "plan": "bogus"}, renderNoWorkspace},
+		{map[string]any{"name": "taken"}, "name taken"},
+		{map[string]any{"name": 7, "plan": 7}, "parameter name is not of expected type: string"},
+	} {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "create_key_value", Arguments: tc.args})
+		if err != nil || !res.IsError || mcpText(res) != tc.want {
+			t.Fatalf("create_key_value %v = %v %q, want %q", tc.args, err, mcpText(res), tc.want)
+		}
+	}
+	if ran {
+		t.Fatal("the handler ran for a call that names no workspace")
+	}
+	if len(checked) != 2 || checked[0] != (kvArgs{Name: "kv"}) {
+		t.Fatalf("the check saw %+v, want the two schema-valid calls with plan, read after the workspace, dropped", checked)
+	}
+	// A named workspace runs the handler as before.
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "create_key_value", Arguments: map[string]any{"name": "kv", "workspaceId": "tea-a"}})
+	if err != nil || res.IsError || !ran {
+		t.Fatalf("create_key_value in tea-a = %v %q ran=%t, want the handler's answer", err, mcpText(res), ran)
 	}
 }

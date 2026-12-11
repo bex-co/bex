@@ -159,7 +159,14 @@ func renderCustomPlanRefusal(kind, page, dashboardURL string) (string, bool) {
 // bex's own or Render has no sentence for this refusal. args are the call's
 // arguments as the handler would have received them; dashboardURL is bex's
 // dashboard origin.
-func renderArgumentRefusal(tool string, args json.RawMessage, sdkText, dashboardURL string) (string, bool) {
+//
+// noWorkspace is nil for a call bound to a workspace. For one that names none
+// from a caller with several (w37/m971), it is the refusal the call answers
+// where Render's handler takes every argument the SDK refused and goes on to
+// read the workspace: one it reads after the workspace, a value it forwards
+// to its REST API unchecked, a type bex's schema alone refuses, or a refusal
+// of no argument.
+func renderArgumentRefusal(tool string, args json.RawMessage, sdkText, dashboardURL string, noWorkspace error) (string, bool) {
 	rest, ok := strings.CutPrefix(sdkText, `validating "arguments": validating root: `)
 	if !ok {
 		return "", false
@@ -172,20 +179,30 @@ func renderArgumentRefusal(tool string, args json.RawMessage, sdkText, dashboard
 	if !ok {
 		return "", false
 	}
+	// reads reports whether Render's handler reads arg before the answer:
+	// any argument with a workspace bound, only those it reads first without.
+	reads := func(arg string) bool { return noWorkspace == nil || mcpReadsBeforeWorkspace(tool, arg) }
+	// readsPast is the answer where Render's handler reads past the refusal.
+	readsPast := func() (string, bool) {
+		if noWorkspace == nil {
+			return "", false
+		}
+		return noWorkspace.Error(), true
+	}
 	var values map[string]json.RawMessage
 	_ = json.Unmarshal(args, &values)
-	if arg, ok := renderUnsentFirstArgument(tool, values, rest); ok {
+	if arg, ok := renderUnsentFirstArgument(tool, values, rest); ok && reads(arg) {
 		return renderMissingArgument(tool, arg), true
 	}
 	if m := sdkMissingArguments.FindStringSubmatch(rest); m != nil {
 		// Render's handler names the first argument it reads; the SDK lists
 		// every missing one, in bex's schema order.
 		for _, name := range sdkQuotedName.FindAllStringSubmatch(m[1], -1) {
-			if slices.Contains(up.Required, name[1]) {
+			if slices.Contains(up.Required, name[1]) && reads(name[1]) {
 				return renderMissingArgument(tool, name[1]), true
 			}
 		}
-		return "", false
+		return readsPast()
 	}
 	if tool == "approve_blueprint" && strings.HasPrefix(rest, "validating /properties/manualEnvVars: ") {
 		if sentence, ok := apps.ManualEnvVarsRefusal(values["manualEnvVars"]); ok {
@@ -194,12 +211,15 @@ func renderArgumentRefusal(tool string, args json.RawMessage, sdkText, dashboard
 	}
 	m := sdkArgumentRefusal.FindStringSubmatch(rest)
 	if m == nil {
-		return "", false
+		return readsPast()
 	}
 	arg, keyword := m[1], m[3]
+	if !reads(arg) {
+		return readsPast()
+	}
 	want, ok := up.ArgTypes[arg]
 	if !ok {
-		return "", false
+		return "", false // a bex stand-in for an argument read first keeps bex's refusal
 	}
 	sub := ""
 	if nested := sdkNestedPath.FindAllStringSubmatch(m[2], -1); len(nested) > 0 {
@@ -220,7 +240,7 @@ func renderArgumentRefusal(tool string, args json.RawMessage, sdkText, dashboard
 					return refusal(n), true
 				}
 			}
-			return "", false // only bex's narrower schema refuses it
+			return readsPast() // only bex's narrower schema refuses it
 		}
 		if want.Type == "array" {
 			return renderParameterError(tool, arg, fmt.Sprintf("parameter %s is not a valid array", arg)), true
@@ -246,6 +266,7 @@ func renderArgumentRefusal(tool string, args json.RawMessage, sdkText, dashboard
 		if refusal, ok := renderEnumRefusals[tool+"."+arg]; ok {
 			return refusal(s)
 		}
+		return readsPast() // Render forwards the value to its REST API unchecked
 	}
 	return "", false
 }

@@ -4448,11 +4448,7 @@ func validateTypeSpecificCreate(svcType string, req CreateRequest) error {
 		return errCronFieldNotApplicable("schedule", svcType)
 	}
 	if svcType == appv1alpha1.TypeCronJob {
-		sched := strings.TrimSpace(req.Schedule)
-		if sched == "" {
-			return core.NewBadRequestError(cronScheduleInvalid, "schedule is required for a cron_job", map[string]any{"field": "schedule"})
-		}
-		if err := checkCronSchedule(sched); err != nil {
+		if err := checkCronJobSchedule(req.Schedule); err != nil {
 			return err
 		}
 	}
@@ -6573,6 +6569,16 @@ func (s *Service) SetCronJob(ctx context.Context, name string, schedule, command
 			setCronCommand(&a.Spec, *command)
 		}
 	})
+}
+
+// checkCronJobSchedule is a cron job create's schedule check: present, then
+// checkCronSchedule's.
+func checkCronJobSchedule(schedule string) error {
+	sched := strings.TrimSpace(schedule)
+	if sched == "" {
+		return core.NewBadRequestError(cronScheduleInvalid, "schedule is required for a cron_job", map[string]any{"field": "schedule"})
+	}
+	return checkCronSchedule(sched)
 }
 
 // checkCronSchedule refuses s unless it is a valid standard 5-field cron

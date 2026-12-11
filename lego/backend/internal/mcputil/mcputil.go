@@ -48,7 +48,12 @@ import (
 // middleware runs, so the handler's own return is the last place the typed
 // error is readable. The signature mirrors mcp.AddTool, which every feature
 // calls instead of the SDK directly.
-func AddTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+//
+// A call whose context carries a refusal (WithRefusal) never reaches h: it
+// answers the first error of beforeWorkspace, the tool's own checks of the
+// arguments Render's handler reads before the workspace, and otherwise the
+// refusal itself.
+func AddTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out], beforeWorkspace ...func(In) error) {
 	annotate(t)
 	prepareInputSchema[In](t)
 	if rt := reflect.TypeFor[Out](); t.OutputSchema == nil && rt.Kind() != reflect.Pointer && rt != reflect.TypeFor[any]() {
@@ -71,11 +76,36 @@ func AddTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, O
 				res, err = nil, errors.New("internal error")
 			}
 		}()
+		if refusal := Refusal(ctx); refusal != nil {
+			for _, check := range beforeWorkspace {
+				if err := check(in); err != nil {
+					return nil, out, core.MCPError(err)
+				}
+			}
+			return nil, out, refusal
+		}
 		ctx, cancel := context.WithTimeout(ctx, core.RequestBudget)
 		defer cancel()
 		res, out, err = h(ctx, req, in)
 		return res, out, core.MCPError(err)
 	})
+}
+
+type refusalKey struct{}
+
+// WithRefusal is ctx for a tool call that must not run: the MCP workspace
+// gate's answer for a call that names no workspace when the caller has
+// several, made after the arguments Render's handler reads first have been
+// checked (w37/m971). refusal is the answer as the tool words it, and
+// reaches the caller as it is.
+func WithRefusal(ctx context.Context, refusal error) context.Context {
+	return context.WithValue(ctx, refusalKey{}, refusal)
+}
+
+// Refusal is the refusal WithRefusal put on ctx, or nil.
+func Refusal(ctx context.Context) error {
+	refusal, _ := ctx.Value(refusalKey{}).(error)
+	return refusal
 }
 
 // outputSchemas memoizes outputSchema per type, so every server built in one

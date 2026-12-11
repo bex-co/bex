@@ -120,6 +120,16 @@ func (s *Service) resumeServiceMCP(ctx context.Context, in serviceArgs) (suspens
 			"the resume has taken effect."), nil
 }
 
+// checkSuspensionServiceID is suspend_service's and resume_service's check of
+// a call that names no workspace (mcputil.AddTool): Render's handler refuses a
+// blank or datastore id before it reads the workspace, with no check of the
+// caller first, so the authorization parseSuspensionServiceID makes ahead of
+// the refusal does not run there; the gate has checked the call's scope.
+func checkSuspensionServiceID(raw string) error {
+	_, err := suspensionServiceID(raw)
+	return err
+}
+
 // suspensionServiceID trims raw and refuses, before the lookup, a blank id and
 // a Postgres or Key Value id (matching Render's dpg-/red- prefix check,
 // including Render-format IDs with w-z or short suffixes, w9/m801 / w31/510),

@@ -1067,6 +1067,34 @@ type approveBlueprintArgs struct {
 	SyncID        string                 `json:"syncId,omitempty" jsonschema:"The sync.id of the plan the user reviewed. Pass it: approval is refused if another plan has replaced it since. A bex extension."`
 }
 
+// supplied is approve_blueprint's manualEnvVars as ApproveBlueprint takes
+// them. The input schema lets an empty serviceName or key, and a repeated
+// entry, through; Render's handler refuses them before it calls the API
+// (w34-routine/528).
+func (in approveBlueprintArgs) supplied() ([]ManualEnvVar, error) {
+	if len(in.ManualEnvVars) == 0 {
+		return nil, nil
+	}
+	raw, err := json.Marshal(in.ManualEnvVars)
+	if err != nil {
+		return nil, err
+	}
+	if sentence, refused := ManualEnvVarsRefusal(raw); refused {
+		return nil, core.BadRequestSentence(sentence)
+	}
+	supplied := make([]ManualEnvVar, len(in.ManualEnvVars))
+	for i, v := range in.ManualEnvVars {
+		val := v.Value
+		supplied[i] = ManualEnvVar{
+			ServiceType: v.ServiceType,
+			ServiceName: v.ServiceName,
+			Key:         v.Key,
+			Value:       &val,
+		}
+	}
+	return supplied, nil
+}
+
 type updateBlueprintArgs struct {
 	BlueprintID string  `json:"blueprintId" jsonschema:"The Blueprint ID (exs-…, or the legacy blp-…). Use the Blueprint ID rather than a sync ID."`
 	Name        *string `json:"name,omitempty" jsonschema:"The Blueprint's new name. Omit to keep the current name."`
@@ -1144,10 +1172,13 @@ func blankSetting(v *string, refusal string) error {
 	return nil
 }
 
-func (s *Service) createBlueprintTool(ctx context.Context, in createBlueprintArgs) (BlueprintPlanResult, error) {
-	repo, name, err := parseBlueprintRepoURL(in.RepoURL)
+// source is create_blueprint's repository and Blueprint name, after
+// upstream's checks of repoUrl and of a blank name, branch or path, in its
+// order (pkg/blueprint/tools.go validateCreateBlueprintParams).
+func (in createBlueprintArgs) source() (repo, name string, err error) {
+	repo, name, err = parseBlueprintRepoURL(in.RepoURL)
 	if err != nil {
-		return BlueprintPlanResult{}, err
+		return "", "", err
 	}
 	for _, c := range []struct {
 		v       *string
@@ -1158,11 +1189,19 @@ func (s *Service) createBlueprintTool(ctx context.Context, in createBlueprintArg
 		{in.Path, "path cannot be empty; omit it to use render.yaml"},
 	} {
 		if err := blankSetting(c.v, c.refusal); err != nil {
-			return BlueprintPlanResult{}, err
+			return "", "", err
 		}
 	}
 	if in.Name != nil {
 		name = *in.Name
+	}
+	return repo, name, nil
+}
+
+func (s *Service) createBlueprintTool(ctx context.Context, in createBlueprintArgs) (BlueprintPlanResult, error) {
+	repo, name, err := in.source()
+	if err != nil {
+		return BlueprintPlanResult{}, err
 	}
 	mode := store.BlueprintExistingCreateNew
 	if in.ExistingResources != nil {
@@ -1184,17 +1223,51 @@ const blueprintUpdateNoOpNotice = "The Blueprint already has the supplied settin
 // unauthorized caller receives 403 FORBIDDEN (with a denied audit row) rather
 // than a 400 ahead of authorization.
 func (s *Service) parseMCPBlueprintID(ctx context.Context, verb, relation, raw string) (string, error) {
-	bpID := strings.TrimSpace(raw)
-	if strings.HasPrefix(bpID, "exs-") || strings.HasPrefix(bpID, "blp-") {
+	bpID, err := mcpBlueprintID(raw)
+	if err == nil {
 		return bpID, nil
 	}
 	if owner := core.NamedWorkspace(ctx); owner != "" {
 		ctx = core.WithWorkspace(ctx, owner)
 	}
-	if err := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), verb, relation); err != nil {
-		return "", err
+	if authErr := s.AuthorizeAs(core.WithDeferredAllowedWriteAudit(ctx), verb, relation); authErr != nil {
+		return "", authErr
+	}
+	return "", err
+}
+
+// mcpBlueprintID is raw trimmed, refused unless it is a Blueprint ID. Alone,
+// it is the check of a call that names no workspace (mcputil.AddTool), which
+// Render's handler makes before it reads the workspace and with no check of
+// the caller first (w37/m971).
+func mcpBlueprintID(raw string) (string, error) {
+	bpID := strings.TrimSpace(raw)
+	if strings.HasPrefix(bpID, "exs-") || strings.HasPrefix(bpID, "blp-") {
+		return bpID, nil
 	}
 	return "", core.BadRequestSentence("blueprintId must be a Blueprint ID starting with exs-")
+}
+
+func checkMCPBlueprintID(in blueprintIDArgs) error {
+	_, err := mcpBlueprintID(in.BlueprintID)
+	return err
+}
+
+// checkSettings is update_blueprint's check of its settings, after the
+// Blueprint ID: none blank, and at least one supplied.
+func (in updateBlueprintArgs) checkSettings() error {
+	for _, c := range []struct {
+		field string
+		v     *string
+	}{{"name", in.Name}, {"branch", in.Branch}, {"path", in.Path}} {
+		if err := blankSetting(c.v, "The "+c.field+" setting cannot be empty or contain only whitespace. Omit it to keep its current value."); err != nil {
+			return err
+		}
+	}
+	if in.Name == nil && in.Branch == nil && in.Path == nil && in.AutoSync == nil {
+		return core.BadRequestSentence("Provide at least one of name, branch, path, or autoSync.")
+	}
+	return nil
 }
 
 func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArgs) (*mcp.CallToolResult, updateBlueprintResult, error) {
@@ -1202,16 +1275,8 @@ func (s *Service) updateBlueprintTool(ctx context.Context, in updateBlueprintArg
 	if err != nil {
 		return nil, updateBlueprintResult{}, err
 	}
-	for _, c := range []struct {
-		field string
-		v     *string
-	}{{"name", in.Name}, {"branch", in.Branch}, {"path", in.Path}} {
-		if err := blankSetting(c.v, "The "+c.field+" setting cannot be empty or contain only whitespace. Omit it to keep its current value."); err != nil {
-			return nil, updateBlueprintResult{}, err
-		}
-	}
-	if in.Name == nil && in.Branch == nil && in.Path == nil && in.AutoSync == nil {
-		return nil, updateBlueprintResult{}, core.BadRequestSentence("Provide at least one of name, branch, path, or autoSync.")
+	if err := in.checkSettings(); err != nil {
+		return nil, updateBlueprintResult{}, err
 	}
 	if in.Path != nil {
 		clean, err := approvedBlueprintPath(*in.Path)
@@ -1284,7 +1349,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createBlueprintArgs) (*mcp.CallToolResult, BlueprintPlanResult, error) {
 		res, err := s.createBlueprintTool(ctx, in)
 		return nil, res, err
-	})
+	}, func(in createBlueprintArgs) error { _, _, err := in.source(); return err })
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "get_blueprint",
 		Title:       "Get Blueprint details",
@@ -1299,7 +1364,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 			return nil, blueprintDetail{}, err
 		}
 		return nil, toBlueprintDetail(v), nil
-	})
+	}, checkMCPBlueprintID)
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "plan_blueprint",
 		Title:       "Plan Blueprint sync",
@@ -1312,7 +1377,7 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 		}
 		res, err := s.PlanBlueprint(ctx, bpID, core.NamedWorkspace(ctx))
 		return nil, res, err
-	})
+	}, checkMCPBlueprintID)
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "approve_blueprint",
 		Title:       "Approve Blueprint sync",
@@ -1326,31 +1391,18 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, ApprovedSync{}, err
 		}
-		var supplied []ManualEnvVar
-		if len(in.ManualEnvVars) > 0 {
-			// The input schema lets an empty serviceName or key, and a
-			// repeated entry, through; Render's handler refuses them before
-			// it calls the API (w34-routine/528).
-			raw, err := json.Marshal(in.ManualEnvVars)
-			if err != nil {
-				return nil, ApprovedSync{}, err
-			}
-			if sentence, refused := ManualEnvVarsRefusal(raw); refused {
-				return nil, ApprovedSync{}, core.BadRequestSentence(sentence)
-			}
-			supplied = make([]ManualEnvVar, len(in.ManualEnvVars))
-			for i, v := range in.ManualEnvVars {
-				val := v.Value
-				supplied[i] = ManualEnvVar{
-					ServiceType: v.ServiceType,
-					ServiceName: v.ServiceName,
-					Key:         v.Key,
-					Value:       &val,
-				}
-			}
+		supplied, err := in.supplied()
+		if err != nil {
+			return nil, ApprovedSync{}, err
 		}
 		res, err := s.ApproveBlueprint(ctx, bpID, core.NamedWorkspace(ctx), in.SyncID, supplied)
 		return nil, res, err
+	}, func(in approveBlueprintArgs) error {
+		if _, err := mcpBlueprintID(in.BlueprintID); err != nil {
+			return err
+		}
+		_, err := in.supplied()
+		return err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_blueprint",
@@ -1361,5 +1413,10 @@ func (s *Service) registerOnboardingMCP(srv *mcp.Server) {
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateBlueprintArgs) (*mcp.CallToolResult, updateBlueprintResult, error) {
 		return s.updateBlueprintTool(ctx, in)
+	}, func(in updateBlueprintArgs) error {
+		if _, err := mcpBlueprintID(in.BlueprintID); err != nil {
+			return err
+		}
+		return in.checkSettings()
 	})
 }

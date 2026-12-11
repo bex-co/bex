@@ -31,6 +31,9 @@ import (
 
 type args struct{}
 
+// seam is mcputil.AddTool, with no checks, in mcp.AddTool's shape.
+func seam(s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[args, any]) { mcputil.AddTool(s, t, h) }
+
 // callTool registers one tool whose handler returns handlerErr, drives a real
 // in-memory client/server pair through tools/call, and returns the text the
 // agent sees. Going through the SDK (rather than calling the handler directly)
@@ -77,7 +80,7 @@ func callTool(t *testing.T, register func(*mcp.Server, *mcp.Tool, mcp.ToolHandle
 func TestAddToolCarriesTheCodeAgentsParse(t *testing.T) {
 	coded := core.NewBadRequestError("PAYMENT_REQUIRED", "a payment method is required", map[string]any{"plan": "starter"})
 
-	got := callTool(t, mcputil.AddTool[args, any], coded)
+	got := callTool(t, seam, coded)
 	if !strings.Contains(got, "PAYMENT_REQUIRED") {
 		t.Fatalf("tool error %q dropped the machine-readable code", got)
 	}
@@ -96,7 +99,7 @@ func TestAddToolCarriesTheCodeAgentsParse(t *testing.T) {
 // fix, redacts its raw text (which could carry pgx/Kubernetes internals) to a
 // generic message — matching WriteErr (REST) and the GraphQL sanitizer.
 func TestAddToolRedactsUnclassifiedErrors(t *testing.T) {
-	got := callTool(t, mcputil.AddTool[args, any], errors.New(`pq: constraint "x" host=10.0.0.5`))
+	got := callTool(t, seam, errors.New(`pq: constraint "x" host=10.0.0.5`))
 	if got != "internal error" {
 		t.Fatalf("unclassified error surfaced as %q, want %q", got, "internal error")
 	}
@@ -151,8 +154,8 @@ func TestAddToolRecoversHandlerPanic(t *testing.T) {
 func TestAddToolDoesNotDoubleWrap(t *testing.T) {
 	coded := core.NewBadRequestError("PLAN_LIMIT", "at the plan's limit", nil)
 
-	viaSeam := callTool(t, mcputil.AddTool[args, any], coded)
-	alreadyWrapped := callTool(t, mcputil.AddTool[args, any], core.MCPError(coded))
+	viaSeam := callTool(t, seam, coded)
+	alreadyWrapped := callTool(t, seam, core.MCPError(coded))
 	if viaSeam != alreadyWrapped {
 		t.Fatalf("handler-wrapped error differs from seam-wrapped: %q vs %q", alreadyWrapped, viaSeam)
 	}
@@ -297,5 +300,73 @@ func TestNumberOrString(t *testing.T) {
 				t.Fatalf("NumberOrString(%v) error = %q, want substring %q", tc.in, err.Error(), tc.wantText)
 			}
 		})
+	}
+}
+
+// A call whose context carries a refusal never runs the handler: it answers
+// the first failing check, otherwise the refusal word for word, which no
+// redaction of unclassified errors touches (w37/m971).
+func TestAddToolAnswersARefusalInPlaceOfTheHandler(t *testing.T) {
+	type in struct {
+		Name string `json:"name"`
+	}
+	refusal := errors.New("no workspace selected")
+	var ran bool
+	var checks []string
+	srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0.0.1"}, nil)
+	mcputil.AddTool(srv, &mcp.Tool{Name: "create_thing"}, func(context.Context, *mcp.CallToolRequest, in) (*mcp.CallToolResult, any, error) {
+		ran = true
+		return mcputil.RenderPlainText("created")
+	}, func(v in) error {
+		checks = append(checks, "first:"+v.Name)
+		if v.Name == "" {
+			return core.BadRequestSentence("name is required")
+		}
+		return nil
+	}, func(v in) error {
+		checks = append(checks, "second:"+v.Name)
+		return nil
+	})
+	refuse := true
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if refuse {
+				ctx = mcputil.WithRefusal(ctx, refusal)
+			}
+			return next(ctx, method, req)
+		}
+	})
+	ct, st := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(t.Context(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "c", Version: "0"}, nil).Connect(t.Context(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = session.Close() }()
+	call := func(name string) (bool, string) {
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "create_thing", Arguments: map[string]any{"name": name}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.IsError, res.Content[0].(*mcp.TextContent).Text
+	}
+
+	if isErr, text := call(""); !isErr || text != "name is required" {
+		t.Fatalf("a failing check = %t %q, want its refusal", isErr, text)
+	}
+	if isErr, text := call("thing"); !isErr || text != refusal.Error() {
+		t.Fatalf("passing checks = %t %q, want the refusal as it is", isErr, text)
+	}
+	if ran || strings.Join(checks, ",") != "first:,first:thing,second:thing" {
+		t.Fatalf("ran=%t checks=%v, want the checks in order and no handler", ran, checks)
+	}
+	refuse = false
+	if isErr, text := call(""); isErr || text != "created" || !ran {
+		t.Fatalf("with no refusal = %t %q ran=%t, want the handler's answer and no check", isErr, text, ran)
+	}
+	if len(checks) != 3 {
+		t.Fatalf("checks ran without a refusal: %v", checks)
 	}
 }

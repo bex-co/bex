@@ -1,18 +1,18 @@
 # w37 · m971 — With no workspace selected, an MCP call's invalid argument is refused in Render's order
 
-**Worker:** worker37 **Goal:** A caller with several workspaces who names no `workspaceId` reads, for a call with an invalid argument, what Render's handler answers first. That is the argument's refusal where Render reads the argument before the workspace, and the `no workspace selected` sentence where Render reads the workspace first, worded as each Render handler words it. A valid call still reads the sentence, and nothing runs. **Status:** todo
+**Worker:** worker37 **Goal:** A caller with several workspaces who names no `workspaceId` reads, for a call with an invalid argument, what Render's handler answers first. That is the argument's refusal where Render reads the argument before the workspace, and the `no workspace selected` sentence where Render reads the workspace first, worded as each Render handler words it. A valid call still reads the sentence, and nothing runs. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Refuse after the arguments Render reads before the workspace](t001.md) | 1h30m | — |
-| t002 | [Run the handler checks Render makes before it reads the workspace](t002.md) | 1h30m | t001 |
-| t003 | [Word the refusal as Render's `get_metrics` and `update_blueprint` do](t003.md) | 20m | t001 |
-| t004 | [Render parity](t004.md) | 30m | t002, t003 |
-| t005 | [Simplify](t005.md) | 20m | t004 |
-| t006 | [Test coverage](t006.md) | 30m | t004 |
-| t007 | [Closeout](t007.md) | 10m | t006 |
+| t001 | [Refuse after the arguments Render reads before the workspace](done/t001.md) — **DONE** | 1h30m | — |
+| t002 | [Run the handler checks Render makes before it reads the workspace](done/t002.md) — **DONE** | 1h30m | t001 |
+| t003 | [Word the refusal as Render's `get_metrics` and `update_blueprint` do](done/t003.md) — **DONE** | 20m | t001 |
+| t004 | [Render parity](done/t004.md) — **DONE** | 30m | t002, t003 |
+| t005 | [Simplify](done/t005.md) — **DONE** | 20m | t004 |
+| t006 | [Test coverage](done/t006.md) — **DONE** | 30m | t004 |
+| t007 | [Closeout](done/t007.md) — **DONE** | 10m | t006 |
 
 Total: **7 tasks, ~4h30m**.
 
@@ -25,7 +25,7 @@ Total: **7 tasks, ~4h30m**.
 
 ## Source + Goal linkage
 
-- **Source:** promoted from inbox note [w37/007](../done/007.md), a Render parity follow-up of w37/m943 t005, 2026-12-10.
+- **Source:** promoted from inbox note [w37/007](../007.md), a Render parity follow-up of w37/m943 t005, 2026-12-10.
 - **Findings at promotion** (`render-oss/render-mcp-server@11c519d`, read 2026-12-10):
   - **Where Render's sentence comes from.** `Resolve` (`pkg/workspace/tools.go`) only binds a sole workspace (`withSoleWorkspace`). It never refuses. Each handler reads the workspace through `session.GetWorkspace`, either directly, through `validate.WorkspaceMatches` or through a repo call, and answers `config.ErrNoWorkspace` at that point. Everything the handler checked before that point is refused first.
   - **What each shared workspace-scoped tool reads before the workspace,** in Render's order. Paths are under `pkg/`.
@@ -63,7 +63,7 @@ Total: **7 tasks, ~4h30m**.
     - `errNoMetricTypes` and the metric type check (`internal/metrics/mcp.go`).
     - `list_blueprints`' limit (`internal/apps/blueprint.go`).
     - `create_blueprint`'s `repoUrl`, the `exs-` check and `update_blueprint`'s "Provide at least one …" (`internal/apps/blueprint_onboarding.go`).
-- **Goal linkage:** [ADR008 Render parity first](../../../docs/ADR008-vision.md#render-parity-first), and the sole-workspace paragraph in [ADR018 surface pins](../../../docs/ADR018/surface-pins-and-corrections.md), which names this order as the one difference left.
+- **Goal linkage:** [ADR008 Render parity first](../../../../docs/ADR008-vision.md#render-parity-first), and the sole-workspace paragraph in [ADR018 surface pins](../../../../docs/ADR018/surface-pins-and-corrections.md), which names this order as the one difference left.
 - **Expected outcome:** an agent written against Render's MCP server sends a bad argument with no workspace selected. On bex it reads the refusal Render would give, and where Render has it fix the argument first, it does that before choosing a workspace.
 - **Why now:** w37/m943 put the sole-workspace rule ahead of every argument check. This milestone is that rule's parity follow-up.
 - **Render parity task:** included (t004). The change is on the MCP surface only: REST and GraphQL name `ownerId`, have no session, and are unchanged (w6/m18).
