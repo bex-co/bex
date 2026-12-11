@@ -38,6 +38,8 @@ import (
 
 // fakeDeployStore records CreateDeploy arguments and returns a configured prior
 // commit from LatestDeployCommit — enough to unit-test Tracker.Open's carry.
+// It deliberately reports no deploy history: a store without it is the
+// unknown-history case.
 type fakeDeployStore struct {
 	prior   store.CommitInfo
 	created []store.Deploy
@@ -55,6 +57,18 @@ type fakeDeployStore struct {
 
 func (f *fakeDeployStore) LatestDeployCommit(_ context.Context, _ string) (store.CommitInfo, error) {
 	return f.prior, nil
+}
+
+// racingStore is a fakeDeployStore that also reports open deploys, so Stamp
+// sees the wait rule's input while the unknown-history fake keeps its
+// contract.
+type racingStore struct {
+	fakeDeployStore
+	open []store.Deploy
+}
+
+func (s *racingStore) ListDeploys(_ context.Context, _ string, _ store.DeployFilter) ([]store.Deploy, error) {
+	return s.open, nil
 }
 
 func (f *fakeDeployStore) CreateDeploy(ctx context.Context, appID, trigger, image string, generation int64, commit store.CommitInfo, triggeredBy string, clearCache ...bool) (store.Deploy, error) {
@@ -519,6 +533,72 @@ func TestAWriteThatUndoesAHeldSaveStampsAReleaseTheOperatorAdopts(t *testing.T) 
 	}
 	if a.Spec.RestartedAt != "2026-12-11T01:45:34Z" {
 		t.Fatalf("restartedAt = %q, want the write's own stamp", a.Spec.RestartedAt)
+	}
+}
+
+// TestARevertRacingAnUnadoptedReleaseStampsAnAdoptableRelease: a Free service
+// moves to Starter and, before the operator adopts that release, moves back to
+// Free — with nothing ever held, so no pending-source annotation restamps the
+// second write. The stamped revert is identical to the running release, which
+// the operator never adopts: its deploy row waits out the deploy gate and
+// holds every deploy behind it. A release stamped while a release is still in
+// flight ahead of it therefore carries a restart stamp of its own, exactly as
+// a release over a held save does; a write that stamps its own restart keeps
+// it, and a write with nothing ahead rolls as written.
+func TestARevertRacingAnUnadoptedReleaseStampsAnAdoptableRelease(t *testing.T) {
+	setPlan := func(plan string) func(*appv1alpha1.App) error {
+		return func(a *appv1alpha1.App) error {
+			a.Spec.Tier = plan
+			return nil
+		}
+	}
+	for name, patch := range trackerPatches {
+		t.Run(name, func(t *testing.T) {
+			cl, a := lockedPatchFixture(t, interceptor.Funcs{})
+			// Live on Free at its creation's release, generation 1, adopted.
+			a.Generation, a.Spec.Tier = 1, "free"
+			a.Status.ReleaseGeneration = 1
+			a.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"}
+			if err := cl.Update(context.Background(), a); err != nil {
+				t.Fatal(err)
+			}
+			running := a.Spec
+			ds := &racingStore{}
+			// The wait itself is adoption_test's subject; the stamp decision
+			// under test happens before it.
+			tr := &Tracker{Store: ds, AdoptionWait: -1}
+			if err := patch(tr, context.Background(), cl, a, setPlan("starter")); err != nil {
+				t.Fatal(err)
+			}
+			if len(ds.created) != 1 || a.Spec.RestartedAt != "" {
+				t.Fatalf("rows %d, restartedAt %q; want one row and no stamp with nothing ahead", len(ds.created), a.Spec.RestartedAt)
+			}
+			// The Starter release is still in flight: its row is open and the
+			// operator has adopted nothing past the running release.
+			ds.open = []store.Deploy{{ID: "dep-inflight", AppID: "srv-web", Generation: 2}}
+			if err := patch(tr, context.Background(), cl, a, setPlan("free")); err != nil {
+				t.Fatal(err)
+			}
+			if len(ds.created) != 2 || a.Spec.Tier != "free" {
+				t.Fatalf("rows %d, plan %q; want a second row on free", len(ds.created), a.Spec.Tier)
+			}
+			if a.Spec.RestartedAt == "" || !appv1alpha1.SpecRollsRelease(running, a.Spec) {
+				t.Fatalf("restartedAt %q: the revert is identical to the running release, which the operator never adopts", a.Spec.RestartedAt)
+			}
+
+			// A racing write that stamps its own restart keeps it.
+			own := "2026-12-11T01:45:34Z"
+			if err := patch(tr, context.Background(), cl, a, func(a *appv1alpha1.App) error {
+				a.Spec.Tier = "starter"
+				a.Spec.RestartedAt = own
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if len(ds.created) != 3 || a.Spec.RestartedAt != own {
+				t.Fatalf("rows %d, restartedAt %q; want a third row and the write's own stamp %q", len(ds.created), a.Spec.RestartedAt, own)
+			}
+		})
 	}
 }
 
