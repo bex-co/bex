@@ -49,6 +49,12 @@
 
 - [ ] **m973** — [Switching a service or build source off Docker leaves no Docker settings behind, and MCP can switch a runtime](m973/README.md) (8 tasks) ← same brainstorm, item 2; absorbs w34-routine/401, 289 and the `runtime` half of 287, re-verified on `6c60587d96`. Clearing the old runtime's settings on a switch is the proposal's recommendation, following Render's read model and bex's own Blueprint sync
 
+- [ ] **m974** — [A scoped API key reaches only what its permissions name](m974/README.md) (14 tasks) ← `/pm-brainstorm for w33`, item 1, 2026-12-10, re-verified on origin/main `ce86b8fc05` against Render's API-key permission tables; absorbs w34-routine/148, 150, 174, 179, 221, 252, 322 and closes 151, 216, 251 there. 174 (a key without `services_env: read` reads every secret through a shell) goes first
+
+- [ ] **m975** — [A third-party agent client cannot delete a workspace, weaken its sign-in rules, or turn write access into a secret](m975/README.md) (14 tasks) ← same brainstorm, item 2; absorbs w34-routine/136, 160 (class half), 210, 225, 272, 273, 275, 277 (billing email and model key), 344, 539. Render's API-key paths keep the export gate. t006 depends on m974 t004
+
+- [ ] **m976** — [Blueprint values stay with the callers who may read them](m976/README.md) (10 tasks) ← same brainstorm, item 3; absorbs w34-routine/219, 255, 346 (its `fromDatabase` and Key Value half; the rest shipped in `c08ea40ade` and `178f4e2e2a`)
+
 ## Inbox
 
 - [x] **022** — [Custom-domain lists filter and page the same on REST, GraphQL and MCP, as Render's list does](done/022.md) (~1h) ← transferred from w34-routine/293, same brainstorm, item 4 — **DONE 2026-12-10**. MCP pages every call in name order like REST, and GraphQL and MCP take `name`, `createdBefore` and `createdAfter` through REST's filter.
