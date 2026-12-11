@@ -873,6 +873,12 @@ const ruKeyValue: Record<string, TranslationEntry> = {
     description:
       "Header Connect menu, External tab: the `bex kv-cli <id>` command's title (Render's copy, w3/m675)",
   },
+  "keyvalue.connectExternalPending": {
+    message:
+      "Внешний доступ включается: выпускается публично доверенный сертификат (обычно несколько минут). Внешний URL и команда CLI подключатся, когда хранилище начнёт принимать TLS-подключения; до этого оно доступно только вашим сервисам по внутреннему URL. Откройте «Подключиться» снова, чтобы обновить.",
+    description:
+      "Header Connect menu, External tab: the note above the external URL while a public store's TLS listener is still opening, keyvalue.connExternalPending worded for the menu (w3-routine/247)",
+  },
 };
 
 export default ruKeyValue;

@@ -876,6 +876,12 @@ const ptKeyValue: Record<string, TranslationEntry> = {
     description:
       "Header Connect menu, External tab: the `bex kv-cli <id>` command's title (Render's copy, w3/m675)",
   },
+  "keyvalue.connectExternalPending": {
+    message:
+      "O acesso externo está sendo ativado: um certificado publicamente confiável está sendo emitido (geralmente leva alguns minutos). A URL externa e o comando da CLI conectam quando o armazenamento aceitar conexões TLS; até lá, ele só pode ser acessado pelos seus serviços, com a URL interna. Abra Conectar novamente para atualizar.",
+    description:
+      "Header Connect menu, External tab: the note above the external URL while a public store's TLS listener is still opening, keyvalue.connExternalPending worded for the menu (w3-routine/247)",
+  },
 };
 
 export default ptKeyValue;

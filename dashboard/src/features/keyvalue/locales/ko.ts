@@ -861,6 +861,12 @@ const koKeyValue: Record<string, TranslationEntry> = {
     description:
       "Header Connect menu, External tab: the `bex kv-cli <id>` command's title (Render's copy, w3/m675)",
   },
+  "keyvalue.connectExternalPending": {
+    message:
+      "외부 접근을 활성화하는 중입니다. 공개적으로 신뢰되는 인증서를 발급하고 있습니다(보통 몇 분 소요). 스토어가 TLS 연결을 받기 시작하면 외부 URL과 CLI 명령으로 연결할 수 있으며, 그때까지는 내부 URL로 서비스에서만 접근할 수 있습니다. 연결을 다시 열면 새로 고쳐집니다.",
+    description:
+      "Header Connect menu, External tab: the note above the external URL while a public store's TLS listener is still opening, keyvalue.connExternalPending worded for the menu (w3-routine/247)",
+  },
 };
 
 export default koKeyValue;

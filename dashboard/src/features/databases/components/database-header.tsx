@@ -11,6 +11,7 @@ import {
   isFreeDatastorePlan,
 } from "@/common/lib/datastore-plan";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { withNodes } from "@/common/lib/i18n-placeholder";
 import { useConnectionRevealGate } from "@/features/capabilities/hooks/use-connection-reveal-gate";
 import { fetchConnectionInfo } from "@/features/databases/hooks/use-connection-info";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
@@ -78,6 +79,17 @@ export function DatabaseHeaderActions({
 }) {
   const { t } = useTranslations();
   const gate = useConnectionRevealGate("database", database.id);
+  // The CA download is on Info's Connections card, not in the menu.
+  const connectionsLink = (
+    <Link
+      to="/databases/$databaseId/info"
+      params={{ databaseId: database.id }}
+      hash="connection"
+      className="text-foreground underline underline-offset-2"
+    >
+      {t("databases.connTitle")}
+    </Link>
+  );
   return (
     <DatastoreHeaderActions docsHref={DOCS_HREF}>
       <DatastoreConnectMenu
@@ -94,6 +106,20 @@ export function DatabaseHeaderActions({
           copyError: t("databases.copyError"),
         }}
         externalOpen={database.public}
+        certificateNotes={{
+          pending: {
+            title: t("databases.connCertPendingTitle"),
+            body: withNodes({ link: connectionsLink }, (values) =>
+              t("databases.connectCertPendingBody", values),
+            ),
+          },
+          failed: {
+            title: t("databases.connCertFailedTitle"),
+            body: withNodes({ link: connectionsLink }, (values) =>
+              t("databases.connectCertFailedBody", values),
+            ),
+          },
+        }}
         cliCommand={`bex psql ${database.id}`}
         networkingLink={
           // The IP rules are on Info's Access control card.

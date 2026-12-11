@@ -2485,6 +2485,18 @@ const koDatabases: Record<string, TranslationEntry> = {
     description:
       "Header Connect menu, External tab: the `bex psql <id>` command's title (Render's copy, w3/m675)",
   },
+  "databases.connectCertPendingBody": {
+    message:
+      "공개적으로 신뢰되는 인증서를 발급하는 중입니다(보통 몇 분 소요). 그동안에는 정보 페이지의 {link} 카드에 있는 CA 또는 sslmode=require로 연결하세요. 발급이 완료되면 Render와 같이 외부 URL에 CA가 필요하지 않습니다. 연결을 다시 열면 새로 고쳐집니다.",
+    description:
+      "Header Connect menu, External tab: the note above the external URL while the public database's certificate is pending (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
+  },
+  "databases.connectCertFailedBody": {
+    message:
+      "이 데이터베이스의 공개적으로 신뢰되는 인증서 발급에 실패했으며, bex가 자동으로 다시 시도합니다. 그동안에도 CA 방식은 사용할 수 있습니다. 정보 페이지의 {link} 카드에 있는 CA 또는 sslmode=require로 연결하세요.",
+    description:
+      "Header Connect menu, External tab: the note above the external URL when the public database's certificate failed to issue (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
+  },
 };
 
 export default koDatabases;

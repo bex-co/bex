@@ -96,6 +96,10 @@ export function KeyValueHeaderActions({
           copyError: t("keyvalue.copyError"),
         }}
         externalOpen={keyValue.public}
+        certificateNotes={{
+          pending: { body: t("keyvalue.connectExternalPending") },
+          failed: { body: t("keyvalue.connExternalFailed") },
+        }}
         cliCommand={`bex kv-cli ${keyValue.id}`}
         networkingLink={
           <Link

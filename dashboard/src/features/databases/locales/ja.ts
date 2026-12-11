@@ -2497,6 +2497,18 @@ const jaDatabases: Record<string, TranslationEntry> = {
     description:
       "Header Connect menu, External tab: the `bex psql <id>` command's title (Render's copy, w3/m675)",
   },
+  "databases.connectCertPendingBody": {
+    message:
+      "公的に信頼される証明書を発行中です（通常は数分かかります）。それまでは、情報ページの{link}カードにある CA または sslmode=require を使って接続してください。発行が完了すると、Render と同様に外部 URL では CA が不要になります。「接続」を開き直すと更新されます。",
+    description:
+      "Header Connect menu, External tab: the note above the external URL while the public database's certificate is pending (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
+  },
+  "databases.connectCertFailedBody": {
+    message:
+      "このデータベースの公的に信頼される証明書の発行に失敗しました。bex は自動的に再試行します。その間も CA を使った接続は可能です。情報ページの{link}カードにある CA または sslmode=require を使って接続してください。",
+    description:
+      "Header Connect menu, External tab: the note above the external URL when the public database's certificate failed to issue (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
+  },
 };
 
 export default jaDatabases;

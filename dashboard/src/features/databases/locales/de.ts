@@ -2553,6 +2553,18 @@ const deDatabases: Record<string, TranslationEntry> = {
     description:
       "Header Connect menu, External tab: the `bex psql <id>` command's title (Render's copy, w3/m675)",
   },
+  "databases.connectCertPendingBody": {
+    message:
+      "Ein öffentlich vertrauenswürdiges Zertifikat wird ausgestellt (meist wenige Minuten). Bis dahin verbindest du dich mit der CA aus der Karte {link} unter Info oder mit sslmode=require. Sobald es ausgestellt ist, braucht die externe URL keine CA, wie bei Render; öffne Verbinden erneut, um zu aktualisieren.",
+    description:
+      "Header Connect menu, External tab: the note above the external URL while the public database's certificate is pending (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
+  },
+  "databases.connectCertFailedBody": {
+    message:
+      "Die Ausstellung des öffentlich vertrauenswürdigen Zertifikats dieser Datenbank ist fehlgeschlagen, und bex versucht es automatisch erneut. Der CA-Weg funktioniert in der Zwischenzeit: Verbinde dich mit der CA aus der Karte {link} unter Info oder mit sslmode=require.",
+    description:
+      "Header Connect menu, External tab: the note above the external URL when the public database's certificate failed to issue (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
+  },
 };
 
 export default deDatabases;

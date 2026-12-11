@@ -54,6 +54,10 @@ function renderMenu(overrides: Partial<DatastoreConnectMenuProps> = {}) {
       copyError: "Couldn't copy to clipboard",
     },
     externalOpen: true,
+    certificateNotes: {
+      pending: { title: "Certificate pending", body: "Pending body." },
+      failed: { title: "Certificate failed", body: "Failed body." },
+    },
     cliCommand: "bex psql dpg-main",
     networkingLink: (
       <a href="/databases/dpg-main/info#access-control">Access control</a>
@@ -146,6 +150,31 @@ describe("a datastore's Connect menu (w3/m675)", () => {
     ).toBeNull();
     expect(screen.queryByRole("group", { name: "PSQL Command" })).toBeNull();
     expect(panel).not.toHaveTextContent(VALUES.externalConnectionString);
+  });
+
+  // w3-routine/247: the certificate note belongs to an open endpoint's URL.
+  // A closed one keeps Render's note alone, whatever the certificate reads.
+  it("shows no certificate note while the endpoint is closed", async () => {
+    const user = userEvent.setup();
+    renderMenu({
+      externalOpen: false,
+      readValues: async () => ({ ...VALUES, externalCertificate: "failed" }),
+    });
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+    await waitFor(() =>
+      expect(row("Internal Database URL")).toHaveTextContent(
+        VALUES.internalConnectionString,
+      ),
+    );
+    await user.click(screen.getByRole("tab", { name: "External" }));
+
+    expect(
+      screen.getByRole("tabpanel", { name: "External" }),
+    ).toHaveTextContent(
+      "External Database URLExternal traffic not allowed. Add IP addresses in the Access control section.",
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/Failed body/)).toBeNull();
   });
 
   it("closes when a link inside it navigates", async () => {

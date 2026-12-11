@@ -891,6 +891,12 @@ const deKeyValue: Record<string, TranslationEntry> = {
     description:
       "Header Connect menu, External tab: the `bex kv-cli <id>` command's title (Render's copy, w3/m675)",
   },
+  "keyvalue.connectExternalPending": {
+    message:
+      "Der externe Zugriff wird aktiviert: Ein öffentlich vertrauenswürdiges Zertifikat wird ausgestellt (meist wenige Minuten). Die externe URL und der CLI-Befehl verbinden, sobald der Store TLS-Verbindungen akzeptiert; bis dahin ist er nur von deinen Services aus erreichbar, mit der internen URL. Öffne Verbinden erneut, um zu aktualisieren.",
+    description:
+      "Header Connect menu, External tab: the note above the external URL while a public store's TLS listener is still opening, keyvalue.connExternalPending worded for the menu (w3-routine/247)",
+  },
 };
 
 export default deKeyValue;

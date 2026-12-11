@@ -2572,6 +2572,18 @@ const esDatabases: Record<string, TranslationEntry> = {
     description:
       "Header Connect menu, External tab: the `bex psql <id>` command's title (Render's copy, w3/m675)",
   },
+  "databases.connectCertPendingBody": {
+    message:
+      "Se está emitiendo un certificado de confianza pública (suele tardar unos minutos). Hasta entonces, conéctate con la CA de la tarjeta {link} en Información o con sslmode=require. Cuando se emita, la URL externa no necesitará CA, como en Render; vuelve a abrir Conectar para actualizar.",
+    description:
+      "Header Connect menu, External tab: the note above the external URL while the public database's certificate is pending (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
+  },
+  "databases.connectCertFailedBody": {
+    message:
+      "Falló la emisión del certificado de confianza pública de esta base de datos, y bex lo reintenta automáticamente. Mientras tanto, la CA funciona: conéctate con la CA de la tarjeta {link} en Información o con sslmode=require.",
+    description:
+      "Header Connect menu, External tab: the note above the external URL when the public database's certificate failed to issue (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
+  },
 };
 
 export default esDatabases;

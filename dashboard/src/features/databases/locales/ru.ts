@@ -2591,6 +2591,18 @@ const ruDatabases: Record<string, TranslationEntry> = {
     description:
       "Header Connect menu, External tab: the `bex psql <id>` command's title (Render's copy, w3/m675)",
   },
+  "databases.connectCertPendingBody": {
+    message:
+      "Публично доверенный сертификат выпускается (обычно несколько минут). До этого подключайтесь с CA из карточки «{link}» на странице «Информация» или с sslmode=require. После выпуска внешнему URL CA не нужен, как на Render; откройте «Подключиться» снова, чтобы обновить.",
+    description:
+      "Header Connect menu, External tab: the note above the external URL while the public database's certificate is pending (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
+  },
+  "databases.connectCertFailedBody": {
+    message:
+      "Не удалось выпустить публично доверенный сертификат этой базы данных, и bex повторяет попытку автоматически. Пока что работает способ с CA: подключайтесь с CA из карточки «{link}» на странице «Информация» или с sslmode=require.",
+    description:
+      "Header Connect menu, External tab: the note above the external URL when the public database's certificate failed to issue (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
+  },
 };
 
 export default ruDatabases;

@@ -2429,6 +2429,18 @@ const zhDatabases: Record<string, TranslationEntry> = {
     description:
       "Header Connect menu, External tab: the `bex psql <id>` command's title (Render's copy, w3/m675)",
   },
+  "databases.connectCertPendingBody": {
+    message:
+      "正在签发公共受信任证书（通常需要几分钟）。在此之前，请使用「信息」页「{link}」卡片中的 CA 或 sslmode=require 连接。签发完成后，外部 URL 无需 CA，与 Render 一致；重新打开「连接」即可刷新。",
+    description:
+      "Header Connect menu, External tab: the note above the external URL while the public database's certificate is pending (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
+  },
+  "databases.connectCertFailedBody": {
+    message:
+      "此数据库的公共受信任证书签发失败，bex 会自动重试。在此期间 CA 方式仍可使用：请使用「信息」页「{link}」卡片中的 CA 或 sslmode=require 连接。",
+    description:
+      "Header Connect menu, External tab: the note above the external URL when the public database's certificate failed to issue (w3-routine/247); {link} is databases.connTitle, linking Info's Connections card, where the CA is",
+  },
 };
 
 export default zhDatabases;

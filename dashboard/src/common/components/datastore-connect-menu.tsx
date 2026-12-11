@@ -1,6 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { ApolloClient } from "@apollo/client";
 import { ChevronDown, ExternalLink, Loader2, RotateCw } from "lucide-react";
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+} from "@/common/components/ui/alert";
 import { Button } from "@/common/components/ui/button";
 import {
   Popover,
@@ -29,12 +34,23 @@ import { useConnectionReveal } from "@/features/capabilities/hooks/use-connectio
 const CLI_DOCS_HREF = "https://bex.co/docs/cli";
 
 /**
- * The two strings a datastore's Connect menu reads when it opens, named as
- * both Info cards' connection-info views name them.
+ * What a datastore's Connect menu reads when it opens, named as both Info
+ * cards' connection-info views name them.
  */
 export interface DatastoreConnectValues {
   internalConnectionString: string;
   externalConnectionString: string;
+  /**
+   * The external endpoint's certificate (w4/m357): "publiclyTrusted",
+   * "pending", "failed", or "" from an older bex-api.
+   */
+  externalCertificate?: string;
+}
+
+/** The note the Info card shows for a certificate state, worded for the menu. */
+export interface DatastoreCertificateNote {
+  title?: string;
+  body: ReactNode;
 }
 
 /** One datastore's words and links in its Connect menu. */
@@ -67,6 +83,12 @@ export interface DatastoreConnectMenuProps {
    * URL and the CLI command only once an IP rule does (`public` in bex).
    */
   externalOpen: boolean;
+  /**
+   * Shown above the external URL while its publicly trusted certificate is
+   * still issuing or failed (w3-routine/247): the Info card's note for that
+   * state, so the URL copied here says why it does not connect yet.
+   */
+  certificateNotes: Record<"pending" | "failed", DatastoreCertificateNote>;
   /** `bex psql <id>` or `bex kv-cli <id>`, Render's `render psql <id>`. */
   cliCommand: string;
   /**
@@ -147,8 +169,10 @@ export function DatastoreHeaderActionsSkeleton() {
  * Render's Connect menu for a Postgres database or a Key Value instance
  * (w3/m675): an Internal tab with the internal URL, and an External tab with
  * the external URL and the CLI command, or Render's note that no external
- * traffic is allowed yet. The values are read each time the menu opens, with
- * the Info card's query, and leave memory when it closes.
+ * traffic is allowed yet. While the external URL's publicly trusted
+ * certificate is issuing or failed, the Info card's note sits above it
+ * (w3-routine/247). The values are read each time the menu opens, with the
+ * Info card's query, and leave memory when it closes.
  */
 export function DatastoreConnectMenu({
   disabled,
@@ -202,6 +226,7 @@ function ConnectPanel({
   readValues,
   copy,
   externalOpen,
+  certificateNotes,
   cliCommand,
   networkingLink,
 }: ConnectPanelProps) {
@@ -224,6 +249,11 @@ function ConnectPanel({
       copy={copy}
     />
   );
+  const certificate = info?.externalCertificate;
+  const certificateNote =
+    certificate === "pending" || certificate === "failed"
+      ? certificateNotes[certificate]
+      : undefined;
 
   return (
     <Tabs defaultValue="internal" className="gap-3">
@@ -264,6 +294,17 @@ function ConnectPanel({
                 </DocsLink>,
               )}
             >
+              {certificateNote ? (
+                <Alert>
+                  {certificateNote.title ? (
+                    // The popover is narrower than the card: wrap, not clip.
+                    <AlertTitle className="line-clamp-none">
+                      {certificateNote.title}
+                    </AlertTitle>
+                  ) : null}
+                  <AlertDescription>{certificateNote.body}</AlertDescription>
+                </Alert>
+              ) : null}
               {valueRow(
                 copy.externalTitle,
                 info?.externalConnectionString ?? "",

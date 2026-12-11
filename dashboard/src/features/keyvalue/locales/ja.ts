@@ -874,6 +874,12 @@ const jaKeyValue: Record<string, TranslationEntry> = {
     description:
       "Header Connect menu, External tab: the `bex kv-cli <id>` command's title (Render's copy, w3/m675)",
   },
+  "keyvalue.connectExternalPending": {
+    message:
+      "外部アクセスを有効にしています。公的に信頼される証明書を発行中です（通常は数分かかります）。ストアが TLS 接続を受け付けるようになると、外部 URL と CLI コマンドで接続できます。それまでは、内部 URL を使って、お使いのサービスからのみ到達できます。「接続」を開き直すと更新されます。",
+    description:
+      "Header Connect menu, External tab: the note above the external URL while a public store's TLS listener is still opening, keyvalue.connExternalPending worded for the menu (w3-routine/247)",
+  },
 };
 
 export default jaKeyValue;
