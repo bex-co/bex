@@ -3263,6 +3263,9 @@ func (r *AppReconciler) reconcileKubernetesRuntime(ctx context.Context, app *app
 	if res, halted, err := r.deployPreDispatchGates(ctx, app, image); halted {
 		return res, err
 	}
+	// A release a dependency held starts now, as it leaves the wait; the
+	// pass's next status write records it (w22/073).
+	startHeldRelease(app, time.Now())
 
 	if err := r.convergeSharedChildren(ctx, app, port); err != nil {
 		return r.failStep(ctx, app, err)
@@ -3564,9 +3567,9 @@ func deployDependencyGateEligible(app *appv1alpha1.App) bool {
 
 // holdForPendingDependency parks an eligible release in PhaseDeploying with
 // reason and message, keeping any previously served release serving until the
-// dependency clears.
+// dependency clears. The release has no start while it waits (w22/073).
 func (r *AppReconciler) holdForPendingDependency(ctx context.Context, app *appv1alpha1.App, reason, message string) (ctrl.Result, bool, error) {
-	r.setPhaseWith(ctx, app, appv1alpha1.PhaseDeploying, reason, message, false)
+	r.setPhaseWith(ctx, app, appv1alpha1.PhaseDeploying, reason, message, holdReleaseStart(app))
 	wait := ctrl.Result{RequeueAfter: deployDatastoreWaitRequeue}
 	if releaseHasServed(app) {
 		if held, res, holdErr := r.holdServingRelease(ctx, app, wait, true); held {

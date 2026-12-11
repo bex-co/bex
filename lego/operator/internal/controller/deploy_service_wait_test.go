@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -105,6 +106,7 @@ func TestDeployServiceWaitHoldsImageServiceUntilDependenciesAreLive(t *testing.T
 	if got.Status.Phase != appv1alpha1.PhaseDeploying || ready == nil || ready.Reason != appv1alpha1.ReasonServicePending || ready.Message != wantFirstMsg {
 		t.Fatalf("status = phase %q ready %+v, want Deploying/%s %q", got.Status.Phase, ready, appv1alpha1.ReasonServicePending, wantFirstMsg)
 	}
+	requireReleaseHeldWithoutStart(t, &got)
 
 	// First dependency goes live while second is still pending -> still held, now naming secondDep.
 	firstDep.Status.Phase = appv1alpha1.PhaseRunning
@@ -137,6 +139,7 @@ func TestDeployServiceWaitHoldsImageServiceUntilDependenciesAreLive(t *testing.T
 	if err := cl.Status().Update(ctx, secondDep); err != nil {
 		t.Fatal(err)
 	}
+	left := time.Now()
 	if _, err := r.Reconcile(ctx, req); err != nil {
 		t.Fatalf("reconcile after dependencies live: %v", err)
 	}
@@ -144,6 +147,10 @@ func TestDeployServiceWaitHoldsImageServiceUntilDependenciesAreLive(t *testing.T
 	if err := cl.Get(ctx, depKey, &dep); err != nil {
 		t.Fatalf("expected Deployment once dependencies are live: %v", err)
 	}
+	if err := cl.Get(ctx, req.NamespacedName, &got); err != nil {
+		t.Fatal(err)
+	}
+	requireReleaseStartedSince(t, &got, left)
 }
 
 // w6/189: a source-built Blueprint service (such as temporal-worker waiting on

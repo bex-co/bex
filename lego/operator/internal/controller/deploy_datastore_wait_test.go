@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -111,6 +112,7 @@ func TestDeployDatastoreWaitHoldsImageServiceUntilDatastoresAreReady(t *testing.
 	if ready.Message != wantDBMsg {
 		t.Fatalf("ready.Message = %q, want %q", ready.Message, wantDBMsg)
 	}
+	requireReleaseHeldWithoutStart(t, &got)
 
 	// Database becomes Ready while KeyValue is still provisioning -> still held, now naming KeyValue.
 	db.Status.Phase = appv1alpha1.DBPhaseReady
@@ -136,6 +138,7 @@ func TestDeployDatastoreWaitHoldsImageServiceUntilDatastoresAreReady(t *testing.
 	if ready == nil || ready.Reason != appv1alpha1.ReasonDatastorePending || ready.Message != wantKVMsg {
 		t.Fatalf("ready = %+v, want %s / %q", ready, appv1alpha1.ReasonDatastorePending, wantKVMsg)
 	}
+	requireReleaseHeldWithoutStart(t, &got)
 
 	// KeyValue becomes Ready -> Deployment is now created and rollout starts.
 	kv.Status.Phase = appv1alpha1.KVPhaseReady
@@ -143,12 +146,46 @@ func TestDeployDatastoreWaitHoldsImageServiceUntilDatastoresAreReady(t *testing.
 	if err := cl.Status().Update(ctx, kv); err != nil {
 		t.Fatal(err)
 	}
+	left := time.Now()
 	if _, err := r.Reconcile(ctx, req); err != nil {
 		t.Fatalf("reconcile after datastores ready: %v", err)
 	}
 	var dep appsv1.Deployment
 	if err := cl.Get(ctx, depKey, &dep); err != nil {
 		t.Fatalf("expected Deployment once datastores are ready: %v", err)
+	}
+	if err := cl.Get(ctx, req.NamespacedName, &got); err != nil {
+		t.Fatal(err)
+	}
+	requireReleaseStartedSince(t, &got, left)
+}
+
+// requireReleaseHeldWithoutStart asserts that the release a pre-dispatch gate
+// holds has no start yet (w22/073): bex-api dates its deploy's start, and the
+// log's first rollout line, from status.releaseStart, so a start stamped when
+// the release was adopted dated "Deploying image" to when the wait began.
+func requireReleaseHeldWithoutStart(t *testing.T, app *appv1alpha1.App) {
+	t.Helper()
+	rs := app.Status.ReleaseStart
+	if rs == nil || rs.Generation != app.Status.ReleaseGeneration || rs.StartedAt != "" {
+		t.Fatalf("releaseStart = %+v while generation %d waits, want that generation with no start", rs, app.Status.ReleaseGeneration)
+	}
+}
+
+// requireReleaseStartedSince asserts that the release which left its wait
+// started no earlier than since, the second it was let through (w22/073).
+func requireReleaseStartedSince(t *testing.T, app *appv1alpha1.App, since time.Time) {
+	t.Helper()
+	rs := app.Status.ReleaseStart
+	if rs == nil || rs.Generation != app.Status.ReleaseGeneration {
+		t.Fatalf("releaseStart = %+v once generation %d left its wait, want that generation", rs, app.Status.ReleaseGeneration)
+	}
+	at, err := time.Parse(time.RFC3339, rs.StartedAt)
+	if err != nil {
+		t.Fatalf("releaseStart.startedAt = %q once the release left its wait: %v", rs.StartedAt, err)
+	}
+	if at.Before(since.Truncate(time.Second)) {
+		t.Fatalf("releaseStart.startedAt = %s, want no earlier than %s, when the release left its wait", at, since.UTC())
 	}
 }
 

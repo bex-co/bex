@@ -1137,3 +1137,29 @@ func stampReleaseStart(app *appv1alpha1.App, before int64, now time.Time) {
 		StartedAt:  now.UTC().Format(time.RFC3339),
 	}
 }
+
+// holdReleaseStart withdraws the start of the current release while a
+// pre-dispatch gate holds it for a linked datastore or service (w22/073): it
+// has not started, and its deploy must not read as started when the wait
+// began. The record keeps its generation with no time, which bex-api reads as
+// no start, until startHeldRelease stamps the moment the release leaves the
+// wait. It reports whether it changed the record.
+func holdReleaseStart(app *appv1alpha1.App) bool {
+	rs := app.Status.ReleaseStart
+	if rs == nil || rs.Generation != releaseGeneration(app) || rs.StartedAt == "" {
+		return false
+	}
+	app.Status.ReleaseStart = &appv1alpha1.ReleaseStart{Generation: rs.Generation}
+	return true
+}
+
+// startHeldRelease stamps the start of a release that holdReleaseStart held,
+// once every pre-dispatch gate has let it through (w22/073). A release that was
+// never held keeps the start stampReleaseStart gave it.
+func startHeldRelease(app *appv1alpha1.App, now time.Time) {
+	rs := app.Status.ReleaseStart
+	if rs == nil || rs.Generation != releaseGeneration(app) || rs.StartedAt != "" {
+		return
+	}
+	app.Status.ReleaseStart = &appv1alpha1.ReleaseStart{Generation: rs.Generation, StartedAt: now.UTC().Format(time.RFC3339)}
+}
