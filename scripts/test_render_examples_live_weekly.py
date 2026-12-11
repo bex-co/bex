@@ -1,4 +1,4 @@
-"""Offline unit tests for scripts/render_examples_live_weekly.py (w6/m663)."""
+"""Offline unit tests for scripts/render_examples_live_weekly.py (w6/m663, w22/m964)."""
 
 from __future__ import annotations
 
@@ -23,6 +23,12 @@ import render_examples_live_weekly as weekly  # noqa: E402
 
 def _b64(text: str) -> str:
     return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
+# A placeholder value the tests write to values files; no issue body or log line may carry it.
+PLACEHOLDER = "bex-placeholder-not-a-key"
+
+NEEDS_KEY_YAML = "services:\n  - type: web\n    name: a\n    envVars:\n      - key: API_KEY\n        sync: false\n"
 
 
 class FakeGH:
@@ -119,37 +125,57 @@ class ChangedTemplateSelectionTest(unittest.TestCase):
     def test_manifest_eligibility_filters_values_workflows_and_previews(self) -> None:
         self.assertEqual(
             weekly.is_eligible_changed_manifest("services:\n  - type: web\n    name: app\n    runtime: node\n"),
-            (True, ""),
+            (True, "", []),
         )
         # sync: false inside envVarGroups is ignored by Render and bex (w8/293), so still eligible.
         env_group_yaml = (
             "services:\n  - type: web\n    name: app\n    runtime: node\n"
             "envVarGroups:\n  - name: shared\n    envVars:\n      - key: TOKEN\n        sync: false\n"
         )
-        self.assertEqual(weekly.is_eligible_changed_manifest(env_group_yaml), (True, ""))
+        self.assertEqual(weekly.is_eligible_changed_manifest(env_group_yaml), (True, "", []))
 
         # Disabled previews remain eligible.
         previews_off = (
             "previews:\n  generation: off\npreviewsEnabled: false\n"
             "services:\n  - type: web\n    name: app\n    runtime: node\n    pullRequestPreviewsEnabled: false\n"
         )
-        self.assertEqual(weekly.is_eligible_changed_manifest(previews_off), (True, ""))
+        self.assertEqual(weekly.is_eligible_changed_manifest(previews_off), (True, "", []))
 
-        # Service-level sync: false (top-level and nested under projects) is excluded.
+        # Service-level sync: false (top-level and nested under projects) needs a line per
+        # service and key in the template's values file; with none, every key is missing.
         nested_sync_false = (
             "projects:\n  - name: p\n    environments:\n      - name: prod\n        services:\n"
             "          - type: web\n            name: api\n            envVars:\n"
             "              - key: SECRET\n                sync: false\n"
+            "              - key: PLAIN\n                value: x\n"
+            "services:\n  - type: worker\n    name: jobs\n    envVars:\n"
+            "      - key: SECRET\n        sync: false\n"
         )
-        ok, reason = weekly.is_eligible_changed_manifest(nested_sync_false)
+        ok, reason, missing = weekly.is_eligible_changed_manifest(nested_sync_false)
         self.assertFalse(ok)
         self.assertIn("sync: false", reason)
+        self.assertEqual(missing, ["jobs:SECRET", "api:SECRET"])
 
-        # type: workflow is excluded.
+        with tempfile.TemporaryDirectory() as td:
+            values = pathlib.Path(td) / "t.txt"
+            # Covered: a line for each service and key, whatever the value holds.
+            values.write_text(
+                f"# comment\n\napi:SECRET={PLACEHOLDER}\njobs:SECRET=postgres://u:p@h/db?x=1\n", encoding="utf-8"
+            )
+            self.assertEqual(weekly.is_eligible_changed_manifest(nested_sync_false, values), (True, "", []))
+
+            # Uncovered: the key is given for another service only, so it is not answered.
+            values.write_text(f"api:SECRET={PLACEHOLDER}\nweb:SECRET={PLACEHOLDER}\n", encoding="utf-8")
+            ok, _, missing = weekly.is_eligible_changed_manifest(nested_sync_false, values)
+            self.assertFalse(ok)
+            self.assertEqual(missing, ["jobs:SECRET"])
+
+        # type: workflow is excluded, whatever values exist.
         workflow_yaml = "services:\n  - type: workflow\n    name: wf\n"
-        ok, reason = weekly.is_eligible_changed_manifest(workflow_yaml)
+        ok, reason, missing = weekly.is_eligible_changed_manifest(workflow_yaml)
         self.assertFalse(ok)
         self.assertIn("workflow", reason)
+        self.assertEqual(missing, [])
 
         # Enabled previews (automatic, manual, previewsEnabled: true) are excluded.
         for bad in (
@@ -157,9 +183,50 @@ class ChangedTemplateSelectionTest(unittest.TestCase):
             "previewsEnabled: true\nservices:\n  - type: web\n    name: a\n",
             "services:\n  - type: web\n    name: a\n    pullRequestPreviewsEnabled: true\n",
         ):
-            ok, reason = weekly.is_eligible_changed_manifest(bad)
+            ok, reason, missing = weekly.is_eligible_changed_manifest(bad)
             self.assertFalse(ok)
             self.assertIn("previews", reason)
+            self.assertEqual(missing, [])
+
+    def test_malformed_values_line_counts_as_missing_without_crashing(self) -> None:
+        # Each line scripts/render-examples-live.sh's --values would refuse gives no key.
+        with tempfile.TemporaryDirectory() as td:
+            values = pathlib.Path(td) / "t.txt"
+            values.write_text(
+                "\n".join(
+                    [
+                        f"a API_KEY={PLACEHOLDER}",  # 1: no service separator
+                        "a:API_KEY",  # 2: no '='
+                        f":API_KEY={PLACEHOLDER}",  # 3: empty service
+                        f"a:1KEY={PLACEHOLDER}",  # 4: key cannot start with a digit
+                        "   # indented comment",  # 5: skipped
+                        f"a:OTHER={PLACEHOLDER}\r",  # 6: valid, CRLF ending
+                        f"\xff\xfe:\x00={PLACEHOLDER}",  # 7: garbage
+                    ]
+                )
+                + "\n",
+                encoding="latin-1",
+            )
+            given, malformed = weekly.read_value_keys(values)
+            self.assertEqual(given, {("a", "OTHER")})
+            self.assertEqual(malformed, [1, 2, 3, 4, 7])
+
+            ok, reason, missing = weekly.is_eligible_changed_manifest(NEEDS_KEY_YAML, values)
+            self.assertFalse(ok)
+            self.assertIn("sync: false", reason)
+            self.assertEqual(
+                missing,
+                ["a:API_KEY"] + [f"line {n} (not <service>:<KEY>=<value>)" for n in (1, 2, 3, 4, 7)],
+            )
+            self.assertNotIn(PLACEHOLDER, " ".join(missing))
+
+            # A malformed line keeps out even a template whose keys are all given, since the
+            # live script would refuse the whole file.
+            values.write_text(f"a:API_KEY={PLACEHOLDER}\nnot a line\n", encoding="utf-8")
+            self.assertEqual(
+                weekly.is_eligible_changed_manifest(NEEDS_KEY_YAML, values),
+                (False, "asks for values (sync: false) its values file has no line for", ["line 2 (not <service>:<KEY>=<value>)"]),
+            )
 
     def test_discover_changed_templates_filters_sorts_and_caps(self) -> None:
         now = dt.datetime(2026, 11, 29, 12, 0, 0, tzinfo=dt.timezone.utc)
@@ -170,20 +237,22 @@ class ChangedTemplateSelectionTest(unittest.TestCase):
             {"name": "no-yaml-touch", "archived": False, "pushed_at": "2026-11-29T09:00:00Z"},  # no render.yaml commit
             {"name": "needs-key", "archived": False, "pushed_at": "2026-11-29T08:00:00Z"},  # sync: false
             {"name": "wf-demo", "archived": False, "pushed_at": "2026-11-29T07:00:00Z"},  # type: workflow
-            {"name": "ok-newest", "archived": False, "pushed_at": "2026-11-29T06:00:00Z"},  # #1
-            {"name": "ok-tie-b", "archived": False, "pushed_at": "2026-11-28T06:00:00Z"},  # #3 (tie broken by name)
-            {"name": "ok-tie-a", "archived": False, "pushed_at": "2026-11-28T06:00:00Z"},  # #2
+            {"name": "covered-key", "archived": False, "pushed_at": "2026-11-29T06:30:00Z"},  # #1, sync: false with a line
+            {"name": "ok-newest", "archived": False, "pushed_at": "2026-11-29T06:00:00Z"},  # #2
+            {"name": "ok-tie-b", "archived": False, "pushed_at": "2026-11-28T06:00:00Z"},  # capped out
+            {"name": "ok-tie-a", "archived": False, "pushed_at": "2026-11-28T06:00:00Z"},  # #3 (tie broken by name)
             {"name": "ok-fourth", "archived": False, "pushed_at": "2026-11-27T06:00:00Z"},  # capped out
         ]
         manifests = {
-            "needs-key": "services:\n  - type: web\n    name: a\n    envVars:\n      - key: API_KEY\n        sync: false\n",
+            "needs-key": NEEDS_KEY_YAML,
+            "covered-key": NEEDS_KEY_YAML,
             "wf-demo": "services:\n  - type: workflow\n    name: wf\n",
             "ok-newest": "services:\n  - type: web\n    name: n\n",
             "ok-tie-a": "services:\n  - type: web\n    name: a\n",
             "ok-tie-b": "services:\n  - type: web\n    name: b\n",
             "ok-fourth": "services:\n  - type: web\n    name: f\n",
         }
-        commit_touched = {"needs-key", "wf-demo", "ok-newest", "ok-tie-a", "ok-tie-b", "ok-fourth"}
+        commit_touched = {"needs-key", "wf-demo", "covered-key", "ok-newest", "ok-tie-a", "ok-tie-b", "ok-fourth"}
 
         def fake_api(endpoint: str) -> tuple[int, str, str]:
             if endpoint.startswith("orgs/render-examples/repos"):
@@ -200,17 +269,24 @@ class ChangedTemplateSelectionTest(unittest.TestCase):
                 return 0, json.dumps({"content": _b64(manifests[name])}), ""
             raise AssertionError(f"unexpected endpoint: {endpoint}")
 
-        selected, excluded = weekly.discover_changed_templates(
-            fixed=["express-hello-world"],
-            window_days=7,
-            cap=3,
-            now=now,
-            gh_api=fake_api,
-        )
-        self.assertEqual(selected, ["ok-newest", "ok-tie-a", "ok-tie-b"])
+        with tempfile.TemporaryDirectory() as td:
+            values_dir = pathlib.Path(td)
+            (values_dir / "covered-key.txt").write_text(f"a:API_KEY={PLACEHOLDER}\n", encoding="utf-8")
+            selected, excluded, needs_values = weekly.discover_changed_templates(
+                fixed=["express-hello-world"],
+                window_days=7,
+                cap=3,
+                now=now,
+                gh_api=fake_api,
+                values_dir=values_dir,
+            )
+        self.assertEqual(selected, ["covered-key", "ok-newest", "ok-tie-a"])
+        # A template with a key that has no line is not run and does not take a cap slot.
+        self.assertEqual(needs_values, [("needs-key", ["a:API_KEY"])])
         excl_map = dict(excluded)
-        self.assertIn("sync: false", excl_map["needs-key"])
+        self.assertNotIn("needs-key", excl_map)
         self.assertIn("workflow", excl_map["wf-demo"])
+        self.assertIn("cap (3) reached", excl_map["ok-tie-b"])
         self.assertIn("cap (3) reached", excl_map["ok-fourth"])
         self.assertNotIn("express-hello-world", excl_map)
         self.assertNotIn("old-repo", excl_map)
@@ -354,6 +430,161 @@ class IssueReconciliationTest(unittest.TestCase):
         self.assertEqual(len(gh.issues), 1)
 
 
+class ChangedTemplateValuesRunTest(unittest.TestCase):
+    """w22/m964: a changed template that asks for values runs from its committed values file."""
+
+    NOW = dt.datetime(2026, 12, 14, 7, 13, 0, tzinfo=dt.timezone.utc)
+    MANIFESTS = {
+        # Asks for two values; its file gives both.
+        "covered": "services:\n  - type: web\n    name: web\n    envVars:\n"
+        "      - key: API_KEY\n        sync: false\n      - key: MODE\n        sync: false\n",
+        # Asks for two values; its file gives one, so it is not run.
+        "uncovered": "services:\n  - type: web\n    name: app\n    envVars:\n"
+        "      - key: TOKEN\n        sync: false\n      - key: SALT\n        sync: false\n",
+        # Asks for nothing and has no file: runs as before.
+        "plain": "services:\n  - type: web\n    name: plain\n",
+    }
+
+    def setUp(self) -> None:
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.root = pathlib.Path(self._td.name)
+        self.values_dir = self.root / "values"
+        self.values_dir.mkdir()
+        (self.values_dir / "covered.txt").write_text(
+            f"web:API_KEY={PLACEHOLDER}\nweb:MODE=placeholder-mode\n", encoding="utf-8"
+        )
+        (self.values_dir / "uncovered.txt").write_text(f"app:TOKEN={PLACEHOLDER}\n", encoding="utf-8")
+        (self.values_dir / "express-hello-world.txt").write_text("# no value asked\n", encoding="utf-8")
+        self.list_file = self.root / "weekly.txt"
+        self.list_file.write_text("changed_window_days=7\nchanged_cap=3\nexpress-hello-world\n", encoding="utf-8")
+        self.gh = FakeGH()
+        self.runs: list[tuple[str, pathlib.Path | None]] = []
+
+    def fake_api(self, endpoint: str) -> tuple[int, str, str]:
+        if endpoint.startswith("orgs/render-examples/repos"):
+            repos = [
+                {"name": name, "archived": False, "pushed_at": f"2026-12-1{i}T06:00:00Z"}
+                for i, name in enumerate(self.MANIFESTS)
+            ]
+            return 0, json.dumps(repos), ""
+        if re.match(r"^repos/render-examples/[^/]+/commits\?path=render\.yaml&", endpoint):
+            return 0, json.dumps([{"sha": "abc123"}]), ""
+        if re.match(r"^repos/render-examples/[^/]+/commits\?path=render\.yml&", endpoint):
+            return 0, "[]", ""
+        m_file = re.match(r"^repos/render-examples/([^/]+)/contents/render\.yaml$", endpoint)
+        if m_file:
+            return 0, json.dumps({"content": _b64(self.MANIFESTS[m_file.group(1)])}), ""
+        if endpoint.startswith("repos/bex-co/bex/commits"):
+            return 0, json.dumps([{"commit": {"message": "chore(deploy): pin platform images to 6cd8f5d7e37c [skip ci]"}}]), ""
+        raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+    def fake_run(self, template: str, _timeout: int, _checks: str, values: pathlib.Path | None) -> tuple[int, str]:
+        self.runs.append((template, values))
+        return 0, f"{template} live - 1 resource(s) up and every check passed\ncleanup: ok\n"
+
+    def run_weekly(self, dispatch: str = "") -> tuple[int, str, str]:
+        summary = self.root / "summary.md"
+        summary.write_text("", encoding="utf-8")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = weekly.execute_weekly_run(
+                list_file=self.list_file,
+                dispatch_templates=dispatch,
+                include_changed=True,
+                checks_override="",
+                timeout_minutes=20,
+                dry_run=False,
+                manage_issues=True,
+                repository="bex-co/bex",
+                run_url="https://github.com/bex-co/bex/actions/runs/7",
+                summary_path=summary,
+                now=self.NOW,
+                gh_api=self.fake_api,
+                gh_exec=self.gh,
+                run_template=self.fake_run,
+                retry_delay=0,
+                values_dir=self.values_dir,
+            )
+        return rc, buf.getvalue(), summary.read_text(encoding="utf-8")
+
+    def test_covered_runs_with_values_uncovered_opens_issue_plain_runs_as_before(self) -> None:
+        rc, log, summary = self.run_weekly()
+
+        self.assertEqual(rc, 0, "a missing value must not fail the job")
+        self.assertEqual(
+            self.runs,
+            [
+                ("express-hello-world", self.values_dir / "express-hello-world.txt"),  # fixed: file passed too
+                ("plain", None),  # changed, newest push first
+                ("covered", self.values_dir / "covered.txt"),
+            ],
+        )
+        # The uncovered template was not run; its issue names the key with no line, and no value.
+        self.assertEqual(len(self.gh.issues), 1)
+        issue = self.gh.issues[0]
+        self.assertEqual(issue["title"], "render-examples-live: uncovered needs values")
+        self.assertEqual(issue["labels"], ["render-examples-live"])
+        self.assertIn("`app:SALT`", issue["body"])
+        self.assertNotIn("app:TOKEN", issue["body"])
+        self.assertIn(str(self.values_dir / "uncovered.txt"), issue["body"])
+        self.assertIn("6cd8f5d7e37c", issue["body"])
+        self.assertIn("3 passed, 1 skipped, 0 failed (4 templates)", summary)
+        self.assertRegex(summary, r"\| `uncovered` \| changed \| \*\*skip\*\* \|.*app:SALT.*\| opened \|")
+        for text in (log, summary, issue["body"]):
+            self.assertNotIn(PLACEHOLDER, text)
+            self.assertNotIn("placeholder-mode", text)
+
+    def test_needs_values_issue_comments_then_closes_when_admitted(self) -> None:
+        self.run_weekly()
+        self.assertEqual([it["state"] for it in self.gh.issues], ["open"])
+
+        # Still missing a line on the next run: one comment, no second issue, job still green.
+        rc, _, _ = self.run_weekly()
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(self.gh.issues), 1)
+        self.assertEqual(len(self.gh.comments[1]), 1)
+        self.assertIn("`app:SALT`", self.gh.comments[1][0])
+        self.assertNotIn("uncovered", [t for t, _ in self.runs])
+
+        # The line is added: the template is admitted, run with its file, and the issue closed.
+        (self.values_dir / "uncovered.txt").write_text(
+            f"app:TOKEN={PLACEHOLDER}\napp:SALT={PLACEHOLDER}\n", encoding="utf-8"
+        )
+        self.runs.clear()
+        rc, log, summary = self.run_weekly()
+        self.assertEqual(rc, 0)
+        self.assertIn(("uncovered", self.values_dir / "uncovered.txt"), self.runs)
+        self.assertEqual(self.gh.issues[0]["state"], "closed")
+        self.assertIn("Admitted", self.gh.comments[1][-1])
+        self.assertIn("needs-values issue: closed #1", log)
+        self.assertIn("4 passed, 0 skipped, 0 failed", summary)
+        self.assertNotIn(PLACEHOLDER, log)
+
+    def test_dispatched_pass_closes_needs_values_issue_and_fails_issue_is_separate(self) -> None:
+        self.run_weekly()
+        (self.values_dir / "uncovered.txt").write_text(
+            f"app:TOKEN={PLACEHOLDER}\napp:SALT={PLACEHOLDER}\n", encoding="utf-8"
+        )
+        self.runs.clear()
+        rc, _, _ = self.run_weekly(dispatch="uncovered")
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.runs, [("uncovered", self.values_dir / "uncovered.txt")])
+        self.assertEqual(self.gh.issues[0]["state"], "closed")
+        self.assertEqual(len(self.gh.issues), 1, "a pass opens no fails issue")
+
+    def test_live_command_passes_values_file_before_the_template(self) -> None:
+        path = self.values_dir / "covered.txt"
+        cmd = weekly.live_command("covered", 20, path)
+        self.assertEqual(cmd[-3:], ["--values", str(path), "covered"])
+        self.assertNotIn("--values", weekly.live_command("plain", 20, None))
+        self.assertEqual(weekly.values_file("covered", self.values_dir), path)
+        self.assertIsNone(weekly.values_file("plain", self.values_dir))
+        # Every committed values file is named for a render-examples repository.
+        for committed in weekly.VALUES_DIR.glob("*.txt"):
+            self.assertRegex(committed.stem, weekly.REPO_NAME_RE)
+
+
 class EndToEndWeeklyRunnerTest(unittest.TestCase):
     def test_skip_does_not_fail_job_and_pin_is_resolved(self) -> None:
         gh = FakeGH()
@@ -370,7 +601,7 @@ class EndToEndWeeklyRunnerTest(unittest.TestCase):
                     ]), ""
                 return 0, "[]", ""
 
-            def fake_run(template: str, _timeout: int, _checks: str) -> tuple[int, str]:
+            def fake_run(template: str, _timeout: int, _checks: str, _values: pathlib.Path | None) -> tuple[int, str]:
                 if template == "express-hello-world":
                     return 0, "express-hello-world live - 1 resource(s) up and every check passed\ncleanup: ok\n"
                 return (

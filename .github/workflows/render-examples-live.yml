@@ -1,10 +1,13 @@
 name: Render examples live (weekly)
 
 # w6/m663. Deploy a fixed weekly set of passing render-examples Blueprints plus
-# any no-value render-examples templates whose render.yaml changed in the last
-# 7 days on production in bex-canary, keeping one open GitHub issue per failing
-# template (`render-examples-live: <template> fails`) and closing it on the next
-# passing run.
+# the render-examples templates whose render.yaml changed in the last 7 days on
+# production in bex-canary, keeping one open GitHub issue per failing template
+# (`render-examples-live: <template> fails`) and closing it on the next passing
+# run. Every template runs with scripts/render-examples-live-values/<repo>.txt
+# when that file exists (w22/m964). A changed template that asks for a value
+# its file has no line for is not run: it is a skip, and one issue per template
+# (`render-examples-live: <template> needs values`) names the keys, never a value.
 #
 # Shares deploy-canary.yml's concurrency group (`deploy-canary`) so the two
 # never write to bex-canary at once.
@@ -18,7 +21,7 @@ on:
         default: ""
         type: string
       include_changed:
-        description: Include no-value templates whose render.yaml changed in the last 7 days (when templates is empty)
+        description: Include templates whose render.yaml changed in the last 7 days (when templates is empty); one that asks for values runs when scripts/render-examples-live-values/<repo>.txt has a line for each key
         required: false
         default: true
         type: boolean

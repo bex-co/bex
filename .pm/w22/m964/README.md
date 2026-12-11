@@ -1,13 +1,13 @@
 # w22 · m964 — The weekly render-examples-live run deploys changed templates that ask for values, from committed placeholder values
 
-**Worker:** worker22 **Goal:** when Render changes a template that asks for values, the next Monday run deploys it on bex from its committed values file, or opens an issue naming the keys it has no line for, instead of skipping it in silence. **Status:** todo
+**Worker:** worker22 **Goal:** when Render changes a template that asks for values, the next Monday run deploys it on bex from its committed values file, or opens an issue naming the keys it has no line for, instead of skipping it in silence. **Status:** todo (t001, t002 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | The weekly runner passes a template's committed values file and admits a changed template whose keys all have a line | 45m | w22/m962/t001 |
-| [t002](t002.md) | A changed template with a key that has no line opens or updates an issue naming the keys | 45m | t001 |
+| [t001](done/t001.md) | The weekly runner passes a template's committed values file and admits a changed template whose keys all have a line — **DONE** | 45m | w22/m962/t001 |
+| [t002](done/t002.md) | A changed template with a key that has no line opens or updates an issue naming the keys — **DONE** | 45m | t001 |
 | [t003](t003.md) | Dispatch the workflow on `main` with an asked-for-values template and record the run | 30m | t002 |
 | [t004](t004.md) | Simplify | 15m | t003 |
 | [t005](t005.md) | Test coverage | 25m | t003, t004 |

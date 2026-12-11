@@ -15,11 +15,18 @@
 """Run the weekly render-examples live set and reconcile one GitHub issue per template (w6/m663).
 
 Reads the fixed set and changed-template rule from scripts/render-examples-live-weekly.txt,
-discovers recently changed no-value templates from github.com/render-examples (capped per run),
-runs scripts/render-examples-live.sh for each template, treats one-free-Postgres and GitHub
-rate-limit refusals (and changed templates asking for values) as skips, opens or comments on
-one GitHub issue per failing template (`render-examples-live: <template> fails`), and closes
-it on the next passing run.
+discovers recently changed templates from github.com/render-examples (capped per run), and runs
+scripts/render-examples-live.sh for each template, with --values
+scripts/render-examples-live-values/<template>.txt whenever that file exists (w22/m964).
+
+A changed template that asks for values (service-level `sync: false`) runs only when its file
+has a line for every key it asks for. Otherwise it is not run: it counts as a skip, and one
+issue per template (`render-examples-live: <template> needs values`) names the keys with no
+line, never a value, until a run admits the template or it passes.
+
+One-free-Postgres and GitHub rate-limit refusals are skips too. Each failing template gets one
+GitHub issue (`render-examples-live: <template> fails`), commented on while it keeps failing
+and closed on the next passing run.
 """
 
 from __future__ import annotations
@@ -51,12 +58,17 @@ REPO_ROOT = SCRIPTS_DIR.parent
 DEFAULT_LIST_FILE = SCRIPTS_DIR / "render-examples-live-weekly.txt"
 LIVE_SCRIPT = SCRIPTS_DIR / "render-examples-live.sh"
 CANARY_API_LIB = SCRIPTS_DIR / "lib" / "canary-api.sh"
+# One `<service>:<KEY>=<value>` line per value a template asks for (w22/m962 t001).
+VALUES_DIR = SCRIPTS_DIR / "render-examples-live-values"
 
 ISSUE_LABEL = "render-examples-live"
 ISSUE_COLOR = "B60205"
-ISSUE_DESCRIPTION = "A render-examples template failed in the weekly live run (w6/m663)"
+ISSUE_DESCRIPTION = "A render-examples template failed or needs values in the weekly live run (w6/m663)"
 
 REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+# A values line's key, and its blank or comment lines, as scripts/render-examples-live.sh reads them.
+VALUE_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+VALUE_SKIP_LINE_RE = re.compile(r"^[ \t\n\r\f\v]*(#|$)")
 MAX_CREATES_PER_RUN = 11
 
 # Skip patterns against the redacted result detail from scripts/render-examples-live.sh.
@@ -91,7 +103,7 @@ class RunResult:
     template: str
     source: str
     returncode: int
-    outcome: str  # "live" | "failed" | "timeout" | "error"
+    outcome: str  # "live" | "failed" | "timeout" | "error" | "not run"
     stage: str
     detail: str
     result_line: str
@@ -100,6 +112,48 @@ class RunResult:
 
 def issue_title(template: str) -> str:
     return f"render-examples-live: {template} fails"
+
+
+def values_issue_title(template: str) -> str:
+    return f"render-examples-live: {template} needs values"
+
+
+def values_path(template: str, values_dir: pathlib.Path = VALUES_DIR) -> pathlib.Path:
+    return values_dir / f"{template}.txt"
+
+
+def values_file(template: str, values_dir: pathlib.Path = VALUES_DIR) -> pathlib.Path | None:
+    """The template's committed values file, or None when it has none."""
+    path = values_path(template, values_dir)
+    return path if path.is_file() else None
+
+
+def display_path(path: pathlib.Path) -> str:
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return str(path)
+
+
+def read_value_keys(path: pathlib.Path) -> tuple[set[tuple[str, str]], list[int]]:
+    """Return the (service, KEY) pairs a values file has a line for, and its malformed line numbers.
+
+    Reads lines as scripts/render-examples-live.sh's --values does (blank and # lines skipped),
+    so a line it would refuse is malformed here too. The values themselves are never kept.
+    """
+    given: set[tuple[str, str]] = set()
+    malformed: list[int] = []
+    for lineno, spec in enumerate(path.read_text(encoding="utf-8", errors="replace").split("\n"), 1):
+        spec = spec.removesuffix("\r")
+        if VALUE_SKIP_LINE_RE.match(spec):
+            continue
+        left, eq, _ = spec.partition("=")
+        service, colon, key = left.rpartition(":")
+        if eq and colon and service and VALUE_KEY_RE.match(key):
+            given.add((service, key))
+        else:
+            malformed.append(lineno)
+    return given, malformed
 
 
 def load_weekly_config(path: pathlib.Path) -> WeeklyConfig:
@@ -164,30 +218,44 @@ def _iter_services(doc: dict[str, Any]) -> Iterator[dict[str, Any]]:
                 yield svc
 
 
-def is_eligible_changed_manifest(yaml_text: str) -> tuple[bool, str]:
-    """Return (eligible, reason) for a changed render-examples render.yaml.
+def is_eligible_changed_manifest(
+    yaml_text: str, values: pathlib.Path | None = None
+) -> tuple[bool, str, list[str]]:
+    """Return (eligible, reason, missing) for a changed render-examples render.yaml.
 
-    Matches docs/render-artifacts/render-examples-live.md: no service-level
-    `sync: false` variable (envVarGroups `sync: false` is ignored by Render and
-    bex per w8/293), no `type: workflow` service, and no enabled previews.
+    Matches docs/render-artifacts/render-examples-live.md: no `type: workflow`
+    service and no enabled previews. A service-level `sync: false` variable
+    (envVarGroups `sync: false` is ignored by Render and bex per w8/293) needs
+    a `<service>:<KEY>=` line in the template's values file. `missing` names
+    each `<service>:<KEY>` with no line, and each malformed line of the file,
+    which scripts/render-examples-live.sh would refuse; it is empty when the
+    template is admitted or excluded for another reason.
     """
     try:
         doc = yaml.safe_load(yaml_text)
     except yaml.YAMLError as exc:
-        return False, f"unparseable YAML ({exc})"
+        return False, f"unparseable YAML ({exc})", []
     if not isinstance(doc, dict):
-        return False, "manifest root is not a mapping"
+        return False, "manifest root is not a mapping", []
     if _previews_enabled_in_obj(doc):
-        return False, "enables previews (DO_NOT_DO non-goal)"
+        return False, "enables previews (DO_NOT_DO non-goal)", []
+    asked: list[tuple[str, str]] = []
     for svc in _iter_services(doc):
         if str(svc.get("type", "")).lower() == "workflow":
-            return False, "declares type: workflow (DO_NOT_DO non-goal)"
+            return False, "declares type: workflow (DO_NOT_DO non-goal)", []
         if _previews_enabled_in_obj(svc):
-            return False, "enables previews on service (DO_NOT_DO non-goal)"
+            return False, "enables previews on service (DO_NOT_DO non-goal)", []
         for env_var in svc.get("envVars") or []:
             if isinstance(env_var, dict) and env_var.get("sync") is False:
-                return False, "asks for values (sync: false)"
-    return True, ""
+                pair = (str(svc.get("name", "")), str(env_var.get("key", "")))
+                if pair not in asked:
+                    asked.append(pair)
+    given, malformed = read_value_keys(values) if values is not None else (set(), [])
+    missing = [f"{service}:{key}" for service, key in asked if (service, key) not in given]
+    missing.extend(f"line {n} (not <service>:<KEY>=<value>)" for n in malformed)
+    if missing:
+        return False, "asks for values (sync: false) its values file has no line for", missing
+    return True, "", []
 
 
 def _parse_iso8601(ts: str) -> dt.datetime:
@@ -200,10 +268,16 @@ def discover_changed_templates(
     cap: int,
     now: dt.datetime,
     gh_api: Callable[[str], tuple[int, str, str]],
-) -> tuple[list[str], list[tuple[str, str]]]:
-    """Find up to `cap` unarchived render-examples repos whose render.yaml changed in `window_days`."""
+    values_dir: pathlib.Path = VALUES_DIR,
+) -> tuple[list[str], list[tuple[str, str]], list[tuple[str, list[str]]]]:
+    """Find up to `cap` unarchived render-examples repos whose render.yaml changed in `window_days`.
+
+    Returns (selected, excluded, needs_values): a template that asks for a value its
+    values file has no line for is not selected, does not count toward the cap, and
+    is returned with its missing entries instead.
+    """
     if cap <= 0:
-        return [], []
+        return [], [], []
     since_dt = now - dt.timedelta(days=window_days)
     since_iso = since_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     fixed_set = set(fixed)
@@ -232,6 +306,7 @@ def discover_changed_templates(
 
     selected: list[str] = []
     excluded: list[tuple[str, str]] = []
+    needs_values: list[tuple[str, list[str]]] = []
     for _, name in candidates:
         if len(selected) >= cap:
             excluded.append((name, f"cap ({cap}) reached"))
@@ -258,12 +333,14 @@ def discover_changed_templates(
         file_obj = json.loads(f_out)
         content_b64 = file_obj.get("content") or ""
         yaml_text = base64.b64decode(content_b64).decode("utf-8", errors="replace")
-        eligible, reason = is_eligible_changed_manifest(yaml_text)
+        eligible, reason, missing = is_eligible_changed_manifest(yaml_text, values_file(name, values_dir))
         if eligible:
             selected.append(name)
+        elif missing:
+            needs_values.append((name, missing))
         else:
             excluded.append((name, reason))
-    return selected, excluded
+    return selected, excluded, needs_values
 
 
 def parse_run_output(template: str, source: str, returncode: int, stdout: str) -> RunResult:
@@ -321,8 +398,9 @@ def classify_result(res: RunResult) -> tuple[str, str]:
         return "skip", "one-free-Postgres limit in workspace"
     if any(pat in lower for pat in GITHUB_RATE_LIMIT_SKIP_PATTERNS):
         return "skip", "GitHub rate limit (w6/185)"
+    # A key Render added between discovery and the plan: still a skip for a changed template.
     if res.source == "changed" and ASKED_VALUES_SKIP_PATTERN in lower:
-        return "skip", "changed template asks for values (sync: false)"
+        return "skip", "changed template asks for values (sync: false) its values file has no line for"
     return "fail", ""
 
 
@@ -484,50 +562,86 @@ def _format_close_comment(res: RunResult, pin: str, run_url: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def reconcile_issue(
-    res: RunResult,
-    status: str,
-    pin: str,
-    run_url: str,
+def _format_values_body(
+    template: str, missing: list[str], pin: str, run_url: str, values_dir: pathlib.Path, *, is_comment: bool
+) -> str:
+    path = display_path(values_path(template, values_dir))
+    heading = (
+        f"`render-examples/{template}` changed again and still asks for values with no line."
+        if is_comment
+        else f"`render-examples/{template}` changed in the last week and asks for values (`sync: false`) "
+        "the weekly live run has no line for, so it was not run."
+    )
+    lines = [heading, "", f"Add a `<service>:<KEY>=<value>` line to `{path}` for each of:", ""]
+    lines.extend(f"- `{entry}`" for entry in missing)
+    lines.extend(["", f"- **Production pin:** `{pin}`"])
+    if run_url:
+        lines.append(f"- **Workflow run:** {run_url}")
+    lines.extend(
+        [
+            "",
+            "Placeholders and harmless configuration only, never a real credential "
+            "(docs/render-artifacts/render-examples-live.md, \"How the 20 templates were chosen and how values are assigned\").",
+            "",
+            "This issue is closed automatically on the first run that admits the template "
+            f"(a dispatch with `templates={template}` that passes closes it too).",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _existing_issue(
+    title: str,
+    repository: str,
+    gh_exec: Callable[[list[str]], tuple[int, str, str]],
+    retry_delay: float,
+    open_issues: dict[str, int] | None,
+) -> int | None:
+    if open_issues is not None:
+        return open_issues.get(title)
+    return _find_open_issue(repository, title, gh_exec, retry_delay)
+
+
+def _close_issue(
+    title: str,
+    comment: str,
     repository: str,
     gh_exec: Callable[[list[str]], tuple[int, str, str]],
     *,
-    retry_delay: float = 10.0,
-    label_ensured: list[bool] | None = None,
-    open_issues: dict[str, int] | None = None,
+    retry_delay: float,
+    open_issues: dict[str, int] | None,
 ) -> str:
-    """Open, comment on, or close the template's single tracking issue.
-
-    Returns one of: 'skipped', 'ok', 'opened', 'commented #N', 'closed #N'.
-    """
-    if status == "skip":
-        return "skipped"
-
-    title = issue_title(res.template)
-    existing = (
-        open_issues.get(title)
-        if open_issues is not None
-        else _find_open_issue(repository, title, gh_exec, retry_delay)
+    """Close the open issue titled `title`; returns 'ok' when there is none, else 'closed #N'."""
+    existing = _existing_issue(title, repository, gh_exec, retry_delay, open_issues)
+    if existing is None:
+        return "ok"
+    rc, out, err = _gh_run_with_retry(
+        gh_exec,
+        ["issue", "close", str(existing), "--repo", repository, "--comment", comment],
+        retry_delay=retry_delay,
     )
+    if rc != 0:
+        raise RuntimeError(f"gh issue close #{existing} failed: {err.strip() or out.strip()}")
+    if open_issues is not None:
+        open_issues.pop(title, None)
+    return f"closed #{existing}"
 
-    if status == "pass":
-        if existing is None:
-            return "ok"
-        comment = _format_close_comment(res, pin, run_url)
-        rc, out, err = _gh_run_with_retry(
-            gh_exec,
-            ["issue", "close", str(existing), "--repo", repository, "--comment", comment],
-            retry_delay=retry_delay,
-        )
-        if rc != 0:
-            raise RuntimeError(f"gh issue close #{existing} failed: {err.strip() or out.strip()}")
-        if open_issues is not None:
-            open_issues.pop(title, None)
-        return f"closed #{existing}"
 
-    # status == "fail"
+def _open_or_comment_issue(
+    title: str,
+    open_body: str,
+    comment_body: str,
+    repository: str,
+    gh_exec: Callable[[list[str]], tuple[int, str, str]],
+    *,
+    retry_delay: float,
+    label_ensured: list[bool] | None,
+    open_issues: dict[str, int] | None,
+) -> str:
+    """Comment on the open issue titled `title`, or open it; returns 'commented #N', 'opened' or 'opened #N'."""
+    existing = _existing_issue(title, repository, gh_exec, retry_delay, open_issues)
     if existing is not None:
-        with _temp_markdown_file(_format_failure_body(res, pin, run_url, is_comment=True)) as body_path:
+        with _temp_markdown_file(comment_body) as body_path:
             rc, out, err = _gh_run_with_retry(
                 gh_exec,
                 ["issue", "comment", str(existing), "--repo", repository, "--body-file", body_path],
@@ -542,7 +656,7 @@ def reconcile_issue(
         if label_ensured is not None:
             label_ensured[0] = True
 
-    with _temp_markdown_file(_format_failure_body(res, pin, run_url, is_comment=False)) as body_path:
+    with _temp_markdown_file(open_body) as body_path:
         # Retry create only after re-listing, so a lost response never opens a second issue.
         for attempt in range(1, 4):
             rc, out, err = gh_exec(
@@ -576,7 +690,85 @@ def reconcile_issue(
             if open_issues is not None:
                 open_issues[title] = existing
             return f"opened #{existing}"
-        raise RuntimeError(f"gh issue create for {res.template} failed: {err.strip() or out.strip()}")
+        raise RuntimeError(f"gh issue create {title!r} failed: {err.strip() or out.strip()}")
+
+
+def reconcile_issue(
+    res: RunResult,
+    status: str,
+    pin: str,
+    run_url: str,
+    repository: str,
+    gh_exec: Callable[[list[str]], tuple[int, str, str]],
+    *,
+    retry_delay: float = 10.0,
+    label_ensured: list[bool] | None = None,
+    open_issues: dict[str, int] | None = None,
+) -> str:
+    """Open, comment on, or close the template's single tracking issue.
+
+    Returns one of: 'skipped', 'ok', 'opened', 'commented #N', 'closed #N'.
+    """
+    if status == "skip":
+        return "skipped"
+    title = issue_title(res.template)
+    if status == "pass":
+        return _close_issue(
+            title,
+            _format_close_comment(res, pin, run_url),
+            repository,
+            gh_exec,
+            retry_delay=retry_delay,
+            open_issues=open_issues,
+        )
+    return _open_or_comment_issue(
+        title,
+        _format_failure_body(res, pin, run_url, is_comment=False),
+        _format_failure_body(res, pin, run_url, is_comment=True),
+        repository,
+        gh_exec,
+        retry_delay=retry_delay,
+        label_ensured=label_ensured,
+        open_issues=open_issues,
+    )
+
+
+def reconcile_values_issue(
+    template: str,
+    missing: list[str],
+    pin: str,
+    run_url: str,
+    repository: str,
+    gh_exec: Callable[[list[str]], tuple[int, str, str]],
+    *,
+    values_dir: pathlib.Path = VALUES_DIR,
+    retry_delay: float = 10.0,
+    label_ensured: list[bool] | None = None,
+    open_issues: dict[str, int] | None = None,
+) -> str:
+    """Open or comment on the template's "needs values" issue while `missing` is non-empty, else close it.
+
+    The issue names `<service>:<KEY>` pairs and line numbers only, never a value.
+    """
+    title = values_issue_title(template)
+    if not missing:
+        lines = [f"Admitted: `render-examples/{template}` ran with a line for every value it asks for.", ""]
+        lines.append(f"- **Production pin:** `{pin}`")
+        if run_url:
+            lines.append(f"- **Workflow run:** {run_url}")
+        return _close_issue(
+            title, "\n".join(lines) + "\n", repository, gh_exec, retry_delay=retry_delay, open_issues=open_issues
+        )
+    return _open_or_comment_issue(
+        title,
+        _format_values_body(template, missing, pin, run_url, values_dir, is_comment=False),
+        _format_values_body(template, missing, pin, run_url, values_dir, is_comment=True),
+        repository,
+        gh_exec,
+        retry_delay=retry_delay,
+        label_ensured=label_ensured,
+        open_issues=open_issues,
+    )
 
 
 def parse_dispatch_templates(raw: str) -> list[str]:
@@ -605,7 +797,7 @@ def render_summary(
         "## Render examples live (weekly)",
         "",
         f"- **Production pin:** `{pin}`",
-        f"- **Totals:** {passed} passed, {skipped} skipped, {failed} failed ({len(rows)} run)",
+        f"- **Totals:** {passed} passed, {skipped} skipped, {failed} failed ({len(rows)} templates)",
         "",
         "| Template | Source | Status | Stage | Detail | Issue |",
         "| --- | --- | --- | --- | --- | --- |",
@@ -681,10 +873,19 @@ def _exchange_canary_token(verify_workspace: bool = False) -> str:
     return token
 
 
+def live_command(template: str, timeout_minutes: int, values: pathlib.Path | None) -> list[str]:
+    """The scripts/render-examples-live.sh command line for one template."""
+    cmd = ["bash", str(LIVE_SCRIPT), "--timeout", str(timeout_minutes)]
+    if values is not None:
+        cmd += ["--values", str(values)]
+    return [*cmd, template]
+
+
 def _real_run_template(
     template: str,
     timeout_minutes: int,
     checks_override: str,
+    values: pathlib.Path | None,
 ) -> tuple[int, str]:
     env = os.environ.copy()
     env["BEX_API_TOKEN"] = _exchange_canary_token(verify_workspace=False)
@@ -694,7 +895,7 @@ def _real_run_template(
         env["RENDER_EXAMPLES_LIVE_CHECKS"] = checks_override
     else:
         env.pop("RENDER_EXAMPLES_LIVE_CHECKS", None)
-    cmd = ["bash", str(LIVE_SCRIPT), "--timeout", str(timeout_minutes), template]
+    cmd = live_command(template, timeout_minutes, values)
     proc = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     return proc.returncode, proc.stdout
 
@@ -714,11 +915,13 @@ def execute_weekly_run(
     now: dt.datetime,
     gh_api: Callable[[str], tuple[int, str, str]],
     gh_exec: Callable[[list[str]], tuple[int, str, str]],
-    run_template: Callable[[str, int, str], tuple[int, str]],
+    run_template: Callable[[str, int, str, pathlib.Path | None], tuple[int, str]],
     retry_delay: float = 10.0,
+    values_dir: pathlib.Path = VALUES_DIR,
 ) -> int:
     cfg = load_weekly_config(list_file)
     excluded: list[tuple[str, str]] = []
+    needs_values: list[tuple[str, list[str]]] = []
     specs: list[TemplateSpec] = []
 
     if dispatch_templates.strip():
@@ -728,8 +931,8 @@ def execute_weekly_run(
         for name in cfg.fixed:
             specs.append(TemplateSpec(name=name, source="fixed"))
         if include_changed:
-            changed, excluded = discover_changed_templates(
-                cfg.fixed, cfg.changed_window_days, cfg.changed_cap, now, gh_api
+            changed, excluded, needs_values = discover_changed_templates(
+                cfg.fixed, cfg.changed_window_days, cfg.changed_cap, now, gh_api, values_dir
             )
             for name in changed:
                 specs.append(TemplateSpec(name=name, source="changed"))
@@ -742,6 +945,8 @@ def execute_weekly_run(
     print(f"templates ({len(specs)}): " + ", ".join(f"{s.name} ({s.source})" for s in specs), flush=True)
     for name, reason in excluded:
         print(f"excluded changed template: {name} ({reason})", flush=True)
+    for name, missing in needs_values:
+        print(f"changed template needs values: {name} ({', '.join(missing)})", flush=True)
 
     if dry_run:
         return 0
@@ -753,13 +958,41 @@ def execute_weekly_run(
     rows: list[tuple[RunResult, str, str, str]] = []
     failures = 0
 
+    def values_issue(template: str, missing: list[str]) -> str:
+        if not (manage_issues and repository):
+            return "-"
+        return reconcile_values_issue(
+            template,
+            missing,
+            pin,
+            run_url,
+            repository,
+            gh_exec,
+            values_dir=values_dir,
+            retry_delay=retry_delay,
+            label_ensured=label_ensured,
+            open_issues=open_issues,
+        )
+
+    # A changed template with a key its values file has no line for is not run: a skip, never a failure.
+    for name, missing in needs_values:
+        detail = f"asks for values with no line in {display_path(values_path(name, values_dir))}: " + ", ".join(missing)
+        issue_action = values_issue(name, missing)
+        print(f"\n=== {name} (changed) ===\nverdict: SKIP (needs values; issue: {issue_action})", flush=True)
+        rows.append((RunResult(name, "changed", 0, "not run", "-", detail, "", ""), "skip", detail, issue_action))
+
     for spec in specs:
         print(f"\n=== {spec.name} ({spec.source}) ===", flush=True)
-        rc, out = run_template(spec.name, timeout_minutes, checks_override.strip())
+        rc, out = run_template(spec.name, timeout_minutes, checks_override.strip(), values_file(spec.name, values_dir))
         if out:
             print(out.rstrip("\n"), flush=True)
         res = parse_run_output(spec.name, spec.source, rc, out)
         status, skip_reason = classify_result(res)
+        if spec.source == "changed" or status == "pass":
+            # Admitted with a line for every key, or passed with every value answered.
+            closed = values_issue(spec.name, [])
+            if closed.startswith("closed"):
+                print(f"needs-values issue: {closed}", flush=True)
         issue_action = "-"
         if manage_issues and repository:
             issue_action = reconcile_issue(

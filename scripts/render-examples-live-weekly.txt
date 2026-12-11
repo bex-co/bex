@@ -7,9 +7,12 @@
 #     persistent disks, and pre-deploy commands.
 #   - Changed templates: unarchived github.com/render-examples repositories with a commit
 #     touching render.yaml or render.yml in the last `changed_window_days` days, excluding
-#     templates already in the fixed set, templates that ask for service-level `sync: false`
-#     values, and DO_NOT_DO non-goals (`type: workflow`, enabled previews). Newest push
-#     first (name tie-break), capped at `changed_cap` per run.
+#     templates already in the fixed set and DO_NOT_DO non-goals (`type: workflow`, enabled
+#     previews). Newest push first (name tie-break), capped at `changed_cap` per run.
+#     One that asks for service-level `sync: false` values runs only when
+#     scripts/render-examples-live-values/<repo>.txt has a line for each key; otherwise it
+#     is not run, takes no cap slot, and its `<template> needs values` issue names the keys
+#     (w22/m964).
 #   - Budget: 8 fixed + at most 3 changed = at most 11 Blueprint creates per run (< 12).
 
 changed_window_days=7
