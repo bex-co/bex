@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -167,21 +168,25 @@ type GroupingPair struct {
 // candidate project goes when it has no environments left, no apps members,
 // and is not in referencedProjects. Deployed resources are never touched —
 // a populated grouping survives (Render disconnect semantics). Returns the
-// removed names for post-commit auditing.
-func (s *PGStore) ReclaimEmptyBlueprintGroupings(ctx context.Context, tenantID string, pairs []GroupingPair, referencedEnvironments, referencedProjects map[string]bool) (removedEnvironments, removedProjects []string, err error) {
+// removed rows, environments in pairs' order and projects in the order pairs
+// first name them, for post-commit auditing.
+func (s *PGStore) ReclaimEmptyBlueprintGroupings(ctx context.Context, tenantID string, pairs []GroupingPair, referencedEnvironments, referencedProjects map[string]bool) (removedEnvironments []Environment, removedProjects []Project, err error) {
 	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		candidateProjects := map[string]string{} // id → name
+		var candidateProjects []Project
 		for _, pair := range pairs {
-			var projectID string
+			project := Project{TenantID: tenantID, Name: pair.Project}
 			if err := tx.QueryRow(ctx,
 				`SELECT id FROM projects WHERE tenant_id = $1 AND name = $2`, tenantID, pair.Project,
-			).Scan(&projectID); err != nil {
+			).Scan(&project.ID); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					continue
 				}
 				return err
 			}
-			candidateProjects[projectID] = pair.Project
+			projectID := project.ID
+			if !slices.ContainsFunc(candidateProjects, func(p Project) bool { return p.ID == projectID }) {
+				candidateProjects = append(candidateProjects, project)
+			}
 			// Locked so nothing joins between the count and the delete: a
 			// joining row's foreign-key check waits on this lock.
 			var envID string
@@ -216,10 +221,10 @@ func (s *PGStore) ReclaimEmptyBlueprintGroupings(ctx context.Context, tenantID s
 			if _, err := tx.Exec(ctx, `DELETE FROM environments WHERE id = $1`, envID); err != nil {
 				return err
 			}
-			removedEnvironments = append(removedEnvironments, pair.Project+"/"+pair.Environment)
+			removedEnvironments = append(removedEnvironments, Environment{ID: envID, ProjectID: projectID, TenantID: tenantID, Name: pair.Environment})
 		}
-		for projectID, name := range candidateProjects {
-			if referencedProjects[projectID] {
+		for _, project := range candidateProjects {
+			if referencedProjects[project.ID] {
 				continue
 			}
 			var environments, members int
@@ -227,17 +232,17 @@ func (s *PGStore) ReclaimEmptyBlueprintGroupings(ctx context.Context, tenantID s
 				`SELECT
 				   (SELECT count(*) FROM environments WHERE project_id = $1),
 				   (SELECT count(*) FROM apps WHERE project_id = $1)
-				     + (SELECT count(*) FROM apps WHERE scope_project_id = $1)`, projectID,
+				     + (SELECT count(*) FROM apps WHERE scope_project_id = $1)`, project.ID,
 			).Scan(&environments, &members); err != nil {
 				return err
 			}
 			if environments > 0 || members > 0 {
 				continue
 			}
-			if _, err := tx.Exec(ctx, `DELETE FROM projects WHERE id = $1`, projectID); err != nil {
+			if _, err := tx.Exec(ctx, `DELETE FROM projects WHERE id = $1`, project.ID); err != nil {
 				return err
 			}
-			removedProjects = append(removedProjects, name)
+			removedProjects = append(removedProjects, project)
 		}
 		return nil
 	})

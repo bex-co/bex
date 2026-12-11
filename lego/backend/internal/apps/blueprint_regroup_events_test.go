@@ -104,7 +104,10 @@ func labelsAt(a *appv1alpha1.App) string {
 
 // regroupRows are serviceRows less the rows that create the groupings.
 func regroupRows(sink *captureAuditSink) []string {
-	return slices.DeleteFunc(serviceRows(sink), func(row string) bool { return strings.HasPrefix(row, "apps.BlueprintGrouping.") })
+	return slices.DeleteFunc(serviceRows(sink), func(row string) bool {
+		verb, _, _ := strings.Cut(row, " ")
+		return groupingVerb(verb)
+	})
 }
 
 // groupingStackService is managedStackService whose store holds the

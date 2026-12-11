@@ -2584,7 +2584,7 @@ func (s *Service) DisconnectBlueprint(ctx context.Context, bpID, ownerID string)
 // orphaned grouping rows through (*store.PGStore satisfies it). nil ⇒ no
 // reclaim, the pre-w8/m20 behavior.
 type GroupingReclaimer interface {
-	ReclaimEmptyBlueprintGroupings(ctx context.Context, tenantID string, pairs []store.GroupingPair, referencedEnvironments, referencedProjects map[string]bool) (removedEnvironments, removedProjects []string, err error)
+	ReclaimEmptyBlueprintGroupings(ctx context.Context, tenantID string, pairs []store.GroupingPair, referencedEnvironments, referencedProjects map[string]bool) (removedEnvironments []store.Environment, removedProjects []store.Project, err error)
 }
 
 // reclaimBlueprintGroupings deletes the empty grouping rows the disconnected
@@ -2634,12 +2634,14 @@ func (s *Service) reclaimBlueprintGroupings(ctx context.Context, tenantID, manif
 	if err != nil {
 		return fmt.Errorf("blueprint disconnect: grouping reclaim: %w", err)
 	}
+	// Each environment's DeleteEnvironmentEvent comes before its project's
+	// DeleteProjectEvent, as a project delete logs them (w37/m949).
 	var audits []groupingAuditEntry
-	for _, name := range removedEnvironments {
-		audits = append(audits, groupingAuditEntry{action: "environment_reclaimed", project: name})
+	for _, e := range removedEnvironments {
+		audits = append(audits, environmentAudit("environments.DeleteIfEmpty", e))
 	}
-	for _, name := range removedProjects {
-		audits = append(audits, groupingAuditEntry{action: "project_reclaimed", project: name})
+	for _, p := range removedProjects {
+		audits = append(audits, projectAudit("projects.DeleteIfEmpty", p))
 	}
 	s.emitGroupingAudits(ctx, tenantID, audits)
 	return nil

@@ -4207,11 +4207,21 @@ func TestPGReclaimEmptyBlueprintGroupings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(removedEnvs, []string{"rc-empty/staging", "rc-build-sourced/staging"}) {
-		t.Fatalf("removed environments = %v", removedEnvs)
+	// Each removed row names its id and name, for the disconnect's
+	// DeleteEnvironmentEvent and DeleteProjectEvent rows (w37/012).
+	var removedEnvNames []string
+	for _, e := range removedEnvs {
+		project := map[string]string{empty.ID: "rc-empty", buildSourced.ID: "rc-build-sourced"}[e.ProjectID]
+		if !strings.HasPrefix(e.ID, "env-") || e.TenantID != tenant {
+			t.Errorf("removed environment %+v names no stored env- id in %s", e, tenant)
+		}
+		removedEnvNames = append(removedEnvNames, project+"/"+e.Name)
 	}
-	if len(removedProjects) != 1 || removedProjects[0] != "rc-empty" {
-		t.Fatalf("removed projects = %v, want only [rc-empty]", removedProjects)
+	if !slices.Equal(removedEnvNames, []string{"rc-empty/staging", "rc-build-sourced/staging"}) {
+		t.Fatalf("removed environments = %+v", removedEnvs)
+	}
+	if len(removedProjects) != 1 || removedProjects[0] != (Project{ID: empty.ID, TenantID: tenant, Name: "rc-empty"}) {
+		t.Fatalf("removed projects = %+v, want only rc-empty (%s)", removedProjects, empty.ID)
 	}
 	// Survivors intact: the populated environment and the CR-referenced one.
 	if _, err := s.GetEnvironment(ctx, popEnv.ID); err != nil {

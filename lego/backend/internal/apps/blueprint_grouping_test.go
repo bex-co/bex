@@ -24,11 +24,13 @@ package apps
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -49,12 +51,23 @@ func (s *groupingAuditSink) groupingEvents() []core.AuditEvent {
 	defer s.mu.Unlock()
 	var out []core.AuditEvent
 	for _, ev := range s.events {
-		if strings.HasPrefix(ev.Verb, "apps.BlueprintGrouping.") {
+		if groupingVerb(ev.Verb) {
 			out = append(out, ev)
 		}
 	}
 	return out
 }
+
+// groupingVerbs are the verbs a Blueprint's grouping writes record: the
+// project and environment verbs whose rows Render names (w37/012), and bex's
+// row for an environment's changed controls.
+var groupingVerbs = map[string]bool{
+	"projects.CreateWithEnvironments": true, "environments.Create": true,
+	"environments.DeleteIfEmpty": true, "projects.DeleteIfEmpty": true,
+	verbEnvironmentControlsUpdated: true,
+}
+
+func groupingVerb(verb string) bool { return groupingVerbs[verb] }
 
 const groupedManifest = `version: "1"
 projects:
@@ -114,9 +127,9 @@ func TestBlueprintGroupingAuditAndIdempotentResync(t *testing.T) {
 	}
 	first := sink.groupingEvents()
 	if len(first) != 2 {
-		t.Fatalf("first sync grouping audit events = %+v, want project_created + environment_created", first)
+		t.Fatalf("first sync grouping audit events = %+v, want the project's create + the environment's", first)
 	}
-	if first[0].Verb != "apps.BlueprintGrouping.project_created" || first[1].Verb != "apps.BlueprintGrouping.environment_created" {
+	if first[0].Verb != "projects.CreateWithEnvironments" || first[1].Verb != "environments.Create" {
 		t.Fatalf("audit verbs = %q, %q", first[0].Verb, first[1].Verb)
 	}
 	if first[0].Caller != "id-a" || first[0].Resource != core.WorkspaceObject("tea-a") {
@@ -141,11 +154,11 @@ func TestBlueprintGroupingAuditAndIdempotentResync(t *testing.T) {
 
 type fakeGroupingReclaimer struct {
 	pairs       []store.GroupingPair
-	removedEnvs []string
-	removedPrj  []string
+	removedEnvs []store.Environment
+	removedPrj  []store.Project
 }
 
-func (f *fakeGroupingReclaimer) ReclaimEmptyBlueprintGroupings(_ context.Context, _ string, pairs []store.GroupingPair, _, _ map[string]bool) ([]string, []string, error) {
+func (f *fakeGroupingReclaimer) ReclaimEmptyBlueprintGroupings(_ context.Context, _ string, pairs []store.GroupingPair, _, _ map[string]bool) ([]store.Environment, []store.Project, error) {
 	f.pairs = pairs
 	return f.removedEnvs, f.removedPrj, nil
 }
@@ -156,7 +169,10 @@ func TestDisconnectBlueprintSweepsMintedGroupings(t *testing.T) {
 		Branch: "main", Path: CanonicalBlueprintFilename, Manifest: groupedManifest,
 		Status: "active", Name: "app",
 	})
-	reclaimer := &fakeGroupingReclaimer{removedEnvs: []string{"platform/production"}, removedPrj: []string{"platform"}}
+	reclaimer := &fakeGroupingReclaimer{
+		removedEnvs: []store.Environment{{ID: "env-d0000000000000000001", ProjectID: "prj-d0000000000000000001", TenantID: "tea-a", Name: "production"}},
+		removedPrj:  []store.Project{{ID: "prj-d0000000000000000001", TenantID: "tea-a", Name: "platform"}},
+	}
 	sink := &groupingAuditSink{}
 	svc := &Service{Base: &core.Base{Client: fakeClient(), Namespace: "default", Workspace: fakeWorkspace{"id-a": "tea-a"}, Audit: sink}, Blueprints: fs, GroupingReclaim: reclaimer}
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
@@ -168,7 +184,7 @@ func TestDisconnectBlueprintSweepsMintedGroupings(t *testing.T) {
 		t.Fatalf("reclaim pairs = %+v", reclaimer.pairs)
 	}
 	events := sink.groupingEvents()
-	if len(events) != 2 || events[0].Verb != "apps.BlueprintGrouping.environment_reclaimed" || events[1].Verb != "apps.BlueprintGrouping.project_reclaimed" {
+	if len(events) != 2 || events[0].Verb != "environments.DeleteIfEmpty" || events[1].Verb != "projects.DeleteIfEmpty" {
 		t.Fatalf("reclaim audit events = %+v", events)
 	}
 	// w8/m37 t001: the disconnected row reads as absent on ordinary lookups,
@@ -178,5 +194,154 @@ func TestDisconnectBlueprintSweepsMintedGroupings(t *testing.T) {
 	}
 	if b := fs.blueprints["blp-1"]; b.Status != "disconnected" || b.AutoSync {
 		t.Fatalf("stored blueprint must stay disconnected, got %+v", b)
+	}
+}
+
+// storeGroupingReclaimer reclaims st's groupings as the PG store does: each
+// named environment no service row is placed in, then each named project left
+// with no environment.
+type storeGroupingReclaimer struct{ st *blueprintGroupingTestStore }
+
+func (r storeGroupingReclaimer) ReclaimEmptyBlueprintGroupings(_ context.Context, tenantID string, pairs []store.GroupingPair, _, _ map[string]bool) (environments []store.Environment, projects []store.Project, _ error) {
+	st := r.st
+	occupied := map[string]bool{}
+	for _, row := range st.appCreates {
+		occupied[row.EnvironmentID] = true
+	}
+	var candidates []store.Project
+	for _, pair := range pairs {
+		i := slices.IndexFunc(st.projects, func(p store.Project) bool { return p.TenantID == tenantID && p.Name == pair.Project })
+		if i < 0 {
+			continue
+		}
+		project := st.projects[i]
+		if !slices.Contains(candidates, project) {
+			candidates = append(candidates, project)
+		}
+		j := slices.IndexFunc(st.environments, func(e store.Environment) bool { return e.ProjectID == project.ID && e.Name == pair.Environment })
+		if j < 0 || occupied[st.environments[j].ID] {
+			continue
+		}
+		environments = append(environments, st.environments[j])
+		st.environments = slices.Delete(st.environments, j, j+1)
+	}
+	for _, project := range candidates {
+		if slices.ContainsFunc(st.environments, func(e store.Environment) bool { return e.ProjectID == project.ID }) {
+			continue
+		}
+		projects = append(projects, project)
+		st.projects = slices.DeleteFunc(st.projects, func(p store.Project) bool { return p.ID == project.ID })
+	}
+	return environments, projects, nil
+}
+
+// w37/012: the projects and environments a Blueprint creates are recorded as
+// the project and environment verbs record their own — Render's
+// CreateProjectEvent and one CreateEnvironmentEvent per environment, after
+// the project's row — and those its disconnect reclaims as one
+// DeleteEnvironmentEvent each, then DeleteProjectEvent, each naming the prj-
+// or evm- id and the name, as a project created or deleted over the API is
+// logged (w37/m949). A refused apply records none.
+func TestBlueprintGroupingsRecordTheProjectAndEnvironmentEvents(t *testing.T) {
+	const manifest = `version: "1"
+projects:
+  - name: platform
+    environments:
+      - name: production
+        services:
+          - type: web
+            name: web
+            runtime: image
+            image:
+              url: nginx:alpine
+  - name: tools
+    environments:
+      - name: staging
+      - name: preview
+`
+	st := &blueprintGroupingTestStore{recordingStore: &recordingStore{}}
+	svc, _ := newTenantStoreService(fakeWorkspace{"id-a": "tea-a"}, st)
+	svc.BlueprintGroups = st
+	svc.Environments = st
+	sink := &groupingAuditSink{}
+	svc.Audit = sink
+	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "id-a", Method: "oauth2"})
+	rows := func(from int) []string {
+		t.Helper()
+		var out []string
+		for _, ev := range sink.groupingEvents()[from:] {
+			if ev.Caller != "id-a" || ev.Resource != core.WorkspaceObject("tea-a") || ev.Outcome != core.AuditAllowed || ev.Relation != core.RelCanCreate {
+				t.Errorf("%s row = %+v, want an allowed can_create row by id-a in tea-a", ev.Verb, ev)
+			}
+			out = append(out, ev.Verb+" "+ev.Target+" "+ev.TargetName)
+		}
+		return out
+	}
+
+	// Refused by the grouping cap before any write: no row.
+	held := store.Project{ID: ids.New(ids.Project), TenantID: "tea-a", Name: "held"}
+	st.projects = []store.Project{held}
+	svc.MaxGroupings = 1
+	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: manifest}); err == nil {
+		t.Fatal("an apply over the grouping cap succeeded")
+	}
+	if got := rows(0); len(got) != 0 {
+		t.Fatalf("a refused apply recorded %v", got)
+	}
+	st.projects, svc.MaxGroupings = nil, 0
+
+	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: manifest}); err != nil {
+		t.Fatal(err)
+	}
+	project := func(name string) store.Project {
+		t.Helper()
+		i := slices.IndexFunc(st.projects, func(p store.Project) bool { return p.Name == name })
+		if i < 0 {
+			t.Fatalf("no project %s in %+v", name, st.projects)
+		}
+		return st.projects[i]
+	}
+	platform, tools := project("platform"), project("tools")
+	environment := func(p store.Project, name string) string {
+		t.Helper()
+		e := storedEnvironment(t, st, p.Name, name)
+		public := ids.EnvironmentPublicID(e.ID)
+		if !strings.HasPrefix(public, "evm-") {
+			t.Fatalf("environment %s/%s has no public evm- id: %q", p.Name, name, public)
+		}
+		return "environment:" + public
+	}
+	production, staging, preview := environment(platform, "production"), environment(tools, "staging"), environment(tools, "preview")
+	created := []string{
+		"projects.CreateWithEnvironments project:" + platform.ID + " platform",
+		"environments.Create " + production + " production",
+		"projects.CreateWithEnvironments project:" + tools.ID + " tools",
+		"environments.Create " + staging + " staging",
+		"environments.Create " + preview + " preview",
+	}
+	if got := rows(0); !slices.Equal(got, created) {
+		t.Fatalf("the apply recorded\n  %v\nwant\n  %v", got, created)
+	}
+
+	// The disconnect reclaims tools and its two empty environments; platform
+	// keeps the service it holds, and with it its environment.
+	svc.Blueprints = newFakeBlueprintStore(store.Blueprint{
+		ID: "blp-1", TenantID: "tea-a", Repo: "https://github.com/a/app", Branch: "main",
+		Path: CanonicalBlueprintFilename, Manifest: manifest, Status: "active", Name: "app",
+	})
+	svc.GroupingReclaim = storeGroupingReclaimer{st}
+	if err := svc.DisconnectBlueprint(ctx, "blp-1", "tea-a"); err != nil {
+		t.Fatal(err)
+	}
+	reclaimed := []string{
+		"environments.DeleteIfEmpty " + staging + " staging",
+		"environments.DeleteIfEmpty " + preview + " preview",
+		"projects.DeleteIfEmpty project:" + tools.ID + " tools",
+	}
+	if got := rows(len(created)); !slices.Equal(got, reclaimed) {
+		t.Fatalf("the disconnect recorded\n  %v\nwant\n  %v", got, reclaimed)
+	}
+	if len(st.projects) != 1 || st.projects[0].ID != platform.ID {
+		t.Fatalf("projects after the disconnect = %+v, want platform alone", st.projects)
 	}
 }

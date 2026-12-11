@@ -2885,34 +2885,37 @@ func (s *Service) applyBlueprintGroupings(ctx context.Context, groupings []parse
 // and recorded post-commit (w8/m20 t003) — audit rows must never describe a
 // rolled-back transaction.
 type groupingAuditEntry struct {
-	action      string
-	project     string
-	environment string
+	verb, relation, target, name string
 	// isolationMoved marks an environment created isolated or whose isolation
 	// flipped: the workspace's NetworkPolicies must re-converge.
 	isolationMoved bool
 }
+
+// projectAudit and environmentAudit record a project or environment a
+// Blueprint creates, or its disconnect reclaims, under the verb the project or
+// environment API records for the same action (w37/012), so it reads as
+// Render's CreateProjectEvent, CreateEnvironmentEvent, DeleteEnvironmentEvent
+// or DeleteProjectEvent by its prj- or evm- id and name, as a project created
+// or deleted over the API does (w37/m949).
+func projectAudit(verb string, p store.Project) groupingAuditEntry {
+	return groupingAuditEntry{verb: verb, relation: core.RelCanCreate, target: core.ProjectTarget(p.ID), name: p.Name}
+}
+
+func environmentAudit(verb string, e store.Environment) groupingAuditEntry {
+	return groupingAuditEntry{verb: verb, relation: core.RelCanCreate, target: core.EnvironmentTarget(id.EnvironmentPublicID(e.ID)), name: e.Name}
+}
+
+// verbEnvironmentControlsUpdated is bex's own row, with no relation, for a
+// sync that changed an existing environment's protection or isolation.
+const verbEnvironmentControlsUpdated = "apps.BlueprintGrouping.environment_controls_updated"
 
 // emitGroupingAudits records the sync's grouping mutations in the audit log.
 // Audit-log-only (not the per-service events feed): groupings are
 // workspace-scoped. Blueprint-driven grouping writes previously bypassed
 // audit entirely (w1/049 #5).
 func (s *Service) emitGroupingAudits(ctx context.Context, tenantID string, audits []groupingAuditEntry) {
-	identity, _ := core.IdentityFrom(ctx)
 	for _, entry := range audits {
-		target := "project:" + entry.project
-		name := entry.project
-		if entry.environment != "" {
-			target = "environment:" + entry.project + "/" + entry.environment
-			name = entry.environment
-		}
-		core.RecordAuditEvent(ctx, s.Audit, core.AuditEvent{
-			Caller: identity.Subject, CallerMethod: identity.CallerMethod(),
-			Verb:     "apps.BlueprintGrouping." + entry.action,
-			Resource: core.WorkspaceObject(tenantID),
-			Target:   target, TargetName: name,
-			Outcome: core.AuditAllowed, At: s.Now(),
-		})
+		s.RecordAllowedWrite(ctx, entry.verb, entry.relation, tenantID, entry.target, entry.name)
 	}
 }
 
@@ -2964,7 +2967,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 			}
 			projectCount++
 			byName[grouping.projectName] = project
-			audits = append(audits, groupingAuditEntry{action: "project_created", project: grouping.projectName})
+			audits = append(audits, projectAudit("projects.CreateWithEnvironments", project))
 		}
 		environments, listed := environmentsByProject[project.ID]
 		if !listed {
@@ -2996,7 +2999,7 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 			environmentCount++
 			created = true
 			environmentsByProject[project.ID] = append(environmentsByProject[project.ID], environment)
-			audits = append(audits, groupingAuditEntry{action: "environment_created", project: grouping.projectName, environment: grouping.environmentName})
+			audits = append(audits, environmentAudit("environments.Create", environment))
 		}
 		// An omitted permissions/networking block PRESERVES the environment's
 		// current protected status / isolation rather than forcing it disabled
@@ -3046,7 +3049,8 @@ func (s *Service) applyBlueprintGroupingsWith(ctx context.Context, groups Bluepr
 				// The environment_created entry this iteration appended.
 				audits[len(audits)-1].isolationMoved = isolationMoved
 			} else {
-				audits = append(audits, groupingAuditEntry{action: "environment_controls_updated", project: grouping.projectName, environment: grouping.environmentName, isolationMoved: isolationMoved})
+				audits = append(audits, groupingAuditEntry{verb: verbEnvironmentControlsUpdated,
+					target: "environment:" + grouping.projectName + "/" + grouping.environmentName, name: grouping.environmentName, isolationMoved: isolationMoved})
 			}
 		}
 		out[blueprintGroupingKey(grouping.projectName, grouping.environmentName)] = core.EnvironmentAssignment{

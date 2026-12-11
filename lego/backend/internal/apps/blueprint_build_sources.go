@@ -900,7 +900,7 @@ func (s *Service) applyBlueprintSourceProjects(ctx context.Context, names []stri
 				return fmt.Errorf("creating Blueprint project %q: %w", name, err)
 			}
 			byName[name] = project
-			audits = append(audits, groupingAuditEntry{action: "project_created", project: name})
+			audits = append(audits, projectAudit("projects.CreateWithEnvironments", project))
 		}
 		assignments[blueprintGroupingKey(name, "")] = core.EnvironmentAssignment{ProjectID: project.ID}
 	}

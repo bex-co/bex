@@ -28,6 +28,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/bex-co/bex/lego/backend/internal/apps"
+	"github.com/bex-co/bex/lego/backend/internal/audit"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/events"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -86,7 +87,7 @@ func newRegroupPG(t *testing.T, name string) regroupPG {
 	base.Audit = st
 	handler, srv := serverWith(t, base, Deps{
 		WorkspaceStore: st, Store: st, ProjectsStore: st, EnvironmentsStore: st, AppPlacements: st, EventStore: st,
-		BlueprintsStore: st, Identities: metadataIdentities{},
+		BlueprintsStore: st, Identities: metadataIdentities{}, Audit: &audit.Service{Base: base, Store: st},
 	})
 	return regroupPG{ctx: ctx, pool: pool, st: st, owner: owner.ID, handler: handler, srv: srv}
 }
