@@ -154,12 +154,33 @@ var auditLogGQLType = graphql.NewObject(graphql.ObjectConfig{
 // also calls.
 func (s *Service) GraphQLQuery() graphql.Fields {
 	return graphql.Fields{
-		"auditLogs":             s.auditLogsField("ownerId", s.List),
-		"organizationAuditLogs": s.auditLogsField("organizationId", s.ListOrganization),
+		// Each field authorizes before the arguments are judged, like the
+		// REST routes: an unauthorized caller reads the authz refusal,
+		// never a 400 naming which argument was wrong. The verbs are
+		// explicit so denials audit as audit.List /
+		// audit.ListOrganization, as the s.List / s.ListOrganization calls
+		// recorded.
+		"auditLogs": s.auditLogsField("ownerId", func(ctx context.Context, id string) (func(Filter) ([]Event, error), error) {
+			ownerID, err := s.AuthorizeWorkspaceAuditLogAs(ctx, "audit.List", id)
+			if err != nil {
+				return nil, err
+			}
+			return func(f Filter) ([]Event, error) { return s.listAuthorized(ctx, ownerID, f) }, nil
+		}),
+		"organizationAuditLogs": s.auditLogsField("organizationId", func(ctx context.Context, id string) (func(Filter) ([]Event, error), error) {
+			orgKey, err := s.AuthorizeOrganizationAuditLogAs(ctx, "audit.ListOrganization", id)
+			if err != nil {
+				return nil, err
+			}
+			return func(f Filter) ([]Event, error) { return s.listOrganizationAuthorized(ctx, id, orgKey, f) }, nil
+		}),
 	}
 }
 
-func (s *Service) auditLogsField(key string, list func(context.Context, string, Filter) ([]Event, error)) *graphql.Field {
+// auditLogsField is one audit-log list field: authorize reads the id, judges
+// the shared arguments once, then reads. authorize runs first so the filter
+// is never judged for a caller who cannot read the log.
+func (s *Service) auditLogsField(key string, authorize func(context.Context, string) (func(Filter) ([]Event, error), error)) *graphql.Field {
 	return &graphql.Field{
 		Type: graphql.NewList(auditLogGQLType),
 		Args: graphql.FieldConfigArgument{
@@ -171,6 +192,10 @@ func (s *Service) auditLogsField(key string, list func(context.Context, string, 
 			"limit":     gqlutil.Arg(graphql.Int),
 		},
 		Resolve: func(p graphql.ResolveParams) (any, error) {
+			read, err := authorize(p.Context, p.Args[key].(string))
+			if err != nil {
+				return nil, err
+			}
 			f, err := FilterOf(
 				gqlutil.Str(p.Args, "startTime"), gqlutil.Str(p.Args, "endTime"),
 				gqlutil.Str(p.Args, "direction"), gqlutil.Str(p.Args, "cursor"), gqlutil.Int(p.Args, "limit"),
@@ -178,7 +203,7 @@ func (s *Service) auditLogsField(key string, list func(context.Context, string, 
 			if err != nil {
 				return nil, err
 			}
-			events, err := list(p.Context, p.Args[key].(string), f)
+			events, err := read(f)
 			if err != nil {
 				return nil, err
 			}

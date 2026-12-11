@@ -231,13 +231,22 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 	}
 	deliveriesHandler := func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		// The endpoint scopes (and authorizes) before the window is
+		// judged, like the deploy and jobs lists: an unauthorized caller
+		// reads the authz refusal, never a 400 naming which argument was
+		// wrong. PageParams is lenient, so it stays ahead.
 		cursor, limit := core.PageParams(q)
+		ctx, err := s.scopeDeliveries(r.Context(), "webhooks.ListDeliveriesFiltered", q.Get("ownerId"), r.PathValue("id"))
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		window, err := core.QueryTimeWindow(q, "sentBefore", "sentAfter")
 		if err != nil {
 			core.WriteErr(w, err)
 			return
 		}
-		views, err := s.ListDeliveriesFiltered(r.Context(), q.Get("ownerId"), r.PathValue("id"), DeliveryFilter{
+		views, err := s.listDeliveriesFetched(ctx, r.PathValue("id"), DeliveryFilter{
 			Cursor: cursor, Limit: limit, SentAfter: window.After, SentBefore: window.Before,
 			Status: q.Get("status"),
 		})

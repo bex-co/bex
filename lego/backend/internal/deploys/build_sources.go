@@ -203,6 +203,18 @@ func (s *Service) buildSourceApp(ctx context.Context, relation, id string) (cont
 	return ctx, a, core.BuildSourceOrNotFound(a)
 }
 
+// buildSourceAppAs is buildSourceApp with the verb named by the caller, for
+// a path that reaches the seam through a closure, where callerVerb would
+// record that frame's name instead of the verb's ("deploys.ListBuilds").
+func (s *Service) buildSourceAppAs(ctx context.Context, verb, relation, id string) (context.Context, *appv1alpha1.App, error) {
+	ctx = core.WithBuildSources(ctx)
+	a, err := s.AuthorizeAppAs(ctx, verb, relation, id)
+	if err != nil {
+		return ctx, nil, err
+	}
+	return ctx, a, core.BuildSourceOrNotFound(a)
+}
+
 // BuildRequest is what a build of a build source takes: Render's
 // trigger-build-source-build body, and the commit its dashboard's Build a
 // specific commit sends (w2/m862).
@@ -422,6 +434,14 @@ func (s *Service) ListBuilds(ctx context.Context, id, cursor string, limit int) 
 	if err != nil {
 		return nil, err
 	}
+	return s.listBuildsFetched(ctx, carrier, cursor, limit)
+}
+
+// listBuildsFetched is ListBuilds for a build source the caller already
+// authorized (with the ListBuilds verb). Adapters authorize first
+// (buildSourceAppAs) so an unauthorized caller reads the authz refusal
+// before the limit is judged.
+func (s *Service) listBuildsFetched(ctx context.Context, carrier *appv1alpha1.App, cursor string, limit int) ([]BuildView, error) {
 	deploys, err := s.listFetched(ctx, carrier, ListFilter{Cursor: cursor, Limit: limit})
 	if err != nil {
 		return nil, err
@@ -1021,11 +1041,20 @@ func (s *Service) buildGQLQueryFields() graphql.Fields {
 			Type: graphql.NewList(buildGQLType),
 			Args: gqlutil.PageArgs(graphql.FieldConfigArgument{"buildSourceId": gqlutil.ReqArg(graphql.String)}),
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// The build source authorizes before the limit is judged,
+				// like the REST builds read: an unauthorized caller reads
+				// the authz refusal, never the limit's 400. The As seam
+				// keeps the audit verb the s.ListBuilds call recorded
+				// instead of the closure's frame.
+				ctx, carrier, err := s.buildSourceAppAs(p.Context, "deploys.ListBuilds", core.RelCanViewActivity, p.Args["buildSourceId"].(string))
+				if err != nil {
+					return nil, err
+				}
 				limit, err := gqlutil.PageLimitOrDefault(p.Args)
 				if err != nil {
 					return nil, err
 				}
-				builds, err := s.ListBuilds(p.Context, p.Args["buildSourceId"].(string), gqlutil.Str(p.Args, "cursor"), limit)
+				builds, err := s.listBuildsFetched(ctx, carrier, gqlutil.Str(p.Args, "cursor"), limit)
 				if err != nil {
 					return nil, err
 				}
@@ -1174,11 +1203,20 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listBuildsArgs) (*mcp.CallToolResult, listBuildsResult, error) {
+		// The build source authorizes before the limit is judged, like
+		// the REST builds read: an unauthorized caller reads the authz
+		// refusal, never the limit's 400. The As seam keeps the audit
+		// verb the s.ListBuilds call recorded instead of the closure's
+		// frame.
+		ctx, carrier, err := s.buildSourceAppAs(ctx, "deploys.ListBuilds", core.RelCanViewActivity, in.BuildSourceID)
+		if err != nil {
+			return nil, listBuildsResult{}, err
+		}
 		limit, err := core.ValidatePageLimitOrDefault(in.Limit)
 		if err != nil {
 			return nil, listBuildsResult{}, err
 		}
-		builds, err := s.ListBuilds(ctx, in.BuildSourceID, in.Cursor, limit)
+		builds, err := s.listBuildsFetched(ctx, carrier, in.Cursor, limit)
 		return nil, listBuildsResult{Builds: toBuildList(builds)}, err
 	})
 	mcputil.AddTool(srv, &mcp.Tool{

@@ -112,6 +112,14 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"status":     gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// The endpoint scopes (and authorizes) before the limit
+				// and window are judged, like the REST deliveries read:
+				// an unauthorized caller reads the authz refusal, never a
+				// 400 naming which argument was wrong.
+				ctx, err := s.scopeDeliveries(p.Context, "webhooks.ListDeliveriesFiltered", gqlutil.Str(p.Args, "ownerId"), p.Args["endpointId"].(string))
+				if err != nil {
+					return nil, err
+				}
 				limit, err := gqlutil.PageLimitOrDefault(p.Args)
 				if err != nil {
 					return nil, err
@@ -124,7 +132,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.ListDeliveriesFiltered(p.Context, gqlutil.Str(p.Args, "ownerId"), p.Args["endpointId"].(string), DeliveryFilter{
+				return s.listDeliveriesFetched(ctx, p.Args["endpointId"].(string), DeliveryFilter{
 					Cursor: gqlutil.Str(p.Args, "cursor"), Limit: limit,
 					SentAfter: sentAfter, SentBefore: sentBefore, Status: gqlutil.Str(p.Args, "status"),
 				})

@@ -64,8 +64,16 @@ func (b *Base) OrganizationKey(ctx context.Context) (orgID string, isOrgKey bool
 // Admin, can_manage as before, or an audit-log key of the org the workspace
 // belongs to now.
 func (b *Base) AuthorizeWorkspaceAuditLog(ctx context.Context, workspaceID string) (string, error) {
+	return b.AuthorizeWorkspaceAuditLogAs(ctx, callerVerb(ctx, verbFrameSkip), workspaceID)
+}
+
+// AuthorizeWorkspaceAuditLogAs is AuthorizeWorkspaceAuditLog with the verb
+// named by the caller, for a path that reaches the seam through a closure,
+// where callerVerb would record that frame's name ("audit.serveAuditLogs.func1"
+// instead of "audit.List"); see AuthorizeAppAs.
+func (b *Base) AuthorizeWorkspaceAuditLogAs(ctx context.Context, verb, workspaceID string) (string, error) {
 	workspaceID, resolveErr := b.workspaceArgument(ctx, workspaceID)
-	_, err := b.authorizeAuditLog(ctx, WorkspaceObject(workspaceID), callerVerb(ctx, verbFrameSkip), resolveErr)
+	_, err := b.authorizeAuditLog(ctx, WorkspaceObject(workspaceID), verb, resolveErr)
 	return workspaceID, err
 }
 
@@ -73,7 +81,13 @@ func (b *Base) AuthorizeWorkspaceAuditLog(ctx context.Context, workspaceID strin
 // can_manage on the org (its Owners) as before, or one of the org's
 // audit-log keys, which orgKey reports.
 func (b *Base) AuthorizeOrganizationAuditLog(ctx context.Context, orgID string) (orgKey bool, err error) {
-	return b.authorizeAuditLog(ctx, OrganizationObject(orgID), callerVerb(ctx, verbFrameSkip), nil)
+	return b.AuthorizeOrganizationAuditLogAs(ctx, callerVerb(ctx, verbFrameSkip), orgID)
+}
+
+// AuthorizeOrganizationAuditLogAs is AuthorizeOrganizationAuditLog with the
+// verb named by the caller; see AuthorizeWorkspaceAuditLogAs.
+func (b *Base) AuthorizeOrganizationAuditLogAs(ctx context.Context, verb, orgID string) (orgKey bool, err error) {
+	return b.authorizeAuditLog(ctx, OrganizationObject(orgID), verb, nil)
 }
 
 // authorizeAuditLog is the one decision behind both: a person or a workspace

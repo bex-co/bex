@@ -67,6 +67,14 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.NonNullProps("limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listJobsArgs) (*mcp.CallToolResult, listJobsResult, error) {
+		// Authorize before judging the limit, like the REST list: an
+		// unauthorized caller reads forbidden, never the argument's
+		// refusal. The As seam keeps the jobs.List audit verb the s.List
+		// call recorded instead of the closure's frame.
+		a, err := s.AuthorizeAppAs(ctx, "jobs.List", core.RelCanView, in.ServiceID)
+		if err != nil {
+			return nil, listJobsResult{}, err
+		}
 		limit, _, err := core.ValidateOptionalPageLimit(in.Limit)
 		if err != nil {
 			return nil, listJobsResult{}, err
@@ -75,7 +83,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, listJobsResult{}, err
 		}
-		views, err := s.List(ctx, in.ServiceID, filter)
+		views, err := s.listFetched(ctx, a, in.ServiceID, filter)
 		if err != nil {
 			return nil, listJobsResult{}, err
 		}

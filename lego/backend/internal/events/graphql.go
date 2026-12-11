@@ -394,6 +394,14 @@ func (s *Service) databaseEventsField() *graphql.Field {
 			"include":    gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
 		},
 		Resolve: func(p graphql.ResolveParams) (any, error) {
+			// Authorize the database before judging after/before: an
+			// unauthorized caller reads forbidden, never the bound's 400.
+			// The verb is explicit so the denial audits as
+			// events.ListDatabase, as the s.ListDatabase call recorded.
+			d, err := s.authorizeDatabaseForEvents(p.Context, "events.ListDatabase", p.Args["databaseId"].(string))
+			if err != nil {
+				return nil, err
+			}
 			after, err := core.ParseTime("after", gqlutil.Str(p.Args, "after"))
 			if err != nil {
 				return nil, err
@@ -403,7 +411,7 @@ func (s *Service) databaseEventsField() *graphql.Field {
 				return nil, err
 			}
 			descending, ok := p.Args["descending"].(bool)
-			return s.ListDatabase(p.Context, p.Args["databaseId"].(string), DatabaseFilter{
+			return s.listDatabaseFetched(p.Context, d, DatabaseFilter{
 				Types: gqlutil.StringList(p.Args["include"]),
 				After: after, Before: before, Limit: gqlutil.ClampedLimit(p.Args),
 				Ascending: ok && !descending,

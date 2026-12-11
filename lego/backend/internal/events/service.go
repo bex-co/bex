@@ -1249,6 +1249,14 @@ func (s *Service) List(ctx context.Context, service string, filter Filter) ([]Ev
 	if err != nil {
 		return nil, err
 	}
+	return s.listFetched(ctx, a, service, filter)
+}
+
+// listFetched is List for a service the caller already authorized, which
+// AuthorizeApp returns only while no delete was accepted. Adapters authorize
+// first (AuthorizeAppAs with the List verb) so an unauthorized caller reads
+// the authz refusal before any filter argument is judged.
+func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, service string, filter Filter) ([]Event, error) {
 	if s.Store == nil {
 		return nil, core.ErrEventsUnavailable
 	}
@@ -1488,20 +1496,40 @@ type DatabasePage struct {
 // the database's activity is refused as List refuses one for a service. Render
 // has no REST or MCP list of a database's events, so GraphQL alone serves it.
 func (s *Service) ListDatabase(ctx context.Context, databaseID string, filter DatabaseFilter) (DatabasePage, error) {
-	if kind, ok := ids.KindOf(databaseID); !ok || kind != ids.Postgres {
-		if err := s.Authorize(ctx, core.RelCanViewActivity); err != nil {
-			return DatabasePage{}, err
-		}
-		return DatabasePage{}, core.NewBadRequestError(DatabaseIDInvalidCode,
-			"databaseId must be a managed Postgres's dpg-… id", map[string]any{"databaseId": databaseID})
-	}
-	d, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, databaseID)
+	d, err := s.authorizeDatabaseForEvents(ctx, "events.ListDatabase", databaseID)
 	if err != nil {
 		return DatabasePage{}, err
 	}
-	if err := core.NotFoundIfDeleting(d); err != nil {
-		return DatabasePage{}, err
+	return s.listDatabaseFetched(ctx, d, filter)
+}
+
+// authorizeDatabaseForEvents is ListDatabase's head: the workspace gate, the
+// id-shape refusal, and the database's own authorization, in that order. The
+// GraphQL adapter runs it before judging after/before so an unauthorized
+// caller reads the authz refusal, never a bound's 400. The verb is explicit
+// so every path audits as events.ListDatabase, as the s.ListDatabase call
+// recorded, instead of a closure's frame.
+func (s *Service) authorizeDatabaseForEvents(ctx context.Context, verb, databaseID string) (*appv1alpha1.Database, error) {
+	if kind, ok := ids.KindOf(databaseID); !ok || kind != ids.Postgres {
+		if err := s.AuthorizeAs(ctx, verb, core.RelCanViewActivity); err != nil {
+			return nil, err
+		}
+		return nil, core.NewBadRequestError(DatabaseIDInvalidCode,
+			"databaseId must be a managed Postgres's dpg-… id", map[string]any{"databaseId": databaseID})
 	}
+	d, err := s.AuthorizeDatabaseAs(ctx, verb, core.RelCanViewActivity, databaseID)
+	if err != nil {
+		return nil, err
+	}
+	if err := core.NotFoundIfDeleting(d); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// listDatabaseFetched is ListDatabase past authorization: the window and the
+// read.
+func (s *Service) listDatabaseFetched(ctx context.Context, d *appv1alpha1.Database, filter DatabaseFilter) (DatabasePage, error) {
 	if s.Store == nil {
 		return DatabasePage{}, core.ErrEventsUnavailable
 	}

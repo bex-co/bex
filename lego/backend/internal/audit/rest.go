@@ -388,27 +388,49 @@ func filterFromQuery(q url.Values) (Filter, error) {
 // It also mounts Render's GET /v1/organizations/{orgId}/audit-logs (w7/m464,
 // ADR115 D7): the same parameters and rows, for an org's Owners.
 func (s *Service) RegisterREST(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/owners/{ownerId}/audit-logs", s.serveAuditLogs("ownerId", s.List))
-	mux.HandleFunc("GET /v1/organizations/{orgId}/audit-logs", s.serveAuditLogs("orgId", s.ListOrganization))
+	// Each route authorizes before the filter is judged, like the deploy,
+	// jobs and metrics lists: an unauthorized caller reads the authz
+	// refusal, never a 400 naming which argument was wrong. The As seam
+	// keeps the audit verb the s.List/s.ListOrganization call recorded
+	// instead of the closure's frame.
+	mux.HandleFunc("GET /v1/owners/{ownerId}/audit-logs", func(w http.ResponseWriter, r *http.Request) {
+		ownerID, err := s.AuthorizeWorkspaceAuditLogAs(r.Context(), "audit.List", r.PathValue("ownerId"))
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		s.serveAuditLogs(w, r, func(filter Filter) ([]Event, error) {
+			return s.listAuthorized(r.Context(), ownerID, filter)
+		})
+	})
+	mux.HandleFunc("GET /v1/organizations/{orgId}/audit-logs", func(w http.ResponseWriter, r *http.Request) {
+		orgKey, err := s.AuthorizeOrganizationAuditLogAs(r.Context(), "audit.ListOrganization", r.PathValue("orgId"))
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
+		s.serveAuditLogs(w, r, func(filter Filter) ([]Event, error) {
+			return s.listOrganizationAuthorized(r.Context(), r.PathValue("orgId"), orgKey, filter)
+		})
+	})
 }
 
-// serveAuditLogs answers one of Render's audit-log lists through list.
-func (s *Service) serveAuditLogs(param string, list func(context.Context, string, Filter) ([]Event, error)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		filter, err := filterFromQuery(r.URL.Query())
-		if err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		events, err := list(r.Context(), r.PathValue(param), filter)
-		if err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		if err := s.resolveActors(r.Context(), events); err != nil {
-			core.WriteErr(w, err)
-			return
-		}
-		core.WriteJSON(w, http.StatusOK, toAuditLogList(events))
+// serveAuditLogs parses the query, reads through list, and answers one of
+// Render's audit-log lists. The caller authorized first.
+func (s *Service) serveAuditLogs(w http.ResponseWriter, r *http.Request, list func(Filter) ([]Event, error)) {
+	filter, err := filterFromQuery(r.URL.Query())
+	if err != nil {
+		core.WriteErr(w, err)
+		return
 	}
+	events, err := list(filter)
+	if err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	if err := s.resolveActors(r.Context(), events); err != nil {
+		core.WriteErr(w, err)
+		return
+	}
+	core.WriteJSON(w, http.StatusOK, toAuditLogList(events))
 }
