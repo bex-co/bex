@@ -22,6 +22,8 @@ SANDBOX_SRC="$root/infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml"
 GITOPS_SRC="$root/deploy/gitops/base"
 PACKER_SRC="$root/infra/packer/bex-worker.pkr.hcl"
 TIERS_SRC="$root/lego/types/tiers/tiers.yaml"
+RELEASE_SRC="$root/infra/packer/release.conf"
+FRAMING_SRC="$root/infra/packer/log-record-framing"
 
 fails=0
 tmp="$(mktemp -d)"
@@ -36,6 +38,9 @@ fixture() {
   cp "$GITOPS_SRC/build-image-prewarm.yaml" "$GITOPS_SRC/log-shipper.yaml" "$dir/gitops/"
   cp "$PACKER_SRC" "$dir/bex-worker.pkr.hcl"
   cp "$TIERS_SRC" "$dir/tiers.yaml"
+  cp "$RELEASE_SRC" "$dir/release.conf"
+  cp -r "$FRAMING_SRC" "$dir/framing"
+  cp "$GITOPS_SRC/autoscaler.yaml" "$dir/autoscaler.yaml"
   echo "$dir"
 }
 
@@ -43,7 +48,8 @@ fixture() {
 assert() {
   local label="$1" want="$2" dir="$3" needle="${4:-}" err got
   set +e
-  err="$(OVERLAY_FILE="$dir/cluster.yaml" SANDBOX_OVERLAY_FILE="$dir/sandbox-pool.yaml" GITOPS_BASE_DIR="$dir/gitops" PACKER_FILE="$dir/bex-worker.pkr.hcl" TIERS_FILE="$dir/tiers.yaml" "$SCRIPT" 2>&1 >/dev/null)"
+  err="$(OVERLAY_FILE="$dir/cluster.yaml" SANDBOX_OVERLAY_FILE="$dir/sandbox-pool.yaml" GITOPS_BASE_DIR="$dir/gitops" PACKER_FILE="$dir/bex-worker.pkr.hcl" TIERS_FILE="$dir/tiers.yaml" \
+    SNAPSHOT_RELEASE_FILE="$dir/release.conf" FRAMING_DIR="$dir/framing" AUTOSCALER_APP_FILE="$dir/autoscaler.yaml" "$SCRIPT" 2>&1 >/dev/null)"
   got=$?
   set -e
   if [ "$got" -ne "$want" ]; then
@@ -345,6 +351,99 @@ assert "a joining check that also selects joined Machines" 1 "$d" "bex-platform'
 d="$(fixture retired-check)"
 yq -i '(select(.kind=="MachineHealthCheck" and .metadata.name=="bex-control-plane-ready-10m") | .metadata.name) = "bex-control-plane-unhealthy-5m"' "$d/cluster.yaml"
 assert "a retired MachineHealthCheck name" 1 "$d" "retired MachineHealthCheck names are back"
+
+# ── A one-minor hop lands in stages (w5/m974 t004) ───────────────────────────
+# The bake, the control plane and each pool move in separate commits, because a
+# change under the overlay reconciles production at once. Every stage must pass,
+# and the states a hop must never reach must fail. Explicit versions keep these
+# cases independent of the version the repository runs today.
+selector() { echo "bex-worker-k8s-$(echo "$1" | cut -d. -f1)-$(echo "$1" | cut -d. -f2)"; }
+# set_bake <dir> <version>: what a bake commit moves together.
+set_bake() {
+  local dir="$1" v="$2" sel
+  sel="$(selector "$v")"
+  sed -i -E "/variable \"kubernetes_version\"/,/}/ s/default[[:space:]]*=[[:space:]]*\"[^\"]+\"/default = \"$v\"/" "$dir/bex-worker.pkr.hcl"
+  sed -i -E "/variable \"kubelet_release_tag\"/,/}/ s#default[[:space:]]*=[[:space:]]*\"[^\"]+\"#default = \"bex-kubelet/v$v-cri-records.1\"#" "$dir/bex-worker.pkr.hcl"
+  sed -i -E "/variable \"image_name\"/,/}/ s/default[[:space:]]*=[[:space:]]*\"[^\"]+\"/default = \"$sel\"/" "$dir/bex-worker.pkr.hcl"
+  printf 'KUBERNETES_VERSION=%s\nIMAGE_NAME=%s\n' "$v" "$sel" >"$dir/release.conf"
+  sed -i "s/^ARG KUBERNETES_VERSION=.*/ARG KUBERNETES_VERSION=v$v/" "$dir/framing/Dockerfile"
+}
+# set_stage <dir> <version> <kind> [name] [file]: one workload's version, its
+# template's selector and, for the control plane, its bootstrap assertion.
+set_stage() {
+  local dir="$1" v="$2" kind="$3" name="${4:-}" file="$1/${5:-cluster.yaml}" infra
+  if [ "$kind" = KubeadmControlPlane ]; then
+    infra="$(yq -N 'select(.kind=="KubeadmControlPlane") | .spec.machineTemplate.infrastructureRef.name' "$file")"
+    V="v$v" yq -i '(select(.kind=="KubeadmControlPlane") | .spec.version) = strenv(V)' "$file"
+    EXPORT="export KUBERNETES_VERSION=\$(echo v$v | sed 's/^v//')" \
+      yq -i '(select(.kind=="KubeadmControlPlane") | .spec.kubeadmConfigSpec.preKubeadmCommands[] | select(test("^export KUBERNETES_VERSION="))) = strenv(EXPORT)' "$file"
+  else
+    infra="$(N="$name" yq -N 'select(.kind=="MachineDeployment" and .metadata.name==strenv(N)) | .spec.template.spec.infrastructureRef.name' "$file")"
+    N="$name" V="v$v" yq -i '(select(.kind=="MachineDeployment" and .metadata.name==strenv(N)) | .spec.template.spec.version) = strenv(V)' "$file"
+  fi
+  N="$infra" S="$(selector "$v")" yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name==strenv(N)) | .spec.template.spec.imageName) = strenv(S)' "$file"
+}
+# set_fleet <dir> <version>: the control plane and every pool of both overlays.
+set_fleet() {
+  local dir="$1" v="$2" md
+  set_stage "$dir" "$v" KubeadmControlPlane
+  for md in $(yq -N 'select(.kind=="MachineDeployment") | .metadata.name' "$dir/cluster.yaml"); do set_stage "$dir" "$v" MachineDeployment "$md"; done
+  set_stage "$dir" "$v" MachineDeployment bex-sandbox sandbox-pool.yaml
+}
+set_autoscaler() { T="$2" yq -i '(.spec.sources[0].helm.parameters[] | select(.name == "image.tag") | .value) = strenv(T)' "$1/autoscaler.yaml"; }
+
+d="$(fixture hop-bake-only)"
+set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.34.5
+assert "hop stage 1: the bake leads, every workload on the previous minor" 0 "$d"
+d="$(fixture hop-control-plane)"
+set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.34.5
+set_stage "$d" 1.35.12 KubeadmControlPlane
+assert "hop stage 2: the control plane ahead of every pool" 0 "$d"
+d="$(fixture hop-canary)"
+set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.35.3
+set_stage "$d" 1.35.12 KubeadmControlPlane; set_stage "$d" 1.35.12 MachineDeployment bex-tenant-burst
+assert "hop stage 3: the burst canary and the autoscaler follow the control plane" 0 "$d"
+d="$(fixture hop-converged)"
+set_bake "$d" 1.35.12; set_fleet "$d" 1.35.12; set_autoscaler "$d" v1.35.3
+assert "hop stage 4: every workload converged on the bake" 0 "$d"
+
+d="$(fixture hop-two-minors)"
+set_bake "$d" 1.36.8; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.34.5
+assert "a bake two minors ahead of the fleet" 1 "$d" "one minor at a time"
+d="$(fixture hop-control-plane-behind)"
+set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.35.3
+set_stage "$d" 1.35.12 MachineDeployment bex-tenant-burst
+assert "a pool ahead of the control plane" 1 "$d" "already runs 1.35.12: a kubelet must never be newer than its API server"
+d="$(fixture hop-sandbox-ahead)"
+set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.34.5
+set_stage "$d" 1.35.12 MachineDeployment bex-sandbox sandbox-pool.yaml
+assert "the sandbox pool ahead of the control plane" 1 "$d" "MachineDeployment/bex-sandbox already runs 1.35.12"
+d="$(fixture hop-wrong-selector)"
+set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.34.5
+N="$(yq -N 'select(.kind=="MachineDeployment" and .metadata.name=="bex-tenant-0") | .spec.template.spec.infrastructureRef.name' "$d/cluster.yaml")" \
+  yq -i '(select(.kind=="HCloudMachineTemplate" and .metadata.name==strenv(N)) | .spec.template.spec.imageName) = "bex-worker-k8s-1-35"' "$d/cluster.yaml"
+assert "a pool on the next minor's snapshot before its version moves" 1 "$d" "MachineDeployment/bex-tenant-0 runs Kubernetes 1.34.9 on HCloudMachineTemplate"
+d="$(fixture hop-two-releases)"
+set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.34.5
+set_stage "$d" 1.34.8 MachineDeployment bex-tenant-lg
+assert "two releases of the previous minor" 1 "$d" "the previous minor's snapshot carries one release"
+d="$(fixture hop-selector-behind-bake)"
+set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.34.5
+printf 'KUBERNETES_VERSION=1.35.12\nIMAGE_NAME=bex-worker-k8s-1-34\n' >"$d/release.conf"
+assert "a bake that would relabel the previous minor's selector" 1 "$d" "is not bex-worker-k8s-1-35"
+d="$(fixture hop-kubelet-behind-bake)"
+set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.34.5
+sed -i -E '/variable "kubelet_release_tag"/,/}/ s#default[[:space:]]*=[[:space:]]*"[^"]+"#default = "bex-kubelet/v1.34.9-cri-records.1"#' "$d/bex-worker.pkr.hcl"
+assert "a bake that keeps the previous minor's patched kubelet" 1 "$d" "release bex-kubelet/v1.34.9-cri-records.1) does not match the baked Kubernetes v1.35.12"
+d="$(fixture hop-bootstrap-behind)"
+set_bake "$d" 1.35.12; set_fleet "$d" 1.34.9; set_autoscaler "$d" v1.34.5
+set_stage "$d" 1.35.12 KubeadmControlPlane
+EXPORT="export KUBERNETES_VERSION=\$(echo v1.34.9 | sed 's/^v//')" \
+  yq -i '(select(.kind=="KubeadmControlPlane") | .spec.kubeadmConfigSpec.preKubeadmCommands[] | select(test("^export KUBERNETES_VERSION="))) = strenv(EXPORT)' "$d/cluster.yaml"
+assert "a control plane whose bootstrap still asserts the previous release" 1 "$d" "the control-plane bootstrap exports KUBERNETES_VERSION '1.34.9' but the KubeadmControlPlane runs '1.35.12'"
+d="$(fixture hop-retired-line)"
+set_bake "$d" 1.32.13; set_fleet "$d" 1.31.14; set_autoscaler "$d" v1.31.5
+assert "a hop that keeps workloads on the retired 1.31 line" 1 "$d" "above 1.31"
 
 # ── GREEN: the real tree, with no overrides at all ───────────────────────────
 if "$SCRIPT" >/dev/null 2>&1; then

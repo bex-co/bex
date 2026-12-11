@@ -13,10 +13,11 @@
 #   2. the platform pool floor stays at three nodes — prod OpenBao has three
 #      required-anti-affinity Raft members, so a two-node floor is not viable.
 #   3. the packer bake (infra/packer/bex-worker.pkr.hcl) installs no trimmed package.
-#   4. the packer version pins (k8s/containerd/runc) MATCH the overlay — the bake
-#      and the download-at-boot pools must stay in lockstep.
-#   5. every CAPI workload and snapshot default matches that pin, and the retired
-#      Kubernetes 1.31-or-older line cannot return.
+#   4. the packer containerd/runc pins MATCH the overlay — the bake and the
+#      download-at-boot pools must stay in lockstep.
+#   5. every CAPI workload runs the Packer Kubernetes pin or, mid-hop, the
+#      previous minor's release, on its own minor's snapshot; the control plane
+#      never trails a pool, and the retired 1.31-or-older line cannot return.
 #   6. the dedicated serving pools (w2/m250) route every compute tier to a
 #      pool it fits, stay tainted and cold at zero, and bootstrap in sync
 #      with bex-tenant-0 (as the build pools' template must too).
@@ -39,9 +40,10 @@ BUILD_SOURCE="${BUILD_SOURCE_FILE:-lego/operator/internal/build/build.go}"
 SANDBOX_OVERLAY="${SANDBOX_OVERLAY_FILE:-infra/clusterapi/overlays/hetzner-caph/sandbox-pool.yaml}"
 PACKER="${PACKER_FILE:-infra/packer/bex-worker.pkr.hcl}"
 SNAPSHOT_WORKFLOW=".github/workflows/snapshot.yml"
-SNAPSHOT_RELEASE="infra/packer/release.conf"
+SNAPSHOT_RELEASE="${SNAPSHOT_RELEASE_FILE:-infra/packer/release.conf}"
 AUTOSCALER_VALUES="infra/clusterapi/autoscaler-values.yaml"
-AUTOSCALER_APP="deploy/gitops/base/autoscaler.yaml"
+AUTOSCALER_APP="${AUTOSCALER_APP_FILE:-deploy/gitops/base/autoscaler.yaml}"
+FRAMING="${FRAMING_DIR:-infra/packer/log-record-framing}"
 fail=0
 
 pk_var() { grep -A4 "variable \"$1\"" "$PACKER" | grep -m1 -oE 'default[[:space:]]*=[[:space:]]*"[^"]+"' | grep -oE '"[^"]+"' | tr -d '"'; }
@@ -66,39 +68,74 @@ if [ -n "$bad_sandbox_namespace" ]; then
   fail=1
 fi
 
-echo "==> supported Kubernetes version is consistent across CAPI, Packer, and snapshot defaults"
+# A minor hop lands in separate commits (infra/clusterapi/README.md): the bake
+# (Packer + release.conf) first, then the control plane, then each pool. So
+# every CAPI workload runs the Packer pin or, mid-hop, the one release of the
+# previous minor that the retained snapshot carries, and boots the snapshot
+# selector of its own minor. The control plane never trails a pool.
+echo "==> CAPI workloads run the Packer pin or, mid-hop, the previous minor, on their own minor's snapshot"
+pk_major="" pk_minor=""
 if [[ ! "$pk_k8s" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then
   echo "FAIL: invalid Packer Kubernetes version '$pk_k8s'" >&2
   fail=1
 elif ((BASH_REMATCH[1] < 1 || (BASH_REMATCH[1] == 1 && BASH_REMATCH[2] <= 31))); then
   echo "FAIL: Kubernetes $pk_k8s is on the retired 1.31-or-older line" >&2
   fail=1
+else
+  pk_major="${BASH_REMATCH[1]}" pk_minor="${BASH_REMATCH[2]}"
 fi
-while read -r desired; do
-  [ -n "$desired" ] || continue
-  desired="${desired#v}"
-  if [ "$desired" != "$pk_k8s" ]; then
-    echo "FAIL: CAPI workload version '$desired' differs from Packer '$pk_k8s'" >&2
-    fail=1
-  fi
-done < <(yq -N 'select(.kind == "KubeadmControlPlane" or .kind == "MachineDeployment") | (.spec.version // .spec.template.spec.version)' "$OVERLAY")
 snapshot_k8s="$(sed -n 's/^KUBERNETES_VERSION=//p' "$SNAPSHOT_RELEASE")"
 if [ "$snapshot_k8s" != "$pk_k8s" ]; then
   echo "FAIL: reviewed snapshot release '$snapshot_k8s' differs from Packer '$pk_k8s'" >&2
   fail=1
 fi
 snapshot_image="$(sed -n 's/^IMAGE_NAME=//p' "$SNAPSHOT_RELEASE")"
-if [[ ! "$snapshot_image" =~ ^bex-worker-k8s-[0-9]+-[0-9]+$ ]] \
-  || ! grep -Fq "imageName: $snapshot_image" "$OVERLAY"; then
-  echo "FAIL: reviewed snapshot image '$snapshot_image' is not the production CAPH selector" >&2
+pk_image="$(pk_var image_name)"
+if [ "$snapshot_image" != "bex-worker-k8s-$pk_major-$pk_minor" ] || [ "$pk_image" != "$snapshot_image" ]; then
+  echo "FAIL: reviewed snapshot image '$snapshot_image' (Packer default '$pk_image') is not bex-worker-k8s-$pk_major-$pk_minor, the selector of Packer's Kubernetes $pk_k8s" >&2
   fail=1
 fi
-
 control_plane_infra="$(yq -N 'select(.kind=="KubeadmControlPlane") | .spec.machineTemplate.infrastructureRef.name' "$OVERLAY")"
-control_plane_image="$(yq -N "select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$control_plane_infra\") | .spec.template.spec.imageName" "$OVERLAY")"
-if [ "$control_plane_image" != "$snapshot_image" ]; then
-  echo "FAIL: control-plane template '$control_plane_infra' must use reviewed snapshot '$snapshot_image', got '$control_plane_image'" >&2
-  fail=1
+if [ -n "$pk_minor" ]; then
+  previous="" control_plane_version="" newest_pool=""
+  while read -r file kind name version infra; do
+    [ -n "$kind" ] || continue
+    version="${version#v}"
+    if [ "$version" != "$pk_k8s" ]; then
+      if [[ ! "$version" =~ ^$pk_major\.$((pk_minor - 1))\.[0-9]+$ ]] || ((pk_minor - 1 <= 31 && pk_major == 1)); then
+        echo "FAIL: $kind/$name runs Kubernetes '$version': want Packer's $pk_k8s or, mid-hop, a release of $pk_major.$((pk_minor - 1)) above 1.31 (one minor at a time)" >&2
+        fail=1
+        continue
+      fi
+      if [ -n "$previous" ] && [ "$version" != "$previous" ]; then
+        echo "FAIL: $kind/$name runs $version but another workload runs $previous: the previous minor's snapshot carries one release" >&2
+        fail=1
+      fi
+      previous="$version"
+    elif [ "$kind" = MachineDeployment ]; then
+      newest_pool="$name"
+    fi
+    [ "$kind" = KubeadmControlPlane ] && control_plane_version="$version"
+    image="$(yq -N "select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$infra\") | .spec.template.spec.imageName" "$file")"
+    want="bex-worker-k8s-${version%.*}" want="${want/./-}"
+    if [ "$image" != "$want" ]; then
+      echo "FAIL: $kind/$name runs Kubernetes $version on HCloudMachineTemplate '$infra' with imageName '$image' (want $want, the snapshot of its own minor)" >&2
+      fail=1
+    fi
+  done < <(
+    yq -N 'select(.kind == "KubeadmControlPlane") | filename + " " + .kind + " " + .metadata.name + " " + .spec.version + " " + .spec.machineTemplate.infrastructureRef.name' "$OVERLAY"
+    yq -N 'select(.kind == "MachineDeployment") | filename + " " + .kind + " " + .metadata.name + " " + .spec.template.spec.version + " " + .spec.template.spec.infrastructureRef.name' "$OVERLAY" "$SANDBOX_OVERLAY"
+  )
+  if [ "$control_plane_version" != "$pk_k8s" ] && [ -n "$newest_pool" ]; then
+    echo "FAIL: the control plane runs $control_plane_version but MachineDeployment/$newest_pool already runs $pk_k8s: a kubelet must never be newer than its API server, so the control plane moves first" >&2
+    fail=1
+  fi
+  # The baked-version assertions in the control-plane bootstrap read this.
+  bootstrap_version="$(yq -N 'select(.kind=="KubeadmControlPlane") | .spec.kubeadmConfigSpec.preKubeadmCommands[]' "$OVERLAY" | sed -n 's/^export KUBERNETES_VERSION=$(echo v\([0-9.]*\) .*/\1/p')"
+  if [ "$bootstrap_version" != "$control_plane_version" ]; then
+    echo "FAIL: the control-plane bootstrap exports KUBERNETES_VERSION '$bootstrap_version' but the KubeadmControlPlane runs '$control_plane_version': its kubeadm/kubelet assertions would fail every new member" >&2
+    fail=1
+  fi
 fi
 if grep -q 'workflow_dispatch.inputs' "$SNAPSHOT_WORKFLOW" \
   || grep -q '\${{ inputs\.' "$SNAPSHOT_WORKFLOW"; then
@@ -903,10 +940,10 @@ fi
 # 4. The bake pins and the overlay must not drift.
 echo "==> $PACKER version pins match the overlay"
 if [ -f "$PACKER" ]; then
-  ov_k8s="$(yq -N 'select(.kind=="KubeadmControlPlane") | .spec.version' "$OVERLAY" | sed 's/^v//')"
   ov_containerd="$(grep -oE 'CONTAINERD=[0-9][0-9.]*' "$OVERLAY" | head -1 | cut -d= -f2)"
   ov_runc="$(grep -oE 'RUNC=[0-9][0-9.]*' "$OVERLAY" | head -1 | cut -d= -f2)"
-  for pair in "kubernetes:$pk_k8s:$ov_k8s" "containerd:$pk_containerd:$ov_containerd" "runc:$pk_runc:$ov_runc"; do
+  # Kubernetes itself may lead by one minor mid-hop (checked above).
+  for pair in "containerd:$pk_containerd:$ov_containerd" "runc:$pk_runc:$ov_runc"; do
     name="${pair%%:*}"; rest="${pair#*:}"; pk="${rest%%:*}"; ov="${rest##*:}"
     if [ -z "$pk" ] || [ -z "$ov" ]; then
       echo "FAIL: could not read $name version (packer='$pk' overlay='$ov')" >&2; fail=1
@@ -1044,7 +1081,6 @@ done < <(yq -o=json -I=0 -N '[.. | select(has("preKubeadmCommands")) | .preKubea
 # recipe that drops the step, or a release bump that leaves the patch behind,
 # would silently restore the stock reader that joins stdout/stderr records.
 echo "==> the node bake installs the reviewed CRI-record kubelet"
-FRAMING="infra/packer/log-record-framing"
 pk_kubelet_sha="$(pk_var kubelet_amd64_sha256)"
 pk_kubelet_tag="$(pk_var kubelet_release_tag)"
 framing_version="$(sed -n 's/^ARG KUBERNETES_VERSION=v//p' "$FRAMING/Dockerfile")"
