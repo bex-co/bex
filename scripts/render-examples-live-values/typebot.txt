@@ -1,0 +1,9 @@
+# render-examples/typebot at 9c2ccc41ebb6 (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+typebot-builder:ADMIN_EMAIL=admin@example.com
+typebot-builder:SMTP_HOST=smtp.example.com
+typebot-builder:SMTP_USERNAME=bex-placeholder-not-a-key
+typebot-builder:SMTP_PASSWORD=bex-placeholder-not-a-key
+typebot-builder:NEXT_PUBLIC_SMTP_FROM=typebot@example.com

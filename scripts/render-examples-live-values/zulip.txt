@@ -1,0 +1,12 @@
+# render-examples/zulip at 2b87056ccb3a (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# Render's deploy-zulip guide: leave SETTING_EXTERNAL_HOST empty to use the
+# platform's own domain (the Dockerfile falls back to RENDER_EXTERNAL_HOSTNAME).
+zulip:SETTING_EXTERNAL_HOST=
+zulip:SETTING_ZULIP_ADMINISTRATOR=admin@example.com
+zulip:SETTING_EMAIL_HOST=smtp.example.com
+zulip:SETTING_EMAIL_HOST_USER=bex-placeholder-not-a-key
+zulip:SETTING_EMAIL_PORT=587
+zulip:SECRETS_email_password=bex-placeholder-not-a-key

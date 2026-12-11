@@ -1,0 +1,11 @@
+# render-examples/haproxy-example at 74241e58f0f2 (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# Substituted into haproxy.cfg at build: a slug, a port and a 1-5 instance range
+# HAProxy parses (README); no such backend exists, so its servers stay down.
+haproxy-example:BACKEND_SLUG=bex-placeholder-backend
+haproxy-example:BACKEND_PORT=10000
+haproxy-example:BACKEND_HEALTHCHECK_URI=/
+haproxy-example:BACKEND_MIN_INSTANCES=1
+haproxy-example:BACKEND_MAX_INSTANCES=5

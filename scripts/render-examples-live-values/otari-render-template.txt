@@ -1,0 +1,8 @@
+# render-examples/otari-render-template at 7523d323823d (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+otari:OPENAI_API_KEY=bex-placeholder-not-a-key
+otari:ANTHROPIC_API_KEY=bex-placeholder-not-a-key
+otari:MISTRAL_API_KEY=bex-placeholder-not-a-key
+otari:GEMINI_API_KEY=bex-placeholder-not-a-key

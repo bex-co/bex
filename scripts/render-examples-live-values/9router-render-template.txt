@@ -1,0 +1,5 @@
+# render-examples/9router-render-template at 5a5aec514d58 (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+9router:INITIAL_PASSWORD=bex-placeholder-pw

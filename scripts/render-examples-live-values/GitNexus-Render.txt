@@ -1,0 +1,11 @@
+# render-examples/GitNexus-Render at 91c6ba652a82 (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# DEMO is on only for true, 1 or yes; the heap cap is a positive integer, here
+# about 75% of the standard plan's 2 GB, the default the README describes.
+gitnexus-server:DEMO=false
+gitnexus-server:DEMO_ADMIN_TOKEN=bex-placeholder-pw
+gitnexus-server:AZURE_DEVOPS_URL=https://example.com
+gitnexus-server:AZURE_DEVOPS_PAT=bex-placeholder-not-a-key
+gitnexus-server:GITNEXUS_SERVER_WORKER_MAX_OLD_SPACE_MB=1536

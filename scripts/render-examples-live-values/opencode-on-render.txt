@@ -1,0 +1,12 @@
+# render-examples/opencode-on-render at aca037364e36 (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+opencode:ANTHROPIC_API_KEY=bex-placeholder-not-a-key
+opencode:OPENROUTER_API_KEY=bex-placeholder-not-a-key
+opencode:RENDER_API_KEY=bex-placeholder-not-a-key
+# start.sh clones REPO_URL at boot when it is set: the template's own public
+# repository and the branch the README names.
+opencode:REPO_URL=https://github.com/render-examples/opencode-on-render.git
+opencode:REPO_BRANCH=main
+opencode:GITHUB_TOKEN=bex-placeholder-not-a-key

@@ -1,0 +1,12 @@
+# render-examples/sim-on-render at 7ce9dc2dd8a6 (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# Two different 64-hex-character keys, as the README asks.
+simstudio:ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000
+simstudio:API_ENCRYPTION_KEY=1111111111111111111111111111111111111111111111111111111111111111
+simstudio:COPILOT_API_KEY=bex-placeholder-not-a-key
+simstudio:OPENAI_API_KEY=bex-placeholder-not-a-key
+simstudio:ANTHROPIC_API_KEY_1=bex-placeholder-not-a-key
+simstudio:GEMINI_API_KEY_1=bex-placeholder-not-a-key
+simstudio:MISTRAL_API_KEY=bex-placeholder-not-a-key

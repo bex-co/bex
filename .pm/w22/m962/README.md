@@ -1,12 +1,12 @@
 # w22 · m962 — The 21 asked-for-values templates that opt out of previews and 9 older ones deploy on bex with placeholder values, and `openclaw-render` and `pgadmin` are rerun
 
-**Worker:** worker22 **Goal:** 30 more of Render's templates that ask for values have been deployed on bex unchanged, answering only the values Render's Deploy form asks for, and the two ledger rows that still show a fixed bex failure show the rerun. **Status:** todo
+**Worker:** worker22 **Goal:** 30 more of Render's templates that ask for values have been deployed on bex unchanged, answering only the values Render's Deploy form asks for, and the two ledger rows that still show a fixed bex failure show the rerun. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A committed placeholder values file and checks for each of the 32 templates | 1h | — |
+| [t001](done/t001.md) | A committed placeholder values file and checks for each of the 32 templates — **DONE** | 1h | — |
 | [t002](t002.md) | Run the 32 on production in `bex-canary` and triage each outcome | 3h | t001 |
 | [t003](t003.md) | Record the results, the two reruns and `deploy-zulip` | 30m | t002 |
 | [t004](t004.md) | Simplify | 15m | t003 |

@@ -1,0 +1,8 @@
+# render-examples/arlo-render-template at 73c78b9d1d7a (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+backend:ZOOM_CLIENT_ID=bex-placeholder-not-a-key
+backend:ZOOM_CLIENT_SECRET=bex-placeholder-not-a-key
+backend:ZOOM_WEBHOOK_TOKEN=bex-placeholder-not-a-key
+backend:OPENROUTER_API_KEY=bex-placeholder-not-a-key

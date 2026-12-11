@@ -1,0 +1,6 @@
+# render-examples/ravendr at de412ac4792b (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+ravendr-web:ASSEMBLYAI_API_KEY=bex-placeholder-not-a-key
+ravendr-web:RENDER_API_KEY=bex-placeholder-not-a-key

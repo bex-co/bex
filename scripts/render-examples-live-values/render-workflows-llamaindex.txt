@@ -1,0 +1,8 @@
+# render-examples/render-workflows-llamaindex at a2dbd06084ce (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+render-workflows-llamaindex:RENDER_API_KEY=bex-placeholder-not-a-key
+render-workflows-llamaindex:LLAMA_CLOUD_API_KEY=bex-placeholder-not-a-key
+# A pipeline id, read only by /search and /ask.
+render-workflows-llamaindex:LLAMACLOUD_PIPELINE_ID=00000000-0000-0000-0000-000000000000

@@ -102,6 +102,10 @@ elif path == "/v1/blueprints" and method == "POST":
             # Two sync: false keys on the web service, as Render's form asks for them.
             asked = [{"serviceType": "web", "serviceName": "web", "key": "API_KEY"},
                      {"serviceType": "web", "serviceName": "web", "key": "MODE"}]
+        if scenario == "values-file":
+            # The keys a committed values file answers, as "<service>:<KEY>" lines (w22/m962).
+            asked = [{"serviceType": "web", "serviceName": a.rsplit(":", 1)[0], "key": a.rsplit(":", 1)[1]}
+                     for a in os.environ["ASKED"].splitlines()]
         code, body = 201, {"blueprint": {"id": "exs-1"}, "planningOutcome": "planned", "notices": [],
                            "sync": {"id": "exe-1", "requiredManualEnvVars": asked,
                                     "rawPlan": {"actions": [{"operation": op, "kind": "service", "name": "web"}]}}}
@@ -241,7 +245,7 @@ run() {
     BEX_API_TOKEN=bex_test_secret BEX_OWNER_ID="${OWNER-tea-test}" RENDER_EXAMPLES_LIVE_POLL_SECONDS=0 \
     RENDER_EXAMPLES_LIVE_CLEANUP_SECONDS=2 RENDER_EXAMPLES_LIVE_TIMEOUT_SECONDS="${TIMEOUT:-30}" \
     RENDER_EXAMPLES_LIVE_CHECK_SECONDS=1 RENDER_EXAMPLES_LIVE_CHECKS="${CHECKS:-}" SECRET_VALUES="${SECRET_VALUES:-}" \
-    RENDER_EXAMPLES_LIVE_GUIDE_SPEC="${GUIDE_SPEC:-}" \
+    RENDER_EXAMPLES_LIVE_GUIDE_SPEC="${GUIDE_SPEC:-}" ASKED="${ASKED:-}" \
     bash "$tmp/live.sh" "$@" "$repo" 2>&1)"
   rc=$?
   set -e
@@ -525,6 +529,37 @@ fi
 run values fixture-v --values "$tmp/no-such-file"
 expect "an unreadable --values file is a usage error" 2 "error: cannot read --values $tmp/no-such-file"
 unset SECRET_VALUES
+
+# --- committed values files (w22/m962) ------------------------------------
+# Each file under render-examples-live-values/ is read by the script's own
+# --values parsing: a plan asking for exactly the file's keys is answered with
+# one value per line, so a malformed line (exit 2), a key the script splits
+# differently (left unanswered at plan) or a repeated service and key (fewer
+# values than lines) fails.
+values_files=("$here"/render-examples-live-values/*.txt)
+if [ ! -e "${values_files[0]}" ]; then
+  echo "FAIL: no committed values file under $here/render-examples-live-values" >&2
+  fails=$((fails + 1))
+fi
+for f in "${values_files[@]}"; do
+  [ -e "$f" ] || continue
+  pairs="$(grep -Ev '^[[:space:]]*(#|$)' "$f" | sed 's/=.*//')"
+  if [ -z "$pairs" ]; then
+    echo "FAIL: ${f##*/} answers no key" >&2
+    fails=$((fails + 1))
+    continue
+  fi
+  repeated="$(printf '%s\n' "$pairs" | sort | uniq -d | tr '\n' ' ')"
+  if [ -n "$repeated" ]; then
+    echo "FAIL: ${f##*/} repeats ${repeated% }" >&2
+    fails=$((fails + 1))
+    continue
+  fi
+  n="$(printf '%s\n' "$pairs" | wc -l | tr -d ' ')"
+  ASKED="$pairs" run values-file fixture-v --values "$f"
+  expect "${f##*/} answers its $n key(s) as <service>:<KEY>=<value> lines" 0 \
+    "fixture-v live - 1 resource(s) up with $n asked-for value(s) given, and every check passed"
+done
 
 run stuck fixture-a
 expect "a resource that never goes away is reported" 3 "fixture-a live - " "cleanup: LEFT srv-web"

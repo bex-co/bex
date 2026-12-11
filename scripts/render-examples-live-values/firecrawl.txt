@@ -1,0 +1,14 @@
+# render-examples/firecrawl at 0ff240288f72 (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# The README says to leave PROXY_SERVER blank: any value sends every scrape
+# through that proxy. The proxy login is read only when it is set.
+firecrawl-api:OPENAI_API_KEY=bex-placeholder-not-a-key
+firecrawl-api:PROXY_SERVER=
+firecrawl-api:PROXY_USERNAME=bex-placeholder-not-a-key
+firecrawl-api:PROXY_PASSWORD=bex-placeholder-not-a-key
+firecrawl-api:SEARXNG_ENDPOINT=https://example.com
+firecrawl-playwright:PROXY_SERVER=
+firecrawl-playwright:PROXY_USERNAME=bex-placeholder-not-a-key
+firecrawl-playwright:PROXY_PASSWORD=bex-placeholder-not-a-key

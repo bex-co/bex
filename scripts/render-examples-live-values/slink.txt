@@ -1,0 +1,5 @@
+# render-examples/slink at 00705d1a1810 (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+slink:ADMIN_EMAIL=admin@example.com

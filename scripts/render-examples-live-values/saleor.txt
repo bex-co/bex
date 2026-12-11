@@ -1,0 +1,7 @@
+# render-examples/saleor at 34c5e6fcde2e (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# Celery's broker URL, in the form a CloudAMQP URL takes; nothing listens there.
+saleor-worker:CLOUDAMQP_URL=amqp://bex-placeholder:bex-placeholder-not-a-key@localhost:5672//
+exchange-rates:OPENEXCHANGERATES_API_KEY=bex-placeholder-not-a-key

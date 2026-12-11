@@ -1,0 +1,7 @@
+# render-examples/strapiconf2022-workshop-strapi at 7135ed01fd2a (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+productivity-tips-api:CLOUDINARY_NAME=bex-placeholder
+productivity-tips-api:CLOUDINARY_KEY=bex-placeholder-not-a-key
+productivity-tips-api:CLOUDINARY_SECRET=bex-placeholder-not-a-key

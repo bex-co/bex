@@ -1,0 +1,11 @@
+# render-examples/postgres-s3-backups at 057714d8f549 (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# render.yaml: us-west-2 for the Oregon region; the README's version pair.
+backup-db:AWS_REGION=us-west-2
+backup-db:S3_BUCKET_NAME=bex-placeholder-render-postgres-backups
+backup-db:AWS_ACCESS_KEY_ID=bex-placeholder-not-a-key
+backup-db:AWS_SECRET_ACCESS_KEY=bex-placeholder-not-a-key
+backup-db:POSTGRES_VERSION=18
+backup-db:ALPINE_VERSION=3.23

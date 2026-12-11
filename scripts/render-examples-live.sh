@@ -723,6 +723,114 @@ checks_for() {
     forem)
       printf '%s\n' 'http forem / Forem on Render' 'peer redis redis:10000 PONG' 'peer elasticsearch 9200 You Know, for Search'
       ;;
+    # --- asked-for-values templates that opt out of previews, and older ones (w22/m962)
+    9router-render-template)
+      # Remote API calls without a dashboard key are refused (README).
+      printf '%s\n' 'http 9router /api/health {"ok":true}' 'status 9router /v1/models 401 API key required' \
+        'http 9router /login <title>9Router - AI Infrastructure Management</title>'
+      ;;
+    # The README's check is the backup itself, which needs real AWS keys.
+    postgres-s3-backups) echo 'cron backup-db' ;;
+    # haproxy.cfg has no mode, so HAProxy proxies TCP: its start line is the check.
+    haproxy-example) echo 'log haproxy-example Loading success.' ;;
+    twingate) echo 'log twingate-connector libsdwan_version=' ;;
+    chatgpt-retrieval-plugin)
+      printf '%s\n' 'http retrieval-plugin-server /.well-known/ai-plugin.json "name_for_model": "retrieval"' \
+        'log retrieval-plugin-server OpenAIDocument' 'peer weaviate 8080/v1/meta 1.18.3'
+      ;;
+    webhook-github-action)
+      printf '%s\n' 'http webhook-github-action / Render Webhook GitHub Action is listening!' \
+        'log webhook-github-action Example app listening on port'
+      ;;
+    # oauth2-proxy answers its ping and asks a visitor without a session to sign in.
+    openvscode-with-oauth) printf '%s\n' 'http oauth2-proxy /ping OK' 'status oauth2-proxy / 403 <title>Sign In</title>' ;;
+    # gitnexus-web proxies /api/ to the private gitnexus-server.
+    GitNexus-Render)
+      printf '%s\n' 'http gitnexus-web / <title>GitNexus</title>' 'http gitnexus-web /api/health {"status":"ok"}' \
+        'http gitnexus-web /api/info "demo":false'
+      ;;
+    # AUTH_TOKEN gates the API; setup-complete reads the SQLite file on the disk.
+    anything-llm-render-template)
+      printf '%s\n' 'http anythingllm /api/ping {"online":true}' 'status anythingllm /api/system/check-token 401 No auth token found.' \
+        'http anythingllm /api/setup-complete "RequiresAuth":true'
+      ;;
+    # Zoom's URL validation answers the HMAC of plainToken keyed with ZOOM_WEBHOOK_TOKEN.
+    arlo-render-template)
+      printf '%s\n' 'http backend /health "status":"ok"' 'http backend / <title>Arlo</title>' \
+        'post backend /api/rtms/webhook {"event":"endpoint.url_validation","payload":{"plainToken":"bexcheck"}} c4e121be16ef903bb149ed3e506833bcd80590c401527045f52e30a8434c7212'
+      ;;
+    # first-run reads false once USER_EMAIL and the generated password made the admin.
+    beszel)
+      printf '%s\n' 'http beszel /api/health API is healthy.' 'http beszel /api/beszel/first-run {"firstRun":false}' \
+        'http beszel / <title>Beszel</title>'
+      ;;
+    firecrawl)
+      printf '%s\n' 'http firecrawl-api /health/liveness {"status":"ok"}' \
+        'post firecrawl-api /v2/scrape {"url":"https://example.com"} "success":true' 'peer firecrawl-playwright 3000/health "status":"healthy"'
+      ;;
+    graphiti-render)
+      printf '%s\n' 'http graphiti-api /healthcheck {"status":"healthy"}' 'status graphiti-api /episodes/demo?last_n=5 401 Invalid' \
+        'peer graphiti-falkordb redis:6379 PONG'
+      ;;
+    karakeep-render-template)
+      printf '%s\n' 'http karakeep /api/health "status":"ok"' 'http karakeep /signin <title>Karakeep</title>' \
+        'peer meilisearch 7700/health "status":"available"'
+      ;;
+    litellm-render-template)
+      printf '%s\n' "http litellm /health/liveliness I'm alive!" 'http litellm /health/readiness "db":"connected"' \
+        'status litellm /v1/models 401 Authentication Error'
+      ;;
+    # The entrypoint migrates the database before it starts the server.
+    morphic) printf '%s\n' 'http morphic / <title>Morphic' 'log morphic Migrations completed' ;;
+    # baseHasAdmin turns true once NC_ADMIN_EMAIL's super-admin is in Postgres.
+    nocodb) printf '%s\n' 'http nocodb /api/v1/health "message":"OK"' 'http nocodb /api/v2/meta/nocodb/info "baseHasAdmin":true' ;;
+    odysseus-render)
+      printf '%s\n' 'http odysseus /api/health "status":"healthy"' 'status odysseus /api/ready 401 Not authenticated' \
+        'peer odysseus-chromadb 8000/api/v2/heartbeat nanosecond heartbeat'
+      ;;
+    # OPENCODE_SERVER_PASSWORD gates the server; the web manifest is public.
+    opencode-on-render) printf '%s\n' 'status opencode /global/health 401' 'http opencode /site.webmanifest OpenCode' ;;
+    openmuse)
+      printf '%s\n' 'http openmuse-api /api/health "agentConfigured":true,"browserConfigured":true' \
+        'peer openmuse-browser 8790/health "status":"ok"' 'http openmuse-web / <title>OpenFuse'
+      ;;
+    otari-render-template)
+      printf '%s\n' 'http otari /health/readiness "database":"connected"' 'status otari /v1/models 401 Missing' \
+        'log otari Created bootstrap key'
+      ;;
+    # A miss reads 404 only once the pre-deploy migrations made the sessions columns.
+    ravendr)
+      printf '%s\n' 'http ravendr-web /health "service":"ravendr-web"' \
+        'status ravendr-web /api/sessions/00000000-0000-0000-0000-000000000000 404 NOT_FOUND'
+      ;;
+    # / starts a session in Postgres and redirects to it.
+    render-workflows-llamaindex)
+      printf '%s\n' 'http render-workflows-llamaindex /health {"status":"ok"}' 'log render-workflows-llamaindex Database initialized' \
+        'status render-workflows-llamaindex / 302'
+      ;;
+    render-workflows-mastra)
+      printf '%s\n' 'http render-workflows-mastra /health {"status":"ok"}' 'http render-workflows-mastra / Mastra Editorial Pipeline'
+      ;;
+    # The realtime server listens only once Redis and the migrated database answer.
+    sim-on-render)
+      printf '%s\n' 'http simstudio /api/health "status":"ok"' 'http simstudio-realtime /health {"status":"ok"}' \
+        'http simstudio /login Log In | Sim'
+      ;;
+    slink) printf '%s\n' 'http slink /api/health OK' 'http slink /explore Explore Gallery | Slink' ;;
+    # An unknown bot reads 404 only when the viewer reaches its migrated database.
+    typebot)
+      printf '%s\n' 'http typebot-viewer / Welcome to Typebot' 'status typebot-viewer /bex-no-such-bot 404' \
+        'http typebot-builder /api/auth/providers "id":"nodemailer"'
+      ;;
+    # The entrypoint migrates the database once zulip-postgresql answers.
+    zulip) printf '%s\n' 'log zulip Database migrations completed.' 'http zulip /login/ Zulip' ;;
+    # / is a 404 with DEBUG off; the GraphQL endpoint is the app.
+    saleor) printf '%s\n' 'http saleor /graphql/ GraphQL Playground' 'post saleor /graphql/ {"query":"{shop{name}}"} "shop"' ;;
+    # Strapi's health answers 204 with its header; the public role reads no tips.
+    strapiconf2022-workshop-strapi)
+      printf '%s\n' 'header productivity-tips-api /_health strapi You are so French!' \
+        'status productivity-tips-api /api/tips 403 ForbiddenError' 'http productivity-tips-web / Productivity Tips'
+      ;;
   esac
 }
 

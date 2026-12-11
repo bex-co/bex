@@ -1,0 +1,8 @@
+# render-examples/twingate at 8231a2b96862 (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# A Twingate network URL in the README's shape, not Render's own network.
+twingate-connector:TENANT_URL=https://bex-placeholder.twingate.com
+twingate-connector:ACCESS_TOKEN=bex-placeholder-not-a-key
+twingate-connector:REFRESH_TOKEN=bex-placeholder-not-a-key

@@ -1,0 +1,10 @@
+# render-examples/openclaw-render at 0387f6c44600 (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+openclaw:ANTHROPIC_API_KEY=bex-placeholder-not-a-key
+openclaw:OPENAI_API_KEY=bex-placeholder-not-a-key
+openclaw:GEMINI_API_KEY=bex-placeholder-not-a-key
+openclaw:OPENROUTER_API_KEY=bex-placeholder-not-a-key
+openclaw:MOONSHOT_API_KEY=bex-placeholder-not-a-key
+openclaw:MINIMAX_API_KEY=bex-placeholder-not-a-key

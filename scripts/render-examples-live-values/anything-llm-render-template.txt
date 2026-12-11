@@ -1,0 +1,6 @@
+# render-examples/anything-llm-render-template at bc1a50844674 (main), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# The instance's own password gate.
+anythingllm:AUTH_TOKEN=bex-placeholder-pw

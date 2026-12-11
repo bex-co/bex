@@ -1,0 +1,12 @@
+# render-examples/odysseus-render at d51b8a306768 (dev), read 2026-12-10 for w22/m962.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+odysseus:OPENAI_API_KEY=bex-placeholder-not-a-key
+odysseus:DATA_BRAVE_API_KEY=bex-placeholder-not-a-key
+odysseus:TAVILY_API_KEY=bex-placeholder-not-a-key
+odysseus:SERPER_API_KEY=bex-placeholder-not-a-key
+odysseus:GOOGLE_API_KEY=bex-placeholder-not-a-key
+# A search engine id, read only when a search runs.
+odysseus:GOOGLE_PSE_CX=bex-placeholder-cx
+odysseus:HF_TOKEN=bex-placeholder-not-a-key
