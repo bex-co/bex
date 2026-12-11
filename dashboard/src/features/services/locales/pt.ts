@@ -774,6 +774,16 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Copiar URL do serviço",
     description: "Accessible label for the header's live-URL copy button",
   },
+  "services.headerMoreUrls": {
+    message: "Mostrar mais URLs",
+    description:
+      "Accessible label for the header's button that lists a service's other URLs (Render's \"Show more URLs\")",
+  },
+  "services.headerMoreUrlsList": {
+    message: "Mais URLs",
+    description:
+      "Accessible name of the header's list of a service's other URLs",
+  },
   "services.headerCopied": {
     message: "Copiado para a área de transferência",
     description: "Toast after copying a value from the service-detail header",

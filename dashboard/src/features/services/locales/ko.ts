@@ -771,6 +771,16 @@ const koServices: Record<string, TranslationEntry> = {
     message: "서비스 URL 복사",
     description: "Accessible label for the header's live-URL copy button",
   },
+  "services.headerMoreUrls": {
+    message: "URL 더 보기",
+    description:
+      "Accessible label for the header's button that lists a service's other URLs (Render's \"Show more URLs\")",
+  },
+  "services.headerMoreUrlsList": {
+    message: "추가 URL",
+    description:
+      "Accessible name of the header's list of a service's other URLs",
+  },
   "services.headerCopied": {
     message: "클립보드에 복사했습니다",
     description: "Toast after copying a value from the service-detail header",

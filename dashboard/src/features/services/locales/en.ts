@@ -770,6 +770,16 @@ const enServices: Record<string, TranslationEntry> = {
     message: "Copy service URL",
     description: "Accessible label for the header's live-URL copy button",
   },
+  "services.headerMoreUrls": {
+    message: "Show more URLs",
+    description:
+      "Accessible label for the header's button that lists a service's other URLs (Render's \"Show more URLs\")",
+  },
+  "services.headerMoreUrlsList": {
+    message: "More URLs",
+    description:
+      "Accessible name of the header's list of a service's other URLs",
+  },
   "services.headerCopied": {
     message: "Copied to clipboard",
     description: "Toast after copying a value from the service-detail header",

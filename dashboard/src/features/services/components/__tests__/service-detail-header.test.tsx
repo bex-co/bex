@@ -86,6 +86,17 @@ vi.mock("@/features/services/hooks/use-trigger-cron-run", () => ({
 vi.mock("@/features/services/hooks/use-auto-deploy", () => ({
   useAutoDeploy: () => ({ setAutoDeploy: vi.fn(), busy: false }),
 }));
+// The service's verified domains (`ServerVerifiedDomains`), which the URL line
+// lists as Render's header does (w4/827). Undefined until the read answers.
+let verifiedDomains: readonly string[] | undefined;
+const verifiedDomainsRead = vi.fn(
+  (_id: string, { skip = false }: { skip?: boolean } = {}) =>
+    skip ? undefined : verifiedDomains,
+);
+vi.mock("@/features/logs/hooks/use-verified-domains", () => ({
+  useVerifiedDomains: (id: string, options?: { skip?: boolean }) =>
+    verifiedDomainsRead(id, options),
+}));
 
 let resourceActions = mockAllowedResourceActions("app");
 vi.mock("@/features/capabilities/hooks/use-resource-actions", () => ({
@@ -131,6 +142,8 @@ beforeEach(() => {
   cronTriggering = false;
   instanceTypesLoading = false;
   workspacePlan = "hobby";
+  verifiedDomains = undefined;
+  verifiedDomainsRead.mockClear();
 });
 
 // The current workspace's plan, which titles an owner's suspension (w3/m643).
@@ -296,6 +309,121 @@ describe("ServiceDetailHeader", () => {
     expect(
       screen.queryByRole("link", { name: "https://app.onbex.co" }),
     ).not.toBeInTheDocument();
+  });
+
+  // w4/827: Render's header lists a service's verified domains, read with
+  // `ServerVerifiedDomains`, where bex's linked one URL.
+  describe("verified domains", () => {
+    async function moreUrls() {
+      const user = userEvent.setup();
+      await user.click(
+        await screen.findByRole("button", { name: "Show more URLs" }),
+      );
+      return screen.findByRole("dialog", { name: "More URLs" });
+    }
+
+    it("links the platform URL and a verified custom domain", async () => {
+      verifiedDomains = ["app.onbex.co", "www.example.com"];
+      renderHeader(svc());
+
+      // One custom site: Render lists the domains as `verifiedDomains` has
+      // them, each linked over https.
+      expect(
+        await screen.findByRole("link", { name: "app.onbex.co" }),
+      ).toHaveAttribute("href", "https://app.onbex.co");
+      const list = await moreUrls();
+      expect(
+        within(list).getByRole("link", { name: "www.example.com" }),
+      ).toHaveAttribute("href", "https://www.example.com");
+      expect(verifiedDomainsRead).toHaveBeenCalledWith("app", { skip: false });
+    });
+
+    it("leads with the service URL when the domains name more than one site", async () => {
+      verifiedDomains = [
+        "app.onbex.co",
+        "example.com",
+        "www.example.com",
+        "shop.example.org",
+      ];
+      renderHeader(svc());
+
+      expect(
+        await screen.findByRole("link", { name: "https://app.onbex.co" }),
+      ).toHaveAttribute("href", "https://app.onbex.co");
+      const list = await moreUrls();
+      expect(
+        within(list)
+          .getAllByRole("link")
+          .map((link) => [link.textContent, link.getAttribute("href")]),
+      ).toEqual([
+        ["example.com", "https://example.com"],
+        ["www.example.com", "https://www.example.com"],
+        ["shop.example.org", "https://shop.example.org"],
+      ]);
+    });
+
+    it.each([
+      ["no verified domain", []],
+      ["only its platform domain", ["app.onbex.co"]],
+      ["its domains still loading", undefined],
+    ])("shows the single URL with %s", async (_name, domains) => {
+      verifiedDomains = domains;
+      renderHeader(svc());
+
+      expect(
+        await screen.findByRole("link", { name: "https://app.onbex.co" }),
+      ).toHaveAttribute("href", "https://app.onbex.co");
+      expect(
+        screen.queryByRole("button", { name: "Show more URLs" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("lists a static site's verified domains too", async () => {
+      verifiedDomains = ["docs.onbex.co", "docs.example.com"];
+      renderHeader(
+        svc({ type: "static_site", url: "https://docs.onbex.co", plan: null }),
+      );
+
+      expect(
+        await screen.findByRole("link", { name: "docs.onbex.co" }),
+      ).toBeInTheDocument();
+      const list = await moreUrls();
+      expect(
+        within(list).getByRole("link", { name: "docs.example.com" }),
+      ).toHaveAttribute("href", "https://docs.example.com");
+    });
+
+    it("never reads or links a deleting service's domains", async () => {
+      verifiedDomains = ["app.onbex.co", "www.example.com"];
+      renderHeader(svc({ phase: "Deleting" }));
+
+      expect(await screen.findByText("Deleting")).toBeInTheDocument();
+      expect(screen.getByText("https://app.onbex.co")).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /app\.onbex\.co/ })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Show more URLs" }),
+      ).not.toBeInTheDocument();
+      expect(verifiedDomainsRead).toHaveBeenCalledWith("app", { skip: true });
+    });
+
+    it("does not read the domains of a private service", async () => {
+      verifiedDomains = ["app.onbex.co", "www.example.com"];
+      renderHeader(
+        svc({
+          type: "private_service",
+          url: "http://app-x1y2:8080",
+          internalAddress: null,
+        }),
+      );
+
+      expect(
+        await screen.findByRole("link", { name: "http://app-x1y2:8080" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Show more URLs" }),
+      ).not.toBeInTheDocument();
+      expect(verifiedDomainsRead).toHaveBeenCalledWith("app", { skip: true });
+    });
   });
 
   it("names service phase and latest deploy status separately and shows runtime", async () => {

@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ChevronDown,
+  ExternalLink,
   Globe,
   KeyRound,
   Network,
@@ -48,6 +49,7 @@ import { safeHttpHref } from "@/common/lib/external-url";
 import { cn } from "@/common/lib/utils/utils";
 import { useEnvironments } from "@/features/environments/hooks/use-environments";
 import { useProjects } from "@/features/projects/hooks/use-projects";
+import { useVerifiedDomains } from "@/features/logs/hooks/use-verified-domains";
 import { AddSshKeyCta } from "@/features/ssh-keys/components/add-ssh-key-cta";
 import { RequiresSshKey } from "@/features/ssh-keys/components/requires-ssh-key";
 import { SLOT } from "@/common/lib/translation-slot";
@@ -67,10 +69,15 @@ import {
   isCron,
   isPrivateService,
   isStaticSite,
+  publiclyRoutable,
   SERVICE_TYPE_ICON,
   SERVICE_TYPE_LABEL,
 } from "@/features/services/lib/service-type";
 import { serviceBaseForType } from "@/features/services/lib/service-base";
+import {
+  headerUrls,
+  type HeaderUrl,
+} from "@/features/services/lib/header-urls";
 import { describeCronRun } from "@/features/services/lib/cron-schedule-words";
 import { isNativeRuntime } from "@/features/services/lib/runtime";
 import {
@@ -165,12 +172,6 @@ export function ServiceDetailHeader({
   const repoUrl = service.repo
     ? repoBrowseUrl(service.repo, service.branch)
     : null;
-  // Never place a non-http(s) scheme into an href (codex-security target #4).
-  // A deleting service's route/certificate are withdrawn, so its URL is dead —
-  // never render it as a live link (w3/m81). The backend already blanks the URL
-  // in that state and by-id reads 404, so this is belt-and-suspenders for any
-  // transient/stale render.
-  const safeServiceUrl = isDeleting(service) ? null : safeHttpHref(service.url);
   const openPorts = openPortsDisplay(service);
   // Below the desktop layout the Service ID and the bex-native facts
   // (runtime, slug, instances, revision, age) start folded behind "Details",
@@ -376,26 +377,7 @@ export function ServiceDetailHeader({
               openPorts={openPorts}
             />
           ) : service.url ? (
-            <div className="flex min-w-0 items-center gap-1.5">
-              {safeServiceUrl ? (
-                <a
-                  href={safeServiceUrl}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  className={headerLinkClass("text-primary", "down")}
-                >
-                  <span className="truncate">{service.url}</span>
-                </a>
-              ) : (
-                <span className="text-foreground truncate">{service.url}</span>
-              )}
-              <CopyTooltipButton
-                value={service.url}
-                label={t("services.headerCopyUrl")}
-                layout="standalone"
-                errorText={t("services.headerCopyError")}
-              />
-            </div>
+            <ServiceUrlFact service={service} url={service.url} />
           ) : service.publicRoutingNotice ? (
             // No url, and the platform knows why (w7/m79). This slot used to
             // render nothing at all, which is how a service that would never be
@@ -1003,6 +985,117 @@ function ServiceAddressFact({
       </div>
       <OpenPortsFact openPorts={openPorts} />
     </div>
+  );
+}
+
+/**
+ * A public service's URL line, as Render's header draws it (w4/827): the
+ * first of `headerUrls`' links and, when there are more, "Show more URLs"
+ * listing the rest. The verified domains come from `ServerVerifiedDomains`,
+ * which Render's service page reads for its header. A deleting service's
+ * route and certificate are withdrawn, so its URL is dead and shows as text
+ * (w3/m81); the backend already blanks it then, so this guards a stale
+ * render. No href carries a non-http(s) scheme (codex-security target #4).
+ */
+function ServiceUrlFact({
+  service,
+  url,
+}: {
+  service: ServiceView;
+  url: string;
+}) {
+  const { t } = useTranslations();
+  const deleting = isDeleting(service);
+  const verifiedDomains = useVerifiedDomains(service.id, {
+    skip: deleting || !publiclyRoutable(service.type),
+  });
+  const [first, ...more] = headerUrls(
+    url,
+    deleting ? undefined : verifiedDomains,
+  );
+  const href = deleting ? null : safeHttpHref(first.href);
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      {href ? (
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer noopener"
+          className={headerLinkClass("text-primary", "down")}
+        >
+          <span className="truncate">{first.title}</span>
+        </a>
+      ) : (
+        <span className="text-foreground truncate">{first.title}</span>
+      )}
+      {more.length > 0 ? <MoreServiceUrls urls={more} /> : null}
+      <CopyTooltipButton
+        value={first.href}
+        label={t("services.headerCopyUrl")}
+        layout="standalone"
+        errorText={t("services.headerCopyError")}
+      />
+    </div>
+  );
+}
+
+/** Render's "Show more URLs" list: each further URL, opening in a new tab. */
+function MoreServiceUrls({ urls }: { urls: HeaderUrl[] }) {
+  const { t } = useTranslations();
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("services.headerMoreUrls")}
+          className="text-primary"
+        >
+          <ChevronDown
+            aria-hidden="true"
+            className={cn(
+              "motion-safe:transition-transform",
+              open && "rotate-180",
+            )}
+          />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        aria-label={t("services.headerMoreUrlsList")}
+        className="w-auto max-w-(--radix-popover-content-available-width) min-w-40 p-2"
+        onClickCapture={(e) => {
+          if ((e.target as Element).closest("a[href]")) setOpen(false);
+        }}
+      >
+        <ul className="text-sm">
+          {urls.map(({ href, title }) => {
+            const safeHref = safeHttpHref(href);
+            return (
+              <li key={title}>
+                {safeHref ? (
+                  <a
+                    href={safeHref}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="text-primary flex items-start justify-between gap-2 rounded-sm p-1 hover:underline"
+                  >
+                    <span className="break-all">{title}</span>
+                    <ExternalLink
+                      aria-hidden="true"
+                      className="mt-0.5 size-3.5 shrink-0"
+                    />
+                  </a>
+                ) : (
+                  <span className="block p-1 break-all">{title}</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </PopoverContent>
+    </Popover>
   );
 }
 

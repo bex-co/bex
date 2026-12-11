@@ -776,6 +776,16 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Копировать URL сервиса",
     description: "Accessible label for the header's live-URL copy button",
   },
+  "services.headerMoreUrls": {
+    message: "Показать другие URL",
+    description:
+      "Accessible label for the header's button that lists a service's other URLs (Render's \"Show more URLs\")",
+  },
+  "services.headerMoreUrlsList": {
+    message: "Другие URL",
+    description:
+      "Accessible name of the header's list of a service's other URLs",
+  },
   "services.headerCopied": {
     message: "Скопировано в буфер обмена",
     description: "Toast after copying a value from the service-detail header",

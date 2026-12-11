@@ -754,6 +754,16 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "复制服务 URL",
     description: "Accessible label for the header's live-URL copy button",
   },
+  "services.headerMoreUrls": {
+    message: "显示更多 URL",
+    description:
+      "Accessible label for the header's button that lists a service's other URLs (Render's \"Show more URLs\")",
+  },
+  "services.headerMoreUrlsList": {
+    message: "更多 URL",
+    description:
+      "Accessible name of the header's list of a service's other URLs",
+  },
   "services.headerCopied": {
     message: "已复制到剪贴板",
     description: "Toast after copying a value from the service-detail header",
