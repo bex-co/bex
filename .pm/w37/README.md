@@ -60,4 +60,5 @@
 - [ ] **028** — [Check what Render's feed logs when a user resumes a service only the platform held](028.md) (~45m) ← w37/m977 t006 (Render parity follow-up), 2026-12-11
 - [ ] **029** — [A Blueprint sync that changes an environment's protection or isolation logs Render's per-setting events](029.md) (~45m) ← w37/012 (Render parity follow-up), 2026-12-11
 - [ ] **030** — [A Postgres's selected event shows Render's trigger, duration, reason and restore details](030.md) (~1h; may promote) ← w37/m1007 t005 (Render parity follow-up), 2026-12-11
+- [ ] **031** — [A service created on a build source whose first build is still running starts life with a canceled deploy](031.md) (~45m) ← w37/m979 t004 (seen in its production check), 2026-12-11
 - [x] **002** — [Name the selected range in empty charts](done/002.md) (~45–60m) ← transferred from w6/259
