@@ -49,6 +49,7 @@ func TestInsightStatementsCarryTheirTag(t *testing.T) {
 		"processes": sqlProcesses, "top queries": sqlTopQueries, "database size": sqlDatabaseSize,
 		"table sizes": sqlTableSizes, "index sizes": sqlIndexSizes, "table scans": sqlTableScans,
 		"parameter overrides": sqlParameterOverrides, "installed extensions": installedExtensionsSQL,
+		"accessible databases": accessibleDatabasesSQL,
 	} {
 		if !strings.HasPrefix(strings.TrimLeft(sql, " \t\n"), "SELECT ") {
 			t.Errorf("%s statement does not lead with SELECT, so tagInsight would mangle it", name)

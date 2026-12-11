@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -210,7 +211,8 @@ func InPlaceUpgradeTarget() string {
 }
 
 // DatabaseExtensionView is one extension installed in the application
-// database, Render's databaseExtensions { name blocksUpgradeDatabase }.
+// database, or one that blocks an upgrade installed in any other database of
+// the instance, Render's databaseExtensions { name blocksUpgradeDatabase }.
 type DatabaseExtensionView struct {
 	Name                  string
 	BlocksUpgradeDatabase bool
@@ -231,38 +233,99 @@ func upgradeBlockingExtensions(target int) []string {
 	return blocked
 }
 
-// installedExtensionsSQL lists the application database's extensions.
+// installedExtensionsSQL lists the extensions installed in the database the
+// connection dials.
 const installedExtensionsSQL = "SELECT extname FROM pg_catalog.pg_extension ORDER BY extname"
 
-// installedExtensions reads the extensions installed in d's application
-// database over its connection credential, read-only, tagged as an insight
-// query so pg_stat_statements / TopQueries never lists it as customer workload.
-// The caller has authorized reading d.
-func (s *Service) installedExtensions(ctx context.Context, d *appv1alpha1.Database) ([]string, error) {
-	result, err := s.runAuthorizedInsight(ctx, d, installedExtensionsSQL, false)
+// accessibleDatabasesSQL lists the databases pg_upgrade checks, those that
+// allow connections (not template0), the one the connection dials (the
+// application database) first.
+const accessibleDatabasesSQL = "SELECT datname FROM pg_catalog.pg_database WHERE datallowconn OR datname = current_database() ORDER BY datname <> current_database(), datname"
+
+// databaseExtensionList is the extensions installed in one database.
+type databaseExtensionList struct {
+	database   string
+	extensions []string
+}
+
+// installedExtensions reads the extensions installed in every database of d's
+// instance that pg_upgrade checks, the application database first, over its
+// connection credential pointed at each database in turn. Each read is
+// read-only and tagged as an insight query, so pg_stat_statements / TopQueries
+// never lists it as customer workload. The application database's reads
+// failing fail the whole read. Another database the credential cannot read
+// (its CONNECT revoked) is logged and left out, so nothing is answered about a
+// database that was not read. The caller has authorized reading d.
+func (s *Service) installedExtensions(ctx context.Context, d *appv1alpha1.Database) ([]databaseExtensionList, error) {
+	if err := requireQueryable(d); err != nil {
+		return nil, err
+	}
+	uri, err := s.databaseURI(ctx, d)
 	if err != nil {
 		return nil, err
 	}
-	names := make([]string, 0, len(result.Rows))
+	databases, err := s.runInsightAt(ctx, uri, accessibleDatabasesSQL, false)
+	if err != nil {
+		return nil, err
+	}
+	installed, err := s.runInsightAt(ctx, uri, installedExtensionsSQL, false)
+	if err != nil {
+		return nil, err
+	}
+	names := firstColumn(databases)
+	if len(names) == 0 {
+		return nil, errors.New("pg_database lists no database the connection dials")
+	}
+	lists := []databaseExtensionList{{database: names[0], extensions: firstColumn(installed)}}
+	for _, name := range names[1:] {
+		other, err := uriAtDatabase(uri, name)
+		if err == nil {
+			installed, err = s.runInsightAt(ctx, other, installedExtensionsSQL, false)
+		}
+		if err != nil {
+			log.Printf("postgres extensions %s: reading database %q: %v", d.Name, name, err)
+			continue
+		}
+		lists = append(lists, databaseExtensionList{database: name, extensions: firstColumn(installed)})
+	}
+	return lists, nil
+}
+
+// firstColumn is each row's first value as a string, skipping empty ones.
+func firstColumn(result QueryResult) []string {
+	values := make([]string, 0, len(result.Rows))
 	for _, row := range result.Rows {
 		if len(row) > 0 {
-			if name := strVal(row[0]); name != "" {
-				names = append(names, name)
+			if v := strVal(row[0]); v != "" {
+				values = append(values, v)
 			}
 		}
 	}
-	return names, nil
+	return values
+}
+
+// uriAtDatabase is the connection URI uri pointed at database instead of the
+// one it names, with the same credential, host and options.
+func uriAtDatabase(uri, database string) (string, error) {
+	u, err := url.Parse(uri)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return "", errors.New("the connection URI is not a postgres URL")
+	}
+	u.Path, u.RawPath = "/"+database, ""
+	return u.String(), nil
 }
 
 // DatabaseExtensions is Render's databaseExtensions: each extension installed
 // in the database, and whether it blocks an in-place upgrade to the default
-// major, the one the dashboard offers.
+// major, the one the dashboard offers. pg_upgrade checks every database, so a
+// blocking extension installed only in another database of the instance is
+// listed too, once, and the guided page refuses the upgrade for it.
 func (s *Service) DatabaseExtensions(ctx context.Context, name string) ([]DatabaseExtensionView, error) {
 	d, err := s.insightDatabase(ctx, core.RelCanView, name)
 	if err != nil {
 		return nil, err
 	}
-	names, err := s.installedExtensions(ctx, d)
+	lists, err := s.installedExtensions(ctx, d)
 	if err != nil {
 		if errors.Is(err, core.ErrUnavailable) {
 			return nil, err
@@ -274,10 +337,19 @@ func (s *Service) DatabaseExtensions(ctx context.Context, name string) ([]Databa
 			"could not read the database's extensions; try again once the database is available", nil)
 	}
 	blocked := upgradeBlockingExtensions(maxPostgresUpgradeTarget())
-	out := make([]DatabaseExtensionView, len(names))
-	for i, n := range names {
-		out[i] = DatabaseExtensionView{Name: n, BlocksUpgradeDatabase: slices.Contains(blocked, n)}
+	out := make([]DatabaseExtensionView, 0, len(lists[0].extensions))
+	for _, n := range lists[0].extensions {
+		out = append(out, DatabaseExtensionView{Name: n, BlocksUpgradeDatabase: slices.Contains(blocked, n)})
 	}
+	for _, other := range lists[1:] {
+		for _, n := range other.extensions {
+			if !slices.Contains(blocked, n) || slices.ContainsFunc(out, func(e DatabaseExtensionView) bool { return e.Name == n }) {
+				continue
+			}
+			out = append(out, DatabaseExtensionView{Name: n, BlocksUpgradeDatabase: true})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b DatabaseExtensionView) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
 }
 
@@ -290,10 +362,12 @@ const PostgresExtensionsUnreadableCode = "POSTGRES_EXTENSIONS_UNREADABLE"
 const PostgresUpgradeExtensionsBlockedCode = "POSTGRES_UPGRADE_EXTENSIONS_BLOCKED"
 
 // checkUpgradeExtensions refuses an upgrade to target while an extension the
-// target's image lacks is installed, naming them, so the refusal comes before
-// any downtime rather than as a failed pg_upgrade. A database whose
-// extensions cannot be read is not refused: pg_upgrade's own check still
-// stops that upgrade, and leaves the database on its version.
+// target's image lacks is installed in any database pg_upgrade checks, naming
+// the extensions and, when one is outside the application database, the
+// databases that have them, so the refusal comes before any downtime rather
+// than as a failed pg_upgrade. A database whose extensions cannot be read is
+// not refused: pg_upgrade's own check still stops that upgrade, and leaves
+// the database on its version.
 func (s *Service) checkUpgradeExtensions(ctx context.Context, d *appv1alpha1.Database, target string) error {
 	targetMajor, err := strconv.Atoi(target)
 	if err != nil {
@@ -303,22 +377,39 @@ func (s *Service) checkUpgradeExtensions(ctx context.Context, d *appv1alpha1.Dat
 	if len(blocking) == 0 {
 		return nil
 	}
-	names, err := s.installedExtensions(ctx, d)
+	lists, err := s.installedExtensions(ctx, d)
 	if err != nil {
 		log.Printf("postgres upgrade %s: reading the installed extensions: %v", d.Name, err)
 		return nil
 	}
-	var blocked []string
-	for _, n := range names {
-		if slices.Contains(blocking, n) {
-			blocked = append(blocked, n)
+	var blocked, databases []string
+	for _, l := range lists {
+		found := false
+		for _, n := range l.extensions {
+			if slices.Contains(blocking, n) {
+				found = true
+				if !slices.Contains(blocked, n) {
+					blocked = append(blocked, n)
+				}
+			}
+		}
+		if found {
+			databases = append(databases, l.database)
 		}
 	}
 	if len(blocked) == 0 {
 		return nil
 	}
+	slices.Sort(blocked)
+	where := ""
+	switch {
+	case len(databases) > 1:
+		where = " in databases " + strings.Join(databases, ", ")
+	case databases[0] != lists[0].database:
+		where = " in database " + databases[0]
+	}
 	return core.NewConflictError(PostgresUpgradeExtensionsBlockedCode, fmt.Sprintf(
-		"PostgreSQL %s does not include %s, so pg_upgrade cannot upgrade a database that has it installed: drop it (DROP EXTENSION), then upgrade again",
-		target, strings.Join(blocked, ", ")),
-		map[string]any{"targetVersion": target, "extensions": blocked})
+		"PostgreSQL %s does not include %s, so pg_upgrade cannot upgrade a database that has it installed: drop it (DROP EXTENSION)%s, then upgrade again",
+		target, strings.Join(blocked, ", "), where),
+		map[string]any{"targetVersion": target, "extensions": blocked, "databases": databases})
 }

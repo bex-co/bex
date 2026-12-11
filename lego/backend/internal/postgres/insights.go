@@ -488,7 +488,7 @@ ORDER BY name`
 // untagged, before w4/557, left its untagged text in pg_stat_statements under a
 // query id the tag does not change, so the tagged runs since add to that row and
 // Top queries leaves those query ids out too (w5/184).
-var insightStatements = []string{sqlProcesses, sqlTopQueries, sqlDatabaseSize, sqlTableSizes, sqlIndexSizes, sqlTableScans, sqlParameterOverrides, installedExtensionsSQL}
+var insightStatements = []string{sqlProcesses, sqlTopQueries, sqlDatabaseSize, sqlTableSizes, sqlIndexSizes, sqlTableScans, sqlParameterOverrides, installedExtensionsSQL, accessibleDatabasesSQL}
 
 // insightQueryIDTTL bounds how long a database's Insights query ids are reused:
 // they depend on its catalog, which a restore or a major upgrade replaces.
@@ -630,6 +630,11 @@ func (s *Service) runAuthorizedInsight(ctx context.Context, db *appv1alpha1.Data
 	if err != nil {
 		return QueryResult{}, err
 	}
+	return s.runInsightAt(ctx, uri, sql, serverSettings)
+}
+
+// runInsightAt runs sql over uri, read-only and tagged as Insights' own.
+func (s *Service) runInsightAt(ctx context.Context, uri, sql string, serverSettings bool) (QueryResult, error) {
 	lim := queryLimits{statementTimeout: queryStatementTimeout, rowCap: queryRowCap, serverSettings: serverSettings}
 	if s.queryExecutor != nil {
 		return s.queryExecutor(ctx, uri, tagInsight(sql), lim, true)

@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -28,6 +29,8 @@ import (
 	"time"
 
 	"github.com/graphql-go/graphql"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -348,26 +351,65 @@ func TestAcknowledgeUpgrade(t *testing.T) {
 }
 
 // extensionsService serves a database whose application database has the
-// given extensions installed (nil: unreadable).
+// given extensions installed (nil: unreadable), and no other database.
 func extensionsService(t *testing.T, db *appv1alpha1.Database, installed []string) (*Service, client.Client) {
+	t.Helper()
+	appDB := strings.ReplaceAll(db.Name, "-", "_")
+	return instanceExtensionsService(t, db, appDB, map[string][]string{appDB: installed})
+}
+
+// instanceExtensionsService serves a database whose instance holds the given
+// databases, the application database appDB among them, each with the
+// extensions installed in it (nil: unreadable). The fake executor answers
+// each query by the database its URI names, as a real dial would.
+func instanceExtensionsService(t *testing.T, db *appv1alpha1.Database, appDB string, installed map[string][]string) (*Service, client.Client) {
 	t.Helper()
 	db.Status.SecretName = db.Name + "-app"
 	svc, cl := newService(db, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: db.Name + "-app", Namespace: "default"},
-		Data:       map[string][]byte{"uri": []byte("postgresql://u:p@" + db.Name + "-rw:5432/app")},
+		Data:       map[string][]byte{"uri": []byte("postgresql://u:p@" + db.Name + "-rw:5432/" + appDB + "?sslmode=require")},
 	})
-	svc.queryExecutor = func(_ context.Context, _, sql string, _ queryLimits, readOnly bool) (QueryResult, error) {
-		if sql != tagInsight(installedExtensionsSQL) || !readOnly {
-			t.Errorf("query %q readOnly=%v, want tagged read-only extension list %q", sql, readOnly, tagInsight(installedExtensionsSQL))
+	svc.queryExecutor = func(_ context.Context, uri, sql string, _ queryLimits, readOnly bool) (QueryResult, error) {
+		if !readOnly {
+			t.Errorf("query %q is not read-only", sql)
 		}
-		if installed == nil {
+		cfg, err := pgconn.ParseConfig(uri)
+		if err != nil {
+			t.Fatalf("dialed %q: %v", uri, err)
+		}
+		if cfg.User != "u" || cfg.Host != db.Name+"-rw" || cfg.TLSConfig == nil {
+			t.Errorf("dialed %q, want the Secret's credential, host and sslmode", uri)
+		}
+		extensions, exists := installed[cfg.Database]
+		if !exists {
+			t.Fatalf("dialed database %q, which the instance does not have", cfg.Database)
+		}
+		if extensions == nil {
 			return QueryResult{}, errQueryConnClose
 		}
-		rows := make([][]any, len(installed))
-		for i, name := range installed {
-			rows[i] = []any{name}
+		var values []string
+		switch sql {
+		case tagInsight(accessibleDatabasesSQL):
+			if cfg.Database != appDB {
+				t.Errorf("listed the databases through %q, want the application database %q", cfg.Database, appDB)
+			}
+			values = []string{appDB}
+			for name := range installed {
+				if name != appDB {
+					values = append(values, name)
+				}
+			}
+			slices.Sort(values[1:])
+		case tagInsight(installedExtensionsSQL):
+			values = extensions
+		default:
+			t.Errorf("query %q, want a tagged read of the databases or the extensions", sql)
 		}
-		return QueryResult{Columns: []string{"extname"}, Rows: rows}, nil
+		rows := make([][]any, len(values))
+		for i, v := range values {
+			rows[i] = []any{v}
+		}
+		return QueryResult{Columns: []string{"name"}, Rows: rows}, nil
 	}
 	return svc, cl
 }
@@ -474,6 +516,232 @@ func TestUpgradeRefusedWhileABlockingExtensionIsInstalled(t *testing.T) {
 			t.Errorf("spec.version = %q", got)
 		}
 	})
+}
+
+// w8-routine/451: pg_upgrade checks every database that allows connections,
+// so adminpack installed only in a second database failed the upgrade after
+// its downtime while bex read the application database alone. bex refuses it
+// up front on every surface, naming the database, and the guided page's
+// databaseExtensions lists it as blocking.
+func TestUpgradeRefusedForABlockingExtensionInAnotherDatabase(t *testing.T) {
+	ctx := context.Background()
+	instance := func(appDB, second []string) map[string][]string {
+		return map[string][]string{
+			"ext_db": appDB, "postgres": {"plpgsql"}, "template1": {"plpgsql"}, "qa_second": second,
+		}
+	}
+	blockingExtensions := func(t *testing.T, svc *Service) map[string]bool {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: graphQLSchema(t, svc), Context: ctx,
+			RequestString: `{ databaseExtensions(id:"ext-db") { name blocksUpgradeDatabase } }`})
+		if len(res.Errors) > 0 {
+			t.Fatal(res.Errors)
+		}
+		listed := map[string]bool{}
+		for _, e := range res.Data.(map[string]any)["databaseExtensions"].([]any) {
+			ext := e.(map[string]any)
+			name := ext["name"].(string)
+			if _, twice := listed[name]; twice {
+				t.Errorf("databaseExtensions lists %s twice", name)
+			}
+			listed[name] = ext["blocksUpgradeDatabase"].(bool)
+		}
+		return listed
+	}
+	refused := func(t *testing.T, err error, message string, databases []string) {
+		t.Helper()
+		var coded *core.CodedError
+		if !errors.As(err, &coded) || coded.Code != PostgresUpgradeExtensionsBlockedCode {
+			t.Fatalf("err = %v, want %s", err, PostgresUpgradeExtensionsBlockedCode)
+		}
+		if coded.Error() != message {
+			t.Errorf("refusal = %q, want %q", coded.Error(), message)
+		}
+		if got := coded.Params["databases"].([]string); !slices.Equal(got, databases) {
+			t.Errorf("params.databases = %v, want %v", got, databases)
+		}
+		if got := coded.Params["extensions"].([]string); !slices.Equal(got, []string{"adminpack"}) {
+			t.Errorf("params.extensions = %v, want [adminpack]", got)
+		}
+	}
+
+	t.Run("adminpack only in a second database", func(t *testing.T) {
+		svc, cl := instanceExtensionsService(t, versionDatabase("ext-db", "free", "13", false), "ext_db",
+			instance([]string{"citext", "pg_stat_statements", "plpgsql"}, []string{"adminpack", "plpgsql"}))
+		_, err := svc.SetVersion(ctx, "ext-db", "18")
+		refused(t, err, "PostgreSQL 18 does not include adminpack, so pg_upgrade cannot upgrade a database that has it installed: drop it (DROP EXTENSION) in database qa_second, then upgrade again",
+			[]string{"qa_second"})
+		for _, path := range []string{"/v1/postgres/ext-db?dryRun=true", "/v1/postgres/ext-db"} {
+			rec := serveREST(svc, "PATCH", path, `{"version":"18"}`)
+			if rec.Code != 409 || !strings.Contains(rec.Body.String(), PostgresUpgradeExtensionsBlockedCode) ||
+				!strings.Contains(rec.Body.String(), `"databases":["qa_second"]`) {
+				t.Errorf("REST PATCH %s = %d %s", path, rec.Code, rec.Body.String())
+			}
+		}
+		res := graphql.Do(graphql.Params{Schema: graphQLSchema(t, svc), Context: ctx,
+			RequestString: `mutation { updateDatabaseVersion(id:"ext-db", version:"18") { id } }`})
+		if len(res.Errors) == 0 || !strings.Contains(res.Errors[0].Message, "in database qa_second") {
+			t.Errorf("GraphQL updateDatabaseVersion errors = %v", res.Errors)
+		}
+		if got := storedDatabase(t, cl, "ext-db"); got.Spec.Version != "13" || got.Annotations[annotationUpgradeRun] != "" {
+			t.Errorf("spec.version = %q, record %q", got.Spec.Version, got.Annotations[annotationUpgradeRun])
+		}
+		want := map[string]bool{"adminpack": true, "citext": false, "pg_stat_statements": false, "plpgsql": false}
+		if got := blockingExtensions(t, svc); !maps.Equal(got, want) {
+			t.Errorf("databaseExtensions = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("adminpack in the application database and a second one", func(t *testing.T) {
+		svc, _ := instanceExtensionsService(t, versionDatabase("ext-db", "free", "13", false), "ext_db",
+			instance([]string{"adminpack", "plpgsql"}, []string{"adminpack", "plpgsql"}))
+		_, err := svc.SetVersion(ctx, "ext-db", "18")
+		refused(t, err, "PostgreSQL 18 does not include adminpack, so pg_upgrade cannot upgrade a database that has it installed: drop it (DROP EXTENSION) in databases ext_db, qa_second, then upgrade again",
+			[]string{"ext_db", "qa_second"})
+		if got, want := blockingExtensions(t, svc), map[string]bool{"adminpack": true, "plpgsql": false}; !maps.Equal(got, want) {
+			t.Errorf("databaseExtensions = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("adminpack only in the application database reads as before", func(t *testing.T) {
+		svc, _ := instanceExtensionsService(t, versionDatabase("ext-db", "free", "13", false), "ext_db",
+			instance([]string{"adminpack", "plpgsql"}, []string{"plpgsql"}))
+		_, err := svc.SetVersion(ctx, "ext-db", "18")
+		refused(t, err, "PostgreSQL 18 does not include adminpack, so pg_upgrade cannot upgrade a database that has it installed: drop it (DROP EXTENSION), then upgrade again",
+			[]string{"ext_db"})
+	})
+
+	t.Run("an all-clear instance upgrades", func(t *testing.T) {
+		svc, cl := instanceExtensionsService(t, versionDatabase("ext-db", "free", "13", false), "ext_db",
+			instance([]string{"plpgsql"}, []string{"pg_trgm", "plpgsql"}))
+		if _, err := svc.SetVersion(ctx, "ext-db", "18"); err != nil {
+			t.Fatal(err)
+		}
+		if got := storedDatabase(t, cl, "ext-db").Spec.Version; got != "18" {
+			t.Errorf("spec.version = %q", got)
+		}
+		if got, want := blockingExtensions(t, svc), map[string]bool{"plpgsql": false}; !maps.Equal(got, want) {
+			t.Errorf("databaseExtensions = %v, want only the application database's %v", got, want)
+		}
+	})
+
+	t.Run("a database the credential cannot read is named nowhere", func(t *testing.T) {
+		svc, _ := instanceExtensionsService(t, versionDatabase("ext-db", "free", "13", false), "ext_db",
+			map[string][]string{"ext_db": {"adminpack"}, "locked": nil, "postgres": {"plpgsql"}})
+		_, err := svc.SetVersion(ctx, "ext-db", "18")
+		refused(t, err, "PostgreSQL 18 does not include adminpack, so pg_upgrade cannot upgrade a database that has it installed: drop it (DROP EXTENSION), then upgrade again",
+			[]string{"ext_db"})
+
+		svc, cl := instanceExtensionsService(t, versionDatabase("ext-db", "free", "13", false), "ext_db",
+			map[string][]string{"ext_db": {"plpgsql"}, "locked": nil})
+		if _, err := svc.SetVersion(ctx, "ext-db", "18"); err != nil {
+			t.Fatalf("an unreadable second database refused the upgrade: %v", err)
+		}
+		if got := storedDatabase(t, cl, "ext-db").Spec.Version; got != "18" {
+			t.Errorf("spec.version = %q", got)
+		}
+	})
+}
+
+// On a real PostgreSQL the read lists the application database first, dials
+// every other database that allows connections under its own name, however
+// it is spelled, and reads the extensions installed there.
+func TestInstalledExtensionsReadsEveryDatabaseOnPostgres(t *testing.T) {
+	uri := testDBURI(t)
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	var appDB string
+	if err := admin.QueryRow(ctx, "SELECT current_database()").Scan(&appDB); err != nil {
+		t.Fatal(err)
+	}
+	const second = "bex ext/Second"
+	quoted := pgx.Identifier{second}.Sanitize()
+	if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+quoted+" WITH (FORCE)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+quoted); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if c, err := pgx.Connect(context.Background(), uri); err == nil {
+			defer c.Close(context.Background())
+			_, _ = c.Exec(context.Background(), "DROP DATABASE IF EXISTS "+quoted+" WITH (FORCE)")
+		}
+	})
+	at, err := uriAtDatabase(uri, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.Connect(ctx, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = conn.Exec(ctx, "CREATE EXTENSION pg_trgm")
+	conn.Close(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc, _ := newService()
+	seedDatabaseAt(t, svc, "ext-live", uri)
+	db := &appv1alpha1.Database{}
+	if err := svc.Client.Get(ctx, client.ObjectKey{Namespace: "default", Name: "ext-live"}, db); err != nil {
+		t.Fatal(err)
+	}
+	lists, err := svc.installedExtensions(ctx, db)
+	if err != nil {
+		t.Fatalf("installedExtensions => %v", err)
+	}
+	if lists[0].database != appDB || !slices.Contains(lists[0].extensions, "plpgsql") || slices.Contains(lists[0].extensions, "pg_trgm") {
+		t.Errorf("first list = %+v, want the application database %q with its own extensions", lists[0], appDB)
+	}
+	read := map[string][]string{}
+	for _, l := range lists[1:] {
+		read[l.database] = l.extensions
+	}
+	if got := read[second]; !slices.Equal(got, []string{"pg_trgm", "plpgsql"}) {
+		t.Errorf("%q read %v, want [pg_trgm plpgsql] (lists %+v)", second, got, lists)
+	}
+	if _, ok := read["template1"]; !ok {
+		t.Errorf("template1 was not read: %+v", lists)
+	}
+	if _, ok := read["template0"]; ok {
+		t.Errorf("template0, which allows no connection, was read: %+v", lists)
+	}
+	exts, err := svc.DatabaseExtensions(ctx, "ext-live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(exts, func(e DatabaseExtensionView) bool { return e.Name == "pg_trgm" }) {
+		t.Errorf("databaseExtensions lists another database's non-blocking pg_trgm: %+v", exts)
+	}
+}
+
+// uriAtDatabase keeps the credential, host and options and names only the
+// database, however its name is spelled.
+func TestURIAtDatabaseNamesOnlyTheDatabase(t *testing.T) {
+	const uri = "postgresql://own%40er:p%2Fss@db-rw.ns:5432/app?sslmode=require&application_name=bex"
+	for _, name := range []string{"qa_second", "Mixed Case", "a/b", "x?y%z#w", "données"} {
+		at, err := uriAtDatabase(uri, name)
+		if err != nil {
+			t.Fatalf("%q: %v", name, err)
+		}
+		cfg, err := pgconn.ParseConfig(at)
+		if err != nil {
+			t.Fatalf("%q: %s does not parse: %v", name, at, err)
+		}
+		if cfg.Database != name || cfg.User != "own@er" || cfg.Password != "p/ss" || cfg.Host != "db-rw.ns" ||
+			cfg.Port != 5432 || cfg.RuntimeParams["application_name"] != "bex" || cfg.TLSConfig == nil {
+			t.Errorf("%q: %s dials database %q as %q on %s:%d", name, at, cfg.Database, cfg.User, cfg.Host, cfg.Port)
+		}
+	}
+	if _, err := uriAtDatabase("host=db-rw dbname=app", "qa_second"); err == nil {
+		t.Error("a keyword/value connection string was rewritten as a URL")
+	}
 }
 
 // The blockers are exactly the extensions some bex operand carries that the
