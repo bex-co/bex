@@ -733,7 +733,8 @@ checks_for() {
     postgres-s3-backups) echo 'cron backup-db' ;;
     # haproxy.cfg has no mode, so HAProxy proxies TCP: its start line is the check.
     haproxy-example) echo 'log haproxy-example Loading success.' ;;
-    twingate) echo 'log twingate-connector libsdwan_version=' ;;
+    # A connector that authenticated reads Online; a refused token loops Authentication, Error.
+    twingate) echo 'log twingate-connector State: Online' ;;
     chatgpt-retrieval-plugin)
       printf '%s\n' 'http retrieval-plugin-server /.well-known/ai-plugin.json "name_for_model": "retrieval"' \
         'log retrieval-plugin-server OpenAIDocument' 'peer weaviate 8080/v1/meta 1.18.3'
@@ -794,9 +795,10 @@ checks_for() {
       printf '%s\n' 'http openmuse-api /api/health "agentConfigured":true,"browserConfigured":true' \
         'peer openmuse-browser 8790/health "status":"ok"' 'http openmuse-web / <title>OpenFuse'
       ;;
+    # rich wraps the first-run warning at 80 columns, so its log line ends at "Created".
     otari-render-template)
       printf '%s\n' 'http otari /health/readiness "database":"connected"' 'status otari /v1/models 401 Missing' \
-        'log otari Created bootstrap key'
+        'log otari No API keys found. Created'
       ;;
     # A miss reads 404 only once the pre-deploy migrations made the sessions columns.
     ravendr)
@@ -817,9 +819,9 @@ checks_for() {
         'http simstudio /login Log In | Sim'
       ;;
     slink) printf '%s\n' 'http slink /api/health OK' 'http slink /explore Explore Gallery | Slink' ;;
-    # An unknown bot reads 404 only when the viewer reaches its migrated database.
+    # Not an unknown bot's page: the viewer answered one 200 and later 404, from two different pages.
     typebot)
-      printf '%s\n' 'http typebot-viewer / Welcome to Typebot' 'status typebot-viewer /bex-no-such-bot 404' \
+      printf '%s\n' 'http typebot-viewer / Welcome to Typebot' 'http typebot-viewer /healthz {"status":"ok"}' \
         'http typebot-builder /api/auth/providers "id":"nodemailer"'
       ;;
     # The entrypoint migrates the database once zulip-postgresql answers.
