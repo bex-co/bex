@@ -208,6 +208,11 @@ jobs:
       # can read is refused, and a failed revoke keeps the only handle on a key.
       - name: QA MCP helper self-test
         run: python3 -B -m unittest scripts/test_qa_mcp.py -v
+      # w3-routine/242: /qa-find-bugs restarts a hung Playwright MCP browser;
+      # against stand-in process trees, only this session's Chrome is killed,
+      # never its MCP server or another session's browser.
+      - name: Playwright MCP browser restart self-test
+        run: python3 -B -m unittest scripts/test_mcp_browser.py -v
       # w22/m986: the Render SDK harness's hosting leg, against the pinned
       # render-sdk, names a parse failure by model and JSON path and never a
       # field value, pages a list to its end, and exits non-zero on a failure.

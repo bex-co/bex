@@ -10,7 +10,8 @@
         "--output-dir",
         ".playwright-mcp"
       ],
-      "env": {}
+      "env": {},
+      "timeout": 120000
     },
     "expo": {
       "type": "streamable-http",
