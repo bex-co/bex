@@ -938,14 +938,12 @@ func (s *Service) EnableInternalAuth(ctx context.Context, name string) (KeyValue
 	if err != nil {
 		return KeyValueView{}, err
 	}
-	if !kv.Spec.InternalAuth {
-		kv.Spec.InternalAuth = true
-		resourcemeta.Touch(kv, s.Now())
-		if err := s.Client.Update(ctx, kv); err != nil {
-			return KeyValueView{}, err
-		}
+	if kv.Spec.InternalAuth {
+		return s.view(kv), nil
 	}
-	return s.view(kv), nil
+	// A merge patch of the one field, like setSuspended's: it cannot lose to
+	// the operator's status writes or to another setting change (w36/m981).
+	return s.patchKeyValueObj(ctx, kv, func(kv *appv1alpha1.KeyValue) { kv.Spec.InternalAuth = true }, false)
 }
 
 // Suspend scales a store to zero (data preserved on the PVC) — Render's KV
@@ -976,14 +974,13 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 	} else if err := s.RequireBillingMutation(ctx, kv.Labels[core.LabelTenant]); err != nil {
 		return KeyValueView{}, err
 	}
-	if kv.Spec.Suspended != suspended {
-		kv.Spec.Suspended = suspended
-		resourcemeta.Touch(kv, s.Now())
-		if err := s.Client.Update(ctx, kv); err != nil {
-			return KeyValueView{}, err
-		}
+	if kv.Spec.Suspended == suspended {
+		return s.view(kv), nil
 	}
-	return s.view(kv), nil
+	// A merge patch of spec.suspended alone, as postgres' setSuspended sends: a
+	// full Update lost to every operator status write in between and answered
+	// 500 (w36/m981).
+	return s.patchKeyValueObj(ctx, kv, func(kv *appv1alpha1.KeyValue) { kv.Spec.Suspended = suspended }, false)
 }
 
 // SetProjectID assigns the project and atomically drops the former
@@ -995,10 +992,12 @@ func (s *Service) SetProjectID(ctx context.Context, name, expectedEnvironmentID,
 	if err != nil {
 		return err
 	}
-	if err := core.PlacementChanged(kv.Labels[core.LabelEnvironment], expectedEnvironmentID); err != nil {
-		return err
-	}
-	return s.setProjectID(ctx, kv, projectID)
+	return s.retryPlacement(ctx, kv, func(cur *appv1alpha1.KeyValue) (bool, error) {
+		if err := core.PlacementChanged(cur.Labels[core.LabelEnvironment], expectedEnvironmentID); err != nil {
+			return false, err
+		}
+		return applyProjectID(cur, projectID), nil
+	})
 }
 
 // RepairProjectID stamps core.LabelProject on a KeyValue already in
@@ -1014,21 +1013,19 @@ func (s *Service) RepairProjectID(ctx context.Context, name, expectedEnvironment
 	if expectedEnvironmentID == "" || projectID == "" {
 		return fmt.Errorf("%w: project and environment are required", core.ErrBadRequest)
 	}
-	if err := core.PlacementChanged(kv.Labels[core.LabelEnvironment], expectedEnvironmentID); err != nil {
-		return err
-	}
-	if kv.Labels[core.LabelProject] == projectID {
-		return nil
-	}
-	before := kv.DeepCopy()
-	patch := client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
-	if kv.Labels == nil {
-		kv.Labels = map[string]string{}
-	}
-	kv.Labels[core.LabelProject] = projectID
-	markRestartFree(before, kv)
-	resourcemeta.Touch(kv, s.Now())
-	return s.Client.Patch(ctx, kv, patch)
+	return s.retryPlacement(ctx, kv, func(cur *appv1alpha1.KeyValue) (bool, error) {
+		if err := core.PlacementChanged(cur.Labels[core.LabelEnvironment], expectedEnvironmentID); err != nil {
+			return false, err
+		}
+		if cur.Labels[core.LabelProject] == projectID {
+			return false, nil
+		}
+		if cur.Labels == nil {
+			cur.Labels = map[string]string{}
+		}
+		cur.Labels[core.LabelProject] = projectID
+		return true, nil
+	})
 }
 
 // ClearProjectID removes only the placement observed by the caller. A
@@ -1046,17 +1043,15 @@ func (s *Service) ClearProjectID(ctx context.Context, name, expectedProjectID st
 		})
 }
 
-func (s *Service) setProjectID(ctx context.Context, kv *appv1alpha1.KeyValue, projectID string) error {
+// applyProjectID moves kv to projectID, dropping its environment and the
+// environment's inherited rules, and reports whether anything changed.
+func applyProjectID(kv *appv1alpha1.KeyValue, projectID string) bool {
 	if kv.Labels[core.LabelProject] == projectID && (projectID != "" || (kv.Labels[core.LabelEnvironment] == "" && len(kv.Spec.EnvironmentIPAllowList) == 0 && !core.HasNetworkIsolation(kv.Labels))) {
-		return nil
+		return false
 	}
-	// A concurrent assignment must conflict, never lose its environment or rules.
-	before := kv.DeepCopy()
-	patch := client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
 	delete(kv.Labels, core.LabelEnvironment)
 	delete(kv.Labels, core.LabelNetworkIsolation)
 	kv.Spec.EnvironmentIPAllowList = nil
-	markRestartFree(before, kv)
 	if projectID == "" {
 		delete(kv.Labels, core.LabelProject)
 	} else {
@@ -1065,8 +1060,27 @@ func (s *Service) setProjectID(ctx context.Context, kv *appv1alpha1.KeyValue, pr
 		}
 		kv.Labels[core.LabelProject] = projectID
 	}
+	return true
+}
+
+// setProjectID is one attempt of a conditional clear (core.RetryPlacementClear
+// owns the retry): a concurrent assignment must conflict, never lose its
+// environment or rules.
+func (s *Service) setProjectID(ctx context.Context, kv *appv1alpha1.KeyValue, projectID string) error {
+	before := kv.DeepCopy()
+	if !applyProjectID(kv, projectID) {
+		return nil
+	}
+	markRestartFree(before, kv)
 	resourcemeta.Touch(kv, s.Now())
-	return s.Client.Patch(ctx, kv, patch)
+	return s.Client.Patch(ctx, kv, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+}
+
+// retryPlacement is patchKeyValueRetrying for the project and environment
+// placement writes, which a dry run never reaches.
+func (s *Service) retryPlacement(ctx context.Context, kv *appv1alpha1.KeyValue, mutate func(cur *appv1alpha1.KeyValue) (bool, error)) error {
+	_, err := s.patchKeyValueRetrying(ctx, kv, false, mutate)
+	return err
 }
 
 // SetEnvironmentIPAllowList projects (or, with nil, clears) the environment
@@ -1079,15 +1093,13 @@ func (s *Service) SetEnvironmentIPAllowList(ctx context.Context, name, expectedE
 	if err != nil {
 		return err
 	}
-	if kv.Labels[core.LabelEnvironment] != expectedEnvironmentID || slices.Equal(kv.Spec.EnvironmentIPAllowList, cidrs) {
-		return nil
-	}
-	before := kv.DeepCopy()
-	patch := client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
-	kv.Spec.EnvironmentIPAllowList = cidrs
-	markRestartFree(before, kv)
-	resourcemeta.Touch(kv, s.Now())
-	return s.Client.Patch(ctx, kv, patch)
+	return s.retryPlacement(ctx, kv, func(cur *appv1alpha1.KeyValue) (bool, error) {
+		if cur.Labels[core.LabelEnvironment] != expectedEnvironmentID || slices.Equal(cur.Spec.EnvironmentIPAllowList, cidrs) {
+			return false, nil
+		}
+		cur.Spec.EnvironmentIPAllowList = slices.Clone(cidrs)
+		return true, nil
+	})
 }
 
 // SetWorkspaceIPAllowList projects (or, with nil, clears) the workspace
@@ -1131,17 +1143,20 @@ func (s *Service) SetEnvironmentIsolation(ctx context.Context, name, expectedEnv
 		return err
 	}
 	want := core.WithNetworkIsolation(expectedEnvironmentID, isolated)
-	if kv.Labels[core.LabelEnvironment] != expectedEnvironmentID || kv.Labels[core.LabelNetworkIsolation] == want {
-		return nil
-	}
-	patch := client.MergeFromWithOptions(kv.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	if want == "" {
-		delete(kv.Labels, core.LabelNetworkIsolation)
-	} else {
-		kv.Labels[core.LabelNetworkIsolation] = want
-	}
-	resourcemeta.Touch(kv, s.Now())
-	return s.Client.Patch(ctx, kv, patch)
+	return s.retryPlacement(ctx, kv, func(cur *appv1alpha1.KeyValue) (bool, error) {
+		if cur.Labels[core.LabelEnvironment] != expectedEnvironmentID || cur.Labels[core.LabelNetworkIsolation] == want {
+			return false, nil
+		}
+		if want == "" {
+			delete(cur.Labels, core.LabelNetworkIsolation)
+		} else {
+			if cur.Labels == nil {
+				cur.Labels = map[string]string{}
+			}
+			cur.Labels[core.LabelNetworkIsolation] = want
+		}
+		return true, nil
+	})
 }
 
 // SetEnvironmentID changes the environment without retaining rules inherited
@@ -1154,12 +1169,14 @@ func (s *Service) SetEnvironmentID(ctx context.Context, name, expectedEnvironmen
 	if err != nil {
 		return err
 	}
-	if current := kv.Labels[core.LabelEnvironment]; current != "" {
-		if err := core.PlacementChanged(current, expectedEnvironmentID); err != nil {
-			return err
+	return s.retryPlacement(ctx, kv, func(cur *appv1alpha1.KeyValue) (bool, error) {
+		if current := cur.Labels[core.LabelEnvironment]; current != "" {
+			if err := core.PlacementChanged(current, expectedEnvironmentID); err != nil {
+				return false, err
+			}
 		}
-	}
-	return s.setEnvironmentID(ctx, kv, environmentID)
+		return applyEnvironmentID(cur, environmentID), nil
+	})
 }
 
 // ClearEnvironmentID removes only the environment observed by the caller.
@@ -1195,12 +1212,12 @@ func (s *Service) Ungroup(ctx context.Context, name, expectedEnvironmentID strin
 		})
 }
 
-func (s *Service) setEnvironmentID(ctx context.Context, kv *appv1alpha1.KeyValue, environmentID string) error {
+// applyEnvironmentID moves kv to environmentID without the rules its former
+// environment gave it, and reports whether anything changed.
+func applyEnvironmentID(kv *appv1alpha1.KeyValue, environmentID string) bool {
 	if kv.Labels[core.LabelEnvironment] == environmentID && (environmentID != "" || (len(kv.Spec.EnvironmentIPAllowList) == 0 && !core.HasNetworkIsolation(kv.Labels))) {
-		return nil
+		return false
 	}
-	before := kv.DeepCopy()
-	patch := client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
 	if environmentID == "" {
 		delete(kv.Labels, core.LabelEnvironment)
 	} else {
@@ -1211,9 +1228,19 @@ func (s *Service) setEnvironmentID(ctx context.Context, kv *appv1alpha1.KeyValue
 	}
 	delete(kv.Labels, core.LabelNetworkIsolation)
 	kv.Spec.EnvironmentIPAllowList = nil
+	return true
+}
+
+// setEnvironmentID is one attempt of ClearEnvironmentID's conditional clear
+// (core.RetryPlacementClear owns the retry).
+func (s *Service) setEnvironmentID(ctx context.Context, kv *appv1alpha1.KeyValue, environmentID string) error {
+	before := kv.DeepCopy()
+	if !applyEnvironmentID(kv, environmentID) {
+		return nil
+	}
 	markRestartFree(before, kv)
 	resourcemeta.Touch(kv, s.Now())
-	return s.Client.Patch(ctx, kv, patch)
+	return s.Client.Patch(ctx, kv, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 }
 
 // GetIPAllowList returns the external endpoint's effective rules: [] when
@@ -1592,36 +1619,72 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 }
 
 // patchKeyValueLocked is patchKeyValueObj against the resourceVersion kv was
-// read at. The restart-free mark names the generation after that read, so a
-// write that raced in between must not take it: on a conflict kv is re-read
-// and mutate runs again. If the re-read already matches the desired spec, it
-// returns (view, false, nil) without issuing a no-op patch or bumping
-// updatedAt.
+// read at (patchKeyValueRetrying). The restart-free mark names the generation
+// after that read, so a write that raced in between must not take it: on a
+// conflict kv is re-read and mutate runs again. If the re-read already matches
+// the desired spec, it returns (view, false, nil) without issuing a no-op patch
+// or bumping updatedAt.
 func (s *Service) patchKeyValueLocked(ctx context.Context, kv *appv1alpha1.KeyValue, mutate func(kv *appv1alpha1.KeyValue), dryRun bool) (KeyValueView, bool, error) {
+	changed, err := s.patchKeyValueRetrying(ctx, kv, dryRun, func(cur *appv1alpha1.KeyValue) (bool, error) {
+		before := cur.Spec.DeepCopy()
+		mutate(cur)
+		return !apiequality.Semantic.DeepEqual(*before, cur.Spec), nil
+	})
+	if err != nil {
+		return KeyValueView{}, false, err
+	}
+	return s.view(kv), changed, nil
+}
+
+// patchKeyValueRetrying applies mutate to kv and merge-patches the result
+// under the resourceVersion kv was read at. mutate reports whether kv needs a
+// write — false writes nothing and leaves kv as it was read — or refuses with
+// an error, and must be safe to run again: a write that loses to a concurrent
+// one (another caller's change, the operator's status) re-reads the store and
+// runs mutate on the fresh copy, so its rechecks see the write that won. After
+// lockedPatchAttempts losses, or when the store was replaced under the same
+// name meanwhile, it answers a named 409 conflict, never the raw Kubernetes
+// 409 that core.IsPublicError redacts to 500 "internal error" (w36/m981, the
+// postgres.retryDatabaseOptimisticPatch mirror).
+func (s *Service) patchKeyValueRetrying(ctx context.Context, kv *appv1alpha1.KeyValue, dryRun bool, mutate func(cur *appv1alpha1.KeyValue) (bool, error)) (bool, error) {
+	key, uid := client.ObjectKeyFromObject(kv), kv.UID
 	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		before := kv.DeepCopy()
-		patch := client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})
-		mutate(kv)
-		if apiequality.Semantic.DeepEqual(before.Spec, kv.Spec) {
-			return s.view(before), false, nil
+		changed, err := mutate(kv)
+		if err != nil || !changed {
+			*kv = *before
+			return false, err
 		}
 		if !dryRun {
 			markRestartFree(before, kv)
 			resourcemeta.Touch(kv, s.Now())
 		}
-		err := s.PatchObject(ctx, kv, patch, dryRun)
+		err = s.PatchObject(ctx, kv, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}), dryRun)
 		if err == nil {
-			return s.view(kv), true, nil
+			return true, nil
 		}
 		if !apierrors.IsConflict(err) {
-			return KeyValueView{}, false, err
+			return false, err
 		}
 		if attempt == lockedPatchAttempts {
-			return KeyValueView{}, false, fmt.Errorf("%w: too many concurrent updates to key value %q; retry", core.ErrConflict, kv.Name)
+			return false, fmt.Errorf("%w: too many concurrent updates to key value %q; retry", core.ErrConflict, kv.Name)
 		}
-		if err := s.Client.Get(ctx, client.ObjectKeyFromObject(kv), kv); err != nil {
-			return KeyValueView{}, false, err
+		// A fresh object, not kv: a field the server no longer has must not
+		// survive from this attempt's mutation.
+		fresh := &appv1alpha1.KeyValue{}
+		if err := s.Client.Get(ctx, key, fresh); err != nil {
+			if apierrors.IsNotFound(err) {
+				return false, core.ErrNotFound
+			}
+			return false, err
 		}
+		if uid != "" && fresh.UID != uid {
+			return false, fmt.Errorf("%w: key value %q was replaced during the update; retry", core.ErrConflict, kv.Name)
+		}
+		*kv = *fresh
 	}
 }
 

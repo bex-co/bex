@@ -176,14 +176,10 @@ func TestMCPCreateKeyValueAgreesWithServiceUpdate(t *testing.T) {
 	}
 	var createBody map[string]any
 	rendertest.DecodeMCPText(t, created, &createBody)
-	// The two tools answer different shapes — create returns Render's nested
-	// detail (options object), update the flat preview view — so the agreement
-	// compares values, not envelopes. The flat update view carries the stored
-	// (hyphenated) spelling; the nested create view carries Render's wire
-	// (underscore) spelling. Normalize both before comparing so the agreement
-	// is on values.
+	// Both tools answer Render's nested detail (options object, w36/m981).
+	// Normalize the spelling before comparing so the agreement is on values.
 	for _, key := range []string{"plan", "maxmemoryPolicy", "persistenceMode"} {
-		if got, want := wireSpelling(createOpt(createBody, key)), wireSpelling(updateOpt(updateBody, key)); got != want {
+		if got, want := wireSpelling(previewOpt(createBody, key)), wireSpelling(previewOpt(updateBody, key)); got != want {
 			t.Errorf("create and update previews disagree on %q: create=%q update=%q", key, got, want)
 		}
 	}
@@ -200,16 +196,12 @@ func wireSpelling(s string) string {
 	return strings.ReplaceAll(s, "-", "_")
 }
 
-// createOpt reads a preview value off create_key_value's nested Render
-// detail; updateOpt off update_key_value's flat preview view.
-func createOpt(body map[string]any, key string) string {
+// previewOpt reads a preview value off a tool's Render detail: plan at the
+// top level, the settings under options.
+func previewOpt(body map[string]any, key string) string {
 	if key == "plan" {
 		return stringOf(body["plan"])
 	}
 	opts, _ := body["options"].(map[string]any)
 	return stringOf(opts[key])
-}
-
-func updateOpt(body map[string]any, key string) string {
-	return stringOf(body[key])
 }

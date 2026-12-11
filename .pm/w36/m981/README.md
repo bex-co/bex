@@ -1,17 +1,17 @@
 # w36 · m981 — Key Value's MCP writes answer Render's Key Value object, and a concurrent write retries instead of answering 500
 
-**Worker:** worker36 **Goal:** Every MCP tool that changes a Key Value answers the same Render Key Value object `get_key_value` answers, and a write that races another one retries or answers a named conflict instead of `500 internal error`, as Postgres's do since w36/m842 and m843. **Status:** todo
+**Worker:** worker36 **Goal:** Every MCP tool that changes a Key Value answers the same Render Key Value object `get_key_value` answers, and a write that races another one retries or answers a named conflict instead of `500 internal error`, as Postgres's do since w36/m842 and m843. **Status:** todo (t001, t002, t004–t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Key Value's MCP mutation tools answer `renderKeyValue`, as its get and create tools do](t001.md) | 30m | — |
-| t002 | [A Key Value write retries an optimistic-lock conflict instead of answering 500](t002.md) | 45m | — |
+| t001 | [Key Value's MCP mutation tools answer `renderKeyValue`, as its get and create tools do](done/t001.md) — **DONE** | 30m | — |
+| t002 | [A Key Value write retries an optimistic-lock conflict instead of answering 500](done/t002.md) — **DONE** | 45m | — |
 | t003 | [Live check on dev-36](t003.md) | 30m | t001, t002 |
-| t004 | [Render parity](t004.md) | 20m | t003 |
-| t005 | [Simplify](t005.md) | 15m | t004 |
-| t006 | [Test coverage](t006.md) | 30m | t004 |
+| t004 | [Render parity](done/t004.md) — **DONE** | 20m | t003 |
+| t005 | [Simplify](done/t005.md) — **DONE** | 15m | t004 |
+| t006 | [Test coverage](done/t006.md) — **DONE** | 30m | t004 |
 | t007 | [Closeout](t007.md) | 15m | t006 |
 
 ## Definition of done
@@ -29,3 +29,8 @@
 - **Expected outcome:** An agent that reads a Key Value after changing it sees one schema, and concurrent dashboard and API edits no longer surface `internal error`.
 - **Why now:** The Postgres halves were fixed on 2026-12-07 (w36/m842, m843), so the Key Value halves are the only places left with these defects, and the Postgres fix is the template.
 - **Render parity:** Included: MCP Key Value tools, and REST and GraphQL Key Value writes.
+
+## Outcome
+
+- **2026-12-11:** `update_key_value` (dry run included), `suspend_keyvalue`, `resume_keyvalue` and `enable_keyvalue_internal_auth` answer `renderKeyValue` through `mcpKeyValue`, the renderer `get_key_value` and REST use. `EnableInternalAuth` and `setSuspended` send a merge patch of their one field, so a status or setting write between their read and write no longer fails them. Setting changes and the five project and environment placement writes retry a lost optimistic-lock patch on a fresh read (`patchKeyValueRetrying`, three attempts) and then answer a named `409` on REST, GraphQL and MCP. Definition of done item 3 holds: `go test ./...` passes in `lego/backend`. `TestMCPKeyValueMutationToolsAnswerGetsDetail`, `TestKeyValueLifecycleWritesLandBesideAConcurrentWrite`, `TestKeyValueOptimisticWritesRetryAConflict` and `TestKeyValueSettingConflictAnswersConflictOnEverySurface` show items 1 and 2 in-process.
+- **Left:** t003's live check (definition of done items 1 and 2 on a real bex-api), then t007.

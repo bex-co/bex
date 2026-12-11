@@ -117,3 +117,61 @@ func TestMCPKeyValueToolsAnswerRESTsDetail(t *testing.T) {
 		t.Errorf("list_key_value[0] = %v,\nwant REST's item %v", mcpList[0], restList[0]["keyValue"])
 	}
 }
+
+// TestMCPKeyValueMutationToolsAnswerGetsDetail pins w36/m981 t001:
+// update_key_value, suspend_keyvalue, resume_keyvalue and
+// enable_keyvalue_internal_auth answer the Render detail get_key_value answers
+// for the same store, field for field (owner, options), never bex's flat
+// KeyValueView, and update_key_value's dry run previews in that same shape.
+func TestMCPKeyValueMutationToolsAnswerGetsDetail(t *testing.T) {
+	svc, _ := newService()
+	svc.Workspace = fakeWorkspace{"user-a": "tea-a"}
+	svc.Owners = fixedOwnerResolver{"tea-a": resourcemeta.Owner{ID: "tea-a", Name: "Acme", Email: "a@acme.test", Type: "team"}}
+	svc.Metadata = resourcemeta.Config{DashboardBaseURL: "https://dashboard.bex.co"}
+	call := kvMCPCall(t, svc)
+	detail := func(tool string, args map[string]any) map[string]any {
+		t.Helper()
+		var body map[string]any
+		rendertest.DecodeMCPText(t, call(tool, args), &body)
+		return body
+	}
+	id, _ := detail("create_key_value", map[string]any{"name": "kv-mutate", "plan": "free"})["id"].(string)
+	get := func() map[string]any {
+		t.Helper()
+		return detail("get_key_value", map[string]any{"keyValueId": id})
+	}
+
+	for _, step := range []struct {
+		tool          string
+		args          map[string]any
+		wantSuspended string
+	}{
+		{"update_key_value", map[string]any{"keyValueId": id, "maxmemoryPolicy": "noeviction"}, "not_suspended"},
+		{"suspend_keyvalue", map[string]any{"keyValueId": id}, "suspended"},
+		{"resume_keyvalue", map[string]any{"keyValueId": id}, "not_suspended"},
+		{"enable_keyvalue_internal_auth", map[string]any{"keyValueId": id}, "not_suspended"},
+	} {
+		got := detail(step.tool, step.args)
+		if want := get(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %v,\nwant get_key_value's %v", step.tool, got, want)
+		}
+		owner, _ := got["owner"].(map[string]any)
+		if owner["id"] != "tea-a" || got["suspended"] != step.wantSuspended {
+			t.Errorf("%s owner=%v suspended=%v, want tea-a's owner object and %s", step.tool, got["owner"], got["suspended"], step.wantSuspended)
+		}
+		for _, flat := range []string{"ownerId", "maxmemoryPolicy", "persistenceMode"} {
+			if _, ok := got[flat]; ok {
+				t.Errorf("%s carries bex's flat %s: %v", step.tool, flat, got)
+			}
+		}
+	}
+	if get()["internalAuth"] != true {
+		t.Error("enable_keyvalue_internal_auth did not land")
+	}
+
+	want := get()
+	want["options"].(map[string]any)["maxmemoryPolicy"] = "allkeys_lru"
+	if preview := detail("update_key_value", map[string]any{"keyValueId": id, "maxmemoryPolicy": "allkeys_lru", "dryRun": true}); !reflect.DeepEqual(preview, want) {
+		t.Errorf("update_key_value dryRun = %v,\nwant get_key_value's detail with the previewed policy %v", preview, want)
+	}
+}

@@ -44,8 +44,9 @@ type keyValueOptionsView struct {
 }
 
 // renderKeyValue is the Render-shaped wire response for a single KeyValue —
-// every REST handler below returns this, not a bare KeyValueView, and so do
-// the MCP tools Render's MCP server shares (w4/m378). Verified against the
+// every REST handler below returns this, not a bare KeyValueView, and so does
+// every MCP tool that answers one store: the ones Render's MCP server shares
+// (w4/m378) and bex's mutation tools beside them (w36/m981). Verified against the
 // render-oss/cli generated KeyValueDetail type: bex's flat
 // ownerId/maxmemoryPolicy/persistenceMode (the shape GraphQL reads directly
 // off KeyValueView) silently zero-valued or failed to decode client-side

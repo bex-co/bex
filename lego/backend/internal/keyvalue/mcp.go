@@ -153,10 +153,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Get details about a specific managed key-value store by id.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in keyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		v, err := s.GetKeyValue(ctx, in.KeyValueID)
-		if err != nil {
-			return nil, renderKeyValue{}, err
-		}
-		return nil, s.renderOneKeyValue(ctx, v), nil
+		return s.mcpKeyValue(ctx, v, err)
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -184,58 +181,55 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			PersistenceMode: in.PersistenceMode,
 			DryRun:          in.DryRun,
 		})
-		if err != nil {
-			return nil, renderKeyValue{}, err
-		}
-		return nil, s.renderOneKeyValue(ctx, v), nil
+		return s.mcpKeyValue(ctx, v, err)
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "suspend_keyvalue",
 		Title:       "Suspend Key Value instance",
 		Description: "Suspend a managed key-value store (stop compute while preserving its data volume). bex extension over Render's MCP.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in suspendKeyValueArgs) (*mcp.CallToolResult, KeyValueView, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in suspendKeyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		v, err := s.Suspend(core.WithConfirm(ctx, in.Confirm), in.KeyValueID)
-		return nil, v, err
+		return s.mcpKeyValue(ctx, v, err)
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "enable_keyvalue_internal_auth",
 		Title:       "Require Key Value internal auth",
 		Description: "Require the password on a managed key-value store's internal (private-network) connections — Render's Enable Internal Authentication. Enable-only: open unauthenticated internal connections drop, the internal connection string then carries the password, and linked services pick it up on their next deploy. bex extension over Render's MCP.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in keyValueArgs) (*mcp.CallToolResult, KeyValueView, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in keyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		v, err := s.EnableInternalAuth(ctx, in.KeyValueID)
-		return nil, v, err
+		return s.mcpKeyValue(ctx, v, err)
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "resume_keyvalue",
 		Title:       "Resume Key Value instance",
 		Description: "Resume a suspended managed key-value store (restart compute; the data volume, password and endpoint are unchanged). bex extension over Render's MCP.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in keyValueArgs) (*mcp.CallToolResult, KeyValueView, error) {
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in keyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		v, err := s.Resume(ctx, in.KeyValueID)
-		return nil, v, err
+		return s.mcpKeyValue(ctx, v, err)
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "update_key_value",
 		Title:       "Update Key Value instance",
-		Description: "Update a managed key-value store's settings in one call: the eviction policy (maxmemoryPolicy), the durability setting (persistenceMode: journal_snapshot | snapshot | off), and/or the external-endpoint IP allowlist (Render's Networking control). Pass only what you want to change — an omitted argument is left alone; a present ipAllowList REPLACES the whole list. Pass [] to disable external connections; a nonempty list enables access for its source CIDRs. An explicit public value overrides that inferred publication state. Only an older store's first enable of external access restarts it (externalAccessRestarts on the view; stores created since w8/m134 switch TLS at runtime and never restart for it); on a store with persistenceMode off that deletes every key, so it is refused unless confirm carries the phrase the refusal names. A persistenceMode change RESTARTS the store too (up to a minute), and a switch to or from off deletes every key. Pass dryRun:true to validate and preview without writes. Also carries the name and the plan — a plan change is billable and RESTARTS the store (unavailable for a minute or two); with persistenceMode off that restart deletes every key, and unlike the external-access enable it is accepted without a confirm, as Render does. A free store is in memory (inMemory on the view, as on REST): it refuses snapshot and journal_snapshot, and its upgrade to a paid plan deletes its data and gives it a disk with journal_snapshot unless persistenceMode says otherwise. A maxmemoryPolicy change applies to the running store without a restart. This tool replaces the retired set_key_value_maxmemory_policy / set_key_value_ip_allow_list (w1/m71) and rename_key_value / update_key_value_plan (w1/m74); the REST mirror is PATCH /v1/key-value/{id} plus PUT .../ip-allow-list.",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateKeyValueArgs) (*mcp.CallToolResult, KeyValueView, error) {
+		Description: "Update a managed key-value store's settings in one call: the eviction policy (maxmemoryPolicy), the durability setting (persistenceMode: journal_snapshot | snapshot | off), and/or the external-endpoint IP allowlist (Render's Networking control). Pass only what you want to change — an omitted argument is left alone; a present ipAllowList REPLACES the whole list. Pass [] to disable external connections; a nonempty list enables access for its source CIDRs. An explicit public value overrides that inferred publication state. Only an older store's first enable of external access restarts it (stores created since w8/m134 switch TLS at runtime and never restart for it); on a store with persistenceMode off that deletes every key, so it is refused unless confirm carries the phrase the refusal names. A persistenceMode change RESTARTS the store too (up to a minute), and a switch to or from off deletes every key. Pass dryRun:true to validate and preview without writes. Also carries the name and the plan — a plan change is billable and RESTARTS the store (unavailable for a minute or two); with persistenceMode off that restart deletes every key, and unlike the external-access enable it is accepted without a confirm, as Render does. A free store is in memory (inMemory on the answer, as on REST and get_key_value): it refuses snapshot and journal_snapshot, and its upgrade to a paid plan deletes its data and gives it a disk with journal_snapshot unless persistenceMode says otherwise. A maxmemoryPolicy change applies to the running store without a restart. This tool replaces the retired set_key_value_maxmemory_policy / set_key_value_ip_allow_list (w1/m71) and rename_key_value / update_key_value_plan (w1/m74); the REST mirror is PATCH /v1/key-value/{id} plus PUT .../ip-allow-list.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updateKeyValueArgs) (*mcp.CallToolResult, renderKeyValue, error) {
 		allowList, err := core.ResolveAllowListPatch(in.IPAllowList, in.IPAllowListCidrs)
 		if err != nil {
-			return nil, KeyValueView{}, err
+			return nil, renderKeyValue{}, err
 		}
 		patch := KeyValuePatch{Name: in.Name, Plan: in.Plan, MaxmemoryPolicy: in.MaxmemoryPolicy, PersistenceMode: in.PersistenceMode, IPAllowList: allowList, Public: in.Public}
 		// The protected-environment phrase reaches the dry-run too: it is the
 		// real call stopped before its first write (w5/m116).
 		ctx = core.WithConfirm(ctx, in.Confirm)
+		update := s.UpdateKeyValue
 		if in.DryRun {
-			v, err := s.UpdateKeyValueDryRun(ctx, in.KeyValueID, patch)
-			return nil, v, err
+			update = s.UpdateKeyValueDryRun
 		}
-		v, err := s.UpdateKeyValue(ctx, in.KeyValueID, patch)
-		return nil, v, err
+		v, err := update(ctx, in.KeyValueID, patch)
+		return s.mcpKeyValue(ctx, v, err)
 	})
 
 	mcputil.AddTool(srv, &mcp.Tool{
@@ -267,6 +261,16 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		}
 		return nil, kvLogsResult{Logs: entries}, nil
 	})
+}
+
+// mcpKeyValue answers a tool that names one store with the Render detail
+// get_key_value and REST answer (renderKeyValue: owner, options), whether the
+// tool reads it or changes it (w4/m378, w36/m981).
+func (s *Service) mcpKeyValue(ctx context.Context, v KeyValueView, err error) (*mcp.CallToolResult, renderKeyValue, error) {
+	if err != nil {
+		return nil, renderKeyValue{}, err
+	}
+	return nil, s.renderOneKeyValue(ctx, v), nil
 }
 
 // kvLogsArgs is get_key_value_logs' input.
