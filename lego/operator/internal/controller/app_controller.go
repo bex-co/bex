@@ -6482,7 +6482,10 @@ func (r *AppReconciler) cancelRequestedCronRun(ctx context.Context, app *appv1al
 		// Suspend first: a suspended Job creates no Pod, so a run canceled before
 		// its Job made one never starts a container (w4/m300 t010). Foreground
 		// deletion alone leaves the Job controller free to create it meanwhile.
-		if job.Spec.Suspend == nil || !*job.Spec.Suspend {
+		// Only a manual run's Job, which the App controls: bex-operator-workloads
+		// refuses an update to a scheduled run's CronJob-controlled Job, so that
+		// one is only deleted, as preemptCronRuns does (w3-routine/243).
+		if metav1.IsControlledBy(job, app) && !ptr.Deref(job.Spec.Suspend, false) {
 			before := job.DeepCopy()
 			job.Spec.Suspend = new(true)
 			if err := r.buildPlaneClient().Patch(ctx, job, client.MergeFrom(before)); err != nil && !apierrors.IsNotFound(err) {

@@ -27,6 +27,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -589,26 +590,51 @@ func TestAStaleReconcileDoesNotMaterializeACanceledOrReplacedRun(t *testing.T) {
 	}
 }
 
-// w4/m300 t010: canceling a run whose Job exists suspends the Job before the
-// foreground delete, so a Job that has not made its Pod yet never makes one.
-func TestCancelSuspendsTheJobBeforeDeletingIt(t *testing.T) {
-	app := cronAppAt(nil, nil)
-	name := appv1alpha1.ManualCronRunJobName(app.Name, app.Spec.RunAt)
-	app.Spec.CancelRun = &appv1alpha1.CronRunCancellation{Name: name, RequestedAt: "2026-11-12T05:39:39.69Z"}
-	r, app, _ := manualIntentFixtureForApp(t, app)
-	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: app.Namespace, Labels: map[string]string{labelApp: app.Name}, Finalizers: []string{"test.bex.co/pods-running"}}}
-	if err := r.Create(t.Context(), job); err != nil {
-		t.Fatal(err)
-	}
-	pending, err := r.cancelRequestedCronRun(t.Context(), app)
-	if err != nil || !pending {
-		t.Fatalf("cancel = %v, %v; want deletion in progress", pending, err)
-	}
-	if err := r.Get(t.Context(), client.ObjectKeyFromObject(job), job); err != nil {
-		t.Fatal(err)
-	}
-	if job.Spec.Suspend == nil || !*job.Spec.Suspend || job.DeletionTimestamp.IsZero() {
-		t.Fatalf("job suspend=%v deleting=%v; want suspended and deleting", job.Spec.Suspend, !job.DeletionTimestamp.IsZero())
+// w4/m300 t010: canceling a manual run whose Job exists suspends the Job
+// before the foreground delete, so a Job that has not made its Pod yet never
+// makes one. A scheduled run's Job, which the CronJob controls, is deleted
+// without that update: the workload admission policy refuses it
+// (w3-routine/243, pinned against the real policy in
+// container_policy_admission_test.go).
+func TestCancelSuspendsOnlyAnAppControlledJobBeforeDeletingIt(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		job           func(app *appv1alpha1.App) (string, metav1.OwnerReference)
+		wantSuspended bool
+	}{
+		{"manual run", func(app *appv1alpha1.App) (string, metav1.OwnerReference) {
+			return appv1alpha1.ManualCronRunJobName(app.Name, app.Spec.RunAt), *metav1.NewControllerRef(app, appv1alpha1.SchemeGroupVersion.WithKind("App"))
+		}, true},
+		{"scheduled run", func(app *appv1alpha1.App) (string, metav1.OwnerReference) {
+			cron := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.CronJobName(app.Name), Namespace: app.Namespace, UID: "cron-uid"}}
+			return app.Name + "-29950090", *metav1.NewControllerRef(cron, batchv1.SchemeGroupVersion.WithKind("CronJob"))
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := cronAppAt(nil, nil)
+			app.UID = "manual-intent-app"
+			name, owner := tc.job(app)
+			app.Spec.CancelRun = &appv1alpha1.CronRunCancellation{Name: name, RequestedAt: "2026-11-12T05:39:39.69Z"}
+			r, app, _ := manualIntentFixtureForApp(t, app)
+			job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{
+				Name: name, Namespace: app.Namespace, Labels: map[string]string{labelApp: app.Name},
+				OwnerReferences: []metav1.OwnerReference{owner}, Finalizers: []string{"test.bex.co/pods-running"},
+			}}
+			if err := r.Create(t.Context(), job); err != nil {
+				t.Fatal(err)
+			}
+			pending, err := r.cancelRequestedCronRun(t.Context(), app)
+			if err != nil || !pending {
+				t.Fatalf("cancel = %v, %v; want deletion in progress", pending, err)
+			}
+			if err := r.Get(t.Context(), client.ObjectKeyFromObject(job), job); err != nil {
+				t.Fatal(err)
+			}
+			suspended := ptr.Deref(job.Spec.Suspend, false)
+			if suspended != tc.wantSuspended || job.DeletionTimestamp.IsZero() {
+				t.Fatalf("job suspended=%v deleting=%v; want suspended=%v and deleting", suspended, !job.DeletionTimestamp.IsZero(), tc.wantSuspended)
+			}
+		})
 	}
 }
 
@@ -737,11 +763,12 @@ func TestManualRunHoldRemaining(t *testing.T) {
 }
 
 // w22/m847: Trigger(M1) while S is active followed by Cancel(M1) before any
-// operator reconcile must drain BOTH cancellation intents: S is suspended and
-// foreground-deleted with its requested finish time, M1 is recorded canceled
-// and never created, the schedule pauses while S terminates and resumes once S
-// is gone, and neither run replays after history eviction and subsequent cancels
-// (w4/m114 invariant).
+// operator reconcile must drain BOTH cancellation intents: S is foreground-
+// deleted with its requested finish time and never updated (the workload policy
+// refuses an update to its CronJob-controlled Job, w3-routine/243), M1 is
+// recorded canceled and never created, the schedule pauses while S terminates
+// and resumes once S is gone, and neither run replays after history eviction
+// and subsequent cancels (w4/m114 invariant).
 func TestTriggerWhileActiveThenCancelCancelsBothAndNeverReplays(t *testing.T) {
 	app := cronAppAt(nil, nil)
 	app.Spec.RunAt = "2026-12-07T10:00:00Z"
@@ -775,7 +802,7 @@ func TestTriggerWhileActiveThenCancelCancelsBothAndNeverReplays(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Pass 1: schedule paused while S is foreground-deleted; S suspended + deleting;
+	// Pass 1: schedule paused while S is foreground-deleted; S deleting, unsuspended;
 	// M1 never created; both S and M1 recorded Canceled with exact timestamps.
 	reconcileManualIntent(t, r, app, template)
 	assertManualScheduleSuspended(t, r, app, true)
@@ -784,8 +811,8 @@ func TestTriggerWhileActiveThenCancelCancelsBothAndNeverReplays(t *testing.T) {
 	if err := r.Get(t.Context(), client.ObjectKeyFromObject(sJob), &liveS); err != nil {
 		t.Fatal(err)
 	}
-	if liveS.Spec.Suspend == nil || !*liveS.Spec.Suspend || liveS.DeletionTimestamp.IsZero() {
-		t.Fatalf("S Job suspend=%v deleting=%v, want suspended and foreground-deleting", liveS.Spec.Suspend, !liveS.DeletionTimestamp.IsZero())
+	if ptr.Deref(liveS.Spec.Suspend, false) || liveS.DeletionTimestamp.IsZero() {
+		t.Fatalf("S Job suspend=%v deleting=%v, want foreground-deleting and never suspended", liveS.Spec.Suspend, !liveS.DeletionTimestamp.IsZero())
 	}
 	if idx := slicesIndex(app.Status.Runs, sName); idx < 0 || app.Status.Runs[idx].Status != appv1alpha1.CronRunCanceled || app.Status.Runs[idx].FinishedAt != tTrigger {
 		t.Fatalf("S history entry = %+v, want Canceled at %s", app.Status.Runs, tTrigger)

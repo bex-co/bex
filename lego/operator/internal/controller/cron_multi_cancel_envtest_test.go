@@ -25,6 +25,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -88,7 +89,8 @@ var _ = Describe("Multi-cancellation cron run intents (w22/m847)", func() {
 		app.Spec.CancelRun = &appv1alpha1.CronRunCancellation{Name: m1Name, RequestedAt: tCancelM1, Unmaterialized: true}
 		Expect(k8sClient.Update(ctx, app)).To(Succeed())
 
-		// Reconcile: S must be suspended and foreground-deleted, schedule paused,
+		// Reconcile: S must be foreground-deleted without an update the workload
+		// policy refuses on a CronJob-controlled Job (w3-routine/243), schedule paused,
 		// M1 never created, and both S and M1 recorded Canceled with requested timestamps.
 		res, err := f.r.Reconcile(ctx, reconcile.Request{NamespacedName: f.nn})
 		Expect(err).NotTo(HaveOccurred())
@@ -96,7 +98,7 @@ var _ = Describe("Multi-cancellation cron run intents (w22/m847)", func() {
 
 		var liveS batchv1.Job
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(activeS), &liveS)).To(Succeed())
-		Expect(liveS.Spec.Suspend).To(HaveValue(BeTrue()))
+		Expect(ptr.Deref(liveS.Spec.Suspend, false)).To(BeFalse(), "a scheduled run's Job was updated before its delete")
 		Expect(liveS.DeletionTimestamp.IsZero()).To(BeFalse(), "active run S was orphaned instead of foreground-deleted")
 
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Name: m1Name, Namespace: f.nn.Namespace}, &batchv1.Job{}))).To(BeTrue(), "canceled M1 unexpectedly created a Job")
@@ -154,7 +156,7 @@ var _ = Describe("Multi-cancellation cron run intents (w22/m847)", func() {
 		f.pass()
 		var liveS batchv1.Job
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(activeS), &liveS)).To(Succeed())
-		Expect(liveS.Spec.Suspend).To(HaveValue(BeTrue()))
+		Expect(ptr.Deref(liveS.Spec.Suspend, false)).To(BeFalse(), "a scheduled run's Job was updated before its delete")
 		Expect(liveS.DeletionTimestamp.IsZero()).To(BeFalse())
 
 		Expect(k8sClient.Get(ctx, f.nn, app)).To(Succeed())

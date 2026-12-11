@@ -44,6 +44,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/rest"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -84,7 +85,7 @@ var _ = Describe("Application container policy admission", func() {
 		const shapeAuthorName = "system:serviceaccount:bex-build:shape-author"
 		role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "workload-admission-test"}, Rules: []rbacv1.PolicyRule{
 			{APIGroups: []string{"apps"}, Resources: []string{"deployments", "statefulsets"}, Verbs: []string{"get", "create", "update", "delete"}},
-			{APIGroups: []string{"batch"}, Resources: []string{"jobs", "cronjobs"}, Verbs: []string{"get", "create", "update", "delete"}},
+			{APIGroups: []string{"batch"}, Resources: []string{"jobs", "cronjobs"}, Verbs: []string{"get", "list", "create", "update", "patch", "delete"}},
 			{APIGroups: []string{"batch"}, Resources: []string{"cronjobs/status"}, Verbs: []string{"update", "patch"}},
 		}}
 		Expect(admin.Create(ctx, role)).To(Succeed())
@@ -746,8 +747,133 @@ var _ = Describe("Application container policy admission", func() {
 			Expect(admin.Create(ctx, legacy)).To(Succeed())
 			Expect(operator.Delete(ctx, legacy, client.PropagationPolicy(metav1.DeletePropagationBackground))).To(Succeed())
 		}
+
+		By("canceling a scheduled cron run, or suspending during one, under every container policy (w3-routine/243)")
+		for _, policy := range []string{appv1alpha1.ContainerPolicyImageV1, appv1alpha1.ContainerPolicyRenderV1, appv1alpha1.ContainerPolicyStrictV1, ""} {
+			admissionCronRunControls(admin, operator, workspace, policy)
+		}
 	})
 })
+
+// admissionCronRunControls drives the operator's cron convergence through a
+// run's cancel, a suspend during a run and a manual run's cancel, writing the
+// CronJob and its Jobs as the operator under the real policy (w3-routine/243).
+// The App lives in a fake client: this API server has no CRDs. A scheduled run's
+// Job is created as the CronJob controller creates it, controlled by the CronJob
+// and so outside the policy's App-owned exception: the operator may delete it
+// but never update it. Without the garbage collector the foreground deletion
+// waits on its finalizer, which finish removes in its place.
+func admissionCronRunControls(admin, operator client.Client, namespace, policy string) {
+	GinkgoHelper()
+	name := "controls-" + cmp.Or(policy, "legacy")
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, UID: types.UID(name + "-uid"), Generation: 1},
+		Spec:       appv1alpha1.AppSpec{Type: appv1alpha1.TypeCronJob, Schedule: "* * * * *", ContainerPolicy: policy, Tier: "free"},
+	}
+	apps := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).WithObjects(app).WithStatusSubresource(&appv1alpha1.App{}).Build()
+	r := &AppReconciler{Client: apps, BuildClient: operator, Scheme: apps.Scheme()}
+	template := r.cronPodSpec(app, "busybox:latest", 8080, map[string]string{labelApp: app.Name}, launchUnknown, "")
+	// converge writes a spec change as bex-api does, then runs a pass.
+	converge := func(change func(*appv1alpha1.AppSpec)) {
+		GinkgoHelper()
+		Expect(apps.Get(ctx, client.ObjectKeyFromObject(app), app)).To(Succeed())
+		change(&app.Spec)
+		Expect(apps.Update(ctx, app)).To(Succeed())
+		_, err := r.convergeCronRuntime(ctx, app, template)
+		Expect(err).NotTo(HaveOccurred(), name)
+		Expect(updateStatusIfChanged(ctx, apps, app)).To(Succeed())
+	}
+	unchanged := func(*appv1alpha1.AppSpec) {}
+	readCron := func() *batchv1.CronJob {
+		GinkgoHelper()
+		cron := &batchv1.CronJob{}
+		Expect(admin.Get(ctx, client.ObjectKey{Namespace: namespace, Name: appv1alpha1.CronJobName(app.Name)}, cron)).To(Succeed())
+		return cron
+	}
+	scheduleSuspended := func() bool { return ptr.Deref(readCron().Spec.Suspend, false) }
+	slot := int64(29950090)
+	scheduledRun := func() *batchv1.Job {
+		GinkgoHelper()
+		cron := readCron()
+		slot++
+		job := &batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: fmt.Sprintf("%s-%d", cron.Name, slot), Namespace: namespace,
+				Labels: cron.Spec.JobTemplate.Labels, Annotations: cron.Spec.JobTemplate.Annotations,
+				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(cron, batchv1.SchemeGroupVersion.WithKind("CronJob"))},
+			},
+			Spec: *cron.Spec.JobTemplate.Spec.DeepCopy(),
+		}
+		Expect(admin.Create(ctx, job)).To(Succeed())
+		return job
+	}
+	cancel := func(job *batchv1.Job) func(*appv1alpha1.AppSpec) {
+		return func(spec *appv1alpha1.AppSpec) {
+			spec.CancelRuns = append(spec.CancelRuns, appv1alpha1.CronRunCancellation{Name: job.Name, RequestedAt: time.Now().UTC().Format(time.RFC3339)})
+		}
+	}
+	finish := func(job *batchv1.Job) {
+		GinkgoHelper()
+		Expect(admin.Get(ctx, client.ObjectKeyFromObject(job), job)).To(Succeed())
+		Expect(job.DeletionTimestamp.IsZero()).To(BeFalse(), "%s: %s is deleted", name, job.Name)
+		job.Finalizers = nil
+		Expect(admin.Update(ctx, job)).To(Succeed())
+		Expect(apierrors.IsNotFound(admin.Get(ctx, client.ObjectKeyFromObject(job), &batchv1.Job{}))).To(BeTrue(), name)
+	}
+	canceled := func(job *batchv1.Job) bool {
+		return slices.ContainsFunc(app.Status.Runs, func(run appv1alpha1.CronRun) bool {
+			return run.Name == job.Name && run.Status == appv1alpha1.CronRunCanceled
+		})
+	}
+
+	converge(unchanged)
+	Expect(scheduleSuspended()).To(BeFalse(), name)
+	// The template bounds every run, so the history pass never has a
+	// scheduled run's Job to give a deadline (enforceCronRunDeadline).
+	Expect(readCron().Spec.JobTemplate.Spec.ActiveDeadlineSeconds).NotTo(BeNil(), name)
+	running := scheduledRun()
+	converge(unchanged)
+
+	// A run's cancel deletes its Job and pauses the schedule until it is gone.
+	converge(cancel(running))
+	Expect(scheduleSuspended()).To(BeTrue(), name)
+	finish(running)
+	converge(unchanged)
+	Expect(scheduleSuspended()).To(BeFalse(), "%s: the schedule goes on after a cancel", name)
+	Expect(canceled(running)).To(BeTrue(), name)
+
+	// A user's suspend names the run in progress; a platform suspension names
+	// none. Either deletes it, and a resume restores the schedule.
+	for _, named := range []bool{true, false} {
+		running = scheduledRun()
+		converge(func(spec *appv1alpha1.AppSpec) {
+			spec.Suspended = true
+			if named {
+				cancel(running)(spec)
+			}
+		})
+		finish(running)
+		converge(unchanged)
+		cron := readCron()
+		Expect(cron.Spec.Suspend).To(HaveValue(BeTrue()), name)
+		Expect(cron.Annotations).To(HaveKeyWithValue(annotationCronUserSuspended, "true"), name)
+		Expect(canceled(running)).To(BeTrue(), name)
+		converge(func(spec *appv1alpha1.AppSpec) { spec.Suspended = false })
+		Expect(scheduleSuspended()).To(BeFalse(), "%s: a resume restores the schedule", name)
+	}
+
+	// A manual run's Job is the App's, so its cancel still suspends it first
+	// (w4/m300 t010).
+	converge(func(spec *appv1alpha1.AppSpec) { spec.RunAt = "2026-12-11T16:00:00Z" })
+	manual := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: appv1alpha1.ManualCronRunJobName(app.Name, app.Spec.RunAt)}}
+	converge(cancel(manual))
+	Expect(admin.Get(ctx, client.ObjectKeyFromObject(manual), manual)).To(Succeed())
+	Expect(manual.Spec.Suspend).To(HaveValue(BeTrue()), name)
+	finish(manual)
+	converge(unchanged)
+	Expect(scheduleSuspended()).To(BeFalse(), name)
+	Expect(canceled(manual)).To(BeTrue(), name)
+}
 
 // admissionMutation is a change to a pod template an admission policy must refuse.
 type admissionMutation struct {
