@@ -148,6 +148,8 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/:param/:param/deploys/:param/*` | the service aliases → `/services/$serviceId/deploys/$deployId/…` | matched | w5/m39 aliases (`common/lib/render-alias.ts`); a sub-path other than `rollback` opens the deploy's page, as Render's `deploys/:deployId/*` does (`serviceSubpathLanding`, w3-routine/m707) |
 | `/:param/:param/deploys/:param/rollback` | the service aliases → `/services/$serviceId/deploys/$deployId/rollback` | matched | w5/m39 aliases (`common/lib/render-alias.ts`) |
 | `/:param/:param/logs` | the service aliases → `/services/$serviceId/logs` | matched | w5/m39 aliases (`common/lib/render-alias.ts`) |
+| `/:param/:param/recommended-services/*` | the service aliases → `services.$serviceId.$` → the service's root | flagged | Render's route pattern for its detected-resources review, `repo_detection_ui`; bex has no such page (w6/255) |
+| `/:param/:param/recommended-services/:param` | the service aliases → `services.$serviceId.$` → the service's root | flagged | Render's detected-resources review (`resources`, then `environment`), reached only from the deploy page's toast behind `repo_detection_ui`; bex has no such page, so `serviceSubpathLanding` lands the link on the service's own page (w6/255) |
 | `/:param/:param/runs/*` | — | non-goal | a workflow's sidebar pattern; DO_NOT_DO: workflows & tasks |
 | `/:param/:param/tasks/*` | — | non-goal | a workflow's sidebar pattern; DO_NOT_DO: workflows & tasks |
 | `/:param/:param/versions/*` | — | non-goal | a workflow's sidebar pattern; DO_NOT_DO: workflows & tasks |
@@ -338,6 +340,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/pserv/:param/plan` | `pserv.$` → `/services/$serviceId/plan` | matched | `services.$serviceId.plan.tsx` lands on Compute (w6/m483) |
 | `/pserv/:param/previews` | `pserv.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | non-goal | DO_NOT_DO: PR preview environments |
 | `/pserv/:param/pulls` | `pserv.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | non-goal | DO_NOT_DO: PR preview environments |
+| `/pserv/:param/recommended-services/:param` | `pserv.$` → `services.$serviceId.$` → the service's root | flagged | Render's detected-resources review (`resources`, then `environment`), reached only from the deploy page's toast behind `repo_detection_ui`; bex has no such page, so `serviceSubpathLanding` lands the link on the service's own page (w6/255) |
 | `/pserv/:param/redirects` | `pserv.$` → `/services/$serviceId/redirects` | matched | `services.$serviceId.redirects.tsx` |
 | `/pserv/:param/scaling` | `pserv.$` → `/services/$serviceId/scaling` | matched | `services.$serviceId.scaling.tsx` lands on Compute (w6/m483) |
 | `/pserv/:param/settings` | `pserv.$` → `/services/$serviceId/settings` | matched | `services.$serviceId.settings.tsx` |
@@ -400,6 +403,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/static/:param/plan` | `static.$serviceId.$` → a static site's Events; another type's page under `/services` | matched | Render serves every type's sub-paths under `/static/<id>`; a static site has no such page in Render's sidebar or bex's, so `redirectServiceSubpath` (w3-routine/m707) lands it on its root, as Render's `*` route does |
 | `/static/:param/previews` | `static.$serviceId.$` → the static site's Events, as Render's `*` route | non-goal | DO_NOT_DO: PR preview environments |
 | `/static/:param/pulls` | `static.$serviceId.$` → the static site's Events, as Render's `*` route | non-goal | DO_NOT_DO: PR preview environments |
+| `/static/:param/recommended-services/:param` | `static.$serviceId.$` → the static site's Events | flagged | Render's detected-resources review (`resources`, then `environment`), reached only from the deploy page's toast behind `repo_detection_ui`; bex has no such page, so `serviceSubpathLanding` lands the link on the static site's own page (w6/255) |
 | `/static/:param/redirects` | `/static/$serviceId/redirects` | matched | bex's static-site pages, `routes/static.$serviceId*.tsx` (w5/m39) |
 | `/static/:param/scaling` | `static.$serviceId.$` → a static site's Events; another type's page under `/services` | matched | Render serves every type's sub-paths under `/static/<id>`; a static site has no such page in Render's sidebar or bex's, so `redirectServiceSubpath` (w3-routine/m707) lands it on its root, as Render's `*` route does |
 | `/static/:param/settings` | `/static/$serviceId/settings` | matched | bex's static-site pages, `routes/static.$serviceId*.tsx` (w5/m39) |
@@ -475,6 +479,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/web/:param/plan` | `web.$` → `/services/$serviceId/plan` | matched | `services.$serviceId.plan.tsx` lands on Compute (w6/m483) |
 | `/web/:param/previews` | `web.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | non-goal | DO_NOT_DO: PR preview environments |
 | `/web/:param/pulls` | `web.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | non-goal | DO_NOT_DO: PR preview environments |
+| `/web/:param/recommended-services/:param` | `web.$` → `services.$serviceId.$` → the service's root | flagged | Render's detected-resources review (`resources`, then `environment`), reached only from the deploy page's toast behind `repo_detection_ui`; bex has no such page, so `serviceSubpathLanding` lands the link on the service's own page (w6/255) |
 | `/web/:param/redirects` | `web.$` → `/services/$serviceId/redirects` | matched | `services.$serviceId.redirects.tsx` |
 | `/web/:param/scaling` | `web.$` → `/services/$serviceId/scaling` | matched | `services.$serviceId.scaling.tsx` lands on Compute (w6/m483) |
 | `/web/:param/settings` | `web.$` → `/services/$serviceId/settings` | matched | `services.$serviceId.settings.tsx` |
@@ -518,6 +523,7 @@ The `render-dashboard-ops` job in `.github/workflows/render-schema-drift.yml` fa
 | `/worker/:param/plan` | `worker.$` → `/services/$serviceId/plan` | matched | `services.$serviceId.plan.tsx` lands on Compute (w6/m483) |
 | `/worker/:param/previews` | `worker.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | non-goal | DO_NOT_DO: PR preview environments |
 | `/worker/:param/pulls` | `worker.$` → `services.$serviceId.$` → the service's root, as Render's `*` route | non-goal | DO_NOT_DO: PR preview environments |
+| `/worker/:param/recommended-services/:param` | `worker.$` → `services.$serviceId.$` → the service's root | flagged | Render's detected-resources review (`resources`, then `environment`), reached only from the deploy page's toast behind `repo_detection_ui`; bex has no such page, so `serviceSubpathLanding` lands the link on the service's own page (w6/255) |
 | `/worker/:param/redirects` | `worker.$` → `/services/$serviceId/redirects` | matched | `services.$serviceId.redirects.tsx` |
 | `/worker/:param/scaling` | `worker.$` → `/services/$serviceId/scaling` | matched | `services.$serviceId.scaling.tsx` lands on Compute (w6/m483) |
 | `/worker/:param/settings` | `worker.$` → `/services/$serviceId/settings` | matched | `services.$serviceId.settings.tsx` |
