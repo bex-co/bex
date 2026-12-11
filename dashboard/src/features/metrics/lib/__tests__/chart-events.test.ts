@@ -346,12 +346,23 @@ describe("toDatabaseEventMarkers", () => {
         planFrom: null,
         planTo: null,
         user: null,
+        actor: null,
+        suspendedByUser: null,
+        resumedByUser: null,
         ...details,
       },
     };
   }
-  const look = (event: DatabaseEventView) => {
-    const [marker] = toDatabaseEventMarkers([event], WINDOW_START, WINDOW_END);
+  const look = (
+    event: DatabaseEventView,
+    viewerEmail: string | null = null,
+  ) => {
+    const [marker] = toDatabaseEventMarkers(
+      [event],
+      WINDOW_START,
+      WINDOW_END,
+      viewerEmail,
+    );
     return {
       kind: marker.kind,
       labelKey: marker.labelKey,
@@ -574,6 +585,99 @@ describe("toDatabaseEventMarkers", () => {
       });
     },
   );
+
+  // Render's `P` (w37/m1013): the owner's suspend or resume reads by you or
+  // by team member against the viewer, any other actor, or a person-less
+  // user one, by the platform; Render's icon switch pauses a suspend and
+  // resumes a resume, a billing suspension's end with its allowed icon.
+  const viewer = "viewer@example.com";
+  const by = (email: string) => ({
+    __typename: "EventUser" as const,
+    email,
+  });
+  it.each([
+    [
+      "the viewer's suspend",
+      "suspender_added",
+      { actor: "user", suspendedByUser: by("Viewer@Example.com") },
+      "metrics.eventDatabaseSuspendedByYou",
+      "pause",
+    ],
+    [
+      "a teammate's suspend",
+      "suspender_added",
+      { actor: "user", suspendedByUser: by("teammate@example.com") },
+      "metrics.eventDatabaseSuspendedByTeamMember",
+      "pause",
+    ],
+    [
+      "billing's suspend",
+      "suspender_added",
+      { actor: "billing" },
+      "metrics.eventDatabaseSuspendedByPlatform",
+      "pause",
+    ],
+    [
+      "a storage-full suspend",
+      "suspender_added",
+      { actor: "admin" },
+      "metrics.eventDatabaseSuspendedByPlatform",
+      "pause",
+    ],
+    [
+      "a user suspend naming nobody",
+      "suspender_added",
+      { actor: "user" },
+      "metrics.eventDatabaseSuspendedByPlatform",
+      "pause",
+    ],
+    [
+      "the viewer's resume",
+      "suspender_removed",
+      { actor: "user", resumedByUser: by(viewer) },
+      "metrics.eventDatabaseResumedByYou",
+      "resume",
+    ],
+    [
+      "a teammate's resume",
+      "suspender_removed",
+      { actor: "user", resumedByUser: by("teammate@example.com") },
+      "metrics.eventDatabaseResumedByTeamMember",
+      "resume",
+    ],
+    [
+      "billing lifting its suspension",
+      "suspender_removed",
+      { actor: "billing" },
+      "metrics.eventDatabaseResumedByPlatform",
+      "allowed",
+    ],
+    [
+      "a person lifting another actor's suspension",
+      "suspender_removed",
+      { actor: "admin", resumedByUser: by(viewer) },
+      "metrics.eventDatabaseResumedByPlatform",
+      "resume",
+    ],
+  ] as const)("titles %s", (_, type, details, labelKey, icon) => {
+    expect(look(dbEvent(type, details), viewer)).toEqual({
+      kind: "info",
+      labelKey,
+      icon,
+      fallbackLabel: undefined,
+    });
+  });
+
+  it("reads a teammate's suspend for a viewer it does not know", () => {
+    expect(
+      look(
+        dbEvent("suspender_added", {
+          actor: "user",
+          suspendedByUser: by(viewer),
+        }),
+      ).labelKey,
+    ).toBe("metrics.eventDatabaseSuspendedByTeamMember");
+  });
 
   it("humanizes a type it has no title for", () => {
     expect(look(dbEvent("postgres_something_new"))).toMatchObject({

@@ -136,3 +136,56 @@ func TestPGListDatabaseEvents(t *testing.T) {
 		t.Errorf("another workspace = %v, %v; want nothing", minutes(got), err)
 	}
 }
+
+// TestPGListDatabaseSuspendAndResume is w37/m1013's store half: a Postgres's
+// owner's suspend and resume (audit rows naming their caller) and the
+// platform's suspender facts (naming their suspender) list together, as
+// GetServiceEvent answers each, and a Key Value's suspend stays out.
+func TestPGListDatabaseSuspendAndResume(t *testing.T) {
+	st, pool, tenant := openDatastoreTestStore(t)
+	ctx := context.Background()
+	stamp := time.Now().UnixNano()
+	name := fmt.Sprintf("dpg-susplist%d", stamp)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM audit_events WHERE workspace_id = $1`, tenant.ID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM datastore_event_facts WHERE datastore_id = $1`, name)
+	})
+	base := time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
+	at := func(minute int) time.Time { return base.Add(time.Duration(minute) * time.Minute) }
+	audit := func(minute int, verb, target, caller string) {
+		t.Helper()
+		if err := st.Record(ctx, core.AuditEvent{Verb: verb, Caller: caller, Resource: core.WorkspaceObject(tenant.ID),
+			Target: target, TargetName: "orders", Outcome: core.AuditAllowed, At: at(minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	audit(1, core.AuditVerbPostgresSuspended, core.DatabaseTarget(name), "fixture-owner")
+	audit(2, core.AuditVerbPostgresResumed, core.DatabaseTarget(name), "fixture-teammate")
+	audit(3, "keyvalue.Suspend", "keyvalue:red-"+name, "fixture-owner")
+	if _, err := pool.Exec(ctx, `INSERT INTO datastore_event_facts (source_key, workspace_id, datastore_id, kind, fact_type, at, reason_code)
+		VALUES ($1, $2, $3, 'postgres', $4, $5, 'billing')`,
+		fmt.Sprintf("susplist-%d", stamp), tenant.ID, name, string(DatastoreFactSuspenderAdded), at(4)); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.ListDatabaseEvents(ctx, tenant.ID, name, DatabaseEventFilter{
+		Verbs:     []string{core.AuditVerbPostgresSuspended, core.AuditVerbPostgresResumed, "keyvalue.Suspend"},
+		FactTypes: []string{string(DatastoreFactSuspenderAdded), string(DatastoreFactSuspenderRemoved)},
+		Since:     base, Limit: 10, Ascending: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read []string
+	for _, r := range got {
+		read = append(read, r.Event.Verb+r.Event.FactType+"/"+r.Event.Caller+r.Event.ReasonCode)
+		byID, err := st.GetServiceEvent(ctx, tenant.ID, ids.Derive(ids.Event, r.Event.Key))
+		if err != nil || !reflect.DeepEqual(byID, r) {
+			t.Errorf("listed %+v\nby id   %+v (%v)\nwant the same row", r, byID, err)
+		}
+	}
+	want := []string{"postgres.Suspend/fixture-owner", "postgres.Resume/fixture-teammate", "suspender_added/billing"}
+	if !slices.Equal(read, want) {
+		t.Fatalf("listed %v, want %v", read, want)
+	}
+}

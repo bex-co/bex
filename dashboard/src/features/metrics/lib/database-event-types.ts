@@ -23,9 +23,10 @@ export interface DatabaseEventType extends EventPickerItem {
   group: DatabaseEventGroup;
   /**
    * The bex event types this Render type reads (`databaseEvents`' include).
-   * Empty where bex emits none: a Postgres's suspend and resume (w37/015),
-   * Render's maintenance (w37/016), the pool change bex records as the
-   * toggle, and the parameter overrides bex does not have (w2/066 D2=A).
+   * Empty where bex emits none: Render's maintenance (w37/016), the pool
+   * change bex records as the toggle, and the parameter overrides bex does not
+   * have (w2/066 D2=A). A suspend and a resume read the owner's and the
+   * platform's alike (w37/m1013).
    */
   bexTypes: readonly string[];
 }
@@ -61,8 +62,18 @@ export const DATABASE_EVENT_TYPES: readonly DatabaseEventType[] = [
     ["postgres_available"],
     ["recovered", "healthy"],
   ),
-  type("SuspenderRemoved", "databaseStatus", [], ["unpaused"]),
-  type("SuspenderAdded", "databaseStatus", [], ["paused", "stopped"]),
+  type(
+    "SuspenderRemoved",
+    "databaseStatus",
+    ["suspender_removed"],
+    ["unpaused"],
+  ),
+  type(
+    "SuspenderAdded",
+    "databaseStatus",
+    ["suspender_added"],
+    ["paused", "stopped"],
+  ),
   type("DatabaseCreated", "databaseStatus", ["postgres_created"]),
   type(
     "DatabaseRestarted",

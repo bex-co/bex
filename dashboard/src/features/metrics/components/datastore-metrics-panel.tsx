@@ -536,9 +536,14 @@ function DatastoreMetrics({
   const markers = useMemo(
     () =>
       isDatabase
-        ? toDatabaseEventMarkers(events, live.startTime, live.endTime)
+        ? toDatabaseEventMarkers(
+            events,
+            live.startTime,
+            live.endTime,
+            viewerEmail,
+          )
         : undefined,
-    [isDatabase, events, live.startTime, live.endTime],
+    [isDatabase, events, live.startTime, live.endTime, viewerEmail],
   );
 
   // The selected event, Render's `?event=<timestamp>`, as on a service's

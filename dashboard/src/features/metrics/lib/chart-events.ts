@@ -1,3 +1,4 @@
+import { isViewerEmail } from "@/common/hooks/use-viewer-email";
 import type { ServiceEventView } from "@/features/events/hooks/use-service-events";
 import type { DatabaseEventView } from "@/features/metrics/hooks/use-database-events";
 import {
@@ -48,6 +49,12 @@ export type DatabaseEventLabelKey =
   | "metrics.eventDatabaseUnavailable"
   | "metrics.eventDatabaseUnavailableOom"
   | "metrics.eventDatabaseRestarted"
+  | "metrics.eventDatabaseSuspendedByYou"
+  | "metrics.eventDatabaseSuspendedByTeamMember"
+  | "metrics.eventDatabaseSuspendedByPlatform"
+  | "metrics.eventDatabaseResumedByYou"
+  | "metrics.eventDatabaseResumedByTeamMember"
+  | "metrics.eventDatabaseResumedByPlatform"
   | "metrics.eventDatabaseBackupStarted"
   | "metrics.eventDatabaseBackupCompleted"
   | "metrics.eventDatabaseBackupFailed"
@@ -78,7 +85,8 @@ export type DatabaseEventLabelKey =
   | "metrics.eventDatabaseChanged";
 
 /** A badge's icon where its kind does not pick one (a Postgres's, Render's). */
-export type ChartEventIcon = "check" | "warning" | "close" | "info";
+export type ChartEventIcon =
+  "check" | "warning" | "close" | "info" | "pause" | "resume" | "allowed";
 
 export interface ChartEventMarker {
   id: string;
@@ -289,14 +297,18 @@ function describeEvent(
  * toChartEventMarkers maps a service's, with Render's title and badge status
  * for each type (docs/render-artifacts/metrics-page.md, Postgres event
  * markers). Render places a WAL archive failure at its coverage end; bex's
- * event records none, so it marks its timestamp.
+ * event records none, so it marks its timestamp. viewerEmail tells the
+ * viewer's own suspend or resume ("by you") from a teammate's (w37/m1013).
  */
 export function toDatabaseEventMarkers(
   events: readonly DatabaseEventView[],
   startTime: string,
   endTime: string,
+  viewerEmail: string | null = null,
 ): ChartEventMarker[] {
-  return markersInWindow(events, startTime, endTime, describeDatabaseEvent);
+  return markersInWindow(events, startTime, endTime, (event) =>
+    describeDatabaseEvent(event, viewerEmail),
+  );
 }
 
 type DatabaseMarkerLook = Pick<
@@ -425,11 +437,60 @@ function toggled(
   };
 }
 
+/**
+ * A suspend's or a resume's title, as Render's `P` words it (w37/m1013): its
+ * owner's by you or by team member, the platform's (any other actor, or a
+ * person-less one) by bex, which is Render's "by Render".
+ */
+function suspenderTitle(
+  actor: string | null | undefined,
+  email: string | null | undefined,
+  viewerEmail: string | null,
+  titles: Record<"you" | "teamMember" | "platform", DatabaseEventLabelKey>,
+): DatabaseEventLabelKey {
+  if (actor !== "user" || !email) return titles.platform;
+  return isViewerEmail(email, viewerEmail) ? titles.you : titles.teamMember;
+}
+
 /** One Postgres event's look: Render's title, status and icon. */
-function describeDatabaseEvent(event: DatabaseEventView): DatabaseMarkerLook {
+function describeDatabaseEvent(
+  event: DatabaseEventView,
+  viewerEmail: string | null,
+): DatabaseMarkerLook {
   const type = event.type ?? "";
   const details = event.details;
   switch (type) {
+    case "suspender_added":
+      return {
+        kind: "info",
+        icon: "pause",
+        labelKey: suspenderTitle(
+          details?.actor,
+          details?.suspendedByUser?.email,
+          viewerEmail,
+          {
+            you: "metrics.eventDatabaseSuspendedByYou",
+            teamMember: "metrics.eventDatabaseSuspendedByTeamMember",
+            platform: "metrics.eventDatabaseSuspendedByPlatform",
+          },
+        ),
+      };
+    case "suspender_removed":
+      // Render's badge says a billing suspension's end is allowed again.
+      return {
+        kind: "info",
+        icon: details?.actor === "billing" ? "allowed" : "resume",
+        labelKey: suspenderTitle(
+          details?.actor,
+          details?.resumedByUser?.email,
+          viewerEmail,
+          {
+            you: "metrics.eventDatabaseResumedByYou",
+            teamMember: "metrics.eventDatabaseResumedByTeamMember",
+            platform: "metrics.eventDatabaseResumedByPlatform",
+          },
+        ),
+      };
     case "postgres_unavailable":
       // Render titles an outage the instance ran out of memory in apart.
       return details?.reasonCode === "oom_killed"

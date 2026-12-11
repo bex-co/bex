@@ -649,6 +649,37 @@ func TestDatastoreEventTypesAreSubscribableAndMapped(t *testing.T) {
 	}
 }
 
+// w37/m1013: a Postgres's suspend and resume are database events but no
+// webhook, whether its owner's (an audit row) or the platform's (a datastore
+// suspender fact): Render's catalog has no datastore suspend type. Neither
+// verb is pushed down into the feed query, neither projects, and the
+// advertised vocabulary gains nothing from them.
+func TestPostgresSuspendAndResumeSendNoWebhook(t *testing.T) {
+	for _, verb := range []string{core.AuditVerbPostgresSuspended, core.AuditVerbPostgresResumed} {
+		if got, ok := verbEvents[verb]; ok {
+			t.Errorf("verbEvents[%q] = %q, want no webhook", verb, got)
+		}
+		if slices.Contains(auditVerbs, verb) {
+			t.Errorf("auditVerbs pushes %q down into the feed query", verb)
+		}
+		if eventType, _, ok := project(store.WebhookEventRow{
+			Source: store.EventSourceAudit, Key: "aud-suspend:", Verb: verb, ServiceID: "dpg-1",
+		}); ok {
+			t.Errorf("project(%q) = %q, want no webhook", verb, eventType)
+		}
+	}
+	for _, factType := range []string{string(store.DatastoreFactSuspenderAdded), string(store.DatastoreFactSuspenderRemoved)} {
+		if eventType, _, ok := project(store.WebhookEventRow{
+			Source: store.EventSourceFact, Key: "fact:dpg-1:suspender", FactType: factType, ServiceID: "dpg-1",
+		}); ok {
+			t.Errorf("project(fact %q) = %q, want no webhook", factType, eventType)
+		}
+		if slices.Contains(EventTypes, factType) {
+			t.Errorf("EventTypes advertises %q", factType)
+		}
+	}
+}
+
 // w3/m82 t003: the field-level datastore configuration effects are one verb to
 // one event name each, so the dispatcher needs no discrimination — but each must
 // be pushed down into the feed query and be subscribable.

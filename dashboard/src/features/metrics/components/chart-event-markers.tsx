@@ -1,5 +1,14 @@
 import { useState } from "react";
-import { Check, CircleDot, Rocket, TriangleAlert, X } from "lucide-react";
+import {
+  Check,
+  CircleCheck,
+  CircleDot,
+  Pause,
+  Play,
+  Rocket,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatTimeOfDay } from "@/common/lib/format";
 import { CHART_PAD as PAD } from "@/features/metrics/components/chart-layout";
@@ -229,6 +238,9 @@ const ICONS: Record<ChartEventIcon, typeof CircleDot> = {
   warning: TriangleAlert,
   close: X,
   info: CircleDot,
+  pause: Pause,
+  resume: Play,
+  allowed: CircleCheck,
 };
 
 const STATUS_ICON_CLASS: Partial<Record<ChartEventKind, string>> = {

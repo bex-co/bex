@@ -161,13 +161,11 @@ describe("DATABASE_EVENT_TYPES", () => {
     expect(DATABASE_EVENT_TYPE_IDS).toEqual(sorted);
   });
 
-  it("maps each type to bex's, and the six bex never emits to none", () => {
+  it("maps each type to bex's, and the four bex never emits to none", () => {
     const unmapped = DATABASE_EVENT_TYPES.filter(
       (t) => t.bexTypes.length === 0,
     ).map((t) => t.id);
     expect(unmapped).toEqual([
-      "SuspenderRemoved",
-      "SuspenderAdded",
       "MaintenanceStarted",
       "MaintenanceEnded",
       "DatabaseConnectionPoolChanged",
@@ -175,7 +173,19 @@ describe("DATABASE_EVENT_TYPES", () => {
     ]);
     const bexTypes = DATABASE_EVENT_TYPES.flatMap((t) => t.bexTypes);
     expect(new Set(bexTypes).size).toBe(bexTypes.length);
-    expect(bexTypes).toHaveLength(26);
+    expect(bexTypes).toHaveLength(28);
+  });
+
+  it("reads a suspend as Database Suspended and a resume as Database Resumed (w37/m1013)", () => {
+    const byId = new Map(DATABASE_EVENT_TYPES.map((t) => [t.id, t]));
+    expect(byId.get("SuspenderAdded")?.bexTypes).toEqual(["suspender_added"]);
+    expect(byId.get("SuspenderRemoved")?.bexTypes).toEqual([
+      "suspender_removed",
+    ]);
+    expect(databaseEventsInclude(["SuspenderAdded"])).toEqual({
+      skip: false,
+      include: ["suspender_added"],
+    });
   });
 });
 
@@ -232,7 +242,7 @@ describe("databaseEventsInclude", () => {
   it("reads nothing for no pick, or one of types bex never emits, never include: []", () => {
     expect(databaseEventsInclude([])).toEqual({ skip: true });
     expect(
-      databaseEventsInclude(["MaintenanceStarted", "SuspenderAdded"]),
+      databaseEventsInclude(["MaintenanceStarted", "MaintenanceEnded"]),
     ).toEqual({ skip: true });
   });
 
@@ -248,7 +258,7 @@ describe("databaseEventsInclude", () => {
     );
     const { skip, include } = databaseEventsInclude(all);
     expect(skip).toBe(false);
-    expect(include).toHaveLength(25);
+    expect(include).toHaveLength(27);
     expect(include).not.toContain("postgres_restarted");
   });
 });

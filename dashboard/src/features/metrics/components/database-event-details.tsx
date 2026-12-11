@@ -13,7 +13,8 @@ import type { DatabaseEventView } from "@/features/metrics/hooks/use-database-ev
  * w37/m1007), for what bex's event records: a plan change's From and To,
  * with "Update compute plan" when it moved to the current plan; an outage's
  * out-of-memory reason; who restarted it or started its upgrade; a
- * failover's new primary; and the WAL archive failure's note. Render's
+ * failover's new primary; the WAL archive failure's note; and a suspend's or
+ * resume's Trigger, billing or the member who acted (w37/m1013). Render's
  * other details (an HA change's or a backup's trigger, a backup's duration
  * and reason, a restore's source and time, the parameter overrides' diff)
  * name what bex's events do not record yet, and every other type has none,
@@ -75,35 +76,52 @@ export function databaseEventDetails(
         details: [
           {
             label: t("metrics.eventDetailTrigger"),
-            value: isViewerEmail(email, viewerEmail) ? (
-              t(
-                restarted
-                  ? "metrics.eventDetailRestartedByYou"
-                  : "metrics.eventDetailStartedByYou",
-              )
-            ) : (
-              <span className="inline-flex flex-wrap items-center">
-                {withNodes(
-                  {
-                    user: (
-                      <span className="ml-1 inline-flex items-center gap-1">
-                        <UserAvatar email={email} size="mini" />
-                        {email}
-                      </span>
-                    ),
-                  },
-                  (values) =>
-                    t(
-                      restarted
-                        ? "metrics.eventDetailRestartedBy"
-                        : "metrics.eventDetailStartedBy",
-                      values,
-                    ),
-                )}
-              </span>
-            ),
+            value: isViewerEmail(email, viewerEmail)
+              ? t(
+                  restarted
+                    ? "metrics.eventDetailRestartedByYou"
+                    : "metrics.eventDetailStartedByYou",
+                )
+              : byMember(email, (values) =>
+                  t(
+                    restarted
+                      ? "metrics.eventDetailRestartedBy"
+                      : "metrics.eventDetailStartedBy",
+                    values,
+                  ),
+                ),
           },
         ],
+      };
+    }
+    // Render's Trigger rows: billing's, and the member who acted, by email
+    // even when it is the viewer. An admin (storage-full) suspension has none.
+    case "suspender_added":
+    case "suspender_removed": {
+      const added = event.type === "suspender_added";
+      const email = (added ? details?.suspendedByUser : details?.resumedByUser)
+        ?.email;
+      const triggers = [
+        details?.actor === "billing" &&
+          t(
+            added
+              ? "metrics.eventDetailBilling"
+              : "metrics.eventDetailBillingSuspensionResolved",
+          ),
+        email &&
+          byMember(email, (values) =>
+            t(
+              added
+                ? "metrics.eventDetailManuallySuspendedBy"
+                : "metrics.eventDetailManuallyResumedBy",
+              values,
+            ),
+          ),
+      ];
+      return {
+        details: triggers
+          .filter((value) => value)
+          .map((value) => ({ label: t("metrics.eventDetailTrigger"), value })),
       };
     }
     case "postgres_cluster_leader_changed":
@@ -133,4 +151,26 @@ export function databaseEventDetails(
     default:
       return {};
   }
+}
+
+/** Render's "<verb> by <avatar> <email>" Trigger for a member. */
+function byMember(
+  email: string,
+  phrase: (values: Record<string, string>) => string,
+) {
+  return (
+    <span className="inline-flex flex-wrap items-center">
+      {withNodes(
+        {
+          user: (
+            <span className="ml-1 inline-flex items-center gap-1">
+              <UserAvatar email={email} size="mini" />
+              {email}
+            </span>
+          ),
+        },
+        phrase,
+      )}
+    </span>
+  );
 }

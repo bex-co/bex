@@ -581,6 +581,12 @@ const (
 	// are observed facts, and postgres_upgrade_started reads its user from
 	// the newest such row before it.
 	AuditVerbPostgresVersionChanged = "postgres.SetVersion"
+	// A Postgres's owner's suspend and resume, recorded once the write changed
+	// spec.suspended (w37/m1013). They are database events (suspender_added,
+	// suspender_removed) but no webhook: Render's catalog has no datastore
+	// suspend type, so they stay out of eventvocab.DatastoreAuditTypes.
+	AuditVerbPostgresSuspended = "postgres.Suspend"
+	AuditVerbPostgresResumed   = "postgres.Resume"
 	// Team-membership effects (w1/m33). Invite and ChangeRole are spelled exactly
 	// as callerVerb() derives them (deferred-success recording, like SetPlan);
 	// AcceptInvite is recorded explicitly — redemption happens on the auth gate's

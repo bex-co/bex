@@ -351,24 +351,15 @@ func SuspendedEnum(suspended bool) string {
 	return RenderNotSuspended
 }
 
-// Render's suspenderType values bex reports for a service.
+// Render's suspenderType values bex reports for a service or a datastore.
 const (
 	SuspenderUser      = "user"
 	SuspenderBilling   = "billing"
 	SuspenderCrashLoop = "stuck_crashlooping"
+	// SuspenderAdmin is a suspension Render makes itself: a Postgres the
+	// operator suspended because its storage was full (w6/m730).
+	SuspenderAdmin = "admin"
 )
-
-// Suspenders is Render's required suspenders array: who suspended a resource.
-// It is ["user"] while suspended and [] (never null) otherwise (w4/014,
-// w8/129); a caller with a platform marker replaces it (billing, Postgres's
-// full-storage "admin", SuspendersFor's set for Apps). Enum values bex has no
-// source for (parent_service, …) are omitted, never faked.
-func Suspenders(suspended bool) []string {
-	if suspended {
-		return []string{SuspenderUser}
-	}
-	return []string{}
-}
 
 // AnnotFreeHoursSuspended marks an App the workspace's monthly Free instance
 // hours suspended (w8/m139); its value is the UTC month ("2006-01") the budget
@@ -473,6 +464,31 @@ func SuspendersFor(suspended, user, billing, crashLoop bool) []string {
 		out = append(out, SuspenderCrashLoop)
 	}
 	return out
+}
+
+// AnnotFreeExpirySuspended marks a free Postgres the free-plan expiry
+// suspended (w8/m126), so a plan upgrade resumes it and never a suspension its
+// owner made.
+const AnnotFreeExpirySuspended = "app.bex.co/free-expiry-suspended"
+
+// DatabaseSuspenders is a managed Postgres's suspenders, Render's required
+// suspenders array: billing for a suspension billing enforcement or the
+// free-plan expiry made, admin for one the operator made because its storage
+// was full, else its owner's. Billing outranks admin, since only billing
+// refuses the owner's resume. A running database has [] (never null, w4/014,
+// w8/129). Enum values bex has no source for (parent_service, …) are omitted,
+// never faked. The Postgres read serves it, and the control plane records
+// each change of the platform's as a database event (w37/m1013).
+func DatabaseSuspenders(d *appv1alpha1.Database) []string {
+	switch {
+	case !d.Spec.Suspended:
+		return []string{}
+	case d.Annotations[AnnotBillingEnforcement] != "" || d.Annotations[AnnotFreeExpirySuspended] != "":
+		return []string{SuspenderBilling}
+	case d.Annotations[appv1alpha1.AnnotationStorageFullSuspended] != "":
+		return []string{SuspenderAdmin}
+	}
+	return []string{SuspenderUser}
 }
 
 // AppSuspenders is SuspendersFor read from a's marks: the platform event

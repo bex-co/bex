@@ -24,6 +24,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -165,6 +166,8 @@ func observedDatabaseStateFor(db *appv1alpha1.Database) (ObservedDatastoreState,
 	stampPITRObservation(&obs, &db.Status)
 	stampPrimaryObservation(&obs, &db.Status)
 	stampReadReplicaSyncObservation(&obs, &db.Status)
+	obs.PlatformSuspender = platformSuspender(core.DatabaseSuspenders(db))
+	obs.Generation = db.Generation
 	if db.Spec.Recovery != nil && db.Spec.Recovery.SourceBackupServerName != "" {
 		obs.Recovering = true
 	}

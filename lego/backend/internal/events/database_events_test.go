@@ -195,7 +195,7 @@ func TestListDatabasePushesIncludeDown(t *testing.T) {
 	}
 
 	all := read()
-	if len(all.Verbs) != len(indexedAuditEventTypes) || all.FactTypes != nil {
+	if len(all.Verbs) != len(databaseAuditEventTypes) || all.FactTypes != nil {
 		t.Errorf("no include = %d verbs, fact types %v; want every datastore verb and every fact", len(all.Verbs), all.FactTypes)
 	}
 	some := read(TypePostgresRestarted, TypePostgresBackupCompleted)
@@ -301,5 +301,105 @@ func TestDatabaseEventsArguments(t *testing.T) {
 	}
 	if r := do(`, after: "yesterday"`); len(r.Errors) == 0 {
 		t.Error("a malformed after was accepted")
+	}
+}
+
+// A Postgres's owner's suspend and resume (w37/m1013) are its events, Render's
+// SuspenderAdded and SuspenderRemoved: each lists with actor user and the
+// person who acted, as serviceEvent(id) and REST GET /v1/events/{eventId}
+// answer it, and include narrows to them.
+func TestDatabaseEventsListTheOwnersSuspendAndResume(t *testing.T) {
+	db := sampleDatabase("tea-a")
+	st := &fakeStore{databaseRows: []store.ServiceEventLookup{
+		{Event: store.ServiceEventRow{Key: "aud-resume:", At: now.Add(-time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresResumed, Caller: "user-y"}, ServiceID: db.Name},
+		{Event: store.ServiceEventRow{Key: "aud-suspend:", At: now.Add(-2 * time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresSuspended, Caller: "user-x"}, ServiceID: db.Name},
+	}}
+	svc := newService(st, db)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	const fields = `id type serviceId timestamp details { actor suspendedByUser { id } resumedByUser { id } }`
+	do := func(query string) map[string]any {
+		t.Helper()
+		result := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: query})
+		if len(result.Errors) > 0 {
+			t.Fatalf("%s: %v", query, result.Errors)
+		}
+		raw, _ := json.Marshal(result.Data)
+		var data map[string]any
+		_ = json.Unmarshal(raw, &data)
+		return data
+	}
+
+	listed := do(fmt.Sprintf(`{ databaseEvents(databaseId: %q) { events { %s } } }`, db.Name, fields))["databaseEvents"].(map[string]any)["events"].([]any)
+	want := []struct{ typ, userField, user string }{
+		{TypeSuspenderRemoved, "resumedByUser", "user-y"},
+		{TypeSuspenderAdded, "suspendedByUser", "user-x"},
+	}
+	if len(listed) != len(want) {
+		t.Fatalf("listed %d events, want the suspend and the resume: %v", len(listed), listed)
+	}
+	for i, w := range want {
+		event := listed[i].(map[string]any)
+		details := event["details"].(map[string]any)
+		user, _ := details[w.userField].(map[string]any)
+		if event["type"] != w.typ || details["actor"] != core.SuspenderUser || user == nil || user["id"] != w.user {
+			t.Errorf("event %d = %v, want a %s with actor user and %s %s", i, event, w.typ, w.userField, w.user)
+		}
+		st.lookup = st.databaseRows[i]
+		if single := do(fmt.Sprintf(`{ serviceEvent(id: %q) { %s } }`, event["id"], fields))["serviceEvent"]; !reflect.DeepEqual(event, single) {
+			t.Errorf("listed event %d = %v, serviceEvent(id) = %v; want the same object", i, event, single)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/events/"+event["id"].(string), nil))
+		var rest struct {
+			Type    string         `json:"type"`
+			Details map[string]any `json:"details"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &rest)
+		restUser, _ := rest.Details[w.userField].(map[string]any)
+		if rec.Code != http.StatusOK || rest.Type != w.typ || rest.Details["actor"] != core.SuspenderUser || restUser == nil || restUser["id"] != w.user {
+			t.Errorf("REST GET of listed event %d = %d %s, want the %s with actor user and %s", i, rec.Code, rec.Body, w.typ, w.user)
+		}
+	}
+
+	for _, c := range []struct {
+		include string
+		verb    string
+	}{{TypeSuspenderAdded, core.AuditVerbPostgresSuspended}, {TypeSuspenderRemoved, core.AuditVerbPostgresResumed}} {
+		if _, err := svc.ListDatabase(context.Background(), db.Name, DatabaseFilter{Types: []string{c.include}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := st.gotDatabase; !slices.Equal(got.Verbs, []string{c.verb}) || !slices.Equal(got.FactTypes, []string{c.include}) {
+			t.Errorf("include %s = verbs %v, fact types %v; want only %s and the platform's %s facts", c.include, got.Verbs, got.FactTypes, c.verb, c.include)
+		}
+	}
+}
+
+// The platform's suspension of a Postgres and its lifting (w37/m1013 t003)
+// list with the suspender as Render's actor and no user, the reason the fact
+// keeps never echoed as its own field.
+func TestDatabaseEventsListThePlatformsSuspensions(t *testing.T) {
+	db := sampleDatabase("tea-a")
+	st := &fakeStore{databaseRows: []store.ServiceEventLookup{
+		{Event: store.ServiceEventRow{Key: "fact:dpg:suspender_removed:billing", At: now.Add(-time.Minute), Source: store.EventSourceFact, FactType: TypeSuspenderRemoved, ReasonCode: core.SuspenderBilling}, ServiceID: db.Name},
+		{Event: store.ServiceEventRow{Key: "fact:dpg:suspender_added:admin", At: now.Add(-2 * time.Minute), Source: store.EventSourceFact, FactType: TypeSuspenderAdded, ReasonCode: core.SuspenderAdmin}, ServiceID: db.Name},
+	}}
+	page, err := newService(st, db).ListDatabase(context.Background(), db.Name, DatabaseFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct{ typ, actor string }{{TypeSuspenderRemoved, core.SuspenderBilling}, {TypeSuspenderAdded, core.SuspenderAdmin}}
+	if len(page.Events) != len(want) {
+		t.Fatalf("listed %d events, want %d", len(page.Events), len(want))
+	}
+	for i, w := range want {
+		d := page.Events[i].Details
+		if page.Events[i].Type != w.typ || d.Actor != w.actor || d.SuspendedByUser != nil || d.ResumedByUser != nil || d.ReasonCode != "" {
+			t.Errorf("event %d = %s %+v, want a %s with actor %s, no user and no reasonCode", i, page.Events[i].Type, d, w.typ, w.actor)
+		}
 	}
 }

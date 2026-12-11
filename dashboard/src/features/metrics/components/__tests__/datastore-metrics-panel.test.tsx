@@ -1917,6 +1917,9 @@ describe("DatastoreMetricsPanel event markers", () => {
       planFrom: null,
       planTo: null,
       user: null,
+      actor: null,
+      suspendedByUser: null,
+      resumedByUser: null,
       ...details,
     },
   });
@@ -2075,6 +2078,9 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
       planFrom: null,
       planTo: null,
       user: null,
+      actor: null,
+      suspendedByUser: null,
+      resumedByUser: null,
       ...details,
     },
   });
@@ -2194,7 +2200,7 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
       );
 
       const { include } = lastRead() ?? {};
-      expect(include).toHaveLength(25);
+      expect(include).toHaveLength(27);
       expect(include).not.toContain("postgres_restarted");
       expect(onEventTypesChange).toHaveBeenLastCalledWith(
         expect.not.stringContaining("DatabaseRestarted"),
@@ -2682,5 +2688,104 @@ describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
       );
       expect(panel.querySelector("dl")).toBeNull();
     });
+
+    // w37/m1013: Render's Trigger rows for a suspend and a resume.
+    const member = (email: string) => ({
+      __typename: "EventUser" as const,
+      email,
+    });
+
+    it("names the member behind a suspend or a resume by email, the viewer's own too", () => {
+      let panel = selected(
+        dbEvent("evt-s", "suspender_added", 10, {
+          actor: "user",
+          suspendedByUser: member("ops@example.com"),
+        }),
+      );
+      expect(
+        within(panel).getByRole("heading", {
+          level: 3,
+          name: "Suspended by team member",
+        }),
+      ).toBeVisible();
+      expect(within(panel).getByText("Trigger")).toBeVisible();
+      expect(panel).toHaveTextContent(
+        /Manually suspended by .?ops@example\.com/,
+      );
+      cleanup();
+      panel = selected(
+        dbEvent("evt-r", "suspender_removed", 10, {
+          actor: "user",
+          resumedByUser: member("me@example.com"),
+        }),
+      );
+      expect(
+        within(panel).getByRole("heading", {
+          level: 3,
+          name: "Resumed by you",
+        }),
+      ).toBeVisible();
+      expect(panel).toHaveTextContent(/Manually resumed by .?me@example\.com/);
+    });
+
+    it("gives billing's suspension and its end their Trigger, and a storage-full one none", () => {
+      let panel = selected(
+        dbEvent("evt-b", "suspender_added", 10, { actor: "billing" }),
+      );
+      expect(
+        within(panel).getByRole("heading", {
+          level: 3,
+          name: "Suspended by bex",
+        }),
+      ).toBeVisible();
+      expect(within(panel).getByText("Billing")).toBeVisible();
+      cleanup();
+      panel = selected(
+        dbEvent("evt-l", "suspender_removed", 10, { actor: "billing" }),
+      );
+      expect(
+        within(panel).getByText("Billing Suspension Resolved"),
+      ).toBeVisible();
+      cleanup();
+      panel = selected(
+        dbEvent("evt-a", "suspender_added", 10, { actor: "admin" }),
+      );
+      expect(
+        within(panel).getByRole("heading", {
+          level: 3,
+          name: "Suspended by bex",
+        }),
+      ).toBeVisible();
+      expect(panel.querySelector("dl")).toBeNull();
+    });
+  });
+
+  it("marks and lists a suspend and a resume with Render's titles, and Database Suspended alone reads suspensions", async () => {
+    const SUSPEND = dbEvent("evt-suspend", "suspender_added", 40, {
+      actor: "user",
+      suspendedByUser: { __typename: "EventUser", email: "me@example.com" },
+    });
+    const RESUME = dbEvent("evt-resume", "suspender_removed", 70, {
+      actor: "billing",
+    });
+    mockUseDatabaseEvents.mockReturnValue(eventsRead([RESUME, SUSPEND]));
+    renderPanel();
+    const [strip] = screen.getAllByRole("list", { name: "Database events" });
+    expect(
+      within(strip).getByRole("button", { name: "Suspended by you" }),
+    ).toBeVisible();
+    expect(
+      within(strip).getByRole("button", { name: "Resumed by bex" }),
+    ).toBeVisible();
+    expect(
+      within(timeline()!).getByRole("button", { name: /Suspended by you/ }),
+    ).toBeVisible();
+
+    await openPicker();
+    await userEvent.click(screen.getByRole("checkbox", { name: "All events" }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Database Suspended" }),
+    );
+    expect(lastRead()?.include).toEqual(["suspender_added"]);
   });
 });

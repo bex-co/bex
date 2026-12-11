@@ -304,6 +304,36 @@ const koMetrics: Record<string, TranslationEntry> = {
     description:
       "Postgres chart event-marker label, Render's: the database was restarted (w37/m969)",
   },
+  "metrics.eventDatabaseSuspendedByYou": {
+    message: "직접 일시 중지함",
+    description:
+      "Postgres chart event-marker label, Render's: the viewer suspended the database (w37/m1013)",
+  },
+  "metrics.eventDatabaseSuspendedByTeamMember": {
+    message: "팀원이 일시 중지함",
+    description:
+      "Postgres chart event-marker label, Render's: another member suspended the database (w37/m1013)",
+  },
+  "metrics.eventDatabaseSuspendedByPlatform": {
+    message: "bex에서 일시 중지함",
+    description:
+      'Postgres chart event-marker label: the platform suspended the database, for billing or its storage being full (Render\'s "Suspended by Render", w37/m1013)',
+  },
+  "metrics.eventDatabaseResumedByYou": {
+    message: "직접 재개함",
+    description:
+      "Postgres chart event-marker label, Render's: the viewer resumed the database (w37/m1013)",
+  },
+  "metrics.eventDatabaseResumedByTeamMember": {
+    message: "팀원이 재개함",
+    description:
+      "Postgres chart event-marker label, Render's: another member resumed the database (w37/m1013)",
+  },
+  "metrics.eventDatabaseResumedByPlatform": {
+    message: "bex에서 재개함",
+    description:
+      'Postgres chart event-marker label: the platform lifted its suspension of the database (Render\'s "Resumed by Render", w37/m1013)',
+  },
   "metrics.eventDatabaseBackupStarted": {
     message: "백업 시작됨",
     description:
@@ -1667,6 +1697,26 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "{user}님이 시작함",
     description:
       "The Trigger of a database upgrade another member started; user is their email (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailBilling": {
+    message: "결제",
+    description:
+      "The Trigger of a selected database suspension billing made (Render's wording, w37/m1013)",
+  },
+  "metrics.eventDetailManuallySuspendedBy": {
+    message: "{user}님이 수동으로 일시 중지함",
+    description:
+      "The Trigger of a selected database suspension a member made; user is their email, the viewer's too (Render's wording, w37/m1013)",
+  },
+  "metrics.eventDetailBillingSuspensionResolved": {
+    message: "결제 정지 해제됨",
+    description:
+      "The Trigger of a selected database resumption that ended a billing suspension (Render's wording, w37/m1013)",
+  },
+  "metrics.eventDetailManuallyResumedBy": {
+    message: "{user}님이 수동으로 재개함",
+    description:
+      "The Trigger of a selected database resumption a member made; user is their email, the viewer's too (Render's wording, w37/m1013)",
   },
   "metrics.eventDetailNewPrimary": {
     message: "새 기본 인스턴스",

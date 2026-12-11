@@ -329,6 +329,36 @@ const deMetrics: Record<string, TranslationEntry> = {
     description:
       "Postgres chart event-marker label, Render's: the database was restarted (w37/m969)",
   },
+  "metrics.eventDatabaseSuspendedByYou": {
+    message: "Von dir pausiert",
+    description:
+      "Postgres chart event-marker label, Render's: the viewer suspended the database (w37/m1013)",
+  },
+  "metrics.eventDatabaseSuspendedByTeamMember": {
+    message: "Von Teammitglied pausiert",
+    description:
+      "Postgres chart event-marker label, Render's: another member suspended the database (w37/m1013)",
+  },
+  "metrics.eventDatabaseSuspendedByPlatform": {
+    message: "Von bex pausiert",
+    description:
+      'Postgres chart event-marker label: the platform suspended the database, for billing or its storage being full (Render\'s "Suspended by Render", w37/m1013)',
+  },
+  "metrics.eventDatabaseResumedByYou": {
+    message: "Von dir fortgesetzt",
+    description:
+      "Postgres chart event-marker label, Render's: the viewer resumed the database (w37/m1013)",
+  },
+  "metrics.eventDatabaseResumedByTeamMember": {
+    message: "Von Teammitglied fortgesetzt",
+    description:
+      "Postgres chart event-marker label, Render's: another member resumed the database (w37/m1013)",
+  },
+  "metrics.eventDatabaseResumedByPlatform": {
+    message: "Von bex fortgesetzt",
+    description:
+      'Postgres chart event-marker label: the platform lifted its suspension of the database (Render\'s "Resumed by Render", w37/m1013)',
+  },
   "metrics.eventDatabaseBackupStarted": {
     message: "Backup gestartet",
     description:
@@ -1720,6 +1750,26 @@ const deMetrics: Record<string, TranslationEntry> = {
     message: "Gestartet von {user}",
     description:
       "The Trigger of a database upgrade another member started; user is their email (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailBilling": {
+    message: "Abrechnung",
+    description:
+      "The Trigger of a selected database suspension billing made (Render's wording, w37/m1013)",
+  },
+  "metrics.eventDetailManuallySuspendedBy": {
+    message: "Manuell pausiert von {user}",
+    description:
+      "The Trigger of a selected database suspension a member made; user is their email, the viewer's too (Render's wording, w37/m1013)",
+  },
+  "metrics.eventDetailBillingSuspensionResolved": {
+    message: "Abrechnungssperre aufgehoben",
+    description:
+      "The Trigger of a selected database resumption that ended a billing suspension (Render's wording, w37/m1013)",
+  },
+  "metrics.eventDetailManuallyResumedBy": {
+    message: "Manuell fortgesetzt von {user}",
+    description:
+      "The Trigger of a selected database resumption a member made; user is their email, the viewer's too (Render's wording, w37/m1013)",
   },
   "metrics.eventDetailNewPrimary": {
     message: "Neuer Primärknoten",

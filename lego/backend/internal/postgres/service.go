@@ -734,34 +734,19 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 	} else if status == "unavailable" || status == core.DatastoreRecoveryFailed {
 		reason, reasonCode = core.DatastoreStatusReason(d.Status.Conditions, "database", unavailableReasons)
 	}
-	suspenders := core.Suspenders(d.Spec.Suspended)
-	// A database the operator suspended because its storage was full is
-	// Render's suspension too (w6/m730); a billing suspender below outranks
-	// it, since only billing refuses the resume.
-	if d.Spec.Suspended && d.Annotations[appv1alpha1.AnnotationStorageFullSuspended] != "" {
-		suspenders = []string{"admin"}
-		if status == "suspended" {
-			reason, reasonCode = storageFullReason, reasonCodeStorageFull
-		}
-	}
-	// A platform billing suspension is never the owner's: the overdue-invoice
-	// enforcer's marker (which the edge serves the platform suspension page
-	// for, App.PlatformSuspended), like the free-expiry sweeper's below.
-	if d.Spec.Suspended && d.Annotations[core.AnnotBillingEnforcement] != "" {
-		suspenders = []string{"billing"}
+	// Who suspended it: its owner, the operator because its storage was full
+	// (admin, w6/m730), or billing enforcement or the free-plan expiry.
+	suspenders := core.DatabaseSuspenders(d)
+	if status == "suspended" && d.Annotations[appv1alpha1.AnnotationStorageFullSuspended] != "" {
+		reason, reasonCode = storageFullReason, reasonCodeStorageFull
 	}
 	expiresAt, free := FreeExpiresAt(d)
 	expires := ""
 	if free {
 		expires = expiresAt.Format(time.RFC3339)
 	}
-	if free && d.Spec.Suspended && recordedFreeExpiryStage(d, expiresAt) >= stageExpired {
-		if d.Annotations[annotationFreeExpirySuspended] != "" {
-			suspenders = []string{"billing"}
-		}
-		if status == "suspended" {
-			reason, reasonCode = freeExpiredReason(expiresAt), reasonCodeFreeExpired
-		}
+	if free && status == "suspended" && recordedFreeExpiryStage(d, expiresAt) >= stageExpired {
+		reason, reasonCode = freeExpiredReason(expiresAt), reasonCodeFreeExpired
 	}
 	certificate, certificateReason := externalCertificateState(d)
 	// The storage cooldown the dashboard renders (empty when an increase is

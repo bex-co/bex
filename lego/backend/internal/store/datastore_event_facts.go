@@ -57,6 +57,13 @@ const (
 
 	DatastoreFactPostgresClusterLeaderChanged DatastoreEventFactType = eventvocab.TypePostgresClusterLeaderChanged
 	DatastoreFactPostgresReadReplicaStale     DatastoreEventFactType = eventvocab.TypePostgresReadReplicaStale
+
+	// The platform suspending a Postgres or lifting its suspension (w37/m1013):
+	// a service's suspender facts' names, with the suspender (admin or
+	// billing) as the fact's ReasonCode, read out as the event's actor. They
+	// are database events but no webhook: webhooks' factEvents maps neither.
+	DatastoreFactSuspenderAdded   DatastoreEventFactType = DatastoreEventFactType(EventFactSuspenderAdded)
+	DatastoreFactSuspenderRemoved DatastoreEventFactType = DatastoreEventFactType(EventFactSuspenderRemoved)
 )
 
 // DatastoreKind separates the two managed datastore products. It is the CHECK
@@ -166,6 +173,14 @@ type ObservedDatastoreState struct {
 	// are syncing, unobserved, or the database is suspended.
 	StaleReadReplicas []ObservedStaleReadReplica
 
+	// PlatformSuspender is who of the platform holds a Postgres suspended
+	// (core.DatabaseSuspenders): admin or billing, "" while it runs or its
+	// owner suspended it (w37/m1013). Generation is the CR's
+	// metadata.generation, which every suspension and resumption moves, so
+	// an older read another bex-api replica commits late is told apart.
+	PlatformSuspender string
+	Generation        int64
+
 	// Checkpoint-only extras round-tripped by the memStore (PG keeps them in
 	// dedicated columns). Producers leave them empty; RecordObserved* fills them.
 	RestoreOutcome string
@@ -214,6 +229,11 @@ type datastoreCheckpointExtras struct {
 	// one postgres_read_replica_stale fact and recovery re-arms it silently
 	// (w4/m511).
 	StaleReplicas map[string]string
+	// PlatformSuspender latches the platform suspender last seen and
+	// SuspenderGeneration the generation it was seen at (w37/m1013). nil is a
+	// checkpoint from before the latch: its first pass only records it.
+	PlatformSuspender   *string
+	SuspenderGeneration int64
 }
 
 // datastoreFactTypeFor names the availability edge for one datastore kind.
@@ -339,7 +359,8 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		selectCheckpoint := `SELECT phase, availability, suspended,
 			last_backup_name, last_backup_phase, restore_outcome, upgrade_key,
-			started_backup, wal_archiving, exports_since, current_primary, current_primary_since, stale_replicas, updated_at
+			started_backup, wal_archiving, exports_since, current_primary, current_primary_since, stale_replicas,
+			platform_suspender, suspender_generation, updated_at
 			FROM datastore_observed_checkpoints WHERE datastore_id = $1 FOR UPDATE`
 		var exportsSince, primarySince *time.Time
 		var staleReplicasRaw []byte
@@ -352,7 +373,8 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 				&previousExtras.LastBackupName, &previousExtras.LastBackupPhase,
 				&previousExtras.RestoreOutcome, &previousExtras.UpgradeKey,
 				&previousExtras.StartedBackup, &previousExtras.WALArchiving, &exportsSince,
-				&previousExtras.CurrentPrimary, &primarySince, &staleReplicasRaw, &previousChangedAt)
+				&previousExtras.CurrentPrimary, &primarySince, &staleReplicasRaw,
+				&previousExtras.PlatformSuspender, &previousExtras.SuspenderGeneration, &previousChangedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The baseline latches through the same arming rule as every later
 			// pass, so a first-ever observation caught mid-provisioning records
@@ -370,14 +392,16 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 				`INSERT INTO datastore_observed_checkpoints
 				     (datastore_id, workspace_id, kind, phase, availability, suspended, updated_at, healthy_transition_at,
 				      last_backup_name, last_backup_phase, restore_outcome, upgrade_key,
-				      started_backup, wal_archiving, exports_since, current_primary, current_primary_since, stale_replicas)
-				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+				      started_backup, wal_archiving, exports_since, current_primary, current_primary_since, stale_replicas,
+				      platform_suspender, suspender_generation)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 				 ON CONFLICT (datastore_id) DO NOTHING`,
 				obs.DatastoreID, obs.WorkspaceID, obs.Kind, obs.Phase, baseline, obs.Suspended, obs.At, healthyTransition,
 				baselineExtras.LastBackupName, baselineExtras.LastBackupPhase,
 				baselineExtras.RestoreOutcome, baselineExtras.UpgradeKey,
 				baselineExtras.StartedBackup, baselineExtras.WALArchiving, nullTime(baselineExtras.ExportsSince),
-				baselineExtras.CurrentPrimary, nullTime(baselineExtras.CurrentPrimarySince), baselineStale)
+				baselineExtras.CurrentPrimary, nullTime(baselineExtras.CurrentPrimarySince), baselineStale,
+				baselineExtras.PlatformSuspender, baselineExtras.SuspenderGeneration)
 			if insertErr != nil {
 				return insertErr
 			}
@@ -389,7 +413,8 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 					&previousExtras.LastBackupName, &previousExtras.LastBackupPhase,
 					&previousExtras.RestoreOutcome, &previousExtras.UpgradeKey,
 					&previousExtras.StartedBackup, &previousExtras.WALArchiving, &exportsSince,
-					&previousExtras.CurrentPrimary, &primarySince, &staleReplicasRaw, &previousChangedAt)
+					&previousExtras.CurrentPrimary, &primarySince, &staleReplicasRaw,
+					&previousExtras.PlatformSuspender, &previousExtras.SuspenderGeneration, &previousChangedAt)
 		}
 		if err != nil {
 			return err
@@ -443,17 +468,20 @@ func (s *PGStore) RecordObservedDatastoreState(ctx context.Context, obs Observed
 			     last_backup_name = $8, last_backup_phase = $9,
 			     restore_outcome = $10, upgrade_key = $11,
 			     started_backup = $13, wal_archiving = $14, exports_since = $15,
-			     current_primary = $16, current_primary_since = $17, stale_replicas = $18
+			     current_primary = $16, current_primary_since = $17, stale_replicas = $18,
+			     platform_suspender = $19, suspender_generation = $20
 			 WHERE datastore_id = $1
 			   AND (workspace_id, phase, availability, suspended,
 			        last_backup_name, last_backup_phase, restore_outcome, upgrade_key,
-			        started_backup, wal_archiving, exports_since, current_primary, current_primary_since, stale_replicas)
-			       IS DISTINCT FROM ($2, $3, $4, $5, $8, $9, $10, $11, $13, $14, $15, $16, $17, $18)`,
+			        started_backup, wal_archiving, exports_since, current_primary, current_primary_since, stale_replicas,
+			        platform_suspender, suspender_generation)
+			       IS DISTINCT FROM ($2, $3, $4, $5, $8, $9, $10, $11, $13, $14, $15, $16, $17, $18, $19, $20)`,
 			obs.DatastoreID, obs.WorkspaceID, obs.Phase, availability, obs.Suspended, obs.At, healthyTransition,
 			nextExtras.LastBackupName, nextExtras.LastBackupPhase,
 			nextExtras.RestoreOutcome, nextExtras.UpgradeKey, obs.AvailabilitySuppressed,
 			nextExtras.StartedBackup, nextExtras.WALArchiving, nullTime(nextExtras.ExportsSince),
-			nextExtras.CurrentPrimary, nullTime(nextExtras.CurrentPrimarySince), nextStale)
+			nextExtras.CurrentPrimary, nullTime(nextExtras.CurrentPrimarySince), nextStale,
+			nextExtras.PlatformSuspender, nextExtras.SuspenderGeneration)
 		return err
 	})
 	if err != nil {
@@ -483,6 +511,9 @@ func datastoreBaselineExtras(obs ObservedDatastoreState) datastoreCheckpointExtr
 		CurrentPrimary:      obs.CurrentPrimary,
 		CurrentPrimarySince: obs.CurrentPrimarySince,
 		StaleReplicas:       staleReplicaLatchMap(obs.StaleReadReplicas),
+		// A suspension the platform made before the checkpoint is history.
+		PlatformSuspender:   &obs.PlatformSuspender,
+		SuspenderGeneration: obs.Generation,
 	}
 	if obs.Recovering && obs.AvailabilityObserved && obs.Availability == "healthy" {
 		extras.RestoreOutcome = "succeeded"

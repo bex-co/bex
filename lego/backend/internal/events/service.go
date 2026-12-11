@@ -534,6 +534,24 @@ var eventTypes = map[string]string{
 // GET /services/{id}/events and would broaden that query's audit vocabulary.
 var indexedAuditEventTypes = eventvocab.DatastoreAuditTypes()
 
+// databaseOnlyAuditEventTypes are a Postgres's audit effects that are its
+// events (databaseEvents and the by-id reads) but no webhook (w37/m1013): its
+// owner's suspend and resume, Render's SuspenderAdded and SuspenderRemoved.
+// Render's webhook catalog has no datastore suspend type, and the dispatcher
+// pushes exactly eventvocab.DatastoreAuditTypes' verbs down, so they live here
+// rather than there.
+var databaseOnlyAuditEventTypes = map[string]string{
+	core.AuditVerbPostgresSuspended: TypeSuspenderAdded,
+	core.AuditVerbPostgresResumed:   TypeSuspenderRemoved,
+}
+
+// databaseAuditEventTypes are every audit verb a Postgres's events come from.
+var databaseAuditEventTypes = func() map[string]string {
+	types := maps.Clone(indexedAuditEventTypes)
+	maps.Copy(types, databaseOnlyAuditEventTypes)
+	return types
+}()
+
 // allVerbs is eventTypes' key set and allPhases the two deploy transitions —
 // the unfiltered query's push-down sets, computed once (they are constants).
 var (
@@ -1646,7 +1664,7 @@ func (s *Service) listDatabaseFetched(ctx context.Context, d *appv1alpha1.Databa
 }
 
 // databaseVerbs are the datastore audit verbs a database's events come from.
-var databaseVerbs = slices.Sorted(maps.Keys(indexedAuditEventTypes))
+var databaseVerbs = slices.Sorted(maps.Keys(databaseAuditEventTypes))
 
 // databasePushDown is pushDown for a database's two sources: the audit verbs
 // and the fact types that produce the types asked for. No types reads every
@@ -1657,7 +1675,7 @@ func databasePushDown(types []string) store.DatabaseEventFilter {
 	}
 	f := store.DatabaseEventFilter{Verbs: []string{}, FactTypes: []string{}}
 	for _, verb := range databaseVerbs {
-		if slices.Contains(types, indexedAuditEventTypes[verb]) {
+		if slices.Contains(types, databaseAuditEventTypes[verb]) {
 			f.Verbs = append(f.Verbs, verb)
 		}
 	}
@@ -1753,7 +1771,7 @@ func view(r store.ServiceEventRow, service string) Event {
 	case store.EventSourceAudit:
 		ev.Type = eventTypes[r.Verb]
 		if ev.Type == "" {
-			ev.Type = indexedAuditEventTypes[r.Verb]
+			ev.Type = databaseAuditEventTypes[r.Verb]
 		}
 		actor := r.Caller
 		if r.ServiceEventActor != nil {

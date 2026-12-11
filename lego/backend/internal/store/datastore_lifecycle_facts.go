@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -46,7 +47,72 @@ func observedDatastoreLifecycleFacts(obs ObservedDatastoreState, previous datast
 	facts = append(facts, upgradeFacts(obs, previous, &next)...)
 	facts = append(facts, leaderFacts(obs, previous, &next)...)
 	facts = append(facts, readReplicaStaleFacts(obs, previous, &next)...)
+	facts = append(facts, datastoreSuspenderFacts(obs, previous, &next)...)
 	return facts, next
+}
+
+// datastoreSuspenderFacts reports the platform suspending a Postgres or
+// lifting its suspension — Render's suspender_added / suspender_removed, with
+// the suspender (admin or billing) as its actor (w37/m1013) — once per change
+// of its platform suspender. Its owner's own suspend and resume are audit rows
+// (postgres.Suspend, postgres.Resume), and so is the lifting of a storage-full
+// suspension: only its owner's Resume lifts one, so admin going away records
+// nothing here, or that resumption would read twice. The first pass over a
+// checkpoint, a new one or one from before the latch, only records the
+// suspender: a suspension made before it is history.
+//
+// Two bex-api replicas observe the same Database, and either may commit a
+// pass it read before the other's newer one. Every suspension and resumption
+// moves the CR's generation, so a pass read at an older generation than the
+// latched one neither records nor moves the latch. The source key names the
+// change and the generation it was made at, so two passes that both see it
+// share one row.
+func datastoreSuspenderFacts(obs ObservedDatastoreState, previous datastoreCheckpointExtras, next *datastoreCheckpointExtras) []DatastoreEventFact {
+	if previous.PlatformSuspender != nil && obs.Generation < previous.SuspenderGeneration {
+		return nil
+	}
+	next.PlatformSuspender, next.SuspenderGeneration = &obs.PlatformSuspender, obs.Generation
+	if previous.PlatformSuspender == nil || *previous.PlatformSuspender == obs.PlatformSuspender {
+		return nil
+	}
+	var facts []DatastoreEventFact
+	if lifted := *previous.PlatformSuspender; lifted != "" && lifted != core.SuspenderAdmin {
+		facts = append(facts, datastoreSuspenderFact(obs, DatastoreFactSuspenderRemoved, lifted))
+	}
+	if obs.PlatformSuspender != "" {
+		facts = append(facts, datastoreSuspenderFact(obs, DatastoreFactSuspenderAdded, obs.PlatformSuspender))
+	}
+	return facts
+}
+
+// datastoreSuspenderFact is one suspender added or lifted, keyed on the
+// generation that made the change, or on the observation's time for a CR that
+// reports none.
+func datastoreSuspenderFact(obs ObservedDatastoreState, typ DatastoreEventFactType, suspender string) DatastoreEventFact {
+	key := fmt.Sprintf("%s:%s:%s:generation-%d", obs.DatastoreID, typ, suspender, obs.Generation)
+	if obs.Generation == 0 {
+		key = fmt.Sprintf("%s:%s:%s:%d", obs.DatastoreID, typ, suspender, obs.At.UTC().UnixNano())
+	}
+	return DatastoreEventFact{
+		SourceKey:   key,
+		WorkspaceID: obs.WorkspaceID,
+		DatastoreID: obs.DatastoreID,
+		Kind:        obs.Kind,
+		Type:        typ,
+		At:          obs.At,
+		ReasonCode:  suspender,
+	}
+}
+
+// platformSuspender is the platform's suspender among a Postgres's
+// suspenders: admin or billing, "" for none or its owner's.
+func platformSuspender(suspenders []string) string {
+	for _, s := range suspenders {
+		if s != core.SuspenderUser {
+			return s
+		}
+	}
+	return ""
 }
 
 // leaderFacts reports the primary moving to another instance — Render's

@@ -121,9 +121,9 @@ func (s *Service) setSuspended(ctx context.Context, name string, suspended bool)
 	if err != nil {
 		return PostgresView{}, err
 	}
-	auditVerb := "postgres.Resume"
+	auditVerb := core.AuditVerbPostgresResumed
 	if suspended {
-		auditVerb = "postgres.Suspend"
+		auditVerb = core.AuditVerbPostgresSuspended
 	}
 	s.recordDatabaseAllowedWrite(ctx, auditVerb, core.RelCanOperate, d)
 	return view, nil

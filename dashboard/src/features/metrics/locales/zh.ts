@@ -304,6 +304,36 @@ const zhMetrics: Record<string, TranslationEntry> = {
     description:
       "Postgres chart event-marker label, Render's: the database was restarted (w37/m969)",
   },
+  "metrics.eventDatabaseSuspendedByYou": {
+    message: "已被你暂停",
+    description:
+      "Postgres chart event-marker label, Render's: the viewer suspended the database (w37/m1013)",
+  },
+  "metrics.eventDatabaseSuspendedByTeamMember": {
+    message: "已被团队成员暂停",
+    description:
+      "Postgres chart event-marker label, Render's: another member suspended the database (w37/m1013)",
+  },
+  "metrics.eventDatabaseSuspendedByPlatform": {
+    message: "已被 bex 暂停",
+    description:
+      'Postgres chart event-marker label: the platform suspended the database, for billing or its storage being full (Render\'s "Suspended by Render", w37/m1013)',
+  },
+  "metrics.eventDatabaseResumedByYou": {
+    message: "已被你恢复",
+    description:
+      "Postgres chart event-marker label, Render's: the viewer resumed the database (w37/m1013)",
+  },
+  "metrics.eventDatabaseResumedByTeamMember": {
+    message: "已被团队成员恢复",
+    description:
+      "Postgres chart event-marker label, Render's: another member resumed the database (w37/m1013)",
+  },
+  "metrics.eventDatabaseResumedByPlatform": {
+    message: "已被 bex 恢复",
+    description:
+      'Postgres chart event-marker label: the platform lifted its suspension of the database (Render\'s "Resumed by Render", w37/m1013)',
+  },
   "metrics.eventDatabaseBackupStarted": {
     message: "备份已开始",
     description:
@@ -1658,6 +1688,26 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "由 {user} 开始",
     description:
       "The Trigger of a database upgrade another member started; user is their email (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailBilling": {
+    message: "账单",
+    description:
+      "The Trigger of a selected database suspension billing made (Render's wording, w37/m1013)",
+  },
+  "metrics.eventDetailManuallySuspendedBy": {
+    message: "由 {user} 手动暂停",
+    description:
+      "The Trigger of a selected database suspension a member made; user is their email, the viewer's too (Render's wording, w37/m1013)",
+  },
+  "metrics.eventDetailBillingSuspensionResolved": {
+    message: "账单暂停已解除",
+    description:
+      "The Trigger of a selected database resumption that ended a billing suspension (Render's wording, w37/m1013)",
+  },
+  "metrics.eventDetailManuallyResumedBy": {
+    message: "由 {user} 手动恢复",
+    description:
+      "The Trigger of a selected database resumption a member made; user is their email, the viewer's too (Render's wording, w37/m1013)",
   },
   "metrics.eventDetailNewPrimary": {
     message: "新主节点",

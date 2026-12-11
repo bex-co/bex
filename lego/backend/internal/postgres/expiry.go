@@ -47,7 +47,7 @@ const (
 	annotationFreeExpiry = "app.bex.co/free-expiry"
 	// annotationFreeExpirySuspended marks a suspension the expiry made, so an
 	// upgrade resumes it and never a suspension the user made.
-	annotationFreeExpirySuspended = "app.bex.co/free-expiry-suspended"
+	annotationFreeExpirySuspended = core.AnnotFreeExpirySuspended
 )
 
 const (

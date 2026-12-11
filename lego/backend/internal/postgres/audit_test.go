@@ -484,3 +484,36 @@ func TestDeferredAllowedWriteAuditAcknowledgeUpgradeAndExecuteQuery(t *testing.T
 		}
 	})
 }
+
+// A refused resume of a Postgres the platform suspended, an expired free one
+// or one under a billing lock, records no postgres.Resume row, so no
+// suspender_removed event reads a resumption that never happened (w37/m1013).
+func TestRefusedResumeOfAPlatformSuspensionRecordsNoEvent(t *testing.T) {
+	expiresAt := FreeExpiryRollout.Add(FreeLifetime)
+	for _, c := range []struct {
+		name    string
+		billing bool
+	}{{"free-plan expiry", false}, {"billing lock", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			db := databaseForProtection("dpg-refused", "refused", false)
+			db.CreationTimestamp = metav1.NewTime(FreeExpiryRollout)
+			db.Labels[core.LabelTenant] = "tea-a"
+			db.Spec.Suspended = true
+			db.Annotations = map[string]string{
+				annotationFreeExpiry:          "expired@" + expiresAt.Format(time.RFC3339),
+				annotationFreeExpirySuspended: "true",
+			}
+			svc, _, _ := protectedPostgresService(db)
+			sink := &webhookAuditSink{}
+			svc.Audit = sink
+			svc.Workspace = fakeWorkspace{"user-a": "tea-a"}
+			if c.billing {
+				svc.Billing = &refusingBillingGate{}
+			}
+			if _, err := svc.Resume(ctxAs("user-a"), db.Name); err == nil {
+				t.Fatal("the resume was not refused")
+			}
+			assertNoAllowedAudit(t, sink, "refused resume")
+		})
+	}
+}
