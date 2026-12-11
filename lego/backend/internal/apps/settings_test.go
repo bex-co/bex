@@ -144,7 +144,7 @@ func TestServicePatchCrossSurfaceEquivalence(t *testing.T) {
 		"autoDeploy":              false,
 		"healthCheckPath":         "/ready",
 		"preDeployCommand":        "bin/seed",
-		"buildCommand":            "make ci",
+		"buildCommand":            "",
 		"startCommand":            "bin/combined",
 		"dockerfilePath":          "docker/Dockerfile.ci",
 		"notifyOnFail":            "ignore",
@@ -167,7 +167,7 @@ func TestServicePatchCrossSurfaceEquivalence(t *testing.T) {
 			"preDeployCommand": "bin/seed",
 			"maintenanceMode": {"enabled": true, "uri": "https://status.example.com/down"},
 			"ipAllowList": [{"cidrBlock": "198.51.100.0/24", "description": "vpn"}],
-			"envSpecificDetails": {"buildCommand": "make ci", "dockerCommand": "bin/combined", "dockerfilePath": "docker/Dockerfile.ci"}
+			"envSpecificDetails": {"buildCommand": "", "dockerCommand": "bin/combined", "dockerfilePath": "docker/Dockerfile.ci"}
 		}
 	}`
 

@@ -131,12 +131,6 @@ var blueprintNotExported = map[string]exportGap{
 		},
 		replans: "runtime",
 	},
-	"BuildCommand": {
-		reason: "only a native build runs a build command, and render.yaml refuses one beside the runtime the export writes for any other",
-		applies: func(spec appv1alpha1.AppSpec) bool {
-			return !strings.HasPrefix(buildStrategy(spec), buildNative)
-		},
-	},
 	"Env": {
 		reason: "Render's Generate Blueprint writes no variable value (w4/m741): each variable exports as its key with sync: false, and a create from the file asks for the value",
 		applies: func(spec appv1alpha1.AppSpec) bool {
@@ -246,10 +240,9 @@ func roundTripCreates(t *testing.T) []CreateRequest {
 	out = append(out,
 		CreateRequest{Name: "rt-hidden", Image: "nginx:1.27", Hosts: []string{"hidden.example.com"}, SubdomainPolicy: appv1alpha1.SubdomainPolicyDisabled},
 		CreateRequest{Name: "rt-manual", Repo: "https://github.com/acme/app", AutoDeploy: &off},
-		// Commands a build never runs, which create and update both still
-		// accept: w5/090 refused only the settings update already refused.
-		CreateRequest{Name: "rt-docker-build-command", Repo: "https://github.com/acme/app", Runtime: "docker", BuildCommand: "make"},
-		CreateRequest{Name: "rt-buildpack-commands", Repo: "https://github.com/acme/app", Builder: "buildpack", BuildCommand: "make", StartCommand: "./serve"},
+		// A buildpack build's start command; its build command, which no
+		// buildpack build runs, is refused (w33/m972).
+		CreateRequest{Name: "rt-buildpack-start", Repo: "https://github.com/acme/app", Builder: "buildpack", StartCommand: "./serve"},
 		// An image's command round-trips (w5/080).
 		CreateRequest{Name: "rt-image-command", Image: "nginx:1.27", StartCommand: "nginx -g 'daemon off;'"},
 		// A bound registry credential exports by name, on image.creds for an

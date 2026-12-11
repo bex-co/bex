@@ -56,6 +56,7 @@ import {
   isDockerBuild,
   isStaticSiteType,
   publiclyRoutable,
+  runsBuildCommand,
   supportsMaxShutdownDelay,
 } from "@/features/services/lib/service-type";
 import type {
@@ -823,7 +824,7 @@ function BuildSectionSkeleton({
   const cron = isCronType(service.type);
   const staticSite = isStaticSiteType(service.type);
   const docker = isDockerBuild(service);
-  const showBuildCommand = !docker;
+  const showBuildCommand = runsBuildCommand(service);
   const showDockerfile = !staticSite && docker;
   const includedRows = service.buildFilter?.paths?.length ?? 0;
   const ignoredRows = service.buildFilter?.ignoredPaths?.length ?? 0;

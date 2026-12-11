@@ -187,6 +187,19 @@ export function isDockerBuild(s: {
 }
 
 /**
+ * A build that runs a Build Command: a native runtime, or a static site's own
+ * build. A Dockerfile or buildpack build runs none, and bex-api refuses one
+ * there (w33/m972), so Settings shows no Build Command for it.
+ */
+export function runsBuildCommand(s: {
+  runtime?: string | null;
+  builder?: string | null;
+}): boolean {
+  if (isDockerBuild(s)) return false;
+  return Boolean(s.runtime) || s.builder !== "buildpack";
+}
+
+/**
  * True when horizontal scaling (manual + autoscaling) applies — web, private,
  * and background_worker (m101/t001+t002). Cron has no long-running pods;
  * static sites serve from the object store.

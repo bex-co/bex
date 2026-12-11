@@ -46,6 +46,8 @@ func populatedService(t *testing.T) (*Service, *appv1alpha1.App) {
 	a.Spec.DisplayName = "Original Label"
 	a.Spec.Branch = "main"
 	a.Spec.RootDir = "services/api"
+	// A build command no Dockerfile build runs, as one stored before
+	// w33/m972 refused it: only a clear writes this field now.
 	a.Spec.BuildCommand = "make build"
 	a.Spec.StartCommand = "bin/original"
 	a.Spec.DockerfilePath = "docker/Dockerfile"
@@ -84,7 +86,7 @@ func TestUpdateServiceReachesEveryFoldedField(t *testing.T) {
 		{"displayName", "displayName", "Customer API", func(s appv1alpha1.AppSpec) bool { return s.DisplayName == "Customer API" }},
 		{"branch", "branch", "release", func(s appv1alpha1.AppSpec) bool { return s.Branch == "release" }},
 		{"rootDir", "rootDir", "services/web", func(s appv1alpha1.AppSpec) bool { return s.RootDir == "services/web" }},
-		{"buildCommand", "buildCommand", "npm run build", func(s appv1alpha1.AppSpec) bool { return s.BuildCommand == "npm run build" }},
+		{"buildCommand", "buildCommand", "", func(s appv1alpha1.AppSpec) bool { return s.BuildCommand == "" }},
 		{"startCommand", "startCommand", "bin/server", func(s appv1alpha1.AppSpec) bool { return s.StartCommand == "bin/server" }},
 		{"dockerfilePath", "dockerfilePath", "docker/Dockerfile.prod", func(s appv1alpha1.AppSpec) bool {
 			return s.DockerfilePath == "docker/Dockerfile.prod"
@@ -188,7 +190,7 @@ func TestUpdateServiceAppliesEveryFieldInOneCall(t *testing.T) {
 		"serviceId":               "web",
 		"displayName":             "Combined",
 		"branch":                  "release",
-		"buildCommand":            "make ci",
+		"buildCommand":            "",
 		"startCommand":            "bin/combined",
 		"healthCheckPath":         "/ready",
 		"maxShutdownDelaySeconds": 90,
@@ -197,7 +199,7 @@ func TestUpdateServiceAppliesEveryFieldInOneCall(t *testing.T) {
 	})
 
 	spec := getApp(t, svc.Client, "web").Spec
-	if spec.DisplayName != "Combined" || spec.Branch != "release" || spec.BuildCommand != "make ci" ||
+	if spec.DisplayName != "Combined" || spec.Branch != "release" || spec.BuildCommand != "" ||
 		spec.StartCommand != "bin/combined" || spec.HealthCheckPath != "/ready" ||
 		spec.MaxShutdownDelaySeconds == nil || *spec.MaxShutdownDelaySeconds != 90 ||
 		spec.AutoDeploy || spec.NotifyOnFail != "ignore" {
@@ -350,7 +352,7 @@ func TestUpdateServiceMatchesRESTPatchFieldForField(t *testing.T) {
 		{"repo", map[string]any{"repo": "https://github.com/acme/next", "branch": "release"}, `{"repo":"https://github.com/acme/next","branch":"release"}`},
 		{"image", map[string]any{"image": "nginx:stable"}, `{"image":{"imagePath":"nginx:stable"}}`},
 		{"rootDir", map[string]any{"rootDir": "services/web"}, `{"rootDir":"services/web"}`},
-		{"buildCommand", map[string]any{"buildCommand": "npm run build"}, `{"serviceDetails":{"envSpecificDetails":{"buildCommand":"npm run build"}}}`},
+		{"buildCommand", map[string]any{"buildCommand": ""}, `{"serviceDetails":{"envSpecificDetails":{"buildCommand":""}}}`},
 		{"startCommand", map[string]any{"startCommand": "bin/server"}, `{"serviceDetails":{"envSpecificDetails":{"dockerCommand":"bin/server"}}}`},
 		{"dockerfilePath", map[string]any{"dockerfilePath": "docker/Dockerfile.prod"}, `{"serviceDetails":{"envSpecificDetails":{"dockerfilePath":"docker/Dockerfile.prod"}}}`},
 		{"healthCheckPath", map[string]any{"healthCheckPath": "/livez"}, `{"serviceDetails":{"healthCheckPath":"/livez"}}`},

@@ -223,14 +223,16 @@ func TestMCPCreateDockerArgsRefusals(t *testing.T) {
 		{"cron dockerContext escapes the repo", "create_cron_job", map[string]any{
 			"name": "job", "schedule": "0 0 * * *", "repo": "https://github.com/x/job", "runtime": "docker", "dockerContext": "/abs",
 		}, "dockerContext must be relative to the repository"},
+		// bex's Dockerfile builder keeps both spellings; runtime docker reads
+		// only dockerCommand (TestMCPCreateDockerRuntimeIgnoresNativeCommands).
 		{"web dockerCommand with startCommand", "create_web_service", map[string]any{
-			"name": "web", "repo": "https://github.com/x/web", "runtime": "docker", "dockerCommand": "bin/a", "startCommand": "bin/b",
+			"name": "web", "repo": "https://github.com/x/web", "builder": "dockerfile", "dockerCommand": "bin/a", "startCommand": "bin/b",
 		}, "cannot set both dockerCommand and startCommand"},
 		{"cron dockerCommand with command", "create_cron_job", map[string]any{
 			"name": "job", "schedule": "0 0 * * *", "repo": "https://github.com/x/job", "runtime": "docker", "dockerCommand": "bin/a", "command": "bin/b",
 		}, "cannot set both dockerCommand and command"},
 		{"cron dockerCommand with startCommand", "create_cron_job", map[string]any{
-			"name": "job", "schedule": "0 0 * * *", "repo": "https://github.com/x/job", "runtime": "docker", "dockerCommand": "bin/a", "startCommand": "bin/b",
+			"name": "job", "schedule": "0 0 * * *", "repo": "https://github.com/x/job", "builder": "dockerfile", "dockerCommand": "bin/a", "startCommand": "bin/b",
 		}, "cannot set both dockerCommand and startCommand"},
 		{"image dockerCommand with startCommand", "create_web_service", map[string]any{
 			"name": "web", "runtime": "image", "image": "nginx:alpine", "dockerCommand": "bin/a", "startCommand": "bin/b",

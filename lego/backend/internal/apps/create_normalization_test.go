@@ -458,7 +458,10 @@ func TestCreateConfiguredPortRejectsReservedPortsAcrossRuntimes(t *testing.T) {
 		t.Run(tc.serviceType+"/"+tc.runtime+tc.builder, func(t *testing.T) {
 			req := CreateRequest{
 				Name: "service", Type: tc.serviceType, Runtime: tc.runtime, Builder: tc.builder,
-				Repo: "https://github.com/acme/app", Plan: "starter", BuildCommand: "true", StartCommand: "true",
+				Repo: "https://github.com/acme/app", Plan: "starter", StartCommand: "true",
+			}
+			if tc.runtime != "" {
+				req.BuildCommand = "true" // only a native build runs one (w33/m972)
 			}
 			for _, port := range appv1alpha1.ReservedImagePorts() {
 				req.Port = port

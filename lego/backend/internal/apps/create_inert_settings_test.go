@@ -77,9 +77,77 @@ func TestCreateRefusesBuildSettingsItsBuildNeverReads(t *testing.T) {
 				_, err := svc.SetDockerfilePath(ctx, name, "Dockerfile.site")
 				return err
 			}},
+		// A static site takes no Docker settings, whatever it builds with,
+		// so its Blueprint export never carries one (w33/m972).
 		{name: "a docker context on a static site that only publishes",
 			inert: CreateRequest{Name: "site-pub", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist", DockerContext: "site"},
-			want:  "docker context only applies to a Dockerfile-built service"},
+			base:  CreateRequest{Name: "site-pub", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist"},
+			setter: func(svc *Service, name string) error {
+				_, err := svc.SetDockerContext(ctx, name, "site")
+				return err
+			}},
+		{name: "a dockerfile path on a static site that only publishes",
+			inert: CreateRequest{Name: "site-pub", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist", DockerfilePath: "Dockerfile.site"},
+			base:  CreateRequest{Name: "site-pub", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist"},
+			setter: func(svc *Service, name string) error {
+				_, err := svc.SetDockerfilePath(ctx, name, "Dockerfile.site")
+				return err
+			}},
+		{name: "a dockerfile path on a static site's Dockerfile build",
+			inert: CreateRequest{Name: "site-df", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist", Builder: "dockerfile", DockerfilePath: "Dockerfile.site"},
+			base:  CreateRequest{Name: "site-df", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist", Builder: "dockerfile"},
+			setter: func(svc *Service, name string) error {
+				_, err := svc.SetDockerfilePath(ctx, name, "Dockerfile.site")
+				return err
+			}},
+		{name: "a docker context on a static site with a build command",
+			inert: CreateRequest{Name: "site-cmd", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist", BuildCommand: "npm run build", DockerContext: "site"},
+			base:  CreateRequest{Name: "site-cmd", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist", BuildCommand: "npm run build"},
+			setter: func(svc *Service, name string) error {
+				_, err := svc.SetDockerContext(ctx, name, "site")
+				return err
+			}},
+		// Only a native build runs a build command (w33/m972).
+		{name: "a build command on a Dockerfile build",
+			inert: CreateRequest{Name: "df-cmd", Repo: repo, Runtime: "docker", BuildCommand: "make"},
+			base:  CreateRequest{Name: "df-cmd", Repo: repo, Runtime: "docker"},
+			setter: func(svc *Service, name string) error {
+				build := "make"
+				_, err := svc.SetCommands(ctx, name, &build, nil)
+				return err
+			}},
+		{name: "a build command on the default build, which builds the Dockerfile",
+			inert: CreateRequest{Name: "auto-cmd", Repo: repo, BuildCommand: "make"},
+			base:  CreateRequest{Name: "auto-cmd", Repo: repo},
+			setter: func(svc *Service, name string) error {
+				build := "make"
+				_, err := svc.SetCommands(ctx, name, &build, nil)
+				return err
+			}},
+		{name: "a build command on a buildpack build",
+			inert: CreateRequest{Name: "bp-cmd", Repo: repo, Builder: "buildpack", BuildCommand: "make"},
+			base:  CreateRequest{Name: "bp-cmd", Repo: repo, Builder: "buildpack"},
+			setter: func(svc *Service, name string) error {
+				build := "make"
+				_, err := svc.SetCommands(ctx, name, &build, nil)
+				return err
+			}},
+		{name: "a build command on a Dockerfile cron job",
+			inert: CreateRequest{Name: "cron-cmd", Type: appv1alpha1.TypeCronJob, Schedule: "0 * * * *", Plan: "starter", Repo: repo, Runtime: "docker", BuildCommand: "make"},
+			base:  CreateRequest{Name: "cron-cmd", Type: appv1alpha1.TypeCronJob, Schedule: "0 * * * *", Plan: "starter", Repo: repo, Runtime: "docker"},
+			setter: func(svc *Service, name string) error {
+				build := "make"
+				_, err := svc.SetCommands(ctx, name, &build, nil)
+				return err
+			}},
+		{name: "a build command on a static site's buildpack build",
+			inert: CreateRequest{Name: "site-bp-cmd", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist", Builder: "buildpack", BuildCommand: "npm run build"},
+			base:  CreateRequest{Name: "site-bp-cmd", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist", Builder: "buildpack"},
+			setter: func(svc *Service, name string) error {
+				build := "npm run build"
+				_, err := svc.SetCommands(ctx, name, &build, nil)
+				return err
+			}},
 		{name: "a start command on a static site",
 			inert: CreateRequest{Name: "site", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist", StartCommand: "serve dist"},
 			base:  CreateRequest{Name: "site", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist"},
@@ -116,9 +184,16 @@ func TestCreateRefusesBuildSettingsItsBuildNeverReads(t *testing.T) {
 	for _, req := range []CreateRequest{
 		{Name: "dockerfile", Repo: repo, Runtime: "docker", DockerfilePath: "Dockerfile.prod", DockerContext: "services/api"},
 		{Name: "dockerfile-auto", Repo: repo, DockerfilePath: "Dockerfile.prod", DockerContext: "services/api"},
-		{Name: "static-dockerfile", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist", DockerfilePath: "Dockerfile.site"},
 		// A static site's native build needs its build command only.
 		{Name: "static-native", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist", Runtime: "node", BuildCommand: "npm run build"},
+		// A build command makes a static site's build native (w8/m59).
+		{Name: "static-build-command", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist", BuildCommand: "npm run build"},
+		// A static site may still build its repository's own Dockerfile.
+		{Name: "static-dockerfile", Type: appv1alpha1.TypeStaticSite, Repo: repo, PublishPath: "dist", Builder: "dockerfile"},
+		// A native runtime runs its build command, and an empty one stores
+		// nothing to refuse on any build.
+		{Name: "native-build-command", Repo: repo, Runtime: "node", BuildCommand: "npm ci", StartCommand: "npm start"},
+		{Name: "dockerfile-empty-build-command", Repo: repo, Runtime: "docker", BuildCommand: "  "},
 	} {
 		svc, _ := newService(nil)
 		if _, err := svc.Create(ctx, req); err != nil {

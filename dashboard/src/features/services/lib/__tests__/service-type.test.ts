@@ -1,11 +1,26 @@
 import { describe, expect, it } from "vitest";
 import {
+  runsBuildCommand,
   secretFilesAccess,
   supportsMaxShutdownDelay,
   supportsScaling,
   supportsScalingType,
 } from "@/features/services/lib/service-type";
 import type { ServiceView } from "@/features/services/types";
+
+describe("runsBuildCommand (w33/m972)", () => {
+  // bex-api refuses a Build Command on a Dockerfile or buildpack build, which
+  // runs none, so Settings offers one only where the build runs it.
+  it.each([
+    [{ runtime: "node", builder: "native" }, true],
+    [{ runtime: null, builder: null }, true], // a static site's own build
+    [{ runtime: "docker", builder: "dockerfile" }, false],
+    [{ runtime: null, builder: "dockerfile" }, false],
+    [{ runtime: null, builder: "buildpack" }, false],
+  ])("%o => %s", (service, want) => {
+    expect(runsBuildCommand(service)).toBe(want);
+  });
+});
 
 describe("supportsMaxShutdownDelay", () => {
   it.each([

@@ -230,6 +230,10 @@ func dockerfileBuildOnly(fields ...string) wireRule {
 // not read one.
 const notReadDockerCommand = "a native runtime or buildpacks take the command elsewhere, so Render's docker command is inert there, and a call Render accepts keeps its native commands"
 
+// notReadNativeCommand is why an MCP create's native command is inert on
+// runtime docker (w33/m972).
+const notReadNativeCommand = "Render's create tools read buildCommand and startCommand only for a runtime other than docker (render-mcp-server validatedWebServiceRuntimeDetails), so runtime docker drops them and the Dockerfile's command runs"
+
 // dockerCommandWireRule is the shared flat-argument dockerCommand rule for
 // GraphQL createService and the MCP create tools.
 var dockerCommandWireRule = wireRule{want: func(s createShape) wireOutcome {
@@ -320,10 +324,18 @@ var mcpCreateRules = map[string]wireRule{
 	"buildFilter.paths":        to("BuildFilter"),
 	"buildFilter.ignoredPaths": to("BuildFilter"),
 	"runtime":                  to("Runtime"),
-	"buildCommand":             to("BuildCommand"),
+	"buildCommand": {want: func(s createShape) wireOutcome {
+		if s.build == "docker" {
+			return wireOutcome{inert: notReadNativeCommand}
+		}
+		return wireOutcome{fields: []string{"BuildCommand"}}
+	}},
 	// A prebuilt image's cron runs its start command when no command is sent,
 	// REST's cron bridge for the image runtime.
 	"startCommand": {want: func(s createShape) wireOutcome {
+		if s.build == "docker" {
+			return wireOutcome{inert: notReadNativeCommand}
+		}
 		if s.cron && s.runsImage() {
 			return wireOutcome{fields: []string{"StartCommand", "Command"}}
 		}

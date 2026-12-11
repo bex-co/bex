@@ -1,18 +1,18 @@
 # w33 · m972 — A service stores only the build and start settings its runtime reads
 
-**Worker:** worker33 **Goal:** a Docker, image or buildpack service never stores a native build command, a static site never stores Docker build settings, and MCP `create_web_service`/`create_cron_job` treat the other runtime's arguments as Render's tool does, so every read shows only the settings the service's runtime uses and every such service exports as a Blueprint. **Status:** todo
+**Worker:** worker33 **Goal:** a Docker, image or buildpack service never stores a native build command, a static site never stores Docker build settings, and MCP `create_web_service`/`create_cron_job` treat the other runtime's arguments as Render's tool does, so every read shows only the settings the service's runtime uses and every such service exports as a Blueprint. **Status:** todo (t001–t003, t005–t007 done; t004 replays the definition of done on production once its pin carries the code commit)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Refuse a build command on a Dockerfile or buildpack service, at create and on every update | 35m | — |
-| [t002](t002.md) | Refuse Docker build settings on a static site, whatever its build | 30m | — |
-| [t003](t003.md) | MCP create tools read the other runtime's arguments as Render's tool does | 40m | t001 |
+| [t001](done/t001.md) | Refuse a build command on a Dockerfile or buildpack service, at create and on every update — **DONE** | 35m | — |
+| [t002](done/t002.md) | Refuse Docker build settings on a static site, whatever its build — **DONE** | 30m | — |
+| [t003](done/t003.md) | MCP create tools read the other runtime's arguments as Render's tool does — **DONE** | 40m | t001 |
 | [t004](t004.md) | Replay the definition of done on production | 30m | t002, t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 10m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 10m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 Eight tasks, 205m (3h25m).

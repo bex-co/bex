@@ -554,7 +554,6 @@ func TestUpdateBuildSourceEmptyStringClearsAcrossAllSurfaces(t *testing.T) {
 				RootDir:              "sub",
 				DockerfilePath:       "Dockerfile.custom",
 				DockerContext:        "ctx",
-				BuildCommand:         "make",
 				RegistryCredentialID: &credID,
 			},
 		})
@@ -600,8 +599,8 @@ func TestUpdateBuildSourceEmptyStringClearsAcrossAllSurfaces(t *testing.T) {
 	}
 	gqlGit := res.Data.(map[string]any)["updateBuildSource"].(map[string]any)["git"].(map[string]any)
 	if gqlGit["rootDir"] != nil || gqlGit["dockerfilePath"] != nil || gqlGit["dockerContext"] != "." ||
-		gqlGit["buildCommand"] != "make" || gqlGit["branch"] != "release" {
-		t.Fatalf("GraphQL after partial clear = %+v, want cleared paths and preserved buildCommand/branch", gqlGit)
+		gqlGit["branch"] != "release" {
+		t.Fatalf("GraphQL after partial clear = %+v, want cleared paths and preserved branch", gqlGit)
 	}
 
 	// 3. MCP update_build_source: explicit "" clears, omitted preserves.

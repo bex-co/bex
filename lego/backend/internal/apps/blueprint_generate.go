@@ -715,9 +715,10 @@ func (s *Service) generateServiceSource(ctx context.Context, a *appv1alpha1.App,
 		}
 	}
 	// Only a Dockerfile build reads these, and create refuses them elsewhere
-	// (w5/090): a service created before that holds one exports without it,
-	// and a sync of the file keeps the stored value.
-	if buildStrategy(a.Spec) == buildDockerfile {
+	// (w5/090) and on every static site, whose render.yaml entry has no Docker
+	// fields (w33/m972): a service created before that holds one exports
+	// without it, and a sync of the file keeps the stored value.
+	if !static && buildStrategy(a.Spec) == buildDockerfile {
 		if a.Spec.DockerfilePath != "" {
 			entry["dockerfilePath"] = a.Spec.DockerfilePath
 		}

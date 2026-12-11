@@ -51,8 +51,8 @@ import { RegistryCredentialSection } from "@/features/services/components/regist
 import { ServiceSettingsNavigation } from "@/features/services/components/service-settings-navigation";
 import {
   isCron,
-  isDockerBuild,
   isStaticSite,
+  runsBuildCommand,
   supportsMaxShutdownDelay,
 } from "@/features/services/lib/service-type";
 import {
@@ -326,8 +326,9 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             // Build Command shows for every native build — static sites (w7/m41)
             // and native-runtime web/private/worker/cron services (w5/m51,
             // w22/m849). A Dockerfile build shows Dockerfile Path + Docker Build
-            // Context Directory instead.
-            showBuildCommand={!isDockerBuild(service)}
+            // Context Directory instead, and a buildpack build neither: bex-api
+            // refuses a build command neither runs (w33/m972).
+            showBuildCommand={runsBuildCommand(service)}
             staticSite={staticSite}
             cron={cron}
             live={hasServed(service)}

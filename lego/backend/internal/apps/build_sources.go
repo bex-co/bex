@@ -1076,6 +1076,17 @@ func (b buildSettings) apply(a *appv1alpha1.App) error {
 			return err
 		}
 		a.Spec.Runtime, a.Spec.Builder = runtime, builder
+		// A switch to Docker drops the build command the native build ran,
+		// as a service's runtime change does (applyRuntimeChange); one sent
+		// with the switch is refused below (w33/m972).
+		if runtime == "docker" && b.buildCommand == nil {
+			a.Spec.BuildCommand = ""
+		}
+	}
+	if b.buildCommand != nil {
+		if err := checkBuildCommandRuns(buildStrategy(a.Spec), *b.buildCommand); err != nil {
+			return err
+		}
 	}
 	if a.Spec.DockerContext != "" && a.Spec.Runtime != "docker" {
 		return fmt.Errorf("%w: git.dockerContext is only valid for the docker runtime", core.ErrBadRequest)

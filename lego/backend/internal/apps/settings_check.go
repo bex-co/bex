@@ -326,13 +326,23 @@ func (s *Service) checkDockerBuildSetting(ctx context.Context, a *appv1alpha1.Ap
 	if err := requireRepoBacked(a, name, setting+" only applies to Dockerfile builds"); err != nil {
 		return err
 	}
-	runtime := strings.ToLower(strings.TrimSpace(a.Spec.Runtime))
-	if staleImageRuntime(a.Spec) {
-		runtime = ""
+	if refuse := dockerBuildSettingRefusal(a.Spec.Type, buildStrategy(a.Spec)); refuse != nil {
+		return refuse(setting)
 	}
-	builder := strings.ToLower(strings.TrimSpace(a.Spec.Builder))
-	if (runtime != "" && runtime != "docker") || builder == "native" || builder == "buildpack" {
-		return errDockerfileBuildOnly(setting)
+	return nil
+}
+
+// dockerBuildSettingRefusal is the refusal of a Dockerfile-build setting on a
+// service of svcType that builds with build, or nil where the build reads it.
+// A static site refuses one whatever it builds with (w33/m972): a static site
+// with no build input would read as a Dockerfile build once it stored a
+// Dockerfile path. Create and update answer alike (w5/090).
+func dockerBuildSettingRefusal(svcType, build string) func(setting string) error {
+	switch {
+	case svcType == appv1alpha1.TypeStaticSite:
+		return errStaticSiteDockerSetting
+	case build != buildDockerfile:
+		return errDockerfileBuildOnly
 	}
 	return nil
 }
@@ -443,8 +453,30 @@ func (s *Service) checkCommands(ctx context.Context, a *appv1alpha1.App, buildCo
 	if startCommand != nil && !startCommandApplies(a.Spec.Type) {
 		return errStartCommandNotApplicable(a.Spec.Type)
 	}
-	if buildCommand != nil && strings.TrimSpace(*buildCommand) != "" && prebuiltImageSource(a.Spec) {
+	if buildCommand == nil || strings.TrimSpace(*buildCommand) == "" {
+		return nil
+	}
+	if prebuiltImageSource(a.Spec) {
 		return errPrebuiltImageField("buildCommand")
+	}
+	// A service linked to a build source has no build of its own (w33/027).
+	if a.Spec.Repo == "" {
+		return nil
+	}
+	// A runtime change in the same PATCH is applied after the commands, so
+	// judge the build the service will have (w33/m972).
+	return checkBuildCommandRuns(targetBuildStrategy(a.Spec, patchTargetRuntime(ctx)), *buildCommand)
+}
+
+// checkBuildCommandRuns refuses a non-blank build command on a build that
+// never runs one: only a native build does (the operator's BuilderNative), so a
+// Dockerfile or buildpack service would store a command nothing runs. Render:
+// "You can't set a build command for services that use Docker"
+// (render.com/docs/deploys), and its CLI refuses --build-command on them.
+// Create and every update answer alike (w33/m972).
+func checkBuildCommandRuns(build, buildCommand string) error {
+	if strings.TrimSpace(buildCommand) != "" && (build == buildDockerfile || build == buildBuildpack) {
+		return fmt.Errorf("%w: buildCommand only applies to a native runtime; a Dockerfile or buildpack build runs no build command", core.ErrBadRequest)
 	}
 	return nil
 }
@@ -453,6 +485,14 @@ func (s *Service) checkCommands(ctx context.Context, a *appv1alpha1.App, buildCo
 // build reads no Dockerfile. Create and update answer alike (w5/090).
 func errDockerfileBuildOnly(setting string) error {
 	return fmt.Errorf("%w: %s only applies to a Dockerfile-built service", core.ErrBadRequest, setting)
+}
+
+// errStaticSiteDockerSetting refuses a Dockerfile-build setting on a static
+// site: Render's static sites take no Docker settings (staticSiteDetailsPATCH,
+// the Blueprint spec's static fields), so a stored one would only break its
+// Blueprint export.
+func errStaticSiteDockerSetting(setting string) error {
+	return fmt.Errorf("%w: %s is not applicable to a %s", core.ErrBadRequest, setting, appv1alpha1.TypeStaticSite)
 }
 
 func checkPublishPath(a *appv1alpha1.App, name, publishPath string) error {

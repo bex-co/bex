@@ -248,11 +248,11 @@ type createWebServiceArgs struct {
 	// error. Re-encoding that as an if/then in the schema would duplicate a
 	// rule the core owns and let the two drift. A native build command may be
 	// empty, as on Render: the build then runs none (w6/m782).
-	BuildCommand            string                  `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime service; omitted or empty runs no build command, refused for runtime image"`
-	StartCommand            string                  `json:"startCommand,omitempty" jsonschema:"command used to start the service; required for a native runtime; for runtime image it overrides the image's command (or pass dockerCommand)"`
-	DockerfilePath          string                  `json:"dockerfilePath,omitempty" jsonschema:"path to the Dockerfile, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile (default Dockerfile)"`
-	DockerContext           string                  `json:"dockerContext,omitempty" jsonschema:"Docker build context directory, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile (default: rootDir itself)"`
-	DockerCommand           string                  `json:"dockerCommand,omitempty" jsonschema:"overrides the image's startup command; omitted or empty uses the image's ENTRYPOINT and CMD. Applies to a Dockerfile build or a prebuilt image, not to a native runtime or buildpacks; do not combine with startCommand"`
+	BuildCommand            string                  `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime service; omitted or empty runs no build command. Ignored when runtime is 'docker', as on Render; refused for runtime image and for builder dockerfile or buildpack, whose builds run no build command"`
+	StartCommand            string                  `json:"startCommand,omitempty" jsonschema:"command used to start the service; required for a native runtime. Ignored when runtime is 'docker', as on Render: the Dockerfile's command runs unless dockerCommand is set. For runtime image it overrides the image's command (or pass dockerCommand)"`
+	DockerfilePath          string                  `json:"dockerfilePath,omitempty" jsonschema:"path to the Dockerfile, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile; ignored for a native runtime, as on Render (default Dockerfile)"`
+	DockerContext           string                  `json:"dockerContext,omitempty" jsonschema:"Docker build context directory, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile; ignored for a native runtime, as on Render (default: rootDir itself)"`
+	DockerCommand           string                  `json:"dockerCommand,omitempty" jsonschema:"overrides the image's startup command; omitted or empty uses the image's ENTRYPOINT and CMD. Applies when runtime is 'docker' or 'image', or to a Dockerfile builder; ignored for a native runtime or buildpacks. Do not combine with startCommand, except with runtime docker, which ignores startCommand"`
 	Builder                 string                  `json:"builder,omitempty" jsonschema:"repo build strategy: auto (default), buildpack, or dockerfile"`
 	Region                  string                  `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to oregon, as on Render. The service reads back the region it was created in and reaches, over the private network, only resources of that region. Any other value is refused"`
 	Plan                    string                  `json:"plan,omitempty" jsonschema:"instance plan, e.g. free, starter, standard, pro, pro_plus, pro_max (pro_ultra is temporarily unavailable: INSTANCE_TYPE_UNAVAILABLE; defaults to free for web_service matching Render's MCP tool; a background_worker or private_service is paid-only, defaults to starter, and rejects free)"`
@@ -339,6 +339,21 @@ func checkRuntimeOrStandIn(runtime, buildSourceID, image, builder string) error 
 	return errNoRuntime
 }
 
+// dropNativeCommandsOnDocker clears the native commands of a runtime docker
+// create, as Render's create_web_service and create_cron_job never send them
+// (render-mcp-server@11c519d pkg/service/tools.go:318-402,
+// validatedWebServiceRuntimeDetails): runtime docker reads only
+// dockerfilePath, dockerContext and dockerCommand, so its buildCommand is never
+// stored and its startCommand never becomes the Docker Command. A native
+// runtime's Docker arguments are already inert (dockerDetails), and bex's
+// runtime image and the stand-ins for an omitted runtime keep every argument
+// (w33/m972).
+func dropNativeCommandsOnDocker(runtime string, buildCommand, startCommand *string) {
+	if strings.EqualFold(strings.TrimSpace(runtime), "docker") {
+		*buildCommand, *startCommand = "", ""
+	}
+}
+
 // checkRuntime refuses a create that sends no runtime and no stand-in; it is
 // also the check that runs ahead of a call naming no workspace, as Render
 // reads runtime first (w37/m971).
@@ -358,6 +373,7 @@ func (a createWebServiceArgs) createRequest(ctx context.Context) (CreateRequest,
 	if err := a.checkRuntime(); err != nil {
 		return CreateRequest{}, err
 	}
+	dropNativeCommandsOnDocker(a.Runtime, &a.BuildCommand, &a.StartCommand)
 	if _, _, err := parseAutoDeploy(a.AutoDeploy, ""); err != nil {
 		return CreateRequest{}, err
 	}
@@ -454,11 +470,11 @@ type createCronJobArgs struct {
 	// Optional for the same reason as create_web_service's pair (w4/114): this
 	// tool inherited the identical required set from Render's git-only tool,
 	// and reproduced the identical deadlock on the image path.
-	BuildCommand   string            `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime cron job; omitted or empty runs no build command, refused for runtime image"`
-	StartCommand   string            `json:"startCommand,omitempty" jsonschema:"command run by the cron job; required for a native runtime; for runtime image it overrides the image's command (or pass dockerCommand)"`
-	DockerfilePath string            `json:"dockerfilePath,omitempty" jsonschema:"path to the Dockerfile, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile (default Dockerfile)"`
-	DockerContext  string            `json:"dockerContext,omitempty" jsonschema:"Docker build context directory, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile (default: rootDir itself)"`
-	DockerCommand  string            `json:"dockerCommand,omitempty" jsonschema:"overrides the image's command for each run; omitted or empty uses the image's ENTRYPOINT and CMD. Applies to a Dockerfile build or a prebuilt image, not to a native runtime or buildpacks; do not combine with startCommand or command"`
+	BuildCommand   string            `json:"buildCommand,omitempty" jsonschema:"command used to build a native-runtime cron job; omitted or empty runs no build command. Ignored when runtime is 'docker', as on Render; refused for runtime image and for builder dockerfile or buildpack, whose builds run no build command"`
+	StartCommand   string            `json:"startCommand,omitempty" jsonschema:"command run by the cron job; required for a native runtime. Ignored when runtime is 'docker', as on Render: each run uses the Dockerfile's command unless dockerCommand or command is set. For runtime image it overrides the image's command (or pass dockerCommand)"`
+	DockerfilePath string            `json:"dockerfilePath,omitempty" jsonschema:"path to the Dockerfile, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile; ignored for a native runtime, as on Render (default Dockerfile)"`
+	DockerContext  string            `json:"dockerContext,omitempty" jsonschema:"Docker build context directory, relative to rootDir, for a Dockerfile build: runtime docker, or no runtime with builder auto or dockerfile; ignored for a native runtime, as on Render (default: rootDir itself)"`
+	DockerCommand  string            `json:"dockerCommand,omitempty" jsonschema:"overrides the image's command for each run; omitted or empty uses the image's ENTRYPOINT and CMD. Applies when runtime is 'docker' or 'image', or to a Dockerfile builder; ignored for a native runtime or buildpacks. Do not combine with command, or with startCommand except with runtime docker, which ignores startCommand"`
 	Builder        string            `json:"builder,omitempty" jsonschema:"repo build strategy: auto (default), buildpack, or dockerfile"`
 	Region         string            `json:"region,omitempty" jsonschema:"Render region (frankfurt, ohio, oregon, singapore, virginia); defaults to oregon, as on Render. The service reads back the region it was created in and reaches, over the private network, only resources of that region. Any other value is refused"`
 	Plan           string            `json:"plan,omitempty" jsonschema:"paid instance plan, e.g. starter, standard, pro (default starter, Render's 0.5c-512mb); a cron job cannot use free"`
@@ -474,6 +490,7 @@ func (a createCronJobArgs) createRequest(ctx context.Context) (CreateRequest, er
 	if err := a.checkRuntime(); err != nil {
 		return CreateRequest{}, err
 	}
+	dropNativeCommandsOnDocker(a.Runtime, &a.BuildCommand, &a.StartCommand)
 	if _, _, err := parseAutoDeploy(a.AutoDeploy, ""); err != nil {
 		return CreateRequest{}, err
 	}

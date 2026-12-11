@@ -223,7 +223,9 @@ func TestBlueprintBuildSourceLinksAndUnlinksAnExistingService(t *testing.T) {
 	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: own}); err != nil {
 		t.Fatalf("own source: %v", err)
 	}
+	// A Docker build source runs no build command (w33/m972).
 	linked := strings.Replace(strings.Replace(buildSourceBlueprint, "runtime: node", "runtime: docker", 1), "    startCommand: node api.js\n", "", 1)
+	linked = strings.Replace(linked, "      buildCommand: npm ci && npm run build\n", "", 1)
 	linked = linked[:strings.Index(linked, "  - type: web\n    name: site")]
 	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: linked}); err != nil {
 		t.Fatalf("link: %v", err)

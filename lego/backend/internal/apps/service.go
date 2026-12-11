@@ -4273,15 +4273,22 @@ func specFromCreate(req CreateRequest) (appv1alpha1.AppSpec, error) {
 		return appv1alpha1.AppSpec{}, err
 	}
 	// The Dockerfile-build settings, refused as update refuses them where no
-	// Dockerfile is built (w5/090). A static site's dockerfilePath is what
-	// makes it a Dockerfile build, so buildStrategy reads it too.
-	if buildStrategy(appv1alpha1.AppSpec{Type: svcType, Repo: req.Repo, Image: req.Image, Runtime: runtime,
-		Builder: builder, DockerfilePath: req.DockerfilePath, BuildCommand: req.BuildCommand}) != buildDockerfile {
+	// Dockerfile is built (w5/090), and on every static site (w33/m972).
+	build := buildStrategy(appv1alpha1.AppSpec{Type: svcType, Repo: req.Repo, Image: req.Image, Runtime: runtime,
+		Builder: builder, BuildCommand: req.BuildCommand})
+	if refuse := dockerBuildSettingRefusal(svcType, build); refuse != nil {
 		switch {
 		case strings.TrimSpace(req.DockerfilePath) != "":
-			return appv1alpha1.AppSpec{}, errDockerfileBuildOnly("dockerfile path")
+			return appv1alpha1.AppSpec{}, refuse("dockerfile path")
 		case strings.TrimSpace(req.DockerContext) != "":
-			return appv1alpha1.AppSpec{}, errDockerfileBuildOnly("docker context")
+			return appv1alpha1.AppSpec{}, refuse("docker context")
+		}
+	}
+	// A build command only a native build runs, refused as update refuses it
+	// (w33/m972). A prebuilt image refuses it with its own sentence.
+	if req.Repo != "" {
+		if err := checkBuildCommandRuns(build, req.BuildCommand); err != nil {
+			return appv1alpha1.AppSpec{}, err
 		}
 	}
 	// A static site that declares buildCommand builds through the native
