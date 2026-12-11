@@ -53,4 +53,5 @@
 - [ ] **023** — [Decide and match Render's `resource-workspace` inference for read-only MCP tools](023.md) (~1h; may promote) ← w37/m971 t004 (Render parity follow-up), 2026-12-10
 - [ ] **024** — [`deploy_ended` reads `superseded` only when a newer deploy replaced it](024.md) (~30m) ← /pm-brainstorm one aspect of render parity to w37, 2026-12-10 (round 2: the deploy lifecycle, item 5; verified at `06b29c92cb`; absorbs w34-routine/524)
 - [ ] **025** — [`get_metrics` naming a workspace and a name it does not resolve answers Render's `resource <id> was not found`](025.md) (~45m) ← w37/008 (Render parity follow-up), 2026-12-11
+- [ ] **026** — [The sandbox execd image workflow signs through a Rekor v1 incident](026.md) (~30m) ← /loopx w37 own CI failure after two fix attempts, 2026-12-11
 - [x] **002** — [Name the selected range in empty charts](done/002.md) (~45–60m) ← transferred from w6/259
