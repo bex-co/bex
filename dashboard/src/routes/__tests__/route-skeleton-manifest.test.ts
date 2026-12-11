@@ -25,7 +25,9 @@ describe("route skeleton manifest (w5/m79)", () => {
     const classified = Object.keys(ROUTE_SKELETON_MANIFEST).sort();
 
     expect(classified).toEqual(generated);
-    // 196: + a static site's Logs, Render's `/static/<id>/logs` (w4/828).
+    // 201: + a static site's Compute, Disk, Scaling, Shell and Shell on an
+    // instance, Render's `/static/<id>/…` pages (w4/840).
+    // 196 before them: + a static site's Logs, Render's `/static/<id>/logs` (w4/828).
     // 195 before it: + a sandbox group's Credentials page (w6/m865).
     // 194 before it: + `/databases/new`, `/webhook/new`, and `/project/new` create-alias
     // redirects to `/new/database`, `/webhooks/new`, and `/?new=project`
@@ -75,7 +77,7 @@ describe("route skeleton manifest (w5/m79)", () => {
     // 116 before them: + /build-sources/$buildSourceId detail layout, Builds index,
     // Build Detail, Services, Environment, and Settings routes (w2/m614).
     // 110 before them: + /build-sources and /build-sources/new (w2/m613).
-    expect(classified).toHaveLength(196);
+    expect(classified).toHaveLength(201);
   });
 
   it("points every classification at a real route owner", () => {

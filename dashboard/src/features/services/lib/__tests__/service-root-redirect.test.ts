@@ -287,12 +287,23 @@ describe("a Plan URL (w3/105)", () => {
     expect(options.search({ lang: "de" })).toEqual({ lang: "de" });
   });
 
+  // w4/836, w4/840: Render's plan page sends a static site to its root, and
+  // its Compute URL now draws a page of its own.
+  it("sends a static site's to its root, Events, with no query or hash", async () => {
+    expect(await plan(clientFor("static_site"), "top")).toMatchObject({
+      options: {
+        to: "/static/$serviceId/events",
+        params: { serviceId: "srv-1" },
+        replace: true,
+      },
+    });
+  });
+
   it("sends every other type's, and an unknown one's, to its Compute page", async () => {
     for (const type of [
       "web_service",
       "background_worker",
       "private_service",
-      "static_site",
       null,
     ]) {
       expect(await plan(clientFor(type), "top")).toMatchObject({
@@ -398,21 +409,24 @@ describe("a service URL's sub-path with no page of its own (w3/m707)", () => {
         ),
       ),
     ).toMatchObject({ options: { href: "/static/srv-2/metrics?range=24h" } });
-    // Logs is a page of its own (w4/828), so its URL never reaches here.
-    // Render's plan page sends a static site to its root; it draws its
-    // Shell, Disk and Compute pages, where bex lands on Events (ADR018's
-    // Static site row, w4/836), and its Scaling replaces itself with
-    // Compute. A build URL with more segments is Render's `*`, the root.
-    for (const splat of [
-      "plan",
-      "disks",
-      "shell",
-      "shell/lqtnn",
-      "compute",
-      "scaling",
-      "builds",
-      "builds/dep-1/logs",
-    ]) {
+    // Render's `disks` is bex's Disk, which Render's tree draws for a static
+    // site too (w4/840).
+    expect(
+      await thrown(
+        redirectServiceSubpath(
+          clientFor("static_site"),
+          "srv-2",
+          "disks",
+          "/static",
+          at("/static/srv-2/disks?x=1", { x: 1 }, "top"),
+        ),
+      ),
+    ).toMatchObject({ options: { href: "/static/srv-2/disk?x=1#top" } });
+    // Logs, Shell, Compute and Scaling are pages of their own (w4/828,
+    // w4/840), so their URLs never reach here. Render's plan page sends a
+    // static site to its root, and a build URL with more segments is
+    // Render's `*`, the root.
+    for (const splat of ["plan", "builds", "builds/dep-1/logs"]) {
       expect(
         await thrown(
           redirectServiceSubpath(

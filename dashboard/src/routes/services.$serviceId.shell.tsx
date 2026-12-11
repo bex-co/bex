@@ -4,6 +4,7 @@ import {
   getRouteApi,
   redirect,
   useLocation,
+  useNavigate,
   useParams,
 } from "@tanstack/react-router";
 import { NonStaticRoute } from "@/features/services/components/non-static-route";
@@ -11,6 +12,7 @@ import { ServiceShellPage } from "@/features/services/components/service-shell-p
 import { ServiceShellSkeleton } from "@/common/components/route-skeletons";
 import { str } from "@/features/logs/lib/log-search";
 import { shellAccess } from "@/features/services/lib/ssh-remedy";
+import type { ServiceBase } from "@/features/services/lib/service-base";
 
 /**
  * A service's Shell, at Render's two URLs: `/shell`, and
@@ -67,6 +69,25 @@ function ServiceShellPending() {
 
 function RouteComponent() {
   const { serviceId } = Route.useParams();
+  return (
+    <NonStaticRoute serviceId={serviceId}>
+      <ServiceShellTab serviceId={serviceId} base="/services" />
+    </NonStaticRoute>
+  );
+}
+
+/**
+ * The Shell bound to its URL: a service's under `/services` and a static
+ * site's under `/static` (w4/840), where the page explains that its type has
+ * no shell. The URL names the instance and `?mode=maximize`.
+ */
+export function ServiceShellTab({
+  serviceId,
+  base,
+}: {
+  serviceId: string;
+  base: ServiceBase;
+}) {
   // The child route's, when it is the one open.
   const { instance } = useParams({ strict: false });
   // Read from the location the router has already moved to, not from this
@@ -77,7 +98,7 @@ function RouteComponent() {
   const maximized = useLocation({
     select: (location) => location.search.mode === "maximize",
   });
-  const navigate = Route.useNavigate();
+  const navigate = useNavigate();
   // Replaces the URL, on this instance or another, maximized or not, with
   // the hash and the other search params kept.
   const go = (next: string | undefined, nextMaximized: boolean) => {
@@ -92,30 +113,28 @@ function RouteComponent() {
     } as const;
     void (next
       ? navigate({
-          to: "/services/$serviceId/shell/$instance",
+          to: `${base}/$serviceId/shell/$instance`,
           params: { serviceId, instance: next },
           ...keep,
         })
       : navigate({
-          to: "/services/$serviceId/shell",
+          to: `${base}/$serviceId/shell`,
           params: { serviceId },
           ...keep,
         }));
   };
   return (
-    <NonStaticRoute serviceId={serviceId}>
-      {/* Keyed: the instance the Shell is on is one service's. */}
-      <ServiceShellPage
-        key={serviceId}
-        serviceId={serviceId}
-        instance={instance}
-        onInstanceChange={(next) => go(next, maximized)}
-        maximized={maximized}
-        onMaximizedChange={(next) => {
-          // Render replaces the URL only when the state changed.
-          if (next !== maximized) go(instance, next);
-        }}
-      />
-    </NonStaticRoute>
+    // Keyed: the instance the Shell is on is one service's.
+    <ServiceShellPage
+      key={serviceId}
+      serviceId={serviceId}
+      instance={instance}
+      onInstanceChange={(next) => go(next, maximized)}
+      maximized={maximized}
+      onMaximizedChange={(next) => {
+        // Render replaces the URL only when the state changed.
+        if (next !== maximized) go(instance, next);
+      }}
+    />
   );
 }

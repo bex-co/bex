@@ -518,6 +518,25 @@ describe("ServiceComputePage scaling sections (w7/m43, w6/m483)", () => {
     },
   );
 
+  // w4/840: Render's tree draws the Compute page for a static site, and
+  // bex-api refuses a static site a plan, so its section says so with no
+  // Edit to open a chooser whose save would fail.
+  it("tells a static site it has no compute plan, with no Edit", async () => {
+    serverState.service = svc({ type: "static_site", plan: null });
+    renderCompute();
+
+    const section = (
+      await screen.findByRole("heading", { name: "Compute plan" })
+    ).closest('[data-slot="card"]') as HTMLElement;
+    expect(section).toHaveTextContent(
+      "A static site runs no compute instance, so it has no compute plan.",
+    );
+    expect(within(section).queryByText("No compute plan set")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(updatePlan).not.toHaveBeenCalled();
+  });
+
   it("still offers Autoscaling for a background_worker", async () => {
     serverState.service = svc({ type: "background_worker" });
     renderCompute();

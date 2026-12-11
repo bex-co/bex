@@ -732,6 +732,42 @@ describe("the Shell page's ssh command", () => {
   });
 });
 
+// w4/840: Render's tree draws its ServiceShellStarter at a static site's
+// `/static/<id>/shell` too. bex-api gives a static site no shell, so the
+// page explains that and asks the gateway, the decision and the instance
+// list nothing.
+describe("a static site's Shell (w4/840)", () => {
+  it("explains that Shell is unavailable and opens nothing", async () => {
+    serverState.service = {
+      id: "srv-example",
+      name: "example",
+      type: "static_site",
+      plan: null,
+      sshAddress: null,
+    } as ServiceView;
+    renderPage("one");
+
+    expect(
+      await screen.findByText("Shell access isn't available"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Shell access requires a running paid web, private, or background service and an active SSH gateway.",
+      ),
+    ).toBeInTheDocument();
+    // No plan or resume adds a shell to a static site, so no remedy is offered.
+    expect(screen.queryByRole("link", { name: /plan|resume/i })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByTestId("web-shell-terminal")).toBeNull();
+    expect(vi.mocked(useShellGate)).toHaveBeenLastCalledWith(null);
+    expect(instances.asked).toHaveBeenLastCalledWith("srv-example", {
+      skip: true,
+      poll: false,
+    });
+    expect(onInstanceChange).not.toHaveBeenCalled();
+  });
+});
+
 // w1/m693: Render's ServiceShellStarter checks the shell permission, then the
 // Free plan, then whether the service runs; a Free service, suspended or not,
 // gets the upgrade dialog over a sample terminal, where w4/143 had a card.

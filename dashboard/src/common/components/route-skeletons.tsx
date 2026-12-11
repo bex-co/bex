@@ -5039,8 +5039,10 @@ const SERVICE_ROUTE_SKELETON_BY_ID = {
   "/services/$serviceId/shell/$instance": "shell",
   "/static/$serviceId": "events",
   "/static/$serviceId/": "events",
+  "/static/$serviceId/compute": "compute",
   "/static/$serviceId/deploys/": "deploys",
   "/static/$serviceId/deploys/$deployId": "deploy-detail",
+  "/static/$serviceId/disk": "disk",
   "/static/$serviceId/env": "environment",
   "/static/$serviceId/events": "events",
   "/static/$serviceId/headers": "rules",
@@ -5048,6 +5050,8 @@ const SERVICE_ROUTE_SKELETON_BY_ID = {
   "/static/$serviceId/metrics": "metrics",
   "/static/$serviceId/redirects": "rules",
   "/static/$serviceId/settings": "settings",
+  "/static/$serviceId/shell": "shell",
+  "/static/$serviceId/shell/$instance": "shell",
 } as const satisfies Record<string, ServiceRouteSkeletonKind>;
 
 /**

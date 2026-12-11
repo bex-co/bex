@@ -23,6 +23,9 @@ import { Route as DeploysRoute } from "../services.$serviceId.deploys.index";
 import { Route as StaticMetricsRoute } from "../static.$serviceId.metrics";
 import { Route as StaticLogsRoute } from "../static.$serviceId.logs";
 import { Route as StaticEventsRoute } from "../static.$serviceId.events";
+import { Route as StaticDiskRoute } from "../static.$serviceId.disk";
+import { Route as StaticShellRoute } from "../static.$serviceId.shell";
+import { Route as StaticScaling } from "../static.$serviceId.scaling";
 import { FailedDeployBuildsDocument } from "@/graphql/definitions";
 
 // w3/m707: a link Render's dashboard builds into a service's sub-page opens
@@ -87,6 +90,11 @@ async function land(
         stub(statics, "deploys/$deployId"),
         stub(statics, "metrics", StaticMetricsRoute as unknown as AnyRoute),
         stub(statics, "logs", StaticLogsRoute as unknown as AnyRoute),
+        stub(statics, "disk", StaticDiskRoute as unknown as AnyRoute),
+        stub(statics, "shell", StaticShellRoute as unknown as AnyRoute),
+        stub(statics, "shell/$instance"),
+        stub(statics, "compute"),
+        route("scaling", StaticScaling as unknown as AnyRoute, statics),
         route("$", StaticSubpath as unknown as AnyRoute, statics),
       ]),
     ]),
@@ -192,22 +200,56 @@ describe("a service's Render sub-page links (w3/m707)", () => {
     expect(metrics.search).toEqual({ range: "24h" });
   });
 
-  // w4/836: Render's plan page sends a static site to its root. Its tree
-  // draws Shell, Disk and Compute for a static site, and Scaling replaces
-  // itself with Compute; bex lands each on Events, a difference ADR018's
-  // Static site row records.
-  it.each([
-    "plan",
-    "shell",
-    "shell/lqtnn",
-    "disks",
-    "compute",
-    "scaling?from=1#size",
-  ])("lands a static site's /%s on its Events", async (page) => {
-    const location = await land(`/static/srv-s/${page}`, "static_site");
+  // w4/836: Render's plan page sends a static site to its root.
+  it("lands a static site's /plan on its Events", async () => {
+    const location = await land("/static/srv-s/plan?from=1", "static_site");
     expect(location.pathname).toBe("/static/srv-s/events");
     expect(location.search).toEqual({});
     expect(await screen.findByText("page:events")).toBeVisible();
+  });
+
+  // w4/840: Render's tree draws its Shell, Disk and Compute pages for a
+  // static site, with no static-site check, and Scaling replaces itself
+  // with Compute, query and hash kept.
+  it.each([
+    ["shell", "/static/srv-s/shell", "page:shell"],
+    ["shell/lqtnn", "/static/srv-s/shell/lqtnn", "page:shell/$instance"],
+    ["disk", "/static/srv-s/disk", "page:disk"],
+    ["compute", "/static/srv-s/compute", "page:compute"],
+  ])("opens a static site's /%s on its own page", async (page, path, stub) => {
+    const location = await land(`/static/srv-s/${page}`, "static_site");
+    expect(location.pathname).toBe(path);
+    expect(await screen.findByText(stub)).toBeVisible();
+  });
+
+  it("opens a static site's Shell maximized when its URL says so", async () => {
+    const location = await land(
+      "/static/srv-s/shell?mode=maximize",
+      "static_site",
+    );
+    expect(location.search).toEqual({ mode: "maximize" });
+  });
+
+  it("opens Render's /disks on a static site's Disk, its window kept", async () => {
+    const location = await land(
+      "/static/srv-s/disks?range=24h#size",
+      "static_site",
+    );
+    expect(location.pathname).toBe("/static/srv-s/disk");
+    expect(location.search).toEqual({ range: "24h" });
+    expect(location.hash).toBe("size");
+    expect(await screen.findByText("page:disk")).toBeVisible();
+  });
+
+  it("replaces a static site's /scaling with its Compute, query and hash kept", async () => {
+    const location = await land(
+      "/static/srv-s/scaling?from=1#size",
+      "static_site",
+    );
+    expect(location.pathname).toBe("/static/srv-s/compute");
+    expect(location.search).toEqual({ from: 1 });
+    expect(location.hash).toBe("size");
+    expect(await screen.findByText("page:compute")).toBeVisible();
   });
 
   // w4/836: Render's `builds/:buildId` for every type, a static site's too.

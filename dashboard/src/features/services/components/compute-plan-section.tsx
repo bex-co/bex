@@ -12,6 +12,7 @@ import {
 import { ComputePlanSummary } from "@/features/services/components/instance-type-row";
 import { useInstanceTypes } from "@/features/services/hooks/use-instance-types";
 import { legacyFreeNotice } from "@/features/services/lib/instance-type";
+import { isStaticSiteType } from "@/features/services/lib/service-type";
 
 export interface ComputePlanSectionProps {
   serviceId: string;
@@ -37,7 +38,8 @@ export interface ComputePlanSectionProps {
  * docs/render-artifacts/compute-page.md). It shows the current plan with an
  * Edit button; Edit opens the plan cards in place, and Cancel or a saved
  * change closes them again. The legacy-Free notice for a paid-only service
- * stays above both states, since it is about the current plan.
+ * stays above both states, since it is about the current plan. A static site
+ * runs no instance and has no plan to edit (w4/840).
  */
 export function ComputePlanSection({
   serviceId,
@@ -63,7 +65,18 @@ export function ComputePlanSection({
       noticeId={noticeId}
       title={title}
     >
-      {editing ? (
+      {serviceType !== null && isStaticSiteType(serviceType) ? (
+        // bex-api refuses a static site a plan (w4/840): its Compute page
+        // says so, with no Edit to open a chooser whose save would fail.
+        <ComputePlanRowFrame
+          summary={
+            <p className="text-sm text-muted-foreground">
+              {t("services.computeStaticSiteNoPlan")}
+            </p>
+          }
+          action={null}
+        />
+      ) : editing ? (
         <InstanceTypePicker
           serviceId={serviceId}
           currentPlan={currentPlan}

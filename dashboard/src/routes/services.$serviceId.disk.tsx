@@ -11,6 +11,7 @@ import {
   parseRangeSearch,
   rangeFromSearch,
   rangeToSearch,
+  type RangeSearch,
 } from "@/features/metrics/lib/range";
 
 export const Route = createFileRoute("/services/$serviceId/disk")({
@@ -37,18 +38,38 @@ function ServiceDiskPending() {
 
 function RouteComponent() {
   const { serviceId } = Route.useParams();
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
   return (
     <NonStaticRoute serviceId={serviceId}>
-      <DiskRoute serviceId={serviceId} />
+      <ServiceDiskTab
+        serviceId={serviceId}
+        search={search}
+        navigate={(next) =>
+          // Functional form: committed verbatim, so rangeToSearch's explicit
+          // undefineds clear stale custom bounds (w7/m42).
+          void navigate({ search: () => next, replace: true })
+        }
+      />
     </NonStaticRoute>
   );
 }
 
-/** Unexported: a route module must not export its page component. */
-function DiskRoute({ serviceId }: { serviceId: string }) {
+/**
+ * The Disk tab bound to its URL's chart range: a service's under `/services`
+ * and a static site's under `/static` (w4/840), where DiskSection explains
+ * that its type has no disk. `navigate` commits `next` as the URL's query.
+ */
+export function ServiceDiskTab({
+  serviceId,
+  search,
+  navigate,
+}: {
+  serviceId: string;
+  search: RangeSearch;
+  navigate: (next: RangeSearch) => void;
+}) {
   const { service } = useServer(serviceId);
-  const search = Route.useSearch();
-  const navigate = Route.useNavigate();
   return (
     // No padding of its own: the detail layout's tab column already pads,
     // and a second inset made Disk the one tab narrower than its siblings.
@@ -57,11 +78,7 @@ function DiskRoute({ serviceId }: { serviceId: string }) {
       plan={service?.plan ?? null}
       serviceType={service?.type ?? null}
       range={rangeFromSearch(search, RECENT_METRICS_RANGE_PRESET)}
-      onRangeChange={(range) =>
-        // Functional form: committed verbatim, so rangeToSearch's explicit
-        // undefineds clear stale custom bounds (w7/m42).
-        void navigate({ search: () => rangeToSearch(range), replace: true })
-      }
+      onRangeChange={(range) => navigate(rangeToSearch(range))}
     />
   );
 }

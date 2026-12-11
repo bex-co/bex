@@ -1049,6 +1049,12 @@ export const ROUTE_SKELETON_MANIFEST = {
     shape: "service-shell",
     regions: ["page-header", "web-terminal", "ssh-connection"],
   },
+  "/static/$serviceId/disk": {
+    kind: "render",
+    owner: "routes/static.$serviceId.disk.tsx",
+    shape: "service-disk",
+    regions: ["disk-card"],
+  },
   "/static/$serviceId/env": {
     kind: "render",
     owner: "routes/static.$serviceId.env.tsx",
@@ -1090,6 +1096,23 @@ export const ROUTE_SKELETON_MANIFEST = {
     owner: "routes/static.$serviceId.settings.tsx",
     shape: "static-settings",
     regions: ["general", "build", "section-navigation"],
+  },
+  "/static/$serviceId/scaling": {
+    kind: "redirect",
+    owner: "routes/static.$serviceId.scaling.tsx",
+    destination: "/static/$serviceId/compute",
+  },
+  "/static/$serviceId/shell": {
+    kind: "render",
+    owner: "routes/static.$serviceId.shell.tsx",
+    shape: "service-shell",
+    regions: ["page-header", "ssh-connection"],
+  },
+  "/static/$serviceId/shell/$instance": {
+    kind: "render",
+    owner: "routes/static.$serviceId.shell.tsx",
+    shape: "service-shell",
+    regions: ["page-header", "ssh-connection"],
   },
   "/webhook/$webhookId/settings": {
     kind: "render",
@@ -1167,6 +1190,12 @@ export const ROUTE_SKELETON_MANIFEST = {
       "manual-scaling",
       "recent-metrics",
     ],
+  },
+  "/static/$serviceId/compute": {
+    kind: "render",
+    owner: "routes/static.$serviceId.compute.tsx",
+    shape: "service-compute",
+    regions: ["compute-plan"],
   },
   "/services/$serviceId/deploys/$deployId": {
     kind: "render",

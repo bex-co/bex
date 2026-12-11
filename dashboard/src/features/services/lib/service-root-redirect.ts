@@ -22,10 +22,7 @@ import {
   serviceBaseForType,
   type ServiceBase,
 } from "@/features/services/lib/service-base";
-import {
-  serviceSubpathLanding,
-  STATIC_SUBPATH_PAGES,
-} from "@/features/services/lib/service-subpaths";
+import { serviceSubpathLanding } from "@/features/services/lib/service-subpaths";
 import {
   COMPUTE_SECTION_ANCHOR,
   redirectToComputePage,
@@ -211,9 +208,11 @@ export async function redirectCronRollback(
 /**
  * A cron job's Plan URL renders its plan page, Render's `/cron/<id>/plan`
  * (w3/105, docs/render-artifacts/cron-dashboard.md), and a suspended one's
- * lands on Settings with its query, as Render's redirects there. Every other
- * type's lands on its Compute page with its query and hash (w6/m483), and so
- * does an unknown one, whose Compute URL then decides.
+ * lands on Settings with its query, as Render's redirects there. A static
+ * site's lands on its root, as Render's plan page sends one there (w4/836),
+ * now that its Compute URL draws a page (w4/840). Every other type's lands on
+ * its Compute page with its query and hash (w6/m483), and so does an unknown
+ * one, whose Compute URL then decides.
  */
 export async function redirectPlanByType(
   client: RouterContext["client"],
@@ -221,6 +220,9 @@ export async function redirectPlanByType(
   location: Pick<ParsedLocation, "hash">,
 ): Promise<void> {
   const server = await serverRead(client, serviceId);
+  if (server?.type && isStaticSiteType(server.type)) {
+    redirectServiceRoot(serviceId, server.type);
+  }
   if (!server?.type || !isCronType(server.type)) {
     redirectToComputePage(serviceId, location);
   }
@@ -240,9 +242,9 @@ export async function redirectPlanByType(
  * own with the sub-path kept, where that tree's pages answer it, so
  * `/static/<web-id>/logs` opens Logs. A static site's build lands as
  * Render's does (redirectFailedBuild). Otherwise a sub-path with no page of
- * its own lands where serviceSubpathLanding sends it, query and hash kept;
- * the root, and a page a static site has not, land on the type's primary
- * tab.
+ * its own lands where serviceSubpathLanding sends it, query and hash kept,
+ * under either base, as Render's tree draws each of those pages for a static
+ * site too (w4/840); the root lands on the type's primary tab.
  */
 export async function redirectServiceSubpath(
   client: RouterContext["client"],
@@ -269,7 +271,7 @@ export async function redirectServiceSubpath(
     return redirectFailedBuild(client, serviceId, buildId, "static_site");
   }
   const { page, deployId = "", search } = serviceSubpathLanding(splat);
-  if (!page || (base === "/static" && !STATIC_SUBPATH_PAGES.has(page))) {
+  if (!page) {
     redirectServiceRoot(serviceId, type);
   }
   const path = page.replace("$deployId", encodeURIComponent(deployId));

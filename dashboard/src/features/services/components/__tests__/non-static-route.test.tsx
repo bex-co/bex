@@ -21,32 +21,34 @@ vi.mock("@/features/services/hooks/use-server", () => ({
   useServer: () => serverState,
 }));
 
-// Mounts the guard on a runtime tab with the static Events landing as the
-// redirect target (w5/m57), so the Navigate has a real destination to resolve.
-function renderGuarded() {
+type Tab = "shell" | "shell/$instance" | "disk" | "compute" | "logs";
+
+// Mounts the guard on a `/services` tab at `href`, beside the tab's twin
+// under /static (w5/m57, w4/840), so the Navigate has a real destination to
+// resolve.
+function renderGuarded(tab: Tab = "shell", href = "/services/srv-1/shell") {
   const rootRoute = createRootRoute();
-  const shellRoute = createRoute({
+  const serviceRoute = createRoute({
     getParentRoute: () => rootRoute,
-    path: "/services/$serviceId/shell",
+    path: `/services/$serviceId/${tab}`,
     component: () => (
       <NonStaticRoute serviceId="srv-1">
         <p>runtime tab content</p>
       </NonStaticRoute>
     ),
   });
-  const staticEventsRoute = createRoute({
+  const staticRoute = createRoute({
     getParentRoute: () => rootRoute,
-    path: "/static/$serviceId/events",
-    component: () => <p>static events landing</p>,
+    path: `/static/$serviceId/${tab}`,
+    component: () => <p>static site page</p>,
   });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([shellRoute, staticEventsRoute]),
-    history: createMemoryHistory({
-      initialEntries: ["/services/srv-1/shell"],
-    }),
+    routeTree: rootRoute.addChildren([serviceRoute, staticRoute]),
+    history: createMemoryHistory({ initialEntries: [href] }),
     context: { client: {} as never, session: null },
   });
-  return render(<RouterProvider router={router} />);
+  render(<RouterProvider router={router} />);
+  return router;
 }
 
 beforeEach(() => {
@@ -54,7 +56,7 @@ beforeEach(() => {
   serverState.loading = false;
 });
 
-describe("NonStaticRoute (w5/m48 — static sites have no runtime tabs)", () => {
+describe("NonStaticRoute (w5/m57: a static site's tabs live under /static)", () => {
   it("renders the tab for a web service", async () => {
     serverState.service = { id: "srv-1", type: "web_service" } as ServiceView;
     renderGuarded();
@@ -62,47 +64,34 @@ describe("NonStaticRoute (w5/m48 — static sites have no runtime tabs)", () => 
     expect(await screen.findByText("runtime tab content")).toBeInTheDocument();
   });
 
-  it("redirects a static site's direct URL to its /static Events landing (w5/m57)", async () => {
-    serverState.service = { id: "srv-1", type: "static_site" } as ServiceView;
-    renderGuarded();
+  // w4/840: Render's tree draws its Shell, Disk and Compute for a static
+  // site, and its Logs (w4/828), each at `/static/<id>/…`.
+  it.each([
+    ["shell", "/services/srv-1/shell?mode=maximize", "/static/srv-1/shell"],
+    [
+      "shell/$instance",
+      "/services/srv-1/shell/lqtnn",
+      "/static/srv-1/shell/lqtnn",
+    ],
+    ["disk", "/services/srv-1/disk?range=24h", "/static/srv-1/disk"],
+    ["compute", "/services/srv-1/compute", "/static/srv-1/compute"],
+    ["logs", "/services/srv-1/logs?level=error", "/static/srv-1/logs"],
+  ] as const)(
+    "sends a static site's %s to its own under /static, query and hash kept",
+    async (tab, href, pathname) => {
+      serverState.service = { id: "srv-1", type: "static_site" } as ServiceView;
+      const router = renderGuarded(tab, `${href}#top`);
 
-    expect(
-      await screen.findByText("static events landing"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("runtime tab content")).not.toBeInTheDocument();
-  });
-
-  // w4/828: Render serves a static site's Logs at /static/<id>/logs.
-  it("sends a static site's Logs to its own under /static, query kept", async () => {
-    serverState.service = { id: "srv-1", type: "static_site" } as ServiceView;
-    const rootRoute = createRootRoute();
-    const logsRoute = createRoute({
-      getParentRoute: () => rootRoute,
-      path: "/services/$serviceId/logs",
-      component: () => (
-        <NonStaticRoute serviceId="srv-1" staticPage="logs">
-          <p>service logs</p>
-        </NonStaticRoute>
-      ),
-    });
-    const staticLogsRoute = createRoute({
-      getParentRoute: () => rootRoute,
-      path: "/static/$serviceId/logs",
-      component: () => <p>static site logs</p>,
-    });
-    const router = createRouter({
-      routeTree: rootRoute.addChildren([logsRoute, staticLogsRoute]),
-      history: createMemoryHistory({
-        initialEntries: ["/services/srv-1/logs?level=error"],
-      }),
-      context: { client: {} as never, session: null },
-    });
-    render(<RouterProvider router={router} />);
-
-    expect(await screen.findByText("static site logs")).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/static/srv-1/logs");
-    expect(router.state.location.search).toEqual({ level: "error" });
-  });
+      expect(await screen.findByText("static site page")).toBeInTheDocument();
+      expect(screen.queryByText("runtime tab content")).not.toBeInTheDocument();
+      expect(router.state.location.pathname).toBe(pathname);
+      const query = href.indexOf("?");
+      expect(router.state.location.searchStr).toBe(
+        query < 0 ? "" : href.slice(query),
+      );
+      expect(router.state.location.hash).toBe("top");
+    },
+  );
 
   it("keeps rendering while the type is still loading (no flash for web services)", async () => {
     serverState.service = null;

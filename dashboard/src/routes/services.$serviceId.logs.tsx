@@ -76,7 +76,6 @@ function RouteComponent() {
       serviceId={serviceId}
       holdWhileLoading
       loadingFallback={<ServiceLogsLoading serviceId={serviceId} />}
-      staticPage="logs"
     >
       <ServiceLogsTab
         serviceId={serviceId}

@@ -12,6 +12,7 @@ import {
   InstanceTypeGroupsSkeleton,
   LegacyFreeNotice,
 } from "@/features/services/components/instance-type-groups";
+import { isStaticSiteType } from "@/features/services/lib/service-type";
 
 // The Compute section's frame and its current-plan row, in a module light
 // enough for the route skeletons' entry chunk, so the Compute page's pending
@@ -89,7 +90,10 @@ export function ComputePlanSectionSkeleton({
       <ComputePlanRowFrame
         summary={<Skeleton className="h-5 w-56 max-w-full" />}
         action={
-          <Skeleton className="h-8 w-[4.25rem] max-lg:h-11 pointer-coarse:h-11" />
+          // A static site's row has no Edit (w4/840).
+          serviceType !== null && isStaticSiteType(serviceType) ? null : (
+            <Skeleton className="h-8 w-[4.25rem] max-lg:h-11 pointer-coarse:h-11" />
+          )
         }
       />
     </ComputePlanSectionFrame>

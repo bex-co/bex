@@ -2030,6 +2030,12 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Compute page: title of the section holding the service's compute plan (Render: 'Under Compute, click Edit', w6/m483)",
   },
+  "services.computeStaticSiteNoPlan": {
+    message:
+      "A static site runs no compute instance, so it has no compute plan.",
+    description:
+      "Compute page: a static site's Compute section in place of its plan and Edit; bex-api refuses a static site a plan (w4/840)",
+  },
   "services.computePlanEdit": {
     message: "Edit",
     description:
