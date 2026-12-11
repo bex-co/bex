@@ -19,7 +19,7 @@ Parse `$ARGUMENTS`:
 
 1. `git rev-parse --abbrev-ref HEAD` must be `main`; if not, STOP and ask (Phase 7 ships).
 2. `git status --porcelain` — record what was already dirty. Phase 7 must **not** sweep it in.
-3. Confirm the Playwright MCP browser tools are available. Screenshots go to `.playwright-mcp/` (configured `--output-dir`) — always pass **bare filenames**, named `qa-<surface>-<n>.png`.
+3. Confirm the Playwright MCP browser tools are available. Pass every screenshot the path **`.playwright-mcp/qa-<yyyymmdd>-<run>-<surface>-<n>.png`**, where `<run>` is the hex id in this run's logout jar name (Phase 1). Never pass a bare filename: `@playwright/mcp` resolves a name you give against the repo root, and only its unnamed defaults go to the `--output-dir`, so `qa-metrics-1.png` lands at `./qa-metrics-1.png` while an older run's `.playwright-mcp/qa-metrics-1.png` waits at the path you would cite (w3-routine/238). The tool's result links the file it wrote: that is the path you cite.
 4. **Never read `.env` or `muse.env` yourself** (nothing blocks it: this rule is the guard), and the QA password must never reach the transcript, a scratch file, a screenshot, a `.pm` note, or a commit.
 
 ## Phase 1 — Sign in without ever seeing the password
@@ -149,7 +149,7 @@ Write one record per bug:
 - Severity: blocker | major | minor
 - Repro: 1… 2… 3… (on <url>)
 - Expected / Actual:
-- Evidence: .playwright-mcp/qa-<surface>-<n>.png · <console/network excerpt>
+- Evidence: .playwright-mcp/qa-<yyyymmdd>-<run>-<surface>-<n>.png · <console/network excerpt>
 - Root cause: <path/file.tsx:120> — <why>
 - Fix: <the target behavior, named; which of REST/GraphQL/MCP/UI must move together>
 - Blast radius: <callers of the shared code being changed; aliases and sibling entrypoints>
@@ -159,7 +159,7 @@ Write one record per bug:
 - Estimate: <tens of minutes>
 ```
 
-**Evidence has to survive the handoff.** `ls` every path before you cite it, and match each artifact to the claim it supports — an artifact from a different finding in the same hunt is not support. Screenshots under `.playwright-mcp/` are gitignored: they are yours for this session, not something a board item can rest on. For anything about an API or a contract the durable artifact is the probe itself — the exact request you sent and the complete response you got back, pasted into the record where the next person can re-run it.
+**Evidence has to survive the handoff.** `ls -l` every path before you cite it: a screenshot must carry this run's `<run>` id and a modification time from this run, or it is another run's image. Match each artifact to the claim it supports — an artifact from a different finding in the same hunt is not support. Screenshots under `.playwright-mcp/` are gitignored: they are yours for this session, not something a board item can rest on. For anything about an API or a contract the durable artifact is the probe itself — the exact request you sent and the complete response you got back, pasted into the record where the next person can re-run it.
 
 **The board is public** ([rule](../../../AGENTS.md)). A record names only bex's own fixture workspaces and services: the QA workspace, and the `qa-<date>-…` fixtures this run creates. Mark a workspace this run creates `(disposable)` on the line that names it. Another tenant's ids, service or app names, emails or metering that a probe shows you are hashed with `scripts/lib/public_log.py` or left out of the record.
 
@@ -219,5 +219,5 @@ Then report:
 - The QA password never enters the transcript, a file, a screenshot, a `.pm` note, or a commit.
 - Production is real: create only in the QA workspace, prefixed, and clean up.
 - File only through `/pm`; commit only through `/land`.
-- Bare filenames for screenshots (they land in `.playwright-mcp/`).
+- Screenshots are saved as `.playwright-mcp/qa-<yyyymmdd>-<run>-<surface>-<n>.png`, never under a bare filename (that lands in the repo root).
 - Prettier every touched markdown file before finishing.

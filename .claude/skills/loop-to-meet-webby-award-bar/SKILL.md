@@ -19,7 +19,7 @@ Parse `$ARGUMENTS`:
 1. `git status --porcelain` — record what was already dirty. This skill never commits, and its report must separate its own changes from what was there.
 2. Map each page to its route file in `dashboard/src/routes/` (flat dot-named: `/services/<id>/deploys` → `services.$serviceId.deploys.index.tsx`) and its feature code in `dashboard/src/features/`. Read the route and its `pendingComponent` skeleton before judging anything.
 3. Out of scope, say so and skip: the bex.co marketing and docs site (separate repo `bex-co/eden-cms-v2`), the mobile app (no web target), HTML email.
-4. Confirm the Playwright MCP browser tools are available. Screenshots go to `.playwright-mcp/` — always pass **bare filenames**.
+4. Confirm the Playwright MCP browser tools are available. Pass every screenshot a path under `.playwright-mcp/` (Phase 1 names it). Never pass a bare filename: `@playwright/mcp` resolves a name you give against the repo root, not its `--output-dir`, so a bare name lands in the repo root while an older run's same-name image waits in `.playwright-mcp/` (w3-routine/238). Judge the file the tool's result links.
 5. Sign in exactly as [qa-find-bugs Phase 1](../qa-find-bugs/SKILL.md) does: `bash scripts/qa-login.sh --serve`, then inject the cookies with `browser_run_code_unsafe` from the loopback URL. **Never read `.env` or `muse.env`, never type a password.** Keep the `logout <jar>` path for Phase 6.
 6. Open each page on production. If the QA user cannot see it (404, wrong workspace, redirect to `/`), **stop for that page and report it** — do not review a different resource in its place.
 7. Start the iteration target, which renders the working tree against the same production data so the same resource ids work. Pick a free port `<P>` (5173 is often taken by another session; never stop a server this run did not start) and name it in every URL:
@@ -36,7 +36,7 @@ Parse `$ARGUMENTS`:
 
 ## Phase 1 — Capture
 
-For each page, with `browser_resize` then `browser_take_screenshot` (full page), named `webby-<page-slug>-r<round>-<variant>.png`:
+For each page, with `browser_resize` then `browser_take_screenshot` (full page), saved as `.playwright-mcp/webby-<run>-<page-slug>-r<round>-<variant>.png`, where `<run>` is the hex id in this run's logout jar name:
 
 - **Widths** (ready state): 360×800, 390×844, 768×1024, 1024×768, 1280×800, 1440×900, 1920×1080.
 - **States** at 390 and 1440: the pending skeleton (hold the route pending), empty, error, and every dialog, menu, sheet or popover the page owns, opened.
@@ -107,7 +107,7 @@ The last two end in a **bar not met** report. Never lower the threshold, drop a 
 ## Non-negotiables
 
 - Only `/land` commits. Invoking this skill does not authorize a commit or push.
-- Screenshots stay in `.playwright-mcp/` under bare filenames and never enter git.
+- Screenshots are saved under `.playwright-mcp/` with this run's `<run>` id in the name, never under a bare filename, and never enter git.
 - The QA password never enters the transcript, a file, a screenshot, or a commit.
 - Production is read-only for this skill: look, do not create, change or delete anything there.
 - The scores are a judge model's reading of the Webby criteria, not a prediction of an award. Say so in the report.
