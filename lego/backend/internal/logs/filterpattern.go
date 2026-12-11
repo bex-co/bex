@@ -163,12 +163,18 @@ func matchInstancePattern(re *regexp.Regexp, resourceID string, c ids.InstanceCa
 	return false
 }
 
-// resolveInstanceSelectors translates public, legacy, raw-name, wildcard (`*`),
-// and `/RE2/` regex instance selectors into the internal pod or deploy names
-// Loki and live tails match on, bounded strictly to the authorized candidate
-// set (w32/114). Exact selectors keep ids.ResolveInstanceSelector's uniqueness
-// check; wildcard and regex selectors return every matching candidate name
-// (deduplicated, preserving candidate order per selector).
+// resolveInstanceSelectors translates public, legacy, raw-name, bare-slug,
+// wildcard (`*`), and `/RE2/` regex instance selectors into the internal pod
+// or deploy names Loki and live tails match on, bounded strictly to the
+// authorized candidate set (w32/114). Exact selectors keep
+// ids.ResolveInstanceSelector's uniqueness check; wildcard and regex selectors
+// return every matching candidate name (deduplicated, preserving candidate
+// order per selector).
+//
+// A bare slug, the `18cfc` every log line shows in brackets and Render's
+// filter examples use, is read as `<resourceID>-<slug>`, the id a picked
+// filter value sends (w3-routine/240). Public and legacy ids, deploy ids and
+// the pod names bex runs all have a hyphen, so none is read this way.
 func resolveInstanceSelectors(selectors []string, resourceID string, candidates []ids.InstanceCandidate) []string {
 	if len(selectors) == 0 {
 		return nil
@@ -190,6 +196,9 @@ func resolveInstanceSelectors(selectors []string, resourceID string, candidates 
 			continue
 		}
 		if !isInstancePattern(sel) {
+			if resourceID != "" && !strings.Contains(sel, "-") {
+				sel = resourceID + "-" + sel
+			}
 			if name, ok := ids.ResolveInstanceSelector(sel, resourceID, candidates); ok {
 				add(name)
 			}

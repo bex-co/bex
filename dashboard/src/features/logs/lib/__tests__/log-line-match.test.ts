@@ -86,12 +86,34 @@ describe("logLineMatcher", () => {
 
   it.each([
     ["srv-web-bv612", "srv-web-bv612", true],
-    ["bv612", "srv-web-bv612", false],
+    ["srv-web-bv612", "srv-web-r9x2p", false],
+    // w3-routine/240: the slug a line shows in brackets is its instance, as
+    // bex-api reads `bv612` as the line's resource's `srv-web-bv612`.
+    ["bv612", "srv-web-bv612", true],
+    ["bv612", "srv-web-r9x2p", false],
+    // A 20-character id bex issued before w4/m736 shows its first 5.
+    ["bv612", "srv-web-bv612abcdefghijklmno", true],
+    // A slug lengthened because another instance shares its first 5 is
+    // named by the whole of it, so the shared 5 name neither.
+    ["bv612a", "srv-web-bv612a", true],
+    ["bv612", "srv-web-bv612a", false],
+    ["bv61", "srv-web-bv612", false],
     ["*-bv612", "srv-web-bv612", true],
     ["srv-web-*", "srv-other-bv612", false],
     ["/bv6/", "srv-web-bv612", true],
   ])("instance %s on %s: %s", (instance, lineInstance, want) => {
     expect(finds({ instance }, { instance: lineInstance })).toBe(want);
+  });
+
+  it("selects the same lines by a slug as by the full id", () => {
+    const lines = ["srv-web-bv612", "srv-web-r9x2p", "srv-web-bv612"].map(
+      (instance, i) => line({ key: String(i), instance }),
+    );
+    const keep = (instance: string) =>
+      lines.filter(logLineMatcher({ ...NONE, instance })!).map((l) => l.key);
+    expect(keep("bv612")).toEqual(["0", "2"]);
+    expect(keep("bv612")).toEqual(keep("srv-web-bv612"));
+    expect(keep("r9x2p")).toEqual(["1"]);
   });
 
   it("needs every filter set to match", () => {

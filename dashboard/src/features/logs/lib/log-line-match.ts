@@ -1,3 +1,4 @@
+import { instanceSlug } from "@/common/lib/instance-slug";
 import { stripAnsi } from "./ansi";
 import { goLowercase } from "./go-lowercase";
 import type { LogLine } from "../types";
@@ -71,6 +72,24 @@ function labelMatcher(value: string): (label: string) => boolean {
 }
 
 /**
+ * Whether a line came from an instance (`resolveInstanceSelectors`): as
+ * `labelMatcher` does, and a literal with no `-` is also the slug a line shows
+ * in brackets (`18cfc`), which bex-api reads as the line's own resource's
+ * `<resource>-18cfc` (w3-routine/240).
+ */
+function instanceMatcher(value: string): (instance: string) => boolean {
+  const matches = labelMatcher(value);
+  if (
+    value.includes("-") ||
+    value.includes("*") ||
+    regexBody(value) !== undefined
+  ) {
+    return matches;
+  }
+  return (instance) => matches(instance) || instanceSlug(instance) === value;
+}
+
+/**
  * The labels a level filter selects (`storedLevels`): `warning` also takes
  * the `warn` that lines stored before w8/031 carry, and `fatal` the `error`
  * a fatal line is stored as. Render's other level names select their own.
@@ -130,7 +149,7 @@ export function logLineMatcher(
     tests.push((line) => matchers.some((matches) => matches(line.level)));
   }
   if (search.instance) {
-    const matches = labelMatcher(search.instance);
+    const matches = instanceMatcher(search.instance);
     tests.push((line) => matches(line.instance));
   }
   if (tests.length === 0) return null;

@@ -872,6 +872,39 @@ describe("DeployLogPanel search box (w4/825)", () => {
     expect(screen.queryByText("one")).not.toBeInTheDocument();
   });
 
+  // w3-routine/240: the slug a line shows in brackets, typed, filters as the
+  // same chip picked from Common filter values does.
+  it.each([
+    ["pasted into the box", "paste"],
+    ["typed into the chip and Entered", "instance:r9x2p{Enter}"],
+    [
+      "picked from Common filter values",
+      "instance:{ArrowDown}{ArrowDown}{Enter}",
+    ],
+  ])("leaves one instance's lines by its slug %s", async (_, keys) => {
+    const user = userEvent.setup();
+    logState.lines = [
+      { ...leveled("one", "app", "info"), instance: "srv-web-bv612" },
+      { ...leveled("two", "app", "info"), instance: "srv-web-r9x2p" },
+      { ...leveled("three", "app", "info"), instance: "srv-web-r9x2p" },
+    ];
+    render(panel());
+
+    if (keys === "paste") {
+      fireEvent.change(search(), { target: { value: "instance:r9x2p" } });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+    } else {
+      await user.click(search());
+      await user.keyboard(keys);
+    }
+    expect(
+      screen.getByRole("button", { name: "instance: r9x2p" }),
+    ).toBeVisible();
+    expect(screen.getByText("two")).toBeInTheDocument();
+    expect(screen.getByText("three")).toBeInTheDocument();
+    expect(screen.queryByText("one")).not.toBeInTheDocument();
+  });
+
   it("lifts a pasted level: out of the text after the pause, leaving the words to search", async () => {
     logState.lines = [
       leveled("worker boot failed", "app", "error"),

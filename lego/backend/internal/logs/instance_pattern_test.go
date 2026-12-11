@@ -109,6 +109,72 @@ func TestResolveInstanceSelectorsPatterns(t *testing.T) {
 	}
 }
 
+// w3-routine/240: the slug a log line shows in brackets (`18cfc`), typed as an
+// instance filter, selects the instance it names on the resource being read,
+// as the `<resourceID>-<slug>` a picked value sends does. Every form that
+// resolved before keeps resolving to the same pod.
+func TestResolveInstanceSelectorsReadsABareSlug(t *testing.T) {
+	resource := "srv-c185th5c2rvvnhbfiltg"
+	a := ids.InstanceCandidate{Name: "web-alpha-1", UID: "uid-alpha-1"}
+	b := ids.InstanceCandidate{Name: "web-beta-2", UID: "uid-beta-2"}
+	cands := []ids.InstanceCandidate{a, b}
+	slug := func(pod string) string { return strings.TrimPrefix(ids.ServiceInstanceID(resource, pod), resource+"-") }
+	longA := ids.LegacyNameInstanceID(resource, a.Name)
+
+	for _, tc := range []struct {
+		name      string
+		resource  string
+		selectors []string
+		want      []string
+	}{
+		{"slug selects its pod", resource, []string{slug(a.Name)}, []string{a.Name}},
+		{"another slug selects the other pod", resource, []string{slug(b.Name)}, []string{b.Name}},
+		{"slug and its full id select the same pod", resource, []string{slug(a.Name), resource + "-" + slug(a.Name)}, []string{a.Name}},
+		{"a longer slug, as a collision shows it", resource, []string{longA[len(resource)+1 : len(resource)+9]}, []string{a.Name}},
+		{"a slug no instance has", resource, []string{"zzzzz"}, nil},
+		{"fewer than 5 characters", resource, []string{slug(a.Name)[:4]}, nil},
+		{"no resource reads it as is", "", []string{slug(a.Name)}, nil},
+		{"full id control", resource, []string{ids.ServiceInstanceID(resource, a.Name)}, []string{a.Name}},
+		{"20-character legacy id control", resource, []string{longA}, []string{a.Name}},
+		{"legacy UID id control", resource, []string{ids.LegacyServiceInstanceID(resource, b.UID)}, []string{b.Name}},
+		{"raw pod name control", resource, []string{b.Name}, []string{b.Name}},
+		{"wildcard control", resource, []string{"*" + slug(b.Name)}, []string{b.Name}},
+		{"regex control", resource, []string{"/" + slug(a.Name) + "$/"}, []string{a.Name}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveInstanceSelectors(tc.selectors, tc.resource, cands); !slices.Equal(got, tc.want) {
+				t.Fatalf("resolveInstanceSelectors(%v, %q) = %v, want %v", tc.selectors, tc.resource, got, tc.want)
+			}
+		})
+	}
+
+	// A slug two pods share names neither: never another instance.
+	bySlug := map[string][]string{}
+	var pair []string
+	for i := 0; pair == nil && i < 1<<22; i++ {
+		name := fmt.Sprintf("web-rs-%07d", i)
+		s := slug(name)
+		if bySlug[s] = append(bySlug[s], name); len(bySlug[s]) == 2 {
+			pair = bySlug[s]
+		}
+	}
+	if pair == nil {
+		t.Fatal("no two pod names share a slug")
+	}
+	shared := []ids.InstanceCandidate{{Name: pair[0]}, {Name: pair[1]}}
+	if got := resolveInstanceSelectors([]string{slug(pair[0])}, resource, shared); got != nil {
+		t.Fatalf("slug %q two pods share resolved to %v, want nothing", slug(pair[0]), got)
+	}
+	// The lengthened slug the pair's log lines show still names each.
+	named := ids.ServiceInstanceIDs(resource, pair)
+	for _, pod := range pair {
+		long := strings.TrimPrefix(named[pod], resource+"-")
+		if got := resolveInstanceSelectors([]string{long}, resource, shared); !slices.Equal(got, []string{pod}) {
+			t.Fatalf("lengthened slug %q = %v, want [%s]", long, got, pod)
+		}
+	}
+}
+
 func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
 	base := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
 	start, end := base, base.Add(time.Minute)
@@ -214,6 +280,8 @@ func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
 	// The first 4 characters of a 5-character id: a pattern on them matches
 	// the id and the 20-character id bex issued before w4/m736 alike.
 	prefix := func(res, pub string) string { return pub[:len(res)+5] }
+	// The slug a log line shows in brackets.
+	slugOf := func(res, pub string) string { return strings.TrimPrefix(pub, res+"-") }
 
 	schema, err := gqlSchema(svc)
 	if err != nil {
@@ -329,6 +397,32 @@ func TestInstancePatternFiltersAcrossSurfaces(t *testing.T) {
 			name:     "service app exact control",
 			resource: svcRes, logType: LogTypeApp, inst: []string{pubPod1},
 			wantOnly: []string{"app line from pod1"},
+		},
+		{
+			// w3-routine/240: the slug a line shows in brackets.
+			name:     "service app slug matches pod2 only",
+			resource: svcRes, logType: LogTypeApp, inst: []string{slugOf(svcRes, pubPod2)},
+			wantOnly: []string{"app line from pod2"},
+		},
+		{
+			name:     "service app unknown slug returns empty",
+			resource: svcRes, logType: LogTypeApp, inst: []string{"zzzzz"},
+			wantZero: true,
+		},
+		{
+			name:     "predeploy slug matches single pod",
+			resource: svcRes, logType: LogTypePreDeploy, inst: []string{slugOf(svcRes, pubPre1)},
+			wantOnly: []string{"predeploy one"},
+		},
+		{
+			name:     "postgres slug matches primary only",
+			resource: pgRes, inst: []string{slugOf(pgRes, pubPG1)},
+			wantOnly: []string{"pg primary line"},
+		},
+		{
+			name:     "keyvalue slug matches primary only",
+			resource: kvRes, inst: []string{slugOf(kvRes, pubKV1)},
+			wantOnly: []string{"kv primary line"},
 		},
 		{
 			name:     "service app unmatched wildcard returns empty",
@@ -449,6 +543,13 @@ func TestNegatedInstancePatternFiltersInProjectView(t *testing.T) {
 			want:    corpusKeys(func(l negationLine) bool { return l.pod != "web-1" }),
 		},
 		{
+			// w3-routine/240: the slug a line shows names web-1 on its own
+			// service and nothing on the project's other resources.
+			name:    "slug of one pod excludes only that pod",
+			pattern: strings.TrimPrefix(pubWeb1, projectWeb+"-"),
+			want:    corpusKeys(func(l negationLine) bool { return l.pod != "web-1" }),
+		},
+		{
 			name:    "unmatched pattern excludes nothing",
 			pattern: "srv-does-not-exist-*",
 			want:    all,
@@ -494,6 +595,8 @@ func TestLiveTailInstancePatternsFollowNewPodsAndDeploys(t *testing.T) {
 			{"wildcard prefix matching late pod only", matchPrefix + "*", false},
 			{"regex matching late pod only", "/" + matchPrefix + "/", false},
 			{"star matching initial and late pods", "*", true},
+			// w3-routine/240: the slug a late pod's lines show.
+			{"slug of the late pod only", strings.TrimPrefix(pubMatch, resource+"-"), false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				lines := map[string][]string{
