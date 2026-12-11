@@ -25,6 +25,14 @@
 #      resource "apps" ... at the cluster scope`, so EVERY shell/SSH connection
 #      fails. App specs are not secrets and carry no credentials; the sensitive
 #      verbs above never widen to cluster scope.
+#
+#   3. Cluster-wide `list` on Nodes, nothing else (w8-routine/449). The sandbox
+#      credential broker (:8086) passes a CONNECT to any port under allow-all,
+#      and refuses every node address on every port, the host and remote-node
+#      floor a direct sandbox connection meets in Cilium. Traffic from the
+#      gateway's Pod to its own node's public address stays on that host, so
+#      without the list a sandbox could reach the node's host-network services
+#      through the broker. Node addresses, labels and taints are not secrets.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -73,6 +81,28 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: bex-ssh-gateway-apps-read
+subjects:
+  - kind: ServiceAccount
+    name: bex-ssh-gateway
+    namespace: bex-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bex-ssh-gateway-nodes-read
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bex-ssh-gateway-nodes-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bex-ssh-gateway-nodes-read
 subjects:
   - kind: ServiceAccount
     name: bex-ssh-gateway

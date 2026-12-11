@@ -55,10 +55,6 @@ const (
 	outcomeError       = "error"
 )
 
-// DefaultPorts are the destination ports allowed on CONNECT when Broker.Ports
-// is empty (HTTPS port 443 only).
-var DefaultPorts = []int{443}
-
 // LookupClient fetches a verified sandbox Pod's networkPolicy and enabled group
 // credentials from bex-api's internal :8091 broker lookup route.
 // *sandbox.BrokerLookupClient satisfies it.
@@ -74,7 +70,13 @@ type LookupClient interface {
 //     labels (`app.bex.co/regime=sandbox`, `bex.co/sandbox-id`,
 //     `bex.co/sandbox-group`, non-terminating, `bex.co/agent-session` absent).
 //     Caller-supplied `Proxy-Authorization` headers are never trusted.
-//   - Plain HTTP requests and non-443 ports never receive injected credentials.
+//   - A CONNECT's port is part of the sandbox's networkPolicy: any port under
+//     allow-all, as direct egress allows (w8-routine/449), and 443 only under
+//     allow-list. Plain HTTP requests and non-443 ports never receive
+//     injected credentials.
+//   - The SSRF floor refuses, on every port, private and reserved ranges and
+//     every address of the cluster's nodes, the host and remote-node floor
+//     direct sandbox egress has.
 //   - Uncredentialed hosts pass through raw TCP/TLS unmodified (real upstream
 //     server certificate preserved).
 //   - Credentialed hosts on port 443 terminate TLS with a short-lived exact-host
@@ -84,9 +86,11 @@ type LookupClient interface {
 //     responses unfollowed.
 //   - Zero secret bytes ever enter logs, error bodies, or metrics.
 type Broker struct {
-	Pods    PodResolver
-	API     LookupClient
-	CA      *CA
+	Pods PodResolver
+	API  LookupClient
+	CA   *CA
+	// Nodes lists the cluster's node addresses, which the broker never dials.
+	Nodes   NodeAddrs
 	Metrics *sshgateway.Metrics
 	Limits  *sshgateway.SessionLimiter
 
@@ -95,9 +99,6 @@ type Broker struct {
 	Resolver Resolver
 	Dial     func(ctx context.Context, network, address string) (net.Conn, error)
 
-	// Ports are allowed CONNECT destination ports; empty defaults to [443].
-	// Regardless of Ports, selective MITM injection only ever runs on port 443.
-	Ports []int
 	// DenyPrefixes adds deployment-specific cluster CIDRs to the SSRF floor.
 	DenyPrefixes []netip.Prefix
 
@@ -121,7 +122,7 @@ type Broker struct {
 
 // Enabled reports whether all required broker dependencies are wired.
 func (b *Broker) Enabled() bool {
-	return b != nil && b.Pods != nil && b.API != nil && b.CA != nil
+	return b != nil && b.Pods != nil && b.API != nil && b.CA != nil && b.Nodes != nil
 }
 
 // Handler serves the broker listener (CONNECT + GET /healthz).
@@ -174,7 +175,7 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	port, err := strconv.Atoi(rawPort)
-	if err != nil || port <= 0 || port > 65535 || !slices.Contains(b.ports(), port) {
+	if err != nil || port <= 0 || port > 65535 {
 		b.Metrics.SandboxBrokerRequest(outcomeDenied)
 		http.Error(w, "bex sandbox broker: destination port not allowed", http.StatusForbidden)
 		return
@@ -209,8 +210,17 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve-once SSRF enforcement BEFORE dialing.
-	checkedAddr, canonicalHost, literalIP, err := b.guard().ResolveAndCheck(r.Context(), rawHost, port)
+	// Resolve-once SSRF enforcement BEFORE dialing, with the nodes' addresses
+	// in the floor.
+	nodes, err := b.Nodes.NodePrefixes(r.Context())
+	if err != nil {
+		b.logf("sandbox broker: node addresses unavailable (sandbox=%s): %s", pod.SandboxID, scrubErrorCause(err))
+		b.Metrics.SandboxBrokerRequest(outcomeError)
+		http.Error(w, "bex sandbox broker unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	guard := SSRFGuard{Resolver: b.Resolver, DenyPrefixes: append(slices.Clip(b.DenyPrefixes), nodes...)}
+	checkedAddr, canonicalHost, literalIP, err := guard.ResolveAndCheck(r.Context(), rawHost, port)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidTarget):
@@ -236,6 +246,10 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request) {
 	b.servePassthrough(w, r, checkedAddr)
 }
 
+// policyAllowsConnect is the sandbox's networkPolicy for a CONNECT, its port
+// included. allow-all admits any host and port, as Render's "any destination
+// using any protocol" and direct egress do; allow-list admits only a listed
+// domain on 443, as direct egress does under it (w32/m283).
 func (b *Broker) policyAllowsConnect(policy sandbox.NetworkPolicy, host string, port int, isLiteralIP bool) bool {
 	switch policy.Default {
 	case sandbox.NetworkPolicyAllowAll:
@@ -966,10 +980,6 @@ func (b *Broker) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error
 	return dialer.DialContext(ctx, "tcp", addr.String())
 }
 
-func (b *Broker) guard() SSRFGuard {
-	return SSRFGuard{Resolver: b.Resolver, DenyPrefixes: b.DenyPrefixes}
-}
-
 func (b *Broker) limiter() *sshgateway.SessionLimiter {
 	if b.Limits != nil {
 		return b.Limits
@@ -978,13 +988,6 @@ func (b *Broker) limiter() *sshgateway.SessionLimiter {
 		b.limits = sshgateway.NewSessionLimiter(defaultMaxConns, defaultMaxConnsPerPod)
 	})
 	return b.limits
-}
-
-func (b *Broker) ports() []int {
-	if len(b.Ports) > 0 {
-		return b.Ports
-	}
-	return DefaultPorts
 }
 
 func (b *Broker) idleTimeout() time.Duration {

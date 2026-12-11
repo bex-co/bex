@@ -1157,9 +1157,12 @@ func buildSandboxBroker(getenv func(string) string, execSecret string, clientset
 	}
 
 	broker := &sandboxbroker.Broker{
-		Pods:    podResolver,
-		API:     lookupClient,
-		CA:      ca,
+		Pods: podResolver,
+		API:  lookupClient,
+		CA:   ca,
+		// The nodes' addresses join the SSRF floor on every port
+		// (w8-routine/449); cluster-wide node list in bex-ssh-apps-rbac.yaml.
+		Nodes:   &sandboxbroker.KubeNodeAddrs{Client: clientset},
 		Metrics: metrics,
 		Limits: sshgateway.NewSessionLimiter(
 			intEnv("BEX_SANDBOX_BROKER_MAX_CONNS", 256),

@@ -287,6 +287,11 @@ func (r staticPodResolver) ResolveSandboxPod(_ context.Context, ip string) (Sand
 	return p, nil
 }
 
+// staticNodes is a cluster whose nodes have these addresses.
+type staticNodes []netip.Prefix
+
+func (s staticNodes) NodePrefixes(context.Context) ([]netip.Prefix, error) { return s, nil }
+
 type staticLookupClient struct {
 	resp sandbox.BrokerLookupResponse
 	err  error
@@ -317,6 +322,7 @@ func TestBrokerGuardrailsAndScrubbing(t *testing.T) {
 			},
 		},
 		CA:       ca,
+		Nodes:    staticNodes{},
 		Resolver: staticResolver{"api.example.com": {netip.MustParseAddr("93.184.216.34")}},
 	}
 
@@ -357,14 +363,17 @@ func TestBrokerGuardrailsAndScrubbing(t *testing.T) {
 		t.Fatalf("missing port = %d, want 400", rec.Code)
 	}
 
-	// Non-443 port refused by default -> 403.
-	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodConnect, "https://api.example.com:8443", nil)
-	req.Host = "api.example.com:8443"
-	req.RemoteAddr = "10.244.1.10:55555"
-	broker.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("non-443 port = %d, want 403", rec.Code)
+	// A port outside 1-65535 -> 403. (A valid port's rule is the sandbox's
+	// networkPolicy: ports_test.go.)
+	for _, target := range []string{"api.example.com:0", "api.example.com:65536", "api.example.com:https"} {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodConnect, "https://api.example.com:443", nil)
+		req.Host = target
+		req.RemoteAddr = "10.244.1.10:55555"
+		broker.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("CONNECT %s = %d, want 403", target, rec.Code)
+		}
 	}
 
 	// Concurrency limit -> 429.

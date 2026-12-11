@@ -406,6 +406,7 @@ func TestSandboxBrokerLoopbackE2E(t *testing.T) {
 		},
 		API:             lookupClient,
 		CA:              brokerCA,
+		Nodes:           staticNodes{},
 		Metrics:         metrics,
 		Resolver:        resolver,
 		UpstreamRootCAs: upstreamRoots,
@@ -850,7 +851,7 @@ func TestSandboxBrokerNon443PassthroughAndQueryErrorScrubbing(t *testing.T) {
 			},
 		},
 		CA:              brokerCA,
-		Ports:           []int{443, 8443},
+		Nodes:           staticNodes{},
 		UpstreamRootCAs: upstreamRoots,
 		Resolver: staticResolver{
 			"api.example.com":  {netip.MustParseAddr(ipA)},
@@ -882,8 +883,9 @@ func TestSandboxBrokerNon443PassthroughAndQueryErrorScrubbing(t *testing.T) {
 		},
 	}
 
-	// 1. Even when Ports explicitly allows 8443, a credentialed domain on :8443
-	// MUST pass through raw TLS with the real upstream cert and ZERO injection.
+	// 1. Under allow-all a CONNECT to :8443 passes (w8-routine/449), and a
+	// credentialed domain on :8443 MUST pass through raw TLS with the real
+	// upstream cert and ZERO injection.
 	resp, err := client.Get("https://api.example.com:8443/check")
 	if err != nil {
 		t.Fatalf("port 8443 request: %v", err)
@@ -983,6 +985,7 @@ func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 			},
 		},
 		CA:              brokerCA,
+		Nodes:           staticNodes{},
 		UpstreamRootCAs: upstreamRoots,
 		Resolver: staticResolver{
 			"api.example.com":  {netip.MustParseAddr(ipA)},

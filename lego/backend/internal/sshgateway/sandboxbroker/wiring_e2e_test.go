@@ -227,6 +227,7 @@ func TestSandboxPodWiringEndToEnd(t *testing.T) {
 		Pods:            podResolver,
 		API:             lookupClient,
 		CA:              brokerCA,
+		Nodes:           &KubeNodeAddrs{Client: k8s},
 		Metrics:         metrics,
 		UpstreamRootCAs: upstreamRoots,
 		Resolver: staticResolver{

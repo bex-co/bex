@@ -1182,14 +1182,14 @@ fi
 # ADR043 spread tenant Apps into per-workspace <ws> namespaces, so the gateway
 # resolves an incoming srv-<id> to its App + namespace with a CLUSTER-SCOPED App
 # List (core.AuthorizeApp / appNamespaceByName) — the same pattern and
-# justification as bex-api. That read is the gateway's ONLY permitted cluster-
-# wide grant: read-only Apps (get/list/watch) and nothing else. No Secrets
-# (checked above), no pods, no pods/exec — the sensitive verbs stay namespaced
-# via the per-tenant bex-tenant-ssh-gateway binding and must never widen to
-# cluster scope.
+# justification as bex-api. The gateway's only other cluster-wide grant is
+# list on Nodes: the sandbox credential broker refuses every node address on
+# every port (w8-routine/449). Nothing else: no Secrets (checked above), no
+# pods, no pods/exec — the sensitive verbs stay namespaced via the per-tenant
+# bex-tenant-ssh-gateway binding and must never widen to cluster scope.
 ssh_cluster_role_rules="$(yq -N '. | select(.kind == "ClusterRole") | .rules[] | [.apiGroups | join(","), .resources | join(","), .verbs | sort | join(",")] | join("|")' "$SSH_RBAC" | sed '/^$/d')"
-if [ -n "$ssh_cluster_role_rules" ] && [ "$ssh_cluster_role_rules" != 'app.bex.co|apps|get,list,watch' ]; then
-  echo "FAIL: SSH gateway ClusterRole may grant only read-only Apps (get,list,watch); got '$ssh_cluster_role_rules'" >&2
+if [ "$ssh_cluster_role_rules" != $'app.bex.co|apps|get,list,watch\n|nodes|list' ]; then
+  echo "FAIL: SSH gateway ClusterRoles may grant only read-only Apps (get,list,watch) and list on Nodes; got '$ssh_cluster_role_rules'" >&2
   fail=1
 fi
 # bex-api reads the sandbox storage meter's Zot credentials (w22/m321): exactly
