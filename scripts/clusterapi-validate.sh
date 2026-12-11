@@ -254,8 +254,8 @@ fi
 # 2. Every replacement path must use server capacity fsn1 can still create.
 echo "==> $OVERLAY control-plane replacement capacity"
 control_plane_type="$(yq -N "select(.kind==\"HCloudMachineTemplate\" and .metadata.name==\"$control_plane_infra\") | .spec.template.spec.type" "$OVERLAY")"
-if [ "$control_plane_type" != "cx33" ]; then
-  echo "FAIL: control-plane template '$control_plane_infra' uses '$control_plane_type' (want cx33, the cheaper default now that fsn1 stock returned; during an fsn1 cx stock-out flip to cpx32 here and in the overlay — docs/ADR053)" >&2
+if [ "$control_plane_type" != "cpx32" ]; then
+  echo "FAIL: control-plane template '$control_plane_infra' uses '$control_plane_type' (want cpx32 while fsn1 cannot create cx33, since 2026-12-11; flip back to cx33 here and in the overlay once it can — docs/ADR053)" >&2
   fail=1
 fi
 

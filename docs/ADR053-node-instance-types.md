@@ -33,7 +33,7 @@ cx33 is the same core/RAM as cpx32 for **~4.7× less** in fsn1. Across ten nodes
 - The control plane repoints its `KubeadmControlPlane.machineTemplate` to the pre-existing `bex-control-plane` (cx33) template.
 - The `cpx32` templates are left in place, unreferenced, ready for a fallback flip.
 
-The guard in [`scripts/clusterapi-validate.sh`](../scripts/clusterapi-validate.sh) enforces the current default: control-plane and burst templates must be `cx33`. On a fallback, flip the guard's expected type to `cpx32` alongside the overlay.
+The guard in [`scripts/clusterapi-validate.sh`](../scripts/clusterapi-validate.sh) enforces the current default: control-plane and burst templates must be `cx33`. On a fallback, flip the guard's expected type to `cpx32` alongside the overlay. Since 2026-12-11 the control plane is on that fallback: fsn1 refused every `cx33` for the Kubernetes 1.35 hop (w5/m988), so the guard expects `cpx32` for it until `cx33` can be created again. The burst pool keeps `cx33`.
 
 ## Rollout order (apply-time, not file-time)
 

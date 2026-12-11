@@ -1903,8 +1903,10 @@ spec:
       # the control plane is rotated back to the cx33 template below. Roll ONE
       # etcd member at a time and keep CP on 8 GB cx33 (never 4 GB cx23 — CP
       # live memory is ~3.8 GiB). cpx32 stays the fallback for the next
-      # stock-out (repoint to bex-control-plane-cpx32-k135).
-      name: bex-control-plane-k135
+      # stock-out (repoint to bex-control-plane-cpx32-k135). That stock-out
+      # came back on 2026-12-11: fsn1 refused every cx33 for the 1.35 hop
+      # (w5/m988), so the control plane runs cpx32 until cx33 returns.
+      name: bex-control-plane-cpx32-k135
   # 3 = etcd quorum (rearchitecture decision 2) — CP is HA and tainted; the KCP
   # webhook forbids even counts with stacked etcd.
   replicas: 3
