@@ -139,6 +139,13 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if limit < 1 {
 			limit = 10
 		}
+		// Authorize before judging the filter arguments, like the REST list
+		// and the metrics surface: an unauthorized caller reads forbidden,
+		// never the argument's refusal.
+		a, err := s.AuthorizeApp(ctx, core.RelCanViewActivity, in.ServiceID)
+		if err != nil {
+			return nil, nil, err
+		}
 		filter, err := FilterOf(
 			in.Statuses,
 			in.CreatedBefore, in.CreatedAfter,
@@ -149,7 +156,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if err != nil {
 			return nil, nil, err
 		}
-		deploys, err := s.List(ctx, in.ServiceID, filter)
+		deploys, err := s.listFetched(ctx, a, filter)
 		if err != nil {
 			return nil, nil, err
 		}

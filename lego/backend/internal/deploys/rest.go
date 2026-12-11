@@ -232,12 +232,20 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		core.WriteJSON(w, http.StatusOK, hook)
 	})
 	mux.HandleFunc("GET "+base+"/{id}/deploys", func(w http.ResponseWriter, r *http.Request) {
+		// The service resolves (and authorizes) before the filter is
+		// judged, like the metrics surface: an unauthorized caller reads
+		// 403/404, never a 400 naming which argument was wrong.
+		a, err := s.AuthorizeApp(r.Context(), core.RelCanViewActivity, r.PathValue("id"))
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		filter, err := filterFromQuery(r.URL.Query())
 		if err != nil {
 			core.WriteErr(w, err)
 			return
 		}
-		deploys, err := s.List(r.Context(), r.PathValue("id"), filter)
+		deploys, err := s.listFetched(r.Context(), a, filter)
 		if err != nil {
 			core.WriteErr(w, err)
 			return
