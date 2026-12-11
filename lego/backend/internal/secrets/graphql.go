@@ -112,8 +112,10 @@ var environmentPatchResultGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"envVarKeys":      gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String))), func(v EnvironmentPatchResult) any { return v.EnvVarKeys }),
 		"secretFileNames": gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(graphql.String))), func(v EnvironmentPatchResult) any { return v.SecretFileNames }),
 		"rolledOut":       gqlutil.ReqBoolField(func(v EnvironmentPatchResult) any { return v.RolledOut }),
-		"rolloutError":    gqlutil.StrField(func(v EnvironmentPatchResult) any { return v.RolloutError }),
 		"revision":        gqlutil.StrField(func(v EnvironmentPatchResult) any { return v.Revision }),
+		// Null unless bex-api refused the deploy or build the save asked for,
+		// as REST omits it (w3-routine/239).
+		"rolloutError": gqlutil.OptionalStrField(func(v EnvironmentPatchResult) any { return v.RolloutError }),
 		// What the save started, which the dashboard opens (w1/208).
 		"deployId": gqlutil.OptionalStrField(func(v EnvironmentPatchResult) any { return v.DeployID }),
 		"buildId":  gqlutil.OptionalStrField(func(v EnvironmentPatchResult) any { return v.BuildID }),

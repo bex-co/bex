@@ -33,7 +33,10 @@ import (
 // (`JO` after updateServiceEnvVarsV2 / updateArtifactSourceEnvVarsV2), so a
 // save answers what it started on every surface: deployId for a service's
 // deploying or rebuild save, buildId for a build source's rebuild save, and
-// neither when nothing started.
+// neither when nothing started. rolloutError is absent (REST, MCP) or null
+// (GraphQL) unless bex-api refused what the save asked for: the dashboard
+// warns on any other answer, and GraphQL's "" warned over every started
+// deploy (w3-routine/239).
 func TestAnEnvironmentSaveAnswersWhatItStarted(t *testing.T) {
 	buildSourceID := ids.New(ids.BuildSource)
 	rebuilds := func(svc *Service) *Service {
@@ -57,8 +60,9 @@ func TestAnEnvironmentSaveAnswersWhatItStarted(t *testing.T) {
 		service func() *Service
 		id      string
 		mode    SaveMode
-		// deployID and buildID are what the save answers; "" reads as absent.
-		deployID, buildID string
+		// deployID, buildID and rolloutError are what the save answers; ""
+		// reads as absent.
+		deployID, buildID, rolloutError string
 	}{
 		{name: "save only", service: func() *Service { svc, _ := imageService(); return svc }, id: "web", mode: SaveModeOnly},
 		{name: "save and deploy", service: func() *Service { svc, _ := imageService(); return svc }, id: "web", mode: SaveModeDeploy, deployID: "dep-test"},
@@ -83,7 +87,7 @@ func TestAnEnvironmentSaveAnswersWhatItStarted(t *testing.T) {
 				t.Fatal(err)
 			}
 			return rebuilds(svc)
-		}, id: "web", mode: SaveModeDeploy},
+		}, id: "web", mode: SaveModeDeploy, rolloutError: suspendedSaveMessage},
 		{name: "a build source's save and rebuild", service: func() *Service {
 			svc := newService(newFakeSecretStore(), gitBuildSource(buildSourceID))
 			svc.BuildBuildSource = func(context.Context, string) (string, error) { return "bld-1", nil }
@@ -99,7 +103,7 @@ func TestAnEnvironmentSaveAnswersWhatItStarted(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(surface+"/"+tc.name, func(t *testing.T) {
 				got := saveOn(t, tc.service(), surface, tc.id, tc.mode)
-				for field, want := range map[string]string{"deployId": tc.deployID, "buildId": tc.buildID} {
+				for field, want := range map[string]string{"deployId": tc.deployID, "buildId": tc.buildID, "rolloutError": tc.rolloutError} {
 					value, present := got[field]
 					if want == "" && value != nil {
 						t.Errorf("%s = %v, want none", field, value)
@@ -146,7 +150,7 @@ func saveOn(t *testing.T, svc *Service, surface, id string, mode SaveMode) map[s
 		}
 		res := graphql.Do(graphql.Params{Schema: schema, Context: auditCtx(),
 			RequestString: `mutation($id:String!,$mode:String!,$envVars:[EnvironmentEnvVarPatchInput!]) {
-				patchServiceEnvironment(serviceId:$id, saveMode:$mode, envVars:$envVars) { rolledOut deployId buildId } }`,
+				patchServiceEnvironment(serviceId:$id, saveMode:$mode, envVars:$envVars) { rolledOut rolloutError deployId buildId } }`,
 			VariableValues: map[string]any{"id": id, "mode": string(mode), "envVars": []any{envVars[0]}},
 		})
 		if res.HasErrors() {

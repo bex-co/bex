@@ -3198,6 +3198,108 @@ describe("ServiceEnvironmentEditor in Render's save toast (w4/793)", () => {
       screen.queryByRole("button", { name: "Retry rollout" }),
     ).not.toBeInTheDocument();
   });
+
+  // w3-routine/239: GraphQL answered a deploy it started with `rolloutError:
+  // ""`, and the editor warned "We weren't able to trigger a deploy." over
+  // the deploy page it opened. Only a reason is a refusal.
+  it.each<[string, EditorService, boolean, string, string]>([
+    [
+      "a repository-built web service's menu Save and deploy",
+      REPO_SERVICE,
+      true,
+      "Updated environment variables for this web service.",
+      "/services/web/deploys/dep-started",
+    ],
+    [
+      "a static site's main Save and deploy",
+      { ...REPO_SERVICE, type: "static_site" },
+      false,
+      "Updated environment variables for this static site.",
+      "/static/web/deploys/dep-started",
+    ],
+  ])(
+    "opens the deploy %s started under Render's toast",
+    async (_case, service, fromMenu, title, landing) => {
+      save.mockResolvedValue({
+        buildId: null,
+        deployId: "dep-started",
+        envVarKeys: ["ALPHA"],
+        rolledOut: true,
+        rolloutError: "",
+        secretFileNames: [],
+      });
+      const user = userEvent.setup();
+      renderEditor({ service });
+      await editValue(user);
+      if (fromMenu) {
+        await pick(user, "Save and deploy");
+      } else {
+        await user.click(
+          screen.getByRole("button", { name: "Save and deploy" }),
+        );
+      }
+      expect(await screen.findByLabelText("Landed on")).toHaveTextContent(
+        landing,
+      );
+      expect(save.mock.calls[0][2]).toBe("deploy");
+      expect(toastSuccess).toHaveBeenCalledWith(title, {
+        description: "Triggering a deploy.",
+      });
+      expect(toastWarning).not.toHaveBeenCalled();
+    },
+  );
+
+  // A deploy save that changed nothing starts nothing and refuses nothing
+  // (w4/216): Render's toast still follows the choice.
+  it("reads Render's toast after a Save and deploy that changed nothing", async () => {
+    save.mockResolvedValue({
+      buildId: null,
+      deployId: null,
+      envVarKeys: ["ALPHA"],
+      rolledOut: false,
+      rolloutError: "",
+      secretFileNames: [],
+    });
+    const user = userEvent.setup();
+    renderEditor({ service: IMAGE_SERVICE });
+    await editValue(user);
+    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        "Updated environment variables for this web service.",
+        { description: "Triggering a deploy." },
+      ),
+    );
+    expect(toastWarning).not.toHaveBeenCalled();
+  });
+
+  it("warns with the suspended sentence when a suspend kept the deploy from starting", async () => {
+    const SUSPENDED =
+      "Saved. This service is suspended, so nothing was deployed. Resume it, then deploy to apply the changes.";
+    save.mockResolvedValue({
+      buildId: null,
+      deployId: null,
+      envVarKeys: ["ALPHA"],
+      rolledOut: false,
+      rolloutError: SUSPENDED,
+      secretFileNames: [],
+    });
+    const user = userEvent.setup();
+    renderEditor({ service: IMAGE_SERVICE });
+    await editValue(user);
+    await user.click(screen.getByRole("button", { name: "Save and deploy" }));
+    await waitFor(() =>
+      expect(toastWarning).toHaveBeenCalledWith(
+        "Updated environment variables for this web service.",
+        {
+          description: `We weren't able to trigger a deploy. ${SUSPENDED}`,
+          duration: Infinity,
+          closeButton: true,
+        },
+      ),
+    );
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
 });
 
 // Render's compact list (w1/178; `VariablesActionButtons`, list `yr`, read

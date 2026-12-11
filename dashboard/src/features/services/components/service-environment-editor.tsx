@@ -379,8 +379,11 @@ export function ServiceEnvironmentEditor({
         return {
           // A rebuild that did not start, or a deploy that a suspend landing
           // first kept from starting, keeps the save and says why (w4/793).
+          // A refused deploy always names its reason: a deploy save that
+          // changed nothing answers rolledOut false with none (w4/216), and
+          // an empty reason is none (w3-routine/239).
           rolloutFailed:
-            choice === "rebuild" ? !rolledOut : rolloutError != null,
+            choice === "rebuild" ? !rolledOut : Boolean(rolloutError),
           rolloutError,
           refreshFailed,
           started: { deployId },
