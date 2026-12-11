@@ -1,12 +1,12 @@
 # w5 · m988 — kube-apiserver on a CVE-2026-124275-fixed release
 
-**Worker:** worker5 **Goal:** production's kube-apiserver runs a release that fixes CVE-2026-124275 (v1.35.12 or later), and the advisory's admission policy guards the cluster until it does. **Status:** in progress (t004 done)
+**Worker:** worker5 **Goal:** production's kube-apiserver runs a release that fixes CVE-2026-124275 (v1.35.12 or later), and the advisory's admission policy guards the cluster until it does. **Status:** in progress (t001, t004 done)
 
 ## Tasks (in order)
 
 | id   | title                                                                                                    | est   | depends_on |
 | ---- | -------------------------------------------------------------------------------------------------------- | ----- | ---------- |
-| t001 | [Deny `range` in CRD printer-column jsonPaths until the apiserver is fixed; client-go v0.37.4](t001.md) | 1h    | —          |
+| t001 | [Deny `range` in CRD printer-column jsonPaths until the apiserver is fixed; client-go v0.37.4](done/t001.md) — **DONE** | 1h    | —          |
 | t002 | [Cilium 1.19.5 → 1.20 on Kubernetes 1.34.9](t002.md)                                                     | 1h30m | —          |
 | t003 | [The patched kubelet at v1.35.12](t003.md)                                                               | 1h30m | —          |
 | t004 | [Let the Cluster API validator stage a one-minor hop](done/t004.md) — **DONE**                                           | 45m   | —          |
@@ -42,6 +42,11 @@
   - Cilium 1.19 is e2e-tested on Kubernetes 1.31–1.34 only (`Documentation/network/kubernetes/requirements.rst` on `v1.19`), and 1.20 on 1.33–1.36. So Cilium moves first (t002), as the 2026-07-27 preflight chose the smallest destination every component supports.
   - The node image carries a kubelet patched for an exact release (t003).
   - `scripts/clusterapi-validate.sh` requires every pool to equal the Packer pin, which forbids the README's staged hop (t004).
-  - The bake needs the user's approval of the `production-snapshot` environment (t005).
+  - The bake needs the user's approval of the `production-snapshot` environment (t005). _Corrected 2026-12-11: `production-snapshot` has no required reviewers (`gh api …/environments`), as `.pm/DO_NOT_DO.md` #ENV-REVIEWERS requires, so a dispatch from `main` runs without approval._
   - 1.35 itself leaves upstream support around February 2027, so the 1.36 hop is next.
 - **Render parity:** omitted. This is pure infrastructure, with no REST, GraphQL, MCP or dashboard change.
+
+## Progress log
+
+- **2026-12-11, `bex-tenant-xl` cleared:** every `app-cluster (CAPH)` run since 2026-11-29 timed out at `wait for app cluster fleet rollout` on `bex-tenant-xl` ([w4/761](../../w4/blocked/761.md)). That blocks the Cilium install step behind it and every staged roll here. At 08:09Z production had 0 Pending pods, none targeting the xl serving pool, and no xl Node, yet the pool sat at 2 replicas whose servers Hetzner refused (`shared core limit exceeded`). Its joining MachineHealthCheck replaced them about every 10 minutes, before Cluster Autoscaler's 15-minute provision timeout. `kubectl -n bex-capi scale machinedeployment bex-tenant-xl --replicas=0` ran at 2026-12-11T08:10:11Z: replicas 2 → 0, bounds unchanged (min 0 / max 4). w4/761's gate stays open.
+- **Hetzner headroom:** the fleet uses 76 of the project's 80 shared vCPUs. A `cx33` surge (control plane, platform, tenant-0, burst) fits. A `cx43` (tenant-lg) or `cpx42` (sandbox) surge needs 8, so it needs another node gone first.

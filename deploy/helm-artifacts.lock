@@ -7,7 +7,7 @@
 # installed directly from the verified archive during cluster bootstrap rather
 # than mirrored for Argo CD.
 hcloud-cloud-controller-manager|1.33.0|https://charts.hetzner.cloud|b63437902639ffb24f38aa0847c69c30370dc41c3aef82c44ccb080127f9b3e6|-
-cilium|1.19.5|https://helm.cilium.io|56b60445a2c650b387ce2edb13cfd8d83219a9da693b0523915dba8be451a29e|-
+cilium|1.19.11|https://helm.cilium.io|2c716515157815c04e398f7c1bcc73140af014c2f7d028085aecc675b6ef95a9|-
 hcloud-csi|2.22.0|https://charts.hetzner.cloud|b8eb8ded7db70737251360dc0e1915542eb91ba2e0ebadefaa2ebb3af82b8345|-
 openbao|0.28.4|https://openbao.github.io/openbao-helm|783177e7925cb0d91ec3d5317a80826cb1e265ce17ba176d7a7ad578234c8a4e|sha256:b9d2b1d8883857c362745645de62f29ad2f8e02a77a24e57ff0b5e365f5c008c
 openfga|0.3.10|https://openfga.github.io/helm-charts|27f22d368309d8b184301b090509d130a615e4dea8fedcee7a72044391a83d1d|sha256:ff1152c0fcb5a3f9b5e0955bc77d0e01222cad1b93e5c5c45f9a2b4f889db9f7
