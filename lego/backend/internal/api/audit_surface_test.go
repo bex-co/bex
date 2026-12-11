@@ -318,8 +318,12 @@ func TestAuditSurfaceParity(t *testing.T) {
 	if a := restList[2].AuditLog.Actor; a.Type != "rest_api" || a.ID != "usr-00000000000000000007" || a.Email != "ada@example.com" {
 		t.Errorf("person's token row = %+v, want rest_api with the usr- id and email", a)
 	}
-	if g := gqlList[0].(map[string]any); g["actor"] != "user-x" {
-		t.Errorf("GraphQL actor = %v, want the stored subject the dashboard resolves", g["actor"])
+	// GraphQL's actor answers what actorId does, never a person's stored
+	// subject (w37/m948).
+	for i, g := range gqlList {
+		if g := g.(map[string]any); g["actor"] != g["actorId"] {
+			t.Errorf("event %d GraphQL actor = %v, want actorId %v", i, g["actor"], g["actorId"])
+		}
 	}
 	if restList[0].AuditLog.Event != "MaintenanceModeEnabledEvent" {
 		t.Fatalf("maintenance audit event = %q, want Render event name", restList[0].AuditLog.Event)

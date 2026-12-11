@@ -32,4 +32,5 @@
 - [ ] **007** — [With no workspace selected, an MCP call's invalid argument is refused in Render's order](007.md) (~1h) ← w37/m943 t005 (Render parity follow-up), 2026-12-10
 - [ ] **008** — [A `resourceId` nothing the caller can view holds answers Render's `resource <id> was not found`](008.md) (~45m) ← w37/m945 t004 (Render parity follow-up), 2026-12-10
 - [ ] **010** — [An MCP request without a session, `DELETE`, `GET` and a selected workspace's edge cases answer as Render's server does](010.md) (~1h; may promote) ← w37/m946 t005 (Render parity follow-up), 2026-12-10
+- [ ] **011** — [A deploy an API key opened before w1/m805 names the key's creator on the deploy page, as the events feed does](011.md) (~45m) ← w37/m948 t005 (Render parity follow-up), 2026-12-10
 - [x] **002** — [Name the selected range in empty charts](done/002.md) (~45–60m) ← transferred from w6/259

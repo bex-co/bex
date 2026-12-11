@@ -1,18 +1,18 @@
 # w37 · m948 — Every audit-log actor is a person's `usr-` id, whichever key reads it
 
-**Worker:** worker37 **Goal:** A row a person caused names them by their `usr-` id on the REST and GraphQL audit logs and in the events built from audit rows, whatever the reading key may see. Only the email depends on the key's member permission. **Status:** todo
+**Worker:** worker37 **Goal:** A row a person caused names them by their `usr-` id on the REST and GraphQL audit logs and in the events built from audit rows, whatever the reading key may see. Only the email depends on the key's member permission. **Status:** todo (t001–t003 and t005–t007 done; t004 waits for production)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [The REST and GraphQL audit logs resolve a person's OAuth rows to `usr-` whether or not the key may read emails](t001.md) | 45m | — |
-| t002 | [GraphQL `AuditLog.actor` answers the public id](t002.md) | 30m | — |
-| t003 | [Events built from audit rows name an API key's creator, as deploys do](t003.md) | 60m | — |
+| t001 | [The REST and GraphQL audit logs resolve a person's OAuth rows to `usr-` whether or not the key may read emails](done/t001.md) — **DONE** | 45m | — |
+| t002 | [GraphQL `AuditLog.actor` answers the public id](done/t002.md) — **DONE** | 30m | — |
+| t003 | [Events built from audit rows name an API key's creator, as deploys do](done/t003.md) — **DONE** | 60m | — |
 | t004 | [Live check on dev-37](t004.md) | 30m | t001, t002, t003 |
-| t005 | [Render parity](t005.md) | 30m | t004 |
-| t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 40m | t005 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 30m | t004 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 40m | t005 |
 | t008 | [Closeout](t008.md) | 15m | t007 |
 
 ## Definition of done

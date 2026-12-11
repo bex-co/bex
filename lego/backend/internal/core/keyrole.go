@@ -172,6 +172,37 @@ func (b *Base) ActingSubject(ctx context.Context) string {
 	return ActingSubject(ctx, b.KeyCreators)
 }
 
+// KeyCreatorSubjects is ActingSubject at read time, for a row that stored a
+// key's own client id (a deploy before w1/m805, an audit row, w37/m948): it
+// maps each subject that names a bex API key with a recorded creator to that
+// creator's subject, one lookup per distinct subject through keys, which
+// caches them (twofactor.Gate). A subject that is no live key, a key with no
+// recorded creator and everything after a lookup that cannot answer are
+// absent; the first failure is logged and ends the walk, so a registry outage
+// costs one lookup, not one per key. nil keys resolve nothing.
+func KeyCreatorSubjects(ctx context.Context, keys KeyCreatorResolver, subjects []string) map[string]string {
+	out := map[string]string{}
+	if keys == nil {
+		return out
+	}
+	asked := map[string]bool{}
+	for _, subject := range subjects {
+		if subject == "" || asked[subject] {
+			continue
+		}
+		asked[subject] = true
+		creator, isKey, err := keys.APIKeyCreator(ctx, subject)
+		if err != nil {
+			log.Printf("core: API key creator lookup unavailable, naming no person for the key: %v", err)
+			return out
+		}
+		if isKey && creator != "" {
+			out[subject] = creator
+		}
+	}
+	return out
+}
+
 // AttributedAPIKey reports whether the caller is a bex API key with a recorded
 // creator: a first-party credential a person minted through the mint-class
 // gate, revoked with that person's membership. An error means the key registry

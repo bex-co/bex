@@ -1122,14 +1122,14 @@ type Details struct {
 }
 
 // userRefs are the {id, email} user objects an event's details name — the
-// ones resolveUsers fills.
-func (d *Details) userRefs() []*core.UserRef {
-	refs := []*core.UserRef{d.SuspendedByUser, d.ResumedByUser, d.User}
+// ones resolveUsers fills, or clears when they name no person.
+func (d *Details) userRefs() []**core.UserRef {
+	refs := []**core.UserRef{&d.SuspendedByUser, &d.ResumedByUser, &d.User}
 	if d.Trigger != nil {
-		refs = append(refs, d.Trigger.User)
+		refs = append(refs, &d.Trigger.User)
 	}
 	if d.EdgeCacheTrigger != nil {
-		refs = append(refs, d.EdgeCacheTrigger.User)
+		refs = append(refs, &d.EdgeCacheTrigger.User)
 	}
 	return refs
 }
@@ -1289,12 +1289,10 @@ func (s *Service) List(ctx context.Context, service string, filter Filter) ([]Ev
 	return out, nil
 }
 
-// resolveUsers fills the {id, email} user objects' emails from the identity
-// resolver (w4/391) and names each person among them, and each triggering
-// user, by the usr- id the members list answers for them (w5/m277), in one
-// read of each (core.ResolveUserRefs). Subjects without a user id (API-key
-// clients) keep their subject, and a lookup failure leaves the feed as it was,
-// never failing it.
+// resolveUsers names the person behind each {id, email} user object and each
+// triggering user (namePeople), with their email (w4/391) and the usr- id the
+// members list answers for them (w5/m277). A lookup failure never fails the
+// feed.
 //
 // A scoped API key without View workspace members (core.KeyWorkspaceMembers),
 // the permission that lists the workspace's people and their emails, reads no
@@ -1303,36 +1301,100 @@ func (s *Service) List(ctx context.Context, service string, filter Filter) ([]Ev
 // empty, the identity-outage shape.
 //
 // A deploy_ended reason's canceledBy (w1/m762) names the person as a
-// deploy's own canceledBy does, in the same read: only a subject that is a
-// person with an email, so it is null for an API key's client, an account
-// since deleted, a failed lookup and a key without View workspace members.
+// deploy's own canceledBy does, in the same read: only a person with an
+// email, so it is null for an account since deleted, a failed lookup and a
+// key without View workspace members.
 func (s *Service) resolveUsers(ctx context.Context, events []Event) {
 	var emails core.EmailLookup = s.Identities
 	if granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceMembers); err != nil || !granted {
 		emails = nil
 	}
+	var refs, cancelers []**core.UserRef
+	triggered := make([]*string, 0, len(events))
+	for i := range events {
+		d := &events[i].Details
+		refs = append(refs, d.userRefs()...)
+		triggered = append(triggered, &d.TriggeredByUser)
+		if d.EndReason != nil {
+			cancelers = append(cancelers, &d.EndReason.CanceledBy)
+		}
+	}
+	named := s.namePeople(ctx, emails, slices.Concat(refs, cancelers), triggered)
+	for _, canceler := range cancelers {
+		if *canceler != nil && (!named || (*canceler).Email == "") {
+			*canceler = nil
+		}
+	}
+}
+
+// namePeople names the person behind each user object and subject, in one
+// read of each lookup (core.ResolveUserRefs): a person's subject by their usr-
+// id and email, and a bex API key's client id by its creator's, as a deploy
+// that key opened names them since w1/m805 (core.KeyCreatorSubjects, w37/m948).
+// The creators cost a second read only on a page that names a key. A key's
+// row names its creator however old it is: an audit row stores the key, and so
+// does a deploy from before w1/m805.
+//
+// What names no person once the user ids are read is cleared, as a deploy
+// names nobody for it: a key with no recorded creator, a revoked key, a key
+// whose creator is gone, any other client. No event answers a raw OAuth client
+// or identity UUID as a user. When the user ids cannot be read, everything
+// stays as stored and namePeople reports false.
+func (s *Service) namePeople(ctx context.Context, emails core.EmailLookup, slots []**core.UserRef, subjects []*string) bool {
+	var live []**core.UserRef
 	var refs []*core.UserRef
-	triggered := make([]string, 0, len(events))
-	cancelers := map[*EndReason]string{}
-	for i := range events {
-		refs = append(refs, events[i].Details.userRefs()...)
-		triggered = append(triggered, events[i].Details.TriggeredByUser)
-		if end := events[i].Details.EndReason; end != nil && end.CanceledBy != nil {
-			cancelers[end] = end.CanceledBy.ID
-			refs = append(refs, end.CanceledBy)
+	var stored []string // each live ref's subject before it is named
+	for _, slot := range slots {
+		if *slot != nil {
+			live, refs, stored = append(live, slot), append(refs, *slot), append(stored, (*slot).ID)
 		}
 	}
-	public := core.ResolveUserRefs(ctx, emails, s.UserIDs, refs, triggered...)
-	for i := range events {
-		if id, ok := public[events[i].Details.TriggeredByUser]; ok {
-			events[i].Details.TriggeredByUser = id
+	extra := make([]string, len(subjects))
+	for i, subject := range subjects {
+		extra[i] = *subject
+	}
+	public := core.ResolveUserRefs(ctx, emails, s.UserIDs, refs, extra...)
+	if public == nil {
+		return false
+	}
+	var keys []string
+	for _, subject := range slices.Concat(stored, extra) {
+		if _, person := public[subject]; !person && subject != "" && !store.DeletedSubject(subject) {
+			keys = append(keys, subject)
 		}
 	}
-	for end, subject := range cancelers {
-		if _, person := public[subject]; !person || end.CanceledBy.Email == "" {
-			end.CanceledBy = nil
+	var creators, creatorIDs map[string]string
+	if s.Base != nil {
+		creators = core.KeyCreatorSubjects(ctx, s.KeyCreators, keys)
+	}
+	if len(creators) > 0 {
+		var creatorRefs []*core.UserRef
+		for i, ref := range refs {
+			if creator, ok := creators[stored[i]]; ok {
+				ref.ID, ref.Email = creator, ""
+				creatorRefs = append(creatorRefs, ref)
+			}
+		}
+		creatorIDs = core.ResolveUserRefs(ctx, emails, s.UserIDs, creatorRefs, slices.Collect(maps.Values(creators))...)
+	}
+	// person is the usr- id of the person behind a stored subject, or "".
+	person := func(subject string) string {
+		if id, ok := public[subject]; ok {
+			return id
+		}
+		return creatorIDs[creators[subject]]
+	}
+	for i, slot := range live {
+		if person(stored[i]) == "" {
+			*slot = nil
 		}
 	}
+	for _, subject := range subjects {
+		if *subject != "" {
+			*subject = person(*subject)
+		}
+	}
+	return true
 }
 
 // Get returns one globally-addressed event by its stable evt-… id. An explicit

@@ -36,7 +36,8 @@ func (f fakeUserIDs) LookupOwnerIDs(_ context.Context, subjects []string) (map[s
 }
 
 // w5/m277: the feed names a person by the usr- id the members list answers;
-// an API-key client without a user id keeps its subject.
+// a client that is no person and no key with a creator names nobody
+// (w37/m948), never its raw id.
 func TestEventUsersCarryTheirUsrID(t *testing.T) {
 	svc := &Service{UserIDs: fakeUserIDs{"kratos-a": "own-00000000000000000007"}}
 	events := []Event{
@@ -49,11 +50,16 @@ func TestEventUsersCarryTheirUsrID(t *testing.T) {
 	if events[0].Details.TriggeredByUser != want || events[0].Details.Trigger.User.ID != want || events[0].Details.Trigger.User.Email != "a@example.com" {
 		t.Errorf("trigger = %+v / %+v", events[0].Details.TriggeredByUser, events[0].Details.Trigger.User)
 	}
-	if events[1].Details.SuspendedByUser.ID != want || events[1].Details.TriggeredByUser != "client-1" {
+	if events[1].Details.SuspendedByUser.ID != want || events[1].Details.TriggeredByUser != "" {
 		t.Errorf("suspend = %+v, triggered %q", events[1].Details.SuspendedByUser, events[1].Details.TriggeredByUser)
 	}
-	if events[2].Details.ResumedByUser.ID != "client-1" {
-		t.Errorf("an API-key client keeps its subject: %+v", events[2].Details.ResumedByUser)
+	if events[2].Details.ResumedByUser != nil {
+		t.Errorf("a client that names no person = %+v, want nobody", events[2].Details.ResumedByUser)
 	}
-	(&Service{}).resolveUsers(context.Background(), events) // nil lookup is a no-op
+	// Without a user-id lookup nothing can be told apart, so nothing changes.
+	unread := []Event{{Details: Details{ResumedByUser: &core.UserRef{ID: "client-1"}, TriggeredByUser: "client-1"}}}
+	(&Service{}).resolveUsers(context.Background(), unread)
+	if unread[0].Details.ResumedByUser == nil || unread[0].Details.ResumedByUser.ID != "client-1" || unread[0].Details.TriggeredByUser != "client-1" {
+		t.Errorf("a nil lookup changed the event: %+v", unread[0].Details)
+	}
 }

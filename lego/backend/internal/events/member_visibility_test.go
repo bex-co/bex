@@ -18,10 +18,13 @@ package events
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -219,4 +222,139 @@ func TestServiceLifecycleEventsNameTheRecordedKeyCreator(t *testing.T) {
 			}
 		})
 	}
+}
+
+// w37/m948: an audit row stores the key that acted, and so does a deploy from
+// before w1/m805. Each names the key's creator, as a deploy that key opens
+// today does, on REST and MCP (toRenderEvent) and GraphQL (the event itself),
+// with the email under the View workspace members rule. A key whose creator
+// cannot be named names nobody, never its client id; a person's own row and
+// a row nobody caused, on the same page, read as before.
+func TestKeyMadeEventsNameTheKeyCreator(t *testing.T) {
+	const (
+		key          = "11111111-1111-4111-8111-111111111111" // a live key alice made
+		unattributed = "22222222-2222-4222-8222-222222222222" // a key minted before the creator stamp
+		revoked      = "33333333-3333-4333-8333-333333333333" // a key since revoked: Hydra has no client
+		orphaned     = "44444444-4444-4444-8444-444444444444" // a live key whose creator's account is gone
+		alice        = "usr-00000000000000000001"
+	)
+	audit := func(verb, caller string) store.ServiceEventRow {
+		return store.ServiceEventRow{Key: verb + ":" + caller, Source: store.EventSourceAudit, Verb: verb, Caller: caller}
+	}
+	deploy := func(trigger, caller string) store.ServiceEventRow {
+		return store.ServiceEventRow{Key: "dep-" + trigger + ":started", Source: store.EventSourceDeploy, Phase: store.EventPhaseStarted, DeployID: "dep-" + trigger, Trigger: trigger, Caller: caller}
+	}
+	cases := []struct {
+		row   store.ServiceEventRow
+		named bool // names alice; else nobody
+	}{
+		{audit(core.AuditVerbSuspend, key), true},
+		{audit(core.AuditVerbResume, key), true},
+		{audit(core.AuditVerbAppsRestart, key), true},
+		{audit(core.AuditVerbPostgresRestarted, key), true},
+		{deploy(store.TriggerAPI, key), true}, // a deploy recorded before w1/m805
+		{audit(core.AuditVerbSuspend, "kratos-alice"), true},
+		{audit(core.AuditVerbSuspend, unattributed), false},
+		{audit(core.AuditVerbAppsRestart, revoked), false},
+		{audit(core.AuditVerbResume, orphaned), false},
+		{deploy(store.TriggerNewCommit, ""), false}, // a push: nobody asked
+	}
+	rows := make([]store.ServiceEventRow, len(cases))
+	for i, c := range cases {
+		rows[i] = c.row
+	}
+	for _, tc := range []struct {
+		name  string
+		grant keyGrant
+		email string
+	}{
+		{"members visible", keyGrant(core.AllKeyGrant()), "alice@example.com"},
+		{"audit logs only", scopedKey(core.KeyGrantEntry{Permission: "audit_logs", Level: core.KeyLevelRead}), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newService(&fakeStore{rows: rows}, sampleApp("web", "srv-1", "tea-a"))
+			dir := testDirectory()
+			svc.Identities, svc.UserIDs, svc.KeyGrants = dir, dir, tc.grant
+			svc.KeyCreators = coretest.KeyCreators{key: "kratos-alice", unattributed: "", orphaned: "kratos-gone"}
+			got, err := svc.List(core.WithIdentity(context.Background(), feedAPIKey), "web", Filter{})
+			if err != nil || len(got) != len(rows) {
+				t.Fatalf("List = %d events, err = %v, want %d", len(got), err, len(rows))
+			}
+			for i, ev := range got {
+				d := ev.Details
+				var user *core.UserRef
+				for _, ref := range d.userRefs() {
+					if *ref != nil {
+						user = *ref
+					}
+				}
+				wire, err := json.Marshal(toRenderEvent(ev))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, raw := range []string{key, unattributed, revoked, orphaned, "kratos-alice", "kratos-gone"} {
+					if strings.Contains(string(wire), raw) || d.TriggeredByUser == raw || (user != nil && user.ID == raw) {
+						t.Errorf("%s answers the raw subject %s: %s", ev.Type, raw, wire)
+					}
+				}
+				if !cases[i].named {
+					if user != nil || d.TriggeredByUser != "" {
+						t.Errorf("row %d (%s) = %+v / %q, want nobody", i, ev.Type, user, d.TriggeredByUser)
+					}
+					continue
+				}
+				// A restart names its person by triggeredByUser alone, as
+				// Render's does; its user object is only a recorded creator's.
+				if ev.Type != TypeServerRestarted && (user == nil || user.ID != alice || user.Email != tc.email) {
+					t.Errorf("row %d (%s) user = %+v, want %s with email %q", i, ev.Type, user, alice, tc.email)
+				}
+				if ev.Type == TypeServerRestarted || ev.Type == TypeDeployStarted {
+					if d.TriggeredByUser != alice || !strings.Contains(string(wire), `"triggeredByUser":"`+alice+`"`) {
+						t.Errorf("row %d (%s) triggeredByUser = %q on %s, want %s", i, ev.Type, d.TriggeredByUser, wire, alice)
+					}
+				}
+			}
+			if got[6].Details.Actor != "user" {
+				t.Errorf("a suspend by a key names its suspender kind %q, want user", got[6].Details.Actor)
+			}
+		})
+	}
+}
+
+// When the user ids cannot be read, nothing tells a person from a key: the
+// feed keeps what it stored and never fails, and no key's creator is looked up.
+func TestKeyMadeEventsKeepTheirSubjectsWhenUserIDsFail(t *testing.T) {
+	const key = "11111111-1111-4111-8111-111111111111"
+	svc := newService(&fakeStore{rows: []store.ServiceEventRow{
+		{Key: "aud-1:", Source: store.EventSourceAudit, Verb: core.AuditVerbSuspend, Caller: key},
+	}}, sampleApp("web", "srv-1", "tea-a"))
+	svc.Identities, svc.UserIDs = testDirectory(), failingUserIDs{}
+	creators := &countingCreators{KeyCreators: coretest.KeyCreators{key: "kratos-alice"}}
+	svc.KeyCreators = creators
+	got, err := svc.List(core.WithIdentity(context.Background(), core.Identity{Subject: "kratos-alice", Method: core.MethodSession}), "web", Filter{})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("List = %d events, err = %v, want 1", len(got), err)
+	}
+	if u := got[0].Details.SuspendedByUser; u == nil || u.ID != key {
+		t.Errorf("suspendedByUser in an outage = %+v, want the stored subject", u)
+	}
+	if creators.asked != 0 {
+		t.Errorf("asked the key registry %d times in an outage, want 0", creators.asked)
+	}
+}
+
+type failingUserIDs struct{}
+
+func (failingUserIDs) LookupOwnerIDs(context.Context, []string) (map[string]string, error) {
+	return nil, errors.New("db unreachable")
+}
+
+type countingCreators struct {
+	coretest.KeyCreators
+	asked int
+}
+
+func (c *countingCreators) APIKeyCreator(ctx context.Context, clientID string) (string, bool, error) {
+	c.asked++
+	return c.KeyCreators.APIKeyCreator(ctx, clientID)
 }

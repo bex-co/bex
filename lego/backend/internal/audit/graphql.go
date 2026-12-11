@@ -58,9 +58,12 @@ var auditMetadataGQLType = graphql.NewObject(graphql.ObjectConfig{
 var auditLogGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "AuditLog",
 	Fields: graphql.Fields{
-		"id":          gqlutil.StrField(func(e Event) any { return e.ID }),
-		"timestamp":   gqlutil.StrField(func(e Event) any { return e.At.UTC().Format(time.RFC3339) }),
-		"actor":       gqlutil.StrField(func(e Event) any { return e.Caller }),
+		"id":        gqlutil.StrField(func(e Event) any { return e.ID }),
+		"timestamp": gqlutil.StrField(func(e Event) any { return e.At.UTC().Format(time.RFC3339) }),
+		// actor answers what actorId does, "" where actorId is null: a person
+		// by their usr- id, never by their internal identity or a deleted
+		// person's marker (w37/m948).
+		"actor":       gqlutil.StrField(func(e Event) any { return e.actorID() }),
 		"actorMethod": gqlutil.StrField(func(e Event) any { return e.CallerMethod }),
 		// REST's actor.id and actor.email (w9/m450): a person's usr- id and
 		// current email, else the subject and null. A deleted user's row keeps

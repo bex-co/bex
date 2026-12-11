@@ -289,7 +289,8 @@ func toAuditLogList(events []Event) []auditLogWithCursor {
 // the permission that lists the workspace's people and their emails, reads no
 // email here either — the same rule as a deploy's trigger user or a
 // credential's creator (w1/m756): the log still reads, with ids resolving
-// and emails left empty.
+// and emails left empty. The identity read itself runs whatever the key may
+// see, because it is also what proves a token's subject a person (w37/m948).
 //
 // A user actor is a person by its method. A token's subject is a person's only
 // when it has a user id and is an identity (the email read found it) or a
@@ -322,10 +323,11 @@ func (s *Service) resolveActors(ctx context.Context, events []Event) error {
 		return !people[subject] && !hasID
 	})
 	var emails map[string]string
+	showEmails := false
 	if s.Emails != nil && len(identities) > 0 {
-		if granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceMembers); err == nil && granted {
-			emails, _ = s.Emails.LookupEmails(ctx, identities)
-		}
+		emails, _ = s.Emails.LookupEmails(ctx, identities)
+		granted, err := s.KeyGrantAllows(ctx, core.KeyWorkspaceMembers)
+		showEmails = err == nil && granted
 	}
 	for i := range events {
 		e := &events[i]
@@ -338,7 +340,9 @@ func (s *Service) resolveActors(ctx context.Context, events []Event) error {
 		if hasID {
 			e.ActorID = id
 		}
-		e.ActorEmail = emails[e.Caller]
+		if showEmails {
+			e.ActorEmail = emails[e.Caller]
+		}
 	}
 	return nil
 }

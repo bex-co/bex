@@ -465,6 +465,41 @@ func describe(m *roleModel) string {
 // ActingSubject names the person behind a request for a deploy or a cancel
 // (w1/m805): a key's recorded creator; everyone else, and a key nothing can
 // attribute, is their own subject. A lookup that fails never fails the write.
+// KeyCreatorSubjects is ActingSubject for stored subjects (w37/m948): each
+// attributed key maps to its creator, once per distinct subject; a person, an
+// unstamped key and an unknown client are absent; and the first failure ends
+// the walk, so an outage costs one lookup however many keys a page names.
+func TestKeyCreatorSubjectsNamesEachAttributedKeyOnce(t *testing.T) {
+	asked := map[string]int{}
+	keys := countingKeyCreators{keyCreators{creators: map[string]string{"key-a": "person-a", "key-b": "person-b", "key-old": ""}}, asked}
+	got := KeyCreatorSubjects(context.Background(), keys, []string{"key-a", "person-a", "key-old", "", "key-a", "platform-client", "key-b"})
+	if want := map[string]string{"key-a": "person-a", "key-b": "person-b"}; !maps.Equal(got, want) {
+		t.Errorf("KeyCreatorSubjects = %v, want %v", got, want)
+	}
+	if asked["key-a"] != 1 || asked[""] != 0 || len(asked) != 5 {
+		t.Errorf("lookups = %v, want each non-empty subject once", asked)
+	}
+
+	failed := map[string]int{}
+	down := countingKeyCreators{keyCreators{err: errors.New("hydra down")}, failed}
+	if got := KeyCreatorSubjects(context.Background(), down, []string{"key-a", "key-b"}); len(got) != 0 || len(failed) != 1 {
+		t.Errorf("an outage = %v after %v lookups, want nothing after one", got, failed)
+	}
+	if got := KeyCreatorSubjects(context.Background(), nil, []string{"key-a"}); len(got) != 0 {
+		t.Errorf("no resolver = %v, want nothing", got)
+	}
+}
+
+type countingKeyCreators struct {
+	keyCreators
+	asked map[string]int
+}
+
+func (k countingKeyCreators) APIKeyCreator(ctx context.Context, clientID string) (string, bool, error) {
+	k.asked[clientID]++
+	return k.keyCreators.APIKeyCreator(ctx, clientID)
+}
+
 func TestActingSubjectNamesAnAttributedKeysCreator(t *testing.T) {
 	keys := keyCreators{creators: map[string]string{"key-a": "person-a", "key-old": "", "key-minted-by-key": "key-a"}}
 	cases := []struct {
