@@ -5273,8 +5273,12 @@ func (r *AppReconciler) reconcileOwnedMiddleware(ctx context.Context, app *appv1
 }
 
 // clientIPHeadersPluginKey is the Traefik plugin key for bex's edge plugin
-// (deploy/gitops/charts/traefik-plugins/clientipheaders).
-const clientIPHeadersPluginKey = "bexClientIPHeaders"
+// (deploy/gitops/charts/traefik-plugins/clientipheaders), and
+// pluginHTTPSRedirect the config key that makes an instance a redirect.
+const (
+	clientIPHeadersPluginKey = "bexClientIPHeaders"
+	pluginHTTPSRedirect      = "httpsRedirect"
+)
 
 // originServerSpec is the edge plugin's per-web-service instance (w8/321): it
 // moves the app's Server response header to X-Render-Origin-Server, and names
@@ -5299,11 +5303,10 @@ var originServerSpec = map[string]any{traefikPluginKey: map[string]any{
 // applies as an AND chain. The HTTPS redirect (httpsRedirectSpec) leads the
 // chain.
 func (r *AppReconciler) reconcileIngress(ctx context.Context, app *appv1alpha1.App, hosts []string, svc string, port int32, middlewareNames []string) error {
-	// Inbound IP allowlist middlewares run ahead of per-host RedirectRegex on
-	// the redirect Ingress so disallowed IPs get 403 before any redirect runs.
-	// HTTPSRedirect stays on the serving Ingresses only: RedirectRegex already
-	// upgrades http:// to https://<canonical>/... in one 301 hop, and placing
-	// httpsRedirect ahead of ipAllowList would leak 301s to blocked IPs on :80.
+	// The redirect Ingress runs the inbound IP allowlist middlewares ahead of
+	// its own redirect (hostRedirectsSpec), so disallowed IPs get 403 before
+	// any redirect runs; the serving Ingresses' httpsRedirect, which leads
+	// their chain, would leak 301s to blocked IPs on :80 there.
 	redirectSources, err := r.reconcileHostRedirects(ctx, app, hosts, svc, port, ipAllowListMiddlewareNames(app.Name, middlewareNames))
 	if err != nil {
 		return err
@@ -5409,7 +5412,7 @@ func wildcardIngressName(appName string) string {
 // Its redirects carry Render's cf-cache-status, DYNAMIC, and no rndr-id
 // (w4/m703).
 var httpsRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
-	clientIPHeadersPluginKey: map[string]any{"httpsRedirect": true},
+	clientIPHeadersPluginKey: map[string]any{pluginHTTPSRedirect: true},
 }}
 
 // suspendedWebRedirectSpec is a suspended web service's redirect (owner or
@@ -5417,7 +5420,7 @@ var httpsRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
 // service's 503. A plugin from before dropRndrID reads it as httpsRedirectSpec,
 // so the plugin and the operator roll out in either order.
 var suspendedWebRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
-	clientIPHeadersPluginKey: map[string]any{"httpsRedirect": true, "dropRndrID": true},
+	clientIPHeadersPluginKey: map[string]any{pluginHTTPSRedirect: true, "dropRndrID": true},
 }}
 
 // staticSiteRedirectSpec is a running static site's redirect (w4/m703): its
@@ -5426,14 +5429,14 @@ var suspendedWebRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
 // staticSite redirect reads it as httpsRedirectSpec, so the plugin and the
 // operator roll out in either order.
 var staticSiteRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
-	clientIPHeadersPluginKey: map[string]any{"httpsRedirect": true, "staticSite": true},
+	clientIPHeadersPluginKey: map[string]any{pluginHTTPSRedirect: true, "staticSite": true},
 }}
 
 // suspendedStaticSiteRedirectSpec is a suspended static site's redirect
 // (w4/755): it keeps the static-site 301 cache semantics and drops Rndr-Id on
 // passed-through HTTPS answers, as Render's suspended static sites carry none.
 var suspendedStaticSiteRedirectSpec = map[string]any{traefikPluginKey: map[string]any{
-	clientIPHeadersPluginKey: map[string]any{"httpsRedirect": true, "staticSite": true, "dropRndrID": true},
+	clientIPHeadersPluginKey: map[string]any{pluginHTTPSRedirect: true, "staticSite": true, "dropRndrID": true},
 }}
 
 // dropsRndrID reports whether app's public HTTPS answers serve a suspended
@@ -5479,11 +5482,34 @@ func effectiveHostRedirects(app *appv1alpha1.App, hosts []string) map[string]str
 	return out
 }
 
+// hostRedirectsSpec is the edge plugin's redirect for the redirecting half
+// of every www/apex pair on an App (w4/m966), keyed by redirecting host: plain
+// HTTP goes to HTTPS on the same host first, then HTTPS to the canonical
+// host, with Render's codes, body and edge headers
+// (docs/render-artifacts/custom-domain-pairing.md), where Traefik's
+// redirectRegex answers HEAD and every other method with 308. A plugin from
+// before redirectHosts reads it as httpsRedirectSpec (or
+// staticSiteRedirectSpec) and passes HTTPS on to the redirectRegex fallback
+// behind it, so the plugin and the operator roll out in either order.
+func hostRedirectsSpec(redirects map[string]string, staticSite bool) map[string]any {
+	hosts := make(map[string]any, len(redirects))
+	for source, target := range redirects {
+		hosts[source] = target
+	}
+	config := map[string]any{pluginHTTPSRedirect: true, "redirectHosts": hosts}
+	if staticSite {
+		config["staticSite"] = true
+	}
+	return map[string]any{traefikPluginKey: map[string]any{clientIPHeadersPluginKey: config}}
+}
+
 // redirectRegexHTTPMiddlewareSpec builds the Traefik RedirectRegex that pins
 // Render's captured sibling behavior: permanent 301, HTTPS canonical target,
 // case-insensitive host matching with optional explicit port and bare-host/root
 // paths, and the complete path/query suffix preserved by the single capture
-// group.
+// group. Behind hostRedirectsSpec it answers only while an edge pod still
+// runs a plugin from before redirectHosts, and alone where BEX_HTTPS_REDIRECT
+// is off.
 func redirectRegexHTTPMiddlewareSpec(source, target string) map[string]any {
 	return map[string]any{"redirectRegex": map[string]any{
 		"regex":       `(?i)^https?://` + regexp.QuoteMeta(source) + `(?::\d+)?(?:/(.*))?$`,
@@ -5505,17 +5531,19 @@ func hostRedirectIngressName(appName string) string {
 	return appv1alpha1.ChildIngressName(appName, appv1alpha1.HostRedirectsIngressSuffix)
 }
 
-// reconcileHostRedirects projects every valid auto-paired sibling into a
-// per-host RedirectRegex middleware and one dedicated Ingress. A dedicated
-// Ingress is necessary because middleware annotations apply to every rule in
-// an Ingress: the canonical hosts must stay on the plain serving router. Any
-// active inbound IP allowlist middlewares precede the RedirectRegex chain so
-// disallowed IPs receive 403 Forbidden before any redirect runs. Each
-// redirecting host retains its original per-host TLS secret.
+// reconcileHostRedirects projects every valid auto-paired sibling onto one
+// dedicated Ingress. A dedicated Ingress is necessary because middleware
+// annotations apply to every rule in an Ingress: the canonical hosts must
+// stay on the plain serving router. Its chain is any active inbound IP
+// allowlist middlewares, so disallowed IPs receive 403 Forbidden before any
+// redirect runs, then the edge plugin's redirect for every sibling
+// (hostRedirectsSpec, unless BEX_HTTPS_REDIRECT is off), then a per-host
+// RedirectRegex fallback. Each redirecting host retains its original
+// per-host TLS secret.
 func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1alpha1.App, hosts []string, svc string, port int32, ipAllowNames []string) (map[string]bool, error) {
 	redirects := effectiveHostRedirects(app, hosts)
-	desiredMiddleware := make(map[string]bool, len(redirects))
-	middlewareNames := make([]string, 0, len(ipAllowNames)+len(redirects))
+	desiredMiddleware := make(map[string]bool, len(redirects)+1)
+	middlewareNames := make([]string, 0, len(ipAllowNames)+len(redirects)+1)
 	for _, name := range ipAllowNames {
 		middlewareNames = append(middlewareNames, traefikMiddlewareRef(app.Namespace, name))
 	}
@@ -5525,16 +5553,15 @@ func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1al
 	}
 	sort.Strings(sources)
 
-	for _, source := range sources {
-		name := hostRedirectResourceName(app.Name, source)
+	upsert := func(name string, spec map[string]any) error {
 		desiredMiddleware[name] = true
 		middlewareNames = append(middlewareNames, traefikMiddlewareRef(app.Namespace, name))
 		o := &unstructured.Unstructured{}
 		o.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
 		o.SetName(name)
 		o.SetNamespace(app.Namespace)
-		if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, o, func() error {
-			if err := projectUnstructuredSpec(o, redirectRegexHTTPMiddlewareSpec(source, redirects[source])); err != nil {
+		_, err := controllerutil.CreateOrUpdate(ctx, r.Client, o, func() error {
+			if err := projectUnstructuredSpec(o, spec); err != nil {
 				return err
 			}
 			labels := o.GetLabels()
@@ -5544,7 +5571,16 @@ func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1al
 			labels[labelHostRedirectOwner] = app.Name
 			o.SetLabels(labels)
 			return controllerutil.SetControllerReference(app, o, r.Scheme)
-		}); err != nil {
+		})
+		return err
+	}
+	if r.HTTPSRedirect && len(redirects) > 0 {
+		if err := upsert(hostRedirectIngressName(app.Name), hostRedirectsSpec(redirects, app.Spec.Type == appv1alpha1.TypeStaticSite)); err != nil {
+			return nil, err
+		}
+	}
+	for _, source := range sources {
+		if err := upsert(hostRedirectResourceName(app.Name, source), redirectRegexHTTPMiddlewareSpec(source, redirects[source])); err != nil {
 			return nil, err
 		}
 	}

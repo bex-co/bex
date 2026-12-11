@@ -42,9 +42,51 @@ The canonical returned 404 only because the probe path was intentionally nonexis
 
 ### Pinned redirect contract
 
-- Status is **301 Moved Permanently** in both directions.
-- `Location` switches only the hostname, forces `https`, and preserves the path and query byte-for-byte (including percent encoding and parameter order).
+- Status is **301 Moved Permanently** in both directions for `GET` and `HEAD`, and **307 Temporary Redirect** for every other method (2026-12-11, below).
+- Plain HTTP takes two hops: first to `https` on the same host, then to the canonical host. HTTPS takes one.
+- `Location` switches only the hostname, forces `https`, names the host in lower case, drops any port, and preserves the path and query byte-for-byte (including percent encoding and parameter order).
 - The redirecting sibling terminates valid TLS before returning the 301; it therefore needs its own certificate just like the canonical host.
+
+## The redirecting half's full answer (2026-12-11, w4/m966)
+
+Read-only `curl` from outside both edges, with the probe path `/m966-probe/path?alpha=one%20two&beta=3`. `3sigma.it`, the www-canonical pair above, no longer reaches Render: on 2026-12-11 it answered `308` with `server: Vercel`. The www-canonical capture below is a static site found through its public `render.yaml`, which declares only its `www` host, with its apex on `216.24.57.1`. Its name is withheld because the board is public. The apex-canonical pair is `www.autocentriromanord.com`, whose canonical answers `x-render-origin-server: uvicorn`, a web service.
+
+### Render
+
+| Request to the redirecting half | Web service (apex canonical) | Static site (www canonical) |
+| --- | --- | --- |
+| `GET http://` | `301` to `https://` on the **same host**; Go's `http.Redirect` HTML body; `Content-Type: text/html; charset=utf-8`; `cf-cache-status: DYNAMIC` | the same `301` and body, `vary: accept-encoding`, and the static-site redirect's stored copy: `MISS`, then `HIT` with an `Age`, `BYPASS` with a query |
+| `HEAD http://` | `301` to the same host, the same `Content-Type`, no body | the same, as the `GET` |
+| `POST`/`PUT http://` | `307` to the same host, `Content-Length: 0`, no `Content-Type`, `DYNAMIC` | the same (`PUT` adds `vary: accept-encoding`) |
+| `GET https://` | `301` to the **canonical host**, Go's body, `DYNAMIC` | the same `301` and body, `cf-cache-status: BYPASS` with or without a query, `vary: accept-encoding` |
+| `HEAD https://` | `301`, the `Content-Type`, no body, `DYNAMIC` | `301`, `BYPASS`, `vary: accept-encoding` |
+| `POST`/`PUT`/`OPTIONS`/`DELETE https://` | `307`, no body, `DYNAMIC` | `307`, no body, `DYNAMIC` (`PUT` adds `vary: accept-encoding`) |
+| `Host: WWW.AutoCentriRomanord.COM` | `http`: `301` to `https://www.autocentriromanord.com/…`, in lower case; `https`: `301` to the canonical host | `https`: `301` to the canonical host |
+| `Host: …:443` (https), `Host: …:80` (http) | the port is dropped; the same hops | — |
+| `/a%2Fb/c;d?x=%zz&y=1+2&&z` | kept byte for byte | — |
+
+Every redirect carries `server: cloudflare` and a `cf-ray`, and none carries `rndr-id`. Render's unpaired HTTP→HTTPS redirect also names the host in lower case: `Host: HTTPBIN.OnRender.COM` on `http://httpbin.onrender.com/headers?Q=1` answered `301` to `https://httpbin.onrender.com/headers?Q=1`.
+
+### bex
+
+Before w4/m966 the redirecting half was Traefik's `redirectRegex` with `permanent: true`. It took plain HTTP to the canonical host in one hop, and answered `HEAD` and every other method with `308`. Its answer carried the sanitizer's `Rndr-Id` and no `cf-cache-status`. Now the redirect Ingress's chain is the inbound IP allowlists, then the edge plugin's redirect for every sibling (`hostRedirectsSpec`, `redirectHosts`, with `staticSite` for a static site), then the `redirectRegex` as a fallback for an edge pod still on the older plugin.
+
+`TestHostRedirectOnTheDeployedTraefik` (`lego/operator/internal/controller/host_redirect_traefik_test.go`, `BEX_TRAEFIK_INTEGRATION=1`, Docker) runs that chain in the deployed Traefik release, `v3.7.17`, behind the production entrypoint sanitizer, on 2026-12-11:
+
+| Request to `www.example.com` (canonical `example.com`) | bex |
+| --- | --- |
+| `GET`/`HEAD http://` | `301` to `https://www.example.com/…`, Go's body on `GET`, `Content-Type: text/html; charset=utf-8`, `DYNAMIC`, a `cf-ray`, `server: cloudflare`, no `rndr-id` |
+| `POST http://` | `307` to the same host, no body, no `Content-Type` |
+| `GET`/`HEAD https://` | `301` to `https://example.com/…`, the same answer |
+| `POST`/`PUT`/`OPTIONS https://` | `307` to the canonical host, no body |
+| `Host: WWW.Example.COM` | `http`: `301` to `https://www.example.com/…`; `https`: `301` to the canonical host |
+| `Host: www.example.com:443` | `301` to the canonical host |
+| `/m966/a%20b/c;d?x=%zz&y=1+2&&z` | kept byte for byte |
+| static site | `https`: `301` reading `BYPASS` twice, `vary: accept-encoding`; `http`: `MISS`, then `HIT` |
+| an older plugin | `http`: `301` to the same host; `https`: the `redirectRegex`'s `301` to the canonical host, never the app |
+| a caller an inbound IP rule refuses | `403` on `http` and `https`, before any redirect |
+
+The two matrices match, with two exceptions. Render's static site adds `vary: accept-encoding` to a `PUT`'s `307`, and bex does not (w4/845). The production matrix waits for a pin carrying the change (w4/846).
 
 ## What Render does
 
@@ -92,7 +134,7 @@ Not explicitly demonstrated in Render's docs, but implied by the general behavio
 | --- | --- | --- |
 | Add apex → auto-add www | ✅ auto-added, redirects to apex | ✅ mirrored: auto-add `www.<host>` as a second entry in `spec.hosts[]` |
 | Add www → auto-add apex | ✅ auto-added, redirects to www | ✅ mirrored: auto-add the apex as a second entry in `spec.hosts[]` |
-| Sibling redirect (3xx) | ✅ 301; HTTPS; path/query preserved | ✅ mirrored by w6/m30: a per-sibling Traefik `RedirectRegex` middleware + dedicated TLS-bearing Ingress redirects to the explicitly added canonical host |
+| Sibling redirect (3xx) | ✅ 301 for `GET`/`HEAD`, 307 otherwise; plain HTTP to HTTPS on the same host first; path/query preserved; Go's `http.Redirect` body, no `rndr-id` | ✅ mirrored by w6/m30 and w4/m966: a dedicated TLS-bearing Ingress chains the edge plugin's `redirectHosts` redirect (with a per-sibling `RedirectRegex` fallback) to the explicitly added canonical host |
 | Add one half when the other is already served directly | The docs describe creating the missing partner as a redirect and leave this existing-partner case unspecified | The pre-existing partner stays direct. The response lists only the host just added, and deleting it preserves the other host (w33/m918). |
 | Re-adding the already-auto-added sibling | (not documented; Render's UI shows it as already present) | makes the sibling explicit: clears its redirect so both hosts serve directly, without adding a duplicate |
 | Delete one half of a pair | undocumented as of 2026-08-28 | **bex-defined:** deleting the canonical/direct claim also removes its generated redirecting sibling; deleting the generated sibling preserves the canonical claim; two explicitly claimed direct siblings are independent |

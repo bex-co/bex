@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -290,6 +291,117 @@ func TestDropRndrIDKeepsHTTPRedirectSemantics(t *testing.T) {
 		if passed || rec.Code/100 != 3 || h.Get("Cf-Cache-Status") != "DYNAMIC" || len(h.Values("Rndr-Id")) != 0 ||
 			len(h.Values("Vary")) != 0 || h.Get("Cf-Ray") != "0123456789abcdef-FRA" {
 			t.Errorf("web %s: passed %v, %d %v; want redirect DYNAMIC no Vary/Rndr-Id", method, passed, rec.Code, h)
+		}
+	}
+}
+
+// w4/m966: the redirecting half of a www/apex pair answers as Render's did
+// (captured 2026-12-11): plain HTTP goes to HTTPS on its own host first, and
+// HTTPS on to the canonical host, each with 301 for GET and HEAD and 307 for
+// every other method, Go's http.Redirect answer, the path and raw query kept
+// byte for byte, the host in lower case and any port dropped. Each reads
+// DYNAMIC with the request's cf-ray and no Rndr-Id.
+func TestRedirectHostsSendHTTPSToTheCanonicalHost(t *testing.T) {
+	config := &Config{HTTPSRedirect: true, RedirectHosts: map[string]string{"www.example.com": "example.com", "Pair.Example.ORG": "www.pair.example.org"}}
+	const path = "/a%2Fb/c;d?x=%zz&y=1+2&&z"
+	for _, tc := range []struct {
+		name, method, target, host, proto string
+		code                              int
+		want                              string
+	}{
+		{"https GET goes to the canonical host", http.MethodGet, "https://www.example.com" + path, "", "", 301, "https://example.com" + path},
+		{"https HEAD", http.MethodHead, "https://www.example.com" + path, "", "", 301, "https://example.com" + path},
+		{"https POST", http.MethodPost, "https://www.example.com" + path, "", "", 307, "https://example.com" + path},
+		{"https OPTIONS", http.MethodOptions, "https://www.example.com" + path, "", "", 307, "https://example.com" + path},
+		{"http GET goes to https on the same host first", http.MethodGet, "/x/a%20b?q=1", "www.example.com", "", 301, "https://www.example.com/x/a%20b?q=1"},
+		{"http HEAD", http.MethodHead, "/x?q=1", "www.example.com", "", 301, "https://www.example.com/x?q=1"},
+		{"http PUT", http.MethodPut, "/x?q=1", "www.example.com", "", 307, "https://www.example.com/x?q=1"},
+		{"an uppercase host over https", http.MethodGet, "https://www.example.com/Path?Q=1", "WWW.Example.COM", "", 301, "https://example.com/Path?Q=1"},
+		{"an uppercase host over http names it in lower case", http.MethodGet, "/Path?Q=1", "WWW.Example.COM", "", 301, "https://www.example.com/Path?Q=1"},
+		{"an explicit :443", http.MethodGet, "https://www.example.com/x?q=1", "www.example.com:443", "", 301, "https://example.com/x?q=1"},
+		{"an explicit :80", http.MethodGet, "/x?q=1", "www.example.com:80", "", 301, "https://www.example.com/x?q=1"},
+		{"https on another port goes to 443 on the same host", http.MethodGet, "https://www.example.com:8443/x", "", "", 301, "https://www.example.com/x"},
+		{"the edge's http wins over TLS", http.MethodGet, "https://www.example.com/x", "", "http", 301, "https://www.example.com/x"},
+		{"a bare root", http.MethodGet, "https://www.example.com/", "", "", 301, "https://example.com/"},
+		{"a configured name in mixed case", http.MethodGet, "https://pair.example.org/x", "", "", 301, "https://www.pair.example.org/x"},
+	} {
+		r := httptest.NewRequest(tc.method, tc.target, nil)
+		if tc.host != "" {
+			r.Host = tc.host
+		}
+		if tc.proto != "" {
+			r.Header.Set("X-Forwarded-Proto", tc.proto)
+		}
+		rec, passed := serveRedirectWith(t, config, r)
+		h := rec.Header()
+		contentType, body := "", ""
+		if tc.code == http.StatusMovedPermanently {
+			contentType = "text/html; charset=utf-8"
+			if tc.method == http.MethodGet {
+				body = "<a href=\"" + strings.ReplaceAll(tc.want, "&", "&amp;") + "\">Moved Permanently</a>.\n\n"
+			}
+		}
+		if passed || rec.Code != tc.code || h.Get("Location") != tc.want || h.Get("Content-Type") != contentType || rec.Body.String() != body ||
+			h.Get("Cf-Cache-Status") != "DYNAMIC" || h.Get("Cf-Ray") != "0123456789abcdef-FRA" || len(h.Values("Rndr-Id")) != 0 ||
+			len(h.Values("Age")) != 0 || len(h.Values("Vary")) != 0 {
+			t.Errorf("%s: passed %v, %d %v body %q; want %d to %q, Content-Type %q, body %q, DYNAMIC, the ray and no Rndr-Id",
+				tc.name, passed, rec.Code, h, rec.Body.String(), tc.code, tc.want, contentType, body)
+		}
+	}
+}
+
+// w4/m966: a host the redirect does not name passes through on HTTPS, so
+// the operator's redirectRegex behind it, or the app, answers, and an
+// instance with no redirect hosts is the plain scheme redirect, as a plugin
+// from before the field reads the operator's spec.
+func TestRedirectHostsPassOtherHostsThrough(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		config *Config
+		host   string
+	}{
+		{"another host on the same route", &Config{HTTPSRedirect: true, RedirectHosts: map[string]string{"www.example.com": "example.com"}}, "www.other.example.com"},
+		{"the canonical host itself", &Config{HTTPSRedirect: true, RedirectHosts: map[string]string{"www.example.com": "example.com"}}, "example.com"},
+		{"a look-alike suffix", &Config{HTTPSRedirect: true, RedirectHosts: map[string]string{"www.example.com": "example.com"}}, "www.example.com.evil.test"},
+		{"no redirect hosts", &Config{HTTPSRedirect: true}, "www.example.com"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "https://"+tc.host+"/x?q=1", nil)
+		rec, passed := serveRedirectWith(t, tc.config, r)
+		if !passed || rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" || rec.Header().Get("Rndr-Id") != "01234567-89ab-cdef" {
+			t.Errorf("%s: passed %v, %d %v; want the route's own answer with its Rndr-Id", tc.name, passed, rec.Code, rec.Header())
+		}
+	}
+}
+
+// w4/m966: a static site's redirecting half reads what Render's CDN reported
+// for it (captured 2026-12-11): its plain-HTTP 301 is the stored copy, MISS
+// then HIT, like any static-site redirect, while its 301 on to the canonical
+// host reads BYPASS, never stored, with or without a query. Both vary by
+// encoding; a 307 reads DYNAMIC.
+func TestStaticSiteRedirectHostsNeverStoreTheOnwardHop(t *testing.T) {
+	config := &Config{HTTPSRedirect: true, StaticSite: true, RedirectHosts: map[string]string{"static-pair.example.com": "www.static-pair.example.com"}}
+	for i, tc := range []struct {
+		method, target, host, location, status, age, vary string
+	}{
+		{http.MethodGet, "https://static-pair.example.com/w4-m966", "", "https://www.static-pair.example.com/w4-m966", "BYPASS", "", "accept-encoding"},
+		{http.MethodHead, "https://static-pair.example.com/w4-m966", "", "https://www.static-pair.example.com/w4-m966", "BYPASS", "", "accept-encoding"},
+		{http.MethodGet, "https://static-pair.example.com/w4-m966?q=1", "", "https://www.static-pair.example.com/w4-m966?q=1", "BYPASS", "", "accept-encoding"},
+		{http.MethodPost, "https://static-pair.example.com/w4-m966", "", "https://www.static-pair.example.com/w4-m966", "DYNAMIC", "", ""},
+		{http.MethodGet, "/w4-m966", "static-pair.example.com", "https://static-pair.example.com/w4-m966", "MISS", "", "accept-encoding"},
+		{http.MethodGet, "/w4-m966", "static-pair.example.com", "https://static-pair.example.com/w4-m966", "HIT", "0", "accept-encoding"},
+		{http.MethodGet, "/w4-m966?q=1", "static-pair.example.com", "https://static-pair.example.com/w4-m966?q=1", "BYPASS", "", "accept-encoding"},
+		{http.MethodPost, "/w4-m966", "static-pair.example.com", "https://static-pair.example.com/w4-m966", "DYNAMIC", "", ""},
+	} {
+		r := httptest.NewRequest(tc.method, tc.target, nil)
+		if tc.host != "" {
+			r.Host = tc.host
+		}
+		rec, passed := serveRedirectWith(t, config, r)
+		h := rec.Header()
+		if passed || rec.Code/100 != 3 || h.Get("Location") != tc.location || h.Get("Cf-Cache-Status") != tc.status || h.Get("Age") != tc.age ||
+			h.Get("Vary") != tc.vary || len(h.Values("Rndr-Id")) != 0 {
+			t.Errorf("#%d %s %s: passed %v, %d %v; want a redirect to %q reading %s, Age %q, Vary %q and no Rndr-Id",
+				i, tc.method, tc.target, passed, rec.Code, h, tc.location, tc.status, tc.age, tc.vary)
 		}
 	}
 }

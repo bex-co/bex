@@ -60,8 +60,10 @@
 // Its redirects carry Render's cf-cache-status and no Rndr-Id (w4/m703); with
 // staticSite it fronts a static site, whose redirects Render's CDN stores,
 // with platformFallback it fronts the unknown host's 404, which it marks too,
-// and with dropRndrID it drops Rndr-Id from a suspended service's passed-
-// through HTTPS answer where Render sends none (w4/755).
+// with dropRndrID it drops Rndr-Id from a suspended service's passed-
+// through HTTPS answer where Render sends none (w4/755), and with
+// redirectHosts it is the redirecting half of a www/apex pair, sending HTTPS
+// on to the canonical host (w4/m966).
 //
 // A fourth, configured with staticSite, sits in each static site's route
 // (w8/363): it tells the static server which requests came with no
@@ -154,6 +156,14 @@ type Config struct {
 	// older plugin does not know, so the plugin and operator roll out in
 	// either order.
 	DropRndrID bool `json:"dropRndrID,omitempty"`
+	// RedirectHosts, with HTTPSRedirect, maps each redirecting half of a
+	// www/apex pair to its canonical host (w4/m966): plain HTTP goes to
+	// HTTPS on the same host first, as everywhere, and HTTPS on to the
+	// canonical host, with the same codes and answer, a static site's too
+	// with StaticSite. A plugin from before this field reads such a spec as
+	// a plain redirect and passes HTTPS on to the operator's redirectRegex
+	// behind it.
+	RedirectHosts map[string]string `json:"redirectHosts,omitempty"`
 }
 
 // defaultColo is Frankfurt, Cloudflare's nearest data center to bex's
@@ -175,6 +185,7 @@ func New(_ context.Context, next http.Handler, config *Config, _ string) (http.H
 			staticSite: config.StaticSite,
 			fallback:   config.PlatformFallback,
 			dropRndrID: config.DropRndrID,
+			canonical:  lowerHosts(config.RedirectHosts),
 		}, nil
 	}
 	if config != nil && config.OriginServer {
@@ -432,7 +443,14 @@ func peerIP(remoteAddr string) net.IP {
 // Like that middleware, it reads the scheme from the TLS state, overridden
 // by X-Forwarded-Proto, which the entrypoint's sanitizer sets from the TLS
 // state in place of a caller's (setForwarded). The Location drops any port,
-// so HTTPS whose Host names a port other than 443 redirects too.
+// so HTTPS whose Host names a port other than 443 redirects too, and names
+// the host in lower case, as Render's does (captured 2026-12-11).
+//
+// On the redirecting half of a www/apex pair (canonical), an HTTPS request
+// goes on to the canonical host the same way: Render answers http://www.x/p
+// with a 301 to https://www.x/p and that with a 301 to https://x/p, the
+// path and raw query kept byte for byte, 307 for every other method, and
+// the same body and edge headers (captured 2026-12-11, w4/m966).
 //
 // Render's edge answers its redirects before Render's proxy, so they carry
 // the request's cf-ray and no rndr-id (captured 2026-11-27, w4/m703); the
@@ -449,6 +467,18 @@ type httpsRedirect struct {
 	// dropRndrID removes the sanitizer's Rndr-Id on a passed-through HTTPS
 	// answer, without touching Cf-Cache-Status (which the backend sets).
 	dropRndrID bool
+	// canonical maps a redirecting host, in lower case, to the host its
+	// HTTPS requests go on to.
+	canonical map[string]string
+}
+
+// lowerHosts is hosts with every name in lower case.
+func lowerHosts(hosts map[string]string) map[string]string {
+	out := make(map[string]string, len(hosts))
+	for source, target := range hosts {
+		out[strings.ToLower(source)] = strings.ToLower(target)
+	}
+	return out
 }
 
 func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -456,7 +486,12 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if i := strings.LastIndexByte(host, ':'); i > strings.LastIndexByte(host, ']') {
 		host, port = host[:i], host[i+1:]
 	}
+	host = strings.ToLower(host)
 	if !plainHTTP(r) && (port == "" || port == "443") {
+		if target, ok := h.canonical[host]; ok {
+			h.redirect(w, r, target, true)
+			return
+		}
 		if h.fallback {
 			// Traefik's proxy adds the activator's headers to these; it
 			// sends neither.
@@ -469,6 +504,12 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.next.ServeHTTP(w, r)
 		return
 	}
+	h.redirect(w, r, host, false)
+}
+
+// redirect answers r with Render's redirect to the same path and raw query
+// on https://host; onward marks the hop on to a pair's canonical host.
+func (h *httpsRedirect) redirect(w http.ResponseWriter, r *http.Request, host string, onward bool) {
 	uri := r.RequestURI
 	if !strings.HasPrefix(uri, "/") { // absolute-form: keep its path and query
 		uri = r.URL.RequestURI()
@@ -489,10 +530,16 @@ func (h *httpsRedirect) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	delete(hdr, "Rndr-Id")
 	status := "DYNAMIC"
 	if h.staticSite && code == http.StatusMovedPermanently {
-		var age int64
-		status, age = staticRedirects.status(strings.ToLower(host)+r.URL.EscapedPath(), r.URL.RawQuery != "", time.Now())
-		if age >= 0 {
-			hdr["Age"] = []string{strconv.FormatInt(age, 10)}
+		// Render's CDN stores a static site's HTTPS redirect, but never its
+		// hop on to a pair's canonical host, which always reads BYPASS
+		// (captured 2026-12-11, w4/m966).
+		status = "BYPASS"
+		if !onward {
+			var age int64
+			status, age = staticRedirects.status(host+r.URL.EscapedPath(), r.URL.RawQuery != "", time.Now())
+			if age >= 0 {
+				hdr["Age"] = []string{strconv.FormatInt(age, 10)}
+			}
 		}
 		// Render's static-site 301 varies by encoding, in lower case; its
 		// web services' and 307s do not.

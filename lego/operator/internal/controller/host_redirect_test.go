@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -282,11 +283,22 @@ func TestHostRedirectChainsInboundIPAllowListsBeforeRedirectRegex(t *testing.T) 
 				"default-svc-ip-allow@kubernetescrd",
 				"default-svc-env-ip-allow@kubernetescrd",
 				"default-svc-ws-ip-allow@kubernetescrd",
+				"default-svc-host-redirects@kubernetescrd",
 				"default-" + hostRedirectResourceName("svc", "www.alt.example.com") + "@kubernetescrd",
 				"default-" + hostRedirectResourceName("svc", "www.example.com") + "@kubernetescrd",
 			}, ",")
 			if got := redirectIng.Annotations[traefikRouterMiddlewaresAnnotation]; got != wantRedirectChain {
 				t.Fatalf("redirect Ingress middlewares = %q, want %q", got, wantRedirectChain)
+			}
+			// A static site's redirect reads its CDN's cache status (w4/m966).
+			pluginMiddleware := &unstructured.Unstructured{}
+			pluginMiddleware.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
+			if err := cl.Get(ctx, types.NamespacedName{Name: "svc-host-redirects", Namespace: "default"}, pluginMiddleware); err != nil {
+				t.Fatalf("get plugin Middleware: %v", err)
+			}
+			staticSite, _, _ := unstructured.NestedBool(pluginMiddleware.Object, "spec", traefikPluginKey, clientIPHeadersPluginKey, "staticSite")
+			if staticSite != (tc.appType == appv1alpha1.TypeStaticSite) {
+				t.Fatalf("plugin Middleware staticSite = %v for a %s", staticSite, tc.appType)
 			}
 
 			// Serving Ingress still leads with HTTPSRedirect followed by IP allowlists.
@@ -315,7 +327,7 @@ func TestHostRedirectChainsInboundIPAllowListsBeforeRedirectRegex(t *testing.T) 
 			if err := cl.Get(ctx, types.NamespacedName{Name: hostRedirectIngressName("svc"), Namespace: "default"}, redirectIng); err != nil {
 				t.Fatalf("get redirect Ingress after clear: %v", err)
 			}
-			wantCleared := "default-" + hostRedirectResourceName("svc", "www.example.com") + "@kubernetescrd"
+			wantCleared := "default-svc-host-redirects@kubernetescrd,default-" + hostRedirectResourceName("svc", "www.example.com") + "@kubernetescrd"
 			if got := redirectIng.Annotations[traefikRouterMiddlewaresAnnotation]; got != wantCleared {
 				t.Fatalf("cleared redirect Ingress middlewares = %q, want %q", got, wantCleared)
 			}
@@ -422,5 +434,124 @@ func TestRedirectRegexPreservesPathAndQueryCapture(t *testing.T) {
 		if rx.MatchString(nonMatch) {
 			t.Errorf("regex %q unexpectedly matched foreign host %q", redirect["regex"], nonMatch)
 		}
+	}
+}
+
+// w4/m966: with the HTTPS redirect on, the redirect Ingress chains the edge
+// plugin's redirect for every sibling ahead of the per-host RedirectRegex
+// fallback, so a plain-HTTP request goes to HTTPS on its own host and an
+// HTTPS one to the canonical host with Render's codes, while an edge pod
+// still on an older plugin answers HTTPS from the RedirectRegex. The serving
+// Ingress never names it. It follows the pairs, and goes, only once the
+// Ingress no longer names it, when the redirect is turned off or the last
+// pair goes.
+func TestHostRedirectsLeadWithThePluginRedirect(t *testing.T) {
+	ctx := context.Background()
+	scheme := newHostRedirectScheme()
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "svc", Namespace: "default"},
+		Spec: appv1alpha1.AppSpec{HostRedirects: map[string]string{
+			"www.example.com": "example.com", "example.org": "www.example.org",
+		}},
+	}
+	var deleteOrderErr error
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(app).WithInterceptorFuncs(interceptor.Funcs{
+		Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if obj.GetObjectKind().GroupVersionKind() == traefikHTTPMiddlewareGVK {
+				ing := &networkingv1.Ingress{}
+				if err := c.Get(ctx, types.NamespacedName{Name: hostRedirectIngressName("svc"), Namespace: "default"}, ing); err == nil &&
+					strings.Contains(ing.Annotations[traefikRouterMiddlewaresAnnotation], traefikMiddlewareRef("default", obj.GetName())) {
+					deleteOrderErr = apierrors.NewBadRequest("middleware " + obj.GetName() + " deleted while the redirect Ingress still names it")
+				}
+			}
+			return c.Delete(ctx, obj, opts...)
+		},
+	}).Build()
+	r := &AppReconciler{Client: cl, Scheme: scheme, ClusterIssuer: "letsencrypt-prod", HTTPSRedirect: true}
+	hosts := []string{"svc.onbex.co", "example.com", "www.example.com", "www.example.org", "example.org"}
+	ref := func(name string) string { return "default-" + name + "@kubernetescrd" }
+	chain := func(t *testing.T, ingress string) string {
+		t.Helper()
+		ing := &networkingv1.Ingress{}
+		if err := cl.Get(ctx, types.NamespacedName{Name: ingress, Namespace: "default"}, ing); err != nil {
+			t.Fatalf("get Ingress %s: %v", ingress, err)
+		}
+		return ing.Annotations[traefikRouterMiddlewaresAnnotation]
+	}
+	plugin := func(t *testing.T) (map[string]any, error) {
+		t.Helper()
+		mw := &unstructured.Unstructured{}
+		mw.SetGroupVersionKind(traefikHTTPMiddlewareGVK)
+		if err := cl.Get(ctx, types.NamespacedName{Name: "svc-host-redirects", Namespace: "default"}, mw); err != nil {
+			return nil, err
+		}
+		if mw.GetLabels()[labelHostRedirectOwner] != "svc" {
+			t.Errorf("plugin Middleware labels = %v, want the host-redirect owner", mw.GetLabels())
+		}
+		config, _, _ := unstructured.NestedMap(mw.Object, "spec", traefikPluginKey, clientIPHeadersPluginKey)
+		return config, nil
+	}
+
+	if err := r.reconcileIngress(ctx, app, hosts, "svc", 3000, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		ref("svc-host-redirects"),
+		ref(hostRedirectResourceName("svc", "example.org")),
+		ref(hostRedirectResourceName("svc", "www.example.com")),
+	}, ",")
+	if got := chain(t, hostRedirectIngressName("svc")); got != want {
+		t.Fatalf("redirect Ingress middlewares = %q, want %q", got, want)
+	}
+	if got := chain(t, "svc"); got != ref("svc-https") {
+		t.Fatalf("serving Ingress middlewares = %q, want only the serving redirect", got)
+	}
+	config, err := plugin(t)
+	if err != nil {
+		t.Fatalf("get plugin Middleware: %v", err)
+	}
+	wantConfig := map[string]any{"httpsRedirect": true, "redirectHosts": map[string]any{"www.example.com": "example.com", "example.org": "www.example.org"}}
+	if !reflect.DeepEqual(config, wantConfig) {
+		t.Fatalf("plugin config = %v, want %v", config, wantConfig)
+	}
+
+	// One pair made explicit: the plugin names only the other.
+	app.Spec.HostRedirects = map[string]string{"www.example.com": "example.com"}
+	if err := r.reconcileIngress(ctx, app, hosts, "svc", 3000, nil); err != nil {
+		t.Fatal(err)
+	}
+	if config, err = plugin(t); err != nil || !reflect.DeepEqual(config["redirectHosts"], map[string]any{"www.example.com": "example.com"}) {
+		t.Fatalf("plugin config after one pair went = %v (%v), want only www.example.com", config, err)
+	}
+
+	// BEX_HTTPS_REDIRECT=false: a cluster that may not load the plugin keeps
+	// the RedirectRegex alone.
+	r.HTTPSRedirect = false
+	if err := r.reconcileIngress(ctx, app, hosts, "svc", 3000, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := chain(t, hostRedirectIngressName("svc")); got != ref(hostRedirectResourceName("svc", "www.example.com")) {
+		t.Fatalf("redirect Ingress middlewares with the redirect off = %q, want the RedirectRegex alone", got)
+	}
+	if _, err := plugin(t); !apierrors.IsNotFound(err) {
+		t.Fatalf("plugin Middleware with the redirect off: %v, want it deleted", err)
+	}
+
+	r.HTTPSRedirect = true
+	if err := r.reconcileIngress(ctx, app, hosts, "svc", 3000, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plugin(t); err != nil {
+		t.Fatalf("plugin Middleware with the redirect back on: %v", err)
+	}
+	app.Spec.HostRedirects = nil
+	if err := r.reconcileIngress(ctx, app, hosts, "svc", 3000, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plugin(t); !apierrors.IsNotFound(err) {
+		t.Fatalf("plugin Middleware with no pair left: %v, want it deleted", err)
+	}
+	if deleteOrderErr != nil {
+		t.Fatal(deleteOrderErr)
 	}
 }
