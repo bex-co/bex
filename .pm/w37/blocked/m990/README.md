@@ -1,6 +1,6 @@
 # w37 · m990 — An MCP request without a session, `DELETE`, `GET` and a selected workspace's edge cases answer as Render's server does
 
-**Worker:** worker37 **Goal:** the four session answers w37/m946 left different from `render-oss/render-mcp-server` (mark3labs/mcp-go v1.4.0) match it: a POST other than `initialize` with no `Mcp-Session-Id` answers 404 `Invalid session ID` once production shows who would break, `DELETE` answers 200 and the standalone `GET` opens an event stream, `get_metrics` with a workspace selected reads a resource in another of the caller's workspaces, and a selection the caller can no longer act in answers the tool's own error. **Status:** todo (t002 and t003 done; t001's counter shipped, its count waits for the window)
+**Worker:** worker37 **Goal:** the four session answers w37/m946 left different from `render-oss/render-mcp-server` (mark3labs/mcp-go v1.4.0) match it: a POST other than `initialize` with no `Mcp-Session-Id` answers 404 `Invalid session ID` once production shows who would break, `DELETE` answers 200 and the standalone `GET` opens an event stream, `get_metrics` with a workspace selected reads a resource in another of the caller's workspaces, and a selection the caller can no longer act in answers the tool's own error. **Status:** blocked (t002 and t003 done in `6784c34514`; t001's counter shipped there and counts until 2026-12-19, then t004)
 
 ## Tasks (in order)
 
@@ -43,3 +43,9 @@ Total: **9 tasks, ~6h30m**, plus t001's counting window before t004.
 - **Why now:** w37/m946 shipped the session and recorded these four differences in ADR018 with no sign-off; the w37/010 note's own care (count before the sessionless switch) needs a counter and a window, so the counter ships first.
 - **Render parity:** included (MCP's HTTP transport and workspace gate). REST and GraphQL have no MCP session and are unchanged.
 - **Divergence instead of a change:** any of the four may stand only with the user's sign-off recorded in `docs/ADR018/surface-pins-and-corrections.md` § MCP session selection. If t001's count shows customer clients that would break, the switch still ships (parity first) unless the user signs off; name the count in the result's `decisions:`.
+
+## Progress
+
+- 2026-12-11, `6784c34514`: t002 and t003 are done (each task's `## Outcome`), and t001's counter, `bex_api_mcp_sessionless_requests_total`, shipped (t001 steps 1–3). Parked until production's pin carries `6784c34514` and 2026-12-19 has passed: the count needs seven days on production, and a pin lands within about a day of a push.
+- Next, when the gate clears: t001 step 4 (the Prometheus query in t001's `## Progress`), written here under `## Evidence` by client and method, then t004. If the count shows customer clients that would break, t004 still ships (parity first) unless the user has signed off a divergence in ADR018, and the count goes in the result's `decisions:`. Then t005–t009.
+- For t006: `OPTIONS /mcp` stays the API-wide CORS 204, where Render's server answers 404 (t002's outcome; ADR018 § MCP session selection, differences left).
