@@ -1,17 +1,17 @@
 # w22 · m986 — Render's Python SDK reads every hosting resource of a production workspace
 
-**Worker:** worker22 **Goal:** the unmodified Python SDK's generated REST client (`render.public_api`) pages every list and reads every retrieve that bex serves, over `bex-canary`'s real data on production, and each failure becomes a board item. **Status:** todo
+**Worker:** worker22 **Goal:** the unmodified Python SDK's generated REST client (`render.public_api`) pages every list and reads every retrieve that bex serves, over `bex-canary`'s real data on production, and each failure becomes a board item. **Status:** done
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A read-only `hosting` leg in `render-sdk-compat.sh`: every list and retrieve of the generated client for a tag bex serves | 1h45m | — |
-| [t002](t002.md) | Production walk in `bex-canary`; grades in a new § Render SDK (hosting) of the CLI checklist | 1h | t001 |
-| [t003](t003.md) | File each failure as its own board item, named by operation and JSON path | 30m | t002 |
-| [t004](t004.md) | Simplify | 15m | t003 |
-| [t005](t005.md) | Test coverage | 30m | t003 |
-| [t006](t006.md) | Closeout | 10m | t005 |
+| [t001](done/t001.md) | A read-only `hosting` leg in `render-sdk-compat.sh`: every list and retrieve of the generated client for a tag bex serves — **DONE** | 1h45m | — |
+| [t002](done/t002.md) | Production walk in `bex-canary`; grades in a new § Render SDK (hosting) of the CLI checklist — **DONE** | 1h | t001 |
+| [t003](done/t003.md) | File each failure as its own board item, named by operation and JSON path — **DONE** | 30m | t002 |
+| [t004](done/t004.md) | Simplify — **DONE** | 15m | t003 |
+| [t005](done/t005.md) | Test coverage — **DONE** | 30m | t003 |
+| [t006](done/t006.md) | Closeout — **DONE** | 10m | t005 |
 
 Total: **6 tasks, ~4h10m**.
 
@@ -39,3 +39,15 @@ Total: **6 tasks, ~4h10m**.
   - This milestone needs no `lego/backend` change, so it ships while the shared colima VM is short of space.
   - It can run before w22/m984 lands: `list_events` on bex-only types is then an expected, owned failure.
 - **Render parity task omitted:** this milestone changes the harness and the ledger, and no REST, GraphQL, MCP or UI surface. Each failure it finds is its own item and carries its own parity check.
+
+## Outcome (2026-12-11)
+
+Done. `SDK_COMPAT_HOSTING=1 bash scripts/render-sdk-compat.sh` reads every hosting resource of a workspace with `render-sdk==1.14.0`'s generated client: 76 list and retrieve operations in 19 tags. It prints a grade per operation and no field value.
+
+- **Production, 2026-12-11, pin `74e0dd66cd07`, `bex-canary`:** 47 passed, 5 failed and 24 had nothing to read. dev-10 covered five of those.
+- **Where each failure went:** [checklist § Render SDK (hosting)](../../../docs/cli-compatibility-checklist.md#render-sdk-hosting).
+  - The event enums: w22/m984.
+  - The routes and headers `400` on a web service: [w22/075](../075.md).
+  - Datastore log label values: [w22/076](../076.md).
+  - The env group list's `KeyError: 'id'`: graded as on Render (w6/m32 t001).
+- **Not reached:** `bex-canary` holds no Postgres, webhook, Blueprint, disk, custom domain or secret file, so 19 reads have no grade yet. dev-10 did not fill the gap: a Postgres would pull its image onto the shared Docker VM, which is nearly full, and a webhook needs a Pro workspace.

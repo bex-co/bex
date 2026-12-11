@@ -563,3 +563,100 @@ Static wire review (w32/m284 t001) against `lego/backend/internal/sandbox`, and 
 | v1.13.0: a wait reads the sandbox every 100 ms for its first 2 seconds (`create` with `wait`, `waitUntilRunning` / `wait_until_running`) | [x] | each read spends one token of the `read` rate class, Render's 400 a minute a user. A wait spends 21 reads by the time it sees a sandbox that runs at 2 seconds (v1.12.0's schedule spent 5, the fifth at 3.75 seconds) and 53 over its whole 60 seconds, so 19 waits that start together are all served and a user can sustain 19 waited creates a minute; past that a read is refused with 429, which ends the wait (`TestAnSDKWaitsReadsAgainstTheReadClass`, w3-routine/182; [ADR104 § API rate limits](ADR104-sandbox-render-parity.md#api-rate-limits-w22m443)). bex keeps Render's number: the same SDK meets the same limit on Render |
 
 Former residuals, fixed by w32/m299: a relative remote path now resolves from the sandbox's starting directory, as Render resolves it (the home directory until w3-routine/m761; `/root` or the image's `WORKDIR` since); and a token mint against a suspended sandbox starts the resume and answers at once, inside the Python SDK's 5 s HTTP timeout, while the exec stream that follows opens early and sends a keep-alive every 15 s until the resume finishes. Still open: a download from a sandbox that is still resuming answers only once the resume finishes, so a resume longer than the Python SDK's 45 s read timeout would fail that one download (a binary body has no keep-alive). The production walk measured 5 s from a suspended sandbox, so this is a bound rather than an observed failure.
+
+## Render SDK (hosting)
+
+The Python SDK's generated REST client (`render.public_api`, in `render==1.14.0`, which `render-sdk==1.14.0` installs) is a client to verify too, and its models parse strictly: a required key that is missing raises `KeyError`, and a value outside an enum raises `ValueError`. `SDK_COMPAT_HOSTING=1 bash scripts/render-sdk-compat.sh` (w22/m986, [`scripts/render-sdk-compat/hosting.py`](../scripts/render-sdk-compat/hosting.py)) runs a read-only leg instead of the sandbox walks. Through each operation's own `sync_detailed`, it calls the 76 list and retrieve operations bex serves in 19 tags: `services`, `deploys`, `events`, `environment_groups`, `custom_domains`, `projects_environments`, `postgres`, `key_value`, `registry_credentials`, `webhooks`, `notification_settings`, `workspaces`, `users`, `logs`, `metrics`, `blueprints`, `disks`, `services_routes` and `services_headers`.
+
+- **What it reads:** it pages each list to its end, 20 items a page, and reads the retrieves of each list's first 20 items, the Postgres and Key Value connection info included. A service's events are read over the last 719 hours: bex refuses an events window longer than 720 hours, where logs and metrics clamp one (`events.Service.checkWindow`). Logs are read over Render's default hour, up to 50 pages.
+- **What it prints:** one line per operation, `PASS`, `SKIP` (nothing in the workspace to call it on) or `FAIL` with each distinct failure. A failure is a status other than 2xx, or an answer the SDK cannot parse, named by the model it was building, the exception's type and the JSON path. No line carries a field value. The exit status is the number of failing operations.
+- **What it leaves out:** the reads bex does not serve: the log and metrics streams, the Workflows task-run metrics, `subscribe_logs` (a WebSocket) and `list_available_postgres_parameter_overrides` ([ADR018 § Render operation omissions](ADR018/render-operation-omissions.md)). `scripts/render-sdk-compat/test_hosting.py` fails when a read of these tags is neither walked nor left out by name, so a new SDK pin that adds one is noticed.
+
+**Production walk (w22/m986 t002, 2026-12-11 10:12:57–10:14:41 UTC, verified):**
+
+- **Setup:** `SDK_COMPAT_HOSTING=1 bash scripts/render-sdk-compat.sh` against `https://api.bex.co` at production pin `74e0dd66cd07` (the running `bex-api` image is that pin's), in `bex-canary` (`tea-daif693dqjvc73e7as3g`), with a temporary API key minted through the QA user's session and revoked afterwards (it answers 401), and the Kratos session logged out. Python 3.13.
+- **What `bex-canary` holds:** three web services (with their env vars, deploys, events and notification overrides), one environment group and one Key Value. It holds no project, Postgres, registry credential, webhook, Blueprint, disk, custom domain or secret file.
+- **Result:** 47 operations passed, 5 failed and 24 were not called. A grep of the output for the Key Value's connection strings and the services' and the group's environment values found none of them. The leg sends only `GET`s, so the workspace was left as it was.
+
+**dev-10 walk (2026-12-11):** the same leg against a disposable dev-10 workspace (disposable) holding a project with two environments, an environment group with a variable and a secret file, a registry credential and a Key Value. Those cover five reads `bex-canary` cannot reach. 29 operations passed and 2 failed: `list_env_groups` as on production, and `list_logs_values` (below). A grep of the output for the Key Value's connection strings and the group's values found none. The fixtures, the key and the user were removed afterwards.
+
+The counts are the production run's unless a row says dev-10.
+
+| Operation (`render.public_api.api.…`) | Grade | Notes |
+| --- | --- | --- |
+| `users.get_user` | [x] | 1 call |
+| `workspaces.list_owners` | [x] | 1 call |
+| `workspaces.retrieve_owner` | [x] | 1 call |
+| `workspaces.retrieve_owner_members` | [x] | 1 call |
+| `notification_settings.retrieve_owner_notification_settings` | [x] | 1 call |
+| `notification_settings.list_notification_overrides` | [x] | 1 call |
+| `notification_settings.retrieve_service_notification_overrides` | [x] | 3 calls |
+| `services.list_services` | [x] | 1 call. Every service in `bex-canary` has a runtime, so the `KeyError: 'env'` [w10/m373](../.pm/w10/blocked/m373/README.md) owns (a runtime-less buildpack service) did not occur |
+| `services.retrieve_service` | [x] | 3 calls |
+| `services.get_env_vars_for_service` | [x] | 3 calls |
+| `services.retrieve_env_var` | [x] | 6 calls |
+| `services.list_secret_files_for_service` | [x] | 3 calls |
+| `services.retrieve_secret_file` | [ ] | not reached: no service secret file in either workspace |
+| `services.list_instances` | [x] | 3 calls |
+| `services.retrieve_service_outbound_ips` | [x] | 3 calls |
+| `services.list_events` | [ ] | `ServiceEventWithCursor: ValueError at $[*].event.type (a string; not a ServiceEventType; in ServiceEvent)`, 8 of 8 pages: `env_vars_changed`, `service_hibernated` and `service_woken`, bex-only types, are among the 30 days' events. Owned by [w22/m984](../.pm/w22/blocked/m984/README.md) |
+| `events.retrieve_event` | [ ] | `Event: ValueError at $.type (a string; not an EventType)`, 9 of 42 calls: the same three types, whose ids only the list above hands out. Owned by [w22/m984](../.pm/w22/blocked/m984/README.md), after which a Render client never reaches one |
+| `deploys.list_deploys` | [x] | 3 calls |
+| `deploys.retrieve_deploy` | [x] | 12 calls |
+| `custom_domains.list_custom_domains` | [x] | 3 calls |
+| `custom_domains.retrieve_custom_domain` | [ ] | not reached: no custom domain in either workspace |
+| `services_routes.list_routes` | [ ] | `HTTP 400`, 3 of 3 calls: "service … is not a static_site" for each web service, where Render documents the list for any service and no 400. [w22/075](../.pm/w22/075.md) |
+| `services_headers.list_headers` | [ ] | `HTTP 400`, 3 of 3 calls, the same refusal. [w22/075](../.pm/w22/075.md) |
+| `environment_groups.list_env_groups` | [~] | `EnvGroupMeta: KeyError at $[*].id (missing)`, 1 of 1 calls, on production and dev-10. **As on Render:** bex answers Render's live `[{envGroup, cursor}]` list ([w6/m32 t001](../.pm/w6/done/m32/done/t001.md)), and the SDK's model comes from Render's OpenAPI, which declares a bare `[]envGroupMeta`, so the SDK raises the same against render.com |
+| `environment_groups.retrieve_env_group` | [x] | 1 call |
+| `environment_groups.retrieve_env_group_env_var` | [x] | 1 call |
+| `environment_groups.retrieve_env_group_secret_file` | [x] | dev-10 only: no secret file in `bex-canary`'s group |
+| `projects_environments.list_projects` | [x] | 1 call |
+| `projects_environments.retrieve_project` | [x] | dev-10 only: no project in `bex-canary` |
+| `projects_environments.list_environments` | [x] | dev-10 only |
+| `projects_environments.retrieve_environment` | [x] | dev-10 only, 2 calls |
+| `postgres.list_postgres` | [x] | 1 call |
+| `postgres.retrieve_postgres` | [ ] | not reached: no Postgres in either workspace. A Postgres with no `version` raises `KeyError: 'version'`, owned by [w10/m373](../.pm/w10/blocked/m373/README.md) |
+| `postgres.retrieve_postgres_connection_info` | [ ] | not reached: no Postgres |
+| `postgres.retrieve_postgres_recovery_info` | [ ] | not reached: no Postgres |
+| `postgres.list_postgres_export` | [ ] | not reached: no Postgres |
+| `postgres.list_postgres_users` | [ ] | not reached: no Postgres |
+| `postgres.list_postgres_parameter_overrides` | [ ] | not reached: no Postgres |
+| `postgres.list_postgres_processes` | [ ] | not reached: no Postgres |
+| `postgres.list_postgres_sizes` | [ ] | not reached: no Postgres |
+| `postgres.list_postgres_table_scans` | [ ] | not reached: no Postgres |
+| `postgres.list_postgres_top_queries` | [ ] | not reached: no Postgres |
+| `key_value.list_key_value` | [x] | 1 call |
+| `key_value.retrieve_key_value` | [x] | 1 call |
+| `key_value.retrieve_key_value_connection_info` | [x] | 1 call |
+| `registry_credentials.list_registry_credentials` | [x] | 1 call |
+| `registry_credentials.retrieve_registry_credential` | [x] | dev-10 only: no registry credential in `bex-canary` |
+| `webhooks.list_webhooks` | [x] | 1 call |
+| `webhooks.retrieve_webhook` | [ ] | not reached: no webhook in `bex-canary`, and dev-10's Hobby workspace cannot create one (Pro and up, as on Render) |
+| `webhooks.list_webhook_events` | [ ] | not reached: no webhook |
+| `blueprints.list_blueprints` | [x] | 1 call |
+| `blueprints.retrieve_blueprint` | [ ] | not reached: no Blueprint in either workspace |
+| `blueprints.list_blueprint_syncs` | [ ] | not reached: no Blueprint |
+| `disks.list_disks` | [x] | 1 call |
+| `disks.retrieve_disk` | [ ] | not reached: no disk in either workspace |
+| `disks.list_snapshots` | [ ] | not reached: no disk. The SDK reads this list's answer only as `201`, as Render's OpenAPI declares it |
+| `logs.list_logs` | [x] | 50 pages of the services' and the Key Value's last hour, the leg's bound |
+| `logs.list_logs_values` | [ ] | each of the six labels passed on production, for the three services and the Key Value together. On dev-10, for a Key Value alone, `host`, `method`, `statusCode` and `type` answer `HTTP 400` ("managed datastore log label … is unsupported"), where Render documents every label for every resource. [w22/076](../.pm/w22/076.md) |
+| `metrics.get_cpu` | [x] | 4 calls: each service and the Key Value |
+| `metrics.get_cpu_limit` | [x] | 4 calls |
+| `metrics.get_cpu_target` | [x] | 3 calls: each service |
+| `metrics.get_memory` | [x] | 4 calls |
+| `metrics.get_memory_limit` | [x] | 4 calls |
+| `metrics.get_memory_target` | [x] | 3 calls |
+| `metrics.get_instance_count` | [x] | 3 calls |
+| `metrics.get_http_requests` | [x] | 3 calls |
+| `metrics.get_http_latency` | [x] | 3 calls |
+| `metrics.get_bandwidth` | [x] | 3 calls |
+| `metrics.get_bandwidth_sources` | [x] | 3 calls |
+| `metrics.get_disk_usage` | [x] | 3 calls |
+| `metrics.get_disk_capacity` | [x] | 3 calls |
+| `metrics.get_active_connections` | [x] | 1 call: the Key Value |
+| `metrics.get_replication_lag` | [ ] | not reached: no Postgres |
+| `metrics.list_application_filter_values` | [x] | 3 calls |
+| `metrics.list_http_filter_values` | [x] | 3 calls |
+| `metrics.list_path_filter_values` | [x] | 3 calls |

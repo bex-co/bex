@@ -11,6 +11,7 @@ set -euo pipefail
 #   RENDER_API_KEY        a bex bearer token (an API key or an OAuth token) for
 #                         the workspace
 #   RENDER_WORKSPACE_ID   the workspace (tea-…) to create the fixture sandbox in
+#                         (with SDK_COMPAT_HOSTING=1, the workspace to read)
 # Optional:
 #   SDK_COMPAT_ONLY=python|typescript   run one SDK
 #   SDK_COMPAT_PYTHON                   the interpreter for the Python SDK, 3.11
@@ -29,6 +30,15 @@ set -euo pipefail
 #                                       Python leg also pages that
 #                                       organization's audit log (skipped
 #                                       without them)
+#   SDK_COMPAT_HOSTING=1                run only the read-only hosting leg
+#                                       (w22/m986, render-sdk-compat/hosting.py):
+#                                       the Python SDK's generated client lists
+#                                       and retrieves every hosting resource of
+#                                       the workspace bex serves, printing a
+#                                       grade per operation and no field value.
+#                                       It creates and changes nothing, so it
+#                                       can read a real workspace; the sandbox
+#                                       walks below do not run.
 #
 # Walks every sandbox method of both SDKs and every typed error bex can raise
 # (see the scenario files): creates short-lived deny-all sandboxes, two sandbox
@@ -53,6 +63,8 @@ only="${SDK_COMPAT_ONLY:-}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 status=0
+hosting="${SDK_COMPAT_HOSTING:-}"
+[ -z "$hosting" ] || only=python
 
 if [ -z "$only" ] || [ "$only" = python ]; then
   echo "==> Render Python SDK render-sdk==$python_sdk_version"
@@ -63,7 +75,9 @@ if [ -z "$only" ] || [ "$only" = python ]; then
   fi
   "$python" -m venv "$work/venv"
   "$work/venv/bin/pip" install --quiet --disable-pip-version-check "render-sdk==$python_sdk_version"
-  "$work/venv/bin/python" -I scripts/render-sdk-compat/scenario.py || status=$((status + $?))
+  scenario=scenario.py
+  [ -z "$hosting" ] || scenario=hosting.py
+  "$work/venv/bin/python" -I "scripts/render-sdk-compat/$scenario" || status=$((status + $?))
 fi
 if [ -z "$only" ] || [ "$only" = typescript ]; then
   echo "==> Render TypeScript SDK @renderinc/sdk@$typescript_sdk_version"
