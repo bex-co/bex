@@ -853,14 +853,6 @@ const deKeyValue: Record<string, TranslationEntry> = {
     message: "Zeitraum",
     description: "Accessible label for the log time-range select",
   },
-  "keyvalue.logsAllInstances": {
-    message: "Alle Instanzen",
-    description: "Default option in the instance filter (no filter applied)",
-  },
-  "keyvalue.logsSearchPlaceholder": {
-    message: "Logs durchsuchen…",
-    description: "Placeholder for the log text-search input",
-  },
   "keyvalue.logsLoading": {
     message: "Logs werden geladen…",
     description: "Loading state message while fetching logs",

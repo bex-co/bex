@@ -38,6 +38,16 @@ describe("parseSearchOperators", () => {
       filters: {},
     });
   });
+
+  // w4/824: a datastore's box lifts only the fields its read takes.
+  it("keeps an operator outside the explorer's fields as text", () => {
+    expect(
+      parseSearchOperators("level:warning BGSAVE status_code:500", ["level"]),
+    ).toEqual({
+      text: "BGSAVE status_code:500",
+      filters: { level: "warning" },
+    });
+  });
 });
 
 // Render's per-type fields (`log-filters-*.js`, w4/m887): application lines
@@ -54,6 +64,19 @@ describe("searchFields", () => {
       "instance",
     ]);
     expect(searchFields(false)).toEqual(["level", "instance"]);
+  });
+
+  // w4/824: Render's `shouldDisplayInstanceId: false` (a Postgres, a Key
+  // Value, a sandbox) drops `instance:` from either type.
+  it("offers no instance: where the lines name none", () => {
+    expect(searchFields(false, { instances: false })).toEqual(["level"]);
+    expect(searchFields(true, { instances: false })).toEqual([
+      "level",
+      "method",
+      "statusCode",
+      "host",
+      "path",
+    ]);
   });
 
   it("parses every field it offers back from its name", () => {

@@ -824,14 +824,6 @@ const koKeyValue: Record<string, TranslationEntry> = {
     message: "시간 범위",
     description: "Accessible label for the log time-range select",
   },
-  "keyvalue.logsAllInstances": {
-    message: "모든 인스턴스",
-    description: "Default option in the instance filter (no filter applied)",
-  },
-  "keyvalue.logsSearchPlaceholder": {
-    message: "로그 검색…",
-    description: "Placeholder for the log text-search input",
-  },
   "keyvalue.logsLoading": {
     message: "로그를 불러오는 중…",
     description: "Loading state message while fetching logs",

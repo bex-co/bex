@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import type { UseLogHistoryResult } from "../../hooks/use-log-history";
 import { SandboxLogViewer } from "../datastore-log-viewer";
 import { useMostRecentLog } from "../../hooks/use-most-recent-log";
@@ -93,7 +93,7 @@ beforeEach(() => {
 });
 
 describe("SandboxLogViewer", () => {
-  it("reads the group's lines for the sandbox alone, with no instance to pick", () => {
+  it("reads the group's lines for the sandbox alone, with no instance to pick", async () => {
     state.lines = [line(1), line(2)];
     render(
       <SandboxLogViewer
@@ -112,8 +112,15 @@ describe("SandboxLogViewer", () => {
       undefined,
       SANDBOX,
     );
-    // Range and level only: a sandbox line has no instance to discover.
-    expect(screen.getAllByRole("combobox")).toHaveLength(2);
+    // The range alone, and Render's search box offering level: alone
+    // (w4/824): a sandbox line has no instance to discover.
+    expect(screen.getAllByRole("combobox")).toHaveLength(1);
+    await userEvent.click(screen.getByRole("textbox", { name: "Search logs" }));
+    expect(
+      within(screen.getByRole("listbox", { name: "Add a filter" }))
+        .getAllByRole("option")
+        .map((option) => option.textContent?.split(":")[0]),
+    ).toEqual(["level"]);
     expect(labelValues).toHaveBeenCalledWith(GROUP, "instance", {
       skip: true,
     });

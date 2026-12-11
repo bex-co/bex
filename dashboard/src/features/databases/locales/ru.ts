@@ -2387,18 +2387,6 @@ const ruDatabases: Record<string, TranslationEntry> = {
     message: "Период времени",
     description: "Managed Postgres log range filter label",
   },
-  "databases.logsInstanceLabel": {
-    message: "Инстанс базы данных",
-    description: "Managed Postgres log instance filter label",
-  },
-  "databases.logsAllInstances": {
-    message: "Все инстансы",
-    description: "Managed Postgres log instance filter all option",
-  },
-  "databases.logsSearchPlaceholder": {
-    message: "Поиск по логам базы данных",
-    description: "Managed Postgres log search placeholder",
-  },
   "databases.logsLoading": {
     message: "Загрузка логов базы данных…",
     description: "Managed Postgres logs loading state",

@@ -2293,18 +2293,6 @@ const jaDatabases: Record<string, TranslationEntry> = {
     message: "期間",
     description: "Managed Postgres log range filter label",
   },
-  "databases.logsInstanceLabel": {
-    message: "データベースインスタンス",
-    description: "Managed Postgres log instance filter label",
-  },
-  "databases.logsAllInstances": {
-    message: "すべてのインスタンス",
-    description: "Managed Postgres log instance filter all option",
-  },
-  "databases.logsSearchPlaceholder": {
-    message: "データベースログを検索",
-    description: "Managed Postgres log search placeholder",
-  },
   "databases.logsLoading": {
     message: "データベースログを読み込み中…",
     description: "Managed Postgres logs loading state",

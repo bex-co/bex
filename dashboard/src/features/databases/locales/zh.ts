@@ -2234,18 +2234,6 @@ const zhDatabases: Record<string, TranslationEntry> = {
     message: "时间范围",
     description: "Managed Postgres log range filter label",
   },
-  "databases.logsInstanceLabel": {
-    message: "数据库实例",
-    description: "Managed Postgres log instance filter label",
-  },
-  "databases.logsAllInstances": {
-    message: "所有实例",
-    description: "Managed Postgres log instance filter all option",
-  },
-  "databases.logsSearchPlaceholder": {
-    message: "搜索数据库日志",
-    description: "Managed Postgres log search placeholder",
-  },
   "databases.logsLoading": {
     message: "正在加载数据库日志…",
     description: "Managed Postgres logs loading state",

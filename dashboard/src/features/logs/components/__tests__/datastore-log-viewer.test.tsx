@@ -13,6 +13,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import type { UseLogHistoryResult } from "../../hooks/use-log-history";
 import { DatastoreLogViewer } from "../datastore-log-viewer";
@@ -299,17 +300,17 @@ describe("DatastoreLogViewer", () => {
 // w4/m219 (a850): text typed into the server-rendered datastore log search
 // before handlers attach is wiped by hydration — on both callers.
 it.each([
-  ["databases", "dpg-example", "Search database logs"],
-  ["keyvalue", "red-example", "Search logs…"],
+  ["databases", "dpg-example"],
+  ["keyvalue", "red-example"],
 ] as const)(
   "keeps the %s log search uneditable until hydration (w4/m219)",
-  async (kind, resource, label) => {
+  async (kind, resource) => {
     state.lines = [line(0)];
     const { hydrate, getByRole } = serverRendered(
       <DatastoreLogViewer kind={kind} resource={resource} />,
     );
     const search = () =>
-      getByRole<HTMLInputElement>("textbox", { name: label });
+      getByRole<HTMLInputElement>("textbox", { name: "Search logs" });
     expect(search().disabled).toBe(true);
     await hydrate();
     expect(search().disabled).toBe(false);
@@ -342,8 +343,9 @@ describe("DatastoreLogViewer level and live tail (w5/m139)", () => {
     streams = [];
   });
 
-  it("filters the history by level and writes it to the URL", async () => {
+  it("filters the history by a linked level's chip and writes a picked one to the URL", async () => {
     const onFiltersChange = vi.fn();
+    const user = userEvent.setup();
     render(
       <DatastoreLogViewer
         kind="keyvalue"
@@ -357,10 +359,17 @@ describe("DatastoreLogViewer level and live tail (w5/m139)", () => {
       expect.objectContaining({ level: "warning" }),
       expect.anything(),
     );
-    await userEvent.click(screen.getByRole("combobox", { name: "Level" }));
+    // The link's level is the box's chip; editing it lists the levels.
+    await user.click(screen.getByRole("button", { name: "level: warning" }));
+    await user.clear(
+      screen.getByRole("textbox", { name: "Value of the level filter" }),
+    );
+    const values = screen.getByRole("listbox", {
+      name: "Common filter values",
+    });
     // Valkey's markers name no error level, so Key Value does not offer one.
-    expect(screen.queryByRole("option", { name: "error" })).toBeNull();
-    await userEvent.click(screen.getByRole("option", { name: "debug" }));
+    expect(within(values).queryByRole("option", { name: "error" })).toBeNull();
+    await user.click(within(values).getByRole("option", { name: "debug" }));
     expect(onFiltersChange).toHaveBeenLastCalledWith({ level: "debug" });
   });
 
@@ -634,8 +643,9 @@ describe("DatastoreLogViewer row menu (w3/m528)", () => {
 // Live tail is a range (w3/m537).
 describe("DatastoreLogViewer Live tail range (w3/m537)", () => {
   it("holds no Live switch, ready or pending, with the pending row's controls", async () => {
-    const { DatastoreLogsSkeleton } =
-      await import("@/common/components/route-skeletons");
+    const { DatastoreLogsSkeleton } = await import(
+      "@/common/components/route-skeletons"
+    );
     const ready = render(
       <DatastoreLogViewer kind="databases" resource="dpg-example" />,
     ).container;
@@ -643,10 +653,13 @@ describe("DatastoreLogViewer Live tail range (w3/m537)", () => {
     for (const root of [ready, pending]) {
       expect(root.querySelector('[role="switch"]')).toBeNull();
     }
-    // Range, instance, level, search, then Maximize and Options.
+    // Search, range, then Maximize and Options (w4/824), as the ready row.
     expect(
       pending.querySelector('[data-skeleton-region="log-filters"]')!.children,
-    ).toHaveLength(5);
+    ).toHaveLength(3);
+    expect(
+      ready.querySelector("[data-log-search]")!.parentElement!.children,
+    ).toHaveLength(3);
   });
 
   it("picks Live tail from New logs in Live Tail, which tails the tab", async () => {
@@ -759,8 +772,9 @@ describe("DatastoreLogViewer per role", () => {
 // ends where the ready page does on both Last hour and Live tail.
 describe("DatastoreLogsSkeleton stream status parity (w3/173)", () => {
   async function renderPendingAt(href: string) {
-    const { DatastoreLogsSkeleton } =
-      await import("@/common/components/route-skeletons");
+    const { DatastoreLogsSkeleton } = await import(
+      "@/common/components/route-skeletons"
+    );
     const root = createRootRoute();
     const logs = createRoute({
       getParentRoute: () => root,
@@ -784,8 +798,9 @@ describe("DatastoreLogsSkeleton stream status parity (w3/173)", () => {
   }
 
   it("omits the stream status line outside a router without warning", async () => {
-    const { DatastoreLogsSkeleton } =
-      await import("@/common/components/route-skeletons");
+    const { DatastoreLogsSkeleton } = await import(
+      "@/common/components/route-skeletons"
+    );
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       const { container } = render(<DatastoreLogsSkeleton />);
@@ -1058,5 +1073,97 @@ describe("DatastoreLogViewer Live tail and custom range empty states (w4/819)", 
     );
     expect(screen.getByText("No upgrade logs yet.")).toBeInTheDocument();
     expect(screen.queryByText("No logs to show")).toBeNull();
+  });
+});
+
+// w4/824: a Postgres's, a Key Value's and a sandbox's Logs search with
+// Render's box, whose Add a filter offers `level:` alone: Render's datastore
+// and sandbox explorers pass `shouldDisplayInstanceId: false` and one `app`
+// log type (`index-*.js`, `log-filters-*.js`, read 2026-12-10).
+describe("DatastoreLogViewer search box (w4/824)", () => {
+  const search = () => screen.getByRole("textbox", { name: "Search logs" });
+  const addFilter = () =>
+    screen.queryByRole("listbox", { name: "Add a filter" });
+  const lastRead = () =>
+    useHistorySpy.mock.calls.at(-1)?.[1] as typeof EMPTY_LOG_FILTERS;
+
+  it.each([
+    ["databases", "dpg-example"],
+    ["keyvalue", "red-example"],
+  ] as const)(
+    "a %s tab offers level: alone, and no Level or Instance select",
+    async (kind, resource) => {
+      const user = userEvent.setup();
+      render(<DatastoreLogViewer kind={kind} resource={resource} />);
+      expect(screen.getAllByRole("combobox")).toHaveLength(1);
+      await user.click(search());
+      expect(
+        within(addFilter()!)
+          .getAllByRole("option")
+          .map((option) => option.textContent?.split(":")[0]),
+      ).toEqual(["level"]);
+      expect(screen.getByRole("link", { name: "Syntax tips" })).toBeVisible();
+    },
+  );
+
+  it("makes level:error a chip that narrows the read", async () => {
+    const user = userEvent.setup();
+    render(<DatastoreLogViewer kind="databases" resource="dpg-example" />);
+    await user.click(search());
+    await user.keyboard("level:error{Enter}");
+    expect(screen.getByRole("button", { name: "level: error" })).toBeVisible();
+    expect(lastRead()).toMatchObject({ level: "error", text: "" });
+    // Its ✕ widens the read again.
+    await user.click(
+      screen.getByRole("button", { name: "Remove level filter" }),
+    );
+    expect(lastRead()).toMatchObject({ level: "" });
+  });
+
+  it("lifts a pasted level: out of the text after the pause, in one URL write", async () => {
+    const onFiltersChange = vi.fn();
+    render(
+      <DatastoreLogViewer
+        kind="keyvalue"
+        resource="red-example"
+        filters={{ text: "", instance: "", level: "" }}
+        onFiltersChange={onFiltersChange}
+      />,
+    );
+    // A service-only operator stays text: the datastore read refuses it.
+    fireEvent.change(search(), {
+      target: { value: "level:warning BGSAVE status_code:500" },
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+    expect(search()).toHaveValue("BGSAVE status_code:500");
+    expect(onFiltersChange).toHaveBeenCalledTimes(1);
+    expect(onFiltersChange).toHaveBeenCalledWith({
+      text: "BGSAVE status_code:500",
+      level: "warning",
+    });
+  });
+
+  it("shows a linked instance as its chip, narrowing the read until it is removed", async () => {
+    const onFiltersChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <DatastoreLogViewer
+        kind="databases"
+        resource="dpg-example"
+        filters={{ text: "", instance: "dpg-example-1", level: "" }}
+        onFiltersChange={onFiltersChange}
+      />,
+    );
+    expect(lastRead()).toMatchObject({ instance: "dpg-example-1" });
+    expect(
+      screen.getByRole("button", { name: "instance: dpg-example-1" }),
+    ).toBeVisible();
+    // Add a filter still offers level: alone.
+    await user.click(search());
+    expect(within(addFilter()!).getAllByRole("option")).toHaveLength(1);
+    await user.click(
+      screen.getByRole("button", { name: "Remove instance filter" }),
+    );
+    expect(onFiltersChange).toHaveBeenLastCalledWith({ instance: "" });
   });
 });

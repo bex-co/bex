@@ -2282,18 +2282,6 @@ const koDatabases: Record<string, TranslationEntry> = {
     message: "시간 범위",
     description: "Managed Postgres log range filter label",
   },
-  "databases.logsInstanceLabel": {
-    message: "데이터베이스 인스턴스",
-    description: "Managed Postgres log instance filter label",
-  },
-  "databases.logsAllInstances": {
-    message: "모든 인스턴스",
-    description: "Managed Postgres log instance filter all option",
-  },
-  "databases.logsSearchPlaceholder": {
-    message: "데이터베이스 로그 검색",
-    description: "Managed Postgres log search placeholder",
-  },
   "databases.logsLoading": {
     message: "데이터베이스 로그를 불러오는 중…",
     description: "Managed Postgres logs loading state",

@@ -844,14 +844,6 @@ const enKeyValue: Record<string, TranslationEntry> = {
     message: "Time range",
     description: "Accessible label for the log time-range select",
   },
-  "keyvalue.logsAllInstances": {
-    message: "All instances",
-    description: "Default option in the instance filter (no filter applied)",
-  },
-  "keyvalue.logsSearchPlaceholder": {
-    message: "Search logs…",
-    description: "Placeholder for the log text-search input",
-  },
   "keyvalue.logsLoading": {
     message: "Loading logs…",
     description: "Loading state message while fetching logs",

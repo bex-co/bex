@@ -453,10 +453,6 @@ const ko: Record<string, TranslationEntry> = {
     message: "시간 범위",
     description: "Sandbox Logs tab: accessible label of the time range picker",
   },
-  "sandboxGroupPages.logsSearchPlaceholder": {
-    message: "로그 검색…",
-    description: "Sandbox Logs tab: search box placeholder and label",
-  },
   "sandboxGroupPages.tabVersions": {
     message: "버전",
     description: "Image drawer tab",

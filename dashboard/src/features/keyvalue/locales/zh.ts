@@ -826,14 +826,6 @@ const zhKeyValue: Record<string, TranslationEntry> = {
     message: "时间范围",
     description: "Accessible label for the log time-range select",
   },
-  "keyvalue.logsAllInstances": {
-    message: "所有实例",
-    description: "Default option in the instance filter (no filter applied)",
-  },
-  "keyvalue.logsSearchPlaceholder": {
-    message: "搜索日志…",
-    description: "Placeholder for the log text-search input",
-  },
   "keyvalue.logsLoading": {
     message: "加载日志中…",
     description: "Loading state message while fetching logs",

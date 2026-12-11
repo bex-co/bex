@@ -496,10 +496,6 @@ const de: Record<string, TranslationEntry> = {
     message: "Zeitraum",
     description: "Sandbox Logs tab: accessible label of the time range picker",
   },
-  "sandboxGroupPages.logsSearchPlaceholder": {
-    message: "Logs durchsuchen…",
-    description: "Sandbox Logs tab: search box placeholder and label",
-  },
   "sandboxGroupPages.tabVersions": {
     message: "Versionen",
     description: "Image drawer tab",

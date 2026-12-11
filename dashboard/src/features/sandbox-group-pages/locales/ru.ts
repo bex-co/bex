@@ -582,10 +582,6 @@ const ru: Record<string, TranslationEntry> = {
     message: "Период времени",
     description: "Sandbox Logs tab: accessible label of the time range picker",
   },
-  "sandboxGroupPages.logsSearchPlaceholder": {
-    message: "Поиск по логам…",
-    description: "Sandbox Logs tab: search box placeholder and label",
-  },
   "sandboxGroupPages.tabVersions": {
     message: "Версии",
     description: "Image drawer tab",

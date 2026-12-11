@@ -2368,18 +2368,6 @@ const esDatabases: Record<string, TranslationEntry> = {
     message: "Intervalo de tiempo",
     description: "Managed Postgres log range filter label",
   },
-  "databases.logsInstanceLabel": {
-    message: "Instancia de la base de datos",
-    description: "Managed Postgres log instance filter label",
-  },
-  "databases.logsAllInstances": {
-    message: "Todas las instancias",
-    description: "Managed Postgres log instance filter all option",
-  },
-  "databases.logsSearchPlaceholder": {
-    message: "Buscar en los logs de la base de datos",
-    description: "Managed Postgres log search placeholder",
-  },
   "databases.logsLoading": {
     message: "Cargando logs de la base de datos…",
     description: "Managed Postgres logs loading state",

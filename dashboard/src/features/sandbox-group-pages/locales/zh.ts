@@ -448,10 +448,6 @@ const zh: Record<string, TranslationEntry> = {
     message: "时间范围",
     description: "Sandbox Logs tab: accessible label of the time range picker",
   },
-  "sandboxGroupPages.logsSearchPlaceholder": {
-    message: "搜索日志…",
-    description: "Sandbox Logs tab: search box placeholder and label",
-  },
   "sandboxGroupPages.tabVersions": {
     message: "版本",
     description: "Image drawer tab",

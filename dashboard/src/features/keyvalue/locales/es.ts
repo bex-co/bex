@@ -843,14 +843,6 @@ const esKeyValue: Record<string, TranslationEntry> = {
     message: "Intervalo de tiempo",
     description: "Accessible label for the log time-range select",
   },
-  "keyvalue.logsAllInstances": {
-    message: "Todas las instancias",
-    description: "Default option in the instance filter (no filter applied)",
-  },
-  "keyvalue.logsSearchPlaceholder": {
-    message: "Buscar en los logs…",
-    description: "Placeholder for the log text-search input",
-  },
   "keyvalue.logsLoading": {
     message: "Cargando logs…",
     description: "Loading state message while fetching logs",

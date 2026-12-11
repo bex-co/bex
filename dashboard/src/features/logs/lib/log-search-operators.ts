@@ -56,14 +56,19 @@ export function hostExample(
 /**
  * The fields a log view's search offers, as Render's do per log type:
  * application lines carry a level and an instance, and request lines add the
- * method, status code, host and path.
+ * method, status code, host and path. An explorer whose lines name no
+ * instance (Render's `shouldDisplayInstanceId: false`: a Postgres, a Key
+ * Value or a sandbox) offers no `instance:` (w4/824).
  */
 export function searchFields(
   requestLines: boolean,
+  { instances = true }: { instances?: boolean } = {},
 ): readonly StructuredFilterKey[] {
-  return requestLines
-    ? SEARCH_FIELDS
-    : SEARCH_FIELDS.filter((key) => key === "level" || key === "instance");
+  return SEARCH_FIELDS.filter(
+    (key) =>
+      (requestLines || key === "level" || key === "instance") &&
+      (instances || key !== "instance"),
+  );
 }
 
 // A `name:value` term filters on that field instead of matching text, with
@@ -79,9 +84,13 @@ const OPERATOR_TERM = /^([A-Za-z_]+):(\S+)$/;
 /**
  * Splits a search string into Render's field operators and the remaining
  * free text. An unknown `name:` stays text, and so does an operator with no
- * value; a repeated operator keeps its last value.
+ * value or one outside `fields` (an explorer's own); a repeated operator
+ * keeps its last value.
  */
-export function parseSearchOperators(text: string): {
+export function parseSearchOperators(
+  text: string,
+  fields: readonly StructuredFilterKey[] = SEARCH_FIELDS,
+): {
   text: string;
   filters: Partial<Pick<LogFilters, StructuredFilterKey>>;
 } {
@@ -90,7 +99,7 @@ export function parseSearchOperators(text: string): {
   for (const term of text.trim().split(/\s+/)) {
     const match = OPERATOR_TERM.exec(term);
     const key = match && SEARCH_OPERATORS.get(match[1].toLowerCase());
-    if (match && key) filters[key] = match[2];
+    if (match && key && fields.includes(key)) filters[key] = match[2];
     else if (term) rest.push(term);
   }
   return { text: rest.join(" "), filters };

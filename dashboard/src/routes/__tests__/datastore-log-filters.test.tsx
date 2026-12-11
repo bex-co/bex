@@ -18,7 +18,8 @@ import { setupVirtualGeometry } from "@/test/virtual-geometry";
 // w4/228: the datastore Logs tab's text and instance filters lived in local
 // state, so a reload or a copied link silently dropped them while the range
 // survived. Both production mounts are exercised through their real route
-// components and validators.
+// components and validators. Since w4/824 the level and a linked instance are
+// chips in Render's search box, which offers `level:` alone.
 
 const queries = vi.hoisted(
   () => [] as { resource: string; text: string; instance: string }[],
@@ -60,8 +61,9 @@ vi.mock("@/features/keyvalue/hooks/use-key-value-instance-types", () => ({
 }));
 
 vi.mock("@/features/capabilities/hooks/use-lifecycle-gate", async () => {
-  const { mockAllowedLifecycleGate } =
-    await import("@/test/mocks/lifecycle-gate");
+  const { mockAllowedLifecycleGate } = await import(
+    "@/test/mocks/lifecycle-gate"
+  );
   return mockAllowedLifecycleGate();
 });
 
@@ -163,14 +165,12 @@ const MOUNTS = [
     logs: "/databases/dpg-main/logs?",
     resource: "dpg-main",
     instance: "dpg-main-0",
-    instanceLabel: "Database instance",
   },
   {
     name: "Key Value",
     logs: "/keyvalue/red-cache/logs?",
     resource: "red-cache",
     instance: "red-cache-931irt8468joti9ne4fj",
-    instanceLabel: "Instance",
   },
 ] as const;
 
@@ -182,7 +182,10 @@ function renderAt(mount: Mount, href: string) {
     : renderKeyValuePages({ "/logs": KeyValueLogsRoute }, href);
 }
 
-const searchBox = () => screen.findByRole("textbox");
+const searchBox = () => screen.findByRole("textbox", { name: "Search logs" });
+// A chip names its whole value in its title (an instance's text is its slug).
+const chip = (label: string, value: string) =>
+  screen.queryByTitle(`${label}: ${value}`);
 
 beforeEach(() => {
   queries.length = 0;
@@ -191,16 +194,15 @@ beforeEach(() => {
 });
 
 describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
-  const instancePicker = () =>
-    screen.getByRole("combobox", { name: mount.instanceLabel });
+  const instanceChip = () => chip("instance", mount.instance);
 
   it("restores text + instance from a copied link, querying them first, without rewriting the URL", async () => {
     const href = `${mount.logs}range=7d&text=Ready%20to%20accept&instance=${mount.instance}`;
     const router = await renderAt(mount, href);
 
     expect(await searchBox()).toHaveValue("Ready to accept");
-    // Discovery has not named the instance yet; the linked one still shows.
-    expect(instancePicker()).toHaveTextContent(mount.instance);
+    // The linked instance is its chip, though Add a filter offers none.
+    expect(instanceChip()).toBeVisible();
     // The very first history query is the filtered one — no unfiltered flash.
     expect(queries[0]).toEqual({
       resource: mount.resource,
@@ -216,8 +218,7 @@ describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
     expect(router.history.length).toBe(1);
   });
 
-  it("writes typed text and a picked instance, and survives a reload", async () => {
-    labels.values = [mount.instance];
+  it("writes typed text and a picked level, and survives a reload", async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     const router = await renderAt(mount, `${mount.logs}range=7d`);
 
@@ -227,27 +228,27 @@ describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
         text: "checkpoint",
       }),
     );
-    await user.click(instancePicker());
-    await user.click(screen.getByRole("option", { name: mount.instance }));
+    await user.click(await searchBox());
+    await user.keyboard(" level:");
+    await user.click(screen.getByRole("option", { name: "warning" }));
     await waitFor(() =>
       expect(router.state.location.search).toMatchObject({
         range: "7d",
         text: "checkpoint",
-        instance: mount.instance,
+        level: "warning",
       }),
     );
 
-    // Reload: a fresh router at the written URL restores both controls.
+    // Reload: a fresh router at the written URL restores both.
     const href = router.state.location.href;
     cleanup();
-    queries.length = 0;
-    labels.values = [];
+    historyCalls.length = 0;
     await renderAt(mount, href);
     expect(await searchBox()).toHaveValue("checkpoint");
-    expect(instancePicker()).toHaveTextContent(mount.instance);
-    expect(queries[0]).toMatchObject({
+    expect(chip("level", "warning")).toBeVisible();
+    expect(historyCalls[0]).toMatchObject({
       text: "checkpoint",
-      instance: mount.instance,
+      level: "warning",
     });
   });
 
@@ -259,8 +260,9 @@ describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
     );
 
     fireEvent.change(await searchBox(), { target: { value: "" } });
-    await user.click(instancePicker());
-    await user.click(screen.getByRole("option", { name: /All instances/ }));
+    await user.click(
+      screen.getByRole("button", { name: "Remove instance filter" }),
+    );
     await waitFor(() => {
       const search = router.state.location.search as Record<string, unknown>;
       expect(search.text).toBeUndefined();
@@ -308,7 +310,7 @@ describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
     await waitFor(() =>
       expect(screen.getByRole("textbox")).toHaveValue("second"),
     );
-    expect(instancePicker()).toHaveTextContent(mount.instance);
+    expect(instanceChip()).toBeVisible();
     expect(queries.at(-1)).toMatchObject({
       text: "second",
       instance: mount.instance,
@@ -321,7 +323,7 @@ describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
     await waitFor(() =>
       expect(screen.getByRole("textbox")).toHaveValue("first"),
     );
-    expect(instancePicker()).toHaveTextContent("All instances");
+    expect(instanceChip()).toBeNull();
     // Adopted straight away — never re-querying the value being left.
     expect(queries.at(-1)).toMatchObject({ text: "first", instance: "" });
     expect(queries.some((q) => q.text === "second" && q.instance === "")).toBe(
@@ -376,10 +378,8 @@ describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
     const router = await renderAt(mount, href);
 
     expect(await searchBox()).toHaveValue("checkpoint");
-    expect(instancePicker()).toHaveTextContent(mount.instance);
-    expect(
-      screen.getByRole("combobox", { name: "Level" }),
-    ).toHaveTextContent("warning");
+    expect(instanceChip()).toBeVisible();
+    expect(chip("level", "warning")).toBeVisible();
     expect(historyCalls[0]).toEqual({
       resource: mount.resource,
       text: "checkpoint",
@@ -423,10 +423,8 @@ describe.each(MOUNTS)("$name Logs filter URL state (w4/228)", (mount) => {
     await renderAt(mount, href);
 
     expect(await searchBox()).toHaveValue("mine");
-    expect(instancePicker()).toHaveTextContent(mount.instance);
-    expect(
-      screen.getByRole("combobox", { name: "Level" }),
-    ).toHaveTextContent("info");
+    expect(instanceChip()).toBeVisible();
+    expect(chip("level", "info")).toBeVisible();
     expect(historyCalls[0]).toMatchObject({
       resource: mount.resource,
       text: "mine",

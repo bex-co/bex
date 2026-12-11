@@ -837,14 +837,6 @@ const jaKeyValue: Record<string, TranslationEntry> = {
     message: "期間",
     description: "Accessible label for the log time-range select",
   },
-  "keyvalue.logsAllInstances": {
-    message: "すべてのインスタンス",
-    description: "Default option in the instance filter (no filter applied)",
-  },
-  "keyvalue.logsSearchPlaceholder": {
-    message: "ログを検索…",
-    description: "Placeholder for the log text-search input",
-  },
   "keyvalue.logsLoading": {
     message: "ログを読み込み中…",
     description: "Loading state message while fetching logs",

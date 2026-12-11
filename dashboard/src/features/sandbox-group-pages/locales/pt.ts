@@ -536,10 +536,6 @@ const pt: Record<string, TranslationEntry> = {
     message: "Intervalo de tempo",
     description: "Sandbox Logs tab: accessible label of the time range picker",
   },
-  "sandboxGroupPages.logsSearchPlaceholder": {
-    message: "Pesquisar logs…",
-    description: "Sandbox Logs tab: search box placeholder and label",
-  },
   "sandboxGroupPages.tabVersions": {
     message: "Versões",
     description: "Image drawer tab",

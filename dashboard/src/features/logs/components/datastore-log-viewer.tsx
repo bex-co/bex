@@ -1,14 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Loader2, Search } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { LogsGate } from "@/features/capabilities/components/logs-gate";
-import { Input } from "@/common/components/ui/input.tsx";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/common/components/ui/select.tsx";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { cn } from "@/common/lib/utils/utils.ts";
@@ -25,6 +17,7 @@ import { LogTruncationNotice } from "./log-truncation-notice";
 import { LogPanelSkeleton } from "./log-panel-skeleton";
 import { StreamDisconnected, StreamStatus } from "./log-viewer";
 import { LogRangeSelect } from "./log-range-select";
+import { LogSearchBox } from "./log-search-box";
 import { useLogRetentionBound } from "../hooks/use-log-retention";
 import { useMostRecentLog } from "../hooks/use-most-recent-log";
 import {
@@ -34,6 +27,10 @@ import {
   type EventSourceFactory,
 } from "../hooks/use-live-logs";
 import { mergeLogLines } from "../lib/map";
+import {
+  parseSearchOperators,
+  searchFields,
+} from "../lib/log-search-operators";
 import { useLogLabelValues } from "../hooks/use-log-label-values";
 import {
   DEFAULT_DATASTORE_LOG_RANGE,
@@ -59,14 +56,19 @@ import {
   LOG_PAGE_SIZE,
   LOG_TYPE_ALL,
   type LogLine,
+  type StructuredFilterKey,
 } from "../types";
 import { LogThemeFrame } from "./log-theme-frame";
 
-// The "no pick" option of the instance and level selects.
-const ALL = "all";
 // Valkey's markers name no error level (`#` is warning), so Key Value offers
 // the levels its lines can carry (w5/m139).
 const KEY_VALUE_LEVELS = LOG_LEVELS.filter((level) => level !== "error");
+
+// Render's datastore and sandbox explorers name no instance on a line
+// (`shouldDisplayInstanceId: false`), so their search offers `level:` alone
+// (its `log-filters-*.js`, w4/824). A link naming an instance still narrows
+// the read, and shows as its chip.
+const SEARCH_FIELDS = searchFields(false, { instances: false });
 
 // The Logs tab of a managed datastore — Postgres (`dpg-`) or Key Value (`red-`).
 // The two are one viewer: the same window/text/instance/level filters (the
@@ -84,13 +86,7 @@ type LogPanelKind = DatastoreLogKind | "sandbox";
 type Translate = ReturnType<typeof useTranslations>["t"];
 
 type DatastoreLogCopy = Record<
-  | "loading"
-  | "emptyTitle"
-  | "emptyBody"
-  | "rangeLabel"
-  | "instanceLabel"
-  | "allInstances"
-  | "searchPlaceholder",
+  "loading" | "emptyTitle" | "emptyBody" | "rangeLabel",
   string
 >;
 
@@ -102,9 +98,6 @@ function datastoreLogCopy(kind: LogPanelKind, t: Translate): DatastoreLogCopy {
       emptyTitle: t("sandboxGroupPages.logsEmptyTitle"),
       emptyBody: t("sandboxGroupPages.logsEmptyBody"),
       rangeLabel: t("sandboxGroupPages.logsRangeLabel"),
-      instanceLabel: t("logs.instanceLabel"),
-      allInstances: t("logs.levelAll"),
-      searchPlaceholder: t("sandboxGroupPages.logsSearchPlaceholder"),
     };
   }
   return kind === "databases"
@@ -113,18 +106,12 @@ function datastoreLogCopy(kind: LogPanelKind, t: Translate): DatastoreLogCopy {
         emptyTitle: t("databases.logsEmptyTitle"),
         emptyBody: t("databases.logsEmptyBody"),
         rangeLabel: t("databases.logsRangeLabel"),
-        instanceLabel: t("databases.logsInstanceLabel"),
-        allInstances: t("databases.logsAllInstances"),
-        searchPlaceholder: t("databases.logsSearchPlaceholder"),
       }
     : {
         loading: t("keyvalue.logsLoading"),
         emptyTitle: t("keyvalue.logsEmptyTitle"),
         emptyBody: t("keyvalue.logsEmptyBody"),
         rangeLabel: t("keyvalue.logsRangeLabel"),
-        instanceLabel: t("logs.instanceLabel"),
-        allInstances: t("keyvalue.logsAllInstances"),
-        searchPlaceholder: t("keyvalue.logsSearchPlaceholder"),
       };
 }
 
@@ -216,8 +203,8 @@ function DatastoreLogs({
   const range = rangeProp ?? localRange;
   const setRange = onRangeChange ?? setLocalRange;
   const urlText = urlFilters?.text ?? "";
-  // The instance is a discrete pick, so a hosted viewer reads it straight
-  // from the URL, like the range.
+  // The level and instance are the search box's chips, discrete picks a
+  // hosted viewer reads straight from the URL, like the range.
   const [localPicks, setLocalPicks] = useState({ instance: "", level: "" });
   const { instance, level } = urlFilters ?? localPicks;
   // The tab opens as the one-shot reader it always was, and tails on Live
@@ -250,9 +237,10 @@ function DatastoreLogs({
   // hydration re-enters TanStack Start's reload loop (w7/m42). The debounce
   // timer reads the freshest props through `latest`, and drops its commit when
   // the input has since moved on (an adopted back/forward included).
-  const latest = useRef({ text, urlText, onFiltersChange });
+  const hosted = Boolean(urlFilters);
+  const latest = useRef({ text, urlText, onFiltersChange, hosted });
   useEffect(() => {
-    latest.current = { text, urlText, onFiltersChange };
+    latest.current = { text, urlText, onFiltersChange, hosted };
   });
   const pendingText = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(pendingText.current), []);
@@ -262,8 +250,21 @@ function DatastoreLogs({
     pendingText.current = setTimeout(() => {
       const current = latest.current;
       if (current.text !== value) return;
-      setCommittedText(value);
-      if (value !== current.urlText) current.onFiltersChange?.({ text: value });
+      // A typed or pasted `level:warning` becomes its chip and only the
+      // remaining words search, as on a service's tab (w4/538); the URL
+      // takes both in one write.
+      const typed = parseSearchOperators(value, SEARCH_FIELDS);
+      const typedLevel = typed.filters.level;
+      const next = typedLevel ? typed.text : value;
+      if (next !== value) setText(next);
+      setCommittedText(next);
+      const patch: Partial<DatastoreLogFilters> = {};
+      if (next !== current.urlText) patch.text = next;
+      if (typedLevel && current.hosted) patch.level = typedLevel;
+      if (typedLevel && !current.hosted) {
+        setLocalPicks((previous) => ({ ...previous, level: typedLevel }));
+      }
+      if (Object.keys(patch).length > 0) current.onFiltersChange?.(patch);
     }, 300);
   };
   const changePick = (patch: { instance: string } | { level: string }) => {
@@ -384,18 +385,14 @@ function DatastoreLogs({
         cleared.cleared,
     },
   );
-  const discovered = useLogLabelValues(resource, "instance", {
-    skip: isSandbox,
-  });
-  // A linked instance stays selectable before (or without) discovery naming
-  // it — label values arrive late and age out, and neither may clear it.
-  const instances = withPick(discovered, instance);
-  // A linked level the list does not name (Render's `notice`, `critical`)
-  // stays selectable too.
-  const levels = withPick(
-    kind === "keyvalue" ? KEY_VALUE_LEVELS : LOG_LEVELS,
-    level,
+  // The instance values a linked `instance:` chip lists while it is edited
+  // (Render's Common filter values), read only then.
+  const [valueField, setValueField] = useState<StructuredFilterKey | null>(
+    null,
   );
+  const instances = useLogLabelValues(resource, "instance", {
+    skip: isSandbox || valueField !== "instance",
+  });
 
   let body: ReactNode;
   let listShown = false;
@@ -479,7 +476,33 @@ function DatastoreLogs({
 
   return (
     <LogThemeFrame className="space-y-4" maximized={explorer.maximized}>
+      {/* Render's explorer row: the search, then the range. A phone puts
+          the range first and the search on a row of its own. */}
       <div className="flex flex-wrap items-center gap-3">
+        <LogSearchBox
+          text={text}
+          onTextChange={changeText}
+          filters={{ ...EMPTY_LOG_FILTERS, level, instance }}
+          onFilterChange={(key, value) =>
+            changePick(
+              key === "instance" ? { instance: value } : { level: value },
+            )
+          }
+          fields={SEARCH_FIELDS}
+          values={{
+            level: kind === "keyvalue" ? KEY_VALUE_LEVELS : LOG_LEVELS,
+            instance: instances,
+          }}
+          onEditField={setValueField}
+          inputRef={attachSearch}
+          // Uneditable until handlers attach: text typed into the server
+          // HTML is wiped by hydration (w4/m219).
+          disabled={!hydrated}
+          placeholder={t("logs.searchPlaceholder")}
+          className="min-w-56 max-sm:basis-full"
+          heightClassName="min-h-9"
+        />
+
         <LogRangeSelect
           range={range}
           onRangeChange={setRange}
@@ -488,41 +511,6 @@ function DatastoreLogs({
           triggerClassName="max-sm:order-first"
           metricsPath={isSandbox ? undefined : `/${kind}/${resource}/metrics`}
         />
-
-        {isSandbox ? null : (
-          <PickSelect
-            value={instance}
-            options={instances}
-            allLabel={copy.allInstances}
-            ariaLabel={copy.instanceLabel}
-            className="w-56"
-            onChange={(value) => changePick({ instance: value })}
-          />
-        )}
-
-        <PickSelect
-          value={level}
-          options={levels}
-          allLabel={t("logs.levelAll")}
-          ariaLabel={t("logs.levelLabel")}
-          className="w-40"
-          onChange={(value) => changePick({ level: value })}
-        />
-
-        <div className="relative min-w-56 flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            ref={attachSearch}
-            value={text}
-            // Uneditable until handlers attach: text typed into the server
-            // HTML is wiped by hydration (w4/m219).
-            disabled={!hydrated}
-            onChange={(event) => changeText(event.target.value)}
-            placeholder={copy.searchPlaceholder}
-            aria-label={copy.searchPlaceholder}
-            className="pl-8"
-          />
-        </div>
 
         {/* On a phone, on the range's row: the toolbar wraps a control a
             row there, and they would otherwise take one of their own. */}
@@ -534,48 +522,5 @@ function DatastoreLogs({
       </div>
       {body}
     </LogThemeFrame>
-  );
-}
-
-/** `options` with the current pick added when they do not name it: a linked
- *  value stays selectable before (or without) the list naming it. */
-function withPick<T extends string>(options: readonly T[], pick: string) {
-  return pick && !options.includes(pick as T) ? [pick, ...options] : options;
-}
-
-// One of the viewer's discrete picks (instance, level): a Select whose ALL
-// option clears it.
-function PickSelect({
-  value,
-  options,
-  allLabel,
-  ariaLabel,
-  className,
-  onChange,
-}: {
-  value: string;
-  options: readonly string[];
-  allLabel: string;
-  ariaLabel: string;
-  className: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <Select
-      value={value || ALL}
-      onValueChange={(next) => onChange(next === ALL ? "" : next)}
-    >
-      <SelectTrigger className={className} size="sm" aria-label={ariaLabel}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={ALL}>{allLabel}</SelectItem>
-        {options.map((option) => (
-          <SelectItem key={option} value={option}>
-            {option}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   );
 }

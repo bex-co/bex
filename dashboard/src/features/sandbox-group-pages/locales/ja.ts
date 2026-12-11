@@ -466,10 +466,6 @@ const ja: Record<string, TranslationEntry> = {
     message: "期間",
     description: "Sandbox Logs tab: accessible label of the time range picker",
   },
-  "sandboxGroupPages.logsSearchPlaceholder": {
-    message: "ログを検索…",
-    description: "Sandbox Logs tab: search box placeholder and label",
-  },
   "sandboxGroupPages.tabVersions": {
     message: "バージョン",
     description: "Image drawer tab",
