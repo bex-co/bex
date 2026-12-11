@@ -712,10 +712,13 @@ func (r *Reconciler) recordObservations(ctx context.Context, d DesiredApp, cur *
 // the suspension lifts, as Render's resumed service is back once that deploy
 // is live: the row first, as every suspension write goes, logged for the event
 // feed, which reports service_resumed now, then the App, which hands its host
-// from the suspended answer to the release that went live. Any other close (a
-// failed build, pre-deploy step or rollout, a cancel, a timeout) drops the mark
-// and the service stays suspended, as its user left it, so Resume retries; the
-// feed logs the user's suspender back once the mark is gone (w5/203). A mark
+// from the suspended answer to the release that went live; the platform's
+// holds the resume lifts (a crash loop's, a billing cause's) go with the
+// owner's, each logged as the platform's suspender_removed (w37/m977). Any
+// other close (a failed build, pre-deploy step or rollout, a cancel, a
+// timeout) drops the marks and the service stays suspended, as its holds left
+// it, so Resume retries; the feed logs the user's suspender back once the mark
+// is gone (w5/203), and the platform's, never lifted, log nothing. A mark
 // that no longer names the App's rolling release is dropped too. The row is
 // read again rather than taken from this pass's open list, so a close
 // recordDeploy made on this pass, or deploys.Cancel made, settles now, and a
@@ -753,10 +756,11 @@ func (r *Reconciler) settleResume(ctx context.Context, appID string, app *appv1a
 			settled = *d.FinishedAt
 		}
 	}
-	// Live, the resume lifts its owner's hold, and the service comes back
-	// unless a platform hold added while the deploy rolled still keeps it
-	// down (w5/m776).
-	resumed := lift && !app.SuspensionHeldWithout(appv1alpha1.AnnotationUserSuspended)
+	// Live, the resume lifts its owner's hold and the platform's it recorded
+	// (w37/m977), and the service comes back unless another hold still keeps
+	// it down (w5/m776).
+	lifts := append([]string{appv1alpha1.AnnotationUserSuspended}, app.ResumeLifts()...)
+	resumed := lift && !app.SuspensionHeldWithout(lifts...)
 	if resumed {
 		if err := r.Store.SetAppSuspended(ctx, appID, false); err != nil {
 			log.Printf("controlplane: lift the suspension of %s after its resume deploy: %v", appID, err)
@@ -769,23 +773,26 @@ func (r *Reconciler) settleResume(ctx context.Context, appID string, app *appv1a
 		}
 	}
 	before := app.DeepCopy()
-	delete(app.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
+	app.EndResume()
 	if lift {
-		app.LiftSuspension(appv1alpha1.AnnotationUserSuspended)
+		app.LiftSuspension(lifts...)
 	}
 	if err := r.Client.Patch(ctx, app, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 		log.Printf("controlplane: settle the resume of %s: %v", appID, err)
 		*app = *before
 		return
 	}
+	// The platform's holds the resume lifted are the platform's facts, as a
+	// sweeper's lift is: actor stuck_crashlooping or billing (w37/m977).
+	if lift {
+		RecordPlatformSuspenders(ctx, r.Store, appID, core.AppSuspenders(before), core.AppSuspenders(app), settled)
+	}
 	// The Resume logged suspender_removed when its deploy opened, and the
 	// user's hold it meant to lift stays: log it back (w5/203). After the
 	// patch, so a Suspend that ended this resume first, and logged its own
 	// suspender_added, is not logged twice.
-	if !lift && app.UserSuspended() {
-		if _, err := r.Store.InsertServiceEventFact(ctx, resumeKeptHoldFact(appID, mark, settled)); err != nil {
-			log.Printf("controlplane: log the suspender a failed resume of %s keeps: %v", appID, err)
-		}
+	if !lift {
+		RecordResumeKeptHold(ctx, r.Store, appID, mark, app, settled)
 	}
 }
 

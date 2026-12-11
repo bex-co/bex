@@ -94,10 +94,16 @@ func TestResumeAnswersTheDeployItOpened(t *testing.T) {
 	if len(st.calls) != 0 || len(st.changes) != 0 {
 		t.Errorf("row writes %v and suspension log %v, want none until the deploy is live", st.calls, st.changes)
 	}
+	// The crash loop's hold stays until the deploy is live, recorded as one
+	// the resume lifts then (w37/m977).
 	got := getApp(t, cl, "web")
-	if !got.Spec.Suspended || !got.ResumeRolling() || got.Annotations[core.AnnotCrashLoopSuspended] != "" {
-		t.Errorf("App = suspended %v resume rolling %v annotations %v, want suspended, rolling the resume, the crash-loop mark gone",
+	if !got.Spec.Suspended || !got.ResumeRolling() || got.Annotations[core.AnnotCrashLoopSuspended] == "" ||
+		!slices.Equal(got.ResumeLifts(), []string{core.AnnotCrashLoopSuspended}) {
+		t.Errorf("App = suspended %v resume rolling %v annotations %v, want suspended, rolling the resume, the crash loop's hold kept and recorded as the resume's to lift",
 			got.Spec.Suspended, got.ResumeRolling(), got.Annotations)
+	}
+	if want := []string{core.SuspenderCrashLoop}; !slices.Equal(view.Suspenders(), want) {
+		t.Errorf("suspenders while the resume rolls = %v, want %v", view.Suspenders(), want)
 	}
 	if n := sink.countVerb(core.AuditVerbResume); n != 1 {
 		t.Errorf("resume audit rows = %d, want 1: the user's Resume is recorded when it is made", n)

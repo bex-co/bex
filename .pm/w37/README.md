@@ -54,4 +54,6 @@
 - [ ] **024** — [`deploy_ended` reads `superseded` only when a newer deploy replaced it](024.md) (~30m) ← /pm-brainstorm one aspect of render parity to w37, 2026-12-10 (round 2: the deploy lifecycle, item 5; verified at `06b29c92cb`; absorbs w34-routine/524)
 - [ ] **025** — [`get_metrics` naming a workspace and a name it does not resolve answers Render's `resource <id> was not found`](025.md) (~45m) ← w37/008 (Render parity follow-up), 2026-12-11
 - [ ] **026** — [The sandbox execd image workflow signs through a Rekor v1 incident](026.md) (~30m) ← /loopx w37 own CI failure after two fix attempts, 2026-12-11
+- [ ] **027** — [A suspend that is refused records no cron-run cancel](027.md) (~45m) ← w37/m977 t006 (Render parity follow-up; w34-routine/495's third finding), 2026-12-11
+- [ ] **028** — [Check what Render's feed logs when a user resumes a service only the platform held](028.md) (~45m) ← w37/m977 t006 (Render parity follow-up), 2026-12-11
 - [x] **002** — [Name the selected range in empty charts](done/002.md) (~45–60m) ← transferred from w6/259

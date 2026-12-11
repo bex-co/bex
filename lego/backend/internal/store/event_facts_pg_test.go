@@ -678,7 +678,7 @@ func TestPGAFailedResumeLogsTheUsersSuspenderBack(t *testing.T) {
 	}
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	for range 2 {
-		if _, err := st.InsertServiceEventFact(ctx, resumeKeptHoldFact(app.ID, "7", at)); err != nil {
+		if _, err := st.InsertServiceEventFact(ctx, ResumeKeptHoldFact(app.ID, "7", at)); err != nil {
 			t.Fatalf("insert the user's suspender: %v", err)
 		}
 	}

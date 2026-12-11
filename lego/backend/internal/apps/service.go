@@ -7215,7 +7215,6 @@ func (s *Service) suspend(ctx context.Context, name string, anySuspendedNoOp boo
 		func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, true) },
 		func(a *appv1alpha1.App) {
 			a.HoldSuspension(core.AnnotUserSuspended, now.UTC().Format(time.RFC3339), now)
-			delete(a.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
 			if cancelRun != nil {
 				recordPendingCronCancel(a, cancelRun, now)
 			}
@@ -7277,15 +7276,20 @@ func (s *Service) resumeService(ctx context.Context, name string, mode resumeMod
 	if err := s.requireUnprotected(ctx, a, "resume"); err != nil {
 		return AppView{}, false, err
 	}
-	switch mode {
-	case resumeREST:
+	if mode == resumeREST {
 		if err := apiResumeRefusal(a); err != nil {
 			return AppView{}, false, err
 		}
-	case resumeMCP:
-		if !a.Spec.Suspended {
-			return s.view(a), false, nil
-		}
+	}
+	// Already running: a resume changes nothing, so it writes nothing, opens
+	// no deploy, and logs no event, on every surface and before any billing
+	// refusal (w37/m977). The projection disables it (PrecondNotSuspended).
+	// In particular it must not open a service_resumed deploy for a service
+	// that never stopped.
+	if !a.Spec.Suspended {
+		return s.view(a), false, nil
+	}
+	if mode == resumeMCP {
 		v := s.view(a)
 		if err := resumeBlocked(v, v.Suspenders()); err != nil {
 			return AppView{}, false, err
@@ -7295,13 +7299,7 @@ func (s *Service) resumeService(ctx context.Context, name string, mode resumeMod
 	if err != nil {
 		return AppView{}, false, err
 	}
-	// Already running: a resume changes nothing, so it writes nothing, opens
-	// no deploy, and logs no event. The projection disables it
-	// (PrecondNotSuspended). In particular it must not open a service_resumed
-	// deploy for a service that never stopped.
-	if !a.Spec.Suspended {
-		return s.view(a), false, nil
-	}
+	suspenders := core.AppSuspenders(a)
 	if a.SuspensionHeldWithout(lifted...) {
 		// A billing hold that still applies keeps the service down: the
 		// resume lifts the owner's hold, and the crash loop's, and nothing
@@ -7311,6 +7309,7 @@ func (s *Service) resumeService(ctx context.Context, name string, mode resumeMod
 			return AppView{}, false, err
 		}
 		s.RecordAppConfigChanged(ctx, a, core.AuditVerbResume)
+		s.recordPlatformSuspenders(ctx, a, suspenders)
 		if s.Kick != nil {
 			s.Kick()
 		}
@@ -7326,11 +7325,14 @@ func (s *Service) resumeService(ctx context.Context, name string, mode resumeMod
 	}
 	s.RecordAppConfigChanged(ctx, a, core.AuditVerbResume)
 	// Logged after the audit row, so the feed reads "Resumed by" before
-	// "Service resumed" (w21/065, from w5/m369 and w4/604). A resume that
-	// opened a deploy has not lifted the suspension yet: the control plane
-	// logs the change when it lifts it, once that deploy is live (w5/m773),
-	// and logs the user's suspender back if it never goes live (w5/203).
+	// "Service resumed" (w21/065, from w5/m369 and w4/604), and the
+	// platform's holds this lifted as the platform's (w37/m977). A resume
+	// that opened a deploy has not lifted the suspension yet: the control
+	// plane logs the change, and the platform's holds, when it lifts them,
+	// once that deploy is live (w5/m773), and logs the user's suspender back
+	// if it never goes live (w5/203).
 	if outcome == resumedNow {
+		s.recordPlatformSuspenders(ctx, a, suspenders)
 		s.logSuspensionChange(ctx, name, a, false)
 	}
 	if s.Kick != nil {
@@ -7411,14 +7413,20 @@ func (s *Service) logSuspensionChange(ctx context.Context, name string, a *appv1
 	}
 }
 
-// dropPlatformMarks deletes the marks of lifted other than its owner's, which
-// stays until the suspension lifts (the resume deploy's settle, w5/m773).
-func dropPlatformMarks(a *appv1alpha1.App, lifted []string) {
-	for _, key := range lifted {
-		if key != core.AnnotUserSuspended {
-			delete(a.Annotations, key)
-		}
+// markResumeLifts records the platform's marks among lifted that a carries
+// (appv1alpha1.AnnotationResumeLifts). They stay, as its owner's does, until
+// the resume deploy's settle lifts them once it is live (w5/m773, w37/m977),
+// so a deploy that fails or is canceled leaves a crash loop's or a billing
+// cause's hold in place.
+func markResumeLifts(a *appv1alpha1.App, lifted []string) {
+	held := slices.DeleteFunc(slices.Clone(lifted), func(key string) bool {
+		return key == core.AnnotUserSuspended || a.Annotations[key] == ""
+	})
+	if len(held) == 0 {
+		delete(a.Annotations, appv1alpha1.AnnotationResumeLifts)
+		return
 	}
+	a.Annotations[appv1alpha1.AnnotationResumeLifts] = strings.Join(held, ",")
 }
 
 // resumeOutcome is how a Resume was written.
@@ -7441,15 +7449,15 @@ const (
 // Render's "A service on the free plan resumes without a new deploy": its
 // plan is the one it reports (spec.tier), so one with a paid plan saved comes
 // back through the deploy that applies it. So does a service ResumeDeploy
-// opens none for (a deploy is in flight, or the store is off): the plain write
-// every other intent verb makes.
+// opens none for (the store is off): the plain write every other intent verb
+// makes.
 func (s *Service) resume(ctx context.Context, name string, a *appv1alpha1.App, lifted []string) (AppView, resumeOutcome, error) {
 	if id := managedAppID(a); s.ResumeDeploy != nil && s.Store != nil && id != "" && !core.FreeWebService(a.Spec.Type, a.Spec.Tier) {
 		if err := core.NotFoundIfDeleting(a); err != nil {
 			return AppView{}, resumedNow, err
 		}
 		deployID, opened, err := s.ResumeDeploy(ctx, name, a, func(a *appv1alpha1.App) {
-			dropPlatformMarks(a, lifted)
+			markResumeLifts(a, lifted)
 			resourcemeta.Touch(a, s.Now())
 		})
 		if err != nil {
@@ -7468,7 +7476,7 @@ func (s *Service) resume(ctx context.Context, name string, a *appv1alpha1.App, l
 		func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, false) },
 		func(a *appv1alpha1.App) {
 			a.LiftSuspension(lifted...)
-			delete(a.Annotations, appv1alpha1.AnnotationResumeReleaseGeneration)
+			a.EndResume()
 		})
 	return view, resumedNow, err
 }

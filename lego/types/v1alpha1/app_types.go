@@ -189,6 +189,30 @@ const AnnotationClearCacheReleaseGeneration = "app.bex.co/clear-cache-release-ge
 // marker and leaves the service suspended, so Resume is what retries.
 const AnnotationResumeReleaseGeneration = "app.bex.co/resume-release-generation"
 
+// AnnotationResumeLifts lists, comma-separated, the platform's marks (a crash
+// loop's, a billing cause's) the Resume that opened
+// AnnotationResumeReleaseGeneration lifts (w37/m977). They stay on the App
+// while that release rolls, as the owner's does, and bex-api lifts them with
+// the suspension once its deploy is live; a deploy that fails or is canceled
+// leaves them in place.
+const AnnotationResumeLifts = "app.bex.co/resume-lifts"
+
+// ResumeLifts is the marks AnnotationResumeLifts lists.
+func (a *App) ResumeLifts() []string {
+	if a == nil || a.Annotations[AnnotationResumeLifts] == "" {
+		return nil
+	}
+	return strings.Split(a.Annotations[AnnotationResumeLifts], ",")
+}
+
+// EndResume drops a Resume's marks (AnnotationResumeReleaseGeneration,
+// AnnotationResumeLifts), which ends its rollout: the operator parks the App
+// again and bex-api cancels the release's deploy.
+func (a *App) EndResume() {
+	delete(a.Annotations, AnnotationResumeReleaseGeneration)
+	delete(a.Annotations, AnnotationResumeLifts)
+}
+
 // ResumeRolling reports a suspended App whose current release is the one its
 // Resume opened (AnnotationResumeReleaseGeneration), not yet canceled: the
 // release builds and rolls out while the App still reads suspended.
@@ -557,8 +581,12 @@ func (a *App) SuspensionHeldWithout(lifted ...string) bool {
 // HoldSuspension adds the hold annotation marks, with value, and suspends a.
 // An owner's hold that only the absence of platform marks shows is written
 // down first (at), so adding a platform hold on top does not erase it, and an
-// owner's mark left on a running App is dropped, as it holds nothing.
+// owner's mark left on a running App is dropped, as it holds nothing. A hold
+// placed while a Resume's release rolls ends that resume (EndResume), the
+// owner's Suspend and a billing hold alike (w37/m977), so no resume build or
+// instance runs while the service is held.
 func (a *App) HoldSuspension(annotation, value string, at time.Time) {
+	a.EndResume()
 	if a.Annotations == nil {
 		a.Annotations = map[string]string{}
 	}

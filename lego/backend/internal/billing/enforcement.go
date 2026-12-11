@@ -19,6 +19,7 @@ package billing
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -177,7 +178,9 @@ func (e *KubernetesEnforcer) enforceOne(ctx context.Context, obj client.Object, 
 	if err != nil {
 		return err
 	}
-	if suspended && owned == entry.MarkerID {
+	// A hold a rolling Resume is to lift once live is placed again: it
+	// applies, so it ends that Resume (w37/m977).
+	if a, _ := obj.(*appv1alpha1.App); suspended && owned == entry.MarkerID && !slices.Contains(a.ResumeLifts(), BillingEnforcementAnnotation) {
 		return nil
 	}
 	// An App additionally carries its suspended state as a control-plane row.
@@ -189,6 +192,9 @@ func (e *KubernetesEnforcer) enforceOne(ctx context.Context, obj client.Object, 
 		}
 	}
 	before := appSuspenders(obj)
+	// The Resume a dunning hold ends (HoldSuspension, w37/m977), whose
+	// owner's hold the feed logs back.
+	resume := obj.GetAnnotations()[appv1alpha1.AnnotationResumeReleaseGeneration]
 	base := client.MergeFrom(obj.DeepCopyObject().(client.Object))
 	if a, ok := obj.(*appv1alpha1.App); ok {
 		a.HoldSuspension(BillingEnforcementAnnotation, entry.MarkerID, e.now())
@@ -204,7 +210,7 @@ func (e *KubernetesEnforcer) enforceOne(ctx context.Context, obj client.Object, 
 	if err := e.Client.Patch(ctx, obj, base); err != nil {
 		return err
 	}
-	e.recordSuspenders(ctx, obj, before)
+	e.recordSuspenders(ctx, obj, before, resume)
 	return nil
 }
 
@@ -219,15 +225,18 @@ func appSuspenders(obj client.Object) []string {
 
 // recordSuspenders records the billing suspender an enforcement added to or
 // lifted from an App's suspension, against its suspenders before it, as
-// Render's suspender_added / suspender_removed (w5/m776). It needs a store
-// that writes event facts (the production one).
-func (e *KubernetesEnforcer) recordSuspenders(ctx context.Context, obj client.Object, before []string) {
+// Render's suspender_added / suspender_removed (w5/m776), and, for a hold that
+// ended a Resume's rollout, whose release was resume, the owner's hold that
+// Resume meant to lift, logged back (store.RecordResumeKeptHold, w37/m977). It
+// needs a store that writes event facts (the production one).
+func (e *KubernetesEnforcer) recordSuspenders(ctx context.Context, obj client.Object, before []string, resume string) {
 	a, ok := obj.(*appv1alpha1.App)
 	facts, writes := e.Store.(store.EventFactWriter)
 	if !ok || !writes || a.Labels[store.LabelAppID] == "" {
 		return
 	}
 	store.RecordPlatformSuspenders(ctx, facts, a.Labels[store.LabelAppID], before, core.AppSuspenders(a), e.now())
+	store.RecordResumeKeptHold(ctx, facts, a.Labels[store.LabelAppID], resume, a, e.now())
 }
 
 func (e *KubernetesEnforcer) Recover(ctx context.Context, state store.BillingLifecycle) error {
@@ -326,6 +335,6 @@ func (e *KubernetesEnforcer) recoverOne(ctx context.Context, entry store.Billing
 	if err := e.Client.Patch(ctx, obj, base); err != nil {
 		return err
 	}
-	e.recordSuspenders(ctx, obj, before)
+	e.recordSuspenders(ctx, obj, before, "")
 	return markRecovered()
 }

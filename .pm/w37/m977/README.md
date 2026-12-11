@@ -1,19 +1,19 @@
 # w37 · m977 — Suspend and resume keep Render's set-of-holds contract when calls interleave
 
-**Worker:** worker37 **Goal:** However suspend, resume, deploys and billing holds interleave, a paid service serves again only once its resume deploy is live; each hold lifts only then and is recorded once with its own actor; and a billing hold stops a resume's rollout. **Status:** todo
+**Worker:** worker37 **Goal:** However suspend, resume, deploys and billing holds interleave, a paid service serves again only once its resume deploy is live; each hold lifts only then and is recorded once with its own actor; and a billing hold stops a resume's rollout. **Status:** todo (t001–t004 and t006–t008 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [A resume while another deploy is open waits for a deploy to go live](t001.md) | 45m | — |
-| t002 | [A resume lifts crash-loop and billing holds when its deploy goes live, not when it opens](t002.md) | 45m | — |
-| t003 | [A crash loop's lift is recorded as the platform's, and a running service's resume is a no-op on every surface](t003.md) | 40m | — |
-| t004 | [A billing hold stacked on a resuming service stops the resume's rollout](t004.md) | 35m | — |
+| t001 | [A resume while another deploy is open waits for a deploy to go live](done/t001.md) — **DONE** | 45m | — |
+| t002 | [A resume lifts crash-loop and billing holds when its deploy goes live, not when it opens](done/t002.md) — **DONE** | 45m | — |
+| t003 | [A crash loop's lift is recorded as the platform's, and a running service's resume is a no-op on every surface](done/t003.md) — **DONE** | 40m | — |
+| t004 | [A billing hold stacked on a resuming service stops the resume's rollout](done/t004.md) — **DONE** | 35m | — |
 | t005 | [Live check on dev-37](t005.md) | 30m | t001, t002, t003, t004 |
-| t006 | [Render parity](t006.md) | 30m | t005 |
-| t007 | [Simplify](t007.md) | 20m | t006 |
-| t008 | [Test coverage](t008.md) | 45m | t006 |
+| t006 | [Render parity](done/t006.md) — **DONE** | 30m | t005 |
+| t007 | [Simplify](done/t007.md) — **DONE** | 20m | t006 |
+| t008 | [Test coverage](done/t008.md) — **DONE** | 45m | t006 |
 | t009 | [Closeout](t009.md) | 15m | t008 |
 
 ## Definition of done
@@ -33,3 +33,8 @@
 - **Expected outcome:** A paid service never comes back without a deploy. A failed resume never erases a crash-loop or billing hold. A held workspace runs no resume builds. The feed names the platform for the platform's lifts.
 - **Why now:** These four regressions come from w5/m773–m777, shipped 2026-12-04 and 05, and sit in w34-routine unowned. A paid service can serve its last release without the deploy Render requires, and holds can vanish for good, so an overdue workspace runs instances.
 - **Render parity:** Included: REST, GraphQL and MCP suspend and resume, the events feed and webhooks, and the dashboard's row menus.
+
+## Outcome
+
+- **2026-12-11:** a Resume past a deploy in flight that is not its own opens its own `service_resumed` deploy, so the service stays suspended until a resume deploy is live after a Suspend during a deploy and after Resume, Suspend, Resume (`deploys.Service.ResumeDeploy`). The platform's holds a resume lifts stay on the App, recorded in `app.bex.co/resume-lifts`, and the live settle lifts them with the user's and logs each as the platform's `suspender_removed`; a failed, canceled or replaced resume leaves them (`store.Reconciler.settleResume`). A resume that lifts them at once logs them too, and resuming a running service is a no-op on every surface before the billing gate (`apps.Service.resumeService`). Any hold placed while a resume rolls ends it (`App.HoldSuspension`), and the dunning enforcer and the allowance sweepers log the user's hold back. Tests: `TestAResumeOpensAServiceResumedDeployE2E` (REST, GraphQL and MCP over real Postgres), `TestResumeOpensItsOwnDeployBesideAnotherInFlight`, `TestTwoResumesRacingLeaveOneRolling`, `TestAResumeLiftsThePlatformsHoldsOnlyOnceLive`, `TestAResumeRecordsTheCrashLoopsLiftAsThePlatforms`, `TestAResumeOfARunningServiceIsANoOpBeforeTheBillingGate`, `TestABillingHoldEndsAResumeInFlight`, `TestEnforceEndsAResumeInFlight`, `TestAHoldEndsAResumeInFlight`. Definition of done item 5 holds: `go test ./...` passes in `lego/backend`, and the ADR018 Suspend / Resume row records the four cases. Follow-ups: [w37/027](../027.md), [w37/028](../028.md).
+- **Left:** t005's live check (definition of done items 1–4). `dev-37` cannot exist: `scripts/dev-env.sh` takes 1 to 10, and this host has no kind, kubectl or helm. The check runs on production as the QA user once its pin carries this milestone's commit, then t009 closes out and closes w34-routine/486, 487, 495 and 503.

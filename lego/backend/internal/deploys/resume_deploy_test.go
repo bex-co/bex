@@ -31,12 +31,13 @@ import (
 // service_resumed, which the service serves again only once it is live.
 
 // resumeChange counts the resume's own App change, which rides the deploy's
-// release write, and clears a platform mark as apps.setSuspended's does.
+// release write, and records the platform hold it lifts once live as
+// apps.markResumeLifts does.
 type resumeChange struct{ calls int }
 
 func (c *resumeChange) apply(a *appv1alpha1.App) {
 	c.calls++
-	delete(a.Annotations, core.AnnotCrashLoopSuspended)
+	a.Annotations[appv1alpha1.AnnotationResumeLifts] = core.AnnotCrashLoopSuspended
 }
 
 // suspendedWithLiveDeploy is app, suspended, whose deploy dep-live serves.
@@ -63,7 +64,7 @@ func assertResumeRolls(t *testing.T, svc *Service, name string, row store.Deploy
 		t.Errorf("App = suspended %v, release %d, resume mark %d; want still suspended, rolling the resume's release %d",
 			got.Spec.Suspended, release, marked, row.Generation)
 	}
-	if change.calls == 0 || got.Annotations[core.AnnotCrashLoopSuspended] != "" {
+	if change.calls == 0 || got.Annotations[appv1alpha1.AnnotationResumeLifts] != core.AnnotCrashLoopSuspended || got.Annotations[core.AnnotCrashLoopSuspended] == "" {
 		t.Errorf("the resume's App change ran %d times, annotations %v: it must ride the release write", change.calls, got.Annotations)
 	}
 	if got.Spec.ReleaseConfig != nil {
@@ -135,61 +136,137 @@ func TestResumeDeploysTheSavedImageReference(t *testing.T) {
 	}
 }
 
-// A Resume opens nothing, and writes nothing, where a deploy is in flight: that
-// deploy brings the service back itself. One that is the resume's own answers
-// it again, so a repeated Resume changes nothing. A hand-applied App has no
-// deploy history.
-func TestResumeOpensNothingWithADeployInFlight(t *testing.T) {
+// A Resume repeated while its own deploy is in flight answers that deploy and
+// writes nothing; a hand-applied App has no deploy history, so the caller
+// resumes it at once.
+func TestResumeOpensNothingWhileItsOwnDeployIsInFlight(t *testing.T) {
+	rows := []store.Deploy{
+		{ID: "dep-resume", Trigger: store.TriggerServiceResumed, Status: store.DeployBuildInProgress, Generation: 2},
+		{ID: "dep-live", Status: store.DeployLive, Generation: 1},
+	}
+	ds := newFakeStore()
+	seedDeploys(ds, rows...)
+	app := sampleApp("web", "srv-1")
+	app.Spec.Suspended = true
+	app.Annotations = map[string]string{
+		appv1alpha1.AnnotationReleaseGeneration:       "2",
+		appv1alpha1.AnnotationResumeReleaseGeneration: "2",
+	}
+	svc, cl := newService(ds, app)
+	change := &resumeChange{}
+	id, opened, err := svc.ResumeDeploy(context.Background(), "web", app, change.apply)
+	if err != nil || opened || id != "dep-resume" {
+		t.Fatalf("ResumeDeploy = %q opened %v, %v; want dep-resume, nothing opened", id, opened, err)
+	}
+	if change.calls != 0 || len(ds.byApp["srv-1"]) != len(rows) {
+		t.Errorf("the resume was written: %d App changes, %d rows", change.calls, len(ds.byApp["srv-1"]))
+	}
+	if got := getApp(t, cl, "web"); !got.Spec.Suspended || got.Generation != app.Generation {
+		t.Errorf("the App changed: suspended %v, generation %d", got.Spec.Suspended, got.Generation)
+	}
+
+	app = sampleApp("web", "")
+	app.Spec.Suspended = true
+	svc, _ = newService(newFakeStore(), app)
+	if id, opened, err := svc.ResumeDeploy(context.Background(), "web", app, (&resumeChange{}).apply); err != nil || opened || id != "" {
+		t.Errorf("ResumeDeploy of an unmanaged App = %q opened %v, %v; want nothing", id, opened, err)
+	}
+}
+
+// w37/m977: another deploy in flight does not bring a suspended service back.
+// The suspension ended its rollout (a Suspend during a deploy, or one that
+// ended an earlier Resume's), or ends it on the control plane's next pass, so
+// a Resume opens its own deploy beside it, which the service stays suspended
+// behind until it is live.
+func TestResumeOpensItsOwnDeployBesideAnotherInFlight(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		rows   []store.Deploy
-		marked bool
-		wantID string
+		name string
+		open store.Deploy
+		// mark is the resume mark a Suspend dropped: an earlier Resume's
+		// release, which no longer rolls.
+		release string
 	}{
-		{"a deploy building", []store.Deploy{
-			{ID: "dep-building", Status: store.DeployBuildInProgress, Generation: 2},
-			{ID: "dep-live", Status: store.DeployLive, Generation: 1},
-		}, false, ""},
-		{"a deploy queued", []store.Deploy{
-			{ID: "dep-queued", Status: store.DeployQueued, Generation: 2},
-			{ID: "dep-live", Status: store.DeployLive, Generation: 1},
-		}, false, ""},
-		{"the resume's own deploy", []store.Deploy{
-			{ID: "dep-resume", Trigger: store.TriggerServiceResumed, Status: store.DeployBuildInProgress, Generation: 2},
-			{ID: "dep-live", Status: store.DeployLive, Generation: 1},
-		}, true, "dep-resume"},
+		{"a deploy building when the service was suspended", store.Deploy{ID: "dep-building", Status: store.DeployBuildInProgress, Generation: 2}, "2"},
+		{"a deploy queued when the service was suspended", store.Deploy{ID: "dep-queued", Status: store.DeployQueued, Generation: 2}, "2"},
+		{"an earlier Resume's deploy a Suspend ended", store.Deploy{ID: "dep-resume", Trigger: store.TriggerServiceResumed, Status: store.DeployBuildInProgress, Generation: 2}, "2"},
+		{"an earlier Resume's deploy whose release was canceled", store.Deploy{ID: "dep-resume", Trigger: store.TriggerServiceResumed, Status: store.DeployBuildInProgress, Generation: 2}, "canceled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ds := newFakeStore()
-			seedDeploys(ds, tc.rows...)
+			seedDeploys(ds, tc.open, store.Deploy{ID: "dep-live", Status: store.DeployLive, Image: "web:v1", Generation: 1})
 			app := sampleApp("web", "srv-1")
+			app.Generation = 2
 			app.Spec.Suspended = true
-			if tc.marked {
-				app.Annotations = map[string]string{
-					appv1alpha1.AnnotationReleaseGeneration:       "2",
-					appv1alpha1.AnnotationResumeReleaseGeneration: "2",
-				}
+			app.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "2", core.AnnotCrashLoopSuspended: "true"}
+			if tc.release == "canceled" {
+				app.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration] = "2"
+				app.Annotations[appv1alpha1.AnnotationCanceledReleaseGeneration] = "2"
 			}
-			svc, cl := newService(ds, app)
+			svc, _ := newService(ds, app)
 			change := &resumeChange{}
 			id, opened, err := svc.ResumeDeploy(context.Background(), "web", app, change.apply)
-			if err != nil || opened || id != tc.wantID {
-				t.Fatalf("ResumeDeploy = %q opened %v, %v; want %q, nothing opened", id, opened, err, tc.wantID)
+			if err != nil || !opened || id == "" || id == tc.open.ID {
+				t.Fatalf("ResumeDeploy = %q opened %v, %v; want a deploy of its own beside %s", id, opened, err, tc.open.ID)
 			}
-			if change.calls != 0 || len(ds.byApp["srv-1"]) != len(tc.rows) {
-				t.Errorf("the resume was written: %d App changes, %d rows", change.calls, len(ds.byApp["srv-1"]))
+			row, err := ds.GetDeploy(context.Background(), "srv-1", id)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if got := getApp(t, cl, "web"); !got.Spec.Suspended || got.Generation != app.Generation {
-				t.Errorf("the App changed: suspended %v, generation %d", got.Spec.Suspended, got.Generation)
+			if row.Trigger != store.TriggerServiceResumed || row.Generation <= tc.open.Generation {
+				t.Errorf("deploy = trigger %q generation %d, want service_resumed on a release past %d", row.Trigger, row.Generation, tc.open.Generation)
 			}
+			assertResumeRolls(t, svc, "web", row, change)
 		})
 	}
+}
 
-	app := sampleApp("web", "")
+// w37/m977: two Resumes racing both read the service before either wrote its
+// release, so each opens a deploy. The later release is the one the App
+// rolls, and the service stays suspended behind it: the earlier deploy's
+// release no longer rolls, so the control plane cancels it and its settle
+// lifts nothing (store.Reconciler.settleResume).
+func TestTwoResumesRacingLeaveOneRolling(t *testing.T) {
+	ds := newFakeStore()
+	seedDeploys(ds, store.Deploy{ID: "dep-live", Status: store.DeployLive, Image: "web:v1", Generation: 1})
+	app := sampleApp("web", "srv-1")
+	app.Generation = 1
 	app.Spec.Suspended = true
-	svc, _ := newService(newFakeStore(), app)
-	if id, opened, err := svc.ResumeDeploy(context.Background(), "web", app, (&resumeChange{}).apply); err != nil || opened || id != "" {
-		t.Errorf("ResumeDeploy of an unmanaged App = %q opened %v, %v; want nothing", id, opened, err)
+	app.Annotations = map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1", core.AnnotCrashLoopSuspended: "true"}
+	svc, cl := newService(ds, app)
+	stale := app.DeepCopy()
+
+	first, opened, err := svc.ResumeDeploy(context.Background(), "web", app, (&resumeChange{}).apply)
+	if err != nil || !opened {
+		t.Fatalf("the first Resume = %q opened %v, %v", first, opened, err)
+	}
+	// The apiserver bumps metadata.generation on the release write; the fake
+	// client does not.
+	got := getApp(t, cl, "web")
+	got.Generation = 2
+	if err := cl.Update(context.Background(), got); err != nil {
+		t.Fatal(err)
+	}
+	second, opened, err := svc.ResumeDeploy(context.Background(), "web", stale, (&resumeChange{}).apply)
+	if err != nil || !opened || second == first {
+		t.Fatalf("the second Resume = %q opened %v, %v; want its own deploy", second, opened, err)
+	}
+	firstRow, err := ds.GetDeploy(context.Background(), "srv-1", first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondRow, err := ds.GetDeploy(context.Background(), "srv-1", second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secondRow.Generation <= firstRow.Generation {
+		t.Fatalf("releases %d then %d, want the second newer", firstRow.Generation, secondRow.Generation)
+	}
+	got = getApp(t, cl, "web")
+	if pending, ok := got.ResumeRollingRelease(); !ok || pending != secondRow.Generation || !got.Spec.Suspended {
+		t.Fatalf("App rolls %d (%v), suspended %v; want the second resume's release %d behind the suspension", pending, ok, got.Spec.Suspended, secondRow.Generation)
+	}
+	if store.IsResumeDeploy(firstRow, got) {
+		t.Error("the first resume's deploy still reads as the resume rolling")
 	}
 }
 

@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -56,6 +57,34 @@ func TestResumeRolling(t *testing.T) {
 			}
 			if release, ok := app.ResumeRollingRelease(); ok != tc.want || ok && release != 7 {
 				t.Fatalf("ResumeRollingRelease() = %d, %v; want 7, %v", release, ok, tc.want)
+			}
+		})
+	}
+}
+
+// TestAHoldEndsAResumeInFlight is w37/m977: any hold placed while a Resume's
+// release rolls ends that resume, the owner's Suspend and a billing hold
+// alike, so the operator parks the App again, and the platform's marks the
+// resume meant to lift once live go with its own.
+func TestAHoldEndsAResumeInFlight(t *testing.T) {
+	at := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	for _, annotation := range []string{AnnotationUserSuspended, AnnotationBillingEnforcement, AnnotationBandwidthSuspended} {
+		t.Run(annotation, func(t *testing.T) {
+			app := &App{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+				AnnotationUserSuspended:           "2026-12-10T00:00:00Z",
+				AnnotationCrashLoopSuspended:      "2026-12-09T00:00:00Z",
+				AnnotationResumeReleaseGeneration: "7", AnnotationReleaseGeneration: "7",
+				AnnotationResumeLifts: AnnotationCrashLoopSuspended,
+			}}, Spec: AppSpec{Suspended: true}}
+			if !app.ResumeRolling() || len(app.ResumeLifts()) != 1 {
+				t.Fatal("fixture: the resume does not roll")
+			}
+			app.HoldSuspension(annotation, "v", at)
+			if app.ResumeRolling() || app.ResumeLifts() != nil {
+				t.Fatalf("annotations %v: the hold left the resume rolling", app.Annotations)
+			}
+			if !app.Spec.Suspended || !app.UserSuspended() || app.Annotations[AnnotationCrashLoopSuspended] == "" {
+				t.Fatalf("annotations %v: the hold dropped a hold the resume never lifted", app.Annotations)
 			}
 		})
 	}

@@ -829,24 +829,25 @@ func (s *Service) Rebuild(ctx context.Context, service string) (DeployView, erro
 // fails or is canceled leaves the service suspended.
 //
 // "" with opened false and a nil error opens nothing, and the caller resumes
-// the service at once: it is not store-managed, or a deploy is in flight,
-// which brings it back itself. A deploy of this service's resume already in
-// flight is answered as its id with opened false: a repeated Resume changes
-// nothing.
+// the service at once: it is not store-managed. A deploy of this service's
+// resume already in flight is answered as its id with opened false: a
+// repeated Resume changes nothing. Any other deploy in flight does not bring
+// the service back (w37/m977): the suspension ended its rollout, or ends it
+// once the control plane's next pass cancels it, so the resume opens its own
+// release beside it, which replaces it.
 func (s *Service) ResumeDeploy(ctx context.Context, service string, a *appv1alpha1.App, resume func(*appv1alpha1.App)) (deployID string, opened bool, err error) {
 	appID := appStoreID(a)
 	if s.Store == nil || appID == "" {
 		return "", false, nil
 	}
-	open, err := s.Store.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses(), Limit: 1})
-	if err != nil {
-		return "", false, err
-	}
-	if len(open) > 0 {
-		if pending, ok := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationResumeReleaseGeneration); ok && a.ResumeRolling() && open[0].Generation == pending {
+	if pending, ok := a.ResumeRollingRelease(); ok {
+		open, err := s.Store.ListDeploys(ctx, appID, store.DeployFilter{Statuses: store.OpenDeployStatuses(), Limit: 1})
+		if err != nil {
+			return "", false, err
+		}
+		if len(open) > 0 && open[0].Generation == pending {
 			return open[0].ID, false, nil
 		}
-		return "", false, nil
 	}
 	d, err := s.triggerFetched(ctx, service, a, TriggerParams{resume: resume}, store.TriggerServiceResumed)
 	if err != nil {

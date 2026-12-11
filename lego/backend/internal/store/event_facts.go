@@ -101,7 +101,7 @@ const (
 	// suspender kind (billing, stuck_crashlooping) as its ReasonCode, read
 	// out as the event's actor. The owner's hold is the audit arm's
 	// apps.Suspend / apps.Resume, which names the caller, except the hold a
-	// resume deploy that did not go live leaves in place (resumeKeptHoldFact,
+	// resume deploy that did not go live leaves in place (ResumeKeptHoldFact,
 	// reason user, w5/203).
 	EventFactSuspenderAdded   ServiceEventFactType = "suspender_added"
 	EventFactSuspenderRemoved ServiceEventFactType = "suspender_removed"
@@ -238,19 +238,34 @@ func PlatformSuspenderFacts(appID string, before, after []string, at time.Time) 
 	return facts
 }
 
-// resumeKeptHoldFact is the suspender_added fact for a Resume whose deploy
-// closed without going live, which leaves its user's hold in place (w5/m773).
-// The Resume's audit row logged suspender_removed when that deploy opened, so
-// the feed logs the hold back, with `user` as its actor, and its last
-// suspender event agrees with the service's suspenders (w5/203). generation is
-// the resume's release, so a settle retried logs it once.
-func resumeKeptHoldFact(appID, generation string, at time.Time) ServiceEventFact {
+// ResumeKeptHoldFact is the suspender_added fact for a Resume whose deploy
+// closed without going live, or that a billing hold ended (w37/m977), which
+// leaves its user's hold in place (w5/m773). The Resume's audit row logged
+// suspender_removed when that deploy opened, so the feed logs the hold back,
+// with `user` as its actor, and its last suspender event agrees with the
+// service's suspenders (w5/203). generation is the resume's release, so a
+// settle retried logs it once.
+func ResumeKeptHoldFact(appID, generation string, at time.Time) ServiceEventFact {
 	return ServiceEventFact{
 		SourceKey:  fmt.Sprintf("suspender:%s:%s:%s:resume-%s", appID, EventFactSuspenderAdded, core.SuspenderUser, generation),
 		AppID:      appID,
 		Type:       EventFactSuspenderAdded,
 		At:         at.UTC(),
 		ReasonCode: core.SuspenderUser,
+	}
+}
+
+// RecordResumeKeptHold logs the owner's hold back (ResumeKeptHoldFact) when a
+// Resume ended without lifting it: mark is the Resume's release
+// (appv1alpha1.AnnotationResumeReleaseGeneration), read before its deploy
+// settled or a hold ended it (w37/m977), "" when no Resume rolled, and a is
+// the App as that left it. A failure is logged, not returned.
+func RecordResumeKeptHold(ctx context.Context, w EventFactWriter, appID, mark string, a *appv1alpha1.App, at time.Time) {
+	if mark == "" || !a.UserSuspended() {
+		return
+	}
+	if _, err := w.InsertServiceEventFact(ctx, ResumeKeptHoldFact(appID, mark, at)); err != nil {
+		log.Printf("store: %s: log the suspender a resume keeps: %v", appID, err)
 	}
 }
 

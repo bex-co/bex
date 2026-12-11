@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -151,20 +152,37 @@ func billingSuspension(a *appv1alpha1.App) string {
 // (w5/m776). A service its owner suspended takes the hold beside the owner's,
 // as Render's suspenders hold together, so a resume of it lifts only the
 // owner's until the billing hold lifts, and the owner's survives the month
-// rollover.
+// rollover. One whose Resume's deploy rolls takes it too, which ends that
+// rollout (App.HoldSuspension, w37/m977), and the feed logs back the owner's
+// hold the Resume meant to lift; so does one whose Resume is to lift this
+// very hold once live, since it applies again.
 func (s *Service) suspendForBilling(ctx context.Context, a *appv1alpha1.App, annotation, value string) error {
-	if a.Annotations[annotation] != "" {
+	if a.Annotations[annotation] != "" && !slices.Contains(a.ResumeLifts(), annotation) {
 		return nil
 	}
 	before := core.AppSuspenders(a)
 	now := s.Now()
+	resume := ""
 	_, err := s.writeThroughStoreFetched(ctx, a,
 		func(ctx context.Context, id string) error { return s.Store.SetAppSuspended(ctx, id, true) },
-		func(a *appv1alpha1.App) { a.HoldSuspension(annotation, value, now) })
+		func(a *appv1alpha1.App) {
+			resume = a.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration]
+			a.HoldSuspension(annotation, value, now)
+		})
 	if err != nil {
 		return err
 	}
 	s.recordPlatformSuspenders(ctx, a, before)
+	if resume == "" {
+		return nil
+	}
+	if appID := managedAppID(a); s.EventFacts != nil && appID != "" {
+		store.RecordResumeKeptHold(ctx, s.EventFacts, appID, resume, a, now)
+	}
+	// The control plane's next pass cancels the resume's deploy.
+	if s.Kick != nil {
+		s.Kick()
+	}
 	return nil
 }
 

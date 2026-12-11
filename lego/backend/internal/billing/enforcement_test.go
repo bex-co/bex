@@ -19,6 +19,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -216,6 +217,81 @@ func TestRecoveryLeavesTheUsersSuspension(t *testing.T) {
 	}
 	if want := []string{"suspender_added:billing", "suspender_removed:billing"}; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("facts = %v, want %v", got, want)
+	}
+}
+
+// w37/m977: dunning that lands while a user's Resume rolls its deploy ends
+// that rollout, as the user's Suspend does: the resume's marks go, so the
+// operator parks the service and the control plane cancels the deploy, and no
+// resume build or instance runs while the workspace is held. The user's hold
+// stays beside billing, and the feed logs it back, keyed by the resume's
+// release, after the billing suspender_added.
+func TestEnforceEndsAResumeInFlight(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	_ = appv1alpha1.AddToScheme(scheme)
+	labels := map[string]string{core.LabelTenant: "tea-a", store.LabelManagedBy: store.ManagedByValue, store.LabelAppID: "srv-web"}
+	resuming := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "tea-a", Labels: labels, Annotations: map[string]string{
+			appv1alpha1.AnnotationUserSuspended:           "2026-12-04T00:00:00Z",
+			appv1alpha1.AnnotationReleaseGeneration:       "7",
+			appv1alpha1.AnnotationResumeReleaseGeneration: "7",
+		}},
+		Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Suspended: true},
+	}
+	if !resuming.ResumeRolling() {
+		t.Fatal("fixture: the resume does not roll")
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(resuming).Build()
+	capture := &factCapture{enforcementCapture: &enforcementCapture{entries: map[string]store.BillingEnforcement{}}}
+	enforcer := &KubernetesEnforcer{Client: cl, Store: capture, Namespace: "apps", Clock: func() time.Time {
+		return time.Date(2026, 12, 4, 1, 0, 0, 0, time.UTC)
+	}}
+	if err := enforcer.Enforce(ctx, store.BillingLifecycle{WorkspaceID: "tea-a", TransitionVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	var app appv1alpha1.App
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "tea-a", Name: "web"}, &app); err != nil {
+		t.Fatal(err)
+	}
+	if app.ResumeRolling() || app.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration] != "" || !app.Spec.Suspended {
+		t.Fatalf("after dunning: suspended %v, annotations %v; want the resume ended", app.Spec.Suspended, app.Annotations)
+	}
+	if got := core.AppSuspenders(&app); len(got) != 2 || got[0] != core.SuspenderBilling || got[1] != core.SuspenderUser {
+		t.Fatalf("suspenders = %v, want [billing user]", got)
+	}
+	var got []string
+	for _, f := range capture.facts {
+		got = append(got, string(f.Type)+":"+f.ReasonCode)
+	}
+	if want := []string{"suspender_added:billing", "suspender_added:user"}; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("facts = %v, want %v", got, want)
+	}
+	if key := capture.facts[1].SourceKey; !strings.HasSuffix(key, ":resume-7") {
+		t.Fatalf("the user's fact is keyed %q, want the resume's release", key)
+	}
+
+	// A dunning hold a rolling resume is to lift once live (the workspace
+	// paid before recovery ran) applies again under the same marker: it is
+	// placed again, which ends that resume.
+	base := app.DeepCopy()
+	app.Annotations[appv1alpha1.AnnotationReleaseGeneration] = "8"
+	app.Annotations[appv1alpha1.AnnotationResumeReleaseGeneration] = "8"
+	app.Annotations[appv1alpha1.AnnotationResumeLifts] = BillingEnforcementAnnotation
+	if err := cl.Patch(ctx, &app, client.MergeFrom(base)); err != nil {
+		t.Fatal(err)
+	}
+	if err := enforcer.Enforce(ctx, store.BillingLifecycle{WorkspaceID: "tea-a", TransitionVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "tea-a", Name: "web"}, &app); err != nil {
+		t.Fatal(err)
+	}
+	if app.ResumeRolling() || app.ResumeLifts() != nil || app.Annotations[BillingEnforcementAnnotation] == "" {
+		t.Fatalf("after dunning again: annotations %v, want the resume ended and dunning in place", app.Annotations)
+	}
+	if n := len(capture.facts); n != 3 || capture.facts[2].ReasonCode != core.SuspenderUser {
+		t.Fatalf("facts = %+v, want the user's hold logged back once more", capture.facts)
 	}
 }
 

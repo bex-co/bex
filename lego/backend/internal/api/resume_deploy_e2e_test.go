@@ -47,8 +47,9 @@ import (
 // image reference for an image-backed service, which REST and MCP report as
 // service_resumed and GraphQL resumeService answers as latestDeployId; the
 // service reads suspended until that deploy is live; a Free web service
-// resumes at once without one; a resume a Viewer is refused, and one while a
-// deploy is in flight, opens none.
+// resumes at once without one; a resume a Viewer is refused opens none; and a
+// resume past another deploy in flight, after a Suspend during a deploy or
+// one that ended an earlier resume, opens its own (w37/m977).
 //
 //	BEX_TEST_DB_URI=postgres://…/postgres?sslmode=disable \
 //	BEX_TEST_OPENFGA_URL=http://127.0.0.1:58085 \
@@ -286,22 +287,98 @@ func TestAResumeOpensAServiceResumedDeployE2E(t *testing.T) {
 		t.Errorf("a refused resume opened %d deploys", n-before)
 	}
 
-	// A resume while a deploy is in flight resumes without opening another:
-	// the deploy in flight brings the service back, and a new release would
-	// replace it.
-	inFlight, err := st.CreateDeploy(ctx, web, store.TriggerAPI, webServed, 99, store.CommitInfo{}, admin)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The Admin brings it back.
 	before = len(deploys(web))
-	rec := rest(asAdmin, http.MethodPost, "/v1/services/"+web+"/resume", "")
-	if rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
-		t.Fatalf("resume with a deploy in flight = %d %q, want 202 with an empty body", rec.Code, rec.Body)
+	if rec := rest(asAdmin, http.MethodPost, "/v1/services/"+web+"/resume", ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("REST resume: %d %s", rec.Code, rec.Body)
 	}
-	if got := rest(asAdmin, http.MethodGet, "/v1/services/"+web, ""); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"suspended":"not_suspended"`) {
-		t.Fatalf("GET after resume with a deploy in flight = %d %s, want 200 and resumed", got.Code, got.Body)
+	settle(opened(web, before, webImage).ID, webServed)
+	lift(web)
+
+	// w37/m977: a deploy in flight does not bring a suspended service back,
+	// however suspend and resume interleave, on any surface. The service
+	// stays suspended until a resume deploy of its own is live.
+	resumers := map[string]func(){
+		"REST": func() {
+			t.Helper()
+			if rec := rest(asAdmin, http.MethodPost, "/v1/services/"+web+"/resume", ""); rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
+				t.Fatalf("REST resume = %d %q, want 202 with an empty body", rec.Code, rec.Body)
+			}
+		},
+		"GraphQL": func() {
+			t.Helper()
+			if out := graphqlDo(t, srv, asAdmin, fmt.Sprintf(`mutation { resumeService(id: %q) { suspended } }`, web)); out["errors"] != nil {
+				t.Fatalf("GraphQL resumeService: %v", out)
+			}
+		},
+		"MCP": func() {
+			t.Helper()
+			if res := mcpCall(t, srv, asAdmin, "resume_service", map[string]any{"serviceId": web}); res.IsError || !strings.Contains(mcpText(res), `"resume_started"`) {
+				t.Fatalf("MCP resume_service = %s, want resume_started", mcpText(res))
+			}
+		},
 	}
-	if rows := deploys(web); len(rows) != before || rows[0].ID != inFlight.ID {
-		t.Errorf("a resume with %s in flight opened another deploy: %d rows, newest %s", inFlight.ID, len(rows), rows[0].ID)
+	// advance moves web's App to the release its last deploy wrote, as the
+	// API server bumps metadata.generation on that spec write and the fake
+	// client does not, so the next release is a newer one, as in production.
+	advance := func() {
+		t.Helper()
+		var apps appv1alpha1.AppList
+		if err := base.Client.List(ctx, &apps, client.MatchingLabels{store.LabelAppID: web}); err != nil || len(apps.Items) != 1 {
+			t.Fatalf("the App of %s: %d found, %v", web, len(apps.Items), err)
+		}
+		a := &apps.Items[0]
+		release, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
+		a.Generation = release
+		if err := base.Client.Update(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// resumesThroughItsOwnDeploy resumes web on surface past the deploy
+	// other, still open, and checks that the resume opened a deploy of its
+	// own and left the service suspended, then brings it back.
+	resumesThroughItsOwnDeploy := func(surface, other string) {
+		t.Helper()
+		before := len(deploys(web))
+		resumers[surface]()
+		advance()
+		d := opened(web, before, webImage)
+		if d.ID == other {
+			t.Fatalf("%s: the resume answered %s, the deploy in flight", surface, other)
+		}
+		if got := suspended(web); got != "suspended" {
+			t.Fatalf("%s: the service reads %q while its resume deploy is in flight, want suspended until it is live", surface, got)
+		}
+		row, err := st.GetApp(ctx, web)
+		if err != nil || !row.Suspended {
+			t.Fatalf("%s: the row reads suspended %v, %v; want nothing lifted before the deploy is live", surface, row.Suspended, err)
+		}
+		settle(d.ID, webServed)
+		lift(web)
+		// The control plane's pass cancels the deploy the suspension ended.
+		if _, err := st.CloseDeploy(ctx, other, store.DeployCanceled, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, surface := range []string{"REST", "GraphQL", "MCP"} {
+		// Suspended while a deploy is in flight, then resumed.
+		rec := rest(asAdmin, http.MethodPost, "/v1/services/"+web+"/deploys", `{}`)
+		var inFlight struct{ ID string }
+		if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &inFlight) != nil || inFlight.ID == "" {
+			t.Fatalf("%s: deploy = %d %s", surface, rec.Code, rec.Body)
+		}
+		advance()
+		suspend(web)
+		resumesThroughItsOwnDeploy(surface, inFlight.ID)
+
+		// Resumed, suspended and resumed again, the first resume's deploy
+		// still open: the Suspend ended it, so it brings nothing back.
+		suspend(web)
+		before := len(deploys(web))
+		resumers[surface]()
+		advance()
+		first := opened(web, before, webImage)
+		suspend(web)
+		resumesThroughItsOwnDeploy(surface, first.ID)
 	}
 }
