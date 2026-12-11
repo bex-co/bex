@@ -18,6 +18,7 @@ package egressproxy_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -29,9 +30,11 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -40,6 +43,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway/egressproxy"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
 )
 
 const (
@@ -275,6 +279,238 @@ func TestPlainHTTPIsForwardedWithTheURLHostAndNoProxyClaim(t *testing.T) {
 	}
 	if got := h.dials(); len(got) != 1 || got[0] != "93.184.215.15:80" {
 		t.Fatalf("dialed %v", got)
+	}
+}
+
+// w8-routine/442's definition of done: `curl http://<host>/delay/75` through
+// HTTP_PROXY gets its 200 at 75 s, not the proxy's 502 at 60 s. As through a
+// CONNECT tunnel and over direct egress, only the request's lifetime
+// (MaxDuration, 1 h) bounds the wait. The bubble's clock makes the hour
+// instant.
+func TestPlainHTTPWaitsForResponseHeadersAsLongAsTheRequestLives(t *testing.T) {
+	b := &egressproxy.Broker{
+		Pods:     fakePods{pod: sandboxPod(sessionID)},
+		API:      &fakeGranter{},
+		Audit:    &auditRecorder{},
+		Metrics:  sshgateway.NewMetrics(prometheus.NewRegistry()),
+		Resolver: resolver,
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			proxySide, upstreamSide := net.Pipe()
+			go answerAfterDelay(upstreamSide)
+			return proxySide, nil
+		},
+	}
+	// The broker's usage-audit flusher starts with its first admitted request
+	// and never stops, so it must start outside the bubble, which ends only
+	// when its own goroutines have. Port 8080 is refused before any dial.
+	b.Handler().ServeHTTP(httptest.NewRecorder(), proxyRequest("http://plain.example.com:8080/"))
+
+	synctest.Test(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			path   string
+			status int
+			body   string
+			took   time.Duration
+		}{
+			{"/delay/75", http.StatusOK, "late", 75 * time.Second},
+			{"/delay/3660", http.StatusBadGateway, "bex egress proxy: upstream request failed\n", time.Hour},
+		} {
+			start := time.Now()
+			recorder := httptest.NewRecorder()
+			b.Handler().ServeHTTP(recorder, proxyRequest("http://plain.example.com"+tc.path))
+			if took := time.Since(start); recorder.Code != tc.status || recorder.Body.String() != tc.body || took != tc.took {
+				t.Errorf("%s answered %d %q after %s, want %d %q after %s", tc.path, recorder.Code, recorder.Body, took, tc.status, tc.body, tc.took)
+			}
+		}
+	})
+}
+
+// proxyRequest is an absolute-form plain-HTTP proxy request carrying the
+// session claim.
+func proxyRequest(target string) *http.Request {
+	request := httptest.NewRequest(http.MethodGet, target, nil)
+	request.Header.Set("Proxy-Authorization", proxyAuth())
+	return request
+}
+
+// answerAfterDelay serves one request on conn like httpbin's /delay/<n>: it
+// answers 200 "late" after n seconds, or gives up when the proxy hangs up.
+func answerAfterDelay(conn net.Conn) {
+	defer conn.Close()
+	reader := bufio.NewReader(conn)
+	request, err := http.ReadRequest(reader)
+	if err != nil {
+		return
+	}
+	seconds, _ := strconv.Atoi(strings.TrimPrefix(request.URL.Path, "/delay/"))
+	hungUp := make(chan struct{})
+	go func() {
+		_, _ = reader.ReadByte()
+		close(hungUp)
+	}()
+	select {
+	case <-time.After(time.Duration(seconds) * time.Second):
+		_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nlate")
+	case <-hungUp:
+	}
+}
+
+// w8-routine/442: each chunk of a streamed plain-HTTP response reaches the
+// sandbox when the upstream sends it, not when the proxy's buffer fills.
+func TestPlainHTTPStreamsEachChunkAsItArrives(t *testing.T) {
+	release := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: first\n\n")
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		_, _ = io.WriteString(w, "data: last\n\n")
+	}))
+	t.Cleanup(upstream.Close)
+	t.Cleanup(func() { close(release) })
+	h := newHarness(t, upstream.Listener.Addr().String(), nil)
+	response, err := proxiedClient(t, h, nil).Get("http://plain.example.com/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	first := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(response.Body).ReadString('\n')
+		first <- line
+	}()
+	select {
+	case line := <-first:
+		if line != "data: first\n" {
+			t.Fatalf("first streamed line = %q", line)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the first chunk was held back until the response ended")
+	}
+}
+
+// dialProxy opens a raw connection to the proxy, for requests Go's client
+// would not send as written.
+func (h *harness) dialProxy(t *testing.T) net.Conn {
+	t.Helper()
+	conn, err := net.Dial("tcp", h.proxy.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	return conn
+}
+
+const wsProxyHandshake = "GET http://plain.example.com%s HTTP/1.1\r\nHost: plain.example.com\r\nProxy-Authorization: %s\r\n" +
+	"Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+
+// w8-routine/442: a ws:// handshake sent through HTTP_PROXY reaches the
+// upstream as a handshake, its 101 reaches the sandbox, and the stream then
+// flows both ways, charged to the session, as over direct egress.
+func TestPlainHTTPWebSocketUpgradeIsRelayed(t *testing.T) {
+	echo := &gatewaytest.WebSocketEcho{}
+	upstream := httptest.NewServer(echo)
+	t.Cleanup(upstream.Close)
+	h := newHarness(t, upstream.Listener.Addr().String(), func(b *egressproxy.Broker) { b.IdleTimeout = 300 * time.Millisecond })
+
+	conn := h.dialProxy(t)
+	// The first frame rides in the same write as the handshake, so the proxy
+	// must hand bytes it already buffered to the stream.
+	frame := []byte{0x81, 0x85, 1, 2, 3, 4, 'h' ^ 1, 'e' ^ 2, 'l' ^ 3, 'l' ^ 4, 'o' ^ 1}
+	if _, err := conn.Write(append([]byte(fmt.Sprintf(wsProxyHandshake, "/ws", proxyAuth())), frame...)); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodGet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusSwitchingProtocols || !strings.EqualFold(response.Header.Get("Upgrade"), "websocket") ||
+		response.Header.Get("Sec-WebSocket-Accept") != gatewaytest.WebSocketAccept {
+		t.Fatalf("handshake answered %d %v, want the upstream's 101", response.StatusCode, response.Header)
+	}
+	got := make([]byte, len(frame))
+	if _, err := io.ReadFull(reader, got); err != nil || !bytes.Equal(got, frame) {
+		t.Fatalf("frame echo = %v %v, want %v", got, err, frame)
+	}
+	// Traffic for longer than the idle timeout keeps the stream open, and
+	// what follows the 101 is the stream's, even when it reads as HTTP.
+	relayed := 2 * len(frame)
+	for i := range 5 {
+		time.Sleep(100 * time.Millisecond)
+		message := fmt.Sprintf("GET /next-%d HTTP/1.1\r\nHost: plain.example.com\r\n\r\n", i)
+		if _, err := io.WriteString(conn, message); err != nil {
+			t.Fatal(err)
+		}
+		got := make([]byte, len(message))
+		if _, err := io.ReadFull(reader, got); err != nil || string(got) != message {
+			t.Fatalf("message %d echo = %q %v", i, got, err)
+		}
+		relayed += 2 * len(message)
+	}
+	// A stream idle for the idle timeout closes.
+	start := time.Now()
+	if _, err := reader.ReadByte(); err == nil {
+		t.Fatal("an idle stream still delivered bytes")
+	}
+	if waited := time.Since(start); waited > 3*time.Second {
+		t.Fatalf("idle stream closed after %s, want about the 300ms idle timeout", waited)
+	}
+
+	seen := echo.Handshakes()
+	if len(seen) != 1 || seen[0].Host != "plain.example.com" || seen[0].Header.Get("Proxy-Authorization") != "" ||
+		seen[0].Header.Get("Sec-WebSocket-Key") != "dGhlIHNhbXBsZSBub25jZQ==" {
+		t.Fatalf("upstream handshakes = %v, want one for plain.example.com without the proxy claim", seen)
+	}
+	if got := h.dials(); len(got) != 1 || got[0] != "93.184.215.15:80" {
+		t.Fatalf("dialed %v, want plain.example.com's checked address", got)
+	}
+	h.broker.FlushAudit()
+	var connections, bytesRelayed int
+	if len(h.audit.events) != 1 {
+		t.Fatalf("usage audit = %+v, want one event", h.audit.events)
+	}
+	if _, err := fmt.Sscanf(h.audit.events[0].TargetName, "connections=%d bytes=%d", &connections, &bytesRelayed); err != nil ||
+		connections != 1 || bytesRelayed < relayed {
+		t.Fatalf("usage audit %q, want one connection and the %d stream bytes charged", h.audit.events[0].TargetName, relayed)
+	}
+
+	// A refused upgrade is relayed as the upstream's own answer.
+	conn = h.dialProxy(t)
+	if _, err := fmt.Fprintf(conn, wsProxyHandshake, "/refuse", proxyAuth()); err != nil {
+		t.Fatal(err)
+	}
+	response, err = http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodGet})
+	if err != nil || response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("refused upgrade: %v %v, want the upstream's 400", response, err)
+	}
+	_ = response.Body.Close()
+}
+
+// A 101 to a request that asked for no upgrade is the proxy's 502, never a
+// stream the sandbox did not ask for.
+func TestPlainHTTPUnrequestedSwitchIsRefused(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+	}))
+	t.Cleanup(upstream.Close)
+	h := newHarness(t, upstream.Listener.Addr().String(), nil)
+	response, err := proxiedClient(t, h, nil).Get("http://plain.example.com/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusBadGateway {
+		t.Fatalf("an unrequested 101 answered %d, want 502", response.StatusCode)
 	}
 }
 
@@ -691,11 +927,7 @@ func TestPlainHTTPHostHeaderCannotRetargetTheRequest(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	h := newHarness(t, upstream.Listener.Addr().String(), nil)
 	// Raw, because Go's client would put the Host override in the request line.
-	conn, err := net.Dial("tcp", h.proxy.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
+	conn := h.dialProxy(t)
 	if _, err := io.WriteString(conn, "GET http://plain.example.com/ HTTP/1.1\r\nHost: api.anthropic.com\r\nProxy-Authorization: "+proxyAuth()+"\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}

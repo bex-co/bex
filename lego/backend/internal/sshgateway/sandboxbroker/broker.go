@@ -36,8 +36,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/net/http/httpguts"
-
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 )
@@ -501,7 +499,7 @@ func (m *mitmConn) upstreamRequest(ctx context.Context, inReq *http.Request) (*h
 	outReq.Body = inReq.Body
 	outReq.ContentLength = inReq.ContentLength
 	outReq.TransferEncoding = slices.Clone(inReq.TransferEncoding)
-	upgrade := upgradeType(inReq.Header)
+	upgrade := sshgateway.UpgradeType(inReq.Header)
 	sshgateway.RemoveHopHeaders(outReq.Header)
 	if upgrade != "" {
 		// A WebSocket handshake keeps its upgrade, the one hop-by-hop
@@ -562,15 +560,6 @@ func injectionOutcome(injected bool) string {
 	return outcomePassthrough
 }
 
-// upgradeType returns the protocol an HTTP/1.1 request asks to switch to
-// (its Upgrade header when Connection lists "upgrade"), or "".
-func upgradeType(h http.Header) string {
-	if !httpguts.HeaderValuesContainsToken(h["Connection"], "upgrade") {
-		return ""
-	}
-	return h.Get("Upgrade")
-}
-
 // relayUpgrade answers an upgrade request the upstream accepted with 101 and
 // then copies bytes both ways between the sandbox and the upstream until
 // either side closes, the stream is idle in both directions for the idle
@@ -587,14 +576,7 @@ func (m *mitmConn) relayUpgrade(tlsConn net.Conn, br *bufio.Reader, outReq *http
 	}
 	defer upstream.Close()
 
-	sshgateway.RemoveHopHeaders(resp.Header)
-	resp.Header.Set("Connection", "Upgrade")
-	resp.Header.Set("Upgrade", got)
-	var head strings.Builder
-	head.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
-	_ = resp.Header.Write(&head)
-	head.WriteString("\r\n")
-	if _, err := io.WriteString(idleWriter{conn: tlsConn, idle: b.idleTimeout()}, head.String()); err != nil {
+	if _, err := io.WriteString(idleWriter{conn: tlsConn, idle: b.idleTimeout()}, sshgateway.SwitchingProtocolsHead(resp.Header)); err != nil {
 		b.Metrics.SandboxBrokerRequest(outcomeError)
 		return
 	}

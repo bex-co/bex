@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
+	"github.com/bex-co/bex/lego/backend/internal/sshgateway/gatewaytest"
 )
 
 // forwardHarness is a broker in front of one loopback TLS upstream serving
@@ -225,47 +226,13 @@ func TestBrokerMITMStreamsResponseLongerThanIdle(t *testing.T) {
 	}
 }
 
-// wsUpstream answers a WebSocket handshake with 101 and then echoes every
-// byte; it records the handshake's credential header. /refuse answers 400.
-type wsUpstream struct {
-	mu       sync.Mutex
-	sawToken []string
-}
-
-func (u *wsUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/refuse" {
-		http.Error(w, "upgrade refused", http.StatusBadRequest)
-		return
-	}
-	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || !strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade") {
-		http.Error(w, "not a websocket handshake", http.StatusNotFound)
-		return
-	}
-	u.mu.Lock()
-	u.sawToken = append(u.sawToken, r.Header.Get("X-Qa-Token"))
-	u.mu.Unlock()
-	conn, brw, err := http.NewResponseController(w).Hijack()
-	if err != nil {
-		return
-	}
-	defer conn.Close()
-	_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n")
-	_, _ = io.Copy(conn, brw)
-}
-
-func (u *wsUpstream) tokens() []string {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return append([]string(nil), u.sawToken...)
-}
-
 const wsHandshake = "GET %s HTTP/1.1\r\nHost: api.example.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n" +
 	"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
 
 // t002: a WebSocket handshake through the MITM gets its 101, the stream stays
 // open both ways, and the credential is injected when it covers the path.
 func TestBrokerMITMWebSocket(t *testing.T) {
-	up := &wsUpstream{}
+	up := &gatewaytest.WebSocketEcho{}
 	h := newForwardHarness(t, up, false, []sandbox.BrokerCredential{headerCred("qa-ws", "/raw")}, func(b *Broker) {
 		b.IdleTimeout = 300 * time.Millisecond
 	})
@@ -321,7 +288,11 @@ func TestBrokerMITMWebSocket(t *testing.T) {
 			}
 		})
 	}
-	if got := up.tokens(); len(got) != 2 || got[0] != "Bearer fixture-qa-ws" || got[1] != "" {
+	var tokens []string
+	for _, handshake := range up.Handshakes() {
+		tokens = append(tokens, handshake.Header.Get("X-Qa-Token"))
+	}
+	if got := tokens; len(got) != 2 || got[0] != "Bearer fixture-qa-ws" || got[1] != "" {
 		t.Fatalf("upstream saw handshake tokens %q, want the credential on /raw only", got)
 	}
 

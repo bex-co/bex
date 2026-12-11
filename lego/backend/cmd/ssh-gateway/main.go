@@ -613,9 +613,10 @@ func main() {
 	if egress.Enabled() {
 		drainers = append(drainers, startAuxListener("agent egress proxy", "agent egress proxy", env.Or("BEX_AGENT_EGRESS_PROXY_ADDR", ":8085"), egress.Handler(), sessionCtx, stop, metrics,
 			func(server *http.Server) {
-				// Bounds a plain-HTTP request body; CONNECT tunnels clear the
-				// deadline after the hijack and run under their own idle and
-				// total timeouts.
+				// Bounds a plain-HTTP request body, never the wait for its
+				// response; CONNECT tunnels and upgraded (WebSocket) streams
+				// clear the deadline after the hijack and run under their own
+				// idle and total timeouts.
 				server.ReadTimeout = durationEnv("BEX_AGENT_EGRESS_READ_TIMEOUT", 2*time.Minute)
 				server.IdleTimeout = 2 * time.Minute
 			}))

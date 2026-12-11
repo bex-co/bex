@@ -20,6 +20,8 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+
+	"golang.org/x/net/http/httpguts"
 )
 
 // deniedEgressPrefixes are never reachable through any gateway outbound proxy
@@ -85,4 +87,29 @@ func RemoveHopHeaders(header http.Header) {
 	for _, name := range hopHeaders {
 		header.Del(name)
 	}
+}
+
+// UpgradeType returns the protocol an HTTP/1.1 request asks to switch to
+// (its Upgrade header when Connection lists "upgrade"), or "". The gateway's
+// outbound proxies relay that one hop-by-hop exchange end to end.
+func UpgradeType(header http.Header) string {
+	if !httpguts.HeaderValuesContainsToken(header["Connection"], "upgrade") {
+		return ""
+	}
+	return header.Get("Upgrade")
+}
+
+// SwitchingProtocolsHead is the 101 response head a proxy sends the client
+// for an upgrade the upstream accepted: the upstream's end-to-end headers,
+// plus the upgrade's own Connection and Upgrade.
+func SwitchingProtocolsHead(upstream http.Header) string {
+	header := upstream.Clone()
+	RemoveHopHeaders(header)
+	header.Set("Connection", "Upgrade")
+	header.Set("Upgrade", upstream.Get("Upgrade"))
+	var head strings.Builder
+	head.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
+	_ = header.Write(&head)
+	head.WriteString("\r\n")
+	return head.String()
 }

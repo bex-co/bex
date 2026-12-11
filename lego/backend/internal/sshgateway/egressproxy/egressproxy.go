@@ -57,18 +57,17 @@ import (
 // Defaults used when the corresponding Broker field is zero; cmd/ssh-gateway
 // supplies the configured values.
 const (
-	defaultMaxConns          = 256
-	defaultMaxConnsPerPod    = 32
-	defaultIdleTimeout       = 5 * time.Minute
-	defaultMaxDuration       = time.Hour
-	defaultDialTimeout       = 10 * time.Second
-	defaultHelloTimeout      = 10 * time.Second
-	defaultGrantTTL          = 30 * time.Second
-	defaultDeniedTTL         = 5 * time.Second
-	defaultAuditInterval     = time.Minute
-	defaultResponseHeaderTTL = time.Minute
-	usageIdleTTL             = 24 * time.Hour
-	maxClientHelloBytes      = 16 << 10
+	defaultMaxConns       = 256
+	defaultMaxConnsPerPod = 32
+	defaultIdleTimeout    = 5 * time.Minute
+	defaultMaxDuration    = time.Hour
+	defaultDialTimeout    = 10 * time.Second
+	defaultHelloTimeout   = 10 * time.Second
+	defaultGrantTTL       = 30 * time.Second
+	defaultDeniedTTL      = 5 * time.Second
+	defaultAuditInterval  = time.Minute
+	usageIdleTTL          = 24 * time.Hour
+	maxClientHelloBytes   = 16 << 10
 )
 
 // DefaultPorts are the destination ports the proxy relays when none are
@@ -389,7 +388,7 @@ func (b *Broker) serveConnect(w http.ResponseWriter, r *http.Request, usage *ses
 		return
 	}
 	b.Metrics.EgressProxyConnection("allowed")
-	b.splice(client, io.MultiReader(bytes.NewReader(prefix), buffered.Reader), upstream, usage)
+	b.splice(client, io.MultiReader(bytes.NewReader(prefix), buffered.Reader), upstream, upstream, usage)
 }
 
 // checkClientHello reads the first TLS record from the client and returns the
@@ -426,7 +425,10 @@ func (b *Broker) checkClientHello(client net.Conn, reader *bufio.Reader, connect
 // serveHTTP forwards one absolute-form plain-HTTP request. The upstream Host
 // is always the request URL's own authority (never a separate Host header),
 // the dial goes to the checked address, and redirects are relayed, not
-// followed.
+// followed. As over direct egress and through a CONNECT tunnel
+// (w8-routine/442), the request may wait for its response as long as it may
+// live (MaxDuration), each chunk of the response reaches the sandbox as it
+// arrives, and an Upgrade (WebSocket) handshake is relayed with its stream.
 func (b *Broker) serveHTTP(w http.ResponseWriter, r *http.Request, usage *sessionUsage) {
 	if r.URL.Scheme != "http" {
 		b.fail(w, refuse(http.StatusBadRequest, "invalid", "bex egress proxy: use CONNECT for "+r.URL.Scheme+" URLs"))
@@ -446,18 +448,31 @@ func (b *Broker) serveHTTP(w http.ResponseWriter, r *http.Request, usage *sessio
 	out := r.Clone(ctx)
 	out.RequestURI = ""
 	out.Host = r.URL.Host
+	upgrade := sshgateway.UpgradeType(r.Header)
 	sshgateway.RemoveHopHeaders(out.Header)
+	if upgrade != "" {
+		// A WebSocket handshake keeps its upgrade, the one hop-by-hop
+		// exchange the proxy relays end to end (relayUpgrade).
+		out.Header.Set("Connection", "Upgrade")
+		out.Header.Set("Upgrade", upgrade)
+	}
 	if r.Body != nil && r.Body != http.NoBody {
 		out.Body = &countingReader{r: r.Body, usage: usage, broker: b, direction: "upstream"}
 	}
+	// The request's one upstream connection: an upgraded stream is relayed
+	// over it under the tunnel's deadlines.
+	var dialed atomic.Value
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return b.dial(ctx, addr)
+			conn, err := b.dial(ctx, addr)
+			if err == nil {
+				dialed.Store(conn)
+			}
+			return conn, err
 		},
 		DisableKeepAlives:      true,
 		DisableCompression:     true,
-		ResponseHeaderTimeout:  defaultResponseHeaderTTL,
 		MaxResponseHeaderBytes: 1 << 20,
 	}
 	defer transport.CloseIdleConnections()
@@ -471,20 +486,56 @@ func (b *Broker) serveHTTP(w http.ResponseWriter, r *http.Request, usage *sessio
 		return
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusSwitchingProtocols {
+		upstream, _ := dialed.Load().(net.Conn)
+		b.relayUpgrade(w, upgrade, response, upstream, usage)
+		return
+	}
 	b.Metrics.EgressProxyConnection("allowed")
 	sshgateway.RemoveHopHeaders(response.Header)
 	for name, values := range response.Header {
 		w.Header()[name] = values
 	}
 	w.WriteHeader(response.StatusCode)
-	_, _ = io.Copy(w, &countingReader{r: response.Body, usage: usage, broker: b, direction: "downstream"})
+	streamed := flushWriter{w: w, flush: http.NewResponseController(w).Flush}
+	if streamed.flush() == nil {
+		_, _ = io.Copy(streamed, &countingReader{r: response.Body, usage: usage, broker: b, direction: "downstream"})
+	}
+}
+
+// relayUpgrade answers an upgrade the upstream accepted with its 101, then
+// relays the stream both ways as a CONNECT tunnel is relayed: under the idle
+// timeout, the total lifetime and the session byte budget. A 101 to a request
+// that asked for no upgrade, or for another protocol, is the proxy's 502.
+func (b *Broker) relayUpgrade(w http.ResponseWriter, requested string, response *http.Response, upstream net.Conn, usage *sessionUsage) {
+	stream, ok := response.Body.(io.ReadWriteCloser)
+	switched := response.Header.Get("Upgrade")
+	if requested == "" || !strings.EqualFold(requested, switched) || !ok || upstream == nil {
+		b.fail(w, refuse(http.StatusBadGateway, "upgrade", "bex egress proxy: upstream switched to an unrequested protocol"))
+		return
+	}
+	client, buffered, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		b.fail(w, refuse(http.StatusInternalServerError, "hijack", "bex egress proxy unavailable"))
+		return
+	}
+	defer client.Close()
+	_ = client.SetDeadline(time.Time{})
+	if _, err := io.WriteString(client, sshgateway.SwitchingProtocolsHead(response.Header)); err != nil {
+		return
+	}
+	b.Metrics.EgressProxyConnection("allowed")
+	// Each side's reader first returns what was buffered with the handshake
+	// (a frame the client sent along, bytes the upstream sent after its 101).
+	b.splice(client, buffered.Reader, upstream, stream, usage)
 }
 
 var errBudget = errors.New("egress byte budget exhausted")
 
 // splice relays both directions under the idle timeout, the total lifetime
-// and the session byte budget.
-func (b *Broker) splice(client net.Conn, clientReader io.Reader, upstream net.Conn, usage *sessionUsage) {
+// and the session byte budget. upstreamReader is what the upstream sends,
+// read through upstream's deadlines.
+func (b *Broker) splice(client net.Conn, clientReader io.Reader, upstream net.Conn, upstreamReader io.Reader, usage *sessionUsage) {
 	idle := durationOr(b.IdleTimeout, defaultIdleTimeout)
 	lifetime := time.AfterFunc(b.maxDuration(), func() {
 		_ = client.Close()
@@ -504,7 +555,7 @@ func (b *Broker) splice(client net.Conn, clientReader io.Reader, upstream net.Co
 		done <- struct{}{}
 	}()
 	go func() {
-		b.copyIdle(client, upstream, upstream, idle, usage, "downstream")
+		b.copyIdle(client, upstreamReader, upstream, idle, usage, "downstream")
 		_ = client.Close()
 		_ = upstream.Close()
 		done <- struct{}{}
@@ -716,6 +767,22 @@ func (c *countingReader) Close() error {
 		return closer.Close()
 	}
 	return nil
+}
+
+// flushWriter sends each write to the sandbox at once, so a streamed
+// response (server-sent events, a progress log) is not held in the proxy's
+// buffer until it fills or the response ends.
+type flushWriter struct {
+	w     io.Writer
+	flush func() error
+}
+
+func (f flushWriter) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if err == nil {
+		err = f.flush()
+	}
+	return n, err
 }
 
 // recordingReader keeps every byte it reads, for replaying the ClientHello.

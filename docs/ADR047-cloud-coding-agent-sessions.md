@@ -272,6 +272,12 @@ The gateway's own egress is not restricted by any network policy (none selects i
 - The image, not bex-api, decides: a sandbox on an older image, such as a snapshot or a repository environment's baked image, keeps the gateway's properties and its earlier behavior. A relay that fails to start does the same.
 - Other tiers have no `BEX_AGENT_JAVA_PROXY_OPTIONS`, so they get no relay. A JVM client that ignores the standard proxy properties (some Netty-based clients) still reaches nothing on `full`, as under the limits below.
 
+**Amendment (2026-12-11, w8-routine/442) — plain HTTP through the proxy behaves like direct egress.** A plain `http://` request is re-issued by the proxy rather than tunnelled. It therefore broke three things a Devin machine's direct egress allows: the proxy answered `502 bex egress proxy: upstream request failed` to a response that started after 60 s, dropped a `ws://` handshake's `Upgrade` and `Connection`, and held a streamed response, headers included, in its buffer until it ended. Now, as through a CONNECT tunnel:
+
+- a request waits for its response as long as it may live (1h), with no header bound of its own;
+- each chunk of the response reaches the sandbox as it arrives;
+- an `Upgrade` (WebSocket) handshake goes on with its upgrade headers, the upstream's `101` comes back, and the stream is relayed both ways under the tunnel's bounds (5m idle, 1h total, the session byte budget). A `101` the sandbox did not ask for, or for another protocol, is the proxy's `502`.
+
 **Limits, accepted.** Tools that ignore proxy env or speak raw TCP (SSH remotes, database clients, `git://`, UDP) cannot reach the internet. Node's built-in `fetch` ignores proxy env unless `NODE_USE_ENV_PROXY=1`. TLS is not intercepted, so a CDN-hosted provider could still be reached by an encrypted Host header behind a matching SNI. The proxy then sees only an allowed name, but the workspace spends its own key rather than the platform's, which never enters the sandbox. The same model is used by Codex cloud and Claude Code on the web for configurable internet access. Render has no equivalent, so this is not a parity divergence.
 
 The D6 phase-2 proxy is a required narrowing, not an optional alternative: once it exists, the session agent/provider resolver must return only that proxy endpoint and direct vendor model endpoints must disappear from newly rendered policies. The proxy then owns vendor selection and token metering behind the single egress choke point.
