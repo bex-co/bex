@@ -106,16 +106,31 @@ func envGroupMeta(group renderEnvGroup) renderEnvGroupMeta {
 func (s *Service) RegisterREST(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/env-groups", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
 		q := r.URL.Query()
+		// Omitted ownerId spans the caller's workspaces, as Render's list does
+		// (w8/m149); an environmentId filter then narrows within them. Both
+		// resolutions are 400-free.
+		ownerIDs, err := s.ListOwnerIDs(r.Context(), core.QueryList(q, "ownerId"))
+		if err != nil {
+			return nil, err
+		}
+		// Authorize-first head, like the deploy, jobs and audit lists: every
+		// listed workspace is authorized before any filter argument is judged,
+		// so an unauthorized caller reads the authz refusal, never a 400
+		// naming which argument was wrong.
+		bound, scope, err := s.authorizeGroupsList(r.Context(), EnvGroupListFilter{
+			OwnerIDs: ownerIDs, EnvironmentIDs: core.QueryList(q, "environmentId"),
+		})
+		if err != nil {
+			return nil, err
+		}
 		filter, err := envGroupListFilter(r.URL)
 		if err != nil {
 			return nil, err
 		}
-		// Omitted ownerId spans the caller's workspaces, as Render's list does
-		// (w8/m149); an environmentId filter then narrows within them.
-		if filter.OwnerIDs, err = s.ListOwnerIDs(r.Context(), filter.OwnerIDs); err != nil {
-			return nil, err
-		}
-		out, err := s.ListEnvGroupsFiltered(r.Context(), filter)
+		// Match on the head's storage spelling: the public evm- alias every
+		// view answers with names the same environment as its env- key.
+		filter.OwnerIDs, filter.EnvironmentIDs = scope.OwnerIDs, scope.EnvironmentIDs
+		out, err := s.listEnvGroupsFilteredFetched(bound, filter)
 		if err != nil {
 			return nil, err
 		}

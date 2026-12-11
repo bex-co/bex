@@ -290,11 +290,18 @@ func filesSecretName(gid string) string { return gid + "-files" }
 // keys/names and links only); "" means the caller's default workspace (w6/m24,
 // mirroring apikeys.ListAPIKeys). View scope.
 func (s *Service) ListEnvGroups(ctx context.Context, ownerID string) ([]EnvGroupView, error) {
-	filter := EnvGroupListFilter{}
+	return s.ListEnvGroupsFiltered(ctx, singleOwnerFilter(ownerID))
+}
+
+// singleOwnerFilter is the ListEnvGroups filter for one owner name: ""
+// targets the caller's default workspace. Adapters build the same filter so
+// the authorize-first head resolves exactly the workspaces the list reads.
+func singleOwnerFilter(ownerID string) EnvGroupListFilter {
+	var filter EnvGroupListFilter
 	if ownerID != "" {
 		filter.OwnerIDs = []string{ownerID}
 	}
-	return s.ListEnvGroupsFiltered(ctx, filter)
+	return filter
 }
 
 // EnvGroupListFilter is Render's GET /v1/env-groups filter contract. Values
@@ -314,6 +321,21 @@ type EnvGroupListFilter struct {
 // resolved through the membership-checked workspace seam — filters them, and
 // builds their views from the rows alone: no group's maps are read.
 func (s *Service) ListEnvGroupsFiltered(ctx context.Context, filter EnvGroupListFilter) ([]EnvGroupView, error) {
+	bound, filter, err := s.authorizeGroupsList(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	return s.listEnvGroupsFilteredFetched(bound, filter)
+}
+
+// authorizeGroupsList is ListEnvGroupsFiltered's head: it resolves the listed
+// workspaces exactly as the list does and authorizes can_view on each,
+// returning the bound contexts the fetched tail reads. Adapters run it before
+// judging filter arguments so an unauthorized caller reads the authz refusal,
+// never a 400 naming which argument was wrong. The verb is explicit so every
+// path audits as envgroups.ListEnvGroupsFiltered, as the
+// s.ListEnvGroupsFiltered call recorded, instead of an adapter closure's frame.
+func (s *Service) authorizeGroupsList(ctx context.Context, filter EnvGroupListFilter) ([]context.Context, EnvGroupListFilter, error) {
 	filter.EnvironmentIDs = slices.Clone(filter.EnvironmentIDs)
 	for i := range filter.EnvironmentIDs {
 		filter.EnvironmentIDs[i] = id.EnvironmentStorageID(filter.EnvironmentIDs[i])
@@ -322,10 +344,35 @@ func (s *Service) ListEnvGroupsFiltered(ctx context.Context, filter EnvGroupList
 	if len(owners) == 0 {
 		owners = []string{""}
 	}
+	bound := make([]context.Context, 0, len(owners))
+	for _, ownerID := range owners {
+		bctx, err := s.authorizeGroupsOwner(ctx, ownerID)
+		if err != nil {
+			return nil, EnvGroupListFilter{}, err
+		}
+		bound = append(bound, bctx)
+	}
+	return bound, filter, nil
+}
+
+// authorizeGroupsOwner binds ownerID as the acting workspace and authorizes
+// the env-group list's can_view there.
+func (s *Service) authorizeGroupsOwner(ctx context.Context, ownerID string) (context.Context, error) {
+	ctx = core.WithWorkspace(ctx, ownerID)
+	if err := s.AuthorizeAs(ctx, "envgroups.ListEnvGroupsFiltered", core.RelCanView); err != nil {
+		return nil, err
+	}
+	return ctx, nil
+}
+
+// listEnvGroupsFilteredFetched is ListEnvGroupsFiltered for workspaces the
+// caller already authorized (authorizeGroupsList): the per-workspace reads,
+// the filter, and the views, without the per-owner gate.
+func (s *Service) listEnvGroupsFilteredFetched(bound []context.Context, filter EnvGroupListFilter) ([]EnvGroupView, error) {
 	seen := make(map[string]struct{})
 	var out []EnvGroupView
-	for _, ownerID := range owners {
-		groups, err := s.listGroups(ctx, ownerID)
+	for _, bctx := range bound {
+		groups, err := s.listGroupsFetched(bctx)
 		if err != nil {
 			return nil, err
 		}
@@ -387,6 +434,12 @@ func (s *Service) listGroups(ctx context.Context, ownerID string) ([]store.EnvGr
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return nil, err
 	}
+	return s.listGroupsFetched(ctx)
+}
+
+// listGroupsFetched reads the acting workspace's rows for a caller the adapter
+// already authorized (authorizeGroupsOwner): listGroups without its gate.
+func (s *Service) listGroupsFetched(ctx context.Context) ([]store.EnvGroup, error) {
 	return s.workspaceGroups(ctx)
 }
 

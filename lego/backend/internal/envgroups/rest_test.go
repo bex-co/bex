@@ -269,6 +269,25 @@ func TestREST_EnvGroupListFilters(t *testing.T) {
 	}
 }
 
+// The environmentId filter takes the public evm- alias every view answers
+// with: the list matches it against the stored env- spelling, on every path
+// that judges the filter after authorizing.
+func TestREST_EnvGroupListFiltersByThePublicEnvironmentAlias(t *testing.T) {
+	public := id.New(id.Environment)
+	stored := id.EnvironmentStorageID(public)
+	if stored == public {
+		t.Fatalf("EnvironmentStorageID(%q) kept the public spelling", public)
+	}
+	svc := filterTestService(t)
+	groupsOf(svc.Store).Seed(storeRow(id.New(id.EnvGroup), "delta", "tea-a", stored, "2026-07-15T16:00:00Z", "2026-07-15T17:00:00Z"))
+	for _, spelling := range []string{public, stored} {
+		got := envGroupListNames(t, serveFilterREST(svc, "/v1/env-groups?ownerId=tea-a&environmentId="+spelling))
+		if !slices.Equal(got, []string{"delta"}) {
+			t.Errorf("environmentId=%s: names = %v, want [delta]", spelling, got)
+		}
+	}
+}
+
 func TestREST_EnvGroupListRejectsInvalidTimestampsByName(t *testing.T) {
 	for _, key := range []string{"createdBefore", "createdAfter", "updatedBefore", "updatedAfter"} {
 		t.Run(key, func(t *testing.T) {

@@ -270,10 +270,19 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"limit":   gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize-first head, like the deploy, jobs and audit lists:
+				// the list's workspace is authorized before the limit is
+				// judged, so an unauthorized caller reads the authz refusal,
+				// never the limit's 400.
+				filter := singleOwnerFilter(gqlutil.Str(p.Args, "ownerId"))
+				bound, _, err := s.authorizeGroupsList(p.Context, filter)
+				if err != nil {
+					return nil, err
+				}
 				if _, _, err := gqlutil.PageLimitRange(p.Args); err != nil {
 					return nil, err
 				}
-				groups, err := s.ListEnvGroups(p.Context, gqlutil.Str(p.Args, "ownerId"))
+				groups, err := s.listEnvGroupsFilteredFetched(bound, filter)
 				if err != nil {
 					return nil, err
 				}
