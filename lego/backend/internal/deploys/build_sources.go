@@ -142,10 +142,11 @@ type TriggerBuildResult struct {
 }
 
 // buildAwaitingDeployStore is the store surface for pre-created service deploy
-// rows waiting on a build source build (w4/m596 t002). *store.PGStore satisfies
-// it.
+// rows waiting on a build source build (w4/m596 t002), on one a trigger opens
+// or one already running (w2/107). *store.PGStore satisfies it.
 type buildAwaitingDeployStore interface {
 	CreateAwaitingBuildDeploy(ctx context.Context, appID, trigger, buildID string, commit store.CommitInfo, triggeredBy string) (store.Deploy, error)
+	CreateAwaitingDeploysOnOpenBuild(ctx context.Context, carrierID, buildID string, appIDs []string, trigger string, commit store.CommitInfo, triggeredBy string) ([]store.Deploy, error)
 	ListBuildAwaitingDeploys(ctx context.Context, buildID string) ([]store.Deploy, error)
 	CancelAwaitingBuildDeploy(ctx context.Context, id, reason string, by store.DeployCanceler) (bool, error)
 	CheckAwaitingBuildDeploy(ctx context.Context, id, appID string) error
@@ -751,43 +752,52 @@ func (s *Service) selectLinkedBuild(ctx context.Context, appID, carrierID, image
 // retries the fan-out (store.BuildFanoutLedger); a refusal that a retry would
 // meet again (billing enforcement, a missing or re-linked service) is logged
 // and the fan-out completes without it.
+//
+// The deploys planned on the build ship it first, whatever its scope: those
+// trigger-build-source-build planned (autodeploy_only, custom), and those a
+// link planned on it while it ran (w2/107). Only a build with no scope, one
+// that a push or the source's create started, deploys the rest, and a service
+// that already has a deploy of the build is left alone, so the service a link
+// planned on the source's first build deploys it once.
 func (s *Service) BuildSucceeded(ctx context.Context, b store.BuiltSource) error {
 	if b.Image == "" {
-		return nil
-	}
-	if b.BuildDeployScope == BuildDeployScopeNone {
 		return nil
 	}
 	wrap := func(target string, err error) error {
 		log.Printf("deploys: fan out build of %s to %s: %v", b.Carrier, target, err)
 		return fmt.Errorf("fan out build of %s to %s: %w", b.Carrier, target, err)
 	}
-	if b.BuildDeployScope == BuildDeployScopeCustom || b.BuildDeployScope == BuildDeployScopeAutoDeployOnly {
-		return s.fanoutPlannedBuildDeploys(ctx, b, wrap)
+	planned := s.fanoutPlannedBuildDeploys(ctx, b, wrap)
+	if b.BuildDeployScope != "" {
+		return planned
 	}
 	st, err := s.buildSourceStore()
 	if err != nil {
-		return wrap("its services", err)
+		return errors.Join(planned, wrap("its services", err))
 	}
 	links, err := st.ListBuildSourceLinks(ctx, b.CarrierID)
 	if err != nil {
-		return wrap("its services", err)
+		return errors.Join(planned, wrap("its services", err))
 	}
 	if len(links) == 0 {
-		return nil
+		return planned
 	}
 	if err := s.RequireBillingMutation(ctx, b.TenantID); err != nil {
 		if permanentFanoutError(err) {
 			log.Printf("deploys: fan out build of %s skipped: %v", b.Carrier, err)
-			return nil
+			return planned
 		}
-		return wrap("its services", err)
+		return errors.Join(planned, wrap("its services", err))
+	}
+	onBuild, err := s.servicesOnBuild(ctx, b)
+	if err != nil {
+		return errors.Join(planned, wrap("its services", err))
 	}
 	build := &sourceBuild{link: &appv1alpha1.BuildSourceLink{Name: b.Carrier, Image: b.Image}, id: BuildID(b.DeployID), commit: b.Commit, fanout: true}
-	var errs []error
+	errs := []error{planned}
 	for _, row := range links {
 		waiting := row.BuildSourceImage == ""
-		if row.Suspended || row.BuildSourceImage == b.Image {
+		if row.Suspended || row.BuildSourceImage == b.Image || onBuild[row.ID] {
 			continue
 		}
 		var a appv1alpha1.App
@@ -806,10 +816,29 @@ func (s *Service) BuildSucceeded(ctx context.Context, b store.BuiltSource) error
 	return errors.Join(errs...)
 }
 
+// servicesOnBuild is the services that already have a deploy of b: one
+// planned on it, or one an earlier run of its fan-out opened.
+func (s *Service) servicesOnBuild(ctx context.Context, b store.BuiltSource) (map[string]bool, error) {
+	lister, ok := s.Store.(buildDeployLister)
+	if !ok {
+		return nil, nil
+	}
+	rows, err := lister.ListBuildDeploys(ctx, b.TenantID, []string{BuildID(b.DeployID)})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		out[row.AppID] = true
+	}
+	return out, nil
+}
+
 // fanoutPlannedBuildDeploys promotes each pre-created awaiting-build service
-// deploy for a trigger-build-source-build run (autodeploy_only or custom).
-// Retries from BuildFanoutLedger only see rows still awaiting_build, so the
-// scope chosen at trigger time is preserved across restarts and partial runs.
+// deploy of b: a trigger-build-source-build run's (autodeploy_only or custom),
+// or a link's planned while b ran (w2/107). Retries from BuildFanoutLedger
+// only see rows still awaiting_build, so the scope chosen at trigger time is
+// preserved across restarts and partial runs.
 func (s *Service) fanoutPlannedBuildDeploys(ctx context.Context, b store.BuiltSource, wrap func(string, error) error) error {
 	aw, ok := s.Store.(buildAwaitingDeployStore)
 	if !ok {

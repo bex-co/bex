@@ -264,6 +264,24 @@ func (f *fakeStore) CreateAwaitingBuildDeploy(_ context.Context, appID, trigger,
 	return d, nil
 }
 
+// CreateAwaitingDeploysOnOpenBuild follows PGStore: the deploys are planned
+// only while the carrier's build row is open.
+func (f *fakeStore) CreateAwaitingDeploysOnOpenBuild(ctx context.Context, carrierID, buildID string, appIDs []string, trigger string, commit store.CommitInfo, triggeredBy string) ([]store.Deploy, error) {
+	deployID, _ := buildDeployID(buildID)
+	if d, err := f.GetDeploy(ctx, carrierID, deployID); err != nil || !store.IsOpenDeployStatus(d.Status) {
+		return nil, store.ErrBuildClosed
+	}
+	var out []store.Deploy
+	for _, appID := range appIDs {
+		d, err := f.CreateAwaitingBuildDeploy(ctx, appID, trigger, buildID, commit, triggeredBy)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
 func (f *fakeStore) ListBuildAwaitingDeploys(_ context.Context, buildID string) ([]store.Deploy, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

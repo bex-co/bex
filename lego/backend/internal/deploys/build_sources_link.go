@@ -18,6 +18,7 @@ package deploys
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 	"strings"
 
 	"golang.org/x/sync/errgroup"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
@@ -93,9 +95,11 @@ type linkTarget struct {
 // By default each newly linked service with auto-deploy on deploys; none
 // deploys with serviceScope none; with custom, the listed services deploy
 // whatever their auto-deploy. The services that deploy share one build: the
-// source's up-to-date build when it has one (upToDateBuild), else one new
-// build each deploy waits for, as trigger-build-source-build's planned
-// deploys do. A suspended service is skipped with Render's reason suspended.
+// source's up-to-date build when it has one (upToDateBuild), else its build
+// of the branch head still running (openHeadBuild), else one new build. Each
+// deploy waits for a build still running, as trigger-build-source-build's
+// planned deploys do. A suspended service is skipped with Render's reason
+// suspended.
 func (s *Service) LinkServices(ctx context.Context, id string, req LinkServicesRequest) (LinkServicesResult, error) {
 	ctx = core.WithAuditVerb(ctx, AuditVerbLinkServices)
 	if err := s.RequireMissingKeyGrants(ctx, core.KeyBuildSourcesManage, core.KeyServicesManage); err != nil {
@@ -230,6 +234,27 @@ func (s *Service) deployLinked(ctx context.Context, id string, carrier *appv1alp
 	}
 
 	build, served := s.upToDateBuild(ctx, carrier)
+	var open *store.Deploy
+	if build == nil {
+		open = s.openHeadBuild(ctx, carrier)
+	}
+	if open != nil {
+		bv, err := s.planOnOpenBuild(ctx, id, *open, deploy, out)
+		if !errors.Is(err, store.ErrBuildClosed) {
+			if err != nil {
+				for _, t := range deploy {
+					notStarted(t, err)
+				}
+			}
+			return bv
+		}
+		// It closed meanwhile: a build that went live is now up to date.
+		fresh := &appv1alpha1.App{}
+		if err := s.Client.Get(ctx, client.ObjectKeyFromObject(carrier), fresh); err == nil {
+			carrier = fresh
+			build, served = s.upToDateBuild(ctx, carrier)
+		}
+	}
 	if build == nil && carrier.Spec.Repo == "" {
 		for _, t := range deploy {
 			notStarted(t, errNotBuiltYet(id))
@@ -290,6 +315,61 @@ func (s *Service) buildLinked(ctx context.Context, id string, targets []linkTarg
 		apps[k] = t.app
 	}
 	return s.buildForTargets(bctx, id, carrier, BuildDeployScopeCustom, TriggerParams{}, apps)
+}
+
+// openHeadBuild is the build of git source carrier still running that the
+// services a link deploys wait for, when the source has no up-to-date build,
+// instead of opening a second build of the same commit (w2/107), such as the
+// first build a source's create starts: its newest open build when that
+// builds the branch head. nil otherwise, or when the head or the open build's
+// commit cannot be told.
+func (s *Service) openHeadBuild(ctx context.Context, carrier *appv1alpha1.App) *store.Deploy {
+	if carrier.Spec.Repo == "" {
+		return nil
+	}
+	open, err := s.Store.ListDeploys(ctx, appStoreID(carrier), store.DeployFilter{Statuses: store.OpenDeployStatuses(), Limit: 1})
+	if err != nil || len(open) == 0 || open[0].Commit == "" {
+		return nil
+	}
+	head, err := s.lookupCommit(ctx, carrier, "")
+	if err != nil || head.Hash != open[0].Commit {
+		return nil
+	}
+	return &open[0]
+}
+
+// planOnOpenBuild plans a deploy of each of targets on open, a build of
+// build source id still running, as trigger-build-source-build plans its
+// deploys: each waits for the build and ships it when it succeeds
+// (BuildSucceeded promotes it whatever the build's scope), or closes with it.
+// Planning starts no build, so it needs what buildLinked needs except the
+// permission to build. store.ErrBuildClosed, with nothing planned, when the
+// build closed first.
+func (s *Service) planOnOpenBuild(ctx context.Context, id string, open store.Deploy, targets []linkTarget, out []LinkedService) (*BuildView, error) {
+	bctx, carrier, err := s.buildSourceApp(ctx, core.RelCanOperate, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.RequireBillingMutation(bctx, carrier.Labels[core.LabelTenant]); err != nil {
+		return nil, err
+	}
+	aw, ok := s.Store.(buildAwaitingDeployStore)
+	if !ok {
+		return nil, fmt.Errorf("%w: build deploy scope requires the control plane", core.ErrUnavailable)
+	}
+	appIDs := make([]string, len(targets))
+	for k, t := range targets {
+		appIDs[k] = appStoreID(t.app)
+	}
+	planned, err := aw.CreateAwaitingDeploysOnOpenBuild(bctx, appStoreID(carrier), BuildID(open.ID), appIDs, store.TriggerAPI, open.CommitInfo(), s.ActingSubject(bctx))
+	if err != nil {
+		return nil, err
+	}
+	for k, t := range targets {
+		out[t.i].DeployID = planned[k].ID
+	}
+	bv := buildView(carrier, id, view(carrier, open))
+	return &bv, nil
 }
 
 // upToDateBuild is the build of carrier that the services a link deploys

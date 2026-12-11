@@ -86,22 +86,72 @@ func AwaitingBuildDeployID(ctx context.Context) string {
 // readable via GetDeploy/ListDeploys and stays awaiting_build until the build
 // succeeds (promoted in place) or fails/cancels (closed terminal).
 func (s *PGStore) CreateAwaitingBuildDeploy(ctx context.Context, appID, trigger, buildID string, commit CommitInfo, triggeredBy string) (Deploy, error) {
+	d, err := insertAwaitingBuildDeploy(ctx, s.Pool, appID, trigger, buildID, commit, triggeredBy)
+	if err != nil {
+		return Deploy{}, classify("deploy", err)
+	}
+	return d, nil
+}
+
+func insertAwaitingBuildDeploy(ctx context.Context, q rowQuerier, appID, trigger, buildID string, commit CommitInfo, triggeredBy string) (Deploy, error) {
 	d := Deploy{
 		ID: ids.New(ids.Deploy), AppID: appID, Trigger: trigger,
 		Commit: commit.Hash, CommitMessage: commit.Message, CommitAuthorAt: commit.AuthorAt,
 		BuildID: buildID, TriggeredBy: triggeredBy, Status: DeployCreated, AwaitingBuild: true,
 	}
 	stampTriggerOrigin(ctx, &d)
-	err := s.Pool.QueryRow(ctx,
+	err := q.QueryRow(ctx,
 		`INSERT INTO deploys (id, app_id, trigger, image, generation, commit, commit_message, commit_author_at, triggered_by, status, overlap_pending, restart_deferred, awaiting_build, build_id, triggered_with_api_key, trigger_user_agent)
 		 VALUES ($1, $2, $3, '', 0, $4, $5, $6, $7, $8, false, false, true, $9, $10, $11)
 		 RETURNING created_at, updated_at`,
 		d.ID, d.AppID, d.Trigger, d.Commit, d.CommitMessage, d.CommitAuthorAt, d.TriggeredBy, d.Status, d.BuildID, d.TriggeredWithAPIKey, d.TriggerUserAgent,
 	).Scan(&d.CreatedAt, &d.UpdatedAt)
-	if err != nil {
-		return Deploy{}, classify("deploy", err)
+	return d, err
+}
+
+// ErrBuildClosed is a build that stopped running before deploys could be
+// planned on it.
+var ErrBuildClosed = errors.New("the build is no longer running")
+
+// CreateAwaitingDeploysOnOpenBuild opens an awaiting-build deploy of each of
+// appIDs on buildID, a build of carrier carrierID that is still running, as
+// CreateAwaitingBuildDeploy does (w2/107). It holds the build's row while it
+// writes them, so the close that ends the build (transitionDeploy locks that
+// row) comes after them: a success's fan-out promotes them, and a failure or
+// cancel closes them in its own transaction. ErrBuildClosed, with nothing
+// written, when the build has already closed.
+func (s *PGStore) CreateAwaitingDeploysOnOpenBuild(ctx context.Context, carrierID, buildID string, appIDs []string, trigger string, commit CommitInfo, triggeredBy string) ([]Deploy, error) {
+	carrierDeployID, ok := ids.Rekind(ids.Deploy, buildID)
+	if !ok {
+		return nil, ErrBuildClosed
 	}
-	return d, nil
+	var out []Deploy
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var open bool
+		err := tx.QueryRow(ctx, `SELECT status = ANY($3) FROM deploys WHERE id = $1 AND app_id = $2 FOR SHARE`,
+			carrierDeployID, carrierID, openDeployStatuses).Scan(&open)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !open) {
+			return ErrBuildClosed
+		}
+		if err != nil {
+			return err
+		}
+		for _, appID := range appIDs {
+			d, err := insertAwaitingBuildDeploy(ctx, tx, appID, trigger, buildID, commit, triggeredBy)
+			if err != nil {
+				return err
+			}
+			out = append(out, d)
+		}
+		return nil
+	})
+	if errors.Is(err, ErrBuildClosed) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, classify("deploy", err)
+	}
+	return out, nil
 }
 
 // ListBuildAwaitingDeploys lists every service deploy still waiting on buildID.

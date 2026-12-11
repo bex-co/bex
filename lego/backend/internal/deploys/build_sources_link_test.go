@@ -264,6 +264,129 @@ func TestLinkServicesReusesAnUpToDateBuild(t *testing.T) {
 	})
 }
 
+// buildingGitSource is a git build source that has never built, with a build
+// of commit c1 still running under scope: "" is the first build a source's
+// create starts.
+func buildingGitSource(ds *fakeStore, scope string) func(string) *appv1alpha1.App {
+	return func(bds string) *appv1alpha1.App {
+		if _, err := ds.CreateDeploy(store.WithBuildDeployScope(context.Background(), scope), bds, store.TriggerCreate, "", 1, store.CommitInfo{Hash: "c1"}, ""); err != nil {
+			panic(err)
+		}
+		return gitSource(bds)
+	}
+}
+
+// w2/107: a link that lands while a build of the branch head is still running
+// opens no second build. The service's deploy waits for the running build,
+// and when that succeeds the service deploys once, the deploy the link
+// answered, whatever the build's scope: the source's first build (no scope)
+// also deploys every waiting service, and a none build deploys no other.
+func TestLinkServicesWaitsForTheHeadBuildStillRunning(t *testing.T) {
+	const built = "registry.local/mono@sha256:c1"
+	for _, scope := range []string{"", BuildDeployScopeNone, BuildDeployScopeAutoDeployOnly} {
+		t.Run("scope "+scope, func(t *testing.T) {
+			ctx := context.Background()
+			ds := newFakeStore()
+			f := newLinkFixture(t, ds, buildingGitSource(ds, scope))
+			f.svc.Commits = headResolver{hash: "c1"}
+			running := ds.byApp[f.bds][0]
+			res, err := f.svc.LinkServices(ctx, f.bds, LinkServicesRequest{ServiceIDs: []string{f.auto}})
+			if err != nil {
+				t.Fatalf("LinkServices: %v", err)
+			}
+			if n := len(ds.byApp[f.bds]); n != 1 {
+				t.Fatalf("carrier builds = %d, want only the running one", n)
+			}
+			if res.Build == nil || res.Build.ID != BuildID(running.ID) {
+				t.Fatalf("build = %+v, want the running %s", res.Build, BuildID(running.ID))
+			}
+			e := entry(t, res, f.auto)
+			if e.Status != LinkStatusLinked || e.DeployID == "" {
+				t.Fatalf("auto = %+v, want linked with a deploy", e)
+			}
+			if d, err := ds.GetDeploy(ctx, f.auto, e.DeployID); err != nil || !d.AwaitingBuild || d.BuildID != res.Build.ID || d.Commit != "c1" {
+				t.Fatalf("auto deploy = %+v, %v; want one waiting for %s", d, err, res.Build.ID)
+			}
+
+			// The build succeeds; the linked service still waits for its first.
+			ds.links = []store.App{{ID: f.auto, TenantID: linkTenant, Name: "auto", BuildSourceID: f.bds}}
+			if ok, _ := ds.CloseDeploy(ctx, running.ID, store.DeployLive, built); !ok {
+				t.Fatal("the running build did not go live")
+			}
+			if err := f.svc.BuildSucceeded(ctx, store.BuiltSource{TenantID: linkTenant, CarrierID: f.bds, DeployID: running.ID, BuildDeployScope: scope,
+				Commit: running.CommitInfo(), Namespace: "default", Carrier: f.bds, Image: built}); err != nil {
+				t.Fatalf("BuildSucceeded: %v", err)
+			}
+			got := ds.byApp[f.auto]
+			if len(got) != 1 || got[0].ID != e.DeployID || got[0].AwaitingBuild || got[0].BuildID != res.Build.ID || ds.builds[f.auto] != built {
+				t.Fatalf("auto deploys = %+v (build %q), want one: the link's %s, shipping %s", got, ds.builds[f.auto], e.DeployID, built)
+			}
+		})
+	}
+}
+
+// A running build of a commit the branch head has moved past is not shared:
+// the link opens one build of the head.
+func TestLinkServicesBuildsTheHeadPastARunningBuild(t *testing.T) {
+	ds := newFakeStore()
+	f := newLinkFixture(t, ds, buildingGitSource(ds, ""))
+	f.svc.Commits = headResolver{hash: "c2"}
+	res, err := f.svc.LinkServices(context.Background(), f.bds, LinkServicesRequest{ServiceIDs: []string{f.auto}})
+	if err != nil {
+		t.Fatalf("LinkServices: %v", err)
+	}
+	if n := len(ds.byApp[f.bds]); n != 2 || res.Build == nil || res.Build.ID != BuildID(ds.byApp[f.bds][0].ID) {
+		t.Fatalf("build = %+v (%d carrier builds), want a new build of the head", res.Build, n)
+	}
+}
+
+// closingBuildStore is a fakeStore whose running build goes live just before
+// a link plans deploys on it, as the reconciler may close it in between.
+type closingBuildStore struct {
+	*fakeStore
+	cl    client.Client
+	image string
+}
+
+func (c *closingBuildStore) CreateAwaitingDeploysOnOpenBuild(ctx context.Context, carrierID, buildID string, appIDs []string, trigger string, commit store.CommitInfo, triggeredBy string) ([]store.Deploy, error) {
+	deployID, _ := buildDeployID(buildID)
+	if ok, _ := c.CloseDeploy(ctx, deployID, store.DeployLive, c.image); !ok {
+		return nil, fmt.Errorf("close %s", deployID)
+	}
+	var carrier appv1alpha1.App
+	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: "default", Name: carrierID}, &carrier); err != nil {
+		return nil, err
+	}
+	carrier.Status.Image, carrier.Status.ActiveRevision = c.image, "r1"
+	if err := c.cl.Update(ctx, &carrier); err != nil {
+		return nil, err
+	}
+	return c.fakeStore.CreateAwaitingDeploysOnOpenBuild(ctx, carrierID, buildID, appIDs, trigger, commit, triggeredBy)
+}
+
+// A build that went live before the link could plan on it is the up-to-date
+// build: the services deploy it at once, and no build opens.
+func TestLinkServicesDeploysABuildThatClosedBeforePlanning(t *testing.T) {
+	ctx := context.Background()
+	ds := newFakeStore()
+	f := newLinkFixture(t, ds, buildingGitSource(ds, ""))
+	f.svc.Commits = headResolver{hash: "c1"}
+	f.svc.Store = &closingBuildStore{fakeStore: ds, cl: f.svc.Client, image: "registry.local/mono@sha256:c1"}
+	running := ds.byApp[f.bds][0]
+	res, err := f.svc.LinkServices(ctx, f.bds, LinkServicesRequest{ServiceIDs: []string{f.auto}})
+	if err != nil {
+		t.Fatalf("LinkServices: %v", err)
+	}
+	if n := len(ds.byApp[f.bds]); n != 1 || res.Build == nil || res.Build.ID != BuildID(running.ID) {
+		t.Fatalf("build = %+v (%d carrier builds), want the build that went live", res.Build, n)
+	}
+	e := entry(t, res, f.auto)
+	d, err := ds.GetDeploy(ctx, f.auto, e.DeployID)
+	if e.Status != LinkStatusLinked || err != nil || d.AwaitingBuild || d.BuildID != res.Build.ID || len(ds.byApp[f.auto]) != 1 {
+		t.Fatalf("auto = %+v, deploy %+v, %v; want one deploy of %s", e, d, err, res.Build.ID)
+	}
+}
+
 // serviceScope none links all and deploys none; custom deploys exactly the
 // listed services whatever their auto-deploy.
 func TestLinkServicesDeployScopes(t *testing.T) {

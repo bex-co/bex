@@ -18,6 +18,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -181,6 +182,70 @@ func TestPGBuildSourceDeployScopeAwaitingDeploys(t *testing.T) {
 	}
 	if got2.Status != DeployBuildFailed || got2.AwaitingBuild {
 		t.Fatalf("after failed build, planned2 = %+v, want build_failed and awaiting_build=false", got2)
+	}
+}
+
+// w2/107: deploys a link plans on a build still running are written only
+// while it runs, each waiting for it and closed by its failure; a build that
+// already closed, or another carrier's, refuses the plan and nothing is
+// written.
+func TestPGCreateAwaitingDeploysOnOpenBuild(t *testing.T) {
+	s, _, tenant := agentSessionPGStore(t, "open-build-plan")
+	ctx := context.Background()
+	carrierID := ids.New(ids.BuildSource)
+	carrier, err := s.CreateApp(ctx, App{ID: carrierID, TenantID: tenant.ID, Name: carrierID, DisplayName: "open-plan", Type: TypeBuildSource, Image: "img:1", Branch: "main", Port: 80, Replicas: 1, Tier: "free"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var services []string
+	for _, name := range []string{"web-open-plan", "api-open-plan"} {
+		a, err := s.CreateApp(ctx, App{TenantID: tenant.ID, Name: name, Image: "img:1", Branch: "main", Port: 80, Replicas: 1, Tier: "free"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		services = append(services, a.ID)
+	}
+	build := func(gen int64) (Deploy, string) {
+		t.Helper()
+		d, err := s.CreateDeploy(ctx, carrier.ID, TriggerNewCommit, "img:1", gen, CommitInfo{Hash: "c1"}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d, "bld-" + d.ID[len("dep-"):]
+	}
+
+	running, runningID := build(2)
+	planned, err := s.CreateAwaitingDeploysOnOpenBuild(ctx, carrier.ID, runningID, services, TriggerAPI, CommitInfo{Hash: "c1"}, "")
+	if err != nil || len(planned) != len(services) {
+		t.Fatalf("plan on a running build = %+v, %v; want one deploy per service", planned, err)
+	}
+	for i, d := range planned {
+		if d.AppID != services[i] || !d.AwaitingBuild || d.BuildID != runningID || d.Commit != "c1" {
+			t.Fatalf("planned[%d] = %+v, want %s waiting for %s at c1", i, d, services[i], runningID)
+		}
+	}
+	if ok, err := s.TransitionDeploy(ctx, running.ID, DeployBuildFailed, RanImage{}, "build failed", "", "", nil); err != nil || !ok {
+		t.Fatalf("fail the running build: ok=%v err=%v", ok, err)
+	}
+	if got, err := s.GetDeploy(ctx, services[0], planned[0].ID); err != nil || got.Status != DeployBuildFailed || got.AwaitingBuild {
+		t.Fatalf("after the build failed, planned = %+v, %v; want build_failed", got, err)
+	}
+
+	live, liveID := build(3)
+	if ok, err := s.TransitionDeploy(ctx, live.ID, DeployLive, RanImage{Ref: "zot/src@sha256:c1"}, "", "", "", nil); err != nil || !ok {
+		t.Fatalf("take the build live: ok=%v err=%v", ok, err)
+	}
+	_, openID := build(4)
+	for _, tc := range []struct{ name, carrier, build string }{
+		{"a build that went live", carrier.ID, liveID},
+		{"another carrier's build", services[0], openID},
+	} {
+		if _, err := s.CreateAwaitingDeploysOnOpenBuild(ctx, tc.carrier, tc.build, services, TriggerAPI, CommitInfo{Hash: "c1"}, ""); !errors.Is(err, ErrBuildClosed) {
+			t.Fatalf("%s: err = %v, want ErrBuildClosed", tc.name, err)
+		}
+		if rows, err := s.ListBuildAwaitingDeploys(ctx, tc.build); err != nil || len(rows) != 0 {
+			t.Fatalf("%s: wrote %+v, %v; want nothing", tc.name, rows, err)
+		}
 	}
 }
 
