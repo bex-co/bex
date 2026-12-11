@@ -816,6 +816,7 @@ func (s *Service) subscribeWebSocket(w http.ResponseWriter, r *http.Request, fol
 	defer conn.Close()
 	wsCtx, cancelWS := context.WithCancel(r.Context())
 	defer cancelWS()
+	wentAway := s.endOnGoingAway(wsCtx, cancelWS)
 	var peerClosed atomic.Bool
 	// Read pump: keep-alive + detect client disconnect.
 	go func() {
@@ -846,6 +847,14 @@ func (s *Service) subscribeWebSocket(w http.ResponseWriter, r *http.Request, fol
 		}
 		return nil
 	})
+	// A tail that bex-api's shutdown ended closes with 1001, which the pinned
+	// CLI answers by reconnecting, to another replica by then (w8-routine/446).
+	if wentAway() {
+		if !peerClosed.Load() {
+			_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, closeGoingAwayReason), time.Now().Add(time.Second))
+		}
+		return
+	}
 	// Every post-upgrade server refusal goes out as one final Log-shaped line
 	// followed by CloseTailRefused (4000). The pinned Render CLI v2.29+ retries
 	// forever on 1000/1006 EOF, whereas 4000 is terminal (w8/m67, w32/102); the
@@ -860,6 +869,27 @@ func (s *Service) subscribeWebSocket(w http.ResponseWriter, r *http.Request, fol
 		}
 		_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(CloseTailRefused, closeReason(publicErr)), time.Now().Add(time.Second))
 	}
+}
+
+// closeGoingAwayReason is the reason a tail ended by bex-api's shutdown
+// carries beside close code 1001.
+const closeGoingAwayReason = "bex-api is restarting; reconnect to continue the tail"
+
+// endOnGoingAway cancels a tail's context once s.GoingAway closes, and returns
+// whether it has (w8-routine/446). It stops watching once ctx ends.
+func (s *Service) endOnGoingAway(ctx context.Context, cancel context.CancelFunc) (wentAway func() bool) {
+	var away atomic.Bool
+	if s.GoingAway != nil {
+		go func() {
+			select {
+			case <-s.GoingAway:
+				away.Store(true)
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	return away.Load
 }
 
 // CloseTailRefused ends a tail the server will not continue (no running build,
@@ -954,7 +984,12 @@ func (s *Service) subscribeStream(w http.ResponseWriter, r *http.Request, follow
 		flusher.Flush()
 		return nil
 	}
-	err := follow(r.Context(), func(e LogEntry) error {
+	// bex-api's shutdown ends the response, and the client reconnects to
+	// another replica (w8-routine/446).
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	s.endOnGoingAway(ctx, cancel)
+	err := follow(ctx, func(e LogEntry) error {
 		payload, mErr := json.Marshal(toRenderLog(e))
 		if mErr != nil {
 			return mErr
@@ -966,7 +1001,7 @@ func (s *Service) subscribeStream(w http.ResponseWriter, r *http.Request, follow
 	// a best-effort final line (the client should treat a non-JSON tail as EOF).
 	// Cancellation/disconnect is normal and silent; named refusals such as
 	// ErrBuildNotRunning must reach the client instead of leaving an empty stream.
-	if err != nil && !errors.Is(err, context.Canceled) && r.Context().Err() == nil {
+	if err != nil && !errors.Is(err, context.Canceled) && ctx.Err() == nil {
 		_, _ = fmt.Fprintf(w, errorFormat, tailRefusalError(err).Error())
 		flusher.Flush()
 	}

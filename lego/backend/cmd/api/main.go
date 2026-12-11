@@ -34,6 +34,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sync"
 	"time"
 
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
@@ -202,9 +203,20 @@ func (p sandboxKeyProvider) SandboxKeyLookup(ctx context.Context, workspaceID st
 // /readyz reports draining (w1/m52): long enough for the readiness probe
 // (periodSeconds 5, failureThreshold 1) plus endpoint/ingress propagation to
 // stop routing here, and — with serve's 10s in-flight shutdown budget — inside
-// the default 30s terminationGracePeriodSeconds. A second signal force-exits
+// the pod's terminationGracePeriodSeconds. A second signal force-exits
 // immediately (ctrl.SetupSignalHandler), so local Ctrl-C isn't held hostage.
 const drainWindow = 15 * time.Second
+
+// streamDrainBound is how long a SIGTERM'd bex-api keeps a sandbox command
+// stream or file transfer open after its listener closed (w8-routine/446,
+// ADR104 § A deploy and the streams in flight): the ssh-gateway behind it
+// drains its own for BEX_SSH_SHUTDOWN_TIMEOUT, an hour, and the pinned CLI
+// never reconnects an exec. drainWindow, this and serve.StreamGrace fit the
+// pod's terminationGracePeriodSeconds (3660, config/api/deployment.yaml).
+// Every other request still gets serve's 10 s, and log tails end when the
+// listener closes (logs.Service.GoingAway), so a pod with no command stream
+// open exits as before.
+const streamDrainBound = time.Hour
 
 func main() {
 	ctx := ctrl.SetupSignalHandler()
@@ -326,6 +338,8 @@ func main() {
 	// serving through the drain window. The readiness probe points here;
 	// liveness stays on /healthz, which never flips.
 	ready := &serve.Readiness{}
+	// The streams the public server holds through its shutdown (w8-routine/446).
+	streams := &serve.Streams{}
 
 	// Before any request is served: which registries an image may name (w5/171).
 	store.PublicImageRegistries = cfg.PublicImageRegistries
@@ -559,7 +573,7 @@ func main() {
 	// port from this one value (single source of truth).
 	deps.AgentModelProxyURL = cfg.AgentModelProxyURL
 	deps.AgentEgressProxyURL = cfg.AgentEgressProxyURL
-	wireSandboxes(ctx, cfg, &deps, cl, st, metricRegistry)
+	wireSandboxes(ctx, cfg, &deps, cl, st, metricRegistry, streams)
 	wireAgentSessions(&deps, cfg)
 	wireDiskSnapshots(&deps, cfg)
 	srv := api.NewServer(base, deps)
@@ -820,6 +834,11 @@ func main() {
 	srv.Logs.Metrics = logs.NewMetrics(metricRegistry)
 	srv.Metrics.MaxQueryHours = maxQueryHours
 	srv.Events.MaxQueryHours = maxQueryHours
+	// Live log tails end when the listener closes, so their clients reconnect
+	// to a new replica while this one may still be holding command streams
+	// (w8-routine/446).
+	goingAway := make(chan struct{})
+	srv.Logs.GoingAway = goingAway
 
 	handler, err := srv.Handler()
 	if err != nil {
@@ -846,14 +865,17 @@ func main() {
 	// product-analytics attribution must not depend on whether metrics are
 	// enabled (w5/m97).
 	httpSrv := newHTTPServer(addr, originMetrics.Middleware(api.RequestOriginMiddleware(cfg.TrustedProxies, root)))
+	httpSrv.RegisterOnShutdown(sync.OnceFunc(func() { close(goingAway) }))
 	log.Printf("bex-api listening on %s (namespace %s)", addr, base.Namespace)
 	// Serve in a goroutine and block on ctx (SIGTERM/SIGINT via
 	// ctrl.SetupSignalHandler above) so the process shuts the server down
 	// gracefully instead of serving for the whole termination grace period with
 	// every background loop's context already cancelled (w1/m30, .pm/w1/019.md).
 	// On SIGTERM: /readyz flips to 503, the server keeps serving new requests
-	// through drainWindow, then the in-flight drain runs (w1/m52).
-	if err := serve.UntilShutdown(ctx, httpSrv, serve.Options{Readiness: ready, DrainWindow: drainWindow}); err != nil {
+	// through drainWindow, then the in-flight drain runs (w1/m52), and the
+	// command streams in flight run on for up to streamDrainBound
+	// (w8-routine/446). This server's return ends the process.
+	if err := serve.UntilShutdown(ctx, httpSrv, serve.Options{Readiness: ready, DrainWindow: drainWindow, Streams: streams, StreamTimeout: streamDrainBound}); err != nil {
 		log.Fatalf("bex-api: %v", err)
 	}
 }
@@ -1668,19 +1690,29 @@ func startControlPlaneServer(ctx context.Context, cfg *Config, st *store.PGStore
 	// product API and must never be averaged into the public SLIs (w3/m84).
 	cpSrv := newHTTPServer(cpAddr, originMetrics.InternalMiddleware(internalRoot))
 	log.Printf("bex-api control plane (source of truth) on %s (Apps project into per-tenant <ws> namespaces; Databases/KeyValues stay in %q)", cpAddr, cfg.CPAppsNamespace)
-	go func() {
-		// Same serve-then-graceful-shutdown pattern as the public server
-		// in main: on SIGTERM (ctx cancelled) the internal API drains instead
-		// of being cut mid-request. It shares the pod's drain window — the
-		// readiness flip removes BOTH ports from the Service endpoints, so
-		// :8091 keeps serving late-routed internal calls through the same
-		// window. Its drain is best-effort — main returns once the public
-		// server finishes draining, so a slower CP drain is cut short at
-		// process exit; acceptable for an internal-only API.
-		if err := serve.UntilShutdown(ctx, cpSrv, serve.Options{Readiness: ready, DrainWindow: drainWindow}); err != nil {
-			log.Fatalf("bex-api control plane: %v", err)
-		}
-	}()
+	// Same serve-then-graceful-shutdown pattern as the public server in main:
+	// on SIGTERM (ctx cancelled) the internal API drains instead of being cut
+	// mid-request. It shares the pod's drain window — the readiness flip
+	// removes BOTH ports from the Service endpoints, so :8091 keeps serving
+	// late-routed internal calls through the same window.
+	go serveAuxiliary(ctx, "bex-api control plane", cpSrv, ready)
+}
+
+// serveAuxiliary serves one of bex-api's internal listeners until shutdown,
+// sharing the pod's readiness and drain window. A listener that fails to
+// start ends the process. A drain that ends with requests still open is only
+// logged: the public server's drain decides when the process exits, and it
+// may hold sandbox command streams for up to streamDrainBound
+// (w8-routine/446).
+func serveAuxiliary(ctx context.Context, name string, srv *http.Server, ready *serve.Readiness) {
+	err := serve.UntilShutdown(ctx, srv, serve.Options{Readiness: ready, DrainWindow: drainWindow})
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		log.Printf("%s: %v", name, err)
+	default:
+		log.Fatalf("%s: %v", name, err)
+	}
 }
 
 // opsRoleHandler builds the ADR088 §4 ops-role verb when BOTH
@@ -1744,11 +1776,7 @@ func settingsGuardHandler(cfg *Config, st *store.PGStore, identities workspaces.
 func startSandboxPortsResolver(ctx context.Context, addr string, h http.Handler, ready *serve.Readiness) {
 	srv := newHTTPServer(addr, h)
 	log.Printf("bex-api sandbox-ports resolve verb on %s", addr)
-	go func() {
-		if err := serve.UntilShutdown(ctx, srv, serve.Options{Readiness: ready, DrainWindow: drainWindow}); err != nil {
-			log.Fatalf("bex-api sandbox-ports resolver: %v", err)
-		}
-	}()
+	go serveAuxiliary(ctx, "bex-api sandbox-ports resolver", srv, ready)
 }
 
 // startOpsRoleServer starts the cluster-internal listener with ONLY the ADR088
@@ -1769,11 +1797,7 @@ func startOpsRoleServer(ctx context.Context, cfg *Config, h *opsrole.Handler, id
 	identityclaims.Register(internalRoot, identityClaims)
 	srv := newHTTPServer(cfg.CPAddr, internalRoot)
 	log.Printf("bex-api internal ops-role verb on %s (control plane off)", cfg.CPAddr)
-	go func() {
-		if err := serve.UntilShutdown(ctx, srv, serve.Options{Readiness: ready, DrainWindow: drainWindow}); err != nil {
-			log.Fatalf("bex-api ops-role listener: %v", err)
-		}
-	}()
+	go serveAuxiliary(ctx, "bex-api ops-role listener", srv, ready)
 }
 
 // wireSandboxes wires hosted agent sandboxes (pillar 5, ADR042/w3/m32): the
@@ -1781,7 +1805,7 @@ func startOpsRoleServer(ctx context.Context, cfg *Config, h *opsrole.Handler, id
 // the sandbox verbs 503 and the feature is not registered (byte-identical). The
 // per-workspace tenant-key provider (m32 t006) and template registry are
 // wired as they land; for now a single default "base" template.
-func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.Client, st *store.PGStore, reg prometheus.Registerer) {
+func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.Client, st *store.PGStore, reg prometheus.Registerer, streams *serve.Streams) {
 	if cfg.OpenSandboxURL != "" {
 		deps.SandboxClient = sandbox.NewClient(cfg.OpenSandboxURL)
 		deps.SandboxMaxGroups = cfg.SandboxMaxGroupsPerWorkspace
@@ -1880,6 +1904,9 @@ func wireSandboxes(ctx context.Context, cfg *Config, deps *api.Deps, cl client.C
 					// process-local, as for shells).
 					PublicURL: cfg.APIPublicURL,
 					Nonces:    &sshgateway.NonceGuard{Store: nonceStoreOrNil(st)},
+					// A deploy waits for the command streams and file
+					// transfers in flight (w8-routine/446).
+					Streams: streams,
 				}
 			}
 		}

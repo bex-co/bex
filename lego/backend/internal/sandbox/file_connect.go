@@ -247,6 +247,10 @@ func (s *Service) ConnectFileHandler() http.Handler {
 			return
 		}
 		ctx := core.WithIdentity(r.Context(), core.Identity{Subject: claims.Subject, Method: core.MethodSandboxFileConnect, AuditMethod: claims.MinterMethod})
+		// A transfer runs to its end through bex-api's shutdown, as a command
+		// stream does (w8-routine/446); its own 5-minute bound is shorter.
+		ctx, unhold := s.holdStream(ctx)
+		defer unhold()
 		// A transfer reports no exit code. Its record ends before the client
 		// can read the end of the gateway's response (transferEnd), else with
 		// the request, whether the transfer or a reauthorization ended it.

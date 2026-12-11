@@ -292,6 +292,14 @@ type Service struct {
 	// looks for new request lines (w4/m237). 0 = DefaultRequestPollInterval;
 	// tests shrink it.
 	RequestPollInterval time.Duration
+	// GoingAway, once closed, ends every live tail so its client reconnects
+	// to another replica (w8-routine/446). bex-api closes it when its
+	// listener closes during a shutdown, which may then wait up to an hour for
+	// sandbox command streams. A WebSocket tail gets close code 1001, which
+	// the pinned Render CLI answers by reconnecting; an SSE or NDJSON tail
+	// ends its response, and the dashboard's EventSource reconnects with
+	// Last-Event-ID. nil never fires.
+	GoingAway <-chan struct{}
 	// DeployProgress, when wired (the control-plane store is configured), backs
 	// platform progress-line synthesis (w1/m48) — Render-style `==>` narration
 	// derived from deploy rows, merged into explicit type=build reads and the

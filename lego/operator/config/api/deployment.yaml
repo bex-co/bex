@@ -29,6 +29,15 @@ spec:
         app.kubernetes.io/name: bex-api
     spec:
       serviceAccountName: api
+      # w8-routine/446: a terminating bex-api keeps a sandbox command stream or
+      # file transfer in flight open until it ends, for up to an hour after its
+      # listener closed (streamDrainBound in cmd/api/main.go), as the
+      # ssh-gateway behind it does for its own (config/ssh/deployment.yaml).
+      # 3660 covers the 15 s drain window, that hour and the 10 s the streams
+      # get to say why they end. A pod with no such stream open still exits
+      # about 25 s after SIGTERM, and `kubectl rollout status` does not wait
+      # for terminating pods.
+      terminationGracePeriodSeconds: 3660
       # w1/m19 t003: platform pool
       nodeSelector:
         bex.co/pool: platform

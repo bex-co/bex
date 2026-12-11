@@ -22,6 +22,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,6 +35,7 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxdir"
 	"github.com/bex-co/bex/lego/backend/internal/sandboxexec"
+	"github.com/bex-co/bex/lego/backend/internal/serve"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
@@ -69,7 +71,30 @@ type ExecConfig struct {
 	// pod (the cross-replica gap is the store-off deployment's, as for shells).
 	Nonces     *sshgateway.NonceGuard
 	noncesOnce sync.Once
+	// Streams holds each command stream and file transfer through bex-api's
+	// shutdown (w8-routine/446), up to the server's stream bound, as the
+	// gateway holds its own across a release: a stream cut there is lost, as
+	// the pinned CLI never reconnects an exec. nil holds none, and a deploy
+	// cuts them once the server's in-flight budget has passed.
+	Streams *serve.Streams
 }
+
+// holdStream counts a command stream or file transfer in until release
+// (ExecConfig.Streams). The returned context ends with serve.ErrShutdown at
+// the server's stream bound.
+func (s *Service) holdStream(ctx context.Context) (context.Context, func()) {
+	if s.Exec == nil {
+		return ctx, func() {}
+	}
+	return s.Exec.Streams.Hold(ctx)
+}
+
+// serverShutdownEvent ends a command stream that was still open when
+// bex-api's stream bound passed during its shutdown (w8-routine/446). The
+// pinned CLI prints it as "sandbox exec stream error status 503: …". The
+// gateway reads a command whose client left on to its end when it has room.
+var serverShutdownEvent = sandboxexec.NewErrorEvent(http.StatusServiceUnavailable,
+	"bex-api restarted and closed this stream at its one-hour limit; the command may still be running in the sandbox", "")
 
 // ExecRequest is the caller's exec input: OwnerID binds the workspace (Render's
 // query/body ownerId), SandboxID is the target, Command is the single command
@@ -527,6 +552,8 @@ func (s *Service) mintAndDial(ctx context.Context, ws, sandboxID, agentSessionID
 // would expire before a cold resume finishes, and a failure after that is an
 // SSE error event.
 func (s *Service) StreamExec(ctx context.Context, req ExecRequest, w http.ResponseWriter, flush func()) error {
+	ctx, unhold := s.holdStream(ctx)
+	defer unhold()
 	stream := &execStream{w: w, flush: flush}
 	ctx = withResumeHeartbeat(ctx, stream.beat)
 	resp, release, target, err := s.dialGateway(ctx, req)
@@ -566,6 +593,9 @@ func (s *Service) StreamExec(ctx context.Context, req ExecRequest, w http.Respon
 	// cancel/timeout — closes the stream with nothing left to report, so the
 	// copy's error is deliberately discarded.
 	_, _ = io.Copy(flushingWriter{w: w, flush: flush}, io.TeeReader(resp.Body, sniffWriter{&exit}))
+	if exit.exitCode == nil && errors.Is(context.Cause(ctx), serve.ErrShutdown) {
+		stream.event(serverShutdownEvent)
+	}
 	return nil
 }
 
@@ -609,7 +639,12 @@ func (e *execStream) beat() {
 
 // fail reports err as the gateway's `error` event.
 func (e *execStream) fail(err error) {
-	data, _ := json.Marshal(sandboxexec.NewErrorEvent(core.ErrorReply(err)))
+	e.event(sandboxexec.NewErrorEvent(core.ErrorReply(err)))
+}
+
+// event writes ev as an `error` event.
+func (e *execStream) event(ev sandboxexec.ErrorEvent) {
+	data, _ := json.Marshal(ev)
 	_, _ = fmt.Fprintf(e.w, "event: error\ndata: %s\n\n", data)
 	e.sent()
 }
@@ -664,6 +699,8 @@ const maxExecOutputBytes = 2 << 20
 // ticket + gateway path as StreamExec, but it consumes the SSE and returns the
 // assembled result rather than streaming. Used by MCP `sandbox_exec`.
 func (s *Service) ExecBuffered(ctx context.Context, req ExecRequest) (ExecResult, error) {
+	ctx, unhold := s.holdStream(ctx)
+	defer unhold()
 	resp, release, target, err := s.dialGateway(ctx, req)
 	if err != nil {
 		return ExecResult{}, err

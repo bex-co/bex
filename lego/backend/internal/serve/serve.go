@@ -25,12 +25,19 @@ limitations under the License.
 //     requests must succeed, not hit a closed listener (the 502s in the
 //     2026-07-18 incident). The image is a static binary with no shell, so the
 //     usual `preStop: exec sleep` is unavailable; the drain lives in-process.
+//
+// A third piece came later (w8-routine/446): a stream its client cannot resume,
+// such as a sandbox command's output, is held past the in-flight budget until
+// it ends, up to a bound of its own ([Streams]).
 package serve
 
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -80,15 +87,36 @@ type Options struct {
 	// ShutdownTimeout bounds the in-flight drain (http.Server.Shutdown) after
 	// the drain window. Zero means 10s, the w1/m30 budget.
 	ShutdownTimeout time.Duration
+	// Streams, when non-nil, are the responses that outlive ShutdownTimeout
+	// (w8-routine/446): once it has passed, the server waits on for the
+	// streams still held, until StreamTimeout after the listener closed. Then
+	// it ends them with ErrShutdown and gives them StreamGrace to tell their
+	// clients. A request that is not held is cut at ShutdownTimeout, as
+	// before. DrainWindow, StreamTimeout and StreamGrace must fit inside
+	// terminationGracePeriodSeconds.
+	Streams *Streams
+	// StreamTimeout bounds a held stream, counted from the moment the
+	// listener closes. Zero, or one no longer than ShutdownTimeout, holds
+	// nothing past ShutdownTimeout.
+	StreamTimeout time.Duration
 }
 
-const defaultShutdownTimeout = 10 * time.Second
+const (
+	defaultShutdownTimeout = 10 * time.Second
+	// StreamGrace is how long a held stream ended at StreamTimeout gets to
+	// tell its client why, before UntilShutdown returns.
+	StreamGrace = 10 * time.Second
+	// shutdownSettle lets http.Server.Shutdown see the connection of a stream
+	// that just ended go idle: Shutdown polls at most every 500 ms.
+	shutdownSettle = time.Second
+)
 
 // UntilShutdown runs srv.ListenAndServe in a goroutine and blocks until either
 // the server stops on its own (a bind/startup error, returned as-is) or ctx is
 // cancelled — on cancel it flips readiness, keeps serving through the drain
-// window, then gracefully shuts the server down within ShutdownTimeout and
-// returns Shutdown's result (nil on a clean drain).
+// window, then gracefully shuts the server down within ShutdownTimeout, or
+// StreamTimeout while opts.Streams holds a stream, and returns nil on a clean
+// drain.
 func UntilShutdown(ctx context.Context, srv *http.Server, opts Options) error {
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.ListenAndServe() }()
@@ -109,12 +137,148 @@ func UntilShutdown(ctx context.Context, srv *http.Server, opts Options) error {
 		if opts.DrainWindow > 0 {
 			time.Sleep(opts.DrainWindow)
 		}
-		timeout := opts.ShutdownTimeout
-		if timeout <= 0 {
-			timeout = defaultShutdownTimeout
-		}
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-		return srv.Shutdown(shutdownCtx)
+		return shutdown(srv, opts)
 	}
+}
+
+// shutdown closes the listener and waits for the requests in flight, until
+// cutOff says the ones still open may be cut. Shutdown returns nil once every
+// connection is idle; otherwise the cause cutOff gave.
+func shutdown(srv *http.Server, opts Options) error {
+	ctx, cut := context.WithCancelCause(context.Background())
+	defer cut(nil)
+	go func() { cut(cutOff(ctx, opts)) }()
+	err := srv.Shutdown(ctx)
+	if err != nil && ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	return err
+}
+
+// cutOff waits until the requests still open may be cut, and returns why. A
+// request gets ShutdownTimeout; a held stream gets StreamTimeout and then
+// StreamGrace. It returns nil at once when ctx ends, which is Shutdown having
+// returned.
+func cutOff(ctx context.Context, opts Options) error {
+	timeout := opts.ShutdownTimeout
+	if timeout <= 0 {
+		timeout = defaultShutdownTimeout
+	}
+	if !sleep(ctx, timeout) {
+		return nil
+	}
+	cut := fmt.Errorf("requests still open %s after the listener closed: %w", timeout, context.DeadlineExceeded)
+	if opts.Streams == nil || opts.StreamTimeout <= timeout || opts.Streams.Open() == 0 {
+		return cut
+	}
+	log.Printf("serve: %d streams still open; holding them for up to %s after the listener closed", opts.Streams.Open(), opts.StreamTimeout)
+	bound, cancel := context.WithTimeout(ctx, opts.StreamTimeout-timeout)
+	defer cancel()
+	if opts.Streams.wait(bound) == nil {
+		sleep(ctx, shutdownSettle)
+		return cut
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	log.Printf("serve: %d streams still open %s after the listener closed; ending them", opts.Streams.Open(), opts.StreamTimeout)
+	opts.Streams.end()
+	grace, cancelGrace := context.WithTimeout(ctx, StreamGrace)
+	defer cancelGrace()
+	_ = opts.Streams.wait(grace)
+	return fmt.Errorf("streams still open %s after the listener closed: %w", opts.StreamTimeout, context.DeadlineExceeded)
+}
+
+// sleep waits d and reports true, or reports false once ctx ends first.
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// ErrShutdown is the cause a held stream's context ends with once its
+// server's StreamTimeout has passed: the process is about to exit.
+var ErrShutdown = errors.New("the server shut down")
+
+// Streams counts the responses a terminating server serves to their end
+// instead of cutting them at ShutdownTimeout (w8-routine/446): a stream its
+// client cannot resume, such as a sandbox command's output, which the pinned
+// Render CLI never reconnects. The zero value is ready to use, and a nil
+// *Streams holds nothing.
+type Streams struct {
+	once  sync.Once
+	bound context.Context
+	stop  context.CancelCauseFunc
+
+	mu   sync.Mutex
+	open int
+	idle chan struct{} // closed when open drops back to zero
+}
+
+func (s *Streams) init() {
+	s.once.Do(func() { s.bound, s.stop = context.WithCancelCause(context.Background()) })
+}
+
+// Hold counts one stream in until release, which must be called once the
+// stream ends. The returned context is ctx, also ended with ErrShutdown once
+// the server's StreamTimeout has passed, so the stream can say why it ends.
+func (s *Streams) Hold(ctx context.Context) (held context.Context, release func()) {
+	if s == nil {
+		return ctx, func() {}
+	}
+	s.init()
+	s.mu.Lock()
+	if s.open == 0 {
+		s.idle = make(chan struct{})
+	}
+	s.open++
+	s.mu.Unlock()
+	held, cancel := context.WithCancelCause(ctx)
+	unhook := context.AfterFunc(s.bound, func() { cancel(context.Cause(s.bound)) })
+	return held, sync.OnceFunc(func() {
+		unhook()
+		cancel(nil)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.open--
+		if s.open == 0 {
+			close(s.idle)
+		}
+	})
+}
+
+// Open reports how many streams are held.
+func (s *Streams) Open() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.open
+}
+
+// wait returns once no stream is held, or ctx's error once ctx ends first.
+func (s *Streams) wait(ctx context.Context) error {
+	s.mu.Lock()
+	if s.open == 0 {
+		s.mu.Unlock()
+		return nil
+	}
+	idle := s.idle
+	s.mu.Unlock()
+	select {
+	case <-idle:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// end ends every held stream's context, and every later one's, with
+// ErrShutdown.
+func (s *Streams) end() {
+	s.init()
+	s.stop(ErrShutdown)
 }

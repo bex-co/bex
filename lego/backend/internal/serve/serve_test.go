@@ -18,9 +18,12 @@ package serve
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -251,4 +254,188 @@ func TestReadinessHandler(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// tickStream is a handler for the held-stream tests: it holds its request in
+// streams, writes "tick N" every interval until it has written ticks, then
+// "exit". At streams' bound it writes "ended: <cause>" instead and returns.
+func tickStream(streams *Streams, ticks int, interval time.Duration) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, release := streams.Hold(r.Context())
+		defer release()
+		flush := func() { _ = http.NewResponseController(w).Flush() }
+		w.WriteHeader(http.StatusOK)
+		flush()
+		for i := 1; i <= ticks; i++ {
+			select {
+			case <-ctx.Done():
+				_, _ = fmt.Fprintf(w, "ended: %v\n", context.Cause(ctx))
+				flush()
+				return
+			case <-time.After(interval):
+			}
+			_, _ = fmt.Fprintf(w, "tick %d\n", i)
+			flush()
+		}
+		_, _ = io.WriteString(w, "exit\n")
+		flush()
+	}
+}
+
+// startStream serves h under UntilShutdown with opts, opens one GET on it and
+// waits for its headers. It returns the open response, the cancel that stands
+// for SIGTERM, and UntilShutdown's result. When UntilShutdown returns, the
+// server is closed, as bex-api's process exits then and cuts what is still
+// open.
+func startStream(t *testing.T, h http.Handler, opts Options) (*http.Response, context.CancelFunc, <-chan error) {
+	t.Helper()
+	addr := freeAddr(t)
+	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 2 * time.Second}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() {
+		err := UntilShutdown(ctx, srv, opts)
+		_ = srv.Close()
+		done <- err
+	}()
+	client := &http.Client{}
+	waitUntilServing(t, &http.Client{Timeout: time.Second}, "http://"+addr+"/healthz")
+	resp, err := client.Get("http://" + addr + "/stream")
+	if err != nil {
+		t.Fatalf("GET stream: %v", err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp, cancel, done
+}
+
+// tail is the end of a stream body, for a failure message.
+func tail(body []byte) string {
+	return string(body[max(0, len(body)-80):])
+}
+
+// streamMux serves stream at /stream and 200 elsewhere, so waitUntilServing
+// never opens a stream.
+func streamMux(stream http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/stream", stream)
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	return mux
+}
+
+// TestUntilShutdownHoldsAStreamPastTheInFlightBudget is w8-routine/446's guard,
+// scaled down: a held stream open at SIGTERM keeps writing past the drain
+// window and the in-flight budget, to its last line, and UntilShutdown returns
+// once it has ended, well inside its bound. Before, Shutdown gave it the
+// budget (25 s in bex-api, 250 ms here) and the process exited with it open:
+// the client read about two ticks and then a cut.
+func TestUntilShutdownHoldsAStreamPastTheInFlightBudget(t *testing.T) {
+	streams := &Streams{}
+	const ticks, interval = 12, 100 * time.Millisecond
+	resp, cancel, done := startStream(t, streamMux(tickStream(streams, ticks, interval)), Options{
+		DrainWindow:     50 * time.Millisecond,
+		ShutdownTimeout: 200 * time.Millisecond,
+		Streams:         streams,
+		StreamTimeout:   time.Minute,
+	})
+	sigterm := time.Now()
+	cancel()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("stream cut %s after SIGTERM: %v; read %q", time.Since(sigterm).Round(time.Millisecond), err, tail(body))
+	}
+	want := ""
+	for i := 1; i <= ticks; i++ {
+		want += fmt.Sprintf("tick %d\n", i)
+	}
+	want += "exit\n"
+	if string(body) != want {
+		t.Fatalf("stream body ends %q, want every tick and exit", tail(body))
+	}
+	if took := time.Since(sigterm); took < 250*time.Millisecond+interval {
+		t.Fatalf("stream ended %s after SIGTERM, inside the old budget: the test proves nothing", took)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("UntilShutdown after the held stream ended = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("UntilShutdown did not return once the held stream ended")
+	}
+	if streams.Open() != 0 {
+		t.Fatalf("streams.Open() = %d after the stream ended", streams.Open())
+	}
+}
+
+// TestUntilShutdownEndsHeldStreamsAtTheirBound: a held stream that outlives
+// StreamTimeout has its context ended with ErrShutdown, so it can tell its
+// client why, and UntilShutdown then returns a deadline error.
+func TestUntilShutdownEndsHeldStreamsAtTheirBound(t *testing.T) {
+	streams := &Streams{}
+	resp, cancel, done := startStream(t, streamMux(tickStream(streams, 1000, 50*time.Millisecond)), Options{
+		ShutdownTimeout: 100 * time.Millisecond,
+		Streams:         streams,
+		StreamTimeout:   600 * time.Millisecond,
+	})
+	sigterm := time.Now()
+	cancel()
+
+	body, _ := io.ReadAll(resp.Body)
+	took := time.Since(sigterm)
+	if !strings.HasSuffix(string(body), "ended: "+ErrShutdown.Error()+"\n") {
+		t.Fatalf("stream body ends %q, want it to end with the shutdown cause", tail(body))
+	}
+	if took < 600*time.Millisecond || took > 3*time.Second {
+		t.Fatalf("held stream ended %s after SIGTERM, want at its 600ms bound", took)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("UntilShutdown at the stream bound = %v, want a deadline error", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("UntilShutdown did not return after the held stream ended at its bound")
+	}
+}
+
+// TestUntilShutdownCutsAnUnheldRequestAtTheBudget: a slow request that is not
+// held still gets only ShutdownTimeout, Streams or not, so a pod with no
+// command stream open exits as soon as before.
+func TestUntilShutdownCutsAnUnheldRequestAtTheBudget(t *testing.T) {
+	slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	})
+	_, cancel, done := startStream(t, streamMux(slow), Options{
+		ShutdownTimeout: 200 * time.Millisecond,
+		Streams:         &Streams{},
+		StreamTimeout:   time.Minute,
+	})
+	sigterm := time.Now()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("UntilShutdown with an unheld request open = %v, want a deadline error", err)
+		}
+		if took := time.Since(sigterm); took > 3*time.Second {
+			t.Fatalf("UntilShutdown returned %s after SIGTERM, want about the 200ms budget", took)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("UntilShutdown waited on an unheld request past its budget")
+	}
+}
+
+// TestNilStreamsHoldsNothing: a nil *Streams hands ctx back unchanged.
+func TestNilStreamsHoldsNothing(t *testing.T) {
+	var streams *Streams
+	ctx := context.Background()
+	held, release := streams.Hold(ctx)
+	release()
+	if held != ctx {
+		t.Fatal("a nil Streams changed the context")
+	}
 }
