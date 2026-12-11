@@ -2313,6 +2313,115 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Inline error in the Add Custom Domain dialog when the add would be charged past the plan's included custom domains and the workspace has no payment method (402 payment_info_required, w33/m919); followed by an Open Billing link",
   },
+  "services.domainLimitBanner": {
+    message: "你已使用工作区套餐包含的 {used} 个{customDomains}。",
+    description:
+      "Render's Custom Domains usage line once every included domain is used (w4/m967); {used} is the bold 'N / N', {customDomains} the linked domainLimitDocsLink",
+  },
+  "services.domainLimitBannerExtra": {
+    message:
+      "你已使用工作区套餐包含的 {used} 个{customDomains}，另有 {extra} 个额外域名。",
+    description:
+      "Usage line with domains past the plan while bex charges none for them (w4/m967); {extra} is how many more, bold",
+  },
+  "services.domainLimitBannerExtraPriced": {
+    message:
+      "你已使用工作区套餐包含的 {used} 个{customDomains}，另有 {extra} 个额外域名，每个每月 {price}。",
+    description:
+      "Usage line with domains past the plan and their price (w4/m967); {price} is a dollar amount like $0.175, bold",
+  },
+  "services.domainLimitDocsLink": {
+    message: "自定义域名",
+    description:
+      "Link text inside the custom-domain usage line, to the custom domains docs (w4/m967)",
+  },
+  "services.domainLimitHelp": {
+    message: "关于自定义域名用量",
+    description:
+      "Accessible name of the help button beside the custom-domain usage line (w4/m967)",
+  },
+  "services.domainLimitWorkspace": {
+    message: "此工作区",
+    description:
+      "Popover title when the workspace's name is not loaded (w4/m967)",
+  },
+  "services.domainLimitServicesHeading": {
+    message: "以下服务有自定义域名：",
+    description:
+      "Custom-domain popover: heading of the list of services that have custom domains (w4/m967)",
+  },
+  "services.domainLimitServiceCount_other": {
+    message: "（{count} 个域名）",
+    description:
+      "Custom-domain popover: how many custom domains a listed service has (w4/m967)",
+  },
+  "services.domainLimitMoreServices": {
+    message: "以及更多服务",
+    description:
+      "Custom-domain popover: shown after the first ten services (w4/m967)",
+  },
+  "services.domainLimitPrice": {
+    message: "额外的自定义域名每月 {price}。",
+    description:
+      "Custom-domain popover: what each domain past the plan costs; {price} is a dollar amount, bold (w4/m967)",
+  },
+  "services.domainLimitUpgrade": {
+    message: "升级工作区套餐以包含更多域名。",
+    description: "Custom-domain popover on Hobby and Pro (w4/m967)",
+  },
+  "services.domainAdditionalChargesTitle": {
+    message: "额外费用",
+    description:
+      "Add Custom Domain dialog: heading of Render's Additional Charges box (w4/m967)",
+  },
+  "services.domainAdditionalCharges": {
+    message:
+      "你已使用工作区套餐包含的 {used} 个自定义域名。添加此域名每月将收费 {price}。",
+    description:
+      "Add Custom Domain dialog: the domain about to be added will be charged; {used} is the bold 'N / N', {price} a dollar amount (w4/m967)",
+  },
+  "services.domainRefusedPayment": {
+    message: "你的工作区需要支付方式才能添加更多自定义域名。",
+    description:
+      "Replaces the Add button when an add would need a payment method (PAYMENT_METHOD_REQUIRED, w4/m967); followed by an Open Billing link",
+  },
+  "services.domainRefusedBilling": {
+    message: "目前无法为你的工作区计费更多自定义域名。",
+    description:
+      "Replaces the Add button when billing refuses an add (BILLING_BLOCKED, w4/m967); followed by an Open Billing link",
+  },
+  "services.domainRefusedPaymentAdmin": {
+    message: "要添加更多自定义域名，请先为工作区添加银行卡。",
+    description:
+      "Popover of a refused Add Custom Domain button, to a billing manager: a payment method is needed (w4/m967)",
+  },
+  "services.domainRefusedPaymentMember": {
+    message: "要添加更多自定义域名，请让工作区管理员添加支付方式。",
+    description:
+      "Popover of a refused Add Custom Domain button, to a member who cannot manage billing (w4/m967)",
+  },
+  "services.domainRefusedPaymentCta": {
+    message: "添加银行卡",
+    description:
+      "Button in the refused-add popover that opens Billing to add a card (w4/m967)",
+  },
+  "services.domainRefusedBillingAdmin": {
+    message:
+      "目前无法为你的工作区计费更多自定义域名。请检查计费设置；如果问题持续，请联系支持团队。",
+    description:
+      "Popover of a refused Add Custom Domain button under billing enforcement, to a billing manager (w4/m967)",
+  },
+  "services.domainRefusedBillingMember": {
+    message:
+      "目前无法为你的工作区计费更多自定义域名。请让工作区管理员检查计费设置。",
+    description:
+      "Popover of a refused Add Custom Domain button under billing enforcement, to a member (w4/m967)",
+  },
+  "services.domainRefusedBillingCta": {
+    message: "查看计费",
+    description:
+      "Button in the refused-add popover that opens Billing (w4/m967)",
+  },
   "services.domainDeletePairSuccess": {
     message: "已移除 {name} 和 {sibling}",
     description:

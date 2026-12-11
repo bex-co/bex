@@ -58,3 +58,40 @@ mutation VerifyCustomDomain($id: String!, $name: String!) {
     ...CustomDomainFields
   }
 }
+
+# Render's Custom Domains section reads (w4/m967). owner(ownerId) answers
+# whether the next add would pass the billing gates (customDomainCreateEligibility,
+# reason BILLING_BLOCKED or PAYMENT_METHOD_REQUIRED, decided by the gates the add
+# runs) and the workspace's counted custom domains against its plan
+# (usage.customDomains; monthlyCostUsd, each extra domain's price, is null while
+# the custom-domain meter is held). customDomainCountsByService lists the
+# services with counted domains, the most first, for the usage banner's popover.
+query CustomDomainOwner($ownerId: String!) {
+  owner(ownerId: $ownerId) {
+    id
+    customDomainCreateEligibility {
+      allowed
+      reason
+      message
+    }
+    usage {
+      customDomains {
+        used
+        limit
+        isUnlimited
+        monthlyCostUsd
+      }
+    }
+  }
+}
+
+query CustomDomainCountsByService($ownerId: String!, $limit: Int) {
+  customDomainCountsByService(ownerId: $ownerId, limit: $limit) {
+    count
+    service {
+      id
+      name
+      userFacingTypeSlug
+    }
+  }
+}

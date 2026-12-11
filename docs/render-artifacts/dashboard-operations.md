@@ -326,8 +326,8 @@ Render's External URL warning in the same editor ("This variable references an E
 | `createCustomDomainsMutation` | mutation | matched | ADR018 § Custom domains: Custom domains (list · add · get · delete) |
 | `createDedicatedStaticIP` | mutation | non-goal | ADR018 § Platform events & integrations: Dedicated outbound IPs (—); DO_NOT_DO: Enterprise/managed-infra surfaces |
 | `createPrivateLink` | mutation | gap | Render's AWS private links have no bex disposition yet: `w7/071` (parked on the user's build-or-non-goal decision) |
-| `customDomainCountsByService` | query | matched | ADR018 § Custom domains: Custom domains (list · add · get · delete) |
-| `customDomainCreateEligibility` | query | matched | ADR018 § Custom domains: Custom domains (list · add · get · delete) |
+| `customDomainCountsByService` | query | matched | ADR018 § Custom domains: Custom Domains section: plan allowance, Additional Charges and add eligibility (w4/m967) |
+| `customDomainCreateEligibility` | query | matched | ADR018 § Custom domains: Custom Domains section: plan allowance, Additional Charges and add eligibility (w4/m967) |
 | `customDomains` | query | matched | ADR018 § Custom domains: Custom domains (list · add · get · delete) |
 | `customDomainsForOwner` | query | matched | ADR018 § Custom domains: Custom domains (list · add · get · delete) |
 | `dedicatedStaticIP` | query | non-goal | ADR018 § Platform events & integrations: Dedicated outbound IPs (—); DO_NOT_DO: Enterprise/managed-infra surfaces |

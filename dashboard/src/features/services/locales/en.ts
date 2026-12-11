@@ -2371,6 +2371,124 @@ const enServices: Record<string, TranslationEntry> = {
     description:
       "Inline error in the Add Custom Domain dialog when the add would be charged past the plan's included custom domains and the workspace has no payment method (402 payment_info_required, w33/m919); followed by an Open Billing link",
   },
+  "services.domainLimitBanner": {
+    message:
+      "You have used {used} {customDomains} included with your workspace plan.",
+    description:
+      "Render's Custom Domains usage line once every included domain is used (w4/m967); {used} is the bold 'N / N', {customDomains} the linked domainLimitDocsLink",
+  },
+  "services.domainLimitBannerExtra": {
+    message:
+      "You have used {used} {customDomains} included with your workspace plan, plus {extra} more.",
+    description:
+      "Usage line with domains past the plan while bex charges none for them (w4/m967); {extra} is how many more, bold",
+  },
+  "services.domainLimitBannerExtraPriced": {
+    message:
+      "You have used {used} {customDomains} included with your workspace plan, plus {extra} more at {price} per month each.",
+    description:
+      "Usage line with domains past the plan and their price (w4/m967); {price} is a dollar amount like $0.175, bold",
+  },
+  "services.domainLimitDocsLink": {
+    message: "custom domains",
+    description:
+      "Link text inside the custom-domain usage line, to the custom domains docs (w4/m967)",
+  },
+  "services.domainLimitHelp": {
+    message: "About custom domain usage",
+    description:
+      "Accessible name of the help button beside the custom-domain usage line (w4/m967)",
+  },
+  "services.domainLimitWorkspace": {
+    message: "This workspace",
+    description:
+      "Popover title when the workspace's name is not loaded (w4/m967)",
+  },
+  "services.domainLimitServicesHeading": {
+    message: "The following services have custom domains:",
+    description:
+      "Custom-domain popover: heading of the list of services that have custom domains (w4/m967)",
+  },
+  "services.domainLimitServiceCount_one": {
+    message: "({count} domain)",
+    description:
+      "Custom-domain popover: how many custom domains a listed service has (w4/m967)",
+  },
+  "services.domainLimitServiceCount_other": {
+    message: "({count} domains)",
+    description:
+      "Custom-domain popover: how many custom domains a listed service has (w4/m967)",
+  },
+  "services.domainLimitMoreServices": {
+    message: "and more services",
+    description:
+      "Custom-domain popover: shown after the first ten services (w4/m967)",
+  },
+  "services.domainLimitPrice": {
+    message: "Additional custom domains are {price} per month.",
+    description:
+      "Custom-domain popover: what each domain past the plan costs; {price} is a dollar amount, bold (w4/m967)",
+  },
+  "services.domainLimitUpgrade": {
+    message: "Upgrade your workspace plan for more included domains.",
+    description: "Custom-domain popover on Hobby and Pro (w4/m967)",
+  },
+  "services.domainAdditionalChargesTitle": {
+    message: "Additional Charges",
+    description:
+      "Add Custom Domain dialog: heading of Render's Additional Charges box (w4/m967)",
+  },
+  "services.domainAdditionalCharges": {
+    message:
+      "You have used {used} custom domains included with your workspace plan. Adding this domain will cost {price} per month.",
+    description:
+      "Add Custom Domain dialog: the domain about to be added will be charged; {used} is the bold 'N / N', {price} a dollar amount (w4/m967)",
+  },
+  "services.domainRefusedPayment": {
+    message:
+      "Your workspace needs a payment method to add more custom domains.",
+    description:
+      "Replaces the Add button when an add would need a payment method (PAYMENT_METHOD_REQUIRED, w4/m967); followed by an Open Billing link",
+  },
+  "services.domainRefusedBilling": {
+    message:
+      "Your workspace can't be billed for more custom domains right now.",
+    description:
+      "Replaces the Add button when billing refuses an add (BILLING_BLOCKED, w4/m967); followed by an Open Billing link",
+  },
+  "services.domainRefusedPaymentAdmin": {
+    message: "To add more custom domains, first add a card to your workspace.",
+    description:
+      "Popover of a refused Add Custom Domain button, to a billing manager: a payment method is needed (w4/m967)",
+  },
+  "services.domainRefusedPaymentMember": {
+    message:
+      "To add more custom domains, ask a workspace admin to add a payment method.",
+    description:
+      "Popover of a refused Add Custom Domain button, to a member who cannot manage billing (w4/m967)",
+  },
+  "services.domainRefusedPaymentCta": {
+    message: "Add Card",
+    description:
+      "Button in the refused-add popover that opens Billing to add a card (w4/m967)",
+  },
+  "services.domainRefusedBillingAdmin": {
+    message:
+      "Your workspace can't be billed for more custom domains right now. Check your billing settings, or contact support if this persists.",
+    description:
+      "Popover of a refused Add Custom Domain button under billing enforcement, to a billing manager (w4/m967)",
+  },
+  "services.domainRefusedBillingMember": {
+    message:
+      "Your workspace can't be billed for more custom domains right now. Ask a workspace admin to check its billing settings.",
+    description:
+      "Popover of a refused Add Custom Domain button under billing enforcement, to a member (w4/m967)",
+  },
+  "services.domainRefusedBillingCta": {
+    message: "View Billing",
+    description:
+      "Button in the refused-add popover that opens Billing (w4/m967)",
+  },
   "services.domainDeletePairSuccess": {
     message: "Removed {name} and {sibling}",
     description:

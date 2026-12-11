@@ -2399,6 +2399,131 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Inline error in the Add Custom Domain dialog when the add would be charged past the plan's included custom domains and the workspace has no payment method (402 payment_info_required, w33/m919); followed by an Open Billing link",
   },
+  "services.domainLimitBanner": {
+    message:
+      "Você usou {used} {customDomains} incluídos no plano do seu workspace.",
+    description:
+      "Render's Custom Domains usage line once every included domain is used (w4/m967); {used} is the bold 'N / N', {customDomains} the linked domainLimitDocsLink",
+  },
+  "services.domainLimitBannerExtra": {
+    message:
+      "Você usou {used} {customDomains} incluídos no plano do seu workspace, mais {extra} adicionais.",
+    description:
+      "Usage line with domains past the plan while bex charges none for them (w4/m967); {extra} is how many more, bold",
+  },
+  "services.domainLimitBannerExtraPriced": {
+    message:
+      "Você usou {used} {customDomains} incluídos no plano do seu workspace, mais {extra} adicionais a {price} por mês cada.",
+    description:
+      "Usage line with domains past the plan and their price (w4/m967); {price} is a dollar amount like $0.175, bold",
+  },
+  "services.domainLimitDocsLink": {
+    message: "domínios personalizados",
+    description:
+      "Link text inside the custom-domain usage line, to the custom domains docs (w4/m967)",
+  },
+  "services.domainLimitHelp": {
+    message: "Sobre o uso de domínios personalizados",
+    description:
+      "Accessible name of the help button beside the custom-domain usage line (w4/m967)",
+  },
+  "services.domainLimitWorkspace": {
+    message: "Este workspace",
+    description:
+      "Popover title when the workspace's name is not loaded (w4/m967)",
+  },
+  "services.domainLimitServicesHeading": {
+    message: "Os seguintes serviços têm domínios personalizados:",
+    description:
+      "Custom-domain popover: heading of the list of services that have custom domains (w4/m967)",
+  },
+  "services.domainLimitServiceCount_one": {
+    message: "({count} domínio)",
+    description:
+      "Custom-domain popover: how many custom domains a listed service has (w4/m967)",
+  },
+  "services.domainLimitServiceCount_many": {
+    message: "({count} domínios)",
+    description:
+      "Custom-domain popover: how many custom domains a listed service has (w4/m967)",
+  },
+  "services.domainLimitServiceCount_other": {
+    message: "({count} domínios)",
+    description:
+      "Custom-domain popover: how many custom domains a listed service has (w4/m967)",
+  },
+  "services.domainLimitMoreServices": {
+    message: "e mais serviços",
+    description:
+      "Custom-domain popover: shown after the first ten services (w4/m967)",
+  },
+  "services.domainLimitPrice": {
+    message: "Domínios personalizados adicionais custam {price} por mês.",
+    description:
+      "Custom-domain popover: what each domain past the plan costs; {price} is a dollar amount, bold (w4/m967)",
+  },
+  "services.domainLimitUpgrade": {
+    message:
+      "Faça upgrade do plano do seu workspace para incluir mais domínios.",
+    description: "Custom-domain popover on Hobby and Pro (w4/m967)",
+  },
+  "services.domainAdditionalChargesTitle": {
+    message: "Cobranças adicionais",
+    description:
+      "Add Custom Domain dialog: heading of Render's Additional Charges box (w4/m967)",
+  },
+  "services.domainAdditionalCharges": {
+    message:
+      "Você usou {used} domínios personalizados incluídos no plano do seu workspace. Adicionar este domínio custará {price} por mês.",
+    description:
+      "Add Custom Domain dialog: the domain about to be added will be charged; {used} is the bold 'N / N', {price} a dollar amount (w4/m967)",
+  },
+  "services.domainRefusedPayment": {
+    message:
+      "Seu workspace precisa de um método de pagamento para adicionar mais domínios personalizados.",
+    description:
+      "Replaces the Add button when an add would need a payment method (PAYMENT_METHOD_REQUIRED, w4/m967); followed by an Open Billing link",
+  },
+  "services.domainRefusedBilling": {
+    message:
+      "No momento, não é possível cobrar mais domínios personalizados do seu workspace.",
+    description:
+      "Replaces the Add button when billing refuses an add (BILLING_BLOCKED, w4/m967); followed by an Open Billing link",
+  },
+  "services.domainRefusedPaymentAdmin": {
+    message:
+      "Para adicionar mais domínios personalizados, primeiro adicione um cartão ao seu workspace.",
+    description:
+      "Popover of a refused Add Custom Domain button, to a billing manager: a payment method is needed (w4/m967)",
+  },
+  "services.domainRefusedPaymentMember": {
+    message:
+      "Para adicionar mais domínios personalizados, peça a um administrador do workspace que adicione um método de pagamento.",
+    description:
+      "Popover of a refused Add Custom Domain button, to a member who cannot manage billing (w4/m967)",
+  },
+  "services.domainRefusedPaymentCta": {
+    message: "Adicionar cartão",
+    description:
+      "Button in the refused-add popover that opens Billing to add a card (w4/m967)",
+  },
+  "services.domainRefusedBillingAdmin": {
+    message:
+      "No momento, não é possível cobrar mais domínios personalizados do seu workspace. Verifique suas configurações de faturamento ou entre em contato com o suporte se isso persistir.",
+    description:
+      "Popover of a refused Add Custom Domain button under billing enforcement, to a billing manager (w4/m967)",
+  },
+  "services.domainRefusedBillingMember": {
+    message:
+      "No momento, não é possível cobrar mais domínios personalizados do seu workspace. Peça a um administrador do workspace que verifique as configurações de faturamento.",
+    description:
+      "Popover of a refused Add Custom Domain button under billing enforcement, to a member (w4/m967)",
+  },
+  "services.domainRefusedBillingCta": {
+    message: "Ver faturamento",
+    description:
+      "Button in the refused-add popover that opens Billing (w4/m967)",
+  },
   "services.domainDeletePairSuccess": {
     message: "{name} e {sibling} removidos",
     description:

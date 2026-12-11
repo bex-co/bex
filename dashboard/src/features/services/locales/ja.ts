@@ -2370,6 +2370,120 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Inline error in the Add Custom Domain dialog when the add would be charged past the plan's included custom domains and the workspace has no payment method (402 payment_info_required, w33/m919); followed by an Open Billing link",
   },
+  "services.domainLimitBanner": {
+    message:
+      "ワークスペースのプランに含まれる{customDomains}を {used} 使用しています。",
+    description:
+      "Render's Custom Domains usage line once every included domain is used (w4/m967); {used} is the bold 'N / N', {customDomains} the linked domainLimitDocsLink",
+  },
+  "services.domainLimitBannerExtra": {
+    message:
+      "ワークスペースのプランに含まれる{customDomains}を {used} 使用しており、さらに {extra} 件あります。",
+    description:
+      "Usage line with domains past the plan while bex charges none for them (w4/m967); {extra} is how many more, bold",
+  },
+  "services.domainLimitBannerExtraPriced": {
+    message:
+      "ワークスペースのプランに含まれる{customDomains}を {used} 使用しており、さらに {extra} 件をそれぞれ月額 {price} で利用しています。",
+    description:
+      "Usage line with domains past the plan and their price (w4/m967); {price} is a dollar amount like $0.175, bold",
+  },
+  "services.domainLimitDocsLink": {
+    message: "カスタムドメイン",
+    description:
+      "Link text inside the custom-domain usage line, to the custom domains docs (w4/m967)",
+  },
+  "services.domainLimitHelp": {
+    message: "カスタムドメインの使用状況について",
+    description:
+      "Accessible name of the help button beside the custom-domain usage line (w4/m967)",
+  },
+  "services.domainLimitWorkspace": {
+    message: "このワークスペース",
+    description:
+      "Popover title when the workspace's name is not loaded (w4/m967)",
+  },
+  "services.domainLimitServicesHeading": {
+    message: "次のサービスにカスタムドメインがあります:",
+    description:
+      "Custom-domain popover: heading of the list of services that have custom domains (w4/m967)",
+  },
+  "services.domainLimitServiceCount_other": {
+    message: "({count} 件のドメイン)",
+    description:
+      "Custom-domain popover: how many custom domains a listed service has (w4/m967)",
+  },
+  "services.domainLimitMoreServices": {
+    message: "ほか複数のサービス",
+    description:
+      "Custom-domain popover: shown after the first ten services (w4/m967)",
+  },
+  "services.domainLimitPrice": {
+    message: "追加のカスタムドメインは月額 {price} です。",
+    description:
+      "Custom-domain popover: what each domain past the plan costs; {price} is a dollar amount, bold (w4/m967)",
+  },
+  "services.domainLimitUpgrade": {
+    message:
+      "含まれるドメインを増やすには、ワークスペースのプランをアップグレードしてください。",
+    description: "Custom-domain popover on Hobby and Pro (w4/m967)",
+  },
+  "services.domainAdditionalChargesTitle": {
+    message: "追加料金",
+    description:
+      "Add Custom Domain dialog: heading of Render's Additional Charges box (w4/m967)",
+  },
+  "services.domainAdditionalCharges": {
+    message:
+      "ワークスペースのプランに含まれるカスタムドメインを {used} 使用しています。このドメインを追加すると月額 {price} かかります。",
+    description:
+      "Add Custom Domain dialog: the domain about to be added will be charged; {used} is the bold 'N / N', {price} a dollar amount (w4/m967)",
+  },
+  "services.domainRefusedPayment": {
+    message:
+      "カスタムドメインをさらに追加するには、ワークスペースに支払い方法が必要です。",
+    description:
+      "Replaces the Add button when an add would need a payment method (PAYMENT_METHOD_REQUIRED, w4/m967); followed by an Open Billing link",
+  },
+  "services.domainRefusedBilling": {
+    message: "現在、ワークスペースに追加のカスタムドメインを請求できません。",
+    description:
+      "Replaces the Add button when billing refuses an add (BILLING_BLOCKED, w4/m967); followed by an Open Billing link",
+  },
+  "services.domainRefusedPaymentAdmin": {
+    message:
+      "カスタムドメインをさらに追加するには、まずワークスペースにカードを追加してください。",
+    description:
+      "Popover of a refused Add Custom Domain button, to a billing manager: a payment method is needed (w4/m967)",
+  },
+  "services.domainRefusedPaymentMember": {
+    message:
+      "カスタムドメインをさらに追加するには、ワークスペースの管理者に支払い方法の追加を依頼してください。",
+    description:
+      "Popover of a refused Add Custom Domain button, to a member who cannot manage billing (w4/m967)",
+  },
+  "services.domainRefusedPaymentCta": {
+    message: "カードを追加",
+    description:
+      "Button in the refused-add popover that opens Billing to add a card (w4/m967)",
+  },
+  "services.domainRefusedBillingAdmin": {
+    message:
+      "現在、ワークスペースに追加のカスタムドメインを請求できません。請求設定を確認するか、問題が続く場合はサポートにお問い合わせください。",
+    description:
+      "Popover of a refused Add Custom Domain button under billing enforcement, to a billing manager (w4/m967)",
+  },
+  "services.domainRefusedBillingMember": {
+    message:
+      "現在、ワークスペースに追加のカスタムドメインを請求できません。ワークスペースの管理者に請求設定の確認を依頼してください。",
+    description:
+      "Popover of a refused Add Custom Domain button under billing enforcement, to a member (w4/m967)",
+  },
+  "services.domainRefusedBillingCta": {
+    message: "請求を表示",
+    description:
+      "Button in the refused-add popover that opens Billing (w4/m967)",
+  },
   "services.domainDeletePairSuccess": {
     message: "{name} と {sibling} を削除しました",
     description:

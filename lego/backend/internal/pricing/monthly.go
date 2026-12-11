@@ -62,6 +62,17 @@ func (s *Sheet) DiskMonthlyUSD(sizeGB int32) string {
 	return formatDecimal(float64(sizeGB)*s.disk*MonthSeconds, 3, 2)
 }
 
+// CustomDomainMonthlyUSD returns what each custom domain beyond a plan's
+// included count costs a month ("0.175", Render's $0.25 × 0.70; ADR030 §16),
+// the rate the custom domain meter bills by the second.
+// "" when the sheet prices no custom domain.
+func (s *Sheet) CustomDomainMonthlyUSD() string {
+	if s == nil || s.customDomain <= 0 {
+		return ""
+	}
+	return formatDecimal(s.customDomain*MonthSeconds, 3, 2)
+}
+
 // StorageMonthlyUSDPerGB returns what one GB of a datastore instance's storage
 // capacity costs a month on tier ("0.21" for a paid Postgres, ADR030), the rate
 // MonthlyEstimate prices a datastore's storage line at. A Free tier's fixed

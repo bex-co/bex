@@ -2403,6 +2403,126 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Inline error in the Add Custom Domain dialog when the add would be charged past the plan's included custom domains and the workspace has no payment method (402 payment_info_required, w33/m919); followed by an Open Billing link",
   },
+  "services.domainLimitBanner": {
+    message:
+      "Sie haben {used} der in Ihrem Workspace-Plan enthaltenen {customDomains} genutzt.",
+    description:
+      "Render's Custom Domains usage line once every included domain is used (w4/m967); {used} is the bold 'N / N', {customDomains} the linked domainLimitDocsLink",
+  },
+  "services.domainLimitBannerExtra": {
+    message:
+      "Sie haben {used} der in Ihrem Workspace-Plan enthaltenen {customDomains} genutzt, plus {extra} weitere.",
+    description:
+      "Usage line with domains past the plan while bex charges none for them (w4/m967); {extra} is how many more, bold",
+  },
+  "services.domainLimitBannerExtraPriced": {
+    message:
+      "Sie haben {used} der in Ihrem Workspace-Plan enthaltenen {customDomains} genutzt, plus {extra} weitere zu je {price} pro Monat.",
+    description:
+      "Usage line with domains past the plan and their price (w4/m967); {price} is a dollar amount like $0.175, bold",
+  },
+  "services.domainLimitDocsLink": {
+    message: "benutzerdefinierten Domains",
+    description:
+      "Link text inside the custom-domain usage line, to the custom domains docs (w4/m967)",
+  },
+  "services.domainLimitHelp": {
+    message: "Über die Nutzung benutzerdefinierter Domains",
+    description:
+      "Accessible name of the help button beside the custom-domain usage line (w4/m967)",
+  },
+  "services.domainLimitWorkspace": {
+    message: "Dieser Workspace",
+    description:
+      "Popover title when the workspace's name is not loaded (w4/m967)",
+  },
+  "services.domainLimitServicesHeading": {
+    message: "Folgende Services haben benutzerdefinierte Domains:",
+    description:
+      "Custom-domain popover: heading of the list of services that have custom domains (w4/m967)",
+  },
+  "services.domainLimitServiceCount_one": {
+    message: "({count} Domain)",
+    description:
+      "Custom-domain popover: how many custom domains a listed service has (w4/m967)",
+  },
+  "services.domainLimitServiceCount_other": {
+    message: "({count} Domains)",
+    description:
+      "Custom-domain popover: how many custom domains a listed service has (w4/m967)",
+  },
+  "services.domainLimitMoreServices": {
+    message: "und weitere Services",
+    description:
+      "Custom-domain popover: shown after the first ten services (w4/m967)",
+  },
+  "services.domainLimitPrice": {
+    message: "Zusätzliche benutzerdefinierte Domains kosten {price} pro Monat.",
+    description:
+      "Custom-domain popover: what each domain past the plan costs; {price} is a dollar amount, bold (w4/m967)",
+  },
+  "services.domainLimitUpgrade": {
+    message:
+      "Upgraden Sie Ihren Workspace-Plan, um mehr Domains inklusive zu erhalten.",
+    description: "Custom-domain popover on Hobby and Pro (w4/m967)",
+  },
+  "services.domainAdditionalChargesTitle": {
+    message: "Zusätzliche Kosten",
+    description:
+      "Add Custom Domain dialog: heading of Render's Additional Charges box (w4/m967)",
+  },
+  "services.domainAdditionalCharges": {
+    message:
+      "Sie haben {used} der in Ihrem Workspace-Plan enthaltenen benutzerdefinierten Domains genutzt. Diese Domain kostet {price} pro Monat.",
+    description:
+      "Add Custom Domain dialog: the domain about to be added will be charged; {used} is the bold 'N / N', {price} a dollar amount (w4/m967)",
+  },
+  "services.domainRefusedPayment": {
+    message:
+      "Ihr Workspace benötigt eine Zahlungsmethode, um weitere benutzerdefinierte Domains hinzuzufügen.",
+    description:
+      "Replaces the Add button when an add would need a payment method (PAYMENT_METHOD_REQUIRED, w4/m967); followed by an Open Billing link",
+  },
+  "services.domainRefusedBilling": {
+    message:
+      "Ihrem Workspace können derzeit keine weiteren benutzerdefinierten Domains berechnet werden.",
+    description:
+      "Replaces the Add button when billing refuses an add (BILLING_BLOCKED, w4/m967); followed by an Open Billing link",
+  },
+  "services.domainRefusedPaymentAdmin": {
+    message:
+      "Um weitere benutzerdefinierte Domains hinzuzufügen, fügen Sie Ihrem Workspace zuerst eine Karte hinzu.",
+    description:
+      "Popover of a refused Add Custom Domain button, to a billing manager: a payment method is needed (w4/m967)",
+  },
+  "services.domainRefusedPaymentMember": {
+    message:
+      "Um weitere benutzerdefinierte Domains hinzuzufügen, bitten Sie einen Workspace-Admin, eine Zahlungsmethode hinzuzufügen.",
+    description:
+      "Popover of a refused Add Custom Domain button, to a member who cannot manage billing (w4/m967)",
+  },
+  "services.domainRefusedPaymentCta": {
+    message: "Karte hinzufügen",
+    description:
+      "Button in the refused-add popover that opens Billing to add a card (w4/m967)",
+  },
+  "services.domainRefusedBillingAdmin": {
+    message:
+      "Ihrem Workspace können derzeit keine weiteren benutzerdefinierten Domains berechnet werden. Prüfen Sie Ihre Abrechnungseinstellungen oder wenden Sie sich an den Support, falls das Problem bestehen bleibt.",
+    description:
+      "Popover of a refused Add Custom Domain button under billing enforcement, to a billing manager (w4/m967)",
+  },
+  "services.domainRefusedBillingMember": {
+    message:
+      "Ihrem Workspace können derzeit keine weiteren benutzerdefinierten Domains berechnet werden. Bitten Sie einen Workspace-Admin, die Abrechnungseinstellungen zu prüfen.",
+    description:
+      "Popover of a refused Add Custom Domain button under billing enforcement, to a member (w4/m967)",
+  },
+  "services.domainRefusedBillingCta": {
+    message: "Abrechnung anzeigen",
+    description:
+      "Button in the refused-add popover that opens Billing (w4/m967)",
+  },
   "services.domainDeletePairSuccess": {
     message: "{name} und {sibling} entfernt",
     description:

@@ -1672,10 +1672,35 @@ export type CustomDomain = {
   verificationStatus: Maybe<Scalars['String']['output']>;
 };
 
+export type CustomDomainCountedService = {
+  __typename: 'CustomDomainCountedService';
+  id: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+  userFacingTypeSlug: Scalars['String']['output'];
+};
+
+export type CustomDomainCreateEligibility = {
+  __typename: 'CustomDomainCreateEligibility';
+  allowed: Scalars['Boolean']['output'];
+  message: Maybe<Scalars['String']['output']>;
+  reason: Maybe<CustomDomainCreateEligibilityReason>;
+};
+
+export enum CustomDomainCreateEligibilityReason {
+  BillingBlocked = 'BILLING_BLOCKED',
+  PaymentMethodRequired = 'PAYMENT_METHOD_REQUIRED'
+}
+
 export type CustomDomainServer = {
   __typename: 'CustomDomainServer';
   id: Maybe<Scalars['String']['output']>;
   name: Maybe<Scalars['String']['output']>;
+};
+
+export type CustomDomainServiceCount = {
+  __typename: 'CustomDomainServiceCount';
+  count: Scalars['Int']['output'];
+  service: CustomDomainCountedService;
 };
 
 export type DnsRecord = {
@@ -1716,6 +1741,7 @@ export type Database = {
   name: Maybe<Scalars['String']['output']>;
   nextStorageIncreaseAt: Maybe<Scalars['String']['output']>;
   ownerId: Maybe<Scalars['String']['output']>;
+  passwordEncryption: Maybe<Scalars['String']['output']>;
   plan: Maybe<Scalars['String']['output']>;
   poolerEnabled: Maybe<Scalars['Boolean']['output']>;
   projectId: Maybe<Scalars['String']['output']>;
@@ -3004,6 +3030,7 @@ export type Mutation = {
   updateDatabaseDiskAutoscaling: Maybe<Database>;
   updateDatabaseDiskSize: Maybe<Database>;
   updateDatabaseHighAvailability: Maybe<Database>;
+  updateDatabasePasswordEncryption: Maybe<Database>;
   updateDatabasePlan: Maybe<Database>;
   updateDatabaseVersion: Maybe<Database>;
   updateDisk: Maybe<Disk>;
@@ -4815,6 +4842,14 @@ export type MutationUpdateDatabaseHighAvailabilityArgs = {
 };
 
 
+export type MutationUpdateDatabasePasswordEncryptionArgs = {
+  confirm?: InputMaybe<Scalars['String']['input']>;
+  dryRun?: InputMaybe<Scalars['Boolean']['input']>;
+  id: Scalars['String']['input'];
+  passwordEncryption: Scalars['String']['input'];
+};
+
+
 export type MutationUpdateDatabasePlanArgs = {
   confirm?: InputMaybe<Scalars['String']['input']>;
   dryRun?: InputMaybe<Scalars['Boolean']['input']>;
@@ -5144,6 +5179,21 @@ export type OutboundIPs = {
   type: Maybe<Scalars['String']['output']>;
 };
 
+export type Owner = {
+  __typename: 'Owner';
+  customDomainCreateEligibility: CustomDomainCreateEligibility;
+  id: Scalars['String']['output'];
+  usage: OwnerUsage;
+};
+
+export type OwnerCustomDomainUsage = {
+  __typename: 'OwnerCustomDomainUsage';
+  isUnlimited: Scalars['Boolean']['output'];
+  limit: Scalars['Int']['output'];
+  monthlyCostUsd: Maybe<Scalars['String']['output']>;
+  used: Scalars['Int']['output'];
+};
+
 export type OwnerNotificationSettings = {
   __typename: 'OwnerNotificationSettings';
   emailEnabled: Scalars['Boolean']['output'];
@@ -5159,6 +5209,11 @@ export type OwnerNotificationSettingsInput = {
   notificationsToSend?: InputMaybe<Scalars['String']['input']>;
   /** Only false is accepted: bex has no preview environments. */
   previewNotificationsEnabled?: InputMaybe<Scalars['Boolean']['input']>;
+};
+
+export type OwnerUsage = {
+  __typename: 'OwnerUsage';
+  customDomains: Maybe<OwnerCustomDomainUsage>;
 };
 
 /** Why the last card offered was refused at binding: PREPAID_CARD (prepaid cards aren't accepted) or UNPAID_BALANCE (the card is linked to an unpaid balance). */
@@ -5436,6 +5491,7 @@ export type Query = {
   cronJobRun: Maybe<CronRun>;
   cronJobRuns: Maybe<Array<Maybe<CronRun>>>;
   customDomain: Maybe<CustomDomain>;
+  customDomainCountsByService: Array<CustomDomainServiceCount>;
   customDomains: Maybe<Array<Maybe<CustomDomain>>>;
   database: Maybe<Database>;
   databaseActions: Array<ActionDecision>;
@@ -5520,6 +5576,7 @@ export type Query = {
   organizationLoginRequirementImpact: LoginRequirementImpact;
   organizationMembers: Array<OrganizationMember>;
   organizations: Array<Organization>;
+  owner: Maybe<Owner>;
   ownerNotificationSettings: OwnerNotificationSettings;
   pipelineSettings: Maybe<PipelineSettings>;
   postgresAdminApps: Maybe<Array<Maybe<PostgresAdminApp>>>;
@@ -5882,6 +5939,12 @@ export type QueryCustomDomainArgs = {
   confirm?: InputMaybe<Scalars['String']['input']>;
   id: Scalars['String']['input'];
   name: Scalars['String']['input'];
+};
+
+
+export type QueryCustomDomainCountsByServiceArgs = {
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  ownerId: Scalars['String']['input'];
 };
 
 
@@ -6349,6 +6412,11 @@ export type QueryOrganizationLoginRequirementImpactArgs = {
 
 export type QueryOrganizationMembersArgs = {
   organizationId: Scalars['String']['input'];
+};
+
+
+export type QueryOwnerArgs = {
+  ownerId: Scalars['String']['input'];
 };
 
 

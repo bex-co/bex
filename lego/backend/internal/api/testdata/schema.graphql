@@ -1351,9 +1351,31 @@ type CustomDomain {
   verificationStatus: String
 }
 
+type CustomDomainCountedService {
+  id: String!
+  name: String!
+  userFacingTypeSlug: String!
+}
+
+type CustomDomainCreateEligibility {
+  allowed: Boolean!
+  message: String
+  reason: CustomDomainCreateEligibilityReason
+}
+
+enum CustomDomainCreateEligibilityReason {
+  BILLING_BLOCKED
+  PAYMENT_METHOD_REQUIRED
+}
+
 type CustomDomainServer {
   id: String
   name: String
+}
+
+type CustomDomainServiceCount {
+  count: Int!
+  service: CustomDomainCountedService!
 }
 
 type DNSRecord {
@@ -2704,6 +2726,19 @@ type OutboundIPs {
   type: String
 }
 
+type Owner {
+  customDomainCreateEligibility: CustomDomainCreateEligibility!
+  id: String!
+  usage: OwnerUsage!
+}
+
+type OwnerCustomDomainUsage {
+  isUnlimited: Boolean!
+  limit: Int!
+  monthlyCostUsd: String
+  used: Int!
+}
+
 type OwnerNotificationSettings {
   emailEnabled: Boolean!
   notificationsToSend: String!
@@ -2716,6 +2751,10 @@ input OwnerNotificationSettingsInput {
   emailEnabled: Boolean
   notificationsToSend: String
   previewNotificationsEnabled: Boolean
+}
+
+type OwnerUsage {
+  customDomains: OwnerCustomDomainUsage
 }
 
 enum PaymentMethodRejection {
@@ -2955,6 +2994,7 @@ type Query {
   cronJobRun(runId: String!, serviceId: String!): CronRun
   cronJobRuns(cursor: String, limit: Int, serviceId: String!): [CronRun]
   customDomain(confirm: String, id: String!, name: String!): CustomDomain
+  customDomainCountsByService(limit: Int, ownerId: String!): [CustomDomainServiceCount!]!
   customDomains(createdAfter: String, createdBefore: String, cursor: String, domainType: String, id: String!, limit: Int, name: [String!], verificationStatus: String): [CustomDomain]
   database(id: String!): Database
   databaseActions(id: String!, ownerId: String): [ActionDecision!]!
@@ -3032,6 +3072,7 @@ type Query {
   organizationLoginRequirementImpact(organizationId: String!, requirement: LoginRequirement!): LoginRequirementImpact!
   organizationMembers(organizationId: String!): [OrganizationMember!]!
   organizations: [Organization!]!
+  owner(ownerId: String!): Owner
   ownerNotificationSettings(ownerId: String): OwnerNotificationSettings!
   pipelineSettings(workspaceId: String!): PipelineSettings
   postgresAdminApps(databaseId: String!): [PostgresAdminApp]

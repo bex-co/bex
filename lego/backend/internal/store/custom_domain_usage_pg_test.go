@@ -20,6 +20,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // w7/m429 (docs/ADR030 §16): a custom domain counts toward the plan's
@@ -75,6 +77,67 @@ func TestPGCountedCustomDomains(t *testing.T) {
 	i := slices.IndexFunc(all, func(u CustomDomainUsage) bool { return u.WorkspaceID == tenant.ID })
 	if i < 0 || len(all[i].VerifiedAt) != 2 {
 		t.Fatalf("every-workspace read = %+v, want this workspace's two domains", all)
+	}
+}
+
+// w4/m967: Render's customDomainCountsByService counts each service's domains
+// by the meter's rule, so the rows sum to what CountedCustomDomains counts.
+func TestPGCustomDomainCountsByService(t *testing.T) {
+	s, ctx := newBillingTestStore(t)
+	suffix := time.Now().Format("150405.000000")
+	tenant, err := s.CreateTenant(ctx, "domain-counts-"+suffix, PlanHobby)
+	if err != nil {
+		t.Fatalf("CreateTenant: %v", err)
+	}
+	other, err := s.CreateTenant(ctx, "domain-counts-other-"+suffix, PlanHobby)
+	if err != nil {
+		t.Fatalf("CreateTenant: %v", err)
+	}
+	newApp := func(tenantID, name, typ string) App {
+		t.Helper()
+		app, err := s.CreateApp(ctx, App{TenantID: tenantID, Name: name, Type: typ, Image: "nginx:1", Branch: "main", Port: 3000, Replicas: 1, Tier: "starter"})
+		if err != nil {
+			t.Fatalf("CreateApp(%s): %v", name, err)
+		}
+		return app
+	}
+	web, site, quiet := newApp(tenant.ID, "web", ""), newApp(tenant.ID, "site", appv1alpha1.TypeStaticSite), newApp(tenant.ID, "quiet", "")
+	elsewhere := newApp(other.ID, "web", "")
+	host := func(label string) string { return label + ".m967-" + suffix + ".example.com" }
+	verifiedAt := time.Now().Add(-time.Hour).UTC()
+	claim := func(app App, name, redirect string, verified bool) {
+		t.Helper()
+		d, _, err := s.AddDomainClaim(ctx, app.ID, name, redirect, "")
+		if err != nil {
+			t.Fatalf("AddDomainClaim(%s): %v", name, err)
+		}
+		if verified {
+			if _, _, err := s.PromoteDomainClaim(ctx, app.ID, d.ID, verifiedAt, ""); err != nil {
+				t.Fatalf("PromoteDomainClaim(%s): %v", name, err)
+			}
+		}
+	}
+	apex := host("apex")
+	claim(web, apex, "", true)
+	claim(web, "www."+apex, apex, true) // the half bex adds: the pair counts once
+	claim(web, "*."+host("wild"), "", true)
+	claim(web, host("pending"), "", false) // unverified: not counted
+	claim(site, host("site"), "", true)
+	claim(site, host("site-pending"), "", false)
+	claim(quiet, host("quiet-pending"), "", false) // nothing counted: no row
+	claim(elsewhere, host("elsewhere"), "", true)  // another workspace's
+
+	got, err := s.CustomDomainCountsByService(ctx, tenant.ID)
+	if err != nil {
+		t.Fatalf("CustomDomainCountsByService: %v", err)
+	}
+	want := []ServiceCustomDomains{{AppID: web.ID, Count: 2}, {AppID: site.ID, Count: 1}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("counts = %+v, want %+v", got, want)
+	}
+	counted, err := s.CountedCustomDomains(ctx, time.Now(), tenant.ID)
+	if err != nil || len(counted) != 1 || len(counted[0].VerifiedAt) != 3 {
+		t.Fatalf("CountedCustomDomains = %+v err=%v, want the three the rows sum to", counted, err)
 	}
 }
 

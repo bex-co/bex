@@ -74,6 +74,41 @@ func (s *PGStore) CountedCustomDomains(ctx context.Context, before time.Time, wo
 	return out, rows.Err()
 }
 
+// ServiceCustomDomains is how many of one service's custom domains count
+// toward its workspace plan's included count.
+type ServiceCustomDomains struct {
+	AppID string
+	Count int
+}
+
+// CustomDomainCountsByService returns, for each service of workspaceID with a
+// custom domain that counts now, how many it counts, the most first and then
+// by id: CountedCustomDomains' domains summed by service (Render's
+// customDomainCountsByService, w4/m967).
+func (s *PGStore) CustomDomainCountsByService(ctx context.Context, workspaceID string) ([]ServiceCustomDomains, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT d.app_id, count(*)
+		FROM domains d
+		JOIN apps a ON a.id = d.app_id
+		WHERE `+countedCustomDomain+` AND `+serviceAppsOnly+`
+		  AND a.tenant_id = $1
+		GROUP BY d.app_id
+		ORDER BY count(*) DESC, d.app_id`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ServiceCustomDomains
+	for rows.Next() {
+		var row ServiceCustomDomains
+		if err := rows.Scan(&row.AppID, &row.Count); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
 // UsageMeterCursor is the start of the last hour window meter kind recorded
 // as metered (usage_meter_cursors); ok is false before its first.
 func (s *PGStore) UsageMeterCursor(ctx context.Context, kind string) (time.Time, bool, error) {

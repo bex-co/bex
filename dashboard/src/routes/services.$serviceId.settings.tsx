@@ -358,6 +358,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
         return (
           <CustomDomainsSection
             serviceId={serviceId}
+            ownerId={ownerId}
             subdomain={{
               url: service?.url ?? null,
               renderSubdomainPolicy: service?.renderSubdomainPolicy,

@@ -119,6 +119,15 @@ vi.mock("@/features/services/hooks/use-custom-domains", () => ({
   }),
 }));
 
+vi.mock("@/features/services/hooks/use-custom-domain-owner", () => ({
+  useCustomDomainOwner: () => ({
+    refusal: null,
+    limitReached: null,
+    refetch: vi.fn(),
+  }),
+  useCustomDomainCountsByService: () => ({ services: [], hasMore: false }),
+}));
+
 vi.mock("@/features/services/hooks/use-idle-timeout", () => ({
   useIdleTimeout: () => ({ setIdleTimeout: vi.fn(), busy: false }),
 }));

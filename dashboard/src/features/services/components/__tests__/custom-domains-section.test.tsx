@@ -14,6 +14,10 @@ import type { AddDomainError } from "@/features/services/hooks/use-custom-domain
 import { PlainLink } from "@/test/mocks/router-link";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { CREATE_REASON, mockCapabilities } from "@/test/mocks/capabilities";
+import { CustomDomainCreateEligibilityReason } from "@/graphql/definitions";
+import { WorkspaceContext } from "@/features/workspaces/context/context";
+import type { WorkspaceView } from "@/features/workspaces/types";
+import { CUSTOM_DOMAINS_DOCS_URL } from "@/features/services/components/custom-domain-allowance";
 
 // Drive the section by mocking the feature hooks — the same pattern as the
 // env-vars panel test. The query hook is a vi.fn so each test picks the data;
@@ -51,6 +55,22 @@ vi.mock(
       }),
     };
   },
+);
+
+// The workspace's custom-domain reads (w4/m967): allowed and below the
+// plan's limit unless a test says otherwise.
+const mockUseCustomDomainOwner = vi.fn();
+const mockUseCustomDomainCounts = vi.fn();
+vi.mock(
+  "@/features/services/hooks/use-custom-domain-owner",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("@/features/services/hooks/use-custom-domain-owner")
+    >()),
+    useCustomDomainOwner: (...a: unknown[]) => mockUseCustomDomainOwner(...a),
+    useCustomDomainCountsByService: (...a: unknown[]) =>
+      mockUseCustomDomainCounts(...a),
+  }),
 );
 
 import { CustomDomainsSection } from "@/features/services/components/custom-domains-section";
@@ -148,6 +168,14 @@ beforeEach(() => {
   mockVerifyDomain.mockReset().mockResolvedValue(pendingDomain);
   mockClearAddError.mockReset();
   mockAddError = null;
+  mockUseCustomDomainOwner.mockReset().mockReturnValue({
+    refusal: null,
+    limitReached: null,
+    refetch: vi.fn(),
+  });
+  mockUseCustomDomainCounts
+    .mockReset()
+    .mockReturnValue({ services: [], hasMore: false });
 });
 
 describe("CustomDomainsSection", () => {
@@ -477,12 +505,17 @@ describe("CustomDomainsSection", () => {
         },
       },
     ],
-  ])("tells the user to remove existing AAAA records for %s domains", (_, domain) => {
-    mockUseCustomDomains.mockReturnValue(domainsResult([domain]));
-    render(<CustomDomainsSection serviceId="web" />);
-    const hint = screen.getByText(/Remove any existing AAAA \(IPv6\) records/);
-    expect(hint).toBeInTheDocument();
-  });
+  ])(
+    "tells the user to remove existing AAAA records for %s domains",
+    (_, domain) => {
+      mockUseCustomDomains.mockReturnValue(domainsResult([domain]));
+      render(<CustomDomainsSection serviceId="web" />);
+      const hint = screen.getByText(
+        /Remove any existing AAAA \(IPv6\) records/,
+      );
+      expect(hint).toBeInTheDocument();
+    },
+  );
 
   // w21/m618: the CAA values both of bex's CAs need, as Render's
   // custom-domains page and the bex-domains CLI skill give them.
@@ -728,7 +761,11 @@ describe("CustomDomainsSection", () => {
     const wildcardTxtDomain: CustomDomainView = {
       ...pendingDomain,
       name: "*.example.com",
-      dnsRecord: { type: "CNAME", name: "*", value: "qa-20261208-web.onbex.co" },
+      dnsRecord: {
+        type: "CNAME",
+        name: "*",
+        value: "qa-20261208-web.onbex.co",
+      },
       challengeRecord: {
         type: "TXT",
         name: "_acme-challenge",
@@ -1123,5 +1160,242 @@ describe("CustomDomainsSection role gating (w9/m619)", () => {
     );
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
     expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+  });
+});
+
+// w4/m967: Render's usage line, help popover, Additional Charges and the
+// eligibility message, from owner(ownerId) and customDomainCountsByService.
+describe("CustomDomainsSection plan allowance and eligibility (w4/m967)", () => {
+  const priced = { used: 3, limit: 2, monthlyCostUsd: "0.175" };
+  const held = { used: 3, limit: 2, monthlyCostUsd: null };
+
+  function owner(over: {
+    refusal?: CustomDomainCreateEligibilityReason | null;
+    limitReached?: {
+      used: number;
+      limit: number;
+      monthlyCostUsd: string | null;
+    } | null;
+  }) {
+    mockUseCustomDomainOwner.mockReturnValue({
+      refusal: null,
+      limitReached: null,
+      refetch: vi.fn(),
+      ...over,
+    });
+  }
+
+  function renderInWorkspace(plan = "hobby") {
+    const workspace = { id: "tea-a", name: "Acme", plan } as WorkspaceView;
+    return render(
+      <WorkspaceContext.Provider
+        value={{
+          workspaces: [workspace],
+          currentWorkspaceId: "tea-a",
+          currentWorkspace: workspace,
+          setCurrentWorkspaceId: () => undefined,
+          loading: false,
+          error: undefined,
+          refetch: async () => undefined,
+        }}
+      >
+        <CustomDomainsSection serviceId="web" ownerId="tea-a" />
+      </WorkspaceContext.Provider>,
+    );
+  }
+
+  /** The element whose own text, children included, reads exactly text. */
+  const sentence = (text: string) =>
+    screen.getByText(
+      (_, el) =>
+        el?.tagName === "P" &&
+        el.textContent?.replace(/\s+/g, " ").trim() === text,
+    );
+
+  afterEach(() => {
+    vi.mocked(useCapabilities).mockReturnValue(mockCapabilities());
+  });
+
+  it("asks the workspace's owner reads with the service's ownerId", () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    renderInWorkspace();
+    expect(mockUseCustomDomainOwner).toHaveBeenCalledWith("tea-a");
+  });
+
+  it("shows no usage line below the plan's limit", () => {
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    renderInWorkspace();
+    expect(screen.queryByText(/You have used/)).not.toBeInTheDocument();
+  });
+
+  it("states the extra domains and their price while the meter is live", () => {
+    owner({ limitReached: priced });
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    renderInWorkspace();
+    expect(
+      sentence(
+        "You have used 2 / 2 custom domains included with your workspace plan, plus 1 more at $0.175 per month each.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "custom domains" }),
+    ).toHaveAttribute("href", CUSTOM_DOMAINS_DOCS_URL);
+  });
+
+  it("shows the count without a price while the meter is held", () => {
+    owner({ limitReached: held });
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    renderInWorkspace();
+    expect(
+      sentence(
+        "You have used 2 / 2 custom domains included with your workspace plan, plus 1 more.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/\$/)).not.toBeInTheDocument();
+  });
+
+  it("says only the included count at exactly the limit", () => {
+    owner({ limitReached: { used: 2, limit: 2, monthlyCostUsd: "0.175" } });
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    renderInWorkspace();
+    expect(
+      sentence(
+        "You have used 2 / 2 custom domains included with your workspace plan.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("lists the services with domains, the price and the upgrade in the help popover", async () => {
+    owner({ limitReached: priced });
+    mockUseCustomDomainCounts.mockReturnValue({
+      services: [
+        { id: "srv-1", name: "web", count: 2 },
+        { id: "srv-2", name: "docs", count: 1 },
+      ],
+      hasMore: true,
+    });
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    const user = userEvent.setup();
+    renderInWorkspace("hobby");
+    await user.click(
+      screen.getByRole("button", { name: "About custom domain usage" }),
+    );
+    const popover = await screen.findByRole("dialog", { name: "Acme" });
+    expect(
+      within(popover).getByText("The following services have custom domains:"),
+    ).toBeInTheDocument();
+    expect(within(popover).getByRole("link", { name: "web" })).toHaveAttribute(
+      "href",
+      "/services/srv-1",
+    );
+    expect(within(popover).getByText("(2 domains)")).toBeInTheDocument();
+    expect(within(popover).getByText("(1 domain)")).toBeInTheDocument();
+    expect(within(popover).getByText("and more services")).toBeInTheDocument();
+    expect(popover).toHaveTextContent(
+      "Additional custom domains are $0.175 per month.",
+    );
+    expect(
+      within(popover).getByText(
+        "Upgrade your workspace plan for more included domains.",
+      ),
+    ).toBeInTheDocument();
+    expect(mockUseCustomDomainCounts).toHaveBeenCalledWith("tea-a");
+  });
+
+  it("leaves the upgrade line out on Scale", async () => {
+    owner({ limitReached: priced });
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    const user = userEvent.setup();
+    renderInWorkspace("scale");
+    await user.click(
+      screen.getByRole("button", { name: "About custom domain usage" }),
+    );
+    const popover = await screen.findByRole("dialog", { name: "Acme" });
+    expect(popover).not.toHaveTextContent("Upgrade your workspace plan");
+  });
+
+  it("shows the Additional Charges in the Add dialog while the meter is live", async () => {
+    owner({ limitReached: priced });
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    const user = userEvent.setup();
+    renderInWorkspace();
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Additional Charges")).toBeInTheDocument();
+    expect(dialog).toHaveTextContent(
+      "You have used 2 / 2 custom domains included with your workspace plan. Adding this domain will cost $0.175 per month.",
+    );
+  });
+
+  it("shows no charge in the Add dialog while the meter is held", async () => {
+    owner({ limitReached: held });
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    const user = userEvent.setup();
+    renderInWorkspace();
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByText("Additional Charges")).toBeNull();
+    expect(dialog).not.toHaveTextContent("$");
+  });
+
+  it("swaps the Add dialog for the payment-method popover past the allowance", async () => {
+    owner({
+      refusal: CustomDomainCreateEligibilityReason.PaymentMethodRequired,
+      limitReached: priced,
+    });
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    const user = userEvent.setup();
+    renderInWorkspace();
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const popover = await screen.findByRole("dialog", { name: "Acme" });
+    expect(
+      within(popover).getByText(
+        "To add more custom domains, first add a card to your workspace.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(popover).getByRole("link", { name: "Add Card" }),
+    ).toHaveAttribute("href", "/billing");
+    expect(screen.queryByLabelText("Domain name")).not.toBeInTheDocument();
+    expect(mockAddDomain).not.toHaveBeenCalled();
+  });
+
+  it("asks a member without billing access to ask an admin, with no billing button", async () => {
+    vi.mocked(useCapabilities).mockReturnValue(
+      mockCapabilities({ role: "DEVELOPER", canManageBilling: false }),
+    );
+    owner({
+      refusal: CustomDomainCreateEligibilityReason.BillingBlocked,
+      limitReached: priced,
+    });
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    const user = userEvent.setup();
+    renderInWorkspace();
+    await user.click(screen.getByRole("button", { name: "Add Custom Domain" }));
+    const popover = await screen.findByRole("dialog", { name: "Acme" });
+    expect(
+      within(popover).getByText(
+        "Your workspace can't be billed for more custom domains right now. Ask a workspace admin to check its billing settings.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(popover).queryByRole("link", { name: "View Billing" }),
+    ).toBeNull();
+  });
+
+  it("replaces the Add button with the refusal and the Billing link below the limit", () => {
+    owner({ refusal: CustomDomainCreateEligibilityReason.BillingBlocked });
+    mockUseCustomDomains.mockReturnValue(domainsResult([verifiedDomain]));
+    renderInWorkspace();
+    expect(
+      screen.queryByRole("button", { name: "Add Custom Domain" }),
+    ).not.toBeInTheDocument();
+    const refusal = screen.getByRole("status");
+    expect(refusal).toHaveTextContent(
+      "Your workspace can't be billed for more custom domains right now.",
+    );
+    expect(
+      within(refusal).getByRole("link", { name: "Open Billing" }),
+    ).toHaveAttribute("href", "/billing");
   });
 });

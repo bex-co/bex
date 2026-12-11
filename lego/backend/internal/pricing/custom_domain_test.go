@@ -45,6 +45,10 @@ func TestCustomDomainRateIsRendersAtTheStandingDiscount(t *testing.T) {
 	if other.TotalUSD != "0.00" {
 		t.Fatalf("custom domain seconds on a service resource priced $%s", other.TotalUSD)
 	}
+	// The dashboard quotes the same monthly price (w4/m967).
+	if got := Default.CustomDomainMonthlyUSD(); got != "0.175" {
+		t.Fatalf("CustomDomainMonthlyUSD = %q, want 0.175", got)
+	}
 	if !slices.Contains(Default.BillableMeterNames(), CustomDomainMeter) {
 		t.Fatalf("BillableMeterNames lacks %s", CustomDomainMeter)
 	}

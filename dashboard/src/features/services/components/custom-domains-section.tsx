@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Plus,
@@ -67,6 +67,15 @@ import {
 } from "@/features/services/hooks/use-custom-domains";
 import { PlatformSubdomainRow } from "@/features/services/components/platform-subdomain-section";
 import {
+  AddDomainRefused,
+  AdditionalCharges,
+  CustomDomainsUsageBanner,
+} from "@/features/services/components/custom-domain-allowance";
+import {
+  useCustomDomainOwner,
+  type CustomDomainLimit,
+} from "@/features/services/hooks/use-custom-domain-owner";
+import {
   pairedSibling,
   type CustomDomainView,
   type ServiceView,
@@ -88,13 +97,20 @@ const COLUMN_COUNT = 4;
  * Verified/Certificate status, an "Add Custom Domain" dialog, a per-row delete, and
  * — for each domain — the DNS record to create (CNAME/ALIAS → the app's platform
  * host) with copy buttons and a "Re-check" action. All over bex-api's custom-domains
- * GraphQL (docs/ADR006-bex-api.md), a veneer over App.spec.hosts[].
+ * GraphQL (docs/ADR006-bex-api.md), a veneer over App.spec.hosts[]. With the
+ * service's workspace (`ownerId`) it also shows, as Render's does, the plan's
+ * custom domains once all are used, the Add dialog's Additional Charges, and
+ * why an add would be refused in place of the Add button (w4/m967).
  */
 export function CustomDomainsSection({
   serviceId,
+  ownerId,
   subdomain,
 }: {
   serviceId: string;
+  /** The service's workspace, whose plan's custom domains and billing decide
+   *  what an add costs and whether it is allowed. */
+  ownerId?: string | null;
   /** When set, the platform-subdomain toggle nests at the bottom of this card
    *  (Render folds "Render Subdomain" into Custom Domains, w5/m52). Omitted for
    *  service types without a public platform subdomain. */
@@ -107,6 +123,14 @@ export function CustomDomainsSection({
 }) {
   const { t } = useTranslations();
   const { domains, loading, error, refetch } = useCustomDomains(serviceId);
+  const owner = useCustomDomainOwner(ownerId);
+  const refetchOwner = owner.refetch;
+  // A write can change what the workspace counts and so whether the next
+  // add is allowed: read both again.
+  const refetchAll = useCallback(() => {
+    refetchOwner();
+    return refetch();
+  }, [refetch, refetchOwner]);
   const {
     addDomain,
     addError,
@@ -114,7 +138,7 @@ export function CustomDomainsSection({
     deleteDomain,
     verifyDomain,
     busy,
-  } = useCustomDomainMutations(serviceId, refetch);
+  } = useCustomDomainMutations(serviceId, refetchAll);
 
   const initialLoading = loading && domains.length === 0 && !error;
 
@@ -130,12 +154,21 @@ export function CustomDomainsSection({
           </CardDescription>
         </div>
         <CardAction className="max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-2 max-sm:mt-2 max-sm:justify-self-start">
-          <AddDomainButton
-            addDomain={addDomain}
-            addError={addError}
-            clearAddError={clearAddError}
-            disabled={busy}
-          />
+          {ownerId && owner.refusal ? (
+            <AddDomainRefused
+              ownerId={ownerId}
+              refusal={owner.refusal}
+              limit={owner.limitReached}
+            />
+          ) : (
+            <AddDomainButton
+              addDomain={addDomain}
+              addError={addError}
+              clearAddError={clearAddError}
+              disabled={busy}
+              limit={owner.limitReached}
+            />
+          )}
         </CardAction>
       </CardHeader>
       <CardContent className="space-y-6">
@@ -183,6 +216,12 @@ export function CustomDomainsSection({
             </TableBody>
           </Table>
         )}
+        {ownerId && owner.limitReached ? (
+          <CustomDomainsUsageBanner
+            ownerId={ownerId}
+            limit={owner.limitReached}
+          />
+        ) : null}
         {subdomain && (
           <>
             <Separator />
@@ -688,6 +727,7 @@ function AddDomainButton({
   addError,
   clearAddError,
   disabled,
+  limit,
 }: {
   addDomain: (name: string) => Promise<AddedDomain | null>;
   /** The server's reason the last add failed, shown inline (persistent) so the
@@ -695,6 +735,9 @@ function AddDomainButton({
   addError: AddDomainError | null;
   clearAddError: () => void;
   disabled: boolean;
+  /** Set once the plan's custom domains are all used: the dialog says what
+   *  this one will cost (Render's Additional Charges). */
+  limit: CustomDomainLimit | null;
 }) {
   const { t } = useTranslations();
   const gate = useCapabilityGate("canCreate");
@@ -822,6 +865,7 @@ function AddDomainButton({
                 </p>
               ) : null}
             </div>
+            {limit ? <AdditionalCharges limit={limit} /> : null}
             <DialogFooter>
               <Button variant="ghost" onClick={reset}>
                 {t("services.domainCancel")}

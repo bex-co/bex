@@ -2359,6 +2359,121 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Inline error in the Add Custom Domain dialog when the add would be charged past the plan's included custom domains and the workspace has no payment method (402 payment_info_required, w33/m919); followed by an Open Billing link",
   },
+  "services.domainLimitBanner": {
+    message:
+      "워크스페이스 플랜에 포함된 {customDomains}을(를) {used} 사용했습니다.",
+    description:
+      "Render's Custom Domains usage line once every included domain is used (w4/m967); {used} is the bold 'N / N', {customDomains} the linked domainLimitDocsLink",
+  },
+  "services.domainLimitBannerExtra": {
+    message:
+      "워크스페이스 플랜에 포함된 {customDomains}을(를) {used} 사용했으며, {extra}개를 추가로 사용 중입니다.",
+    description:
+      "Usage line with domains past the plan while bex charges none for them (w4/m967); {extra} is how many more, bold",
+  },
+  "services.domainLimitBannerExtraPriced": {
+    message:
+      "워크스페이스 플랜에 포함된 {customDomains}을(를) {used} 사용했으며, {extra}개를 각각 월 {price}에 추가로 사용 중입니다.",
+    description:
+      "Usage line with domains past the plan and their price (w4/m967); {price} is a dollar amount like $0.175, bold",
+  },
+  "services.domainLimitDocsLink": {
+    message: "커스텀 도메인",
+    description:
+      "Link text inside the custom-domain usage line, to the custom domains docs (w4/m967)",
+  },
+  "services.domainLimitHelp": {
+    message: "커스텀 도메인 사용량 안내",
+    description:
+      "Accessible name of the help button beside the custom-domain usage line (w4/m967)",
+  },
+  "services.domainLimitWorkspace": {
+    message: "이 워크스페이스",
+    description:
+      "Popover title when the workspace's name is not loaded (w4/m967)",
+  },
+  "services.domainLimitServicesHeading": {
+    message: "다음 서비스에 커스텀 도메인이 있습니다:",
+    description:
+      "Custom-domain popover: heading of the list of services that have custom domains (w4/m967)",
+  },
+  "services.domainLimitServiceCount_other": {
+    message: "(도메인 {count}개)",
+    description:
+      "Custom-domain popover: how many custom domains a listed service has (w4/m967)",
+  },
+  "services.domainLimitMoreServices": {
+    message: "외 다른 서비스",
+    description:
+      "Custom-domain popover: shown after the first ten services (w4/m967)",
+  },
+  "services.domainLimitPrice": {
+    message: "추가 커스텀 도메인은 월 {price}입니다.",
+    description:
+      "Custom-domain popover: what each domain past the plan costs; {price} is a dollar amount, bold (w4/m967)",
+  },
+  "services.domainLimitUpgrade": {
+    message:
+      "더 많은 도메인을 포함하려면 워크스페이스 플랜을 업그레이드하세요.",
+    description: "Custom-domain popover on Hobby and Pro (w4/m967)",
+  },
+  "services.domainAdditionalChargesTitle": {
+    message: "추가 요금",
+    description:
+      "Add Custom Domain dialog: heading of Render's Additional Charges box (w4/m967)",
+  },
+  "services.domainAdditionalCharges": {
+    message:
+      "워크스페이스 플랜에 포함된 커스텀 도메인을 {used} 사용했습니다. 이 도메인을 추가하면 월 {price}이 청구됩니다.",
+    description:
+      "Add Custom Domain dialog: the domain about to be added will be charged; {used} is the bold 'N / N', {price} a dollar amount (w4/m967)",
+  },
+  "services.domainRefusedPayment": {
+    message:
+      "커스텀 도메인을 더 추가하려면 워크스페이스에 결제 수단이 필요합니다.",
+    description:
+      "Replaces the Add button when an add would need a payment method (PAYMENT_METHOD_REQUIRED, w4/m967); followed by an Open Billing link",
+  },
+  "services.domainRefusedBilling": {
+    message:
+      "지금은 워크스페이스에 추가 커스텀 도메인 요금을 청구할 수 없습니다.",
+    description:
+      "Replaces the Add button when billing refuses an add (BILLING_BLOCKED, w4/m967); followed by an Open Billing link",
+  },
+  "services.domainRefusedPaymentAdmin": {
+    message:
+      "커스텀 도메인을 더 추가하려면 먼저 워크스페이스에 카드를 추가하세요.",
+    description:
+      "Popover of a refused Add Custom Domain button, to a billing manager: a payment method is needed (w4/m967)",
+  },
+  "services.domainRefusedPaymentMember": {
+    message:
+      "커스텀 도메인을 더 추가하려면 워크스페이스 관리자에게 결제 수단 추가를 요청하세요.",
+    description:
+      "Popover of a refused Add Custom Domain button, to a member who cannot manage billing (w4/m967)",
+  },
+  "services.domainRefusedPaymentCta": {
+    message: "카드 추가",
+    description:
+      "Button in the refused-add popover that opens Billing to add a card (w4/m967)",
+  },
+  "services.domainRefusedBillingAdmin": {
+    message:
+      "지금은 워크스페이스에 추가 커스텀 도메인 요금을 청구할 수 없습니다. 결제 설정을 확인하거나, 문제가 계속되면 지원팀에 문의하세요.",
+    description:
+      "Popover of a refused Add Custom Domain button under billing enforcement, to a billing manager (w4/m967)",
+  },
+  "services.domainRefusedBillingMember": {
+    message:
+      "지금은 워크스페이스에 추가 커스텀 도메인 요금을 청구할 수 없습니다. 워크스페이스 관리자에게 결제 설정 확인을 요청하세요.",
+    description:
+      "Popover of a refused Add Custom Domain button under billing enforcement, to a member (w4/m967)",
+  },
+  "services.domainRefusedBillingCta": {
+    message: "결제 보기",
+    description:
+      "Button in the refused-add popover that opens Billing (w4/m967)",
+  },
   "services.domainDeletePairSuccess": {
     message: "{name} 및 {sibling} 제거됨",
     description:

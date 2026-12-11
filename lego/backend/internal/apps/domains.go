@@ -1827,30 +1827,41 @@ func (s *Service) requireNewDomainsPayment(ctx context.Context, workspace string
 	if !s.CustomDomainMeter || added == 0 {
 		return nil
 	}
+	allowance, ok, err := s.customDomainAllowance(ctx, workspace)
+	if err != nil || !ok || allowance.Unlimited || allowance.Used-released+added <= allowance.Included {
+		return err
+	}
+	return s.RequirePaymentMethod(ctx, workspace)
+}
+
+// customDomainAllowance is a workspace's custom domains that count now, as
+// the meter counts them (store.CountedCustomDomains: verified, a pair once),
+// against the count its plan includes (core.IncludedCustomDomains). ok is
+// false where no plan applies (the default tenant) or no store counts them.
+type customDomainAllowance struct {
+	Used, Included int
+	Unlimited      bool
+}
+
+func (s *Service) customDomainAllowance(ctx context.Context, workspace string) (customDomainAllowance, bool, error) {
 	counter, ok := s.Store.(customDomainUsageCounter)
 	if !ok {
-		return nil
+		return customDomainAllowance{}, false, nil
 	}
 	plan, ok, err := s.WorkspacePlanOf(ctx, workspace)
 	if err != nil || !ok {
-		return err
+		return customDomainAllowance{}, false, err
 	}
-	included, unlimited := core.IncludedCustomDomains(plan)
-	if unlimited {
-		return nil
-	}
+	var a customDomainAllowance
+	a.Included, a.Unlimited = core.IncludedCustomDomains(plan)
 	usage, err := counter.CountedCustomDomains(ctx, s.Now(), workspace)
 	if err != nil {
-		return fmt.Errorf("count custom domains: %w", err)
+		return customDomainAllowance{}, false, fmt.Errorf("count custom domains: %w", err)
 	}
-	counted := 0
 	for _, ws := range usage {
-		counted += len(ws.VerifiedAt)
+		a.Used += len(ws.VerifiedAt)
 	}
-	if counted-released+added <= included {
-		return nil
-	}
-	return s.RequirePaymentMethod(ctx, workspace)
+	return a, true, nil
 }
 
 // countedDeclarations is how many of declarations count as a custom domain

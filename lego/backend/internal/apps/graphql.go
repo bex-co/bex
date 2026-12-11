@@ -1751,6 +1751,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 	maps.Copy(fields, s.buildSourceGQLQueryFields())
 	maps.Copy(fields, s.postgresAdminAppGQLQueryFields())
 	maps.Copy(fields, s.blueprintSyncGQLQueryFields())
+	maps.Copy(fields, s.customDomainEligibilityQueries())
 	s.enrichServiceGQLFields(fields)
 	return fields
 }

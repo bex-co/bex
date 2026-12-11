@@ -220,3 +220,12 @@ func TestScopedKeyPreviewsNeedThePermissionOfTheirWrite(t *testing.T) {
 		{surface: "GQL", doc: `{ workspacePlanChangeEffects(workspaceId: "tea-a", plan: "hobby") { kind } }`},
 	}, []string{"workspaces:read"}, []string{"workspaces:read_write"}, core.KeyWorkspaceSettingsManage)
 }
+
+// w4/m967: Render's custom-domain reads behind a service's Custom Domains
+// section are owner reads of the workspace's services, as customDomains is.
+func TestScopedKeyCustomDomainOwnerReadsNeedServicesView(t *testing.T) {
+	wantReach(t, []reachCall{
+		{surface: "GQL", doc: `{ customDomainCountsByService(ownerId: "tea-a", limit: 11) { count } }`},
+		{surface: "GQL", doc: `{ owner(ownerId: "tea-a") { id customDomainCreateEligibility { allowed } } }`},
+	}, []string{"postgres:read"}, []string{"services:read"}, core.KeyServicesView)
+}
