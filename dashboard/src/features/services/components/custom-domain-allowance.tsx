@@ -56,11 +56,12 @@ const Strong = ({ children }: { children: ReactNode }) => (
   <strong className="font-semibold">{children}</strong>
 );
 
-/** Render's "2 / 2": the limit on both sides, the slash in normal weight. */
-function UsedOfLimit({ limit }: { limit: number }) {
+/** Render's "used / limit": the counted domains against the plan's included
+ *  count, the slash in normal weight. */
+function UsedOfLimit({ used, limit }: { used: number; limit: number }) {
   return (
     <Strong>
-      {limit} <span className="font-normal">/</span> {limit}
+      {used} <span className="font-normal">/</span> {limit}
     </Strong>
   );
 }
@@ -77,7 +78,7 @@ function useOwnerWorkspace(ownerId: string) {
 }
 
 /**
- * Render's usage line: "You have used 2 / 2 custom domains included with your
+ * Render's usage line: "You have used 3 / 2 custom domains included with your
  * workspace plan, plus 1 more at $0.175 per month each." Without a price
  * (the meter held) it stops at the count.
  */
@@ -92,7 +93,7 @@ export function CustomDomainsUsageBanner({
   const extra = limit.used - limit.limit;
   const cost = price(limit);
   const nodes = {
-    used: <UsedOfLimit limit={limit.limit} />,
+    used: <UsedOfLimit used={limit.used} limit={limit.limit} />,
     customDomains: (
       <a
         href={CUSTOM_DOMAINS_DOCS_URL}
@@ -248,7 +249,7 @@ export function AdditionalCharges({ limit }: { limit: CustomDomainLimit }) {
       </h3>
       <p className="mt-1">
         {richT(t, "services.domainAdditionalCharges", {
-          used: <UsedOfLimit limit={limit.limit} />,
+          used: <UsedOfLimit used={limit.used} limit={limit.limit} />,
           price: <Strong>{cost}</Strong>,
         })}
       </p>

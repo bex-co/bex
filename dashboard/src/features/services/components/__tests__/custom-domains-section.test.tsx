@@ -1234,7 +1234,7 @@ describe("CustomDomainsSection plan allowance and eligibility (w4/m967)", () => 
     renderInWorkspace();
     expect(
       sentence(
-        "You have used 2 / 2 custom domains included with your workspace plan, plus 1 more at $0.175 per month each.",
+        "You have used 3 / 2 custom domains included with your workspace plan, plus 1 more at $0.175 per month each.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -1248,7 +1248,7 @@ describe("CustomDomainsSection plan allowance and eligibility (w4/m967)", () => 
     renderInWorkspace();
     expect(
       sentence(
-        "You have used 2 / 2 custom domains included with your workspace plan, plus 1 more.",
+        "You have used 3 / 2 custom domains included with your workspace plan, plus 1 more.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/\$/)).not.toBeInTheDocument();
@@ -1323,7 +1323,7 @@ describe("CustomDomainsSection plan allowance and eligibility (w4/m967)", () => 
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Additional Charges")).toBeInTheDocument();
     expect(dialog).toHaveTextContent(
-      "You have used 2 / 2 custom domains included with your workspace plan. Adding this domain will cost $0.175 per month.",
+      "You have used 3 / 2 custom domains included with your workspace plan. Adding this domain will cost $0.175 per month.",
     );
   });
 
