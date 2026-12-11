@@ -53,7 +53,7 @@
 
 - [ ] **m975** — [A third-party agent client cannot delete a workspace, weaken its sign-in rules, or turn write access into a secret](blocked/m975/README.md) (14 tasks) ← same brainstorm, item 2; absorbs w34-routine/136, 160 (class half), 210, 225, 272, 273, 275, 277 (billing email and model key), 344, 539. Render's API-key paths keep the export gate — **BLOCKED (pin must carry `4d253df1a9`, then t010's production check in `bex-canary` with a run-minted All-permissions key)**. t001–t009 done; t010–t014 remain.
 
-- [ ] **m976** — [Blueprint values stay with the callers who may read them](m976/README.md) (10 tasks) ← same brainstorm, item 3; absorbs w34-routine/219, 255, 346 (its `fromDatabase` and Key Value half; the rest shipped in `c08ea40ade` and `178f4e2e2a`)
+- [ ] **m976** — [Blueprint values stay with the callers who may read them](blocked/m976/README.md) (10 tasks) ← same brainstorm, item 3; absorbs w34-routine/219, 255, 346 (its `fromDatabase` and Key Value half; the rest shipped in `c08ea40ade` and `178f4e2e2a`) — **BLOCKED (pin must carry `d78ccf58f0`, then t006's production check in `bex-canary` with a disposable Blueprint, a disposable database and a run-minted key holding `blueprints: read_write` without `services_env: read`)**. t001–t005 done; t006–t010 remain.
 
 ## Inbox
 

@@ -1,6 +1,6 @@
 # w33 · m976 — Blueprint values stay with the callers who may read them
 
-**Worker:** worker33 **Goal:** a caller who may not read env values learns nothing about one from validate or plan and gets no manifest from a Blueprint write, and apply wires an existing datastore's credentials only for a caller who may read them. **Status:** todo (t001–t005 done)
+**Worker:** worker33 **Goal:** a caller who may not read env values learns nothing about one from validate or plan and gets no manifest from a Blueprint write, and apply wires an existing datastore's credentials only for a caller who may read them. **Status:** blocked (t001–t005 done in `d78ccf58f0`; t006 waits for production to carry it)
 
 ## Tasks (in order)
 
@@ -31,7 +31,11 @@
 
 - **Source:** `/pm-brainstorm for w33`, item 3, 2026-12-10, re-verified by an independent read of origin/main `ce86b8fc05` and against Render's role table, API-key tables and pinned OpenAPI before filing. Absorbs w34-routine/219, 255 and 346 (`/qa-find-bugs-mcp w31`, 2026-11-28 to 12-02): [source-219.md](source-219.md), [source-255.md](source-255.md), [source-346.md](source-346.md).
 - **Severity, as verified:** not blockers. 219 is the one human roles reach (one bit per exact guess); 255 and 346 matter for scoped keys and `bex.write`-only tokens. 346's `fromGroup` and `envVarKey` halves were fixed by `c08ea40ade` and `178f4e2e2a`; 219's protected-service case is moot because a Developer can already read that manifest (t002's out of scope).
-- **Goal linkage:** [Render parity first](../../../docs/ADR008-vision.md#render-parity-first): Render's Contributor, Viewer and Billing roles cannot view env vars, a Developer cannot view a protected environment's connection strings, and Render's key tables put datastore credentials in rows of their own; bex's Blueprint planner and apply have to keep those lines. Roadmap V0 item 7.
+- **Goal linkage:** [Render parity first](../../../../docs/ADR008-vision.md#render-parity-first): Render's Contributor, Viewer and Billing roles cannot view env vars, a Developer cannot view a protected environment's connection strings, and Render's key tables put datastore credentials in rows of their own; bex's Blueprint planner and apply have to keep those lines. Roadmap V0 item 7.
 - **Expected outcome:** a Viewer or a narrowly scoped key learns nothing about a secret from validate, gets no manifest from a write, and cannot wire a database's credentials into a service it can read.
 - **Why now:** w36/m950–m953 just reworked the planner (validate refuses what apply refuses, `075228218f`; the plan lists every env write, `9531f00507`), and Blueprints are w33's own area (m804, m960): fix the read gates while that code is fresh.
 - **Render parity:** included (t007): validate, plan, apply and the Blueprint views change on REST, GraphQL and MCP.
+
+## Parked 2026-12-11
+
+t001–t005 shipped in `d78ccf58f0` (gates and real-DB backend suite green). Production does not carry it yet, so t006 (the `bex-canary` check) waits on the pin; `/loopx` resumes the item once the newest platform pin contains `d78ccf58f0`. One deviation from t004's steps: validate does not run the datastore credentials check, as it does not run `fromGroup`'s (validate is a `can_view` verb, and the file a push auto-syncs applies without the check); [ADR024](../../../../docs/ADR024-members.md) records it, and t007 weighs it against Render.
