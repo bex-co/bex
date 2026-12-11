@@ -168,13 +168,16 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 	if err != nil {
 		return mcpCallError(ctx, err), nil
 	}
+	// Render requires get_metrics' resource to exist only when the call names
+	// its workspace: Resolve checks no resource for a selection (w37/010).
+	metricsResource := workspaceID != "" && call.Params.Name == "get_metrics"
 	if _, free := mcpWorkspaceFreeTools[call.Params.Name]; workspaceID == "" && !free {
 		if workspaceID, err = gate.sessions.selected(ctx); err != nil {
 			return mcpCallError(ctx, core.MCPError(err)), nil
 		}
 	}
 	if workspaceID != "" {
-		if err := gate.requireNamedResource(ctx, resolved.Params.Arguments, workspaceID); err != nil {
+		if err := gate.requireNamedResource(ctx, resolved.Params.Arguments, workspaceID, metricsResource); err != nil {
 			return mcpCallError(ctx, err), nil
 		}
 		if err := gate.canAccessWorkspace(ctx, workspaceID); err != nil {
@@ -421,8 +424,9 @@ func (o mcpWorkspaceGate) canAccessWorkspace(ctx context.Context, workspaceID st
 // exist and a value that is no id pass, and the tool answers as it does today
 // (not found in the named workspace, or forbidden for a non-member of it), as
 // Render's 404 skips the check. So does a lookup that fails: the tool's own
-// read meets the same failure.
-func (o mcpWorkspaceGate) requireNamedResource(ctx context.Context, arguments json.RawMessage, named string) error {
+// read meets the same failure. get_metrics' resourceId is held to Render's
+// stricter check when metricsResource is set (requireMetricsResource).
+func (o mcpWorkspaceGate) requireNamedResource(ctx context.Context, arguments json.RawMessage, named string, metricsResource bool) error {
 	if o.base == nil {
 		return nil
 	}
@@ -439,6 +443,9 @@ func (o mcpWorkspaceGate) requireNamedResource(ctx context.Context, arguments js
 		if json.Unmarshal(raw, &id) != nil {
 			return nil // a value of another type is the tool's argument validation's to refuse
 		}
+		if arg == "resourceId" && metricsResource {
+			return o.requireMetricsResource(ctx, id, named)
+		}
 		owner, err := o.workspaceOf(ctx, arg, id)
 		if err != nil || owner == "" || owner == named || !o.base.ViewableWorkspace(ctx, owner) {
 			return nil
@@ -446,6 +453,54 @@ func (o mcpWorkspaceGate) requireNamedResource(ctx context.Context, arguments js
 		return errResourceInAnotherWorkspace(owner, named)
 	}
 	return nil
+}
+
+// requireMetricsResource is Render's validateMetricsResourceWorkspace, which
+// Resolve runs on get_metrics' resourceId when the call names its workspace.
+// Where a 404 lets the other arguments through, a resourceId nothing the
+// caller can view holds answers "resource <id> was not found" and the tool
+// does not run: a srv-, dpg- or red- id no live resource has, one held where
+// the caller cannot view (a non-member of the named workspace included), and
+// a bex id of any other kind, which Render's discovery looks up as a service,
+// a Postgres and a Key Value and finds as none. A read replica's id is its
+// Postgres's. Any other value is a name the named workspace resolves, a bex
+// extension that discovery has no counterpart for, and keeps the tool's
+// answer, as do a blank value and a lookup that cannot be decided.
+func (o mcpWorkspaceGate) requireMetricsResource(ctx context.Context, resourceID, named string) error {
+	id := strings.TrimSpace(resourceID)
+	if primary, _, replica := core.SplitReadReplicaID(id); replica {
+		id = primary
+	}
+	owner, err := o.workspaceOf(ctx, "resourceId", id)
+	_, isID := ids.KindOf(id)
+	switch {
+	case err != nil, owner == "" && !isID && !hasMetricsResourcePrefix(id):
+		return nil
+	case owner == "":
+		return errResourceNotFound(resourceID)
+	case owner == named:
+		// Membership is all a workspace's view needs (every role holds
+		// can_view), and asking only that leaves a login requirement the
+		// caller has not met to the workspace check's own refusal.
+		if errors.Is(o.canAccessWorkspace(ctx, named), core.ErrForbidden) {
+			return errResourceNotFound(resourceID)
+		}
+		return nil
+	}
+	switch err := o.base.CheckViewableWorkspace(ctx, owner); {
+	case errors.Is(err, core.ErrAuthzUnavailable):
+		return nil
+	case err != nil:
+		return errResourceNotFound(resourceID)
+	}
+	return errResourceInAnotherWorkspace(owner, named)
+}
+
+// hasMetricsResourcePrefix reports whether id has a prefix Render's
+// validateMetricsResourceWorkspace reads as typed: a service's, a Postgres's
+// or a Key Value's.
+func hasMetricsResourcePrefix(id string) bool {
+	return strings.HasPrefix(id, "srv-") || strings.HasPrefix(id, "dpg-") || strings.HasPrefix(id, "red-")
 }
 
 // workspaceOf reads which workspace holds the resource arg names, as Render's
@@ -504,6 +559,13 @@ func errResourceInAnotherWorkspace(owner, named string) error {
 	return fmt.Errorf("resource belongs to workspace %s, but this tool call targets workspace %s. "+
 		"Ask the user to confirm the intended workspace before retrying with the matching `workspaceId`",
 		owner, named)
+}
+
+// errResourceNotFound is validateMetricsResourceWorkspace's answer word for
+// word (render-mcp-server pkg/workspace/tools.go at 11c519d), naming the
+// resourceId as the call gave it.
+func errResourceNotFound(resourceID string) error {
+	return fmt.Errorf("resource %s was not found", resourceID)
 }
 
 func mcpRequireScope(ctx context.Context, checkScope func(context.Context, string, json.RawMessage) error, tool string, args json.RawMessage) error {

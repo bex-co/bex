@@ -197,11 +197,20 @@ func liveWorkspace(objs ...client.Object) string {
 // before deciding what an answer can name; it is never a verb's gate. With no
 // membership store or no caller identity it answers false.
 func (b *Base) ViewableWorkspace(ctx context.Context, workspace string) bool {
-	if b == nil || b.Workspace == nil || workspace == "" {
-		return false
+	return b.CheckViewableWorkspace(ctx, workspace) == nil
+}
+
+// CheckViewableWorkspace is ViewableWorkspace with its reason, for an answer
+// that must not read "may not view" into "could not tell": the refusal
+// checkWorkspaceAccess gives, ErrForbidden with no caller identity or no
+// workspace, and ErrAuthzUnavailable with no membership store or when one of
+// the stores fails.
+func (b *Base) CheckViewableWorkspace(ctx context.Context, workspace string) error {
+	if b == nil || b.Workspace == nil {
+		return ErrAuthzUnavailable
 	}
-	if _, ok := IdentityFrom(ctx); !ok {
-		return false
+	if _, ok := IdentityFrom(ctx); !ok || workspace == "" {
+		return ErrForbidden
 	}
-	return b.checkWorkspaceAccess(ctx, RelCanView, workspace) == nil
+	return b.checkWorkspaceAccess(ctx, RelCanView, workspace)
 }
