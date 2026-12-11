@@ -412,9 +412,8 @@ func (s *Service) checkBuildSourceCreateLinks(ctx context.Context, targetTenantI
 	seen := map[string]bool{}
 	for i, id := range serviceIDs {
 		if seen[id] {
-			return nil, fmt.Errorf("%w: serviceIds contains a duplicate service id at index %d", core.ErrBadRequest, i)
+			return nil, errDuplicateBuildSourceServiceID(i)
 		}
-		seen[id] = true
 		a, err := s.linkableService(ctx, id)
 		if err != nil {
 			return nil, err
@@ -429,8 +428,27 @@ func (s *Service) checkBuildSourceCreateLinks(ctx context.Context, targetTenantI
 		if _, err := buildSourceLinkCommand(native, nil, false, existing, "being created"); err != nil {
 			return nil, fmt.Errorf("service %s: %w", id, err)
 		}
+		// The batch names services by identity, not by spelling: two
+		// spellings of one service (its public id, its service name)
+		// resolve to one object, so a service an earlier entry already
+		// named is the same duplicate, as deploys.LinkServices treats a
+		// twice-named service as one entry (#422). Key it on the object,
+		// not the request string.
+		if key := a.Namespace + "/" + a.Name; seen[key] {
+			return nil, errDuplicateBuildSourceServiceID(i)
+		} else {
+			seen[key] = true
+		}
+		seen[id] = true
 	}
 	return serviceIDs, nil
+}
+
+// errDuplicateBuildSourceServiceID refuses a serviceIds entry that names a
+// service an earlier entry already named, by spelling or by identity. The
+// refusal names the entry's index, never the service.
+func errDuplicateBuildSourceServiceID(i int) error {
+	return fmt.Errorf("%w: serviceIds contains a duplicate service id at index %d", core.ErrBadRequest, i)
 }
 
 // linkableService authorizes linking service name to a build source and

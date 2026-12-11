@@ -2294,6 +2294,62 @@ func TestBuildSourceLinkedServicesLimitCanonicalSpelling(t *testing.T) {
 	}
 }
 
+// A build-source create names linked services by identity, not by spelling:
+// naming one service twice — by its public id and by its object name — is
+// the duplicate the same-spelling check refuses, as deploys.LinkServices
+// treats a twice-named service as one entry (#422).
+func TestCreateBuildSourceRefusesIdentityDuplicateServiceIDs(t *testing.T) {
+	seedService := func(t *testing.T) (*Service, *buildSourceStore, context.Context, string) {
+		t.Helper()
+		svc, st, ctx := newBuildSourceService(t)
+		if _, err := svc.Create(ctx, CreateRequest{OwnerID: "tea-a", Name: "dup-web", Type: appv1alpha1.TypeWebService,
+			Repo: "https://github.com/acme/web", Runtime: "node", BuildCommand: "npm ci", StartCommand: "node server.js"}); err != nil {
+			t.Fatal(err)
+		}
+		// GetApp resolves a service by its public id and by its service
+		// name: the id below and "dup-web" name one service twice.
+		got := getTenantApp(t, svc.Client, "tea-a", "dup-web")
+		id := got.Labels[core.LabelAppID]
+		if id == "" || id == "dup-web" {
+			t.Fatalf("seeded service public id = %q, want a distinct id spelling", id)
+		}
+		return svc, st, ctx, id
+	}
+	newReq := func(name string, ids ...string) CreateBuildSourceRequest {
+		req := monorepoSource
+		req.Name = name
+		req.ServiceIDs = ids
+		return req
+	}
+	for _, tc := range []struct {
+		name string
+		ids  func(id string) []string
+	}{
+		{"same spelling twice", func(id string) []string { return []string{id, id} }},
+		{"id then service name", func(id string) []string { return []string{id, "dup-web"} }},
+		{"service name then id", func(id string) []string { return []string{"dup-web", id} }},
+	} {
+		svc, st, ctx, id := seedService(t)
+		before := len(st.rows)
+		_, err := svc.CreateBuildSource(ctx, newReq("Dup", tc.ids(id)...))
+		if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "duplicate service id at index 1") {
+			t.Errorf("%s: CreateBuildSource(%q) err = %v, want 400 duplicate service id at index 1", tc.name, tc.ids(id), err)
+		}
+		if len(st.rows) != before || len(st.linked) != 0 {
+			t.Errorf("%s: refused create wrote %d carrier(s) and links %v, want nothing", tc.name, len(st.rows)-before, st.linked)
+		}
+	}
+	// A single spelling still links.
+	svc, st, ctx, id := seedService(t)
+	created, err := svc.CreateBuildSource(ctx, newReq("Single", id))
+	if err != nil {
+		t.Fatalf("CreateBuildSource(one spelling) err = %v, want a linked build source", err)
+	}
+	if created.ID == "" || len(st.linked) == 0 {
+		t.Fatalf("CreateBuildSource(one spelling) answered %q with links %v, want a linked build source", created.ID, st.linked)
+	}
+}
+
 // w33/m973 t002: a Docker build source with a build context switches to a
 // native runtime on every surface without resending dockerContext: "", and
 // keeps no Docker settings. Render: dockerContext is "Only valid for the
