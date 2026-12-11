@@ -1,6 +1,6 @@
 # w36 · m981 — Key Value's MCP writes answer Render's Key Value object, and a concurrent write retries instead of answering 500
 
-**Worker:** worker36 **Goal:** Every MCP tool that changes a Key Value answers the same Render Key Value object `get_key_value` answers, and a write that races another one retries or answers a named conflict instead of `500 internal error`, as Postgres's do since w36/m842 and m843. **Status:** blocked (t001, t002 and t004–t006 done; t003 waits for production)
+**Worker:** worker36 **Goal:** Every MCP tool that changes a Key Value answers the same Render Key Value object `get_key_value` answers, and a write that races another one retries or answers a named conflict instead of `500 internal error`, as Postgres's do since w36/m842 and m843. **Status:** done
 
 ## Tasks (in order)
 
@@ -8,11 +8,11 @@
 | --- | --- | --- | --- |
 | t001 | [Key Value's MCP mutation tools answer `renderKeyValue`, as its get and create tools do](done/t001.md) — **DONE** | 30m | — |
 | t002 | [A Key Value write retries an optimistic-lock conflict instead of answering 500](done/t002.md) — **DONE** | 45m | — |
-| t003 | [Live check on dev-36](t003.md) | 30m | t001, t002 |
+| t003 | [Live check on dev-36](done/t003.md) — **DONE** | 30m | t001, t002 |
 | t004 | [Render parity](done/t004.md) — **DONE** | 20m | t003 |
 | t005 | [Simplify](done/t005.md) — **DONE** | 15m | t004 |
 | t006 | [Test coverage](done/t006.md) — **DONE** | 30m | t004 |
-| t007 | [Closeout](t007.md) | 15m | t006 |
+| t007 | [Closeout](done/t007.md) — **DONE** | 15m | t006 |
 
 ## Definition of done
 
@@ -33,4 +33,13 @@
 ## Outcome
 
 - **2026-12-11:** `update_key_value` (dry run included), `suspend_keyvalue`, `resume_keyvalue` and `enable_keyvalue_internal_auth` answer `renderKeyValue` through `mcpKeyValue`, the renderer `get_key_value` and REST use. `EnableInternalAuth` and `setSuspended` send a merge patch of their one field, so a status or setting write between their read and write no longer fails them. Setting changes and the five project and environment placement writes retry a lost optimistic-lock patch on a fresh read (`patchKeyValueRetrying`, three attempts) and then answer a named `409` on REST, GraphQL and MCP. Definition of done item 3 holds: `go test ./...` passes in `lego/backend`. `TestMCPKeyValueMutationToolsAnswerGetsDetail`, `TestKeyValueLifecycleWritesLandBesideAConcurrentWrite`, `TestKeyValueOptimisticWritesRetryAConflict` and `TestKeyValueSettingConflictAnswersConflictOnEverySurface` show items 1 and 2 in-process.
-- **Left:** t003's live check (definition of done items 1 and 2 on a real bex-api), then t007. `dev-36` cannot exist: `scripts/dev-env.sh` takes a workstream number from 1 to 10. The check therefore runs on production as the QA user once production's pin carries `99436a6519` (t003, as w37/m948 did). Then t007 closes out and closes w34-routine/145 and 329.
+- **2026-12-11, live on production (pin `d78ccf58f0d6`, which carries `99436a6519`), as the QA user in `bex-canary` with a run-minted key (revoked after the run):**
+  - **Item 1 holds.** On a disposable free Key Value (`red-dce0mhabuk7s73c6gl7g`, `qa-20261211-7ba3de-kv`, disposable), `update_key_value` (`maxmemoryPolicy: noeviction`, `rndr-id 6043cae1-1e18-9881`), `suspend_keyvalue` (`68ad454b-97b9-1c2d`), `resume_keyvalue` (`3b38acb8-e36f-adda`) and `enable_keyvalue_internal_auth` (`bb6e5d1a-4089-bc1f`) each answered `owner` and `options {maxmemoryPolicy, persistenceMode}`, with no `ownerId` and no top-level settings, and equalled the following `get_key_value` (`1dce0c6b-da16-8e58`, `5221a3d8-6559-4a1c`, `686f59b2-5a9d-5b05`, `e2b78c2d-c36e-92b1`) field for field, `updatedAt` included. A dry-run `update_key_value` (`d7c7047b-9575-421e`) answered the same keys and wrote nothing.
+  - **Item 2 holds.** Five rounds of a REST `PATCH /v1/key-value/{id}` rename, an MCP `update_key_value` `maxmemoryPolicy` change and a GraphQL `setKeyValueMaxmemoryPolicy` to another policy, sent at once on the same store: all 15 writes answered success (round 1: REST `23c213f7-cae4-fdba`, MCP `bf4b2fef-07c5-ba04`, GraphQL `ac279aff-4209-cf24`), none `500` or `internal error`. After each round the store read back the round's name and one of the two policies written. w34-routine/329's sequence on a second disposable free Key Value (`red-dce0nav5dvns739btms0`, `qa-20261211-7ba3de-kv2`, disposable; the workspace holds one free store): `suspend_keyvalue` (`15e858b8-8417-a7ad`), then `resume_keyvalue` (`cd3e1a83-3031-c90b`) straight into `enable_keyvalue_internal_auth` (`a8170e97-b8d3-e768`) while the store restarted (`config_restart`): both answered success, and `get_key_value` (`5a287d92-ec73-9038`) read `internalAuth: true`, `not_suspended`.
+  - **Cleanup.** Both stores were deleted with REST `DELETE` (`204`), and each detail read answered `404` (`e8f3d6f6-6d95-19df`, `fb91492e-5b27-d304`).
+
+## Unblock record (2026-12-11)
+
+- **Affected:** w36/m981 t003, t007.
+- **Source:** verified evidence. The newest `chore(deploy): pin platform images to d78ccf58f0d6` on `origin/main` carries `99436a6519` (`git merge-base --is-ancestor 99436a6519 d78ccf58f0d6` succeeds), so the `pin must carry` gate holds.
+- **Next:** t003's live check on production as the QA user in `bex-canary`, as t003 describes, then t007 closes out and closes w34-routine/145 and 329.
