@@ -87,6 +87,15 @@ func (k *KeyGrants) WaitReads(t *testing.T, n int) {
 	}
 }
 
+// Delete removes clientID's machine row, as deleting the API key does: later
+// questions answer not-a-bound-key, which the gate must read as a revocation
+// for a ticket that names actions (never as a person's allow).
+func (k *KeyGrants) Delete(clientID string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.grants, clientID)
+}
+
 // BoundAPIKeyGrant implements agentsession.KeyGrantReader: a subject never
 // Set is not a key (a person), and has All.
 func (k *KeyGrants) BoundAPIKeyGrant(_ context.Context, clientID string) (core.KeyGrant, bool, error) {

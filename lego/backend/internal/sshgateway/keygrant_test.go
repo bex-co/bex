@@ -135,6 +135,58 @@ func TestExecRevalidatorHoldsAKeysExecToItsGrant(t *testing.T) {
 	}
 }
 
+// A deleted key's ticket ends the stream: the ticket's signed actions prove
+// bex-api minted it for a key, so "not a bound key" now means the key is
+// gone — bex-api refuses the key's next request, and the gateway answers the
+// same coded 403, never a person's allow (a person's ticket names no action
+// and never asks). A revocation racing the re-check fails closed the same
+// way.
+func TestKeyGrantGateEndsADeletedKeysTicket(t *testing.T) {
+	ctx := context.Background()
+	grants := &gatewaytest.KeyGrants{}
+	gate := &sshgateway.KeyGrantGate{Asker: grants.Client(t)}
+	jobs := string(core.KeyServicesJobs)
+
+	grants.Set("key-1", "services:read_write")
+	if err := gate.RequireTicket(ctx, "key-1", jobs); err != nil {
+		t.Fatalf("a covering grant refused: %v", err)
+	}
+	grants.Delete("key-1")
+	err := gate.RequireTicket(ctx, "key-1", jobs)
+	var coded *core.CodedError
+	if !errors.Is(err, core.ErrForbidden) || !errors.As(err, &coded) || coded.Code != core.KeyPermissionDeniedCode {
+		t.Fatalf("a deleted key's ticket = %v, want the coded %s 403", err, core.KeyPermissionDeniedCode)
+	}
+
+	racing := &sshgateway.KeyGrantGate{Asker: &scriptedAsker{answers: []askAnswer{
+		{key: true, allowed: true},
+		{key: false, allowed: true},
+	}}}
+	if err := racing.RequireTicket(ctx, "key-1", jobs, string(core.KeySandboxesExec)); !errors.Is(err, core.ErrAuthzUnavailable) {
+		t.Fatalf("a revocation racing the re-check = %v, want ErrAuthzUnavailable", err)
+	}
+}
+
+type askAnswer struct {
+	key, allowed bool
+	err          error
+}
+
+// scriptedAsker answers a fixed script in order, for the revocation-mid-check cell.
+type scriptedAsker struct {
+	answers []askAnswer
+	i       int
+}
+
+func (r *scriptedAsker) Ask(context.Context, string, string) (bool, bool, error) {
+	if r.i >= len(r.answers) {
+		panic("more grant questions than scripted answers")
+	}
+	a := r.answers[r.i]
+	r.i++
+	return a.key, a.allowed, a.err
+}
+
 type allowAll struct{}
 
 func (allowAll) Check(context.Context, string, string, string) (bool, error) { return true, nil }

@@ -59,13 +59,29 @@ type KeyGrantGate struct {
 // same refusal bex-api answers the key's requests with. An answer that cannot
 // be had is core.ErrAuthzUnavailable. A ticket that names no action (a
 // person's, or bex-api's own) passes without asking.
+//
+// A "not a bound key" answer refuses too: the ticket's signed actions prove
+// bex-api minted it for a key, so the key is gone (deleted), and bex-api
+// refuses the key's next request the same way — the refusal names every
+// action the ticket needed. Only RequireSubject may allow an unbound subject:
+// a principal with no ticket is what marks a person.
 func (g *KeyGrantGate) RequireTicket(ctx context.Context, subject string, actions ...string) error {
 	actions = slices.DeleteFunc(slices.Clone(actions), func(a string) bool { return a == "" })
 	if len(actions) == 0 {
 		return nil
 	}
-	_, err := g.require(ctx, subject, actions)
-	return err
+	key, err := g.require(ctx, subject, actions)
+	if err != nil {
+		return err
+	}
+	if !key {
+		needed := make([]core.KeyAction, 0, len(actions))
+		for _, a := range actions {
+			needed = append(needed, core.KeyAction(a))
+		}
+		return core.NewKeyPermissionDeniedError(needed)
+	}
+	return nil
 }
 
 // RequireSubject is RequireTicket for a principal with no ticket to say what
@@ -79,7 +95,11 @@ func (g *KeyGrantGate) RequireSubject(ctx context.Context, subject string, actio
 
 // require asks about each action in turn and refuses at the first one the
 // grant does not cover, naming it. A subject that is not a key is allowed
-// everything, so a person is not asked past the first answer.
+// everything, so a person is not asked past the first answer — RequireTicket
+// upgrades that allow to a refusal for tickets, whose signed actions prove
+// the subject was minted as a key (see above). Answers that disagree
+// mid-check (a key, then not a key: a revocation racing the re-check) have
+// no coherent reading, so the check fails closed as unanswerable.
 func (g *KeyGrantGate) require(ctx context.Context, subject string, actions []string) (key bool, err error) {
 	if g == nil || g.Asker == nil {
 		return false, unanswered(errors.New("no way to ask bex-api"))
@@ -90,6 +110,9 @@ func (g *KeyGrantGate) require(ctx context.Context, subject string, actions []st
 			return false, unanswered(err)
 		}
 		if !isKey {
+			if key {
+				return key, unanswered(errors.New("subject read as a key, then not one"))
+			}
 			return false, nil
 		}
 		key = true
