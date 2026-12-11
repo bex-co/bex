@@ -14,7 +14,7 @@
 # limitations under the License.
 
 # Isolated live matrix for stable tenant egress (docs/ADR125-stable-tenant-egress.md,
-# w21/m616 t003). It creates a three-node Cilium 1.19.5 kind cluster with the
+# w21/m616 t003). It creates a three-node Cilium 1.20.5 kind cluster with the
 # datapath ADR125 D9 asks production for (kube-proxy replacement, BPF
 # masquerading, the egress gateway, WireGuard with node encryption, legacy host
 # routing) and checks, before any of it reaches production:
@@ -167,7 +167,7 @@ helm repo update cilium >/dev/null
 # ADR125 D9: production's flags (app-cluster.yml) plus the four the egress
 # gateway needs. kind nodes have one NIC, so devices is left to detection.
 helm --kube-context "$CONTEXT" upgrade --install cilium cilium/cilium \
-  --namespace kube-system --version 1.19.5 \
+  --namespace kube-system --version 1.20.5 \
   --set "k8sServiceHost=${API_IP}" --set k8sServicePort=6443 \
   --set kubeProxyReplacement=true --set ipam.mode=kubernetes \
   --set routingMode=tunnel --set tunnelProtocol=vxlan \

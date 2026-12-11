@@ -14,7 +14,7 @@
 # limitations under the License.
 
 # Isolated, non-casual live traffic matrix for outbound-bandwidth accounting.
-# It creates a three-node Cilium 1.19.5 kind cluster unless REUSE_CLUSTER=1,
+# It creates a three-node Cilium 1.20.5 kind cluster unless REUSE_CLUSTER=1,
 # runs every included and excluded byte path, then exercises source resets.
 set -euo pipefail
 
@@ -166,7 +166,7 @@ YAML
   helm repo add cilium https://helm.cilium.io/ --force-update >/dev/null
   helm repo update cilium >/dev/null
   helm --kube-context "$CONTEXT" upgrade --install cilium cilium/cilium \
-    --namespace kube-system --version 1.19.5 \
+    --namespace kube-system --version 1.20.5 \
     --set "k8sServiceHost=${API_IP}" --set k8sServicePort=6443 \
     --set kubeProxyReplacement=true --set ipam.mode=kubernetes \
     --set routingMode=tunnel --set tunnelProtocol=vxlan \
@@ -182,7 +182,7 @@ fi
 API_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${CLUSTER_NAME}-control-plane")
 helm repo add cilium https://helm.cilium.io/ --force-update >/dev/null
 helm --kube-context "$CONTEXT" upgrade cilium cilium/cilium \
-  --namespace kube-system --version 1.19.5 --reuse-values \
+  --namespace kube-system --version 1.20.5 --reuse-values \
   --set "k8sServiceHost=${API_IP}" --set k8sServicePort=6443 \
   --set bpf.hostLegacyRouting=true --wait --timeout 10m
 kubectl --context "$CONTEXT" wait node --all --for=condition=Ready --timeout=5m

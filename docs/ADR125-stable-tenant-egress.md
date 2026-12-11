@@ -16,7 +16,7 @@ bex has no such set. `Service.OutboundIPs` (`lego/backend/internal/apps/outbound
 
 ### Production as it stands (read 2026-11-23, read-only)
 
-- **Where Cilium's values live.** No `cilium-config` and no chart values file is in `infra/` or `deploy/`. The install is the `install Cilium (CNI)` step of [`.github/workflows/app-cluster.yml`](../.github/workflows/app-cluster.yml): `helm upgrade --install cilium` with its settings as `--set` flags (cluster-pool IPAM, WireGuard with node encryption, `bpf.hostLegacyRouting=true`, `l7Proxy=true`, `devices=enp7s0`, `direct-routing-device=enp7s0`, the operator on the control plane). The chart is pinned in [`deploy/helm-artifacts.lock`](../deploy/helm-artifacts.lock) (cilium 1.19.5). The workflow runs on a push to `main` that touches `infra/clusterapi/overlays/hetzner-caph/**`, the Helm lock or the workflow itself, and on dispatch.
+- **Where Cilium's values live.** No `cilium-config` and no chart values file is in `infra/` or `deploy/`. The install is the `install Cilium (CNI)` step of [`.github/workflows/app-cluster.yml`](../.github/workflows/app-cluster.yml): `helm upgrade --install cilium` with its settings as `--set` flags (cluster-pool IPAM, WireGuard with node encryption, `bpf.hostLegacyRouting=true`, `l7Proxy=true`, `devices=enp7s0`, `direct-routing-device=enp7s0`, the operator on the control plane). The chart is pinned in [`deploy/helm-artifacts.lock`](../deploy/helm-artifacts.lock) (cilium 1.20.5 since w5/m988; 1.19.5 when this was written). The workflow runs on a push to `main` that touches `infra/clusterapi/overlays/hetzner-caph/**`, the Helm lock or the workflow itself, and on dispatch.
 - **`cilium-config`:** `kube-proxy-replacement=false`, `routing-mode=tunnel` (VXLAN), `enable-ipv4-masquerade=true` with no BPF masquerading (iptables masquerade), `enable-host-legacy-routing=true`, `devices=enp7s0` (the private NIC only), `identity-allocation-mode=crd`, `enable-ipv6=false`.
 - **kube-proxy** runs as a DaemonSet on all 16 nodes (3 control plane, 3 platform, 1 sandbox, 9 tenant).
 - **No `ciliumegressgatewaypolicies.cilium.io` CRD** is installed, so no egress gateway policy can be applied, and a manifest of that kind in `deploy/gitops/` would fail Argo's sync.
@@ -39,7 +39,7 @@ Hetzner Floating IPs (read 2026-11-23): €3.00 per month per IPv4, excluding VA
 
 ### D1 — Mechanism: Cilium's egress gateway, with a Hetzner Floating IPv4 as the egress IP
 
-A `CiliumEgressGatewayPolicy` sends tenant pods' traffic to public destinations through one gateway node, which source-NATs it to a Floating IPv4. bex already runs Cilium 1.19.5, and the policy selects pods by label, so it follows tenant workloads into every namespace without touching node routing.
+A `CiliumEgressGatewayPolicy` sends tenant pods' traffic to public destinations through one gateway node, which source-NATs it to a Floating IPv4. bex already ran Cilium 1.19.5 (1.20.5 since w5/m988), and the policy selects pods by label, so it follows tenant workloads into every namespace without touching node routing.
 
 Rejected:
 
