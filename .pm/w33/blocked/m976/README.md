@@ -1,6 +1,6 @@
 # w33 · m976 — Blueprint values stay with the callers who may read them
 
-**Worker:** worker33 **Goal:** a caller who may not read env values learns nothing about one from validate or plan and gets no manifest from a Blueprint write, and apply wires an existing datastore's credentials only for a caller who may read them. **Status:** blocked (t001–t005 done in `d78ccf58f0`; t006 waits for production to carry it)
+**Worker:** worker33 **Goal:** a caller who may not read env values learns nothing about one from validate or plan and gets no manifest from a Blueprint write, and apply wires an existing datastore's credentials only for a caller who may read them. **Status:** blocked (t001–t009 done; t011 waits for production to carry `1d960fadfe`, then t010)
 
 ## Tasks (in order)
 
@@ -11,13 +11,14 @@
 | [t003](done/t003.md) | A protected environment's env-group values plan as withheld for a non-Admin — **DONE** | 30m | t002 |
 | [t004](done/t004.md) | Apply wires an existing database's or Key Value's connection only for a caller who may read it — **DONE** | 2h | — |
 | [t005](done/t005.md) | ADR024 and the operation map say what apply needs — **DONE** | 20m | t004 |
-| [t006](t006.md) | Live check on production | 30m | t003, t005 |
-| [t007](t007.md) | Render parity | 30m | t006 |
-| [t008](t008.md) | Simplify | 20m | t007 |
-| [t009](t009.md) | Test coverage | 40m | t007 |
-| [t010](t010.md) | Closeout | 10m | t008, t009 |
+| [t006](done/t006.md) | Live check on production — **DONE** | 30m | t003, t005 |
+| [t007](done/t007.md) | Render parity — **DONE** | 30m | t006 |
+| [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
+| [t009](done/t009.md) | Test coverage — **DONE** | 40m | t007 |
+| [t011](t011.md) | Live check that a refused sync keeps the stored file | 20m | t009 |
+| [t010](t010.md) | Closeout | 10m | t008, t009, t011 |
 
-10 tasks, 420m (7h00m).
+11 tasks, 440m (7h20m).
 
 ## Definition of done
 
@@ -39,3 +40,34 @@
 ## Parked 2026-12-11
 
 t001–t005 shipped in `d78ccf58f0` (gates and real-DB backend suite green). Production does not carry it yet, so t006 (the `bex-canary` check) waits on the pin; `/loopx` resumes the item once the newest platform pin contains `d78ccf58f0`. One deviation from t004's steps: validate does not run the datastore credentials check, as it does not run `fromGroup`'s (validate is a `can_view` verb, and the file a push auto-syncs applies without the check); [ADR024](../../../../docs/ADR024-members.md) records it, and t007 weighs it against Render.
+
+## Unblocked 2026-12-11
+
+- **Affected:** t006–t010. **Source:** verified evidence. The newest `chore(deploy): pin platform images to d78ccf58f0d6` (`f9e7562b1b`) is the commit the gate names (`git merge-base --is-ancestor d78ccf58f0 d78ccf58f0d6` holds), and both `bex-api` pods run that pin's `bex-operator` digest (`sha256:adc568b5…`, as `deploy/gitops/base/bex.yaml` at the pin names it). The gate cleared by itself; no decision was needed.
+- **Next:** t006's production check, then t007–t010.
+
+## Production check 2026-12-11 (t006)
+
+Pin `d78ccf58f0d6`, workspace `bex-canary`, the QA user (`scripts/qa-login.sh`). Two run-minted keys: an All-permissions control (`qa-20261211-m976-all`) and `qa-20261211-m976-apply`, holding the eight Blueprint apply writes (`blueprints: read_write` and the rest, `services_env: write`) and no read of a value or a credential. Fixtures, each deleted afterwards: Blueprints `qa-20261211-m976-bp` (REST create) and `qa-20261211-m976-bp2` (GraphQL create), both from `examples/retained-env/render.yaml` of this repository with `existingResources: create_new`, each making one free image service (`retained-env-<suffix>`, holding the file's literal `MESSAGE`); a `basic_256mb` Postgres `qa-20261211-m976-pg` (the workspace's free slot was taken by another run's database); and the control key's service `qa-20261211-m976-reader`.
+
+1. **Validate (DoD 1).** With the apply key, a file naming the service with `MESSAGE: hello from the manifest` (right) and with `MESSAGE: wrong guess` gave byte-identical plans on REST `POST /v1/blueprints/validate`, GraphQL `validateBlueprint` and MCP `validate_bex_yml`: `update`, `changedFields: [envVars]`, "may change environment variables CLICKME, EXTRA, KEEPME, MESSAGE, WHOAMI_PORT_NUMBER (this plan cannot read their values)". The All key got `noop` for the right guess and `update` on `envVars` for the wrong one, on all three.
+2. **Manifest (DoD 3).** The apply key got `manifest: ""` from REST `POST /v1/blueprints` and GraphQL `createBlueprint`, REST `PATCH /v1/blueprints/{id}` and GraphQL `updateBlueprint`, and REST, GraphQL and MCP sync; MCP `update_blueprint` answered Render's object, which has no manifest. `GET` gave the All key the stored file (1006 bytes) and the apply key `""`.
+3. **Apply (DoD 4).** A file whose new service wires `fromDatabase: qa-20261211-m976-pg` was refused for the apply key on REST `POST /v1/blueprints/deploy` (403 `forbidden`, `params.required: ["postgres.credentials.view"]`), MCP `deploy` (`api_key_permission_denied: … View connection strings and credentials`), REST `POST /v1/blueprints/{id}/sync` with it as `bexYaml` (403, the same body), GraphQL `syncBlueprint` (`api_key_permission_denied`, `required: ["postgres.credentials.view"]`) and MCP `sync_blueprint` (the MCP refusal). No service of that name existed afterwards. REST validate of the same file answered `valid: true` (validate does not ask, ADR024). The All key's REST deploy of it answered 200, and the service's `DB_URL` held a `postgresql` URL.
+4. **Found: a refused sync staged its file.** After the three refused syncs, the Blueprint's stored manifest was the refused file and it listed no resources (its service was untouched), with three `error` syncs. The check ran in the apply, after `prepareSyncManifest` had staged the file, where a one-step create asks before admission. Fixed in `1d960fadfe`: the sync's preflight now asks before it stages, so a refused sync keeps the stored file and is listed as an error naming the permission, as a refused billing check is. t011 re-checks it on production.
+5. **Cleanup.** Both Blueprints disconnected (204), the three services and the database deleted (204; each `GET` then 404), both keys revoked (204; the All key then answered 401) and the session logged out.
+
+## Render parity 2026-12-11 (t007)
+
+- **Surfaces answer alike.** Each check above gave the same answer on REST, GraphQL and MCP, in each surface's usual shape for a key-grant refusal (REST 403 `forbidden` with `params.required`, GraphQL `api_key_permission_denied` with `extensions.required`, MCP `isError` with `api_key_permission_denied: …`). GraphQL's `changedFields` carries its empty `from`/`to`, as it does for every plan.
+- **Validate.** Render's `POST /blueprints/validate` (pinned `validate-blueprint`) answers `valid`, `errors` and the names of the resources it would create, and checks "the syntax and structure of the Blueprint". bex's per-action plan is its own, so masking a literal's comparison costs no parity (bex ahead), and validate not asking for credentials matches Render's, whose validate checks only the file.
+- **Protected-environment manifest (t002's question).** Render has no manifest field, but its sync and Resources pages fetch and show the Blueprint file with its errors (`blueprintContents`, [blueprint-pages.md](../../../../docs/render-artifacts/blueprint-pages.md)), and its protected-environment rule keeps to Admins the secrets set on resources, not the file. So a Developer reading a protected environment's Blueprint manifest matches Render; nothing to file.
+- **ADR018.** The Blueprint row of [deployment-sources-iac.md](../../../../docs/ADR018/deployment-sources-iac.md) records the masked plan as bex ahead, the manifest gate, the apply's credential reads and this check.
+
+## Simplify and test coverage 2026-12-11 (t008, t009)
+
+- `/simplify` over `d78ccf58f0` and the fix: `GroupWritesOwed` returns `requireGroupAdmin`'s refusal as it is (it unwraps to `core.ErrForbidden`, which the plan checks with `errors.Is`). The service and build-source masking blocks stay apart: a shared helper would take five parameters for two six-line call sites.
+- Each DoD item is pinned by a test that fails without its change: 1 `TestBlueprintPlanOfAGuessedLiteralTellsANonReaderNothing` and `TestBlueprintValidateTellsANonReaderNothingAboutAGuessAcrossSurfaces`; 2 `TestGroupWritesOwedWithholdsAProtectedGroupFromANonAdmin`; 3 `TestBlueprintWritesAnswerTheManifestOnlyToItsReaders` and `TestBlueprintWritesWithholdTheManifestAcrossSurfaces`; 4 `TestBlueprintApplyWiresAnUnmanagedDatastoreOnlyForItsReaders`, `TestBlueprintSyncKeepsWiringTheDatabaseItManages`, `TestBlueprintApplyWiresAnUnmanagedDatastoreOnlyWithItsCredentialGrant` (now also checking the stored file after the refused syncs) and the new `TestARefusedDatastoreWiringLeavesTheStoredManifest`. Mutation spot-checks: dropping the protected-group check fails the second, dropping the service masking fails the first two, and dropping the new preflight call fails both stored-file checks.
+
+## Parked again 2026-12-11
+
+t001–t009 are done; `1d960fadfe` makes a refused sync keep the Blueprint's stored file, which production does not carry yet. `/loopx` resumes the item once the newest platform pin contains it: run t011 (its file has the steps), record it here, then t010.
