@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 )
@@ -52,16 +53,18 @@ type KeyGrantGate struct {
 	Asker KeyGrantAsker
 }
 
-// RequireTicket refuses a ticket an API key minted under action (its signed
-// KeyAction) once the key's grant no longer covers it: a coded 403 that wraps
-// core.ErrForbidden, the same refusal bex-api answers the key's requests
-// with. An answer that cannot be had is core.ErrAuthzUnavailable. A ticket
-// that names no action (a person's, or bex-api's own) passes without asking.
-func (g *KeyGrantGate) RequireTicket(ctx context.Context, subject, action string) error {
-	if action == "" {
+// RequireTicket refuses a ticket an API key minted under actions (its signed
+// KeyAction or KeyActions) once the key's grant no longer covers every one: a
+// coded 403 that wraps core.ErrForbidden and names the action it lost, the
+// same refusal bex-api answers the key's requests with. An answer that cannot
+// be had is core.ErrAuthzUnavailable. A ticket that names no action (a
+// person's, or bex-api's own) passes without asking.
+func (g *KeyGrantGate) RequireTicket(ctx context.Context, subject string, actions ...string) error {
+	actions = slices.DeleteFunc(slices.Clone(actions), func(a string) bool { return a == "" })
+	if len(actions) == 0 {
 		return nil
 	}
-	_, err := g.require(ctx, subject, action)
+	_, err := g.require(ctx, subject, actions)
 	return err
 }
 
@@ -70,20 +73,29 @@ func (g *KeyGrantGate) RequireTicket(ctx context.Context, subject, action string
 // enrolled by an API key before enrollment was refused to machine callers
 // (ADR072 F3). It reports whether subject is a bound key, so the connection
 // asks again on later checks only when it is.
-func (g *KeyGrantGate) RequireSubject(ctx context.Context, subject, action string) (key bool, err error) {
-	return g.require(ctx, subject, action)
+func (g *KeyGrantGate) RequireSubject(ctx context.Context, subject string, actions ...string) (key bool, err error) {
+	return g.require(ctx, subject, actions)
 }
 
-func (g *KeyGrantGate) require(ctx context.Context, subject, action string) (bool, error) {
+// require asks about each action in turn and refuses at the first one the
+// grant does not cover, naming it. A subject that is not a key is allowed
+// everything, so a person is not asked past the first answer.
+func (g *KeyGrantGate) require(ctx context.Context, subject string, actions []string) (key bool, err error) {
 	if g == nil || g.Asker == nil {
 		return false, unanswered(errors.New("no way to ask bex-api"))
 	}
-	key, allowed, err := g.Asker.Ask(ctx, subject, action)
-	if err != nil {
-		return false, unanswered(err)
-	}
-	if !allowed {
-		return key, core.NewKeyPermissionDeniedError([]core.KeyAction{core.KeyAction(action)})
+	for _, action := range actions {
+		isKey, allowed, err := g.Asker.Ask(ctx, subject, action)
+		if err != nil {
+			return false, unanswered(err)
+		}
+		if !isKey {
+			return false, nil
+		}
+		key = true
+		if !allowed {
+			return key, core.NewKeyPermissionDeniedError([]core.KeyAction{core.KeyAction(action)})
+		}
 	}
 	return key, nil
 }

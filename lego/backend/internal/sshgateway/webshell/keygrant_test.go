@@ -25,6 +25,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/shellticket"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
@@ -32,14 +33,21 @@ import (
 )
 
 // w9/125: a shell a bex API key opened is held to the key's grant ("Manage
-// preview environments and one-off jobs", what its ticket's mint needed) at
-// connect and on every revalidation tick, over bex-api's real grant verb.
+// preview environments and one-off jobs" and "View environment variables and
+// secret files", what its ticket's mint needed: w33/m974) at connect and on
+// every revalidation tick, over bex-api's real grant verb.
 
 const keyShellTick = 10 * time.Millisecond
 
-// openGrantShell connects one shell for subject whose ticket names keyAction
-// ("" for a person's) and returns it once its exec is live.
-func openGrantShell(t *testing.T, grants *gatewaytest.KeyGrants, subject, keyAction string) (*websocket.Conn, *gatewaytest.FakeStore, *gatewaytest.FakeExecutor) {
+// serviceShell is what a key's service shell ticket names.
+var serviceShell = core.KeyActionStrings(apps.ShellKeyActions)
+
+// shellGrant is a grant that covers a service shell.
+var shellGrant = []string{"services:read_write", "services_env:read"}
+
+// openGrantShell connects one shell for subject whose ticket names keyActions
+// (none for a person's) and returns it once its exec is live.
+func openGrantShell(t *testing.T, grants *gatewaytest.KeyGrants, subject string, keyActions []string) (*websocket.Conn, *gatewaytest.FakeStore, *gatewaytest.FakeExecutor) {
 	t.Helper()
 	st := &gatewaytest.FakeStore{}
 	exec := &gatewaytest.FakeExecutor{Block: true, Started: make(chan struct{}, 1), Stopped: make(chan error, 1)}
@@ -48,7 +56,7 @@ func openGrantShell(t *testing.T, grants *gatewaytest.KeyGrants, subject, keyAct
 	gw.KeyGrants = &sshgateway.KeyGrantGate{Asker: grants.Client(t)}
 	srv := httptest.NewServer(gw.Handler())
 	t.Cleanup(srv.Close)
-	conn, _, err := dialWS(t, srv, mintWS(t, shellticket.Claims{Subject: subject, ServiceID: "srv-abcdeabcdeabcdeabcde", KeyAction: keyAction}))
+	conn, _, err := dialWS(t, srv, mintWS(t, shellticket.Claims{Subject: subject, ServiceID: "srv-abcdeabcdeabcdeabcde", KeyActions: keyActions}))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -74,8 +82,8 @@ func wantShellLive(t *testing.T, exec *gatewaytest.FakeExecutor, after string) {
 // access, and audited revoked.
 func TestWebSocketKeyShellEndsAtTheFirstTickAfterItsGrantNarrows(t *testing.T) {
 	grants := &gatewaytest.KeyGrants{}
-	grants.Set("key-1", "services:read_write")
-	conn, st, _ := openGrantShell(t, grants, "key-1", string(core.KeyServicesJobs))
+	grants.Set("key-1", shellGrant...)
+	conn, st, _ := openGrantShell(t, grants, "key-1", serviceShell)
 
 	mark := grants.Set("key-1", "services:read")
 	wantEnd(t, readErrorFrame(t, conn), endRevoked)
@@ -87,20 +95,35 @@ func TestWebSocketKeyShellEndsAtTheFirstTickAfterItsGrantNarrows(t *testing.T) {
 	}
 }
 
+// w33/m974: a shell reads every environment variable and secret file, so a
+// key that loses View environment variables loses its open shell at the
+// first tick after, though it still holds Services Read & write.
+func TestWebSocketKeyShellEndsWhenItsEnvironmentVariableViewIsRevoked(t *testing.T) {
+	grants := &gatewaytest.KeyGrants{}
+	grants.Set("key-1", shellGrant...)
+	conn, st, _ := openGrantShell(t, grants, "key-1", serviceShell)
+
+	grants.Set("key-1", "services:read_write")
+	wantEnd(t, readErrorFrame(t, conn), endRevoked)
+	if ended := waitEndedSessions(t, st, 1); len(ended) != 1 || !strings.HasSuffix(ended[0], ":revoked") {
+		t.Fatalf("session audit result = %v, want one entry ending :revoked", ended)
+	}
+}
+
 // A widening, a change to a permission the shell does not use, and a grant
 // that keeps covering the shell leave it running through every tick.
 func TestWebSocketKeyShellSurvivesAWideningAndAnUnrelatedChange(t *testing.T) {
 	grants := &gatewaytest.KeyGrants{}
-	grants.Set("key-1", "services:read_write")
-	conn, _, exec := openGrantShell(t, grants, "key-1", string(core.KeyServicesJobs))
+	grants.Set("key-1", shellGrant...)
+	conn, _, exec := openGrantShell(t, grants, "key-1", serviceShell)
 
 	for _, change := range []struct {
 		name string
 		set  func() int
 	}{
 		{"no change", grants.Reads},
-		{"a widening", func() int { return grants.Set("key-1", "services:read_write", "services_env:read") }},
-		{"an unrelated change", func() int { return grants.Set("key-1", "services:read_write", "postgres:read") }},
+		{"a widening", func() int { return grants.Set("key-1", "services:read_write", "services_env:read_write") }},
+		{"an unrelated change", func() int { return grants.Set("key-1", "services:read_write", "services_env:read", "postgres:read") }},
 		{"a widening to All", func() int { return grants.SetAll("key-1") }},
 	} {
 		mark := change.set()
@@ -113,17 +136,18 @@ func TestWebSocketKeyShellSurvivesAWideningAndAnUnrelatedChange(t *testing.T) {
 }
 
 // A key whose grant no longer covers a shell by the time it connects gets
-// none: the ticket's mint-time decision does not outlive the narrowing.
+// none: the ticket's mint-time decision does not outlive the narrowing, and
+// Services Read & write without View environment variables is a narrowing.
 func TestWebSocketKeyShellIsRefusedAtConnectOnceItsGrantNarrowed(t *testing.T) {
 	grants := &gatewaytest.KeyGrants{}
-	grants.Set("key-1", "services:read")
+	grants.Set("key-1", "services:read_write")
 	st := &gatewaytest.FakeStore{}
 	exec := &gatewaytest.FakeExecutor{Started: make(chan struct{}, 1)}
 	gw := newWSGateway(t, st, &gatewaytest.FakeResolver{}, exec)
 	gw.KeyGrants = &sshgateway.KeyGrantGate{Asker: grants.Client(t)}
 	srv := httptest.NewServer(gw.Handler())
 	defer srv.Close()
-	conn, _, err := dialWS(t, srv, mintWS(t, shellticket.Claims{Subject: "key-1", ServiceID: "srv-abcdeabcdeabcdeabcde", KeyAction: string(core.KeyServicesJobs)}))
+	conn, _, err := dialWS(t, srv, mintWS(t, shellticket.Claims{Subject: "key-1", ServiceID: "srv-abcdeabcdeabcdeabcde", KeyActions: serviceShell}))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -145,8 +169,8 @@ func TestWebSocketKeyShellIsRefusedAtConnectOnceItsGrantNarrowed(t *testing.T) {
 // unreachable OpenFGA does.
 func TestWebSocketKeyShellEndsWhenItsGrantCannotBeRead(t *testing.T) {
 	grants := &gatewaytest.KeyGrants{}
-	grants.Set("key-1", "services:read_write")
-	conn, _, _ := openGrantShell(t, grants, "key-1", string(core.KeyServicesJobs))
+	grants.Set("key-1", shellGrant...)
+	conn, _, _ := openGrantShell(t, grants, "key-1", serviceShell)
 	grants.Fail(errors.New("postgres down"))
 	wantEnd(t, readErrorFrame(t, conn), endUnverified)
 }
@@ -156,7 +180,7 @@ func TestWebSocketKeyShellEndsWhenItsGrantCannotBeRead(t *testing.T) {
 func TestWebSocketPersonShellNeverAsksForAGrant(t *testing.T) {
 	grants := &gatewaytest.KeyGrants{}
 	grants.Fail(errors.New("bex-api unreachable"))
-	_, _, exec := openGrantShell(t, grants, "user-1", "")
+	_, _, exec := openGrantShell(t, grants, "user-1", nil)
 	time.Sleep(10 * keyShellTick)
 	wantShellLive(t, exec, "ten ticks with the verb down")
 	if n := grants.Reads(); n != 0 {

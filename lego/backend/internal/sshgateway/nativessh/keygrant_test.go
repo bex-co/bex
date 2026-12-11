@@ -33,11 +33,16 @@ import (
 // w9/125: no API key can enroll an SSH key since ADR072 F3, but one enrolled
 // before then authenticates as the key. Such a connection is held to the
 // key's grant (a shell on a service needs "Manage preview environments and
-// one-off jobs", one in an agent session's sandbox "Run commands in
-// sandboxes") at authentication, on every channel and on every revalidation
-// tick. A person's connection asks once, at authentication, and never again.
+// one-off jobs" and, since it reads them, "View environment variables and
+// secret files" (w33/m974); one in an agent session's sandbox "Run commands
+// in sandboxes" and agents.manage) at authentication, on every channel and on
+// every revalidation tick. A person's connection asks once, at
+// authentication, and never again.
 
 const keySSHTick = 10 * time.Millisecond
+
+// shellGrant is a grant that covers a shell on a service.
+var shellGrant = []string{"services:read_write", "services_env:read"}
 
 // startGrantGateway serves native SSH for one registered key owned by owner,
 // with the key grant gate over bex-api's real verb.
@@ -71,7 +76,7 @@ func TestNativeSSHKeyOwnedSessionEndsAtTheFirstTickAfterItsGrantNarrows(t *testi
 	clientSigner := signer(t)
 	exec := &countingExecutor{release: make(chan struct{})}
 	grants := &gatewaytest.KeyGrants{}
-	grants.Set("key-1", "services:read_write")
+	grants.Set("key-1", shellGrant...)
 	st, addr := startGrantGateway(t, grants, "key-1", &gatewaytest.FakeResolver{}, exec, clientSigner)
 
 	client, err := dialGateway(addr, "srv-abcdeabcdeabcdeabcde", clientSigner)
@@ -88,11 +93,34 @@ func TestNativeSSHKeyOwnedSessionEndsAtTheFirstTickAfterItsGrantNarrows(t *testi
 	}
 }
 
+// w33/m974: revoking View environment variables alone ends a key's open
+// session at the first tick after, though Services Read & write remains:
+// both questions of one tick are asked, the second refused.
+func TestNativeSSHKeyOwnedSessionEndsWhenItsEnvironmentVariableViewIsRevoked(t *testing.T) {
+	clientSigner := signer(t)
+	exec := &countingExecutor{release: make(chan struct{})}
+	grants := &gatewaytest.KeyGrants{}
+	grants.Set("key-1", shellGrant...)
+	st, addr := startGrantGateway(t, grants, "key-1", &gatewaytest.FakeResolver{}, exec, clientSigner)
+	client, err := dialGateway(addr, "srv-abcdeabcdeabcdeabcde", clientSigner)
+	if err != nil {
+		t.Fatalf("a covered key's SSH key was refused: %v", err)
+	}
+	defer client.Close()
+	holdChannel(t, client, exec)
+
+	mark := grants.Set("key-1", "services:read_write")
+	waitRevoked(t, st, exec)
+	if n := grants.Reads() - mark; n != 2 {
+		t.Fatalf("the session ended after %d grant reads since the revocation, want 2 (the first tick's two)", n)
+	}
+}
+
 func TestNativeSSHKeyOwnedSessionSurvivesAWideningAndAnUnrelatedChange(t *testing.T) {
 	clientSigner := signer(t)
 	exec := &countingExecutor{release: make(chan struct{})}
 	grants := &gatewaytest.KeyGrants{}
-	grants.Set("key-1", "services:read_write")
+	grants.Set("key-1", shellGrant...)
 	st, addr := startGrantGateway(t, grants, "key-1", &gatewaytest.FakeResolver{}, exec, clientSigner)
 	client, err := dialGateway(addr, "srv-abcdeabcdeabcdeabcde", clientSigner)
 	if err != nil {
@@ -106,8 +134,8 @@ func TestNativeSSHKeyOwnedSessionSurvivesAWideningAndAnUnrelatedChange(t *testin
 		set  func() int
 	}{
 		{"no change", grants.Reads},
-		{"a widening", func() int { return grants.Set("key-1", "services:read_write", "services_env:read") }},
-		{"an unrelated change", func() int { return grants.Set("key-1", "services:read_write", "postgres:read") }},
+		{"a widening", func() int { return grants.Set("key-1", "services:read_write", "services_env:read_write") }},
+		{"an unrelated change", func() int { return grants.Set("key-1", "services:read_write", "services_env:read", "postgres:read") }},
 		{"a widening to All", func() int { return grants.SetAll("key-1") }},
 	} {
 		mark := change.set()
@@ -120,9 +148,11 @@ func TestNativeSSHKeyOwnedSessionSurvivesAWideningAndAnUnrelatedChange(t *testin
 	waitRevoked(t, st, exec)
 }
 
-// The action follows the target: a key that may run jobs on services but not
-// commands in sandboxes reaches a service and not an agent session's sandbox.
-// An agent session's sandbox additionally needs agents.manage (w31/168): a
+// The actions follow the target: a key that may run jobs on services and view
+// their environment variables but not run commands in sandboxes reaches a
+// service and not an agent session's sandbox. A service needs both of its
+// pair (w33/m974): Services Read & write alone is refused there. An agent
+// session's sandbox needs agents.manage beside Sandbox execution (w31/168): a
 // Sandbox-execution-only key is refused there, as a key without either grant
 // is. Dropping agents.manage ends the admitted connection's channels.
 func TestNativeSSHKeyOwnerIsRefusedATargetItsGrantDoesNotCover(t *testing.T) {
@@ -130,6 +160,17 @@ func TestNativeSSHKeyOwnerIsRefusedATargetItsGrantDoesNotCover(t *testing.T) {
 	grants := &gatewaytest.KeyGrants{}
 	grants.Set("key-1", "services:read_write")
 	exec := &countingExecutor{}
+	_, serviceAddr := startGrantGateway(t, grants, "key-1", &gatewaytest.FakeResolver{}, exec, clientSigner)
+	if client, err := dialGateway(serviceAddr, "srv-abcdeabcdeabcdeabcde", clientSigner); err == nil {
+		client.Close()
+		t.Fatal("a key without View environment variables reached a service's shell")
+	}
+	grants.Set("key-1", shellGrant...)
+	if client, err := dialGateway(serviceAddr, "srv-abcdeabcdeabcdeabcde", clientSigner); err != nil {
+		t.Fatalf("a key with both of a service shell's permissions was refused: %v", err)
+	} else {
+		client.Close()
+	}
 	_, addr := startGrantGateway(t, grants, "key-1", &gatewaytest.FakeResolver{Target: sandboxTarget()}, exec, clientSigner)
 	if client, err := dialGateway(addr, "ags-abcdeabcdeabcdeabcde", clientSigner); err == nil {
 		client.Close()
@@ -160,7 +201,7 @@ func TestNativeSSHKeyOwnedSessionEndsWhenItsGrantCannotBeRead(t *testing.T) {
 	clientSigner := signer(t)
 	exec := &countingExecutor{release: make(chan struct{})}
 	grants := &gatewaytest.KeyGrants{}
-	grants.Set("key-1", "services:read_write")
+	grants.Set("key-1", shellGrant...)
 	st, addr := startGrantGateway(t, grants, "key-1", &gatewaytest.FakeResolver{}, exec, clientSigner)
 	client, err := dialGateway(addr, "srv-abcdeabcdeabcdeabcde", clientSigner)
 	if err != nil {

@@ -91,16 +91,17 @@ var sessionEndMessages = map[string]string{
 type ticketTarget struct {
 	session bool
 	// pinned is whether the ticket names one of the service's instances.
-	pinned    bool
-	username  string
-	subject   string
-	keyAction string
-	keyGrants *sshgateway.KeyGrantGate
-	resolver  sshgateway.TargetResolver
+	pinned   bool
+	username string
+	subject  string
+	// keyActions are the ticket's: what a key that minted it is held to.
+	keyActions []string
+	keyGrants  *sshgateway.KeyGrantGate
+	resolver   sshgateway.TargetResolver
 }
 
 func (s *Server) ticketTarget(claims shellticket.Claims) ticketTarget {
-	t := ticketTarget{username: claims.Username(), subject: claims.Subject, keyAction: claims.KeyAction,
+	t := ticketTarget{username: claims.Username(), subject: claims.Subject, keyActions: claims.KeyActions,
 		keyGrants: s.KeyGrants, resolver: s.Apps, pinned: claims.InstanceID != ""}
 	if claims.SessionID != "" {
 		t.session, t.resolver = true, s.AgentSessions
@@ -129,19 +130,11 @@ func (t ticketTarget) resolve(ctx context.Context) (apps.SSHInstanceTarget, erro
 }
 
 // keyGrant holds a ticket a bex API key minted to the key's current grant
-// (w9/125); a person's ticket names no action and never asks. A session
-// ticket is additionally held to agents.manage (w31/168): the Terminal opens
-// a shell in a credential-capable sandbox.
+// (w9/125): every action the ticket names, a service shell's environment
+// variable view and an agent session's agents.manage included (w31/168,
+// w33/m974). A person's ticket names none and never asks.
 func (t ticketTarget) keyGrant(ctx context.Context) error {
-	if err := t.keyGrants.RequireTicket(ctx, t.subject, t.keyAction); err != nil {
-		return err
-	}
-	if t.session && t.keyAction != "" {
-		if err := t.keyGrants.RequireTicket(ctx, t.subject, string(core.KeyAgentsManage)); err != nil {
-			return err
-		}
-	}
-	return nil
+	return t.keyGrants.RequireTicket(ctx, t.subject, t.keyActions...)
 }
 
 // sandboxState reads a refused resolution of an agent session for the

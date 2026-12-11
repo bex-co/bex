@@ -1,20 +1,20 @@
 # w33 · m974 — A scoped API key reaches only what its permissions name
 
-**Worker:** worker33 **Goal:** a key with `services: read_write` and no `services_env: read` opens no shell, agent-session sandboxes answer only to keys with the agents permissions, Admin-only verbs and previews need an Admin-level permission, and two guards keep the class from coming back. **Status:** todo
+**Worker:** worker33 **Goal:** a key with `services: read_write` and no `services_env: read` opens no shell, agent-session sandboxes answer only to keys with the agents permissions, Admin-only verbs and previews need an Admin-level permission, and two guards keep the class from coming back. **Status:** todo (t001–t009 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A shell ticket needs `services_env: read` as well as `services: read_write` | 1h | — |
-| [t002](t002.md) | Web Shell and native SSH hold an open session to both permissions | 1h30m | t001 |
-| [t003](t003.md) | Agent skills and repository environments need `workspace.settings.manage` from a key | 1h15m | — |
-| [t004](t004.md) | Making a bucket public needs `workspace.settings.manage` from a key | 40m | — |
-| [t005](t005.md) | Agent-session sandboxes answer only to keys with the agents permissions | 1h30m | — |
-| [t006](t006.md) | An ended agent-session sandbox stays hidden from such keys | 1h | t005 |
-| [t007](t007.md) | A preview read needs the permission of the write it previews | 45m | — |
-| [t008](t008.md) | The sensitive-read guard names its exceptions instead of passing every write | 40m | t001 |
-| [t009](t009.md) | Every Admin-only operation needs an Admin-level key permission | 2h | t003, t004, t007 |
+| [t001](done/t001.md) | A shell ticket needs `services_env: read` as well as `services: read_write` — **DONE** | 1h | — |
+| [t002](done/t002.md) | Web Shell and native SSH hold an open session to both permissions — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | Agent skills and repository environments need `workspace.settings.manage` from a key — **DONE** | 1h15m | — |
+| [t004](done/t004.md) | Making a bucket public needs `workspace.settings.manage` from a key — **DONE** | 40m | — |
+| [t005](done/t005.md) | Agent-session sandboxes answer only to keys with the agents permissions — **DONE** | 1h30m | — |
+| [t006](done/t006.md) | An ended agent-session sandbox stays hidden from such keys — **DONE** | 1h | t005 |
+| [t007](done/t007.md) | A preview read needs the permission of the write it previews — **DONE** | 45m | — |
+| [t008](done/t008.md) | The sensitive-read guard names its exceptions instead of passing every write — **DONE** | 40m | t001 |
+| [t009](done/t009.md) | Every Admin-only operation needs an Admin-level key permission — **DONE** | 2h | t003, t004, t007 |
 | [t010](t010.md) | Live check on production | 40m | t002, t006, t008, t009 |
 | [t011](t011.md) | Render parity | 30m | t010 |
 | [t012](t012.md) | Simplify | 20m | t011 |

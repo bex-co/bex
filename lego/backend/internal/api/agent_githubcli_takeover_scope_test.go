@@ -333,7 +333,7 @@ func TestAgentGitHubCLIAndTakeOverScopedKeyPermissionsAcrossSurfaces(t *testing.
 
 	const (
 		wsManageLabel     = "Update workspace settings, plan, and billing"
-		agentsManageLabel = "Start, steer, and delete agent sessions; create, update, and delete automations, skills, and repository environments"
+		agentsManageLabel = "Start, steer, and delete agent sessions; create, update, and delete automations (skills and repository environments also need Workspaces Read & write)"
 	)
 
 	assertRESTDenied := func(t *testing.T, status int, body map[string]any, wantAction core.KeyAction, wantLabel string) {

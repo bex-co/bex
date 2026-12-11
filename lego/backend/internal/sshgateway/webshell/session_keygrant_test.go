@@ -33,15 +33,15 @@ import (
 // the next tick.
 
 // A session ticket minted under a key without agents.manage never opens: the
-// connect-time hold refuses it even though Sandbox execution alone covers the
-// ticket's named action.
+// ticket names agents.manage beside Sandbox execution, and the connect-time
+// hold refuses it though Sandbox execution alone is covered.
 func TestTerminalRefusesSessionTicketWithoutAgentsManage(t *testing.T) {
 	grants := &gatewaytest.KeyGrants{}
 	grants.Set("key-1", "sandbox_execution:execute")
 	g := newTerminalGateway(t, func(s *Server) { s.KeyGrants = &sshgateway.KeyGrantGate{Asker: grants.Client(t)} })
 	g.viewers.allow["key-1"] = true
 	id := g.session(agentsessions.PhaseRunning, "os-up")
-	conn, _, err := dialWS(t, g.srv, mintWS(t, shellticket.Claims{Subject: "key-1", SessionID: id, KeyAction: string(core.KeySandboxesExec)}))
+	conn, _, err := dialWS(t, g.srv, mintWS(t, shellticket.Claims{Subject: "key-1", SessionID: id, KeyActions: core.KeyActionStrings(agentsessions.ShellKeyActions)}))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestTerminalSessionShellEndsWhenAgentsManageNarrows(t *testing.T) {
 	})
 	g.viewers.allow["key-1"] = true
 	id := g.session(agentsessions.PhaseRunning, "os-up")
-	conn, _, err := dialWS(t, g.srv, mintWS(t, shellticket.Claims{Subject: "key-1", SessionID: id, KeyAction: string(core.KeySandboxesExec)}))
+	conn, _, err := dialWS(t, g.srv, mintWS(t, shellticket.Claims{Subject: "key-1", SessionID: id, KeyActions: core.KeyActionStrings(agentsessions.ShellKeyActions)}))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}

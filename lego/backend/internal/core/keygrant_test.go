@@ -239,7 +239,7 @@ func TestKeyPermissionCatalogShapes(t *testing.T) {
 				}
 				sorted := slices.Clone(l.Actions)
 				slices.Sort(sorted)
-				key := strings.Join(actionStrings(sorted), ",")
+				key := strings.Join(KeyActionStrings(sorted), ",")
 				if prev, dup := seenActionSets[key]; dup {
 					t.Errorf("%s: levels %q and %q grant the exact same action set %v", p.ID, prev, l.Level, sorted)
 				}

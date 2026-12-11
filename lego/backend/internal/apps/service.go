@@ -2326,10 +2326,13 @@ func uniqueSSHTarget(targets []SSHInstanceTarget, match func(*SSHInstanceTarget)
 // makes reuse a no-op on a given gateway replica.
 const shellTicketTTL = 90 * time.Second
 
-// ShellKeyAction is what a bex API key's shell ticket names (w9/125): the
-// action its mint needs (the api package's keyPermissionOps), which the
-// gateway then holds the shell to for as long as it runs.
-const ShellKeyAction = core.KeyServicesJobs
+// ShellKeyActions are what a bex API key's shell ticket names (w9/125): the
+// actions its mint needs (the api package's keyPermissionOps), which the
+// gateway then holds the shell to for as long as it runs. A shell reads
+// every environment variable and secret file (printenv, /etc/secrets), so
+// Services Read & write is not enough: it also needs Render's "View
+// environment variables and secret files" (w33/m974).
+var ShellKeyActions = []core.KeyAction{core.KeyServicesJobs, core.KeyServicesEnv}
 
 // ShellSessionView is the minted exec ticket the dashboard terminal presents to
 // the gateway WebSocket to open a Browser Web Shell (docs/ADR035-ssh.md
@@ -2383,13 +2386,19 @@ func (s *Service) CreateShellSession(ctx context.Context, name, instanceID strin
 	if id.Subject == "" {
 		return ShellSessionView{}, core.ErrForbidden
 	}
+	// The ticket reveals what can_view_sensitive guards, so the decision is
+	// re-asked uncached right before it is signed: a positive one cached on
+	// another replica must not outlive a demotion (as every reveal does).
+	if err := s.AuthorizeAppFresh(ctx, core.RelCanViewSensitive, a); err != nil {
+		return ShellSessionView{}, err
+	}
 	now := s.Now()
 	expires := now.Add(shellTicketTTL)
 	token, err := shellticket.Mint(s.ShellTicketSecret, shellticket.Claims{
 		Subject:    id.Subject,
 		ServiceID:  v.ID,
 		InstanceID: instanceID,
-		KeyAction:  core.KeyStreamAction(ctx, ShellKeyAction),
+		KeyActions: core.KeyStreamActions(ctx, ShellKeyActions),
 		IssuedAt:   now.Unix(),
 		ExpiresAt:  expires.Unix(),
 	})

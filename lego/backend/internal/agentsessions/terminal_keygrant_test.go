@@ -56,8 +56,8 @@ func TestTerminalAllowsFullyGrantedKeyOnLiveSandbox(t *testing.T) {
 	st.rows[id] = row
 	svc.Authz.(terminalRoles).fga.members["key-both"] = "tea-a"
 	view, claims := mintTerminal(t, svc, apiKey(svc, "key-both", sandboxExecution, agentsReadWrite), id)
-	if view.Sandbox != ShellSandboxUp || claims.KeyAction != string(core.KeySandboxesExec) {
-		t.Fatalf("both-grant mint = %q, claims %+v; want up, held to %s", view.Sandbox, claims, ShellKeyAction)
+	if want := []string{string(core.KeySandboxesExec), string(core.KeyAgentsManage)}; view.Sandbox != ShellSandboxUp || !slices.Equal(claims.KeyActions, want) {
+		t.Fatalf("both-grant mint = %q, claims %+v; want up, held to %v", view.Sandbox, claims, want)
 	}
 }
 

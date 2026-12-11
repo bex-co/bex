@@ -30,13 +30,13 @@ import (
 // its ticket names, and each mint takes that action from its package's
 // constant. Every operation that mints such a ticket must need at least that
 // action, or a key could open a stream under one permission and keep it
-// open under another. Agent-session shells need agents.manage beside the
-// ticket's action (w31/168): the sandbox is credential-capable, and the
-// gateway holds session-bound streams to both.
+// open under another. A shell's ticket names a list (w33/m974), which must
+// be exactly what its mint needs: a service shell holds Services Read & write
+// and View environment variables, since it reads them; an agent session's,
+// Sandbox execution and agents.manage, since the sandbox is
+// credential-capable (w31/168).
 func TestStreamTicketMintsNeedTheActionTheGatewayHoldsThemTo(t *testing.T) {
 	for op, held := range map[string]core.KeyAction{
-		"REST POST /v1/services/{id}/shell-ticket":             apps.ShellKeyAction,
-		"GQL Mutation.createShellSession":                      apps.ShellKeyAction,
 		"REST POST /v1/sandboxes/{id}/exec":                    sandbox.ExecKeyAction,
 		"REST POST /v1/sandboxes/{id}/runs/{operation}/token":  sandbox.ExecKeyAction,
 		"MCP sandbox_exec":                                     sandbox.ExecKeyAction,
@@ -44,20 +44,26 @@ func TestStreamTicketMintsNeedTheActionTheGatewayHoldsThemTo(t *testing.T) {
 		"REST POST /v1/agent-sessions/{id}/attach-ticket":      agentsessions.AttachKeyAction,
 		"GQL Mutation.attachAgentSession":                      agentsessions.AttachKeyAction,
 		"MCP attach_agent_session":                             agentsessions.AttachKeyAction,
-		"REST POST /v1/agent-sessions/{id}/shell-ticket":       agentsessions.ShellKeyAction,
-		"GQL Mutation.createAgentSessionShellSession":          agentsessions.ShellKeyAction,
 	} {
 		if needed := keyPermissionOps[op]; !slices.Contains(needed, held) {
 			t.Errorf("%s needs %v, but the gateway holds the stream it opens to %q", op, needed, held)
 		}
 	}
-	for _, op := range []string{
-		"REST POST /v1/agent-sessions/{id}/shell-ticket",
-		"GQL Mutation.createAgentSessionShellSession",
+	for op, held := range map[string][]core.KeyAction{
+		"REST POST /v1/services/{id}/shell-ticket":       apps.ShellKeyActions,
+		"GQL Mutation.createShellSession":                apps.ShellKeyActions,
+		"REST POST /v1/agent-sessions/{id}/shell-ticket": agentsessions.ShellKeyActions,
+		"GQL Mutation.createAgentSessionShellSession":    agentsessions.ShellKeyActions,
 	} {
-		want := []core.KeyAction{core.KeyAgentsManage, core.KeySandboxesExec}
-		if needed := keyPermissionOps[op]; !slices.Equal(needed, want) {
-			t.Errorf("%s needs %v, want exactly %v", op, needed, want)
+		needed := slices.Sorted(slices.Values(keyPermissionOps[op]))
+		if want := slices.Sorted(slices.Values(held)); !slices.Equal(needed, want) {
+			t.Errorf("%s needs %v, but the gateway holds the shell it opens to %v", op, needed, want)
 		}
+	}
+	if want := []core.KeyAction{core.KeyServicesJobs, core.KeyServicesEnv}; !slices.Equal(apps.ShellKeyActions, want) {
+		t.Errorf("a service shell is held to %v, want %v", apps.ShellKeyActions, want)
+	}
+	if want := []core.KeyAction{core.KeySandboxesExec, core.KeyAgentsManage}; !slices.Equal(agentsessions.ShellKeyActions, want) {
+		t.Errorf("an agent session's shell is held to %v, want %v", agentsessions.ShellKeyActions, want)
 	}
 }

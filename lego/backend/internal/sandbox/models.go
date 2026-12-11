@@ -196,9 +196,12 @@ type Sandbox struct {
 	// sandboxDetailResponse carries them and its list items do not. nil,
 	// omitted, on a list and where no sandbox URL is served.
 	ExposedPorts *[]ExposedPort `json:"exposedPorts,omitempty"`
-	// ungrouped marks an agent-session sandbox, which belongs to no group. It is
-	// not part of any wire shape.
-	ungrouped bool
+	// agentSession is the agent session the sandbox is bound to: its
+	// metadataAgentSession stamp while it lives, its record's AgentSessionID
+	// once it ended; "" for a Render sandbox. Such a sandbox belongs to no
+	// group, and a bex API key sees it only with the agents permissions
+	// (agentSessionGate, w33/m974). It is not part of any wire shape.
+	agentSession string
 	// details are what the dashboard's sandbox drawer reads (w1/m658), on
 	// GraphQL alone.
 	details sandboxDetails

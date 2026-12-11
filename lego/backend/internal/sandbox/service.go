@@ -764,6 +764,56 @@ func (s *Service) ownerCheck(ctx context.Context, workspace string) func(owner s
 	}
 }
 
+// agentSessionGate is the caller's agents-area boundary on sandboxes bound to
+// an agent session (w33/m974): it answers whether the caller may take action
+// on the sandbox id bound to session. Agent sessions follow Devin (ADR047): a
+// session's sandbox belongs to the agents area, not to generic sandboxes, so a
+// bex API key needs the agents permissions on top of the sandbox ones its
+// operation already needed. Without agents.view it cannot see the sandbox,
+// which is the same not-found as a sandbox it cannot see, with nothing that
+// tells it exists; with agents.view but not action (agents.manage for a
+// lifecycle verb) it is refused naming action, as an exec is. A sandbox bound
+// to no session, and a caller that is not a scoped key, need nothing more.
+type agentSessionGate func(session, id string, action core.KeyAction) error
+
+// agentSessionGate is the caller's gate. It reads the caller's grant once, on
+// the first bound sandbox it is asked about, so a list pays one read whatever
+// its length and a list of Render sandboxes none; a grant that cannot be read
+// refuses every bound sandbox (ErrAuthzUnavailable, never a silent All).
+func (s *Service) agentSessionGate(ctx context.Context) agentSessionGate {
+	var grant core.KeyGrant
+	var grantErr error
+	read := false
+	return func(session, id string, action core.KeyAction) error {
+		if session == "" {
+			return nil
+		}
+		if !read {
+			grant, grantErr = s.KeyGrant(ctx)
+			read = true
+		}
+		switch {
+		case grantErr != nil:
+			return grantErr
+		case !grant.Allows(core.KeyAgentsView):
+			return sandboxNotFound(id)
+		case !grant.Allows(action):
+			return core.NewKeyPermissionDeniedError([]core.KeyAction{action})
+		}
+		return nil
+	}
+}
+
+// sees is the gate as a list asks it: whether the caller sees a sandbox bound
+// to session, an error only when the grant cannot be read.
+func (gate agentSessionGate) sees(session string) (bool, error) {
+	err := gate(session, "", core.KeyAgentsView)
+	if errors.Is(err, core.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // canonicalID is the tenant-facing id of a sandbox: the stamped public
 // `sbx-` id when the object carries one, else the substrate id it was minted
 // with. Every surface (REST/GraphQL/MCP, metering) reads an id through here, so
@@ -882,7 +932,7 @@ func sandboxFromOpenSandbox(raw osSandbox, workspace string) Sandbox {
 		Workspace:          raw.Metadata[metadataWorkspace],
 		CreatedAt:          raw.Created,
 		Image:              displayImage(raw.Image.URI),
-		ungrouped:          !idleTracked(raw),
+		agentSession:       raw.Metadata[metadataAgentSession],
 	}
 }
 
@@ -1805,13 +1855,14 @@ func (s *Service) List(ctx context.Context) ([]Sandbox, error) {
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
 		return nil, err
 	}
-	return s.list(ctx, true)
+	return s.list(ctx, true, s.agentSessionGate(ctx))
 }
 
 // list is List for a caller that has authorized the read; rules false leaves
 // allow-list sandboxes' rules unread, a Kubernetes read each, for a caller
-// that reads them for a page only.
-func (s *Service) list(ctx context.Context, rules bool) ([]Sandbox, error) {
+// that reads them for a page only. It leaves out every sandbox bound to an
+// agent session that gate hides from the caller.
+func (s *Service) list(ctx context.Context, rules bool, gate agentSessionGate) ([]Sandbox, error) {
 	if !s.enabled() {
 		return nil, core.ErrSandboxesUnavailable
 	}
@@ -1831,6 +1882,11 @@ func (s *Service) list(ctx context.Context, rules bool) ([]Sandbox, error) {
 			continue
 		}
 		if ok, err := visible(r.Metadata[metadataOwner]); err != nil {
+			return nil, err
+		} else if !ok {
+			continue
+		}
+		if ok, err := gate.sees(r.Metadata[metadataAgentSession]); err != nil {
 			return nil, err
 		} else if ok {
 			out = append(out, s.sandboxView(r, ws))
@@ -1886,7 +1942,7 @@ func (s *Service) withGroups(ctx context.Context, workspace string, boxes []Sand
 	}
 	var defaultID string
 	for i := range boxes {
-		if boxes[i].ungrouped {
+		if boxes[i].agentSession != "" {
 			continue
 		}
 		if member, bound := members[boxes[i].ID]; bound {
@@ -1952,12 +2008,16 @@ func (s *Service) listFilteredRules(ctx context.Context, status []string, name, 
 			return nil, err
 		}
 	}
+	// The ended sandboxes are gated as the live ones are (agentSessionGate).
+	// List, the verb that authorizes the read, gates its own; a caller that
+	// authorized the read itself shares this one.
+	gate := s.agentSessionGate(ctx)
 	var out []Sandbox
 	if rules {
 		out, err = s.List(ctx)
 	} else {
 		// The caller authorized the read (groupSandboxes).
-		out, err = s.list(ctx, false)
+		out, err = s.list(ctx, false, gate)
 	}
 	if err != nil {
 		return nil, err
@@ -1966,7 +2026,7 @@ func (s *Service) listFilteredRules(ctx context.Context, status []string, name, 
 	// record, in the default list as in status=errored (w22/m791); a terminated
 	// one only when the filter names it.
 	if want[StatusTerminated] || want[StatusErrored] || len(want) == 0 {
-		endedBoxes, err := s.endedSandboxes(ctx, s.WorkspaceOrDefault(ctx), out, !want[StatusTerminated])
+		endedBoxes, err := s.endedSandboxes(ctx, s.WorkspaceOrDefault(ctx), out, !want[StatusTerminated], gate)
 		if err != nil {
 			return nil, err
 		}
@@ -2053,6 +2113,9 @@ func (s *Service) getLive(ctx context.Context, id string) (Sandbox, *osSandbox, 
 		}
 		box, err := s.orEnded(ctx, ws, id, err)
 		return box, nil, err
+	}
+	if err := s.agentSessionGate(ctx)(raw.Metadata[metadataAgentSession], id, core.KeyAgentsView); err != nil {
+		return Sandbox{}, nil, err
 	}
 	box, err := s.withRules(ctx, ws, s.sandboxView(raw, ws))
 	if err != nil {
@@ -2141,6 +2204,10 @@ func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Stat
 		return err
 	}
 	ws := s.WorkspaceOrDefault(ctx)
+	// An agent session's sandbox answers a lifecycle verb only to a caller
+	// that may manage the session (w33/m974), live or ended, before anything
+	// about its state.
+	gate := s.agentSessionGate(ctx)
 	raw, err := s.ownedSandbox(ctx, key, ws, id)
 	if err != nil {
 		if box, creating, cerr := s.creatingSandbox(ctx, ws, id, err); cerr != nil {
@@ -2149,6 +2216,9 @@ func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Stat
 			return s.creatingLifecycle(ctx, ws, box, phase)
 		}
 		box, endedErr := s.orEnded(ctx, ws, id, err)
+		if endedErr == nil {
+			endedErr = gate(box.agentSession, id, core.KeyAgentsManage)
+		}
 		switch {
 		case endedErr != nil:
 			return endedErr
@@ -2162,6 +2232,9 @@ func (s *Service) lifecycle(ctx context.Context, relation, id string, phase Stat
 		default:
 			return sandboxEndedError(box)
 		}
+	}
+	if err := gate(raw.Metadata[metadataAgentSession], id, core.KeyAgentsManage); err != nil {
+		return err
 	}
 	s.observeLifecycle(ctx, ws, raw)
 	phaseAt := s.Now()

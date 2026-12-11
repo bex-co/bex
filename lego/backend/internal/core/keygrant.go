@@ -269,7 +269,7 @@ var KeyActions = []KeyActionInfo{
 	{KeyAuditLogsView, "Read workspace audit logs", false},
 
 	{KeyAgentsView, "View agent sessions, automations, skills, and repository environments", true},
-	{KeyAgentsManage, "Start, steer, and delete agent sessions; create, update, and delete automations, skills, and repository environments", true},
+	{KeyAgentsManage, "Start, steer, and delete agent sessions; create, update, and delete automations (skills and repository environments also need Workspaces Read & write)", true},
 	{KeyAgentsSecretsSet, "Set and delete agent secret values", true},
 
 	{KeyGitView, "View Git connections and repositories", true},
@@ -417,8 +417,11 @@ var KeyPermissionCatalog = []KeyArea{
 			lvl(KeyLevelRead, rels(RelCanView), KeyAgentsView),
 			lvl(KeyLevelReadWrite, rels(RelCanView, RelCanCreate), KeyAgentsView, KeyAgentsManage),
 		}},
+		// Setting and deleting an agent secret is an Admin's (agentsessions
+		// SetAgentSecret, DeleteAgentSecret), so only an Admin grants it
+		// (w33/m974).
 		{ID: "agent_secrets", Name: "Agent secrets", Levels: []KeyPermissionLevel{
-			lvl(KeyLevelWrite, rels(RelCanCreate), KeyAgentsSecretsSet),
+			lvl(KeyLevelWrite, rels(RelCanManage), KeyAgentsSecretsSet),
 		}},
 	}},
 	{ID: "git", Name: "Git", Bex: true, Permissions: []KeyPermission{
@@ -780,6 +783,16 @@ func KeyStreamAction(ctx context.Context, action KeyAction) string {
 	return ""
 }
 
+// KeyStreamActions is KeyStreamAction for a stream held to several actions
+// (a shell: w33/m974): every one of them when the caller is a bex API key,
+// else none.
+func KeyStreamActions(ctx context.Context, actions []KeyAction) []string {
+	if id, ok := IdentityFrom(ctx); !ok || !id.IsAPIKey() {
+		return nil
+	}
+	return KeyActionStrings(actions)
+}
+
 // SubjectHoldsFresh reports, uncached and audit-silent, whether subject (a
 // person) holds relation on object: the role cap a key's grant is validated
 // against at mint and on every edit, at the freshness of a write. nil Authz
@@ -916,7 +929,7 @@ func NewKeyPermissionDeniedError(needed []KeyAction) *CodedError {
 	if len(names) > 0 {
 		msg += ": " + strings.Join(names, "; ")
 	}
-	return NewForbiddenError(KeyPermissionDeniedCode, msg, map[string]any{"required": actionStrings(needed)})
+	return NewForbiddenError(KeyPermissionDeniedCode, msg, map[string]any{"required": KeyActionStrings(needed)})
 }
 
 // KeyPermissionDeniedCode is the machine-readable code of a grant refusal.
@@ -936,7 +949,8 @@ func KeyActionName(a KeyAction) string {
 	return string(a)
 }
 
-func actionStrings(actions []KeyAction) []string {
+// KeyActionStrings is actions as the strings a ticket or a refusal carries.
+func KeyActionStrings(actions []KeyAction) []string {
 	out := make([]string, 0, len(actions))
 	for _, a := range actions {
 		out = append(out, string(a))

@@ -19,6 +19,7 @@ package shellticket
 import (
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -145,11 +146,11 @@ func TestSessionTicketNamesOneAgentSession(t *testing.T) {
 		c.Subject, c.IssuedAt, c.ExpiresAt = "user-1", now.Unix(), now.Add(time.Minute).Unix()
 		return c
 	}
-	got, err := Verify(testSecret, mint(t, claims(Claims{SessionID: session, KeyAction: "sandboxes.exec"})), now)
+	got, err := Verify(testSecret, mint(t, claims(Claims{SessionID: session, KeyActions: []string{"sandboxes.exec", "agents.manage"}})), now)
 	if err != nil {
 		t.Fatalf("Verify a session ticket: %v", err)
 	}
-	if got.SessionID != session || got.ServiceID != "" || got.Username() != session || got.KeyAction != "sandboxes.exec" {
+	if got.SessionID != session || got.ServiceID != "" || got.Username() != session || !slices.Equal(got.KeyActions, []string{"sandboxes.exec", "agents.manage"}) {
 		t.Fatalf("session ticket = %+v (username %q), want the session alone", got, got.Username())
 	}
 	for name, c := range map[string]Claims{
@@ -177,5 +178,33 @@ func TestServiceTicketEncodingIsUnchanged(t *testing.T) {
 	}
 	if want := `{"sub":"user-1","svc":"srv-abc","iat":1,"exp":2,"jti":"n"}`; string(raw) != want {
 		t.Fatalf("service ticket body = %s, want %s", raw, want)
+	}
+}
+
+// w33/m974: a key's ticket names every action the gateway holds its shell to.
+// A ticket signed before the list, naming one action as a string, is refused
+// as malformed, never read as a person's ticket that names none.
+func TestVerifyRefusesATicketNamingOneActionAsAString(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	token, err := codec.Sign(testSecret, map[string]any{
+		"sub": "key-1", "svc": "srv-abc", "ka": "services.jobs", "jti": "n-1",
+		"iat": now.Unix(), "exp": now.Add(time.Minute).Unix(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Verify(testSecret, token, now); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("Verify a one-action ticket = %+v, %v; want ErrMalformed", got, err)
+	}
+	listed, err := codec.Sign(testSecret, map[string]any{
+		"sub": "key-1", "svc": "srv-abc", "ka": []string{"services.jobs", "services.env.view"}, "jti": "n-2",
+		"iat": now.Unix(), "exp": now.Add(time.Minute).Unix(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Verify(testSecret, listed, now)
+	if err != nil || !slices.Equal(got.KeyActions, []string{"services.jobs", "services.env.view"}) {
+		t.Fatalf("Verify a listed ticket = %+v, %v; want both actions", got, err)
 	}
 }

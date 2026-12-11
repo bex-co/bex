@@ -217,9 +217,11 @@ func (s *Service) stopExecutionAt(ctx context.Context, workspace, executionID st
 }
 
 // executionsTarget authorizes a history read exactly as a sandbox read (Get's
-// scope, relation and ownership), without Get's projection: a sandbox the
-// caller cannot Get has no history they can see. A stop resolves the sandbox
-// the same way under the relation of running a command.
+// scope, relation, ownership and agent-session gate), without Get's
+// projection: a sandbox the caller cannot Get has no history they can see. A
+// stop resolves the sandbox the same way under the relation of running a
+// command, and in an agent session's sandbox needs agents.manage, as the
+// command's exec did.
 func (s *Service) executionsTarget(ctx context.Context, sandboxID, relation string) (historyTarget, error) {
 	ctx, err := s.scopeSandbox(ctx, "", sandboxID)
 	if err != nil {
@@ -236,11 +238,22 @@ func (s *Service) executionsTarget(ctx context.Context, sandboxID, relation stri
 		return historyTarget{}, err
 	}
 	ws := s.WorkspaceOrDefault(ctx)
+	action := core.KeyAgentsView
+	if relation != core.RelCanView {
+		action = core.KeyAgentsManage
+	}
+	gate := s.agentSessionGate(ctx)
 	raw, err := s.ownedSandbox(ctx, key, ws, sandboxID)
 	if err != nil {
 		// An ended sandbox's history stays readable with its record (w3/m318).
 		box, err := s.orEnded(ctx, ws, sandboxID, err)
+		if err == nil {
+			err = gate(box.agentSession, sandboxID, action)
+		}
 		return historyTarget{workspace: ws, sandboxID: box.ID}, err
+	}
+	if err := gate(raw.Metadata[metadataAgentSession], sandboxID, action); err != nil {
+		return historyTarget{}, err
 	}
 	return historyTarget{workspace: ws, sandboxID: canonicalID(raw), live: &raw}, nil
 }

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,17 +66,18 @@ func TestCreateShellSessionMintsVerifiableTicket(t *testing.T) {
 	}
 }
 
-// w9/125: a bex API key's shell ticket names the action its mint needed, so
-// the gateway holds the shell to the key's grant; a person's names none, and
-// the gateway never asks about it.
+// w9/125: a bex API key's shell ticket names the actions its mint needed
+// (one-off jobs and, since a shell reads them, environment variables:
+// w33/m974), so the gateway holds the shell to the key's grant; a person's
+// names none, and the gateway never asks about it.
 func TestCreateShellSessionMarksOnlyAnAPIKeysTicket(t *testing.T) {
 	for name, tc := range map[string]struct {
 		id   core.Identity
-		want string
+		want []string
 	}{
-		"api key":              {core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2}, string(ShellKeyAction)},
-		"person":               {core.Identity{Subject: "user-1", Method: core.MethodSession}, ""},
-		"person's oauth token": {core.Identity{Subject: "user-1", ClientID: "cli", Method: core.MethodOAuth2, Human: true, CanonicalScopes: "bex.read bex.sensitive bex.write"}, ""},
+		"api key":              {core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2}, []string{"services.jobs", "services.env.view"}},
+		"person":               {core.Identity{Subject: "user-1", Method: core.MethodSession}, nil},
+		"person's oauth token": {core.Identity{Subject: "user-1", ClientID: "cli", Method: core.MethodOAuth2, Human: true, CanonicalScopes: "bex.read bex.sensitive bex.write"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc := shellService()
@@ -84,8 +86,8 @@ func TestCreateShellSessionMarksOnlyAnAPIKeysTicket(t *testing.T) {
 				t.Fatalf("CreateShellSession: %v", err)
 			}
 			claims, err := shellticket.Verify(svc.ShellTicketSecret, view.Ticket, time.Now())
-			if err != nil || claims.KeyAction != tc.want || claims.Subject != tc.id.Subject {
-				t.Fatalf("claims = %+v, %v; want KeyAction %q for %s", claims, err, tc.want, tc.id.Subject)
+			if err != nil || !slices.Equal(claims.KeyActions, tc.want) || claims.Subject != tc.id.Subject {
+				t.Fatalf("claims = %+v, %v; want KeyActions %q for %s", claims, err, tc.want, tc.id.Subject)
 			}
 		})
 	}
@@ -213,6 +215,27 @@ func TestCreateShellSessionRefusesATryAfterRevocation(t *testing.T) {
 	}
 	if len(checker.asked) < 2 {
 		t.Fatalf("authorization asked %v, want a check for each try", checker.asked)
+	}
+}
+
+// w33/m974: a shell reveals every environment variable and secret file, so
+// its ticket is signed only after an uncached can_view_sensitive on the
+// service: a member demoted on another replica, whose positive is still
+// cached here, gets no ticket.
+func TestCreateShellSessionFailsClosedOnFreshRevocation(t *testing.T) {
+	svc := shellService()
+	recorder := &sshAuthzRecorder{allow: true, freshDeny: true}
+	svc.Authz = recorder
+	view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, "")
+	if !errors.Is(err, core.ErrForbidden) || view.Ticket != "" {
+		t.Fatalf("a mint on a stale positive = %+v, %v; want ErrForbidden and no ticket", view, err)
+	}
+	if len(recorder.freshCalls) != 1 || recorder.freshCalls[0].relation != core.RelCanViewSensitive {
+		t.Fatalf("fresh checks = %+v, want one can_view_sensitive", recorder.freshCalls)
+	}
+	recorder.freshDeny = false
+	if view, err := svc.CreateShellSession(operatorCtx(), sshServiceID, ""); err != nil || view.Ticket == "" {
+		t.Fatalf("a mint the fresh check allows = %+v, %v; want a ticket", view, err)
 	}
 }
 

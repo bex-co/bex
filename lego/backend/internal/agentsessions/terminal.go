@@ -35,12 +35,12 @@ import (
 // holds the caller's identity when it mints the Terminal's ticket and starts
 // the sandbox itself, through the same Resume an editor's start runs.
 
-// ShellKeyAction is what a bex API key's Terminal ticket names: Sandbox
-// execution, one half of what its mint and every stream hold need — the other
-// is agents.manage, which the mint checks (terminalSandbox) and the gateway
-// holds session-bound shells to (w31/168). Native SSH holds an agent-session
-// login to the same pair (nativessh keyOwnerAction).
-const ShellKeyAction = core.KeySandboxesExec
+// ShellKeyActions are what a bex API key's Terminal ticket names, the pair its
+// mint needs and the gateway holds the shell to (w31/168, w33/m974): Sandbox
+// execution, and agents.manage because the sandbox is credential-capable.
+// Native SSH holds an agent-session login to the same pair (nativessh
+// keyOwnerActions).
+var ShellKeyActions = []core.KeyAction{core.KeySandboxesExec, core.KeyAgentsManage}
 
 // What a minted Terminal ticket's sandbox is (ShellSessionView.Sandbox).
 const (
@@ -112,11 +112,11 @@ func (s *Service) CreateShellSession(ctx context.Context, sessionID string) (She
 	now := s.Now()
 	expires := now.Add(shellTicketTTL)
 	token, err := shellticket.Mint(s.ShellTicketSecret, shellticket.Claims{
-		Subject:   identity.Subject,
-		SessionID: record.ID,
-		KeyAction: core.KeyStreamAction(ctx, ShellKeyAction),
-		IssuedAt:  now.Unix(),
-		ExpiresAt: expires.Unix(),
+		Subject:    identity.Subject,
+		SessionID:  record.ID,
+		KeyActions: core.KeyStreamActions(ctx, ShellKeyActions),
+		IssuedAt:   now.Unix(),
+		ExpiresAt:  expires.Unix(),
 	})
 	if err != nil {
 		return ShellSessionView{}, err

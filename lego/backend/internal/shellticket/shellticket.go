@@ -62,14 +62,19 @@ type Claims struct {
 	// names, never by an id's prefix, so a service ticket keeps exactly the
 	// service path and a session ticket reaches only the session resolver.
 	SessionID string `json:"ags,omitempty"`
-	// KeyAction is the API-key action (core.KeyAction) the ticket was minted
-	// under when its subject is a bex API key, "" for a person (w9/125). The
-	// gateway asks bex-api at connect and on every revalidation tick whether
-	// the key's grant still covers it, and ends the shell when it does not.
-	KeyAction string `json:"ka,omitempty"`
-	IssuedAt  int64  `json:"iat"` // unix seconds
-	ExpiresAt int64  `json:"exp"` // unix seconds
-	Nonce     string `json:"jti"` // unique id for best-effort single-use
+	// KeyActions are the API-key actions (core.KeyAction) the ticket was
+	// minted under when its subject is a bex API key, none for a person
+	// (w9/125): Services Read & write's and View environment variables for a
+	// service's shell, Sandbox execution and agents.manage for an agent
+	// session's (w33/m974). The gateway asks bex-api at connect and on every
+	// revalidation tick whether the key's grant still covers each, and ends
+	// the shell when one is no longer covered. A ticket minted before the
+	// list carried one action as a string, which no longer decodes, so it is
+	// refused rather than read as a person's.
+	KeyActions []string `json:"ka,omitempty"`
+	IssuedAt   int64    `json:"iat"` // unix seconds
+	ExpiresAt  int64    `json:"exp"` // unix seconds
+	Nonce      string   `json:"jti"` // unique id for best-effort single-use
 }
 
 // Mint returns a signed, URL-safe ticket string for claims. When Nonce is empty

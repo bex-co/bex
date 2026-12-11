@@ -109,7 +109,7 @@ func (s *Service) recordCreating(ctx context.Context, ws string, box Sandbox, mo
 	defer cancel()
 	return s.Records.RecordSandbox(writeCtx, store.SandboxRecord{
 		WorkspaceID: ws, SandboxID: box.ID, Owner: box.Owner, View: view, ExpiresAt: expiresAt, CreatingUntil: &until,
-		SharedFilesystems: mounts,
+		SharedFilesystems: mounts, AgentSessionID: box.agentSession,
 	})
 }
 
@@ -152,15 +152,16 @@ func (s *Service) writeRecord(ctx context.Context, ws string, box Sandbox, ended
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordWriteTimeout)
 	defer cancel()
-	r := store.SandboxRecord{WorkspaceID: ws, SandboxID: box.ID, Owner: box.Owner, View: view, TerminatedAt: endedAt, ExpiresAt: expiresAt}
+	r := store.SandboxRecord{WorkspaceID: ws, SandboxID: box.ID, Owner: box.Owner, View: view, TerminatedAt: endedAt, ExpiresAt: expiresAt, AgentSessionID: box.agentSession}
 	if err := s.Records.RecordSandbox(writeCtx, r); err != nil {
 		log.Printf("sandbox: write record of %s: %v", box.ID, err)
 	}
 }
 
 // endedSandbox is ws's ended sandbox id as Render reads it. A sandbox with no
-// ended record, or another member's that the caller may not see (the same
-// owner-or-admin boundary as a live one), is not found.
+// ended record, another member's that the caller may not see (the same
+// owner-or-admin boundary as a live one), or an agent session's that the
+// caller's key may not see (agentSessionGate, as a live one), is not found.
 func (s *Service) endedSandbox(ctx context.Context, ws, id string) (Sandbox, error) {
 	if s.Records == nil {
 		return Sandbox{}, sandboxNotFound(id)
@@ -178,6 +179,9 @@ func (s *Service) endedSandbox(ctx context.Context, ws, id string) (Sandbox, err
 	}
 	if !allowed {
 		return Sandbox{}, sandboxNotFound(id)
+	}
+	if err := s.agentSessionGate(ctx)(r.AgentSessionID, id, core.KeyAgentsView); err != nil {
+		return Sandbox{}, err
 	}
 	return s.endedView(r)
 }
@@ -206,8 +210,9 @@ func (s *Service) endedConflict(ctx context.Context, ws, id string, err error) e
 }
 
 // endedSandboxes are ws's ended sandboxes the caller may see, less any id the
-// live list still holds; with erroredOnly, only the errored ones.
-func (s *Service) endedSandboxes(ctx context.Context, ws string, live []Sandbox, erroredOnly bool) ([]Sandbox, error) {
+// live list still holds and any agent session's that gate hides; with
+// erroredOnly, only the errored ones.
+func (s *Service) endedSandboxes(ctx context.Context, ws string, live []Sandbox, erroredOnly bool, gate agentSessionGate) ([]Sandbox, error) {
 	if s.Records == nil {
 		return nil, nil
 	}
@@ -226,6 +231,11 @@ func (s *Service) endedSandboxes(ctx context.Context, ws string, live []Sandbox,
 			continue
 		}
 		if ok, err := visible(r.Owner); err != nil {
+			return nil, err
+		} else if !ok {
+			continue
+		}
+		if ok, err := gate.sees(r.AgentSessionID); err != nil {
 			return nil, err
 		} else if !ok {
 			continue
@@ -269,5 +279,6 @@ func (s *Service) recordView(r store.SandboxRecord) (Sandbox, error) {
 		return Sandbox{}, fmt.Errorf("read sandbox record %s: %w", r.SandboxID, err)
 	}
 	box.Region = s.region()
+	box.agentSession = r.AgentSessionID
 	return box, nil
 }

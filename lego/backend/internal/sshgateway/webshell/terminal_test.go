@@ -422,7 +422,7 @@ func TestTerminalWaitEndsWhenTheKeysGrantNarrows(t *testing.T) {
 	g := newTerminalGateway(t, func(s *Server) { s.KeyGrants = &sshgateway.KeyGrantGate{Asker: grants.Client(t)} })
 	g.viewers.allow["key-1"] = true
 	id := g.session(agentsessions.PhaseResuming, "")
-	conn, _, err := dialWS(t, g.srv, mintWS(t, shellticket.Claims{Subject: "key-1", SessionID: id, KeyAction: string(agentsessions.ShellKeyAction)}))
+	conn, _, err := dialWS(t, g.srv, mintWS(t, shellticket.Claims{Subject: "key-1", SessionID: id, KeyActions: core.KeyActionStrings(agentsessions.ShellKeyActions)}))
 	if err != nil {
 		t.Fatal(err)
 	}

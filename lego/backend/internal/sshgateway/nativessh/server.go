@@ -30,6 +30,7 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,9 +51,10 @@ const (
 	permissionSubject     = "bex.subject"
 	permissionTarget      = "bex.target"
 	permissionFingerprint = "bex.fingerprint"
-	// permissionKeyAction is the action a connection whose key's owner is a
-	// bex API key is held to (w9/125); absent for a person's connection.
-	permissionKeyAction = "bex.key-action"
+	// permissionKeyActions are the actions a connection whose key's owner is
+	// a bex API key is held to (w9/125), comma-separated; absent for a
+	// person's connection.
+	permissionKeyActions = "bex.key-actions"
 	// permissionWaking marks a login held for its agent session's sandbox
 	// (w10/m597): its target names the session but no pod yet.
 	permissionWaking = "bex.waking"
@@ -377,13 +379,13 @@ func (s *Server) config(ctx context.Context) (*ssh.ServerConfig, error) {
 			s.Metrics.Authentication("rejected_target")
 			return nil, errors.New("public key rejected")
 		}
-		keyAction, err := s.keyOwnerAction(authCtx, subject, conn.User())
+		keyActions, err := s.keyOwnerActions(authCtx, subject, conn.User())
 		if err != nil {
 			s.Metrics.Authentication("rejected_target")
 			return nil, errors.New("public key rejected")
 		}
-		if keyAction != "" {
-			permissions.Extensions[permissionKeyAction] = keyAction
+		if len(keyActions) > 0 {
+			permissions.Extensions[permissionKeyActions] = strings.Join(keyActions, ",")
 		}
 		if wake.state != "" {
 			var told *refusal
@@ -581,7 +583,10 @@ func (s *Server) serveConn(ctx context.Context, raw net.Conn, config *ssh.Server
 	if err != nil {
 		return err
 	}
-	sticky := &connectionTarget{target: target, keyAction: conn.Permissions.Extensions[permissionKeyAction]}
+	sticky := &connectionTarget{target: target}
+	if held := conn.Permissions.Extensions[permissionKeyActions]; held != "" {
+		sticky.keyActions = strings.Split(held, ",")
+	}
 	acquired, limitScope := s.Limits.Acquire(subject)
 	if !acquired {
 		s.Metrics.LimitRejected(limitScope)
@@ -1008,24 +1013,14 @@ func (s *Server) reassert(ctx context.Context, subject, fingerprint, connUser st
 	if err != nil {
 		return apps.SSHInstanceTarget{}, resolveFailure(err)
 	}
-	if sticky.keyAction != "" {
-		if err := s.KeyGrants.RequireTicket(lookupCtx, subject, sticky.keyAction); err != nil {
-			if errors.Is(err, core.ErrForbidden) {
-				return apps.SSHInstanceTarget{}, &reauthFailure{cause: causeKeyGrantDenied, definite: true, err: err}
-			}
-			return apps.SSHInstanceTarget{}, &reauthFailure{cause: causeKeyGrantCheck, err: err}
+	// A key-owned connection is held to every action it was admitted under,
+	// so narrowing the key to drop any of them ends it on the next
+	// reauthorization (w9/125, w31/168, w33/m974).
+	if err := s.KeyGrants.RequireTicket(lookupCtx, subject, sticky.keyActions...); err != nil {
+		if errors.Is(err, core.ErrForbidden) {
+			return apps.SSHInstanceTarget{}, &reauthFailure{cause: causeKeyGrantDenied, definite: true, err: err}
 		}
-		// w31/168: a key-owned connection to an agent session's sandbox is
-		// held to agents.manage beside its ticket action, so narrowing the
-		// key to drop the agents grant ends it on the next reauthorization.
-		if sshgateway.AgentSessionUsername(connUser) {
-			if err := s.KeyGrants.RequireTicket(lookupCtx, subject, string(core.KeyAgentsManage)); err != nil {
-				if errors.Is(err, core.ErrForbidden) {
-					return apps.SSHInstanceTarget{}, &reauthFailure{cause: causeKeyGrantDenied, definite: true, err: err}
-				}
-				return apps.SSHInstanceTarget{}, &reauthFailure{cause: causeKeyGrantCheck, err: err}
-			}
-		}
+		return apps.SSHInstanceTarget{}, &reauthFailure{cause: causeKeyGrantCheck, err: err}
 	}
 	return target, nil
 }
@@ -1043,36 +1038,35 @@ func (s *Server) rereadKey(ctx context.Context, subject, fingerprint string) (st
 	return registered, nil
 }
 
-// keyOwnerAction asks, at authentication, whether the key's owner is a bex
-// API key whose grant covers a shell on the target (w9/125): Services Read &
-// write's one-off jobs on a service, as its shell ticket needs, and Sandbox
-// execution beside agents.manage on an agent session's sandbox — the pair
-// session wake needs, since the sandbox is credential-capable (w31/168). It
-// returns the ticket action a key owner's connection is held to (the session
-// pair is re-checked on every reauthorization), "" for a person or when no
-// gate is wired.
-func (s *Server) keyOwnerAction(ctx context.Context, subject, connUser string) (string, error) {
+// keyOwnerActions asks, at authentication, whether the key's owner is a bex
+// API key whose grant covers a shell on the target (w9/125): on a service,
+// the pair its shell ticket needs (apps.ShellKeyActions: one-off jobs and
+// View environment variables, since a shell reads them, w33/m974), and on an
+// agent session's sandbox, the pair its Terminal ticket needs
+// (agentsessions.ShellKeyActions: Sandbox execution and agents.manage, since
+// the sandbox is credential-capable, w31/168). It returns the actions a key
+// owner's connection is held to on every reauthorization, none for a person
+// or when no gate is wired.
+func (s *Server) keyOwnerActions(ctx context.Context, subject, connUser string) ([]string, error) {
 	if s.KeyGrants == nil {
-		return "", nil
+		return nil, nil
 	}
-	action := string(apps.ShellKeyAction)
+	held := apps.ShellKeyActions
 	if sshgateway.AgentSessionUsername(connUser) {
-		action = string(core.KeySandboxesExec)
-		if managed, err := s.KeyGrants.RequireSubject(ctx, subject, string(core.KeyAgentsManage)); err != nil || !managed {
-			return "", err
-		}
+		held = agentsessions.ShellKeyActions
 	}
-	key, err := s.KeyGrants.RequireSubject(ctx, subject, action)
+	actions := core.KeyActionStrings(held)
+	key, err := s.KeyGrants.RequireSubject(ctx, subject, actions...)
 	if err != nil || !key {
-		return "", err
+		return nil, err
 	}
-	return action, nil
+	return actions, nil
 }
 
 // toldRefusal is the refusal of resolving connUser that the client is told
 // about, if any: a login requirement, or an agent session with no sandbox to
 // open. The second is told to a key owner only when its grant covers the
-// target, the check an admitted connection passes next (keyOwnerAction).
+// target, the check an admitted connection passes next (keyOwnerActions).
 func (s *Server) toldRefusal(ctx context.Context, subject, connUser string, err error) (refusal, bool) {
 	if r, ok := loginRefusal(err); ok {
 		return r, true
@@ -1081,7 +1075,7 @@ func (s *Server) toldRefusal(ctx context.Context, subject, connUser string, err 
 	if !ok || !sshgateway.AgentSessionUsername(connUser) {
 		return refusal{}, false
 	}
-	if _, err := s.keyOwnerAction(ctx, subject, connUser); err != nil {
+	if _, err := s.keyOwnerActions(ctx, subject, connUser); err != nil {
 		return refusal{}, false
 	}
 	return r, true
@@ -1150,10 +1144,10 @@ func (s *Server) revalidator(subject, fingerprint, connUser string, sticky *conn
 type connectionTarget struct {
 	mu     sync.RWMutex
 	target apps.SSHInstanceTarget
-	// keyAction is fixed at authentication: the action a connection whose
+	// keyActions are fixed at authentication: the actions a connection whose
 	// key's owner is a bex API key is held to on every reauthorization
-	// (w9/125), "" for a person's.
-	keyAction string
+	// (w9/125), none for a person's.
+	keyActions []string
 }
 
 func (t *connectionTarget) Get() apps.SSHInstanceTarget {

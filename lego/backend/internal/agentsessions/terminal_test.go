@@ -19,6 +19,7 @@ package agentsessions
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -121,7 +122,7 @@ func TestTerminalOnAClosedSessionStartsItOnceAsTheCaller(t *testing.T) {
 	svc, st, lc, id := terminalFixture(t)
 	created := lc.created
 	view, claims := mintTerminal(t, svc, caller("alice"), id)
-	if view.Sandbox != ShellSandboxStarting || claims.Subject != "alice" || claims.KeyAction != "" {
+	if view.Sandbox != ShellSandboxStarting || claims.Subject != "alice" || len(claims.KeyActions) != 0 {
 		t.Fatalf("mint = sandbox %q, claims %+v; want starting, alice's, naming no key action", view.Sandbox, claims)
 	}
 	row := st.rows[id]
@@ -228,8 +229,8 @@ func TestTerminalHoldsABexAPIKeyToItsGrant(t *testing.T) {
 		t.Fatalf("a key without agents.manage = %v with %d starts, want the closed sandbox's refusal and none", err, lc.created-created)
 	}
 	view, claims := mintTerminal(t, svc, apiKey(svc, "key-rw", sandboxExecution, agentsReadWrite), id)
-	if view.Sandbox != ShellSandboxStarting || claims.KeyAction != string(ShellKeyAction) || lc.created != created+1 || st.rows[id].Phase != PhaseResuming {
-		t.Fatalf("a key with agents.manage = %q, claims %+v, %d starts; want starting, held to %s", view.Sandbox, claims, lc.created-created, ShellKeyAction)
+	if view.Sandbox != ShellSandboxStarting || !slices.Equal(claims.KeyActions, []string{string(core.KeySandboxesExec), string(core.KeyAgentsManage)}) || lc.created != created+1 || st.rows[id].Phase != PhaseResuming {
+		t.Fatalf("a key with agents.manage = %q, claims %+v, %d starts; want starting, held to %v", view.Sandbox, claims, lc.created-created, ShellKeyActions)
 	}
 }
 

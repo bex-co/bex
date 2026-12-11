@@ -56,6 +56,13 @@ type SandboxRecord struct {
 	// after; none for a sandbox that mounts none. RecordSandbox writes them;
 	// SandboxSharedFilesystems reads them back.
 	SharedFilesystems []SandboxSharedFilesystemMount
+	// AgentSessionID is the agent session, or repository environment build,
+	// the sandbox was bound to: its bex.co/agent-session stamp (migration
+	// 0402); "" for a Render sandbox. An ended sandbox's stamp is gone with its
+	// OpenSandbox object, and a bex API key without the agents permissions must
+	// not see an ended agent session's sandbox any more than a live one
+	// (w33/m974), so the record keeps it.
+	AgentSessionID string
 }
 
 // SandboxSharedFilesystemMount is one shared filesystem a sandbox mounts: the
@@ -72,7 +79,8 @@ type SandboxSharedFilesystemMount struct {
 // changes after it; the view is written when no record exists (a sandbox
 // created before records did). The first end wins, and an ended record never
 // becomes live again. The shared filesystems are written with the record, so
-// an ending write, which carries none, keeps the ones written at create.
+// an ending write, which carries none, keeps the ones written at create. The
+// agent session is the one written first, or the end's when none was.
 func (s *PGStore) RecordSandbox(ctx context.Context, r SandboxRecord) error {
 	var mounts any // SQL NULL for a sandbox that mounts none
 	if len(r.SharedFilesystems) > 0 {
@@ -83,9 +91,10 @@ func (s *PGStore) RecordSandbox(ctx context.Context, r SandboxRecord) error {
 		mounts = raw
 	}
 	_, err := s.Pool.Exec(ctx, `
-		INSERT INTO sandbox_records (workspace_id, sandbox_id, owner, view, terminated_at, expires_at, creating_until, shared_filesystems) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		ON CONFLICT (workspace_id, sandbox_id) DO UPDATE SET terminated_at = EXCLUDED.terminated_at
-		WHERE sandbox_records.terminated_at IS NULL`, r.WorkspaceID, r.SandboxID, r.Owner, r.View, r.TerminatedAt, r.ExpiresAt, r.CreatingUntil, mounts)
+		INSERT INTO sandbox_records (workspace_id, sandbox_id, owner, view, terminated_at, expires_at, creating_until, shared_filesystems, agent_session_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (workspace_id, sandbox_id) DO UPDATE SET terminated_at = EXCLUDED.terminated_at,
+		  agent_session_id = COALESCE(NULLIF(sandbox_records.agent_session_id, ''), EXCLUDED.agent_session_id)
+		WHERE sandbox_records.terminated_at IS NULL`, r.WorkspaceID, r.SandboxID, r.Owner, r.View, r.TerminatedAt, r.ExpiresAt, r.CreatingUntil, mounts, r.AgentSessionID)
 	return classify("sandbox record", err)
 }
 
@@ -238,9 +247,9 @@ func (s *PGStore) ExpireSandboxRecords(ctx context.Context, now time.Time) error
 func (s *PGStore) GetSandboxRecord(ctx context.Context, workspaceID, sandboxID string) (SandboxRecord, error) {
 	r := SandboxRecord{WorkspaceID: workspaceID, SandboxID: sandboxID}
 	err := s.Pool.QueryRow(ctx, `
-		SELECT owner, view, terminated_at, expires_at, creating_until, errored FROM sandbox_records
+		SELECT owner, view, terminated_at, expires_at, creating_until, errored, agent_session_id FROM sandbox_records
 		WHERE workspace_id = $1 AND sandbox_id = $2`, workspaceID, sandboxID).
-		Scan(&r.Owner, &r.View, &r.TerminatedAt, &r.ExpiresAt, &r.CreatingUntil, &r.Errored)
+		Scan(&r.Owner, &r.View, &r.TerminatedAt, &r.ExpiresAt, &r.CreatingUntil, &r.Errored, &r.AgentSessionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxRecord{}, ErrNotFound
 	}
@@ -264,9 +273,9 @@ func pastDeadline(n int) string {
 func (s *PGStore) EndedSandbox(ctx context.Context, workspaceID, sandboxID string, now time.Time) (SandboxRecord, error) {
 	r := SandboxRecord{WorkspaceID: workspaceID, SandboxID: sandboxID}
 	err := s.Pool.QueryRow(ctx, `
-		SELECT owner, view, COALESCE(terminated_at, expires_at), errored FROM sandbox_records
+		SELECT owner, view, COALESCE(terminated_at, expires_at), errored, agent_session_id FROM sandbox_records
 		WHERE workspace_id = $1 AND sandbox_id = $2 AND (terminated_at IS NOT NULL OR `+pastDeadline(3)+`)`, workspaceID, sandboxID, now).
-		Scan(&r.Owner, &r.View, &r.TerminatedAt, &r.Errored)
+		Scan(&r.Owner, &r.View, &r.TerminatedAt, &r.Errored, &r.AgentSessionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxRecord{}, ErrNotFound
 	}
@@ -285,7 +294,7 @@ func (s *PGStore) EndedSandboxes(ctx context.Context, workspaceID string, errore
 		ended, args = `errored`, args[:1]
 	}
 	rows, err := s.Pool.Query(ctx, `
-		SELECT sandbox_id, owner, view, COALESCE(terminated_at, expires_at), errored FROM sandbox_records
+		SELECT sandbox_id, owner, view, COALESCE(terminated_at, expires_at), errored, agent_session_id FROM sandbox_records
 		WHERE workspace_id = $1 AND `+ended+`
 		ORDER BY COALESCE(terminated_at, expires_at) DESC, sandbox_id`, args...)
 	if err != nil {
@@ -295,7 +304,7 @@ func (s *PGStore) EndedSandboxes(ctx context.Context, workspaceID string, errore
 	var out []SandboxRecord
 	for rows.Next() {
 		r := SandboxRecord{WorkspaceID: workspaceID}
-		if err := rows.Scan(&r.SandboxID, &r.Owner, &r.View, &r.TerminatedAt, &r.Errored); err != nil {
+		if err := rows.Scan(&r.SandboxID, &r.Owner, &r.View, &r.TerminatedAt, &r.Errored, &r.AgentSessionID); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

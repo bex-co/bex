@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -175,27 +176,73 @@ var anyKeyWrites = map[string]bool{
 	"REST POST /v1/cli-telemetry-events": true,
 }
 
-// A secret is never revealed on a resource's plain read: every sensitive read
-// needs an action no plain resource view is.
-func TestKeyPermissionSensitiveReadsNeedASecretView(t *testing.T) {
-	secretViews := map[core.KeyAction]bool{
-		core.KeyServicesEnv: true, core.KeyEnvGroupsValues: true, core.KeyBuildSourcesEnv: true,
-		core.KeyPostgresCredentials: true, core.KeyPostgresExports: true, core.KeyKeyValueConnection: true,
-		core.KeyObjectsView: true,
-	}
-	for op, class := range classifiedOps {
+// secretViews are the actions that reveal a secret's value: what every
+// sensitive operation needs one of.
+var secretViews = map[core.KeyAction]bool{
+	core.KeyServicesEnv: true, core.KeyEnvGroupsValues: true, core.KeyBuildSourcesEnv: true,
+	core.KeyPostgresCredentials: true, core.KeyPostgresExports: true, core.KeyKeyValueConnection: true,
+	core.KeyObjectsView: true,
+}
+
+// sensitiveWithoutASecretView are the sensitive operations that need no
+// secret view, each with its reason. A write action is not a reason: a shell
+// is a write that reads every environment variable and secret file, and it
+// passed this guard on Services Read & write alone until w33/m974.
+var sensitiveWithoutASecretView = map[string]string{
+	"REST POST /v1/agent-sessions/{id}/shell-ticket": "an agent session's Terminal reads its sandbox, which Sandbox execution " +
+		"already reads by running a command; it also needs agents.manage (w31/168)",
+	"GQL Mutation.createAgentSessionShellSession": "an agent session's Terminal reads its sandbox, which Sandbox execution " +
+		"already reads by running a command; it also needs agents.manage (w31/168)",
+}
+
+// sensitiveLackingASecretView is the guard's comparison: the sensitive
+// operations in classes whose entry in table needs no secret view, is not
+// KeyNoGrant (which no scoped key reaches) and is not a named exception.
+func sensitiveLackingASecretView(classes map[string]string, table map[string][]core.KeyAction) []string {
+	var out []string
+	for op, class := range classes {
 		if class != core.OpClassSensitive {
 			continue
 		}
-		need := keyPermissionOps[op]
-		if slices.ContainsFunc(need, func(a core.KeyAction) bool { return secretViews[a] }) {
+		need := table[op]
+		if slices.ContainsFunc(need, func(a core.KeyAction) bool { return secretViews[a] || a == core.KeyNoGrant }) {
 			continue
 		}
-		// A sensitive write (a shell, a group link) needs its own write action.
-		if slices.ContainsFunc(need, func(a core.KeyAction) bool { return !readLevelActions()[a] }) {
+		if _, ok := sensitiveWithoutASecretView[op]; ok {
 			continue
 		}
-		t.Errorf("%s reveals a secret but needs only %v", op, need)
+		out = append(out, op)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// A secret is never revealed on a resource's plain read, nor through a write
+// that also reads it: every sensitive operation needs a secret view, unless
+// it is a named exception.
+func TestKeyPermissionSensitiveReadsNeedASecretView(t *testing.T) {
+	for _, op := range sensitiveLackingASecretView(classifiedOps, keyPermissionOps) {
+		t.Errorf("%s reveals a secret but needs only %v", op, keyPermissionOps[op])
+	}
+	for op := range sensitiveWithoutASecretView {
+		if classifiedOps[op] != core.OpClassSensitive {
+			t.Errorf("sensitiveWithoutASecretView[%q] is not a sensitive operation (remove it)", op)
+		}
+		if slices.ContainsFunc(keyPermissionOps[op], func(a core.KeyAction) bool { return secretViews[a] }) {
+			t.Errorf("sensitiveWithoutASecretView[%q] needs a secret view already (remove it)", op)
+		}
+	}
+}
+
+// The guard has teeth: a shell ticket mapped back to Services Read & write
+// alone, the mapping w33/m974 replaced, is reported on both surfaces.
+func TestKeyPermissionSensitiveGuardReportsTheShellOnAWriteAlone(t *testing.T) {
+	table := maps.Clone(keyPermissionOps)
+	table["REST POST /v1/services/{id}/shell-ticket"] = []core.KeyAction{core.KeyServicesJobs}
+	table["GQL Mutation.createShellSession"] = []core.KeyAction{core.KeyServicesJobs}
+	want := []string{"GQL Mutation.createShellSession", "REST POST /v1/services/{id}/shell-ticket"}
+	if got := sensitiveLackingASecretView(classifiedOps, table); !slices.Equal(got, want) {
+		t.Fatalf("reported = %v, want %v", got, want)
 	}
 }
 
