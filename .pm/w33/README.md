@@ -67,7 +67,7 @@
 
 - [x] **026** — [REST `PATCH` reads `envSpecificDetails` by the service's runtime](done/026.md) (~1h) ← same brainstorm, item 4; transfers w34-routine/535 — **DONE 2026-12-11**: `dockerCommand` on a native or buildpack service, `startCommand` on a Docker or image web, private or worker service, both keys together, and disagreeing `buildCommand` spellings answer `400`, judged by the build the patch moves to; a Docker or image cron still takes `startCommand`
 
-- [ ] **027** — [Commands on a service linked to a build source follow the build source](027.md) (~45m) ← same brainstorm, item 5; transfers w34-routine/291. Depends on m972 t001
+- [x] **027** — [Commands on a service linked to a build source follow the build source](done/027.md) (~45m) ← same brainstorm, item 5; transfers w34-routine/291. Depends on m972 t001 — **DONE 2026-12-11**: REST `PATCH`, GraphQL and MCP refuse a build command on a linked service and a cleared command on a native source's service, a cron's included, with the link's `BUILD_SOURCE_COMMAND_INCOMPATIBLE`; REST judges `startCommand` and `dockerCommand` by the source's runtime, and every linked service still exports.
 
 - [ ] **028** — [The dashboard's runtime change asks for build and start commands when the new runtime is native](028.md) (~1h) ← follow-up from w33/m973 t005 (Render parity), 2026-12-10
 

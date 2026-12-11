@@ -6138,7 +6138,7 @@ func (s *Service) SetCommands(ctx context.Context, name string, buildCommand, st
 	if err != nil {
 		return AppView{}, err
 	}
-	if err := s.checkCommands(ctx, a, buildCommand, startCommand); err != nil {
+	if err := s.checkCommands(ctx, a, buildCommand, startCommand, ""); err != nil {
 		return AppView{}, err
 	}
 	set := func(spec *appv1alpha1.AppSpec) {

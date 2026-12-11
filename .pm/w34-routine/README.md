@@ -289,7 +289,7 @@
 - [x] **288** — Transferred to [w36/m952](../w36/done/m952/README.md) ([QA evidence](../w36/done/m952/source-288.md)).
 - [x] **289** — Transferred to [w33/m973](../w33/done/m973/README.md) ([QA evidence](../w33/done/m973/source-289.md)).
 - [x] **290** — [`apps.Service.UpdateDisk` and Blueprint `disk` sync overwrite `App.Spec.Disk` without preserving `RestoreSnapshot`, canceling pending disk snapshot restores and triggering false Blueprint `update` plans](done/290.md) (~25m) ← from `/qa-find-bugs-mcp w31` 2026-11-29 (major) — superseded by [`w35/m824`](../w35/done/m824/README.md) 2026-12-06
-- [x] **291** — Transferred to [w33/027](../w33/027.md) (QA evidence included).
+- [x] **291** — Transferred to [w33/027](../w33/done/027.md) (QA evidence included).
 - [x] **292** — [`apps.Service.GenerateBlueprint` silently drops `autoDeployTrigger: "off"` on build-source-linked services across MCP, REST, and GraphQL](done/292.md) (~15m) ← from `/qa-find-bugs-mcp w31` 2026-11-29 (minor) — transferred to [w36/007](../w36/done/007.md)
 - [x] **293** — Transferred to [w33/022](../w33/done/022.md) (QA evidence included).
 - [ ] **294** — [Pre-authorization input validation in `agentsessions` mutation adapters (`MCP set_agent_session_tags`, `REST PUT /v1/agent-sessions/{id}/tags`, and `MCP upload_agent_attachment`) returns `400` instead of `403 FORBIDDEN`](294.md) (~25m) ← from `/qa-find-bugs-mcp w31` 2026-11-29 (major)

@@ -444,7 +444,10 @@ func (s *Service) checkPreDeployCommand(ctx context.Context, a *appv1alpha1.App,
 	return checkPreDeployPlan(a.Spec.Tier, command)
 }
 
-func (s *Service) checkCommands(ctx context.Context, a *appv1alpha1.App, buildCommand, startCommand *string) error {
+// checkCommands judges a build and start command write. startKey is the REST
+// envSpecificDetails key the start command arrived under, "" on MCP and
+// GraphQL (ServicePatch.StartCommandKey).
+func (s *Service) checkCommands(ctx context.Context, a *appv1alpha1.App, buildCommand, startCommand *string, startKey string) error {
 	// What gets built is what runs, so this is the same identity change that
 	// repointing the source is (w4/m126).
 	if err := s.requireUnprotected(ctx, a, "redefine"); err != nil {
@@ -453,19 +456,51 @@ func (s *Service) checkCommands(ctx context.Context, a *appv1alpha1.App, buildCo
 	if startCommand != nil && !startCommandApplies(a.Spec.Type) {
 		return errStartCommandNotApplicable(a.Spec.Type)
 	}
-	if buildCommand == nil || strings.TrimSpace(*buildCommand) == "" {
-		return nil
-	}
-	if prebuiltImageSource(a.Spec) {
-		return errPrebuiltImageField("buildCommand")
-	}
-	// A service linked to a build source has no build of its own (w33/027).
-	if a.Spec.Repo == "" {
-		return nil
+	if a.Spec.BuildSource != nil {
+		if buildCommand != nil && strings.TrimSpace(*buildCommand) != "" {
+			return fmt.Errorf("%w: buildCommand cannot be set on a service linked to a build source; the build source provides it", core.ErrBadRequest)
+		}
+		if startCommand == nil {
+			return nil
+		}
+		return s.checkLinkedStart(ctx, a, *startCommand, startKey)
 	}
 	// A runtime change in the same PATCH is applied after the commands, so
 	// judge the build the service will have (w33/m972).
-	return checkBuildCommandRuns(targetBuildStrategy(a.Spec, patchTargetRuntime(ctx)), *buildCommand)
+	build := targetBuildStrategy(a.Spec, patchTargetRuntime(ctx))
+	if buildCommand != nil && strings.TrimSpace(*buildCommand) != "" {
+		if prebuiltImageSource(a.Spec) {
+			return errPrebuiltImageField("buildCommand")
+		}
+		if err := checkBuildCommandRuns(build, *buildCommand); err != nil {
+			return err
+		}
+	}
+	return checkStartCommandKey(a.Spec.Type, startKey, build)
+}
+
+// checkLinkedStart judges command, the command a service linked to a build
+// source runs (a cron's included), by Render's link rule for that build
+// source (buildSourceStartRule): an update keeps what linking it requires, so
+// a native source's service is never left without the start command its
+// deploys and its Blueprint export need (w33/027). key is the REST
+// envSpecificDetails key it arrived under. A command without one (MCP,
+// GraphQL) is the one the source's runtime reads, as on an unlinked service,
+// and a cron's command takes either key on a Docker or image source
+// (checkStartCommandKey).
+func (s *Service) checkLinkedStart(ctx context.Context, a *appv1alpha1.App, command, key string) error {
+	command = strings.TrimSpace(command)
+	if key == "" && command != "" {
+		return nil
+	}
+	ref := core.BuildSourceIDOf(a)
+	carrier := s.linkedBuildSource(ctx, a.Labels[core.LabelTenant], ref)
+	if carrier == nil {
+		return fmt.Errorf("%w: build source %s of this service cannot be read", core.ErrUnavailable, ref)
+	}
+	native := buildSourceNative(carrier.Spec)
+	docker := key == startCommandKeyDocker || (!native && (key == "" || a.Spec.Type == appv1alpha1.TypeCronJob))
+	return buildSourceStartRule(native, command, docker, ref)
 }
 
 // The envSpecificDetails keys a REST PATCH may send a start command under
@@ -485,17 +520,17 @@ const (
 // same PATCH included. A cron's command is runtime-independent on bex's wire:
 // its read carries startCommand on every runtime, which the pinned CLI's clone
 // reads, so a Docker or image cron takes either key (w9/m165). A service
-// linked to a build source has no build of its own to judge (w33/027).
+// linked to a build source is judged by its source (checkLinkedStart).
 // Without a key (MCP, GraphQL) there is nothing to judge (w33/026).
-func checkStartCommandKey(spec appv1alpha1.AppSpec, key, build string) error {
-	if key == "" || spec.BuildSource != nil {
+func checkStartCommandKey(svcType, key, build string) error {
+	if key == "" {
 		return nil
 	}
 	docker := readsDockerCommand(build)
 	switch {
 	case key == startCommandKeyDocker && !docker:
 		return fmt.Errorf("%w: dockerCommand is only supported for docker and image runtimes; send startCommand instead", core.ErrBadRequest)
-	case key == startCommandKeyNative && docker && spec.Type != appv1alpha1.TypeCronJob:
+	case key == startCommandKeyNative && docker && svcType != appv1alpha1.TypeCronJob:
 		return fmt.Errorf("%w: startCommand is only supported for native runtimes; send dockerCommand instead", core.ErrBadRequest)
 	}
 	return nil
@@ -706,6 +741,9 @@ func (s *Service) checkCronJob(ctx context.Context, a *appv1alpha1.App, name str
 	}
 	if a.Spec.Type != appv1alpha1.TypeCronJob {
 		return fmt.Errorf("%w: service %q is not a cron_job", core.ErrBadRequest, name)
+	}
+	if command != nil && a.Spec.BuildSource != nil {
+		return s.checkLinkedStart(ctx, a, *command, "")
 	}
 	return nil
 }

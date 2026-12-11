@@ -475,13 +475,10 @@ var servicePatchTable = []servicePatchOp{
 		fields:  []string{"BuildCommand", "StartCommand", "StartCommandKey"},
 		present: func(p ServicePatch) bool { return p.BuildCommand != nil || p.StartCommand != nil },
 		check: func(ctx context.Context, s *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
-			if err := s.checkCommands(ctx, probe, p.BuildCommand, p.StartCommand); err != nil {
+			if err := s.checkCommands(ctx, probe, p.BuildCommand, p.StartCommand, p.StartCommandKey); err != nil {
 				return err
 			}
 			strategy := targetBuildStrategy(probe.Spec, patchTargetRuntime(ctx))
-			if err := checkStartCommandKey(probe.Spec, p.StartCommandKey, strategy); err != nil {
-				return err
-			}
 			if p.BuildCommand != nil && !imageBuildCommandEcho(probe.Spec, p.BuildCommand) {
 				setBuildCommand(&probe.Spec, *p.BuildCommand)
 			}
