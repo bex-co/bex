@@ -533,6 +533,24 @@ func progressEntry(deployID string, t time.Time, msg string) LogEntry {
 	}
 }
 
+// lineWriter makes one of the deploy deployID's lines, stamped at t:
+// progressEntry for the platform's, buildWrittenEntry for its build's.
+type lineWriter func(deployID string, t time.Time, msg string) LogEntry
+
+// buildWrittenEntry is a line Render's build or native instance writes, which
+// the deploy log narrates from the row: the clone lines and lost-access notice,
+// the empty build command line, the publish step's output and `==> Running
+// '<command>'`. bex's build pod and native-init write the same lines where
+// their output reaches the log. Render's log API gives each buildLineLevel,
+// where the platform's own lines carry no level (ivanseibel/tretta's
+// 04b-render-logs.json, w4/837), so a level read judges each narrated line as
+// it judges the written one.
+func buildWrittenEntry(deployID string, t time.Time, msg string) LogEntry {
+	e := progressEntry(deployID, t, msg)
+	e.Labels[LabelLevel] = buildLineLevel
+	return e
+}
+
 // styled is line, a plain `==> <text>` narration line, written in Render's
 // form f (w32/m576). Each line is given its form where it is written: Render's
 // own where a capture of Render's log API shows the line, renderlog.Plain for
@@ -644,7 +662,7 @@ func narratedCloneEntries(buildID string, d DeployProgress, repo, branch string)
 		}
 	}
 	cloningEntry := func(msg string) LogEntry {
-		e := progressEntry(buildID, cloningAt, msg)
+		e := buildWrittenEntry(buildID, cloningAt, msg)
 		if !cloningAt.Equal(d.StartedAt) {
 			e.idStamp = d.StartedAt.UTC().Format(time.RFC3339Nano)
 		}
@@ -657,10 +675,10 @@ func narratedCloneEntries(buildID string, d DeployProgress, repo, branch string)
 	out = append(out, cloningEntry(renderlog.BuildShell.Line(renderlog.CloningFrom(renderlog.CloneURL(repo)))))
 	if cloneCheckedOut(d) {
 		if core.ValidCommitSHA(d.Commit) {
-			out = append(out, progressEntry(buildID, checkedOutAt, renderlog.BuildShell.Line(renderlog.CheckingOutCommit(d.Commit, cmp.Or(branch, appv1alpha1.DefaultBranch)))))
+			out = append(out, buildWrittenEntry(buildID, checkedOutAt, renderlog.BuildShell.Line(renderlog.CheckingOutCommit(d.Commit, cmp.Or(branch, appv1alpha1.DefaultBranch)))))
 		}
 		if !missingRootDirectory(d) {
-			out = append(out, progressEntry(buildID, checkedOutAt, renderlog.BuildShell.Line(renderlog.EmptyBuildCommand)))
+			out = append(out, buildWrittenEntry(buildID, checkedOutAt, renderlog.BuildShell.Line(renderlog.EmptyBuildCommand)))
 		}
 	}
 	return out
@@ -757,9 +775,7 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 		// Build Source carriers never run pre-deploy, rollout, port scans,
 		// live URLs, or Managed OIDC (ADR097 §Decision 1, ADR116 D12).
 		if includeClosing && !d.FinishedAt.IsZero() {
-			for _, msg := range closingLines(d, pc.serviceType) {
-				add(d.FinishedAt, msg)
-			}
+			out = append(out, closingEntries(buildID, d, pc.serviceType)...)
 		}
 		return out
 	}
@@ -832,9 +848,7 @@ func buildProgressLines(d DeployProgress, pc progressContext, includeClosing, ho
 	out = append(out, rolloutLinesWith(d, deploying, includeClosing)...)
 	out = append(out, portScanLines(d)...)
 	if includeClosing && !d.FinishedAt.IsZero() {
-		for _, msg := range closingLines(d, pc.serviceType) {
-			add(d.FinishedAt, msg)
-		}
+		out = append(out, closingEntries(buildID, d, pc.serviceType)...)
 		// Each line of the block has its own moment: a line's id is its
 		// instance, moment and text, and the block repeats two of its lines.
 		for i, msg := range primaryURLLines(d) {
@@ -896,7 +910,7 @@ func preDeployLinesWith(d DeployProgress, includeVerdict bool) []LogEntry {
 		return nil
 	}
 	var out []LogEntry
-	add := func(t time.Time, msg string) {
+	put := func(write lineWriter, t time.Time, msg string) {
 		if !last.IsZero() && !t.After(last) {
 			t = last.Add(rolloutLineStep)
 		}
@@ -904,11 +918,12 @@ func preDeployLinesWith(d DeployProgress, includeVerdict bool) []LogEntry {
 			t = d.FinishedAt
 		}
 		last = t
-		out = append(out, progressEntry(d.ID, t, msg))
+		out = append(out, write(d.ID, t, msg))
 	}
+	add := func(t time.Time, msg string) { put(progressEntry, t, msg) }
 	add(run.StartedAt, fmt.Sprintf(preDeployStartingLineFormat, run.Command))
 	if run.Native && !run.ContainerStartedAt.IsZero() {
-		add(run.ContainerStartedAt, runningLine(run.Command))
+		put(buildWrittenEntry, run.ContainerStartedAt, runningLine(run.Command))
 	}
 	if !includeVerdict {
 		return out
@@ -1049,15 +1064,16 @@ func rolloutLinesWith(d DeployProgress, deploying, includeClosing bool) []LogEnt
 	// has without it (idStamp): the live tail sent it before the deploy
 	// settled, and must not send it again (w6/m772).
 	last, unheld := d.StartedAt, d.StartedAt
-	add := func(t time.Time, msg string) {
+	put := func(write lineWriter, t time.Time, msg string) {
 		at, own := hold(t, last), hold(t, unheld)
 		last, unheld = at, own
-		e := progressEntry(d.ID, at, msg)
+		e := write(d.ID, at, msg)
 		if !at.Equal(own) {
 			e.idStamp = own.UTC().Format(time.RFC3339Nano)
 		}
 		out = append(out, e)
 	}
+	add := func(t time.Time, msg string) { put(progressEntry, t, msg) }
 	emitVerdict := func() {
 		at := d.FirstExitAt
 		// Kubelet stamps Terminated.FinishedAt in whole seconds; hold it at
@@ -1172,7 +1188,7 @@ func rolloutLinesWith(d DeployProgress, deploying, includeClosing bool) []LogEnt
 		if ev.isRestart {
 			add(ev.at, styled(renderlog.PlatformWarning, fmt.Sprintf(instanceRestartedLineFormat, ev.instance)))
 		} else {
-			add(ev.at, runningLine(d.StartCommand))
+			put(buildWrittenEntry, ev.at, runningLine(d.StartCommand))
 			startIdx++
 		}
 	}
@@ -1504,23 +1520,40 @@ func primaryURLLines(d DeployProgress) []string {
 // the output of one that ran out of memory stops where the kernel killed it,
 // so its reason, Render's "Ran out of memory (used over 8GB) while building
 // your code", comes first too (w33/m590).
-func closingLines(d DeployProgress, serviceType string) []string {
+//
+// output is the publish step's lines, which Render's build writes (and bex's
+// build pod writes for a build that checks its own directories), and closing
+// the platform's lines after them.
+func closingLines(d DeployProgress, serviceType string) (output, closing []string) {
 	if serviceType != appv1alpha1.TypeBuildSource && (hasFirstExitVerdict(d) || preDeployTimedOut(d)) {
-		return nil
+		return nil, nil
 	}
 	verdict, form := rendersVerdict(d, serviceType)
 	if verdict == "" {
-		return terminalLines(d.Status, serviceType, d.FailureReason)
+		return nil, terminalLines(d.Status, serviceType, d.FailureReason)
 	}
-	var out []string
 	if reason := strings.TrimSpace(d.FailureReason); verdict == buildFailedLine {
-		if output, ok := appv1alpha1.PublishOutput(reason); ok {
-			out = publishOutputLines(output)
+		if published, ok := appv1alpha1.PublishOutput(reason); ok {
+			output = publishOutputLines(published)
 		} else if appv1alpha1.IsBuildOutOfMemory(reason) {
-			out = narrated([]string{reason})
+			closing = narrated([]string{reason})
 		}
 	}
-	return append(out, styled(form, verdict), styled(renderlog.PlatformStep, troubleshootLine))
+	return output, append(closing, styled(form, verdict), styled(renderlog.PlatformStep, troubleshootLine))
+}
+
+// closingEntries are closingLines as the lines of the build id at d's close,
+// the publish step's output written as its build's (buildWrittenEntry).
+func closingEntries(id string, d DeployProgress, serviceType string) []LogEntry {
+	output, closing := closingLines(d, serviceType)
+	out := make([]LogEntry, 0, len(output)+len(closing))
+	for _, msg := range output {
+		out = append(out, buildWrittenEntry(id, d.FinishedAt, msg))
+	}
+	for _, msg := range closing {
+		out = append(out, progressEntry(id, d.FinishedAt, msg))
+	}
+	return out
 }
 
 // rendersVerdict is Render's verdict line for a failed deploy whose close
@@ -1682,14 +1715,15 @@ func terminalLine(status, serviceType string) string {
 
 // excludesProgressLines reports whether q carries a positive (non-negated)
 // filter on a label synthetic deploy progress and hook lines never carry
-// (`level`, `statusCode`, `method`, `host`, `path`). Negated filters keep
-// unlabeled build lines, matching Loki's `!=`/`!~` semantics.
+// (`statusCode`, `method`, `host`, `path`). Negated filters keep unlabeled
+// build lines, matching Loki's `!=`/`!~` semantics. A `level` filter is
+// judged line by line (narrating): a line Render's build or instance writes
+// carries buildLineLevel, the platform's none (w4/837).
 func (q LogQuery) excludesProgressLines() bool {
 	for _, f := range []struct {
 		label  string
 		values []string
 	}{
-		{LabelLevel, q.Level},
 		{LabelStatusCode, q.StatusCode},
 		{LabelMethod, q.Method},
 		{LabelHost, q.Host},
@@ -1700,6 +1734,20 @@ func (q LogQuery) excludesProgressLines() bool {
 		}
 	}
 	return false
+}
+
+// narrating is q as it judges a deploy's narrated lines, or false when it
+// keeps none of them (excludesProgressLines). Its level filter is compiled
+// here, since a history read leaves that filter to the store, so each
+// narrated line is kept by its own level (keepFilters, w4/837).
+func (q LogQuery) narrating() (LogQuery, bool) {
+	if q.excludesProgressLines() {
+		return q, false
+	}
+	if q.levelFilter == nil && q.compileLevelFilter() != nil {
+		return q, false
+	}
+	return q, true
 }
 
 // rowStoryEnd bounds the history of d, including its delayed port
@@ -1857,7 +1905,8 @@ func matchesDeployFilter(q LogQuery, deployID, buildID string) bool {
 // missing Loki still reports buildStoreUnavailable, so platform lines never
 // masquerade as a successful empty build history.
 func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource string, pc progressContext, entries []LogEntry) []LogEntry {
-	if s.DeployProgress == nil || !slices.Contains(q.Types, LogTypeBuild) || q.excludesProgressLines() {
+	q, narrates := q.narrating()
+	if s.DeployProgress == nil || !slices.Contains(q.Types, LogTypeBuild) || !narrates {
 		return entries
 	}
 	rows, err := s.DeployProgress(ctx, resource, q.End)
@@ -1893,14 +1942,16 @@ func (s *Service) synthesizeProgress(ctx context.Context, q LogQuery, resource s
 	return q.capToLimit(merged)
 }
 
-// progressInstanceValues lists the deploy/build IDs whose synthetic build
-// progress or initial-deploy-hook lines fall inside q's window, so
-// LogLabelValues(instance) on a type=build (or build-filtered) read discovers
-// the same synthetic instances QueryLogs emits and translateInstanceFilter
-// resolves (w32/105). Best-effort: a DeployProgress error adds nothing so Loki
-// discovery still works.
-func (s *Service) progressInstanceValues(ctx context.Context, q LogQuery, resource string, pc progressContext) []string {
-	if s.DeployProgress == nil || !slices.Contains(q.Types, LogTypeBuild) || q.excludesProgressLines() {
+// progressLabelValues lists the values label takes on the synthetic build
+// progress and initial-deploy-hook lines q's window keeps, so
+// LogLabelValues on a type=build (or build-filtered) read discovers the
+// synthetic instances QueryLogs emits and translateInstanceFilter resolves
+// (w32/105), their type, and the level the build's narrated lines carry
+// (w4/837). Best-effort: a DeployProgress error adds nothing so Loki discovery
+// still works.
+func (s *Service) progressLabelValues(ctx context.Context, q LogQuery, resource string, pc progressContext, label string) []string {
+	q, narrates := q.narrating()
+	if s.DeployProgress == nil || !slices.Contains(q.Types, LogTypeBuild) || !narrates {
 		return nil
 	}
 	start, end := lokiRange(q, time.Now())
@@ -1911,9 +1962,11 @@ func (s *Service) progressInstanceValues(ctx context.Context, q LogQuery, resour
 	if err != nil {
 		return nil
 	}
-	// Label-values discovery keeps a row whose platform line a read of the
-	// window [start, end] with the query's text keeps, as /logs does (w4/m883).
-	window := LogQuery{Since: start, End: end, Search: q.Search, TextMode: q.TextMode, textMatchers: q.textMatchers}
+	// Label-values discovery keeps a platform line a read of the window
+	// [start, end] with the query's text and level keeps, as /logs does
+	// (w4/m883).
+	window := LogQuery{Since: start, End: end, Search: q.Search, TextMode: q.TextMode, textMatchers: q.textMatchers,
+		Level: q.Level, levelFilter: q.levelFilter, negated: q.negated}
 	isBS := pc.isBuildSource()
 	var out []string
 	for i, d := range rows {
@@ -1929,12 +1982,13 @@ func (s *Service) progressInstanceValues(ctx context.Context, q LogQuery, resour
 		}
 		rowLines, earned := rowProgress(d, pc, i == 0)
 		rowLines = s.closeAfterBuild(ctx, q, pc, d, rowLines, earned)
-		keepRow := func(e LogEntry) bool { return window.keepProgressLine(d, e, earned[logID(e)]) }
-		if slices.ContainsFunc(rowLines, keepRow) {
-			out = append(out, buildID)
+		for _, e := range rowLines {
+			if v := e.Labels[label]; v != "" && window.keepProgressLine(d, e, earned[logID(e)]) {
+				out = append(out, v)
+			}
 		}
 	}
-	return out
+	return slices.Compact(slices.Sorted(slices.Values(out)))
 }
 
 // progressFollower tracks which platform lines a live build tail has already
@@ -2018,7 +2072,8 @@ func (f *progressFollower) buildOpen() bool {
 // newProgressFollower returns nil when no source is wired — every method is
 // nil-safe, so the tail path stays a straight line.
 func (s *Service) newProgressFollower(q LogQuery, resource string, pc progressContext) *progressFollower {
-	if s.DeployProgress == nil || q.excludesProgressLines() {
+	q, narrates := q.narrating()
+	if s.DeployProgress == nil || !narrates {
 		return nil
 	}
 	return &progressFollower{s: s, q: q, resource: resource, pc: pc, emitted: map[string]bool{}}

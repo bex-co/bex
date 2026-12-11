@@ -1651,12 +1651,12 @@ func (s *Service) labelValues(ctx context.Context, label string, q LogQuery, adm
 		}
 		values = append(values, vals...)
 	}
-	if label == LabelInstance {
-		values = append(values, s.progressInstanceValues(ctx, nq, resource, newProgressContext(app))...)
-		return projectLogLabelValues(resource, values), nil
+	// The labels a deploy's narrated lines carry (progressLabelValues).
+	if label == LabelInstance || label == LabelType || label == LabelLevel {
+		values = append(values, s.progressLabelValues(ctx, nq, resource, newProgressContext(app), label)...)
 	}
-	if label == LabelType && len(s.progressInstanceValues(ctx, nq, resource, newProgressContext(app))) > 0 {
-		values = append(values, LogTypeBuild)
+	if label == LabelInstance {
+		return projectLogLabelValues(resource, values), nil
 	}
 	if q.noRequest && label == LabelType {
 		values = slices.DeleteFunc(values, func(v string) bool { return v == LogTypeRequest })
@@ -2198,10 +2198,10 @@ func withoutBuild(types []string) []string {
 // (w8/m159): the App's pods and request log as followPods streams them, and
 // every build as followBuilds does, onto one transport. Writes and keepalives
 // are serialized; the first producer to fail ends both. A positive level filter
-// that does not select buildLineLevel (a build line's only level, and the
-// deploy narration has none), and a positive instance filter that resolved
-// only to App pods or noSuchInstance, cannot match a build pod or deploy
-// narration, so those skip the build producer.
+// that does not select buildLineLevel (a build line's only level, which a
+// narrated line carries or lacks, w4/837), and a positive instance filter that
+// resolved only to App pods or noSuchInstance, cannot match a build pod or
+// deploy narration, so those skip the build producer.
 func (s *Service) followPodsAndBuilds(ctx context.Context, q LogQuery, selectors []string, target tailTarget, pods []corev1.Pod, resource string, pc progressContext, emit func(LogEntry) error, heartbeat func() error) error {
 	rest := q
 	rest.Types = withoutBuild(q.Types)

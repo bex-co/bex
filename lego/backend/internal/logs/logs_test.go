@@ -1168,7 +1168,7 @@ func TestTerminalLinesCloseARolloutTimeoutAsRendersDo(t *testing.T) {
 		{"live", "live", "", true, []string{rendersLive}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := closingLines(DeployProgress{Status: c.status, FailureReason: c.reason, TimedOut: c.timedOut}, "web_service"); !slices.Equal(got, c.want) {
+			if got := slices.Concat(closingLines(DeployProgress{Status: c.status, FailureReason: c.reason, TimedOut: c.timedOut}, "web_service")); !slices.Equal(got, c.want) {
 				t.Fatalf("closing = %q, want %q", got, c.want)
 			}
 		})
@@ -1246,7 +1246,7 @@ func TestClosingLinesCloseAFailedBuildAndAnExitAsRendersDo(t *testing.T) {
 		{"a build failure's reason on a live deploy", DeployProgress{Status: "live", FailureReason: command, ExitCode: exit(1)}, []string{rendersLive}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := closingLines(c.d, "web_service"); !slices.Equal(got, c.want) {
+			if got := slices.Concat(closingLines(c.d, "web_service")); !slices.Equal(got, c.want) {
 				t.Fatalf("closing = %q, want %q", got, c.want)
 			}
 		})

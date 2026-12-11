@@ -41,7 +41,7 @@ import (
 // w32/115: LogLabelValues (REST /v1/logs/values, GraphQL logLabelValues, MCP
 // list_log_label_values) must translate public instance IDs (and w32/114
 // wildcard/regex selectors) to internal pod/deploy names before querying Loki,
-// progressInstanceValues, and the datastore pod-list fallback.
+// progressLabelValues, and the datastore pod-list fallback.
 
 func TestLogLabelValuesTranslatesPublicInstanceFilterAcrossSurfaces(t *testing.T) {
 	base := time.Date(2026, 11, 24, 11, 0, 0, 0, time.UTC)

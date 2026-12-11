@@ -35,6 +35,8 @@ import (
 // level, statusCode, method, host, or path labels, so any positive filter on
 // those labels must return zero synthetic lines across REST, GraphQL, and MCP
 // while negated filters (`!=` / `!~`) keep them to match Loki's selectors.
+// Since w4/837 a narrated line Render's build or instance writes carries
+// buildLineLevel (build_level_test.go); this fixture's row narrates none.
 
 func progressFilterFixture(t *testing.T) (*Service, time.Time, time.Time) {
 	t.Helper()

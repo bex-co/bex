@@ -18,13 +18,17 @@ package logs
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
 	"github.com/bex-co/bex/lego/types/renderlog"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -240,5 +244,253 @@ func TestABuildTailCarriesRendersBuildLevel(t *testing.T) {
 	}
 	if got := follow(t, LogQuery{Level: []string{"error"}}); len(got) != 0 {
 		t.Errorf("build tail level=error = %q, want none", messages(got))
+	}
+}
+
+// w4/837: Render's build writes `==> Cloning from` and `==> Checking out
+// commit` with `level: info`, and its native instance `==> Running
+// '<command>'` (tretta's capture), where the platform's lines carry none. bex
+// narrated those lines from the deploy row with no level, and a positive level
+// dropped every narrated line, so `level:info` lost them where Render keeps them.
+
+// narratedLevelCase is a service whose deploy row bex narrates: written are the
+// lines Render's build or instance writes, in time order, and platform some of
+// the platform's own.
+type narratedLevelCase struct {
+	name, resource    string
+	svc               *Service
+	written, platform []string
+}
+
+func narratedLevelCases(t *testing.T, base time.Time) []narratedLevelCase {
+	t.Helper()
+	const (
+		repo   = "https://github.com/bex-co/site"
+		commit = "90aff00645fe42f60ab68fb4ce96e527c081c95c"
+	)
+	serve := func(app *appv1alpha1.App, row DeployProgress) *Service {
+		svc := newService(nil, app)
+		svc.BuildNamespace = "builds"
+		svc.BuildPodWaitInterval, svc.BuildCloseWait = 10*time.Millisecond, 100*time.Millisecond
+		svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
+		svc.LabelValues = func(context.Context, string, string, LogQuery) ([]string, error) { return nil, nil }
+		svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) { return []DeployProgress{row}, nil }
+		return svc
+	}
+	site := sampleApp("site")
+	site.Spec.Type, site.Spec.Image, site.Spec.Repo, site.Spec.Branch = appv1alpha1.TypeStaticSite, "", repo, "main"
+	publish := DeployProgress{ID: "dep-site", Generation: 1, Status: "live", Built: true, Repo: repo, Branch: "main", Commit: commit,
+		CreatedAt: base, StartedAt: base.Add(2 * time.Second), FinishedAt: base.Add(15 * time.Second),
+		CloneLines: appv1alpha1.CloneLinesNarration, CloneAccessLost: true}
+	clone := []string{
+		renderlog.Plain.Line(renderlog.LostRepoAccess),
+		renderlog.BuildShell.Line(renderlog.CloningFrom(repo)),
+		renderlog.BuildShell.Line(renderlog.CheckingOutCommit(commit, "main")),
+		renderlog.BuildShell.Line(renderlog.EmptyBuildCommand),
+	}
+	missingDir := publish
+	missingDir.ID, missingDir.Status = "dep-site-failed", "build_failed"
+	missingDir.FailureReason = appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, "Publish directory dist does not exist!")
+
+	web := sampleApp("web")
+	web.Spec.Repo = rolloutRepo
+	rollout := DeployProgress{ID: "dep-web", Generation: 2, Status: "live", Built: true, Repo: rolloutRepo, Branch: "main", Commit: commit,
+		CreatedAt: base, StartedAt: base.Add(2 * time.Second), CloneLines: appv1alpha1.CloneLinesBuild,
+		PreDeploy: PreDeployRun{Status: preDeploySucceeded, Command: "npm run migrate", Native: true,
+			StartedAt: base.Add(5 * time.Second), ContainerStartedAt: base.Add(6 * time.Second), FinishedAt: base.Add(8 * time.Second)},
+		RolloutStartedAt: base.Add(9 * time.Second), StartCommand: "npm start", AppStartedAt: []time.Time{base.Add(10 * time.Second)},
+		FinishedAt: base.Add(20 * time.Second), LiveURLs: []string{"https://web.onbex.co"}}
+
+	return []narratedLevelCase{
+		{"a direct publish's clone", "site", serve(site, publish), clone, []string{"==> Your site is live 🎉"}},
+		{"a direct publish's missing publish directory", "site", serve(site, missingDir),
+			append(slices.Clone(clone), "==> Publish directory dist does not exist!"), []string{"==> Build failed 😞", rendersTroubleshoot}},
+		{"a native service's commands", "web", serve(web, rollout),
+			[]string{runningLine("npm run migrate"), runningLine("npm start")},
+			[]string{"==> Starting pre-deploy: npm run migrate", preDeployCompleteLine, renderlog.PlatformStep.Line("Deploying..."), rendersLive}},
+	}
+}
+
+func TestANarratedBuildLineCarriesRendersBuildLevel(t *testing.T) {
+	base := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	start, end := base.Add(-time.Second), base.Add(time.Minute)
+	window := "&direction=forward&limit=100&startTime=" + start.Format(time.RFC3339) + "&endTime=" + end.Format(time.RFC3339)
+	for _, c := range narratedLevelCases(t, base) {
+		t.Run(c.name, func(t *testing.T) {
+			read := func(t *testing.T, q LogQuery) []LogEntry {
+				t.Helper()
+				q.App, q.Types, q.Since, q.End, q.Limit, q.Direction = c.resource, []string{LogTypeBuild}, start, end, 100, DirectionForward
+				entries, err := c.svc.QueryLogs(context.Background(), q)
+				if err != nil {
+					t.Fatalf("QueryLogs(%+v): %v", q, err)
+				}
+				return entries
+			}
+			all := read(t, LogQuery{})
+			for _, want := range slices.Concat(c.written, c.platform) {
+				i := slices.IndexFunc(all, func(e LogEntry) bool { return e.Message == want })
+				if i < 0 {
+					t.Fatalf("type=build = %q, missing %q", inOrder(all), want)
+				}
+				level := ""
+				if slices.Contains(c.written, want) {
+					level = buildLineLevel
+				}
+				if got := all[i].Labels[LabelLevel]; got != level {
+					t.Errorf("%q level = %q, want %q", want, got, level)
+				}
+			}
+
+			// level=info keeps the lines Render's build or instance writes and
+			// drops the platform's; another level keeps none of them.
+			if got := inOrder(read(t, LogQuery{Level: []string{"info"}})); !slices.Equal(got, c.written) {
+				t.Errorf("type=build level=info = %q, want %q", got, c.written)
+			}
+			if got := read(t, LogQuery{Level: []string{"error"}}); len(got) != 0 {
+				t.Errorf("type=build level=error = %q, want none", inOrder(got))
+			}
+			// A negated level keeps a line that does not carry it, the
+			// platform's included.
+			if got := inOrder(read(t, LogQuery{Level: []string{"error"}, negated: []string{LabelLevel}})); !slices.Equal(got, inOrder(all)) {
+				t.Errorf("type=build level!=error = %q, want every line %q", got, inOrder(all))
+			}
+			notInfo := inOrder(read(t, LogQuery{Level: []string{"info"}, negated: []string{LabelLevel}}))
+			for _, line := range c.written {
+				if slices.Contains(notInfo, line) {
+					t.Errorf("type=build level!=info = %q, keeps %q", notInfo, line)
+				}
+			}
+			for _, line := range c.platform {
+				if !slices.Contains(notInfo, line) {
+					t.Errorf("type=build level!=info = %q, missing %q", notInfo, line)
+				}
+			}
+
+			// REST, GraphQL and MCP read the same lines with the level.
+			var rest []string
+			for _, l := range decodeLogList(t, serveREST(c.svc, http.MethodGet, "/v1/logs?resource="+c.resource+"&type=build&level=info"+window)).Logs {
+				rest = append(rest, l.Message)
+				if !slices.Contains(l.Labels, renderLabel{Name: LabelLevel, Value: buildLineLevel}) {
+					t.Errorf("REST line %q labels = %v, want level %q", l.Message, l.Labels, buildLineLevel)
+				}
+			}
+			if !slices.Equal(rest, c.written) {
+				t.Errorf("REST type=build&level=info = %q, want %q", rest, c.written)
+			}
+			schema, err := gqlSchema(c.svc)
+			if err != nil {
+				t.Fatalf("schema: %v", err)
+			}
+			data := runQuery(t, schema, `{ logs(resource:"`+c.resource+`", type:"build", level:"info", direction:"forward", startTime:"`+
+				start.Format(time.RFC3339)+`", endTime:"`+end.Format(time.RFC3339)+`") { logs { message level } } }`)
+			var gql []string
+			for _, row := range data["logs"].(map[string]any)["logs"].([]any) {
+				line := row.(map[string]any)
+				gql = append(gql, line["message"].(string))
+				if line["level"] != buildLineLevel {
+					t.Errorf("GraphQL line %q level = %v, want %q", line["message"], line["level"], buildLineLevel)
+				}
+			}
+			if !slices.Equal(gql, c.written) {
+				t.Errorf("GraphQL type=build level=info = %q, want %q", gql, c.written)
+			}
+			srv := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+			c.svc.RegisterMCP(srv)
+			serverT, clientT := mcp.NewInMemoryTransports()
+			if _, err := srv.Connect(t.Context(), serverT, nil); err != nil {
+				t.Fatal(err)
+			}
+			cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil).Connect(t.Context(), clientT, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cs.Close() })
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
+				"resource": []string{c.resource}, "type": []string{LogTypeBuild}, "level": []string{"info"}, "direction": "forward",
+				"startTime": start.Format(time.RFC3339), "endTime": end.Format(time.RFC3339),
+			}})
+			if err != nil || res.IsError {
+				t.Fatalf("list_logs: %v %+v", err, res)
+			}
+			var mcpEnv renderLogList
+			rendertest.DecodeMCPText(t, res, &mcpEnv)
+			var mcpMsgs []string
+			for _, l := range mcpEnv.Logs {
+				mcpMsgs = append(mcpMsgs, l.Message)
+			}
+			if !slices.Equal(mcpMsgs, c.written) {
+				t.Errorf("MCP type=build level=info = %q, want %q", mcpMsgs, c.written)
+			}
+
+			// Label values discover the narrated lines' level, and a level
+			// filter selects the instances and type those lines carry.
+			values := func(t *testing.T, label string, q LogQuery) []string {
+				t.Helper()
+				q.App, q.Types, q.Since, q.End = c.resource, []string{LogTypeBuild}, start, end
+				got, err := c.svc.LogLabelValues(context.Background(), label, q)
+				if err != nil {
+					t.Fatalf("LogLabelValues(%s, %+v): %v", label, q, err)
+				}
+				return got
+			}
+			if got := values(t, LabelLevel, LogQuery{}); !slices.Equal(got, []string{buildLineLevel}) {
+				t.Errorf("level values = %q, want [%s]", got, buildLineLevel)
+			}
+			if got := values(t, LabelType, LogQuery{Level: []string{"info"}}); !slices.Equal(got, []string{LogTypeBuild}) {
+				t.Errorf("type values at level=info = %q, want [build]", got)
+			}
+			if got := values(t, LabelInstance, LogQuery{Level: []string{"info"}}); len(got) != 1 {
+				t.Errorf("instance values at level=info = %q, want the deploy's", got)
+			}
+			for _, label := range []string{LabelLevel, LabelType, LabelInstance} {
+				if got := values(t, label, LogQuery{Level: []string{"error"}}); len(got) != 0 {
+					t.Errorf("%s values at level=error = %q, want none", label, got)
+				}
+			}
+		})
+	}
+}
+
+func TestANarratedBuildLineCarriesRendersBuildLevelOnTheTail(t *testing.T) {
+	base := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	for _, c := range narratedLevelCases(t, base) {
+		t.Run(c.name, func(t *testing.T) {
+			follow := func(t *testing.T, q LogQuery) []LogEntry {
+				t.Helper()
+				q.App, q.Types = c.resource, []string{LogTypeBuild}
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				var out []LogEntry
+				// No build pod runs: the tail sends the row's lines, then ends.
+				if err := c.svc.FollowLogs(ctx, q, func(e LogEntry) error { out = append(out, e); return nil }); !errors.Is(err, ErrBuildNotRunning) {
+					t.Fatalf("FollowLogs(%+v) = %v, want ErrBuildNotRunning", q, err)
+				}
+				return out
+			}
+			all := follow(t, LogQuery{})
+			for _, want := range slices.Concat(c.written, c.platform) {
+				if !slices.Contains(inOrder(all), want) {
+					t.Fatalf("build tail = %q, missing %q", inOrder(all), want)
+				}
+			}
+			for _, e := range all {
+				level := ""
+				if slices.Contains(c.written, e.Message) {
+					level = buildLineLevel
+				}
+				if got := e.Labels[LabelLevel]; got != level {
+					t.Errorf("tail line %q level = %q, want %q", e.Message, got, level)
+				}
+			}
+			if got := inOrder(follow(t, LogQuery{Level: []string{"info"}})); !slices.Equal(got, c.written) {
+				t.Errorf("tail level=info = %q, want %q", got, c.written)
+			}
+			if got := follow(t, LogQuery{Level: []string{"error"}}); len(got) != 0 {
+				t.Errorf("tail level=error = %q, want none", inOrder(got))
+			}
+			if got := inOrder(follow(t, LogQuery{Level: []string{"error"}, negated: []string{LabelLevel}})); !slices.Equal(got, inOrder(all)) {
+				t.Errorf("tail level!=error = %q, want every line %q", got, inOrder(all))
+			}
+		})
 	}
 }
