@@ -450,6 +450,8 @@ describe("the Create Blueprint page (w3/m681)", () => {
     toastError.mockRestore();
   });
 
+  // Loads all eight locale bundles before it renders: about 3 s alone, and
+  // past the 10 s default on a machine busy with other suites.
   it("translates snippet Copy, Copied!, Failed to copy and Expand in all eight locales", async () => {
     const previous = i18n.language;
     try {
@@ -487,5 +489,5 @@ describe("the Create Blueprint page (w3/m681)", () => {
     } finally {
       await act(() => i18n.changeLanguage(previous));
     }
-  });
+  }, 30_000);
 });
