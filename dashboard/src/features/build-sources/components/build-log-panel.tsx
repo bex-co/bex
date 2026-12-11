@@ -1,9 +1,7 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { WifiOff } from "lucide-react";
 import { EmptyState } from "@/common/components/empty-state";
 import { DropdownMenuCheckboxItem } from "@/common/components/ui/dropdown-menu";
-import { Input } from "@/common/components/ui/input";
-import { useDebounce } from "@/common/hooks/use-debounce";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -14,16 +12,23 @@ import { LogEmptyState } from "@/features/logs/components/log-empty-state";
 import { LogOptionsMenu } from "@/features/logs/components/log-explorer";
 import { MaximizeButton } from "@/common/components/maximize-button";
 import { LogLineList } from "@/features/logs/components/log-line-list";
+import { LogSearchBox } from "@/features/logs/components/log-search-box";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
 import { LogThemeFrame } from "@/features/logs/components/log-theme-frame";
 import { LogTruncationNotice } from "@/features/logs/components/log-truncation-notice";
 import type { EventSourceFactory } from "@/features/logs/hooks/use-live-logs";
 import { useLogExplorer } from "@/features/logs/hooks/use-log-explorer";
+import { useLogLineSearch } from "@/features/logs/hooks/use-log-line-search";
 import { useDownloadLogs } from "@/features/logs/hooks/use-download-logs";
 import type { LogDownloadTarget } from "@/features/logs/lib/log-download";
-import { stripAnsi } from "@/features/logs/lib/ansi";
-import { goLowercase } from "@/features/logs/lib/go-lowercase";
+import { searchFields } from "@/features/logs/lib/log-search-operators";
 import { useBuildLogs } from "@/features/build-sources/hooks/use-build-logs";
+
+// Render's Build Source build drawer mounts the log explorer with the one
+// `build` type and `shouldDisplayInstanceId: false` (`ArtifactDrawer-*.js`),
+// so its search box's Add a filter offers `level:` alone (`log-filters-*.js`,
+// w4/834).
+const SEARCH_FIELDS = searchFields(false, { instances: false });
 
 export interface BuildLogPanelProps {
   buildSourceId: string;
@@ -42,6 +47,9 @@ export interface BuildLogPanelProps {
 /**
  * Historical + live SSE build-log viewer scoped strictly to a Build Source
  * (`resource=bds-…`) and build (`build=[bld-…]`, `w2/m611`, `w2/m614/t004`).
+ * Its search is Render's box, as a deploy's log is (w4/834): Add a filter,
+ * the `level:` chip and the text, with Render's wildcards and regular
+ * expressions, filter the build's lines in the browser.
  */
 export function BuildLogPanel({
   buildSourceId,
@@ -56,8 +64,6 @@ export function BuildLogPanel({
 }: BuildLogPanelProps) {
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
-  const [search, setSearch] = useState("");
-  const debouncedSearch = useDebounce(search, 300);
   const [wrap, setWrap] = useState(true);
   const [showTimestamps, setShowTimestamps] = useState(true);
   const { explorer, attachList, attachSearch } = useLogExplorer();
@@ -82,13 +88,11 @@ export function BuildLogPanel({
     createEventSource,
   });
 
-  const filtered = useMemo(() => {
-    if (!debouncedSearch) return lines;
-    const needle = goLowercase(debouncedSearch);
-    return lines.filter((l) =>
-      goLowercase(stripAnsi(l.message)).includes(needle),
-    );
-  }, [lines, debouncedSearch]);
+  const {
+    box: searchBox,
+    filtered,
+    narrowed,
+  } = useLogLineSearch(lines, SEARCH_FIELDS);
 
   let body;
   if (error) {
@@ -107,7 +111,7 @@ export function BuildLogPanel({
     body = (
       <LogEmptyState
         reason="empty"
-        filtered={Boolean(debouncedSearch) && lines.length > 0}
+        filtered={narrowed && lines.length > 0}
         emptyTitle={t("buildSources.buildLogsEmptyTitle")}
         emptyBody={t("buildSources.buildLogsEmptyBody")}
       />
@@ -145,14 +149,15 @@ export function BuildLogPanel({
         <p className="truncate text-sm font-medium">{title}</p>
       ) : null}
       <div className={DEPLOY_LOG_TOOLBAR_CLASS}>
-        <Input
-          ref={attachSearch}
-          value={search}
+        <LogSearchBox
+          {...searchBox}
+          inputRef={attachSearch}
+          // Uneditable until handlers attach: text typed into the server
+          // HTML is wiped by hydration (w4/m219).
           disabled={!hydrated}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={t("deploys.logSearchPlaceholder")}
-          aria-label={t("buildSources.buildLogsSearchLabel")}
-          className="min-w-0 flex-1"
+          placeholder={t("logs.searchPlaceholder")}
+          className="min-w-0"
+          heightClassName="min-h-9"
         />
         {followBuild && buildLiveStatus === "error" ? (
           <span className="text-muted-foreground flex items-center gap-1 text-xs">

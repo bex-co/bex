@@ -461,10 +461,6 @@ const deBuildSources: Record<string, TranslationEntry> = {
     message: "Artefakt",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsSearchLabel": {
-    message: "Build-Logs filtern",
-    description: "Accessible label for search input in BuildLogPanel",
-  },
   "buildSources.buildLogsEmptyTitle": {
     message: "Noch keine Build-Logs",
     description: "Empty state heading in BuildLogPanel",

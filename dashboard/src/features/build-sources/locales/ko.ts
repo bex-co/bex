@@ -437,10 +437,6 @@ const koBuildSources: Record<string, TranslationEntry> = {
     message: "아티팩트",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsSearchLabel": {
-    message: "빌드 로그 필터링",
-    description: "Accessible label for search input in BuildLogPanel",
-  },
   "buildSources.buildLogsEmptyTitle": {
     message: "아직 빌드 로그가 없습니다",
     description: "Empty state heading in BuildLogPanel",

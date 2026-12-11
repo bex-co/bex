@@ -431,10 +431,6 @@ const zhBuildSources: Record<string, TranslationEntry> = {
     message: "产物",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsSearchLabel": {
-    message: "筛选构建日志",
-    description: "Accessible label for search input in BuildLogPanel",
-  },
   "buildSources.buildLogsEmptyTitle": {
     message: "暂无构建日志",
     description: "Empty state heading in BuildLogPanel",

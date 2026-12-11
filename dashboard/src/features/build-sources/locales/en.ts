@@ -452,10 +452,6 @@ const enBuildSources: Record<string, TranslationEntry> = {
     message: "Artifact",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsSearchLabel": {
-    message: "Filter build logs",
-    description: "Accessible label for search input in BuildLogPanel",
-  },
   "buildSources.buildLogsEmptyTitle": {
     message: "No build logs yet",
     description: "Empty state heading in BuildLogPanel",

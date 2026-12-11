@@ -328,10 +328,6 @@ const esDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy row: trigger=deployed_by_render label (the platform rebuilt the live commit, e.g. to ship a runtime security patch)",
   },
-  "deploys.logSearchPlaceholder": {
-    message: "Buscar en los logs…",
-    description: "Deploy detail page: log search input placeholder",
-  },
   "deploys.logTypeFilter": {
     message: "Tipo de log",
     description:

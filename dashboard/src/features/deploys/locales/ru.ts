@@ -332,10 +332,6 @@ const ruDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy row: trigger=deployed_by_render label (the platform rebuilt the live commit, e.g. to ship a runtime security patch)",
   },
-  "deploys.logSearchPlaceholder": {
-    message: "Поиск по логам…",
-    description: "Deploy detail page: log search input placeholder",
-  },
   "deploys.logTypeFilter": {
     message: "Тип логов",
     description:

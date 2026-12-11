@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronDown, WifiOff } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
@@ -24,17 +24,9 @@ import { LogLineList } from "@/features/logs/components/log-line-list";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
 import { LogTruncationNotice } from "@/features/logs/components/log-truncation-notice";
 import { LogSearchBox } from "@/features/logs/components/log-search-box";
-import { logLineMatcher } from "@/features/logs/lib/log-line-match";
-import {
-  parseSearchOperators,
-  searchFields,
-} from "@/features/logs/lib/log-search-operators";
-import {
-  APP_LOG_LEVELS,
-  EMPTY_LOG_FILTERS,
-  type LogLine,
-  type StructuredFilterKey,
-} from "@/features/logs/types";
+import { useLogLineSearch } from "@/features/logs/hooks/use-log-line-search";
+import { searchFields } from "@/features/logs/lib/log-search-operators";
+import type { StructuredFilterKey } from "@/features/logs/types";
 import type { EventSourceFactory } from "@/features/logs/hooks/use-live-logs";
 import { useDeployLogs } from "../hooks/use-deploy-logs";
 import {
@@ -69,29 +61,6 @@ const SEARCH_FIELDS: Record<LogTypeChoice, readonly StructuredFilterKey[]> = {
   app: searchFields(false),
   build: searchFields(false, { instances: false }),
 };
-
-/**
- * The box's Common filter values: the levels and instances the shown lines
- * carry. Once any line names a level, the levels are Render's eight and then
- * any other a line carries, as the Logs tab's are; with none, the box shows
- * Render's examples instead.
- */
-function knownValues(
-  lines: readonly LogLine[],
-): Partial<Record<StructuredFilterKey, readonly string[]>> {
-  const levels = new Set<string>();
-  const instances = new Set<string>();
-  for (const line of lines) {
-    if (line.level) levels.add(line.level);
-    if (line.instance) instances.add(line.instance);
-  }
-  const named: readonly string[] = APP_LOG_LEVELS;
-  const others = [...levels].filter((level) => !named.includes(level)).sort();
-  return {
-    level: levels.size === 0 ? [] : [...named, ...others],
-    instance: [...instances].sort(),
-  };
-}
 
 export interface DeployLogPanelProps {
   resource: string;
@@ -185,13 +154,6 @@ export function DeployLogPanel({
   // A deploy with one type shows it from the first view, with no selector.
   const typeMenu = logTypes.length > 1;
   const typeChoice = typeMenu ? pickedType : logTypes[0];
-  const fields = SEARCH_FIELDS[typeChoice];
-  // `search` is the box's text as typed; `committedText` is what filters,
-  // 300 ms behind it, as a Logs tab's search is.
-  const [search, setSearch] = useState("");
-  const [committedText, setCommittedText] = useState("");
-  const [level, setLevel] = useState("");
-  const [instanceFilter, setInstanceFilter] = useState("");
   const [wrap, setWrap] = useState(true);
   const [showTimestamps, setShowTimestamps] = useState(true);
   const { explorer, attachList, attachSearch } = useLogExplorer();
@@ -220,25 +182,6 @@ export function DeployLogPanel({
     buildEndTime,
   );
 
-  // A typed or pasted `level:error` (or `instance:…` where Add a filter
-  // offers it) becomes its chip after the pause, and only the remaining words
-  // search, as on the Logs tab (w4/538).
-  const pendingText = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(pendingText.current), []);
-  const changeText = (value: string) => {
-    setSearch(value);
-    clearTimeout(pendingText.current);
-    pendingText.current = setTimeout(() => {
-      const typed = parseSearchOperators(value, fields);
-      const { level: typedLevel, instance: typedInstance } = typed.filters;
-      const next = typedLevel || typedInstance ? typed.text : value;
-      if (next !== value) setSearch(next);
-      setCommittedText(next);
-      if (typedLevel) setLevel(typedLevel);
-      if (typedInstance) setInstanceFilter(typedInstance);
-    }, 300);
-  };
-
   const shown = useMemo(
     () =>
       typeChoice === "all"
@@ -246,31 +189,12 @@ export function DeployLogPanel({
         : lines.filter((l) => inLogBucket(l, typeChoice)),
     [lines, inLogBucket, typeChoice],
   );
-  const matches = useMemo(
-    () =>
-      logLineMatcher({
-        text: committedText,
-        level,
-        instance: instanceFilter,
-      }),
-    [committedText, level, instanceFilter],
-  );
-  const filtered = useMemo(
-    () => (matches ? shown.filter(matches) : shown),
-    [shown, matches],
-  );
-  // Common filter values, read from the lines only while a chip is typed.
-  const [valueField, setValueField] = useState<StructuredFilterKey | null>(
-    null,
-  );
-  const values = useMemo(
-    () => (valueField ? knownValues(shown) : undefined),
-    [valueField, shown],
-  );
+  const search = useLogLineSearch(shown, SEARCH_FIELDS[typeChoice]);
+  const { filtered } = search;
 
   // Only a type the user picked narrows the log; a one-type deploy's is
   // the whole of it.
-  const narrowed = !!matches || (typeMenu && typeChoice !== "all");
+  const narrowed = search.narrowed || (typeMenu && typeChoice !== "all");
 
   let body;
   if (error) {
@@ -302,7 +226,7 @@ export function DeployLogPanel({
     body = (
       <LogLineList
         lines={filtered}
-        onInstanceFilter={setInstanceFilter}
+        onInstanceFilter={search.setInstance}
         wrap={wrap}
         showTimestamps={showTimestamps}
         order={explorer.order}
@@ -365,15 +289,7 @@ export function DeployLogPanel({
           </DropdownMenu>
         ) : null}
         <LogSearchBox
-          text={search}
-          onTextChange={changeText}
-          filters={{ ...EMPTY_LOG_FILTERS, level, instance: instanceFilter }}
-          onFilterChange={(key, value) =>
-            key === "instance" ? setInstanceFilter(value) : setLevel(value)
-          }
-          fields={fields}
-          values={values}
-          onEditField={setValueField}
+          {...search.box}
           inputRef={attachSearch}
           // Uneditable until handlers attach: text typed into the server
           // HTML is wiped by hydration (w4/m219).

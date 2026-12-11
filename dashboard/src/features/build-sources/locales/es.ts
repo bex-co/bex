@@ -474,10 +474,6 @@ const esBuildSources: Record<string, TranslationEntry> = {
     message: "Artefacto",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsSearchLabel": {
-    message: "Filtrar registros de compilación",
-    description: "Accessible label for search input in BuildLogPanel",
-  },
   "buildSources.buildLogsEmptyTitle": {
     message: "Todavía no hay registros de compilación",
     description: "Empty state heading in BuildLogPanel",

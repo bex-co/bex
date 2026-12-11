@@ -439,10 +439,6 @@ const jaBuildSources: Record<string, TranslationEntry> = {
     message: "成果物",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsSearchLabel": {
-    message: "ビルドログを絞り込む",
-    description: "Accessible label for search input in BuildLogPanel",
-  },
   "buildSources.buildLogsEmptyTitle": {
     message: "まだビルドログがありません",
     description: "Empty state heading in BuildLogPanel",

@@ -490,10 +490,6 @@ const ruBuildSources: Record<string, TranslationEntry> = {
     message: "Артефакт",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsSearchLabel": {
-    message: "Фильтровать логи сборки",
-    description: "Accessible label for search input in BuildLogPanel",
-  },
   "buildSources.buildLogsEmptyTitle": {
     message: "Логов сборки пока нет",
     description: "Empty state heading in BuildLogPanel",

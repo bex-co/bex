@@ -473,10 +473,6 @@ const ptBuildSources: Record<string, TranslationEntry> = {
     message: "Artefato",
     description: "Fact label for built image reference and digest",
   },
-  "buildSources.buildLogsSearchLabel": {
-    message: "Filtrar logs do build",
-    description: "Accessible label for search input in BuildLogPanel",
-  },
   "buildSources.buildLogsEmptyTitle": {
     message: "Ainda não há logs de build",
     description: "Empty state heading in BuildLogPanel",

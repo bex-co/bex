@@ -317,10 +317,6 @@ const zhDeploys: Record<string, TranslationEntry> = {
     description:
       "Deploy row: trigger=deployed_by_render label (the platform rebuilt the live commit, e.g. to ship a runtime security patch)",
   },
-  "deploys.logSearchPlaceholder": {
-    message: "搜索日志…",
-    description: "Deploy detail page: log search input placeholder",
-  },
   "deploys.logTypeFilter": {
     message: "日志类型",
     description:
