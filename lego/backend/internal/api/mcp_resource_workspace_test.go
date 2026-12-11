@@ -136,8 +136,11 @@ func TestMCPResourceInAnotherWorkspaceAnswersRendersSentence(t *testing.T) {
 			{"list_deploys", map[string]any{"serviceId": secondServiceID}},
 			{"update_environment_variables", map[string]any{"serviceId": secondServiceID, "envVars": []any{map[string]any{"key": "A", "value": "1"}}}},
 			{"get_postgres", map[string]any{"postgresId": secondPostgresID}},
+			{"get_postgres", map[string]any{"postgresId": " " + secondPostgresID + " "}}, // trimmed, as Render's
 			{"query_render_postgres", map[string]any{"postgresId": secondPostgresID, "sql": "select 1"}},
 			{"get_key_value", map[string]any{"keyValueId": secondKeyValueID}},
+			{"get_key_value", map[string]any{"keyValueId": " " + secondKeyValueID + " "}},         // trimmed, as Render's
+			{"get_datastore_metrics", map[string]any{"resourceId": " " + secondPostgresID + " "}}, // trimmed, as Render's
 			{"get_blueprint", map[string]any{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)}},
 			{"get_blueprint", map[string]any{"blueprintId": secondBlueprintKey}},
 			{"get_metrics", map[string]any{"resourceId": secondServiceID, "metricTypes": []any{"cpu_usage"}}},

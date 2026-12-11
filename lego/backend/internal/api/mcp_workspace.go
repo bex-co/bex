@@ -504,22 +504,24 @@ func hasMetricsResourcePrefix(id string) bool {
 }
 
 // workspaceOf reads which workspace holds the resource arg names, as Render's
-// validate*Workspace lookups do: a serviceId or blueprintId is trimmed, a dpg-
-// or red- id passed as serviceId is no service, and a resourceId is read by
-// its prefix. Render's discovery for other resourceId shapes (ids newer than
-// its server) has no bex counterpart: bex knows every id it mints, and any
-// other value is a name the named workspace resolves.
+// validate*Workspace lookups do: every id is trimmed before the lookup, as
+// Render's is (a padded serviceId already was), a dpg- or red- id passed as
+// serviceId is no service, and a resourceId is read by its prefix. Render's
+// discovery for other resourceId shapes (ids newer than its server) has no
+// bex counterpart: bex knows every id it mints, and any other value is a name
+// the named workspace resolves.
 func (o mcpWorkspaceGate) workspaceOf(ctx context.Context, arg, id string) (string, error) {
 	switch arg {
 	case "serviceId":
 		return o.service(ctx, strings.TrimSpace(id))
 	case "postgresId":
-		return o.base.DatabaseWorkspace(ctx, id)
+		return o.base.DatabaseWorkspace(ctx, strings.TrimSpace(id))
 	case "keyValueId":
-		return o.base.KeyValueWorkspace(ctx, id)
+		return o.base.KeyValueWorkspace(ctx, strings.TrimSpace(id))
 	case "blueprintId":
 		return o.blueprint(ctx, strings.TrimSpace(id))
 	case "resourceId":
+		id = strings.TrimSpace(id)
 		switch {
 		case strings.HasPrefix(id, "srv-"):
 			return o.service(ctx, id)
