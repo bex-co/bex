@@ -74,6 +74,7 @@ func TestFilterOfRejectsMalformedParams(t *testing.T) {
 		{"", "2026-13-45", 0},
 		{"1699999999", "", 0}, // an epoch, not RFC3339
 		{"", "", -1},          // a negative limit must never read as "unbounded"
+		{"", "", 101},         // nor one above Render's 100 as the store's clamp (w37/m978)
 	} {
 		if _, err := FilterOf(nil, tc.before, tc.after, "", "", "", "", "", tc.limit); !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("FilterOf(before=%q, after=%q, limit=%d): want core.ErrBadRequest, got %v", tc.before, tc.after, tc.limit, err)
@@ -525,9 +526,21 @@ func callListDeploys(t *testing.T, cs *mcp.ClientSession, args map[string]any) l
 	return out
 }
 
+// mcpResultText is a tool result's text contents, joined.
+func mcpResultText(res *mcp.CallToolResult) string {
+	var text string
+	for _, content := range res.Content {
+		if c, ok := content.(*mcp.TextContent); ok {
+			text += c.Text
+		}
+	}
+	return text
+}
+
 // TestMCPListDeploysPagination covers t004's intentional behavior change: the
 // tool now defaults to a 10-deploy page (Render's own MCP tool's default)
-// instead of the full history, and pages via the result's cursor.
+// instead of the full history, and pages via the result's cursor. A limit
+// outside Render's 1-100 is refused, as REST refuses it (w37/m978).
 func TestMCPListDeploysPagination(t *testing.T) {
 	ds := newFakeStore()
 	base := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
@@ -558,17 +571,27 @@ func TestMCPListDeploysPagination(t *testing.T) {
 		t.Fatalf("end of history = %+v, want an empty page with an empty cursor", page)
 	}
 
-	// An explicit limit is honored; out-of-range values fall back safely
-	// (below 1 ⇒ the default 10, above 100 ⇒ the 100 cap) rather than erroring
-	// an agent mid-loop.
+	// An explicit limit within 1-100 is honored, both bounds included.
 	if page = callListDeploys(t, cs, map[string]any{"serviceId": "web", "limit": 3}); len(page.Deploys) != 3 {
 		t.Errorf("limit 3 = %d deploys", len(page.Deploys))
 	}
-	if page = callListDeploys(t, cs, map[string]any{"serviceId": "web", "limit": -1}); len(page.Deploys) != 10 {
-		t.Errorf("limit -1 = %d deploys, want the default 10", len(page.Deploys))
+	if page = callListDeploys(t, cs, map[string]any{"serviceId": "web", "limit": 1}); len(page.Deploys) != 1 {
+		t.Errorf("limit 1 = %d deploys", len(page.Deploys))
 	}
-	if page = callListDeploys(t, cs, map[string]any{"serviceId": "web", "limit": 5000}); len(page.Deploys) != 12 {
-		t.Errorf("limit 5000 = %d deploys, want all 12 (clamped to 100, which covers them)", len(page.Deploys))
+	if page = callListDeploys(t, cs, map[string]any{"serviceId": "web", "limit": 100}); len(page.Deploys) != 12 {
+		t.Errorf("limit 100 = %d deploys, want all 12", len(page.Deploys))
+	}
+	// One outside it is refused with REST's sentence, never read as the
+	// default page or clamped to the cap.
+	for _, limit := range []int{0, -1, 101, 200, 5000} {
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_deploys",
+			Arguments: map[string]any{"serviceId": "web", "limit": limit}})
+		if err != nil {
+			t.Fatalf("limit %d: %v", limit, err)
+		}
+		if text := mcpResultText(res); !res.IsError || text != "bad request: limit must be an integer between 1 and 100" {
+			t.Errorf("limit %d = isError %v %q, want REST's refusal", limit, res.IsError, text)
+		}
 	}
 }
 

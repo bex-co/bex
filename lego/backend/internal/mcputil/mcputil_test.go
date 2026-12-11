@@ -303,6 +303,40 @@ func TestNumberOrString(t *testing.T) {
 	}
 }
 
+// BoolOrEnum takes Render's boolean or the REST enum's two strings, and
+// refuses every other string by name, an explicit "" included: only an absent
+// argument reads as omitted (w37/m978).
+func TestBoolOrEnum(t *testing.T) {
+	for _, tc := range []struct {
+		in   any
+		want string
+	}{
+		{nil, ""},
+		{true, "clear"},
+		{false, "do_not_clear"},
+		{"clear", "clear"},
+		{"do_not_clear", "do_not_clear"},
+	} {
+		if got, err := mcputil.BoolOrEnum("clearCache", tc.in, "clear", "do_not_clear"); err != nil || got != tc.want {
+			t.Errorf("BoolOrEnum(%#v) = (%q, %v), want (%q, nil)", tc.in, got, err, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		in   any
+		want string
+	}{
+		{"", `bad request: unknown clearCache "" (valid: clear, do_not_clear)`},
+		{"   ", `bad request: unknown clearCache "   " (valid: clear, do_not_clear)`},
+		{"true", `bad request: unknown clearCache "true" (valid: clear, do_not_clear)`},
+		{float64(1), `bad request: clearCache must be a boolean (or "clear"/"do_not_clear")`},
+	} {
+		got, err := mcputil.BoolOrEnum("clearCache", tc.in, "clear", "do_not_clear")
+		if !errors.Is(err, core.ErrBadRequest) || err.Error() != tc.want || got != "" {
+			t.Errorf("BoolOrEnum(%#v) = (%q, %v), want %q", tc.in, got, err, tc.want)
+		}
+	}
+}
+
 // A call whose context carries a refusal never runs the handler: it answers
 // the first failing check, otherwise the refusal word for word, which no
 // redaction of unclassified errors touches (w37/m971).

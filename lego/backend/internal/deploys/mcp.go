@@ -39,8 +39,10 @@ import (
 // listDeploysArgs is list_deploys' input — Render keys deploy tools on
 // serviceId, like every other single-service tool. Limit/Cursor (w2/m31)
 // match Render's own MCP tool's pagination knobs (render-oss/render-mcp-server
-// pkg/deploy/tools.go: limit default 10, clamped to [1,100]; cursor from the
-// previous result).
+// pkg/deploy/tools.go: limit default 10, declared mcp.Min(1), mcp.Max(100) and
+// forwarded to its REST API, which refuses one outside them; cursor from the
+// previous result). Limit is a pointer so an explicit 0 is refused rather
+// than read as omitted (w37/m978).
 type listDeploysArgs struct {
 	ServiceID      string   `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
 	Statuses       []string `json:"status,omitempty" jsonschema:"include deploys in any of these Render lifecycle statuses"`
@@ -50,7 +52,7 @@ type listDeploysArgs struct {
 	UpdatedAfter   string   `json:"updatedAfter,omitempty" jsonschema:"include deploys updated after this RFC3339 timestamp"`
 	FinishedBefore string   `json:"finishedBefore,omitempty" jsonschema:"include deploys finished before this RFC3339 timestamp"`
 	FinishedAfter  string   `json:"finishedAfter,omitempty" jsonschema:"include deploys finished after this RFC3339 timestamp"`
-	Limit          int      `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 10)"`
+	Limit          *int     `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 10)"`
 	Cursor         string   `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the previous list_deploys result); omit for the first page"`
 }
 
@@ -66,26 +68,15 @@ const queuedTriggerText = "The deploy request was accepted, but the deploy has n
 
 // triggerDeployArgs is trigger_deploy's input (w2/m44).
 type triggerDeployArgs struct {
-	ServiceID  string `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
-	ImageURL   string `json:"imageUrl,omitempty" jsonschema:"image-backed services only: deploy this specific image tag or digest instead of the saved image; rejected for repo-backed services"`
-	CommitID   string `json:"commitId,omitempty" jsonschema:"repo-backed services only: build from this git ref instead of Branch HEAD; rejected for image-backed and cron_job services"`
-	DeployMode string `json:"deployMode,omitempty" jsonschema:"build_and_deploy (default) or deploy_only (image-backed only — skips rebuild, re-pulls current image; cannot be combined with commitId, imageUrl or clearCache true)"`
-	BuildID    string `json:"buildId,omitempty" jsonschema:"services linked to a build source only: deploy this build (a bld- id from the build source's builds) instead of the source's current build; cannot be combined with imageUrl, commitId or deployMode"`
+	ServiceID  string  `json:"serviceId" jsonschema:"the service id, as returned by list_services"`
+	ImageURL   string  `json:"imageUrl,omitempty" jsonschema:"image-backed services only: deploy this specific image tag or digest instead of the saved image; rejected for repo-backed services"`
+	CommitID   string  `json:"commitId,omitempty" jsonschema:"repo-backed services only: build from this git ref instead of Branch HEAD; rejected for image-backed and cron_job services"`
+	DeployMode *string `json:"deployMode,omitempty" jsonschema:"build_and_deploy (default) or deploy_only (image-backed only — skips rebuild, re-pulls current image; cannot be combined with commitId, imageUrl or clearCache true)"`
+	BuildID    string  `json:"buildId,omitempty" jsonschema:"services linked to a build source only: deploy this build (a bld- id from the build source's builds) instead of the source's current build; cannot be combined with imageUrl, commitId or deployMode"`
 	// ClearCache is a boolean on Render's MCP server (w5/m145); bex also keeps
 	// accepting its REST clear|do_not_clear spelling.
 	ClearCache any    `json:"clearCache,omitempty" jsonschema:"true clears the build cache (Render's MCP boolean); the REST strings clear and do_not_clear are also accepted. With the build cache on, as it is in every bex workspace, clearing deletes the service's cached build layers, rebuilds without them, and caches the fresh build for later deploys."`
 	Confirm    string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins (w8/187) and needs no phrase"`
-}
-
-// triggerDeployClearCache maps the tool's clearCache the way the handler
-// does, so the beforeWorkspace check refuses exactly what a workspace-bound
-// call refuses (w37/m971).
-func triggerDeployClearCache(raw any) (string, error) {
-	clearCache, err := mcputil.BoolOrEnum("clearCache", raw, "clear", "do_not_clear")
-	if err != nil {
-		return "", err
-	}
-	return clearCache, checkTriggerClearCache(clearCache)
 }
 
 // rollbackDeployArgs is rollback_deploy's input: getDeployArgs plus the
@@ -128,19 +119,19 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "list_deploys",
 		Title:       "List deploys",
 		Description: "List a service's deploy history, newest first, with Render lifecycle status and created/updated/finished timestamp filters. Returns Render's text: a JSON array of up to `limit` deploys (default 10), then `cursor: <id>` — pass it back as cursor to fetch the next page; an empty page (`[]`, cursor \"\") means the end.",
+		InputSchema: mcputil.InputSchema[listDeploysArgs](
+			mcputil.NonNullProps("limit"),
+		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listDeploysArgs) (*mcp.CallToolResult, any, error) {
-		// Render's own tool's bounds: default 10 when unset, clamped to [1,100].
-		// The default is an intentional w2/m31 behavior change from bex's prior
-		// always-the-full-history tool — an agent polling a long-lived service
-		// should not re-fetch hundreds of deploys per call; page with cursor.
-		//
-		// This tool therefore CLAMPS a non-positive limit where the jobs tool
-		// REJECTS one — a deliberate divergence, not drift: having a real
-		// default to fall back to is exactly what makes clamping safe here (see
-		// core.ErrLimitNotPositive), and jobs' tool documents "default: all",
-		// so it has nothing to fall back to.
-		limit := in.Limit
-		if limit < 1 {
+		// Render's own tool's default page of 10 when unset (w2/m31: an agent
+		// polling a long-lived service should not re-fetch hundreds of deploys
+		// per call; page with cursor). A limit outside 1-100 is refused, as
+		// Render's REST API refuses the limit its tool forwards (w37/m978).
+		limit, set, err := core.ValidateOptionalPageLimit(in.Limit)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !set {
 			limit = 10
 		}
 		filter, err := FilterOf(
@@ -215,16 +206,21 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Description: "Trigger a new deploy for a service. For image-backed services, imageUrl deploys another tag or digest of the configured image (host, repository and image name must match). For repo-backed services, commitId pins the build to a specific git ref (default: Branch HEAD). clearCache: true (Render's MCP boolean, or the REST string clear) rebuilds without importing prior layers when registry build caching is enabled (and still exports a fresh cache); with caching off it is a no-op. Returns the new deploy; poll with get_deploy until status is live. A deploy that waits behind the one in progress answers a sentence instead; find it with list_deploys (status queued).",
 		InputSchema: mcputil.InputSchema[triggerDeployArgs](
 			mcputil.PropTypes("clearCache", "boolean", "string"),
+			mcputil.NonNullProps("deployMode"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in triggerDeployArgs) (*mcp.CallToolResult, renderDeploy, error) {
-		clearCache, err := triggerDeployClearCache(in.ClearCache)
+		clearCache, err := clearCacheArg(in.ClearCache)
+		if err != nil {
+			return nil, renderDeploy{}, err
+		}
+		deployMode, err := deployModeArg(in.DeployMode)
 		if err != nil {
 			return nil, renderDeploy{}, err
 		}
 		d, err := s.Trigger(core.WithSettleDeployRow(core.WithConfirm(ctx, in.Confirm)), in.ServiceID, TriggerParams{
 			ImageURL:   in.ImageURL,
 			CommitID:   in.CommitID,
-			DeployMode: in.DeployMode,
+			DeployMode: deployMode,
 			ClearCache: clearCache,
 			BuildID:    in.BuildID,
 		})
@@ -242,7 +238,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		// With no workspace selected (w37/m971), Render's handler refuses
 		// clearCache before it reads the workspace, with no check of the
 		// caller first; the gate has checked the call's scope.
-		_, err := triggerDeployClearCache(in.ClearCache)
+		_, err := clearCacheArg(in.ClearCache)
 		return err
 	})
 	s.registerBuildTools(srv)

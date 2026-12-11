@@ -17,6 +17,7 @@ limitations under the License.
 package deploys
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -186,12 +187,11 @@ func toDeployList(deploys []DeployView) []deployWithCursor {
 // and limit —
 // into a ListFilter (w2/m31), over the one shared translator (FilterOf) the
 // GraphQL and MCP fragments also use. An absent limit is Render's page of 20
-// (w10/m377; GraphQL and MCP keep their own defaults, and the store still
-// bounds any limit at core.MaxPageLimit). It parses limit with core.QueryLimit
-// rather than core.PageParams because a limit the caller spelled wrong must
-// 400, not silently return the default page.
+// (w10/m377; GraphQL and MCP keep their own defaults). A limit the caller
+// spelled wrong or set outside Render's limitParam (1-100) is a 400, not the
+// default page or a clamped one (w37/m978).
 func filterFromQuery(q url.Values) (ListFilter, error) {
-	limit, err := core.QueryLimit(q)
+	limit, err := core.QueryLimitRange64(q, "limit", core.MaxPageLimit)
 	if err != nil {
 		return ListFilter{}, err
 	}
@@ -200,7 +200,7 @@ func filterFromQuery(q url.Values) (ListFilter, error) {
 		q.Get("createdBefore"), q.Get("createdAfter"),
 		q.Get("updatedBefore"), q.Get("updatedAfter"),
 		q.Get("finishedBefore"), q.Get("finishedAfter"),
-		q.Get("cursor"), core.PageLimitOrDefault(limit),
+		q.Get("cursor"), cmp.Or(int(limit), core.DefaultPageLimit),
 	)
 }
 

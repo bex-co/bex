@@ -35,6 +35,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/api/openapi"
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/deploys"
 	"github.com/bex-co/bex/lego/backend/internal/keyvalue"
 	"github.com/bex-co/bex/lego/backend/internal/postgres"
 	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
@@ -1298,8 +1299,9 @@ type renderOperationRefusal struct {
 // what GraphQL and MCP do (w8/312). The gate refuses create-sandbox's
 // over-long name, the list routes' unknown status and a snapshot capture's
 // malformed fields before the Service, a Key Value's maxmemoryPolicy or
-// persistenceMode outside the enum, and a Postgres or Key Value plan outside
-// it, which the Service answers with the plans to choose from (w32/121).
+// persistenceMode outside the enum, a Postgres or Key Value plan outside it,
+// which the Service answers with the plans to choose from (w32/121), and a
+// deploy's deployMode or clearCache outside theirs (w37/m978).
 var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 	"create-sandbox": {
 		"name":         {constraint: "maxLength", refuse: func(string, any) error { return sandbox.InvalidSandboxNameError() }},
@@ -1333,6 +1335,11 @@ var renderOperationRefusals = map[string]map[string]renderOperationRefusal{
 		"version": refuseUnknownString(postgres.UnknownVersionError),
 	},
 	"update-postgres": {"plan": refusePlan(postgres.UnknownPlanError)},
+	"create-deploy": {
+		"deployMode": refuseUnknownString(func(string) error { return deploys.UnknownDeployModeError() }),
+		"clearCache": refuseUnknownString(deploys.UnknownClearCacheError),
+	},
+	"trigger-build-source-build": {"clearCache": refuseUnknownString(deploys.UnknownClearCacheError)},
 }
 
 // keyValueEnumRefusals answer a maxmemoryPolicy or persistenceMode outside

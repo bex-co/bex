@@ -330,7 +330,9 @@ func filterFromArgs(args map[string]any) (ListFilter, error) {
 			}
 		}
 	}
-	limit, err := gqlutil.PositiveLimit(args)
+	// An explicit limit outside 1-100 is refused, as REST's limitParam
+	// refuses it (w37/m978); an absent one is the store-bounded page.
+	limit, _, err := gqlutil.PageLimitRange(args)
 	if err != nil {
 		return ListFilter{}, err
 	}
@@ -388,12 +390,20 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 				"disableAutoDeploy": &graphql.ArgumentConfig{Type: graphql.Boolean, DefaultValue: false},
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				clearCache, err := clearCacheArg(p.Args["clearCache"])
+				if err != nil {
+					return nil, err
+				}
+				deployMode, err := deployModeArg(gqlutil.StrPtr(p.Args, "deployMode"))
+				if err != nil {
+					return nil, err
+				}
 				disable, _ := p.Args["disableAutoDeploy"].(bool)
 				d, err := s.TriggerManual(core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm")), p.Args["serviceId"].(string), TriggerParams{
 					CommitID:          gqlutil.Str(p.Args, "commitId"),
-					DeployMode:        gqlutil.Str(p.Args, "deployMode"),
+					DeployMode:        deployMode,
 					ImageURL:          gqlutil.Str(p.Args, "imageUrl"),
-					ClearCache:        gqlutil.Str(p.Args, "clearCache"),
+					ClearCache:        clearCache,
 					BuildID:           gqlutil.Str(p.Args, "buildId"),
 					DisableAutoDeploy: disable,
 				})

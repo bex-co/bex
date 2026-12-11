@@ -187,13 +187,7 @@ func triggerVia(t *testing.T, svc *Service, adapter string, args map[string]stri
 		if !res.IsError {
 			return true, ""
 		}
-		var message string
-		for _, content := range res.Content {
-			if text, ok := content.(*mcp.TextContent); ok {
-				message += text.Text
-			}
-		}
-		return false, message
+		return false, mcpResultText(res)
 	}
 	t.Fatalf("unknown adapter %q", adapter)
 	return false, ""

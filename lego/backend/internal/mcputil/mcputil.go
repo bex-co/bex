@@ -204,7 +204,10 @@ func WithWarning(out any, warning string) *mcp.CallToolResult {
 // BoolOrEnum reads an argument Render's MCP server types as a boolean while
 // bex's REST contract spells it as a two-value string enum (w5/m145): true and
 // false map onto ifTrue and ifFalse, the enum strings pass through, and
-// anything else is a named bad request. Absent is "".
+// anything else is a named bad request. Absent is "". An explicit empty
+// string is not absent: REST's enum refuses it, and Render's boolean is no
+// string at all, so it is refused like any other string outside the enum
+// rather than read as omitted (w37/m978).
 func BoolOrEnum(param string, v any, ifTrue, ifFalse string) (string, error) {
 	switch x := v.(type) {
 	case nil:
@@ -215,6 +218,9 @@ func BoolOrEnum(param string, v any, ifTrue, ifFalse string) (string, error) {
 		}
 		return ifFalse, nil
 	case string:
+		if x != ifTrue && x != ifFalse {
+			return "", fmt.Errorf("%w: unknown %s %q (valid: %s, %s)", core.ErrBadRequest, param, x, ifTrue, ifFalse)
+		}
 		return x, nil
 	default:
 		return "", fmt.Errorf("%w: %s must be a boolean (or %q/%q)", core.ErrBadRequest, param, ifTrue, ifFalse)

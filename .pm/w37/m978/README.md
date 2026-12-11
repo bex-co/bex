@@ -1,18 +1,18 @@
 # w37 · m978 — GraphQL and MCP deploy calls refuse what REST refuses
 
-**Worker:** worker37 **Goal:** A deploy list or trigger that REST refuses against Render's contract is refused the same way on GraphQL and MCP, instead of being clamped, emptied, or run as a live deploy. **Status:** todo
+**Worker:** worker37 **Goal:** A deploy list or trigger that REST refuses against Render's contract is refused the same way on GraphQL and MCP, instead of being clamped, emptied, or run as a live deploy. **Status:** todo (t001–t003 and t005–t007 done; t004 and t008 open)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [MCP `list_deploys` and GraphQL `deploys` refuse a `limit` outside 1–100](t001.md) | 30m | — |
-| t002 | [The shared verbs check `deployMode` and the deploy list's `status` against Render's enums](t002.md) | 45m | — |
-| t003 | [An explicit empty `clearCache` is refused, not read as omitted](t003.md) | 40m | — |
+| t001 | [MCP `list_deploys` and GraphQL `deploys` refuse a `limit` outside 1–100](done/t001.md) — **DONE** | 30m | — |
+| t002 | [The shared verbs check `deployMode` and the deploy list's `status` against Render's enums](done/t002.md) — **DONE** | 45m | — |
+| t003 | [An explicit empty `clearCache` is refused, not read as omitted](done/t003.md) — **DONE** | 40m | — |
 | t004 | [Live check on dev-37](t004.md) | 30m | t001, t002, t003 |
-| t005 | [Render parity](t005.md) | 20m | t004 |
-| t006 | [Simplify](t006.md) | 15m | t005 |
-| t007 | [Test coverage](t007.md) | 30m | t005 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 20m | t004 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 15m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 30m | t005 |
 | t008 | [Closeout](t008.md) | 15m | t007 |
 
 ## Definition of done
@@ -31,3 +31,8 @@
 - **Expected outcome:** An agent's typo over MCP or GraphQL gets the error REST gives instead of a live deploy or a silent empty list.
 - **Why now:** `deployMode` and `clearCache` mistakes run production deploys today. w37/m926 settled the same shape for metrics, so the pattern and its tests exist to follow. The clamp's own comment calls it "a deliberate divergence, not drift", with no sign-off in ADR018.
 - **Render parity:** Included: MCP and GraphQL deploy verbs, checked against REST and Render's contracts.
+
+## Outcome
+
+- **2026-12-11:** MCP `list_deploys`, GraphQL `deploys` and REST's handler refuse a `limit` outside 1–100 with `limit must be an integer between 1 and 100`, where MCP used to read 0 and -1 as its page of 10 and MCP and GraphQL clamped 200 to 100; `FilterOf` refuses a status outside Render's `deployStatus` enum and `validateTrigger` a `deployMode` outside `DeployMode`, each in the REST gate's words, so `running` no longer answers an empty list and `deploy-only` no longer runs a full build and deploy. An explicit `""` for `clearCache` (MCP `trigger_deploy` and `trigger_build_source_build`, GraphQL `triggerDeploy` and `triggerBuild`, through `mcputil.BoolOrEnum`) or `deployMode` (GraphQL and MCP) is refused instead of read as omitted; omitted keeps `do_not_clear` and `build_and_deploy`. REST's gate answers `create-deploy`'s `deployMode` and `clearCache` and `trigger-build-source-build`'s `clearCache` with the same sentences, so all three surfaces refuse alike (`TestDeployCallsRefuseWhatTheRESTGateRefuses`). Definition of done item 4 holds: `TestMCPListDeploysPagination` asserts the refusal, and the milestone's tests pass.
+- **Left:** t004's live check (definition of done items 1–3), then t008's closeout, which closes w34-routine/526, 545 and 549 and records 530's deploy slices.

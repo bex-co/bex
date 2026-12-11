@@ -1061,8 +1061,12 @@ func (s *Service) buildGQLMutationFields() graphql.Fields {
 				"commitId": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				clearCache, err := clearCacheArg(p.Args["clearCache"])
+				if err != nil {
+					return nil, err
+				}
 				res, err := s.TriggerBuild(p.Context, p.Args["buildSourceId"].(string), BuildRequest{
-					ClearCache: gqlutil.Str(p.Args, "clearCache"),
+					ClearCache: clearCache,
 					Deploy:     gqlBuildDeployScope(p.Args),
 					CommitID:   gqlutil.Str(p.Args, "commitId"),
 				})
@@ -1147,7 +1151,7 @@ func (s *Service) registerBuildTools(srv *mcp.Server) {
 			mcputil.PropTypes("clearCache", "boolean", "string"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in triggerBuildArgs) (*mcp.CallToolResult, TriggerBuildResult, error) {
-		clearCache, err := mcputil.BoolOrEnum("clearCache", in.ClearCache, "clear", "do_not_clear")
+		clearCache, err := clearCacheArg(in.ClearCache)
 		if err != nil {
 			return nil, TriggerBuildResult{}, err
 		}

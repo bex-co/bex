@@ -36,6 +36,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 	"github.com/bex-co/bex/lego/backend/internal/rollout"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/types/tiers"
@@ -525,6 +526,16 @@ func (s *Service) withTriggerLock(ctx context.Context, appID string, fn func() e
 // has deploy history.
 func appStoreID(a *appv1alpha1.App) string { return a.Labels[store.LabelAppID] }
 
+// errUnknownDeployStatus and errUnknownDeployMode refuse a value outside
+// Render's deployStatus and DeployMode enums in the words REST's request gate
+// answers for an enum parameter, its values in the pinned OpenAPI's order
+// (render-public-api-1.json), so GraphQL and MCP refuse what REST refuses
+// instead of listing nothing or running a full build and deploy (w37/m978).
+var (
+	errUnknownDeployStatus = fmt.Errorf("%w: status must be one of created|queued|build_in_progress|update_in_progress|live|deactivated|build_failed|update_failed|canceled|pre_deploy_in_progress|pre_deploy_failed", core.ErrBadRequest)
+	errUnknownDeployMode   = fmt.Errorf("%w: deployMode must be one of deploy_only|build_and_deploy", core.ErrBadRequest)
+)
+
 // ListFilter is the neutral shape the REST/GraphQL/MCP adapters translate
 // Render's status, exclusive created/updated/finished time bounds, keyset
 // cursor, and limit params into. A zero limit (absent) is bounded by the
@@ -550,11 +561,17 @@ type ListFilter struct {
 // (400): events falls back to its default window, but deploys has none —
 // silently dropping a bound (or turning a negative limit into "absent",
 // which the store reads <=0 as) would return the default page as if it were
-// the filtered one. Both limit bounds are the store's invariant
-// (store.DeployFilter), not re-clamped here.
+// the filtered one. A limit is 0 (absent, the store's page) or Render's
+// 1-100, and every status is one of Render's: a status outside them would
+// answer an empty list as if no deploy had it (w37/m978).
 func FilterOf(statuses []string, createdBefore, createdAfter, updatedBefore, updatedAfter, finishedBefore, finishedAfter, cursor string, limit int) (ListFilter, error) {
-	if limit < 0 {
-		return ListFilter{}, core.ErrLimitNotPositive
+	if limit != 0 {
+		if err := core.CheckLimitRange(int64(limit), core.MaxPageLimit); err != nil {
+			return ListFilter{}, err
+		}
+	}
+	if known := store.DeployStatuses(); slices.ContainsFunc(statuses, func(status string) bool { return !slices.Contains(known, status) }) {
+		return ListFilter{}, errUnknownDeployStatus
 	}
 	f := ListFilter{Statuses: statuses, Cursor: cursor, Limit: limit}
 	var err error
@@ -957,6 +974,20 @@ func (s *Service) validateTrigger(service string, a *appv1alpha1.App, p TriggerP
 	if s.Store == nil {
 		return core.ErrDeploysUnavailable
 	}
+	// deployMode and clearCache are enum-validated first, as REST's request
+	// gate refuses them before anything else, and here so GraphQL and MCP
+	// refuse a typo identically instead of running a full build and deploy
+	// (w37/m978). "clear" stamps a release-scoped cache reset; anything else
+	// (including omission) leaves prior-cache import intact for that
+	// generation (w7/m88).
+	if p.DeployMode != "" && p.DeployMode != "deploy_only" && p.DeployMode != "build_and_deploy" {
+		return errUnknownDeployMode
+	}
+	if p.ClearCache != "" {
+		if _, err := clearCacheArg(p.ClearCache); err != nil {
+			return err
+		}
+	}
 	if a.Spec.Suspended && p.resume == nil {
 		// A deploy that applies a paid plan saved on a service its Free plan
 		// alone holds lifts that hold (w6/m609). A restart lifts nothing: it
@@ -1054,29 +1085,44 @@ func (s *Service) validateTrigger(service string, a *appv1alpha1.App, p TriggerP
 	if p.CommitID != "" && !p.restart && a.Spec.Type == appv1alpha1.TypeCronJob {
 		return fmt.Errorf("%w: commitId is not supported for cron_job services", core.ErrBadRequest)
 	}
-	// clearCache is enum-validated here — shared by REST/GraphQL/MCP — so a typo
-	// never reaches the App. "clear" stamps a release-scoped reset; anything
-	// else (including omission) leaves prior-cache import intact for that
-	// generation (w7/m88).
-	if err := checkTriggerClearCache(p.ClearCache); err != nil {
-		return err
-	}
 	return nil
 }
 
-// checkTriggerClearCache refuses a clearCache string the trigger refuses, so
-// a call that names no workspace (mcputil.AddTool) answers it before the
-// no-workspace sentence, as Render's handler refuses clearCache before it
-// reads the workspace (pkg/deploy/tools.go triggerDeploy, w37/m971). The
-// MCP tool widens Render's boolean to also take the REST clear|do_not_clear
-// spelling, so only a string outside that spelling (with an empty one
-// omitted) is refused here; a non-string never reaches this check, as the
-// tool schema refuses it first.
-func checkTriggerClearCache(v string) error {
-	if v != "" && v != "clear" && v != "do_not_clear" {
-		return fmt.Errorf("%w: unknown clearCache %q (valid: clear, do_not_clear)", core.ErrBadRequest, v)
+// UnknownDeployModeError and UnknownClearCacheError are every surface's
+// refusal of a deployMode or clearCache string outside Render's enums: REST's
+// request gate answers them in place of its own "invalid request body at
+// /<field>", so REST, GraphQL and MCP refuse a typo in the same words
+// (w37/m978). clearCacheArg's mcputil.BoolOrEnum words the second alike.
+func UnknownDeployModeError() error { return errUnknownDeployMode }
+
+func UnknownClearCacheError(value string) error {
+	return fmt.Errorf("%w: unknown clearCache %q (valid: clear, do_not_clear)", core.ErrBadRequest, value)
+}
+
+// clearCacheArg is a trigger's clearCache: Render's MCP boolean, or its REST
+// clear|do_not_clear, with anything else refused, an explicit "" from GraphQL
+// or MCP included, as REST's request gate refuses it, rather than read as
+// omitted (w37/m978). validateTrigger refuses with the same words, and MCP
+// trigger_deploy's beforeWorkspace check reads it too, so a call that names
+// no workspace refuses exactly what a workspace-bound call refuses, as
+// Render's handler refuses clearCache before it reads the workspace
+// (pkg/deploy/tools.go triggerDeploy, w37/m971).
+func clearCacheArg(raw any) (string, error) {
+	return mcputil.BoolOrEnum("clearCache", raw, "clear", "do_not_clear")
+}
+
+// deployModeArg is a GraphQL or MCP call's deployMode: omitted (nil) is the
+// trigger's build_and_deploy, and an explicit "" is refused, as REST's request
+// gate refuses it, rather than read as omitted (w37/m978). validateTrigger
+// refuses any other value outside Render's enum.
+func deployModeArg(v *string) (string, error) {
+	if v == nil {
+		return "", nil
 	}
-	return nil
+	if *v == "" {
+		return "", errUnknownDeployMode
+	}
+	return *v, nil
 }
 
 // sameImageRepository is Render's imageUrl origin rule (w8/042): "host,
