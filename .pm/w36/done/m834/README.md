@@ -27,7 +27,7 @@
 
 ## Source + Goal linkage
 
-- **Source:** `/pm-brainstorm` (Build Sources Render parity) 2026-12-07; absorbs [`w34-routine/070`](../../../w34-routine/done/070.md), [`296`](../../../w34-routine/done/296.md), [`323`](../../../w34-routine/done/323.md), [`507`](../../../w34-routine/done/507.md) and the build-source slices of [`w34-routine/373`](../../../w33/025.md), [`489`](../../../w34-routine/489.md).
+- **Source:** `/pm-brainstorm` (Build Sources Render parity) 2026-12-07; absorbs [`w34-routine/070`](../../../w34-routine/done/070.md), [`296`](../../../w34-routine/done/296.md), [`323`](../../../w34-routine/done/323.md), [`507`](../../../w34-routine/done/507.md) and the build-source slices of [`w34-routine/373`](../../../w33/done/025.md), [`489`](../../../w34-routine/489.md).
 - **Goal linkage:** Render parity first (`docs/ADR008-vision.md#render-parity-first`), [ADR097](../../../../docs/ADR097-build-sources.md), and tenant execution security.
 - **Expected outcome:** Linked services can no longer execute arbitrary untrusted OCI images via deploy triggers/hooks, honor Render's `Wait` overlap policy and cancel survivors, honor `deploy.serviceScope` under concurrent build triggers, and preserve accurate historical build/deploy provenance across source switches.
 - **Why now:** `w34-routine/070` is a live blocker-severity arbitrary-image execution bypass on `main`, and `296`/`507`/`323` were all reproduced live on production in `bex-canary`.

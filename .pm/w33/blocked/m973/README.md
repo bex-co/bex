@@ -42,6 +42,6 @@ Eight tasks, 190m (3h10m).
 - **Decision state:** clearing the old runtime's settings on a switch is the proposal's recommendation under ADR008 Render parity first, following Render's read model and bex's own Blueprint sync. It is not a user decision, and no sign-off is open.
 - **Goal linkage:** [Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); the [ADR018 row](../../../../docs/ADR018/services-lifecycle.md) "Runtime, build strategy + Root Directory".
 - **Expected outcome:** a documented Render capability works on every surface without hidden settings that come back later.
-- **Why now:** a build source's switch is refused today, and a service's switch keeps hidden Docker paths that return on a switch back. [w33/025](../../025.md) changes the same transition code, so it follows this milestone.
+- **Why now:** a build source's switch is refused today, and a service's switch keeps hidden Docker paths that return on a switch back. [w33/025](../../done/025.md) changes the same transition code, so it follows this milestone.
 - **Render parity:** included, because runtime changes on REST, GraphQL, MCP and the dashboard change.
 - **Left in w34-routine:** 287's `cacheProfile` half.
