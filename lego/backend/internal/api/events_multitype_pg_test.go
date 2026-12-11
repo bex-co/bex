@@ -175,12 +175,12 @@ func TestPGEventsMultiTypePages(t *testing.T) {
 			}
 		})
 	}
-	for _, eventTypes := range [][]string{{"unknown_event"}, {events.TypeDeployStarted}} {
-		page, _ := callRenderEvents(t, cs, map[string]any{"serviceId": "web", "eventTypes": eventTypes, "startTime": start, "endTime": end})
-		if len(page) != 0 {
-			t.Fatalf("filter %v unexpectedly returned %+v", eventTypes, page)
-		}
+	// A type the window holds none of is an empty page; a type outside the
+	// vocabulary is refused, as REST's gate refuses it (w2/m1008).
+	if page, _ := callRenderEvents(t, cs, map[string]any{"serviceId": "web", "eventTypes": []string{events.TypeDeployStarted}, "startTime": start, "endTime": end}); len(page) != 0 {
+		t.Fatalf("filter deploy_started unexpectedly returned %+v", page)
 	}
+	callToolError(t, cs, "list_events", map[string]any{"serviceId": "web", "eventTypes": []string{"unknown_event"}, "startTime": start, "endTime": end})
 	// A supplied cursor must not silently reinstate the first page's 7-day
 	// default and hide older matching events.
 	page, _ := callRenderEvents(t, cs, map[string]any{

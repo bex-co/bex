@@ -17,6 +17,7 @@ limitations under the License.
 package events
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -678,15 +680,33 @@ func TestListAppliesRenderDefaultWindow(t *testing.T) {
 	}
 }
 
-func TestListRejectsTooWideWindow(t *testing.T) {
-	svc := newService(&fakeStore{}, sampleApp("web", "srv-1", "tea-a"))
+// TestListClampsTooWideWindow is w2/m1008 t003: Render documents no range
+// limit for events, so a start further back than BEX_MAX_QUERY_HOURS reads
+// the latest hours of the window, as a log or metric read does
+// (core.CapQueryStart), instead of a 400.
+func TestListClampsTooWideWindow(t *testing.T) {
+	st := &fakeStore{}
+	svc := newService(st, sampleApp("web", "srv-1", "tea-a"))
 	svc.MaxQueryHours = 24
-	_, err := svc.List(context.Background(), "web", Filter{Since: now.Add(-25 * time.Hour)})
-	if !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("25h window with a 24h cap = %v, want core.ErrBadRequest (400) — the logs/metrics bound", err)
-	}
-	if _, err := svc.List(context.Background(), "web", Filter{Since: now.Add(-23 * time.Hour)}); err != nil {
-		t.Errorf("23h window with a 24h cap = %v, want it accepted", err)
+	for _, tc := range []struct {
+		name         string
+		filter       Filter
+		since, until time.Time
+	}{
+		{"open end", Filter{Since: now.Add(-25 * time.Hour)}, now.Add(-24 * time.Hour), time.Time{}},
+		{"60 days back", Filter{Since: now.Add(-60 * 24 * time.Hour)}, now.Add(-24 * time.Hour), time.Time{}},
+		{"past end", Filter{Since: now.Add(-60 * time.Hour), Until: now.Add(-10 * time.Hour)}, now.Add(-34 * time.Hour), now.Add(-10 * time.Hour)},
+		{"future end", Filter{Since: now.Add(-30 * time.Hour), Until: now.Add(time.Hour)}, now.Add(-24 * time.Hour), now.Add(time.Hour)},
+		{"inside the cap", Filter{Since: now.Add(-23 * time.Hour)}, now.Add(-23 * time.Hour), time.Time{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := svc.List(context.Background(), "web", tc.filter); err != nil {
+				t.Fatalf("List = %v, want the window read", err)
+			}
+			if !st.got.Since.Equal(tc.since) || !st.got.Until.Equal(tc.until) {
+				t.Errorf("window = %s..%s, want %s..%s", st.got.Since, st.got.Until, tc.since, tc.until)
+			}
+		})
 	}
 }
 
@@ -871,8 +891,61 @@ func TestFilterOfReadsRendersCommaWire(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := FilterOf(tc.in, "", "", "", 0).Types; !slices.Equal(got, tc.want) {
-				t.Errorf("FilterOf(%q).Types = %q, want %q", tc.in, got, tc.want)
+			f, err := FilterOf(tc.in, nil, nil, "", 0)
+			if err != nil || !slices.Equal(f.Types, tc.want) {
+				t.Errorf("FilterOf(%q).Types = %q, %v; want %q", tc.in, f.Types, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestFilterOfRefusesWhatRESTRefuses is w2/m1008 t002/t003 at the one
+// translator: what REST's request gate refuses is a 400 here too, so GraphQL
+// and MCP, which do not pass that gate, cannot answer an empty list or the
+// default window for it.
+func TestFilterOfRefusesWhatRESTRefuses(t *testing.T) {
+	str := func(s string) *string { return &s }
+	t0, t1 := "2026-07-01T00:00:00Z", "2026-07-02T00:00:00Z"
+	for _, tc := range []struct {
+		name         string
+		types        []string
+		start, end   *string
+		limit        int
+		refusal      string
+		wantSince    string
+		wantNilTypes bool
+	}{
+		{name: "nothing", wantNilTypes: true},
+		{name: "Render type bex serves", types: []string{TypeDeployEnded}},
+		{name: "Render type bex does not emit", types: []string{"maintenance_started"}},
+		{name: "bex type outside Render's enum", types: []string{TypeEdgeCacheEnabled, TypeEnvVarsChanged}},
+		{name: "unknown type", types: []string{"not_a_type"}, refusal: "type must be one of artifact_fetch_failed|"},
+		{name: "unknown type in a comma list", types: []string{"deploy_ended,deploy_failed"}, refusal: "type must be one of "},
+		{name: "a datastore type the service feed has no home for", types: []string{TypePostgresCreated}, refusal: "type must be one of "},
+		{name: "malformed start", start: str("yesterday"), refusal: "startTime must be an RFC3339 timestamp"},
+		{name: "empty end", end: str(""), refusal: "endTime must be an RFC3339 timestamp"},
+		{name: "inverted", start: str(t1), end: str(t0), refusal: "startTime must be before or equal to endTime"},
+		{name: "one instant", start: str(t0), end: str(t0), wantSince: t0},
+		{name: "limit 101", limit: 101, refusal: "limit must be an integer between 1 and 100"},
+		{name: "limit -1", limit: -1, refusal: "limit must be an integer between 1 and 100"},
+		{name: "limit 100", limit: 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := FilterOf(tc.types, tc.start, tc.end, "", tc.limit)
+			if tc.refusal != "" {
+				if !errors.Is(err, core.ErrBadRequest) || !strings.HasPrefix(err.Error(), "bad request: "+tc.refusal) {
+					t.Fatalf("FilterOf = %+v, %v; want a 400 starting %q", f, err, tc.refusal)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("FilterOf = %v, want it accepted", err)
+			}
+			if tc.wantSince != "" && f.Since.Format(time.RFC3339) != tc.wantSince {
+				t.Errorf("Since = %s, want %s", f.Since, tc.wantSince)
+			}
+			if want := cmp.Or(tc.limit, core.DefaultPageLimit); f.Limit != want {
+				t.Errorf("Limit = %d, want %d", f.Limit, want)
 			}
 		})
 	}

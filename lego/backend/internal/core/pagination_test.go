@@ -107,6 +107,33 @@ func TestParseTimeWindow(t *testing.T) {
 	}
 }
 
+// TestParseTimeArgTellsOmittedFromEmpty is w2/m1008: nil is an open bound,
+// and a present "" is refused like any malformed value, as REST's gate
+// refuses `?startTime=`, where ParseTime alone reads "" as omitted.
+func TestParseTimeArgTellsOmittedFromEmpty(t *testing.T) {
+	want := time.Date(2026, 7, 15, 10, 0, 0, 0, time.UTC)
+	str := func(s string) *string { return &s }
+	if got, err := ParseTimeArg("startTime", nil); err != nil || !got.IsZero() {
+		t.Errorf("omitted = (%v, %v), want an open bound", got, err)
+	}
+	if got, err := ParseTimeArg("startTime", str(want.Format(time.RFC3339))); err != nil || !got.Equal(want) {
+		t.Errorf("valid = (%v, %v), want %v", got, err, want)
+	}
+	for _, value := range []string{"", "yesterday"} {
+		_, err := ParseTimeArg("endTime", str(value))
+		if !errors.Is(err, ErrBadRequest) || err.Error() != "bad request: "+TimeRefusalSentence("endTime") {
+			t.Errorf("%q = %v, want the endTime refusal", value, err)
+		}
+	}
+	q, _ := url.ParseQuery("startTime=&cursor=x")
+	if v := QueryArg(q, "startTime"); v == nil || *v != "" {
+		t.Errorf("QueryArg(sent empty) = %v, want a pointer to \"\"", v)
+	}
+	if v := QueryArg(q, "endTime"); v != nil {
+		t.Errorf("QueryArg(absent) = %q, want nil", *v)
+	}
+}
+
 func TestValidateQueryRange(t *testing.T) {
 	now := time.Date(2026, 9, 7, 6, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {

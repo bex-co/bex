@@ -17,9 +17,7 @@ limitations under the License.
 package events
 
 import (
-	"encoding/json"
 	"maps"
-	"os"
 	"slices"
 	"testing"
 )
@@ -119,30 +117,7 @@ func TestRESTEventTypesAreRenderOrDeclaredExtensions(t *testing.T) {
 		TypeEdgeCachePurged:                       objectOnly,
 	}
 
-	raw, err := os.ReadFile("../api/openapi/render-public-api-1.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var spec struct {
-		Components struct {
-			Parameters struct {
-				EventType struct {
-					Schema struct {
-						AnyOf []struct {
-							Enum []string `json:"enum"`
-						} `json:"anyOf"`
-					} `json:"schema"`
-				} `json:"eventTypeParam"`
-			} `json:"parameters"`
-		} `json:"components"`
-	}
-	if err := json.Unmarshal(raw, &spec); err != nil {
-		t.Fatal(err)
-	}
-	if len(spec.Components.Parameters.EventType.Schema.AnyOf) == 0 || len(spec.Components.Parameters.EventType.Schema.AnyOf[0].Enum) == 0 {
-		t.Fatal("pinned spec has no eventTypeParam enum")
-	}
-	render := spec.Components.Parameters.EventType.Schema.AnyOf[0].Enum
+	render := renderListEventTypes()
 
 	emitted := restEmittedTypes()
 	for _, eventType := range emitted {

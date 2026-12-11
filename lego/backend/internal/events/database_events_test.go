@@ -151,7 +151,8 @@ func TestListDatabasePagesWithRendersCursor(t *testing.T) {
 }
 
 // The window is serviceEvents': the last hour without after, an explicit
-// after and before as given, and BEX_MAX_QUERY_HOURS refuses a wider one.
+// after and before as given, and an older after clamped to
+// BEX_MAX_QUERY_HOURS (w2/m1008).
 func TestListDatabaseWindow(t *testing.T) {
 	db := sampleDatabase("tea-a")
 	st := &fakeStore{}
@@ -170,8 +171,11 @@ func TestListDatabaseWindow(t *testing.T) {
 		t.Errorf("explicit window = %+v, want %s to %s, oldest first", st.gotDatabase, after, before)
 	}
 	svc.MaxQueryHours = 24
-	if _, err := svc.ListDatabase(context.Background(), db.Name, DatabaseFilter{After: now.Add(-25 * time.Hour)}); !errors.Is(err, core.ErrBadRequest) {
-		t.Errorf("25h window with a 24h cap = %v, want a bad request", err)
+	if _, err := svc.ListDatabase(context.Background(), db.Name, DatabaseFilter{After: now.Add(-25 * time.Hour)}); err != nil {
+		t.Fatalf("25h window with a 24h cap = %v, want it clamped", err)
+	}
+	if want := now.Add(-24 * time.Hour); !st.gotDatabase.Since.Equal(want) {
+		t.Errorf("25h window with a 24h cap reads from %s, want %s", st.gotDatabase.Since, want)
 	}
 }
 

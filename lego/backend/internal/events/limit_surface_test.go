@@ -19,8 +19,11 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/graphql-go/graphql"
@@ -30,16 +33,11 @@ import (
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
-// limit_surface_test.go pins the explicit-zero limit contract of the service
-// event list on all three surfaces. An omitted limit keeps the default page,
-// but an explicit limit=0 is a degenerate page size and floors at one item
-// everywhere — REST's `?limit=0` through core.PageParams.
-//
-// The GraphQL and MCP adapters used to be presence-blind: filterFromArgs and
-// the tool handlers passed a bare int into FilterOf, whose pageLimit reads 0
-// as absent and answered the default page, disagreeing with filterFromQuery
-// on the same input despite its comment claiming the twins cannot page
-// differently.
+// limit_surface_test.go pins the limit contract of the service event list on
+// all three surfaces. An omitted limit keeps the default page, and an
+// explicit one outside Render's limitParam (1-100) is refused everywhere, as
+// REST's request gate refuses `?limit=0` (w2/m1008). GraphQL and MCP used to
+// floor 0 at one item and clamp 101 to 100.
 
 // pagingFakeStore is the shared fake with the production store's limit
 // behavior: the verb pushes Filter.Limit down to the store, and the store
@@ -137,17 +135,79 @@ func countMCPEvents(t *testing.T, svc *Service, ctx context.Context, args map[st
 	return len(out.Events)
 }
 
-func TestExplicitZeroLimitAgreesOnEverySurface(t *testing.T) {
+func TestOutOfRangeLimitIsRefusedOnEverySurface(t *testing.T) {
 	ctx := limitCtx()
-	if got := countRESTEvents(t, limitFixture(), ctx, "/v1/services/web/events?limit=0"); got != 1 {
-		t.Errorf("REST ?limit=0 returned %d events, want the 1-item floor", got)
+	const want = "bad request: limit must be an integer between 1 and 100"
+	for _, limit := range []int{0, -1, 101} {
+		n := strconv.Itoa(limit)
+		mux := http.NewServeMux()
+		limitFixture().RegisterREST(mux)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/services/web/events?limit="+n, nil).WithContext(ctx))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("REST ?limit=%d = %d %s, want 400 %q", limit, rec.Code, rec.Body, want)
+		}
+		if got := graphQLEventsError(t, limitFixture(), ctx, `, limit: `+n); got != want {
+			t.Errorf("GraphQL limit: %d = %q, want %q", limit, got, want)
+		}
+		for _, tool := range []string{"list_service_events", "list_events"} {
+			if got := mcpEventsError(t, limitFixture(), ctx, tool, map[string]any{"serviceId": "web", "limit": limit}); got != want {
+				t.Errorf("MCP %s limit %d = %q, want %q", tool, limit, got, want)
+			}
+		}
 	}
-	if got := countGraphQLEvents(t, limitFixture(), ctx, `, limit: 0`); got != 1 {
-		t.Errorf("GraphQL limit: 0 returned %d events, want the 1-item floor", got)
+	// Both ends of the range are served.
+	if got := countGraphQLEvents(t, limitFixture(), ctx, `, limit: 1`); got != 1 {
+		t.Errorf("GraphQL limit: 1 returned %d events, want 1", got)
 	}
-	if got := countMCPEvents(t, limitFixture(), ctx, map[string]any{"serviceId": "web", "limit": 0}); got != 1 {
-		t.Errorf("MCP limit 0 returned %d events, want the 1-item floor", got)
+	if got := countMCPEvents(t, limitFixture(), ctx, map[string]any{"serviceId": "web", "limit": 100}); got != 3 {
+		t.Errorf("MCP limit 100 returned %d events, want all 3", got)
 	}
+}
+
+// graphQLEventsError is serviceEvents' one error for args, "" when it has none.
+func graphQLEventsError(t *testing.T, svc *Service, ctx context.Context, args string) string {
+	t.Helper()
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
+		RequestString: `{ serviceEvents(serviceId: "web"` + args + `) { cursor } }`})
+	if len(res.Errors) != 1 {
+		return fmt.Sprintf("%d errors: %v", len(res.Errors), res.Errors)
+	}
+	return res.Errors[0].Message
+}
+
+// mcpEventsError is tool's refusal for args, or what it answered instead.
+func mcpEventsError(t *testing.T, svc *Service, ctx context.Context, tool string, args map[string]any) string {
+	t.Helper()
+	server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
+	svc.RegisterMCP(server)
+	a, b := mcp.NewInMemoryTransports()
+	if _, err := server.Connect(ctx, a, nil); err != nil {
+		t.Fatal(err)
+	}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "events", Version: "0"}, nil).Connect(ctx, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+	if err != nil {
+		return "protocol error: " + err.Error()
+	}
+	text := ""
+	for _, c := range result.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			text += tc.Text
+		}
+	}
+	if !result.IsError {
+		return "no error: " + text
+	}
+	return text
 }
 
 func TestOmittedLimitKeepsTheDefaultPage(t *testing.T) {

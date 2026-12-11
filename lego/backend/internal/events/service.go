@@ -162,13 +162,16 @@ package events
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/bex-co/bex/lego/backend/internal/api/openapi"
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/eventvocab"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
@@ -1164,34 +1167,98 @@ type Filter struct {
 	OpenStart bool
 }
 
-// FilterOf builds a Filter from the five params Render's endpoint takes, in the
-// string form every adapter has them in (a query value, a GraphQL argument, an
-// MCP tool field). One translator for all three, so a REST call and a tool call
-// with the same params cannot page differently. Each eventTypes entry is read in
-// Render's comma-separated wire form (splitTypes), so REST's `?type=a,b`, GraphQL's
-// `type: "a,b"` and MCP's `eventTypes: ["a","b"]` all mean the same union. An
-// unparseable timestamp is left zero — the Service then applies Render's default
-// window — rather than 400.
+// FilterOf builds a Filter from the five params Render's endpoint takes, as
+// every adapter has them (a query value, a GraphQL argument, an MCP tool
+// field). One translator for all three, so a REST call and a tool call with
+// the same params cannot page or refuse differently. Each eventTypes entry is
+// read in Render's comma-separated wire form (splitTypes), so REST's
+// `?type=a,b`, GraphQL's `type: "a,b"` and MCP's `eventTypes: ["a","b"]` all
+// mean the same union.
 //
-// That is this fragment ALONE, not the house style: every other caller-supplied
-// time filter answers a named 400, and core.ParseTime's own doc states the rule
-// — a silently dropped bound widens the effective window past caps like
-// BEX_MAX_QUERY_HOURS. What justifies the permissiveness HERE is the default
-// window below: a dropped bound still yields a defined, bounded result. A list
-// with no default window has nothing to land on and must be strict.
-func FilterOf(eventTypes []string, startTime, endTime, cursor string, limit int) Filter {
-	f := Filter{Cursor: cursor, Limit: pageLimit(limit)}
+// It refuses what REST's request gate refuses, because GraphQL and MCP do not
+// pass that gate and used to answer an empty list or the default window
+// instead (w2/m1008): a type outside the vocabulary (knownEventType), a
+// bound that is present but not RFC3339 (nil is omitted, "" is not), a limit
+// outside Render's 1-100 (0 is omitted, the default page) and a startTime
+// after endTime.
+func FilterOf(eventTypes []string, startTime, endTime *string, cursor string, limit int) (Filter, error) {
+	since, err := core.ParseTimeArg("startTime", startTime)
+	if err != nil {
+		return Filter{}, err
+	}
+	until, err := core.ParseTimeArg("endTime", endTime)
+	if err != nil {
+		return Filter{}, err
+	}
+	return filterOf(eventTypes, since, until, cursor, limit)
+}
+
+// filterOf is FilterOf past reading the bounds, for list_events, which reads
+// them in Render's own words.
+func filterOf(eventTypes []string, since, until time.Time, cursor string, limit int) (Filter, error) {
+	if limit != 0 {
+		if err := core.CheckLimitRange(int64(limit), core.MaxPageLimit); err != nil {
+			return Filter{}, err
+		}
+	}
+	f := Filter{Since: since, Until: until, Cursor: cursor, Limit: pageLimit(limit)}
 	for _, t := range eventTypes {
 		f.Types = appendMissing(f.Types, splitTypes(t)...)
 	}
-	if t, err := time.Parse(time.RFC3339, startTime); err == nil {
-		f.Since = t
+	if slices.ContainsFunc(f.Types, func(t string) bool { return !knownEventType(t) }) {
+		return Filter{}, errUnknownEventType()
 	}
-	if t, err := time.Parse(time.RFC3339, endTime); err == nil {
-		f.Until = t
+	if err := core.ValidateInclusiveQueryRange(since, until); err != nil {
+		return Filter{}, err
 	}
-	return f
+	return f, nil
 }
+
+// renderListEventTypes is Render's list-events `type` enum in the pinned
+// OpenAPI's order (render-public-api-1.json eventTypeParam): what REST's
+// request gate checks each type against.
+var renderListEventTypes = sync.OnceValue(func() []string {
+	var spec struct {
+		Components struct {
+			Parameters struct {
+				EventType struct {
+					Schema struct {
+						AnyOf []struct {
+							Enum []string `json:"enum"`
+						} `json:"anyOf"`
+					} `json:"schema"`
+				} `json:"eventTypeParam"`
+			} `json:"parameters"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(openapi.RenderPublicAPI, &spec); err != nil {
+		panic("events: the pinned Render OpenAPI does not parse: " + err.Error())
+	}
+	anyOf := spec.Components.Parameters.EventType.Schema.AnyOf
+	if len(anyOf) != 1 || len(anyOf[0].Enum) == 0 {
+		panic("events: the pinned Render OpenAPI's eventTypeParam is not one enum")
+	}
+	return anyOf[0].Enum
+})
+
+// knownEventType reports whether a type filter names a type REST's gate
+// admits or one this feed serves. bex's own types (edge_cache_enabled, which
+// the dashboard's edge-cache panel filters on over GraphQL; env_vars_changed)
+// stay filterable on GraphQL and MCP although REST's gate refuses them, and a
+// Render type bex does not emit answers an honest empty page.
+func knownEventType(t string) bool {
+	if slices.Contains(renderListEventTypes(), t) {
+		return true
+	}
+	f := pushDownOne(t)
+	return len(f.Verbs)+len(f.Phases)+len(f.FactTypes) > 0
+}
+
+// errUnknownEventType is REST's request-gate sentence for a type outside
+// Render's enum, the values in the pinned OpenAPI's order.
+var errUnknownEventType = sync.OnceValue(func() error {
+	return fmt.Errorf("%w: type must be one of %s", core.ErrBadRequest, strings.Join(renderListEventTypes(), "|"))
+})
 
 // splitTypes reads Render's `type` filter wire form: one type, or several
 // separated by commas. Render's REST parameter declares a single enum value, but
@@ -1209,9 +1276,8 @@ func splitTypes(raw string) []string {
 	return out
 }
 
-// pageLimit clamps a caller's limit to Render's bounds — the same clamp
-// core.PageParams applies to a query string, for the two adapters that don't
-// have one.
+// pageLimit is a filter's page size: Render's default page when the caller
+// named none, and at most Render's 100.
 func pageLimit(limit int) int { return core.PageLimitOrAbsent(limit) }
 
 // Service is the events feature. Store nil (BEX_CP_DB_URI unset) ⇒ every read
@@ -1226,11 +1292,12 @@ type Service struct {
 	// UserIDs answers those users' ids as Render's usr- (w5/m277); optional,
 	// nil leaves the subject.
 	UserIDs core.UserIDLookup
-	// MaxQueryHours, when positive, caps the startTime–endTime window a caller may
-	// ask for (BEX_MAX_QUERY_HOURS) — the bound logs and metrics clamp a start
-	// to (core.CapQueryStart, w8/374, w6/m869). Enforced HERE, not in the REST
-	// fragment, so all three surfaces reject the same window; ADR018's events
-	// row records the refusal as deliberate.
+	// MaxQueryHours, when positive, is how far back from a window's end (or
+	// now, when the end is open or later) a read reaches (BEX_MAX_QUERY_HOURS):
+	// an older start is clamped to it, as logs and metrics clamp theirs
+	// (core.CapQueryStart, w8/374, w6/m869), because Render documents no range
+	// limit for events (w2/m1008). Applied HERE, so all three surfaces clamp
+	// alike.
 	MaxQueryHours int
 }
 
@@ -1252,6 +1319,21 @@ func (s *Service) List(ctx context.Context, service string, filter Filter) ([]Ev
 	return s.listFetched(ctx, a, service, filter)
 }
 
+// listWith is List for an adapter whose arguments FilterOf may refuse: it
+// authorizes first, so a caller who may not read the feed reads that refusal
+// and never learns which argument was wrong, then builds the filter.
+func (s *Service) listWith(ctx context.Context, service string, filter func() (Filter, error)) ([]Event, error) {
+	a, err := s.AuthorizeAppAs(ctx, "events.List", core.RelCanViewActivity, service)
+	if err != nil {
+		return nil, err
+	}
+	f, err := filter()
+	if err != nil {
+		return nil, err
+	}
+	return s.listFetched(ctx, a, service, f)
+}
+
 // listFetched is List for a service the caller already authorized, which
 // AuthorizeApp returns only while no delete was accepted. Adapters authorize
 // first (AuthorizeAppAs with the List verb) so an unauthorized caller reads
@@ -1271,9 +1353,7 @@ func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, service s
 			since = until.Add(-time.Duration(s.MaxQueryHours) * time.Hour)
 		}
 	}
-	if err := s.checkWindow(since, until); err != nil {
-		return nil, err
-	}
+	since = core.CapQueryStart(s.MaxQueryHours, s.Now(), since, until)
 	after, err := core.DecodeKeysetCursor(filter.Cursor)
 	if err != nil {
 		return nil, err
@@ -1537,9 +1617,7 @@ func (s *Service) listDatabaseFetched(ctx context.Context, d *appv1alpha1.Databa
 	if since.IsZero() {
 		since = s.Now().Add(-DefaultWindow)
 	}
-	if err := s.checkWindow(since, filter.Before); err != nil {
-		return DatabasePage{}, err
-	}
+	since = core.CapQueryStart(s.MaxQueryHours, s.Now(), since, filter.Before)
 	page := DatabasePage{Events: []Event{}}
 	// An unlabelled Database records no workspace's events, as a
 	// hand-applied App has no feed.
@@ -1600,22 +1678,6 @@ func (s *Service) scopeEvent(ctx context.Context, eventID string) (context.Conte
 
 func eventNotFound(eventID string) error {
 	return core.NewNotFoundError(EventNotFoundCode, "event not found", map[string]any{"id": eventID})
-}
-
-// checkWindow rejects a range wider than MaxQueryHours (BEX_MAX_QUERY_HOURS),
-// mapped to core.ErrBadRequest so all three surfaces answer 400 identically.
-// Logs and metrics clamp such a start instead (core.CapQueryStart).
-func (s *Service) checkWindow(since, until time.Time) error {
-	if s.MaxQueryHours <= 0 {
-		return nil
-	}
-	if until.IsZero() {
-		until = s.Now()
-	}
-	if until.Sub(since) > time.Duration(s.MaxQueryHours)*time.Hour {
-		return fmt.Errorf("%w: query range exceeds %d hours", core.ErrBadRequest, s.MaxQueryHours)
-	}
-	return nil
 }
 
 // withoutGitImage drops a deploy event's image when the deploy was built from

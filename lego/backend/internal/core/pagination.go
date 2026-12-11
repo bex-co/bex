@@ -180,9 +180,45 @@ func ParseTime(field, value string) (time.Time, error) {
 	}
 	parsed, err := time.Parse(time.RFC3339, value)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("%w: %s must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)", ErrBadRequest, field)
+		return time.Time{}, timeRefusal(field)
 	}
 	return parsed, nil
+}
+
+// ParseTimeArg is ParseTime for an adapter that can tell an omitted bound
+// from one sent empty: a GraphQL argument, an MCP field or a query value read
+// as a pointer. nil is omitted and reads as an open bound. A present value
+// must parse, "" included, as REST's request gate refuses `?startTime=` and
+// Render's MCP tools refuse `startTime: ""` (w2/m1008).
+func ParseTimeArg(field string, value *string) (time.Time, error) {
+	if value == nil {
+		return time.Time{}, nil
+	}
+	if *value == "" {
+		return time.Time{}, timeRefusal(field)
+	}
+	return ParseTime(field, *value)
+}
+
+// QueryArg reads an optional query value as a pointer: nil when the key is
+// absent, "" when it is sent empty (`?startTime=`).
+func QueryArg(q url.Values, key string) *string {
+	if !q.Has(key) {
+		return nil
+	}
+	v := q.Get(key)
+	return &v
+}
+
+// timeRefusal is the 400 for a bound that is not an RFC3339 timestamp, the
+// sentence REST's request gate answers for a date-time query value too.
+func timeRefusal(field string) error {
+	return fmt.Errorf("%w: %s", ErrBadRequest, TimeRefusalSentence(field))
+}
+
+// TimeRefusalSentence names field and the shape it must take.
+func TimeRefusalSentence(field string) string {
+	return field + " must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)"
 }
 
 // QueryTime parses one optional RFC3339 list-filter boundary and returns a

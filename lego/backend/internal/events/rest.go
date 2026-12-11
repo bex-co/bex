@@ -605,10 +605,15 @@ func toEventList(events []Event) []eventWithCursor {
 // params into Filter, over the one shared translator (FilterOf) the GraphQL and
 // MCP fragments also use. `type` may name several types comma-separated or
 // repeated; the Render request gate has already checked each against the
-// pinned enum (renderCommaListQueryCompatibility in internal/api).
-func filterFromQuery(q url.Values) Filter {
-	cursor, limit := core.PageParams(q)
-	return FilterOf(core.QueryList(q, "type"), q.Get("startTime"), q.Get("endTime"), cursor, limit)
+// pinned enum (renderCommaListQueryCompatibility in internal/api), and its
+// limit and bounds, which FilterOf checks again for a handler served without
+// the gate.
+func filterFromQuery(q url.Values) (Filter, error) {
+	limit, err := core.QueryLimitRange64(q, "limit", core.MaxPageLimit)
+	if err != nil {
+		return Filter{}, err
+	}
+	return FilterOf(core.QueryList(q, "type"), core.QueryArg(q, "startTime"), core.QueryArg(q, "endTime"), q.Get("cursor"), int(limit))
 }
 
 // RegisterREST mounts Render's service-scoped list and global retrieve routes.
@@ -617,7 +622,9 @@ func filterFromQuery(q url.Values) Filter {
 func (s *Service) RegisterREST(mux *http.ServeMux) {
 	const base = "/v1/services"
 	mux.HandleFunc("GET "+base+"/{id}/events", func(w http.ResponseWriter, r *http.Request) {
-		events, err := s.List(r.Context(), r.PathValue("id"), filterFromQuery(r.URL.Query()))
+		events, err := s.listWith(r.Context(), r.PathValue("id"), func() (Filter, error) {
+			return filterFromQuery(r.URL.Query())
+		})
 		if err != nil {
 			core.WriteErr(w, err)
 			return

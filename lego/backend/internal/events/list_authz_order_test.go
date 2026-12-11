@@ -36,10 +36,11 @@ import (
 // the deploy and jobs lists do. An unauthorized caller naming a bad time
 // bound reads forbidden, never the bound's 400 — otherwise the 400/403 split
 // tells an unauthorized caller which argument was wrong. An authorized caller
-// still reads each argument's 400. The service feed's REST and GraphQL
-// adapters and the legacy MCP alias never judge (FilterOf drops what it
-// cannot parse), so they authorized first all along; the list_events tool
-// and the databaseEvents field parsed their bounds first.
+// still reads each argument's 400. The list_events tool and the
+// databaseEvents field parsed their bounds first; the service feed's REST and
+// GraphQL adapters and the legacy MCP alias judged nothing until FilterOf
+// began refusing what REST's gate refuses (w2/m1008), and now authorize first
+// through listWith.
 
 // orderService is a service feed over one app "web" in workspace tea-a:
 // alice is its member, mallory is outside it.
@@ -150,10 +151,11 @@ func TestMCPListEventsAuthorizesBeforeJudgingTimeBounds(t *testing.T) {
 	}
 }
 
-// TestRESTServiceEventsAlreadyAuthorizesFirst pins the REST arm's existing
-// order: its translator drops what it cannot parse, so the verb's
-// authorization answers a denied caller with a bad bound.
-func TestRESTServiceEventsAlreadyAuthorizesFirst(t *testing.T) {
+// TestServiceEventsAuthorizeBeforeJudgingArguments is the invariant through
+// REST, GraphQL serviceEvents and the list_service_events alias: a caller
+// outside the workspace naming a bad bound, type or limit reads the authz
+// refusal, and a member reads the argument's 400.
+func TestServiceEventsAuthorizeBeforeJudgingArguments(t *testing.T) {
 	svc, _ := orderService()
 	mux := http.NewServeMux()
 	svc.RegisterREST(mux)
@@ -163,11 +165,67 @@ func TestRESTServiceEventsAlreadyAuthorizesFirst(t *testing.T) {
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(orderCtx(subject)))
 		return rec.Code
 	}
-	if code := drive("mallory", "/v1/services/web/events?startTime=yesterday"); code != http.StatusForbidden && code != http.StatusNotFound {
-		t.Errorf("denied GET events(bad startTime) = %d, want 403 or 404", code)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{
+		Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gql := func(subject, args string) string {
+		t.Helper()
+		res := graphql.Do(graphql.Params{Schema: schema, Context: orderCtx(subject),
+			RequestString: `{ serviceEvents(serviceId: "web"` + args + `) { id } }`})
+		if len(res.Errors) == 0 {
+			return ""
+		}
+		return res.Errors[0].Message
+	}
+	for _, bad := range []struct{ query, args string }{
+		{"startTime=yesterday", `, startTime: "yesterday"`},
+		{"type=not_a_type", `, type: "not_a_type"`},
+		{"limit=0", `, limit: 0`},
+		{"startTime=2026-07-10T00:00:00Z&endTime=2026-07-01T00:00:00Z", `, startTime: "2026-07-10T00:00:00Z", endTime: "2026-07-01T00:00:00Z"`},
+	} {
+		if code := drive("mallory", "/v1/services/web/events?"+bad.query); code != http.StatusForbidden && code != http.StatusNotFound {
+			t.Errorf("denied GET events?%s = %d, want 403 or 404", bad.query, code)
+		}
+		if code := drive("alice", "/v1/services/web/events?"+bad.query); code != http.StatusBadRequest {
+			t.Errorf("member GET events?%s = %d, want the argument's 400", bad.query, code)
+		}
+		if msg := gql("mallory", bad.args); !strings.Contains(msg, "forbidden") && !strings.Contains(msg, "not found") {
+			t.Errorf("denied serviceEvents(%s) = %q, want the authz refusal", bad.args, msg)
+		}
+		if msg := gql("alice", bad.args); !strings.HasPrefix(msg, "bad request: ") {
+			t.Errorf("member serviceEvents(%s) = %q, want the argument's 400", bad.args, msg)
+		}
 	}
 	if code := drive("alice", "/v1/services/web/events"); code != http.StatusOK {
 		t.Errorf("authorized GET events = %d, want 200", code)
+	}
+
+	// The alias, denied through the checker as list_events is above.
+	denied := deniedOrderService()
+	server := mcp.NewServer(&mcp.Implementation{Name: "events", Version: "0"}, nil)
+	denied.RegisterMCP(server)
+	client, serverT := mcp.NewInMemoryTransports()
+	ctx := context.Background()
+	if _, err := server.Connect(ctx, client, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "events", Version: "0"}, nil).Connect(ctx, serverT, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	for _, args := range []map[string]any{{"startTime": "yesterday"}, {"type": "not_a_type"}, {"limit": 0}} {
+		args["serviceId"] = "web"
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_service_events", Arguments: args})
+		if err != nil || !res.IsError {
+			t.Fatalf("denied list_service_events(%v) = %+v, %v; want a refusal", args, res, err)
+		}
+		if text := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, "forbidden") {
+			t.Errorf("denied list_service_events(%v) = %q, want forbidden, not the argument", args, text)
+		}
 	}
 }
 

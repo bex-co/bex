@@ -1480,6 +1480,14 @@ func parameterConstraintMessage(requestError *openapi3filter.RequestError) strin
 			return fmt.Sprintf("%s must be an integer between %g and %g", name, min, max)
 		}
 		return fmt.Sprintf("%s must be between %g and %g", name, min, max)
+	case "format":
+		// A date-time bound answers the sentence GraphQL and MCP answer for
+		// the same value (core.ParseTimeArg), so all three refuse alike
+		// (w2/m1008).
+		if schema != nil && schema.Format == "date-time" {
+			return core.TimeRefusalSentence(name)
+		}
+		return ""
 	default:
 		return ""
 	}

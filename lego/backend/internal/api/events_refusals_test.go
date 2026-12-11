@@ -1,0 +1,193 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/rendertest"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+)
+
+// TestServiceEventListsRefuseWhatTheRESTGateRefuses is w2/m1008 through the
+// composed stack: each service-events input REST refuses (its request gate,
+// or the Core for an inverted window), GraphQL serviceEvents and MCP
+// list_events and list_service_events refuse too, in the same sentence, and
+// none reads the store. Before, GraphQL and MCP answered an empty list or the
+// default window. list_events answers a malformed bound in Render's handler
+// sentence instead (TestListEventsRejectsInvalidTimesBeforeReading), as a
+// tool sharing Render's name must.
+func TestServiceEventListsRefuseWhatTheRESTGateRefuses(t *testing.T) {
+	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+	fake := eventFixture(at)
+	base := &core.Base{
+		Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true},
+		Clock: func() time.Time { return at },
+	}
+	h, srv := serverWith(t, base, Deps{EventStore: fake})
+	cs := mcpSessionAs(t, srv, "user-1")
+
+	// sentence is a refusal without the "bad request: " some surfaces lead with.
+	sentence := func(message string) string { return strings.TrimPrefix(message, "bad request: ") }
+	rest := func(t *testing.T, query url.Values) string {
+		t.Helper()
+		rec := do(t, h, http.MethodGet, "/v1/services/web/events?"+query.Encode(), testToken, "")
+		var refusal struct {
+			ID      string `json:"id"`
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil || rec.Code != http.StatusBadRequest || refusal.ID != "bad_request" {
+			t.Fatalf("GET events?%s = %d %s, want a 400 bad_request", query.Encode(), rec.Code, rec.Body)
+		}
+		return sentence(refusal.Message)
+	}
+	graphQL := func(t *testing.T, args string) string {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"query": `{ serviceEvents(serviceId: "web"` + args + `) { id } }`})
+		rec := do(t, h, http.MethodPost, "/graphql", testToken, string(body))
+		var out struct {
+			Errors []struct {
+				Message string `json:"message"`
+			} `json:"errors"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Errors) != 1 {
+			t.Fatalf("serviceEvents(%s) = %d %s, want one error", args, rec.Code, rec.Body)
+		}
+		return sentence(out.Errors[0].Message)
+	}
+	callMCP := func(t *testing.T, tool string, args map[string]any) string {
+		t.Helper()
+		args["serviceId"] = "web"
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil || !res.IsError {
+			t.Fatalf("%s(%v) = %v, err %v, want a refusal", tool, args, res, err)
+		}
+		return sentence(rendertest.MCPText(t, res))
+	}
+
+	const (
+		limit    = "limit must be an integer between 1 and 100"
+		start    = "startTime must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)"
+		end      = "endTime must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)"
+		inverted = "startTime must be before or equal to endTime"
+	)
+	early, late := "2026-07-01T00:00:00Z", "2026-07-10T00:00:00Z"
+	for _, tc := range []struct {
+		name  string
+		query url.Values
+		gql   string
+		// events is list_events' arguments; nil when it answers in Render's
+		// own sentence, which TestListEventsRejectsInvalidTimesBeforeReading
+		// pins.
+		events, alias map[string]any
+		want          string
+	}{
+		{"unknown type", url.Values{"type": {"not_a_type"}}, `, type: "not_a_type"`,
+			map[string]any{"eventTypes": []string{"not_a_type"}}, map[string]any{"type": "not_a_type"}, ""},
+		{"unknown type in a list", url.Values{"type": {"deploy_ended,not_a_type"}}, `, type: "deploy_ended,not_a_type"`,
+			map[string]any{"eventTypes": []string{"deploy_ended", "not_a_type"}}, map[string]any{"type": "deploy_ended,not_a_type"}, ""},
+		{"malformed startTime", url.Values{"startTime": {"yesterday"}}, `, startTime: "yesterday"`,
+			nil, map[string]any{"startTime": "yesterday"}, start},
+		{"empty startTime", url.Values{"startTime": {""}}, `, startTime: ""`,
+			nil, map[string]any{"startTime": ""}, start},
+		{"malformed endTime", url.Values{"endTime": {"tomorrow"}}, `, endTime: "tomorrow"`,
+			nil, map[string]any{"endTime": "tomorrow"}, end},
+		{"inverted window", url.Values{"startTime": {late}, "endTime": {early}}, `, startTime: "` + late + `", endTime: "` + early + `"`,
+			map[string]any{"startTime": late, "endTime": early}, map[string]any{"startTime": late, "endTime": early}, inverted},
+		{"limit 0", url.Values{"limit": {"0"}}, `, limit: 0`, map[string]any{"limit": 0}, map[string]any{"limit": 0}, limit},
+		{"limit -1", url.Values{"limit": {"-1"}}, `, limit: -1`, map[string]any{"limit": -1}, map[string]any{"limit": -1}, limit},
+		{"limit 101", url.Values{"limit": {"101"}}, `, limit: 101`, map[string]any{"limit": 101}, map[string]any{"limit": 101}, limit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake.gotFil = store.ServiceEventFilter{}
+			want := rest(t, tc.query)
+			switch {
+			case tc.want != "" && want != tc.want:
+				t.Errorf("REST = %q, want %q", want, tc.want)
+			case tc.want == "" && !strings.HasPrefix(want, "type must be one of artifact_fetch_failed|artifact_source_changed|"):
+				t.Errorf("REST = %q, want the gate's type sentence in Render's order", want)
+			}
+			if got := graphQL(t, tc.gql); got != want {
+				t.Errorf("GraphQL = %q, want REST's %q", got, want)
+			}
+			if tc.events != nil {
+				if got := callMCP(t, "list_events", tc.events); got != want {
+					t.Errorf("list_events = %q, want REST's %q", got, want)
+				}
+			}
+			if got := callMCP(t, "list_service_events", tc.alias); got != want {
+				t.Errorf("list_service_events = %q, want REST's %q", got, want)
+			}
+			if fake.gotFil.Limit != 0 {
+				t.Errorf("a refused call read the store: %+v", fake.gotFil)
+			}
+		})
+	}
+
+	// A type bex serves that Render's enum lacks, which the dashboard's
+	// edge-cache panel asks for, stays filterable where the gate is not in
+	// front; a Render type bex does not emit reads an honest empty page.
+	for _, eventType := range []string{"edge_cache_enabled", "maintenance_started"} {
+		gql(t, h, `{ serviceEvents(serviceId: "web", type: "`+eventType+`") { id } }`)
+		callRenderEvents(t, cs, map[string]any{"serviceId": "web", "eventTypes": []string{eventType}})
+	}
+}
+
+// TestServiceEventListsClampALongWindow is w2/m1008 DoD 2: a start 60 days
+// back with no end answers 200 on REST, GraphQL and both MCP tools, reading
+// the latest BEX_MAX_QUERY_HOURS as GET /v1/logs does, where all four used to
+// answer `query range exceeds 720 hours`.
+func TestServiceEventListsClampALongWindow(t *testing.T) {
+	at := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
+	fake := eventFixture(at)
+	base := &core.Base{
+		Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true},
+		Clock: func() time.Time { return at },
+	}
+	h, srv := serverWith(t, base, Deps{EventStore: fake})
+	srv.Events.MaxQueryHours = 720
+	cs := mcpSessionAs(t, srv, "user-1")
+	start := at.Add(-60 * 24 * time.Hour).Format(time.RFC3339)
+	want := at.Add(-720 * time.Hour)
+	read := func(t *testing.T, surface string, call func()) {
+		t.Helper()
+		fake.gotFil = store.ServiceEventFilter{}
+		call()
+		if !fake.gotFil.Since.Equal(want) || !fake.gotFil.Until.IsZero() {
+			t.Errorf("%s read %s..%s, want %s..now", surface, fake.gotFil.Since, fake.gotFil.Until, want)
+		}
+	}
+	read(t, "REST", func() {
+		if rec := do(t, h, http.MethodGet, "/v1/services/web/events?startTime="+start, testToken, ""); rec.Code != http.StatusOK {
+			t.Fatalf("REST = %d %s, want 200", rec.Code, rec.Body)
+		}
+	})
+	read(t, "GraphQL", func() { gql(t, h, `{ serviceEvents(serviceId: "web", startTime: "`+start+`") { id } }`) })
+	read(t, "list_events", func() { callRenderEvents(t, cs, map[string]any{"serviceId": "web", "startTime": start}) })
+	read(t, "list_service_events", func() {
+		callTool[map[string]any](t, cs, "list_service_events", map[string]any{"serviceId": "web", "startTime": start})
+	})
+}

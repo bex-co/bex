@@ -53,9 +53,9 @@ import (
 // translator REST and GraphQL use, so there is no fourth events vocabulary: the
 // same types, ids, details and cursors, and the same multi-type semantics —
 // eventTypes ["a","b"] is REST's `?type=a,b`, exactly the collapse Render's own
-// server performs (pkg/event/tools.go: strings.Join(eventTypes, ",")). An
-// unknown type matches nothing, as it does on GraphQL; only the REST gate
-// validates types against Render's pinned enum.
+// server performs (pkg/event/tools.go: strings.Join(eventTypes, ",")). Both
+// refuse what REST's request gate refuses (FilterOf, w2/m1008): an unknown
+// type, a limit outside 1-100, a malformed bound and an inverted window.
 
 // listEventsDefaultLookback is upstream list_events' window when the caller
 // names no startTime (render-mcp-server pkg/event/tools.go defaultLookback).
@@ -75,12 +75,12 @@ type listEventsArgs struct {
 // Render's REST endpoint takes, keyed on serviceId like every other per-service
 // tool.
 type listServiceEventsArgs struct {
-	ServiceID string `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
-	Type      string `json:"type,omitempty" jsonschema:"filter to one event type (or several, comma-separated), e.g. deploy_ended or suspender_added; omit for all"`
-	StartTime string `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window; DEFAULTS TO ONE HOUR AGO — pass it to look further back"`
-	EndTime   string `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window; defaults to now"`
-	Cursor    string `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the last event of the previous page)"`
-	Limit     *int   `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
+	ServiceID string  `json:"serviceId" jsonschema:"the service id (bex App name), as returned by list_services"`
+	Type      string  `json:"type,omitempty" jsonschema:"filter to one event type (or several, comma-separated), e.g. deploy_ended or suspender_added; omit for all"`
+	StartTime *string `json:"startTime,omitempty" jsonschema:"RFC3339 start of the window; DEFAULTS TO ONE HOUR AGO — pass it to look further back"`
+	EndTime   *string `json:"endTime,omitempty" jsonschema:"RFC3339 end of the window; defaults to now"`
+	Cursor    string  `json:"cursor,omitempty" jsonschema:"resume after this cursor (the cursor of the last event of the previous page)"`
+	Limit     *int    `json:"limit,omitempty" jsonschema:"page size, 1-100 (default 20)"`
 }
 
 // listServiceEventsResult preserves the legacy structured JSON object.
@@ -125,35 +125,32 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.NonNullProps("eventTypes", "startTime", "endTime", "limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listEventsArgs) (*mcp.CallToolResult, any, error) {
-		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
-		// (nil) resolves to 0 so FilterOf's pageLimit keeps the default
-		// page, while an explicit 0 floors at one like REST's `?limit=0`.
-		limit := 0
-		if in.Limit != nil {
-			limit = core.PageLimit(*in.Limit)
-		}
-		// Authorize before judging the time bounds, like the REST list: an
-		// unauthorized caller reads forbidden, never the bound's 400. The As
-		// seam keeps the events.List audit verb the s.List call recorded
-		// instead of the closure's frame.
-		a, err := s.AuthorizeAppAs(ctx, "events.List", core.RelCanViewActivity, in.ServiceID)
-		if err != nil {
-			return nil, nil, err
-		}
-		filter := FilterOf(in.EventTypes, "", "", in.Cursor, limit)
-		filter.Since, err = parseListEventsTime("startTime", in.StartTime)
-		if err != nil {
-			return nil, nil, err
-		}
-		filter.Until, err = parseListEventsTime("endTime", in.EndTime)
-		if err != nil {
-			return nil, nil, err
-		}
-		filter.OpenStart = in.StartTime == nil && in.Cursor != ""
-		if filter.Since.IsZero() && !filter.OpenStart {
-			filter.Since = s.Now().Add(-listEventsDefaultLookback)
-		}
-		events, err := s.listFetched(ctx, a, in.ServiceID, filter)
+		events, err := s.listWith(ctx, in.ServiceID, func() (Filter, error) {
+			// An explicit limit outside 1-100, 0 included, is refused as
+			// Render's REST refuses the limit its list_events forwards
+			// unchanged; an omitted one is the default page.
+			limit, _, err := core.ValidateOptionalPageLimit(in.Limit)
+			if err != nil {
+				return Filter{}, err
+			}
+			since, err := parseListEventsTime("startTime", in.StartTime)
+			if err != nil {
+				return Filter{}, err
+			}
+			until, err := parseListEventsTime("endTime", in.EndTime)
+			if err != nil {
+				return Filter{}, err
+			}
+			filter, err := filterOf(in.EventTypes, since, until, in.Cursor, limit)
+			if err != nil {
+				return Filter{}, err
+			}
+			filter.OpenStart = in.StartTime == nil && in.Cursor != ""
+			if filter.Since.IsZero() && !filter.OpenStart {
+				filter.Since = s.Now().Add(-listEventsDefaultLookback)
+			}
+			return filter, nil
+		})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -174,17 +171,16 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			"Render shipped list_events): same events, but filters with a single `type` string and " +
 			"defaults to the LAST HOUR; pass startTime to look further back. Page with cursor.",
 		InputSchema: mcputil.InputSchema[listServiceEventsArgs](
-			mcputil.NonNullProps("limit"),
+			mcputil.NonNullProps("startTime", "endTime", "limit"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listServiceEventsArgs) (*mcp.CallToolResult, listServiceEventsResult, error) {
-		// A pointer limit keeps an explicit 0 distinct from omitted: omitted
-		// (nil) resolves to 0 so FilterOf's pageLimit keeps the default
-		// page, while an explicit 0 floors at one like REST's `?limit=0`.
-		limit := 0
-		if in.Limit != nil {
-			limit = core.PageLimit(*in.Limit)
-		}
-		events, err := s.List(ctx, in.ServiceID, FilterOf([]string{in.Type}, in.StartTime, in.EndTime, in.Cursor, limit))
+		events, err := s.listWith(ctx, in.ServiceID, func() (Filter, error) {
+			limit, _, err := core.ValidateOptionalPageLimit(in.Limit)
+			if err != nil {
+				return Filter{}, err
+			}
+			return FilterOf([]string{in.Type}, in.StartTime, in.EndTime, in.Cursor, limit)
+		})
 		if err != nil {
 			return nil, listServiceEventsResult{}, err
 		}
@@ -192,13 +188,17 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	})
 }
 
+// parseListEventsTime reads list_events' startTime or endTime as Render's
+// handler does (pkg/event/tools.go optionalTimeParam): nil is omitted, and a
+// present value, "" included, must be RFC3339, refused in Render's sentence
+// with time.Parse's reason (ADR006 § MCP argument refusals).
 func parseListEventsTime(field string, value *string) (time.Time, error) {
 	if value == nil {
 		return time.Time{}, nil
 	}
-	// Upstream distinguishes an omitted bound from a supplied empty timestamp.
-	if *value == "" {
-		return time.Time{}, fmt.Errorf("%w: %s must be an RFC3339 timestamp", core.ErrBadRequest, field)
+	parsed, err := time.Parse(time.RFC3339, *value)
+	if err != nil {
+		return time.Time{}, core.BadRequestSentence(fmt.Sprintf("invalid %s, expected RFC3339 (e.g. 2024-01-01T12:00:00Z): %v", field, err))
 	}
-	return core.ParseTime(field, *value)
+	return parsed, nil
 }

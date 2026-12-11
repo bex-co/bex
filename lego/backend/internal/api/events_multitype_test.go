@@ -184,12 +184,13 @@ func TestListEventsWindowFollowsUpstream(t *testing.T) {
 			t.Errorf("capped cursor window = %s..%s, want %s..%s", fake.gotFil.Since, fake.gotFil.Until, want, until)
 		}
 	}
-	fake.gotFil = store.ServiceEventFilter{}
-	callToolError(t, cs, "list_events", map[string]any{
+	// An explicit start further back than the cap reads the cap's latest
+	// hours, as a log window does (w2/m1008), instead of a 400.
+	callRenderEvents(t, cs, map[string]any{
 		"serviceId": "web", "cursor": cursor, "startTime": at.Add(-31 * 24 * time.Hour).Format(time.RFC3339),
 	})
-	if fake.gotFil.Limit != 0 {
-		t.Fatal("explicit window over the cap reached the store")
+	if want := at.Add(-30 * 24 * time.Hour); !fake.gotFil.Since.Equal(want) {
+		t.Errorf("explicit window over the cap reads from %s, want the cap's start %s", fake.gotFil.Since, want)
 	}
 }
 
@@ -233,23 +234,40 @@ func callRenderEvents(t *testing.T, cs *mcp.ClientSession, args map[string]any) 
 	return page, cursor
 }
 
+// TestListEventsRejectsInvalidTimesBeforeReading: a present bound that is
+// not RFC3339, "" included, is refused before the store is read, on
+// list_events in Render's handler sentence (pkg/event/tools.go
+// optionalTimeParam) and on the list_service_events alias in REST's
+// (w2/m1008; the alias used to read it as omitted).
 func TestListEventsRejectsInvalidTimesBeforeReading(t *testing.T) {
 	fake := eventFixture(time.Now())
 	base := &core.Base{Client: fakeClient(eventsApp()), Namespace: "default", Authz: &fakeChecker{allow: true}}
 	cs := mcpSessionAs(t, NewServer(base, Deps{EventStore: fake}), "user-x")
 	for _, field := range []string{"startTime", "endTime"} {
-		for _, value := range []string{"not-a-time", ""} {
+		for value, render := range map[string]string{
+			"not-a-time": `parsing time "not-a-time" as "2006-01-02T15:04:05Z07:00": cannot parse "not-a-time" as "2006"`,
+			"":           `parsing time "" as "2006-01-02T15:04:05Z07:00": cannot parse "" as "2006"`,
+		} {
 			t.Run(field+"/"+value, func(t *testing.T) {
-				fake.gotFil = store.ServiceEventFilter{}
-				callToolError(t, cs, "list_events", map[string]any{"serviceId": "web", field: value})
-				if fake.gotFil.Limit != 0 {
-					t.Fatalf("invalid %s reached the store: %+v", field, fake.gotFil)
+				for tool, want := range map[string]string{
+					"list_events":         "invalid " + field + ", expected RFC3339 (e.g. 2024-01-01T12:00:00Z): " + render,
+					"list_service_events": "bad request: " + field + " must be an RFC3339 timestamp (e.g. 2026-01-02T15:04:05Z)",
+				} {
+					fake.gotFil = store.ServiceEventFilter{}
+					res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool, Arguments: map[string]any{"serviceId": "web", field: value}})
+					if err != nil || !res.IsError {
+						t.Fatalf("%s(%s=%q) = %+v, %v; want a refusal", tool, field, value, res, err)
+					}
+					if got := rendertest.MCPText(t, res); got != want {
+						t.Errorf("%s(%s=%q) = %q, want %q", tool, field, value, got, want)
+					}
+					if fake.gotFil.Limit != 0 {
+						t.Fatalf("%s: invalid %s reached the store: %+v", tool, field, fake.gotFil)
+					}
 				}
 			})
 		}
 	}
-	// Existing callers keep the documented lenient time parsing of the alias.
-	callTool[map[string]any](t, cs, "list_service_events", map[string]any{"serviceId": "web", "startTime": "not-a-time"})
 }
 
 func TestListEventsCannotReadForeignWorkspace(t *testing.T) {

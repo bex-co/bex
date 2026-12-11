@@ -453,7 +453,9 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"limit":     gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				return s.List(p.Context, p.Args["serviceId"].(string), filterFromArgs(p.Args))
+				return s.listWith(p.Context, p.Args["serviceId"].(string), func() (Filter, error) {
+					return filterFromArgs(p.Args)
+				})
 			},
 		},
 		"databaseEvents": s.databaseEventsField(),
@@ -462,14 +464,13 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 
 // filterFromArgs is the GraphQL twin of filterFromQuery: it pulls the same five
 // params out of the resolver's argument map and hands them to the one shared
-// translator, so the two surfaces cannot page differently.
-func filterFromArgs(args map[string]any) Filter {
-	str := func(key string) string {
-		v, _ := args[key].(string)
-		return v
+// translator, so the two surfaces cannot page or refuse differently. An
+// explicit limit outside 1-100 and an explicit "" bound are refused as REST's
+// gate refuses `?limit=0` and `?startTime=`; an omitted one keeps the default.
+func filterFromArgs(args map[string]any) (Filter, error) {
+	limit, _, err := gqlutil.PageLimitRange(args)
+	if err != nil {
+		return Filter{}, err
 	}
-	// ClampedLimit, not a comma-ok Int read: an explicit limit: 0 floors at
-	// one like REST's `?limit=0`, while the presence-blind read answers the
-	// default page and disagrees with filterFromQuery on the same input.
-	return FilterOf([]string{str("type")}, str("startTime"), str("endTime"), str("cursor"), gqlutil.ClampedLimit(args))
+	return FilterOf([]string{gqlutil.Str(args, "type")}, gqlutil.StrPtr(args, "startTime"), gqlutil.StrPtr(args, "endTime"), gqlutil.Str(args, "cursor"), limit)
 }
