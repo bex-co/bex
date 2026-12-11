@@ -257,11 +257,20 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"limit":          gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging the filter arguments, like the
+				// REST list and the metrics surface: an unauthorized
+				// caller reads forbidden, never the argument's refusal.
+				// The As seam keeps the deploys.List audit verb the
+				// s.List call recorded instead of the closure's frame.
+				a, err := s.AuthorizeAppAs(p.Context, "deploys.List", core.RelCanViewActivity, p.Args["serviceId"].(string))
+				if err != nil {
+					return nil, err
+				}
 				filter, err := filterFromArgs(p.Args)
 				if err != nil {
 					return nil, err
 				}
-				views, err := s.List(p.Context, p.Args["serviceId"].(string), filter)
+				views, err := s.listFetched(p.Context, a, filter)
 				if err != nil {
 					return nil, err
 				}
