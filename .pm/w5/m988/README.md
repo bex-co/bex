@@ -1,17 +1,17 @@
 # w5 · m988 — kube-apiserver on a CVE-2026-124275-fixed release
 
-**Worker:** worker5 **Goal:** production's kube-apiserver runs a release that fixes CVE-2026-124275 (v1.35.12 or later), and the advisory's admission policy guards the cluster until it does. **Status:** in progress (t001, t003, t004, t005 done)
+**Worker:** worker5 **Goal:** production's kube-apiserver runs a release that fixes CVE-2026-124275 (v1.35.12 or later), and the advisory's admission policy guards the cluster until it does. **Status:** in progress (t001–t006 done)
 
 ## Tasks (in order)
 
 | id   | title                                                                                                    | est   | depends_on |
 | ---- | -------------------------------------------------------------------------------------------------------- | ----- | ---------- |
 | t001 | [Deny `range` in CRD printer-column jsonPaths until the apiserver is fixed; client-go v0.37.4](done/t001.md) — **DONE** | 1h    | —          |
-| t002 | [Cilium 1.19.5 → 1.20 on Kubernetes 1.34.9](t002.md)                                                     | 1h30m | —          |
+| t002 | [Cilium 1.19.5 → 1.20 on Kubernetes 1.34.9](done/t002.md) — **DONE**                                                     | 1h30m | —          |
 | t003 | [The patched kubelet at v1.35.12](done/t003.md) — **DONE**                                                               | 1h30m | —          |
 | t004 | [Let the Cluster API validator stage a one-minor hop](done/t004.md) — **DONE**                                           | 45m   | —          |
 | t005 | [Bake `bex-worker-k8s-1-35`](done/t005.md) — **DONE**                                                                    | 45m   | t003, t004 |
-| t006 | [Control plane to v1.35.12](t006.md)                                                                     | 1h30m | t002, t005 |
+| t006 | [Control plane to v1.35.12](done/t006.md) — **DONE**                                                                     | 1h30m | t002, t005 |
 | t007 | [Worker pools and Cluster Autoscaler to 1.35](t007.md)                                                   | 2h    | t006       |
 | t008 | [Verify the hop and retire the stop-gap policy](t008.md)                                                 | 1h    | t007       |
 | t009 | [Simplify](t009.md)                                                                                      | 20m   | t008       |
