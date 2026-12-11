@@ -139,22 +139,19 @@ func IsDatastoreResource(resource string) bool {
 	return kind == ids.Postgres || kind == ids.KeyValue
 }
 
-// readReplicaIDInfix joins a Postgres's id and a replica's name into the
-// replica's id.
-const readReplicaIDInfix = "-ro-"
-
 // ReadReplicaID is the stable public id of the read replica name of the
 // Postgres primaryID, "<primary>-ro-<name>" (w5/066): derived, not a
-// separately minted dpg- id.
+// separately minted dpg- id. pg-sni-proxy meters the replica's egress under
+// it (appv1alpha1.ReadReplicaID, w6/261).
 func ReadReplicaID(primaryID, name string) string {
-	return primaryID + readReplicaIDInfix + name
+	return appv1alpha1.ReadReplicaID(primaryID, name)
 }
 
 // SplitReadReplicaID is ReadReplicaID's inverse for a Postgres's dpg- id: ok
 // is false for any id that is not "<dpg- id>-ro-<name>". A dpg- id holds no
 // "-ro-" of its own, so the first one ends it (w6/m871).
 func SplitReadReplicaID(id string) (primaryID, name string, ok bool) {
-	primaryID, name, found := strings.Cut(id, readReplicaIDInfix)
+	primaryID, name, found := strings.Cut(id, appv1alpha1.ReadReplicaIDInfix)
 	if kind, _ := ids.KindOf(primaryID); !found || kind != ids.Postgres || name == "" {
 		return "", "", false
 	}

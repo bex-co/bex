@@ -1650,6 +1650,8 @@ func TestProcessDatastoreWindowUpsertsStorage(t *testing.T) {
 	}
 }
 
+// A public Postgres bills its proxy's egress under its own id and its read
+// replicas' ids ("<id>-ro-<name>", w6/261), and no other resource's.
 func TestPublicDatastoreEgressUsesExactProxyResource(t *testing.T) {
 	var mu sync.Mutex
 	var queries []string
@@ -1676,7 +1678,7 @@ func TestPublicDatastoreEgressUsesExactProxyResource(t *testing.T) {
 	mu.Lock()
 	query := strings.Join(queries, "\n")
 	mu.Unlock()
-	if !strings.Contains(query, `resource_id="db-one"`) || !strings.Contains(query, `resource_kind="postgres"`) {
+	if !strings.Contains(query, `resource_id=~"db-one(-ro-.+)?"`) || !strings.Contains(query, `resource_kind="postgres"`) {
 		t.Fatalf("proxy query is not exact-resource attributed: %q", query)
 	}
 }

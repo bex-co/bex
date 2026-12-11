@@ -154,14 +154,18 @@ type dbRoutingEntry struct {
 // hostRoute is one precomputed resolution of a public hostname label.
 type hostRoute struct {
 	db       string // owning database name (allowlist identity)
+	metered  string // the id its egress is metered under
 	backend  string // resolved backend address
 	key      string // admission bucket: namespace, database and label
 	capacity int    // connections the route admits at once
 }
 
 type dbRoute struct {
-	Database string
-	Backend  string
+	// Metered is the id the route's egress is counted under: the Postgres's
+	// for its own and its pooler's host, a read replica's public id for both
+	// of the replica's (w6/261).
+	Metered string
+	Backend string
 	// Route and Capacity are the admission bucket and its size: twice the
 	// limit of the server behind this hostname (sniproxy.RouteCapacity).
 	Route    string
@@ -215,27 +219,30 @@ func (r *dbRouter) set(db *sniproxy.Database) error {
 // ReadReplicaPoolerName). Each label is its own admission bucket, sized from
 // the server behind it: the plan's max_connections for the primary and each
 // replica (Render limits each replica like its primary), PgBouncer's client
-// limit for every pooler.
+// limit for every pooler. A replica's two labels meter its egress under its
+// own id, as Render gives each replica its own bandwidth (w6/261).
 func (r *dbRouter) indexLocked(name string, entry dbRoutingEntry) {
 	r.dropIndexLocked(name)
-	add := func(label, service string, limit int32) {
+	add := func(label, service, metered string, limit int32) {
 		r.hosts[label] = append(r.hosts[label], hostRoute{
 			db:       name,
+			metered:  metered,
 			backend:  fmt.Sprintf("%s.%s.svc.cluster.local:5432", service, entry.namespace),
 			key:      entry.namespace + "/" + name + "/" + label,
 			capacity: sniproxy.RouteCapacity(limit),
 		})
 	}
-	add(name, name+"-rw", entry.maxConnections)
+	add(name, name+"-rw", name, entry.maxConnections)
 	if entry.pooler {
-		add(name+"-pool", name+"-pooler", connlimit.PostgresPoolerMaxClientConn)
+		add(name+"-pool", name+"-pooler", name, connlimit.PostgresPoolerMaxClientConn)
 	}
 	for replica := range entry.replicas {
+		id := sniproxy.ReadReplicaID(name, replica)
 		service := sniproxy.ReadReplicaServiceName(name, replica)
-		add(service, service, entry.maxConnections)
+		add(service, service, id, entry.maxConnections)
 		if entry.pooler {
 			pooler := sniproxy.ReadReplicaPoolerName(name, replica)
-			add(pooler, pooler, connlimit.PostgresPoolerMaxClientConn)
+			add(pooler, pooler, id, connlimit.PostgresPoolerMaxClientConn)
 		}
 	}
 }
@@ -307,7 +314,7 @@ func (r *dbRouter) resolve(sni string, source netip.Addr) (dbRoute, bool) {
 		if !entry.allow.Admits(source) {
 			continue
 		}
-		return dbRoute{Database: rt.db, Backend: rt.backend, Route: rt.key, Capacity: rt.capacity}, true
+		return dbRoute{Metered: rt.metered, Backend: rt.backend, Route: rt.key, Capacity: rt.capacity}, true
 	}
 	return dbRoute{}, false
 }
@@ -613,5 +620,5 @@ func handleConn(
 	// the client and CNPG — the proxy never sees the plaintext. No idle or
 	// lifetime bound by default (w6/149): the stream ends when the client, the
 	// edge load balancer or PostgreSQL ends it.
-	sniproxy.CopyBidirectional(conn, back, meter, route.Database, "postgres", idle, maxLifetime)
+	sniproxy.CopyBidirectional(conn, back, meter, route.Metered, "postgres", idle, maxLifetime)
 }

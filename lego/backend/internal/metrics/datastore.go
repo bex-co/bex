@@ -766,10 +766,9 @@ func (s *Service) datastoreMetricsInWindow(ctx context.Context, q DatastoreMetri
 	case MetricBandwidth:
 		// The egress its public proxy served, read from the counter billing
 		// meters (egressquery.Datastore), on the request source's bandwidth
-		// read, so the chart and the bill agree (w6/m868).
-		if pg.replica != "" {
-			return nil, errReplicaBandwidth(pg.db.Name)
-		}
+		// read, so the chart and the bill agree (w6/m868). A read replica's
+		// is its own, and a Postgres's counts its replicas', as its bill does
+		// (w6/261).
 		if s.RequestMetrics == nil {
 			return nil, core.ErrMetricsUnavailable
 		}
@@ -898,13 +897,6 @@ func postgresTargetOf(db *appv1alpha1.Database, resource string) (postgresTarget
 func isDatastoreResource(resource string) bool {
 	_, _, isReplica := core.SplitReadReplicaID(resource)
 	return isReplica || core.IsDatastoreResource(resource)
-}
-
-// errReplicaBandwidth refuses a read replica's bandwidth by name: its public
-// proxy counts a replica's egress with its Postgres's, which is what the
-// bill reads (egressquery.Datastore).
-func errReplicaBandwidth(primary string) error {
-	return fmt.Errorf("%w: a read replica's bandwidth is counted with its Postgres's; read resource=%s", core.ErrBadRequest, primary)
 }
 
 // labelReplicas names each replication-lag series by its read replica

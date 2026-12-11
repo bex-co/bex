@@ -64,8 +64,9 @@ func steadyPod(name string, per int) rollPod {
 // series renders a pod's input series for promtool: up while the target is
 // scraped, each exported metric at every successful scrape, and a stale
 // marker where a series stops, as Prometheus writes one when a scrape fails or
-// the target goes.
-func (p rollPod) series(ip string, spec Spec) map[string]string {
+// the target goes. labels are the counter series' own, which spec's matchers
+// select.
+func (p rollPod) series(ip string, spec Spec, labels string) map[string]string {
 	target := fmt.Sprintf(`job=%q,instance="%s:9093",pod=%q`, spec.Job, ip, p.name)
 	selector := func(metric, extra string) string {
 		name, labels, _ := strings.Cut(strings.TrimSuffix(metric, "}"), "{")
@@ -117,10 +118,10 @@ func (p rollPod) series(ip string, spec Spec) map[string]string {
 			}
 			return "0", true
 		}),
-		selector(spec.HealthMetric, ""):            exported(func(int) int { return 1 }, false),
-		selector(spec.ProcessMetric, ""):           exported(p.start, false),
-		selector(spec.DrainedMetric, ""):           exported(p.drained, false),
-		selector(spec.Counter+"{}", spec.Matchers): exported(p.bytes, true),
+		selector(spec.HealthMetric, ""):     exported(func(int) int { return 1 }, false),
+		selector(spec.ProcessMetric, ""):    exported(p.start, false),
+		selector(spec.DrainedMetric, ""):    exported(p.drained, false),
+		selector(spec.Counter+"{}", labels): exported(p.bytes, true),
 	}
 }
 
@@ -279,7 +280,14 @@ func TestAnSNIRollOnPrometheus(t *testing.T) {
 	blip := steadyPod("px-a", 500)
 	blip.scrape = live(0, rollSteps-1, func(i int) bool { return i == 400 })
 
-	for _, spec := range []Spec{Datastore("dpg-one", "postgres", true)[0], Datastore("kv-one", "key_value", true)[0]} {
+	for _, source := range []struct {
+		spec   Spec
+		labels string
+	}{
+		{Datastore("dpg-one", "postgres", true)[0], `resource_id="dpg-one",resource_kind="postgres"`},
+		{Datastore("kv-one", "key_value", true)[0], `resource_id="kv-one",resource_kind="key_value"`},
+	} {
+		spec := source.spec
 		t.Run(string(spec.Source), func(t *testing.T) {
 			counter := func(pod string) string {
 				return fmt.Sprintf(`sum(increase(%s{%s,pod=%q}[3600s]))`, spec.Counter, spec.Matchers, pod)
@@ -322,7 +330,7 @@ func TestAnSNIRollOnPrometheus(t *testing.T) {
 			for _, g := range groups {
 				fmt.Fprintf(&b, "  # %s\n  - interval: 15s\n    input_series:\n", g.name)
 				for i, pod := range g.pods {
-					for series, values := range pod.series(fmt.Sprintf("10.0.0.%d", i+1), spec) {
+					for series, values := range pod.series(fmt.Sprintf("10.0.0.%d", i+1), spec, source.labels) {
 						fmt.Fprintf(&b, "      - series: '%s'\n        values: '%s'\n", series, values)
 					}
 				}

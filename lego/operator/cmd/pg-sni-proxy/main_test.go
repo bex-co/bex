@@ -29,6 +29,7 @@ import (
 	"math/big"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -186,7 +187,7 @@ func TestRouterResolve(t *testing.T) {
 		},
 		Spec: sniproxy.DatabaseSpec{
 			Public: true, Pooler: true,
-			ReadReplicas:           []sniproxy.DatabaseReadReplica{{Name: "east"}, {Name: "reader-a"}},
+			ReadReplicas:           []sniproxy.DatabaseReadReplica{{Name: "east"}, {Name: "reader-a"}, {Name: "Reports_EU"}},
 			IPAllowList:            []sniproxy.IPAllowEntry{{CIDR: "203.0.113.0/24"}},
 			EnvironmentIPAllowList: []string{"203.0.113.0/28"},
 		},
@@ -194,25 +195,35 @@ func TestRouterResolve(t *testing.T) {
 	if err := r.set(db); err != nil {
 		t.Fatal(err)
 	}
+	// A name admitted before 2026-10-19 that forms no DNS label routes under
+	// its digest and is still metered under its id.
+	legacy := sniproxy.ReadReplicaServiceName("mydb", "Reports_EU")
+	legacyPool := sniproxy.ReadReplicaPoolerName("mydb", "Reports_EU")
 
 	tests := []struct {
 		sni    string
 		want   string
 		wantOk bool
+		// metered is the id the route's egress counts under (w6/261).
+		metered string
 	}{
-		{"mydb.db.bex.co", "mydb-rw.tenant-ns.svc.cluster.local:5432", true},
-		{"mydb-pool.db.bex.co", "mydb-pooler.tenant-ns.svc.cluster.local:5432", true},
+		{"mydb.db.bex.co", "mydb-rw.tenant-ns.svc.cluster.local:5432", true, "mydb"},
+		{"mydb-pool.db.bex.co", "mydb-pooler.tenant-ns.svc.cluster.local:5432", true, "mydb"},
 		// Each replica's own instance and its own PgBouncer (w6/m467), never
-		// a Service it shares with another replica or the HA standby.
-		{"mydb-ro-east.db.bex.co", "mydb-ro-east.tenant-ns.svc.cluster.local:5432", true},
-		{"mydb-ro-reader-a.db.bex.co", "mydb-ro-reader-a.tenant-ns.svc.cluster.local:5432", true},
-		{"mydb-rp-east.db.bex.co", "mydb-rp-east.tenant-ns.svc.cluster.local:5432", true},
-		{"mydb-rp-reader-a.db.bex.co", "mydb-rp-reader-a.tenant-ns.svc.cluster.local:5432", true},
+		// a Service it shares with another replica or the HA standby, and
+		// each meters under the replica's own id, as Render gives each
+		// replica its own bandwidth.
+		{"mydb-ro-east.db.bex.co", "mydb-ro-east.tenant-ns.svc.cluster.local:5432", true, "mydb-ro-east"},
+		{"mydb-ro-reader-a.db.bex.co", "mydb-ro-reader-a.tenant-ns.svc.cluster.local:5432", true, "mydb-ro-reader-a"},
+		{"mydb-rp-east.db.bex.co", "mydb-rp-east.tenant-ns.svc.cluster.local:5432", true, "mydb-ro-east"},
+		{"mydb-rp-reader-a.db.bex.co", "mydb-rp-reader-a.tenant-ns.svc.cluster.local:5432", true, "mydb-ro-reader-a"},
+		{legacy + ".db.bex.co", legacy + ".tenant-ns.svc.cluster.local:5432", true, "mydb-ro-Reports_EU"},
+		{legacyPool + ".db.bex.co", legacyPool + ".tenant-ns.svc.cluster.local:5432", true, "mydb-ro-Reports_EU"},
 		// The shared labels of w6/m458 are gone.
-		{"mydb-pool-ro.db.bex.co", "", false},
-		{"mydb-ro.db.bex.co", "", false},
-		{"unknown.db.bex.co", "", false},
-		{"mydb.wrong.domain", "", false},
+		{"mydb-pool-ro.db.bex.co", "", false, ""},
+		{"mydb-ro.db.bex.co", "", false, ""},
+		{"unknown.db.bex.co", "", false, ""},
+		{"mydb.wrong.domain", "", false, ""},
 	}
 
 	for _, tt := range tests {
@@ -224,8 +235,8 @@ func TestRouterResolve(t *testing.T) {
 			if got.Backend != tt.want {
 				t.Errorf("resolve(%q) backend = %q, want %q", tt.sni, got.Backend, tt.want)
 			}
-			if ok && got.Database != "mydb" {
-				t.Errorf("resolve(%q) Database = %q, want parent mydb", tt.sni, got.Database)
+			if got.Metered != tt.metered {
+				t.Errorf("resolve(%q) Metered = %q, want %q", tt.sni, got.Metered, tt.metered)
 			}
 		})
 	}
@@ -316,9 +327,11 @@ func TestRouterResolve(t *testing.T) {
 // Exercise the actual TCP/TLS forwarding boundary for every PostgreSQL name.
 // The controlled TLS peer echoes a probe; datastore authentication and SQL are
 // separately covered by live acceptance. A rejected route must close before
-// TLS completes, while the same backend and certificate remain usable.
+// TLS completes, while the same backend and certificate remain usable. Each
+// name's egress counts under its id: the Postgres's for its own and its
+// pooler's host, the replica's for both of the replica's (w6/261).
 func TestPublicAccessWithdrawalClosesDatabaseTLSRoutes(t *testing.T) {
-	hosts := []string{"mydb.db.bex.co", "mydb-pool.db.bex.co", "mydb-ro-east.db.bex.co"}
+	hosts := []string{"mydb.db.bex.co", "mydb-pool.db.bex.co", "mydb-ro-east.db.bex.co", "mydb-rp-east.db.bex.co"}
 	certificate, roots := databaseTestCertificate(t, hosts)
 	backend, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
 		Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12,
@@ -379,7 +392,8 @@ func TestPublicAccessWithdrawalClosesDatabaseTLSRoutes(t *testing.T) {
 		}
 		router.mu.Unlock()
 	}
-	meter := sniproxy.NewByteMeter(prometheus.NewRegistry(), "pg_proxy", "postgres")
+	registry := prometheus.NewRegistry()
+	meter := sniproxy.NewByteMeter(registry, "pg_proxy", "postgres")
 	probe := func(host string, throughProxy, wantAllowed bool) {
 		t.Helper()
 		address := backend.Addr().String()
@@ -433,9 +447,16 @@ func TestPublicAccessWithdrawalClosesDatabaseTLSRoutes(t *testing.T) {
 		}
 	}
 	apply()
-	for _, host := range hosts {
-		probe(host, true, true)
+	metered := map[string]string{
+		"mydb.db.bex.co": "mydb", "mydb-pool.db.bex.co": "mydb",
+		"mydb-ro-east.db.bex.co": "mydb-ro-east", "mydb-rp-east.db.bex.co": "mydb-ro-east",
 	}
+	for _, host := range hosts {
+		before := meteredEgress(t, registry)
+		probe(host, true, true)
+		onlyGrew(t, host, before, meteredEgress(t, registry), metered[host])
+	}
+	onlyGrew(t, "every host", nil, meteredEgress(t, registry), "mydb", "mydb-ro-east")
 	db.Spec.Public = false
 	db.Spec.IPAllowList = nil
 	apply()
@@ -449,6 +470,45 @@ func TestPublicAccessWithdrawalClosesDatabaseTLSRoutes(t *testing.T) {
 	for _, host := range hosts {
 		probe(host, true, true)
 	}
+}
+
+// onlyGrew checks that what host's connections served grew the egress of the
+// ids want, sorted, and of no other id.
+func onlyGrew(t *testing.T, host string, before, after map[string]float64, want ...string) {
+	t.Helper()
+	var grew []string
+	for id, served := range after {
+		if served > before[id] {
+			grew = append(grew, id)
+		}
+	}
+	slices.Sort(grew)
+	if !slices.Equal(grew, want) {
+		t.Errorf("%s grew the egress of %v (%v → %v), want only %v's", host, grew, before, after, want)
+	}
+}
+
+// meteredEgress is each resource_id's postgres egress on registry.
+func meteredEgress(t *testing.T, registry *prometheus.Registry) map[string]float64 {
+	t.Helper()
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]float64{}
+	for _, family := range families {
+		if family.GetName() != "bex_pg_proxy_egress_bytes_total" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "resource_id" {
+					out[label.GetValue()] = metric.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	return out
 }
 
 type testLogger struct{}

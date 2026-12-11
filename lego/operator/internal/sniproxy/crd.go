@@ -123,6 +123,15 @@ type DatabaseList struct {
 	Items           []Database `json:"items"`
 }
 
+// ReadReplicaID is the id pg-sni-proxy meters a replica's egress under, both
+// of its hosts' (w6/261): its public id "<db>-ro-<name>",
+// v1alpha1.ReadReplicaID, which TestTheReplicaLabelsAreTheOperators pins.
+// bex-api reads the replica's bandwidth by it, and its Postgres's by its own
+// id and every replica's.
+func ReadReplicaID(db, replica string) string {
+	return db + "-ro-" + replica
+}
+
 // ReadReplicaServiceName is the public SNI label of a replica's instance,
 // "<db>-ro-<name>", and the Service it routes to: the operator's
 // v1alpha1.ReadReplicaServiceName, which TestTheReplicaLabelsAreTheOperators

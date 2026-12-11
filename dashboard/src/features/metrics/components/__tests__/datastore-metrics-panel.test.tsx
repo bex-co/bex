@@ -628,8 +628,8 @@ describe("DatastoreMetricsPanel", () => {
   });
 
   // w6/m871: each read replica's own metrics, read by its id, as Render
-  // gives each replica its own Metrics page.
-  it("reads a selected read replica's metrics by its id, and keeps the Network card on the Postgres", async () => {
+  // gives each replica its own Metrics page, its Bandwidth included (w6/261).
+  it("reads a selected read replica's metrics and its bandwidth by its id", async () => {
     mockUseDatastoreMetrics.mockReturnValue(emptyResult());
     const onReplicaChange = vi.fn();
     const panel = (replica?: string) => (
@@ -656,6 +656,8 @@ describe("DatastoreMetricsPanel", () => {
     expect(onReplicaChange).toHaveBeenCalledWith("west");
 
     mockUseDatastoreMetrics.mockClear();
+    vi.mocked(useMetrics).mockClear();
+    vi.mocked(useMonthToDateBandwidth).mockClear();
     rerender(panel("west"));
     expect(
       screen.getByRole("combobox", { name: "Primary or read replica" }),
@@ -674,8 +676,20 @@ describe("DatastoreMetricsPanel", () => {
       expect.anything(),
       expect.anything(),
     );
-    // Its egress is metered with the Postgres's, whose card counts it.
-    expect(screen.queryByText("Outbound Bandwidth")).not.toBeInTheDocument();
+    // Its egress is metered under its own id, so its Network Metrics card
+    // reads the replica's bandwidth and month's usage, never the Postgres's.
+    expect(screen.getByText("Outbound Bandwidth")).toBeInTheDocument();
+    expect(vi.mocked(useMetrics).mock.calls.at(-1)!.slice(0, 2)).toEqual([
+      "pg-ro-west",
+      "bandwidth",
+    ]);
+    expect(useMetrics).not.toHaveBeenCalledWith(
+      "pg",
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(useMonthToDateBandwidth).toHaveBeenLastCalledWith("pg-ro-west");
+    expect(useMonthToDateBandwidth).not.toHaveBeenCalledWith("pg");
 
     // Back to the Postgres; a name it no longer has reads the Postgres too.
     await userEvent.click(

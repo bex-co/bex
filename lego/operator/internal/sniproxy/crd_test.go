@@ -200,7 +200,8 @@ func TestTheViewsDecodeWhatTheAPIServerSends(t *testing.T) {
 
 // TestTheReplicaLabelsAreTheOperators: pg-sni-proxy names each replica's
 // public labels as the operator names the Services behind them, legacy names
-// that need a digest included.
+// that need a digest included, and meters its egress under the replica's
+// public id, the one bex-api reads its bandwidth by (w6/261).
 func TestTheReplicaLabelsAreTheOperators(t *testing.T) {
 	const db = "dpg-d4abcdefghijklmnopqr"
 	for _, replica := range []string{
@@ -212,6 +213,9 @@ func TestTheReplicaLabelsAreTheOperators(t *testing.T) {
 		}
 		if got, want := ReadReplicaPoolerName(db, replica), appv1alpha1.ReadReplicaPoolerName(db, replica); got != want {
 			t.Errorf("replica %q: pooler label %q, the operator's Pooler is %q", replica, got, want)
+		}
+		if got, want := ReadReplicaID(db, replica), appv1alpha1.ReadReplicaID(db, replica); got != want {
+			t.Errorf("replica %q: metered id %q, its public id is %q", replica, got, want)
 		}
 	}
 }

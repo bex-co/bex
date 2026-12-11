@@ -1680,34 +1680,37 @@ type egressTarget struct {
 // Value's public proxy, the source billing meters (w6/m868).
 // A datastore's proxy counter is read whether or not it is public now: it
 // counts only what the proxy served, so a store that was never public reads 0,
-// as billing records it.
+// as billing records it. A read replica's specs read its own egress, which
+// bills under its Postgres's usage rows, so the Postgres's attack windows
+// take their hours off it too (w6/261).
 func (s *Service) egressTarget(ctx context.Context, resource string, since time.Time) (egressTarget, error) {
 	if isDatastoreResource(resource) {
 		var obj client.Object
 		kind := datastoreKindFor(resource)
+		// metered is the id the proxy counts the egress under.
+		var metered string
 		if kind == DatastoreKeyValue {
 			kv, err := s.AuthorizeKeyValue(ctx, core.RelCanViewActivity, resource)
 			if err != nil {
 				return egressTarget{}, err
 			}
-			obj = kv
+			obj, metered = kv, kv.Name
 		} else {
 			db, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, postgresName(resource))
 			if err != nil {
 				return egressTarget{}, err
 			}
-			if pg, err := postgresTargetOf(db, resource); err != nil {
+			pg, err := postgresTargetOf(db, resource)
+			if err != nil {
 				return egressTarget{}, err
-			} else if pg.replica != "" {
-				return egressTarget{}, errReplicaBandwidth(db.Name)
 			}
-			obj = db
+			obj, metered = db, pg.id
 		}
 		if err := core.NotFoundIfDeleting(obj); err != nil {
 			return egressTarget{}, err
 		}
 		return egressTarget{
-			specs:       egressquery.Datastore(obj.GetName(), egressKindOf(kind), true),
+			specs:       egressquery.Datastore(metered, egressKindOf(kind), true),
 			resourceID:  obj.GetName(),
 			workspaceID: obj.GetLabels()[core.LabelTenant],
 		}, nil

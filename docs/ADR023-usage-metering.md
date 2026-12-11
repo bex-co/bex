@@ -48,7 +48,7 @@ The contract follows Render's documented categories while keeping bex's source b
 | App HTTP responses, including `static_site` | Traefik router response-byte counter | App Ingress/router identity | The App→Traefik private hop is not counted by the direct meter |
 | App WebSocket downstream frames after upgrade | dedicated metered edge connection wrapper | exact App router identity | handshake HTTP bytes stay in the router counter; client→App frames and the private backend hop are excluded |
 | App-initiated TCP/UDP to a public destination | node-local post-policy netfilter eBPF meter | immutable Pod UID + Pod IP → `service` resource | cluster/private/link-local/node destinations, DNS-to-cluster, dropped packets |
-| Public managed-Postgres responses | Postgres-aware SNI proxy's backend→client copy counter | resolved parent `Database` (RW/pooler/replica all roll up) | client→backend requests, internal DB clients, backups |
+| Public managed-Postgres responses | Postgres-aware SNI proxy's backend→client copy counter | resolved parent `Database`: RW and pooler hosts under its id, each read replica's under the replica's id (w6/261), and the parent's row reads all of them (`resource_id=~"<id>(-ro-.+)?"`) | client→backend requests, internal DB clients, backups |
 | Public managed-Key-Value responses | metered SNI pass-through front door's backend→client copy counter | resolved `KeyValue` | client→backend requests and internal KV clients |
 
 The byte bases are intentionally explicit:

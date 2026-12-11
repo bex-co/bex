@@ -55,6 +55,18 @@ func DatabaseClustersPattern(db string) string {
 	return fmt.Sprintf("%s(%s[0-9a-f]{%d})?", regexp.QuoteMeta(db), readReplicaClusterInfix, 2*nameDigestBytes)
 }
 
+// ReadReplicaIDInfix joins a Database's id and a replica's name into the
+// replica's id.
+const ReadReplicaIDInfix = "-ro-"
+
+// ReadReplicaID is a replica's public id, "<db>-ro-<name>" (w5/066): bex-api
+// reads the replica's metrics by it, and pg-sni-proxy meters the replica's
+// public egress under it (w6/261). Unlike its Service's name it keeps the
+// name as declared, one that cannot form a DNS label included.
+func ReadReplicaID(db, replica string) string {
+	return db + ReadReplicaIDInfix + replica
+}
+
 // ReadReplicaServiceName is a replica's direct Service, "<db>-ro-<name>": its
 // internal host, and its public SNI label under BEX_DB_DOMAIN.
 func ReadReplicaServiceName(db, replica string) string {

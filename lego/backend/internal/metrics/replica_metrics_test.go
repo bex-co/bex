@@ -21,14 +21,18 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/egressquery"
 	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -176,12 +180,6 @@ func TestReadReplicaIDRefusals(t *testing.T) {
 			t.Errorf("%s: err = %v, want not found", resource, err)
 		}
 	}
-	// Bandwidth is metered with the Postgres's own, so a replica's is
-	// refused by name rather than answered empty or 404.
-	_, err := svc.DatastoreMetrics(context.Background(), DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: replicaID, Metric: MetricBandwidth})
-	if !errors.Is(err, core.ErrBadRequest) || !strings.Contains(err.Error(), "resource="+replicaPrimaryID) {
-		t.Errorf("replica bandwidth err = %v, want a 400 naming %s", err, replicaPrimaryID)
-	}
 	// Another workspace's Postgres refuses its replicas as it refuses itself.
 	foreign := sampleDatabase("dpg-d0000000000000000873", false)
 	foreign.Labels = map[string]string{core.LabelTenant: "tea-other"}
@@ -190,7 +188,7 @@ func TestReadReplicaIDRefusals(t *testing.T) {
 	svc.Workspace = multiWorkspaceResolver{defaultTenant: "tea-mine", members: map[string]bool{"tea-mine": true}}
 	svc.Authz = denyResourceChecker{denyTenant: "tea-other"}
 	ctx := core.WithIdentity(context.Background(), core.Identity{Subject: "u", Method: core.MethodSession})
-	_, err = svc.DatastoreMetrics(ctx, DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: core.ReadReplicaID(foreign.Name, "a"), Metric: MetricCPU})
+	_, err := svc.DatastoreMetrics(ctx, DatastoreMetricQuery{Kind: DatastoreDatabase, Resource: core.ReadReplicaID(foreign.Name, "a"), Metric: MetricCPU})
 	if !errors.Is(err, core.ErrForbidden) {
 		t.Errorf("foreign replica err = %v, want forbidden", err)
 	}
@@ -217,9 +215,6 @@ func TestReadReplicaIDOnRESTGraphQLAndMCP(t *testing.T) {
 	}
 	if rec := serveREST(svc, "/v1/metrics/cpu?resource="+core.ReadReplicaID(replicaPrimaryID, "gone")); rec.Code != http.StatusNotFound {
 		t.Errorf("REST cpu for an unknown replica = %d, want 404", rec.Code)
-	}
-	if rec := serveREST(svc, "/v1/metrics/bandwidth?resource="+replicaID); rec.Code != http.StatusBadRequest {
-		t.Errorf("REST bandwidth for a replica = %d %s, want 400", rec.Code, rec.Body)
 	}
 
 	schema, err := gqlSchema(svc)
@@ -266,6 +261,87 @@ func TestReadReplicaIDOnRESTGraphQLAndMCP(t *testing.T) {
 	if err := json.Unmarshal(b, &out); err != nil || len(out.Series) != 1 ||
 		out.Series[0].Labels["host"] != replicaID || out.Series[0].Labels[LabelReplica] != "" {
 		t.Errorf("MCP get_datastore_metrics lag for a replica = %+v (%v)", out.Series, err)
+	}
+}
+
+// w6/261: pg-sni-proxy meters a read replica's egress under its id, so its
+// bandwidth is its own series on every surface, as Render gives each replica
+// its own Bandwidth chart, and its Postgres's read, the one its bill reads,
+// counts its replicas' too (egressquery.Datastore).
+func TestAReadReplicasBandwidthIsItsOwnOnEverySurface(t *testing.T) {
+	db := sampleDatabase(replicaPrimaryID, true)
+	db.Labels = map[string]string{core.LabelTenant: "tea-a"}
+	db.Spec.ReadReplicas = []appv1alpha1.DatabaseReadReplica{{Name: replicaName}, {Name: "west"}}
+	svc, queries := egressService(t, db)
+	read := func(id string) string {
+		return egressquery.SumIncreases(egressquery.Datastore(id, "postgres", true), 60)
+	}
+	if mine, its := read(replicaID), read(replicaPrimaryID); !strings.Contains(mine, `resource_id="`+replicaID+`"`) || mine == its {
+		t.Fatalf("the replica's read %q must select its own series, apart from its Postgres's %q", mine, its)
+	}
+
+	for _, name := range []string{"BANDWIDTH", "ENRICHED_BANDWIDTH"} {
+		series := gqlMetricSeries(t, svc, replicaID, name)
+		if len(series) != 1 || series[0].label("RESOURCE") != replicaID || series[0].Unit != "MB" || series[0].Values[0].Value != 4000.0/bytesPerMiB {
+			t.Errorf("GraphQL %s for a replica = %+v", name, series)
+		}
+	}
+	if !slices.Contains(queries(), read(replicaID)) {
+		t.Errorf("replica reads = %q, want its own series %q", queries(), read(replicaID))
+	}
+	gqlMetricSeries(t, svc, replicaPrimaryID, "BANDWIDTH")
+	if !slices.Contains(queries(), read(replicaPrimaryID)) {
+		t.Errorf("Postgres reads = %q, want its own and its replicas' %q", queries(), read(replicaPrimaryID))
+	}
+
+	rec := serveREST(svc, "/v1/metrics/bandwidth?resource="+replicaID)
+	if got := seriesFrom(t, rec.Body.Bytes()); rec.Code != http.StatusOK || len(got) != 1 || labelValue(got[0].Labels, LabelResource) != replicaID {
+		t.Errorf("REST bandwidth for a replica = %d %s", rec.Code, rec.Body)
+	}
+	svc.Clock = func() time.Time { return sourcesNow }
+	rec = serveREST(svc, "/v1/metrics/bandwidth-sources?"+url.Values{
+		"resource": {replicaID}, "startTime": {"2026-11-23T00:00:00Z"}, "endTime": {"2026-11-23T02:11:06Z"},
+	}.Encode())
+	var sources struct{ Data []bandwidthSourceSeries }
+	if err := json.Unmarshal(rec.Body.Bytes(), &sources); rec.Code != http.StatusOK || err != nil || len(sources.Data) != 2 ||
+		sources.Data[0].Labels.Resource != replicaID || sources.Data[1].Labels.TrafficSource != trafficSourceNAT {
+		t.Errorf("REST bandwidth-sources for a replica = %d %s", rec.Code, rec.Body)
+	}
+	cs := mcpSession(t, svc)
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_metrics", Arguments: map[string]any{
+		"resourceId": replicaID, "metricTypes": []string{"bandwidth_usage"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := decodeGetMetrics(t, res).series(); len(s) != 1 || s[0].label(LabelResource) != replicaID {
+		t.Errorf("MCP bandwidth_usage for a replica = %+v", s)
+	}
+	if rec := serveREST(svc, "/v1/metrics/bandwidth?resource="+core.ReadReplicaID(replicaPrimaryID, "gone")); rec.Code != http.StatusNotFound {
+		t.Errorf("REST bandwidth for an unknown replica = %d, want 404", rec.Code)
+	}
+
+	// Its month to date is its own egress. It bills on its Postgres's usage
+	// rows, so the Postgres's attack windows take their hours off it.
+	var asked [][]egressquery.Spec
+	svc.MonthToDateBandwidthSource = func(_ context.Context, specs []egressquery.Spec, _, _ time.Time) (BandwidthBytes, []string, error) {
+		asked = append(asked, specs)
+		return BandwidthBytes{NAT: 3 << 20}, nil, nil
+	}
+	windows := &attackWindowsFake{}
+	svc.AttackWindows = windows
+	got, err := svc.MonthToDateBandwidth(context.Background(), replicaID)
+	if err != nil || got.NATEgressBandwidthMB != 3 {
+		t.Fatalf("replica month to date = %+v, %v", got, err)
+	}
+	if want := egressquery.Datastore(replicaID, "postgres", true); len(asked) != 1 || !slices.Equal(asked[0], want) {
+		t.Errorf("replica month to date read %+v, want its own %+v", asked, want)
+	}
+	if windows.workspaceID != "tea-a" || windows.serviceID != replicaPrimaryID {
+		t.Errorf("attack windows read for %q/%q, want tea-a/%s", windows.workspaceID, windows.serviceID, replicaPrimaryID)
+	}
+	if _, err := svc.MonthToDateBandwidth(context.Background(), core.ReadReplicaID(replicaPrimaryID, "gone")); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("unknown replica month to date: %v, want not found", err)
 	}
 }
 

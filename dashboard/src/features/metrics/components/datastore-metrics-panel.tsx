@@ -362,7 +362,8 @@ interface DatastoreMetricsPanelProps {
  * Lock-Delayed Queries among Postgres's database activity.
  *
  * Under it, a Postgres or Key Value gets Render's Network Metrics card:
- * Outbound Bandwidth and its month's usage, on the same range (w6/m868).
+ * Outbound Bandwidth and its month's usage, on the same range (w6/m868), of
+ * the selected read replica when there is one (w6/261).
  *
  * kind="service" (w1/m86) renders just the disk sections for the persistent
  * disk attached to a service: a service has no datastore process, so every
@@ -1146,16 +1147,16 @@ function DatastoreMetrics({
     </Card>
   );
   // Render's Postgres and Key Value Metrics pages carry a Network Metrics
-  // card with Outbound Bandwidth (w6/m868); a service's disk has none, and a
-  // read replica's egress is metered with its Postgres's, whose card counts
-  // it (w6/m871).
+  // card with Outbound Bandwidth (w6/m868), and so does each read replica's,
+  // which reads the replica's own egress by its id (w6/261); a service's
+  // disk has none.
   return (
     <ChartZoomContext value={zoom}>
-      {isDatastore && !replica ? (
+      {isDatastore ? (
         <div className="space-y-6">
           {panel}
           <DatastoreNetworkMetricsCard
-            resource={resource}
+            resource={target}
             window={live}
             markers={markers}
           />

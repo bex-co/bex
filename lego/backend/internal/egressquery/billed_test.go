@@ -269,3 +269,56 @@ func TestBilledOnPrometheus(t *testing.T) {
 		})
 	}
 }
+
+// w6/261: pg-sni-proxy meters a read replica's egress under the replica's id,
+// so a replica's read is its own series and a Postgres's, the one its bill
+// reads, is its own and every replica's: never another Postgres's, nor one
+// whose id merely starts with its own. Each read runs in Prometheus's engine,
+// for the hour's bill, its new-series rule and the month's live term.
+func TestAPostgresBillsItsReadReplicasEgressOnPrometheus(t *testing.T) {
+	promtool, err := exec.LookPath("promtool")
+	if err != nil {
+		testenv.Skip(t, "promtool not on PATH")
+	}
+	const replicaOf = "dpg-one" + "-ro-"
+	var b strings.Builder
+	b.WriteString("rule_files: []\nevaluation_interval: 15s\ntests:\n  - interval: 15s\n    input_series:\n")
+	// Bytes per 15 s step over two hours. east is new 30 minutes into the
+	// billed hour (3600 s, 7200 s], and starts from zero.
+	for _, s := range []struct {
+		id, values string
+	}{
+		{"dpg-one", "0+1000x480"},
+		{replicaOf + "west", "0+100x480"},
+		{replicaOf + "east", "_x360 0+10x120"},
+		{"dpg-onex", "0+7x480"},
+		{"dpg-two", "0+3x480"},
+		{"dpg-two-ro-west", "0+5x480"},
+	} {
+		fmt.Fprintf(&b, "      - series: 'bex_pg_proxy_egress_bytes_total{resource_id=%q,resource_kind=\"postgres\",job=\"bex-pg-proxy\",instance=\"10.0.0.1:9100\",pod=\"pg-proxy-a\"}'\n        values: '%s'\n", s.id, s.values)
+	}
+	b.WriteString("      - series: 'up{job=\"bex-pg-proxy\",instance=\"10.0.0.1:9100\",pod=\"pg-proxy-a\"}'\n        values: '1x480'\n")
+	b.WriteString("    promql_expr_test:\n")
+	for _, c := range []struct {
+		id   string
+		want int
+	}{
+		// 240 steps of the hour, and east's 1200 since its first sample.
+		{"dpg-one", 240*1000 + 240*100 + 1200},
+		{replicaOf + "west", 240 * 100},
+		{replicaOf + "east", 1200},
+		{"dpg-two", 240*3 + 240*5},
+	} {
+		spec := Datastore(c.id, "postgres", true)[0]
+		for _, expr := range []string{Billed(spec, 3600), ExactDelta(spec, 3600)} {
+			fmt.Fprintf(&b, "      - expr: '%s'\n        eval_time: 7200s\n        exp_samples:\n          - labels: '{}'\n            value: %d\n", strings.ReplaceAll(expr, "'", "''"), c.want)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "replicas.yml")
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(promtool, "test", "rules", path).CombinedOutput(); err != nil {
+		t.Fatalf("promtool: %v\n%s", err, out)
+	}
+}

@@ -27,6 +27,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // RouterHistory returns the routers that were still attached at or after since.
@@ -126,6 +129,11 @@ func DirectByApp(seconds int64) string {
 		directCounter, seconds)
 }
 
+// Datastore is the egress source of a public Postgres or Key Value: its
+// SNI proxy's counter. pg-sni-proxy counts a read replica's egress under the
+// replica's id (core.ReadReplicaID, w6/261), so a replica's id reads its own
+// series, and a Postgres's reads its own and every replica's, which is what
+// it bills.
 func Datastore(resourceID, kind string, public bool) []Spec {
 	if !public {
 		return nil
@@ -133,7 +141,7 @@ func Datastore(resourceID, kind string, public bool) []Spec {
 	switch kind {
 	case "postgres":
 		return []Spec{{
-			Source: Postgres, Counter: "bex_pg_proxy_egress_bytes_total", Matchers: fmt.Sprintf(`resource_id=%q,resource_kind="postgres"`, resourceID),
+			Source: Postgres, Counter: "bex_pg_proxy_egress_bytes_total", Matchers: postgresMatcher(resourceID) + `,resource_kind="postgres"`,
 			Job: "bex-pg-proxy", HealthMetric: `bex_pg_proxy_healthy{resource_kind="postgres"}`,
 			ProcessMetric: `bex_pg_proxy_process_start_time_seconds{resource_kind="postgres"}`, NewSeriesFromZero: true,
 			DrainedMetric: `bex_pg_proxy_drained{resource_kind="postgres"}`,
@@ -148,6 +156,17 @@ func Datastore(resourceID, kind string, public bool) []Spec {
 	default:
 		return nil
 	}
+}
+
+// postgresMatcher selects a read replica's series by its id, and a
+// Postgres's own series with every replica's: "<id>" and "<id>-ro-<name>". A
+// dpg- id holds no "-ro-" of its own, so the pattern matches no other
+// Postgres.
+func postgresMatcher(resourceID string) string {
+	if _, _, replica := core.SplitReadReplicaID(resourceID); replica {
+		return fmt.Sprintf(`resource_id=%q`, resourceID)
+	}
+	return fmt.Sprintf(`resource_id=~%q`, regexp.QuoteMeta(resourceID)+"("+regexp.QuoteMeta(appv1alpha1.ReadReplicaIDInfix)+".+)?")
 }
 
 // Health rejects an accounting window if a target was down, a health signal
