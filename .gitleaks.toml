@@ -49,3 +49,15 @@ description = "hex digests named as hashes are not credentials"
 targetRules = ["generic-api-key"]
 regexTarget = "match"
 regexes = ['''(?i)(sha(1|224|256|384|512)|digest|checksum)\w*["']?\s*[:=]+\s*["'`]?[0-9a-f]{40,128}\b''']
+
+# The values the render-examples live runs answer a template's Deploy form
+# with (scripts/render-examples-live-values/) start with bex-placeholder by
+# rule (docs/render-artifacts/render-examples-live.md, the value rule): they
+# stand in for a key the run never has. No credential has that shape. Matched
+# on the value (gitleaks may capture its KEY= too), so any other value under
+# the same key is still reported.
+[[allowlists]]
+description = "bex-placeholder values stand in for keys, they are not credentials"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['''^([A-Za-z_][A-Za-z0-9_]*=)?bex-placeholder(-[a-z0-9]+)*$''']

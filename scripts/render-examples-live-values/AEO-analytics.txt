@@ -1,0 +1,10 @@
+# render-examples/AEO-analytics at 166cf6803e42 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+aeo-analytics-web:RENDER_API_KEY=bex-placeholder-not-a-key
+# .env.example's example slug (the README gives none), read only by the Ping, Analyze and Digest routes.
+aeo-analytics-web:RENDER_WORKFLOW_SLUG=your-workflow-slug
+aeo-analytics-web:OPENAI_API_KEY=bex-placeholder-not-a-key
+aeo-analytics-web:ANTHROPIC_API_KEY=bex-placeholder-not-a-key
+aeo-analytics-web:GOOGLE_API_KEY=bex-placeholder-not-a-key

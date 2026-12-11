@@ -1,0 +1,13 @@
+# render-examples/trender at 2f18696652a6 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# The README's example slug, which trigger.py also defaults to; the trender-wf workflow is not in the Blueprint.
+trender-cron:RENDER_WORKFLOW_SLUG=trender-wf
+trender-cron:RENDER_API_KEY=bex-placeholder-not-a-key
+# Set, so trigger.py skips the OAuth refresh (the README's "set ONE": the PAT path).
+trender-cron:GITHUB_PAT=bex-placeholder-not-a-key
+trender-cron:GITHUB_CLIENT_ID=bex-placeholder-not-a-key
+trender-cron:GITHUB_CLIENT_SECRET=bex-placeholder-not-a-key
+# A valid Fernet key (32 zero bytes, url-safe base64): refresh_auth.py parses it if the OAuth path runs.
+trender-cron:GITHUB_TOKEN_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=

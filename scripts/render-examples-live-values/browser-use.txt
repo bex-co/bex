@@ -1,0 +1,11 @@
+# render-examples/browser-use at 45f9c4c44581 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# The README's recommended provider and its OpenAI example model, read per POST /run.
+browser-use-api:LLM_PROVIDER=openai
+browser-use-api:LLM_MODEL=gpt-4o-mini
+browser-use-api:BROWSER_USE_API_KEY=bex-placeholder-not-a-key
+browser-use-api:OPENAI_API_KEY=bex-placeholder-not-a-key
+browser-use-api:ANTHROPIC_API_KEY=bex-placeholder-not-a-key
+browser-use-api:GOOGLE_API_KEY=bex-placeholder-not-a-key

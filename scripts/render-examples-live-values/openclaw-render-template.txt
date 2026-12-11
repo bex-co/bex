@@ -1,0 +1,6 @@
+# render-examples/openclaw-render-template at 4099b3b382c8 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# The setup UI's password; the post check logs in with it.
+AlphaClaw:SETUP_PASSWORD=bex-placeholder-pw

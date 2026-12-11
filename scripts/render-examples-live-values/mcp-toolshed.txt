@@ -1,0 +1,21 @@
+# render-examples/mcp-toolshed at 291e9d55a378 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+mcp-toolshed:RENDER_API_KEY=bex-placeholder-not-a-key
+# The README's and .env.example's default, the same as an empty value.
+mcp-toolshed:RENDER_MCP_URL=https://mcp.render.com/mcp
+mcp-toolshed:GITHUB_TOKEN=bex-placeholder-not-a-key
+mcp-toolshed:SLACK_BOT_TOKEN=bex-placeholder-not-a-key
+# A workspace id in the README's T... form, and .env.example's example channel ids.
+mcp-toolshed:SLACK_TEAM_ID=T01234567
+mcp-toolshed:SLACK_CHANNEL_IDS=C01234567,C76543210
+# The app's own bearer keys, which the pre-deploy migration inserts as the analyst and implementer keys.
+mcp-toolshed:TOOLSHED_KEY_ANALYST=bex-placeholder-analyst-key
+mcp-toolshed:TOOLSHED_KEY_IMPLEMENTER=bex-placeholder-implementer-key
+# Set together, so the inline ticket provider loads a tool without a network call: /ready answers 503 with no tool.
+mcp-toolshed:TICKET_API_URL=https://example.com
+mcp-toolshed:TICKET_API_KEY=bex-placeholder-not-a-key
+# .env.example's examples; RENDER_EXTERNAL_HOSTNAME is accepted on top of them.
+mcp-toolshed:TOOLSHED_ALLOWED_ORIGINS=https://app.example.com
+mcp-toolshed:TOOLSHED_ALLOWED_HOSTS=tools.example.com

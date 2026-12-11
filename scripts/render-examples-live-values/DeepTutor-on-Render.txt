@@ -1,0 +1,34 @@
+# render-examples/DeepTutor-on-Render at 70afcff47175 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+deeptutor:OPENAI_API_KEY=bex-placeholder-not-a-key
+deeptutor:ANTHROPIC_API_KEY=bex-placeholder-not-a-key
+deeptutor:GEMINI_API_KEY=bex-placeholder-not-a-key
+deeptutor:DEEPSEEK_API_KEY=bex-placeholder-not-a-key
+deeptutor:GROQ_API_KEY=bex-placeholder-not-a-key
+deeptutor:MISTRAL_API_KEY=bex-placeholder-not-a-key
+deeptutor:MOONSHOT_API_KEY=bex-placeholder-not-a-key
+deeptutor:DASHSCOPE_API_KEY=bex-placeholder-not-a-key
+deeptutor:MINIMAX_API_KEY=bex-placeholder-not-a-key
+deeptutor:ZAI_API_KEY=bex-placeholder-not-a-key
+deeptutor:ZHIPUAI_API_KEY=bex-placeholder-not-a-key
+deeptutor:STEPFUN_API_KEY=bex-placeholder-not-a-key
+deeptutor:XIAOMIMIMO_API_KEY=bex-placeholder-not-a-key
+deeptutor:NVIDIA_NIM_API_KEY=bex-placeholder-not-a-key
+deeptutor:QIANFAN_API_KEY=bex-placeholder-not-a-key
+deeptutor:OPENROUTER_API_KEY=bex-placeholder-not-a-key
+deeptutor:AZURE_OPENAI_API_KEY=bex-placeholder-not-a-key
+deeptutor:COHERE_API_KEY=bex-placeholder-not-a-key
+deeptutor:JINA_API_KEY=bex-placeholder-not-a-key
+deeptutor:TAVILY_API_KEY=bex-placeholder-not-a-key
+deeptutor:BRAVE_API_KEY=bex-placeholder-not-a-key
+deeptutor:EXA_API_KEY=bex-placeholder-not-a-key
+deeptutor:SERPER_API_KEY=bex-placeholder-not-a-key
+deeptutor:PERPLEXITY_API_KEY=bex-placeholder-not-a-key
+deeptutor:MINERU_API_TOKEN=bex-placeholder-not-a-key
+deeptutor:PAGEINDEX_API_KEY=bex-placeholder-not-a-key
+deeptutor:LIGHTRAG_API_KEY=bex-placeholder-not-a-key
+# The app's own login hash and PocketBase password: the Docker entrypoint unsets both, and login is off by default.
+deeptutor:AUTH_PASSWORD_HASH=bex-placeholder-not-a-hash
+deeptutor:POCKETBASE_ADMIN_PASSWORD=bex-placeholder-pw

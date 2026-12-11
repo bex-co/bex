@@ -1,0 +1,9 @@
+# render-examples/deepagents-on-render-py at 8ec1e77d87eb (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+deepagents-api:OPENAI_API_KEY=bex-placeholder-not-a-key
+deepagents-api:ANTHROPIC_API_KEY=bex-placeholder-not-a-key
+deepagents-api:RENDER_API_KEY=bex-placeholder-not-a-key
+# The app's own X-API-Key gate; set, /reports refuses a request without the header.
+deepagents-api:API_KEY=bex-placeholder-api-key

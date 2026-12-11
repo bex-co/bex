@@ -1,0 +1,9 @@
+# render-examples/basic-chatgpt-app at a0d5b4f2e5cb (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# The app's own connector token (sent as x-app-token); set, /mcp answers the README's 401.
+starter-chatgpt-app-backend:APP_AUTH_TOKEN=bex-placeholder-app-token-key
+starter-chatgpt-app-backend:OPENAI_API_KEY=bex-placeholder-not-a-key
+# Must parse as a URL (zod .url() throws at import on an empty value); otherwise unused.
+starter-chatgpt-app-backend:BASE_URL=https://example.com

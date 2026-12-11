@@ -1,0 +1,6 @@
+# render-examples/render-ops-agent-ts at 7f5d539be01a (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+ops-agent:RENDER_API_KEY=bex-placeholder-not-a-key
+ops-agent:ANTHROPIC_API_KEY=bex-placeholder-not-a-key

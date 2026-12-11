@@ -1,0 +1,9 @@
+# render-examples/deepagents-on-render-ts at c8b2bc4be954 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+deepagents-web:ANTHROPIC_API_KEY=bex-placeholder-not-a-key
+deepagents-web:OPENAI_API_KEY=bex-placeholder-not-a-key
+deepagents-web:RENDER_API_KEY=bex-placeholder-not-a-key
+# The README's example Workflow slug.
+deepagents-web:RENDER_WORKFLOW_SLUG=deepagents-workflows

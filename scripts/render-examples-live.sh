@@ -833,6 +833,170 @@ checks_for() {
       printf '%s\n' 'header productivity-tips-api /_health strapi You are so French!' \
         'status productivity-tips-api /api/tips 403 ForbiddenError' 'http productivity-tips-web / Productivity Tips'
       ;;
+    # --- the other asked-for-values templates from 2025-12 on (w22/m963) ---
+    # The build migrates the database and nothing seeds it, so the dashboard shows its empty state.
+    AEO-analytics)
+      printf '%s\n' 'http aeo-analytics-web / <title>AEO Analytics</title>' \
+        'http aeo-analytics-web / Configure your brand in Settings to see insights.' 'http aeo-analytics-web /api/providers []'
+      ;;
+    # The UI listens on 3782 and proxies /api/ to FastAPI on 8001.
+    DeepTutor-on-Render)
+      printf '%s\n' 'http deeptutor / <title>DeepTutor</title>' 'http deeptutor /api/v1/book/health {"status":"healthy","service":"book"}' \
+        'log deeptutor Starting DeepTutor'
+      ;;
+    # LIGHTRAG_API_KEY is set, so an API route without X-API-Key is refused.
+    LightRAG)
+      printf '%s\n' 'http lightrag /health "status":"healthy"' 'http lightrag /webui/ <title>Lightrag</title>' \
+        'status lightrag /documents/pipeline_status 403 API Key required' 'log lightrag Application startup complete.'
+      ;;
+    RAG-chatbot-template)
+      printf '%s\n' 'http rag-chatbot-backend /api/health "message":"RAG Chatbot API is running"' \
+        'http rag-chatbot-backend /api/chat/stats "embeddingDimension":1536' 'http rag-chatbot-frontend / <title>RAG Chatbot</title>' \
+        'log rag-chatbot-backend All migrations completed successfully!'
+      ;;
+    # /status answers 200 with the three values set even when api.render.com refuses the key.
+    SEO-audit-workflows)
+      printf '%s\n' 'http seo-audit-api /health {"status":"healthy"}' 'http seo-audit-api / "service":"seo-audit-api"' \
+        'http seo-audit-api /status "workflow_configured":true' 'http seo-audit-frontend / <title>SEO Audit'
+      ;;
+    # /language-models/status lists the providers with a key, so it reads LLM_PROVIDER and LLM_API_KEY.
+    ai-hedge-fund-on-render)
+      printf '%s\n' 'http ai-hedge-fund-api / {"message":"Welcome to AI Hedge Fund API"}' \
+        'http ai-hedge-fund-api /language-models/status "configured_providers":["OpenAI"' \
+        'http ai-hedge-fund-web / <title>AI Hedge Fund</title>' 'http ai-hedge-fund-web /settings <title>AI Hedge Fund</title>' \
+        'log ai-hedge-fund-api Running upgrade'
+      ;;
+    # Next.js escapes the title's "&", so the check reads its start.
+    ai-note-taker-template)
+      printf '%s\n' 'http note-taker-backend /health {"status":"healthy"}' \
+        'status note-taker-backend /api/transcription/bex-missing 404 Transcription not found' \
+        'http note-taker-frontend / <title>Note Taker AI | Transcribe' 'log note-taker-backend Starting gunicorn'
+      ;;
+    # /api/demo reads the migrated database, which holds no corpus yet.
+    answer-arena)
+      printf '%s\n' 'http ragtime-web /healthz {"ok":true}' 'http ragtime-web / <title>Answer Arena</title>' \
+        'http ragtime-web /api/config "maxTrialsPerRun":324' 'http ragtime-web /api/demo "ready":false' 'log ragtime-web Server listening at'
+      ;;
+    # APP_AUTH_TOKEN is set, so /mcp without x-app-token answers 401 (README troubleshooting).
+    basic-chatgpt-app)
+      printf '%s\n' 'http starter-chatgpt-app-backend /health "ok":true' 'status starter-chatgpt-app-backend /mcp 401 Unauthorized' \
+        'http starter-chatgpt-app-frontend / <title>Starter ChatGPT Widget</title>' \
+        'header starter-chatgpt-app-frontend / Access-Control-Allow-Origin *' 'log starter-chatgpt-app-backend starter backend listening'
+      ;;
+    # The startup handler finds the Chromium the Dockerfile's playwright install put in /ms-playwright.
+    browser-use)
+      printf '%s\n' 'http browser-use-api /health {"status":"ok"}' 'http browser-use-api /docs <title>Browser Use API - Swagger UI</title>' \
+        'log browser-use-api Found Chromium at: /ms-playwright/chromium-'
+      ;;
+    # README step 6; the webhook URL is built from TRIGGER_HOST and CURSOR_WEBHOOK_SECRET.
+    cursor-self-hosted-agent)
+      printf '%s\n' 'http cursor-trigger-api /healthz {"ok":true,"targetRepository":"https://github.com/render-examples/cursor-self-hosted-agent"' \
+        'http cursor-trigger-api /healthz "cursorWebhookConfigured":true,"slackConfigured":true,"linearConfigured":true' \
+        'log cursor-trigger-api Trigger API listening on port'
+      ;;
+    # /api/status runs SELECT 1 on the database the pre-deploy migrate.py seeded.
+    data-analyst-template)
+      printf '%s\n' 'http icp-analysis-api / {"status":"healthy","service":"ICP Analysis Agent API","version":"1.0.0"}' \
+        'http icp-analysis-api /api/status "database_connected":true' 'http icp-analysis-frontend / <title>Data Analyst Agent</title>'
+      ;;
+    data-processor-workflow)
+      printf '%s\n' 'http customer-merge-api-python /health {"status":"healthy","service":"customer-merge-api-python"}' \
+        'http customer-merge-frontend / <title>Customer Data Merge | Render Workflows Demo</title>'
+      ;;
+    # /health runs SELECT 1 over the pool the lifespan opened after making its tables.
+    deepagents-on-render-py)
+      printf '%s\n' 'http deepagents-api /health {"status":"ok","database":"ok"}' 'status deepagents-api /reports 401 Invalid or missing API key.'
+      ;;
+    deepagents-on-render-ts)
+      printf '%s\n' 'http deepagents-web /healthz {"ok":true}' 'http deepagents-web / "service":"deepagents-on-render-ts","dispatchMode":"render"' \
+        'log deepagents-web [checkpointer] PostgresSaver ready'
+      ;;
+    # The front end rewrites /api/ to the backend's RENDER_EXTERNAL_URL, a fromService envVarKey.
+    docs-api-agent-template)
+      printf '%s\n' 'http docs-agent-backend /health "database":"connected"' 'http docs-agent-backend /health/detailed "pgvector":{"status":"ok"}' \
+        'http docs-agent-frontend / <title>Docs Agent - AI Documentation Assistant</title>' 'http docs-agent-frontend /api/health "database":"connected"'
+      ;;
+    flue-postgres)
+      printf '%s\n' 'http flue-agents /health {"status":"ok"}' 'http flue-agents /agents "name":"assistant"' \
+        'log flue-agents [flue] Available agents: assistant, translate'
+      ;;
+    # A fresh disk has no config.yaml, so the boot patcher writes one.
+    hermes-render)
+      printf '%s\n' 'http hermes /api/status "hermes_home":"/opt/data"' 'http hermes / <title>Hermes Agent - Dashboard</title>' \
+        'log hermes [render-tools] patched /opt/data/config.yaml'
+      ;;
+    # /ready answers 200 once one tool loaded: the ticket provider's, which needs no network.
+    mcp-toolshed)
+      printf '%s\n' 'http mcp-toolshed /ready "status":"ok"' 'status mcp-toolshed /health 401 "message":"Unauthorized"' \
+        'log mcp-toolshed provider custom: loaded 1 approved tool(s)' 'cron mcp-toolshed-audit-cleanup'
+      ;;
+    nanobot-render)
+      printf '%s\n' 'http nanobot / <title>nanobot</title>' 'status nanobot /webui/bootstrap 401 Unauthorized' \
+        'log nanobot [entrypoint] normal mode'
+      ;;
+    # AlphaClaw's /health answers "starting" until onboarding starts the gateway.
+    openclaw-gbrain)
+      printf '%s\n' 'http openclaw-gbrain /health "gateway":"' 'http openclaw-gbrain /api/auth/status {"authEnabled":true}' \
+        'log openclaw-gbrain [entrypoint] Starting AlphaClaw...'
+      ;;
+    # / redirects to /login.html; SETUP_PASSWORD signs in to the setup UI.
+    openclaw-render-template)
+      printf '%s\n' 'http AlphaClaw /health "gateway":"' 'http AlphaClaw /login.html <title>alphaclaw</title>' \
+        'post AlphaClaw /api/auth/login {"password":"bex-placeholder-pw"} {"ok":true}' \
+        'status AlphaClaw /api/env 401 {"error":"Unauthorized"}' 'log AlphaClaw [alphaclaw] Awaiting onboarding via Setup UI'
+      ;;
+    pr-summarizer-agent-scalekit)
+      printf '%s\n' 'http render-pr-summarizer /health {"status":"ok"}' \
+        'http render-pr-summarizer / <title>Multi-User GitHub PR Summarizer Agent</title>' \
+        'status render-pr-summarizer /user/verify 400 Missing auth_request_id or state' 'log render-pr-summarizer [WEB] Server listening on'
+      ;;
+    # llama.cpp's /health is public with --api-key and answers 503 until the model loads.
+    rag-engine)
+      printf '%s\n' 'http rag-mcp /health {"status":"ok"}' 'status rag-mcp /mcp 401 {"error":"unauthorized"}' \
+        'log rag-mcp Application startup complete.' 'peer rag-embeddings 10000/health {"status":"ok"}'
+      ;;
+    render-ops-agent-ts)
+      printf '%s\n' 'http ops-agent /healthz {"ok":true}' 'log ops-agent [ops-agent] listening on' \
+        'http ops-target / "service":"ops-target"' 'http ops-target /work?delayMs=0 completed controlled work' \
+        'status ops-target /fail-on-purpose 500 controlled target failure'
+      ;;
+    # Every /api route wants the generated API_TOKEN, checked before the session.
+    sandbox-data-analyst)
+      printf '%s\n' 'http sandbox-data-analyst /healthz {"ok":true}' \
+        'status sandbox-data-analyst /api/sessions/bex/files/bex.png 401 Missing or wrong bearer token.'
+      ;;
+    # / reads the database the pre-deploy migration made; /diagram/ is the Vite build.
+    sf-pulse-python | sf-pulse-python-workshop)
+      printf '%s\n' 'http sf-pulse-python /api/healthz {"ok":true}' 'http sf-pulse-python / <title>SF Pulse</title>' \
+        'http sf-pulse-python /diagram/ Daily Refresh Workflow</title>' 'log sf-pulse-python [realtime] Redis pub/sub ready'
+      ;;
+    # Together refuses the placeholder on /v1/models, so /ui/models falls back to the default model.
+    together-render-chat-ts)
+      printf '%s\n' 'http together-chat-ts /health {"ok":true,"model":"Qwen/Qwen3.5-9B"}' \
+        'http together-chat-ts / <title>Together chat API (TypeScript)</title>' 'http together-chat-ts /ui/models {"default":"Qwen/Qwen3.5-9B"'
+      ;;
+    # / answers 500 until the README's manual bin/db_setup.sh makes the schema;
+    # the API route reaches Postgres and fails on the same missing table.
+    trender)
+      printf '%s\n' 'header trender-dashboard /images/trend.png content-type image/png' \
+        'status trender-dashboard /api/workflow-status 500 Failed to fetch workflow status'
+      ;;
+    # /api/token signs a LiveKit JWT locally from the key and secret, without calling LiveKit.
+    voice-agent-template)
+      printf '%s\n' 'http voice-agent-app / AI Voice Assistant | Powered by LiveKit' \
+        'http voice-agent-app /api/token?roomName=bex&participantName=bex {"token":"eyJ' 'log voice-agent-worker starting worker'
+      ;;
+    # /api/scrape validates and echoes the URL; the crawl runs later over the WebSocket.
+    web-research-agent-template)
+      printf '%s\n' 'http browser-research-agent-backend /health {"status":"ok"' \
+        'post browser-research-agent-backend /api/scrape {"url":"https://example.com"} "status":"started"' \
+        'log browser-research-agent-backend Web Research Agent Backend Started!' \
+        'http browser-research-agent-frontend / Web Research Agent - AI-Powered Website Analysis'
+      ;;
+    webhook-workflow)
+      printf '%s\n' 'http webhook-receiver /health {"status":"healthy"}' \
+        'http webhook-receiver / <title>Webhook Demo with Render Workflows</title>' 'log webhook-receiver Webhook service started'
+      ;;
   esac
 }
 

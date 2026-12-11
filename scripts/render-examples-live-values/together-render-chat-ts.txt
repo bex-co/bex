@@ -1,0 +1,7 @@
+# render-examples/together-render-chat-ts at d2e465898a12 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+together-chat-ts:TOGETHER_API_KEY=bex-placeholder-not-a-key
+# The app's own bearer token for POST /chat (server.ts only requires it non-empty), as in together-render-chat-python.
+together-chat-ts:CHAT_API_KEY=bex-placeholder-chat-key

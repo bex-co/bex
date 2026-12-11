@@ -44,14 +44,15 @@ scan() { (cd "$repo" && bash scripts/gitleaks.sh "$@") >"$tmp/out" 2>&1; }
 commit base
 
 # Never credentials: a bex resource id next to a credential word, a
-# WebSocket handshake nonce (a header line and a header setter), and a hex
-# digest named as a hash.
+# WebSocket handshake nonce (a header line and a header setter), a hex
+# digest named as a hash, and a render-examples values file's placeholder.
 cat >"$repo/notes.md" <<EOF
 A second bad credential, \`rgc-$(rand 0-9a-v 20)\`, was selected.
 GET /ws HTTP/1.1\r\nSec-WebSocket-Key: $(rand A-Za-z0-9 22)==\r\n
 req.Header.Set("Sec-WebSocket-Key", "$(rand A-Za-z0-9 22)==")
 const renderOpenAPISHA256 = "$(rand 0-9a-f 64)"
 EOF
+echo "deepagents-api:API_KEY=bex-placeholder-api-key" >"$repo/values.txt"
 commit allowlisted
 scan HEAD~1..HEAD || fail "an allowlisted shape was reported: $(cat "$tmp/out")"
 
@@ -75,6 +76,13 @@ commit mixed
 rc=0
 scan HEAD~1..HEAD || rc=$?
 [ "$rc" = 1 ] || fail "a key beside an allowlisted id gave exit $rc, not 1: $(cat "$tmp/out")"
+
+# The placeholder allowlist reads the value, not the values file's line.
+echo "deepagents-api:API_KEY=$(rand_key 40)" >"$repo/values.txt"
+commit values
+rc=0
+scan HEAD~1..HEAD || rc=$?
+[ "$rc" = 1 ] || fail "a key in a values file gave exit $rc, not 1: $(cat "$tmp/out")"
 
 # No commits: nothing runs, not even the binary.
 BEX_GITLEAKS_BIN=/nonexistent scan HEAD..HEAD || fail "an empty range failed: $(cat "$tmp/out")"

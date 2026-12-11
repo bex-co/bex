@@ -1,0 +1,15 @@
+# render-examples/voice-agent-template at deba6a4963ce (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+voice-agent-app:LIVEKIT_API_KEY=bex-placeholder-not-a-key
+voice-agent-app:LIVEKIT_API_SECRET=bex-placeholder-not-a-key
+# Must be a ws(s) URL (the README's form is wss://your-project.livekit.cloud); example.com keeps the fake keys away from LiveKit Cloud.
+voice-agent-app:LIVEKIT_URL=wss://example.com
+# A Docker build argument baked into the page; left empty, the page shows "Missing NEXT_PUBLIC_LIVEKIT_URL".
+voice-agent-app:NEXT_PUBLIC_LIVEKIT_URL=wss://example.com
+voice-agent-worker:LIVEKIT_API_KEY=bex-placeholder-not-a-key
+voice-agent-worker:LIVEKIT_API_SECRET=bex-placeholder-not-a-key
+# Required at start and parsed with new URL() by @livekit/agents.
+voice-agent-worker:LIVEKIT_URL=wss://example.com
+voice-agent-worker:RIME_API_KEY=bex-placeholder-not-a-key

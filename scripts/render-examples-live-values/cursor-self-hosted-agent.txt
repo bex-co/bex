@@ -1,0 +1,14 @@
+# render-examples/cursor-self-hosted-agent at 2d250355379a (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+cursor-trigger-api:CURSOR_API_KEY=bex-placeholder-not-a-key
+# A public repository that exists: both services need a URL or owner/repo at start, and the worker clones it.
+cursor-trigger-api:CURSOR_TARGET_REPOSITORY=https://github.com/render-examples/cursor-self-hosted-agent
+cursor-trigger-api:CURSOR_WEBHOOK_SECRET=bex-placeholder-not-a-key
+cursor-trigger-api:SLACK_SIGNING_SECRET=bex-placeholder-not-a-key
+cursor-trigger-api:LINEAR_WEBHOOK_SECRET=bex-placeholder-not-a-key
+cursor-trigger-api:LINEAR_API_KEY=bex-placeholder-not-a-key
+cursor-self-hosted-worker:CURSOR_API_KEY=bex-placeholder-not-a-key
+cursor-self-hosted-worker:CURSOR_TARGET_REPOSITORY=https://github.com/render-examples/cursor-self-hosted-agent
+cursor-self-hosted-worker:CURSOR_GIT_TOKEN=bex-placeholder-not-a-key

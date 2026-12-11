@@ -1,0 +1,8 @@
+# render-examples/web-research-agent-template at d212f8a33117 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+browser-research-agent-backend:BROWSERBASE_API_KEY=bex-placeholder-not-a-key
+# A Browserbase project id (a UUID), read only when a crawl creates a session.
+browser-research-agent-backend:BROWSERBASE_PROJECT_ID=00000000-0000-0000-0000-000000000000
+browser-research-agent-backend:ANTHROPIC_API_KEY=bex-placeholder-not-a-key

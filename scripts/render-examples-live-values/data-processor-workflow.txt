@@ -1,0 +1,9 @@
+# render-examples/data-processor-workflow at 38ae1a73eac7 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+customer-merge-api-python:RENDER_API_KEY=bex-placeholder-not-a-key
+# The README's example Workflow name (the API appends /merge_customer_data).
+customer-merge-api-python:WORKFLOW_SLUG=data-processor-workflows-py
+# Off, as the README's "leave unset": only 1 or true turns on the /trigger rate limit.
+customer-merge-api-python:DEMO_MODE=false

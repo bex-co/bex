@@ -1,0 +1,7 @@
+# render-examples/nanobot-render at cd4b689bfe60 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+nanobot:ANTHROPIC_API_KEY=bex-placeholder-not-a-key
+# The WebUI's own token: the websocket channel binds 0.0.0.0 and refuses to start without one.
+nanobot:NANOBOT_WEB_TOKEN=bex-placeholder-web-token

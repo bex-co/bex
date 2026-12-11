@@ -1,0 +1,6 @@
+# render-examples/sf-pulse-python-workshop at f255ca450086 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+# README step 6 says to leave it blank; no check reads it, so it takes the README's sf-pulse-workflow-<firstname-lastname> form.
+sf-pulse-python-daily:SF_PULSE_WORKFLOW_SLUG=sf-pulse-workflow-bex-placeholder

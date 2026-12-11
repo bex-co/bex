@@ -1,12 +1,12 @@
 # w22 · m963 — Render's 34 other asked-for-values templates from 2025-12 on deploy on bex with placeholder values
 
-**Worker:** worker22 **Goal:** every valid `render-examples` template that asks for values has a bex run on record, and the ledger says where each template that takes `RENDER_API_KEY` sends it. **Status:** todo
+**Worker:** worker22 **Goal:** every valid `render-examples` template that asks for values has a bex run on record, and the ledger says where each template that takes `RENDER_API_KEY` sends it. **Status:** todo (t001 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A committed placeholder values file and checks for each of the 34 templates | 1h | w22/m962/t001 |
+| [t001](done/t001.md) | A committed placeholder values file and checks for each of the 34 templates — **DONE** | 1h | w22/m962/t001 |
 | [t002](t002.md) | Run the 34 on production in `bex-canary` and triage each outcome, recording where `RENDER_API_KEY` goes | 3h | t001 |
 | [t003](t003.md) | Record the results | 30m | t002 |
 | [t004](t004.md) | Simplify | 15m | t003 |

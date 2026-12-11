@@ -1,0 +1,8 @@
+# render-examples/answer-arena at 8bd170057b68 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+ragtime-web:OPENROUTER_API_KEY=bex-placeholder-not-a-key
+ragtime-web:RENDER_API_KEY=bex-placeholder-not-a-key
+# The README's example judge model, read only when a run is submitted.
+ragtime-web:JUDGE_MODEL=openai/gpt-4o-mini

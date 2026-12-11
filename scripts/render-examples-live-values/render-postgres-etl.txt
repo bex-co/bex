@@ -1,0 +1,7 @@
+# render-examples/render-postgres-etl at c0e72f7553ec (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+api-sync-trigger:RENDER_API_KEY=bex-placeholder-not-a-key
+# The README's example slug; the Workflow it names is created by hand, outside the Blueprint.
+api-sync-trigger:WORKFLOW_TASK_SLUG=api-sync/run_sync

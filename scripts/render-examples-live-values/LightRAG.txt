@@ -1,0 +1,8 @@
+# render-examples/LightRAG at d45e0711723c (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+lightrag:LLM_BINDING_API_KEY=bex-placeholder-not-a-key
+lightrag:EMBEDDING_BINDING_API_KEY=bex-placeholder-not-a-key
+# The app's own X-API-Key ("a strong secret you choose"); any value turns on the 403 the check reads.
+lightrag:LIGHTRAG_API_KEY=bex-placeholder-lightrag-key

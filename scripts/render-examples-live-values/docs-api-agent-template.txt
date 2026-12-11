@@ -1,0 +1,6 @@
+# render-examples/docs-api-agent-template at 5f7344526da9 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+docs-agent-backend:ANTHROPIC_API_KEY=bex-placeholder-not-a-key
+docs-agent-backend:OPENAI_API_KEY=bex-placeholder-not-a-key

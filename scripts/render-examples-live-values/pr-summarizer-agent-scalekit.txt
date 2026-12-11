@@ -1,0 +1,15 @@
+# render-examples/pr-summarizer-agent-scalekit at f4c0d68cf776 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+render-pr-summarizer:LITELLM_API_KEY=bex-placeholder-not-a-key
+# OpenAI's own base URL, the same as the README's "leave unset to call OpenAI directly"; read per summary.
+render-pr-summarizer:LITELLM_BASE_URL=https://api.openai.com/v1
+# Read on the first Scalekit call, never at start.
+render-pr-summarizer:SCALEKIT_ENVIRONMENT_URL=https://example.com
+render-pr-summarizer:SCALEKIT_CLIENT_ID=bex-placeholder-not-a-key
+render-pr-summarizer:SCALEKIT_CLIENT_SECRET=bex-placeholder-not-a-key
+# The README's example name; the process exits at import when it is empty.
+render-pr-summarizer:GITHUB_CONNECTION_NAME=github-abc12345
+# The README says to leave it blank on the first deploy: empty falls back to the request's own origin, which any value would hide.
+render-pr-summarizer:PUBLIC_BASE_URL=

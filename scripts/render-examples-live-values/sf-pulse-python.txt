@@ -1,0 +1,7 @@
+# render-examples/sf-pulse-python at 59a29f9d0ceb (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+sf-pulse-python-daily:RENDER_API_KEY=bex-placeholder-not-a-key
+# The workflow service name README step 2 gives; that service is created by hand, not by the Blueprint.
+sf-pulse-python-daily:SF_PULSE_WORKFLOW_SLUG=sf-pulse-python-workflow

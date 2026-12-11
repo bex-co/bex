@@ -1,0 +1,6 @@
+# render-examples/ai-note-taker-template at 2529ed4a6d81 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+note-taker-backend:ASSEMBLYAI_API_KEY=bex-placeholder-not-a-key
+note-taker-backend:OPENAI_API_KEY=bex-placeholder-not-a-key

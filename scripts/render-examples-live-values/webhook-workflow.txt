@@ -1,0 +1,7 @@
+# render-examples/webhook-workflow at 45bec4e9ffb0 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+webhook-receiver:RENDER_API_KEY=bex-placeholder-not-a-key
+# The README says to leave it blank; no check reads it, so it takes the workflow part of the README's my-workflow/process-payment.
+webhook-receiver:WORKFLOW_SLUG=my-workflow

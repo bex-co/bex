@@ -1,0 +1,6 @@
+# render-examples/data-analyst-template at 1cbd337a3f88 (main), read 2026-12-11 for w22/m963.
+# Placeholders and harmless configuration only, never a real credential: the
+# value rule in docs/render-artifacts/render-examples-live.md, section "How the
+# 20 templates were chosen and how values are assigned".
+icp-analysis-api:OPENAI_API_KEY=bex-placeholder-not-a-key
+icp-analysis-api:ANTHROPIC_API_KEY=bex-placeholder-not-a-key
