@@ -1162,7 +1162,7 @@ func (s *Service) resolveCreate(ctx context.Context, workspace, template string,
 // pod runs, and names the cause of a pod that did not become ready in time.
 func (s *Service) startSandbox(ctx context.Context, workspace string, spec createSpec, poolFull func()) (osSandbox, error) {
 	watch := s.watchStart(ctx, workspace, startSelector(spec.metadata), poolFull)
-	raw, err := s.Client.Create(ctx, spec.key, spec.image, spec.entrypoint, spec.limits, openSandboxTimeout(spec.timeout), spec.env, spec.metadata, spec.volumes...)
+	raw, err := s.Client.Create(ctx, spec.key, spec.image, spec.entrypoint, spec.limits, spec.timeout, spec.env, spec.metadata, spec.volumes...)
 	if err != nil {
 		if errors.Is(err, errPodReadyTimeout) {
 			return osSandbox{}, s.podReadyTimeoutError(ctx, spec.key, workspace, spec.cpu, spec.mem, watch.cause(ctx))

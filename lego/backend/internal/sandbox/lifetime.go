@@ -33,17 +33,13 @@ import (
 // description "Use 0 for no timeout. Positive values must be at least 60"):
 // omitted means 86400 s, 0 means no timeout, and positive values run from 60
 // to 2592000 s (30 days). w3/m303 dropped the Hobby cap w2/m263 D3=A had
-// matched, because Render dropped it.
+// matched, because Render dropped it. Render's minimum meets OpenSandbox's own
+// floor (CreateSandboxRequest.timeout ge=60), so a resolved timeout goes to
+// OpenSandbox as it is; 0 omits the field and leaves no expireTime.
 const (
 	defaultSandboxTimeout = 86400
 	minSandboxTimeout     = 60
 	maxSandboxTimeout     = 2592000
-	// osMinTimeout is OpenSandbox's own floor (CreateSandboxRequest.timeout
-	// ge=60), which Render's minimum now meets. Only a sandbox created with a
-	// sub-minute timeout before w3/m303 still needs it, when a resume re-sends
-	// its timeout; such a sandbox is gone by 2026-12-10 (30 days suspended at
-	// most), and w3/063 removes the floor then.
-	osMinTimeout = 60
 	// timeoutNone is the bex.co/timeout-seconds value of a sandbox created
 	// with no timeout. A distinct marker, not "0": pre-w5/m99 metadata "0"
 	// keeps meaning the 86400 s default, so no legacy sandbox becomes
@@ -91,16 +87,6 @@ func timeoutFromMetadata(v string) int {
 		return defaultSandboxTimeout
 	}
 	return n
-}
-
-// openSandboxTimeout is the substrate timeout for a resolved one: 0 (field
-// omitted) leaves the BatchSandbox without an expireTime, and a positive
-// value is raised to OpenSandbox's floor.
-func openSandboxTimeout(timeout int) int {
-	if timeout == 0 {
-		return 0
-	}
-	return max(timeout, osMinTimeout)
 }
 
 // Runtime timeout across suspension (w2/m278 t010). Render restarts the
@@ -267,18 +253,13 @@ func (s *Service) afterResume(ctx context.Context, key string, raw osSandbox) {
 	if !idleTracked(raw) || mapOpenSandboxStatus(raw.Status.State) != StatusSuspended {
 		return
 	}
-	now, lifetime := s.Now(), timeoutFromMetadata(raw.Metadata[metadataTimeout])
-	var deadline *time.Time
-	if lifetime > 0 {
-		at := now.Add(time.Duration(lifetime) * time.Second).UTC()
-		deadline = &at
-	}
-	s.recordExpiry(ctx, raw, deadline)
-	timeout := openSandboxTimeout(lifetime)
-	if timeout == 0 {
+	lifetime := timeoutFromMetadata(raw.Metadata[metadataTimeout])
+	if lifetime == 0 {
+		s.recordExpiry(ctx, raw, nil)
 		return
 	}
-	at := now.Add(time.Duration(timeout) * time.Second)
+	at := s.Now().Add(time.Duration(lifetime) * time.Second).UTC()
+	s.recordExpiry(ctx, raw, &at)
 	if err := s.Client.RenewExpiration(ctx, key, raw.ID, at); err != nil && !errors.Is(err, errOpenSandboxConflict) {
 		log.Printf("sandbox lifetime: renew expiry on resume sandbox=%s: %v", raw.ID, err)
 	}

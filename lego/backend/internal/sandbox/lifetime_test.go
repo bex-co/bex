@@ -81,17 +81,9 @@ func TestTimeoutMetadataRoundTrip(t *testing.T) {
 			t.Errorf("timeoutFromMetadata(%q) = %d, want %d", tc.raw, got, tc.want)
 		}
 	}
-	for _, timeout := range []int{0, 30, 86400, 2592000} {
+	for _, timeout := range []int{0, 60, 86400, 2592000} {
 		if got := timeoutFromMetadata(timeoutMetadata(timeout)); got != timeout {
 			t.Errorf("round trip %d = %d", timeout, got)
-		}
-	}
-}
-
-func TestOpenSandboxTimeout(t *testing.T) {
-	for in, want := range map[int]int{0: 0, 1: 60, 59: 60, 60: 60, 86400: 86400, 2592000: 2592000} {
-		if got := openSandboxTimeout(in); got != want {
-			t.Errorf("openSandboxTimeout(%d) = %d, want %d", in, got, want)
 		}
 	}
 }
@@ -117,7 +109,7 @@ func TestLifetimeExpired(t *testing.T) {
 	}{
 		{"86400s expires at 24h", box("Running", "86400", &created, nil), created.Add(day), true},
 		{"3600s not early", box("Running", "3600", &created, nil), created.Add(30 * time.Minute), false},
-		{"sub-minute at its exact deadline", box("Running", "30", &created, nil), created.Add(30 * time.Second), true},
+		{"minimum timeout at its exact deadline", box("Running", "60", &created, nil), created.Add(time.Minute), true},
 		{"no timeout never", box("Running", timeoutNone, &created, nil), created.Add(365 * day), false},
 		{"missing createdAt conservative", box("Running", "86400", nil, nil), created.Add(2 * day), false},
 		// A resume restarts the timeout, as on Render.

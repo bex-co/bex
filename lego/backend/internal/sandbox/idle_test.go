@@ -141,7 +141,7 @@ func (f *fakeOpenSandbox) add(id, state string, created time.Time, idle string, 
 	}
 	box := &fakeBox{state: state, metadata: md, created: created}
 	if timeout := timeoutFromMetadata(md[metadataTimeout]); timeout > 0 {
-		exp := created.Add(time.Duration(openSandboxTimeout(timeout)) * time.Second)
+		exp := created.Add(time.Duration(timeout) * time.Second)
 		box.expires = &exp
 	}
 	f.mu.Lock()
