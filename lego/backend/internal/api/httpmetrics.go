@@ -80,6 +80,9 @@ type OriginMetrics struct {
 	auth authMetrics
 	// keyFailures counts API keys refused as bearers (auth_apikey.go).
 	keyFailures *prometheus.CounterVec
+	// mcpSessionless counts the streamable-HTTP MCP POSTs that carry no
+	// session (mcp_transport.go): who would meet mcp-go's 404 (w37/m990).
+	mcpSessionless *prometheus.CounterVec
 }
 
 // Request surfaces — the coarse "which product surface" axis every panel and
@@ -201,8 +204,17 @@ func NewOriginMetrics(reg prometheus.Registerer) *OriginMetrics {
 			Namespace: "bex", Subsystem: "api", Name: "apikey_bearer_failures_total",
 			Help: "API keys sent as Authorization: Bearer and not accepted, by reason (malformed/refused/cached/inactive/limited).",
 		}, []string{"reason"}),
+		// A POST other than initialize with no Mcp-Session-Id, in a protocol
+		// that has sessions: what Render's server answers 404 "Invalid
+		// session ID" and bex still serves (w37/m990). endpoint is the mount,
+		// method and client the closed classes below, so no User-Agent,
+		// tool, workspace or subject is ever a label.
+		mcpSessionless: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "bex", Subsystem: "api", Name: "mcp_sessionless_requests_total",
+			Help: "Streamable-HTTP MCP POSTs other than initialize that carried no Mcp-Session-Id (protocols before 2026-07-28), by endpoint, JSON-RPC method class and User-Agent class.",
+		}, []string{"endpoint", "method", "client"}),
 	}
-	reg.MustRegister(m.duration, m.requests, m.inFlight, m.graphql, m.mcpTools, m.telemetry, m.cliRequests, m.keyFailures)
+	reg.MustRegister(m.duration, m.requests, m.inFlight, m.graphql, m.mcpTools, m.telemetry, m.cliRequests, m.keyFailures, m.mcpSessionless)
 	m.auth = newAuthMetrics(reg)
 	// Every series of the two CLI counters exists from the start, at 0
 	// (ADR113 D8): a series that first appears at 1 is invisible to increase()
@@ -215,6 +227,18 @@ func NewOriginMetrics(reg prometheus.Registerer) *OriginMetrics {
 			for _, format := range clitelemetry.OutputFormats {
 				m.telemetry.WithLabelValues(kind, format, client)
 			}
+		}
+	}
+	// The sessionless count is read as increase() over days in which every
+	// rollout restarts both replicas, and a series that first appears at 1
+	// loses that request: every series starts at 0 too.
+	for _, endpoint := range mcpEndpointPaths {
+		for _, method := range mcpMethodClasses {
+			for _, client := range mcpClientClasses {
+				m.mcpSessionless.WithLabelValues(endpoint, method, client.class)
+			}
+			m.mcpSessionless.WithLabelValues(endpoint, method, mcpClientNone)
+			m.mcpSessionless.WithLabelValues(endpoint, method, mcpClientOther)
 		}
 	}
 	return m
@@ -317,6 +341,68 @@ func (m *OriginMetrics) observeMCPTool(tool, outcome string, d time.Duration) {
 		return
 	}
 	m.mcpTools.WithLabelValues(tool, outcome).Observe(d.Seconds())
+}
+
+// observeSessionlessMCP counts one sessionless POST of a JSON-RPC method to
+// endpoint, sent by userAgent.
+func (m *OriginMetrics) observeSessionlessMCP(endpoint, method, userAgent string) {
+	if m == nil {
+		return
+	}
+	m.mcpSessionless.WithLabelValues(endpoint, mcpMethodClass(method), mcpClientClass(userAgent)).Inc()
+}
+
+// mcpMethodClasses bound the sessionless counter's method axis: the two
+// methods a sessionless caller sends most, every notification, and the rest.
+var mcpMethodClasses = []string{"tools/call", "tools/list", "notifications", "other"}
+
+func mcpMethodClass(method string) string {
+	switch {
+	case method == "tools/call", method == "tools/list":
+		return method
+	case strings.HasPrefix(method, "notifications/"):
+		return "notifications"
+	}
+	return "other"
+}
+
+// mcpClientClasses bound the sessionless counter's client axis: the first
+// whose marker the lowercased User-Agent contains names it, so a client that
+// names itself beside its runtime ("claude-code/2 (node)") is counted as the
+// client. bex-qa-mcp is scripts/qa-mcp.py; curl is also
+// scripts/stripe-billing-verify.sh.
+var mcpClientClasses = []struct{ class, marker string }{
+	{"bex-qa-mcp", "bex-qa-mcp"},
+	{"claude-code", "claude-code"},
+	{"claude-code", "claude-cli"},
+	{"cursor", "cursor"},
+	{"codex", "codex"},
+	{"openai", "openai"},
+	{"curl", "curl/"},
+	{"python", "python"},
+	{"go", "go-http-client"},
+	{"node", "node"},
+	{"node", "undici"},
+	{"node", "axios"},
+	{"browser", "mozilla/"},
+}
+
+const (
+	mcpClientNone  = "none"
+	mcpClientOther = "other"
+)
+
+func mcpClientClass(userAgent string) string {
+	ua := strings.ToLower(strings.TrimSpace(userAgent))
+	if ua == "" {
+		return mcpClientNone
+	}
+	for _, c := range mcpClientClasses {
+		if strings.Contains(ua, c.marker) {
+			return c.class
+		}
+	}
+	return mcpClientOther
 }
 
 // publicSurface classifies a request on the public listener. Path-based rather

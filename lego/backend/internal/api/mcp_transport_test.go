@@ -21,15 +21,19 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/mcputil"
 )
 
@@ -60,7 +64,7 @@ const mcpToolsListWireBudget = 256 << 10
 // within the wire budget, and it lists every tool the in-process client sees.
 func TestMCPToolsListIsCompressedJSONWithinBudget(t *testing.T) {
 	srv := fullyWiredServer()
-	h := withGzip(mcpStreamableHandler(srv.MCPServer()))
+	h := withGzip(mcpStreamableHandler(srv.MCPServer(), mcpEndpoint{path: "/mcp"}))
 
 	rec := postMCP(t, h, mcpToolsListBody, map[string]string{"Accept-Encoding": "gzip"})
 	if rec.Code != http.StatusOK {
@@ -127,7 +131,7 @@ func TestMCPToolsListIsCompressedJSONWithinBudget(t *testing.T) {
 // most of a second under bex-api's 200m CPU limit. Built once and served from
 // its encoded bytes it takes about 2,200.
 func TestMCPToolsListWorkIsBounded(t *testing.T) {
-	h := mcpStreamableHandler(fullyWiredServer().MCPServer())
+	h := mcpStreamableHandler(fullyWiredServer().MCPServer(), mcpEndpoint{path: "/mcp"})
 	allocs := testing.AllocsPerRun(5, func() {
 		if rec := postMCP(t, h, mcpToolsListBody, nil); rec.Code != http.StatusOK {
 			t.Fatalf("tools/list => %d", rec.Code)
@@ -142,7 +146,7 @@ func TestMCPToolsListWorkIsBounded(t *testing.T) {
 // answer, and calls a tool through it.
 func TestMCPClientReadsJSONAnswers(t *testing.T) {
 	srv := fullyWiredServer()
-	ts := httptest.NewServer(withGzip(mcpStreamableHandler(srv.MCPServer())))
+	ts := httptest.NewServer(withGzip(mcpStreamableHandler(srv.MCPServer(), mcpEndpoint{path: "/mcp"})))
 	defer ts.Close()
 	ctx := context.Background()
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).
@@ -177,7 +181,7 @@ func progressServer() *mcp.Server {
 // lines (wait_agent_sessions') still arrive before the answer. Any other call
 // is one JSON body, as mcp-go answers a call that sends no notification.
 func TestMCPProgressCallKeepsEventStream(t *testing.T) {
-	h := withGzip(mcpStreamableHandler(progressServer()))
+	h := withGzip(mcpStreamableHandler(progressServer(), mcpEndpoint{path: "/mcp"}))
 
 	rec := postMCP(t, h, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"tick","arguments":{},"_meta":{"progressToken":"p1"}}}`,
 		map[string]string{"Accept-Encoding": "gzip"})
@@ -215,7 +219,7 @@ func TestMCPProgressCallKeepsEventStream(t *testing.T) {
 // predicate is structural, not textual: dropping the parse for the substring
 // prefilter would flip the decoy cells to the uncompressed stream.
 func TestMCPRoutingAgreesWithTheNotifier(t *testing.T) {
-	h := withGzip(mcpStreamableHandler(progressServer()))
+	h := withGzip(mcpStreamableHandler(progressServer(), mcpEndpoint{path: "/mcp"}))
 	bodies := map[string]bool{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tick","arguments":{},"_meta":{"progressToken":"p1"}}}`:   true,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tick","arguments":{},"_meta":{"progressToken":7}}}`:      true,
@@ -288,8 +292,8 @@ func TestMCPNotificationReturnsEmpty202WithoutGzip(t *testing.T) {
 		name string
 		h    http.Handler
 	}{
-		{"/mcp", withGzip(mcpStreamableHandler(srv.MCPServer()))},
-		{"/mcp/cloud-agents", withGzip(mcpStreamableHandler(srv.MCPToolsetServer(ToolsetCloudAgents)))},
+		{"/mcp", withGzip(mcpStreamableHandler(srv.MCPServer(), mcpEndpoint{path: "/mcp"}))},
+		{"/mcp/cloud-agents", withGzip(mcpStreamableHandler(srv.MCPToolsetServer(ToolsetCloudAgents), mcpEndpoint{path: cloudAgentsMountPath}))},
 	}
 	notifications := []string{
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
@@ -309,5 +313,144 @@ func TestMCPNotificationReturnsEmpty202WithoutGzip(t *testing.T) {
 				t.Fatalf("%s notification body len = %d (%x), want 0", mount.name, rec.Body.Len(), rec.Body.Bytes())
 			}
 		}
+	}
+}
+
+// GET and DELETE answer what mcp-go v1.4.0 answers for Render's server
+// (w37/m990): a 2026-07-28 request is refused 405 with Allow: POST and
+// mcp-go's sentence, an unknown protocol version 400, and HEAD 200 and any
+// other method 404, on both endpoints.
+func TestMCPGetAndDeleteRefusalsAreMCPGos(t *testing.T) {
+	srv := fullyWiredServer()
+	for path, h := range map[string]http.Handler{
+		"/mcp":               srv.mcpHTTPHandler(),
+		cloudAgentsMountPath: srv.mcpToolsetHTTPHandler(ToolsetCloudAgents),
+	} {
+		send := func(method, version string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(method, path, nil)
+			if version != "" {
+				req.Header.Set("Mcp-Protocol-Version", version)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			return rec
+		}
+		for _, method := range []string{http.MethodGet, http.MethodDelete} {
+			for _, version := range []string{"2026-07-28", "2027-01-01"} {
+				rec := send(method, version)
+				want := method + " is not supported in protocol version 2026-07-28: server-to-client messages use subscriptions/listen\n"
+				if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost || rec.Body.String() != want {
+					t.Errorf("%s %s in %s = %d Allow %q %q, want 405 Allow POST %q", method, path, version, rec.Code, rec.Header().Get("Allow"), rec.Body.String(), want)
+				}
+			}
+			if rec := send(method, "2025-01-01"); rec.Code != http.StatusBadRequest || rec.Body.String() != "Unsupported protocol version: 2025-01-01\n" ||
+				rec.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+				t.Errorf("%s %s in an unknown version = %d %q (%s), want mcp-go's 400", method, path, rec.Code, rec.Body.String(), rec.Header().Get("Content-Type"))
+			}
+		}
+		for _, version := range []string{"", "2025-06-18", "2024-11-05"} {
+			if rec := send(http.MethodDelete, version); rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+				t.Errorf("DELETE %s in %q = %d %q, want 200 and no body", path, version, rec.Code, rec.Body.String())
+			}
+		}
+		if rec := send(http.MethodHead, ""); rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+			t.Errorf("HEAD %s = %d %q, want 200", path, rec.Code, rec.Body.String())
+		}
+		for _, method := range []string{http.MethodPut, http.MethodPatch, "PROPFIND"} {
+			if rec := send(method, ""); rec.Code != http.StatusNotFound || rec.Body.String() != "404 page not found\n" {
+				t.Errorf("%s %s = %d %q, want mcp-go's 404", method, path, rec.Code, rec.Body.String())
+			}
+		}
+	}
+}
+
+// The standalone GET opens Render's listening stream through every layer in
+// front of it: 200 text/event-stream, flushed at once, and held past the
+// request budget and the server's write timeout with nothing sent, until the
+// client leaves or bex-api shuts down, which ends it cleanly (w37/m990).
+func TestMCPGetHoldsTheListeningStream(t *testing.T) {
+	for _, path := range []string{"/mcp", cloudAgentsMountPath} {
+		t.Run(strings.TrimPrefix(path, "/"), func(t *testing.T) {
+			goingAway := make(chan struct{})
+			srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
+			srv.HydraAdminURL = fakeHydraURL(t)
+			srv.OAuthIssuer = "https://auth.example.test"
+			srv.OAuthResource = "https://api.example.test"
+			srv.MCPGoingAway = goingAway
+			srv.requestBudget = 100 * time.Millisecond
+			reg := prometheus.NewRegistry()
+			metrics := NewOriginMetrics(reg)
+			srv.OriginMetrics = metrics
+			handler, err := srv.Handler()
+			if err != nil {
+				t.Fatal(err)
+			}
+			returned := make(chan struct{}, 2)
+			ts := httptest.NewUnstartedServer(metrics.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				handler.ServeHTTP(w, r)
+				returned <- struct{}{}
+			})))
+			ts.Config.WriteTimeout = 200 * time.Millisecond
+			ts.Start()
+			t.Cleanup(ts.Close)
+
+			open := func(ctx context.Context) (*http.Response, chan error) {
+				t.Helper()
+				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+path, nil)
+				req.Header.Set("Authorization", "Bearer "+testToken)
+				req.Header.Set("Accept", "text/event-stream")
+				req.Header.Set("Accept-Encoding", "gzip")
+				req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+				req.Header.Set(mcpSessionHeader, newMCPSessionID())
+				resp, err := ts.Client().Do(req)
+				if err != nil {
+					t.Fatalf("GET %s: %v", path, err)
+				}
+				if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" ||
+					resp.Header.Get("Cache-Control") != "no-cache" || resp.Header.Get("Content-Encoding") != "" {
+					t.Fatalf("GET %s = %d %v, want 200 text/event-stream, no-cache, not compressed", path, resp.StatusCode, resp.Header)
+				}
+				ended := make(chan error, 1)
+				go func() {
+					body, err := io.ReadAll(resp.Body)
+					if err == nil && len(body) > 0 {
+						err = fmt.Errorf("the stream sent %q", body)
+					}
+					ended <- err
+				}()
+				return resp, ended
+			}
+
+			ctx, leave := context.WithCancel(context.Background())
+			defer leave()
+			resp, ended := open(ctx)
+			defer resp.Body.Close()
+			select {
+			case err := <-ended:
+				t.Fatalf("the stream ended before the client left: %v", err)
+			case <-time.After(time.Second):
+			}
+			leave()
+			select {
+			case <-returned:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the handler still holds the stream after the client left")
+			}
+
+			// Past the write timeout, so its end is written after it.
+			resp, ended = open(context.Background())
+			defer resp.Body.Close()
+			time.Sleep(3 * ts.Config.WriteTimeout)
+			close(goingAway)
+			select {
+			case err := <-ended:
+				if err != nil {
+					t.Fatalf("shutdown ended the stream with %v, want a clean end", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("shutdown did not end the stream")
+			}
+			<-returned
+		})
 	}
 }

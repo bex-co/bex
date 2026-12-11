@@ -28,9 +28,14 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // mcp_session_test.go pins Render's session selection (w37/m946):
@@ -177,25 +182,95 @@ func TestMCPSelectionDoesNotScopeWorkspaceFreeTools(t *testing.T) {
 	}
 }
 
-// A selected workspace is checked as a named one: a resource the caller can
-// view in another workspace answers Render's sentence naming both, and a
-// workspace the caller has since left answers that it cannot be accessed.
-func TestMCPSelectedWorkspaceIsCheckedAsANamedOne(t *testing.T) {
-	srv, _, first, second := resourceWorkspaceServer(t)
+// A selected workspace is held to what Render's handlers check, not to
+// Resolve's check of a named one (w37/m990). The tools whose Render handler
+// compares the resource's owner (validate.WorkspaceMatches) answer Render's
+// sentence naming both workspaces, and do not run. get_metrics only requires a
+// workspace and reads its resource with the caller's credential, so a resource
+// in another of the caller's workspaces is served, with the answer naming that
+// workspace would give.
+func TestMCPSelectedWorkspaceIsHeldToRendersHandlers(t *testing.T) {
+	srv, cl, first, second := resourceWorkspaceServer(t)
 	cs := mcpSelectingSession(t, srv, person)
+	named := mcpSessionIdentity(t, srv, person)
 	selectWorkspace(t, cs, first.ID)
-	args := map[string]any{"serviceId": secondServiceID, "envVars": []any{map[string]any{"key": "A", "value": "1"}}}
-	if failed, got := callResult(t, cs, "update_environment_variables", args); !failed || got != renderResourceWorkspace(second.ID, first.ID) {
-		t.Fatalf("update_environment_variables on %s with %s selected = error=%t %q, want Render's sentence", secondServiceID, first.ID, failed, got)
+	sentence := renderResourceWorkspace(second.ID, first.ID)
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"update_environment_variables", map[string]any{"serviceId": secondServiceID, "envVars": []any{map[string]any{"key": "A", "value": "1"}}}},
+		{"list_environment_variables", map[string]any{"serviceId": secondServiceID}},
+		{"trigger_deploy", map[string]any{"serviceId": secondServiceID}},
+		{"suspend_service", map[string]any{"serviceId": secondServiceID}},
+		{"get_blueprint", map[string]any{"blueprintId": ids.BlueprintPublicID(secondBlueprintKey)}},
+	} {
+		if failed, got := callResult(t, cs, c.tool, c.args); !failed || got != sentence {
+			t.Errorf("%s %v with %s selected = error=%t %q, want Render's sentence", c.tool, c.args, first.ID, failed, got)
+		}
 	}
+	requireEnv(t, cl, "second-web", second.ID, "A", "")
 
-	st := srv.Workspaces.Store.(*fakeWSStore)
+	served := map[string]any{"resourceId": secondServiceID, "metricTypes": []any{"instance_count"}}
+	if failed, got := callResult(t, cs, "get_metrics", served); failed || !strings.Contains(got, `"resourceId":"`+secondServiceID+`"`) {
+		t.Fatalf("get_metrics on %s with %s selected = error=%t %q, want its metrics", secondServiceID, first.ID, failed, got)
+	}
+	for _, id := range []string{secondServiceID, " " + secondServiceID + " ", secondPostgresID, secondKeyValueID} {
+		args := map[string]any{"resourceId": id, "metricTypes": []any{"cpu_usage"}}
+		_, selected := callResult(t, cs, "get_metrics", args)
+		args["workspaceId"] = second.ID
+		if _, want := callResult(t, named, "get_metrics", args); selected != want || strings.HasPrefix(selected, "resource belongs to workspace") {
+			t.Errorf("get_metrics on %q with %s selected = %q, want what naming %s answers, %q", id, first.ID, selected, second.ID, want)
+		}
+	}
+	// A name is resolved in the selection, as before.
+	if failed, got := callResult(t, cs, "get_metrics", map[string]any{"resourceId": "first-web", "metricTypes": []any{"instance_count"}}); failed || !strings.Contains(got, `"resourceId":"`+firstServiceID+`"`) {
+		t.Fatalf("get_metrics on first-web with %s selected = error=%t %q, want its metrics", first.ID, failed, got)
+	}
+}
+
+// A selection the caller can no longer act in answers what each tool answers
+// for a workspace the caller is no member of, not Resolve's "cannot access
+// workspace", and nothing runs there (w37/m990).
+func TestMCPLeftSelectionAnswersTheToolsOwnError(t *testing.T) {
+	srv, cl, _, second := resourceWorkspaceServer(t)
+	cs := mcpSelectingSession(t, srv, person)
 	selectWorkspace(t, cs, second.ID)
+	st := srv.Workspaces.Store.(*fakeWSStore)
 	st.mu.Lock()
 	st.members[second.ID] = slices.DeleteFunc(st.members[second.ID], func(m store.TenantMember) bool { return m.Subject == person.Subject })
 	st.mu.Unlock()
-	if failed, got := callResult(t, cs, "list_services", map[string]any{}); !failed || !strings.HasPrefix(got, "cannot access workspace "+second.ID+": ") {
-		t.Fatalf("list_services with a left workspace selected = error=%t %q, want cannot access workspace", failed, got)
+
+	want := core.MCPError(core.ErrForbidden).Error()
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"list_services", map[string]any{}},
+		{"update_environment_variables", map[string]any{"serviceId": secondServiceID, "envVars": []any{map[string]any{"key": "A", "value": "1"}}}},
+		{"get_metrics", map[string]any{"resourceId": secondServiceID, "metricTypes": []any{"instance_count"}}},
+	} {
+		if failed, got := callResult(t, cs, c.tool, c.args); !failed || got != want {
+			t.Errorf("%s with a left workspace selected = error=%t %q, want the tool's own %q", c.tool, failed, got, want)
+		}
+	}
+	requireEnv(t, cl, "second-web", second.ID, "A", "")
+}
+
+func requireEnv(t *testing.T, cl client.Client, app, namespace, key, want string) {
+	t.Helper()
+	var a appv1alpha1.App
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: namespace, Name: app}, &a); err != nil {
+		t.Fatal(err)
+	}
+	got := ""
+	for _, env := range a.Spec.Env {
+		if env.Name == key {
+			got = env.Value
+		}
+	}
+	if got != want {
+		t.Fatalf("%s's %s = %q, want %q: a refused call changed it", app, key, got, want)
 	}
 }
 
@@ -292,5 +367,137 @@ func TestMCPSessionIDOverHTTP(t *testing.T) {
 	}
 	if rec := postMCP(t, h, list, map[string]string{mcpSessionHeader: "abc", "Mcp-Protocol-Version": "2026-07-28"}); rec.Code == http.StatusNotFound {
 		t.Fatalf("a 2026-07-28 request with a stray session id = 404, want it served sessionless")
+	}
+}
+
+// Each POST that Render's server would answer 404 for want of a session is
+// counted, by endpoint, method class and client class, so the milestone can
+// say who would break before bex answers it so too (w37/m990). An
+// initialize, a request in a session, one in the sessionless 2026-07-28
+// protocol, one already refused for a malformed id, a batch and a body that
+// does not parse are not.
+func TestMCPSessionlessPostsAreCounted(t *testing.T) {
+	srv, _, _, _ := soleWorkspaceServer(t)
+	reg := prometheus.NewRegistry()
+	srv.OriginMetrics = NewOriginMetrics(reg)
+	h, agents := srv.mcpHTTPHandler(), srv.mcpToolsetHTTPHandler(ToolsetCloudAgents)
+	call := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}`
+	ua := func(agent string, header ...string) map[string]string {
+		m := map[string]string{"User-Agent": agent}
+		for i := 0; i+1 < len(header); i += 2 {
+			m[header[i]] = header[i+1]
+		}
+		return m
+	}
+
+	postMCP(t, h, call, ua("bex-qa-mcp/1"))
+	postMCP(t, h, call, ua("bex-qa-mcp/1"))
+	postMCP(t, h, mcpToolsListBody, ua("claude-code/2.0.14 (node)"))
+	postMCP(t, h, `{"jsonrpc":"2.0","method":"notifications/initialized"}`, ua("curl/8.5.0"))
+	postMCP(t, h, `{"jsonrpc":"2.0","id":4,"method":"ping"}`, ua("python-httpx/0.28.1"))
+	postMCP(t, agents, call, ua(""))
+
+	initialize := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
+	postMCP(t, h, initialize, ua("bex-qa-mcp/1"))
+	postMCP(t, h, call, ua("bex-qa-mcp/1", mcpSessionHeader, newMCPSessionID()))
+	postMCP(t, h, call, ua("bex-qa-mcp/1", mcpSessionHeader, "abc"))
+	postMCP(t, h, call, ua("bex-qa-mcp/1", "Mcp-Protocol-Version", "2026-07-28"))
+	postMCP(t, h, "["+call+"]", ua("bex-qa-mcp/1"))
+	postMCP(t, h, `{"jsonrpc":"2.0","id":5,"result":{}}`, ua("bex-qa-mcp/1"))
+	postMCP(t, h, `{"jsonrpc":`, ua("bex-qa-mcp/1"))
+
+	for _, c := range []struct {
+		endpoint, method, client string
+		want                     float64
+	}{
+		{"/mcp", "tools/call", "bex-qa-mcp", 2},
+		{"/mcp", "tools/list", "claude-code", 1},
+		{"/mcp", "notifications", "curl", 1},
+		{"/mcp", "other", "python", 1},
+		{"/mcp/cloud-agents", "tools/call", "none", 1},
+	} {
+		if got := testutil.ToFloat64(srv.OriginMetrics.mcpSessionless.WithLabelValues(c.endpoint, c.method, c.client)); got != c.want {
+			t.Errorf("sessionless %s %s from %s = %v, want %v", c.endpoint, c.method, c.client, got, c.want)
+		}
+	}
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	total, series := 0.0, 0
+	for _, family := range families {
+		if family.GetName() != "bex_api_mcp_sessionless_requests_total" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			total += metric.GetCounter().GetValue()
+			series++
+		}
+	}
+	if total != 6 {
+		t.Fatalf("sessionless total = %v, want the 6 sessionless requests and none of the others", total)
+	}
+	// Every series exists from the start, and no User-Agent mints another.
+	if want := len(mcpEndpointPaths) * len(mcpMethodClasses) * (len(mcpClientClasses) + 2); series > want {
+		t.Fatalf("%d sessionless series, want at most the %d closed label sets", series, want)
+	}
+}
+
+// A User-Agent is folded into a closed class: the client's own name before
+// its runtime's, and anything unknown is other.
+func TestMCPClientClass(t *testing.T) {
+	for ua, want := range map[string]string{
+		"bex-qa-mcp/1":                    "bex-qa-mcp",
+		"claude-code/2.0.14 (node)":       "claude-code",
+		"Mozilla/5.0 Cursor/1.7 Electron": "cursor",
+		"codex_cli_rs/0.46.0":             "codex",
+		"openai-mcp/1.0.0":                "openai",
+		"curl/8.5.0":                      "curl",
+		"Python-urllib/3.12":              "python",
+		"Go-http-client/1.1":              "go",
+		"node":                            "node",
+		"Mozilla/5.0 (Macintosh)":         "browser",
+		"  ":                              "none",
+		"Wget/1.21":                       "other",
+	} {
+		if got := mcpClientClass(ua); got != want {
+			t.Errorf("mcpClientClass(%q) = %q, want %q", ua, got, want)
+		}
+	}
+}
+
+// DELETE ends nothing: in a session it answers 200 with no body, as mcp-go's
+// does for Render's server, and the session's selection is still there
+// afterwards, as Render's session store keeps it (w37/m990).
+func TestMCPDeleteKeepsTheSelection(t *testing.T) {
+	srv, _, _, second := soleWorkspaceServer(t)
+	h := srv.mcpHTTPHandler()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(core.WithIdentity(r.Context(), person)))
+	}))
+	t.Cleanup(ts.Close)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "delete", Version: "0"}, nil).Connect(
+		context.Background(), &mcp.StreamableClientTransport{Endpoint: ts.URL}, nil)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	selectWorkspace(t, cs, second.ID)
+
+	req, _ := http.NewRequest(http.MethodDelete, ts.URL, nil)
+	req.Header.Set(mcpSessionHeader, cs.ID())
+	req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(body) != 0 {
+		t.Fatalf("DELETE in the session = %d %q, want 200 and no body", resp.StatusCode, body)
+	}
+	requireSelected(t, cs, second.ID)
+	if got := serviceNames(t, cs, nil); got != "second-web" {
+		t.Fatalf("list_services after DELETE = %q, want the selection's second-web", got)
 	}
 }

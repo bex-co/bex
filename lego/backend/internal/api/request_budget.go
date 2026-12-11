@@ -24,6 +24,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,9 +54,14 @@ func budgetExempt(r *http.Request) bool {
 	// own 28 s read timeout, and metadata, the content redirect and delete
 	// are quick) answers inside the budget, so a stalled gate ends in
 	// REQUEST_TIMEOUT instead of a cut connection (w3/176).
-	return r.Method == http.MethodPost &&
+	if r.Method == http.MethodPost &&
 		strings.HasPrefix(r.URL.Path, "/v1/sandboxes/") &&
-		strings.HasSuffix(r.URL.Path, "/exec")
+		strings.HasSuffix(r.URL.Path, "/exec") {
+		return true
+	}
+	// An MCP GET is the listening stream, held until the client leaves, as
+	// Render's server holds it (mcpEndpoint.serveGetOrDelete, w37/m990).
+	return r.Method == http.MethodGet && slices.Contains(mcpEndpointPaths, r.URL.Path)
 }
 
 // withRequestBudget cancels a request's context at core.RequestBudget, inside

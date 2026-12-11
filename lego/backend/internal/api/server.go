@@ -366,6 +366,11 @@ type Server struct {
 	// tenant for a human identity on first login. nil => store off: no mint.
 	Onboard tenancy.Onboarding
 
+	// MCPGoingAway, once closed, ends every held MCP GET stream, so its
+	// client opens it again on another replica and shutdown is not held up
+	// by it (w37/m990). nil holds each one until its client leaves.
+	MCPGoingAway <-chan struct{}
+
 	// OriginMetrics, when set, records bex-api's own request telemetry — the
 	// per-route HTTP histogram plus the GraphQL-operation and MCP-tool
 	// dimensions (docs/ADR088 §6). nil (tests, stdio mode) observes nothing;
@@ -3002,7 +3007,7 @@ func (s *Server) MCPToolsetServer(name string) *mcp.Server {
 }
 
 func (s *Server) mcpToolsetHTTPHandler(name string) http.Handler {
-	return mcpStreamableHandler(s.MCPToolsetServer(name))
+	return mcpStreamableHandler(s.MCPToolsetServer(name), mcpEndpoint{path: "/mcp/" + name, metrics: s.OriginMetrics, goingAway: s.MCPGoingAway})
 }
 
 // RunStdioToolset serves one toolset over stdio (`api mcp-stdio --toolset X`).
@@ -3017,7 +3022,7 @@ func (s *Server) RunStdioToolset(ctx context.Context, name string) error {
 // mcpHTTPHandler serves the MCP streamable-HTTP transport (mounted at /mcp behind
 // the same auth gate as REST/GraphQL).
 func (s *Server) mcpHTTPHandler() http.Handler {
-	return mcpStreamableHandler(s.MCPServer())
+	return mcpStreamableHandler(s.MCPServer(), mcpEndpoint{path: "/mcp", metrics: s.OriginMetrics, goingAway: s.MCPGoingAway})
 }
 
 // RunStdio serves the MCP adapter over stdio — the transport a local agent

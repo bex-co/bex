@@ -1,14 +1,14 @@
 # w37 · m990 — An MCP request without a session, `DELETE`, `GET` and a selected workspace's edge cases answer as Render's server does
 
-**Worker:** worker37 **Goal:** the four session answers w37/m946 left different from `render-oss/render-mcp-server` (mark3labs/mcp-go v1.4.0) match it: a POST other than `initialize` with no `Mcp-Session-Id` answers 404 `Invalid session ID` once production shows who would break, `DELETE` answers 200 and the standalone `GET` opens an event stream, `get_metrics` with a workspace selected reads a resource in another of the caller's workspaces, and a selection the caller can no longer act in answers the tool's own error. **Status:** todo
+**Worker:** worker37 **Goal:** the four session answers w37/m946 left different from `render-oss/render-mcp-server` (mark3labs/mcp-go v1.4.0) match it: a POST other than `initialize` with no `Mcp-Session-Id` answers 404 `Invalid session ID` once production shows who would break, `DELETE` answers 200 and the standalone `GET` opens an event stream, `get_metrics` with a workspace selected reads a resource in another of the caller's workspaces, and a selection the caller can no longer act in answers the tool's own error. **Status:** todo (t002 and t003 done; t001's counter shipped, its count waits for the window)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
 | t001 | [Count the sessionless MCP POSTs bex-api serves](t001.md) | 45m | — |
-| t002 | [`DELETE` answers 200 and the standalone `GET` opens an event stream, as mcp-go's do](t002.md) | 1h | — |
-| t003 | [A selected workspace is held to what Render's tools check, and a stale one answers the tool's own error](t003.md) | 1h | — |
+| t002 | [`DELETE` answers 200 and the standalone `GET` opens an event stream, as mcp-go's do](done/t002.md) — **DONE** | 1h | — |
+| t003 | [A selected workspace is held to what Render's tools check, and a stale one answers the tool's own error](done/t003.md) — **DONE** | 1h | — |
 | t004 | [A POST other than `initialize` with no `Mcp-Session-Id` answers mcp-go's 404](t004.md) | 1h30m | t001 |
 | t005 | [Live check on production as the QA user](t005.md) | 45m | t002, t003, t004 |
 | t006 | [Render parity](t006.md) | 30m | t005 |

@@ -839,6 +839,8 @@ func main() {
 	// (w8-routine/446).
 	goingAway := make(chan struct{})
 	srv.Logs.GoingAway = goingAway
+	// So do MCP's held GET streams (w37/m990).
+	srv.MCPGoingAway = goingAway
 
 	handler, err := srv.Handler()
 	if err != nil {

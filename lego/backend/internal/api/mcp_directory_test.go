@@ -81,7 +81,7 @@ func TestMCPToolsCarryDirectoryAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load pin: %v", err)
 	}
-	rec := postMCP(t, mcpStreamableHandler(fullyWiredServer().MCPServer()), mcpToolsListBody, nil)
+	rec := postMCP(t, mcpStreamableHandler(fullyWiredServer().MCPServer(), mcpEndpoint{path: "/mcp"}), mcpToolsListBody, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("tools/list => %d %s", rec.Code, rec.Body.String())
 	}

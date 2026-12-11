@@ -118,9 +118,11 @@ func mcpWorkspaceMiddleware(gate mcpWorkspaceGate, checkScope func(context.Conte
 // after checking the caller may act in it, and strips the argument before the
 // tool sees it. A resource the call names that the caller can see in another
 // workspace is refused first, in Render's words (gate.requireNamedResource).
-// A call that names none uses the workspace its MCP session selected, checked
-// the same way (w37/m946), and with no selection runs only if the caller has a
-// sole workspace (mcpRequireSoleWorkspace), as Render's Resolve orders them.
+// A call that names none uses the workspace its MCP session selected
+// (w37/m946), held to what Render's handlers check of it rather than to
+// Resolve's check of a named one (requireCallResource, canAccessCallWorkspace,
+// w37/m990), and with no selection runs only if the caller has a sole
+// workspace (mcpRequireSoleWorkspace), as Render's Resolve orders them.
 // A caller-scoped tool (one that answers about the caller rather than a
 // workspace) passes straight through, as does any request shape that isn't a
 // tool call; list_workspaces then selects a sole listed workspace for the
@@ -168,22 +170,22 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 	if err != nil {
 		return mcpCallError(ctx, err), nil
 	}
-	// Render requires get_metrics' resource to exist only when the call names
-	// its workspace: Resolve checks no resource for a selection (w37/010).
-	metricsResource := workspaceID != "" && call.Params.Name == "get_metrics"
-	if _, free := mcpWorkspaceFreeTools[call.Params.Name]; workspaceID == "" && !free {
+	named := workspaceID != ""
+	if _, free := mcpWorkspaceFreeTools[call.Params.Name]; !named && !free {
 		if workspaceID, err = gate.sessions.selected(ctx); err != nil {
 			return mcpCallError(ctx, core.MCPError(err)), nil
 		}
 	}
 	if workspaceID != "" {
-		if err := gate.requireNamedResource(ctx, resolved.Params.Arguments, workspaceID, metricsResource); err != nil {
+		if err := gate.requireCallResource(ctx, call.Params.Name, resolved.Params.Arguments, workspaceID, named); err != nil {
 			return mcpCallError(ctx, err), nil
 		}
-		if err := gate.canAccessWorkspace(ctx, workspaceID); err != nil {
+		if err := gate.canAccessCallWorkspace(ctx, workspaceID, named); err != nil {
 			return mcpCallError(ctx, err), nil
 		}
-		ctx = core.WithWorkspace(ctx, workspaceID)
+		if named || !mcpSelectionReadsByID(call.Params.Name, resolved.Params.Arguments) {
+			ctx = core.WithWorkspace(ctx, workspaceID)
+		}
 	} else if err := mcpRequireSoleWorkspace(ctx, gate.base, call.Params.Name); err != nil {
 		if _, readsFirst := mcpReadBeforeWorkspace[call.Params.Name]; !readsFirst {
 			return mcpCallError(ctx, err), nil
@@ -398,6 +400,57 @@ func (r *mcpToolRegistry) read(ctx context.Context, session *mcp.ServerSession) 
 		}
 		params = &mcp.ListToolsParams{Cursor: listed.NextCursor}
 	}
+}
+
+// requireCallResource holds the resource a call names to the workspace it
+// runs in. For a workspace the call names, that is Render's Resolve
+// (requireNamedResource, get_metrics' resourceId held to
+// requireMetricsResource). With the session's selection Resolve checks no
+// resource, and each Render handler reads the workspace itself: the
+// blueprint by-id tools, trigger_deploy, the cron run tools, suspend and
+// resume and the two environment-variable tools compare the resource's owner
+// with validate.WorkspaceMatches, so they keep the sentence, and so do bex's
+// own tools, as Render's writes do. get_metrics only requires a workspace and
+// reads the resource with the caller's credential (render-mcp-server cec23e4
+// pkg/metrics/repo.go:78-82), so a resource in another of the caller's
+// workspaces is served (w37/m990).
+func (o mcpWorkspaceGate) requireCallResource(ctx context.Context, tool string, arguments json.RawMessage, workspaceID string, named bool) error {
+	if !named && tool == "get_metrics" {
+		return nil
+	}
+	return o.requireNamedResource(ctx, arguments, workspaceID, named && tool == "get_metrics")
+}
+
+// mcpSelectionReadsByID reports whether a call that runs in the session's
+// selection reads its resource by id wherever the caller can view it, as
+// Render's get_metrics reads a srv-, dpg- or red- resourceId with the
+// caller's credential once a workspace is selected (w37/m990). The call then
+// runs with no workspace bound, so the id resolves in any of the caller's
+// workspaces, as a workspace-free tool's does; a name, a legacy resource
+// array and a project or environment scope are bex's own and stay in the
+// selection.
+func mcpSelectionReadsByID(tool string, arguments json.RawMessage) bool {
+	if tool != "get_metrics" {
+		return false
+	}
+	var args struct {
+		ResourceID string `json:"resourceId"`
+	}
+	return json.Unmarshal(arguments, &args) == nil && hasMetricsResourcePrefix(strings.TrimSpace(args.ResourceID))
+}
+
+// canAccessCallWorkspace keeps a call from running in a workspace the caller
+// cannot act in. One the call names answers Render's "cannot access
+// workspace" (canAccessWorkspace). Render runs a call in the session's
+// selection without checking it and its API answers, so a selection the
+// caller can no longer act in (a workspace left since) answers the tool's
+// own error for it, the membership refusal it would meet, and the tool still
+// does not run (w37/m990).
+func (o mcpWorkspaceGate) canAccessCallWorkspace(ctx context.Context, workspaceID string, named bool) error {
+	if named {
+		return o.canAccessWorkspace(ctx, workspaceID)
+	}
+	return core.MCPError(o.base.ValidateNamedWorkspace(core.WithWorkspace(ctx, workspaceID)))
 }
 
 // canAccessWorkspace is Render's check of a workspace a call names or selects:

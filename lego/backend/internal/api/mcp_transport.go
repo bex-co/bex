@@ -22,6 +22,8 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -44,12 +46,24 @@ import (
 // Cloudflare from compressing it either. Taking 1–12 s to arrive, it was most
 // of the wait that made Claude Code and OpenCode give up on bex's tools.
 // As JSON, withGzip sends it as about 100 KB.
-func mcpStreamableHandler(srv *mcp.Server) http.Handler {
+func mcpStreamableHandler(srv *mcp.Server, at mcpEndpoint) http.Handler {
 	server := func(*http.Request) *mcp.Server { return srv }
 	stream := mcp.NewStreamableHTTPHandler(server, &mcp.StreamableHTTPOptions{Stateless: true})
 	single := mcp.NewStreamableHTTPHandler(server, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.Body == nil {
+		switch r.Method {
+		case http.MethodPost:
+		case http.MethodGet, http.MethodDelete:
+			at.serveGetOrDelete(w, r)
+			return
+		case http.MethodHead:
+			w.WriteHeader(http.StatusOK)
+			return
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		if r.Body == nil {
 			stream.ServeHTTP(w, r)
 			return
 		}
@@ -67,12 +81,97 @@ func mcpStreamableHandler(srv *mcp.Server) http.Handler {
 		if !ok {
 			return
 		}
+		if !initialize && mcpSessionFrom(r.Context()) == "" && r.Header.Get("Mcp-Protocol-Version") < mcpSessionlessProtocol {
+			at.countSessionless(r, body)
+		}
 		if asksForProgress {
 			stream.ServeHTTP(w, r)
 			return
 		}
 		single.ServeHTTP(mcpJSONResponseWriter{w}, r)
 	})
+}
+
+// mcpEndpoint is one streamable-HTTP MCP mount: the path it is served at,
+// the metrics that count its sessionless POSTs (nil counts nothing), and the
+// channel whose close ends its held GET streams (nil holds them until the
+// client leaves).
+type mcpEndpoint struct {
+	path      string
+	metrics   *OriginMetrics
+	goingAway <-chan struct{}
+}
+
+// mcpEndpointPaths are the streamable-HTTP MCP mounts (server.go).
+var mcpEndpointPaths = []string{"/mcp", cloudAgentsMountPath}
+
+// serveGetOrDelete answers GET and DELETE as mark3labs/mcp-go v1.4.0's
+// handleGet and handleDelete answer them for Render's server
+// (server/streamable_http.go:1044 and :1254), where the go-sdk's stateless
+// handler answered 405 (w37/m990). A request in the 2026-07-28 protocol, which
+// has no sessions, answers 405 naming subscriptions/listen, and a protocol
+// version neither SDK knows answers 400; a missing version is accepted.
+// mcp-go writes its refusals as http.Error does.
+//
+// DELETE then answers 200 with no body whatever the session id: mcp-go's
+// session id manager has nothing to terminate, and the selection lives on in
+// its own store (render-mcp-server pkg/session), as it does here.
+//
+// GET opens the listening stream: 200 text/event-stream, flushed, and held
+// with nothing sent on it until the client leaves. Render's server sends
+// nothing on it either (no tool list changes at run time, no heartbeat). The
+// request budget does not end it (budgetExempt), and the server's write
+// timeout is lifted for it, as for a log tail. At shutdown the stream ends,
+// and the client opens it again on another replica.
+func (at mcpEndpoint) serveGetOrDelete(w http.ResponseWriter, r *http.Request) {
+	switch version := r.Header.Get("Mcp-Protocol-Version"); {
+	case version >= mcpSessionlessProtocol:
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, r.Method+" is not supported in protocol version "+mcpSessionlessProtocol+": server-to-client messages use subscriptions/listen", http.StatusMethodNotAllowed)
+		return
+	case version != "" && !slices.Contains(mcpKnownProtocolVersions, version):
+		http.Error(w, "Unsupported protocol version: "+version, http.StatusBadRequest)
+		return
+	}
+	if r.Method == http.MethodDelete {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Connection", "keep-alive")
+	w.WriteHeader(http.StatusOK)
+	_ = rc.Flush()
+	select {
+	case <-r.Context().Done():
+	case <-at.goingAway:
+	}
+}
+
+// mcpKnownProtocolVersions are the protocol versions the go-sdk knows, the
+// five mcp-go v1.4.0 knows too (mcp/version.go ValidProtocolVersions).
+var mcpKnownProtocolVersions = mcp.SupportedProtocolVersions()
+
+// countSessionless counts a POST other than initialize that carries no
+// Mcp-Session-Id, in a protocol that has sessions: a request or notification
+// that Render's server answers 404 "Invalid session ID" and bex still
+// serves, so the count says who would meet that answer (w37/m990). A batch,
+// a client's response and a body that does not parse are not counted: mcp-go
+// answers each before its session check.
+func (at mcpEndpoint) countSessionless(r *http.Request, body []byte) {
+	if at.metrics == nil {
+		return
+	}
+	var message struct {
+		Method string `json:"method"`
+	}
+	if json.Unmarshal(body, &message) != nil || message.Method == "" {
+		return
+	}
+	at.metrics.observeSessionlessMCP(at.path, message.Method, r.Header.Get("User-Agent"))
 }
 
 type errReader struct{ err error }
