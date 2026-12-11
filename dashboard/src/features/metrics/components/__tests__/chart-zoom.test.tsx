@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { SvgLineChart } from "../svg-line-chart";
@@ -8,6 +8,10 @@ import {
   ChartZoomContext,
   type ChartZoom,
 } from "@/features/metrics/hooks/use-chart-zoom";
+import {
+  ChartEventSelectionContext,
+  type ChartEventSelection,
+} from "@/features/metrics/hooks/use-chart-event-selection";
 import type { ChartInstanceActions } from "../chart-instance-menu";
 import type { ChartEventMarker } from "@/features/metrics/lib/chart-events";
 import {
@@ -252,5 +256,90 @@ describe("an event cluster's count badge", () => {
     await userEvent.keyboard("{Enter}");
 
     expect(zoom).toHaveBeenCalledWith(...WINDOW);
+  });
+});
+
+// w37/006: a single event's badge selects its event in the page's event
+// timeline, as Render's: a toggle, pressed while its event is selected.
+describe("a single event's badge", () => {
+  const HOUR = [0, 30, 60].map((min, i) => ({
+    timestamp: new Date(T0 + min * 60_000).toISOString(),
+    value: [1, 2, 1.5][i],
+  }));
+  const HOUR_SERIES = [{ points: HOUR, color: "var(--chart-1)" }];
+  const live: ChartEventMarker = {
+    id: "evt-live",
+    time: T0 + 20 * 60_000,
+    kind: "success",
+    labelKey: "metrics.eventDeployLive",
+    deployId: "dep-1",
+  };
+  const restart: ChartEventMarker = {
+    id: "evt-restart",
+    time: T0 + 45 * 60_000,
+    kind: "info",
+    labelKey: "metrics.eventServerRestarted",
+  };
+
+  function selecting(selection: ChartEventSelection) {
+    return render(
+      <ChartEventSelectionContext value={selection}>
+        <SvgLineChart
+          unit="cpu"
+          series={HOUR_SERIES}
+          markers={[live, restart]}
+          markersServiceId="srv-1"
+        />
+      </ChartEventSelectionContext>,
+    );
+  }
+
+  it("selects its event on a click, and says so in its tooltip as Render's does", async () => {
+    const onToggle = vi.fn();
+    selecting({ selectedTime: undefined, onToggle });
+
+    const badge = screen.getByRole("button", { name: "Deploy live" });
+    expect(badge).toHaveAttribute("aria-pressed", "false");
+    act(() => badge.focus());
+    expect(screen.getByText("Click to view event details")).toBeVisible();
+    await userEvent.click(badge);
+
+    expect(onToggle).toHaveBeenCalledWith(live);
+    // It opens the timeline in place of the deploy's page.
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("is pressed while its event is selected, and deselects it from the keyboard", async () => {
+    const onToggle = vi.fn();
+    selecting({ selectedTime: live.time, onToggle });
+
+    const badge = screen.getByRole("button", { name: "Deploy live" });
+    expect(badge).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByRole("button", { name: "Server restarted" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    await userEvent.tab();
+    expect(badge).toHaveFocus();
+    expect(screen.getByText("Click to deselect")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+
+    expect(onToggle).toHaveBeenCalledWith(live);
+  });
+
+  it("selects nothing on a page without a selection: it shows its event", () => {
+    render(
+      <SvgLineChart
+        unit="cpu"
+        series={HOUR_SERIES}
+        markers={[live]}
+        markersServiceId="srv-1"
+      />,
+    );
+
+    const badge = screen.getByRole("img", { name: "Deploy live" });
+    act(() => badge.focus());
+    expect(screen.getAllByText("Deploy live")[0]).toBeVisible();
+    expect(screen.queryByText("Click to view event details")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Deploy live" })).toBeNull();
   });
 });

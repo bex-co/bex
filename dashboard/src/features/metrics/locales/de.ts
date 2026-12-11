@@ -176,8 +176,34 @@ const deMetrics: Record<string, TranslationEntry> = {
       "Default empty state of a metrics chart when the settled query returned no samples in the selected time range",
   },
   "metrics.eventMarkerHint": {
-    message: "Klicke für Details",
-    description: "Footer line of the chart event-marker hover tooltip",
+    message: "Klicke, um die Ereignisdetails anzuzeigen",
+    description:
+      "Footer line of a single chart event badge's tooltip on a page whose badges select their event: a click opens the event in the event timeline (Render's wording, w37/006)",
+  },
+  "metrics.eventMarkerDeselectHint": {
+    message: "Klicke, um die Auswahl aufzuheben",
+    description:
+      "Footer line of the selected chart event badge's tooltip: a second click deselects the event (Render's wording, w37/006)",
+  },
+  "metrics.eventTimelineBack": {
+    message: "Zurück zur Übersicht",
+    description:
+      "Accessible label of the event timeline's back button while it shows one event: returns to the list of events (Render's wording, w37/006)",
+  },
+  "metrics.eventTimelinePrevious": {
+    message: "Vorheriges",
+    description:
+      "Event timeline button while it shows one event: shows the next older event (Render's wording, w37/006)",
+  },
+  "metrics.eventTimelineNext": {
+    message: "Nächstes",
+    description:
+      "Event timeline button while it shows one event: shows the next newer event (Render's wording, w37/006)",
+  },
+  "metrics.eventTimelineViewDeployLogs": {
+    message: "Deployment-Logs anzeigen",
+    description:
+      "Event timeline action on a deploy's event: opens the deploy's page with its logs in a new tab (Render's wording, w37/006)",
   },
   "metrics.eventDeployStarted": {
     message: "Deployment gestartet",

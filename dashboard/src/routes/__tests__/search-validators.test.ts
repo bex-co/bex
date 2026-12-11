@@ -70,6 +70,7 @@ const NO_SERVICE_METRICS_SEARCH = {
   s: undefined,
   h: undefined,
   p: undefined,
+  event: undefined,
   ares: undefined,
   rres: undefined,
   m: undefined,
@@ -451,6 +452,13 @@ describe.each([
       m: "cpu",
     },
     NO_SERVICE_METRICS_SEARCH,
+  ],
+  // Render's selected event (w37/006): the event's timestamp, kept as is.
+  [
+    "/services/$serviceId/metrics",
+    ServiceMetricsRoute,
+    { event: "2026-12-10T12:20:00.123Z" },
+    { ...NO_SERVICE_METRICS_SEARCH, event: "2026-12-10T12:20:00.123Z" },
   ],
   [
     "/static/$serviceId/metrics",

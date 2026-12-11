@@ -57,6 +57,7 @@ describe("parseServiceMetricsSearch (w3/161)", () => {
       s: "5xx",
       h: "api.example.com",
       p: "/API/v1/*",
+      event: undefined,
       ares: undefined,
       rres: undefined,
       m: undefined,

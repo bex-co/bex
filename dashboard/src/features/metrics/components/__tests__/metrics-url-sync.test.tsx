@@ -585,6 +585,94 @@ describe("Render's Metrics URL keys round-trip through the page (w3/161)", () =>
       );
     });
 
+    // w37/006: a single event's badge selects its event in the timeline, in
+    // Render's `?event=<timestamp>`, written without a history entry.
+    describe("a single event's badge", () => {
+      const EVENTS = [
+        {
+          id: "evt-restart",
+          type: "server_restarted",
+          timestamp: AT("12:40:00"),
+        },
+        {
+          id: "evt-live",
+          type: "deploy_ended",
+          timestamp: AT("12:20:00"),
+          details: { deployStatus: "succeeded", deployId: "dep-1" },
+        },
+      ];
+
+      beforeEach(() => {
+        vi.mocked(useServiceEvents).mockReturnValue({
+          events: EVENTS,
+          loading: false,
+          loadingMore: false,
+          hasMore: false,
+          error: undefined,
+          loadMore: vi.fn(),
+          refetch: vi.fn(),
+        } as never);
+      });
+
+      const timeline = () =>
+        screen.queryByRole("list", { name: "Event timeline" });
+
+      it("selects its event and opens the timeline on it, and a second click deselects it", async () => {
+        const router = await mountMetricsRoute(PAGE);
+        const entries = router.history.length;
+        expect(timeline()).toBeNull();
+
+        const [badge] = await screen.findAllByRole("button", {
+          name: "Deploy live",
+        });
+        await userEvent.click(badge);
+
+        await waitFor(() =>
+          expect(searchOf(router)).toMatchObject({ event: AT("12:20:00") }),
+        );
+        expect(router.history.length).toBe(entries);
+        expect(
+          await screen.findByRole("heading", { name: "Deploy live" }),
+        ).toBeVisible();
+        // Every chart's badge for the event shows it selected.
+        for (const pressed of screen.getAllByRole("button", {
+          name: "Deploy live",
+        })) {
+          expect(pressed).toHaveAttribute("aria-pressed", "true");
+        }
+        expect(
+          screen.getAllByRole("button", { name: "Server restarted" })[0],
+        ).toHaveAttribute("aria-pressed", "false");
+
+        await userEvent.click(
+          screen.getAllByRole("button", { name: "Deploy live" })[0],
+        );
+
+        await waitFor(() => expect(searchOf(router).event).toBeUndefined());
+        expect(timeline()).toBeVisible();
+      });
+
+      it("opens the timeline on the event a link names", async () => {
+        await mountMetricsRoute(`${PAGE}&event=${AT("12:40:00")}`);
+
+        expect(
+          await screen.findByRole("heading", { name: "Server restarted" }),
+        ).toBeVisible();
+        expect(
+          screen.getAllByRole("button", { name: "Server restarted" })[0],
+        ).toHaveAttribute("aria-pressed", "true");
+      });
+
+      it("drops a linked event the window does not hold, as Render's", async () => {
+        const router = await mountMetricsRoute(
+          `${PAGE}&event=${AT("12:30:00")}`,
+        );
+
+        await waitFor(() => expect(searchOf(router).event).toBeUndefined());
+        expect(timeline()).toBeNull();
+      });
+    });
+
     it("does not zoom a cron job's chart, as Render's CronJobMetrics does not", async () => {
       serverState.service = {
         ...serverState.service,

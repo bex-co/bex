@@ -50,6 +50,10 @@ import {
   ChartZoomContext,
   useZoomToRange,
 } from "@/features/metrics/hooks/use-chart-zoom";
+import {
+  ChartEventSelectionContext,
+  type ChartEventSelection,
+} from "@/features/metrics/hooks/use-chart-event-selection";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
 import { formatTimeWindow } from "@/common/lib/format";
 import { useTranslations } from "@/common/hooks/use-translations";
@@ -77,8 +81,8 @@ export const Route = createFileRoute("/services/$serviceId/metrics")({
   pendingComponent: ServiceMetricsPending,
   // Persists the time range (`range`, `rangeStart`/`rangeEnd` — w6/065) plus
   // Render's short Metrics keys (`i`, `u`, `a`, `r`, `l`, `s`, `h`, `p`, and
-  // inbound `t` — w3/m707, w3/161) so deep links and reloads open the same
-  // chart state.
+  // inbound `t` — w3/m707, w3/161) and its selected `event` (w37/006) so deep
+  // links and reloads open the same chart state.
   validateSearch: parseServiceMetricsSearch,
 });
 
@@ -315,7 +319,13 @@ function ServiceMetricsCharts({
   // Chart event markers (Render parity): the same event feed the timeline
   // shows, mapped onto every chart as a vertical line + icon badge. Apollo
   // dedupes this against EventTimeline's identical query — one request.
-  const { events } = useServiceEvents(serviceId, {
+  const {
+    events,
+    loading: eventsLoading,
+    loadingMore: eventsLoadingMore,
+    hasMore: eventsHaveMore,
+    error: eventsError,
+  } = useServiceEvents(serviceId, {
     limit: 100,
     startTime: window.startTime,
     endTime: window.endTime,
@@ -324,6 +334,46 @@ function ServiceMetricsCharts({
   const markers = useMemo(
     () => toChartEventMarkers(events, window.startTime, window.endTime),
     [events, window.startTime, window.endTime],
+  );
+
+  // The selected event (w37/006), Render's `?event=<timestamp>`: a single
+  // badge's click or the timeline selects it, a second click on its badge
+  // deselects it, and a link naming one opens the timeline on it. A link
+  // naming none of the window's events loses the key once they have all
+  // loaded, as Render's.
+  const selectedMarker = useMemo(() => {
+    const time = Date.parse(search.event ?? "");
+    return markers.find((marker) => marker.time === time);
+  }, [markers, search.event]);
+  const selectEvent = useCallback(
+    (event: { timestamp?: string | null } | undefined) =>
+      onSearchChange({ event: event?.timestamp ?? undefined }),
+    [onSearchChange],
+  );
+  const eventsSettled =
+    !eventsLoading && !eventsLoadingMore && !eventsHaveMore && !eventsError;
+  useEffect(() => {
+    if (search.event !== undefined && eventsSettled && !selectedMarker) {
+      onSearchChange({ event: undefined });
+    }
+  }, [search.event, eventsSettled, selectedMarker, onSearchChange]);
+  // Each newly selected event opens the timeline, as Render's.
+  const [openedFor, setOpenedFor] = useState<string>();
+  if (selectedMarker?.id !== openedFor) {
+    setOpenedFor(selectedMarker?.id);
+    if (selectedMarker) setTimelineShown(true);
+  }
+  const selection = useMemo<ChartEventSelection>(
+    () => ({
+      selectedTime: selectedMarker?.time,
+      onToggle: (marker) =>
+        selectEvent(
+          marker.id === selectedMarker?.id
+            ? undefined
+            : events.find((event) => event.id === marker.id),
+        ),
+    }),
+    [events, selectedMarker, selectEvent],
   );
   const selectedInstances = useMemo(
     () => instancesFromSearch(search.i, serviceId),
@@ -352,93 +402,98 @@ function ServiceMetricsCharts({
     service != null && !isStaticSite(service) && !free;
   const shellEligible = Boolean(service?.sshAddress);
   // Every chart zooms the page on a drag, and an event cluster's badge to
-  // the cluster's window, as Render's ServiceMetrics (w37/m925).
+  // the cluster's window, as Render's ServiceMetrics (w37/m925); a single
+  // event's badge selects its event (w37/006).
   const zoom = useZoomToRange(onRangeChange);
 
   return (
     <ChartZoomContext value={zoom}>
-      <MetricsFilters
-        resource={serviceId}
-        range={range}
-        onRangeChange={onRangeChange}
-        presets={presets}
-        logsPath={logsPath}
-        events={{
-          filter: eventFilter,
-          onFilterChange: setEventFilter,
-          timelineShown,
-          onTimelineShownChange: setTimelineShown,
-        }}
-      />
-
-      {timelineShown && (
-        <EventTimeline
-          serviceId={serviceId}
-          startTime={window.startTime}
-          endTime={window.endTime}
-          filter={eventFilter}
+      <ChartEventSelectionContext value={selection}>
+        <MetricsFilters
+          resource={serviceId}
+          range={range}
+          onRangeChange={onRangeChange}
+          presets={presets}
+          logsPath={logsPath}
+          events={{
+            filter: eventFilter,
+            onFilterChange: setEventFilter,
+            timelineShown,
+            onTimelineShownChange: setTimelineShown,
+          }}
         />
-      )}
 
-      {showApplicationCard && (
-        <ApplicationMetricsCard
-          // Distinct from the Network card's key: siblings sharing
-          // key={serviceId} made react-dom's keyed reconciliation overwrite
-          // one fiber with the other, leaving the loser's DOM mounted and
-          // frozen beside its replacement (w4/m236 t007). Each card still
-          // remounts when serviceId changes (w5/m91, w4/m224).
-          key={`application:${serviceId}`}
+        {timelineShown && (
+          <EventTimeline
+            serviceId={serviceId}
+            startTime={window.startTime}
+            endTime={window.endTime}
+            filter={eventFilter}
+            selectedTime={selectedMarker?.time}
+            onSelectEvent={selectEvent}
+          />
+        )}
+
+        {showApplicationCard && (
+          <ApplicationMetricsCard
+            // Distinct from the Network card's key: siblings sharing
+            // key={serviceId} made react-dom's keyed reconciliation overwrite
+            // one fiber with the other, leaving the loser's DOM mounted and
+            // frozen beside its replacement (w4/m236 t007). Each card still
+            // remounts when serviceId changes (w5/m91, w4/m224).
+            key={`application:${serviceId}`}
+            resource={serviceId}
+            window={window}
+            markers={markers}
+            runsInstances={runsInstances(service)}
+            scalable={supportsScaling(service)}
+            shellEligible={shellEligible}
+            diskSizeGB={service?.diskSizeGB}
+            percentage={percentageFromSearch(search.u)}
+            onPercentageChange={(percentage) =>
+              onSearchChange({ u: unitToParam(percentage) })
+            }
+            aggregateMethod={appAggregateFromSearch(search.a)}
+            onAggregateMethodChange={(method) =>
+              onSearchChange({ a: appAggregateToParam(method) })
+            }
+            selectedInstances={selectedInstances}
+            onSelectedInstancesChange={handleInstancesChange}
+          />
+        )}
+        <NetworkMetricsCard
+          key={`network:${serviceId}`}
           resource={serviceId}
           window={window}
           markers={markers}
-          runsInstances={runsInstances(service)}
-          scalable={supportsScaling(service)}
-          shellEligible={shellEligible}
-          diskSizeGB={service?.diskSizeGB}
-          percentage={percentageFromSearch(search.u)}
-          onPercentageChange={(percentage) =>
-            onSearchChange({ u: unitToParam(percentage) })
+          // Request views only for a web service (w4/613, w4/766), and never
+          // on Free (w4/m728). The layout mounts this tab once the service is
+          // loaded.
+          servesRequests={showsRequestMetrics(service)}
+          groupBy={groupByFromSearch(search.r)}
+          onGroupByChange={(groupBy) =>
+            onSearchChange({ r: groupByToParam(groupBy) })
           }
-          aggregateMethod={appAggregateFromSearch(search.a)}
-          onAggregateMethodChange={(method) =>
-            onSearchChange({ a: appAggregateToParam(method) })
+          percentile={percentileFromSearch(search.l)}
+          onPercentileChange={(percentile) =>
+            onSearchChange({ l: percentileToParam(percentile) })
           }
-          selectedInstances={selectedInstances}
-          onSelectedInstancesChange={handleInstancesChange}
+          // Render's comma lists, read as each filter's values (w6/m870).
+          statusCodes={filterValuesFromParam(search.s)}
+          onStatusCodesChange={(codes) =>
+            onSearchChange({ s: parseStatusCodeParam(codes.join(",")) })
+          }
+          hosts={filterValuesFromParam(search.h)}
+          onHostsChange={(next) =>
+            onSearchChange({ h: parseHostParam(next.join(",")) })
+          }
+          paths={filterValuesFromParam(search.p)}
+          onPathsChange={(next) =>
+            onSearchChange({ p: parsePathParam(next.join(",")) })
+          }
         />
-      )}
-      <NetworkMetricsCard
-        key={`network:${serviceId}`}
-        resource={serviceId}
-        window={window}
-        markers={markers}
-        // Request views only for a web service (w4/613, w4/766), and never
-        // on Free (w4/m728). The layout mounts this tab once the service is
-        // loaded.
-        servesRequests={showsRequestMetrics(service)}
-        groupBy={groupByFromSearch(search.r)}
-        onGroupByChange={(groupBy) =>
-          onSearchChange({ r: groupByToParam(groupBy) })
-        }
-        percentile={percentileFromSearch(search.l)}
-        onPercentileChange={(percentile) =>
-          onSearchChange({ l: percentileToParam(percentile) })
-        }
-        // Render's comma lists, read as each filter's values (w6/m870).
-        statusCodes={filterValuesFromParam(search.s)}
-        onStatusCodesChange={(codes) =>
-          onSearchChange({ s: parseStatusCodeParam(codes.join(",")) })
-        }
-        hosts={filterValuesFromParam(search.h)}
-        onHostsChange={(next) =>
-          onSearchChange({ h: parseHostParam(next.join(",")) })
-        }
-        paths={filterValuesFromParam(search.p)}
-        onPathsChange={(next) =>
-          onSearchChange({ p: parsePathParam(next.join(",")) })
-        }
-      />
-      {free && <FreeApplicationMetricsCard serviceId={serviceId} />}
+        {free && <FreeApplicationMetricsCard serviceId={serviceId} />}
+      </ChartEventSelectionContext>
     </ChartZoomContext>
   );
 }

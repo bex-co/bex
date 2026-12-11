@@ -520,3 +520,22 @@ export function clusterMarkers(
     markers: c.markers,
   }));
 }
+
+/**
+ * A marker's title, as its badge and the event timeline name the event: the
+ * Events tab's label for a catalogued type, the humanized type for an
+ * uncatalogued one, else the marker's own wording.
+ */
+export function chartEventLabel(
+  marker: ChartEventMarker,
+  t: (
+    key:
+      | ChartEventMarker["labelKey"]
+      | NonNullable<ChartEventMarker["typeLabelKey"]>,
+    params?: Record<string, string>,
+  ) => string,
+): string {
+  if (marker.typeLabelKey) return t(marker.typeLabelKey);
+  if (marker.fallbackLabel) return marker.fallbackLabel;
+  return t(marker.labelKey, marker.labelParams);
+}

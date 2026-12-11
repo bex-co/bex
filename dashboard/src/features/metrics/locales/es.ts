@@ -201,8 +201,34 @@ const esMetrics: Record<string, TranslationEntry> = {
       "Default empty state of a metrics chart when the settled query returned no samples in the selected time range",
   },
   "metrics.eventMarkerHint": {
-    message: "Haz clic para ver los detalles",
-    description: "Footer line of the chart event-marker hover tooltip",
+    message: "Haz clic para ver los detalles del evento",
+    description:
+      "Footer line of a single chart event badge's tooltip on a page whose badges select their event: a click opens the event in the event timeline (Render's wording, w37/006)",
+  },
+  "metrics.eventMarkerDeselectHint": {
+    message: "Haz clic para anular la selección",
+    description:
+      "Footer line of the selected chart event badge's tooltip: a second click deselects the event (Render's wording, w37/006)",
+  },
+  "metrics.eventTimelineBack": {
+    message: "Volver a la vista general",
+    description:
+      "Accessible label of the event timeline's back button while it shows one event: returns to the list of events (Render's wording, w37/006)",
+  },
+  "metrics.eventTimelinePrevious": {
+    message: "Anterior",
+    description:
+      "Event timeline button while it shows one event: shows the next older event (Render's wording, w37/006)",
+  },
+  "metrics.eventTimelineNext": {
+    message: "Siguiente",
+    description:
+      "Event timeline button while it shows one event: shows the next newer event (Render's wording, w37/006)",
+  },
+  "metrics.eventTimelineViewDeployLogs": {
+    message: "Ver logs del despliegue",
+    description:
+      "Event timeline action on a deploy's event: opens the deploy's page with its logs in a new tab (Render's wording, w37/006)",
   },
   "metrics.eventDeployStarted": {
     message: "Despliegue iniciado",
