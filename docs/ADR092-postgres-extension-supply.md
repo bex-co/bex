@@ -200,6 +200,8 @@ TimescaleDB's error was the same everywhere: `permission denied to set parameter
 2. Sort a fixed word list (the one in [ADR009](ADR009-postgresql-management.md#text-sorts-and-compares-as-on-render-en_usutf8-w8-routinem983)'s capture, plus a non-Latin set) under both images. If the order changed, plan a `REINDEX` of every index on a collatable column in those databases right after the restart, then `ALTER DATABASE … REFRESH COLLATION VERSION`, and announce the window. If it did not, refresh the collation version only, so PostgreSQL stops warning of a mismatch.
 3. Record the inventory and the outcome in the rollout's item, as w8-routine/m92 t001 did.
 
+The upstream pins 13–18 (`cnpgExportImages`) are still bullseye, glibc 2.31, so emptying `bexOperandImages` is such a move for an `en_US.UTF8` database, and a database made on one of them while no operand is pinned records 2.31. `TestAnExistingDatabaseMovesOntoTheOperandOnCNPG` therefore moves a `C` database onto the operand, as every database made on an upstream image was, and checks that it stays `C`.
+
 ### D4 — Rollout: one rolling restart, approved
 
 Adopting D1 restarts every managed Postgres pod once. The user approved that one rolling restart (2026-10-29). The CNPG manager upgrade originally planned for w8-routine/m65 is already done: w7/m156 moved CNPG to 1.30.1 with an in-place update. So the restart is for the new operand image alone, not a combined window:

@@ -182,6 +182,14 @@ func TestApplicationDatabaseVectorOnCNPG(t *testing.T) {
 // and maintains, then m109's original pg_duckdb command and analytics DuckDB
 // executes, then m110's pg_ivm views and m111's pg_similarity distances and
 // operators, in the same database.
+//
+// The database is C, as every database made on the upstream image was: bex
+// named no locale before w8-routine/m983, and by then every major ran on its
+// operand. It keeps C through the move. An en_US.UTF8 database is ordered by
+// glibc, 2.36 on the operands' bookworm and 2.31 on the bullseye upstream
+// images 13-18, so moving one between them changes its collation version
+// (PostgreSQL then warns on every connection): ADR092 § Base distribution's
+// reindex step, not this projection.
 func TestAnExistingDatabaseMovesOntoTheOperandOnCNPG(t *testing.T) {
 	cl, kubeconfig, operands := operandQualificationCluster(t)
 	migration, err := os.ReadFile("testdata/postgis-migration.sql")
@@ -209,11 +217,14 @@ func TestAnExistingDatabaseMovesOntoTheOperandOnCNPG(t *testing.T) {
 			db := operandMove{t: t, ctx: context.Background(), cl: cl, kubeconfig: kubeconfig, major: major,
 				dbname: "shop_prod", owner: "shop_app", operands: operands}
 			withBexOperands(t, map[string]string{})
-			db.ns, db.asOwner = startCNPGDatabase(t, cl, kubeconfig, "bex-transition-it", major, db.dbname, db.owner, nil)
+			beforeRendersLocale(func() {
+				db.ns, db.asOwner = startCNPGDatabase(t, cl, kubeconfig, "bex-transition-it", major, db.dbname, db.owner, nil)
+			})
 			child, before := db.preFix()
 			withBexOperands(t, operands)
 			db.move(child, before.startedAt)
 			db.verifyKept(before)
+			db.verifyKeptC()
 			db.verifyPostGIS(string(migration))
 			db.verifyPartman(string(partman))
 			db.verifyDuckdb(string(analytics))
@@ -298,8 +309,38 @@ func (m *operandMove) preFix() (*unstructured.Unstructured, operandMoveSnapshot)
 	return child, before
 }
 
-// project writes what reconcileCluster writes on one pass, and returns the
-// Cluster it wrote and whether the connection preload was held.
+// beforeRendersLocale runs start as the operator before w8-routine/m983, which
+// named no locale, so CloudNativePG's webhook admits the cluster with C.
+func beforeRendersLocale(start func()) {
+	saved := renderInitdbLocale
+	renderInitdbLocale = nil
+	defer func() { renderInitdbLocale = saved }()
+	start()
+}
+
+// verifyKeptC: the moved database is still C, and its Cluster still records
+// the C it was admitted with, though the operator now gives a new cluster
+// en_US.UTF8 (keepInitdbLocale).
+func (m *operandMove) verifyKeptC() {
+	t := m.t
+	if out := m.run("SELECT datcollate || '/' || datctype FROM pg_database WHERE datname = current_database()"); out != "C/C" {
+		t.Fatalf("after the move the database's collation/ctype = %q, want C/C", out)
+	}
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+	if err := m.cl.Get(m.ctx, client.ObjectKey{Namespace: m.ns, Name: "pg"}, cluster); err != nil {
+		t.Fatal(err)
+	}
+	collate, _, _ := unstructured.NestedString(cluster.Object, "spec", "bootstrap", "initdb", "localeCollate")
+	ctype, _, _ := unstructured.NestedString(cluster.Object, "spec", "bootstrap", "initdb", "localeCType")
+	if collate != "C" || ctype != "C" {
+		t.Fatalf("after the move the Cluster's bootstrap.initdb localeCollate/localeCType = %q/%q, want C/C", collate, ctype)
+	}
+}
+
+// project writes what reconcileCluster writes on one pass over an existing
+// Cluster, and returns the Cluster it wrote and whether the connection
+// preload was held.
 func (m *operandMove) project() (*unstructured.Unstructured, bool) {
 	t := m.t
 	t.Helper()
@@ -311,6 +352,7 @@ func (m *operandMove) project() (*unstructured.Unstructured, bool) {
 	plan, _ := resolvePlan(appv1alpha1.DatabaseSpec{})
 	spec := cnpgClusterSpec(clusterParams{name: cluster.GetName(), plan: plan, storageGB: 1, version: m.major, dbname: m.dbname, owner: m.owner, namespace: m.ns})
 	delete(spec["storage"].(map[string]any), "storageClass")
+	keepInitdbLocale(cluster, spec)
 	held, err := (&DatabaseReconciler{Client: m.cl}).holdConnectionPreload(m.ctx, cluster, spec)
 	if err != nil {
 		t.Fatal(err)
