@@ -109,7 +109,8 @@ type Broker struct {
 	MaxConnectionsPerSession   int
 	MaxConnectionsPerWorkspace int
 	MaxBytesPerSession         int64
-	// Per-tunnel bounds; zero uses the defaults (5m idle, 1h total).
+	// Per-tunnel bounds; zero uses the defaults (5m with nothing moving
+	// either way, 1h total).
 	IdleTimeout time.Duration
 	MaxDuration time.Duration
 	// GrantTTL caches an allowed grant per Pod; DeniedTTL a refusal. Zero uses
@@ -532,58 +533,18 @@ func (b *Broker) relayUpgrade(w http.ResponseWriter, requested string, response 
 
 var errBudget = errors.New("egress byte budget exhausted")
 
-// splice relays both directions under the idle timeout, the total lifetime
-// and the session byte budget. upstreamReader is what the upstream sends,
-// read through upstream's deadlines.
+// splice relays a tunnel both ways (sshgateway.Splice) under the idle
+// timeout, the total lifetime and the session byte budget. upstreamReader is
+// what the upstream sends, read from upstream.
 func (b *Broker) splice(client net.Conn, clientReader io.Reader, upstream net.Conn, upstreamReader io.Reader, usage *sessionUsage) {
-	idle := durationOr(b.IdleTimeout, defaultIdleTimeout)
 	lifetime := time.AfterFunc(b.maxDuration(), func() {
 		_ = client.Close()
 		_ = upstream.Close()
 	})
 	defer lifetime.Stop()
-	done := make(chan struct{}, 2)
-	go func() {
-		b.copyIdle(upstream, clientReader, client, idle, usage, "upstream")
-		// The sandbox finished sending: half-close upstream so the response
-		// can still drain.
-		if closer, ok := upstream.(interface{ CloseWrite() error }); ok {
-			_ = closer.CloseWrite()
-		} else {
-			_ = upstream.Close()
-		}
-		done <- struct{}{}
-	}()
-	go func() {
-		b.copyIdle(client, upstreamReader, upstream, idle, usage, "downstream")
-		_ = client.Close()
-		_ = upstream.Close()
-		done <- struct{}{}
-	}()
-	<-done
-	<-done
-}
-
-// copyIdle copies src to dst, refreshing source's read deadline before every
-// read so a silent tunnel ends after idle, and stopping at the byte budget.
-func (b *Broker) copyIdle(dst io.Writer, src io.Reader, source net.Conn, idle time.Duration, usage *sessionUsage, direction string) {
-	buf := make([]byte, 32<<10)
-	for {
-		_ = source.SetReadDeadline(time.Now().Add(idle))
-		n, err := src.Read(buf)
-		if n > 0 {
-			if !b.chargeBytes(usage, int64(n), direction) {
-				_ = source.Close()
-				return
-			}
-			if _, werr := dst.Write(buf[:n]); werr != nil {
-				return
-			}
-		}
-		if err != nil {
-			return
-		}
-	}
+	sshgateway.Splice(client, &countingReader{r: clientReader, usage: usage, broker: b, direction: "upstream"},
+		upstream, &countingReader{r: upstreamReader, usage: usage, broker: b, direction: "downstream"},
+		durationOr(b.IdleTimeout, defaultIdleTimeout))
 }
 
 // chargeBytes adds n to the session's byte counters and reports whether the
@@ -746,7 +707,8 @@ func durationOr(value, fallback time.Duration) time.Duration {
 	return fallback
 }
 
-// countingReader charges a plain-HTTP body against the session byte budget.
+// countingReader charges a plain-HTTP body, or one direction of a tunnel,
+// against the session byte budget, and passes nothing on once it is spent.
 type countingReader struct {
 	r         io.Reader
 	usage     *sessionUsage
@@ -757,7 +719,7 @@ type countingReader struct {
 func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	if n > 0 && !c.broker.chargeBytes(c.usage, int64(n), c.direction) {
-		return n, errBudget
+		return 0, errBudget
 	}
 	return n, err
 }

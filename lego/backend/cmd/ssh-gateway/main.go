@@ -1166,7 +1166,9 @@ func buildSandboxBroker(getenv func(string) string, execSecret string, clientset
 		),
 		DenyPrefixes: prefixesEnv("BEX_SANDBOX_BROKER_DENY_CIDRS"),
 		IdleTimeout:  durationEnv("BEX_SANDBOX_BROKER_IDLE_TIMEOUT", 5*time.Minute),
-		MaxDuration:  durationEnv("BEX_SANDBOX_BROKER_MAX_DURATION", time.Hour),
+		// A terminated (credentialed) connection's lifetime; the passthrough
+		// tunnel has none of its own (w8-routine/444).
+		MaxDuration: durationEnv("BEX_SANDBOX_BROKER_MAX_DURATION", time.Hour),
 	}
 	return broker, addr, nil
 }

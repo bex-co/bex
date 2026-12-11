@@ -101,7 +101,13 @@ type Broker struct {
 	// DenyPrefixes adds deployment-specific cluster CIDRs to the SSRF floor.
 	DenyPrefixes []netip.Prefix
 
+	// IdleTimeout ends a relayed byte stream (the passthrough tunnel, an
+	// upgraded WebSocket) once nothing has moved either way for it, and
+	// bounds each read and write of a terminated connection; zero uses 5m.
 	IdleTimeout time.Duration
+	// MaxDuration bounds a terminated (credentialed) connection and each
+	// request on it; zero uses 1h. The passthrough tunnel has no lifetime of
+	// its own (servePassthrough).
 	MaxDuration time.Duration
 
 	// UpstreamRootCAs overrides system roots for upstream TLS verification
@@ -266,7 +272,9 @@ func (b *Broker) servePassthrough(w http.ResponseWriter, r *http.Request, addr n
 		return
 	}
 	b.Metrics.SandboxBrokerRequest(outcomePassthrough)
-	b.splice(client, buffered.Reader, upstream)
+	// No lifetime of its own, as over direct egress (w8-routine/444): when
+	// the sandbox ends, its side stops reading and the tunnel goes idle.
+	sshgateway.Splice(client, buffered.Reader, upstream, upstream, b.idleTimeout())
 }
 
 func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, lookupReq sandbox.BrokerLookupRequest, connectHost string, checkedAddr netip.AddrPort) {
@@ -357,9 +365,9 @@ var mitmNextProtos = []string{"h2", "http/1.1"}
 
 // upstreamTransport forwards one terminated connection's requests to the
 // resolve-once checked address. It bounds the time to response headers by
-// nothing but the request's own lifetime, as the passthrough tunnel does
-// (w8-routine/m970). An h2 sandbox connection gets an h2-capable transport,
-// which falls back to HTTP/1.1 when the upstream does not offer h2.
+// nothing but the request's own lifetime (MaxDuration, w8-routine/m970). An
+// h2 sandbox connection gets an h2-capable transport, which falls back to
+// HTTP/1.1 when the upstream does not offer h2.
 func (b *Broker) upstreamTransport(connectHost string, checkedAddr netip.AddrPort, h2 bool) *http.Transport {
 	return &http.Transport{
 		Proxy: nil,
@@ -597,40 +605,17 @@ func pipeUpgraded(client net.Conn, clientReader io.Reader, upstream io.ReadWrite
 			_ = upstream.Close()
 		})
 	}
-	var lastRead atomic.Int64
-	lastRead.Store(time.Now().UnixNano())
-	var watchdog *time.Timer
-	watchdog = time.AfterFunc(idle, func() {
-		if quiet := time.Since(time.Unix(0, lastRead.Load())); quiet < idle {
-			watchdog.Reset(idle - quiet)
-			return
-		}
+	watch := sshgateway.WatchIdle(idle, closeBoth)
+	defer watch.Stop()
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		_, _ = io.Copy(upstream, watch.Reader(clientReader))
 		closeBoth()
-	})
-	defer watchdog.Stop()
-
-	done := make(chan struct{}, 2)
-	relay := func(dst io.Writer, src io.Reader) {
-		buf := make([]byte, 32<<10)
-		for {
-			n, err := src.Read(buf)
-			if n > 0 {
-				lastRead.Store(time.Now().UnixNano())
-				if _, werr := dst.Write(buf[:n]); werr != nil {
-					break
-				}
-			}
-			if err != nil {
-				break
-			}
-		}
-		closeBoth()
-		done <- struct{}{}
-	}
-	go relay(upstream, clientReader)
-	go relay(client, upstream)
-	<-done
-	<-done
+	}()
+	_, _ = io.Copy(client, watch.Reader(upstream))
+	closeBoth()
+	<-sent
 }
 
 // serveH2 serves an h2-negotiated terminated connection with net/http's own
@@ -882,49 +867,6 @@ func scrubErrorCause(err error) string {
 		return "upstream_tls_invalid_cert"
 	}
 	return "internal_error"
-}
-
-func (b *Broker) splice(client net.Conn, clientReader io.Reader, upstream net.Conn) {
-	idle := b.idleTimeout()
-	lifetime := time.AfterFunc(b.maxDuration(), func() {
-		_ = client.Close()
-		_ = upstream.Close()
-	})
-	defer lifetime.Stop()
-	done := make(chan struct{}, 2)
-	go func() {
-		copyWithIdle(upstream, clientReader, client, idle)
-		if closer, ok := upstream.(interface{ CloseWrite() error }); ok {
-			_ = closer.CloseWrite()
-		} else {
-			_ = upstream.Close()
-		}
-		done <- struct{}{}
-	}()
-	go func() {
-		copyWithIdle(client, upstream, upstream, idle)
-		_ = client.Close()
-		_ = upstream.Close()
-		done <- struct{}{}
-	}()
-	<-done
-	<-done
-}
-
-func copyWithIdle(dst io.Writer, src io.Reader, source net.Conn, idle time.Duration) {
-	buf := make([]byte, 32<<10)
-	for {
-		_ = source.SetReadDeadline(time.Now().Add(idle))
-		n, err := src.Read(buf)
-		if n > 0 {
-			if _, werr := dst.Write(buf[:n]); werr != nil {
-				return
-			}
-		}
-		if err != nil {
-			return
-		}
-	}
 }
 
 func (b *Broker) dial(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {

@@ -157,7 +157,8 @@ func headerCred(id string, paths ...string) sandbox.BrokerCredential {
 }
 
 // t001: the MITM waits for response headers as long as the request may live,
-// bounded by MaxDuration alone, as the passthrough tunnel is.
+// bounded by MaxDuration alone. The passthrough tunnel has no lifetime of its
+// own (w8-routine/444); a terminated connection's is w8-routine/445.
 func TestBrokerMITMWaitsForLateResponseHeaders(t *testing.T) {
 	h := newForwardHarness(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		delay, _ := time.ParseDuration(r.URL.Query().Get("delay"))

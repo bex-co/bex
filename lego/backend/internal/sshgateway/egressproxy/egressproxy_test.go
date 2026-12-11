@@ -785,6 +785,36 @@ func TestIdleTunnelsAreClosed(t *testing.T) {
 	}
 }
 
+// w8-routine/444: a tunnel is idle only when nothing moves either way. With
+// an idle timeout per direction, the client's silence half-closed the
+// upstream at 250 ms, the server took that as the client leaving, and the
+// download ended cleanly after its first chunks.
+func TestTunnelledDownloadOutlastsTheIdleTimeout(t *testing.T) {
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		flush := http.NewResponseController(w).Flush
+		for i := range 8 {
+			_, _ = fmt.Fprintf(w, "chunk-%d\n", i)
+			_ = flush()
+			select {
+			case <-time.After(150 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	h := newHarness(t, upstream.Listener.Addr().String(), func(b *egressproxy.Broker) { b.IdleTimeout = 250 * time.Millisecond })
+	response, err := proxiedClient(t, h, upstream).Get("https://example.com/download")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if got := strings.Count(string(body), "chunk-"); err != nil || got != 8 {
+		t.Fatalf("download ended with %d of 8 chunks (err=%v)", got, err)
+	}
+}
+
 func TestOriginFormRequestsAreNotProxied(t *testing.T) {
 	h := newHarness(t, "127.0.0.1:1", nil)
 	response, err := http.Get(h.proxy.URL + "/healthz")
