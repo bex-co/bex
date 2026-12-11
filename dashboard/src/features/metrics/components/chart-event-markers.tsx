@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { CircleDot, Rocket } from "lucide-react";
+import { Check, CircleDot, Rocket, TriangleAlert, X } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatTimeOfDay } from "@/common/lib/format";
 import { useServiceBase } from "@/features/services/lib/service-base";
@@ -8,6 +8,7 @@ import { CHART_PAD as PAD } from "@/features/metrics/components/chart-layout";
 import { useChartZoom } from "@/features/metrics/hooks/use-chart-zoom";
 import { clusterZoomWindow } from "@/features/metrics/lib/range";
 import type {
+  ChartEventIcon,
   ChartEventKind,
   ChartEventMarker,
   MarkerCluster,
@@ -70,6 +71,10 @@ const DEPLOY_KINDS = new Set<ChartEventKind>(["start", "success", "failure"]);
  * click goes to the deploy (single deploy event) or the Events tab. On a page
  * whose charts zoom, a count badge is a button zooming the page to the
  * cluster's window instead, as Render's (w37/m925).
+ *
+ * A Postgres's strip (no serviceId, w37/m969) links nowhere: its count badge
+ * zooms, and a single badge shows its tooltip on hover and focus, since bex
+ * has no Postgres event timeline for it to open.
  */
 export function ChartEventStrip({
   clusters,
@@ -77,7 +82,8 @@ export function ChartEventStrip({
   width,
 }: {
   clusters: MarkerCluster[];
-  serviceId: string;
+  /** The service a badge links into; none on a Postgres's charts. */
+  serviceId?: string;
   /** The chart's drawn width (its measured box) the cluster x is in. */
   width: number;
 }) {
@@ -92,7 +98,11 @@ export function ChartEventStrip({
     <div
       className="relative h-6"
       role="list"
-      aria-label={t("metrics.eventMarkersLabel")}
+      aria-label={
+        serviceId
+          ? t("metrics.eventMarkersLabel")
+          : t("metrics.databaseEventMarkersLabel")
+      }
     >
       {clusters.map((cluster, i) => {
         const single = cluster.markers.length === 1 ? cluster.markers[0] : null;
@@ -108,7 +118,7 @@ export function ChartEventStrip({
           <span
             className={`flex h-5 w-5 items-center justify-center rounded-sm border text-[10px] font-medium ${badgeClass(cluster)}`}
           >
-            {single ? <BadgeIcon kind={single.kind} /> : count}
+            {single ? <BadgeIcon marker={single} /> : count}
           </span>
         );
         return (
@@ -131,6 +141,20 @@ export function ChartEventStrip({
               >
                 {badge}
               </button>
+            ) : !serviceId ? (
+              <span
+                role="img"
+                aria-label={
+                  single
+                    ? markerLabel(single, t)
+                    : t("metrics.eventMarkerCluster", { count })
+                }
+                // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- focusable so keyboard users can read the event's tooltip
+                tabIndex={0}
+                {...focusProps}
+              >
+                {badge}
+              </span>
             ) : single?.deployId ? (
               <Link
                 to={`${base}/$serviceId/deploys/$deployId`}
@@ -167,11 +191,13 @@ export function ChartEventStrip({
                     </span>
                   </div>
                 ))}
-                <div className="mt-0.5 text-muted-foreground">
-                  {zoomsHere
-                    ? t("metrics.eventMarkerClusterHint", { count })
-                    : t("metrics.eventMarkerHint")}
-                </div>
+                {(zoomsHere || serviceId) && (
+                  <div className="mt-0.5 text-muted-foreground">
+                    {zoomsHere
+                      ? t("metrics.eventMarkerClusterHint", { count })
+                      : t("metrics.eventMarkerHint")}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -181,12 +207,21 @@ export function ChartEventStrip({
   );
 }
 
-function BadgeIcon({ kind }: { kind: ChartEventKind }) {
-  return DEPLOY_KINDS.has(kind) ? (
-    <Rocket className="size-3" />
-  ) : (
-    <CircleDot className="size-3" />
-  );
+const ICONS: Record<ChartEventIcon, typeof CircleDot> = {
+  check: Check,
+  warning: TriangleAlert,
+  close: X,
+  info: CircleDot,
+};
+
+/** A single badge's icon: the marker's own, else its kind's. */
+function BadgeIcon({ marker }: { marker: ChartEventMarker }) {
+  const Icon = marker.icon
+    ? ICONS[marker.icon]
+    : DEPLOY_KINDS.has(marker.kind)
+      ? Rocket
+      : CircleDot;
+  return <Icon className="size-3" />;
 }
 
 /** A cluster badge inherits its most severe member's treatment. */

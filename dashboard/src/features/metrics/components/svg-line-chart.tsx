@@ -55,7 +55,10 @@ interface SvgLineChartProps {
   referenceValue?: number;
   /** Service events to mark on the chart (vertical line + badge strip). */
   markers?: ChartEventMarker[];
-  /** The service the markers' badges link into; required to render markers. */
+  /**
+   * The service the markers' badges link into; without it they link nowhere.
+   * Either this or markers draws the badge strip, reserving its lane.
+   */
   markersServiceId?: string;
   /** Per-instance chart actions (w4/717: Render's click-a-series action card). */
   instanceActions?: ChartInstanceActions;
@@ -101,10 +104,10 @@ export function SvgLineChart({
 
   const eventClusters = useMemo(
     () =>
-      geo && markers?.length && markersServiceId
+      geo && markers?.length
         ? clusterMarkers(markers, geo.xForT, geo.left, WIDTH - PAD.right)
         : [],
-    [geo, markers, markersServiceId, WIDTH],
+    [geo, markers, WIDTH],
   );
 
   // The time axis only once measured: its labels read the browser's
@@ -211,7 +214,7 @@ export function SvgLineChart({
 
   return (
     <div className="relative">
-      {markersServiceId && (
+      {(markers || markersServiceId) && (
         <ChartEventStrip
           clusters={eventClusters}
           serviceId={markersServiceId}

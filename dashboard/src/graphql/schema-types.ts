@@ -1752,6 +1752,13 @@ export type DatabaseCredential = {
   username: Maybe<Scalars['String']['output']>;
 };
 
+export type DatabaseEventsPage = {
+  __typename: 'DatabaseEventsPage';
+  cursor: Maybe<Scalars['String']['output']>;
+  events: Array<ServiceEvent>;
+  hasMore: Scalars['Boolean']['output'];
+};
+
 export type DatabaseExport = {
   __typename: 'DatabaseExport';
   createdAt: Maybe<Scalars['String']['output']>;
@@ -5394,6 +5401,8 @@ export type Query = {
   databaseActions: Array<ActionDecision>;
   databaseConnectionInfo: Maybe<PostgresConnectionInfo>;
   databaseCredentials: Maybe<Array<Maybe<DatabaseCredential>>>;
+  /** A managed Postgres's events, newest first, as Render's databaseEvents. Without after, returns the last hour. */
+  databaseEvents: DatabaseEventsPage;
   databaseExports: Maybe<Array<Maybe<DatabaseExport>>>;
   databaseExtensions: Maybe<Array<DatabaseExtension>>;
   databaseInstanceTypes: Maybe<Array<Maybe<DatabaseInstanceType>>>;
@@ -5863,6 +5872,16 @@ export type QueryDatabaseConnectionInfoArgs = {
 
 export type QueryDatabaseCredentialsArgs = {
   id: Scalars['String']['input'];
+};
+
+
+export type QueryDatabaseEventsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  before?: InputMaybe<Scalars['String']['input']>;
+  databaseId: Scalars['String']['input'];
+  descending?: InputMaybe<Scalars['Boolean']['input']>;
+  include?: InputMaybe<Array<Scalars['String']['input']>>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
 };
 
 

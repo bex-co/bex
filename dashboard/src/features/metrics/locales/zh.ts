@@ -243,6 +243,176 @@ const zhMetrics: Record<string, TranslationEntry> = {
     message: "实例类型已变更",
     description: "Chart event-marker label: the service's plan changed",
   },
+  "metrics.databaseEventMarkersLabel": {
+    message: "数据库事件",
+    description:
+      "Accessible label for the event-marker strip above a Postgres's chart (w37/m969)",
+  },
+  "metrics.eventDatabaseCreated": {
+    message: "数据库已创建",
+    description:
+      "Postgres chart event-marker label, Render's: the database was created (w37/m969)",
+  },
+  "metrics.eventDatabaseAvailable": {
+    message: "数据库可用",
+    description:
+      "Postgres chart event-marker label, Render's: the database became available (w37/m969)",
+  },
+  "metrics.eventDatabaseUnavailable": {
+    message: "数据库不可用",
+    description:
+      "Postgres chart event-marker label, Render's: the database became unavailable (w37/m969)",
+  },
+  "metrics.eventDatabaseUnavailableOom": {
+    message: "数据库不可用（OOM）",
+    description:
+      "Postgres chart event-marker label, Render's: the database became unavailable because it ran out of memory (w37/m969)",
+  },
+  "metrics.eventDatabaseRestarted": {
+    message: "数据库已重启",
+    description:
+      "Postgres chart event-marker label, Render's: the database was restarted (w37/m969)",
+  },
+  "metrics.eventDatabaseBackupStarted": {
+    message: "备份已开始",
+    description:
+      "Postgres chart event-marker label, Render's: a backup (export) started (w37/m969)",
+  },
+  "metrics.eventDatabaseBackupCompleted": {
+    message: "备份已完成",
+    description:
+      "Postgres chart event-marker label, Render's: a backup (export) completed (w37/m969)",
+  },
+  "metrics.eventDatabaseBackupFailed": {
+    message: "备份失败",
+    description:
+      "Postgres chart event-marker label, Render's: a backup (export) failed (w37/m969)",
+  },
+  "metrics.eventDatabaseRestored": {
+    message: "数据库已恢复",
+    description:
+      "Postgres chart event-marker label, Render's: a restore into the database succeeded (w37/m969)",
+  },
+  "metrics.eventDatabaseRestoreFailed": {
+    message: "数据库恢复失败",
+    description:
+      "Postgres chart event-marker label, Render's: a restore into the database failed (w37/m969)",
+  },
+  "metrics.eventDatabaseWalArchiveFailed": {
+    message: "数据库 WAL 归档失败",
+    description:
+      "Postgres chart event-marker label, Render's: WAL stopped reaching the archive (w37/m969)",
+  },
+  "metrics.eventDatabasePitrCheckpointStarted": {
+    message: "PITR 检查点已开始",
+    description:
+      "Postgres chart event-marker label, Render's: a point-in-time-recovery checkpoint (base backup) started (w37/m969)",
+  },
+  "metrics.eventDatabasePitrCheckpointCompleted": {
+    message: "PITR 检查点已完成",
+    description:
+      "Postgres chart event-marker label, Render's: a point-in-time-recovery checkpoint completed (w37/m969)",
+  },
+  "metrics.eventDatabasePitrCheckpointFailed": {
+    message: "PITR 检查点失败",
+    description:
+      "Postgres chart event-marker label, Render's: a point-in-time-recovery checkpoint failed (w37/m969)",
+  },
+  "metrics.eventDatabaseUpgradeStarted": {
+    message: "数据库升级已开始",
+    description:
+      "Postgres chart event-marker label, Render's: a major-version upgrade started (w37/m969)",
+  },
+  "metrics.eventDatabaseUpgradeSucceeded": {
+    message: "数据库升级成功",
+    description:
+      "Postgres chart event-marker label, Render's: a major-version upgrade succeeded (w37/m969)",
+  },
+  "metrics.eventDatabaseUpgradeFailed": {
+    message: "数据库升级失败",
+    description:
+      "Postgres chart event-marker label, Render's: a major-version upgrade failed (w37/m969)",
+  },
+  "metrics.eventDatabaseHaStatusChanged": {
+    message: "HA 状态已变更",
+    description:
+      "Postgres chart event-marker label, Render's: high availability was turned on or off (w37/m969)",
+  },
+  "metrics.eventDatabaseFailoverStarted": {
+    message: "HA 故障转移已开始",
+    description:
+      "Postgres chart event-marker label, Render's: an HA failover started, no new primary yet (w37/m969)",
+  },
+  "metrics.eventDatabaseFailoverCompleted": {
+    message: "HA 故障转移已完成",
+    description:
+      "Postgres chart event-marker label, Render's: an HA failover completed, a standby became the primary (w37/m969)",
+  },
+  "metrics.eventDatabaseReadReplicasChanged": {
+    message: "只读副本已变更",
+    description:
+      "Postgres chart event-marker label, Render's: the read replicas were changed (w37/m969)",
+  },
+  "metrics.eventDatabaseReadReplicaStale": {
+    message: "数据库只读副本已过时",
+    description:
+      "Postgres chart event-marker label, Render's: a read replica stopped syncing with its primary (w37/m969)",
+  },
+  "metrics.eventDatabasePlanChanged": {
+    message: "数据库套餐已变更",
+    description:
+      "Postgres chart event-marker label, Render's: the database's plan changed (w37/m969)",
+  },
+  "metrics.eventDatabaseDiskSizeChanged": {
+    message: "磁盘大小已变更",
+    description:
+      "Postgres chart event-marker label, Render's: the database's disk was resized (w37/m969)",
+  },
+  "metrics.eventDatabaseDiskAutoscalingEnabled": {
+    message: "数据库磁盘自动扩容已启用",
+    description:
+      "Postgres chart event-marker label, Render's: disk autoscaling was turned on (w37/m969)",
+  },
+  "metrics.eventDatabaseDiskAutoscalingDisabled": {
+    message: "数据库磁盘自动扩容已停用",
+    description:
+      "Postgres chart event-marker label, Render's: disk autoscaling was turned off (w37/m969)",
+  },
+  "metrics.eventDatabaseDiskAutoscalingChanged": {
+    message: "磁盘自动扩容已变更",
+    description:
+      "Postgres chart event-marker label, Render's events-picker name: disk autoscaling was turned on or off, an event that did not record which (w37/m969)",
+  },
+  "metrics.eventDatabaseConnectionPoolEnabled": {
+    message: "数据库连接池已启用",
+    description:
+      "Postgres chart event-marker label, Render's: the connection pool was turned on (w37/m969)",
+  },
+  "metrics.eventDatabaseConnectionPoolDisabled": {
+    message: "数据库连接池已停用",
+    description:
+      "Postgres chart event-marker label, Render's: the connection pool was turned off (w37/m969)",
+  },
+  "metrics.eventDatabaseConnectionPoolToggled": {
+    message: "连接池已切换",
+    description:
+      "Postgres chart event-marker label, Render's events-picker name: the connection pool was turned on or off, an event that did not record which (w37/m969)",
+  },
+  "metrics.eventDatabaseCredentialsCreated": {
+    message: "数据库凭据已创建",
+    description:
+      "Postgres chart event-marker label, Render's: database credentials were created (w37/m969)",
+  },
+  "metrics.eventDatabaseCredentialsDeleted": {
+    message: "数据库凭据已删除",
+    description:
+      "Postgres chart event-marker label, Render's: database credentials were deleted (w37/m969)",
+  },
+  "metrics.eventDatabaseChanged": {
+    message: "数据库已变更",
+    description:
+      "Postgres chart event-marker fallback label for an event without a type (w37/m969)",
+  },
   "metrics.networkTitle": {
     message: "网络指标",
     description: "Network metrics card title",

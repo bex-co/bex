@@ -42,6 +42,8 @@ import {
   seriesHue,
 } from "@/features/metrics/components/chart-layout";
 import { useDatastoreMetrics } from "@/features/metrics/hooks/use-datastore-metrics";
+import { useDatabaseEvents } from "@/features/metrics/hooks/use-database-events";
+import { toDatabaseEventMarkers } from "@/features/metrics/lib/chart-events";
 import type { UseMetricsResult } from "@/features/metrics/hooks/use-metrics";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
@@ -442,6 +444,21 @@ function DatastoreMetrics({
   // limit and capacity reads take it too, so a past custom range labels the
   // limit that applied then.
   const live = { ...useLiveRange(range), pollIntervalMs: 0 };
+  // A Postgres's events, marked on every chart of its page as Render marks
+  // them (w37/m969): the database's own, whichever replica the charts read.
+  // A Key Value's and a service disk's charts carry none, as on Render.
+  const { events } = useDatabaseEvents(resource, {
+    startTime: live.startTime,
+    endTime: live.endTime,
+    skip: !isDatabase,
+  });
+  const markers = useMemo(
+    () =>
+      isDatabase
+        ? toDatabaseEventMarkers(events, live.startTime, live.endTime)
+        : undefined,
+    [isDatabase, events, live.startTime, live.endTime],
+  );
   const databaseChartReadOptions = (
     id: DatabaseChartId,
     inapplicable = false,
@@ -793,6 +810,7 @@ function DatastoreMetrics({
       headerExtra: connectionLimitLabel,
       children: (
         <SvgLineChart
+          markers={markers}
           unit={connections.series[0]?.unit ?? "count"}
           series={connectionSeries}
         />
@@ -802,7 +820,11 @@ function DatastoreMetrics({
       result: lag,
       children: (
         <>
-          <SvgLineChart unit="seconds" series={replicationLagSeries} />
+          <SvgLineChart
+            markers={markers}
+            unit="seconds"
+            series={replicationLagSeries}
+          />
           <p className="text-muted-foreground mt-2 text-xs">
             {t("metrics.replicationLagApplyHint")}
           </p>
@@ -813,6 +835,7 @@ function DatastoreMetrics({
       result: slotLag,
       children: (
         <SvgLineChart
+          markers={markers}
           unit="bytes"
           series={slotLagSeries}
           emptyMessage={emptySlotMessage}
@@ -823,6 +846,7 @@ function DatastoreMetrics({
       result: slotWal,
       children: (
         <SvgLineChart
+          markers={markers}
           unit="bytes"
           series={slotWalSeries}
           emptyMessage={emptySlotMessage}
@@ -842,13 +866,20 @@ function DatastoreMetrics({
             })}
         </span>
       ),
-      children: <SvgLineChart unit="percentage" series={exhaustionSeries} />,
+      children: (
+        <SvgLineChart
+          markers={markers}
+          unit="percentage"
+          series={exhaustionSeries}
+        />
+      ),
     },
     "transaction-volume": {
       result: transactionVolume,
       children: (
         <>
           <SvgBarChart
+            markers={markers}
             unit={transactionVolume.series[0]?.unit ?? "count"}
             series={transactionSeries}
           />
@@ -861,14 +892,24 @@ function DatastoreMetrics({
       storeUnavailableMessage: t("metrics.lockDelayedStoreUnavailable"),
       children: (
         <>
-          <SvgBarChart unit="count" series={lockDelayedSeries} />
+          <SvgBarChart
+            markers={markers}
+            unit="count"
+            series={lockDelayedSeries}
+          />
           <ChartLegend entries={lockDelayedSeries} />
         </>
       ),
     },
     "database-size": {
       result: mergeReads(databaseSize, indexesSize),
-      children: <SvgLineChart unit="bytes" series={databaseSizeSeries} />,
+      children: (
+        <SvgLineChart
+          markers={markers}
+          unit="bytes"
+          series={databaseSizeSeries}
+        />
+      ),
     },
   };
 
@@ -956,6 +997,7 @@ function DatastoreMetrics({
         ) : (
           <>
             <MetricSection
+              eventLane={isDatabase}
               title={t("metrics.diskTitle")}
               result={disk}
               headerExtra={
@@ -984,6 +1026,7 @@ function DatastoreMetrics({
               }
             >
               <SvgLineChart
+                markers={markers}
                 unit={usageUnit(
                   disk.series[0]?.unit ?? "bytes",
                   diskPercentage,
@@ -994,10 +1037,12 @@ function DatastoreMetrics({
             </MetricSection>
 
             <MetricSection
+              eventLane={isDatabase}
               title={t("metrics.diskActivityTitle")}
               result={diskActivity}
             >
               <SvgLineChart
+                markers={markers}
                 unit={diskActivity.series[0]?.unit ?? "bytes"}
                 series={diskActivitySeries}
               />
@@ -1007,12 +1052,14 @@ function DatastoreMetrics({
 
         {!isKeyValue && (
           <MetricSection
+            eventLane={isDatabase}
             title={t("metrics.diskOperationsTitle")}
             result={diskOperations}
           >
             {/* Render draws its per-bucket counts as bars, with a legend
                 (w2/096); its line charts have none. */}
             <SvgBarChart
+              markers={markers}
               unit={diskOperations.series[0]?.unit ?? "count"}
               series={diskOperationSeries}
             />
@@ -1023,11 +1070,13 @@ function DatastoreMetrics({
         {isDatastore && (
           <>
             <MetricSection
+              eventLane={isDatabase}
               title={t("metrics.datastoreCpuTitle")}
               result={cpu}
               headerExtra={limitLabel("cpu", cpuLimitValue)}
             >
               <SvgLineChart
+                markers={markers}
                 unit={usageUnit(cpu.series[0]?.unit ?? "cpu")}
                 series={cpuSeries}
                 referenceValue={limitLine(cpuLimitValue)}
@@ -1035,12 +1084,14 @@ function DatastoreMetrics({
             </MetricSection>
 
             <MetricSection
+              eventLane={isDatabase}
               title={t("metrics.memoryTitle")}
               result={memory}
               headerExtra={limitLabel("bytes", memoryLimitValue)}
             >
               {/* No legend: Render names each line in the tooltip. */}
               <SvgLineChart
+                markers={markers}
                 unit={usageUnit(memory.series[0]?.unit ?? "bytes")}
                 series={memorySeries}
                 referenceValue={limitLine(memoryLimitValue)}
@@ -1052,10 +1103,12 @@ function DatastoreMetrics({
         {isDatabase && (
           <>
             <MetricSection
+              eventLane
               title={t("metrics.networkActivityTitle")}
               result={networkActivity}
             >
               <SvgLineChart
+                markers={markers}
                 unit={networkActivity.series[0]?.unit ?? "bytes"}
                 series={networkSeries}
               />
@@ -1064,6 +1117,7 @@ function DatastoreMetrics({
               .filter((chart) => chartVisible(chart.id))
               .map((chart) => (
                 <MetricSection
+                  eventLane
                   key={chart.id}
                   title={t(chart.title)}
                   description={
@@ -1099,7 +1153,11 @@ function DatastoreMetrics({
       {isDatastore && !replica ? (
         <div className="space-y-6">
           {panel}
-          <DatastoreNetworkMetricsCard resource={resource} window={live} />
+          <DatastoreNetworkMetricsCard
+            resource={resource}
+            window={live}
+            markers={markers}
+          />
         </div>
       ) : (
         panel

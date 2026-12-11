@@ -1,4 +1,5 @@
 import type { ServiceEventView } from "@/features/events/hooks/use-service-events";
+import type { DatabaseEventView } from "@/features/metrics/hooks/use-database-events";
 import {
   serviceEventHasExplicitLabel,
   serviceEventLabelKey,
@@ -37,7 +38,47 @@ export type ChartEventLabelKey =
   | "metrics.eventAutoscalingEndedRange"
   | "metrics.eventAutoscalingChanged"
   | "metrics.eventPlanChanged"
-  | "metrics.eventsChanged";
+  | "metrics.eventsChanged"
+  | DatabaseEventLabelKey;
+
+/** A Postgres's marker titles, Render's (w37/m969). */
+export type DatabaseEventLabelKey =
+  | "metrics.eventDatabaseCreated"
+  | "metrics.eventDatabaseAvailable"
+  | "metrics.eventDatabaseUnavailable"
+  | "metrics.eventDatabaseUnavailableOom"
+  | "metrics.eventDatabaseRestarted"
+  | "metrics.eventDatabaseBackupStarted"
+  | "metrics.eventDatabaseBackupCompleted"
+  | "metrics.eventDatabaseBackupFailed"
+  | "metrics.eventDatabaseRestored"
+  | "metrics.eventDatabaseRestoreFailed"
+  | "metrics.eventDatabaseWalArchiveFailed"
+  | "metrics.eventDatabasePitrCheckpointStarted"
+  | "metrics.eventDatabasePitrCheckpointCompleted"
+  | "metrics.eventDatabasePitrCheckpointFailed"
+  | "metrics.eventDatabaseUpgradeStarted"
+  | "metrics.eventDatabaseUpgradeSucceeded"
+  | "metrics.eventDatabaseUpgradeFailed"
+  | "metrics.eventDatabaseHaStatusChanged"
+  | "metrics.eventDatabaseFailoverStarted"
+  | "metrics.eventDatabaseFailoverCompleted"
+  | "metrics.eventDatabaseReadReplicasChanged"
+  | "metrics.eventDatabaseReadReplicaStale"
+  | "metrics.eventDatabasePlanChanged"
+  | "metrics.eventDatabaseDiskSizeChanged"
+  | "metrics.eventDatabaseDiskAutoscalingEnabled"
+  | "metrics.eventDatabaseDiskAutoscalingDisabled"
+  | "metrics.eventDatabaseDiskAutoscalingChanged"
+  | "metrics.eventDatabaseConnectionPoolEnabled"
+  | "metrics.eventDatabaseConnectionPoolDisabled"
+  | "metrics.eventDatabaseConnectionPoolToggled"
+  | "metrics.eventDatabaseCredentialsCreated"
+  | "metrics.eventDatabaseCredentialsDeleted"
+  | "metrics.eventDatabaseChanged";
+
+/** A badge's icon where its kind does not pick one (a Postgres's, Render's). */
+export type ChartEventIcon = "check" | "warning" | "close" | "info";
 
 export interface ChartEventMarker {
   id: string;
@@ -57,6 +98,8 @@ export interface ChartEventMarker {
   fallbackLabel?: string;
   /** Deploy behind this event, when there is one — the badge links to it. */
   deployId?: string;
+  /** The badge's icon; absent, the kind picks it. */
+  icon?: ChartEventIcon;
 }
 
 // deploy_ended's wire deployStatus is Render's outcome enum — exactly
@@ -80,18 +123,26 @@ export function toChartEventMarkers(
   startTime: string,
   endTime: string,
 ): ChartEventMarker[] {
+  return markersInWindow(events, startTime, endTime, (event) => ({
+    deployId: event.details?.deployId || undefined,
+    ...describeEvent(event),
+  }));
+}
+
+/** The window's events as markers, oldest first; describe gives each's look. */
+function markersInWindow<E extends { id: string; timestamp?: string | null }>(
+  events: readonly E[],
+  startTime: string,
+  endTime: string,
+  describe: (event: E) => Omit<ChartEventMarker, "id" | "time">,
+): ChartEventMarker[] {
   const start = Date.parse(startTime);
   const end = Date.parse(endTime);
   const markers: ChartEventMarker[] = [];
   for (const event of events) {
     const time = Date.parse(event.timestamp ?? "");
     if (!Number.isFinite(time) || time < start || time > end) continue;
-    markers.push({
-      id: event.id,
-      time,
-      deployId: event.details?.deployId || undefined,
-      ...describeEvent(event),
-    });
+    markers.push({ id: event.id, time, ...describe(event) });
   }
   return markers.sort((a, b) => a.time - b.time);
 }
@@ -231,6 +282,203 @@ function describeEvent(
         fallbackLabel: type ? type.replaceAll("_", " ") : undefined,
       };
   }
+}
+
+/**
+ * Maps a Postgres's events (w37/m969) to chart markers for the window, as
+ * toChartEventMarkers maps a service's, with Render's title and badge status
+ * for each type (docs/render-artifacts/metrics-page.md, Postgres event
+ * markers). Render places a WAL archive failure at its coverage end; bex's
+ * event records none, so it marks its timestamp.
+ */
+export function toDatabaseEventMarkers(
+  events: readonly DatabaseEventView[],
+  startTime: string,
+  endTime: string,
+): ChartEventMarker[] {
+  return markersInWindow(events, startTime, endTime, describeDatabaseEvent);
+}
+
+type DatabaseMarkerLook = Pick<
+  ChartEventMarker,
+  "kind" | "labelKey" | "fallbackLabel" | "icon"
+>;
+
+// Render's status for each type (event-timeline-utils' status switch):
+// success, outlined (started), critical and neutral are the markers' success,
+// start, failure and info. Its icon switch gives a success a check, an outage
+// or a WAL archive failure a warning, another failure a cross, and the rest
+// the info icon.
+const DATABASE_EVENT_LOOKS: Record<string, DatabaseMarkerLook> = {
+  postgres_created: { kind: "info", labelKey: "metrics.eventDatabaseCreated" },
+  postgres_available: {
+    kind: "success",
+    labelKey: "metrics.eventDatabaseAvailable",
+    icon: "check",
+  },
+  postgres_unavailable: {
+    kind: "failure",
+    labelKey: "metrics.eventDatabaseUnavailable",
+    icon: "warning",
+  },
+  postgres_restarted: {
+    kind: "info",
+    labelKey: "metrics.eventDatabaseRestarted",
+  },
+  postgres_backup_started: {
+    kind: "start",
+    labelKey: "metrics.eventDatabaseBackupStarted",
+    icon: "info",
+  },
+  postgres_backup_completed: {
+    kind: "success",
+    labelKey: "metrics.eventDatabaseBackupCompleted",
+    icon: "check",
+  },
+  postgres_backup_failed: {
+    kind: "failure",
+    labelKey: "metrics.eventDatabaseBackupFailed",
+    icon: "close",
+  },
+  postgres_restore_succeeded: {
+    kind: "success",
+    labelKey: "metrics.eventDatabaseRestored",
+    icon: "check",
+  },
+  postgres_restore_failed: {
+    kind: "failure",
+    labelKey: "metrics.eventDatabaseRestoreFailed",
+    icon: "close",
+  },
+  postgres_wal_archive_failed: {
+    kind: "failure",
+    labelKey: "metrics.eventDatabaseWalArchiveFailed",
+    icon: "warning",
+  },
+  postgres_pitr_checkpoint_started: {
+    kind: "start",
+    labelKey: "metrics.eventDatabasePitrCheckpointStarted",
+    icon: "info",
+  },
+  postgres_pitr_checkpoint_completed: {
+    kind: "success",
+    labelKey: "metrics.eventDatabasePitrCheckpointCompleted",
+    icon: "check",
+  },
+  postgres_pitr_checkpoint_failed: {
+    kind: "failure",
+    labelKey: "metrics.eventDatabasePitrCheckpointFailed",
+    icon: "close",
+  },
+  postgres_upgrade_started: {
+    kind: "start",
+    labelKey: "metrics.eventDatabaseUpgradeStarted",
+    icon: "info",
+  },
+  postgres_upgrade_succeeded: {
+    kind: "success",
+    labelKey: "metrics.eventDatabaseUpgradeSucceeded",
+    icon: "check",
+  },
+  postgres_upgrade_failed: {
+    kind: "failure",
+    labelKey: "metrics.eventDatabaseUpgradeFailed",
+    icon: "close",
+  },
+  postgres_ha_status_changed: {
+    kind: "info",
+    labelKey: "metrics.eventDatabaseHaStatusChanged",
+  },
+  postgres_read_replicas_changed: {
+    kind: "info",
+    labelKey: "metrics.eventDatabaseReadReplicasChanged",
+  },
+  postgres_read_replica_stale: {
+    kind: "info",
+    labelKey: "metrics.eventDatabaseReadReplicaStale",
+  },
+  plan_changed: { kind: "info", labelKey: "metrics.eventDatabasePlanChanged" },
+  postgres_disk_size_changed: {
+    kind: "info",
+    labelKey: "metrics.eventDatabaseDiskSizeChanged",
+  },
+  postgres_credentials_created: {
+    kind: "info",
+    labelKey: "metrics.eventDatabaseCredentialsCreated",
+  },
+  postgres_credentials_deleted: {
+    kind: "info",
+    labelKey: "metrics.eventDatabaseCredentialsDeleted",
+  },
+};
+
+/** Which of three titles a toggle reads, by the value it set. */
+function toggled(
+  enabled: boolean | null | undefined,
+  on: DatabaseEventLabelKey,
+  off: DatabaseEventLabelKey,
+  unknown: DatabaseEventLabelKey,
+): DatabaseMarkerLook {
+  return {
+    kind: "info",
+    labelKey: enabled == null ? unknown : enabled ? on : off,
+  };
+}
+
+/** One Postgres event's look: Render's title, status and icon. */
+function describeDatabaseEvent(event: DatabaseEventView): DatabaseMarkerLook {
+  const type = event.type ?? "";
+  const details = event.details;
+  switch (type) {
+    case "postgres_unavailable":
+      // Render titles an outage the instance ran out of memory in apart.
+      return details?.reasonCode === "oom_killed"
+        ? {
+            ...DATABASE_EVENT_LOOKS[type],
+            labelKey: "metrics.eventDatabaseUnavailableOom",
+          }
+        : DATABASE_EVENT_LOOKS[type];
+    case "postgres_cluster_leader_changed":
+      // A failover with its new leader has completed; one without, started.
+      return details?.leaderId
+        ? {
+            kind: "success",
+            labelKey: "metrics.eventDatabaseFailoverCompleted",
+            icon: "info",
+          }
+        : {
+            kind: "start",
+            labelKey: "metrics.eventDatabaseFailoverStarted",
+            icon: "info",
+          };
+    case "postgres_ha_status_changed":
+      // Render titles it by its message when it has one.
+      return {
+        ...DATABASE_EVENT_LOOKS[type],
+        fallbackLabel: details?.message || undefined,
+      };
+    case "postgres_connection_pool_enabled_changed":
+      return toggled(
+        details?.enabled,
+        "metrics.eventDatabaseConnectionPoolEnabled",
+        "metrics.eventDatabaseConnectionPoolDisabled",
+        "metrics.eventDatabaseConnectionPoolToggled",
+      );
+    case "postgres_disk_autoscaling_enabled_changed":
+      return toggled(
+        details?.enabled,
+        "metrics.eventDatabaseDiskAutoscalingEnabled",
+        "metrics.eventDatabaseDiskAutoscalingDisabled",
+        "metrics.eventDatabaseDiskAutoscalingChanged",
+      );
+  }
+  return (
+    DATABASE_EVENT_LOOKS[type] ?? {
+      kind: "info",
+      labelKey: "metrics.eventDatabaseChanged",
+      fallbackLabel: type ? type.replaceAll("_", " ") : undefined,
+    }
+  );
 }
 
 /** Markers sharing one x position on a chart (Render's "2" count badge). */

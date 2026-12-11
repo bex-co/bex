@@ -307,6 +307,10 @@ vi.mock("@/features/metrics/hooks/use-datastore-metrics", () => ({
 vi.mock("@/features/metrics/hooks/use-metrics-retention", () => ({
   useMetricsRetentionBound: () => undefined,
 }));
+// A Postgres's chart markers read its events through Apollo (w37/m969).
+vi.mock("@/features/metrics/hooks/use-database-events", () => ({
+  useDatabaseEvents: () => ({ events: [] }),
+}));
 
 const apolloClient = vi.hoisted(() => ({}));
 vi.mock("@apollo/client/react", async (importOriginal) => ({

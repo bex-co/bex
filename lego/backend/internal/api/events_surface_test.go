@@ -71,6 +71,11 @@ func (f *fakeEventStore) ServiceEventWorkspaces(context.Context, string) ([]stri
 	return nil, nil
 }
 
+// ListDatabaseEvents lists no database's events: this store serves services.
+func (*fakeEventStore) ListDatabaseEvents(context.Context, string, string, store.DatabaseEventFilter) ([]store.ServiceEventLookup, error) {
+	return nil, nil
+}
+
 func (f *fakeEventStore) GetServiceEvent(_ context.Context, workspaceID, eventID string) (store.ServiceEventLookup, error) {
 	f.gotEventWorkspace = workspaceID
 	if lookup, ok := f.lookups[workspaceID+"\x00"+eventID]; ok {

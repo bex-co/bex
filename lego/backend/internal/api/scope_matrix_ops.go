@@ -341,6 +341,7 @@ var classifiedOps = map[string]string{
 	"GQL Query.databaseActions":                                             core.OpClassRead,
 	"GQL Query.databaseConnectionInfo":                                      core.OpClassSensitive,
 	"GQL Query.databaseCredentials":                                         core.OpClassRead,
+	"GQL Query.databaseEvents":                                              core.OpClassRead,
 	"GQL Query.databaseExports":                                             core.OpClassSensitive,
 	"GQL Query.databaseExtensions":                                          core.OpClassRead,
 	"GQL Query.databaseInstanceTypes":                                       core.OpClassRead,

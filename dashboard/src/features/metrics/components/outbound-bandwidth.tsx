@@ -30,6 +30,9 @@ import type { ChartSeries } from "@/features/metrics/types";
 
 const SECONDS_PER_HOUR = 3600;
 
+/** A Key Value's markers: none, one array so the chart's memo holds. */
+const NO_MARKERS: ChartEventMarker[] = [];
+
 /**
  * Render's traffic types (its `TRAFFIC_SOURCE` values), in the order its
  * Outbound Bandwidth chart sorts its lines, each with the name and the hue
@@ -97,13 +100,16 @@ export function OutboundBandwidth({
   resource,
   window,
   markers,
+  markersServiceId,
   eventLane = false,
 }: {
   resource: string;
   window: UseMetricsOptions;
-  /** Service events in the window, marked on the chart (route-derived). */
+  /** Events in the window, marked on the chart: a service's or a Postgres's. */
   markers?: ChartEventMarker[];
-  /** A service chart's event-marker lane (MetricSection's). */
+  /** The service the badges link into; none for a datastore's. */
+  markersServiceId?: string;
+  /** The chart's event-marker lane (MetricSection's). */
   eventLane?: boolean;
 }) {
   const { t } = useTranslations();
@@ -134,11 +140,12 @@ export function OutboundBandwidth({
           ) : undefined
         }
       >
+        {/* Every page's chart keeps its event lane, a Key Value's empty. */}
         <SvgLineChart
           unit={bandwidth.series[0]?.unit ?? "bytes"}
           series={series}
-          markers={markers}
-          markersServiceId={resource}
+          markers={markers ?? NO_MARKERS}
+          markersServiceId={markersServiceId}
         />
         {/* Each type is named in the tooltip, with no legend, as Render's
             line charts name a series (w2/089). */}
@@ -192,14 +199,17 @@ function BandwidthDegradedBadge({ sources }: { sources: string[] }) {
 /**
  * A Postgres's or Key Value's Network Metrics card, as Render's database and
  * Key Value Metrics pages draw it: Outbound Bandwidth and its month's usage
- * (w6/m868). The datastore panel passes its live window.
+ * (w6/m868). The datastore panel passes its live window, and a Postgres's
+ * events to mark (w37/m969).
  */
 export function DatastoreNetworkMetricsCard({
   resource,
   window,
+  markers,
 }: {
   resource: string;
   window: UseMetricsOptions;
+  markers?: ChartEventMarker[];
 }) {
   const { t } = useTranslations();
   return (
@@ -208,7 +218,12 @@ export function DatastoreNetworkMetricsCard({
         <CardTitle>{t("metrics.networkTitle")}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
-        <OutboundBandwidth resource={resource} window={window} />
+        <OutboundBandwidth
+          eventLane
+          resource={resource}
+          window={window}
+          markers={markers}
+        />
       </CardContent>
     </Card>
   );

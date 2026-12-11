@@ -180,6 +180,9 @@ import (
 // and one owner-indexed source lookup. *store.PGStore satisfies it.
 type EventStore interface {
 	ListServiceEvents(ctx context.Context, appID, ownerWorkspace string, f store.ServiceEventFilter) ([]store.ServiceEventRow, error)
+	// ListDatabaseEvents is a managed Postgres's events, each as
+	// GetServiceEvent reads it (w37/m969).
+	ListDatabaseEvents(ctx context.Context, workspaceID, databaseID string, f store.DatabaseEventFilter) ([]store.ServiceEventLookup, error)
 	GetServiceEvent(ctx context.Context, workspaceID, eventID string) (store.ServiceEventLookup, error)
 	// ServiceEventWorkspaces is Get's routing read (w4/m172): every workspace
 	// an evt- id is indexed under. Required, not an optional assertion, so a
@@ -1232,8 +1235,9 @@ type Service struct {
 }
 
 const (
-	EventIDInvalidCode = "EVENT_ID_INVALID"
-	EventNotFoundCode  = "EVENT_NOT_FOUND"
+	EventIDInvalidCode    = "EVENT_ID_INVALID"
+	EventNotFoundCode     = "EVENT_NOT_FOUND"
+	DatabaseIDInvalidCode = "DATABASE_ID_INVALID"
 )
 
 // List returns a service's activity feed, newest first (Render's
@@ -1450,6 +1454,111 @@ func (s *Service) Get(ctx context.Context, eventID string) (Event, error) {
 		return Event{}, eventNotFound(eventID)
 	}
 	return event, nil
+}
+
+// DatabaseFilter narrows ListDatabase: Render's databaseEvents arguments
+// (w37/m969).
+type DatabaseFilter struct {
+	// Types are the event types to include (Render's include); empty ⇒ all.
+	Types []string
+	// After and Before bound the events' time inclusively. A zero After is
+	// DefaultWindow before now, as serviceEvents' startTime; a zero Before is
+	// open.
+	After  time.Time
+	Before time.Time
+	Limit  int
+	// Ascending reads oldest first; Render's dashboard reads newest first.
+	Ascending bool
+}
+
+// DatabasePage is Render's databaseEvents answer.
+type DatabasePage struct {
+	Events  []Event
+	HasMore bool
+	// Cursor is when the first event the page left out happened, in
+	// RFC3339 to the nanosecond: the bound the next page passes, as before
+	// (as after when ascending), which may repeat events of that instant (a
+	// client drops them by id). Empty when nothing is left.
+	Cursor string
+}
+
+// ListDatabase returns a managed Postgres's events, newest first (Render's
+// databaseEvents, w37/m969): its datastore audit effects and its observed
+// facts, each the Event Get answers for its evt- id. A caller who cannot view
+// the database's activity is refused as List refuses one for a service. Render
+// has no REST or MCP list of a database's events, so GraphQL alone serves it.
+func (s *Service) ListDatabase(ctx context.Context, databaseID string, filter DatabaseFilter) (DatabasePage, error) {
+	if kind, ok := ids.KindOf(databaseID); !ok || kind != ids.Postgres {
+		if err := s.Authorize(ctx, core.RelCanViewActivity); err != nil {
+			return DatabasePage{}, err
+		}
+		return DatabasePage{}, core.NewBadRequestError(DatabaseIDInvalidCode,
+			"databaseId must be a managed Postgres's dpg-… id", map[string]any{"databaseId": databaseID})
+	}
+	d, err := s.AuthorizeDatabase(ctx, core.RelCanViewActivity, databaseID)
+	if err != nil {
+		return DatabasePage{}, err
+	}
+	if err := core.NotFoundIfDeleting(d); err != nil {
+		return DatabasePage{}, err
+	}
+	if s.Store == nil {
+		return DatabasePage{}, core.ErrEventsUnavailable
+	}
+	since := filter.After
+	if since.IsZero() {
+		since = s.Now().Add(-DefaultWindow)
+	}
+	if err := s.checkWindow(since, filter.Before); err != nil {
+		return DatabasePage{}, err
+	}
+	page := DatabasePage{Events: []Event{}}
+	// An unlabelled Database records no workspace's events, as a
+	// hand-applied App has no feed.
+	workspace := d.Labels[core.LabelTenant]
+	if workspace == "" {
+		return page, nil
+	}
+	f := databasePushDown(filter.Types)
+	limit := pageLimit(filter.Limit)
+	f.Since, f.Until, f.Ascending, f.Limit = since, filter.Before, filter.Ascending, limit+1
+	rows, err := s.Store.ListDatabaseEvents(ctx, workspace, d.Name, f)
+	if err != nil {
+		return DatabasePage{}, err
+	}
+	if len(rows) > limit {
+		next := rows[limit].Event.At.UTC().Format(time.RFC3339Nano)
+		page.HasMore, page.Cursor, rows = true, next, rows[:limit]
+	}
+	for _, r := range rows {
+		if ev := view(r.Event, r.ServiceID); ev.Type != "" {
+			page.Events = append(page.Events, ev)
+		}
+	}
+	s.resolveUsers(ctx, page.Events)
+	return page, nil
+}
+
+// databaseVerbs are the datastore audit verbs a database's events come from.
+var databaseVerbs = slices.Sorted(maps.Keys(indexedAuditEventTypes))
+
+// databasePushDown is pushDown for a database's two sources: the audit verbs
+// and the fact types that produce the types asked for. No types reads every
+// verb and every fact; an unknown type reads nothing of either.
+func databasePushDown(types []string) store.DatabaseEventFilter {
+	if len(types) == 0 {
+		return store.DatabaseEventFilter{Verbs: databaseVerbs}
+	}
+	f := store.DatabaseEventFilter{Verbs: []string{}, FactTypes: []string{}}
+	for _, verb := range databaseVerbs {
+		if slices.Contains(types, indexedAuditEventTypes[verb]) {
+			f.Verbs = append(f.Verbs, verb)
+		}
+	}
+	for _, t := range types {
+		f.FactTypes = appendMissing(f.FactTypes, t)
+	}
+	return f
 }
 
 // scopeEvent routes an unscoped Get to the event's own workspace. The same id

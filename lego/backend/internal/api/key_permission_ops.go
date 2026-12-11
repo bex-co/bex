@@ -562,6 +562,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Query.databaseActions":                                             {core.KeyPostgresView},
 	"GQL Query.databaseConnectionInfo":                                      {core.KeyPostgresCredentials},
 	"GQL Query.databaseCredentials":                                         {core.KeyPostgresCredentials},
+	"GQL Query.databaseEvents":                                              {core.KeyMonitoringEvents},
 	"GQL Query.databaseExports":                                             {core.KeyPostgresExports},
 	"GQL Query.databaseInstanceTypes":                                       {core.KeyAnyGrant},
 	"GQL Query.databaseIpAllowList":                                         {core.KeyPostgresView},

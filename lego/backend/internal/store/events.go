@@ -704,19 +704,10 @@ func (s *PGStore) ListServiceEvents(ctx context.Context, appID, ownerWorkspace s
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if err := s.attachDeployEnds(ctx, out); err != nil {
-		return nil, err
-	}
 	if err := s.attachAuditChanges(ctx, out); err != nil {
 		return nil, err
 	}
-	if err := s.attachDiskUsage(ctx, out); err != nil {
-		return nil, err
-	}
-	if err := s.attachAutoscalingMetrics(ctx, out); err != nil {
-		return nil, err
-	}
-	return out, s.attachFactMessages(ctx, out)
+	return out, s.attachIndexedEventDetails(ctx, out)
 }
 
 // AuditChanges are the audit_events columns event details need beyond the
@@ -908,7 +899,13 @@ WITH hit AS MATERIALIZED (
     SELECT event_key, source, source_row_id, phase, service_id, app_id
     FROM service_event_index
     WHERE workspace_id = $1 AND event_id = $2
-)
+)` + indexedEventProjection
+
+// indexedEventProjection reads the index rows of a `hit` CTE (event_key,
+// source, source_row_id, phase, service_id, app_id) as full event rows. It is
+// the one projection GetServiceEvent and ListDatabaseEvents share, so an event
+// a list answers is the event its evt- id answers.
+const indexedEventProjection = `
 SELECT h.event_key AS key,
        CASE
            WHEN h.source = '` + EventSourceDeploy + `' AND h.phase = '` + EventPhaseStarted + `' THEN d.created_at
@@ -1050,27 +1047,120 @@ WHERE (h.source = '` + EventSourceDeploy + `' AND d.id IS NOT NULL
 // query hashes or scans historical source rows at request time.
 func (s *PGStore) GetServiceEvent(ctx context.Context, workspaceID, eventID string) (ServiceEventLookup, error) {
 	var out ServiceEventLookup
-	r := &out.Event
-	err := s.Pool.QueryRow(ctx, getServiceEventQuery, workspaceID, eventID).Scan(
-		serviceEventScanDestinations(r, append([]any{&out.ServiceID, &r.LeaderID, &r.VersionFrom, &r.VersionTo}, r.AuditChanges.scanDestinations()...)...)...,
-	)
-	if err != nil {
+	if err := s.Pool.QueryRow(ctx, getServiceEventQuery, workspaceID, eventID).Scan(indexedEventScanDestinations(&out)...); err != nil {
 		return ServiceEventLookup{}, classify("service event", err)
 	}
 	one := []ServiceEventRow{out.Event}
-	if err := s.attachDeployEnds(ctx, one); err != nil {
-		return ServiceEventLookup{}, err
-	}
-	if err := s.attachDiskUsage(ctx, one); err != nil {
-		return ServiceEventLookup{}, err
-	}
-	if err := s.attachAutoscalingMetrics(ctx, one); err != nil {
-		return ServiceEventLookup{}, err
-	}
-	if err := s.attachFactMessages(ctx, one); err != nil {
+	if err := s.attachIndexedEventDetails(ctx, one); err != nil {
 		return ServiceEventLookup{}, err
 	}
 	out.Event = one[0]
+	return out, nil
+}
+
+// indexedEventScanDestinations are indexedEventProjection's columns, in order.
+func indexedEventScanDestinations(out *ServiceEventLookup) []any {
+	r := &out.Event
+	return serviceEventScanDestinations(r, append([]any{&out.ServiceID, &r.LeaderID, &r.VersionFrom, &r.VersionTo}, r.AuditChanges.scanDestinations()...)...)
+}
+
+// attachIndexedEventDetails fills what indexedEventProjection's rows keep
+// beyond it, as GetServiceEvent and ListDatabaseEvents both read it.
+func (s *PGStore) attachIndexedEventDetails(ctx context.Context, rows []ServiceEventRow) error {
+	for _, attach := range []func(context.Context, []ServiceEventRow) error{
+		s.attachDeployEnds, s.attachDiskUsage, s.attachAutoscalingMetrics, s.attachFactMessages,
+	} {
+		if err := attach(ctx, rows); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DatabaseEventFilter narrows ListDatabaseEvents: a window and the sources
+// that produce the event types asked for (internal/events owns the mapping).
+type DatabaseEventFilter struct {
+	// Since and Until bound the events' time inclusively; a zero Until is open.
+	Since time.Time
+	Until time.Time
+	// Verbs are the datastore audit verbs to read; FactTypes the observed
+	// fact types, nil for every one.
+	Verbs     []string
+	FactTypes []string
+	// Ascending reads oldest first; the default is newest first.
+	Ascending bool
+	// Limit is how many events to read (at least one).
+	Limit int
+}
+
+// databaseEventsQuery lists one managed Postgres's events (w37/m969): its
+// audit effects (target database:<dpg-id>) and its observed facts, each
+// through the service_event_index row its evt- id names, read by the same
+// indexedEventProjection GetServiceEvent reads. The index rows are joined in
+// each arm, before the LIMIT, so an unindexed row never shortens a page. %[1]s
+// is the order (DESC or ASC). Each arm sorts and limits on its own source's
+// (target|datastore, at) index, so a page reads about a page of each, and the
+// open upper bound is 'infinity' rather than an OR, which a generic plan would
+// keep as a filter instead of an index bound.
+const databaseEventsQueryFormat = `
+WITH hit AS MATERIALIZED (
+    SELECT event_key, source, source_row_id, phase, service_id, app_id, at
+    FROM (
+        (SELECT i.event_key, i.source, i.source_row_id, i.phase, i.service_id, i.app_id, a.at
+         FROM audit_events a
+         JOIN service_event_index i
+           ON i.source = '` + EventSourceAudit + `' AND i.source_row_id = a.id AND i.phase = '' AND i.workspace_id = $1
+         WHERE a.target = $2 AND a.outcome = 'allowed' AND a.verb = ANY($4)
+           AND a.at >= $6 AND a.at <= COALESCE($7::timestamptz, 'infinity')
+         ORDER BY a.at %[1]s, i.event_key %[1]s
+         LIMIT $8)
+      UNION ALL
+        (SELECT i.event_key, i.source, i.source_row_id, i.phase, i.service_id, i.app_id, f.at
+         FROM datastore_event_facts f
+         JOIN service_event_index i
+           ON i.source = '` + EventSourceFact + `' AND i.source_row_id = f.source_key AND i.phase = '' AND i.workspace_id = $1
+         WHERE f.datastore_id = $3 AND f.workspace_id = $1
+           AND ($5::text[] IS NULL OR f.fact_type = ANY($5))
+           AND f.at >= $6 AND f.at <= COALESCE($7::timestamptz, 'infinity')
+         ORDER BY f.at %[1]s, i.event_key %[1]s
+         LIMIT $8)
+    ) events
+    ORDER BY at %[1]s, event_key %[1]s
+    LIMIT $8
+)` + indexedEventProjection + `
+ORDER BY at %[1]s, key %[1]s`
+
+var (
+	databaseEventsNewestFirst = fmt.Sprintf(databaseEventsQueryFormat, "DESC")
+	databaseEventsOldestFirst = fmt.Sprintf(databaseEventsQueryFormat, "ASC")
+)
+
+// ListDatabaseEvents returns a managed Postgres's events in workspaceID, as
+// GetServiceEvent answers each: newest first unless f.Ascending, at most
+// f.Limit of them.
+func (s *PGStore) ListDatabaseEvents(ctx context.Context, workspaceID, databaseID string, f DatabaseEventFilter) ([]ServiceEventLookup, error) {
+	query := databaseEventsNewestFirst
+	if f.Ascending {
+		query = databaseEventsOldestFirst
+	}
+	out, err := collectWith(func(row pgx.Row) (ServiceEventLookup, error) {
+		var event ServiceEventLookup
+		return event, row.Scan(indexedEventScanDestinations(&event)...)
+	})(s.Pool.Query(ctx, query, workspaceID, core.DatabaseTarget(databaseID), databaseID,
+		f.Verbs, f.FactTypes, f.Since, nullTime(f.Until), max(f.Limit, 1)))
+	if err != nil {
+		return nil, fmt.Errorf("list database events: %w", err)
+	}
+	rows := make([]ServiceEventRow, len(out))
+	for i := range out {
+		rows[i] = out[i].Event
+	}
+	if err := s.attachIndexedEventDetails(ctx, rows); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Event = rows[i]
+	}
 	return out, nil
 }
 

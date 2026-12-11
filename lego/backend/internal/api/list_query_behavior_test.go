@@ -120,6 +120,11 @@ func (s *listQueryEventStore) ServiceEventWorkspaces(context.Context, string) ([
 	return nil, nil
 }
 
+// ListDatabaseEvents lists no database's events: this store serves services.
+func (*listQueryEventStore) ListDatabaseEvents(context.Context, string, string, store.DatabaseEventFilter) ([]store.ServiceEventLookup, error) {
+	return nil, nil
+}
+
 // w5/m580 t004: composed-server behavioral tests proving comma-separated
 // (explode=false) and repeated query parameters pass the OpenAPI request gate,
 // filter accurately in the handlers, and pass response conformance.

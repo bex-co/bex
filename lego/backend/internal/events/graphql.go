@@ -362,6 +362,56 @@ var eventGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
+// databaseEventsPageGQLType is Render's databaseEvents answer (w37/m969):
+// {cursor, events, hasMore}. Each event is the ServiceEvent serviceEvent(id)
+// answers for its id. cursor is a timestamp, as Render's: the next page passes
+// it as before (after when ascending), and drops by id an event it repeats.
+var databaseEventsPageGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "DatabaseEventsPage",
+	Fields: graphql.Fields{
+		"cursor": gqlutil.OptionalStrField(func(p DatabasePage) any { return p.Cursor }),
+		"events": gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(eventGQLType))),
+			func(p DatabasePage) any { return p.Events }),
+		"hasMore": gqlutil.ReqBoolField(func(p DatabasePage) any { return p.HasMore }),
+	},
+})
+
+// databaseEventsField is Render's databaseEvents(databaseId, after, before,
+// limit, descending, include) (w37/m969). include names bex's event types
+// (the type each event carries), descending defaults to true, and a limit is
+// capped at bex's page size of 100 where Render's dashboard asks 500: a page
+// past it says hasMore and its cursor.
+func (s *Service) databaseEventsField() *graphql.Field {
+	return &graphql.Field{
+		Type:        graphql.NewNonNull(databaseEventsPageGQLType),
+		Description: "A managed Postgres's events, newest first, as Render's databaseEvents. Without after, returns the last hour.",
+		Args: graphql.FieldConfigArgument{
+			"databaseId": gqlutil.ReqArg(graphql.String),
+			"after":      gqlutil.Arg(graphql.String),
+			"before":     gqlutil.Arg(graphql.String),
+			"limit":      gqlutil.Arg(graphql.Int),
+			"descending": gqlutil.Arg(graphql.Boolean),
+			"include":    gqlutil.Arg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+		},
+		Resolve: func(p graphql.ResolveParams) (any, error) {
+			after, err := core.ParseTime("after", gqlutil.Str(p.Args, "after"))
+			if err != nil {
+				return nil, err
+			}
+			before, err := core.ParseTime("before", gqlutil.Str(p.Args, "before"))
+			if err != nil {
+				return nil, err
+			}
+			descending, ok := p.Args["descending"].(bool)
+			return s.ListDatabase(p.Context, p.Args["databaseId"].(string), DatabaseFilter{
+				Types: gqlutil.StringList(p.Args["include"]),
+				After: after, Before: before, Limit: gqlutil.ClampedLimit(p.Args),
+				Ascending: ok && !descending,
+			})
+		},
+	}
+}
+
 // GraphQLQuery returns the list and global single-event fields for the
 // composition root to merge into the root Query.
 func (s *Service) GraphQLQuery() graphql.Fields {
@@ -398,6 +448,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				return s.List(p.Context, p.Args["serviceId"].(string), filterFromArgs(p.Args))
 			},
 		},
+		"databaseEvents": s.databaseEventsField(),
 	}
 }
 

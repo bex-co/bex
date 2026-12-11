@@ -268,6 +268,176 @@ const enMetrics: Record<string, TranslationEntry> = {
     message: "Instance type changed",
     description: "Chart event-marker label: the service's plan changed",
   },
+  "metrics.databaseEventMarkersLabel": {
+    message: "Database events",
+    description:
+      "Accessible label for the event-marker strip above a Postgres's chart (w37/m969)",
+  },
+  "metrics.eventDatabaseCreated": {
+    message: "Database created",
+    description:
+      "Postgres chart event-marker label, Render's: the database was created (w37/m969)",
+  },
+  "metrics.eventDatabaseAvailable": {
+    message: "Database available",
+    description:
+      "Postgres chart event-marker label, Render's: the database became available (w37/m969)",
+  },
+  "metrics.eventDatabaseUnavailable": {
+    message: "Database unavailable",
+    description:
+      "Postgres chart event-marker label, Render's: the database became unavailable (w37/m969)",
+  },
+  "metrics.eventDatabaseUnavailableOom": {
+    message: "Database unavailable (OOM)",
+    description:
+      "Postgres chart event-marker label, Render's: the database became unavailable because it ran out of memory (w37/m969)",
+  },
+  "metrics.eventDatabaseRestarted": {
+    message: "Database restarted",
+    description:
+      "Postgres chart event-marker label, Render's: the database was restarted (w37/m969)",
+  },
+  "metrics.eventDatabaseBackupStarted": {
+    message: "Backup started",
+    description:
+      "Postgres chart event-marker label, Render's: a backup (export) started (w37/m969)",
+  },
+  "metrics.eventDatabaseBackupCompleted": {
+    message: "Backup completed",
+    description:
+      "Postgres chart event-marker label, Render's: a backup (export) completed (w37/m969)",
+  },
+  "metrics.eventDatabaseBackupFailed": {
+    message: "Backup failed",
+    description:
+      "Postgres chart event-marker label, Render's: a backup (export) failed (w37/m969)",
+  },
+  "metrics.eventDatabaseRestored": {
+    message: "Database restored",
+    description:
+      "Postgres chart event-marker label, Render's: a restore into the database succeeded (w37/m969)",
+  },
+  "metrics.eventDatabaseRestoreFailed": {
+    message: "Database restore failed",
+    description:
+      "Postgres chart event-marker label, Render's: a restore into the database failed (w37/m969)",
+  },
+  "metrics.eventDatabaseWalArchiveFailed": {
+    message: "Database WAL archive failed",
+    description:
+      "Postgres chart event-marker label, Render's: WAL stopped reaching the archive (w37/m969)",
+  },
+  "metrics.eventDatabasePitrCheckpointStarted": {
+    message: "PITR checkpoint started",
+    description:
+      "Postgres chart event-marker label, Render's: a point-in-time-recovery checkpoint (base backup) started (w37/m969)",
+  },
+  "metrics.eventDatabasePitrCheckpointCompleted": {
+    message: "PITR checkpoint completed",
+    description:
+      "Postgres chart event-marker label, Render's: a point-in-time-recovery checkpoint completed (w37/m969)",
+  },
+  "metrics.eventDatabasePitrCheckpointFailed": {
+    message: "PITR checkpoint failed",
+    description:
+      "Postgres chart event-marker label, Render's: a point-in-time-recovery checkpoint failed (w37/m969)",
+  },
+  "metrics.eventDatabaseUpgradeStarted": {
+    message: "Database upgrade started",
+    description:
+      "Postgres chart event-marker label, Render's: a major-version upgrade started (w37/m969)",
+  },
+  "metrics.eventDatabaseUpgradeSucceeded": {
+    message: "Database upgrade succeeded",
+    description:
+      "Postgres chart event-marker label, Render's: a major-version upgrade succeeded (w37/m969)",
+  },
+  "metrics.eventDatabaseUpgradeFailed": {
+    message: "Database upgrade failed",
+    description:
+      "Postgres chart event-marker label, Render's: a major-version upgrade failed (w37/m969)",
+  },
+  "metrics.eventDatabaseHaStatusChanged": {
+    message: "HA status changed",
+    description:
+      "Postgres chart event-marker label, Render's: high availability was turned on or off (w37/m969)",
+  },
+  "metrics.eventDatabaseFailoverStarted": {
+    message: "HA failover started",
+    description:
+      "Postgres chart event-marker label, Render's: an HA failover started, no new primary yet (w37/m969)",
+  },
+  "metrics.eventDatabaseFailoverCompleted": {
+    message: "HA failover completed",
+    description:
+      "Postgres chart event-marker label, Render's: an HA failover completed, a standby became the primary (w37/m969)",
+  },
+  "metrics.eventDatabaseReadReplicasChanged": {
+    message: "Read replicas changed",
+    description:
+      "Postgres chart event-marker label, Render's: the read replicas were changed (w37/m969)",
+  },
+  "metrics.eventDatabaseReadReplicaStale": {
+    message: "Database read replica stale",
+    description:
+      "Postgres chart event-marker label, Render's: a read replica stopped syncing with its primary (w37/m969)",
+  },
+  "metrics.eventDatabasePlanChanged": {
+    message: "Database plan changed",
+    description:
+      "Postgres chart event-marker label, Render's: the database's plan changed (w37/m969)",
+  },
+  "metrics.eventDatabaseDiskSizeChanged": {
+    message: "Disk size changed",
+    description:
+      "Postgres chart event-marker label, Render's: the database's disk was resized (w37/m969)",
+  },
+  "metrics.eventDatabaseDiskAutoscalingEnabled": {
+    message: "Database disk autoscaling enabled",
+    description:
+      "Postgres chart event-marker label, Render's: disk autoscaling was turned on (w37/m969)",
+  },
+  "metrics.eventDatabaseDiskAutoscalingDisabled": {
+    message: "Database disk autoscaling disabled",
+    description:
+      "Postgres chart event-marker label, Render's: disk autoscaling was turned off (w37/m969)",
+  },
+  "metrics.eventDatabaseDiskAutoscalingChanged": {
+    message: "Disk autoscaling changed",
+    description:
+      "Postgres chart event-marker label, Render's events-picker name: disk autoscaling was turned on or off, an event that did not record which (w37/m969)",
+  },
+  "metrics.eventDatabaseConnectionPoolEnabled": {
+    message: "Database connection pool enabled",
+    description:
+      "Postgres chart event-marker label, Render's: the connection pool was turned on (w37/m969)",
+  },
+  "metrics.eventDatabaseConnectionPoolDisabled": {
+    message: "Database connection pool disabled",
+    description:
+      "Postgres chart event-marker label, Render's: the connection pool was turned off (w37/m969)",
+  },
+  "metrics.eventDatabaseConnectionPoolToggled": {
+    message: "Connection pool toggled",
+    description:
+      "Postgres chart event-marker label, Render's events-picker name: the connection pool was turned on or off, an event that did not record which (w37/m969)",
+  },
+  "metrics.eventDatabaseCredentialsCreated": {
+    message: "Database credentials created",
+    description:
+      "Postgres chart event-marker label, Render's: database credentials were created (w37/m969)",
+  },
+  "metrics.eventDatabaseCredentialsDeleted": {
+    message: "Database credentials deleted",
+    description:
+      "Postgres chart event-marker label, Render's: database credentials were deleted (w37/m969)",
+  },
+  "metrics.eventDatabaseChanged": {
+    message: "Database changed",
+    description:
+      "Postgres chart event-marker fallback label for an event without a type (w37/m969)",
+  },
   "metrics.networkTitle": {
     message: "Network Metrics",
     description: "Network metrics card title",

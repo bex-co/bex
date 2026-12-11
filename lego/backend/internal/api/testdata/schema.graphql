@@ -1426,6 +1426,12 @@ type DatabaseCredential {
   username: String
 }
 
+type DatabaseEventsPage {
+  cursor: String
+  events: [ServiceEvent!]!
+  hasMore: Boolean!
+}
+
 type DatabaseExport {
   createdAt: String
   expiresAt: String
@@ -2938,6 +2944,7 @@ type Query {
   databaseActions(id: String!, ownerId: String): [ActionDecision!]!
   databaseConnectionInfo(id: String!): PostgresConnectionInfo
   databaseCredentials(id: String!): [DatabaseCredential]
+  databaseEvents(after: String, before: String, databaseId: String!, descending: Boolean, include: [String!], limit: Int): DatabaseEventsPage!
   databaseExports(id: String!): [DatabaseExport]
   databaseExtensions(id: String!): [DatabaseExtension!]
   databaseInstanceTypes: [DatabaseInstanceType]

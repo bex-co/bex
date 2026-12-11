@@ -684,3 +684,39 @@ mutation DeployPostgresAdminApp(
     name
   }
 }
+
+# A Postgres's events for its Metrics charts' markers (w37/m969), Render's
+# databaseEvents: newest first in [after, before], a page of `limit` with
+# `hasMore` and a `cursor` timestamp the next page passes as `before` (it may
+# repeat events of that instant, dropped by id). Each event is the
+# ServiceEvent serviceEvent(id) answers; the markers read its type, time and
+# the details that word its title: the pool toggle's `enabled`, a failover's
+# `leaderId`, the HA change's `message` and an outage's `reasonCode`.
+query DatabaseEvents(
+  $databaseId: String!
+  $after: String!
+  $before: String
+  $limit: Int
+) {
+  databaseEvents(
+    databaseId: $databaseId
+    after: $after
+    before: $before
+    limit: $limit
+    descending: true
+  ) {
+    cursor
+    hasMore
+    events {
+      id
+      type
+      timestamp
+      details {
+        enabled
+        leaderId
+        message
+        reasonCode
+      }
+    }
+  }
+}

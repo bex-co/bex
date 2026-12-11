@@ -71,6 +71,18 @@ type fakeStore struct {
 	gotOwner          string
 	gotEventWorkspace string
 	gotEventID        string
+	// A database's events (w37/m969), and what ListDatabaseEvents was asked.
+	databaseRows      []store.ServiceEventLookup
+	gotDatabase       store.DatabaseEventFilter
+	gotDatabaseID     string
+	gotDatabaseOwner  string
+	databaseListCalls int
+}
+
+func (f *fakeStore) ListDatabaseEvents(_ context.Context, workspaceID, databaseID string, fil store.DatabaseEventFilter) ([]store.ServiceEventLookup, error) {
+	f.gotDatabaseOwner, f.gotDatabaseID, f.gotDatabase = workspaceID, databaseID, fil
+	f.databaseListCalls++
+	return f.databaseRows, nil
 }
 
 func (f *fakeStore) ListServiceEvents(_ context.Context, _, ownerWorkspace string, fil store.ServiceEventFilter) ([]store.ServiceEventRow, error) {

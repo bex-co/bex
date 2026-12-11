@@ -5,7 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { ADMIN_ONLY_REASON, ROLE_REASON } from "@/test/mocks/admin-only";
-import { billingCapabilities, viewerCapabilities } from "@/test/mocks/capabilities";
+import {
+  billingCapabilities,
+  viewerCapabilities,
+} from "@/test/mocks/capabilities";
 import { UnsavedChangesProvider } from "@/common/providers/unsaved-changes-provider";
 
 vi.mock("@tanstack/react-router", async (importOriginal) => {
@@ -26,7 +29,8 @@ const mockRestoreSnapshot = vi.fn();
 vi.mock("@/features/services/hooks/use-disks", () => ({
   useDisk: (...args: unknown[]) => mockUseDisk(...args),
   useDiskSnapshots: (...args: unknown[]) => mockUseDiskSnapshots(...args),
-  useDiskSnapshotWarning: (...args: unknown[]) => mockUseDiskSnapshotWarning(...args),
+  useDiskSnapshotWarning: (...args: unknown[]) =>
+    mockUseDiskSnapshotWarning(...args),
   useDiskMutations: () => ({
     addDisk: mockAddDisk,
     growDisk: mockGrowDisk,
@@ -48,6 +52,10 @@ vi.mock("@/features/metrics/hooks/use-datastore-metrics", () => ({
 // Its range picker's plan bound is an Apollo read too (w7/072): unbounded here.
 vi.mock("@/features/metrics/hooks/use-metrics-retention", () => ({
   useMetricsRetentionBound: () => undefined,
+}));
+// A Postgres's chart markers read its events through Apollo (w37/m969).
+vi.mock("@/features/metrics/hooks/use-database-events", () => ({
+  useDatabaseEvents: () => ({ events: [] }),
 }));
 
 import { DiskSection } from "@/features/services/components/disk-section";
@@ -102,14 +110,30 @@ function renderWithUnsavedGuard() {
   return { router, ...result };
 }
 
-const noDisk = { disk: null, loading: false, error: undefined, refetch: vi.fn() };
-const attached = {
-  disk: { id: "dsk-1", name: "data", mountPath: "/var/data", sizeGB: 10, serviceId: "srv-1" },
+const noDisk = {
+  disk: null,
   loading: false,
   error: undefined,
   refetch: vi.fn(),
 };
-const noSnapshots = { snapshots: [], loading: false, error: undefined, refetch: vi.fn() };
+const attached = {
+  disk: {
+    id: "dsk-1",
+    name: "data",
+    mountPath: "/var/data",
+    sizeGB: 10,
+    serviceId: "srv-1",
+  },
+  loading: false,
+  error: undefined,
+  refetch: vi.fn(),
+};
+const noSnapshots = {
+  snapshots: [],
+  loading: false,
+  error: undefined,
+  refetch: vi.fn(),
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -130,7 +154,13 @@ beforeEach(() => {
 
 describe("DiskSection", () => {
   it("quotes bex's own rate, not Render's", () => {
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
     // The 30%-off rate is the deliberate divergence from the captured Render
     // page; showing $0.25 would be quoting a competitor's price.
     expect(screen.getByText(/\$0\.175\/GB per month/)).toBeInTheDocument();
@@ -140,15 +170,27 @@ describe("DiskSection", () => {
   // w1/m693: Render's Disk tab on Free is its upgrade dialog alone, before
   // any disk is read (service-upgrade-dialog.test.tsx covers the dialog).
   it("opens the upgrade dialog on a free service, with no disk card and no disk read", async () => {
-    renderInRouter(<DiskSection serviceId="srv-1" plan="free" serviceType="web_service" />);
-    expect(await screen.findByRole("dialog", { name: "Enable Disk Access" })).toBeInTheDocument();
-    expect(screen.getByText(/Disks are not supported for free compute plans\./)).toBeInTheDocument();
+    renderInRouter(
+      <DiskSection serviceId="srv-1" plan="free" serviceType="web_service" />,
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Enable Disk Access" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Disks are not supported for free compute plans\./),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /add disk/i })).toBeNull();
     expect(mockUseDisk).toHaveBeenCalledWith("srv-1", { skip: true });
   });
 
   it("keeps a paid service's disk card, and reads its disk", () => {
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: /add disk/i })).toBeEnabled();
     expect(mockUseDisk).toHaveBeenCalledWith("srv-1", { skip: false });
@@ -156,7 +198,13 @@ describe("DiskSection", () => {
 
   it("shows Render's five warnings before the form", async () => {
     const user = userEvent.setup();
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
     await user.click(screen.getByRole("button", { name: /add disk/i }));
 
     for (const warning of [
@@ -172,13 +220,21 @@ describe("DiskSection", () => {
 
   it("defaults to 10GB and offers Render's 1/5/10/50/100 GB chips", async () => {
     const user = userEvent.setup();
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
     await user.click(screen.getByRole("button", { name: /add disk/i }));
 
     // Render's own chips, 1 GB included: bex absorbs Hetzner's 10 GB volume
     // minimum and reports and bills the chosen size (.pm/w8/215.md).
     for (const size of [1, 5, 10, 50, 100]) {
-      expect(screen.getByRole("button", { name: `${size} GB` })).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: `${size} GB` }),
+      ).toBeInTheDocument();
     }
     const size = screen.getByLabelText(/^size$/i);
     expect(size).toHaveValue(10);
@@ -188,15 +244,26 @@ describe("DiskSection", () => {
 
   it("adds a 1 GB disk", async () => {
     const user = userEvent.setup();
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
     await user.click(screen.getByRole("button", { name: /add disk/i }));
     await user.type(screen.getByLabelText(/mount path/i), "/var/data");
     await user.click(screen.getByRole("button", { name: "1 GB" }));
     expect(screen.getByLabelText(/^size$/i)).toHaveValue(1);
-    await user.click(screen.getAllByRole("button", { name: /add disk/i }).at(-1)!);
+    await user.click(
+      screen.getAllByRole("button", { name: /add disk/i }).at(-1)!,
+    );
 
     await waitFor(() =>
-      expect(mockAddDisk).toHaveBeenCalledWith({ mountPath: "/var/data", sizeGB: 1 }),
+      expect(mockAddDisk).toHaveBeenCalledWith({
+        mountPath: "/var/data",
+        sizeGB: 1,
+      }),
     );
   });
 
@@ -208,10 +275,18 @@ describe("DiskSection", () => {
     ["/etc/secrets", /reserved by the platform/i],
   ])("refuses %s before submitting", async (path, message) => {
     const user = userEvent.setup();
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
     await user.click(screen.getByRole("button", { name: /add disk/i }));
     await user.type(screen.getByLabelText(/mount path/i), path);
-    await user.click(screen.getAllByRole("button", { name: /add disk/i }).at(-1)!);
+    await user.click(
+      screen.getAllByRole("button", { name: /add disk/i }).at(-1)!,
+    );
 
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
     expect(mockAddDisk).not.toHaveBeenCalled();
@@ -219,14 +294,25 @@ describe("DiskSection", () => {
 
   it("submits a valid disk", async () => {
     const user = userEvent.setup();
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
     await user.click(screen.getByRole("button", { name: /add disk/i }));
     await user.type(screen.getByLabelText(/mount path/i), "/var/data");
     await user.click(screen.getByRole("button", { name: "50 GB" }));
-    await user.click(screen.getAllByRole("button", { name: /add disk/i }).at(-1)!);
+    await user.click(
+      screen.getAllByRole("button", { name: /add disk/i }).at(-1)!,
+    );
 
     await waitFor(() =>
-      expect(mockAddDisk).toHaveBeenCalledWith({ mountPath: "/var/data", sizeGB: 50 }),
+      expect(mockAddDisk).toHaveBeenCalledWith({
+        mountPath: "/var/data",
+        sizeGB: 50,
+      }),
     );
   });
 
@@ -234,7 +320,13 @@ describe("DiskSection", () => {
   // sizes to support, and bex-api refuses them too.
   it("stops a new disk at 1 TB and sends a larger size to support", async () => {
     const user = userEvent.setup();
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
     await user.click(screen.getByRole("button", { name: /add disk/i }));
     await user.type(screen.getByLabelText(/mount path/i), "/var/data");
     const size = screen.getByLabelText(/^size$/i);
@@ -246,23 +338,36 @@ describe("DiskSection", () => {
       "For sizes larger than 1 TB, please contact support.",
     );
     expect(size).toHaveAttribute("aria-invalid", "true");
-    await user.click(screen.getAllByRole("button", { name: /add disk/i }).at(-1)!);
+    await user.click(
+      screen.getAllByRole("button", { name: /add disk/i }).at(-1)!,
+    );
     expect(mockAddDisk).not.toHaveBeenCalled();
     expect(size).toHaveFocus();
 
     await user.clear(size);
     await user.type(size, "1000");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    await user.click(screen.getAllByRole("button", { name: /add disk/i }).at(-1)!);
+    await user.click(
+      screen.getAllByRole("button", { name: /add disk/i }).at(-1)!,
+    );
     await waitFor(() =>
-      expect(mockAddDisk).toHaveBeenCalledWith({ mountPath: "/var/data", sizeGB: 1000 }),
+      expect(mockAddDisk).toHaveBeenCalledWith({
+        mountPath: "/var/data",
+        sizeGB: 1000,
+      }),
     );
   });
 
   it("stops a grow at 1 TB and sends a larger size to support", async () => {
     const user = userEvent.setup();
     mockUseDisk.mockReturnValue(attached);
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
     await user.click(screen.getByRole("button", { name: /edit/i }));
     const size = screen.getByLabelText(/^size$/i);
     expect(size).toHaveAttribute("max", "1000");
@@ -272,7 +377,9 @@ describe("DiskSection", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "For sizes larger than 1 TB, please contact support.",
     );
-    expect(screen.getByRole("button", { name: /increase size/i })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /increase size/i }),
+    ).toBeDisabled();
 
     await user.clear(size);
     await user.type(size, "1000");
@@ -285,15 +392,26 @@ describe("DiskSection", () => {
   // Render, and the page says where to go instead.
   it("sends a disk already past 1 TB to support instead of offering a grow", async () => {
     const user = userEvent.setup();
-    mockUseDisk.mockReturnValue({ ...attached, disk: { ...attached.disk, sizeGB: 1500 } });
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    mockUseDisk.mockReturnValue({
+      ...attached,
+      disk: { ...attached.disk, sizeGB: 1500 },
+    });
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /edit/i }));
     expect(screen.getByRole("alert")).toHaveTextContent(
       "For sizes larger than 1 TB, please contact support.",
     );
-    expect(screen.getByRole("button", { name: /increase size/i })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /increase size/i }),
+    ).toBeDisabled();
   });
 
   // Render keeps the size field inert until you press Edit, so a page opened to
@@ -302,11 +420,19 @@ describe("DiskSection", () => {
   it("keeps the size field locked until Edit is pressed", async () => {
     const user = userEvent.setup();
     mockUseDisk.mockReturnValue(attached);
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
 
     const size = screen.getByLabelText(/^size$/i);
     expect(size).toBeDisabled();
-    expect(screen.queryByRole("button", { name: /increase size/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /increase size/i }),
+    ).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /edit/i }));
     expect(size).toBeEnabled();
@@ -315,7 +441,13 @@ describe("DiskSection", () => {
   it("cannot express a shrink on an attached disk", async () => {
     const user = userEvent.setup();
     mockUseDisk.mockReturnValue(attached);
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
 
     await user.click(screen.getByRole("button", { name: /edit/i }));
 
@@ -324,14 +456,22 @@ describe("DiskSection", () => {
     const size = screen.getByLabelText(/^size$/i);
     expect(size).toHaveAttribute("min", "10");
     // Still at the current size, so there is nothing to apply yet.
-    expect(screen.getByRole("button", { name: /increase size/i })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /increase size/i }),
+    ).toBeDisabled();
   });
 
   // The mount path is baked into the running pod's volume mount — changing it
   // is a detach and re-attach, not an edit — so it is never writable here.
   it("shows the mount path as a read-only field", () => {
     mockUseDisk.mockReturnValue(attached);
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
 
     const mountPath = screen.getByDisplayValue("/var/data");
     expect(mountPath).toHaveAttribute("readonly");
@@ -343,29 +483,51 @@ describe("DiskSection", () => {
   it("orders the cards the way Render orders them", () => {
     mockUseDisk.mockReturnValue(attached);
     const { container } = render(
-      <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
     );
 
-    const titles = [...container.querySelectorAll('[data-slot="card-title"]')].map((el) =>
-      el.textContent?.trim(),
-    );
-    expect(titles).toEqual(["Recent Metrics", "Disk Configuration", "Snapshots", "Delete disk"]);
+    const titles = [
+      ...container.querySelectorAll('[data-slot="card-title"]'),
+    ].map((el) => el.textContent?.trim());
+    expect(titles).toEqual([
+      "Recent Metrics",
+      "Disk Configuration",
+      "Snapshots",
+      "Delete disk",
+    ]);
   });
 
   it("warns that deleting destroys the data", async () => {
     const user = userEvent.setup();
     mockUseDisk.mockReturnValue(attached);
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
     await user.click(screen.getByRole("button", { name: /delete disk/i }));
 
-    expect(await screen.findByText(/all data on the disk will be lost/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/all data on the disk will be lost/i),
+    ).toBeInTheDocument();
     expect(mockDeleteDisk).not.toHaveBeenCalled();
 
     // Same typed-phrase gate as restore: deleting a disk destroys a volume the
     // tenant is paying for and cannot get back.
-    const confirm = screen.getAllByRole("button", { name: /delete disk/i }).at(-1)!;
+    const confirm = screen
+      .getAllByRole("button", { name: /delete disk/i })
+      .at(-1)!;
     expect(confirm).toBeDisabled();
-    await user.type(screen.getByLabelText(/type/i), "sudo delete disk /var/data");
+    await user.type(
+      screen.getByLabelText(/type/i),
+      "sudo delete disk /var/data",
+    );
     await waitFor(() => expect(confirm).toBeEnabled());
     await user.click(confirm);
     await waitFor(() => expect(mockDeleteDisk).toHaveBeenCalledWith("dsk-1"));
@@ -373,8 +535,16 @@ describe("DiskSection", () => {
 
   it("carries Render's database-recovery warning, bold data-loss clause, and 24-hour cadence banner on the snapshots card", () => {
     mockUseDisk.mockReturnValue(attached);
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
-    expect(screen.getByText(/don't restore a disk to recover a database/i)).toBeInTheDocument();
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
+    expect(
+      screen.getByText(/don't restore a disk to recover a database/i),
+    ).toBeInTheDocument();
 
     // Render's 24-hour cadence info banner (docs/render-artifacts/disks.md:30, w35/m827).
     const note = screen.getByRole("note");
@@ -393,7 +563,11 @@ describe("DiskSection", () => {
     mockUseDisk.mockReturnValue(attached);
     mockUseDiskSnapshots.mockReturnValue({ ...noSnapshots, loading: true });
     const { container, unmount } = render(
-      <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
     );
     const slot = container.querySelector("[data-snapshots-loading]")!;
     const reserved = slot.querySelector(".invisible")!.textContent;
@@ -401,9 +575,15 @@ describe("DiskSection", () => {
 
     mockUseDiskSnapshots.mockReturnValue(noSnapshots);
     const ready = render(
-      <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
     );
-    expect(ready.container.querySelector("[data-snapshots-loading]")).toBeNull();
+    expect(
+      ready.container.querySelector("[data-snapshots-loading]"),
+    ).toBeNull();
     const empty = screen.getByText(/no snapshots/i).parentElement!;
     expect(reserved).toBe(empty.textContent);
   });
@@ -414,10 +594,20 @@ describe("DiskSection", () => {
     mockUseDiskSnapshots.mockReturnValue({
       ...noSnapshots,
       snapshots: [
-        { createdAt: "2026-08-23T02:00:00Z", snapshotKey: "key-1", instanceId: "srv-1" },
+        {
+          createdAt: "2026-08-23T02:00:00Z",
+          snapshotKey: "key-1",
+          instanceId: "srv-1",
+        },
       ],
     });
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
 
     await user.click(screen.getByRole("button", { name: /^restore$/i }));
     const lossClause = await screen.findByText(
@@ -433,10 +623,15 @@ describe("DiskSection", () => {
     const confirm = screen.getByRole("button", { name: /restore disk/i });
     expect(confirm).toBeDisabled();
 
-    await user.type(screen.getByLabelText(/type/i), "sudo restore disk /var/data");
+    await user.type(
+      screen.getByLabelText(/type/i),
+      "sudo restore disk /var/data",
+    );
     await waitFor(() => expect(confirm).toBeEnabled());
     await user.click(confirm);
-    await waitFor(() => expect(mockRestoreSnapshot).toHaveBeenCalledWith("dsk-1", "key-1"));
+    await waitFor(() =>
+      expect(mockRestoreSnapshot).toHaveBeenCalledWith("dsk-1", "key-1"),
+    );
   });
 
   // A near-miss must not run: the phrase is compared exactly.
@@ -446,15 +641,30 @@ describe("DiskSection", () => {
     mockUseDiskSnapshots.mockReturnValue({
       ...noSnapshots,
       snapshots: [
-        { createdAt: "2026-08-23T02:00:00Z", snapshotKey: "key-1", instanceId: "srv-1" },
+        {
+          createdAt: "2026-08-23T02:00:00Z",
+          snapshotKey: "key-1",
+          instanceId: "srv-1",
+        },
       ],
     });
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
 
     await user.click(screen.getByRole("button", { name: /^restore$/i }));
-    await user.type(screen.getByLabelText(/type/i), "sudo restore disk /var/dat");
+    await user.type(
+      screen.getByLabelText(/type/i),
+      "sudo restore disk /var/dat",
+    );
 
-    expect(screen.getByRole("button", { name: /restore disk/i })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /restore disk/i }),
+    ).toBeDisabled();
     expect(mockRestoreSnapshot).not.toHaveBeenCalled();
   });
 
@@ -492,7 +702,13 @@ describe("DiskSection", () => {
             degradedSources: [],
           },
     );
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
 
     expect(screen.getByText("Recent Metrics")).toBeInTheDocument();
     const viewAll = screen.getByRole("link", { name: /view all metrics/i });
@@ -515,7 +731,11 @@ describe("DiskSection", () => {
       48 * 60 * 60 * 1000,
     );
 
-    const kinds = mockUseDatastoreMetrics.mock.calls.map((c) => [c[0], c[1], c[2]]);
+    const kinds = mockUseDatastoreMetrics.mock.calls.map((c) => [
+      c[0],
+      c[1],
+      c[2],
+    ]);
     expect(kinds).toContainEqual(["service", "srv-1", "disk"]);
     expect(kinds).toContainEqual(["service", "srv-1", "disk_capacity"]);
   });
@@ -526,12 +746,20 @@ describe("DiskSection", () => {
   // not view; the disk itself stays readable. A Viewer sees the chart.
   describe("usage per role (w9/m621)", () => {
     const titles = (container: HTMLElement) =>
-      [...container.querySelectorAll('[data-slot="card-title"]')].map((el) => el.textContent?.trim());
+      [...container.querySelectorAll('[data-slot="card-title"]')].map((el) =>
+        el.textContent?.trim(),
+      );
 
     it("leaves the usage card out for a Billing member, with no metric read", () => {
       vi.mocked(useCapabilities).mockReturnValue(billingCapabilities());
       mockUseDisk.mockReturnValue(attached);
-      const { container } = render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+      const { container } = render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
+      );
 
       expect(titles(container)).toEqual(["Disk Configuration", "Snapshots"]);
       expect(mockUseDatastoreMetrics).not.toHaveBeenCalled();
@@ -540,15 +768,31 @@ describe("DiskSection", () => {
     it("graphs the usage for a Viewer", () => {
       vi.mocked(useCapabilities).mockReturnValue(viewerCapabilities());
       mockUseDisk.mockReturnValue(attached);
-      const { container } = render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+      const { container } = render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
+      );
 
-      expect(titles(container)).toEqual(["Recent Metrics", "Disk Configuration", "Snapshots"]);
+      expect(titles(container)).toEqual([
+        "Recent Metrics",
+        "Disk Configuration",
+        "Snapshots",
+      ]);
       expect(mockUseDatastoreMetrics).toHaveBeenCalled();
     });
   });
 
   it("shows no usage chart before a disk is attached", () => {
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
 
     expect(screen.queryByText("Recent Metrics")).not.toBeInTheDocument();
     expect(mockUseDatastoreMetrics).not.toHaveBeenCalled();
@@ -558,7 +802,9 @@ describe("DiskSection", () => {
   // one — before w1/m86 a paid cron showed an enabled Add Disk that always
   // 400'd.
   it("explains why a cron job cannot have a disk, instead of offering one", () => {
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="cron_job" />);
+    render(
+      <DiskSection serviceId="srv-1" plan="starter" serviceType="cron_job" />,
+    );
 
     expect(
       screen.getByText(/need a long-running instance to mount on/i),
@@ -568,7 +814,9 @@ describe("DiskSection", () => {
 
   // Wrong type is reported ahead of the plan, because upgrading cannot fix it.
   it("reports the type problem before the plan problem", () => {
-    render(<DiskSection serviceId="srv-1" plan="free" serviceType="cron_job" />);
+    render(
+      <DiskSection serviceId="srv-1" plan="free" serviceType="cron_job" />,
+    );
 
     expect(
       screen.getByText(/need a long-running instance to mount on/i),
@@ -587,14 +835,25 @@ describe("DiskSection", () => {
       ...noSnapshots,
       error: new CombinedGraphQLErrors({
         errors: [
-          { message: "internal error", extensions: { code: "DISK_SNAPSHOTS_NOT_CONFIGURED" } },
+          {
+            message: "internal error",
+            extensions: { code: "DISK_SNAPSHOTS_NOT_CONFIGURED" },
+          },
         ],
       } as never),
     });
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
 
     expect(screen.getByText(/snapshots aren't set up/i)).toBeInTheDocument();
-    expect(screen.getByText(/ask an operator to enable them/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/ask an operator to enable them/i),
+    ).toBeInTheDocument();
     // The sanitized server prose must not reach the tenant.
     expect(screen.queryByText(/internal error/i)).not.toBeInTheDocument();
   });
@@ -606,14 +865,24 @@ describe("DiskSection", () => {
     mockUseDiskSnapshots.mockReturnValue({
       ...noSnapshots,
       error: new CombinedGraphQLErrors({
-        errors: [{ message: "internal error", extensions: { code: "INTERNAL" } }],
+        errors: [
+          { message: "internal error", extensions: { code: "INTERNAL" } },
+        ],
       } as never),
     });
-    render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+    render(
+      <DiskSection
+        serviceId="srv-1"
+        plan="starter"
+        serviceType="web_service"
+      />,
+    );
 
     expect(screen.getByText(/snapshots are unavailable/i)).toBeInTheDocument();
     // bex-api redacts an outage's cause; the panel says so in its own words.
-    expect(screen.getByText(/something went wrong while loading/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/something went wrong while loading/i),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/aren't set up/i)).not.toBeInTheDocument();
   });
 
@@ -629,7 +898,13 @@ describe("DiskSection", () => {
     it("says nothing extra while snapshots are on schedule", () => {
       mockUseDisk.mockReturnValue(attached);
       mockUseDiskSnapshotWarning.mockReturnValue(null);
-      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
+      );
 
       expect(screen.getByText(/no snapshots yet/i)).toBeInTheDocument();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -637,8 +912,17 @@ describe("DiskSection", () => {
 
     it("warns when a nightly snapshot is overdue, instead of 'not yet'", () => {
       mockUseDisk.mockReturnValue(attached);
-      mockUseDiskSnapshotWarning.mockReturnValue({ state: "overdue", dueBy: due });
-      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+      mockUseDiskSnapshotWarning.mockReturnValue({
+        state: "overdue",
+        dueBy: due,
+      });
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
+      );
 
       const alert = screen.getByRole("alert");
       expect(alert).toHaveTextContent(/no recent snapshot/i);
@@ -656,7 +940,13 @@ describe("DiskSection", () => {
         ["other", /last snapshot attempt failed/i],
       ] as const) {
         mockUseDiskSnapshotWarning.mockReturnValue({ state: "failing", stage });
-        const { unmount } = render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+        const { unmount } = render(
+          <DiskSection
+            serviceId="srv-1"
+            plan="starter"
+            serviceType="web_service"
+          />,
+        );
         const alert = screen.getByRole("alert");
         expect(alert).toHaveTextContent(/last snapshot failed/i);
         expect(alert).toHaveTextContent(copy);
@@ -667,12 +957,25 @@ describe("DiskSection", () => {
 
     it("warns that snapshots aren't running, and keeps existing ones restorable", () => {
       mockUseDisk.mockReturnValue(attached);
-      mockUseDiskSnapshots.mockReturnValue({ ...noSnapshots, snapshots: [snapshot] });
+      mockUseDiskSnapshots.mockReturnValue({
+        ...noSnapshots,
+        snapshots: [snapshot],
+      });
       mockUseDiskSnapshotWarning.mockReturnValue({ state: "unavailable" });
-      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
+      );
 
-      expect(screen.getByRole("alert")).toHaveTextContent(/snapshots aren't running/i);
-      expect(screen.getByRole("button", { name: /restore/i })).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /snapshots aren't running/i,
+      );
+      expect(
+        screen.getByRole("button", { name: /restore/i }),
+      ).toBeInTheDocument();
     });
   });
 
@@ -693,13 +996,21 @@ describe("DiskSection", () => {
     it("disables Add Disk with the admin-only tooltip for a Developer in a protected environment", async () => {
       vi.mocked(useAdminOnlyActions).mockReturnValue(protectedDeveloperActions);
       const user = userEvent.setup();
-      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
+      );
 
       expect(useAdminOnlyActions).toHaveBeenCalledWith("service", "srv-1");
       const addButton = screen.getByRole("button", { name: /add disk/i });
       expect(addButton).toBeDisabled();
       await user.hover(addButton.parentElement!);
-      expect(await screen.findByRole("tooltip")).toHaveTextContent(ADMIN_ONLY_REASON);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        ADMIN_ONLY_REASON,
+      );
       await user.click(addButton);
       expect(screen.queryByLabelText(/mount path/i)).toBeNull();
       expect(mockAddDisk).not.toHaveBeenCalled();
@@ -708,9 +1019,18 @@ describe("DiskSection", () => {
     it("disables Delete Disk and Snapshot Restore while keeping Edit enabled for a protected Developer", async () => {
       vi.mocked(useAdminOnlyActions).mockReturnValue(protectedDeveloperActions);
       mockUseDisk.mockReturnValue(attached);
-      mockUseDiskSnapshots.mockReturnValue({ ...noSnapshots, snapshots: [snapshot] });
+      mockUseDiskSnapshots.mockReturnValue({
+        ...noSnapshots,
+        snapshots: [snapshot],
+      });
       const user = userEvent.setup();
-      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
+      );
 
       // UpdateDisk stays open to Developers in protected environments.
       expect(screen.getByRole("button", { name: /edit/i })).toBeEnabled();
@@ -719,7 +1039,9 @@ describe("DiskSection", () => {
       const restoreButton = screen.getByRole("button", { name: /^restore$/i });
       expect(restoreButton).toBeDisabled();
       await user.hover(restoreButton.parentElement!);
-      expect(await screen.findByRole("tooltip")).toHaveTextContent(ADMIN_ONLY_REASON);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        ADMIN_ONLY_REASON,
+      );
       await user.click(restoreButton);
       expect(screen.queryByRole("alertdialog")).toBeNull();
       expect(mockRestoreSnapshot).not.toHaveBeenCalled();
@@ -728,7 +1050,9 @@ describe("DiskSection", () => {
       const deleteButton = screen.getByRole("button", { name: /delete disk/i });
       expect(deleteButton).toBeDisabled();
       await user.hover(deleteButton.parentElement!);
-      expect(await screen.findByRole("tooltip")).toHaveTextContent(ADMIN_ONLY_REASON);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        ADMIN_ONLY_REASON,
+      );
       await user.click(deleteButton);
       expect(screen.queryByRole("alertdialog")).toBeNull();
       expect(mockDeleteDisk).not.toHaveBeenCalled();
@@ -738,7 +1062,13 @@ describe("DiskSection", () => {
       vi.mocked(useAdminOnlyActions).mockReturnValue(() => ROLE_REASON);
       mockUseDisk.mockReturnValue(attached);
       const user = userEvent.setup();
-      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
+      );
 
       const editButton = screen.getByRole("button", { name: /edit/i });
       expect(editButton).toBeDisabled();
@@ -749,17 +1079,32 @@ describe("DiskSection", () => {
     it("keeps Add, Edit, Delete, and Restore enabled for an Admin in a protected environment", () => {
       vi.mocked(useAdminOnlyActions).mockReturnValue(() => undefined);
       const { unmount } = render(
-        <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
       );
       expect(screen.getByRole("button", { name: /add disk/i })).toBeEnabled();
       unmount();
 
       mockUseDisk.mockReturnValue(attached);
-      mockUseDiskSnapshots.mockReturnValue({ ...noSnapshots, snapshots: [snapshot] });
-      render(<DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />);
+      mockUseDiskSnapshots.mockReturnValue({
+        ...noSnapshots,
+        snapshots: [snapshot],
+      });
+      render(
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
+      );
       expect(screen.getByRole("button", { name: /edit/i })).toBeEnabled();
       expect(screen.getByRole("button", { name: /^restore$/i })).toBeEnabled();
-      expect(screen.getByRole("button", { name: /delete disk/i })).toBeEnabled();
+      expect(
+        screen.getByRole("button", { name: /delete disk/i }),
+      ).toBeEnabled();
     });
   });
 
@@ -770,7 +1115,11 @@ describe("DiskSection", () => {
     it("updates the displayed size and mount path when polling brings out-of-band disk changes while clean", () => {
       mockUseDisk.mockReturnValue(attached);
       const { rerender } = render(
-        <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
       );
       expect(screen.getByLabelText(/^size$/i)).toHaveValue(10);
       expect(screen.getByDisplayValue("/var/data")).toBeInTheDocument();
@@ -780,7 +1129,11 @@ describe("DiskSection", () => {
         disk: { ...attached.disk, sizeGB: 25, mountPath: "/mnt/data" },
       });
       rerender(
-        <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
       );
       expect(screen.getByLabelText(/^size$/i)).toHaveValue(25);
       expect(screen.getByDisplayValue("/mnt/data")).toBeInTheDocument();
@@ -790,7 +1143,11 @@ describe("DiskSection", () => {
       const user = userEvent.setup();
       mockUseDisk.mockReturnValue(attached);
       const { rerender } = render(
-        <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
       );
 
       await user.click(screen.getByRole("button", { name: /edit/i }));
@@ -805,7 +1162,11 @@ describe("DiskSection", () => {
         disk: { ...attached.disk, sizeGB: 15 },
       });
       rerender(
-        <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
       );
       expect(screen.getByLabelText(/^size$/i)).toHaveValue(40);
       expect(screen.getByLabelText(/^size$/i)).toHaveAttribute("min", "15");
@@ -816,7 +1177,11 @@ describe("DiskSection", () => {
         disk: { ...attached.disk, id: "dsk-2", sizeGB: 50 },
       });
       rerender(
-        <DiskSection serviceId="srv-1" plan="starter" serviceType="web_service" />,
+        <DiskSection
+          serviceId="srv-1"
+          plan="starter"
+          serviceType="web_service"
+        />,
       );
       expect(screen.getByLabelText(/^size$/i)).toHaveValue(50);
       expect(screen.getByLabelText(/^size$/i)).toBeDisabled();
@@ -838,11 +1203,15 @@ describe("DiskSection", () => {
 
       const modal = await screen.findByRole("alertdialog");
       expect(
-        within(modal).getByRole("heading", { name: "Discard unsaved changes?" }),
+        within(modal).getByRole("heading", {
+          name: "Discard unsaved changes?",
+        }),
       ).toBeInTheDocument();
       expect(modal.querySelector("strong")).toHaveTextContent("the Size field");
 
-      await user.click(within(modal).getByRole("button", { name: "Keep editing" }));
+      await user.click(
+        within(modal).getByRole("button", { name: "Keep editing" }),
+      );
       await waitFor(() =>
         expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
       );
@@ -871,7 +1240,9 @@ describe("DiskSection", () => {
       await user.type(size, "30");
       await user.click(screen.getByRole("button", { name: /increase size/i }));
 
-      await waitFor(() => expect(mockGrowDisk).toHaveBeenCalledWith("dsk-1", 30));
+      await waitFor(() =>
+        expect(mockGrowDisk).toHaveBeenCalledWith("dsk-1", 30),
+      );
       // Failed grow keeps the draft and keeps protecting against accidental exit.
       expect(size).toBeEnabled();
       expect(size).toHaveValue(30);
@@ -879,7 +1250,9 @@ describe("DiskSection", () => {
         router.history.push("/services/srv-1/events");
       });
       const modal = await screen.findByRole("alertdialog");
-      await user.click(within(modal).getByRole("button", { name: "Keep editing" }));
+      await user.click(
+        within(modal).getByRole("button", { name: "Keep editing" }),
+      );
       await waitFor(() =>
         expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
       );

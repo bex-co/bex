@@ -125,6 +125,11 @@ func (s *conformEventStore) ServiceEventWorkspaces(context.Context, string) ([]s
 	return nil, nil
 }
 
+// ListDatabaseEvents lists no database's events: this store serves services.
+func (*conformEventStore) ListDatabaseEvents(context.Context, string, string, store.DatabaseEventFilter) ([]store.ServiceEventLookup, error) {
+	return nil, nil
+}
+
 func (s *conformEventStore) GetServiceEvent(_ context.Context, workspaceID, eventID string) (store.ServiceEventLookup, error) {
 	if workspaceID == core.DefaultTenant {
 		for _, row := range s.rows {

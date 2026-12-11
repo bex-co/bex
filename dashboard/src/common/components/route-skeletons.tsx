@@ -4928,6 +4928,7 @@ function DatastoreMetricsCardSkeleton({
                 {t(chart.description)}
               </p>
             )}
+            {kind === "database" && <div className="h-6" />}
             <Skeleton className="w-full rounded-md" style={CHART_FRAME_STYLE} />
           </div>
         ))}

@@ -519,6 +519,7 @@ export function NetworkMetricsCard({
           resource={resource}
           window={window}
           markers={markers}
+          markersServiceId={resource}
         />
       </CardContent>
     </Card>

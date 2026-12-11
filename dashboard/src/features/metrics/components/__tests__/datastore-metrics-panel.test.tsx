@@ -20,8 +20,15 @@ import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-r
 import { useMetrics } from "@/features/metrics/hooks/use-metrics";
 import { useMonthToDateBandwidth } from "@/features/metrics/hooks/use-month-to-date-bandwidth";
 import {
+  useDatabaseEvents,
+  type DatabaseEventView,
+} from "@/features/metrics/hooks/use-database-events";
+import {
   DISK_DEFAULT_RANGE_PRESET,
   RANGE_PRESETS,
+  clusterZoomWindow,
+  zoomRange,
+  type CustomRange,
   type RangeBound,
   type RangeSelection,
 } from "@/features/metrics/lib/range";
@@ -66,6 +73,11 @@ vi.mock("@/features/metrics/hooks/use-month-to-date-bandwidth", () => ({
     error: undefined,
   })),
 }));
+// A Postgres's events (w37/m969) are Apollo too; their hook has its own
+// test, so the panel's tests set the events it answers.
+vi.mock("@/features/metrics/hooks/use-database-events", () => ({
+  useDatabaseEvents: vi.fn(() => ({ events: [] })),
+}));
 // The plan's window is bex-api's `metricsRetention` (Apollo); its own hook
 // test covers the read, so the panel's tests set the bound it hands over.
 vi.mock("@/features/metrics/hooks/use-metrics-retention", () => ({
@@ -73,6 +85,7 @@ vi.mock("@/features/metrics/hooks/use-metrics-retention", () => ({
 }));
 
 const mockUseDatastoreMetrics = vi.mocked(useDatastoreMetrics);
+const mockUseDatabaseEvents = vi.mocked(useDatabaseEvents);
 const mockUseMetricsRetentionBound = vi.mocked(useMetricsRetentionBound);
 
 // Radix Select leans on APIs jsdom doesn't implement.
@@ -1849,5 +1862,155 @@ describe("DatastoreMetricsPanel zoom", () => {
     dragAcrossFirstChart();
 
     expect(onRangeChange).not.toHaveBeenCalled();
+  });
+});
+
+// w37/m969: a Postgres's Metrics charts mark its events, as Render's do, and a
+// count badge zooms the page to its cluster; a Key Value's carry none.
+describe("DatastoreMetricsPanel event markers", () => {
+  // The charts' three samples a minute apart, and a custom range over them.
+  const T0 = 1_751_800_000_000;
+  const RANGE: CustomRange = {
+    id: "custom",
+    startTime: new Date(T0).toISOString(),
+    endTime: new Date(T0 + 2 * 60_000).toISOString(),
+    resolutionSeconds: 60,
+  };
+  const at = (seconds: number) => new Date(T0 + seconds * 1000).toISOString();
+  const dbEvent = (
+    id: string,
+    type: string,
+    seconds: number,
+    details: Partial<NonNullable<DatabaseEventView["details"]>> = {},
+  ): DatabaseEventView => ({
+    __typename: "ServiceEvent",
+    id,
+    type,
+    timestamp: at(seconds),
+    details: {
+      __typename: "ServiceEventDetails",
+      enabled: null,
+      leaderId: null,
+      message: null,
+      reasonCode: null,
+      ...details,
+    },
+  });
+  // A backup and a restart two seconds apart share a count badge; a failover
+  // a minute on stands alone; an outage before the range marks nothing.
+  const EVENTS = [
+    dbEvent("evt-backup", "postgres_backup_completed", 30),
+    dbEvent("evt-restart", "postgres_restarted", 32),
+    dbEvent("evt-failover", "postgres_cluster_leader_changed", 100, {
+      leaderId: "dpg-abc-2",
+    }),
+    dbEvent("evt-before", "postgres_unavailable", -3600),
+  ];
+
+  beforeEach(() => {
+    mockUseDatastoreMetrics.mockReset();
+    mockUseMetricsRetentionBound.mockReset();
+    mockUseDatabaseEvents.mockReset();
+    mockUseDatastoreMetrics.mockReturnValue(seriesResult("bytes", [1, 2, 3]));
+    mockUseDatabaseEvents.mockReturnValue({ events: EVENTS });
+  });
+
+  function renderPanel(kind: "database" | "keyvalue", onRangeChange = vi.fn()) {
+    render(
+      <DatastoreMetricsPanel
+        kind={kind}
+        resource="dpg-abc"
+        range={RANGE}
+        onRangeChange={onRangeChange}
+      />,
+    );
+    return onRangeChange;
+  }
+
+  it("marks every chart of a Postgres with its events in the range, in Render's words", () => {
+    renderPanel("database");
+
+    expect(mockUseDatabaseEvents).toHaveBeenLastCalledWith("dpg-abc", {
+      startTime: RANGE.startTime,
+      endTime: RANGE.endTime,
+      skip: false,
+    });
+    const charts = screen.getAllByRole("img", {
+      name: /^(Line|Bar) chart/,
+    });
+    const strips = screen.getAllByRole("list", { name: "Database events" });
+    // Every chart, the Outbound Bandwidth one included, has its strip: a
+    // count badge for the pair and the failover's own badge.
+    expect(strips).toHaveLength(charts.length);
+    for (const strip of strips) {
+      const badges = within(strip).getAllByRole("listitem");
+      expect(badges).toHaveLength(2);
+      expect(
+        within(badges[0]).getByRole("button", { name: "Zoom to 2 events" }),
+      ).toHaveTextContent("2");
+      expect(
+        within(badges[1]).getByRole("img", { name: "HA failover completed" }),
+      ).toBeInTheDocument();
+    }
+    // A Postgres's badge opens nothing: bex has no Postgres event timeline.
+    expect(within(strips[0]).queryByRole("link")).toBeNull();
+  });
+
+  it("names a single badge's event in its tooltip on focus", async () => {
+    renderPanel("database");
+    const [strip] = screen.getAllByRole("list", { name: "Database events" });
+    const failover = within(strip).getByRole("img", {
+      name: "HA failover completed",
+    });
+
+    act(() => failover.focus());
+
+    expect(within(strip).getByText("HA failover completed")).toBeVisible();
+    expect(within(strip).queryByText("Click to view details")).toBeNull();
+  });
+
+  // Render pads a cluster under 5 minutes by 10 s each side, then widens a
+  // window under 30 s to 30 s about its middle: 0:20–0:42 reads 0:16–0:46.
+  const CLUSTER = zoomRange(...clusterZoomWindow([T0 + 30_000, T0 + 32_000]));
+
+  it("zooms the page to a count badge's cluster on a click", async () => {
+    const onRangeChange = renderPanel("database");
+    const [strip] = screen.getAllByRole("list", { name: "Database events" });
+
+    await userEvent.click(
+      within(strip).getByRole("button", { name: "Zoom to 2 events" }),
+    );
+
+    expect(CLUSTER).toMatchObject({ startTime: at(16), endTime: at(46) });
+    expect(onRangeChange).toHaveBeenCalledWith(CLUSTER);
+  });
+
+  it("zooms from the keyboard too, and says so in its tooltip", async () => {
+    const onRangeChange = renderPanel("database");
+    const [strip] = screen.getAllByRole("list", { name: "Database events" });
+    const badge = within(strip).getByRole("button", {
+      name: "Zoom to 2 events",
+    });
+
+    act(() => badge.focus());
+    expect(within(strip).getByText("Click to view 2 events")).toBeVisible();
+    expect(within(strip).getByText("Backup completed")).toBeVisible();
+    expect(within(strip).getByText("Database restarted")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+
+    expect(onRangeChange).toHaveBeenCalledWith(CLUSTER);
+  });
+
+  it("marks nothing on a Key Value's charts, as Render's", () => {
+    renderPanel("keyvalue");
+
+    expect(mockUseDatabaseEvents).toHaveBeenLastCalledWith(
+      "dpg-abc",
+      expect.objectContaining({ skip: true }),
+    );
+    expect(screen.queryAllByRole("list", { name: "Database events" })).toEqual(
+      [],
+    );
+    expect(screen.queryByRole("button", { name: /^Zoom to/ })).toBeNull();
   });
 });

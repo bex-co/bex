@@ -132,6 +132,10 @@ vi.mock("@/features/metrics/hooks/use-metrics-retention", () => ({
     return undefined;
   },
 }));
+// A Postgres's chart markers read its events through Apollo (w37/m969).
+vi.mock("@/features/metrics/hooks/use-database-events", () => ({
+  useDatabaseEvents: () => ({ events: [] }),
+}));
 
 // The Network Metrics card's Outbound Bandwidth reads (w6/m868) are Apollo
 // too, recorded for the same typed-id check.

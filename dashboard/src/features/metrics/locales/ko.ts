@@ -243,6 +243,176 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "인스턴스 유형 변경됨",
     description: "Chart event-marker label: the service's plan changed",
   },
+  "metrics.databaseEventMarkersLabel": {
+    message: "데이터베이스 이벤트",
+    description:
+      "Accessible label for the event-marker strip above a Postgres's chart (w37/m969)",
+  },
+  "metrics.eventDatabaseCreated": {
+    message: "데이터베이스 생성됨",
+    description:
+      "Postgres chart event-marker label, Render's: the database was created (w37/m969)",
+  },
+  "metrics.eventDatabaseAvailable": {
+    message: "데이터베이스 사용 가능",
+    description:
+      "Postgres chart event-marker label, Render's: the database became available (w37/m969)",
+  },
+  "metrics.eventDatabaseUnavailable": {
+    message: "데이터베이스 사용 불가",
+    description:
+      "Postgres chart event-marker label, Render's: the database became unavailable (w37/m969)",
+  },
+  "metrics.eventDatabaseUnavailableOom": {
+    message: "데이터베이스 사용 불가(OOM)",
+    description:
+      "Postgres chart event-marker label, Render's: the database became unavailable because it ran out of memory (w37/m969)",
+  },
+  "metrics.eventDatabaseRestarted": {
+    message: "데이터베이스 재시작됨",
+    description:
+      "Postgres chart event-marker label, Render's: the database was restarted (w37/m969)",
+  },
+  "metrics.eventDatabaseBackupStarted": {
+    message: "백업 시작됨",
+    description:
+      "Postgres chart event-marker label, Render's: a backup (export) started (w37/m969)",
+  },
+  "metrics.eventDatabaseBackupCompleted": {
+    message: "백업 완료됨",
+    description:
+      "Postgres chart event-marker label, Render's: a backup (export) completed (w37/m969)",
+  },
+  "metrics.eventDatabaseBackupFailed": {
+    message: "백업 실패",
+    description:
+      "Postgres chart event-marker label, Render's: a backup (export) failed (w37/m969)",
+  },
+  "metrics.eventDatabaseRestored": {
+    message: "데이터베이스 복원됨",
+    description:
+      "Postgres chart event-marker label, Render's: a restore into the database succeeded (w37/m969)",
+  },
+  "metrics.eventDatabaseRestoreFailed": {
+    message: "데이터베이스 복원 실패",
+    description:
+      "Postgres chart event-marker label, Render's: a restore into the database failed (w37/m969)",
+  },
+  "metrics.eventDatabaseWalArchiveFailed": {
+    message: "데이터베이스 WAL 아카이브 실패",
+    description:
+      "Postgres chart event-marker label, Render's: WAL stopped reaching the archive (w37/m969)",
+  },
+  "metrics.eventDatabasePitrCheckpointStarted": {
+    message: "PITR 체크포인트 시작됨",
+    description:
+      "Postgres chart event-marker label, Render's: a point-in-time-recovery checkpoint (base backup) started (w37/m969)",
+  },
+  "metrics.eventDatabasePitrCheckpointCompleted": {
+    message: "PITR 체크포인트 완료됨",
+    description:
+      "Postgres chart event-marker label, Render's: a point-in-time-recovery checkpoint completed (w37/m969)",
+  },
+  "metrics.eventDatabasePitrCheckpointFailed": {
+    message: "PITR 체크포인트 실패",
+    description:
+      "Postgres chart event-marker label, Render's: a point-in-time-recovery checkpoint failed (w37/m969)",
+  },
+  "metrics.eventDatabaseUpgradeStarted": {
+    message: "데이터베이스 업그레이드 시작됨",
+    description:
+      "Postgres chart event-marker label, Render's: a major-version upgrade started (w37/m969)",
+  },
+  "metrics.eventDatabaseUpgradeSucceeded": {
+    message: "데이터베이스 업그레이드 성공",
+    description:
+      "Postgres chart event-marker label, Render's: a major-version upgrade succeeded (w37/m969)",
+  },
+  "metrics.eventDatabaseUpgradeFailed": {
+    message: "데이터베이스 업그레이드 실패",
+    description:
+      "Postgres chart event-marker label, Render's: a major-version upgrade failed (w37/m969)",
+  },
+  "metrics.eventDatabaseHaStatusChanged": {
+    message: "HA 상태 변경됨",
+    description:
+      "Postgres chart event-marker label, Render's: high availability was turned on or off (w37/m969)",
+  },
+  "metrics.eventDatabaseFailoverStarted": {
+    message: "HA 장애 조치 시작됨",
+    description:
+      "Postgres chart event-marker label, Render's: an HA failover started, no new primary yet (w37/m969)",
+  },
+  "metrics.eventDatabaseFailoverCompleted": {
+    message: "HA 장애 조치 완료됨",
+    description:
+      "Postgres chart event-marker label, Render's: an HA failover completed, a standby became the primary (w37/m969)",
+  },
+  "metrics.eventDatabaseReadReplicasChanged": {
+    message: "읽기 복제본 변경됨",
+    description:
+      "Postgres chart event-marker label, Render's: the read replicas were changed (w37/m969)",
+  },
+  "metrics.eventDatabaseReadReplicaStale": {
+    message: "데이터베이스 읽기 복제본 동기화 지연",
+    description:
+      "Postgres chart event-marker label, Render's: a read replica stopped syncing with its primary (w37/m969)",
+  },
+  "metrics.eventDatabasePlanChanged": {
+    message: "데이터베이스 플랜 변경됨",
+    description:
+      "Postgres chart event-marker label, Render's: the database's plan changed (w37/m969)",
+  },
+  "metrics.eventDatabaseDiskSizeChanged": {
+    message: "디스크 크기 변경됨",
+    description:
+      "Postgres chart event-marker label, Render's: the database's disk was resized (w37/m969)",
+  },
+  "metrics.eventDatabaseDiskAutoscalingEnabled": {
+    message: "데이터베이스 디스크 자동 확장 활성화됨",
+    description:
+      "Postgres chart event-marker label, Render's: disk autoscaling was turned on (w37/m969)",
+  },
+  "metrics.eventDatabaseDiskAutoscalingDisabled": {
+    message: "데이터베이스 디스크 자동 확장 비활성화됨",
+    description:
+      "Postgres chart event-marker label, Render's: disk autoscaling was turned off (w37/m969)",
+  },
+  "metrics.eventDatabaseDiskAutoscalingChanged": {
+    message: "디스크 자동 확장 변경됨",
+    description:
+      "Postgres chart event-marker label, Render's events-picker name: disk autoscaling was turned on or off, an event that did not record which (w37/m969)",
+  },
+  "metrics.eventDatabaseConnectionPoolEnabled": {
+    message: "데이터베이스 연결 풀 활성화됨",
+    description:
+      "Postgres chart event-marker label, Render's: the connection pool was turned on (w37/m969)",
+  },
+  "metrics.eventDatabaseConnectionPoolDisabled": {
+    message: "데이터베이스 연결 풀 비활성화됨",
+    description:
+      "Postgres chart event-marker label, Render's: the connection pool was turned off (w37/m969)",
+  },
+  "metrics.eventDatabaseConnectionPoolToggled": {
+    message: "연결 풀 전환됨",
+    description:
+      "Postgres chart event-marker label, Render's events-picker name: the connection pool was turned on or off, an event that did not record which (w37/m969)",
+  },
+  "metrics.eventDatabaseCredentialsCreated": {
+    message: "데이터베이스 자격 증명 생성됨",
+    description:
+      "Postgres chart event-marker label, Render's: database credentials were created (w37/m969)",
+  },
+  "metrics.eventDatabaseCredentialsDeleted": {
+    message: "데이터베이스 자격 증명 삭제됨",
+    description:
+      "Postgres chart event-marker label, Render's: database credentials were deleted (w37/m969)",
+  },
+  "metrics.eventDatabaseChanged": {
+    message: "데이터베이스 변경됨",
+    description:
+      "Postgres chart event-marker fallback label for an event without a type (w37/m969)",
+  },
   "metrics.networkTitle": {
     message: "네트워크 메트릭",
     description: "Network metrics card title",

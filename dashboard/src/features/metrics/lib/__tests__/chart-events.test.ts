@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
   toChartEventMarkers,
+  toDatabaseEventMarkers,
   clusterMarkers,
   type ChartEventMarker,
 } from "../chart-events";
 import type { ServiceEventView } from "@/features/events/hooks/use-service-events";
+import type { DatabaseEventView } from "@/features/metrics/hooks/use-database-events";
 
 const WINDOW_START = "2026-07-17T10:00:00Z";
 const WINDOW_END = "2026-07-17T11:00:00Z";
@@ -319,5 +321,279 @@ describe("clusterMarkers", () => {
       592,
     );
     expect(clusters.map((c) => c.x)).toEqual([44, 592]);
+  });
+});
+
+// w37/m969: a Postgres's markers read Render's title and badge status for
+// each type (docs/render-artifacts/metrics-page.md, Postgres event markers).
+describe("toDatabaseEventMarkers", () => {
+  function dbEvent(
+    type: string,
+    details: Partial<NonNullable<DatabaseEventView["details"]>> = {},
+    timestamp = "2026-07-17T10:30:00Z",
+  ): DatabaseEventView {
+    return {
+      __typename: "ServiceEvent",
+      id: `evt-${type}`,
+      type,
+      timestamp,
+      details: {
+        __typename: "ServiceEventDetails",
+        enabled: null,
+        leaderId: null,
+        message: null,
+        reasonCode: null,
+        ...details,
+      },
+    };
+  }
+  const look = (event: DatabaseEventView) => {
+    const [marker] = toDatabaseEventMarkers([event], WINDOW_START, WINDOW_END);
+    return {
+      kind: marker.kind,
+      labelKey: marker.labelKey,
+      icon: marker.icon,
+      fallbackLabel: marker.fallbackLabel,
+    };
+  };
+
+  // Render's success, outlined, critical and neutral, by type.
+  it.each([
+    [
+      "postgres_available",
+      "success",
+      "metrics.eventDatabaseAvailable",
+      "check",
+    ],
+    [
+      "postgres_restore_succeeded",
+      "success",
+      "metrics.eventDatabaseRestored",
+      "check",
+    ],
+    [
+      "postgres_upgrade_succeeded",
+      "success",
+      "metrics.eventDatabaseUpgradeSucceeded",
+      "check",
+    ],
+    [
+      "postgres_backup_completed",
+      "success",
+      "metrics.eventDatabaseBackupCompleted",
+      "check",
+    ],
+    [
+      "postgres_pitr_checkpoint_completed",
+      "success",
+      "metrics.eventDatabasePitrCheckpointCompleted",
+      "check",
+    ],
+    [
+      "postgres_upgrade_started",
+      "start",
+      "metrics.eventDatabaseUpgradeStarted",
+      "info",
+    ],
+    [
+      "postgres_backup_started",
+      "start",
+      "metrics.eventDatabaseBackupStarted",
+      "info",
+    ],
+    [
+      "postgres_pitr_checkpoint_started",
+      "start",
+      "metrics.eventDatabasePitrCheckpointStarted",
+      "info",
+    ],
+    [
+      "postgres_unavailable",
+      "failure",
+      "metrics.eventDatabaseUnavailable",
+      "warning",
+    ],
+    [
+      "postgres_wal_archive_failed",
+      "failure",
+      "metrics.eventDatabaseWalArchiveFailed",
+      "warning",
+    ],
+    [
+      "postgres_restore_failed",
+      "failure",
+      "metrics.eventDatabaseRestoreFailed",
+      "close",
+    ],
+    [
+      "postgres_upgrade_failed",
+      "failure",
+      "metrics.eventDatabaseUpgradeFailed",
+      "close",
+    ],
+    [
+      "postgres_backup_failed",
+      "failure",
+      "metrics.eventDatabaseBackupFailed",
+      "close",
+    ],
+    [
+      "postgres_pitr_checkpoint_failed",
+      "failure",
+      "metrics.eventDatabasePitrCheckpointFailed",
+      "close",
+    ],
+    ["postgres_created", "info", "metrics.eventDatabaseCreated", undefined],
+    ["postgres_restarted", "info", "metrics.eventDatabaseRestarted", undefined],
+    [
+      "postgres_ha_status_changed",
+      "info",
+      "metrics.eventDatabaseHaStatusChanged",
+      undefined,
+    ],
+    [
+      "postgres_read_replicas_changed",
+      "info",
+      "metrics.eventDatabaseReadReplicasChanged",
+      undefined,
+    ],
+    [
+      "postgres_read_replica_stale",
+      "info",
+      "metrics.eventDatabaseReadReplicaStale",
+      undefined,
+    ],
+    ["plan_changed", "info", "metrics.eventDatabasePlanChanged", undefined],
+    [
+      "postgres_disk_size_changed",
+      "info",
+      "metrics.eventDatabaseDiskSizeChanged",
+      undefined,
+    ],
+    [
+      "postgres_credentials_created",
+      "info",
+      "metrics.eventDatabaseCredentialsCreated",
+      undefined,
+    ],
+    [
+      "postgres_credentials_deleted",
+      "info",
+      "metrics.eventDatabaseCredentialsDeleted",
+      undefined,
+    ],
+  ] as const)(
+    "marks %s as Render's %s with its title",
+    (type, kind, labelKey, icon) => {
+      expect(look(dbEvent(type))).toEqual({
+        kind,
+        labelKey,
+        icon,
+        fallbackLabel: undefined,
+      });
+    },
+  );
+
+  it("titles an outage out of memory apart, as Render's OOM variant", () => {
+    expect(
+      look(dbEvent("postgres_unavailable", { reasonCode: "oom_killed" })),
+    ).toMatchObject({
+      kind: "failure",
+      labelKey: "metrics.eventDatabaseUnavailableOom",
+    });
+  });
+
+  it("reads a failover with its new leader as completed, without one as started", () => {
+    expect(
+      look(
+        dbEvent("postgres_cluster_leader_changed", { leaderId: "dpg-abc-2" }),
+      ),
+    ).toEqual({
+      kind: "success",
+      labelKey: "metrics.eventDatabaseFailoverCompleted",
+      icon: "info",
+      fallbackLabel: undefined,
+    });
+    expect(look(dbEvent("postgres_cluster_leader_changed"))).toMatchObject({
+      kind: "start",
+      labelKey: "metrics.eventDatabaseFailoverStarted",
+    });
+  });
+
+  it("titles the HA change by its message when it has one", () => {
+    expect(
+      look(dbEvent("postgres_ha_status_changed", { message: "HA enabled" })),
+    ).toMatchObject({
+      labelKey: "metrics.eventDatabaseHaStatusChanged",
+      fallbackLabel: "HA enabled",
+    });
+  });
+
+  it.each([
+    [
+      "postgres_connection_pool_enabled_changed",
+      true,
+      "metrics.eventDatabaseConnectionPoolEnabled",
+    ],
+    [
+      "postgres_connection_pool_enabled_changed",
+      false,
+      "metrics.eventDatabaseConnectionPoolDisabled",
+    ],
+    [
+      "postgres_connection_pool_enabled_changed",
+      null,
+      "metrics.eventDatabaseConnectionPoolToggled",
+    ],
+    [
+      "postgres_disk_autoscaling_enabled_changed",
+      true,
+      "metrics.eventDatabaseDiskAutoscalingEnabled",
+    ],
+    [
+      "postgres_disk_autoscaling_enabled_changed",
+      false,
+      "metrics.eventDatabaseDiskAutoscalingDisabled",
+    ],
+    [
+      "postgres_disk_autoscaling_enabled_changed",
+      null,
+      "metrics.eventDatabaseDiskAutoscalingChanged",
+    ],
+  ] as const)(
+    "titles %s set to %s by the way it turned",
+    (type, enabled, labelKey) => {
+      expect(look(dbEvent(type, { enabled }))).toEqual({
+        kind: "info",
+        labelKey,
+        icon: undefined,
+        fallbackLabel: undefined,
+      });
+    },
+  );
+
+  it("humanizes a type it has no title for", () => {
+    expect(look(dbEvent("postgres_something_new"))).toMatchObject({
+      kind: "info",
+      labelKey: "metrics.eventDatabaseChanged",
+      fallbackLabel: "postgres something new",
+    });
+  });
+
+  it("marks the window's events at their time, a WAL archive failure included, oldest first", () => {
+    const markers = toDatabaseEventMarkers(
+      [
+        dbEvent("postgres_restarted", {}, "2026-07-17T10:45:00Z"),
+        dbEvent("postgres_wal_archive_failed", {}, "2026-07-17T10:15:00Z"),
+        dbEvent("postgres_available", {}, "2026-07-17T09:59:00Z"),
+        dbEvent("postgres_created", {}, "not a time"),
+      ],
+      WINDOW_START,
+      WINDOW_END,
+    );
+    expect(markers.map((m) => [m.id, m.time])).toEqual([
+      ["evt-postgres_wal_archive_failed", Date.parse("2026-07-17T10:15:00Z")],
+      ["evt-postgres_restarted", Date.parse("2026-07-17T10:45:00Z")],
+    ]);
   });
 });

@@ -48,7 +48,10 @@ interface SvgBarChartProps {
   series: BarSeriesInput[];
   /** Service events to mark on the chart (vertical line + badge strip). */
   markers?: ChartEventMarker[];
-  /** The service the markers' badges link into; required to render markers. */
+  /**
+   * The service the markers' badges link into; without it they link nowhere.
+   * Either this or markers draws the badge strip, reserving its lane.
+   */
   markersServiceId?: string;
   onFilterSeries?: (value: string) => void;
   onActiveSeriesChange?: (value?: string) => void;
@@ -134,10 +137,10 @@ export function SvgBarChart({
 
   const eventClusters = useMemo(
     () =>
-      markers?.length && markersServiceId && xForT
+      markers?.length && xForT
         ? clusterMarkers(markers, xForT, left, WIDTH - PAD.right)
         : [],
-    [markers, markersServiceId, xForT, left, WIDTH],
+    [markers, xForT, left, WIDTH],
   );
 
   // Only once measured: the labels read the browser's timezone. Memoized,
@@ -169,7 +172,7 @@ export function SvgBarChart({
 
   return (
     <div className="relative">
-      {markersServiceId && (
+      {(markers || markersServiceId) && (
         <ChartEventStrip
           clusters={eventClusters}
           serviceId={markersServiceId}

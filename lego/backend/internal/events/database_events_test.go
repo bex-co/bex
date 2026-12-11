@@ -1,0 +1,301 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package events
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/graphql-go/graphql"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// database_events_test.go pins databaseEvents (w37/m969): a managed
+// Postgres's events for its Metrics charts, Render's read.
+
+// sampleDatabase is a managed Postgres owned by tenant ("" for an
+// unlabelled, hand-applied one).
+func sampleDatabase(tenant string) *appv1alpha1.Database {
+	d := &appv1alpha1.Database{ObjectMeta: metav1.ObjectMeta{Name: ids.New(ids.Postgres), Namespace: "default", Labels: map[string]string{}}}
+	if tenant != "" {
+		d.Labels[core.LabelTenant] = tenant
+	}
+	return d
+}
+
+// databaseRows are a restart (an audit effect) and a backup (an observed
+// fact), newest first, as the store answers them.
+func databaseRows(databaseID string) []store.ServiceEventLookup {
+	enabled := true
+	return []store.ServiceEventLookup{
+		{Event: store.ServiceEventRow{Key: "fact:backup-1", At: now.Add(-time.Minute), Source: store.EventSourceFact, FactType: TypePostgresBackupCompleted}, ServiceID: databaseID},
+		{Event: store.ServiceEventRow{Key: "aud-pool:", At: now.Add(-2 * time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresPoolerChanged, Caller: "user-x", ConnectionPoolEnabled: &enabled}, ServiceID: databaseID},
+		{Event: store.ServiceEventRow{Key: "aud-restart:", At: now.Add(-3 * time.Minute), Source: store.EventSourceAudit, Verb: core.AuditVerbPostgresRestarted, Caller: "user-x"}, ServiceID: databaseID},
+	}
+}
+
+// Each event databaseEvents lists is the event serviceEvent(id) answers for
+// its id, field for field, through the GraphQL a client reads, and the one
+// REST GET /v1/events/{eventId} answers.
+func TestDatabaseEventsAnswerEachEventAsServiceEventDoes(t *testing.T) {
+	db := sampleDatabase("tea-a")
+	st := &fakeStore{databaseRows: databaseRows(db.Name)}
+	svc := newService(st, db)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	const fields = `id type serviceId timestamp cursor details { user { id } enabled leaderId status }`
+	do := func(query string) map[string]any {
+		t.Helper()
+		result := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: query})
+		if len(result.Errors) > 0 {
+			t.Fatalf("%s: %v", query, result.Errors)
+		}
+		raw, _ := json.Marshal(result.Data)
+		var data map[string]any
+		_ = json.Unmarshal(raw, &data)
+		return data
+	}
+
+	page := do(fmt.Sprintf(`{ databaseEvents(databaseId: %q) { cursor hasMore events { %s } } }`, db.Name, fields))["databaseEvents"].(map[string]any)
+	if page["hasMore"] != false || page["cursor"] != nil {
+		t.Errorf("a page holding every event = hasMore %v cursor %v, want false and null", page["hasMore"], page["cursor"])
+	}
+	listed := page["events"].([]any)
+	wantTypes := []string{TypePostgresBackupCompleted, TypePostgresConnectionPoolEnabledChanged, TypePostgresRestarted}
+	if len(listed) != len(wantTypes) {
+		t.Fatalf("listed %d events, want %d: %v", len(listed), len(wantTypes), listed)
+	}
+	for i, event := range listed {
+		event := event.(map[string]any)
+		if event["type"] != wantTypes[i] || event["serviceId"] != db.Name {
+			t.Errorf("event %d = %v, want a %s of %s", i, event, wantTypes[i], db.Name)
+		}
+		st.lookup = st.databaseRows[i]
+		single := do(fmt.Sprintf(`{ serviceEvent(id: %q) { %s } }`, event["id"], fields))["serviceEvent"]
+		if !reflect.DeepEqual(event, single) {
+			t.Errorf("listed event %d = %v, serviceEvent(id) = %v; want the same object", i, event, single)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/events/"+event["id"].(string), nil))
+		var rest map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &rest)
+		if rec.Code != http.StatusOK || rest["id"] != event["id"] || rest["type"] != event["type"] || rest["serviceId"] != db.Name {
+			t.Errorf("REST GET of listed event %d = %d %v, want the same id, type and database", i, rec.Code, rest)
+		}
+	}
+	if st.gotDatabaseOwner != "tea-a" || st.gotDatabaseID != db.Name {
+		t.Errorf("store asked for %q in %q, want %q in the database's own workspace tea-a", st.gotDatabaseID, st.gotDatabaseOwner, db.Name)
+	}
+}
+
+// A page holds limit events, and one more read says hasMore and names, as its
+// cursor, when the first event it left out happened, which the next page
+// passes as before (Render's paging).
+func TestListDatabasePagesWithRendersCursor(t *testing.T) {
+	db := sampleDatabase("tea-a")
+	st := &fakeStore{databaseRows: databaseRows(db.Name)}
+	svc := newService(st, db)
+
+	page, err := svc.ListDatabase(context.Background(), db.Name, DatabaseFilter{Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.gotDatabase.Limit != 3 {
+		t.Errorf("store limit = %d, want the page's 2 and one more to learn hasMore", st.gotDatabase.Limit)
+	}
+	wantCursor := st.databaseRows[2].Event.At.UTC().Format(time.RFC3339Nano)
+	if len(page.Events) != 2 || !page.HasMore || page.Cursor != wantCursor {
+		t.Errorf("page = %d events, hasMore %v, cursor %q; want 2, true, %q", len(page.Events), page.HasMore, page.Cursor, wantCursor)
+	}
+
+	st.databaseRows = st.databaseRows[:2]
+	page, err = svc.ListDatabase(context.Background(), db.Name, DatabaseFilter{Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Events) != 2 || page.HasMore || page.Cursor != "" {
+		t.Errorf("last page = %d events, hasMore %v, cursor %q; want 2, false and none", len(page.Events), page.HasMore, page.Cursor)
+	}
+}
+
+// The window is serviceEvents': the last hour without after, an explicit
+// after and before as given, and BEX_MAX_QUERY_HOURS refuses a wider one.
+func TestListDatabaseWindow(t *testing.T) {
+	db := sampleDatabase("tea-a")
+	st := &fakeStore{}
+	svc := newService(st, db)
+	if _, err := svc.ListDatabase(context.Background(), db.Name, DatabaseFilter{}); err != nil {
+		t.Fatal(err)
+	}
+	if want := now.Add(-DefaultWindow); !st.gotDatabase.Since.Equal(want) || !st.gotDatabase.Until.IsZero() || st.gotDatabase.Ascending {
+		t.Errorf("default window = %+v, want since %s, open until, newest first", st.gotDatabase, want)
+	}
+	after, before := now.Add(-48*time.Hour), now.Add(-time.Hour)
+	if _, err := svc.ListDatabase(context.Background(), db.Name, DatabaseFilter{After: after, Before: before, Ascending: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !st.gotDatabase.Since.Equal(after) || !st.gotDatabase.Until.Equal(before) || !st.gotDatabase.Ascending {
+		t.Errorf("explicit window = %+v, want %s to %s, oldest first", st.gotDatabase, after, before)
+	}
+	svc.MaxQueryHours = 24
+	if _, err := svc.ListDatabase(context.Background(), db.Name, DatabaseFilter{After: now.Add(-25 * time.Hour)}); !errors.Is(err, core.ErrBadRequest) {
+		t.Errorf("25h window with a 24h cap = %v, want a bad request", err)
+	}
+}
+
+// include runs in SQL, before the LIMIT, as serviceEvents' type does: the
+// verbs and the fact types that produce the types asked for, every one of
+// either without it, and none of either for a type bex does not have.
+func TestListDatabasePushesIncludeDown(t *testing.T) {
+	db := sampleDatabase("tea-a")
+	st := &fakeStore{}
+	svc := newService(st, db)
+	read := func(types ...string) store.DatabaseEventFilter {
+		t.Helper()
+		if _, err := svc.ListDatabase(context.Background(), db.Name, DatabaseFilter{Types: types}); err != nil {
+			t.Fatal(err)
+		}
+		return st.gotDatabase
+	}
+
+	all := read()
+	if len(all.Verbs) != len(indexedAuditEventTypes) || all.FactTypes != nil {
+		t.Errorf("no include = %d verbs, fact types %v; want every datastore verb and every fact", len(all.Verbs), all.FactTypes)
+	}
+	some := read(TypePostgresRestarted, TypePostgresBackupCompleted)
+	if !slices.Equal(some.Verbs, []string{core.AuditVerbPostgresRestarted}) || !slices.Contains(some.FactTypes, TypePostgresBackupCompleted) {
+		t.Errorf("include restart and backup = verbs %v, fact types %v; want the restart verb and the backup fact", some.Verbs, some.FactTypes)
+	}
+	none := read("no_such_type")
+	if none.Verbs == nil || len(none.Verbs) != 0 || slices.Contains(none.FactTypes, TypePostgresBackupCompleted) {
+		t.Errorf("an unknown type = verbs %v, fact types %v; want no verb and no known fact", none.Verbs, none.FactTypes)
+	}
+}
+
+// A Key Value's, a service's or a malformed id is refused with a named error,
+// and no event is read.
+func TestListDatabaseRefusesWhatIsNotAPostgres(t *testing.T) {
+	for _, id := range []string{ids.New(ids.KeyValue), ids.New(ids.Service), "orders"} {
+		st := &fakeStore{}
+		_, err := newService(st).ListDatabase(context.Background(), id, DatabaseFilter{})
+		var apiErr *core.CodedError
+		if !errors.Is(err, core.ErrBadRequest) || !errors.As(err, &apiErr) || apiErr.Code != DatabaseIDInvalidCode {
+			t.Errorf("%s = %v, want the named %s bad request", id, err, DatabaseIDInvalidCode)
+		}
+		if st.databaseListCalls != 0 {
+			t.Errorf("%s read the event store", id)
+		}
+	}
+}
+
+// A caller outside the database's workspace is refused as serviceEvents
+// refuses one, without reading its events; a member of it reads them there.
+func TestListDatabaseRefusesAnotherWorkspacesDatabase(t *testing.T) {
+	db := sampleDatabase("tea-b")
+	as := func(subject string) context.Context {
+		return core.WithIdentity(t.Context(), core.Identity{Subject: subject, Method: "session"})
+	}
+	st := &fakeStore{databaseRows: databaseRows(db.Name)}
+	svc := newService(st, db)
+	svc.Workspace = coretest.Members{"alice": {"tea-a", "tea-b"}, "mallory": {"tea-m"}}
+
+	if _, err := svc.ListDatabase(as("mallory"), db.Name, DatabaseFilter{}); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("non-member = %v, want forbidden", err)
+	}
+	if st.databaseListCalls != 0 {
+		t.Fatalf("the non-member's read reached the event store")
+	}
+	page, err := svc.ListDatabase(as("alice"), db.Name, DatabaseFilter{})
+	if err != nil || len(page.Events) != 3 {
+		t.Fatalf("member = %d events, %v; want the database's 3", len(page.Events), err)
+	}
+	if st.gotDatabaseOwner != "tea-b" {
+		t.Errorf("read in %q, want the database's own workspace tea-b", st.gotDatabaseOwner)
+	}
+}
+
+func TestListDatabaseEdges(t *testing.T) {
+	db := sampleDatabase("tea-a")
+	if _, err := newService(&fakeStore{}, db).ListDatabase(context.Background(), ids.New(ids.Postgres), DatabaseFilter{}); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("unknown database = %v, want not found", err)
+	}
+	if _, err := newService(nil, db).ListDatabase(context.Background(), db.Name, DatabaseFilter{}); !errors.Is(err, core.ErrEventsUnavailable) {
+		t.Errorf("store-less = %v, want core.ErrEventsUnavailable", err)
+	}
+	deleting := sampleDatabase("tea-a")
+	deleting.Finalizers = []string{"bex.co/test"}
+	deleting.DeletionTimestamp = &metav1.Time{Time: now}
+	if _, err := newService(&fakeStore{}, deleting).ListDatabase(context.Background(), deleting.Name, DatabaseFilter{}); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("deleting database = %v, want not found", err)
+	}
+	st := &fakeStore{databaseRows: databaseRows("dpg-other")}
+	unlabelled := sampleDatabase("")
+	page, err := newService(st, unlabelled).ListDatabase(context.Background(), unlabelled.Name, DatabaseFilter{})
+	if err != nil || len(page.Events) != 0 || st.databaseListCalls != 0 {
+		t.Errorf("unlabelled database = %+v, %v (%d store reads); want no events, never another's", page, err, st.databaseListCalls)
+	}
+}
+
+// The GraphQL arguments are Render's: descending: false reads oldest first,
+// include names the types, and a malformed after is a named bad request.
+func TestDatabaseEventsArguments(t *testing.T) {
+	db := sampleDatabase("tea-a")
+	st := &fakeStore{}
+	svc := newService(st, db)
+	schema, err := graphql.NewSchema(graphql.SchemaConfig{Query: graphql.NewObject(graphql.ObjectConfig{Name: "Query", Fields: svc.GraphQLQuery()})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(args string) *graphql.Result {
+		return graphql.Do(graphql.Params{Schema: schema, Context: context.Background(),
+			RequestString: fmt.Sprintf(`{ databaseEvents(databaseId: %q%s) { hasMore } }`, db.Name, args)})
+	}
+	if r := do(`, after: "2026-07-10T10:00:00Z", before: "2026-07-10T11:30:00.5Z", descending: false, include: ["postgres_restarted"], limit: 500`); len(r.Errors) > 0 {
+		t.Fatal(r.Errors)
+	}
+	after, _ := time.Parse(time.RFC3339, "2026-07-10T10:00:00Z")
+	before, _ := time.Parse(time.RFC3339, "2026-07-10T11:30:00.5Z")
+	got := st.gotDatabase
+	if !got.Since.Equal(after) || !got.Until.Equal(before) || !got.Ascending || got.Limit != core.MaxPageLimit+1 ||
+		!slices.Equal(got.Verbs, []string{core.AuditVerbPostgresRestarted}) {
+		t.Errorf("arguments read as %+v, want the window, oldest first, the restart verb and bex's page cap", got)
+	}
+	if r := do(``); len(r.Errors) > 0 || st.gotDatabase.Ascending {
+		t.Errorf("no descending = %v, ascending %v; want newest first", r.Errors, st.gotDatabase.Ascending)
+	}
+	if r := do(`, after: "yesterday"`); len(r.Errors) == 0 {
+		t.Error("a malformed after was accepted")
+	}
+}
