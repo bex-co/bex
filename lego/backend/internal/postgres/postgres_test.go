@@ -1481,3 +1481,27 @@ func TestPrivatePostgresWithNoReservedHostKeepsInternalPSQL(t *testing.T) {
 		t.Errorf("no host is reserved, so there must be no external string: %q", ci.ExternalConnectionString)
 	}
 }
+
+// w22/072: once CNPG serves the bare "<id>-a" Service, Status.Host is that
+// bare host and the whole panel must follow it — the internal string and the
+// psql command name one canonical host (w6/m93), not the -rw Service the
+// pre-bare world hardcoded.
+func TestPrivatePostgresBareHostKeepsInternalPSQL(t *testing.T) {
+	db, sec := seedPrivateDatabase("bare-db", appv1alpha1.DatabaseStatus{})
+	db.Status.Host = "bare-db-a"
+	svc, _ := newService(db, sec)
+
+	var ci PostgresConnectionInfo
+	_ = json.Unmarshal(serveREST(svc, "GET", "/v1/postgres/bare-db/connection-info", "").Body.Bytes(), &ci)
+
+	const host = "bare-db-a"
+	if !strings.Contains(ci.InternalConnectionString, "@"+host+":5432/") {
+		t.Errorf("internal string does not use the bare host %q: %q", host, ci.InternalConnectionString)
+	}
+	if !strings.Contains(ci.PSQLCommand, "-h "+host+" ") {
+		t.Errorf("psql command does not use the bare host %q: %q", host, ci.PSQLCommand)
+	}
+	if ci.ExternalConnectionString != "" {
+		t.Errorf("no host is reserved, so there must be no external string: %q", ci.ExternalConnectionString)
+	}
+}
