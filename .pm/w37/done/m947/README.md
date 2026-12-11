@@ -1,6 +1,6 @@
 # w37 · m947 — A refused write never reads `success` in the audit log, as Render's `status` means
 
-**Worker:** worker37 **Goal:** An audit row reads `success` only for an action that happened. Every write verb's allowed row waits until its write lands, by construction, so Render's REST audit log, the CSV export, and the events and webhooks built from audit rows report only what happened. **Status:** blocked (t001–t005 and t007–t009 done; t006 waits for production)
+**Worker:** worker37 **Goal:** An audit row reads `success` only for an action that happened. Every write verb's allowed row waits until its write lands, by construction, so Render's REST audit log, the CSV export, and the events and webhooks built from audit rows report only what happened. **Status:** done
 
 ## Tasks (in order)
 
@@ -11,11 +11,11 @@
 | t003 | [REST, GraphQL, MCP and the S3 gateway write held rows on success and drop them on refusal](done/t003.md) — **DONE** | 75m | t002 |
 | t004 | [A guard test drives every inventoried verb to a refusal on each surface](done/t004.md) — **DONE** | 60m | t003 |
 | t005 | [Ledger, ADR006 and the absorbed notes](done/t005.md) — **DONE** | 30m | t004 |
-| t006 | [Live check on dev-37](t006.md) | 30m | t005 |
+| t006 | [Live check on dev-37](done/t006.md) — **DONE** | 30m | t005 |
 | t007 | [Render parity](done/t007.md) — **DONE** | 30m | t006 |
 | t008 | [Simplify](done/t008.md) — **DONE** | 20m | t007 |
 | t009 | [Test coverage](done/t009.md) — **DONE** | 45m | t007 |
-| t010 | [Closeout](t010.md) | 15m | t009 |
+| t010 | [Closeout](done/t010.md) — **DONE** | 15m | t009 |
 
 ## Definition of done
 
@@ -40,3 +40,19 @@
 
 - **2026-12-10, `70f21bdb8f`:** every allowed-write row waits for its call's answer (`core.HeldWrites`). REST holds per request, GraphQL per root field, MCP per tool call and the S3 gateway per request. In-process child deletes keep their own rows (`core.RunHeld`). The MCP `update_blueprint` and REST member double rows are gone, and `workspaces.ResumeWorkspaceCreation` is a read. `TestNoRefusedCallRecordsASuccessRow` drives every REST route, GraphQL root field and MCP tool to a refusal and fails on a `success` row. `TestRefusedWritesLeaveNoSuccessRowOnEverySurface` makes definition of done 1 and 2's calls through the full API. `TestAFailedProjectDeleteKeepsTheRowOfTheServiceItDeleted` is item 3. Definition of done 4 and 5 hold: `go test ./...` passes in `lego/backend`, and the real-Postgres suite passed in the ship gates.
 - **Left:** t006's live check. `dev-37` cannot exist: `scripts/dev-env.sh` takes 1 to 10, and the shipping host has no kind, kubectl or helm. The check therefore runs on production as the QA user once its pin carries `70f21bdb8f` (t006), and then t010 closes out.
+
+## Unblock (2026-12-11, verified finding)
+
+- **Affected:** t006, t010. **Source:** verified evidence, `/loopx w37` worker.
+- **Finding:** the gate cleared by itself. The newest pin on `origin/main`, `74e0dd66cd07` (`0e35b5e5bf`), carries `70f21bdb8f` (`git merge-base --is-ancestor 70f21bdb8f 74e0dd66cd07` succeeds), and both of production's `bex-api` pods run that pin's image digest (`sha256:ba3c1c47…`). The pin also carries w37/m948 and w37/m949, so the rows below show m948's actors and are judged against what the pin runs. Since the pin, `main` has changed `internal/core` only by w37/008 (`get_metrics` naming a workspace) and w33/m972 (a service's build and start settings), neither on the held-rows path.
+- **Next:** t006's live check on production as the QA user, then close. Nothing is needed from the user.
+
+## Live check (t006, 2026-12-11, production pin `74e0dd66cd07`)
+
+On `https://api.bex.co` as the QA user, in `bex-canary` (`tea-daif693dqjvc73e7as3g`), through an all-permissions API key minted for the run and revoked after it (disposable). The run created a cron job `qa-20261211-m947-cron` (`srv-dcdspps4jr9c73dt4e80`, image `busybox:1.36`, (disposable)) and a disabled webhook `qa-20261211-m947-hook` (`whk-dcdspqrigkoc73cbdu9g`, (disposable)), and deleted both at the end. Every window was read four ways: REST `GET /v1/owners/{ownerId}/audit-logs` without and with `includeBexEvents=true`, GraphQL `auditLogs`, and the CSV export's own read (the REST list with `includeBexEvents=true` and `limit=1000` under the QA session cookie, which `fetchAuditLogRange` turns into the file). All four agreed row for row. Other sessions' sandbox and SDK-check rows in the same windows are left out below.
+
+- **Refused, no row (10:14:27–10:14:30Z):** a cron run on `srv-d0000000000000000000` answered REST `404 not_found` (`rndr-id 79d5724b-405f-5455`), GraphQL `NOT_FOUND` (`0e7b0ec6-0e93-6cba`) and MCP `run_cron_job` `NOT_FOUND: not found` with `isError: true` (`3ac74d5f-c800-331d`). A webhook rename to `"   "` answered REST `400 name is required` (`6a20bf3b-4980-6ba3`), GraphQL `WEBHOOK_NAME_INVALID` (`5701e958-7358-8687`) and MCP `update_webhook_endpoint` `WEBHOOK_NAME_INVALID` (`ff2edc0f-ac02-c587`). Beyond the definition of done, a REST cron run on the web service `hello-go` answered `400 … is not a cron_job` (`aa534bb6-32fa-218b`), and at 10:15:35Z an MCP `run_cron_job` with a run in progress answered `CRON_RUN_ACTIVE` (`d27e70a1-731d-f0f0`). None of the eight calls left a row on any of the four reads.
+- **Valid, one `success` row each:** REST, GraphQL and MCP cron runs (`34456ead-9730-8efc`, `90d2852e-c7cd-1dc1`, `1274856a-b6d0-04c5`) left one `apps.TriggerCronRun` row each with `metadata.service` naming the cron job (`aud-dcdsq7rigkoc73cbduf0`, `aud-dcdsqhrigkoc73cbdug0`, `aud-dcdsqrk4jr9c73dt4ed0`); the first two runs ended `successful` before the next was asked for. As a bex event, it is listed only with `includeBexEvents=true` (w22/m903). REST, GraphQL and MCP renames (`3cb6b95c-c99e-514b`, `cabeed66-4207-99a9`, `859c63a7-ecb0-e2d9`) left one `UpdateWebhookEvent` row each, listed with and without `includeBexEvents` (`aud-dcdsqrjigkoc73cbdugg`, `aud-dcdsqrk4jr9c73dt4edg`, `aud-dcdsqrrigkoc73cbduh0`). The create and delete left one `CreateCronJobEvent`, `CreateWebhookEvent`, `DeleteWebhookEvent` and `DeleteCronJobEvent` row each.
+- **A denial still reads `error`:** an API key minted in `tian-personal` and revoked after the run (disposable) acts only in that workspace. Its cron run on the `bex-canary` cron job answered REST `403 forbidden` (`202876e1-a351-b5ff`), GraphQL `FORBIDDEN` (`0855e4a6-be1f-925a`) and MCP `FORBIDDEN` (`19a8e509-2f97-f900`). Each left one `apps.TriggerCronRun` row with status `error`, `metadata.outcome: denied` and `metadata.relation: can_operate` on REST and the export, and `denied` in GraphQL's dialect. Its webhook rename (`b1b1831e-d97e-def7`, 403) left one `UpdateWebhookEvent` `error` row (`denied`, `can_manage`), listed with and without `includeBexEvents`.
+- **Not checked live:** the protected-environment Key Value delete by a non-Admin Developer. `bex-canary`'s only member is the QA user, an Admin, so `TestRefusedWritesLeaveNoSuccessRowOnEverySurface` is that refusal's evidence, as t006 allowed. It passes locally on `main` at `ff97069adf`, as do `TestNoRefusedCallRecordsASuccessRow` and `TestAFailedProjectDeleteKeepsTheRowOfTheServiceItDeleted` (definition of done 3), and `deploy.yml` is green on `main` there.
+- **Cleanup:** the cron job and webhook are deleted (REST `404` afterwards, no App CR left in `bex-canary`'s namespace), both keys are revoked, and the QA session is logged out and its jar removed.
