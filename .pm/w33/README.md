@@ -51,7 +51,7 @@
 
 - [ ] **m974** — [A scoped API key reaches only what its permissions name](blocked/m974/README.md) (14 tasks) ← `/pm-brainstorm for w33`, item 1, 2026-12-10, re-verified on origin/main `ce86b8fc05` against Render's API-key permission tables; absorbs w34-routine/148, 150, 174, 179, 221, 252, 322 and closes 151, 216, 251 there — **BLOCKED (pin must carry `2ba37b33d0`, then t010's production check in `bex-canary` with run-minted scoped keys)**. t001–t009 done; t010–t014 remain.
 
-- [ ] **m975** — [A third-party agent client cannot delete a workspace, weaken its sign-in rules, or turn write access into a secret](m975/README.md) (14 tasks) ← same brainstorm, item 2; absorbs w34-routine/136, 160 (class half), 210, 225, 272, 273, 275, 277 (billing email and model key), 344, 539. Render's API-key paths keep the export gate. t006 depends on m974 t004
+- [ ] **m975** — [A third-party agent client cannot delete a workspace, weaken its sign-in rules, or turn write access into a secret](blocked/m975/README.md) (14 tasks) ← same brainstorm, item 2; absorbs w34-routine/136, 160 (class half), 210, 225, 272, 273, 275, 277 (billing email and model key), 344, 539. Render's API-key paths keep the export gate — **BLOCKED (pin must carry `4d253df1a9`, then t010's production check in `bex-canary` with a run-minted All-permissions key)**. t001–t009 done; t010–t014 remain.
 
 - [ ] **m976** — [Blueprint values stay with the callers who may read them](m976/README.md) (10 tasks) ← same brainstorm, item 3; absorbs w34-routine/219, 255, 346 (its `fromDatabase` and Key Value half; the rest shipped in `c08ea40ade` and `178f4e2e2a`)
 
