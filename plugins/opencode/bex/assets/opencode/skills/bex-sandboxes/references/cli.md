@@ -52,7 +52,7 @@ bex sandbox-groups images delete "$IMAGE_ID" --group "$GROUP_ID" --confirm
 
 For private registries, pass `--registry-username USER --registry-password-stdin` and pipe the token over stdin. `images delete` previews without `--confirm` and refuses images still referenced by sandboxes or snapshots.
 
-**Exposed public ports:** bex does not offer exposed public ports yet: a create that exposes one (`expose_ports`, `exposePorts`, `--expose-ports`) is refused with a 400 saying sandbox ports at a public URL are not available on bex yet, and the `ports` calls (`expose`, `list`, `get`, `hide`; `bex sandboxes ports`) answer `404 SANDBOX_PORTS_UNSUPPORTED`. Create sandboxes without exposed ports.
+**Exposed public ports:** Expose up to 10 TCP ports at creation with `--expose-ports 8080,6080`, or manage them dynamically with `bex sandboxes ports expose "$SANDBOX_ID" 8080`, `bex sandboxes ports list "$SANDBOX_ID"`, and `bex sandboxes ports hide "$SANDBOX_ID" 8080`. See [networking and security](networking-and-security.md#private-networking-and-exposed-public-ports).
 
 **Brokered credentials:** Manage group-level outbound gateway credentials with `bex sandbox-groups credentials create|list|get|update|delete|restore|versions` (Admin required for create/delete/restore/secret or domain changes; see [credential brokering](credential-brokering.md)). Pass secrets via `--value-file -` on stdin rather than argv:
 

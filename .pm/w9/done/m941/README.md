@@ -7,7 +7,7 @@
 - Errors are Render's: `port_limit_exceeded` with `limit` and `usage`, and `port_not_exposed`.
 - GraphQL and MCP offer the same.
 
-**Status:** done (closed 2026-12-10 as a duplicate of [w22/m939](../../../w22/done/m939/README.md), with [w22/058](../../../w22/done/058.md) for the ledgers; nothing shipped here, and what w22 does not cover is [152](../152.md), [153](../153.md) and [154](../../blocked/154.md))
+**Status:** done (closed 2026-12-10 as a duplicate of [w22/m939](../../../w22/done/m939/README.md), with [w22/058](../../../w22/done/058.md) for the ledgers; nothing shipped here, and what w22 does not cover is [152](../152.md), [153](../153.md) and [154](../154.md))
 
 ## Tasks (in order)
 
@@ -61,14 +61,14 @@ On production, as the QA user in `bex-canary`, with a disposable sandbox:
   | t001 REST routes, `exposedPorts` on create and reads, `port_limit_exceeded` with `limit` and `usage`, `port_not_exposed`, the refusals go | w22/m939 t002 (validation, limit, idempotency) and t003 (the routes, `SANDBOX_PORTS_UNSUPPORTED` retired, `port_limit_exceeded` through `renderErrorCodes`). Authorize-before-validate is already fixed by w34-routine/431's `1fd7bfffd4`. |
   | t002 lifecycle: restore without ports, resume keeps them, terminate frees them | w22/m939 t002 step 4; the 503 and the resume on the edge shipped in `3450fa6372` |
   | t003 GraphQL and MCP, key levels | w22/m939 t004, and t002 step 5 (Sandboxes write) |
-  | t004 ledgers: ADR018, ADR104, docs-pages, CLI checklist | [w22/058](../../../w22/done/058.md), and w22/m939 t005 and t007. **w9/150's pack rule is not covered:** [154](../../blocked/154.md) |
+  | t004 ledgers: ADR018, ADR104, docs-pages, CLI checklist | [w22/058](../../../w22/done/058.md), and w22/m939 t005 and t007. **w9/150's pack rule is not covered:** [154](../154.md) |
   | t005 production walk | w22/m939 t006 (both SDKs on production: create with ports, list, get, expose, hide, the limit and not-exposed classes, a restore without ports, the URL over HTTP and WebSocket). **The lines it leaves out:** [153](../153.md) |
   | t006–t009 parity, simplify, coverage, closeout | w22/m939 t007–t010 |
 
 - **What w22 does not cover, kept as w9 notes:**
   - **execd's port.** w22/m939 t002 validates only 1–65535. The edge never serves `44772` (`lego/backend/internal/sandbox/ports.go:66`), so an expose of it would answer 200 with a URL that always answers 404. t001 asked for a 400, as m940's stash `loopx/w9/m940` did (`SANDBOX_PORT_RESERVED`). Filed as [152](../152.md).
   - **The production walk.** w22 checks the suspend 503, Hide closing an open socket, and GraphQL and MCP agreement on dev-N or in tests only. Filed as [153](../153.md).
-  - **The pack rule.** [w9/150](../150.md) adds a packgen rule saying bex does not offer exposed ports "until w9/m941 (whose t004 removes the rule)". Filed as [154](../../blocked/154.md).
+  - **The pack rule.** [w9/150](../150.md) adds a packgen rule saying bex does not offer exposed ports "until w9/m941 (whose t004 removes the rule)". Filed as [154](../154.md).
 - **Checked and left alone:**
   - t001 said to record no audit event, because Render's `auditLog.event` enum has no port event. w22/m939 t002 writes audit rows, which is safe: `renderEvents` in `lego/backend/internal/audit/service.go` is an allowlist, so a port verb is listed only for `includeBexEvents=true`.
   - [m942](../m942/README.md) depends on t001 and t005 here. Its own worker triages it.

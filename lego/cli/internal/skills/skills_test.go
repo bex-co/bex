@@ -439,16 +439,16 @@ func TestSandboxesSkillRunsAgainstBex(t *testing.T) {
 	}
 }
 
-// w9/150: bex-api refuses exposed public ports until w22/m939 serves them,
-// and a shared-filesystem mount until w6/m888 does, so bex-sandboxes names
-// either only to say so. Every line that teaches a ports call says bex does
-// not offer them (w9/154 drops this half with the rule), and every file that
-// names a mount says bex does not mount one yet.
+// w9/150: bex-api refuses a shared-filesystem mount until w6/m888 serves it,
+// so every bex-sandboxes file that names a mount says bex does not mount one
+// yet. Exposed public ports are served since w22/m939 (w9/154), so the skill
+// teaches them as Render's does and no line says bex refuses them.
 func TestSandboxesSkillSaysWhatBexRefuses(t *testing.T) {
 	portsCall := regexp.MustCompile("expose_ports|exposePorts|--expose-ports|exposed_ports|ports\\.(expose|list|get|hide)\\b|sandboxes ports\\b|`ports`: ")
-	const noPorts, noMount = "bex does not offer exposed public ports", "does not mount one in a sandbox yet"
+	portsRefused := regexp.MustCompile(`SANDBOX_PORTS_UNSUPPORTED|(does not|doesn't) (offer|support) (exposed |public )+ports|without exposed ports`)
+	const noMount = "does not mount one in a sandbox yet"
 	mount := regexp.MustCompile(`shared_filesystems|sharedFilesystems|--shared-filesystem\b`)
-	saysPorts, saysMount := 0, 0
+	teachesPorts, saysMount := 0, 0
 	err := fs.WalkDir(pack, "pack/skills/bex-sandboxes", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".md") {
 			return err
@@ -458,12 +458,12 @@ func TestSandboxesSkillSaysWhatBexRefuses(t *testing.T) {
 			return err
 		}
 		for n, line := range strings.Split(string(data), "\n") {
-			if m := portsCall.FindString(line); m != "" && !strings.Contains(line, noPorts) {
-				t.Errorf("%s:%d: %q teaches exposed ports without saying %s", path, n+1, m, noPorts)
+			if m := portsRefused.FindString(line); m != "" {
+				t.Errorf("%s:%d: %q says bex refuses exposed ports, which it serves since w22/m939", path, n+1, m)
 			}
-			if strings.Contains(line, noPorts) {
-				saysPorts++
-			}
+		}
+		if portsCall.Match(data) {
+			teachesPorts++
 		}
 		if mount.Match(data) {
 			if !strings.Contains(string(data), noMount) {
@@ -476,10 +476,10 @@ func TestSandboxesSkillSaysWhatBexRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// SKILL.md, the CLI, networking and troubleshooting references, and both
-	// SDK references.
-	if saysPorts < 6 || saysMount < 4 {
-		t.Errorf("bex-sandboxes says bex refuses ports %d times and names a mount in %d files, want at least 6 and 4", saysPorts, saysMount)
+	// Ports: SKILL.md, the CLI, networking and troubleshooting references,
+	// and both SDK references.
+	if teachesPorts < 6 || saysMount < 4 {
+		t.Errorf("bex-sandboxes teaches ports in %d files and names a mount in %d, want at least 6 and 4", teachesPorts, saysMount)
 	}
 }
 

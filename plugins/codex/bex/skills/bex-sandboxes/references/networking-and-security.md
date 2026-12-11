@@ -43,6 +43,10 @@ Upload an explicit list of the source and data files the job needs, not the whol
 ## Private networking and exposed public ports
 
 - **Private networking:** Do not assume a sandbox can reach a bex service's private hostname because both are on bex; sandboxes do not yet support bex's private network. Do not open a database to public traffic as a workaround.
-- **Exposed public ports:** bex does not offer exposed public ports yet: a create that exposes one (`expose_ports`, `exposePorts`, `--expose-ports`) is refused with a 400 saying sandbox ports at a public URL are not available on bex yet, and the `ports` calls (`expose`, `list`, `get`, `hide`; `bex sandboxes ports`) answer `404 SANDBOX_PORTS_UNSUPPORTED`. Create sandboxes without exposed ports.
+- **Exposed public ports (GA in SDK `1.12.0+`):** A sandbox can expose up to **10 TCP ports** at public URLs reachable over HTTP and WebSockets; exceeding 10 raises `PortLimitExceededError` (Python) / `SandboxPortLimitExceededError` (TypeScript).
+  - **At creation:** `create(..., expose_ports=[8080])` / `create({ exposePorts: [8080] })`; returned `sandbox.exposed_ports` / `sandbox.exposedPorts` includes each port's `url`.
+  - **Dynamically:** `ports.expose(sandbox_id, 8080)` / `ports.expose({ sandboxId, port: 8080 })`, `ports.list(...)`, `ports.get(...)`, and `ports.hide(...)` (revokes the public URL and closes open connections; hiding an unexposed port succeeds).
+  - **Python listing caveat:** `Sandbox.exposed_ports` is always empty on items returned by `sandboxes.list()`; use `from_id()` or `ports.list()`.
+  - Expose only intended ports and call `hide()` when public access is no longer needed.
 
 Sources: [Python sandbox types](https://github.com/render-oss/sdk/blob/python/v1.13.0/python/render/sandbox/types.py), [TypeScript sandbox client](https://github.com/render-oss/sdk/blob/typescript/v1.14.0/typescript/src/sandboxes/index.ts).

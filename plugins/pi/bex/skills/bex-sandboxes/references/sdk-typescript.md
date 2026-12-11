@@ -90,14 +90,14 @@ An empty file can copy successfully. The example reads the downloaded file and c
 
 ## Create options, version pitfalls, and typed errors
 
-- **Create inputs:** `name` (non-unique label, max 64 chars, cannot start with `sbx-`), `image` (ID or name of a ready imported image; replaces deprecated `buildId`/`buildName`), `snapshotId`/`snapshotName`, `sandboxGroupId` (deprecated `region` is ignored), `exposePorts` (refused: bex does not offer exposed public ports yet), `sharedFilesystems` (`[{ name, mountPath }]`, max 1, public alpha; refused: bex does not mount one in a sandbox yet), `timeoutSeconds` (`0` disables termination), `idleTimeoutSeconds` (`0` disables suspension), `env`, and `networkPolicy` (`{ type, rules }` — not older `default` or `allowedDomains` shapes).
+- **Create inputs:** `name` (non-unique label, max 64 chars, cannot start with `sbx-`), `image` (ID or name of a ready imported image; replaces deprecated `buildId`/`buildName`), `snapshotId`/`snapshotName`, `sandboxGroupId` (deprecated `region` is ignored), `exposePorts` (up to 10 TCP ports), `sharedFilesystems` (`[{ name, mountPath }]`, max 1, public alpha; refused: bex does not mount one in a sandbox yet), `timeoutSeconds` (`0` disables termination), `idleTimeoutSeconds` (`0` disables suspension), `env`, and `networkPolicy` (`{ type, rules }` — not older `default` or `allowedDomains` shapes).
 - **1.4.0 `idleTimeoutSeconds` bug:** `@renderinc/sdk` `1.4.0` did not serialize `idleTimeoutSeconds` on high-level `create()`; casting with `as any` never fixed it. Upgrade to `1.5.0+` (`1.14.0`) and compare `sandbox.idleTimeoutSeconds` against the requested value—a mismatch is unresolved even if create succeeded.
 - **Readiness waits & `AbortSignal`:** Use `waitUntilRunning`, `snapshots.waitUntilAvailable`, and `images.waitUntilReady` (`1.13.0+` polls every 100 ms for the first 2 seconds before backing off; readiness helpers do not wake suspended sandboxes). Both `images.get` and `images.waitUntilReady` accept `AbortSignal`. Record the created ID before waiting; on combined wait failure, inspect `SandboxCreateWaitError.sandboxId`.
 - **Sub-clients & lifecycle:**
   - `suspend(id)` (1.11.0+): starts suspension and returns immediately; poll `get(id)` if confirmation is needed.
   - `images`: `import`, `waitUntilReady`, `get`, `list`, `delete` ([custom images](custom-images.md)).
   - `credentials`: `create`, `get`, `list`, `update`, `delete`, `listVersions`, `restore` ([credential brokering](credential-brokering.md)).
-  - `ports`: `expose`, `hide`, `list`, `get`, which answer `404 SANDBOX_PORTS_UNSUPPORTED` while bex does not offer exposed public ports ([networking and security](networking-and-security.md)).
+  - `ports`: `expose`, `hide`, `list`, `get` ([networking and security](networking-and-security.md)).
   - `snapshots`: `create` (`ttlSeconds`), `waitUntilAvailable`, `delete` ([snapshots](snapshots.md)).
   - `new Render({ baseUrl: "https://api.bex.co", token: process.env.BEX_API_KEY }).sharedFilesystems` (`1.13.0+`, public alpha): `create`, `list` ([shared filesystems](shared-filesystems.md)).
   - Groups: `createGroup` (optional `environmentId`), `getGroup`, `updateGroup`, `deleteGroup`, `setDefaultGroup`, `setGroupEnvironment`.

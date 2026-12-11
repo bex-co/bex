@@ -70,16 +70,17 @@ The 120-second wait bounds startup readiness (including per-request timeouts); `
 
 - Relative remote paths resolve under the sandbox home directory (or image `WORKDIR`), so use absolute paths.
 - Download into a fresh staging directory outside the repository and home directory; `copy_from` can leave partial contents on failure. Enforce byte, expanded-size, file-count, and elapsed-time budgets for untrusted artifacts, and never follow extracted links or run downloaded code locally.
+- **Listing caveat:** `Sandbox.exposed_ports` is always empty on items returned by `sandboxes.list()`; call `from_id(id)` or `ports.list(id)` to read public port URLs.
 
 ## Create options, helpers, and typed errors
 
-- **Create inputs:** `name` (non-unique label, max 64 chars, cannot start with `sbx-`), `image` (ID or name of a ready imported image; replaces deprecated `build_id`/`build_name`), `snapshot_id`/`snapshot_name`, `sandbox_group_id` (deprecated `region` is ignored), `expose_ports` (refused: bex does not offer exposed public ports yet), `shared_filesystems` (`[SharedFilesystemMount(name=..., mount_path=...)]`, max 1, public alpha; refused: bex does not mount one in a sandbox yet), `timeout_seconds` (`0` disables termination), `idle_timeout_seconds` (`0` disables suspension), `env`, and `network_policy` (accepts `NetworkPolicy` + `EgressRule` objects or string shorthands like `"deny-all"`, not plain dicts).
+- **Create inputs:** `name` (non-unique label, max 64 chars, cannot start with `sbx-`), `image` (ID or name of a ready imported image; replaces deprecated `build_id`/`build_name`), `snapshot_id`/`snapshot_name`, `sandbox_group_id` (deprecated `region` is ignored), `expose_ports` (up to 10 TCP ports), `shared_filesystems` (`[SharedFilesystemMount(name=..., mount_path=...)]`, max 1, public alpha; refused: bex does not mount one in a sandbox yet), `timeout_seconds` (`0` disables termination), `idle_timeout_seconds` (`0` disables suspension), `env`, and `network_policy` (accepts `NetworkPolicy` + `EgressRule` objects or string shorthands like `"deny-all"`, not plain dicts).
 - **Readiness waits & cancellation:** Use `wait_until_running`, `snapshots.wait_until_available`, and `images.wait_until_ready` (1.13.0 polls every 100 ms for the first 2 seconds before backing off; readiness helpers do not wake suspended sandboxes). In 1.10.0+, canceling `create(wait=True)` automatically attempts to terminate the created sandbox; still set deadlines via `SandboxWaitOptions(timeout_seconds=...)` (or call `create()` then `wait_until_running()`) and inspect `SandboxCreateWaitError.sandbox_id` on wait failure.
 - **Sub-clients & lifecycle:**
   - `suspend(id)` (1.11.0+): starts suspension and returns immediately; poll `from_id(id)` if confirmation is needed.
   - `images`: `import_`, `wait_until_ready`, `from_id`, `list`, `delete` ([custom images](custom-images.md)).
   - `credentials`: `create`, `from_id`, `list`, `update`, `delete`, `list_versions`, `restore` ([credential brokering](credential-brokering.md)).
-  - `ports`: `expose`, `hide`, `list`, `get`, which answer `404 SANDBOX_PORTS_UNSUPPORTED` while bex does not offer exposed public ports ([networking and security](networking-and-security.md)).
+  - `ports`: `expose`, `hide`, `list`, `get` ([networking and security](networking-and-security.md)).
   - `snapshots`: `create` (`ttl_seconds`), `wait_until_available`, `delete` ([snapshots](snapshots.md)).
   - `RenderAsync(base_url="https://api.bex.co", token=os.environ["BEX_API_KEY"]).shared_filesystems` (`1.13.0+`, public alpha): `create`, `list` ([shared filesystems](shared-filesystems.md)).
   - Groups: `create_group` (optional `environment_id`), `get_group`, `update_group`, `delete_group`, `set_default_group`, `set_group_environment`.
