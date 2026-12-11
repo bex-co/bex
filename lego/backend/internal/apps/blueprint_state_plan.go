@@ -153,6 +153,55 @@ type blueprintActionResolver struct {
 	owners         map[store.BlueprintResourceKey]string
 	envGroupClaims map[string]string
 	ownersLoaded   bool
+	// envReaders memoizes readsEnvValues, keyed by buildSource.
+	envReaders map[bool]bool
+}
+
+// readsEnvValues reports whether the plan's caller may read the values it
+// compares a file's env literals with: a service's under canReadManifest's
+// rule, a build source's under its own key grant (canReadEnvValues). Asked
+// once per plan for each kind.
+func (r *blueprintActionResolver) readsEnvValues(ctx context.Context, buildSource bool) bool {
+	if r.service == nil || r.service.Base == nil {
+		return true
+	}
+	if reads, asked := r.envReaders[buildSource]; asked {
+		return reads
+	}
+	reads := r.service.canReadEnvValues(ctx, buildSource)
+	if r.envReaders == nil {
+		r.envReaders = map[bool]bool{}
+	}
+	r.envReaders[buildSource] = reads
+	return reads
+}
+
+// envValuesUnread names, on an existing service's or build source's action,
+// the declared literals a plan whose caller may not read the stored values
+// lists as changed (maskedEnvLiterals): whether each matches is itself a fact
+// about the value (w34-routine/219).
+func envValuesUnread(literals map[string]string) string {
+	names := core.SortedKeys(literals)
+	if len(names) == 1 {
+		return "may change environment variable " + names[0] + " (this plan cannot read its value)"
+	}
+	return "may change environment variables " + strings.Join(names, ", ") + " (this plan cannot read their values)"
+}
+
+// maskedEnvLiterals is env with the plain value of each variable named in
+// literals blanked, for a plan whose caller may not read the values: the
+// file's literal and the stored value then compare alike whether or not they
+// match, so a right and a wrong guess plan the same (w34-routine/219). Which
+// names are present, and every reference, still compare as before. env is
+// never written.
+func maskedEnvLiterals(env []appv1alpha1.EnvVar, literals map[string]string) []appv1alpha1.EnvVar {
+	masked := slices.Clone(env)
+	for i := range masked {
+		if _, literal := literals[masked[i].Name]; literal && masked[i].ValueFrom == nil {
+			masked[i].Value = ""
+		}
+	}
+	return masked
 }
 
 func newBlueprintActionResolver(ctx context.Context, s *Service, parsed parsedStack, snap *workspaceSnapshot) (*blueprintActionResolver, error) {
@@ -729,7 +778,14 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 			}
 			r.service.pruneUnpairableSiblings(&want, r.service.ownPlatformHost(r.services[resource.Name]))
 		}
-		if err := r.service.dropStoreHeldEnv(ctx, r.services[resource.Name], &want, svc.req.blueprintLiterals, svc.fields); err != nil {
+		// A caller who may not read the service's values compares no literal
+		// with them: both sides are masked, and every declared literal is
+		// listed as a possible change below (w34-routine/219).
+		masked := len(svc.req.blueprintLiterals) > 0 && !r.readsEnvValues(ctx, false)
+		if masked {
+			served.Env = maskedEnvLiterals(served.Env, svc.req.blueprintLiterals)
+			want.Env = maskedEnvLiterals(want.Env, svc.req.blueprintLiterals)
+		} else if err := r.service.dropStoreHeldEnv(ctx, r.services[resource.Name], &want, svc.req.blueprintLiterals, svc.fields); err != nil {
 			return BlueprintPlanAction{}, err
 		}
 		probe := *served.DeepCopy()
@@ -760,6 +816,10 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 		if refsPending {
 			addChangedFields(&action, "envVars")
 		}
+		if masked {
+			addChangedFields(&action, "envVars")
+			appendPlanMessage(&action, envValuesUnread(svc.req.blueprintLiterals))
+		}
 		current := r.services[resource.Name]
 		writes, err := r.plannedEnvWrites(ctx, svc, current, false)
 		if err != nil {
@@ -779,7 +839,7 @@ func (r *blueprintActionResolver) planBlueprintResource(ctx context.Context, res
 		// A release the sync rolls runs the declared image, replacing a
 		// per-deploy image override the service serves; the spec diff cannot
 		// see that override (spec.releaseConfig), so name it (w4/m418).
-		rolls := len(svc.generatedCopies) > 0 || refsPending || writes.any() || (changed && appv1alpha1.SpecRollsRelease(current.Spec, probe))
+		rolls := len(svc.generatedCopies) > 0 || refsPending || masked || writes.any() || (changed && appv1alpha1.SpecRollsRelease(current.Spec, probe))
 		if running := servingImage(current); rolls && running != "" {
 			setChangedField(&action, BlueprintFieldChange{
 				Path: "image",

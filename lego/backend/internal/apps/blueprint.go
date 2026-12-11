@@ -1659,6 +1659,11 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 	if err := s.refuseUnconfirmedTakeover(ctx, retryOf, req.Confirm, checked, preflight); err != nil {
 		return BlueprintView{}, err
 	}
+	// So is wiring a datastore's connection the caller may not read: the
+	// apply asks again, but a refusal here leaves no Blueprint behind.
+	if err := s.requireReadableDatastoreRefs(ctx, checked, retryOf, preflight); err != nil {
+		return BlueprintView{}, err
+	}
 
 	// Admission claims the initial apply and records its run atomically (w8/m37
 	// t002): a failed admission blocks every workload side effect, and a
@@ -1709,7 +1714,7 @@ func (s *Service) CreateBlueprint(ctx context.Context, ownerID string, req Creat
 		core.BlueprintTarget(ids.BlueprintPublicID(b.ID)), b.Name)
 	// The apply succeeded, so its last write, the ownership stamp, left snap
 	// as the apply left the workspace.
-	v := toBlueprintView(b)
+	v := s.blueprintView(ctx, b)
 	v.Resources = s.resolveBlueprintResourcesFromIR(ctx, b, ir, snap)
 	return v, nil
 }
@@ -1851,10 +1856,7 @@ func (s *Service) GetBlueprintByID(ctx context.Context, bpID, ownerID string) (B
 	if err != nil {
 		return BlueprintView{}, store.MapError(err)
 	}
-	v := toBlueprintView(b)
-	if !s.canReadManifest(ctx) {
-		v.Manifest = ""
-	}
+	v := s.blueprintView(ctx, b)
 	v.Resources = s.resolveBlueprintResources(ctx, b)
 	return v, nil
 }
@@ -1949,21 +1951,56 @@ func (s *Service) listApprovedBlueprints(ctx context.Context, in listBlueprintsA
 	return out, nil
 }
 
+// blueprintView is b as a Blueprint answer shows it to this caller: the
+// stored manifest only when canReadManifest admits them. Get and every write
+// that answers with the Blueprint (create, update, sync) share it, so a
+// caller refused the manifest on a read is not handed it by a write
+// (w34-routine/255).
+func (s *Service) blueprintView(ctx context.Context, b store.Blueprint) BlueprintView {
+	v := toBlueprintView(b)
+	if !s.canReadManifest(ctx) {
+		v.Manifest = ""
+	}
+	return v
+}
+
 // canReadManifest is the one place the raw-manifest sensitivity rule lives:
 // the stored manifest is the same private repository content PreviewBlueprint
 // gates on RelCanViewSensitive, and its envVars may carry literal values the
 // env-vars API protects behind the same relation — serving it at can_view
-// would be a read-around of both (codex r7 #11). Get/list blank Manifest for
-// callers below that role; blueprint metadata stays viewer-readable.
+// would be a read-around of both (codex r7 #11). Every Blueprint answer
+// blanks Manifest for callers below that role (blueprintView, and list);
+// blueprint metadata stays viewer-readable.
 func (s *Service) canReadManifest(ctx context.Context) bool {
 	// RelCanViewSensitive is a read relation, so Can/Authorize would ride a
 	// stale positive. Get/list blank Manifest rather than failing the whole
 	// read: metadata stays viewer-readable (codex round-15 #4). A scoped API
 	// key needs the env-var values read too, as a preview does (w9/m496).
-	if granted, err := s.KeyGrantAllows(ctx, core.KeyServicesEnv); err != nil || !granted {
+	return s.readsSensitiveEnv(ctx, core.KeyServicesEnv)
+}
+
+// readsSensitiveEnv is a fresh can_view_sensitive plus, for a scoped key,
+// the env view action names.
+func (s *Service) readsSensitiveEnv(ctx context.Context, action core.KeyAction) bool {
+	if granted, err := s.KeyGrantAllows(ctx, action); err != nil || !granted {
 		return false
 	}
 	return s.AuthorizeFresh(ctx, core.RelCanViewSensitive) == nil
+}
+
+// canReadEnvValues reports whether the caller may read the env values a
+// Blueprint plan compares a file's literals with: a service's under
+// canReadManifest's rule, or (buildSource) a build source's, which takes its
+// own key grant. A Blueprint's own Git-triggered sync has no caller to tell,
+// and compares as before (w34-routine/219).
+func (s *Service) canReadEnvValues(ctx context.Context, buildSource bool) bool {
+	switch {
+	case core.BlueprintSync(ctx):
+		return true
+	case buildSource:
+		return s.readsSensitiveEnv(ctx, core.KeyBuildSourcesEnv)
+	}
+	return s.canReadManifest(ctx)
 }
 
 // SyncBlueprint re-applies the blueprint by id. reviewed is optional (w8/m41):
@@ -2347,7 +2384,7 @@ func (s *Service) runSync(ctx context.Context, b store.Blueprint, bexYAML, confi
 			return SyncBlueprintResult{}, fmt.Errorf("sync applied but recording detached resources failed: %w", err)
 		}
 	}
-	return SyncBlueprintResult{Blueprint: toBlueprintView(b), Stack: stack, DetachedResources: baseline}, nil
+	return SyncBlueprintResult{Blueprint: s.blueprintView(ctx, b), Stack: stack, DetachedResources: baseline}, nil
 }
 
 // ListBlueprintSyncs returns recorded sync runs for a blueprint, newest first.
@@ -2490,7 +2527,7 @@ func (s *Service) UpdateBlueprint(ctx context.Context, bpID, ownerID string, req
 	if err != nil {
 		return BlueprintView{}, store.MapError(err)
 	}
-	return toBlueprintView(updated), nil
+	return s.blueprintView(ctx, updated), nil
 }
 
 // DisconnectBlueprint stops syncing and hides the blueprint from the workspace.

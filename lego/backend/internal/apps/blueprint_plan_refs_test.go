@@ -283,13 +283,15 @@ func TestBlueprintPlanOfAKeyTheServiceHoldsIsNoChange(t *testing.T) {
 
 // A caller refused the service's variable names (w36/m921) learns nothing
 // from the plan: every declared key is listed as a possible creation, and the
-// answer is the same whether the service holds the key or not.
+// answer is the same whether the service holds the key or not. Nor do they
+// learn its values: the file's literal APP_ENV is a possible change too
+// (w34-routine/219).
 func TestBlueprintPlanOfUnreadableNamesTellsNothing(t *testing.T) {
 	svc, sec, owner := newEnvWritesPlanService(t)
 	manifest := envWritesWith("{key: SESSION_SECRET, generateValue: true}")
 	svc.Authz = denyRelationChecker{deny: core.RelCanViewSensitive}
 	web, unset := webPlan(owner, t, svc, manifest)
-	const want = "creates whichever of SESSION_SECRET it does not hold (this plan cannot read its variable names)"
+	const want = "may change environment variable APP_ENV (this plan cannot read its value); creates whichever of SESSION_SECRET it does not hold (this plan cannot read its variable names)"
 	if web.Operation != BlueprintPlanUpdate || len(web.ChangedFields) != 1 || web.ChangedFields[0].Path != "envVars" || web.Message != want {
 		t.Fatalf("a viewer's plan = %+v, want an update of envVars saying %q", web, want)
 	}

@@ -542,10 +542,17 @@ func (r *blueprintActionResolver) planBlueprintBuildSource(ctx context.Context, 
 		return BlueprintPlanAction{}, err
 	}
 	b.svc.req.buildSource.shape(&want)
-	if err := r.service.dropStoreHeldEnv(ctx, current, &want, b.svc.req.blueprintLiterals, b.svc.fields); err != nil {
+	// The service plan's masking, under the build source's own env grant
+	// (w34-routine/219).
+	served := current.Spec
+	masked := len(b.svc.req.blueprintLiterals) > 0 && !r.readsEnvValues(ctx, true)
+	if masked {
+		served.Env = maskedEnvLiterals(served.Env, b.svc.req.blueprintLiterals)
+		want.Env = maskedEnvLiterals(want.Env, b.svc.req.blueprintLiterals)
+	} else if err := r.service.dropStoreHeldEnv(ctx, current, &want, b.svc.req.blueprintLiterals, b.svc.fields); err != nil {
 		return BlueprintPlanAction{}, err
 	}
-	probe := *current.Spec.DeepCopy()
+	probe := *served.DeepCopy()
 	changed, err := ApplyBlueprintServiceSpec(&probe, want, b.svc.fields)
 	if err != nil {
 		return BlueprintPlanAction{}, blueprintServiceResourceError(resource, err)
@@ -553,7 +560,7 @@ func (r *blueprintActionResolver) planBlueprintBuildSource(ctx context.Context, 
 	if changed {
 		action.Operation = BlueprintPlanUpdate
 		changes := blueprintPlanFieldChanges(blueprintServiceProbePaths(b.svc.fields), func(name string) (bool, error) {
-			probe := *current.Spec.DeepCopy()
+			probe := *served.DeepCopy()
 			return probeBlueprintServiceSpec(&probe, want, b.svc.fields, name)
 		})
 		seen := map[string]bool{}
@@ -564,11 +571,15 @@ func (r *blueprintActionResolver) planBlueprintBuildSource(ctx context.Context, 
 			}
 		}
 		sort.Slice(action.ChangedFields, func(i, j int) bool { return action.ChangedFields[i].Path < action.ChangedFields[j].Path })
-		enrichBuildSourceFieldChanges(action.ChangedFields, current.Spec, probe, b.svc.registryCredentialName)
+		enrichBuildSourceFieldChanges(action.ChangedFields, served, probe, b.svc.registryCredentialName)
 	}
 	envPath := buildSourceFieldPath(b.svc.fields, "envVars")
 	if refsPending {
 		addChangedFields(&action, envPath)
+	}
+	if masked {
+		addChangedFields(&action, envPath)
+		appendPlanMessage(&action, envValuesUnread(b.svc.req.blueprintLiterals))
 	}
 	writes, err := r.plannedEnvWrites(ctx, b.svc, current, true)
 	if err != nil {

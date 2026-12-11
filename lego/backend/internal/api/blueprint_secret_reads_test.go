@@ -1,0 +1,300 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/envgroups/envgroupstest"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
+	"github.com/bex-co/bex/lego/backend/internal/resourcemeta"
+	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
+)
+
+// blueprintApplyGrants are the eight grants keyPermissionOps lists for a
+// Blueprint apply, with no read of a value or a credential.
+var blueprintApplyGrants = []string{
+	"blueprints:read_write", "services:read_write", "services_env:write", "postgres:read_write",
+	"key_value:read_write", "env_groups:read_write", "env_group_values:write", "projects:read_write",
+}
+
+// newBlueprintSecretReadsServer serves one Blueprint (bpID, whose stored
+// manifest sets API_TOKEN), its service hello carrying that value, and a
+// Postgres and a Key Value no Blueprint manages.
+func newBlueprintSecretReadsServer(t *testing.T, manifest string) (*Server, *grantStore, client.Client, string) {
+	t.Helper()
+	label := func(id string) map[string]string {
+		return map[string]string{core.LabelTenant: "tea-a", core.LabelAppID: id}
+	}
+	srvID := ids.New(ids.Service)
+	hello := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{Name: srvID, Namespace: "default", Labels: label(srvID),
+			Annotations: map[string]string{resourcemeta.AnnotRegion: resourcemeta.DefaultRegion}},
+		Spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1.27", Tier: "starter",
+			Env: []appv1alpha1.EnvVar{{Name: "API_TOKEN", Value: "right-token"}}},
+	}
+	hello.Labels[core.LabelServiceName] = "hello"
+	database := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{Name: ids.New(ids.Postgres), Namespace: "default",
+			Labels:      map[string]string{core.LabelTenant: "tea-a"},
+			Annotations: map[string]string{resourcemeta.AnnotRegion: resourcemeta.DefaultRegion}},
+		Spec: appv1alpha1.DatabaseSpec{Name: "ext-db", Plan: "free", Version: "18"},
+	}
+	keyValue := &appv1alpha1.KeyValue{
+		ObjectMeta: metav1.ObjectMeta{Name: ids.New(ids.KeyValue), Namespace: "default",
+			Labels:      map[string]string{core.LabelTenant: "tea-a"},
+			Annotations: map[string]string{resourcemeta.AnnotRegion: resourcemeta.DefaultRegion}},
+		Spec: appv1alpha1.KeyValueSpec{Name: "ext-kv", Plan: "starter", MaxmemoryPolicy: "allkeys-lru"},
+	}
+	grants := &grantStore{grants: map[string]core.KeyGrant{}}
+	bpStore := newConformMCPBlueprintStore("tea-a")
+	bpID := ids.New(ids.Blueprint)
+	bpStore.bps[bpID] = store.Blueprint{ID: bpID, TenantID: "tea-a", Name: "secret-bp",
+		Repo: "https://github.com/bex-co/bex", Branch: "main", Path: "render.yaml",
+		Manifest: manifest, Status: store.BlueprintStatusInSync}
+	cl := fakeClient(hello, database, keyValue)
+	base := &core.Base{Client: cl, Namespace: "default", Workspace: twoWorkspaceResolver{}, KeyGrants: grants}
+	srv := NewServer(base, Deps{Secrets: newMemSecretStore(), EnvGroupsStore: envgroupstest.New()})
+	srv.Apps.Blueprints = &bpValidationScopeStore{conformMCPBlueprintStore: bpStore}
+	srv.Apps.GitFetcher = &scopeCountingGitFetcher{contents: manifest, sha: strings.Repeat("c", 40)}
+	schema, err := srv.newSchema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.schema = schema
+	return srv, grants, cl, ids.BlueprintPublicID(bpID)
+}
+
+const secretBlueprintManifest = `services:
+  - type: web
+    name: hello
+    runtime: image
+    image:
+      url: nginx:1.27
+    plan: starter
+    envVars:
+      - key: API_TOKEN
+        value: right-token
+`
+
+// w34-routine/255: Blueprint update and sync answer the stored manifest,
+// which carries the file's literal values, only to a caller who may read them,
+// on every surface that answers with it.
+func TestBlueprintWritesWithholdTheManifestAcrossSurfaces(t *testing.T) {
+	srv, grants, _, bpID := newBlueprintSecretReadsServer(t, secretBlueprintManifest)
+	noRead := keyOf("key-bp-no-env-read")
+	grants.set(noRead.Subject, grantOf(append(slices.Clone(blueprintApplyGrants), "git:read")...))
+	reader := keyOf("key-bp-env-read")
+	grants.set(reader.Subject, grantOf(append(slices.Clone(blueprintApplyGrants), "git:read", "services_env:read_write")...))
+
+	manifestOf := func(t *testing.T, surface string, raw any) string {
+		t.Helper()
+		b, err := json.Marshal(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view struct {
+			Manifest  *string `json:"manifest"`
+			Blueprint *struct {
+				Manifest *string `json:"manifest"`
+			} `json:"blueprint"`
+		}
+		if err := json.Unmarshal(b, &view); err != nil {
+			t.Fatalf("%s answered %s: %v", surface, b, err)
+		}
+		switch {
+		case view.Manifest != nil:
+			return *view.Manifest
+		case view.Blueprint != nil && view.Blueprint.Manifest != nil:
+			return *view.Blueprint.Manifest
+		}
+		t.Fatalf("%s answered no manifest field: %s", surface, b)
+		return ""
+	}
+	writes := func(t *testing.T, id core.Identity) map[string]string {
+		t.Helper()
+		got := map[string]string{}
+		st, b := restAs(t, srv, id, http.MethodPatch, "/v1/blueprints/"+bpID, `{"name":"renamed-`+id.Subject+`"}`)
+		if st != http.StatusOK {
+			t.Fatalf("REST PATCH = %d %v", st, b)
+		}
+		got["REST PATCH"] = manifestOf(t, "REST PATCH", b)
+		out := graphqlDo(t, srv, id, `mutation { updateBlueprint(id: "`+bpID+`", name: "gql-`+id.Subject+`") { manifest } }`)
+		if out["errors"] != nil {
+			t.Fatalf("GQL updateBlueprint = %v", out)
+		}
+		got["GQL updateBlueprint"] = manifestOf(t, "GQL updateBlueprint", out["data"].(map[string]any)["updateBlueprint"])
+		st, b = restAs(t, srv, id, http.MethodPost, "/v1/blueprints/"+bpID+"/sync", `{}`)
+		if st != http.StatusOK {
+			t.Fatalf("REST sync = %d %v", st, b)
+		}
+		got["REST sync"] = manifestOf(t, "REST sync", b)
+		out = graphqlDo(t, srv, id, `mutation { syncBlueprint(id: "`+bpID+`") { blueprint { manifest } } }`)
+		if out["errors"] != nil {
+			t.Fatalf("GQL syncBlueprint = %v", out)
+		}
+		got["GQL syncBlueprint"] = manifestOf(t, "GQL syncBlueprint", out["data"].(map[string]any)["syncBlueprint"])
+		res := mcpCall(t, srv, id, "sync_blueprint", map[string]any{"id": bpID})
+		if res.IsError {
+			t.Fatalf("MCP sync_blueprint = %s", mcpText(res))
+		}
+		got["MCP sync_blueprint"] = manifestOf(t, "MCP sync_blueprint", res.StructuredContent)
+		return got
+	}
+	for surface, manifest := range writes(t, noRead) {
+		if manifest != "" {
+			t.Errorf("%s answered a key without services_env:read the manifest %q", surface, manifest)
+		}
+	}
+	for surface, manifest := range writes(t, reader) {
+		if !strings.Contains(manifest, "right-token") {
+			t.Errorf("%s answered a key with services_env:read the manifest %q, want the stored file", surface, manifest)
+		}
+	}
+}
+
+// w34-routine/219: validate gives a key that may not read env values the
+// same answer whether the file's literal matches the stored value or not, on
+// every surface; a key that may read them sees the exact diff.
+func TestBlueprintValidateTellsANonReaderNothingAboutAGuessAcrossSurfaces(t *testing.T) {
+	srv, grants, _, _ := newBlueprintSecretReadsServer(t, secretBlueprintManifest)
+	noRead := keyOf("key-validate-no-env-read")
+	grants.set(noRead.Subject, grantOf("blueprints:read", "services:read"))
+	reader := keyOf("key-validate-env-read")
+	grants.set(reader.Subject, grantOf("blueprints:read", "services:read", "services_env:read"))
+	wrong := strings.Replace(secretBlueprintManifest, "right-token", "wrong-token", 1)
+
+	answers := func(t *testing.T, id core.Identity, manifest string) map[string]string {
+		t.Helper()
+		got := map[string]string{}
+		body, _ := json.Marshal(map[string]string{"ownerId": "tea-a", "bexYaml": manifest})
+		st, b := restAs(t, srv, id, http.MethodPost, "/v1/blueprints/validate", string(body))
+		if st != http.StatusOK {
+			t.Fatalf("REST validate = %d %v", st, b)
+		}
+		got["REST"] = string(mustJSON(t, b["plan"]))
+		yaml, _ := json.Marshal(manifest)
+		out := graphqlDo(t, srv, id, `{ validateBlueprint(ownerId: "tea-a", bexYaml: `+string(yaml)+`) { valid plan { totalActions actions { kind name operation message changedFields { path from to } } } } }`)
+		if out["errors"] != nil {
+			t.Fatalf("GQL validateBlueprint = %v", out)
+		}
+		got["GQL"] = string(mustJSON(t, out["data"]))
+		res := mcpCall(t, srv, id, "validate_bex_yml", map[string]any{"bexYaml": manifest})
+		if res.IsError {
+			t.Fatalf("MCP validate_bex_yml = %s", mcpText(res))
+		}
+		var structured map[string]any
+		if err := json.Unmarshal(mustJSON(t, res.StructuredContent), &structured); err != nil {
+			t.Fatal(err)
+		}
+		got["MCP"] = string(mustJSON(t, structured["plan"]))
+		return got
+	}
+	right, guessed := answers(t, noRead, secretBlueprintManifest), answers(t, noRead, wrong)
+	for surface := range right {
+		if right[surface] != guessed[surface] {
+			t.Errorf("%s tells a right guess from a wrong one:\nright %s\nwrong %s", surface, right[surface], guessed[surface])
+		}
+		if !strings.Contains(right[surface], "envVars") || !strings.Contains(right[surface], "this plan cannot read its value") {
+			t.Errorf("%s plan %s, want envVars listed as a possible change", surface, right[surface])
+		}
+	}
+	right, guessed = answers(t, reader, secretBlueprintManifest), answers(t, reader, wrong)
+	for surface := range right {
+		if right[surface] == guessed[surface] || strings.Contains(right[surface], "envVars") || !strings.Contains(guessed[surface], "envVars") {
+			t.Errorf("%s gives a reader no exact diff:\nright %s\nwrong %s", surface, right[surface], guessed[surface])
+		}
+	}
+}
+
+// w34-routine/346: an interactive apply that wires the connection of a
+// Postgres or Key Value the Blueprint does not manage needs the key's
+// credential reads, refused before any write on every apply surface.
+func TestBlueprintApplyWiresAnUnmanagedDatastoreOnlyWithItsCredentialGrant(t *testing.T) {
+	srv, grants, cl, bpID := newBlueprintSecretReadsServer(t, secretBlueprintManifest)
+	applyOnly := keyOf("key-apply-no-credentials")
+	grants.set(applyOnly.Subject, grantOf(blueprintApplyGrants...))
+	withCredentials := keyOf("key-apply-credentials")
+	grants.set(withCredentials.Subject, grantOf(append(slices.Clone(blueprintApplyGrants),
+		"postgres_credentials:read", "key_value_connection:read")...))
+
+	stack := func(name, envVar string) string {
+		return "services:\n  - type: web\n    name: " + name + "\n    runtime: image\n    image:\n      url: nginx:1.27\n    plan: starter\n    envVars:\n" + envVar
+	}
+	fromDatabase := "      - key: DB_URL\n        fromDatabase:\n          name: ext-db\n          property: connectionString\n"
+	fromKeyValue := "      - key: KV_URL\n        fromService:\n          type: keyvalue\n          name: ext-kv\n          property: connectionString\n"
+	appCount := func() int {
+		var list appv1alpha1.AppList
+		if err := cl.List(context.Background(), &list); err != nil {
+			t.Fatal(err)
+		}
+		return len(list.Items)
+	}
+	for _, tc := range []struct {
+		name, envVar string
+		want         core.KeyAction
+	}{
+		{"fromDatabase", fromDatabase, core.KeyPostgresCredentials},
+		{"Key Value fromService", fromKeyValue, core.KeyKeyValueConnection},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest := stack("thief", tc.envVar)
+			before := appCount()
+			st, b := restAs(t, srv, applyOnly, http.MethodPost, "/v1/blueprints/deploy", `{"ownerId":"tea-a","bexYaml":`+string(mustJSON(t, manifest))+`}`)
+			if !grantRefused(st, b) || !slices.Equal(restRequiredGrants(b), []string{string(tc.want)}) {
+				t.Errorf("REST deploy = %d %v, want 403 naming %s", st, b, tc.want)
+			}
+			res := mcpCall(t, srv, applyOnly, "deploy", map[string]any{"bexYaml": manifest})
+			if !res.IsError || !strings.Contains(mcpText(res), core.KeyPermissionDeniedCode) || !strings.Contains(mcpText(res), core.KeyActionName(tc.want)) {
+				t.Errorf("MCP deploy = %v %q, want %s naming %q", res.IsError, mcpText(res), core.KeyPermissionDeniedCode, core.KeyActionName(tc.want))
+			}
+			st, b = restAs(t, srv, applyOnly, http.MethodPost, "/v1/blueprints/"+bpID+"/sync", `{"bexYaml":`+string(mustJSON(t, manifest))+`}`)
+			if !grantRefused(st, b) || !slices.Equal(restRequiredGrants(b), []string{string(tc.want)}) {
+				t.Errorf("REST sync = %d %v, want 403 naming %s", st, b, tc.want)
+			}
+			out := graphqlDo(t, srv, applyOnly, `mutation { syncBlueprint(id: "`+bpID+`", bexYaml: `+string(mustJSON(t, manifest))+`) { blueprint { id } } }`)
+			if graphqlCode(out) != core.KeyPermissionDeniedCode || !slices.Equal(graphqlRequiredGrants(out), []string{string(tc.want)}) {
+				t.Errorf("GQL syncBlueprint = %v, want %s naming %s", out, core.KeyPermissionDeniedCode, tc.want)
+			}
+			res = mcpCall(t, srv, applyOnly, "sync_blueprint", map[string]any{"id": bpID, "bexYaml": manifest})
+			if !res.IsError || !strings.Contains(mcpText(res), core.KeyActionName(tc.want)) {
+				t.Errorf("MCP sync_blueprint = %v %q, want a refusal naming %q", res.IsError, mcpText(res), core.KeyActionName(tc.want))
+			}
+			if got := appCount(); got != before {
+				t.Fatalf("refused applies created services (%d -> %d)", before, got)
+			}
+			st, b = restAs(t, srv, withCredentials, http.MethodPost, "/v1/blueprints/deploy", `{"ownerId":"tea-a","bexYaml":`+string(mustJSON(t, stack("reader-"+strings.ToLower(strings.Fields(tc.name)[0]), tc.envVar)))+`}`)
+			if st != http.StatusOK {
+				t.Fatalf("REST deploy with the credential grant = %d %v, want 200", st, b)
+			}
+		})
+	}
+	// A file wiring nothing it does not manage keeps the eight grants.
+	if st, b := restAs(t, srv, applyOnly, http.MethodPost, "/v1/blueprints/deploy", `{"ownerId":"tea-a","bexYaml":`+string(mustJSON(t, stack("plain", "      - key: MODE\n        value: plain\n")))+`}`); st != http.StatusOK {
+		t.Fatalf("REST deploy of a plain file = %d %v, want 200", st, b)
+	}
+}

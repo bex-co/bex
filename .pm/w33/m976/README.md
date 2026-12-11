@@ -1,16 +1,16 @@
 # w33 · m976 — Blueprint values stay with the callers who may read them
 
-**Worker:** worker33 **Goal:** a caller who may not read env values learns nothing about one from validate or plan and gets no manifest from a Blueprint write, and apply wires an existing datastore's credentials only for a caller who may read them. **Status:** todo
+**Worker:** worker33 **Goal:** a caller who may not read env values learns nothing about one from validate or plan and gets no manifest from a Blueprint write, and apply wires an existing datastore's credentials only for a caller who may read them. **Status:** todo (t001–t005 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | Blueprint create, update and sync return the manifest only to callers who may read it | 30m | — |
-| [t002](t002.md) | Validate and plan never compare a guessed env literal with a stored one for a caller who cannot read it | 1h30m | t001 |
-| [t003](t003.md) | A protected environment's env-group values plan as withheld for a non-Admin | 30m | t002 |
-| [t004](t004.md) | Apply wires an existing database's or Key Value's connection only for a caller who may read it | 2h | — |
-| [t005](t005.md) | ADR024 and the operation map say what apply needs | 20m | t004 |
+| [t001](done/t001.md) | Blueprint create, update and sync return the manifest only to callers who may read it — **DONE** | 30m | — |
+| [t002](done/t002.md) | Validate and plan never compare a guessed env literal with a stored one for a caller who cannot read it — **DONE** | 1h30m | t001 |
+| [t003](done/t003.md) | A protected environment's env-group values plan as withheld for a non-Admin — **DONE** | 30m | t002 |
+| [t004](done/t004.md) | Apply wires an existing database's or Key Value's connection only for a caller who may read it — **DONE** | 2h | — |
+| [t005](done/t005.md) | ADR024 and the operation map say what apply needs — **DONE** | 20m | t004 |
 | [t006](t006.md) | Live check on production | 30m | t003, t005 |
 | [t007](t007.md) | Render parity | 30m | t006 |
 | [t008](t008.md) | Simplify | 20m | t007 |

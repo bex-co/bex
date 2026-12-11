@@ -1072,6 +1072,7 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	// A deploy with repo registers a Blueprint that owns what it wrote
 	// (upsertBlueprint below), so a resource another Blueprint manages is
 	// refused before any write, as a sync refuses it (w36/m950).
+	manager := req.BlueprintID
 	if req.Repo != "" && req.BlueprintID == "" {
 		registered, err := s.deployRegistration(ctx, req)
 		if err != nil {
@@ -1080,6 +1081,7 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 		if err := s.refuseUnconfirmedTakeover(ctx, registered, req.Confirm, st, snap); err != nil {
 			return StackResult{}, err
 		}
+		manager = registered
 	}
 	if err := s.validateBlueprintBuildSources(ctx, st, snap); err != nil {
 		return StackResult{}, err
@@ -1089,6 +1091,9 @@ func (s *Service) deployParsedStack(ctx context.Context, req DeployRequest, st p
 	}
 	dbRefs, kvCRNames, err := s.resolveExistingBlueprintReferences(ctx, st, snap)
 	if err != nil {
+		return StackResult{}, err
+	}
+	if err := s.requireReadableDatastoreRefs(ctx, st, manager, snap); err != nil {
 		return StackResult{}, err
 	}
 	existingServices, err := snap.services(ctx)
@@ -2073,6 +2078,108 @@ func (s *Service) resolveExistingBlueprintReferences(ctx context.Context, st par
 		return nil, nil, refused
 	}
 	return dbRefs, keyValueIDs, nil
+}
+
+// requireReadableDatastoreRefs refuses, before any write, an interactive
+// apply that wires an existing Postgres's or Key Value's connection into a
+// service or build source (fromDatabase, or fromService to a Key Value) when
+// blueprintID does not manage that datastore, unless the caller may read its
+// credentials: the datastore's uncached can_view_sensitive (which a delegated
+// token holds only with bex.sensitive), a scoped key's
+// postgres.credentials.view or keyvalue.connection.view, and in a protected
+// environment the Admin role. The variable the apply writes is the connection
+// string, so wiring it reads it; Render's key tables give those reads rows of
+// their own, and its role table keeps a protected environment's connection
+// strings to Admins (w34-routine/346).
+//
+// A datastore blueprintID manages keeps its references, or every scoped-key
+// re-sync of a web service beside its database would break; one the apply
+// creates is the caller's own. A Blueprint's own Git-triggered sync keeps
+// Render's render.yaml exception (w31/220). Validation does not run this
+// check: it is a can_view verb, and a file a push auto-syncs applies without
+// it, as fromGroup's check is left to the apply (ADR024).
+func (s *Service) requireReadableDatastoreRefs(ctx context.Context, st parsedStack, blueprintID string, snap *workspaceSnapshot) error {
+	if core.BlueprintSync(ctx) {
+		return nil
+	}
+	databaseNames, keyValueNames := map[string]bool{}, map[string]bool{}
+	for _, service := range st.envDeclarations() {
+		for _, ref := range service.databaseRefs {
+			if ref.FromDatabase != nil {
+				databaseNames[ref.FromDatabase.Name] = true
+			}
+		}
+		for _, ref := range service.kvRefs {
+			if ref.FromService != nil {
+				keyValueNames[ref.FromService.Name] = true
+			}
+		}
+	}
+	tenantID, scoped := s.Tenant(ctx)
+	var reads []datastoreRead
+	if len(databaseNames) > 0 {
+		databases, err := snap.databases(ctx)
+		if err != nil {
+			return err
+		}
+		for _, name := range slices.Sorted(maps.Keys(databaseNames)) {
+			if d, _ := uniqueDatabaseByDisplayName(databases.Items, scoped, tenantID, name); d != nil {
+				reads = append(reads, datastoreRead{kind: store.BlueprintClaimDatabase, name: name, labels: d.Labels, action: core.KeyPostgresCredentials,
+					authorize: func(relation string) error { return s.AuthorizeDatabaseFresh(ctx, relation, d) }})
+			}
+		}
+	}
+	if len(keyValueNames) > 0 {
+		keyValues, err := snap.keyValues(ctx)
+		if err != nil {
+			return err
+		}
+		for _, name := range slices.Sorted(maps.Keys(keyValueNames)) {
+			if kv, _ := uniqueKeyValueByDisplayName(keyValues.Items, scoped, tenantID, name); kv != nil {
+				reads = append(reads, datastoreRead{kind: store.BlueprintClaimKeyValue, name: name, labels: kv.Labels, action: core.KeyKeyValueConnection,
+					authorize: func(relation string) error { return s.AuthorizeKeyValueFresh(ctx, relation, kv) }})
+			}
+		}
+	}
+	if blueprintID != "" && len(reads) > 0 {
+		owners := s.blueprintResourceOwners(ctx, cmp.Or(snap.tenantID, tenantID))
+		reads = slices.DeleteFunc(reads, func(r datastoreRead) bool {
+			return blueprintResourceOwner(owners, r.kind, r.name, r.labels[core.LabelBlueprint]) == blueprintID
+		})
+	}
+	var actions []core.KeyAction
+	for _, r := range reads {
+		if !slices.Contains(actions, r.action) {
+			actions = append(actions, r.action)
+		}
+	}
+	if len(actions) > 0 {
+		if err := s.RequireKeyGrant(ctx, actions...); err != nil {
+			return err
+		}
+	}
+	for _, r := range reads {
+		if err := r.authorize(core.RelCanViewSensitive); err != nil {
+			return err
+		}
+		if err := core.RequireEnvironmentAdmin(ctx, s.environmentProtectionStore(), r.labels[core.LabelEnvironment], core.VerbViewCredentials, func() error {
+			return r.authorize(core.RelCanManage)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// datastoreRead is one existing Postgres or Key Value an apply would wire:
+// its claim key, labels, the key action that reads its connection, and its
+// own uncached relation check.
+type datastoreRead struct {
+	kind      store.BlueprintClaimKind
+	name      string
+	labels    map[string]string
+	action    core.KeyAction
+	authorize func(relation string) error
 }
 
 // undeclaredBlueprintRefs collects the database and Key Value display names the

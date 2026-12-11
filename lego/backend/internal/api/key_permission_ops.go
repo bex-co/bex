@@ -110,9 +110,14 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 // apps.Service.requireBlueprintBuildSourceKeyGrants enforces
 // core.KeyBuildSourcesManage and (when build-source env vars or secret files
 // are declared) core.KeyBuildSourcesEnvSet before the first write (w36/m837),
-// and when a manifest links env groups via fromGroup,
+// when a manifest links env groups via fromGroup,
 // apps.Service.preflightBlueprintEnv enforces core.KeyEnvGroupsValues ahead of
-// the first write (w34-routine/083).
+// the first write (w34-routine/083), and when it wires a fromDatabase or Key
+// Value fromService reference to an existing datastore the Blueprint does not
+// manage, apps.Service.requireReadableDatastoreRefs enforces
+// core.KeyPostgresCredentials or core.KeyKeyValueConnection (with the
+// datastore's can_view_sensitive and, in a protected environment, the Admin
+// role) ahead of the first write; a push's auto-sync is exempt (w33/m976).
 // Plan-only operations (MCP create_blueprint/plan_blueprint, REST POST
 // /v1/blueprints/{id}/syncs, and GQL Mutation.createPlannedBlueprint/planBlueprintSync)
 // mutate no managed resources so they never require the eight cross-resource

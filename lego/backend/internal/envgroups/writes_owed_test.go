@@ -103,3 +103,28 @@ func TestGroupWritesOwedRefusesACallerWhoCannotReadTheValues(t *testing.T) {
 		t.Errorf("a key granted the values = %v, %v; want false", got, err)
 	}
 }
+
+// In a protected environment only an Admin views a group's values
+// (render.com/docs/projects), so only an Admin learns whether a declared
+// value matches: a Developer's plan cannot tell, whatever the guess
+// (w34-routine/219).
+func TestGroupWritesOwedWithholdsAProtectedGroupFromANonAdmin(t *testing.T) {
+	svc, _ := protectedGroup(t, true, developer)
+	owed := GroupWritesOwed(svc)
+	for _, guess := range []string{"s3cret-value", "wrong-guess"} {
+		if _, err := owed(testCtx(), "prod-secrets", map[string]string{"API_KEY": guess}, nil); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("a Developer's question about %q = %v, want ErrForbidden", guess, err)
+		}
+	}
+	svc.Authz = nil
+	if got, err := owed(testCtx(), "prod-secrets", map[string]string{"API_KEY": "s3cret-value"}, nil); err != nil || got {
+		t.Errorf("an Admin's right guess = %v, %v; want no write owed", got, err)
+	}
+	if got, err := owed(testCtx(), "prod-secrets", map[string]string{"API_KEY": "wrong-guess"}, nil); err != nil || !got {
+		t.Errorf("an Admin's wrong guess = %v, %v; want a write owed", got, err)
+	}
+	unprotected, _ := protectedGroup(t, false, developer)
+	if got, err := GroupWritesOwed(unprotected)(testCtx(), "prod-secrets", map[string]string{"API_KEY": "s3cret-value"}, nil); err != nil || got {
+		t.Errorf("a Developer's question outside a protected environment = %v, %v; want the answer", got, err)
+	}
+}

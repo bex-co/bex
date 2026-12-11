@@ -2242,8 +2242,10 @@ func blueprintVarWrites(env, literals map[string]string, generates []string) ([]
 // may not read the group's values (no can_view_sensitive, or a key not
 // granted them) is refused with core.ErrForbidden, from a probe that records
 // nothing; the plan then cannot tell, rather than learning whether a guess
-// matched. A group that does not exist owes its creation. A function, not a
-// Service method, so the verb sweeps do not take it for a verb.
+// matched. So is a non-Admin when the group is in a protected environment,
+// where only Admins view its values (requireGroupAdmin, w4/m594). A group
+// that does not exist owes its creation. A function, not a Service method, so
+// the verb sweeps do not take it for a verb.
 func GroupWritesOwed(s *Service) func(ctx context.Context, name string, literals map[string]string, generates []string) (bool, error) {
 	return func(ctx context.Context, name string, literals map[string]string, generates []string) (bool, error) {
 		name, err := core.TrimmedLabel(name)
@@ -2264,6 +2266,12 @@ func GroupWritesOwed(s *Service) func(ctx context.Context, name string, literals
 			return false, err
 		} else if !granted {
 			return false, core.ErrForbidden
+		}
+		if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
+			if errors.Is(err, core.ErrForbidden) {
+				return false, core.ErrForbidden
+			}
+			return false, err
 		}
 		owed := false
 		err = s.withGroupContent(ctx, g.ID, func(ctx context.Context, g store.EnvGroup) error {
