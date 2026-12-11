@@ -1420,7 +1420,9 @@ type DatabaseBackup {
 }
 
 type DatabaseCredential {
+  createdAt: String
   default: Boolean!
+  openConnections: Int
   username: String
 }
 

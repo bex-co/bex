@@ -454,6 +454,13 @@ spec:
                   description: DatabaseUser is an additional managed PostgreSQL login
                     role on a Database.
                   properties:
+                    createdAt:
+                      description: |-
+                        CreatedAt is when bex-api issued the credential: Render's credential
+                        list answers it as createdAt. A credential issued before bex-api recorded
+                        it reads its password Secret's creation time instead.
+                      format: date-time
+                      type: string
                     name:
                       description: Name is the role name (a valid unquoted PostgreSQL
                         identifier).

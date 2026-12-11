@@ -266,13 +266,22 @@ var databaseUserGQLType = graphql.NewObject(graphql.ObjectConfig{
 	},
 })
 
-// databaseCredentialGQLType is Render's postgresUser: a login and whether it is
-// the database's default credential (w5/m265).
+// databaseCredentialGQLType is Render's postgresUser: a login, whether it is
+// the database's default credential (w5/m265), when it was issued and its open
+// connections (w8-routine/441). openConnections is null when the database
+// cannot be queried, and on a mutation's answer.
 var databaseCredentialGQLType = graphql.NewObject(graphql.ObjectConfig{
 	Name: "DatabaseCredential",
 	Fields: graphql.Fields{
-		"username": gqlutil.StrField(func(v PostgresCredentialView) any { return v.Username }),
-		"default":  gqlutil.ReqBoolField(func(v PostgresCredentialView) any { return v.Default }),
+		"username":  gqlutil.StrField(func(v PostgresCredentialView) any { return v.Username }),
+		"default":   gqlutil.ReqBoolField(func(v PostgresCredentialView) any { return v.Default }),
+		"createdAt": gqlutil.OptionalStrField(func(v PostgresCredentialView) any { return v.CreatedAt }),
+		"openConnections": gqlutil.IntField(func(v PostgresCredentialView) any {
+			if v.OpenConnections == nil {
+				return nil
+			}
+			return *v.OpenConnections
+		}),
 	},
 })
 
@@ -610,8 +619,20 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				return s.ListExports(ctx, p.Args["id"].(string))
 			},
 		},
-		"databaseUsers":       gqlutil.IDVerb(graphql.NewList(databaseUserGQLType), s.ListUsers),             // additional managed login roles
-		"databaseCredentials": gqlutil.IDVerb(graphql.NewList(databaseCredentialGQLType), s.ListCredentials), // Render credentials, default marked (w5/m265)
+		"databaseUsers": gqlutil.IDVerb(graphql.NewList(databaseUserGQLType), s.ListUsers), // additional managed login roles
+		// Render credentials, default marked (w5/m265). Only a query that selects
+		// openConnections dials the database for it (w8-routine/441).
+		"databaseCredentials": &graphql.Field{
+			Type: graphql.NewList(databaseCredentialGQLType),
+			Args: gqlutil.IDArg(),
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				ctx := p.Context
+				if !gqlutil.Selects(p, "openConnections") {
+					ctx = withoutOpenConnections(ctx)
+				}
+				return s.ListCredentials(ctx, p.Args["id"].(string))
+			},
+		},
 		"databaseIpAllowList": &graphql.Field{ // external-endpoint CIDR allowlist (strings; the Database type's ipAllowListEntries carries descriptions)
 			Type: graphql.NewList(graphql.String),
 			Args: gqlutil.IDArg(),

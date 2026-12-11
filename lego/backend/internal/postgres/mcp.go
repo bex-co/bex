@@ -529,7 +529,7 @@ func (s *Service) registerCredentialsMCP(srv *mcp.Server) {
 	mcputil.AddTool(srv, &mcp.Tool{
 		Name:        "list_postgres_credentials",
 		Title:       "List Postgres credentials",
-		Description: "List a managed Postgres database's credentials (the owner, unless its login was retired, and every added login), marking which one is the default that connection info and Blueprint references use.",
+		Description: "List a managed Postgres database's credentials (the owner, unless its login was retired, and every added login), marking which one is the default that connection info and Blueprint references use, with each one's createdAt and openConnections (its sessions now; left out when the database cannot be queried). Delete an old credential once its openConnections reads 0.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in postgresArgs) (*mcp.CallToolResult, credentialsResult, error) {
 		v, err := s.ListCredentials(ctx, in.PostgresID)
 		return nil, credentialsResult{Credentials: v}, err

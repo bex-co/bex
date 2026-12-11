@@ -528,6 +528,12 @@ type DatabaseUser struct {
 	// nothing.
 	// +optional
 	OwnerPrivileges bool `json:"ownerPrivileges,omitempty"`
+
+	// CreatedAt is when bex-api issued the credential: Render's credential
+	// list answers it as createdAt. A credential issued before bex-api recorded
+	// it reads its password Secret's creation time instead.
+	// +optional
+	CreatedAt *metav1.Time `json:"createdAt,omitempty"`
 }
 
 // ApplicationSecretName is CNPG's generated "<id>-app" Secret: the create-time

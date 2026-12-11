@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -101,8 +102,16 @@ func TestRenderPostgresRecoveryAndCredentials(t *testing.T) {
 	if errs := spec.validateStatus("create-postgres-user", res.Code, nil); len(errs) > 0 {
 		t.Fatal(errs)
 	}
+	// Each credential carries Render's createdAt (w8-routine/441): the owner's
+	// is the database's creation, the new one's its issuance. With no
+	// connection Secret to dial, openConnections is left out, never 0.
 	res = do(t, h, "GET", path+"/credentials", testToken, "")
-	if !strings.Contains(res.Body.String(), `{"username":"rotated","default":true}`) || !strings.Contains(res.Body.String(), `{"username":"`+owner+`","default":false}`) {
+	if errs := spec.validate("list-postgres-users", res.Body.Bytes()); len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if !strings.Contains(res.Body.String(), `{"username":"rotated","default":true,"createdAt":"`) ||
+		!strings.Contains(res.Body.String(), `{"username":"`+owner+`","default":false,"createdAt":"`+conformEpoch.UTC().Format(time.RFC3339)+`"}`) ||
+		strings.Contains(res.Body.String(), "openConnections") {
 		t.Fatalf("credentials after rotation = %s", res.Body.String())
 	}
 	res = do(t, h, "DELETE", path+"/credentials/rotated", testToken, "")
@@ -135,7 +144,11 @@ func TestRenderPostgresRecoveryAndCredentials(t *testing.T) {
 		t.Fatalf("rotation spec = %+v", persisted.Spec)
 	}
 	res = do(t, h, "GET", path+"/credentials", testToken, "")
-	if res.Body.String() != `[{"username":"rotated","default":true}]`+"\n" && res.Body.String() != `[{"username":"rotated","default":true}]` {
+	var remaining []struct {
+		Username string `json:"username"`
+		Default  bool   `json:"default"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &remaining); err != nil || len(remaining) != 1 || remaining[0].Username != "rotated" || !remaining[0].Default {
 		t.Fatalf("credentials after owner retirement = %q", res.Body.String())
 	}
 	res = do(t, h, "DELETE", path+"/credentials/"+owner, testToken, "")

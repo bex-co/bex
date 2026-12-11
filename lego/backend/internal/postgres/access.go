@@ -28,11 +28,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -95,35 +97,139 @@ func (s *Service) ListUsers(ctx context.Context, name string) ([]PostgresUserVie
 	return out, nil
 }
 
-// PostgresCredentialView is Render's credential identity. Connection counts
-// and creation timestamps are omitted because CNPG does not report them here.
+// PostgresCredentialView is Render's postgresUser (list-postgres-users): a
+// login, whether it is the default, when it was issued (RFC 3339) and how many
+// sessions use it now. Render's rotation guide checks that count before the
+// old user is deleted (w8-routine/441).
 type PostgresCredentialView struct {
-	Username string `json:"username"`
-	Default  bool   `json:"default"`
+	Username  string `json:"username"`
+	Default   bool   `json:"default"`
+	CreatedAt string `json:"createdAt,omitempty"`
+	// OpenConnections is left out, never 0, when the database cannot be
+	// queried (suspended, creating, unreachable), and on a write's answer.
+	OpenConnections *int `json:"openConnections,omitempty"`
 }
 
 // ListCredentials includes the CNPG owner (unless its login was retired) and
-// the additional managed roles, marking whichever one is the default. The native ListUsers contract intentionally keeps
-// only additional roles for its existing editing clients.
+// the additional managed roles, marking whichever one is the default, with
+// each one's open connections. The native ListUsers contract intentionally
+// keeps only additional roles for its existing editing clients.
 func (s *Service) ListCredentials(ctx context.Context, name string) ([]PostgresCredentialView, error) {
 	d, err := s.fetchLiveDatabase(ctx, core.RelCanView, name)
 	if err != nil {
 		return nil, err
 	}
-	return credentialViews(d), nil
+	views := s.credentialViews(ctx, d)
+	if openConnectionsWithheld(ctx) {
+		return views, nil
+	}
+	// Counting dials the database with its connection Secret: re-check
+	// uncached first, as every insight does (insightDatabase).
+	if err := s.AuthorizeDatabaseFresh(ctx, core.RelCanView, d); err != nil {
+		return nil, err
+	}
+	if counts, ok := s.credentialConnections(ctx, d); ok {
+		for i := range views {
+			n := counts[views[i].Username]
+			views[i].OpenConnections = &n
+		}
+	}
+	return views, nil
 }
 
-func credentialViews(d *appv1alpha1.Database) []PostgresCredentialView {
+// openConnectionsKey marks a context whose ListCredentials must not dial the
+// database for openConnections.
+type openConnectionsKey struct{}
+
+// withoutOpenConnections asks ListCredentials for the list alone. GraphQL's
+// databaseCredentials uses it for a query that does not select
+// openConnections, the dashboard's 25-second poll, which would otherwise open
+// a connection to the tenant database on every poll (withoutExportURLs is the
+// precedent).
+func withoutOpenConnections(ctx context.Context) context.Context {
+	return context.WithValue(ctx, openConnectionsKey{}, true)
+}
+
+func openConnectionsWithheld(ctx context.Context) bool {
+	withheld, _ := ctx.Value(openConnectionsKey{}).(bool)
+	return withheld
+}
+
+// credentialConnectionsTimeout bounds the count, so a database that does not
+// answer delays the list by at most this long before it leaves the counts out.
+const credentialConnectionsTimeout = 5 * time.Second
+
+// sqlCredentialConnections counts every login's sessions the way Render's
+// rotation guide checks one (SELECT COUNT(*) FROM pg_stat_activity WHERE
+// usename = '<user>'), without bex's own reads: this one, and any other
+// insight running as the default credential at the same moment.
+const sqlCredentialConnections = `
+SELECT usename::text AS username, count(*)::int AS sessions
+FROM pg_stat_activity
+WHERE usename IS NOT NULL
+  AND pid <> pg_backend_pid()
+  AND COALESCE(query, '') NOT LIKE '%` + insightsTag + `%'
+GROUP BY usename`
+
+// credentialConnections reads d's sessions per login. ok is false when the
+// database cannot be queried, and the list then leaves openConnections out
+// rather than answer 0 for a login that may be in use.
+func (s *Service) credentialConnections(ctx context.Context, d *appv1alpha1.Database) (map[string]int, bool) {
+	ctx, cancel := context.WithTimeout(ctx, credentialConnectionsTimeout)
+	defer cancel()
+	res, err := s.runAuthorizedInsight(ctx, d, sqlCredentialConnections, false)
+	if err != nil {
+		return nil, false
+	}
+	counts := make(map[string]int, len(res.Rows))
+	for _, row := range res.Rows {
+		if len(row) >= 2 {
+			counts[strVal(row[0])] = int(intVal(row[1]))
+		}
+	}
+	return counts, true
+}
+
+// credentialViews lists d's credentials without their open connections. The
+// original owner was created with the database; an added credential carries
+// the time bex-api issued it.
+func (s *Service) credentialViews(ctx context.Context, d *appv1alpha1.Database) []PostgresCredentialView {
 	def := d.Spec.DefaultCredential(d.Name)
 	out := make([]PostgresCredentialView, 0, len(d.Spec.Users)+1)
 	// A retired original owner no longer logs in, so it is not a credential.
 	if owner := d.Spec.EffectiveDatabaseUser(d.Name); !slices.Contains(d.Spec.DeletedUsers, owner) {
-		out = append(out, PostgresCredentialView{Username: owner, Default: owner == def})
+		out = append(out, PostgresCredentialView{Username: owner, Default: owner == def, CreatedAt: rfc3339(d.CreationTimestamp)})
 	}
 	for _, user := range d.Spec.Users {
-		out = append(out, PostgresCredentialView{Username: user.Name, Default: user.Name == def})
+		out = append(out, PostgresCredentialView{Username: user.Name, Default: user.Name == def, CreatedAt: s.credentialCreatedAt(ctx, d, user)})
 	}
 	return out
+}
+
+// credentialCreatedAt is when user was issued. A credential issued before
+// DatabaseUser.createdAt was recorded reads its password Secret's creation,
+// which bex-api made in the same call; "" when neither is known.
+func (s *Service) credentialCreatedAt(ctx context.Context, d *appv1alpha1.Database, user appv1alpha1.DatabaseUser) string {
+	if user.CreatedAt != nil {
+		return rfc3339(*user.CreatedAt)
+	}
+	if user.SecretName == "" {
+		return ""
+	}
+	sec := &metav1.PartialObjectMetadata{}
+	sec.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Secret"))
+	if err := s.Client.Get(ctx, client.ObjectKey{Namespace: d.Namespace, Name: user.SecretName}, sec); err != nil {
+		return ""
+	}
+	return rfc3339(sec.CreationTimestamp)
+}
+
+// rfc3339 formats t as every other bex timestamp, "" for the zero time.
+func rfc3339(t metav1.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 // CreateUser adds a managed login role: it generates a password into a
@@ -160,7 +266,7 @@ func (s *Service) CreateCredential(ctx context.Context, name, username string) (
 	if err != nil {
 		return nil, err
 	}
-	return credentialViews(d), nil
+	return s.credentialViews(ctx, d), nil
 }
 
 func (s *Service) createUser(ctx context.Context, name, field, role string, asDefault bool) (CreateUserResult, *appv1alpha1.Database, error) {
@@ -224,6 +330,7 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 	// patch. The digest exposes no useful password material: pw has 192 random
 	// bits and only a 128-bit prefix is used as a Kubernetes-safe generation id.
 	secretName := postgresUserSecretName(name, pw)
+	createdAt := metav1.NewTime(s.Now())
 	sec := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: d.Namespace},
 		Type:       corev1.SecretTypeBasicAuth, // CNPG passwordSecret expects username/password
@@ -254,7 +361,7 @@ func (s *Service) createUser(ctx context.Context, name, field, role string, asDe
 		if err := checkPostgresUserAvailable(cur, role); err != nil {
 			return false, err
 		}
-		cur.Spec.Users = append(cur.Spec.Users, appv1alpha1.DatabaseUser{Name: role, SecretName: secretName, OwnerPrivileges: asDefault})
+		cur.Spec.Users = append(cur.Spec.Users, appv1alpha1.DatabaseUser{Name: role, SecretName: secretName, OwnerPrivileges: asDefault, CreatedAt: &createdAt})
 		if asDefault {
 			cur.Spec.DefaultUser = role
 		}
@@ -373,7 +480,7 @@ func (s *Service) DeleteCredential(ctx context.Context, name, username string) (
 	if err != nil {
 		return nil, err
 	}
-	return credentialViews(d), nil
+	return s.credentialViews(ctx, d), nil
 }
 
 func (s *Service) retireOwner(ctx context.Context, d *appv1alpha1.Database, owner string) error {

@@ -1746,7 +1746,9 @@ export type DatabaseBackup = {
 
 export type DatabaseCredential = {
   __typename: 'DatabaseCredential';
+  createdAt: Maybe<Scalars['String']['output']>;
   default: Scalars['Boolean']['output'];
+  openConnections: Maybe<Scalars['Int']['output']>;
   username: Maybe<Scalars['String']['output']>;
 };
 
