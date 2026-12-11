@@ -1362,10 +1362,45 @@ func (s *Service) checkBuildSourceLinkedServicesCap(ctx context.Context, tenantI
 	if existingApp != nil && linked[core.AppPublicID(existingApp)] {
 		return nil
 	}
-	if len(linked) >= MaxBuildSourceLinkedServices {
+	return checkLinkedServicesRoom(linked, 1)
+}
+
+// checkLinkedServicesRoom refuses adding services to a build source that
+// already links linked when it would pass MaxBuildSourceLinkedServices.
+func checkLinkedServicesRoom(linked map[string]bool, adding int) error {
+	if len(linked)+adding > MaxBuildSourceLinkedServices {
 		return errBuildSourceLinkedServicesLimit()
 	}
 	return nil
+}
+
+// BuildSourceLinksCheck supplies deploys' link-services-to-build-source
+// (w2/m914) with checkBuildSourceLinks, its batch ceiling check. Only that
+// verb calls it, after authorizing the build source.
+func (s *Service) BuildSourceLinksCheck() func(context.Context, *appv1alpha1.App, []string) (map[string]bool, error) {
+	return s.checkBuildSourceLinks
+}
+
+// checkBuildSourceLinks refuses, before anything links, a batch that would
+// take build source carrier past MaxBuildSourceLinkedServices: Render's
+// "Nothing links when the build source would pass 150 linked services". Each
+// distinct requested id not already linked counts. It answers the services
+// already linked, by public id.
+func (s *Service) checkBuildSourceLinks(ctx context.Context, carrier *appv1alpha1.App, serviceIDs []string) (map[string]bool, error) {
+	linked, err := s.buildSourceLinkedServiceIDs(ctx, carrier.Labels[core.LabelTenant], carrier, canonicalBuildSourceID(carrier, ""))
+	if err != nil {
+		return nil, err
+	}
+	adding := 0
+	for _, id := range serviceIDs {
+		if !linked[id] {
+			adding++
+		}
+	}
+	if err := checkLinkedServicesRoom(linked, adding); err != nil {
+		return nil, err
+	}
+	return linked, nil
 }
 
 func (s *Service) buildSourceLink(ctx context.Context, tenantID, id, svcType, serviceRegion string, start *string, docker bool, existing string) (*appv1alpha1.BuildSourceLink, string, *appv1alpha1.App, error) {

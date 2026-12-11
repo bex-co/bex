@@ -120,11 +120,7 @@ query BuildSourceSecretFileContent($id: String!, $name: String!) {
   }
 }
 
-query BuildSourceBuilds(
-  $buildSourceId: String!
-  $cursor: String
-  $limit: Int
-) {
+query BuildSourceBuilds($buildSourceId: String!, $cursor: String, $limit: Int) {
   builds(buildSourceId: $buildSourceId, cursor: $cursor, limit: $limit) {
     ...BuildSourceBuildFields
   }
@@ -175,6 +171,27 @@ mutation UpdateBuildSource(
 
 mutation DeleteBuildSource($id: String!) {
   deleteBuildSource(id: $id)
+}
+
+# Render's link-services-to-build-source (w2/m914): the Link services modal's
+# one call. Each service links on its own, and the newly linked ones with
+# auto-deploy on deploy from one shared build.
+mutation LinkServicesToBuildSource(
+  $buildSourceId: String!
+  $serviceIds: [String!]!
+) {
+  linkServicesToBuildSource(
+    buildSourceId: $buildSourceId
+    serviceIds: $serviceIds
+  ) {
+    services {
+      serviceId
+      status
+      deployId
+      deploySkippedReason
+      error
+    }
+  }
 }
 
 # Render's buildArtifactSourceV2: Build latest commit, Build a specific commit

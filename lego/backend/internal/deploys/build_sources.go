@@ -24,6 +24,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/graphql-go/graphql"
@@ -167,17 +168,9 @@ func parseBuildDeployScope(d *BuildDeployScope) (scope string, serviceIDs []stri
 		if d.ServiceIDs == nil || len(*d.ServiceIDs) == 0 {
 			return "", nil, fmt.Errorf("%w: deploy.serviceIds is required when deploy.serviceScope is %q", core.ErrBadRequest, BuildDeployScopeCustom)
 		}
-		seen := make(map[string]bool, len(*d.ServiceIDs))
-		out := make([]string, 0, len(*d.ServiceIDs))
-		for _, sid := range *d.ServiceIDs {
-			sid = strings.TrimSpace(sid)
-			if sid == "" {
-				return "", nil, fmt.Errorf("%w: deploy.serviceIds must not contain an empty service id", core.ErrBadRequest)
-			}
-			if !seen[sid] {
-				seen[sid] = true
-				out = append(out, sid)
-			}
+		out := distinctServiceIDs(*d.ServiceIDs)
+		if slices.Contains(out, "") {
+			return "", nil, fmt.Errorf("%w: deploy.serviceIds must not contain an empty service id", core.ErrBadRequest)
 		}
 		return BuildDeployScopeCustom, out, nil
 	default:
@@ -259,10 +252,30 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 	if err != nil {
 		return TriggerBuildResult{}, err
 	}
-
-	d, err := s.triggerFetched(store.WithBuildDeployScope(ctx, scope), id, carrier, TriggerParams{ClearCache: req.ClearCache, CommitID: strings.TrimSpace(req.CommitID)}, store.TriggerAPI)
+	bv, err := s.buildForTargets(ctx, id, carrier, scope, TriggerParams{ClearCache: req.ClearCache, CommitID: strings.TrimSpace(req.CommitID)}, targets)
 	if err != nil {
 		return TriggerBuildResult{}, err
+	}
+	if skipped == nil {
+		skipped = []SkippedBuildService{}
+	}
+	bv.SkippedServices = skipped
+	return TriggerBuildResult{
+		BuildView:       bv,
+		Deploys:         bv.Deploys,
+		SkippedServices: skipped,
+	}, nil
+}
+
+// buildForTargets opens a build of carrier recorded with deploy scope, and a
+// readable deploy of each target waiting for it (awaiting_build), promoted in
+// place when the build succeeds (fanoutPlannedBuildDeploys). The build's
+// Deploys are those deploys, in targets' order. A failure after the build
+// opened cancels it and the deploys planned so far (abortTriggeredBuild).
+func (s *Service) buildForTargets(ctx context.Context, id string, carrier *appv1alpha1.App, scope string, p TriggerParams, targets []*appv1alpha1.App) (BuildView, error) {
+	d, err := s.triggerFetched(store.WithBuildDeployScope(ctx, scope), id, carrier, p, store.TriggerAPI)
+	if err != nil {
+		return BuildView{}, err
 	}
 
 	buildID := BuildID(d.ID)
@@ -271,7 +284,7 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 		aw, ok := s.Store.(buildAwaitingDeployStore)
 		if !ok {
 			s.abortTriggeredBuild(ctx, id, d, nil, nil)
-			return TriggerBuildResult{}, fmt.Errorf("%w: build deploy scope requires the control plane", core.ErrUnavailable)
+			return BuildView{}, fmt.Errorf("%w: build deploy scope requires the control plane", core.ErrUnavailable)
 		}
 		commit := store.CommitInfo{Hash: d.CommitID, Message: d.CommitMessage, AuthorAt: d.CommitAuthorAt}
 		triggeredBy := s.ActingSubject(ctx)
@@ -280,7 +293,7 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 			planned, err := aw.CreateAwaitingBuildDeploy(ctx, appStoreID(target), store.TriggerAPI, buildID, commit, triggeredBy)
 			if err != nil {
 				s.abortTriggeredBuild(ctx, id, d, aw, created)
-				return TriggerBuildResult{}, err
+				return BuildView{}, err
 			}
 			created = append(created, planned.ID)
 			refs = append(refs, BuildDeployRef{
@@ -292,17 +305,9 @@ func (s *Service) TriggerBuild(ctx context.Context, id string, req BuildRequest)
 			})
 		}
 	}
-	if skipped == nil {
-		skipped = []SkippedBuildService{}
-	}
 	bv := buildView(carrier, core.AppPublicID(carrier), d)
 	bv.Deploys = refs
-	bv.SkippedServices = skipped
-	return TriggerBuildResult{
-		BuildView:       bv,
-		Deploys:         refs,
-		SkippedServices: skipped,
-	}, nil
+	return bv, nil
 }
 
 // abortTriggeredBuild rolls back a trigger-build-source-build that failed
@@ -596,17 +601,33 @@ func (s *Service) linkedBuild(ctx context.Context, a *appv1alpha1.App, buildID s
 	if buildID != "" {
 		return s.chosenBuild(ctx, &carrier, buildID)
 	}
-	link := core.BuildSourceLinkTo(&carrier)
-	if link.Image == "" {
-		return nil, fmt.Errorf("%w: build source %s has not built yet; trigger a build first", core.ErrConflict, core.BuildSourceIDOf(a))
-	}
-	// The current build is the carrier deploy row serving it; the id is
-	// provenance only, so an unresolved row ships the build without one.
-	b := &sourceBuild{link: link}
-	if d, err := s.servingDeploy(ctx, carrier.Name, &carrier); err == nil && d.ID != "" {
-		b.id, b.commit = BuildID(d.ID), d.CommitInfo()
+	b, _ := s.currentBuild(ctx, &carrier)
+	if b == nil {
+		return nil, errNotBuiltYet(core.BuildSourceIDOf(a))
 	}
 	return b, nil
+}
+
+// errNotBuiltYet refuses a deploy from build source id before it has built.
+func errNotBuiltYet(id string) error {
+	return fmt.Errorf("%w: build source %s has not built yet; trigger a build first", core.ErrConflict, id)
+}
+
+// currentBuild is carrier's current build, nil until it has built. The
+// current build is the carrier deploy row serving it, also answered; its id
+// is provenance only, so an unresolved row ships the build without one.
+func (s *Service) currentBuild(ctx context.Context, carrier *appv1alpha1.App) (*sourceBuild, store.Deploy) {
+	link := core.BuildSourceLinkTo(carrier)
+	if link.Image == "" {
+		return nil, store.Deploy{}
+	}
+	b := &sourceBuild{link: link}
+	d, err := s.servingDeploy(ctx, carrier.Name, carrier)
+	if err != nil || d.ID == "" {
+		return b, store.Deploy{}
+	}
+	b.id, b.commit = BuildID(d.ID), d.CommitInfo()
+	return b, d
 }
 
 // chosenBuild resolves buildID as a succeeded build of carrier.
@@ -876,6 +897,13 @@ func (s *Service) registerBuildSourceRoutes(mux *http.ServeMux) {
 		}
 		return s.TriggerBuild(r.Context(), r.PathValue("buildSourceId"), BuildRequest{ClearCache: body.ClearCache, Deploy: body.Deploy})
 	}))
+	mux.HandleFunc("POST /v1/build-sources/{buildSourceId}/services", core.HandleJSON(http.StatusOK, func(r *http.Request) (any, error) {
+		req, err := core.DecodeBody[LinkServicesRequest](r)
+		if err != nil {
+			return nil, err
+		}
+		return s.LinkServices(r.Context(), r.PathValue("buildSourceId"), req)
+	}))
 	mux.HandleFunc("GET /v1/build-sources/{buildSourceId}/builds", core.HandleMapped(http.StatusOK, func(r *http.Request) ([]BuildView, error) {
 		cursor, limit := core.PageParams(r.URL.Query())
 		return s.ListBuilds(r.Context(), r.PathValue("buildSourceId"), cursor, limit)
@@ -936,6 +964,31 @@ var buildDeployScopeInputGQLType = graphql.NewInputObject(graphql.InputObjectCon
 	Fields: graphql.InputObjectConfigFieldMap{
 		"serviceScope": &graphql.InputObjectFieldConfig{Type: graphql.NewNonNull(graphql.String)},
 		"serviceIds":   &graphql.InputObjectFieldConfig{Type: graphql.NewList(graphql.NewNonNull(graphql.String))},
+	},
+})
+
+// linkedServiceGQLType is one entry of linkServicesToBuildSource's services.
+var linkedServiceGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "LinkedBuildSourceService",
+	Fields: graphql.Fields{
+		"serviceId":           gqlutil.ReqStrField(func(l LinkedService) any { return l.ServiceID }),
+		"status":              gqlutil.ReqStrField(func(l LinkedService) any { return l.Status }),
+		"deployId":            gqlutil.OptionalStrField(func(l LinkedService) any { return l.DeployID }),
+		"deploySkippedReason": gqlutil.OptionalStrField(func(l LinkedService) any { return l.DeploySkippedReason }),
+		"error":               gqlutil.OptionalStrField(func(l LinkedService) any { return l.Error }),
+	},
+})
+
+var linkServicesResultGQLType = graphql.NewObject(graphql.ObjectConfig{
+	Name: "LinkServicesToBuildSourceResult",
+	Fields: graphql.Fields{
+		"build": gqlutil.Typed(buildGQLType, func(r LinkServicesResult) any {
+			if r.Build == nil {
+				return nil
+			}
+			return *r.Build
+		}),
+		"services": gqlutil.Typed(graphql.NewNonNull(graphql.NewList(graphql.NewNonNull(linkedServiceGQLType))), func(r LinkServicesResult) any { return r.Services }),
 	},
 })
 
@@ -1008,25 +1061,9 @@ func (s *Service) buildGQLMutationFields() graphql.Fields {
 				"commitId": gqlutil.Arg(graphql.String),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
-				var deployOpt *BuildDeployScope
-				if raw, ok := p.Args["deploy"].(map[string]any); ok && raw != nil {
-					scope, _ := raw["serviceScope"].(string)
-					deployOpt = &BuildDeployScope{ServiceScope: scope}
-					if idsRaw, present := raw["serviceIds"]; present && idsRaw != nil {
-						if list, ok := idsRaw.([]any); ok {
-							sids := make([]string, 0, len(list))
-							for _, item := range list {
-								if s, ok := item.(string); ok {
-									sids = append(sids, s)
-								}
-							}
-							deployOpt.ServiceIDs = &sids
-						}
-					}
-				}
 				res, err := s.TriggerBuild(p.Context, p.Args["buildSourceId"].(string), BuildRequest{
 					ClearCache: gqlutil.Str(p.Args, "clearCache"),
-					Deploy:     deployOpt,
+					Deploy:     gqlBuildDeployScope(p.Args),
 					CommitID:   gqlutil.Str(p.Args, "commitId"),
 				})
 				if err != nil {
@@ -1038,7 +1075,38 @@ func (s *Service) buildGQLMutationFields() graphql.Fields {
 				return res.BuildView, nil
 			},
 		},
+		// linkServicesToBuildSource is REST's link-services-to-build-source
+		// (w2/m914): the dashboard's Link services modal sends it.
+		"linkServicesToBuildSource": &graphql.Field{
+			Type: graphql.NewNonNull(linkServicesResultGQLType),
+			Args: graphql.FieldConfigArgument{
+				"buildSourceId": gqlutil.ReqArg(graphql.String),
+				"serviceIds":    gqlutil.ReqArg(graphql.NewList(graphql.NewNonNull(graphql.String))),
+				"deploy":        gqlutil.Arg(buildDeployScopeInputGQLType),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				return s.LinkServices(p.Context, p.Args["buildSourceId"].(string), LinkServicesRequest{
+					ServiceIDs: gqlutil.StringList(p.Args["serviceIds"]),
+					Deploy:     gqlBuildDeployScope(p.Args),
+				})
+			},
+		},
 	}
+}
+
+// gqlBuildDeployScope is a mutation's deploy argument (BuildDeployScopeInput),
+// nil when omitted.
+func gqlBuildDeployScope(args map[string]any) *BuildDeployScope {
+	raw, ok := args["deploy"].(map[string]any)
+	if !ok || raw == nil {
+		return nil
+	}
+	scope, _ := raw["serviceScope"].(string)
+	out := &BuildDeployScope{ServiceScope: scope}
+	if sids := gqlutil.StringList(raw["serviceIds"]); sids != nil {
+		out.ServiceIDs = &sids
+	}
+	return out
 }
 
 type buildSourceArgs struct {

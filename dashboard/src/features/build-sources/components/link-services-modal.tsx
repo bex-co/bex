@@ -40,19 +40,19 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { cn } from "@/common/lib/utils/utils";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
-import { useLinkBuildSource } from "@/features/services/hooks/use-link-build-source";
 import {
   SERVICE_TYPE_ICON,
   SERVICE_TYPE_LABEL,
   deriveServiceType,
 } from "@/features/services/lib/service-type";
+import { useLinkServicesToBuildSource } from "@/features/build-sources/hooks/use-link-services";
 import {
   INELIGIBLE_REASON_KEY,
   MAX_BUILD_SOURCE_LINKED_SERVICES,
   classifyLinkableServices,
   extractLinkableQueryInputs,
   protectedEnvironmentNamesFor,
-  runBatchLinkServices,
+  summarizeLinkServices,
   visibleLinkableRows,
   type BatchLinkSummary,
   type ClassifiedService,
@@ -85,8 +85,8 @@ export interface LinkServicesModalProps {
  * Render's Build Source "Link services" modal (`w3-routine/200`, `w36/m838`):
  * searchable multi-select table (`Service`, `Environment`, `Auto-deploy`) with
  * per-service eligibility classification, Protected Environment warning banner,
- * 150-linked-services cap budget, footer auto-deploy count, and batch
- * submission (Git first-service lead + concurrency 6 fanout).
+ * 150-linked-services cap budget, footer auto-deploy count, and submission
+ * as one link-services-to-build-source call (w2/m914).
  */
 export function LinkServicesModal({
   open,
@@ -96,7 +96,7 @@ export function LinkServicesModal({
 }: LinkServicesModalProps) {
   const { t } = useTranslations();
   const capabilities = useCapabilities();
-  const { linkBuildSource } = useLinkBuildSource({ silent: true });
+  const linkServices = useLinkServicesToBuildSource();
 
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -183,8 +183,7 @@ export function LinkServicesModal({
     visibleEligibleRows.length > 0 &&
     (visibleSelectedCount === visibleEligibleRows.length ||
       (capacityReached && visibleSelectedCount > 0));
-  const someVisibleSelected =
-    visibleSelectedCount > 0 && !allVisibleSelected;
+  const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected;
 
   const capTooltip = t("buildSources.linkCapReachedTooltip", {
     max: MAX_BUILD_SOURCE_LINKED_SERVICES,
@@ -234,7 +233,10 @@ export function LinkServicesModal({
       }
     };
     pushCount(summary.deployingCount, "buildSources.linkBatchDeploying");
-    pushCount(summary.autoDeployOffCount, "buildSources.linkBatchAutoDeployOff");
+    pushCount(
+      summary.autoDeployOffCount,
+      "buildSources.linkBatchAutoDeployOff",
+    );
     pushCount(summary.suspendedCount, "buildSources.linkBatchSuspended");
     return parts.length > 0 ? parts.join(" · ") : undefined;
   }
@@ -244,24 +246,16 @@ export function LinkServicesModal({
     setSubmitting(true);
     setLastSummary(null);
     try {
-      const summary = await runBatchLinkServices(
-        buildSource,
+      const outcome = await linkServices(
+        buildSource.id,
+        selectedServices.map((svc) => svc.id),
+      );
+      const summary = summarizeLinkServices(
         selectedServices,
-        async (svc, startCommand, deploy) => {
-          const res = await linkBuildSource(
-            svc.id,
-            buildSource.id,
-            startCommand,
-            deploy,
-          );
-          if (res.ok) {
-            return { ok: true, deployId: res.deployId };
-          }
-          return {
-            ok: false,
-            error: res.error ?? t("services.sourceUpdateError"),
-          };
-        },
+        outcome.entries,
+        outcome.error === null
+          ? null
+          : outcome.error || t("services.sourceUpdateError"),
       );
 
       if (summary.linkedCount > 0) {
@@ -274,7 +268,10 @@ export function LinkServicesModal({
       const breakdown = formatBreakdown(summary);
 
       if (summary.failed.length === 0) {
-        toast.success(linkedTitle, breakdown ? { description: breakdown } : undefined);
+        toast.success(
+          linkedTitle,
+          breakdown ? { description: breakdown } : undefined,
+        );
         onOpenChange(false);
         return;
       }
@@ -284,7 +281,10 @@ export function LinkServicesModal({
       setLastSummary(summary);
       setSelectedIds(new Set(summary.failed.map((item) => item.serviceId)));
       if (summary.linkedCount > 0) {
-        toast.warning(linkedTitle, breakdown ? { description: breakdown } : undefined);
+        toast.warning(
+          linkedTitle,
+          breakdown ? { description: breakdown } : undefined,
+        );
         await refetch().catch(() => undefined);
       }
     } finally {
@@ -403,7 +403,9 @@ export function LinkServicesModal({
                           onCheckedChange={() => toggleSelectAllVisible()}
                         />
                       </TableHead>
-                      <TableHead>{t("buildSources.linkTableService")}</TableHead>
+                      <TableHead>
+                        {t("buildSources.linkTableService")}
+                      </TableHead>
                       <TableHead className="w-[28%]">
                         {t("buildSources.linkTableEnvironment")}
                       </TableHead>
@@ -531,7 +533,9 @@ export function LinkServicesModal({
                             </TableCell>
                             <TableCell>
                               <Badge
-                                variant={row.autoDeploy ? "success" : "secondary"}
+                                variant={
+                                  row.autoDeploy ? "success" : "secondary"
+                                }
                               >
                                 {t(
                                   row.autoDeploy
@@ -574,10 +578,7 @@ export function LinkServicesModal({
               ) : null}
 
               {lastSummary && lastSummary.failed.length > 0 ? (
-                <Alert
-                  variant="destructive"
-                  data-testid="link-batch-failures"
-                >
+                <Alert variant="destructive" data-testid="link-batch-failures">
                   <AlertTriangle className="size-4" aria-hidden="true" />
                   <AlertTitle>
                     {t("buildSources.linkBatchFailedTitle", {
@@ -588,7 +589,9 @@ export function LinkServicesModal({
                     <ul className="list-disc space-y-0.5 pl-4 text-xs">
                       {lastSummary.failed.map((item) => (
                         <li key={item.serviceId}>
-                          <span className="font-medium">{item.serviceName}</span>
+                          <span className="font-medium">
+                            {item.serviceName}
+                          </span>
                           {item.error ? `: ${item.error}` : ""}
                         </li>
                       ))}

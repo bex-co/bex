@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  LINK_BATCH_CONCURRENCY,
   MAX_BUILD_SOURCE_LINKED_SERVICES,
   classifyLinkableServices,
   protectedEnvironmentNamesFor,
-  runBatchLinkServices,
+  summarizeLinkServices,
   visibleLinkableRows,
   type ClassifiedService,
   type LinkableEnvironmentInfo,
@@ -303,12 +302,10 @@ describe("classifyLinkableServices (w36/m838)", () => {
       },
     ];
 
-    const res = classifyLinkableServices(
-      IMAGE_SOURCE,
-      services,
-      new Map(),
-      { canCreate: true, canManage: true },
-    );
+    const res = classifyLinkableServices(IMAGE_SOURCE, services, new Map(), {
+      canCreate: true,
+      canManage: true,
+    });
 
     expect(res.eligible.map((s) => s.id)).toEqual(["srv-docker", "srv-img"]);
     expect(res.ineligible).toHaveLength(1);
@@ -361,7 +358,7 @@ describe("classifyLinkableServices (w36/m838)", () => {
   });
 });
 
-describe("runBatchLinkServices (w36/m838)", () => {
+describe("summarizeLinkServices (w2/m914)", () => {
   function makeClassified(
     overrides: Partial<ClassifiedService> & { id: string; name: string },
   ): ClassifiedService {
@@ -383,117 +380,79 @@ describe("runBatchLinkServices (w36/m838)", () => {
     };
   }
 
-  it("leads with one auto-deploying service on a Git Build Source before fanning out up to concurrency 6", async () => {
-    const services: ClassifiedService[] = [
-      makeClassified({ id: "srv-off", name: "off-svc", autoDeploy: false }),
-      ...Array.from({ length: 9 }, (_, i) =>
-        makeClassified({
-          id: `srv-auto-${i}`,
-          name: `auto-${i}`,
-          type: i === 2 ? "cron_job" : "web_service",
-          effectiveStartCommand: `node svc-${i}.js`,
-          autoDeploy: true,
-          suspended: i === 8,
-        }),
-      ),
-    ];
+  const services = [
+    makeClassified({ id: "srv-auto", name: "auto" }),
+    makeClassified({ id: "srv-queued", name: "queued" }),
+    makeClassified({ id: "srv-off", name: "off", autoDeploy: false }),
+    makeClassified({ id: "srv-susp", name: "susp", suspended: true }),
+    makeClassified({ id: "srv-fail", name: "fail" }),
+    makeClassified({ id: "srv-not-started", name: "not-started" }),
+  ];
 
-    const startedOrder: string[] = [];
-    let leadFinishedBeforeOthersStarted = false;
-    let leadCompleted = false;
-    let inFlight = 0;
-    let peakInFlight = 0;
-    const calls: Array<{
-      id: string;
-      startCommand: string | undefined;
-      deploy: boolean;
-    }> = [];
-
-    const summary = await runBatchLinkServices(
-      GIT_NODE_SOURCE,
-      services,
-      async (svc, startCommand, deploy) => {
-        startedOrder.push(svc.id);
-        calls.push({ id: svc.id, startCommand, deploy });
-        if (svc.id !== "srv-auto-0" && leadCompleted) {
-          leadFinishedBeforeOthersStarted = true;
-        }
-        inFlight++;
-        peakInFlight = Math.max(peakInFlight, inFlight);
-        await new Promise((r) => setTimeout(r, 5));
-        inFlight--;
-        if (svc.id === "srv-auto-0") {
-          leadCompleted = true;
-        }
-        return { ok: true, deployId: deploy ? `dep-${svc.id}` : null };
+  it("reads each service's status from Render's one answer", () => {
+    const summary = summarizeLinkServices(services, [
+      { serviceId: "srv-auto", status: "linked", deployId: "dep-1" },
+      { serviceId: "srv-queued", status: "linked_deploy_queued" },
+      { serviceId: "srv-off", status: "linked" },
+      {
+        serviceId: "srv-susp",
+        status: "linked_deploy_not_started",
+        deploySkippedReason: "suspended",
+        error: "service srv-susp is suspended",
       },
-      LINK_BATCH_CONCURRENCY,
+      {
+        serviceId: "srv-fail",
+        status: "not_linked",
+        error: "bad request: a static_site cannot build from a build source",
+      },
+      {
+        serviceId: "srv-not-started",
+        status: "linked_deploy_not_started",
+        error: "forbidden",
+      },
+    ]);
+
+    expect(summary.results.map((r) => r.serviceId)).toEqual(
+      services.map((svc) => svc.id),
     );
-
-    // First call must be the first auto-deploying non-suspended service ("srv-auto-0").
-    expect(startedOrder[0]).toBe("srv-auto-0");
-    expect(leadFinishedBeforeOthersStarted).toBe(true);
-    expect(peakInFlight).toBeLessThanOrEqual(LINK_BATCH_CONCURRENCY);
-    expect(peakInFlight).toBeGreaterThan(1);
-
-    // Verify deploy flags and startCommands.
-    const byId = new Map(calls.map((c) => [c.id, c]));
-    expect(byId.get("srv-off")).toEqual({
-      id: "srv-off",
-      startCommand: "node server.js",
-      deploy: false,
-    });
-    expect(byId.get("srv-auto-0")).toEqual({
-      id: "srv-auto-0",
-      startCommand: "node svc-0.js",
-      deploy: true,
-    });
-    expect(byId.get("srv-auto-8")).toEqual({
-      id: "srv-auto-8",
-      startCommand: "node svc-8.js",
-      deploy: false, // suspended
-    });
-
-    expect(summary.linkedCount).toBe(10);
-    expect(summary.deployingCount).toBe(8);
+    expect(summary.linkedCount).toBe(5);
+    expect(summary.deployingCount).toBe(2);
     expect(summary.autoDeployOffCount).toBe(1);
     expect(summary.suspendedCount).toBe(1);
-    expect(summary.failed).toEqual([]);
-  });
-
-  it("omits startCommand for Image Build Sources and reports partial failures cleanly", async () => {
-    const services = [
-      makeClassified({ id: "srv-1", name: "ok-svc", autoDeploy: true }),
-      makeClassified({ id: "srv-2", name: "fail-svc", autoDeploy: true }),
-    ];
-
-    const observedCommands: Array<string | undefined> = [];
-    const summary = await runBatchLinkServices(
-      IMAGE_SOURCE,
-      services,
-      async (svc, startCommand) => {
-        observedCommands.push(startCommand);
-        if (svc.id === "srv-2") {
-          return { ok: false, error: "Protected environment requires Admin" };
-        }
-        return { ok: true, deployId: "dep-1" };
-      },
-    );
-
-    expect(observedCommands).toEqual([undefined, undefined]);
-    expect(summary.linkedCount).toBe(1);
-    expect(summary.deployingCount).toBe(1);
+    expect(summary.results[0]).toMatchObject({
+      ok: true,
+      deployRequested: true,
+      deployId: "dep-1",
+    });
+    expect(summary.results[5]).toMatchObject({
+      ok: true,
+      deployRequested: false,
+      error: null,
+    });
     expect(summary.failed).toEqual([
       {
-        serviceId: "srv-2",
-        serviceName: "fail-svc",
+        serviceId: "srv-fail",
+        serviceName: "fail",
         ok: false,
-        deployRequested: true,
+        deployRequested: false,
         deployId: null,
         autoDeploy: true,
         suspended: false,
-        error: "Protected environment requires Admin",
+        error: "A static_site cannot build from a build source",
       },
+    ]);
+  });
+
+  it("fails every service with the call's own refusal when nothing linked", () => {
+    const summary = summarizeLinkServices(
+      services.slice(0, 2),
+      [],
+      "A Build Source can have at most 150 linked services.",
+    );
+    expect(summary.linkedCount).toBe(0);
+    expect(summary.failed.map((r) => [r.serviceId, r.error])).toEqual([
+      ["srv-auto", "A Build Source can have at most 150 linked services."],
+      ["srv-queued", "A Build Source can have at most 150 linked services."],
     ]);
   });
 });

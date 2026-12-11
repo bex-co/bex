@@ -1503,6 +1503,13 @@ func NewServer(base *core.Base, d Deps) *Server {
 	// Environment deletes call the normal service delete (w4/m264); the apps
 	// service is built after environments, so the seam is closed here.
 	environmentsSvc.Services = appsSvc
+	// Render's link-services-to-build-source links each service as its
+	// update-service buildSourceId does, then deploys them (w2/m914).
+	deploysSvc.CheckBuildSourceLinks = appsSvc.BuildSourceLinksCheck()
+	deploysSvc.LinkBuildSource = func(ctx context.Context, serviceID, buildSourceID string) error {
+		_, err := appsSvc.LinkBuildSource(ctx, serviceID, buildSourceID, nil, false)
+		return err
+	}
 	if d.Secrets != nil {
 		appsSvc.EnvStoreHeld = secrets.BlueprintEnvHeld(secretsSvc)
 	}

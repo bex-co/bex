@@ -1963,6 +1963,53 @@ func TestBlueprintBuildSourceLinkClearsGitHubRepoIDCloneSecretAndReconcilesPortM
 	}
 }
 
+// w2/m914: Render's link-services-to-build-source refuses the whole batch
+// when the build source would pass 150 linked services. Each distinct
+// requested id not already linked counts; one already linked does not.
+func TestCheckBuildSourceLinksCountsTheBatch(t *testing.T) {
+	svc, st, ctx := newBuildSourceService(t)
+	source, err := svc.CreateBuildSource(ctx, monorepoSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, carrier, err := svc.buildSourceApp(ctx, core.RelCanView, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := func(n int) {
+		links := make([]store.App, n)
+		for i := range links {
+			links[i] = store.App{ID: fmt.Sprintf("srv-linked-%03d", i)}
+		}
+		st.links[source.ID] = links
+	}
+	check := svc.BuildSourceLinksCheck()
+	for _, tc := range []struct {
+		name    string
+		linked  int
+		ids     []string
+		refused bool
+	}{
+		{"148 and two new", 148, []string{"srv-new-1", "srv-new-2"}, false},
+		{"149 and two new", 149, []string{"srv-new-1", "srv-new-2"}, true},
+		{"149, one new and one already linked", 149, []string{"srv-new-1", "srv-linked-000"}, false},
+		{"150 and only already linked", 150, []string{"srv-linked-000", "srv-linked-149"}, false},
+	} {
+		seed(tc.linked)
+		linked, err := check(ctx, carrier, tc.ids)
+		if tc.refused {
+			var ce *core.CodedError
+			if !errors.As(err, &ce) || ce.Code != BuildSourceLinkedServicesLimitCode || linked != nil {
+				t.Errorf("%s: %v, %v; want %s", tc.name, linked, err, BuildSourceLinkedServicesLimitCode)
+			}
+			continue
+		}
+		if err != nil || len(linked) != tc.linked || !linked["srv-linked-000"] {
+			t.Errorf("%s: %d linked, %v; want the %d already linked", tc.name, len(linked), err, tc.linked)
+		}
+	}
+}
+
 // w36/m838 t001: Render caps a Build Source at 150 linked services across
 // LinkBuildSource (REST/GraphQL/MCP), CreateBuildSource, Service.Create, and
 // Blueprint validation/sync; re-linking an already-linked service stays allowed.

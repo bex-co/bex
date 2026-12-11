@@ -112,6 +112,7 @@ func TestRenderGatedBexBodiesReachTheirHandlers(t *testing.T) {
 		{"create-build-source", http.MethodPost, "/v1/build-sources", `{"ownerId":"` + own + `","name":"src","git":{"runtime":"docker","repoUrl":"https://github.com/render-examples/express-hello-world"}}`},
 		{"update-build-source", http.MethodPatch, "/v1/build-sources/" + bsr, `{"name":"src2"}`},
 		{"trigger-build-source-build", http.MethodPost, "/v1/build-sources/" + bsr + "/builds", `{"clearCache":"do_not_clear"}`},
+		{"link-services-to-build-source", http.MethodPost, "/v1/build-sources/" + bsr + "/services", `{"serviceIds":[]}`},
 		{"update-build-source-env-var", http.MethodPut, "/v1/build-sources/" + bsr + "/env-vars/FOO", `{"value":"bar"}`},
 		{"update-env-vars-for-build-source", http.MethodPut, "/v1/build-sources/" + bsr + "/env-vars", `[{"key":"FOO","value":"bar"}]`},
 		{"add-or-update-build-source-secret-file", http.MethodPut, "/v1/build-sources/" + bsr + "/secret-files/ca.pem", `{"content":"pem"}`},

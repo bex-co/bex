@@ -2470,6 +2470,21 @@ export type KeyValueLogEntry = {
   type: Maybe<Scalars['String']['output']>;
 };
 
+export type LinkServicesToBuildSourceResult = {
+  __typename: 'LinkServicesToBuildSourceResult';
+  build: Maybe<Build>;
+  services: Array<LinkedBuildSourceService>;
+};
+
+export type LinkedBuildSourceService = {
+  __typename: 'LinkedBuildSourceService';
+  deployId: Maybe<Scalars['String']['output']>;
+  deploySkippedReason: Maybe<Scalars['String']['output']>;
+  error: Maybe<Scalars['String']['output']>;
+  serviceId: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+};
+
 export type LogEntry = {
   __typename: 'LogEntry';
   build: Maybe<Scalars['String']['output']>;
@@ -2813,8 +2828,10 @@ export type Mutation = {
   editQueuedAgentSessionMessage: AgentSessionQueuedMessage;
   enableKeyValueInternalAuth: Maybe<KeyValue>;
   executeDatabaseQuery: Maybe<DatabaseQueryResult>;
+  exposeSandboxPort: SandboxExposedPort;
   failoverDatabase: Maybe<Scalars['Boolean']['output']>;
   finalizeWorkspaceCreation: Maybe<Workspace>;
+  hideSandboxPort: Scalars['Boolean']['output'];
   importSandboxImage: Maybe<SandboxImage>;
   /** Stop turn: ends only the running turn. The session settles as completed with the turn interrupted and stays steerable; queued messages keep their place. Cancel, which ends the session, is unchanged. */
   interruptAgentSession: Maybe<AgentSession>;
@@ -2825,6 +2842,7 @@ export type Mutation = {
   leaveWorkspace: Maybe<Scalars['Boolean']['output']>;
   linkBuildSource: Maybe<Service>;
   linkEnvGroup: Maybe<EnvGroupLinkResult>;
+  linkServicesToBuildSource: LinkServicesToBuildSourceResult;
   markPushNotificationRead: Scalars['Boolean']['output'];
   moveEnvGroup: Maybe<EnvGroup>;
   moveEnvironmentResources: Maybe<Environment>;
@@ -3362,6 +3380,7 @@ export type MutationCreateSandboxArgs = {
   buildId?: InputMaybe<Scalars['String']['input']>;
   buildName?: InputMaybe<Scalars['String']['input']>;
   env?: InputMaybe<Array<EnvVarInput>>;
+  exposedPorts?: InputMaybe<Array<SandboxPortInput>>;
   idleTimeoutSeconds?: InputMaybe<Scalars['Int']['input']>;
   name?: InputMaybe<Scalars['String']['input']>;
   networkPolicy?: InputMaybe<SandboxNetworkPolicyInput>;
@@ -3722,6 +3741,13 @@ export type MutationExecuteDatabaseQueryArgs = {
 };
 
 
+export type MutationExposeSandboxPortArgs = {
+  id: Scalars['String']['input'];
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+  port: Scalars['Int']['input'];
+};
+
+
 export type MutationFailoverDatabaseArgs = {
   confirm?: InputMaybe<Scalars['String']['input']>;
   id: Scalars['String']['input'];
@@ -3730,6 +3756,13 @@ export type MutationFailoverDatabaseArgs = {
 
 export type MutationFinalizeWorkspaceCreationArgs = {
   attemptId: Scalars['String']['input'];
+};
+
+
+export type MutationHideSandboxPortArgs = {
+  id: Scalars['String']['input'];
+  ownerId?: InputMaybe<Scalars['String']['input']>;
+  port: Scalars['Int']['input'];
 };
 
 
@@ -3790,6 +3823,13 @@ export type MutationLinkEnvGroupArgs = {
   deployMode?: InputMaybe<DeployMode>;
   id: Scalars['String']['input'];
   serviceId: Scalars['String']['input'];
+};
+
+
+export type MutationLinkServicesToBuildSourceArgs = {
+  buildSourceId: Scalars['String']['input'];
+  deploy?: InputMaybe<BuildDeployScopeInput>;
+  serviceIds: Array<Scalars['String']['input']>;
 };
 
 
@@ -5846,10 +5886,13 @@ export type QueryCustomDomainArgs = {
 
 
 export type QueryCustomDomainsArgs = {
+  createdAfter?: InputMaybe<Scalars['String']['input']>;
+  createdBefore?: InputMaybe<Scalars['String']['input']>;
   cursor?: InputMaybe<Scalars['String']['input']>;
   domainType?: InputMaybe<Scalars['String']['input']>;
   id: Scalars['String']['input'];
   limit?: InputMaybe<Scalars['Int']['input']>;
+  name?: InputMaybe<Array<Scalars['String']['input']>>;
   verificationStatus?: InputMaybe<Scalars['String']['input']>;
 };
 
@@ -6923,6 +6966,7 @@ export type Sandbox = {
   createdAt: Maybe<Scalars['String']['output']>;
   endedAt: Maybe<Scalars['String']['output']>;
   errorReason: Maybe<Scalars['String']['output']>;
+  exposedPorts: Maybe<Array<SandboxExposedPort>>;
   id: Scalars['String']['output'];
   idleTimeoutSeconds: Maybe<Scalars['Int']['output']>;
   image: Maybe<Scalars['String']['output']>;
@@ -7021,6 +7065,13 @@ export type SandboxExecutionEvent = SandboxEvent & {
   startedAt: Maybe<Scalars['String']['output']>;
   summary: Scalars['String']['output'];
   timestamp: Scalars['String']['output'];
+};
+
+export type SandboxExposedPort = {
+  __typename: 'SandboxExposedPort';
+  port: Scalars['Int']['output'];
+  protocol: Scalars['String']['output'];
+  url: Scalars['String']['output'];
 };
 
 export type SandboxGroup = {
@@ -7149,6 +7200,11 @@ export type SandboxPlanSpec = {
   cpus: Maybe<Scalars['Float']['output']>;
   memoryGb: Maybe<Scalars['Float']['output']>;
   name: Scalars['String']['output'];
+};
+
+export type SandboxPortInput = {
+  port: Scalars['Int']['input'];
+  protocol?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type SandboxRunBucket = {

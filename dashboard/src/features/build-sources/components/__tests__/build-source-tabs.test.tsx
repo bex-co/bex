@@ -25,7 +25,12 @@ const capabilitiesState = vi.hoisted(() => ({
   canCreate: true,
   canViewSensitive: true,
 }));
-const linkMock = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
+const linkMock = vi.hoisted(() =>
+  vi.fn(async (_buildSourceId: string, serviceIds: string[]) => ({
+    entries: serviceIds.map((serviceId) => ({ serviceId, status: "linked" })),
+    error: null,
+  })),
+);
 const updateMock = vi.hoisted(() => vi.fn());
 const removeMock = vi.hoisted(() => vi.fn(async () => true));
 const updateState = vi.hoisted(() => ({
@@ -227,12 +232,8 @@ vi.mock("@/features/services/hooks/use-services", () => ({
     ],
   }),
 }));
-vi.mock("@/features/services/hooks/use-link-build-source", () => ({
-  useLinkBuildSource: () => ({
-    linkBuildSource: linkMock,
-    busy: false,
-    lastError: null,
-  }),
+vi.mock("@/features/build-sources/hooks/use-link-services", () => ({
+  useLinkServicesToBuildSource: () => linkMock,
 }));
 vi.mock("@/features/services/hooks/use-env-vars", () => ({
   useEnvVarKeys: () => ({
@@ -464,7 +465,7 @@ describe("BuildSourceServicesTab (w2/m614/t005)", () => {
     ).toBeDisabled();
   });
 
-  it("links an eligible service with its startCommand from the Link services modal", async () => {
+  it("links an eligible service from the Link services modal", async () => {
     const user = userEvent.setup();
     renderTab(<BuildSourceServicesTab />);
 
@@ -483,12 +484,7 @@ describe("BuildSourceServicesTab (w2/m614/t005)", () => {
     expect(submit).toBeEnabled();
     await user.click(submit);
 
-    expect(linkMock).toHaveBeenCalledWith(
-      "srv-eligible",
-      "bds-git-1",
-      "npm run worker",
-      false,
-    );
+    expect(linkMock).toHaveBeenCalledWith("bds-git-1", ["srv-eligible"]);
   });
 });
 

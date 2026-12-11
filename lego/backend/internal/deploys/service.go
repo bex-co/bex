@@ -401,6 +401,13 @@ type Service struct {
 	// rollback's linked groups and counts the deleted ones with it; nil counts
 	// every recorded group as surviving, named by its id.
 	EnvGroupIDsByName func(ctx context.Context) (map[string]string, error)
+	// CheckBuildSourceLinks and LinkBuildSource are apps.Service's batch
+	// ceiling check (BuildSourceLinksCheck) and its update-service
+	// buildSourceId link (LinkBuildSource, with the command the service has),
+	// which LinkServices links through (w2/m914):
+	// deploys must not import apps. nil answers LinkServices unavailable.
+	CheckBuildSourceLinks func(ctx context.Context, carrier *appv1alpha1.App, serviceIDs []string) (map[string]bool, error)
+	LinkBuildSource       func(ctx context.Context, serviceID, buildSourceID string) error
 }
 
 // deployWorkspace resolves the workspace whose GitHub connection owns this

@@ -14,25 +14,40 @@ import { MAX_BUILD_SOURCE_LINKED_SERVICES } from "@/features/build-sources/lib/l
 import type { BuildSourceView } from "@/features/build-sources/types";
 import { BuildSourceDetailContext } from "../build-source-detail-context";
 import { BuildSourceServicesTab } from "../build-source-services-tab";
+import type { LinkServicesOutcome } from "@/features/build-sources/hooks/use-link-services";
 
 const capabilitiesState = vi.hoisted(() => ({
   canCreate: true,
   canManage: true,
 }));
 
-const linkMock = vi.hoisted(() =>
-  vi.fn(
-    async (
-      serviceId: string,
-      _buildSourceId: string,
-      _startCommand?: string,
-      deploy?: boolean,
-    ): Promise<{ ok: true; deployId: string | null } | { ok: false; error: string }> => ({
-      ok: true,
-      deployId: deploy ? `dep-${serviceId}` : null,
+// Render's answer to the one link-services-to-build-source call (w2/m914):
+// the active auto-deploy service deploys, the suspended one is skipped, and
+// the rest link with no deploy.
+const { linkAnswer, linkMock } = vi.hoisted(() => {
+  const linkAnswer = async (
+    _buildSourceId: string,
+    serviceIds: string[],
+  ): Promise<LinkServicesOutcome> => ({
+    entries: serviceIds.map((serviceId) => {
+      switch (serviceId) {
+        case "srv-prod-web":
+          return { serviceId, status: "linked", deployId: `dep-${serviceId}` };
+        case "srv-worker-susp":
+          return {
+            serviceId,
+            status: "linked_deploy_not_started",
+            deploySkippedReason: "suspended",
+            error: `service ${serviceId} is suspended`,
+          };
+        default:
+          return { serviceId, status: "linked" };
+      }
     }),
-  ),
-);
+    error: null,
+  });
+  return { linkAnswer, linkMock: vi.fn(linkAnswer) };
+});
 const refetchQueriesMock = vi.hoisted(() => vi.fn(async () => []));
 const toastSuccess = vi.hoisted(() => vi.fn());
 const toastWarning = vi.hoisted(() => vi.fn());
@@ -88,12 +103,8 @@ vi.mock("@/features/services/hooks/use-services", () => ({
   }),
 }));
 
-vi.mock("@/features/services/hooks/use-link-build-source", () => ({
-  useLinkBuildSource: () => ({
-    linkBuildSource: linkMock,
-    busy: false,
-    lastError: null,
-  }),
+vi.mock("@/features/build-sources/hooks/use-link-services", () => ({
+  useLinkServicesToBuildSource: () => linkMock,
 }));
 
 const BASE_SOURCE: BuildSourceView = {
@@ -307,10 +318,7 @@ beforeEach(() => {
   linkableDataState.loading = false;
   linkableDataState.error = undefined;
   linkableDataState.data = DEFAULT_LINKABLE_DATA;
-  linkMock.mockImplementation(async (serviceId, _bds, _start, deploy) => ({
-    ok: true,
-    deployId: deploy ? `dep-${serviceId}` : null,
-  }));
+  linkMock.mockImplementation(linkAnswer);
 });
 
 describe("BuildSourceServicesTab & LinkServicesModal (w36/m838)", () => {
@@ -418,7 +426,7 @@ describe("BuildSourceServicesTab & LinkServicesModal (w36/m838)", () => {
     ).toBeGreaterThan(0);
   });
 
-  it("shows Protected Environment warning, footer deploy count, and submits batch with deploy flags & Git lead order", async () => {
+  it("shows Protected Environment warning, footer deploy count, and links every selected service in one call", async () => {
     const user = userEvent.setup();
     const { refetch } = renderServicesTab();
 
@@ -431,9 +439,7 @@ describe("BuildSourceServicesTab & LinkServicesModal (w36/m838)", () => {
     await user.click(
       within(dialog).getByRole("checkbox", { name: "Select nightly-cron" }),
     );
-    expect(
-      within(dialog).queryByTestId("protected-env-warning"),
-    ).toBeNull();
+    expect(within(dialog).queryByTestId("protected-env-warning")).toBeNull();
     expect(
       within(dialog).getByTestId("link-footer-deploy-status"),
     ).toHaveTextContent("No services will deploy right away");
@@ -463,26 +469,12 @@ describe("BuildSourceServicesTab & LinkServicesModal (w36/m838)", () => {
       within(dialog).getByRole("button", { name: "Link 3 services" }),
     );
 
-    await waitFor(() => expect(linkMock).toHaveBeenCalledTimes(3));
-    // Git Build Source must link the auto-deploying service first.
-    expect(linkMock.mock.calls[0]).toEqual([
-      "srv-prod-web",
-      "bds-git-1",
-      "node prod.js",
-      true,
-    ]);
-    expect(linkMock).toHaveBeenCalledWith(
+    await waitFor(() => expect(linkMock).toHaveBeenCalledTimes(1));
+    expect(linkMock).toHaveBeenCalledWith("bds-git-1", [
       "srv-cron-off",
-      "bds-git-1",
-      "node cron.js",
-      false,
-    );
-    expect(linkMock).toHaveBeenCalledWith(
       "srv-worker-susp",
-      "bds-git-1",
-      "node worker.js",
-      false,
-    );
+      "srv-prod-web",
+    ]);
 
     expect(refetch).toHaveBeenCalled();
     expect(refetchQueriesMock).toHaveBeenCalled();
@@ -493,12 +485,18 @@ describe("BuildSourceServicesTab & LinkServicesModal (w36/m838)", () => {
 
   it("surfaces per-service partial failures inline and keeps only failed services selected for retry", async () => {
     const user = userEvent.setup();
-    linkMock.mockImplementation(async (serviceId, _bds, _start, deploy) => {
-      if (serviceId === "srv-cron-off") {
-        return { ok: false, error: "cron link refused" };
-      }
-      return { ok: true, deployId: deploy ? `dep-${serviceId}` : null };
-    });
+    linkMock.mockImplementation(async (_bds, serviceIds) => ({
+      entries: serviceIds.map((serviceId) =>
+        serviceId === "srv-cron-off"
+          ? {
+              serviceId,
+              status: "not_linked",
+              error: "bad request: cron link refused",
+            }
+          : { serviceId, status: "linked", deployId: `dep-${serviceId}` },
+      ),
+      error: null,
+    }));
 
     renderServicesTab();
     await user.click(
@@ -520,7 +518,7 @@ describe("BuildSourceServicesTab & LinkServicesModal (w36/m838)", () => {
       "link-batch-failures",
     );
     expect(failureAlert).toHaveTextContent("1 service could not be linked");
-    expect(failureAlert).toHaveTextContent("nightly-cron: cron link refused");
+    expect(failureAlert).toHaveTextContent("nightly-cron: Cron link refused");
 
     // Partial success toast fired, modal stays open with only the failed row checked.
     expect(toastWarning).toHaveBeenCalledWith("Linked 1 service", {
@@ -662,7 +660,11 @@ describe("BuildSourceServicesTab & LinkServicesModal (w36/m838)", () => {
       serviceId: string,
       serviceName: string,
       envLabel: string,
-      opts: { protectedEnv?: boolean; suspended?: boolean; ineligible?: boolean },
+      opts: {
+        protectedEnv?: boolean;
+        suspended?: boolean;
+        ineligible?: boolean;
+      },
     ) => {
       const row = table.querySelector<HTMLTableRowElement>(
         `tr[data-service-id="${serviceId}"]`,
@@ -687,9 +689,9 @@ describe("BuildSourceServicesTab & LinkServicesModal (w36/m838)", () => {
       expect(typeIcon).toHaveClass("shrink-0");
 
       if (opts.suspended) {
-        expect(
-          within(serviceCell).getByText("Suspended"),
-        ).toHaveClass("shrink-0");
+        expect(within(serviceCell).getByText("Suspended")).toHaveClass(
+          "shrink-0",
+        );
       }
       if (opts.ineligible) {
         expect(

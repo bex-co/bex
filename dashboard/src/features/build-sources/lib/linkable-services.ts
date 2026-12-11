@@ -1,3 +1,4 @@
+import { refusalSentence } from "@/common/lib/graphql-error";
 import { protectedEnvironment } from "@/features/environments/lib/placement";
 import { isNativeRuntime } from "@/features/services/lib/runtime";
 import { isSuspended } from "@/features/services/lib/status";
@@ -8,9 +9,6 @@ import type { LinkableServicesQuery } from "@/graphql/definitions";
 
 /** Render's per-Build-Source linked service ceiling (index-C1TLYQNg.js, w36/m838). */
 export const MAX_BUILD_SOURCE_LINKED_SERVICES = 150;
-
-/** Bounded concurrency for Render's Link services batch submission. */
-export const LINK_BATCH_CONCURRENCY = 6;
 
 const AUTO_DEPLOY_ON = new Set(["commit", "checksPass"]);
 const CONTAINER_RUNTIMES = new Set(["docker", "image"]);
@@ -89,7 +87,7 @@ export interface ClassifiedService {
   type: string;
   region: string | null;
   runtime: string | null;
-  /** Start command (or cron command) passed when linking to a native Git Build Source. */
+  /** Start command (or cron command) a native Git Build Source's link keeps. */
   effectiveStartCommand: string | null;
   autoDeploy: boolean;
   suspended: boolean;
@@ -167,7 +165,9 @@ function isServiceAutoDeployOn(svc: LinkableServiceInput): boolean {
   return svc.autoDeploy === true;
 }
 
-function isServiceSuspended(suspended: boolean | string | null | undefined): boolean {
+function isServiceSuspended(
+  suspended: boolean | string | null | undefined,
+): boolean {
   if (typeof suspended === "boolean") return suspended;
   return isSuspended(suspended ?? null);
 }
@@ -203,8 +203,9 @@ export function classifyLinkableServices(
 
   for (const svc of services) {
     const env =
-      (svc.environmentId ? environmentsById.get(svc.environmentId) : undefined) ??
-      envByServiceId.get(svc.id);
+      (svc.environmentId
+        ? environmentsById.get(svc.environmentId)
+        : undefined) ?? envByServiceId.get(svc.id);
     const environmentId = env?.id ?? svc.environmentId ?? null;
     const projectId = svc.projectId || env?.projectId || null;
     const projectName = projectId
@@ -404,9 +405,12 @@ export function protectedEnvironmentNamesFor(
   return names.sort((a, b) => a.localeCompare(b));
 }
 
-export interface BatchLinkCallResult {
-  ok: boolean;
+/** One entry of Render's link-services-to-build-source `services` (w2/m914). */
+export interface LinkServicesEntry {
+  serviceId: string;
+  status: string;
   deployId?: string | null;
+  deploySkippedReason?: string | null;
   error?: string | null;
 }
 
@@ -431,86 +435,35 @@ export interface BatchLinkSummary {
 }
 
 /**
- * Submits selected services to `linkBuildSource` in batch matching Render's
- * orchestration (`w3-routine/200`, `w36/m838`):
- * - Passes `deploy: svc.autoDeploy && !svc.suspended` and the service's own
- *   effective start command for native Git Build Sources.
- * - On a Git Build Source with at least one auto-deploying non-suspended
- *   service, links one such service first so one shared build/deploy starts
- *   before fanning out the remaining services up to `concurrency` (default 6).
+ * Summarizes, for the services the Link services modal selected, Render's
+ * link-services-to-build-source answer (w2/m914). The one call links each
+ * service on its own and deploys the newly linked ones with auto-deploy on
+ * from one shared build, so a service counts as deploying when its deploy
+ * started or waits in its queue. `callError` is the call's own refusal,
+ * through which nothing linked: every selected service fails with it.
  */
-export async function runBatchLinkServices(
-  buildSource: Pick<BuildSourceView, "kind" | "git">,
+export function summarizeLinkServices(
   services: readonly ClassifiedService[],
-  linkOne: (
-    service: ClassifiedService,
-    startCommand: string | undefined,
-    deploy: boolean,
-  ) => Promise<BatchLinkCallResult>,
-  concurrency = LINK_BATCH_CONCURRENCY,
-): Promise<BatchLinkSummary> {
-  const nativeGit = isNativeGitBuildSource(buildSource);
-
-  const invoke = async (
-    svc: ClassifiedService,
-  ): Promise<BatchLinkItemResult> => {
-    const deployRequested = svc.autoDeploy && !svc.suspended;
-    const startCommand = nativeGit
-      ? (svc.effectiveStartCommand ?? undefined)
-      : undefined;
-    try {
-      const res = await linkOne(svc, startCommand, deployRequested);
-      return {
-        serviceId: svc.id,
-        serviceName: svc.name,
-        ok: res.ok,
-        deployRequested,
-        deployId: res.ok ? (res.deployId ?? null) : null,
-        autoDeploy: svc.autoDeploy,
-        suspended: svc.suspended,
-        error: res.ok ? null : (res.error ?? null),
-      };
-    } catch (err) {
-      return {
-        serviceId: svc.id,
-        serviceName: svc.name,
-        ok: false,
-        deployRequested,
-        deployId: null,
-        autoDeploy: svc.autoDeploy,
-        suspended: svc.suspended,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
-  };
-
-  const results = new Array<BatchLinkItemResult>(services.length);
-  let leadIndex = -1;
-  if (buildSource.kind === "git") {
-    leadIndex = services.findIndex((svc) => svc.autoDeploy && !svc.suspended);
-  }
-
-  if (leadIndex >= 0) {
-    results[leadIndex] = await invoke(services[leadIndex]);
-  }
-
-  const remainingIndices: number[] = [];
-  for (let i = 0; i < services.length; i++) {
-    if (i !== leadIndex) remainingIndices.push(i);
-  }
-
-  const maxWorkers = Math.max(1, Math.min(concurrency, remainingIndices.length));
-  let cursor = 0;
-  const worker = async () => {
-    while (cursor < remainingIndices.length) {
-      const idx = remainingIndices[cursor++];
-      results[idx] = await invoke(services[idx]);
-    }
-  };
-
-  if (remainingIndices.length > 0) {
-    await Promise.all(Array.from({ length: maxWorkers }, () => worker()));
-  }
+  entries: readonly LinkServicesEntry[],
+  callError: string | null = null,
+): BatchLinkSummary {
+  const byId = new Map(entries.map((entry) => [entry.serviceId, entry]));
+  const results = services.map((svc): BatchLinkItemResult => {
+    const entry = byId.get(svc.id);
+    const ok = entry !== undefined && entry.status !== "not_linked";
+    return {
+      serviceId: svc.id,
+      serviceName: svc.name,
+      ok,
+      deployRequested:
+        entry?.status === "linked_deploy_queued" ||
+        (entry?.status === "linked" && Boolean(entry.deployId)),
+      deployId: entry?.deployId ?? null,
+      autoDeploy: svc.autoDeploy,
+      suspended: svc.suspended || entry?.deploySkippedReason === "suspended",
+      error: ok ? null : refusalSentence(entry?.error ?? "") || callError,
+    };
+  });
 
   let linkedCount = 0;
   let deployingCount = 0;

@@ -2072,6 +2072,19 @@ type KeyValueLogEntry {
   type: String
 }
 
+type LinkServicesToBuildSourceResult {
+  build: Build
+  services: [LinkedBuildSourceService!]!
+}
+
+type LinkedBuildSourceService {
+  deployId: String
+  deploySkippedReason: String
+  error: String
+  serviceId: String!
+  status: String!
+}
+
 type LogEntry {
   build: String
   host: String
@@ -2382,6 +2395,7 @@ type Mutation {
   leaveWorkspace(workspaceId: String!): Boolean
   linkBuildSource(buildSourceId: String!, deploy: Boolean = false, dryRun: Boolean, serviceId: String!, startCommand: String): Service
   linkEnvGroup(deployMode: DeployMode, id: String!, serviceId: String!): EnvGroupLinkResult
+  linkServicesToBuildSource(buildSourceId: String!, deploy: BuildDeployScopeInput, serviceIds: [String!]!): LinkServicesToBuildSourceResult!
   markPushNotificationRead(id: String!, ownerId: String): Boolean!
   moveEnvGroup(confirm: String, environmentId: String!, id: String!): EnvGroup
   moveEnvironmentResources(environmentId: String!, resourceIds: [String!]!): Environment

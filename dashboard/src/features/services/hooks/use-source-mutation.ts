@@ -31,8 +31,6 @@ export function useSourceMutation<
   extractDeployId: (data: TData | null | undefined) => string | null,
   options?: {
     withConfirm?: boolean;
-    /** Suppress per-call success/error toasts (used for batch linking, w36/m838). */
-    silent?: boolean;
   },
 ): {
   run: (...args: TArgs) => Promise<SourceMutationResult>;
@@ -46,16 +44,13 @@ export function useSourceMutation<
   const [lastError, setLastError] = useState<string | null>(null);
   const askForConfirmation = useAskForProtectedConfirmation();
   const withConfirm = options?.withConfirm ?? true;
-  const silent = options?.silent ?? false;
 
   const run = useCallback(
     async (...args: TArgs): Promise<SourceMutationResult> => {
       const variables = toVariables(...args);
       inFlightRef.current += 1;
       setBusy(true);
-      if (!silent) {
-        setLastError(null);
-      }
+      setLastError(null);
       try {
         const res = withConfirm
           ? await withProtectedRetry(askForConfirmation, (confirm) =>
@@ -63,24 +58,20 @@ export function useSourceMutation<
             )
           : await mutate({ variables });
         const deployId = extractDeployId(res.data);
-        if (!silent) {
-          toast.success(
-            t(
-              deployId
-                ? "services.sourceUpdateDeploying"
-                : "services.sourceUpdateSuccess",
-            ),
-          );
-        }
+        toast.success(
+          t(
+            deployId
+              ? "services.sourceUpdateDeploying"
+              : "services.sourceUpdateSuccess",
+          ),
+        );
         return { ok: true, deployId };
       } catch (err) {
         if (err instanceof ProtectedConfirmationDismissed) return { ok: false };
         const fallback = t("services.sourceUpdateError");
         const message = mutationErrorMessage(err, fallback);
-        if (!silent) {
-          setLastError(message);
-          toast.error(mutationErrorMessage(err, fallback));
-        }
+        setLastError(message);
+        toast.error(mutationErrorMessage(err, fallback));
         return { ok: false, error: message };
       } finally {
         inFlightRef.current = Math.max(0, inFlightRef.current - 1);
@@ -89,7 +80,7 @@ export function useSourceMutation<
     },
     // toVariables and extractDeployId are fixed call-site definitions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mutate, t, askForConfirmation, withConfirm, silent],
+    [mutate, t, askForConfirmation, withConfirm],
   );
 
   return { run, busy, lastError };

@@ -204,6 +204,7 @@ func TestRenderDeclaredRequestFieldsAreHandledOrRefusedByName(t *testing.T) {
 		{op: "update-build-source", method: http.MethodPatch, path: "/v1/build-sources/" + bsr, base: map[string]any{"git": map[string]any{}}, nested: "git"},
 		{op: "update-build-source", method: http.MethodPatch, path: "/v1/build-sources/" + bsr, base: map[string]any{"image": map[string]any{}}, nested: "image"},
 		{op: "trigger-build-source-build", method: http.MethodPost, path: "/v1/build-sources/" + bsr + "/builds", base: map[string]any{}},
+		{op: "link-services-to-build-source", method: http.MethodPost, path: "/v1/build-sources/" + bsr + "/services", base: map[string]any{"serviceIds": []string{}}},
 		{op: "update-build-source-env-var", method: http.MethodPut, path: "/v1/build-sources/" + bsr + "/env-vars/FOO", base: map[string]any{"value": "bar"}, variant: "envVarValue"},
 		{op: "update-build-source-env-var", method: http.MethodPut, path: "/v1/build-sources/" + bsr + "/env-vars/FOO", base: map[string]any{"generateValue": true}, variant: "envVarGenerateValue"},
 		{op: "update-env-vars-for-build-source", method: http.MethodPut, path: "/v1/build-sources/" + bsr + "/env-vars", base: map[string]any{"key": "FOO", "value": "bar"}, isArray: true, oneOfIndex: 1},
