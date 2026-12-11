@@ -309,7 +309,7 @@ func (m *operandMove) project() (*unstructured.Unstructured, bool) {
 		t.Fatal(err)
 	}
 	plan, _ := resolvePlan(appv1alpha1.DatabaseSpec{})
-	spec := cnpgClusterSpec(clusterParams{plan: plan, storageGB: 1, version: m.major, dbname: m.dbname, owner: m.owner, namespace: m.ns})
+	spec := cnpgClusterSpec(clusterParams{name: cluster.GetName(), plan: plan, storageGB: 1, version: m.major, dbname: m.dbname, owner: m.owner, namespace: m.ns})
 	delete(spec["storage"].(map[string]any), "storageClass")
 	held, err := (&DatabaseReconciler{Client: m.cl}).holdConnectionPreload(m.ctx, cluster, spec)
 	if err != nil {
@@ -832,9 +832,10 @@ func missingFromImage(name, out string, err error) bool {
 // major in a fresh namespace, minus what only the hosted platform provides (its
 // storage class, plan sizing), so the pg_stat_statements management, roles,
 // bootstrap and parameters are the real ones. It waits for the instance and
-// returns the namespace and a psql runner connected as the application owner
-// (SQL goes on stdin, so each statement autocommits and prints its own result
-// on every psql major).
+// for CNPG's Service on the bare private host "pg-a" (w22/072), and returns
+// the namespace and a psql runner connected as the application owner (SQL
+// goes on stdin, so each statement autocommits and prints its own result on
+// every psql major).
 func startCNPGDatabase(t *testing.T, cl client.Client, kubeconfig, prefix, major, dbname, owner string, parameters map[string]string) (string, func(sql string) (string, error)) {
 	t.Helper()
 	ctx := context.Background()
@@ -850,7 +851,7 @@ func startCNPGDatabase(t *testing.T, cl client.Client, kubeconfig, prefix, major
 	cluster.SetName("pg")
 	cluster.SetNamespace(ns)
 	plan, _ := resolvePlan(appv1alpha1.DatabaseSpec{})
-	spec := cnpgClusterSpec(clusterParams{plan: plan, storageGB: 1, version: major, dbname: dbname, owner: owner, namespace: ns, parameters: parameters})
+	spec := cnpgClusterSpec(clusterParams{name: cluster.GetName(), plan: plan, storageGB: 1, version: major, dbname: dbname, owner: owner, namespace: ns, parameters: parameters})
 	delete(spec["storage"].(map[string]any), "storageClass")
 	if _, operand := cnpgOperandImage(major); !operand {
 		delete(spec, "resources")
@@ -867,6 +868,14 @@ func startCNPGDatabase(t *testing.T, cl client.Client, kubeconfig, prefix, major
 		}
 		ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
 		return ready == 1
+	})
+	// The projection's managed read-write Service is the private host
+	// databaseInternalHost hands consumers; CNPG makes it with the Cluster's
+	// other Services, so a name it refuses stops the cluster above.
+	waitFor(t, time.Minute, "CloudNativePG's private-host Service", func() bool {
+		var svc corev1.Service
+		err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: databaseInternalServiceName(cluster.GetName())}, &svc)
+		return err == nil && svc.Labels[cnpgClusterLabel] == cluster.GetName()
 	})
 	var app corev1.Secret
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: "pg-app"}, &app); err != nil {
@@ -992,7 +1001,7 @@ func runCNPGMajorUpgrade16To18(t *testing.T, ctx context.Context, cl client.Clie
 	}
 	plan, _ := resolvePlan(appv1alpha1.DatabaseSpec{})
 	pendingSpec := cnpgClusterSpec(clusterParams{
-		plan: plan, storageGB: 1, version: "18", runningVersion: "16", dataVersion: "16",
+		name: cluster.GetName(), plan: plan, storageGB: 1, version: "18", runningVersion: "16", dataVersion: "16",
 		dbname: dbname, owner: owner, namespace: ns,
 	})
 	delete(pendingSpec["storage"].(map[string]any), "storageClass")
