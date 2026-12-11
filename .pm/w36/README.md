@@ -34,4 +34,4 @@
 - [x] **004** — [Accept `--session` after subcommands in `scripts/loopx-guard.py` and document non-Claude harness usage in `/loopx`](done/004.md) (~35m) ← from `w36` Build Sources retrospective 2026-12-07
 - [x] **005** — [The dashboard saves secret files up to Render's 1 MB limit: GraphQL reads a body as large as its route allows](done/005.md) (~30m) ← same brainstorm, item 2; transferred from w34-routine/227
 - [x] **006** — [A values-write-only key learns no variable or file name from an environment patch's answer](done/006.md) (~45m) ← from w36/m921's Render parity task (t003), 2026-12-10
-- [ ] **007** — [Generate Blueprint exports a repeated selection once, and keeps Auto-Deploy off on a build-source service](007.md) (~40m) ← same Blueprints brainstorm, item 4 (sub-hour once w34-routine/397 went to w5/m931); transferred from w34-routine/135, 292
+- [x] **007** — [Generate Blueprint exports a repeated selection once, and keeps Auto-Deploy off on a build-source service](done/007.md) (~40m) ← same Blueprints brainstorm, item 4 (sub-hour once w34-routine/397 went to w5/m931); transferred from w34-routine/135, 292

@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -154,6 +155,18 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 		return GenerateBlueprintResult{}, fmt.Errorf("%w: select at least one resource to generate a Blueprint from", core.ErrBadRequest)
 	}
 
+	// A selection that names a resource twice, by a repeated id or a service's
+	// name beside its id, exports it once, where it first appears: a second
+	// entry of the same name is a file no sync accepts (w36/007). emitted holds
+	// the id of each entry in the order the file declares it.
+	var emitted generatedIDs
+	seen := map[string]bool{}
+	firstSeen := func(obj client.Object) bool {
+		key := fmt.Sprintf("%T %s", obj, client.ObjectKeyFromObject(obj))
+		first := !seen[key]
+		seen[key] = true
+		return first
+	}
 	var databases []*appv1alpha1.Database
 	for _, id := range req.PostgresIDs {
 		d, err := s.AuthorizeDatabase(ctx, core.RelCanViewSensitive, id)
@@ -164,7 +177,9 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 		if err := core.NotFoundIfDeleting(d); err != nil {
 			return GenerateBlueprintResult{}, err
 		}
-		databases = append(databases, d)
+		if firstSeen(d) {
+			databases = append(databases, d)
+		}
 	}
 	var keyValues []*appv1alpha1.KeyValue
 	for _, id := range req.KeyValueIDs {
@@ -175,7 +190,9 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 		if err := core.NotFoundIfDeleting(kv); err != nil {
 			return GenerateBlueprintResult{}, err
 		}
-		keyValues = append(keyValues, kv)
+		if firstSeen(kv) {
+			keyValues = append(keyValues, kv)
+		}
 	}
 
 	// Selected env groups: explicit EnvGroupIDs only (same contract as
@@ -184,11 +201,15 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 	groupCache := map[string]exportedEnvGroup{}     // gid → export (selected + unselected resolve)
 	if s.EnvGroupExport != nil {
 		for _, gid := range req.EnvGroupIDs {
+			if _, ok := selectedGroups[gid]; ok {
+				continue
+			}
 			eg, err := s.resolveEnvGroupExport(ctx, gid, groupCache)
 			if err != nil {
 				return GenerateBlueprintResult{}, err
 			}
 			selectedGroups[gid] = eg
+			emitted.envGroups = append(emitted.envGroups, gid)
 		}
 	} else if len(req.EnvGroupIDs) > 0 {
 		return GenerateBlueprintResult{}, fmt.Errorf("%w: environment groups are unavailable", core.ErrSecretsUnavailable)
@@ -205,6 +226,9 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 		}
 		if err := s.requireUnprotected(ctx, a, core.VerbEnvironmentVariables); err != nil {
 			return GenerateBlueprintResult{}, err
+		}
+		if !firstSeen(a) {
+			continue
 		}
 		var carrier *appv1alpha1.App
 		if id := core.BuildSourceIDOf(a); id != "" {
@@ -224,6 +248,7 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 			return GenerateBlueprintResult{}, err
 		}
 		services = append(services, entry)
+		emitted.services = append(emitted.services, core.AppPublicID(a))
 		if carrier != nil {
 			entry["buildSource"] = buildSourceName(carrier)
 			carriers[buildSourceName(carrier)] = carrier
@@ -233,6 +258,7 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 		entry := generateKeyValueEntry(kv)
 		entry["region"] = resourcemeta.ResourceRegion(kv)
 		services = append(services, entry)
+		emitted.services = append(emitted.services, kv.Name)
 	}
 
 	doc := map[string]any{}
@@ -278,12 +304,13 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 			entry := generateDatabaseEntry(d)
 			entry["region"] = resourcemeta.ResourceRegion(d)
 			out = append(out, entry)
+			emitted.databases = append(emitted.databases, d.Name)
 		}
 		doc["databases"] = out
 	}
-	if len(req.EnvGroupIDs) > 0 {
+	if len(emitted.envGroups) > 0 {
 		var out []map[string]any
-		for _, gid := range req.EnvGroupIDs {
+		for _, gid := range emitted.envGroups {
 			out = append(out, generateEnvGroupEntry(selectedGroups[gid]))
 		}
 		doc["envVarGroups"] = out
@@ -299,7 +326,7 @@ func (s *Service) GenerateBlueprint(ctx context.Context, req GenerateBlueprintRe
 	// is a generator bug, never a user error — fail loudly.
 	source, ir, problems := CompileBlueprintIR(manifest)
 	if len(problems) > 0 {
-		return GenerateBlueprintResult{}, generateSelfCheckError(problems[0].Message, generatedResourceID(problems[0].Path, req))
+		return GenerateBlueprintResult{}, generateSelfCheckError(problems[0].Message, emitted.at(problems[0].Path))
 	}
 	if _, err := parseCompiledStack(blueprintParseOverrides{}, source, ir); err != nil {
 		return GenerateBlueprintResult{}, generateSelfCheckError(err.Error(), "")
@@ -322,25 +349,23 @@ func generateSelfCheckError(problem, resourceID string) error {
 		map[string]any{"resourceId": resourceID})
 }
 
-var generatedServicePath = regexp.MustCompile(`^#?/services/(\d+)`)
+// generatedIDs are the canonical ids of the resources a generated manifest
+// declares, each list in its root key's order: services holds the services,
+// then the Key Values.
+type generatedIDs struct{ services, databases, envGroups []string }
 
-// generatedResourceID maps a validation path in the generated manifest back to
-// the selected id it came from: services are emitted in serviceIds order, then
-// the Key Values.
-func generatedResourceID(path string, req GenerateBlueprintRequest) string {
-	m := generatedServicePath.FindStringSubmatch(path)
+var generatedResourcePath = regexp.MustCompile(`^#?/(services|databases|envVarGroups)/(\d+)`)
+
+// at maps a validation path in the generated manifest back to the id of the
+// resource it names, or "" for a path no selected resource owns.
+func (g generatedIDs) at(path string) string {
+	m := generatedResourcePath.FindStringSubmatch(path)
 	if m == nil {
 		return ""
 	}
-	i, err := strconv.Atoi(m[1])
-	if err != nil {
-		return ""
-	}
-	if i < len(req.ServiceIDs) {
-		return req.ServiceIDs[i]
-	}
-	if i -= len(req.ServiceIDs); i < len(req.KeyValueIDs) {
-		return req.KeyValueIDs[i]
+	ids := map[string][]string{"services": g.services, "databases": g.databases, "envVarGroups": g.envGroups}[m[1]]
+	if i, err := strconv.Atoi(m[2]); err == nil && i < len(ids) {
+		return ids[i]
 	}
 	return ""
 }
@@ -528,7 +553,10 @@ func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alp
 	if len(domains) > 0 {
 		entry["domains"] = domains
 	}
-	if !a.Spec.AutoDeploy && a.Spec.Repo != "" {
+	// Auto-Deploy defaults on for a service built from Git or from a build
+	// source (normalizeCreateDefaults), so its off must be written; a build
+	// source link clears the service's own repo (w36/007).
+	if !a.Spec.AutoDeploy && (a.Spec.Repo != "" || a.Spec.BuildSource != nil) {
 		entry["autoDeployTrigger"] = "off"
 	} else if a.Spec.AutoDeploy && a.Spec.AutoDeployTrigger == checksPassTrigger {
 		entry["autoDeployTrigger"] = checksPassTrigger
