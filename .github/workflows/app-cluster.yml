@@ -296,10 +296,26 @@ jobs:
           # node addresses yet (CCM waits on cilium's own agent-not-ready taint),
           # cilium 1.19's auto-detection fails fatally — and east-west belongs on
           # the private net anyway (w1/m19 t006).
+          # k8sServiceHost/Port: the agent reaches the API server through the
+          # control-plane load balancer (the kubeconfig's server, which the
+          # serving certificate names), not 10.96.0.1. On a worker whose agent
+          # is being replaced, the init container's 10.96.0.1 connection
+          # leaves enp7s0 with the node's public address unmasqueraded and
+          # never returns, so the 1.19.11 roll stalled two workers in
+          # Init:CrashLoopBackOff (w5/m988, 2026-12-11).
+          server=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+          api="${server#https://}"
+          api="${api%%/*}"
+          api_host="${api%%:*}"
+          api_port=443
+          case "$api" in *:*) api_port="${api##*:}" ;; esac
+          test -n "$api_host"
           chart_dir=$(mktemp -d)
           trap 'rm -rf -- "$chart_dir"' EXIT
           chart=$(bash scripts/helm-artifact.sh pull cilium "$chart_dir")
           helm upgrade --install cilium "$chart" -n kube-system \
+            --set k8sServiceHost="$api_host" \
+            --set k8sServicePort="$api_port" \
             --set ipam.mode=cluster-pool \
             --set ipam.operator.clusterPoolIPv4PodCIDRList="{${POD_CIDR}}" \
             --set encryption.enabled=true \
