@@ -1,6 +1,6 @@
 # w5 · m929 — A Free web service held for spent Free hours or high egress runs again only through a paid plan's deploy
 
-**Worker:** worker5 **Goal:** no resume, restart or canceled deploy lets a Free web service run on Free while its workspace's Free hours are spent or its high-egress hold stands; the deploy that applies a saved paid plan is the way back, as on Render. **Status:** blocked (t001–t006 done and shipped in `15fe3cbd20`; t007 waits for production to carry it)
+**Worker:** worker5 **Goal:** no resume, restart or canceled deploy lets a Free web service run on Free while its workspace's Free hours are spent or its high-egress hold stands; the deploy that applies a saved paid plan is the way back, as on Render. **Status:** done
 
 ## Tasks (in order)
 
@@ -12,7 +12,7 @@
 | [t004](done/t004.md) | Render parity — **DONE** | 20m | t001, t002, t003 |
 | [t005](done/t005.md) | Simplify — **DONE** | 15m | t004 |
 | [t006](done/t006.md) | Test coverage — **DONE** | 30m | t004, t005 |
-| [t007](t007.md) | Closeout | 10m | t006 |
+| [t007](done/t007.md) | Closeout — **DONE** | 10m | t006 |
 
 Total: **7 tasks, about 3h30m**.
 
@@ -37,3 +37,32 @@ Total: **7 tasks, about 3h30m**.
 - **Expected outcome:** the only way a held Free web service runs again before the month ends is the deploy that applies a paid plan, as on Render.
 - **Why now:** w5/m776 and w5/m777 built these holds, and each of the three holes lets Free compute run past the cap or puts a paying upgrade back to sleep mid-rollout.
 - **Render parity:** included (t004): REST, GraphQL, MCP and the dashboard's Resume and Restart actions.
+
+## Production check (2026-12-11, t007, pin `6cd8f5d7e37c`)
+
+Pin `6cd8f5d7e37c` (`643fd902c8`, carries `15fe3cbd20`): both `bex-api` replicas ran `bex-operator@sha256:bfe2c98ae684…`. Walked 01:23–01:32 UTC as the QA user (`scripts/qa-login.sh`) in `bex-canary`, with a run-minted key (`scripts/qa-mcp.py`), on a Free web service created for it over REST (disposable): `qa-20261211-m929-web` (`srv-dcdl15ma754s73a6le80`, image `busybox:1.37` serving `httpd` on `$PORT`), live at 01:24:07.
+
+- **Setup:** REST Update Service (`PATCH`, `serviceDetails.plan: starter`, 200) saved Starter and opened no deploy: the App read `spec.tier: starter`, `status.servedTier: free`. As w5/m777 did, a REST suspend (202) set `spec.suspended` and the store row, the Free-hours mark `app.bex.co/free-hours-suspended: 2026-12` was set on the App with the production kubeconfig, and a REST resume (202) lifted the user's hold and left the mark: `suspenders: ["billing"]`, GraphQL `billingSuspension: "free_tier_usage_exceeded"`.
+
+| Case | Call | Answer | Then |
+| --- | --- | --- | --- |
+| The actions | GraphQL `serverActions`, `deployActions` | `restart` precondition `suspended`, `resume` `free_hours_exhausted`, `deploy` none, `rollback` `suspended` | — |
+| Restart | REST `POST …/restart` | 409 `conflict`, "service \"srv-dcdl15ma754s73a6le80\" is suspended; deploy it to apply its saved starter plan and run it again" | still suspended |
+| Restart | GraphQL `restartServer` | `null` with the same conflict | still suspended |
+| Restart | MCP `restart_service` | `isError`, the same sentence | still suspended; no restart deploy row and no event from the three |
+| Resume | GraphQL `resumeService` | `FREE_INSTANCE_HOURS_EXHAUSTED`, `month: 2026-12`, "… or deploy \"qa-20261211-m929-web\" to apply its saved starter plan and run it now" | still suspended |
+| Resume | MCP `resume_service` | `isError`, "… Suspended by billing: bex suspended it because the workspace has used its monthly Free instance hours …" | still suspended |
+| Deploy (D1) | REST `POST …/deploys`, 01:25:28 | 201 `dep-dcdl22ea754s73a6leb0`, `created` | `suspender_removed` (`actor: billing`) at 01:25:30; the mark gone, `suspenders: []` |
+| Queued behind it (D2) | REST `POST …/deploys`, 01:25:30 | 202, `dep-dcdl22lurgus73e3jijg` `queued` | — |
+| Cancel D2 | REST `POST …/deploys/<D2>/cancel`, 01:25:37 | 200 `canceled`, `finishedAt` 01:25:37 | `?limit=1` returns D2 `canceled`; `?limit=1` with the five open statuses, the read `PaidPlanDeployLive` now makes, returns D1 `update_in_progress` |
+| D1 settles | — | `live` at 01:25:55 | `servedTier: starter`, `service_resumed` at 01:25:54, the URL answered 200 |
+| The next sweeps | each replica's five-minute Free-hours and high-egress sweeps, watched to 01:32 | — | not suspended, no mark, `suspenders: []`, `servedTier: starter` |
+
+- **What the sweep part shows and what it does not:** the Free-hours sweep suspends only in a workspace whose month's meter reads the 750 h spent, and `bex-canary`'s read 341 h (GraphQL `usage.freeInstanceHours`); the high-egress sweep only past 10 GiB a day. So no sweep on production could have re-suspended this service whatever `PaidPlanDeployLive` answered, and D1 went live 27 s after it was triggered. Production shows the state the fix reads (an open deploy behind a newer canceled one) and that nothing re-suspended the service; the hold-off itself rests on `TestSweepHoldsOffWhileALiftingDeployIsLive`, whose fakes honor `Statuses` and `Limit`, as DoD 2 rests on the real-DB meter test.
+- **DoD 2:** `TestAResumeOntoFreeIsRefusedOnceTheMeterReadsTheFreeHoursSpentPG` (t006). **DoD 3:** ADR018 § Services & lifecycle: Suspend / Resume records the change and now this check; w34-routine/366, 393 and 496 record the close.
+- **Cleanup:** the service was deleted (`DELETE` 204, by-id `GET` 404), the run-minted key was revoked, the QA session logged out, and the state file and kubeconfig were deleted.
+
+## Decisions
+
+- **2026-12-11, `/loopx w5` (`/pm unblock`, verified evidence, no user decision):** the gate, pin must carry `15fe3cbd20`, holds. The newest pin on `origin/main` is `643fd902c8` `chore(deploy): pin platform images to 6cd8f5d7e37c`, `git merge-base --is-ancestor 15fe3cbd20 6cd8f5d7e37c` exits 0, and both production `bex-api` replicas run that pin's `bex-operator@sha256:bfe2c98ae684…`. Affects t007. Next: DoD 1 in `bex-canary` on a disposable Free web service, then close. No gate remains.
+- **2026-12-11, `/loopx w5`, closed:** DoD 1 held on pin `6cd8f5d7e37c` (§ Production check), DoD 2 and 3 as recorded there. t007 moved the milestone to `done/`.
