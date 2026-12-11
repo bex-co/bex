@@ -484,7 +484,7 @@ Run between 23:56 UTC on 2026-12-10 and 01:12 UTC on 2026-12-11 in `bex-canary`,
 - **The first `pgadmin` run stopped** at `line 959: ------: command not found`: the script was rewritten in place while it ran. Every later edit wrote a new file and renamed it over the old one, and `pgadmin` ran again.
 - **What the round filed:**
   - [w22/068](../../.pm/w22/blocked/068.md): a service whose name starts with a digit cannot deploy.
-  - [w22/069](../../.pm/w22/069.md): `DELETE /v1/blueprints/{id}` answered `500` once in cleanup, right after its service's delete, though the Blueprint was gone (`404`).
+  - [w22/069](../../.pm/w22/blocked/069.md): `DELETE /v1/blueprints/{id}` answered `500` once in cleanup, right after its service's delete, though the Blueprint was gone (`404`).
   - [w22/070](../../.pm/w22/070.md): `otari`'s and `simstudio-realtime`'s first releases started before the Postgres the same sync created was ready, though w6/184's gate should have held them. `otari` restarted twice and went live.
   - [w22/071](../../.pm/w22/071.md): a blank answer becomes an empty variable, which hides an image's default (`zulip`).
 - **`RENDER_API_KEY`** (five templates, each given `bex-placeholder-not-a-key`):
@@ -531,7 +531,7 @@ Run between 23:56 UTC on 2026-12-10 and 01:12 UTC on 2026-12-11 in `bex-canary`,
 **Seen across the 32:**
 
 - The value path worked for every template whose plan bex accepted: 108 keys across 32 committed files, including blank answers (`firecrawl`, `zulip`) and a service whose declared name differs from its slug (`pgAdmin`).
-- The one bex gap in deploying is [w22/068](../../.pm/w22/blocked/068.md) (a leading digit). The round also found [w22/070](../../.pm/w22/070.md) (the datastore wait did not hold two releases), [w22/071](../../.pm/w22/071.md) (a blank answer) and [w22/069](../../.pm/w22/069.md) (a `500` on a successful delete). None of them stopped a template that would otherwise run.
+- The one bex gap in deploying is [w22/068](../../.pm/w22/blocked/068.md) (a leading digit). The round also found [w22/070](../../.pm/w22/070.md) (the datastore wait did not hold two releases), [w22/071](../../.pm/w22/071.md) (a blank answer) and [w22/069](../../.pm/w22/blocked/069.md) (a `500` on a successful delete). None of them stopped a template that would otherwise run.
 - The ten Render-too failures are templates that went stale or never ran unedited:
   - Upstream moved: `GitNexus-Render`'s extension URL, `firecrawl`'s `/v0` routes, `karakeep`'s gcr.io base, `openvscode-with-oauth`'s two images, `chatgpt-retrieval-plugin`'s Poetry and `sim-on-render`'s realtime image.
   - The file needs a step its README gives: `ravendr`'s env group, `postgres-s3-backups`'s database name, `saleor`'s executable bit, private submodule and storefront variable, and `zulip`'s data directory.
