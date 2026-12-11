@@ -1202,6 +1202,20 @@ func newUpstreamCA(t *testing.T) *upstreamCA {
 // startServer serves h over TLS for hosts, offering h2 in ALPN when h2 is set.
 func (ca *upstreamCA) startServer(t *testing.T, serial int64, hosts []string, h http.Handler, h2 bool) *httptest.Server {
 	t.Helper()
+	srv := httptest.NewUnstartedServer(h)
+	srv.EnableHTTP2 = h2
+	srv.TLS = &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{ca.leaf(t, serial, hosts)},
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// leaf issues a server certificate for hosts.
+func (ca *upstreamCA) leaf(t *testing.T, serial int64, hosts []string) tls.Certificate {
+	t.Helper()
 	now := time.Now().UTC()
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -1221,16 +1235,5 @@ func (ca *upstreamCA) startServer(t *testing.T, serial int64, hosts []string, h 
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewUnstartedServer(h)
-	srv.EnableHTTP2 = h2
-	srv.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		Certificates: []tls.Certificate{{
-			Certificate: [][]byte{leafDER},
-			PrivateKey:  leafKey,
-		}},
-	}
-	srv.StartTLS()
-	t.Cleanup(srv.Close)
-	return srv
+	return tls.Certificate{Certificate: [][]byte{leafDER}, PrivateKey: leafKey}
 }

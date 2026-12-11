@@ -19,7 +19,8 @@ package sandboxbroker
 // The tests in this file pin w8-routine/444: the passthrough tunnel, which
 // carries every HTTPS connection to a host with no credential, ends only when
 // a side closes it or nothing has moved either way for the idle timeout, as
-// direct egress would let the connection run.
+// direct egress would let the connection run. It has no lifetime of its own
+// (TestBrokerDownloadRunsPastAnHour).
 
 import (
 	"fmt"
@@ -74,18 +75,6 @@ func download(t *testing.T, h *forwardHarness) (int, time.Duration) {
 func TestBrokerPassthroughDownloadOutlastsTheIdleTimeout(t *testing.T) {
 	h := newForwardHarness(t, slowDownload(8, 150*time.Millisecond), false, nil, func(b *Broker) {
 		b.IdleTimeout = 250 * time.Millisecond
-	})
-	if got, took := download(t, h); got != 8 {
-		t.Fatalf("download ended after %s with %d of 8 chunks", took, got)
-	}
-}
-
-// The tunnel has no lifetime of its own: MaxDuration bounds a terminated
-// (credentialed) connection, never the passthrough, which the sandbox's own
-// lifetime bounds.
-func TestBrokerPassthroughHasNoLifetimeOfItsOwn(t *testing.T) {
-	h := newForwardHarness(t, slowDownload(8, 150*time.Millisecond), false, nil, func(b *Broker) {
-		b.MaxDuration = 300 * time.Millisecond
 	})
 	if got, took := download(t, h); got != 8 {
 		t.Fatalf("download ended after %s with %d of 8 chunks", took, got)

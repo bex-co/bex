@@ -18,6 +18,7 @@ package sandboxbroker
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -44,7 +45,6 @@ const (
 	defaultMaxConns               = 256
 	defaultMaxConnsPerPod         = 32
 	defaultIdleTimeout            = 5 * time.Minute
-	defaultMaxDuration            = time.Hour
 	defaultDialTimeout            = 10 * time.Second
 	defaultTLSHandshakeTimeout    = 10 * time.Second
 	defaultMaxResponseHeaderBytes = 1 << 20
@@ -104,11 +104,10 @@ type Broker struct {
 	// IdleTimeout ends a relayed byte stream (the passthrough tunnel, an
 	// upgraded WebSocket) once nothing has moved either way for it, and
 	// bounds each read and write of a terminated connection; zero uses 5m.
+	// Neither the tunnel nor a terminated connection has a lifetime of its
+	// own, as direct egress has none (w8-routine/444, w8-routine/445): a
+	// request lives until the sandbox or the upstream ends it.
 	IdleTimeout time.Duration
-	// MaxDuration bounds a terminated (credentialed) connection and each
-	// request on it; zero uses 1h. The passthrough tunnel has no lifetime of
-	// its own (servePassthrough).
-	MaxDuration time.Duration
 
 	// UpstreamRootCAs overrides system roots for upstream TLS verification
 	// (nil in production uses OS system roots; tests inject a loopback root CA).
@@ -311,7 +310,7 @@ func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, lookupReq san
 		},
 	}
 
-	baseConn := &bufferedConn{Conn: client, r: buffered.Reader}
+	baseConn := &bufferedConn{Conn: client, r: hijackedReader(client, buffered.Reader)}
 	tlsConn := tls.Server(baseConn, tlsCfg)
 	defer tlsConn.Close()
 
@@ -325,11 +324,6 @@ func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, lookupReq san
 		return
 	}
 	_ = tlsConn.SetDeadline(time.Time{})
-
-	lifetime := time.AfterFunc(b.maxDuration(), func() {
-		_ = tlsConn.Close()
-	})
-	defer lifetime.Stop()
 
 	h2 := tlsConn.ConnectionState().NegotiatedProtocol == "h2"
 	m := &mitmConn{b: b, lookupReq: lookupReq, connectHost: connectHost, transport: b.upstreamTransport(connectHost, checkedAddr, h2)}
@@ -365,9 +359,10 @@ var mitmNextProtos = []string{"h2", "http/1.1"}
 
 // upstreamTransport forwards one terminated connection's requests to the
 // resolve-once checked address. It bounds the time to response headers by
-// nothing but the request's own lifetime (MaxDuration, w8-routine/m970). An
-// h2 sandbox connection gets an h2-capable transport, which falls back to
-// HTTP/1.1 when the upstream does not offer h2.
+// nothing but the request's own life, which lasts until the sandbox ends it
+// (w8-routine/m970, w8-routine/445). An h2 sandbox connection gets an
+// h2-capable transport, which falls back to HTTP/1.1 when the upstream does
+// not offer h2.
 func (b *Broker) upstreamTransport(connectHost string, checkedAddr netip.AddrPort, h2 bool) *http.Transport {
 	return &http.Transport{
 		Proxy: nil,
@@ -411,8 +406,17 @@ func (m *mitmConn) serveH1(ctx context.Context, tlsConn net.Conn, br *bufio.Read
 	defer inReq.Body.Close()
 	b := m.b
 
-	reqCtx, cancel := context.WithTimeout(ctx, b.maxDuration())
+	// The request has no lifetime of its own, as over direct egress: it
+	// lives until the sandbox hangs up (w8-routine/445).
+	reqCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	hangup := &hangupWatch{conn: tlsConn, br: br, cancel: cancel}
+	defer hangup.stop()
+	if inReq.Body == http.NoBody {
+		hangup.start()
+	} else {
+		inReq.Body = &eofHook{ReadCloser: inReq.Body, onEOF: hangup.start}
+	}
 	outReq, injected, refusal := m.upstreamRequest(reqCtx, inReq)
 	if refusal != nil {
 		b.Metrics.SandboxBrokerRequest(refusal.outcome)
@@ -432,6 +436,8 @@ func (m *mitmConn) serveH1(ctx context.Context, tlsConn net.Conn, br *bufio.Read
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusSwitchingProtocols {
+		// The stream reads the sandbox from here on.
+		hangup.stop()
 		m.relayUpgrade(tlsConn, br, outReq, resp, injected)
 		return false
 	}
@@ -570,8 +576,8 @@ func injectionOutcome(injected bool) string {
 
 // relayUpgrade answers an upgrade request the upstream accepted with 101 and
 // then copies bytes both ways between the sandbox and the upstream until
-// either side closes, the stream is idle in both directions for the idle
-// timeout, or the connection's lifetime ends. The stream owns the connection.
+// either side closes or the stream is idle in both directions for the idle
+// timeout. The stream owns the connection.
 func (m *mitmConn) relayUpgrade(tlsConn net.Conn, br *bufio.Reader, outReq *http.Request, resp *http.Response, injected bool) {
 	b := m.b
 	want := outReq.Header.Get("Upgrade")
@@ -642,9 +648,9 @@ func (m *mitmConn) serveH2(ctx context.Context, tlsConn *tls.Conn) {
 
 func (m *mitmConn) serveH2Stream(w http.ResponseWriter, inReq *http.Request) {
 	b := m.b
-	reqCtx, cancel := context.WithTimeout(inReq.Context(), b.maxDuration())
-	defer cancel()
-	outReq, injected, refusal := m.upstreamRequest(reqCtx, inReq)
+	// A stream lives until the sandbox resets it or its connection ends,
+	// which cancels inReq's context (w8-routine/445).
+	outReq, injected, refusal := m.upstreamRequest(inReq.Context(), inReq)
 	if refusal != nil {
 		b.Metrics.SandboxBrokerRequest(refusal.outcome)
 		http.Error(w, refusal.msg, refusal.status)
@@ -734,6 +740,87 @@ type idleWriter struct {
 func (w idleWriter) Write(p []byte) (int, error) {
 	_ = w.conn.SetWriteDeadline(time.Now().Add(w.idle))
 	return w.conn.Write(p)
+}
+
+// hangupWatch ends an HTTP/1.1 request whose sandbox hangs up while it is in
+// flight, as net/http's server does for its own requests. Once the request
+// body has been read, nothing else reads the sandbox's side until the
+// response is written, so without the watch a request whose upstream stays
+// silent would outlive its sandbox. start reads ahead one byte: a failed read
+// (the sandbox closed its side, or the kernel's keep-alive gave up on a peer
+// that vanished) cancels the request, and a byte that arrives (a pipelined
+// request) stays buffered in br for the next ReadRequest. stop ends the read
+// and must return before anything else reads br.
+type hangupWatch struct {
+	conn   net.Conn
+	br     *bufio.Reader
+	cancel context.CancelFunc
+
+	mu      sync.Mutex
+	stopped bool
+	done    chan struct{}
+}
+
+func (w *hangupWatch) start() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped || w.done != nil {
+		return
+	}
+	w.done = make(chan struct{})
+	go func() {
+		defer close(w.done)
+		_, err := w.br.Peek(1)
+		w.mu.Lock()
+		hungUp := err != nil && !w.stopped
+		w.mu.Unlock()
+		if hungUp {
+			w.cancel()
+		}
+	}()
+}
+
+func (w *hangupWatch) stop() {
+	w.mu.Lock()
+	if w.stopped {
+		w.mu.Unlock()
+		return
+	}
+	w.stopped = true
+	done := w.done
+	w.mu.Unlock()
+	if done == nil {
+		return
+	}
+	// A deadline in the past ends the read; bufio hands its timeout to
+	// Peek and keeps nothing of it, and crypto/tls does not keep a timeout.
+	_ = w.conn.SetReadDeadline(time.Unix(1, 0))
+	<-done
+	_ = w.conn.SetReadDeadline(time.Time{})
+}
+
+// hijackedReader returns what net/http had buffered on a hijacked connection
+// and then reads the connection itself. net/http's own reader underneath
+// cancels the CONNECT request's context on any read error, the hang-up
+// watch's deliberate timeout included, and every request on a terminated
+// connection derives its context from that one.
+func hijackedReader(conn net.Conn, buffered *bufio.Reader) io.Reader {
+	held, _ := buffered.Peek(buffered.Buffered())
+	return io.MultiReader(bytes.NewReader(bytes.Clone(held)), conn)
+}
+
+// eofHook calls onEOF once its body has been read to the end.
+type eofHook struct {
+	io.ReadCloser
+	onEOF func()
+}
+
+func (h *eofHook) Read(p []byte) (int, error) {
+	n, err := h.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		h.onEOF()
+	}
+	return n, err
 }
 
 func hostMatchesConnect(headerHost, connectHost string) bool {
@@ -905,13 +992,6 @@ func (b *Broker) idleTimeout() time.Duration {
 		return b.IdleTimeout
 	}
 	return defaultIdleTimeout
-}
-
-func (b *Broker) maxDuration() time.Duration {
-	if b.MaxDuration > 0 {
-		return b.MaxDuration
-	}
-	return defaultMaxDuration
 }
 
 func (b *Broker) logf(format string, args ...any) {

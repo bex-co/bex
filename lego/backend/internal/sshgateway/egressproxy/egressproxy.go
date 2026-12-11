@@ -60,7 +60,6 @@ const (
 	defaultMaxConns       = 256
 	defaultMaxConnsPerPod = 32
 	defaultIdleTimeout    = 5 * time.Minute
-	defaultMaxDuration    = time.Hour
 	defaultDialTimeout    = 10 * time.Second
 	defaultHelloTimeout   = 10 * time.Second
 	defaultGrantTTL       = 30 * time.Second
@@ -109,10 +108,11 @@ type Broker struct {
 	MaxConnectionsPerSession   int
 	MaxConnectionsPerWorkspace int
 	MaxBytesPerSession         int64
-	// Per-tunnel bounds; zero uses the defaults (5m with nothing moving
-	// either way, 1h total).
+	// IdleTimeout ends a tunnel once nothing has moved either way for it;
+	// zero uses 5m. A tunnel or a plain-HTTP request has no lifetime of its
+	// own, as over direct egress (w8-routine/445): a dead session's tunnel
+	// goes idle, and net/http cancels a request whose client went away.
 	IdleTimeout time.Duration
-	MaxDuration time.Duration
 	// GrantTTL caches an allowed grant per Pod; DeniedTTL a refusal. Zero uses
 	// 30s / 5s, so switching a workspace off `full` takes effect within 30s.
 	GrantTTL  time.Duration
@@ -427,9 +427,9 @@ func (b *Broker) checkClientHello(client net.Conn, reader *bufio.Reader, connect
 // is always the request URL's own authority (never a separate Host header),
 // the dial goes to the checked address, and redirects are relayed, not
 // followed. As over direct egress and through a CONNECT tunnel
-// (w8-routine/442), the request may wait for its response as long as it may
-// live (MaxDuration), each chunk of the response reaches the sandbox as it
-// arrives, and an Upgrade (WebSocket) handshake is relayed with its stream.
+// (w8-routine/442, w8-routine/445), the request waits for its response as
+// long as its client stays, each chunk of the response reaches the sandbox as
+// it arrives, and an Upgrade (WebSocket) handshake is relayed with its stream.
 func (b *Broker) serveHTTP(w http.ResponseWriter, r *http.Request, usage *sessionUsage) {
 	if r.URL.Scheme != "http" {
 		b.fail(w, refuse(http.StatusBadRequest, "invalid", "bex egress proxy: use CONNECT for "+r.URL.Scheme+" URLs"))
@@ -444,9 +444,7 @@ func (b *Broker) serveHTTP(w http.ResponseWriter, r *http.Request, usage *sessio
 		b.fail(w, refused)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), b.maxDuration())
-	defer cancel()
-	out := r.Clone(ctx)
+	out := r.Clone(r.Context())
 	out.RequestURI = ""
 	out.Host = r.URL.Host
 	upgrade := sshgateway.UpgradeType(r.Header)
@@ -506,7 +504,7 @@ func (b *Broker) serveHTTP(w http.ResponseWriter, r *http.Request, usage *sessio
 
 // relayUpgrade answers an upgrade the upstream accepted with its 101, then
 // relays the stream both ways as a CONNECT tunnel is relayed: under the idle
-// timeout, the total lifetime and the session byte budget. A 101 to a request
+// timeout and the session byte budget. A 101 to a request
 // that asked for no upgrade, or for another protocol, is the proxy's 502.
 func (b *Broker) relayUpgrade(w http.ResponseWriter, requested string, response *http.Response, upstream net.Conn, usage *sessionUsage) {
 	stream, ok := response.Body.(io.ReadWriteCloser)
@@ -534,14 +532,9 @@ func (b *Broker) relayUpgrade(w http.ResponseWriter, requested string, response 
 var errBudget = errors.New("egress byte budget exhausted")
 
 // splice relays a tunnel both ways (sshgateway.Splice) under the idle
-// timeout, the total lifetime and the session byte budget. upstreamReader is
-// what the upstream sends, read from upstream.
+// timeout and the session byte budget. upstreamReader is what the upstream
+// sends, read from upstream.
 func (b *Broker) splice(client net.Conn, clientReader io.Reader, upstream net.Conn, upstreamReader io.Reader, usage *sessionUsage) {
-	lifetime := time.AfterFunc(b.maxDuration(), func() {
-		_ = client.Close()
-		_ = upstream.Close()
-	})
-	defer lifetime.Stop()
 	sshgateway.Splice(client, &countingReader{r: clientReader, usage: usage, broker: b, direction: "upstream"},
 		upstream, &countingReader{r: upstreamReader, usage: usage, broker: b, direction: "downstream"},
 		durationOr(b.IdleTimeout, defaultIdleTimeout))
@@ -690,8 +683,6 @@ func (b *Broker) portList() string {
 	}
 	return strings.Join(parts, ", ")
 }
-
-func (b *Broker) maxDuration() time.Duration { return durationOr(b.MaxDuration, defaultMaxDuration) }
 
 func (b *Broker) now() time.Time {
 	if b.Now != nil {

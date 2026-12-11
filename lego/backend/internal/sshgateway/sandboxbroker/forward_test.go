@@ -55,6 +55,23 @@ func newForwardHarness(t *testing.T, upstream http.Handler, upstreamH2 bool, cre
 	t.Helper()
 	ca := newUpstreamCA(t)
 	srv := ca.startServer(t, 601, []string{"api.example.com"}, upstream, upstreamH2)
+	b, clientTLS := testBroker(t, ca, creds, func(ctx context.Context, network, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, network, srv.Listener.Addr().String())
+	})
+	if tweak != nil {
+		tweak(b)
+	}
+	brokerSrv := httptest.NewServer(b.Handler())
+	t.Cleanup(brokerSrv.Close)
+	return &forwardHarness{brokerLn: brokerSrv.Listener.Addr().String(), clientTLS: clientTLS}
+}
+
+// testBroker is a broker for sandbox sbx-1 with creds, which verifies
+// upstreams against ca and reaches api.example.com through dial. It returns
+// the sandbox's trust bundle too: ca and the Broker CA.
+func testBroker(t *testing.T, ca *upstreamCA, creds []sandbox.BrokerCredential, dial func(context.Context, string, string) (net.Conn, error)) (*Broker, *tls.Config) {
+	t.Helper()
 	brokerCA, brokerCAPEM := makeBrokerCA(t)
 	b := &Broker{
 		Pods: staticPodResolver{
@@ -71,25 +88,14 @@ func newForwardHarness(t *testing.T, upstream http.Handler, upstreamH2 bool, cre
 		CA:              brokerCA,
 		UpstreamRootCAs: ca.pool,
 		Resolver:        staticResolver{"api.example.com": {netip.MustParseAddr("93.184.216.34")}},
-		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, network, srv.Listener.Addr().String())
-		},
-		Logf: func(string, ...any) {},
+		Dial:            dial,
+		Logf:            func(string, ...any) {},
 	}
-	if tweak != nil {
-		tweak(b)
-	}
-	brokerSrv := httptest.NewServer(b.Handler())
-	t.Cleanup(brokerSrv.Close)
 	roots := ca.pool.Clone()
 	if !roots.AppendCertsFromPEM(brokerCAPEM) {
 		t.Fatal("append Broker CA")
 	}
-	return &forwardHarness{
-		brokerLn:  brokerSrv.Listener.Addr().String(),
-		clientTLS: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
-	}
+	return b, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 }
 
 // tunnel opens CONNECT api.example.com:443 through the broker and completes
@@ -156,9 +162,9 @@ func headerCred(id string, paths ...string) sandbox.BrokerCredential {
 	}
 }
 
-// t001: the MITM waits for response headers as long as the request may live,
-// bounded by MaxDuration alone. The passthrough tunnel has no lifetime of its
-// own (w8-routine/444); a terminated connection's is w8-routine/445.
+// t001: the MITM waits for response headers as long as the sandbox does,
+// well past the idle timeout. Neither it nor the passthrough tunnel has a
+// lifetime of its own (w8-routine/444, w8-routine/445; lifetime_test.go).
 func TestBrokerMITMWaitsForLateResponseHeaders(t *testing.T) {
 	h := newForwardHarness(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		delay, _ := time.ParseDuration(r.URL.Query().Get("delay"))
@@ -170,7 +176,6 @@ func TestBrokerMITMWaitsForLateResponseHeaders(t *testing.T) {
 		_, _ = io.WriteString(w, "late:"+r.Header.Get("X-Qa-Token"))
 	}), false, []sandbox.BrokerCredential{headerCred("qa-port", "/inj/**")}, func(b *Broker) {
 		b.IdleTimeout = 200 * time.Millisecond
-		b.MaxDuration = 2500 * time.Millisecond
 	})
 
 	for _, tc := range []struct{ path, want string }{
@@ -187,19 +192,6 @@ func TestBrokerMITMWaitsForLateResponseHeaders(t *testing.T) {
 		if resp.StatusCode != http.StatusOK || string(body) != tc.want {
 			t.Fatalf("%s after %s: %d %q, want 200 %q", tc.path, time.Since(start), resp.StatusCode, body, tc.want)
 		}
-	}
-
-	// The connection's lifetime (MaxDuration) still bounds the wait.
-	start := time.Now()
-	resp, err := h.h1Client().Get("https://api.example.com/other?delay=10s")
-	if err == nil {
-		_ = resp.Body.Close()
-	}
-	if err == nil && resp.StatusCode == http.StatusOK {
-		t.Fatal("a response past MaxDuration reached the sandbox")
-	}
-	if waited := time.Since(start); waited > 5*time.Second {
-		t.Fatalf("a response past the 2.5s MaxDuration was waited for %s", waited)
 	}
 }
 

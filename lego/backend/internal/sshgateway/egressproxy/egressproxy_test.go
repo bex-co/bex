@@ -284,45 +284,80 @@ func TestPlainHTTPIsForwardedWithTheURLHostAndNoProxyClaim(t *testing.T) {
 
 // w8-routine/442's definition of done: `curl http://<host>/delay/75` through
 // HTTP_PROXY gets its 200 at 75 s, not the proxy's 502 at 60 s. As through a
-// CONNECT tunnel and over direct egress, only the request's lifetime
-// (MaxDuration, 1 h) bounds the wait. The bubble's clock makes the hour
-// instant.
-func TestPlainHTTPWaitsForResponseHeadersAsLongAsTheRequestLives(t *testing.T) {
-	b := &egressproxy.Broker{
-		Pods:     fakePods{pod: sandboxPod(sessionID)},
-		API:      &fakeGranter{},
-		Audit:    &auditRecorder{},
-		Metrics:  sshgateway.NewMetrics(prometheus.NewRegistry()),
-		Resolver: resolver,
-		Dial: func(context.Context, string, string) (net.Conn, error) {
-			proxySide, upstreamSide := net.Pipe()
-			go answerAfterDelay(upstreamSide)
-			return proxySide, nil
-		},
-	}
-	// The broker's usage-audit flusher starts with its first admitted request
-	// and never stops, so it must start outside the bubble, which ends only
-	// when its own goroutines have. Port 8080 is refused before any dial.
-	b.Handler().ServeHTTP(httptest.NewRecorder(), proxyRequest("http://plain.example.com:8080/"))
-
+// CONNECT tunnel and over direct egress, nothing but the sandbox's leaving
+// bounds the wait, so a response that starts after more than an hour still
+// arrives (w8-routine/445; it was the proxy's 502 at 1 h). The bubble's clock
+// makes the hour instant.
+func TestPlainHTTPWaitsForResponseHeadersAsLongAsTheSandboxStays(t *testing.T) {
+	b := bubbleBroker(t, answerAfterDelay)
 	synctest.Test(t, func(t *testing.T) {
 		for _, tc := range []struct {
-			path   string
-			status int
-			body   string
-			took   time.Duration
+			path string
+			took time.Duration
 		}{
-			{"/delay/75", http.StatusOK, "late", 75 * time.Second},
-			{"/delay/3660", http.StatusBadGateway, "bex egress proxy: upstream request failed\n", time.Hour},
+			{"/delay/75", 75 * time.Second},
+			{"/delay/3660", time.Hour + time.Minute},
 		} {
 			start := time.Now()
 			recorder := httptest.NewRecorder()
 			b.Handler().ServeHTTP(recorder, proxyRequest("http://plain.example.com"+tc.path))
-			if took := time.Since(start); recorder.Code != tc.status || recorder.Body.String() != tc.body || took != tc.took {
-				t.Errorf("%s answered %d %q after %s, want %d %q after %s", tc.path, recorder.Code, recorder.Body, took, tc.status, tc.body, tc.took)
+			if took := time.Since(start); recorder.Code != http.StatusOK || recorder.Body.String() != "late" || took != tc.took {
+				t.Errorf("%s answered %d %q after %s, want 200 \"late\" after %s", tc.path, recorder.Code, recorder.Body, took, tc.took)
 			}
 		}
 	})
+}
+
+// bubbleBroker is a Broker to run in a synctest bubble: each dial gets one end
+// of an in-memory pipe and serve the other. Its usage-audit flusher starts
+// with its first admitted request and never stops, so it starts here, outside
+// the bubble, which ends only when its own goroutines have: port 8080 is
+// refused before any dial.
+func bubbleBroker(t *testing.T, serve func(net.Conn)) *egressproxy.Broker {
+	h := newHarness(t, "", func(b *egressproxy.Broker) {
+		b.Dial = func(context.Context, string, string) (net.Conn, error) {
+			proxySide, upstreamSide := net.Pipe()
+			go serve(upstreamSide)
+			return proxySide, nil
+		}
+	})
+	h.broker.Handler().ServeHTTP(httptest.NewRecorder(), proxyRequest("http://plain.example.com:8080/"))
+	return h.broker
+}
+
+// A plain-HTTP request whose sandbox goes away while the upstream is still
+// silent ends, and the upstream sees the hang-up: net/http cancels the
+// request of a client that closed its connection.
+func TestPlainHTTPRequestEndsWhenTheSandboxHangsUp(t *testing.T) {
+	received := make(chan struct{}, 1)
+	hungUp := make(chan struct{}, 1)
+	testDone := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		received <- struct{}{}
+		select {
+		case <-r.Context().Done():
+			hungUp <- struct{}{}
+		case <-testDone:
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	t.Cleanup(func() { close(testDone) }) // runs before the upstream closes
+	h := newHarness(t, upstream.Listener.Addr().String(), nil)
+	conn := h.dialProxy(t)
+	if _, err := io.WriteString(conn, "GET http://plain.example.com/silent HTTP/1.1\r\nHost: plain.example.com\r\nProxy-Authorization: "+proxyAuth()+"\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-received:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request never reached the upstream")
+	}
+	_ = conn.Close()
+	select {
+	case <-hungUp:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the upstream was still waited on 2s after the sandbox hung up")
+	}
 }
 
 // proxyRequest is an absolute-form plain-HTTP proxy request carrying the
@@ -909,24 +944,46 @@ func TestGrantDecisionsAreCachedPerPodForTheirTTL(t *testing.T) {
 	}
 }
 
-func TestTunnelsCloseAtTheirTotalLifetime(t *testing.T) {
-	upstream := tlsUpstream(t)
-	h := newHarness(t, upstream.Listener.Addr().String(), func(b *egressproxy.Broker) { b.MaxDuration = 300 * time.Millisecond })
-	status, conn, _ := h.connect(t, "example.com:443", proxyAuth())
-	if status != http.StatusOK {
-		t.Fatalf("CONNECT = %d", status)
-	}
-	client := tls.Client(conn, &tls.Config{ServerName: "example.com", InsecureSkipVerify: true}) //nolint:gosec // test upstream uses a self-signed certificate
-	if err := client.Handshake(); err != nil {
-		t.Fatalf("handshake: %v", err)
-	}
-	// The idle timeout is the 5m default, so only the total lifetime can end
-	// this silent tunnel within the read deadline.
-	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
-	start := time.Now()
-	if _, err := client.Read(make([]byte, 1)); err == nil || time.Since(start) > 4*time.Second {
-		t.Fatalf("tunnel outlived its total lifetime (err=%v after %s)", err, time.Since(start))
-	}
+// w8-routine/445: a tunnel has no lifetime of its own, as direct egress has
+// none, so a download of more than an hour arrives whole; before, the tunnel
+// closed at 1 h. A dead session's tunnel still goes idle and closes
+// (TestIdleTunnelsAreClosed). The bubble's clock makes the hour instant.
+func TestTunnelledDownloadRunsPastAnHour(t *testing.T) {
+	certificate := tlsUpstream(t).TLS.Certificates[0]
+	b := bubbleBroker(t, func(conn net.Conn) {
+		gatewaytest.SlowDownload(tls.Server(conn, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}}), 62, time.Minute)
+	})
+	synctest.Test(t, func(t *testing.T) {
+		connect := httptest.NewRequest(http.MethodConnect, "example.com:443", nil)
+		connect.Header.Set("Proxy-Authorization", proxyAuth())
+		raw := gatewaytest.ServePipe(b.Handler(), connect)
+		// A cut download leaves the upstream between chunks: let its minute
+		// pass once the sandbox has gone, so it sees the hang-up.
+		t.Cleanup(func() { time.Sleep(2 * time.Minute) })
+		defer raw.Close()
+		reader := bufio.NewReader(raw)
+		response, err := http.ReadResponse(reader, connect)
+		if err != nil || response.StatusCode != http.StatusOK || reader.Buffered() != 0 {
+			t.Fatalf("CONNECT: %v %v", response, err)
+		}
+		client := tls.Client(raw, &tls.Config{ServerName: "example.com", InsecureSkipVerify: true}) //nolint:gosec // test upstream uses a self-signed certificate
+		start := time.Now()
+		if _, err := io.WriteString(client, "GET /download HTTP/1.1\r\nHost: example.com\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		download, err := http.ReadResponse(bufio.NewReader(client), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(download.Body)
+		took := time.Since(start)
+		if got := strings.Count(string(body), "chunk-"); err != nil || got != 62 {
+			t.Fatalf("download ended after %s with %d of 62 chunks: %v", took, got, err)
+		}
+		if took < time.Hour {
+			t.Fatalf("download took %s, want past an hour", took)
+		}
+	})
 }
 
 // A CONNECT to a public IP literal has no name to match, so any non-provider

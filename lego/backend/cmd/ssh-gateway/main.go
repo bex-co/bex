@@ -458,8 +458,9 @@ func main() {
 		)
 		egress.Ports = portsEnv("BEX_AGENT_EGRESS_PORTS", egressproxy.DefaultPorts)
 		egress.DenyPrefixes = prefixesEnv("BEX_AGENT_EGRESS_DENY_CIDRS")
+		// Tunnels and requests have no lifetime of their own, as over direct
+		// egress (w8-routine/445).
 		egress.IdleTimeout = durationEnv("BEX_AGENT_EGRESS_IDLE_TIMEOUT", 5*time.Minute)
-		egress.MaxDuration = durationEnv("BEX_AGENT_EGRESS_MAX_DURATION", time.Hour)
 		// Cumulative budgets: they bound a runaway loop in one session or
 		// workspace; 0 disables a dimension.
 		egress.MaxConnectionsPerSession = intEnvAllowZero("BEX_AGENT_EGRESS_MAX_CONNECTIONS_PER_SESSION", 20000)
@@ -616,7 +617,7 @@ func main() {
 				// Bounds a plain-HTTP request body, never the wait for its
 				// response; CONNECT tunnels and upgraded (WebSocket) streams
 				// clear the deadline after the hijack and run under their own
-				// idle and total timeouts.
+				// idle timeout.
 				server.ReadTimeout = durationEnv("BEX_AGENT_EGRESS_READ_TIMEOUT", 2*time.Minute)
 				server.IdleTimeout = 2 * time.Minute
 			}))
@@ -1165,10 +1166,9 @@ func buildSandboxBroker(getenv func(string) string, execSecret string, clientset
 			intEnv("BEX_SANDBOX_BROKER_MAX_CONNS_PER_POD", 32),
 		),
 		DenyPrefixes: prefixesEnv("BEX_SANDBOX_BROKER_DENY_CIDRS"),
-		IdleTimeout:  durationEnv("BEX_SANDBOX_BROKER_IDLE_TIMEOUT", 5*time.Minute),
-		// A terminated (credentialed) connection's lifetime; the passthrough
-		// tunnel has none of its own (w8-routine/444).
-		MaxDuration: durationEnv("BEX_SANDBOX_BROKER_MAX_DURATION", time.Hour),
+		// Neither the passthrough tunnel nor a terminated (credentialed)
+		// connection has a lifetime of its own (w8-routine/444, 445).
+		IdleTimeout: durationEnv("BEX_SANDBOX_BROKER_IDLE_TIMEOUT", 5*time.Minute),
 	}
 	return broker, addr, nil
 }
