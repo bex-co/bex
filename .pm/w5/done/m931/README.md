@@ -1,6 +1,6 @@
 # w5 · m931 — Moving onto Free, and Blueprints that leave out `plan`, are checked against the plan the service will run
 
-**Worker:** worker5 **Goal:** no plan change, Blueprint sync or Blueprint export leaves a Free web service holding a paid-only setting that Render's own validation refuses. **Status:** blocked (t001–t005 done and shipped in `a32238eb97`; t006 waits for production to carry it)
+**Worker:** worker5 **Goal:** no plan change, Blueprint sync or Blueprint export leaves a Free web service holding a paid-only setting that Render's own validation refuses. **Status:** done (t001–t005 shipped in `a32238eb97`; t006 checked it on production pin `6cd8f5d7e37c`)
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | Render parity — **DONE** | 20m | t001, t002 |
 | [t004](done/t004.md) | Simplify — **DONE** | 15m | t003 |
 | [t005](done/t005.md) | Test coverage — **DONE** | 30m | t003, t004 |
-| [t006](t006.md) | Closeout | 10m | t005 |
+| [t006](done/t006.md) | Closeout — **DONE** | 10m | t005 |
 
 Total: **6 tasks, about 4h**.
 
@@ -37,3 +37,19 @@ Total: **6 tasks, about 4h**.
 - **Why now:** the last paths that save a paid-only setting on a service moving to Free; an invalid export breaks the Blueprint round trip Render's CLI and Terraform provider rely on.
 - **Recommendation recorded in place of an open decision (not a user decision):** a Free web service that already holds a URI exports without it and its read reports it, rather than the export failing.
 - **Render parity:** included (t003): REST, GraphQL, MCP and Blueprints.
+
+## Production check (2026-12-11, t006, pin `6cd8f5d7e37c`)
+
+Pin `6cd8f5d7e37c` (`643fd902c8`, carries `a32238eb97`): both `bex-api` replicas ran `bex-operator@sha256:bfe2c98ae684…`. Walked 02:19–02:26 UTC as the QA user (`scripts/qa-login.sh`) in `bex-canary`, with run-minted keys (`scripts/qa-mcp.py`). Only the move-to-Free case wrote anything, on a service created for it.
+
+- **DoD #2, the round trip:** the workspace held eleven services during the walk. Two (a web service and a static site) were deleted by the run that created them between the listing and the export (MCP `generate_blueprint` `NOT_FOUND`). For each of the other nine, MCP `generate_blueprint` with that service alone, then `validate_bex_yml` on the file it returned: every export `valid: true` with no errors.
+  - The three long-lived Free web services (`hello-go` and two parked QA fixtures, none holding a page URL) planned `associate` with no field change, as on the pre-change pin.
+  - Six Starter services (four web, two cron) that another run had created from Render's public `render-examples` Blueprints minutes earlier (disposable): one cron planned `noop`, the others `update` on `envVars` alone ("stops managing environment variables …, kept on the service"). Generate Blueprint writes every variable as `sync: false` with no value, as Render's generated Blueprints do ([blueprint-pages.md § w4/m741](../../../../docs/render-artifacts/blueprint-pages.md#variables-a-blueprint-declares-and-generated-blueprints-w4m741)), so a file exported from a Blueprint-managed service stops managing the variables its own Blueprint declared with a value or a `fromDatabase`/`fromService` reference (w33/m960's record; the service keeps them). Exporting one with its Postgres and Key Value selected planned both `noop` and the same `envVars` line. No plan-gated field (`plan`, `numInstances`, `scaling`, `preDeployCommand`, `maintenanceMode`) changed on any service.
+- **DoD #1, on `hello-go` (Free, read-only validation):** a file that leaves out `plan` and declares `numInstances: 2`, `scaling`, a `preDeployCommand` or `maintenanceMode` with a custom page `uri` was refused by MCP `validate_bex_yml` (all four) and GraphQL `validateBlueprint` (`numInstances`, `preDeployCommand`, `maintenanceMode`) with the same sentence at the same path as the same file with `plan: free` (`services[0].plan` for `numInstances`; the field's own path for the others). Before `a32238eb97`, the `preDeployCommand` and `maintenanceMode` files without `plan` were judged on Starter and passed; `numInstances` and `scaling` were already gated by `9c480b573e`. REST validate takes Render's multipart upload, which `scripts/qa-mcp.py` does not send; it rests on `blueprint_free_plan_limits_test.go`, as do the sync and the plan.
+- **DoD #2, no move to Free while a page URL is held (w34-routine/397's steps 1–3):** on a Free web service created for it over REST (disposable), `qa-20261211-m931-web` (`srv-dcdlu56a754s73a6llqg`, image `python:3.12-alpine` running `python -m http.server 10000`), MCP `update_service` saved Starter with `maintenanceMode: {enabled: false, uri: "https://example.com/maint.html"}` (no deploy opened). A move back to Free was then refused, "bad request: clear the custom maintenance page URL (maintenanceMode.uri) before changing to the free plan", by MCP `update_service` (`isError`), REST `PATCH` (400), GraphQL `updateServicePlan` (`null` with the same message) and an MCP `update_service` that also set a new URL, and the service kept Starter and its URL. `generate_blueprint` exported it with `plan: starter` and the URL, and `validate_bex_yml` passed it (`associate`). A REST `PATCH` clearing the URL (`{enabled: false, uri: ""}`) with `plan: free` moved it (200), and that export validated too. It wrote `maintenanceMode: {enabled: false, uri: ""}` where a never-set service writes nothing: valid noise, filed as [w5/216](../../216.md). No deploy beyond the create opened; the service was deleted (`DELETE` 204, `GET` 404). The export of a Free service still holding a URL from before `a32238eb97` rests on `blueprint_generate_shapes_test.go`: none is left in `bex-canary`, and the rule now refuses making one.
+- **Cleanup:** both run-minted keys were revoked, both QA sessions logged out, and the state files and kubeconfig were deleted.
+
+## Decisions
+
+- **2026-12-11, `/loopx w5` (`/pm unblock`, verified evidence, no user decision):** the gate, pin must carry `a32238eb97`, holds. The newest pin on `origin/main` is `643fd902c8` `chore(deploy): pin platform images to 6cd8f5d7e37c`, `git merge-base --is-ancestor a32238eb97 6cd8f5d7e37c` exits 0, and both production `bex-api` replicas run that pin's `bex-operator@sha256:bfe2c98ae684…`. Affects t006. Next: DoD #2's check in `bex-canary` (`generate_blueprint` for each service, each export through `validate_bex_yml` valid with no field change), then close w34-routine/338 and 397 and the milestone. No gate remains.
+- **2026-12-11, `/loopx w5`, closed:** DoD #2's check held on pin `6cd8f5d7e37c` (§ Production check); ADR018 § Deployment sources & IaC: Blueprint / `render.yaml` IaC and § Services & lifecycle: Tenant-facing Maintenance Mode record it, and w34-routine/338 and 397 record the close. 397's inert cleared block, which no m931 task carried, is [w5/216](../../216.md). t006 moved the milestone to `done/`.
