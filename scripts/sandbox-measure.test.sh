@@ -52,10 +52,12 @@ STUB
 chmod +x "$tmp/bin/kubectl"
 
 # run <row from> <snippet>: the snippet's output and exit status, with the
-# library sourced as a leg sources it.
+# library sourced as a leg sources it. Each run gets a state directory of its
+# own: one named by $RANDOM was shared when two runs drew the same number, and
+# the later run read the earlier one's reads (run 48797613049).
 run() {
-  local state="$tmp/state-$1-$RANDOM"
-  mkdir -p "$state"
+  local state
+  state="$(mktemp -d "$tmp/state-$1-XXXXXX")"
   STATE="$state" ROW_FROM="$1" PATH="$tmp/bin:$PATH" KUBECONFIG=/dev/null \
     BEX_API_URL=http://127.0.0.1:9 BEX_WORKSPACE_A=ws BEX_WS_A_OWNER_TOKEN=t BEX_MEASURE_CADVISOR_PAUSE=0 \
     bash -c ". '$here/lib/sandbox-measure.sh'; $2" 2>"$state/stderr"
