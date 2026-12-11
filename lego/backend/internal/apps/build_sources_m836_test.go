@@ -862,7 +862,7 @@ func TestSetRuntimeRejectsEmptyAndLinkedServicesAndSkipsNoOpRestart(t *testing.T
 	// 1. Empty / whitespace runtime rejected on image and repo services.
 	for _, svcName := range []string{"img-svc", "docker-svc"} {
 		for _, rt := range []string{"", "   "} {
-			if _, err := svc.SetRuntime(ctx, svcName, rt); !errors.Is(err, core.ErrBadRequest) {
+			if _, err := svc.SetRuntime(ctx, svcName, rt, nil, nil); !errors.Is(err, core.ErrBadRequest) {
 				t.Errorf("SetRuntime(%s, %q) = %v, want ErrBadRequest", svcName, rt, err)
 			}
 		}
@@ -870,7 +870,7 @@ func TestSetRuntimeRejectsEmptyAndLinkedServicesAndSkipsNoOpRestart(t *testing.T
 
 	// 2. Build-source-linked service refuses runtime changes ("docker", "").
 	for _, rt := range []string{"docker", ""} {
-		if _, err := svc.SetRuntime(ctx, "linked-svc", rt); !errors.Is(err, core.ErrBadRequest) {
+		if _, err := svc.SetRuntime(ctx, "linked-svc", rt, nil, nil); !errors.Is(err, core.ErrBadRequest) {
 			t.Errorf("SetRuntime(linked-svc, %q) = %v, want ErrBadRequest", rt, err)
 		}
 	}
@@ -878,7 +878,7 @@ func TestSetRuntimeRejectsEmptyAndLinkedServicesAndSkipsNoOpRestart(t *testing.T
 	// 3. No-op same-runtime write on docker-svc skips RestartedAt and audit.
 	beforeApp := getTenantApp(t, svc.Client, "tea-a", "docker-svc")
 	eventsBefore := len(sink.events)
-	if _, err := svc.SetRuntime(ctx, "docker-svc", "docker"); err != nil {
+	if _, err := svc.SetRuntime(ctx, "docker-svc", "docker", nil, nil); err != nil {
 		t.Fatalf("no-op SetRuntime(docker-svc, docker): %v", err)
 	}
 	afterApp := getTenantApp(t, svc.Client, "tea-a", "docker-svc")

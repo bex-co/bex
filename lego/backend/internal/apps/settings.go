@@ -508,7 +508,7 @@ var servicePatchTable = []servicePatchOp{
 			return nil
 		},
 		apply: func(ctx context.Context, s *Service, id string, p ServicePatch) (AppView, error) {
-			return s.SetRuntime(ctx, id, *p.Runtime)
+			return s.setRuntime(ctx, id, *p.Runtime)
 		},
 	},
 	{

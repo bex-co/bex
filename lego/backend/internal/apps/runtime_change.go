@@ -19,6 +19,7 @@ package apps
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -85,9 +86,26 @@ func isNoopRuntimeChange(spec appv1alpha1.AppSpec, runtime, builder string) bool
 }
 
 // SetRuntime changes a service's runtime and rebuilds it with the builder the
-// runtime selects, as Render does when a service's runtime changes.
-func (s *Service) SetRuntime(ctx context.Context, name, runtime string) (AppView, error) {
-	a, err := s.AuthorizeApp(core.WithDeferredAllowedWriteAudit(ctx), core.RelCanCreate, name)
+// runtime selects, as Render does when a service's runtime changes. Render's
+// change asks for the build and start commands unless the new runtime is
+// Docker (native-runtimes, "Changing a service's runtime"); given here, they
+// land in the same write (w33/028), so a Docker service with no Docker Command
+// moves to a native runtime in one step.
+func (s *Service) SetRuntime(ctx context.Context, name, runtime string, buildCommand, startCommand *string) (AppView, error) {
+	if buildCommand != nil || startCommand != nil {
+		return s.setRuntimeAndCommands(ctx, name, ServicePatch{
+			Runtime: &runtime, BuildCommand: buildCommand, StartCommand: startCommand,
+		})
+	}
+	return s.setRuntime(ctx, name, runtime)
+}
+
+// setRuntime is a runtime change alone: SetRuntime's without commands, and
+// REST PATCH's runtime row, whose preflight has already judged the commands a
+// row ahead of it sets. It names its verb because that row calls it from a
+// function literal (w21/093).
+func (s *Service) setRuntime(ctx context.Context, name, runtime string) (AppView, error) {
+	a, err := s.AuthorizeAppAs(core.WithDeferredAllowedWriteAudit(ctx), core.AuditVerbSetRuntime, core.RelCanCreate, name)
 	if err != nil {
 		return AppView{}, err
 	}
@@ -103,4 +121,30 @@ func (s *Service) SetRuntime(ctx context.Context, name, runtime string) (AppView
 		applyRuntimeChange(&a.Spec, runtime, builder, dropNativeStart)
 		a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339)
 	})
+}
+
+// setRuntimeAndCommands judges a runtime and its commands exactly as REST
+// PATCH judges the same three fields: servicePatchTable's rows against one
+// probe, the commands ahead of the runtime, then the finished service whole and
+// through the API server's admission. A refused command or runtime therefore
+// changes nothing. The accepted change is one write that rebuilds the service,
+// as a runtime change alone is, recorded as the two settings REST records.
+func (s *Service) setRuntimeAndCommands(ctx context.Context, name string, p ServicePatch) (AppView, error) {
+	ctx = core.WithRequestMemo(ctx)
+	ctx, a, probe, err := s.preflightServicePatch(ctx, name, p, false)
+	if err != nil {
+		return AppView{}, err
+	}
+	if reflect.DeepEqual(a.Spec, probe.Spec) {
+		return s.view(a), nil
+	}
+	view, err := s.patchFetched(ctx, a, func(a *appv1alpha1.App) {
+		probe.Spec.DeepCopyInto(&a.Spec)
+		a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339)
+	})
+	if err != nil {
+		return AppView{}, err
+	}
+	s.RecordAppConfigChanges(ctx, a, core.AuditVerbSetCommands, core.AuditVerbSetRuntime)
+	return view, nil
 }

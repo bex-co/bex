@@ -566,7 +566,7 @@ func TestSwitchedImageServiceEchoesSiblingBuildSettings(t *testing.T) {
 			if _, err := svc.SetBuildFilter(ctx, "svc", nil); err != nil {
 				t.Fatalf("SetBuildFilter echo = %v, want accepted no-op", err)
 			}
-			if _, err := svc.SetRuntime(ctx, "svc", "image"); err != nil {
+			if _, err := svc.SetRuntime(ctx, "svc", "image", nil, nil); err != nil {
 				t.Fatalf("SetRuntime echo = %v, want accepted no-op", err)
 			}
 			if _, err := svc.SetCommands(ctx, "svc", &empty, nil); err != nil {

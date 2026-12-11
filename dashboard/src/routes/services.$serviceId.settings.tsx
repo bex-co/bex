@@ -306,6 +306,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
                     serviceId={serviceId}
                     runtime={service.runtime}
                     builder={service.builder}
+                    cron={cron}
                   />
                 ) : null}
               </>

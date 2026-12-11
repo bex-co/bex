@@ -5,9 +5,23 @@
 # a static site. The switch also drops the settings the new runtime does not
 # read (a native build command on the way to docker, the Dockerfile path and
 # context on the way off it, w33/m973), so the result carries them too and the
-# cached service shows the cleared values instead of the old ones.
-mutation SetRuntime($id: String!, $runtime: String!, $confirm: String) {
-  setRuntime(id: $id, runtime: $runtime, confirm: $confirm) {
+# cached service shows the cleared values instead of the old ones. A native
+# runtime's build and start commands, which Render's runtime change asks for,
+# land in the same write (w33/028).
+mutation SetRuntime(
+  $id: String!
+  $runtime: String!
+  $buildCommand: String
+  $startCommand: String
+  $confirm: String
+) {
+  setRuntime(
+    id: $id
+    runtime: $runtime
+    buildCommand: $buildCommand
+    startCommand: $startCommand
+    confirm: $confirm
+  ) {
     id
     runtime
     builder

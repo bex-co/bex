@@ -20,6 +20,7 @@ export function TextField({
   invalid,
   autoComplete = "off",
   maxLength,
+  inputClassName,
 }: {
   id: string;
   label: string;
@@ -32,6 +33,8 @@ export function TextField({
   invalid?: boolean;
   autoComplete?: string;
   maxLength?: number;
+  /** Extra classes on the input, e.g. `font-mono` for a command. */
+  inputClassName?: string;
 }) {
   // The copy under the input names it to assistive technology, so a marked
   // field reads its own reason (w21/050).
@@ -46,6 +49,7 @@ export function TextField({
         placeholder={placeholder}
         autoComplete={autoComplete}
         maxLength={maxLength}
+        className={inputClassName}
         aria-invalid={invalid || Boolean(error)}
         aria-describedby={error || hint ? noteId : undefined}
       />

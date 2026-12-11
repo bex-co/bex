@@ -1927,8 +1927,25 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		// POST …/cache/purge call.
 		"setCacheProfile": gqlutil.ArgMutation(serviceGQLType, "profile", s.SetCacheProfile),
 		// setRuntime: Render's runtime change (w5/m152), rebuilding the
-		// service with the builder the runtime selects.
-		"setRuntime":        gqlutil.ArgMutation(serviceGQLType, "runtime", s.SetRuntime),
+		// service with the builder the runtime selects. buildCommand and
+		// startCommand are the commands Render's change asks for unless the new
+		// runtime is Docker, judged with it as REST PATCH judges the three
+		// (w33/028).
+		"setRuntime": &graphql.Field{
+			Type: serviceGQLType,
+			Args: graphql.FieldConfigArgument{
+				"id":           gqlutil.ReqArg(graphql.String),
+				"runtime":      gqlutil.ReqArg(graphql.String),
+				"buildCommand": gqlutil.Arg(graphql.String),
+				"startCommand": gqlutil.Arg(graphql.String),
+				"confirm":      gqlutil.Arg(graphql.String),
+			},
+			Resolve: func(p graphql.ResolveParams) (any, error) {
+				ctx := core.WithConfirm(p.Context, gqlutil.Str(p.Args, "confirm"))
+				return s.SetRuntime(ctx, p.Args["id"].(string), p.Args["runtime"].(string),
+					gqlutil.StrPtr(p.Args, "buildCommand"), gqlutil.StrPtr(p.Args, "startCommand"))
+			},
+		},
 		"purgeServiceCache": &graphql.Field{Type: serviceGQLType, Args: confirmIDArgs(), Resolve: verb(s.PurgeCache)},
 		"resumeService":     &graphql.Field{Type: serviceGQLType, Args: gqlutil.IDArg(), Resolve: verb(s.Resume)},
 		// restartServer moved to deploys.GraphQLMutation (w2/m30): routing through

@@ -95,6 +95,31 @@ describe("useRuntime", () => {
     );
   });
 
+  // w33/028: a native runtime's commands go with it in one setRuntime.
+  it("sends a native runtime's build and start commands in the same mutation", async () => {
+    const mutate = vi.fn().mockResolvedValue({});
+    mockUseMutation.mockReturnValue([mutate]);
+    const { result } = renderHook(() => useRuntime());
+
+    await act(async () => {
+      expect(
+        await result.current.setRuntime("srv-web", "node", {
+          buildCommand: "npm ci",
+          startCommand: "npm start",
+        }),
+      ).toBe(true);
+    });
+
+    expect(mutate).toHaveBeenCalledWith({
+      variables: {
+        id: "srv-web",
+        runtime: "node",
+        buildCommand: "npm ci",
+        startCommand: "npm start",
+      },
+    });
+  });
+
   it("shows bex-api's refusal as an error instead of a false success", async () => {
     mockUseMutation.mockReturnValue([
       vi.fn().mockRejectedValue(

@@ -4536,9 +4536,11 @@ export type MutationSetRootDirArgs = {
 
 
 export type MutationSetRuntimeArgs = {
+  buildCommand?: InputMaybe<Scalars['String']['input']>;
   confirm?: InputMaybe<Scalars['String']['input']>;
   id: Scalars['String']['input'];
   runtime: Scalars['String']['input'];
+  startCommand?: InputMaybe<Scalars['String']['input']>;
 };
 
 

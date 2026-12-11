@@ -10,8 +10,18 @@ import {
   withProtectedRetry,
 } from "@/features/services/lib/protected-confirmation";
 
+/** The build and start commands a native runtime is saved with. */
+export interface RuntimeCommands {
+  buildCommand: string;
+  startCommand: string;
+}
+
 export interface UseRuntimeResult {
-  setRuntime: (id: string, runtime: string) => Promise<boolean>;
+  setRuntime: (
+    id: string,
+    runtime: string,
+    commands?: RuntimeCommands,
+  ) => Promise<boolean>;
   saving: boolean;
 }
 
@@ -19,9 +29,10 @@ export interface UseRuntimeResult {
  * Wires the Settings Runtime section to bex-api's `setRuntime` (Render's
  * runtime change), which rebuilds and redeploys the service. The mutation
  * returns the Service's `runtime` and `builder`, which Apollo merges into the
- * cached `server` document, so the page re-reads both on success. A refusal
- * (a native runtime without build/start commands, an image-backed service)
- * toasts the server's message.
+ * cached `server` document, so the page re-reads both on success. A native
+ * runtime's build and start commands, which Render's runtime change asks for,
+ * go in the same write (w33/028). A refusal (a native runtime without a start
+ * command, an image-backed service) toasts the server's message.
  */
 export function useRuntime(): UseRuntimeResult {
   const { t } = useTranslations();
@@ -30,11 +41,11 @@ export function useRuntime(): UseRuntimeResult {
   const askForConfirmation = useAskForProtectedConfirmation();
 
   const setRuntime = useCallback(
-    async (id: string, runtime: string) => {
+    async (id: string, runtime: string, commands?: RuntimeCommands) => {
       setSaving(true);
       try {
         await withProtectedRetry(askForConfirmation, (confirm) =>
-          mutate({ variables: { id, runtime, confirm } }),
+          mutate({ variables: { id, runtime, ...commands, confirm } }),
         );
         toast.success(t("services.runtimeSaved"));
         return true;

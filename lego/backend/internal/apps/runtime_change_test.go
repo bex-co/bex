@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
@@ -127,6 +128,9 @@ var runtimeSwitches = []struct {
 			return res.Errors[0].Message
 		}
 		return ""
+	}},
+	{"GraphQL setRuntime with commands", func(t *testing.T, svc *Service) string {
+		return gqlSetRuntime(t, svc, map[string]any{"runtime": "node", "buildCommand": "npm ci", "startCommand": "npm start"})
 	}},
 	{"MCP update_service", func(t *testing.T, svc *Service) string {
 		isErr, msg := dockerArgsMCP(t, svc)("update_service", map[string]any{
@@ -243,4 +247,166 @@ func patchToDocker(t *testing.T, svc *Service, query string) map[string]any {
 		t.Fatal(err)
 	}
 	return read.ServiceDetails.EnvSpecificDetails
+}
+
+// w33/028: Render's runtime change asks for the build and start commands
+// unless the new runtime is Docker (native-runtimes, "Changing a service's
+// runtime"), and GraphQL setRuntime takes them in the same write.
+
+// dockerAppWithoutCommand is a Dockerfile service with no Docker Command, the
+// one a runtime change alone cannot move to a native runtime: it has no start
+// command to start with, and as a Docker service it refuses a build command.
+func dockerAppWithoutCommand() *appv1alpha1.App {
+	a := nodeApp()
+	a.Spec.Runtime, a.Spec.Builder, a.Spec.BuildCommand, a.Spec.StartCommand = "docker", "dockerfile", "", ""
+	return a
+}
+
+// gqlSetRuntime runs setRuntime on service "web" with args and returns the
+// first error's message, or "" when it was accepted.
+func gqlSetRuntime(t *testing.T, svc *Service, args map[string]any) string {
+	t.Helper()
+	res := execGQL(t, gqlSchema(t, svc), `mutation($runtime: String!, $buildCommand: String, $startCommand: String) {
+		setRuntime(id: "web", runtime: $runtime, buildCommand: $buildCommand, startCommand: $startCommand) { id }
+	}`, args)
+	if len(res.Errors) > 0 {
+		return res.Errors[0].Message
+	}
+	return ""
+}
+
+func TestGraphQLSetRuntimeMovesADockerServiceWithNoCommandToNode(t *testing.T) {
+	svc, cl := newService(nil, dockerAppWithoutCommand())
+	if msg := gqlSetRuntime(t, svc, map[string]any{"runtime": "node"}); !strings.Contains(msg, "requires startCommand") {
+		t.Fatalf("setRuntime(node) alone => %q, want a refusal asking for startCommand", msg)
+	}
+	res := execGQL(t, gqlSchema(t, svc), `mutation {
+		setRuntime(id: "web", runtime: "node", buildCommand: "npm ci", startCommand: "npm start") {
+			runtime builder buildCommand startCommand dockerfilePath dockerContext
+		}
+	}`, nil)
+	if len(res.Errors) > 0 {
+		t.Fatalf("setRuntime(node) with commands: %v", res.Errors)
+	}
+	got := res.Data.(map[string]any)["setRuntime"].(map[string]any)
+	want := map[string]any{"runtime": "node", "builder": "native", "buildCommand": "npm ci", "startCommand": "npm start"}
+	for field, v := range want {
+		if got[field] != v {
+			t.Errorf("answer's %s = %v, want %v", field, got[field], v)
+		}
+	}
+	spec := getApp(t, cl, "web").Spec
+	if spec.Runtime != "node" || spec.Builder != "native" || spec.BuildCommand != "npm ci" || spec.StartCommand != "npm start" {
+		t.Fatalf("stored runtime %q builder %q build %q start %q, want node/native with both commands",
+			spec.Runtime, spec.Builder, spec.BuildCommand, spec.StartCommand)
+	}
+	if spec.RestartedAt == "" {
+		t.Fatal("the switch did not rebuild the service")
+	}
+}
+
+// setRuntime judges its commands as REST PATCH judges the same three fields:
+// each case is accepted on both surfaces with the same stored build settings,
+// or refused on both with the same sentence, the refusal writing nothing.
+func TestGraphQLSetRuntimeJudgesItsCommandsAsRESTPatchDoes(t *testing.T) {
+	cron := func(a *appv1alpha1.App) *appv1alpha1.App {
+		a.Spec.Type, a.Spec.Schedule, a.Spec.Command = appv1alpha1.TypeCronJob, "*/5 * * * *", "./job"
+		return a
+	}
+	for _, tc := range []struct {
+		name string
+		app  *appv1alpha1.App
+		gql  map[string]any
+		rest string // serviceDetails
+		want string // the refusal, "" when accepted
+	}{
+		{"docker with no command to node", dockerAppWithoutCommand(),
+			map[string]any{"runtime": "node", "buildCommand": "npm ci", "startCommand": "npm start"},
+			`{"runtime":"node","envSpecificDetails":{"buildCommand":"npm ci","startCommand":"npm start"}}`, ""},
+		{"a blank start command", dockerAppWithoutCommand(),
+			map[string]any{"runtime": "node", "buildCommand": "npm ci", "startCommand": "  "},
+			`{"runtime":"node","envSpecificDetails":{"buildCommand":"npm ci","startCommand":"  "}}`, "requires startCommand"},
+		{"node to python", nodeApp(),
+			map[string]any{"runtime": "python", "buildCommand": "pip install -r requirements.txt", "startCommand": "gunicorn app:app"},
+			`{"runtime":"python","envSpecificDetails":{"buildCommand":"pip install -r requirements.txt","startCommand":"gunicorn app:app"}}`, ""},
+		{"node to docker with a Docker Command", nodeApp(),
+			map[string]any{"runtime": "docker", "startCommand": "./serve"},
+			`{"runtime":"docker","envSpecificDetails":{"dockerCommand":"./serve"}}`, ""},
+		{"a build command beside docker", nodeApp(),
+			map[string]any{"runtime": "docker", "buildCommand": "make"},
+			`{"runtime":"docker","envSpecificDetails":{"buildCommand":"make"}}`, "buildCommand only applies to a native runtime"},
+		{"a docker cron to node", cron(dockerAppWithoutCommand()),
+			map[string]any{"runtime": "node", "buildCommand": "npm ci", "startCommand": "node job.js"},
+			`{"runtime":"node","envSpecificDetails":{"buildCommand":"npm ci","startCommand":"node job.js"}}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restSvc, restCl := newService(nil, tc.app.DeepCopy())
+			mux := http.NewServeMux()
+			restSvc.RegisterREST(mux)
+			rec := restDo(t, mux, http.MethodPatch, "/v1/services/web", `{"serviceDetails":`+tc.rest+`}`)
+			gqlSvc, gqlCl := newService(nil, tc.app.DeepCopy())
+			msg := gqlSetRuntime(t, gqlSvc, tc.gql)
+
+			if tc.want != "" {
+				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.want) {
+					t.Fatalf("REST PATCH => %d %s, want a 400 saying %q", rec.Code, rec.Body, tc.want)
+				}
+				if !strings.Contains(msg, tc.want) {
+					t.Fatalf("setRuntime => %q, want a refusal saying %q", msg, tc.want)
+				}
+				if got := getApp(t, gqlCl, "web").Spec; !buildSettingsEqual(got, tc.app.Spec) || got.RestartedAt != "" {
+					t.Fatalf("a refused setRuntime wrote %+v", got)
+				}
+				return
+			}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("REST PATCH => %d %s, want 200", rec.Code, rec.Body)
+			}
+			if msg != "" {
+				t.Fatalf("setRuntime => %q, want it accepted as REST PATCH was", msg)
+			}
+			rest, gql := getApp(t, restCl, "web").Spec, getApp(t, gqlCl, "web").Spec
+			if !buildSettingsEqual(rest, gql) {
+				t.Fatalf("setRuntime stored %+v, REST PATCH %+v", gql, rest)
+			}
+			if gql.RestartedAt == "" {
+				t.Fatal("the accepted change did not rebuild the service")
+			}
+		})
+	}
+}
+
+// buildSettingsEqual compares the settings a runtime change and its commands
+// write.
+func buildSettingsEqual(a, b appv1alpha1.AppSpec) bool {
+	return a.Runtime == b.Runtime && a.Builder == b.Builder && a.BuildCommand == b.BuildCommand &&
+		a.StartCommand == b.StartCommand && a.Command == b.Command &&
+		a.DockerfilePath == b.DockerfilePath && a.DockerContext == b.DockerContext
+}
+
+// The change with commands records what REST PATCH records for the same
+// fields, the commands and the runtime, and a refusal records neither.
+func TestGraphQLSetRuntimeWithCommandsRecordsBothSettings(t *testing.T) {
+	sink := &captureAuditSink{}
+	svc, _ := newService(nil, dockerAppWithoutCommand())
+	svc.Audit = sink
+	if msg := gqlSetRuntime(t, svc, map[string]any{"runtime": "node", "buildCommand": "npm ci", "startCommand": " "}); msg == "" {
+		t.Fatal("a blank start command was accepted")
+	}
+	if n, m := sink.countVerb(core.AuditVerbSetCommands), sink.countVerb(core.AuditVerbSetRuntime); n+m != 0 {
+		t.Fatalf("a refusal recorded %d command and %d runtime rows, want none", n, m)
+	}
+	if msg := gqlSetRuntime(t, svc, map[string]any{"runtime": "node", "buildCommand": "npm ci", "startCommand": "npm start"}); msg != "" {
+		t.Fatalf("setRuntime with commands => %q", msg)
+	}
+	if n, m := sink.countVerb(core.AuditVerbSetCommands), sink.countVerb(core.AuditVerbSetRuntime); n != 1 || m != 1 {
+		t.Fatalf("recorded %d command and %d runtime rows, want one of each", n, m)
+	}
+	// The same change again changes nothing and records nothing.
+	if msg := gqlSetRuntime(t, svc, map[string]any{"runtime": "node", "buildCommand": "npm ci", "startCommand": "npm start"}); msg != "" {
+		t.Fatalf("a repeated setRuntime => %q", msg)
+	}
+	if n := len(sink.events); n != 2 {
+		t.Fatalf("a repeated change recorded %d rows in all, want still 2", n)
+	}
 }
