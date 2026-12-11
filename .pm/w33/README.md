@@ -65,7 +65,7 @@
 
 - [x] **025** — [A service switched between a native runtime and a Docker or image source follows its new source's port rule](done/025.md) (~1h) ← same brainstorm, item 3; transfers what remains of w34-routine/373. Depends on m973 t001 — **CLOSED 2026-12-11** as superseded by [w8-routine/m504](../w8-routine/blocked/m504/README.md) and [ADR089 § Port slice decisions](../../docs/ADR089-render-container-compatibility.md#port-slice-decisions--2026-10-19-w6m148) item 7. A switched service already goes live on the port its process binds through bound-port detection (m504's production replay, 2026-11-19, nginx live on 80). Stamping the port mode at the save, this note's fix, was rejected there because it would re-project the release still serving.
 
-- [ ] **026** — [REST `PATCH` reads `envSpecificDetails` by the service's runtime](026.md) (~1h) ← same brainstorm, item 4; transfers w34-routine/535
+- [x] **026** — [REST `PATCH` reads `envSpecificDetails` by the service's runtime](done/026.md) (~1h) ← same brainstorm, item 4; transfers w34-routine/535 — **DONE 2026-12-11**: `dockerCommand` on a native or buildpack service, `startCommand` on a Docker or image web, private or worker service, both keys together, and disagreeing `buildCommand` spellings answer `400`, judged by the build the patch moves to; a Docker or image cron still takes `startCommand`
 
 - [ ] **027** — [Commands on a service linked to a build source follow the build source](027.md) (~45m) ← same brainstorm, item 5; transfers w34-routine/291. Depends on m972 t001
 

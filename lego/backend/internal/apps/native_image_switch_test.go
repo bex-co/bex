@@ -145,25 +145,34 @@ func TestNativeToImageSwitchReadsAsAnImageService(t *testing.T) {
 	}
 }
 
-// A command saved with the switch is the image's Docker Command, in either
-// spelling the PATCH carries it (w4/m202), and a later build command is
-// refused as on any image service (w4/418).
+// A command saved with the switch is the image's Docker Command (w4/m202),
+// sent as the image reads it: dockerCommand, since the switch is judged by
+// the build it moves to, so startCommand is refused and nothing is switched
+// (w33/026). A later build command is refused as on any image service
+// (w4/418).
 func TestNativeToImageSwitchKeepsACommandSavedWithIt(t *testing.T) {
-	for _, spelling := range []string{"startCommand", "dockerCommand"} {
-		t.Run(spelling, func(t *testing.T) {
-			svc, cl := newService(nil, m461NativeApp("web", appv1alpha1.TypeWebService))
-			m461Switch(t, svc, "web", `,"serviceDetails":{"envSpecificDetails":{"`+spelling+`":"/bin/echo-server --verbose"}}`)
-			if spec := getApp(t, cl, "web").Spec; spec.StartCommand != "/bin/echo-server --verbose" || spec.BuildCommand != "" {
-				t.Errorf("spec start %q build %q, want the saved command and no build command", spec.StartCommand, spec.BuildCommand)
-			}
-			_, read := m461REST(t, svc, http.MethodGet, "/v1/services/web", "")
-			if _, envSpecific := serviceDetailsOf(read); envSpecific["dockerCommand"] != "/bin/echo-server --verbose" {
-				t.Errorf("read envSpecificDetails = %v, want the Docker Command", envSpecific)
-			}
-		})
+	svc, cl := newService(nil, m461NativeApp("web", appv1alpha1.TypeWebService))
+	m461Switch(t, svc, "web", `,"serviceDetails":{"envSpecificDetails":{"dockerCommand":"/bin/echo-server --verbose"}}`)
+	if spec := getApp(t, cl, "web").Spec; spec.StartCommand != "/bin/echo-server --verbose" || spec.BuildCommand != "" {
+		t.Errorf("spec start %q build %q, want the saved command and no build command", spec.StartCommand, spec.BuildCommand)
+	}
+	_, read := m461REST(t, svc, http.MethodGet, "/v1/services/web", "")
+	if _, envSpecific := serviceDetailsOf(read); envSpecific["dockerCommand"] != "/bin/echo-server --verbose" {
+		t.Errorf("read envSpecificDetails = %v, want the Docker Command", envSpecific)
 	}
 
-	svc, cl := newService(nil, m461NativeApp("web", appv1alpha1.TypeWebService))
+	native, ncl := newService(nil, m461NativeApp("web", appv1alpha1.TypeWebService))
+	before := getApp(t, ncl, "web").Spec
+	body := `{"image":{"imagePath":"` + m461Image + `","ownerId":""},"serviceDetails":{"envSpecificDetails":{"startCommand":"/bin/echo-server --verbose"}}}`
+	if rec := m461Do(t, native, http.MethodPatch, "/v1/services/web", body); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "startCommand is only supported for native runtimes") {
+		t.Errorf("startCommand with the switch to an image = %d %s, want 400 naming startCommand", rec.Code, rec.Body.String())
+	}
+	if after := getApp(t, ncl, "web").Spec; after.Image != before.Image || after.Repo != before.Repo || after.StartCommand != before.StartCommand {
+		t.Errorf("refused switch wrote image %q repo %q start %q", after.Image, after.Repo, after.StartCommand)
+	}
+
+	svc, cl = newService(nil, m461NativeApp("web", appv1alpha1.TypeWebService))
 	m461Switch(t, svc, "web", "")
 	code, _ := m461REST(t, svc, http.MethodPatch, "/v1/services/web", `{"serviceDetails":{"envSpecificDetails":{"buildCommand":"yarn"}}}`)
 	if code != http.StatusBadRequest {

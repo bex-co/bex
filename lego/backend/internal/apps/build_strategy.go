@@ -372,9 +372,10 @@ func (d dockerDetails) dockerfileOnly(value string) string {
 // spelling of the same command, as the Blueprint compiler does ("cannot set
 // both dockerCommand and startCommand"). MCP refuses it because its flat
 // startCommand (and a cron's bex `command`) are its own arguments, and
-// silently picking one would drop the caller's other value. REST resolves the
-// same collision by precedence instead (dockerCommand wins, w9/m165), because
-// the pinned CLI sends a cron's command as startCommand on every runtime.
+// silently picking one would drop the caller's other value. REST create
+// resolves the same collision by precedence instead (dockerCommand wins,
+// w9/m165), because the pinned CLI sends a cron's command as startCommand on
+// every runtime; REST PATCH refuses both keys (w33/026).
 func (d dockerDetails) conflict() error {
 	if !d.commandApplies() || strings.TrimSpace(d.dockerCommand) == "" {
 		return nil

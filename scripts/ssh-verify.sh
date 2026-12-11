@@ -152,7 +152,7 @@ fi
 
 wait_ready
 original_image="$(jq -er '.imagePath' <<<"$service_json")"
-original_start_command="$(jq -r '.serviceDetails.envSpecificDetails.startCommand // empty' <<<"$service_json")"
+original_start_command="$(jq -r '.serviceDetails.envSpecificDetails.dockerCommand // empty' <<<"$service_json")"
 original_plan="$(jq -er '.serviceDetails.plan' <<<"$service_json")"
 workspace_id="$(jq -er '.ownerId' <<<"$service_json")"
 host="${ssh_address#*@}"
@@ -313,7 +313,7 @@ session_pid=$!
 sleep 2
 kill -0 "$session_pid" >/dev/null 2>&1 || fail "redeploy probe SSH session did not stay open"
 api_json PATCH "/v1/services/$service_id" \
-  '{"image":{"imagePath":"traefik/whoami:v1.11.0"},"serviceDetails":{"envSpecificDetails":{"startCommand":""}}}' >/dev/null
+  '{"image":{"imagePath":"traefik/whoami:v1.11.0"},"serviceDetails":{"envSpecificDetails":{"dockerCommand":""}}}' >/dev/null
 redeploy_deadline=$((SECONDS + ${BEX_SSH_VERIFY_REDEPLOY_TIMEOUT_SECONDS:-180}))
 while kill -0 "$session_pid" >/dev/null 2>&1 && ((SECONDS < redeploy_deadline)); do sleep 2; done
 if kill -0 "$session_pid" >/dev/null 2>&1; then fail "redeploy did not close attached SSH session"; fi
@@ -332,7 +332,7 @@ shellless_output=""
 echo "PASS shell-less image bounded exit 126"
 shellless_instance="$instance_id"
 api_json PATCH "/v1/services/$service_id" "$(jq -n --arg image "$original_image" --arg command "$original_start_command" \
-  '{image:{imagePath:$image},serviceDetails:{envSpecificDetails:{startCommand:$command}}}')" >/dev/null
+  '{image:{imagePath:$image},serviceDetails:{envSpecificDetails:{dockerCommand:$command}}}')" >/dev/null
 wait_ready "$shellless_instance"
 
 # A syntactically valid but absent service id exercises the same generic denial

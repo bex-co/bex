@@ -468,6 +468,39 @@ func (s *Service) checkCommands(ctx context.Context, a *appv1alpha1.App, buildCo
 	return checkBuildCommandRuns(targetBuildStrategy(a.Spec, patchTargetRuntime(ctx)), *buildCommand)
 }
 
+// The envSpecificDetails keys a REST PATCH may send a start command under
+// (ServicePatch.StartCommandKey).
+const (
+	startCommandKeyNative = "startCommand"
+	startCommandKeyDocker = "dockerCommand"
+)
+
+// checkStartCommandKey refuses a REST start command sent under the key the
+// service's build does not read. Render's envSpecificDetailsPATCH is a oneOf
+// of dockerDetailsPATCH (dockerCommand) and nativeEnvironmentDetailsPATCH
+// (startCommand); its CLI picks the member by the service's runtime and
+// refuses "--start-command" on a Docker or image service ("only supported for
+// native runtimes"), and its Terraform provider sends dockerCommand to those
+// alone. build is the strategy the service will have, a runtime switch in the
+// same PATCH included. A cron's command is runtime-independent on bex's wire:
+// its read carries startCommand on every runtime, which the pinned CLI's clone
+// reads, so a Docker or image cron takes either key (w9/m165). A service
+// linked to a build source has no build of its own to judge (w33/027).
+// Without a key (MCP, GraphQL) there is nothing to judge (w33/026).
+func checkStartCommandKey(spec appv1alpha1.AppSpec, key, build string) error {
+	if key == "" || spec.BuildSource != nil {
+		return nil
+	}
+	docker := readsDockerCommand(build)
+	switch {
+	case key == startCommandKeyDocker && !docker:
+		return fmt.Errorf("%w: dockerCommand is only supported for docker and image runtimes; send startCommand instead", core.ErrBadRequest)
+	case key == startCommandKeyNative && docker && spec.Type != appv1alpha1.TypeCronJob:
+		return fmt.Errorf("%w: startCommand is only supported for native runtimes; send dockerCommand instead", core.ErrBadRequest)
+	}
+	return nil
+}
+
 // checkBuildCommandRuns refuses a non-blank build command on a build that
 // never runs one: only a native build does (the operator's BuilderNative), so a
 // Dockerfile or buildpack service would store a command nothing runs. Render:

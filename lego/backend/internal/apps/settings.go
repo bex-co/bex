@@ -98,7 +98,12 @@ type ServicePatch struct {
 	PublishPath                  *string
 	BuildCommand                 *string
 	StartCommand                 *string
-	DockerfilePath               *string
+	// StartCommandKey is the REST envSpecificDetails key StartCommand
+	// arrived under, startCommandKeyNative or startCommandKeyDocker; "" on a
+	// surface with one flat start command (MCP, GraphQL). The commands row
+	// refuses the key the service's build does not read (w33/026).
+	StartCommandKey string
+	DockerfilePath  *string
 	// DockerContext is Render's dockerDetailsPATCH.dockerContext, relative to
 	// rootDir (w8/m128).
 	DockerContext *string
@@ -467,17 +472,21 @@ var servicePatchTable = []servicePatchOp{
 		// One SetCommands call for both: setting only one leaves the other
 		// unchanged (nil), which is why the setter pair could fold without
 		// either clearing the other.
-		fields:  []string{"BuildCommand", "StartCommand"},
+		fields:  []string{"BuildCommand", "StartCommand", "StartCommandKey"},
 		present: func(p ServicePatch) bool { return p.BuildCommand != nil || p.StartCommand != nil },
 		check: func(ctx context.Context, s *Service, probe *appv1alpha1.App, _ string, p ServicePatch) error {
 			if err := s.checkCommands(ctx, probe, p.BuildCommand, p.StartCommand); err != nil {
+				return err
+			}
+			strategy := targetBuildStrategy(probe.Spec, patchTargetRuntime(ctx))
+			if err := checkStartCommandKey(probe.Spec, p.StartCommandKey, strategy); err != nil {
 				return err
 			}
 			if p.BuildCommand != nil && !imageBuildCommandEcho(probe.Spec, p.BuildCommand) {
 				setBuildCommand(&probe.Spec, *p.BuildCommand)
 			}
 			if p.StartCommand != nil {
-				setStartCommandForStrategy(&probe.Spec, *p.StartCommand, targetBuildStrategy(probe.Spec, patchTargetRuntime(ctx)))
+				setStartCommandForStrategy(&probe.Spec, *p.StartCommand, strategy)
 			}
 			return nil
 		},

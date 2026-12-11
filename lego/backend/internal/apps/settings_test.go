@@ -56,7 +56,7 @@ func TestServicePatchTableOrderIsRESTApplicationOrder(t *testing.T) {
 		{"HealthCheckPath"},
 		{"PreDeployCommand"},
 		{"PublishPath"},
-		{"BuildCommand", "StartCommand"},
+		{"BuildCommand", "StartCommand", "StartCommandKey"},
 		{"Runtime"}, // w5/m152 — after the commands a native runtime needs
 		{"DockerfilePath"},
 		{"DockerContext"}, // w8/m128 — after RootDir, so it resolves against the new root

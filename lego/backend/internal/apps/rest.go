@@ -1140,6 +1140,9 @@ type patchFields struct {
 	autoDeploy                                                             *bool
 	autoDeployChecksPass                                                   *bool
 	port                                                                   *int32
+	// startCommandKey is the envSpecificDetails key startCommand arrived
+	// under (ServicePatch.StartCommandKey).
+	startCommandKey string
 }
 
 // resolveFields decodes and coalesces the wire fields into patchFields.
@@ -1210,11 +1213,24 @@ func (req patchServiceRequest) resolveFields(r *http.Request) (patchFields, erro
 				return patchFields{}, fmt.Errorf("%w: %s", core.ErrBadRequest, err.Error())
 			}
 			if envSpecific.BuildCommand != nil {
+				// Two spellings of one setting must agree: keeping either
+				// would drop the caller's other value (w33/026).
+				if f.buildCommand != nil && commandText(*f.buildCommand) != commandText(*envSpecific.BuildCommand) {
+					return patchFields{}, fmt.Errorf("%w: serviceDetails.buildCommand conflicts with serviceDetails.envSpecificDetails.buildCommand", core.ErrBadRequest)
+				}
 				f.buildCommand = envSpecific.BuildCommand
 			}
-			f.startCommand = envSpecific.StartCommand
-			if envSpecific.DockerCommand != nil {
-				f.startCommand = envSpecific.DockerCommand
+			// Render's envSpecificDetailsPATCH is a oneOf: dockerCommand is
+			// dockerDetailsPATCH's, startCommand nativeEnvironmentDetailsPATCH's.
+			// Keep which one arrived, so the commands row can refuse the one
+			// the service's build does not read (w33/026).
+			switch {
+			case envSpecific.StartCommand != nil && envSpecific.DockerCommand != nil:
+				return patchFields{}, fmt.Errorf("%w: cannot set both dockerCommand and startCommand", core.ErrBadRequest)
+			case envSpecific.DockerCommand != nil:
+				f.startCommand, f.startCommandKey = envSpecific.DockerCommand, startCommandKeyDocker
+			case envSpecific.StartCommand != nil:
+				f.startCommand, f.startCommandKey = envSpecific.StartCommand, startCommandKeyNative
 			}
 			f.dockerfilePath = envSpecific.DockerfilePath
 			f.dockerContext = envSpecific.DockerContext
@@ -1353,6 +1369,7 @@ func (req patchServiceRequest) toServicePatch(f patchFields, maintenanceMode *Ma
 		PublishPath:                    f.publishPath,
 		BuildCommand:                   f.buildCommand,
 		StartCommand:                   f.startCommand,
+		StartCommandKey:                f.startCommandKey,
 		DockerfilePath:                 f.dockerfilePath,
 		DockerContext:                  f.dockerContext,
 		Port:                           f.port,
