@@ -1,6 +1,6 @@
 # w33 · m973 — Switching a service or build source off Docker leaves no Docker settings behind, and MCP can switch a runtime
 
-**Worker:** worker33 **Goal:** Render's documented runtime change works on every surface. A service or build source moved from `docker` to a native runtime keeps no `dockerfilePath` or `dockerContext`, a switch back starts from Render's defaults, a build source's switch is never refused over a context the caller did not resend, and MCP `update_service` can switch a runtime. **Status:** todo (t001–t003, t005–t007 done; t004 replays the definition of done on production once its pin carries them)
+**Worker:** worker33 **Goal:** Render's documented runtime change works on every surface. A service or build source moved from `docker` to a native runtime keeps no `dockerfilePath` or `dockerContext`, a switch back starts from Render's defaults, a build source's switch is never refused over a context the caller did not resend, and MCP `update_service` can switch a runtime. **Status:** blocked (t001–t003, t005–t007 done in `d1012d94a2`; t004 replays the definition of done on production once its pin carries that commit)
 
 ## Tasks (in order)
 
@@ -29,7 +29,7 @@ Eight tasks, 190m (3h10m).
 - **Source:** `/pm-brainstorm one aspect of render parity to w33` (build and start settings follow the runtime), item 2, 2026-12-10, filed by `/pmx them all to w33`. It absorbs:
   - [w34-routine/401](source-401.md);
   - [w34-routine/289](source-289.md);
-  - the `runtime` half of [w34-routine/287](../../w34-routine/287.md) (`/qa-find-bugs-mcp w31`, 2026-11-29 to 2026-12-02).
+  - the `runtime` half of [w34-routine/287](../../../w34-routine/287.md) (`/qa-find-bugs-mcp w31`, 2026-11-29 to 2026-12-02).
 - **Verified on `origin/main` `6c60587d96`** with throwaway tests in an isolated worktree, not committed:
   - REST `PATCH {"serviceDetails":{"runtime":"node",…}}` on a `docker` service answers 200 and keeps `dockerfilePath` and `dockerContext`. The same `PATCH` carrying `"dockerfilePath":""` answers `400 dockerfile path only applies to a Dockerfile-built service`.
   - `applyRuntimeChange` (`lego/backend/internal/apps/runtime_change.go:59-67`) clears native commands only on the way to `docker`.
@@ -40,8 +40,8 @@ Eight tasks, 190m (3h10m).
   - What happens to the old settings is not stated. Render's read model (`envSpecificDetails`, a `oneOf` of Docker and native details) cannot show Docker settings on a native service, and bex's own Blueprint sync already clears them (`TestBlueprintSyncOffADockerfileBuildClearsItsSettings`). The defaults on a switch back are Render's: `dockerfilePath` "Defaults to './Dockerfile'" (pinned OpenAPI `dockerDetailsPOST`), `dockerContext` defaults to the root directory (Blueprint spec).
   - Render's MCP server has no update tool (`update_web_service` answers "not supported"). ADR018's MCP column scores whether a capability can be reached over MCP, and bex's `update_service` is the bex tool that mirrors REST `PATCH`.
 - **Decision state:** clearing the old runtime's settings on a switch is the proposal's recommendation under ADR008 Render parity first, following Render's read model and bex's own Blueprint sync. It is not a user decision, and no sign-off is open.
-- **Goal linkage:** [Render parity first](../../../docs/ADR008-vision.md#render-parity-first); the [ADR018 row](../../../docs/ADR018/services-lifecycle.md) "Runtime, build strategy + Root Directory".
+- **Goal linkage:** [Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); the [ADR018 row](../../../../docs/ADR018/services-lifecycle.md) "Runtime, build strategy + Root Directory".
 - **Expected outcome:** a documented Render capability works on every surface without hidden settings that come back later.
-- **Why now:** a build source's switch is refused today, and a service's switch keeps hidden Docker paths that return on a switch back. [w33/025](../025.md) changes the same transition code, so it follows this milestone.
+- **Why now:** a build source's switch is refused today, and a service's switch keeps hidden Docker paths that return on a switch back. [w33/025](../../025.md) changes the same transition code, so it follows this milestone.
 - **Render parity:** included, because runtime changes on REST, GraphQL, MCP and the dashboard change.
 - **Left in w34-routine:** 287's `cacheProfile` half.

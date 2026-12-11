@@ -58,4 +58,4 @@ Why: In `lego/backend/internal/apps/build_sources.go:848-861`, `buildSettings.ap
 
 ## Scope note (2026-12-08)
 
-Commit `3d1b726143` ([`w36/m836`](../../w36/done/m836/README.md)) switched `BuildSourceGitPatch` to pointer fields (`lego/backend/internal/apps/build_sources.go:1060-1062,1137-1138`), allowing explicit `dockerContext: ""` to clear `a.Spec.DockerContext` (Repro step 3). Remaining open here: `buildSettings.apply` (`build_sources.go:1070-1083`) still does not automatically clear stale `DockerContext` / `DockerfilePath` when `b.runtime != nil` switches `docker` -> native without resending `dockerContext: ""`.
+Commit `3d1b726143` ([`w36/m836`](../../../w36/done/m836/README.md)) switched `BuildSourceGitPatch` to pointer fields (`lego/backend/internal/apps/build_sources.go:1060-1062,1137-1138`), allowing explicit `dockerContext: ""` to clear `a.Spec.DockerContext` (Repro step 3). Remaining open here: `buildSettings.apply` (`build_sources.go:1070-1083`) still does not automatically clear stale `DockerContext` / `DockerfilePath` when `b.runtime != nil` switches `docker` -> native without resending `dockerContext: ""`.
