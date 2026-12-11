@@ -21,7 +21,7 @@ import {
   useTranslations,
   type Translate,
 } from "@/common/hooks/use-translations";
-import { useViewerEmail } from "@/common/hooks/use-viewer-email";
+import { isViewerEmail, useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { ActivityGate } from "@/features/capabilities/components/activity-gate";
 import { useWorkspaceSubjectLabel } from "@/common/hooks/use-workspace-subject-label";
 import { UserAvatar } from "@/features/avatars/components/avatar";
@@ -601,6 +601,9 @@ function EventRow({
   const actorLabel = useWorkspaceSubjectLabel(actor.subject, actor.email);
   // A person's email, not a subject still loading or never resolved.
   const person = actorLabel.includes("@") ? actorLabel : null;
+  // The viewer reads their own actions as "by you", as the trigger sentences
+  // and Cron Runs do (w3-routine/246; Render's "Suspended by you").
+  const actorIsViewer = isViewerEmail(person, viewerEmail);
   const image = details?.image || null;
   const commitId = details?.commitId || null;
   const commitMessage = details?.commitMessage || null;
@@ -768,18 +771,22 @@ function EventRow({
             />
           ) : null}
           {!trigger && actor.subject ? (
-            <span className="inline-flex items-center gap-1">
-              {/* Who acted, with their avatar, as Render's events feed
-                  (w1/m648): a person's, never a subject's. */}
-              {person ? (
-                <UserAvatar
-                  email={person}
-                  imageURL={actor.avatarURL}
-                  size="mini"
-                />
-              ) : null}
-              <span>{t("services.eventsActor", { actor: actorLabel })}</span>
-            </span>
+            actorIsViewer ? (
+              <span>{t("services.eventsActorYou")}</span>
+            ) : (
+              <span className="inline-flex items-center gap-1">
+                {/* Who acted, with their avatar, as Render's events feed
+                    (w1/m648): a person's, never a subject's. */}
+                {person ? (
+                  <UserAvatar
+                    email={person}
+                    imageURL={actor.avatarURL}
+                    size="mini"
+                  />
+                ) : null}
+                <span>{t("services.eventsActor", { actor: actorLabel })}</span>
+              </span>
+            )
           ) : null}
           {deployId ? <DeployReference id={deployId} /> : null}
           {artifactBuildId ? <BuildReference id={artifactBuildId} /> : null}

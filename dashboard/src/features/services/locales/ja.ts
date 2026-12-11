@@ -2844,6 +2844,11 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Actor attribution suffix on a recent edge-cache activity row in Settings",
   },
+  "services.edgeCachingActivityByYou": {
+    message: "実行者: あなた",
+    description:
+      "Actor attribution suffix on a recent edge-cache activity row in Settings when the viewer acted (w3-routine/246); another member reads services.edgeCachingActivityBy",
+  },
   "services.runtimeLabel": {
     message: "ランタイム",
     description: "Settings runtime select label",
@@ -5677,6 +5682,11 @@ const jaServices: Record<string, TranslationEntry> = {
   "services.eventsActor": {
     message: "{actor} による操作",
     description: "Actor attribution shown on a service event",
+  },
+  "services.eventsActorYou": {
+    message: "あなたによる操作",
+    description:
+      'Actor attribution shown on a service event when the viewer acted (Render\'s "Suspended by you", w3-routine/246); another member reads services.eventsActor',
   },
   "services.eventsDeployReference": {
     message: "デプロイ {id}",

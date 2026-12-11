@@ -80,9 +80,15 @@ vi.mock("@/features/services/hooks/use-build-sources", () => ({
   }),
 }));
 
+// The members a stored subject resolves to through the roster; any other
+// subject reads as itself.
+const rosterEmails: Record<string, string> = {
+  "usr-viewer": "dev@example.com",
+  "usr-carol": "carol@example.com",
+};
 vi.mock("@/common/hooks/use-workspace-subject-label", () => ({
   useWorkspaceSubjectLabel: (subject: string, known?: string | null) =>
-    known || subject,
+    known || rosterEmails[subject] || subject,
 }));
 
 const mockUseQuery = vi.fn();
@@ -114,8 +120,9 @@ vi.mock("@apollo/client/react", () => ({
 }));
 
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
-  const { mockAllowedResourceActions } =
-    await import("@/test/mocks/resource-actions");
+  const { mockAllowedResourceActions } = await import(
+    "@/test/mocks/resource-actions"
+  );
   return mockAllowedResourceActions("app");
 });
 
@@ -2463,5 +2470,137 @@ describe("ServiceEventsPage — an API deploy names its client (w1/260)", () => 
       await screen.findByTitle("Manually triggered by you via Dashboard"),
     ).toBeInTheDocument();
     expect(screen.queryByText(VIEWER)).not.toBeInTheDocument();
+  });
+});
+
+// w3-routine/246: a row with no trigger sentence names who acted on its own
+// "by" line. The viewer reads "by you" there, as the trigger sentences and
+// Cron Runs word it and as Render titles "Suspended by you"; another member
+// keeps their email and avatar (w1/m648, w4/602).
+describe("ServiceEventsPage — the viewer's own actions read by you (w3-routine/246)", () => {
+  const VIEWER = "dev@example.com";
+  const avatar = (key: string) => ({
+    __typename: "PresignedDownload",
+    url: `https://api.bex.test/v1/avatars/${key}`,
+  });
+  const viewer = {
+    id: "usr-viewer",
+    email: VIEWER,
+    avatarDownload: avatar("me"),
+  };
+  const carol = {
+    id: "usr-carol",
+    email: "carol@example.com",
+    avatarDownload: avatar("carol"),
+  };
+
+  function feed(...serviceEvents: unknown[]) {
+    mockUseQuery.mockReturnValue({
+      data: { serviceEvents },
+      loading: false,
+      refetch: vi.fn(),
+    });
+    return renderEvents("app", VIEWER);
+  }
+
+  it("words the viewer's own suspend, resume, deploy end, restart and restore as by you", async () => {
+    feed(
+      row("suspend", "suspender_added", 12, {
+        actor: "user",
+        suspendedByUser: viewer,
+      }),
+      row("resume", "suspender_removed", 11, {
+        actor: "user",
+        resumedByUser: viewer,
+      }),
+      row("ended", "deploy_ended", 10, {
+        deployId: "dep-ended",
+        deployStatus: "succeeded",
+        triggeredByUser: "usr-viewer",
+      }),
+      row("restart", "server_restarted", 9, { triggeredByUser: "usr-viewer" }),
+      row("restore", "disk_snapshot_restored", 8, {
+        triggeredByUser: "usr-viewer",
+      }),
+    );
+
+    for (const title of [
+      "Suspended",
+      "Resumed",
+      "Server restarted",
+      "Disk snapshot restored",
+    ]) {
+      expect(await screen.findByText(title)).toBeInTheDocument();
+    }
+    expect(screen.getAllByText("by you")).toHaveLength(5);
+    // No row names the viewer by email, and none draws their avatar.
+    expect(screen.queryByText(new RegExp(VIEWER))).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: `User-uploaded Avatar for ${VIEWER}` }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reads the viewer's own email in any case as by you", async () => {
+    feed(
+      row("suspend", "suspender_added", 12, {
+        actor: "user",
+        suspendedByUser: { id: "usr-viewer", email: " Dev@Example.COM " },
+      }),
+    );
+
+    expect(await screen.findByText("by you")).toBeInTheDocument();
+  });
+
+  it("names another member by email with their avatar", async () => {
+    feed(
+      row("suspend", "suspender_added", 12, {
+        actor: "user",
+        suspendedByUser: carol,
+      }),
+      row("ended", "deploy_ended", 10, {
+        deployId: "dep-ended",
+        deployStatus: "succeeded",
+        triggeredByUser: "usr-carol",
+      }),
+    );
+
+    expect(await screen.findByText("Suspended")).toBeInTheDocument();
+    expect(screen.getAllByText("by carol@example.com")).toHaveLength(2);
+    expect(
+      screen.getByRole("img", {
+        name: "User-uploaded Avatar for carol@example.com",
+      }),
+    ).toHaveAttribute("src", "https://api.bex.test/v1/avatars/carol");
+    expect(screen.queryByText("by you")).not.toBeInTheDocument();
+  });
+
+  it("keeps an actor that names no person as it reads today", async () => {
+    feed(
+      row("ended", "deploy_ended", 10, {
+        deployId: "dep-ended",
+        deployStatus: "succeeded",
+        triggeredByUser: "usr-removed",
+      }),
+    );
+
+    expect(await screen.findByText("by usr-removed")).toBeInTheDocument();
+    expect(screen.queryByText("by you")).not.toBeInTheDocument();
+  });
+
+  it("words it in the viewer's language", async () => {
+    await ensureLanguage("de");
+    await act(() => i18n.changeLanguage("de"));
+    try {
+      feed(
+        row("suspend", "suspender_added", 12, {
+          actor: "user",
+          suspendedByUser: viewer,
+        }),
+      );
+
+      expect(await screen.findByText("von dir")).toBeInTheDocument();
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
   });
 });

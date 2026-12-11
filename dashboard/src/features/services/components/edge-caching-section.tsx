@@ -11,6 +11,7 @@ import {
 import { Button } from "@/common/components/ui/button";
 import { ConfirmDialog } from "@/common/components/confirm-dialog";
 import { useNow } from "@/common/hooks/use-now";
+import { isViewerEmail, useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { formatMediumDateTime, formatTimeAgo } from "@/common/lib/format";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -65,6 +66,7 @@ function RecentEdgeCacheActivity({
 }) {
   const { t, i18n } = useTranslations();
   const now = useNow();
+  const viewerEmail = useViewerEmail();
   return (
     <div className="space-y-2 border-t pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -95,9 +97,11 @@ function RecentEdgeCacheActivity({
                 {event.actorEmail ? (
                   <span className="text-muted-foreground">
                     {" "}
-                    {t("services.edgeCachingActivityBy", {
-                      actor: event.actorEmail,
-                    })}
+                    {isViewerEmail(event.actorEmail, viewerEmail)
+                      ? t("services.edgeCachingActivityByYou")
+                      : t("services.edgeCachingActivityBy", {
+                          actor: event.actorEmail,
+                        })}
                   </span>
                 ) : null}
               </span>

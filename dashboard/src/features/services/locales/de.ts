@@ -2879,6 +2879,11 @@ const deServices: Record<string, TranslationEntry> = {
     description:
       "Actor attribution suffix on a recent edge-cache activity row in Settings",
   },
+  "services.edgeCachingActivityByYou": {
+    message: "von dir",
+    description:
+      "Actor attribution suffix on a recent edge-cache activity row in Settings when the viewer acted (w3-routine/246); another member reads services.edgeCachingActivityBy",
+  },
   "services.runtimeLabel": {
     message: "Runtime",
     description: "Settings runtime select label",
@@ -5751,6 +5756,11 @@ const deServices: Record<string, TranslationEntry> = {
   "services.eventsActor": {
     message: "von {actor}",
     description: "Actor attribution shown on a service event",
+  },
+  "services.eventsActorYou": {
+    message: "von dir",
+    description:
+      'Actor attribution shown on a service event when the viewer acted (Render\'s "Suspended by you", w3-routine/246); another member reads services.eventsActor',
   },
   "services.eventsDeployReference": {
     message: "Deployment {id}",

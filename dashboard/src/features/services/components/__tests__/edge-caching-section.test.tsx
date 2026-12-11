@@ -42,7 +42,10 @@ vi.mock("@/features/services/hooks/use-edge-cache", () => ({
   }),
 }));
 
-async function renderSection(props: EdgeCachingSectionProps) {
+async function renderSection(
+  props: EdgeCachingSectionProps,
+  viewerEmail?: string,
+) {
   const rootRoute = createRootRoute();
   const indexRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -52,7 +55,13 @@ async function renderSection(props: EdgeCachingSectionProps) {
   const router = createRouter({
     routeTree: rootRoute.addChildren([indexRoute]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
-    context: { client: {} as never, session: null },
+    context: {
+      client: {} as never,
+      // The signed-in viewer, whom an activity row calls "you".
+      session: viewerEmail
+        ? ({ identity: { traits: { email: viewerEmail } } } as never)
+        : null,
+    },
   });
   const view = render(<RouterProvider router={router} />);
   await screen.findByText("Edge Caching");
@@ -312,7 +321,10 @@ describe("EdgeCachingSection", () => {
     });
 
     // Editing is locked on the saved Free plan, and the active running profile is shown.
-    expect(radio(/Common static files/)).toHaveAttribute("aria-checked", "true");
+    expect(radio(/Common static files/)).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
     for (const option of screen.getAllByRole("radio")) {
       expect(option).toBeDisabled();
     }
@@ -344,7 +356,10 @@ describe("EdgeCachingSection", () => {
     });
 
     // Shows the saved profile instead of snapping back to "None".
-    expect(radio(/Common static files/)).toHaveAttribute("aria-checked", "true");
+    expect(radio(/Common static files/)).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
     expect(radio(/^None/)).toHaveAttribute("aria-checked", "false");
     for (const option of screen.getAllByRole("radio")) {
       expect(option).toBeEnabled();
@@ -406,6 +421,34 @@ describe("EdgeCachingSection", () => {
       "href",
       "/services/web/events?et=EdgeCacheEnabled%2CEdgeCacheDisabled%2CEdgeCachePurged",
     );
+  });
+
+  // w3-routine/246: the viewer's own change reads "by you", as the Events
+  // feed and Cron Runs word it; another member's keeps their email.
+  it("words the viewer's own cache activity as by you", async () => {
+    mockEvents = [
+      {
+        id: "evt-mine",
+        type: "edge_cache_purged",
+        timestamp: "2026-12-04T10:00:00Z",
+        actorEmail: "Dev@Example.com",
+      },
+      {
+        id: "evt-theirs",
+        type: "edge_cache_enabled",
+        timestamp: "2026-12-04T09:00:00Z",
+        actorEmail: "alice@example.com",
+      },
+    ];
+
+    await renderSection(
+      { serviceId: "web", plan: "starter", cacheProfile: "origin-controlled" },
+      "dev@example.com",
+    );
+
+    expect(screen.getByText("by you")).toBeInTheDocument();
+    expect(screen.queryByText(/dev@example\.com/i)).toBeNull();
+    expect(screen.getByText("by alice@example.com")).toBeInTheDocument();
   });
 
   it("omits recent-activity chrome cleanly when there are no edge-cache events", async () => {
