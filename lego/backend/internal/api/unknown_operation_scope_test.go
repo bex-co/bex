@@ -75,10 +75,12 @@ func graphqlErrorMessages(out map[string]any) []string {
 // TestUnknownToolsAndRootFieldsAnswerAsUnknownForEveryCaller pins w37/003: a
 // tool the MCP server does not register, and a root field the GraphQL schema
 // does not have, answer every caller what they answer an all-permissions key
-// (JSON-RPC -32602 `unknown tool "<name>"`, "Cannot query field … on type …"),
-// as Render's server and schema do, and as REST's unmatched path is a 404 for
-// a scoped key too. A scoped key was told to "create a key with All" and a
-// bex.read token that it needs bex.write, and each wrote a scope_class denial.
+// (JSON-RPC -32602, "Cannot query field … on type …"), as Render's server and
+// schema do, and as REST's unmatched path is a 404 for a scoped key too. A
+// scoped key was told to "create a key with All" and a bex.read token that it
+// needs bex.write, and each wrote a scope_class denial. The -32602 carries
+// Render's sentence, mcp-go's `tool '<name>' not found: tool not found`, not
+// the go-sdk's `unknown tool "<name>"` (w37/013).
 func TestUnknownToolsAndRootFieldsAnswerAsUnknownForEveryCaller(t *testing.T) {
 	srv, sink, callers := unknownOperationCallers(t)
 	ctx := context.Background()
@@ -93,8 +95,8 @@ func TestUnknownToolsAndRootFieldsAnswerAsUnknownForEveryCaller(t *testing.T) {
 			} {
 				res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "nonexistent_tool_probe", Arguments: args})
 				var rpcErr *jsonrpc.Error
-				if !errors.As(err, &rpcErr) || rpcErr.Code != jsonrpc.CodeInvalidParams || rpcErr.Message != `unknown tool "nonexistent_tool_probe"` {
-					t.Errorf("MCP nonexistent_tool_probe %v = %v, %s; want JSON-RPC -32602 unknown tool", args, err, fmtMCP(res))
+				if !errors.As(err, &rpcErr) || rpcErr.Code != jsonrpc.CodeInvalidParams || rpcErr.Message != `tool 'nonexistent_tool_probe' not found: tool not found` {
+					t.Errorf("MCP nonexistent_tool_probe %v = %v, %s; want JSON-RPC -32602 tool 'nonexistent_tool_probe' not found: tool not found", args, err, fmtMCP(res))
 				}
 			}
 

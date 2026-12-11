@@ -130,12 +130,14 @@ func TestCloudAgentsToolsetWireUnknownToolReturnsInvalidParams(t *testing.T) {
 		tool        string
 		wantMessage string
 	}{
+		// /mcp answers Render's mcp-go sentence (w37/013); the cloud-agents
+		// mount below keeps its own.
 		{
 			name:        "control_mcp_nonexistent",
 			path:        "/mcp",
 			handler:     mcpHandler,
 			tool:        "does_not_exist_r4x9b2",
-			wantMessage: `unknown tool "does_not_exist_r4x9b2"`,
+			wantMessage: `tool 'does_not_exist_r4x9b2' not found: tool not found`,
 		},
 		{
 			name:        "cloud_agents_nonexistent",

@@ -135,11 +135,10 @@ func mcpWorkspaceMiddleware(gate mcpWorkspaceGate, checkScope func(context.Conte
 // withCLIWorkspace) and GraphQL (the pre-execution scope gate) already order it
 // this way.
 //
-// A tool the server does not register is the exception: it goes straight to
-// the SDK, which answers JSON-RPC -32602 `unknown tool "<name>"`, as Render's
-// server answers a tool it does not register before any credential or
-// workspace check (w37/003). Held to the scope gate, it told a scoped key to
-// "create a key with All" for a typo and audited a denial; held to the
+// A tool the server does not register is the exception: it answers Render's
+// JSON-RPC -32602 (mcpToolNotFound) before any credential or workspace check,
+// as Render's server does (w37/003). Held to the scope gate, it told a scoped
+// key to "create a key with All" for a typo and audited a denial; held to the
 // workspace gate, it read "cannot access workspace". REST's unmatched path is
 // a 404 the same way (withScopeClassREST checks only a matched pattern).
 func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method string, req mcp.Request, next mcp.MethodHandler, checkScope func(context.Context, string, json.RawMessage) error) (mcp.Result, error) {
@@ -151,7 +150,7 @@ func mcpBindCallWorkspace(ctx context.Context, gate mcpWorkspaceGate, method str
 		return mcpCallError(ctx, core.NewInvalidTextError("argument", name)), nil
 	}
 	if !gate.registry.registered(ctx, call) {
-		return next(ctx, method, req)
+		return nil, mcpToolNotFound(call.Params.Name)
 	}
 	if err := mcpRequireScope(ctx, checkScope, call.Params.Name, call.Params.Arguments); err != nil {
 		return mcpCallError(ctx, err), nil
@@ -351,6 +350,18 @@ type mcpWorkspaceGate struct {
 	blueprints func(ctx context.Context, id string) (string, error)
 	sessions   mcpSessions
 	registry   *mcpToolRegistry
+}
+
+// mcpToolNotFound is Render's answer to a tool call naming no tool its server
+// registers: mcp-go v1.4.0's handleToolCall (server/server.go, pinned by
+// render-mcp-server) refuses it JSON-RPC -32602 with
+// fmt.Errorf("tool '%s' not found: %w", name, ErrToolNotFound), before any
+// tool middleware runs. The go-sdk's own `unknown tool "<name>"` is not that
+// sentence, so an agent matching Render's text missed it (w37/013).
+// /mcp/cloud-agents keeps its own sentence for a tool outside its toolset
+// (mcpToolsetMiddleware).
+func mcpToolNotFound(name string) error {
+	return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("tool '%s' not found: tool not found", name)}
 }
 
 // mcpToolRegistry is the set of tool names the server registers, which the

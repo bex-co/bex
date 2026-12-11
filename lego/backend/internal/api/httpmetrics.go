@@ -596,9 +596,10 @@ func graphqlOutcome(err error) string {
 // makes it the outermost receiving middleware, so a call the workspace/scope
 // gate refuses is observed as denied rather than vanishing.
 //
-// An unregistered tool name is passed through unobserved: the SDK answers it
-// with an "unknown tool" JSON-RPC error, and minting a series per made-up name
-// would hand any caller an unbounded label.
+// An unregistered tool name is passed through unobserved: the workspace gate
+// answers it Render's "tool '<name>' not found" JSON-RPC error
+// (mcpToolNotFound), and minting a series per made-up name would hand any
+// caller an unbounded label.
 func mcpMetricsMiddleware(m *OriginMetrics) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {

@@ -558,10 +558,10 @@ func TestOriginMetricsMCPToolSeriesAreRegisteredNamesOnly(t *testing.T) {
 	if _, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_services"}); err != nil {
 		t.Fatalf("list_services: %v", err)
 	}
-	// A tool nobody registered: the SDK answers "unknown tool" and no series
-	// may appear — otherwise the label set is whatever a caller types.
+	// A tool nobody registered: the call answers "tool … not found" and no
+	// series may appear — otherwise the label set is whatever a caller types.
 	if _, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "definitely_not_a_tool"}); err == nil {
-		t.Fatal("unknown tool call succeeded, want an SDK error")
+		t.Fatal("unknown tool call succeeded, want a JSON-RPC error")
 	}
 	// A workspace the caller cannot reach is a DENIAL, not a fault.
 	if _, err := cs.CallTool(ctx, &mcp.CallToolParams{
