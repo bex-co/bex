@@ -466,6 +466,7 @@ func TestMCPNoWorkspaceRefusesArgumentsInRendersOrder(t *testing.T) {
 		{"update_environment_variables", map[string]any{"serviceId": "srv-x", "envVars": envVar, "deploy": "no"}, "parameter deploy is not of expected type: bool"},
 
 		{"trigger_deploy", map[string]any{"serviceId": "srv-x", "clearCache": 7}, "parameter clearCache is not of expected type: bool"},
+		{"trigger_deploy", map[string]any{"serviceId": "srv-x", "clearCache": "yes"}, `bad request: unknown clearCache "yes" (valid: clear, do_not_clear)`},
 		{"trigger_deploy", map[string]any{"serviceId": "srv-x", "commitId": 7}, readsPast}, // bex's own argument
 
 		{"create_key_value", map[string]any{}, "required parameter not present: name"},

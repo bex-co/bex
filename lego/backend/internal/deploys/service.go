@@ -1050,8 +1050,23 @@ func (s *Service) validateTrigger(service string, a *appv1alpha1.App, p TriggerP
 	// never reaches the App. "clear" stamps a release-scoped reset; anything
 	// else (including omission) leaves prior-cache import intact for that
 	// generation (w7/m88).
-	if p.ClearCache != "" && p.ClearCache != "clear" && p.ClearCache != "do_not_clear" {
-		return fmt.Errorf("%w: unknown clearCache %q (valid: clear, do_not_clear)", core.ErrBadRequest, p.ClearCache)
+	if err := checkTriggerClearCache(p.ClearCache); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkTriggerClearCache refuses a clearCache string the trigger refuses, so
+// a call that names no workspace (mcputil.AddTool) answers it before the
+// no-workspace sentence, as Render's handler refuses clearCache before it
+// reads the workspace (pkg/deploy/tools.go triggerDeploy, w37/m971). The
+// MCP tool widens Render's boolean to also take the REST clear|do_not_clear
+// spelling, so only a string outside that spelling (with an empty one
+// omitted) is refused here; a non-string never reaches this check, as the
+// tool schema refuses it first.
+func checkTriggerClearCache(v string) error {
+	if v != "" && v != "clear" && v != "do_not_clear" {
+		return fmt.Errorf("%w: unknown clearCache %q (valid: clear, do_not_clear)", core.ErrBadRequest, v)
 	}
 	return nil
 }
