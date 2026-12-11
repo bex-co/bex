@@ -2737,14 +2737,6 @@ const zhServices: Record<string, TranslationEntry> = {
     description:
       "Actor attribution suffix on a recent edge-cache activity row in Settings",
   },
-  "services.runtimeTitle": {
-    message: "运行时",
-    description: "Settings tab runtime section title (Render parity)",
-  },
-  "services.runtimeDescription": {
-    message: "bex 构建并运行此服务所用的环境。",
-    description: "Settings tab runtime section description",
-  },
   "services.runtimeLabel": {
     message: "运行时",
     description: "Settings runtime select label",

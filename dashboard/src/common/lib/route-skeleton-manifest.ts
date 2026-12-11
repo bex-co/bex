@@ -1089,7 +1089,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     kind: "render",
     owner: "routes/static.$serviceId.settings.tsx",
     shape: "static-settings",
-    regions: ["general", "source", "section-navigation"],
+    regions: ["general", "build", "section-navigation"],
   },
   "/webhook/$webhookId/settings": {
     kind: "render",

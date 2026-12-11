@@ -43,6 +43,7 @@ import {
 import { useTranslations } from "@/common/hooks/use-translations";
 import { isValidGitUrl, parseGitHubPage } from "@/common/lib/utils/git-url";
 import { cn } from "@/common/lib/utils/utils";
+import { SECTION_NAVIGATION_TARGET_CLASS } from "@/common/components/section-navigation";
 import { isValidDockerImageRef } from "@/common/lib/utils/docker-image";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
 import { useRegistryCredential } from "@/features/registry-credentials/hooks/use-registry-credential";
@@ -157,11 +158,41 @@ export interface ServiceSourceCardProps {
   pushDeliveryMethod?: string | null;
 }
 
+/** Whether the viewer may change the source, and the reason when not. */
+function useSourceEditGate() {
+  const { t } = useTranslations();
+  const capabilities = useCapabilities();
+  const reasonKey = capabilities.reasonKey("can_create");
+  return {
+    canCreate: capabilities.canCreate,
+    reason: reasonKey ? t(reasonKey) : undefined,
+  };
+}
+
 /**
- * Render-style Settings → Source card (w5/m76, w4/m593). Shown for every
- * service type — including static sites — with Edit opening the Update Source
- * dialog to reconfirm build settings, deploy immediately, and navigate to the
- * new deploy.
+ * bex's GitHub app connected the repository and can no longer read it, so no
+ * push reaches bex (w10/m490).
+ */
+function RepoAccessLostAlert({ className }: { className?: string }) {
+  const { t } = useTranslations();
+  return (
+    <Alert className={className} data-testid="source-repo-access-lost">
+      <TriangleAlert />
+      <AlertTitle>{t("services.sourceRepoAccessLostTitle")}</AlertTitle>
+      <AlertDescription>
+        <p>{t("services.sourceRepoAccessLostBody")}</p>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/**
+ * Render-style Settings → Source card (w5/m76, w4/m593). Settings draws it as
+ * the Image section of an image-backed service and the Build section of one
+ * linked to a build source; a repository-backed service's Source and Branch
+ * open its Build card instead (ServiceSourceRows, w3-routine/241). Edit opens
+ * the Update Source dialog to reconfirm build settings, deploy immediately,
+ * and navigate to the new deploy.
  */
 export function ServiceSourceCard(props: ServiceSourceCardProps) {
   const { t } = useTranslations();
@@ -170,10 +201,7 @@ export function ServiceSourceCard(props: ServiceSourceCardProps) {
   const { source: linked, loading: linkedLoading } = useBuildSource(
     props.buildSourceId,
   );
-  const capabilities = useCapabilities();
-  const { canCreate } = capabilities;
-  const reasonKey = capabilities.reasonKey("can_create");
-  const reason = reasonKey ? t(reasonKey) : undefined;
+  const { canCreate, reason } = useSourceEditGate();
 
   return (
     <Card>
@@ -288,19 +316,59 @@ export function ServiceSourceCard(props: ServiceSourceCardProps) {
           )}
         </dl>
         {props.repo && props.repoAccessLost && (
-          <Alert className="mt-4" data-testid="source-repo-access-lost">
-            <TriangleAlert />
-            <AlertTitle>{t("services.sourceRepoAccessLostTitle")}</AlertTitle>
-            <AlertDescription>
-              <p>{t("services.sourceRepoAccessLostBody")}</p>
-            </AlertDescription>
-          </Alert>
+          <RepoAccessLostAlert className="mt-4" />
         )}
         {reason && (
           <p className="mt-4 text-sm text-muted-foreground">{reason}</p>
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * A repository-backed service's Source and Branch rows, the first rows of its
+ * Build card: Render's Build section opens with Source ("The build source for
+ * your <type>", the repository with Edit), then Branch (w3-routine/241). The
+ * Source row keeps the `source` anchor earlier links name.
+ */
+export function ServiceSourceRows(props: ServiceSourceCardProps) {
+  const { t } = useTranslations();
+  const { canCreate, reason } = useSourceEditGate();
+
+  return (
+    <>
+      <div
+        id="source"
+        className={cn("space-y-2", SECTION_NAVIGATION_TARGET_CLASS)}
+        data-slot="source-row"
+      >
+        <div>
+          <div className="text-sm font-medium">
+            {t("services.buildDeploySourceLabel")}
+          </div>
+          <div className="mt-1 text-sm text-muted-foreground">
+            {settingsSourceDescription(false, props.serviceType ?? "", t)}
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 break-all font-mono text-sm font-medium">
+            {props.repo ? formatRepoLabel(props.repo) : null}
+          </span>
+          <SourceEditDialog {...props} disabled={!canCreate} />
+        </div>
+        {reason && <p className="text-sm text-muted-foreground">{reason}</p>}
+        {props.repoAccessLost && <RepoAccessLostAlert />}
+      </div>
+      <div className="space-y-2" data-slot="branch-row">
+        <div className="text-sm font-medium">
+          {t("services.buildDeployBranchLabel")}
+        </div>
+        <div className="break-all font-mono text-sm font-medium">
+          {props.branch || "main"}
+        </div>
+      </div>
+    </>
   );
 }
 

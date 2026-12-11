@@ -25,7 +25,11 @@ import {
   BuildDeploySection,
 } from "@/features/services/components/build-deploy-section";
 import { DeployCard } from "@/features/services/components/deploy-card";
-import { ServiceSourceCard } from "@/features/services/components/service-source-card";
+import {
+  ServiceSourceCard,
+  ServiceSourceRows,
+  type ServiceSourceCardProps,
+} from "@/features/services/components/service-source-card";
 import {
   useBuildSource,
   type BuildSourceOption,
@@ -46,7 +50,7 @@ import { MaxShutdownDelayRow } from "@/features/services/components/max-shutdown
 import { ServiceNetworkingPanel } from "@/features/services/components/service-networking-panel";
 import { MaintenanceModeSection } from "@/features/services/components/maintenance-mode-section";
 import { EdgeCachingSection } from "@/features/services/components/edge-caching-section";
-import { RuntimeSection } from "@/features/services/components/runtime-section";
+import { RuntimeRow } from "@/features/services/components/runtime-row";
 import { RegistryCredentialSection } from "@/features/services/components/registry-credential-section";
 import { ServiceSettingsNavigation } from "@/features/services/components/service-settings-navigation";
 import {
@@ -56,6 +60,7 @@ import {
   supportsMaxShutdownDelay,
 } from "@/features/services/lib/service-type";
 import {
+  hasRuntimeRow,
   serviceSettingsSections,
   type ServiceSettingsSectionId,
 } from "@/features/services/lib/settings-sections";
@@ -99,10 +104,11 @@ function RouteComponent() {
 /**
  * The Settings tab (w5/m7, w1/m11.5, w5/m13): the mutable service label and
  * Instance Type section Render's settings page leads with, then Build & Deploy
- * (repo-backed Apps only — Source/Branch read-only, Root Directory editable),
- * Custom Domains, and the platform subdomain (Render parity). Which sections a
- * service has, and their order, is serviceSettingsSections: the navigation and
- * the pending skeleton draw the same list (w5/m124).
+ * (a repo-backed service's Build card opens with Source, Branch and Runtime,
+ * as Render's Build section does, w3-routine/241), Custom Domains, and the
+ * platform subdomain (Render parity). Which sections a service has, and their
+ * order, is serviceSettingsSections: the navigation and the pending skeleton
+ * draw the same list (w5/m124).
  */
 export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
   const { service, loading, refetch, ownerId } = useServer(serviceId, {
@@ -117,6 +123,29 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
   const cron = service ? isCron(service) : false;
   const staticSite = service ? isStaticSite(service) : false;
   useScrollToHashedSection(sections);
+  // What the Source card, or a repo-backed service's Source rows, show and edit.
+  const sourceProps: ServiceSourceCardProps | null = service
+    ? {
+        serviceId,
+        serviceType: service.type,
+        repo: service.repo ?? null,
+        branch: service.branch ?? null,
+        imagePath: service.imagePath ?? null,
+        registryCredentialId: service.registryCredentialId ?? null,
+        buildSourceId: service.buildSourceId ?? null,
+        startCommand:
+          (cron
+            ? service.command || service.startCommand
+            : service.startCommand) ?? null,
+        runtime: service.runtime ?? null,
+        builder: service.builder ?? null,
+        buildCommand: service.buildCommand ?? null,
+        publishPath: service.publishPath ?? null,
+        rootDir: service.rootDir ?? null,
+        repoAccessLost: service.repoAccessLost ?? false,
+        pushDeliveryMethod: service.pushDeliveryMethod ?? null,
+      }
+    : null;
 
   // A section's content. The list holds the sections that read the loaded
   // service only once it has loaded; the guards narrow its type.
@@ -261,45 +290,26 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
         );
       }
       case "source":
-        if (!service) return null;
-        return (
-          <ServiceSourceCard
-            serviceId={serviceId}
-            serviceType={service.type}
-            repo={service.repo ?? null}
-            branch={service.branch ?? null}
-            imagePath={service.imagePath ?? null}
-            registryCredentialId={service.registryCredentialId ?? null}
-            buildSourceId={service.buildSourceId ?? null}
-            startCommand={
-              (cron
-                ? service.command || service.startCommand
-                : service.startCommand) ?? null
-            }
-            runtime={service.runtime ?? null}
-            builder={service.builder ?? null}
-            buildCommand={service.buildCommand ?? null}
-            publishPath={service.publishPath ?? null}
-            rootDir={service.rootDir ?? null}
-            repoAccessLost={service.repoAccessLost ?? false}
-            pushDeliveryMethod={service.pushDeliveryMethod ?? null}
-          />
-        );
-      case "runtime":
-        if (!service) return null;
-        return (
-          <RuntimeSection
-            key={serviceId}
-            serviceId={serviceId}
-            runtime={service.runtime}
-            builder={service.builder}
-          />
-        );
+        if (!sourceProps) return null;
+        return <ServiceSourceCard {...sourceProps} />;
       case "build":
-        if (!service?.repo) return null;
+        if (!service?.repo || !sourceProps) return null;
         return (
           <BuildDeploySection
             serviceId={serviceId}
+            sourceRows={
+              <>
+                <ServiceSourceRows {...sourceProps} />
+                {hasRuntimeRow(service) ? (
+                  <RuntimeRow
+                    key={serviceId}
+                    serviceId={serviceId}
+                    runtime={service.runtime}
+                    builder={service.builder}
+                  />
+                ) : null}
+              </>
+            }
             rootDir={service.rootDir}
             runtime={service.runtime}
             builder={service.builder}
@@ -314,10 +324,9 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             preDeployCommand={service.preDeployCommand}
             // A cron job runs its own Command and keeps its deploy concerns in
             // its Deploy (Schedule/Command) section: no Deploy card, so
-            // Auto-Deploy folds into Build and its hook stands alone (w5/m52),
-            // and its source lives in the Source card like every other type
-            // (w4/498). A static site runs no container, so no Pre-Deploy or
-            // start command (w1/m33).
+            // Auto-Deploy folds into Build and its hook stands alone (w5/m52).
+            // A static site runs no container, so no Pre-Deploy or start
+            // command (w1/m33).
             showDeployCard={!cron}
             showPreDeployCommand={!cron && !staticSite}
             freePlan={service.plan === "free"}
@@ -515,11 +524,15 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
  * Scroll the section the URL's hash names into view once it renders. The
  * router scrolls to a hash as it navigates, but a section that waits for the
  * service read is not on the page yet: a cron job's Compute section, where its
- * Compute URL and the header's plan badge send it (w3/m554).
+ * Compute URL and the header's plan badge send it (w3/m554). A repo-backed
+ * service's `#source`, which links from before w3-routine/241 name, is the
+ * Source row of its Build section.
  */
 function useScrollToHashedSection(sections: readonly string[]) {
   const hash = useLocation({ select: (location) => location.hash });
-  const rendered = sections.includes(hash);
+  const rendered =
+    sections.includes(hash) ||
+    (hash === "source" && sections.includes("build"));
   const scrolled = useRef(false);
   useEffect(() => {
     if (!rendered || scrolled.current) return;

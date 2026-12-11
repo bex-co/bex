@@ -42,8 +42,9 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 }));
 
 vi.mock("@/features/capabilities/hooks/use-resource-actions", async () => {
-  const { mockAllowedResourceActions } =
-    await import("@/test/mocks/resource-actions");
+  const { mockAllowedResourceActions } = await import(
+    "@/test/mocks/resource-actions"
+  );
   return mockAllowedResourceActions("app");
 });
 
@@ -505,16 +506,17 @@ beforeEach(() => {
 // regions the page renders, in the same order, and as many navigation slots
 // as the page has links.
 describe("settings skeleton parity", () => {
+  // A repo-backed service's Source opens its Build section; any other source
+  // has a section of its own (w3-routine/241).
   const W = ["general", "source"];
+  const R = ["general", "build"];
   const END = ["suspend", "danger-zone"];
   it.each([
     [
       "web_service",
       "repo",
       [
-        ...W,
-        "runtime",
-        "build",
+        ...R,
         "domains",
         "networking",
         "notifications",
@@ -541,21 +543,13 @@ describe("settings skeleton parity", () => {
         ...END,
       ],
     ],
-    [
-      "private_service",
-      "repo",
-      [...W, "runtime", "build", "notifications", "port", ...END],
-    ],
+    ["private_service", "repo", [...R, "notifications", "port", ...END]],
     [
       "private_service",
       "image",
       [...W, "deploy", "notifications", "port", ...END],
     ],
-    [
-      "background_worker",
-      "repo",
-      [...W, "runtime", "build", "notifications", ...END],
-    ],
+    ["background_worker", "repo", [...R, "notifications", ...END]],
     ["background_worker", "image", [...W, "deploy", "notifications", ...END]],
     [
       "cron_job",
@@ -563,10 +557,8 @@ describe("settings skeleton parity", () => {
       [
         "general",
         "compute",
-        "source",
-        "deploy",
-        "runtime",
         "build",
+        "deploy",
         "notifications",
         "deploy-hook",
         ...END,
@@ -601,16 +593,7 @@ describe("settings skeleton parity", () => {
     [
       "static_site",
       "repo",
-      [
-        "general",
-        "source",
-        "build",
-        "static-site",
-        "domains",
-        "networking",
-        "notifications",
-        ...END,
-      ],
+      [...R, "static-site", "domains", "networking", "notifications", ...END],
     ],
   ] as const)(
     "renders a %s from %s as its skeleton previews it",
@@ -699,8 +682,6 @@ describe("ServiceSettingsPage", () => {
 
     expect(hrefs).toEqual([
       "#general",
-      "#source",
-      "#runtime",
       "#build",
       "#domains",
       "#networking",
@@ -796,15 +777,19 @@ describe("ServiceSettingsPage", () => {
   it.each([
     ["a static site", { type: "static_site", repo: "https://github.com/a/b" }],
     ["an image-backed service", { repo: null, runtime: "image" }],
-  ] as const)("offers no Runtime section to %s", async (_, overrides) => {
+  ] as const)("offers no Runtime row to %s", async (_, overrides) => {
     serverState.service = svc(overrides);
     renderSettings();
 
-    expect(await sectionHrefs()).not.toContain("#runtime");
-    expect(document.getElementById("runtime")).toBeNull();
+    await sectionHrefs();
+    expect(document.querySelector('[data-slot="runtime-row"]')).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Runtime" })).toBeNull();
   });
 
-  it("renders the Runtime section with the current runtime for a repo-backed service", async () => {
+  // Render changes a runtime from Source's Edit, in its Build section: the
+  // picker is the row under Source and Branch, not a section between two
+  // Build headings (w3-routine/241).
+  it("draws the Runtime row with the current runtime under Source and Branch", async () => {
     serverState.service = svc({
       repo: "https://github.com/acme/app",
       runtime: "python",
@@ -812,11 +797,182 @@ describe("ServiceSettingsPage", () => {
     });
     renderSettings();
 
-    expect(await sectionHrefs()).toContain("#runtime");
-    const section = document.getElementById("runtime")!;
+    expect(await sectionHrefs()).not.toContain("#runtime");
+    const build = document.getElementById("build")!;
+    const row = build.querySelector('[data-slot="runtime-row"]')!;
     expect(
-      within(section).getByRole("combobox", { name: "Runtime" }),
+      within(row as HTMLElement).getByRole("combobox", { name: "Runtime" }),
     ).toHaveTextContent("Python 3");
+    const content = row.parentElement!;
+    expect(
+      [...content.children]
+        .slice(0, 3)
+        .map((child) => child.getAttribute("data-slot")),
+    ).toEqual(["source-row", "branch-row", "runtime-row"]);
+  });
+
+  // w3-routine/241: Render's page has one Build section whose first row is
+  // Source ("The build source for your <type>", the repository with Edit).
+  describe("one Build section, Source first (w3-routine/241)", () => {
+    function headings(): string[] {
+      return screen
+        .getAllByRole("heading", { level: 2 })
+        .map((heading) => heading.textContent ?? "");
+    }
+
+    it.each([
+      [
+        "web service",
+        { runtime: "node", builder: "native" },
+        "The build source for your Web Service",
+      ],
+      [
+        "static site",
+        { type: "static_site", runtime: null, builder: null },
+        "The build source for your Static Site",
+      ],
+      [
+        "cron job",
+        {
+          type: "cron_job",
+          url: null,
+          schedule: "*/15 * * * *",
+          command: "node cron.js",
+          runtime: "node",
+          builder: "native",
+        },
+        "The build source for your Cron Job",
+      ],
+    ] as const)(
+      "draws a repo-backed %s's Source as the first row of its one Build section",
+      async (_, overrides, help) => {
+        serverState.service = svc({
+          repo: "https://github.com/acme/app",
+          branch: "release",
+          ...overrides,
+        });
+        renderSettings();
+
+        const navigation = await screen.findByRole("navigation", {
+          name: "Settings sections",
+        });
+        expect(headings().filter((text) => text === "Build")).toHaveLength(1);
+        const build = document.getElementById("build")!;
+        expect(
+          within(build).getByRole("heading", { level: 2, name: "Build" }),
+        ).toBeInTheDocument();
+        const content = build.querySelector('[data-slot="card-content"]')!;
+        const source = content.firstElementChild as HTMLElement;
+        expect(source.id).toBe("source");
+        expect(source).toHaveTextContent("Source");
+        expect(source).toHaveTextContent(help);
+        expect(within(source).getByText(/acme \/ app/)).toBeInTheDocument();
+        expect(
+          within(source).getByRole("button", { name: "Edit" }),
+        ).toBeInTheDocument();
+        expect(source.nextElementSibling).toHaveTextContent("Branchrelease");
+        // No Source card of its own, and the index names no section twice.
+        expect(document.querySelector("section#source")).toBeNull();
+        const labels = within(navigation)
+          .getAllByRole("link")
+          .map((link) => link.textContent);
+        expect(new Set(labels).size).toBe(labels.length);
+      },
+    );
+
+    it("names a cron job's Build section by its heading, its Deploy beside it", async () => {
+      serverState.service = svc({
+        type: "cron_job",
+        url: null,
+        repo: "https://github.com/acme/app",
+        schedule: "*/15 * * * *",
+        command: "node cron.js",
+        runtime: "node",
+        builder: "native",
+      });
+      renderSettings();
+
+      const navigation = await screen.findByRole("navigation", {
+        name: "Settings sections",
+      });
+      expect(
+        within(navigation)
+          .getAllByRole("link")
+          .slice(0, 4)
+          .map((link) => [link.getAttribute("href"), link.textContent]),
+      ).toEqual([
+        ["#general", "General"],
+        ["#compute", "Compute"],
+        ["#build", "Build"],
+        ["#deploy", "Deploy"],
+      ]);
+    });
+
+    it("keeps an image-backed service's Image section, with no Build", async () => {
+      serverState.service = svc({
+        repo: null,
+        runtime: "image",
+        imagePath: "docker.io/acme/app:1",
+      });
+      renderSettings();
+
+      await sectionHrefs();
+      expect(headings().filter((text) => text === "Image")).toHaveLength(1);
+      expect(headings()).not.toContain("Build");
+      const source = document.getElementById("source")!;
+      expect(source.tagName).toBe("SECTION");
+      expect(
+        within(source).getByText("Source", { selector: "dt" }),
+      ).toBeInTheDocument();
+      expect(
+        within(source).getByText("Credential", { selector: "dt" }),
+      ).toBeInTheDocument();
+    });
+
+    // Links from before the merge name #source: it is the Source row now. Like
+    // #compute, it renders only once the service read lands.
+    it("scrolls a repo-backed service's #source to the Build section's Source row", async () => {
+      let reload = () => {};
+      function Page() {
+        const [, setTick] = useState(0);
+        reload = () => setTick((tick) => tick + 1);
+        return <ServiceSettingsPage serviceId="app" />;
+      }
+      const rootRoute = createRootRoute();
+      const router = createRouter({
+        routeTree: rootRoute.addChildren([
+          createRoute({
+            getParentRoute: () => rootRoute,
+            path: "/services/$serviceId/settings",
+            component: Page,
+          }),
+        ]),
+        history: createMemoryHistory({
+          initialEntries: ["/services/app/settings#source"],
+        }),
+        context: { client: {} as never, session: null },
+      });
+      const scroll = vi.mocked(Element.prototype.scrollIntoView);
+      serverState.service = null;
+      serverState.loading = true;
+      render(<RouterProvider router={router} />);
+      await sectionHrefs();
+      scroll.mockClear();
+
+      serverState.service = svc({
+        repo: "https://github.com/acme/app",
+        runtime: "node",
+        builder: "native",
+      });
+      serverState.loading = false;
+      act(() => reload());
+
+      await waitFor(() =>
+        expect(scroll.mock.contexts).toContain(
+          document.querySelector("#build #source"),
+        ),
+      );
+    });
   });
 
   // static_site is the other publicly-routed type and has no coverage of this
@@ -1299,10 +1455,11 @@ describe("ServiceSettingsPage", () => {
       }),
     ).toBeInTheDocument();
     expect(screen.getByText("Auto-Deploy")).toBeInTheDocument();
-    // The repo lives in the Source card like any other type (w4/498).
-    const sourceCard = document.getElementById("source")!;
+    // The repo is the Build card's Source row, as on Render (w3-routine/241).
+    const sourceRow = document.getElementById("source")!;
+    expect(sourceRow.closest("section")?.id).toBe("build");
     expect(
-      await within(sourceCard).findByText(/acme \/ reports/),
+      await within(sourceRow).findByText(/acme \/ reports/),
     ).toBeInTheDocument();
     // Docker repo-backed cron exposes Dockerfile Path + Docker Build Context Directory,
     // while keeping Pre-Deploy, Start/Docker Command, and Build Command hidden.
@@ -1356,7 +1513,14 @@ describe("ServiceSettingsPage", () => {
     );
     expect(buildRegion).toHaveTextContent("Dockerfile Path");
     expect(buildRegion).toHaveTextContent("Docker Build Context Directory");
-    expect(buildRegion).not.toHaveTextContent("Build Command");
+    // The Runtime row's note names Build Command; no row is one.
+    expect(
+      [
+        ...buildRegion!.querySelectorAll(
+          '[data-skeleton-row="editable-field"]',
+        ),
+      ].map((row) => row.textContent),
+    ).not.toContainEqual(expect.stringContaining("Build Command"));
   });
 
   it("exposes editable Build Command in Build for a native repo-backed cron job (w22/m849)", async () => {

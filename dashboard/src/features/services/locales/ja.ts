@@ -2812,14 +2812,6 @@ const jaServices: Record<string, TranslationEntry> = {
     description:
       "Actor attribution suffix on a recent edge-cache activity row in Settings",
   },
-  "services.runtimeTitle": {
-    message: "ランタイム",
-    description: "Settings tab runtime section title (Render parity)",
-  },
-  "services.runtimeDescription": {
-    message: "bex がこのサービスをビルドして実行する環境です。",
-    description: "Settings tab runtime section description",
-  },
   "services.runtimeLabel": {
     message: "ランタイム",
     description: "Settings runtime select label",

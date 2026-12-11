@@ -36,6 +36,12 @@ Re-read 2026-12-07 for w1/234 (`index-C1TLYQNg.js`, `rF` and `xk`):
 - Under it, an image-backed service shows a read-only optional **Credential** field: the credential's name, or "No credentials" (`xk`).
 - "The image URL and credential used for your `<userFacingType>`." over an **Image URL** field, a **Credential (Optional)** field and **Edit** opening **Update Image** (`FSe`) is a Workflow service's Deploy section only (`userFacingType: "workflow"`), which bex does not serve.
 
+Re-read 2026-12-11 for w3-routine/241 (`index-C1TLYQNg.js`, the Settings route's section list for `Server` and for `CronJob`):
+
+- A server's sections are **General**, **Build** (or **Image**), **Deploy**, then Custom Domains, PR Previews, Networking, Authentication, Edge Caching, Notifications, Log Stream, Health Checks, Maintenance Mode and **Delete or suspend**. A cron job's are **General**, **Compute**, **Build** (or **Image**), **Deploy**, Log Stream, Notifications and **Delete or suspend**. There is one Build section, and no Runtime section.
+- A repository-backed **Build** section's rows, in order: **Source** (`cw`), **Branch** (`Kx`), **Root Directory** (`S5`), then Registry Credential, Dockerfile Path and Docker Build Context Directory for a Docker build or **Build Command** for a native one, Publish Directory for a static site, Git Credentials (`u5`) and **Build Filters** (`n5`). A service linked to a build source shows Source, then **Build Source**.
+- No Settings row picks a runtime. [Native runtimes](https://render.com/docs/native-runtimes) § Changing a service's runtime (read 2026-12-11): "scroll down to the Build section. Under Source, click Edit", and the **Update Source** dialog asks for Branch, Runtime and the build and start commands.
+
 ### Modal copy, tabs, and permissions
 
 - **Edit button:** disabled only when `updatePermission.hasPermission === false` (`updateServer` / `updateCronJob`), showing `noPermissionMessage` in a tooltip. A suspended service does not disable the button.

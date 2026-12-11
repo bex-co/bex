@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import type { en } from "@/i18n";
 import {
@@ -41,6 +41,11 @@ type TranslationKey = Parameters<Translate>[0];
 
 export interface BuildDeploySectionProps {
   serviceId: string;
+  /**
+   * The Build card's first rows: Source and Branch, then Runtime, as Render's
+   * Build section opens with Source (w3-routine/241).
+   */
+  sourceRows?: ReactNode;
   /** spec.rootDir; empty/null builds from the repo root. */
   rootDir: string | null;
   /** Render runtime; docker enables Dockerfile Path and uses Docker Command. */
@@ -214,13 +219,13 @@ export function AutoDeployFieldRow({
 }
 
 /**
- * The Settings tab's Build and Deploy cards (w5/m13). Ordinary services put
- * source in the unified ServiceSourceCard (every non-static type, cron
- * included, w4/498). Source changes are saved for the
- * next deploy rather than triggering one immediately.
+ * The Settings tab's Build and Deploy cards (w5/m13). The Build card opens
+ * with the service's Source rows (sourceRows), as Render's Build section does
+ * (w3-routine/241).
  */
 export function BuildDeploySection({
   serviceId,
+  sourceRows,
   rootDir,
   runtime = null,
   builder = null,
@@ -300,6 +305,7 @@ export function BuildDeploySection({
           <CardDescription>{t("services.buildDescription")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
+          {sourceRows}
           <EditableFieldRow
             label={t("services.buildDeployRootDirLabel")}
             hint={t("services.buildDeployRootDirHint")}

@@ -13,7 +13,6 @@ export type ServiceSettingsSectionId =
   | "compute"
   | "deploy"
   | "source"
-  | "runtime"
   | "build"
   | "static-site"
   | "domains"
@@ -39,12 +38,32 @@ export interface SettingsSectionsService {
 }
 
 /**
+ * Render's Runtime choice (w5/m152) for a repo-backed service: bex-api's
+ * setRuntime refuses a static site (no runtime) and an image-backed one (a
+ * source change, not a runtime one). Render changes a runtime from Source's
+ * Edit, so the picker is a row of the Build section right under Source and
+ * Branch, not a section of its own (w3-routine/241).
+ */
+export function hasRuntimeRow(service: SettingsSectionsService): boolean {
+  return (
+    Boolean(service.repo) &&
+    !isStaticSiteType(service.type) &&
+    service.runtime !== "image"
+  );
+}
+
+/**
  * The sections of a service's Settings page, in page order. The page renders
  * exactly these, its navigation links them, and its pending skeleton draws one
  * region for each, so the three cannot drift apart (w5/m124). An undefined
  * service is one not loaded (still loading, failed or not found): the page then
  * shows General, Notifications and Health Checks, whose rows stay disabled until
  * it arrives (w6/027).
+ *
+ * A repo-backed service has one Build section whose first rows are Source and
+ * Branch, as on Render, which titles its section Build and opens it with
+ * Source (w3-routine/241); `source` is the section of an image-backed service
+ * (titled Image) or one linked to a build source, which build nothing here.
  */
 export function serviceSettingsSections(
   service: SettingsSectionsService | undefined,
@@ -53,26 +72,19 @@ export function serviceSettingsSections(
   const { type, repo } = service;
   const cron = isCronType(type);
   const staticSite = isStaticSiteType(type);
-  // Render's Runtime picker (w5/m152): a repo-backed service moves between
-  // docker and the native runtimes. bex-api's setRuntime refuses a static site
-  // (no runtime) and an image-backed one (a source change, not a runtime one).
-  const runtime = Boolean(repo) && !staticSite && service.runtime !== "image";
+  const sourceSection: ServiceSettingsSectionId = repo ? "build" : "source";
   const sections: ServiceSettingsSectionId[] = ["general"];
   if (cron) {
     // A cron job has no Compute page: its plan is the Compute section right
-    // after General, as on Render (w3/m554). Source holds the image or repo
-    // like any other type, so an image cron's image can be seen and changed
-    // (w4/498). Its Deploy section holds the schedule and command. A
-    // git-sourced cron job still builds, so it keeps Build (w2/m9, w5/010).
-    sections.push("compute", "source", "deploy");
-    if (runtime) sections.push("runtime");
-    if (repo) sections.push("build");
+    // after General, as on Render (w3/m554). Build (or Image) holds the repo
+    // or image like any other type, so an image cron's image can be seen and
+    // changed (w4/498). Its Deploy section, after it as on Render, holds the
+    // schedule and command.
+    sections.push("compute", sourceSection, "deploy");
   } else {
-    sections.push("source");
+    sections.push(sourceSection);
     // An Existing Image service has no build: its Deploy card stands alone.
     if (!repo && !staticSite) sections.push("deploy");
-    if (runtime) sections.push("runtime");
-    if (repo) sections.push("build");
     if (staticSite) sections.push("static-site");
     // Custom domains, the platform subdomain and the inbound IP allowlist exist
     // only for a type served at a public host (w6/m46, w7/m32): bex-api refuses

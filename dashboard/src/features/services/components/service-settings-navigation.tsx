@@ -2,7 +2,6 @@ import {
   Bell,
   CirclePause,
   CirclePlay,
-  Cpu,
   FileText,
   Globe2,
   GitBranch,
@@ -54,10 +53,6 @@ const SECTION_ITEMS: Record<ServiceSettingsSectionId, SectionItem> = {
   source: {
     labelKey: "services.buildTitle",
     icon: GitBranch,
-  },
-  runtime: {
-    labelKey: "services.runtimeTitle",
-    icon: Cpu,
   },
   "static-site": {
     labelKey: "services.staticTitle",
@@ -127,13 +122,18 @@ export function ServiceSettingsNavigation({
   className?: string;
 }) {
   const { t } = useTranslations();
+  // A cron job's Deploy is a section of its own, so its Build section holds
+  // the Build card alone and is named by its heading: no label twice.
+  const separateDeploy = sections.includes("deploy");
   const items = sections.map((section) => {
     const item =
       section === "suspend" && suspended ? RESUME_ITEM : SECTION_ITEMS[section];
     const label =
       section === "source"
         ? settingsSourceTitleKey(imageSource)
-        : item.labelKey;
+        : section === "build" && separateDeploy
+          ? "services.buildTitle"
+          : item.labelKey;
     return { href: `#${section}`, label: t(label), icon: item.icon };
   });
 

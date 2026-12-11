@@ -10,7 +10,10 @@ import ko from "@/features/services/locales/ko";
 import pt from "@/features/services/locales/pt";
 import ru from "@/features/services/locales/ru";
 import zh from "@/features/services/locales/zh";
-import { ServiceSourceCard } from "@/features/services/components/service-source-card";
+import {
+  ServiceSourceCard,
+  ServiceSourceRows,
+} from "@/features/services/components/service-source-card";
 import { SettingsSectionSkeleton } from "@/features/services/components/service-settings-skeleton";
 import type { SourceMutationResult } from "@/features/services/hooks/use-source-mutation";
 import type { BranchCheck } from "@/features/git/lib/branch-lookup";
@@ -18,18 +21,24 @@ import type { BranchCheck } from "@/features/git/lib/branch-lookup";
 const navigate = vi.fn();
 let currentBase: "/services" | "/static" = "/services";
 
-const setImage = vi.fn(async (): Promise<SourceMutationResult> => ({
-  ok: true,
-  deployId: "dep-img-1",
-}));
-const setRepo = vi.fn(async (): Promise<SourceMutationResult> => ({
-  ok: true,
-  deployId: "dep-git-1",
-}));
-const linkBuildSource = vi.fn(async (): Promise<SourceMutationResult> => ({
-  ok: true,
-  deployId: "dep-bds-1",
-}));
+const setImage = vi.fn(
+  async (): Promise<SourceMutationResult> => ({
+    ok: true,
+    deployId: "dep-img-1",
+  }),
+);
+const setRepo = vi.fn(
+  async (): Promise<SourceMutationResult> => ({
+    ok: true,
+    deployId: "dep-git-1",
+  }),
+);
+const linkBuildSource = vi.fn(
+  async (): Promise<SourceMutationResult> => ({
+    ok: true,
+    deployId: "dep-bds-1",
+  }),
+);
 let repoLastError: string | null = null;
 let imageLastError: string | null = null;
 let linkLastError: string | null = null;
@@ -1172,6 +1181,55 @@ describe("ServiceSourceCard", () => {
 // Connect and re-saved the same image.
 // Render looks a branch up before Update Source saves it, and saves the
 // repository's spelling (w2/m863).
+// w3-routine/241: a repository-backed service's Source opens its Build card,
+// as Render's Build section does, instead of a second card titled Build.
+describe("ServiceSourceRows", () => {
+  const props = {
+    serviceId: "srv-1",
+    serviceType: "web_service",
+    repo: "https://github.com/acme/api",
+    branch: "release",
+    runtime: "node",
+    imagePath: null,
+    registryCredentialId: null,
+    buildSourceId: null,
+    startCommand: "npm start",
+  };
+
+  it("draws Source with its help, the repository and Edit, then Branch, and no card", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<ServiceSourceRows {...props} />);
+    const [source, branch] = [...container.children];
+
+    expect(container.querySelector('[data-slot="card"]')).toBeNull();
+    expect(container.querySelector("h2")).toBeNull();
+    expect(source).toHaveAttribute("id", "source");
+    expect(source).toHaveTextContent(
+      /^SourceThe build source for your Web Servicegithub\.com · acme \/ apiEdit$/,
+    );
+    expect(branch).toHaveTextContent(/^Branchrelease$/);
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(
+      screen.getByRole("dialog", { name: "Update Source" }),
+    ).toBeInTheDocument();
+  });
+
+  it("warns when the GitHub app can no longer read the repository, and only then", () => {
+    const { rerender } = render(
+      <ServiceSourceRows {...props} repoAccessLost />,
+    );
+    expect(screen.getByTestId("source-repo-access-lost")).toHaveTextContent(
+      "bex's GitHub app can't read this repository",
+    );
+
+    rerender(<ServiceSourceRows {...props} repoAccessLost={false} />);
+    expect(
+      screen.queryByTestId("source-repo-access-lost"),
+    ).not.toBeInTheDocument();
+  });
+});
+
 describe("ServiceSourceCard — the Branch check (w2/m863)", () => {
   const NOT_FOUND =
     "Branch not found in this repository. Choose another branch.";

@@ -1,11 +1,4 @@
 import { useState } from "react";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-} from "@/common/components/ui/card";
 import { Button } from "@/common/components/ui/button";
 import {
   Select,
@@ -51,7 +44,7 @@ function currentRuntime(
   return isDockerBuild({ runtime, builder }) ? "docker" : null;
 }
 
-export interface RuntimeSectionProps {
+export interface RuntimeRowProps {
   serviceId: string;
   /** The saved runtime (docker or a native language; empty for legacy). */
   runtime: string | null | undefined;
@@ -60,16 +53,13 @@ export interface RuntimeSectionProps {
 }
 
 /**
- * Settings section for Render's Runtime: Docker or a native runtime, saved
- * after a confirmation because bex-api's `setRuntime` rebuilds and redeploys
- * the service. Repo-backed, non-static services only; the Settings page gates
- * rendering (an image-backed service or a static site has no runtime to pick).
+ * The Build card's Runtime row: Docker or a native runtime, saved after a
+ * confirmation because bex-api's `setRuntime` rebuilds and redeploys the
+ * service. It sits under Source and Branch, where Render changes a runtime
+ * (Source's Edit, w3-routine/241). Repo-backed, non-static services only:
+ * the Settings page gates it with hasRuntimeRow.
  */
-export function RuntimeSection({
-  serviceId,
-  runtime,
-  builder,
-}: RuntimeSectionProps) {
+export function RuntimeRow({ serviceId, runtime, builder }: RuntimeRowProps) {
   const { t } = useTranslations();
   const { setRuntime, saving } = useRuntime();
   const { denied: createDenied, reason: createReason } =
@@ -83,60 +73,54 @@ export function RuntimeSection({
   const selectedLabel = selected ? t(LABEL_KEYS[selected]) : "";
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("services.runtimeTitle")}</CardTitle>
-        <CardDescription>{t("services.runtimeDescription")}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-          <div className="min-w-0">
-            <div className="text-sm text-muted-foreground">
-              {t("services.runtimeLabel")}
-            </div>
-            <div className="mt-1 text-sm text-muted-foreground">
-              {t("services.runtimeNote")}
-            </div>
-            {createReason ? (
-              <div className="mt-1 text-sm text-muted-foreground">
-                {createReason}
-              </div>
-            ) : null}
+    <div className="space-y-4" data-slot="runtime-row">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="min-w-0">
+          <div className="text-sm font-medium">
+            {t("services.runtimeLabel")}
           </div>
-          <Select
-            value={selected ?? ""}
-            disabled={saving || createDenied}
-            onValueChange={(v) => setDraft(v as GitRuntime)}
+          <div className="mt-1 text-sm text-muted-foreground">
+            {t("services.runtimeNote")}
+          </div>
+          {createReason ? (
+            <div className="mt-1 text-sm text-muted-foreground">
+              {createReason}
+            </div>
+          ) : null}
+        </div>
+        <Select
+          value={selected ?? ""}
+          disabled={saving || createDenied}
+          onValueChange={(v) => setDraft(v as GitRuntime)}
+        >
+          <SelectTrigger
+            aria-label={t("services.runtimeLabel")}
+            size="sm"
+            className="w-full sm:w-40"
           >
-            <SelectTrigger
-              aria-label={t("services.runtimeLabel")}
-              size="sm"
-              className="w-full sm:w-40"
-            >
-              <SelectValue placeholder={t("services.runtimePlaceholder")} />
-            </SelectTrigger>
-            <SelectContent>
-              {SETTINGS_RUNTIMES.map((r) => (
-                <SelectItem key={r} value={r}>
-                  {t(LABEL_KEYS[r])}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+            <SelectValue placeholder={t("services.runtimePlaceholder")} />
+          </SelectTrigger>
+          <SelectContent>
+            {SETTINGS_RUNTIMES.map((r) => (
+              <SelectItem key={r} value={r}>
+                {t(LABEL_KEYS[r])}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <PermissionTooltip reason={createReason}>
-            <Button
-              size="sm"
-              disabled={!dirty || saving || createDenied}
-              onClick={() => setConfirming(true)}
-            >
-              {saving ? t("services.runtimeSaving") : t("services.runtimeSave")}
-            </Button>
-          </PermissionTooltip>
-        </div>
-      </CardContent>
+      <div className="flex flex-wrap items-center gap-2">
+        <PermissionTooltip reason={createReason}>
+          <Button
+            size="sm"
+            disabled={!dirty || saving || createDenied}
+            onClick={() => setConfirming(true)}
+          >
+            {saving ? t("services.runtimeSaving") : t("services.runtimeSave")}
+          </Button>
+        </PermissionTooltip>
+      </div>
 
       <ConfirmDialog
         open={confirming}
@@ -157,6 +141,6 @@ export function RuntimeSection({
           });
         }}
       />
-    </Card>
+    </div>
   );
 }

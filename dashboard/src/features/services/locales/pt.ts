@@ -2844,14 +2844,6 @@ const ptServices: Record<string, TranslationEntry> = {
     description:
       "Actor attribution suffix on a recent edge-cache activity row in Settings",
   },
-  "services.runtimeTitle": {
-    message: "Runtime",
-    description: "Settings tab runtime section title (Render parity)",
-  },
-  "services.runtimeDescription": {
-    message: "O ambiente em que o bex faz o build e executa este serviço.",
-    description: "Settings tab runtime section description",
-  },
   "services.runtimeLabel": {
     message: "Runtime",
     description: "Settings runtime select label",

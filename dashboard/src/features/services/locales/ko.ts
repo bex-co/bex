@@ -2796,14 +2796,6 @@ const koServices: Record<string, TranslationEntry> = {
     description:
       "Actor attribution suffix on a recent edge-cache activity row in Settings",
   },
-  "services.runtimeTitle": {
-    message: "런타임",
-    description: "Settings tab runtime section title (Render parity)",
-  },
-  "services.runtimeDescription": {
-    message: "bex가 이 서비스를 빌드하고 실행하는 환경입니다.",
-    description: "Settings tab runtime section description",
-  },
   "services.runtimeLabel": {
     message: "런타임",
     description: "Settings runtime select label",

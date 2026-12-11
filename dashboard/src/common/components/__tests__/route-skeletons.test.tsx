@@ -372,7 +372,7 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     unmount();
   });
 
-  it.each([[<ServiceSettingsSkeleton key="service" />, 13]])(
+  it.each([[<ServiceSettingsSkeleton key="service" />, 11]])(
     "keeps long-page section navigation at narrow and wide breakpoints",
     (component, count) => {
       const { container, unmount } = render(component);
@@ -393,8 +393,41 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     },
   );
 
-  it("matches the compact ready-state Source card instead of an editable form", () => {
+  // A repo-backed service's Source opens its Build card, as Render's Build
+  // section opens with Source (w3-routine/241): no Source card of its own.
+  it("opens a repo-backed service's Build card with its Source, Branch and Runtime rows", () => {
     const { container } = render(<ServiceSettingsSkeleton />);
+    expect(
+      container.querySelector('[data-skeleton-region="source"]'),
+    ).toBeNull();
+    const content = container.querySelector(
+      '[data-skeleton-region="build"] > [data-slot="card"] [data-slot="card-content"]',
+    );
+    expect(
+      [...(content?.children ?? [])]
+        .slice(0, 4)
+        .map((row) => row.getAttribute("data-skeleton-row")),
+    ).toEqual(["source", "branch", "runtime", "editable-field"]);
+    const source = content?.querySelector('[data-skeleton-row="source"]');
+    expect(source).toHaveTextContent("Source");
+    expect(source).toHaveTextContent("The build source for your Web Service");
+    expect(source).toHaveTextContent("github.com · example / app");
+    // Edit, touch-responsive like the ready row's button.
+    expect(source?.querySelector(".invisible.h-8")).toHaveClass(
+      "max-lg:h-11",
+      "pointer-coarse:h-11",
+    );
+    expect(
+      content?.querySelector('[data-skeleton-row="branch"]'),
+    ).toHaveTextContent("Branchmain");
+  });
+
+  it("matches the compact ready-state Source card instead of an editable form", () => {
+    const { container } = render(
+      <ServiceSettingsSkeleton
+        service={{ type: "web_service", repo: null, buildSourceId: "bds-1" }}
+      />,
+    );
     const source = container.querySelector<HTMLElement>(
       '[data-skeleton-region="source"]',
     );
@@ -405,7 +438,6 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     expect(fields).not.toBeNull();
     expect(fields).toHaveClass("grid", "sm:grid-cols-2", "text-sm");
     expect(fields?.children).toHaveLength(2);
-    expect(fields?.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(4);
     expect(fields?.querySelector(".h-9")).toBeNull();
     const heading = source?.querySelector('[data-slot="card-header"]');
     // Edit sits in the header's action slot as a touch-responsive ReservedButton.
@@ -484,11 +516,14 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
       const card = container.querySelector(
         '[data-skeleton-region="build"] > [data-slot="card"]',
       );
+      const rows = [
+        ...(card?.querySelectorAll('[data-skeleton-row="editable-field"]') ??
+          []),
+      ];
+      // The editable rows' words: the Runtime row's note names Build Command.
       return {
-        text: card?.textContent ?? "",
-        editableRows:
-          card?.querySelectorAll('[data-skeleton-row="editable-field"]')
-            .length ?? 0,
+        text: rows.map((row) => row.textContent).join("\n"),
+        editableRows: rows.length,
       };
     };
     const docker = buildCard("docker");
@@ -2201,7 +2236,9 @@ describe("service settings structural card skeletons (w3/175)", () => {
   });
 
   it("reserves Runtime, Edge Caching and Maintenance plan-dependent copy and touch controls", () => {
-    const runtime = settingsCard(web, "runtime");
+    const runtime = settingsCard(web, "build")?.querySelector(
+      '[data-skeleton-row="runtime"]',
+    );
     expect(runtime?.textContent).toContain("Node");
     expect(runtime?.querySelectorAll(".max-lg\\:h-11")).toHaveLength(2);
 
@@ -2227,8 +2264,6 @@ describe("service settings structural card skeletons (w3/175)", () => {
   it("reserves touch-responsive controls on every interactive Settings card", () => {
     const webSections = [
       "general",
-      "source",
-      "runtime",
       "build",
       "domains",
       "notifications",

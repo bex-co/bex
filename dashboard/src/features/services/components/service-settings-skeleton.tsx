@@ -59,9 +59,10 @@ import {
   runsBuildCommand,
   supportsMaxShutdownDelay,
 } from "@/features/services/lib/service-type";
-import type {
-  ServiceSettingsSectionId,
-  SettingsSectionsService,
+import {
+  hasRuntimeRow,
+  type ServiceSettingsSectionId,
+  type SettingsSectionsService,
 } from "@/features/services/lib/settings-sections";
 import {
   isImageSettingsSource,
@@ -737,43 +738,84 @@ function DeployCardSkeleton({
   );
 }
 
-function RuntimeCardSkeleton({
-  service,
-}: {
-  service: SettingsSkeletonService;
-}) {
+/**
+ * The Build card's Source and Branch rows (ServiceSourceRows): Render's Build
+ * section opens with Source, its help, the repository and Edit (w3-routine/241).
+ */
+function SourceRowsSkeleton({ service }: { service: SettingsSkeletonService }) {
   const { t } = useTranslations();
   return (
-    <Card>
-      <CardHeadingSkeleton
-        title={t("services.runtimeTitle")}
-        description={t("services.runtimeDescription")}
-      />
-      <CardContent className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-          <div className="min-w-0">
-            <div className="relative w-fit text-sm">
-              <ReservedText>{t("services.runtimeLabel")}</ReservedText>
-            </div>
-            <div className="relative mt-1 w-fit text-sm">
-              <ReservedText>{t("services.runtimeNote")}</ReservedText>
-            </div>
+    <>
+      <div className="space-y-2" data-skeleton-row="source">
+        <div>
+          <div className="relative w-fit text-sm font-medium">
+            <ReservedText>{t("services.buildDeploySourceLabel")}</ReservedText>
           </div>
-          <CompactSelectSkeleton
-            label={t(runtimeSelectLabelKey(service) as Parameters<typeof t>[0])}
-          />
+          <div className="relative mt-1 w-fit text-sm">
+            <ReservedText>
+              {settingsSourceDescription(false, service.type, t)}
+            </ReservedText>
+          </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 break-all font-mono text-sm font-medium">
+            <span className="relative inline-block max-w-full">
+              <ReservedText>
+                {service.repo ? formatRepoLabel(service.repo) : ""}
+              </ReservedText>
+            </span>
+          </span>
           <ReservedButton
-            variant="default"
+            variant="outline"
             size="sm"
             className={TOUCH_TARGET_HEIGHT}
           >
-            {t("services.runtimeSave")}
+            {t("services.sourceEdit")}
           </ReservedButton>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+      <div className="space-y-2" data-skeleton-row="branch">
+        <div className="relative w-fit text-sm font-medium">
+          <ReservedText>{t("services.buildDeployBranchLabel")}</ReservedText>
+        </div>
+        <div className="break-all font-mono text-sm font-medium">
+          <span className="relative inline-block max-w-full">
+            <ReservedText>{service.branch || "main"}</ReservedText>
+          </span>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** The Build card's Runtime row (RuntimeRow). */
+function RuntimeRowSkeleton({ service }: { service: SettingsSkeletonService }) {
+  const { t } = useTranslations();
+  return (
+    <div className="space-y-4" data-skeleton-row="runtime">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="min-w-0">
+          <div className="relative w-fit text-sm font-medium">
+            <ReservedText>{t("services.runtimeLabel")}</ReservedText>
+          </div>
+          <div className="relative mt-1 w-fit text-sm">
+            <ReservedText>{t("services.runtimeNote")}</ReservedText>
+          </div>
+        </div>
+        <CompactSelectSkeleton
+          label={t(runtimeSelectLabelKey(service) as Parameters<typeof t>[0])}
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <ReservedButton
+          variant="default"
+          size="sm"
+          className={TOUCH_TARGET_HEIGHT}
+        >
+          {t("services.runtimeSave")}
+        </ReservedButton>
+      </div>
+    </div>
   );
 }
 
@@ -837,6 +879,10 @@ function BuildSectionSkeleton({
           description={t("services.buildDescription")}
         />
         <CardContent className="space-y-6">
+          <SourceRowsSkeleton service={service} />
+          {hasRuntimeRow(service) ? (
+            <RuntimeRowSkeleton service={service} />
+          ) : null}
           <EditableFieldRowSkeleton
             label={t("services.buildDeployRootDirLabel")}
             hint={t("services.buildDeployRootDirHint")}
@@ -1473,8 +1519,6 @@ export function SettingsSectionSkeleton({
           showAutoDeploy={Boolean(service.buildSourceId)}
         />
       );
-    case "runtime":
-      return <RuntimeCardSkeleton service={service} />;
     case "build":
       return <BuildSectionSkeleton service={service} />;
     case "static-site":

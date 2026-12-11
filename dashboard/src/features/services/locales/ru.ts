@@ -2842,14 +2842,6 @@ const ruServices: Record<string, TranslationEntry> = {
     description:
       "Actor attribution suffix on a recent edge-cache activity row in Settings",
   },
-  "services.runtimeTitle": {
-    message: "Среда выполнения",
-    description: "Settings tab runtime section title (Render parity)",
-  },
-  "services.runtimeDescription": {
-    message: "Окружение, в котором bex собирает и запускает этот сервис.",
-    description: "Settings tab runtime section description",
-  },
   "services.runtimeLabel": {
     message: "Среда выполнения",
     description: "Settings runtime select label",

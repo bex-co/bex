@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { RuntimeSection } from "@/features/services/components/runtime-section";
+import { RuntimeRow } from "@/features/services/components/runtime-row";
 
 // Stub the mutation hook so tests don't need an Apollo context.
 const mockSetRuntime = vi.fn().mockResolvedValue(true);
@@ -13,13 +13,13 @@ function picker() {
   return screen.getByRole("combobox", { name: "Runtime" });
 }
 
-describe("RuntimeSection", () => {
+describe("RuntimeRow", () => {
   beforeEach(() => {
     mockSetRuntime.mockClear();
   });
 
   it("shows the current runtime and the rebuild note", () => {
-    render(<RuntimeSection serviceId="web" runtime="node" builder="native" />);
+    render(<RuntimeRow serviceId="web" runtime="node" builder="native" />);
     expect(picker()).toHaveTextContent("Node");
     expect(
       screen.getByText(
@@ -31,7 +31,7 @@ describe("RuntimeSection", () => {
 
   it("offers Render's runtimes in Render's order", async () => {
     const user = userEvent.setup();
-    render(<RuntimeSection serviceId="web" runtime="node" builder="native" />);
+    render(<RuntimeRow serviceId="web" runtime="node" builder="native" />);
     await user.click(picker());
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
       "Docker",
@@ -45,14 +45,14 @@ describe("RuntimeSection", () => {
   });
 
   it("reads a legacy Dockerfile build with no runtime as Docker", () => {
-    render(<RuntimeSection serviceId="web" runtime="" builder="dockerfile" />);
+    render(<RuntimeRow serviceId="web" runtime="" builder="dockerfile" />);
     expect(picker()).toHaveTextContent("Docker");
   });
 
   it("calls setRuntime with the selected runtime only after confirming", async () => {
     const user = userEvent.setup();
     render(
-      <RuntimeSection serviceId="web" runtime="docker" builder="docker" />,
+      <RuntimeRow serviceId="web" runtime="docker" builder="docker" />,
     );
 
     await user.click(picker());
@@ -76,7 +76,7 @@ describe("RuntimeSection", () => {
   it("saves nothing when the confirmation is cancelled", async () => {
     const user = userEvent.setup();
     render(
-      <RuntimeSection serviceId="web" runtime="docker" builder="docker" />,
+      <RuntimeRow serviceId="web" runtime="docker" builder="docker" />,
     );
 
     await user.click(picker());
