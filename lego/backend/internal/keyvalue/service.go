@@ -941,6 +941,17 @@ func (s *Service) EnableInternalAuth(ctx context.Context, name string) (KeyValue
 	if kv.Spec.InternalAuth {
 		return s.view(kv), nil
 	}
+	// Whether internal clients need the password is the store's access
+	// control, which a protected environment keeps to Admins as it keeps the
+	// IP rules (w4/m594), and enabling it rolls the store's proxy, which dunning
+	// enforcement holds (w36/m982). Enabling it again changes nothing, so it
+	// stays open above.
+	if err := s.requireUnprotected(ctx, kv, core.VerbChangeAccessControl); err != nil {
+		return KeyValueView{}, err
+	}
+	if err := s.RequireBillingMutation(ctx, kv.Labels[core.LabelTenant]); err != nil {
+		return KeyValueView{}, err
+	}
 	// A merge patch of the one field, like setSuspended's: it cannot lose to
 	// the operator's status writes or to another setting change (w36/m981).
 	return s.patchKeyValueObj(ctx, kv, func(kv *appv1alpha1.KeyValue) { kv.Spec.InternalAuth = true }, false)
@@ -1475,6 +1486,18 @@ func (patch KeyValuePatch) apply(kv *appv1alpha1.KeyValue) {
 	}
 }
 
+// dunningHolds reports whether moving a store from spec to next changes a
+// setting dunning enforcement holds (w36/m982): the eviction policy, the
+// persistence mode unless it turns persistence off, or the rules in effect on
+// a store left reachable from outside. Withdrawing external access, turning
+// persistence off and a rename shed what the store runs, so they stay open,
+// like postgres' pooler turned off.
+func dunningHolds(spec, next appv1alpha1.KeyValueSpec) bool {
+	return next.MaxmemoryPolicy != spec.MaxmemoryPolicy ||
+		(next.PersistenceMode != spec.PersistenceMode && next.PersistenceMode != appv1alpha1.KeyValuePersistenceOff) ||
+		(next.Public && core.AllowListChanged(spec.Public, spec.IPAllowList, next.Public, next.IPAllowList))
+}
+
 // externalAccessRestarts reports whether turning external access on would
 // restart the running store: an older store whose pod template has never run
 // the TLS listener external access is served on. A store that switches its
@@ -1570,8 +1593,18 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 	if patch, err = patch.settleFree(kv); err != nil {
 		return KeyValueView{}, err
 	}
-	if patch.Plan != nil {
+	candidate := kv.DeepCopy()
+	patch.apply(candidate)
+	// A plan change is paid intent (ADR046) and takes setPlan's gate; the
+	// settings dunning enforcement holds meet that gate alone, as postgres'
+	// checkUpdateFields holds its billed dimensions (w36/m982).
+	switch {
+	case patch.Plan != nil:
 		if err := s.RequirePlanBilling(ctx, kv.Labels[core.LabelTenant], tiers.Valkey.CanonicalID(*patch.Plan)); err != nil {
+			return KeyValueView{}, err
+		}
+	case dunningHolds(kv.Spec, candidate.Spec):
+		if err := s.RequireBillingMutation(ctx, kv.Labels[core.LabelTenant]); err != nil {
 			return KeyValueView{}, err
 		}
 	}
@@ -1585,8 +1618,6 @@ func (s *Service) updateKeyValue(ctx context.Context, name string, patch KeyValu
 			return KeyValueView{}, err
 		}
 	}
-	candidate := kv.DeepCopy()
-	patch.apply(candidate)
 	if apiequality.Semantic.DeepEqual(kv.Spec, candidate.Spec) {
 		return s.view(kv), nil
 	}

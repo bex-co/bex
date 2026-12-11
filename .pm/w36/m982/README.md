@@ -1,17 +1,17 @@
 # w36 · m982 — Key Value setting changes obey billing enforcement and protected environments, as Postgres's do
 
-**Worker:** worker36 **Goal:** A billing-enforced workspace cannot change a Key Value's network, eviction, persistence or authentication settings, and a non-Admin cannot enable internal authentication in a protected environment, as already holds for Postgres. **Status:** todo
+**Worker:** worker36 **Goal:** A billing-enforced workspace cannot change a Key Value's network, eviction, persistence or authentication settings, and a non-Admin cannot enable internal authentication in a protected environment, as already holds for Postgres. **Status:** todo (t001, t002 and t004–t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Every Key Value setting change passes the billing gate, not only a plan change](t001.md) | 30m | — |
-| t002 | [Enabling internal auth in a protected environment is Admin-only](t002.md) | 25m | — |
+| t001 | [Every Key Value setting change passes the billing gate, not only a plan change](done/t001.md) — **DONE** | 30m | — |
+| t002 | [Enabling internal auth in a protected environment is Admin-only](done/t002.md) — **DONE** | 25m | — |
 | t003 | [Live check on dev-36](t003.md) | 30m | t001, t002 |
-| t004 | [Render parity](t004.md) | 20m | t003 |
-| t005 | [Simplify](t005.md) | 15m | t004 |
-| t006 | [Test coverage](t006.md) | 30m | t004 |
+| t004 | [Render parity](done/t004.md) — **DONE** | 20m | t003 |
+| t005 | [Simplify](done/t005.md) — **DONE** | 15m | t004 |
+| t006 | [Test coverage](done/t006.md) — **DONE** | 30m | t004 |
 | t007 | [Closeout](t007.md) | 15m | t006 |
 
 ## Definition of done
@@ -29,3 +29,7 @@
 - **Expected outcome:** A delinquent workspace can no longer open a Key Value's external endpoint or start persistence, and a protected environment's Key Value authentication changes only by an Admin's hand.
 - **Why now:** Postgres got these gates on 2026-12-07 (w36/m842); Key Value is the remaining datastore without them, and opening `public` starts metered egress in a workspace that is already not paying.
 - **Render parity:** Included: REST, GraphQL and MCP Key Value writes, and the dashboard's Key Value settings.
+
+## Outcome
+
+- **2026-12-11:** a Key Value change with no plan meets the dunning gate whenever it changes the eviction policy, turns on a durable persistence mode, or changes the rules in effect on a store it leaves reachable, and enabling internal auth meets it too: each answers `409 BILLING_ENFORCED` on REST, GraphQL and MCP and writes nothing. Withdrawing external access, turning persistence off, a rename and a re-sent value stay open, as w34-routine/362 asked and as Postgres's pooler turned off does. Enabling internal auth in a protected environment is Admin-only (`core.VerbChangeAccessControl`, the IP rules' verb), and the dashboard's button reads `keyValueActions`' `update_ip_allow_list` row. The Render line above cites w4/m127 for durability and eviction changes; w8-routine/187 retired that, so those changes stay open to Developers (`docs/ADR032-environments.md`), and only the IP rules and now internal auth are restricted. Definition of done item 3 holds: `go test ./...` passes in `lego/backend`. Items 1 and 2 hold in-process on every surface (`TestKeyValueSettingChangesUnderBillingEnforcement`, `TestKeyValueChangesThatShedStayOpenUnderBillingEnforcement`, `TestProtectedKeyValueInternalAuthNeedsAnAdmin`).

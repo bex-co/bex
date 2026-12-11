@@ -113,6 +113,43 @@ describe("a protected Key Value's admin-only controls", () => {
     expect(screen.getByDisplayValue("203.0.113.0/24")).toBeInTheDocument();
   });
 
+  // w36/m982: whether internal clients need the password is the store's
+  // access control, decided by the same row as its IP rules.
+  it("disables enabling internal authentication for a Developer with Render's reason", async () => {
+    vi.mocked(useAdminOnlyActions).mockReturnValue((action) =>
+      action === "update_ip_allow_list" ? ADMIN_ONLY_REASON : undefined,
+    );
+    const user = userEvent.setup();
+    render(
+      <ConnectionInfoPanel
+        id="red-cache"
+        name="cache"
+        internalAuth={false}
+        isPublic
+      />,
+    );
+    const button = screen.getByRole("button", {
+      name: "Enable Internal Authentication",
+    });
+    expect(button).toBeDisabled();
+    expect(await tooltipOf(user, button)).toBe(ADMIN_ONLY_REASON);
+    expect(screen.getByRole("button", { name: /reveal/i })).toBeEnabled();
+  });
+
+  it("keeps enabling internal authentication for an Admin", () => {
+    render(
+      <ConnectionInfoPanel
+        id="red-cache"
+        name="cache"
+        internalAuth={false}
+        isPublic
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Enable Internal Authentication" }),
+    ).toBeEnabled();
+  });
+
   it("keeps them for an Admin", async () => {
     const user = userEvent.setup();
     render(<KeyValueNetworkingPanel id="red-cache" />);

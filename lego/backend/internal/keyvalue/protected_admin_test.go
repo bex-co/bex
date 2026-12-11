@@ -203,6 +203,81 @@ func TestProtectedKeyValueRefusalOverREST(t *testing.T) {
 	}
 }
 
+// Whether internal clients need the password is the store's access control,
+// which a protected environment keeps to Admins as it keeps the IP rules
+// (w36/m982 t002). Before, a Developer enabled it, dropping every open
+// unauthenticated connection of the environment's services. The dashboard's
+// control reads the projection's update_ip_allow_list row, so the row and the
+// verb must agree for every role.
+func TestProtectedKeyValueInternalAuthNeedsAnAdmin(t *testing.T) {
+	roles := []struct {
+		name  string
+		authz core.Checker
+	}{{"admin", allowAllRelations{}}, {"developer", denyWorkspaceManage{}}, {"viewer", viewerOnly{}}}
+	for _, role := range roles {
+		for _, protected := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/protected=%t", role.name, protected), func(t *testing.T) {
+				svc, cl, _ := protectedReadyKeyValue(t, protected)
+				svc.Authz = role.authz
+				ctx := ctxAsCaller()
+				acts, err := svc.ActionCapabilities(ctx, "red-cache")
+				if err != nil {
+					t.Fatal(err)
+				}
+				row := actionByID(t, acts, core.ActionUpdateIPAllowList)
+				_, err = svc.EnableInternalAuth(ctx, "red-cache")
+				if (row.Outcome == core.DecisionAllowed) != (err == nil) {
+					t.Fatalf("projection %+v and EnableInternalAuth error %v disagree", row, err)
+				}
+				var kv appv1alpha1.KeyValue
+				if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "red-cache"}, &kv); err != nil {
+					t.Fatal(err)
+				}
+				switch {
+				case role.name == "developer" && protected:
+					if !adminOnlyRefusal(err) {
+						t.Fatalf("a Developer on a protected store = %v, want the coded admin-only refusal", err)
+					}
+				case role.name == "viewer":
+					if !errors.Is(err, core.ErrForbidden) {
+						t.Fatalf("a Viewer = %v, want forbidden", err)
+					}
+				case err != nil:
+					t.Fatalf("an allowed caller was refused: %v", err)
+				}
+				if kv.Spec.InternalAuth != (err == nil) {
+					t.Fatalf("internalAuth = %t after err=%v", kv.Spec.InternalAuth, err)
+				}
+			})
+		}
+	}
+
+	t.Run("enabling it again changes nothing, so it stays open", func(t *testing.T) {
+		svc, cl, _ := protectedReadyKeyValue(t, true)
+		var kv appv1alpha1.KeyValue
+		if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: "red-cache"}, &kv); err != nil {
+			t.Fatal(err)
+		}
+		kv.Spec.InternalAuth = true
+		if err := cl.Update(context.Background(), &kv); err != nil {
+			t.Fatal(err)
+		}
+		svc.Authz = denyWorkspaceManage{}
+		if v, err := svc.EnableInternalAuth(ctxAsCaller(), "red-cache"); err != nil || !v.InternalAuth {
+			t.Fatalf("a Developer re-enabling it = %+v, %v; want the store as it is", v, err)
+		}
+	})
+
+	t.Run("REST answers 403 with the code", func(t *testing.T) {
+		svc, _, _ := protectedReadyKeyValue(t, true)
+		svc.Authz = denyWorkspaceManage{}
+		got := serveREST(svc, http.MethodPost, "/v1/key-value/red-cache/internal-auth", "")
+		if got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), core.ProtectedPlacementCode) {
+			t.Fatalf("POST internal-auth = %d %s, want 403 %s", got.Code, got.Body.String(), core.ProtectedPlacementCode)
+		}
+	})
+}
+
 // The projection says what the verbs do (w4/m594): for an Admin, a Developer
 // and a Viewer, on a protected and an unprotected member, view_connection_info,
 // update_ip_allow_list and delete (w4/724) read allowed exactly when the verb

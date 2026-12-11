@@ -31,7 +31,9 @@ import (
 // dunning gate — the same core predicates setSuspended enforces.
 // view_connection_info (can_view_sensitive) and update_ip_allow_list
 // (can_create, the PATCH's own permission since w9/m619) read the same way as
-// the verbs a protected environment keeps to Admins (w4/m594), and so does
+// the verbs a protected environment keeps to Admins (w4/m594); the latter also
+// decides EnableInternalAuth, the same verb on the same permission, which the
+// dashboard's control reads (w36/m982). So does
 // delete (can_create, DeleteKeyValue's own permission, w4/724). There is
 // deliberately NO restart row: the verb does not exist for Key Value, and the
 // projection must not invent one (an absent action means "does not exist for

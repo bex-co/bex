@@ -18,6 +18,7 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import { useConnectionInfo } from "@/features/keyvalue/hooks/use-connection-info";
 import { useEnableKeyValueInternalAuth } from "@/features/keyvalue/hooks/use-enable-key-value-internal-auth";
 import { useCapabilities } from "@/features/capabilities/hooks/use-capabilities";
+import { useAdminOnlyActions } from "@/features/capabilities/hooks/use-admin-only-actions";
 import { useConnectionRevealGate } from "@/features/capabilities/hooks/use-connection-reveal-gate";
 import { isAdminOnlyRefusal } from "@/features/capabilities/lib/admin-only";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
@@ -114,6 +115,11 @@ function InternalAuthSection({
   const [open, setOpen] = useState(false);
   const capabilities = useCapabilities();
   const reasonKey = capabilities.reasonKey("can_create");
+  // Whether internal clients need the password is the store's access control,
+  // which a protected environment keeps to Admins as it keeps the IP rules:
+  // one verb decides both (w36/m982), so the same projection row does.
+  const adminOnly = useAdminOnlyActions("keyValue", id);
+  const reason = reasonKey ? t(reasonKey) : adminOnly("update_ip_allow_list");
   if (enabled) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -126,12 +132,12 @@ function InternalAuthSection({
       <p className="text-sm text-muted-foreground">
         {t("keyvalue.internalAuthOff")}
       </p>
-      <PermissionTooltip reason={reasonKey ? t(reasonKey) : undefined}>
+      <PermissionTooltip reason={reason}>
         <Button
           variant="outline"
           size="sm"
           onClick={() => setOpen(true)}
-          disabled={loading || !capabilities.canCreate}
+          disabled={loading || !capabilities.canCreate || reason != null}
         >
           {t("keyvalue.internalAuthEnable")}
         </Button>
