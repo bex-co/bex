@@ -41,7 +41,8 @@ const (
 // EOF"), and a model turn's SSE response is cut off the same way. The phases
 // that guard against a hung upstream — dial, TLS handshake, and
 // time-to-first-response-header — are bounded instead, and the request context
-// still bounds overall lifetime.
+// still bounds overall lifetime. A zero responseHeaderTimeout leaves the wait
+// for the first header to the request context alone.
 //
 // Callers must build this ONCE (sync.Once) and reuse it: a per-request client
 // discards its connection pool, so every request re-dials and re-runs the TLS

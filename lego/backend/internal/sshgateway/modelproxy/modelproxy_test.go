@@ -17,16 +17,20 @@ limitations under the License.
 package modelproxy_test
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/agentsession"
@@ -553,5 +557,100 @@ func TestProxyConcurrencyLimitPrecedesPodAndCredentialLookup(t *testing.T) {
 	}
 	if pods.calls != 0 {
 		t.Fatalf("over-limit request performed %d Pod lookups", pods.calls)
+	}
+}
+
+// w8-routine/443: a non-streamed model call (Codex's /v1/responses/compact, a
+// reasoning turn without `stream`) sends its headers only once the whole
+// answer is ready, which on a large context takes minutes. Through the
+// proxy's own vendor transport it gets its 200 however late it starts, as the
+// provider SDKs (10 minutes) and Devin's direct calls allow; only the
+// exchange's lifetime (2 h) bounds the wait. The bubble's clock makes the
+// hours instant.
+func TestProxyWaitsForALateNonStreamedAnswerAsLongAsTheExchangeLives(t *testing.T) {
+	const compacted = `{"object":"response.compaction"}`
+	synctest.Test(t, func(t *testing.T) {
+		for _, tc := range []struct {
+			delay  time.Duration
+			status int
+			body   string
+			took   time.Duration
+		}{
+			{9 * time.Minute, http.StatusOK, compacted, 9 * time.Minute},
+			{2*time.Hour + time.Minute, http.StatusBadGateway, "model upstream unavailable\n", 2 * time.Hour},
+		} {
+			transport := modelproxy.UpstreamTransport()
+			transport.DialTLSContext = func(_ context.Context, _, addr string) (net.Conn, error) {
+				if addr != "api.openai.com:443" {
+					return nil, fmt.Errorf("dialed %s, want the session's vendor", addr)
+				}
+				proxySide, vendorSide := net.Pipe()
+				go answerLate(vendorSide, tc.delay, compacted)
+				return proxySide, nil
+			}
+			broker := inMemoryBroker(liveSession("https://api.openai.com/v1"), "sk-proj-REAL", transport)
+			base, err := agentsession.ModelProxyURL("http://gateway", "tea-a-sandbox", "ags-one")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, base+"/v1/responses/compact", strings.NewReader(`{"model":"x"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer placeholder")
+			recorder := httptest.NewRecorder()
+			start := time.Now()
+			broker.Handler().ServeHTTP(recorder, req)
+			if took := time.Since(start); recorder.Code != tc.status || recorder.Body.String() != tc.body || took != tc.took {
+				t.Errorf("an answer ready after %s: %d %q after %s, want %d %q after %s", tc.delay, recorder.Code, recorder.Body, took, tc.status, tc.body, tc.took)
+			}
+		}
+	})
+}
+
+// inMemoryBroker is a broker whose mint reaches a real bex-api ModelHandler
+// in memory and whose vendor hop is transport, so it runs in a synctest
+// bubble.
+func inMemoryBroker(sess store.AgentSession, key string, transport http.RoundTripper) *modelproxy.Broker {
+	st := &fakeStore{session: sess}
+	minter := &agentsession.ModelMinter{
+		Keys:     fakeKV{data: map[string]map[string]string{agentsession.ModelKeySecretPath("tea-a"): {agentsession.ModelKeyField: key}}},
+		Sessions: st,
+		Spend:    st,
+	}
+	mint := &http.Client{Transport: serveInMemory{&agentsession.ModelHandler{Secret: secret, Minter: minter}}}
+	return &modelproxy.Broker{
+		Pods: fakePods{pod: sandboxPod("ags-one")},
+		API:  &agentsession.ModelClient{URL: "http://bex-api" + agentsession.InternalModelMintPath, Secret: secret, HTTP: mint},
+		HTTP: &http.Client{Transport: transport},
+	}
+}
+
+// serveInMemory answers each request with handler, without a socket.
+type serveInMemory struct{ handler http.Handler }
+
+func (s serveInMemory) RoundTrip(r *http.Request) (*http.Response, error) {
+	recorder := httptest.NewRecorder()
+	s.handler.ServeHTTP(recorder, r)
+	return recorder.Result(), nil
+}
+
+// answerLate is a vendor that sends a non-streamed answer, headers and all,
+// once it is ready after delay, or gives up when the proxy hangs up.
+func answerLate(conn net.Conn, delay time.Duration, body string) {
+	defer conn.Close()
+	reader := bufio.NewReader(conn)
+	request, err := http.ReadRequest(reader)
+	if err != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, request.Body)
+	hungUp := make(chan struct{})
+	go func() {
+		_, _ = reader.ReadByte()
+		close(hungUp)
+	}()
+	select {
+	case <-time.After(delay):
+		_, _ = fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
+	case <-hungUp:
 	}
 }

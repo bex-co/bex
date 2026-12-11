@@ -704,11 +704,6 @@ func upstreamURL(host, path, rawQuery, scheme string) (string, error) {
 	return parsed.String(), nil
 }
 
-// modelResponseHeaderTimeout bounds time-to-first-response-header for the
-// upstream model hop; the exchange context and response byte cap bound the SSE
-// body after headers arrive.
-const modelResponseHeaderTimeout = 60 * time.Second
-
 func (b *Broker) httpClient() *http.Client {
 	// An injected client gets the no-follow policy forced (sshgateway.NoFollow
 	// carries the rationale; the built-once client below already carries it via
@@ -718,8 +713,16 @@ func (b *Broker) httpClient() *http.Client {
 	}
 	// Built once so the vendor connection pool survives across requests — a
 	// per-turn model path re-dials otherwise.
+	//
+	// The vendor hop has no response-header bound of its own: the exchange's
+	// context (maxDuration) bounds the wait for the first header, and the
+	// response byte cap the body (w8-routine/443). A non-streamed call, such as
+	// Codex's /v1/responses/compact or a reasoning turn without `stream`, sends
+	// its headers only once the whole answer is ready, which on a large context
+	// takes minutes. The provider SDKs wait 10 minutes for one, and Devin's
+	// agent calls its provider directly.
 	b.clientOnce.Do(func() {
-		b.client = sshgateway.NewUpstreamClient(modelResponseHeaderTimeout)
+		b.client = sshgateway.NewUpstreamClient(0)
 	})
 	return b.client
 }
