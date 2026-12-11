@@ -146,7 +146,21 @@ jobs:
           REF: ${{ env.SANDBOX_EXECD_IMAGE }}@${{ needs.build.outputs.digest }}
           TAG: ${{ env.SANDBOX_EXECD_IMAGE }}:sandbox-execd-${{ github.sha }}
         run: |
-          cosign sign --yes --oidc-provider=github-actions "$REF"
+          # deploy.yml's retry: Rekor v1 answers some uploads with a server
+          # error, which cosign gives up on after two tries (run 48756060091,
+          # Sigstore incident 2026-12-11). Re-signing a digest only adds a
+          # signature. retry LIMIT ATTEMPTS CMD…
+          retry() {
+            local limit="$1" attempts="$2" attempt
+            shift 2
+            for attempt in $(seq "$attempts"); do
+              timeout "$limit" "$@" && return 0
+              echo "::warning::attempt $attempt failed: $*"
+              [ "$attempt" -lt "$attempts" ] && sleep $((attempt * 15))
+            done
+            return 1
+          }
+          retry 300 3 cosign sign --yes --oidc-provider=github-actions "$REF"
           syft "$REF" -o spdx-json > "$RUNNER_TEMP/sbom.spdx.json"
-          cosign attest --yes --oidc-provider=github-actions --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$REF"
+          retry 300 3 cosign attest --yes --oidc-provider=github-actions --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$REF"
           echo "Published $TAG@${REF##*@} — pin it as execd_image in deploy/opensandbox/sandbox-cluster.toml and the pins scripts/gitops-validate.sh checks (w22/m790)." >> "$GITHUB_STEP_SUMMARY"
