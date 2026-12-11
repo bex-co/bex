@@ -145,26 +145,26 @@ func TestListDefaultsToWorkingSetAndValidatesFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	working, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a"})
+	working, _, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a"})
 	if err != nil || len(working) != 1 || working[0].ID != id {
 		t.Fatalf("default list = %+v err=%v, want only the unarchived session", working, err)
 	}
-	archivedOnly, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a", Archived: ArchivedTrue})
+	archivedOnly, _, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a", Archived: ArchivedTrue})
 	if err != nil || len(archivedOnly) != 1 || archivedOnly[0].ID != other.ID {
 		t.Fatalf("archived=true list = %+v err=%v", archivedOnly, err)
 	}
-	all, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a", Archived: ArchivedAll})
+	all, _, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a", Archived: ArchivedAll})
 	if err != nil || len(all) != 2 {
 		t.Fatalf("archived=all list = %d rows err=%v", len(all), err)
 	}
 
-	if _, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a", Archived: "bogus"}); !isCode(err, "AGENT_SESSION_FILTER_INVALID") {
+	if _, _, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a", Archived: "bogus"}); !isCode(err, "AGENT_SESSION_FILTER_INVALID") {
 		t.Fatalf("bogus archived filter = %v, want AGENT_SESSION_FILTER_INVALID", err)
 	}
-	if _, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a", Phases: []string{"exploded"}}); !isCode(err, "AGENT_SESSION_FILTER_INVALID") {
+	if _, _, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a", Phases: []string{"exploded"}}); !isCode(err, "AGENT_SESSION_FILTER_INVALID") {
 		t.Fatalf("bogus phase filter = %v, want AGENT_SESSION_FILTER_INVALID", err)
 	}
-	if _, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a", Limit: -1}); !isCode(err, "AGENT_SESSION_FILTER_INVALID") {
+	if _, _, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a", Limit: -1}); !isCode(err, "AGENT_SESSION_FILTER_INVALID") {
 		t.Fatalf("negative limit = %v, want AGENT_SESSION_FILTER_INVALID", err)
 	}
 	_ = st

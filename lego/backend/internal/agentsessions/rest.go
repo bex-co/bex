@@ -73,7 +73,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 				return
 			}
 		}
-		views, err := s.listFetched(ctx, ListRequest{
+		views, _, err := s.listFetched(ctx, ListRequest{
 			OwnerID:         q.Get("ownerId"),
 			Archived:        q.Get("archived"),
 			Phases:          core.QueryList(q, "phase"),

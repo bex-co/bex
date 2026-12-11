@@ -260,15 +260,24 @@ func ValidateGroupListQuery(q url.Values) error {
 	return validateListCursor(q, ids.SandboxGroup)
 }
 
-// validateListCursor refuses a cursor that is not a well-formed id of the kind
-// the list pages on (a list's cursor is its last item's id).
+// validateListCursor is checkListCursor over every cursor a query names.
 func validateListCursor(q url.Values, kind ids.Kind) error {
 	for _, cursor := range q["cursor"] {
-		if got, ok := ids.KindOf(cursor); cursor != "" && (!ok || got != kind) {
-			return core.NewBadRequestError(CodeInvalidCursor,
-				fmt.Sprintf("%q is not a cursor this list issued; they look like %s-…", cursor, kind.Prefix()),
-				map[string]any{"field": "cursor"})
+		if err := checkListCursor(cursor, kind); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// checkListCursor refuses a cursor that is not a well-formed id of the kind
+// the list pages on (a list's cursor is its last item's id); none starts at
+// the head. The list verbs run it, so REST, GraphQL and MCP refuse alike.
+func checkListCursor(cursor string, kind ids.Kind) error {
+	if got, ok := ids.KindOf(cursor); cursor != "" && (!ok || got != kind) {
+		return core.NewBadRequestError(CodeInvalidCursor,
+			fmt.Sprintf("%q is not a cursor this list issued; they look like %s-…", cursor, kind.Prefix()),
+			map[string]any{"field": "cursor"})
 	}
 	return nil
 }
@@ -381,28 +390,32 @@ func (s *Service) groupLimitReached() error {
 }
 
 // ListGroups returns the caller's workspace's groups, newest first, one page of
-// at most limit after the cursor (Render's default of 20 when limit is zero).
-func (s *Service) ListGroups(ctx context.Context, after string, limit int) ([]Group, error) {
+// at most limit after the cursor (Render's default of 20 when limit is zero),
+// and the cursor of the next page (empty on the last).
+func (s *Service) ListGroups(ctx context.Context, after string, limit int) ([]Group, string, error) {
 	if err := s.Authorize(ctx, core.RelCanView); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := s.requireGroups(); err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	if err := checkListCursor(after, ids.SandboxGroup); err != nil {
+		return nil, "", err
 	}
 	rows, err := s.Groups.SandboxGroups(ctx, s.WorkspaceOrDefault(ctx))
 	if err != nil {
-		return nil, store.MapError(err)
+		return nil, "", store.MapError(err)
 	}
-	page := core.Page(rows, after, core.PageLimitOrDefault(limit), func(g store.SandboxGroup) string { return g.ID })
+	page, next := core.PageNext(rows, after, core.PageLimitOrDefault(limit), func(g store.SandboxGroup) string { return g.ID })
 	groupCap, err := s.groupCap(ctx, s.WorkspaceOrDefault(ctx))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	groups := make([]Group, 0, len(page))
 	for _, g := range page {
 		groups = append(groups, s.groupView(g, groupCap))
 	}
-	return groups, nil
+	return groups, next, nil
 }
 
 // GetGroup returns one group. With no workspace named it acts in the group's
@@ -860,7 +873,7 @@ func (s *Service) registerGroupREST(mux *http.ServeMux) {
 	s.handle(mux, "GET /v1/sandbox-groups", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		after, limit := core.PageParams(query)
-		groups, err := s.ListGroups(core.WithWorkspace(r.Context(), query.Get("ownerId")), after, limit)
+		groups, _, err := s.ListGroups(core.WithWorkspace(r.Context(), query.Get("ownerId")), after, limit)
 		if err != nil {
 			core.WriteErr(w, err)
 			return

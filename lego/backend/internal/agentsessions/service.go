@@ -1346,11 +1346,12 @@ func (req *ListRequest) storeQuery() (store.AgentSessionListQuery, error) {
 // newest first. The default request is the unarchived working set, one page of
 // defaultListLimit; the prior unbounded full-history read no longer exists. The
 // next page's cursor is the returned page's last item id (Render's idiom: a
-// shorter or empty page signals the end).
-func (s *Service) List(ctx context.Context, req ListRequest) ([]View, error) {
+// shorter or empty page signals the end), and List returns it when more
+// sessions match, empty on the last page.
+func (s *Service) List(ctx context.Context, req ListRequest) ([]View, string, error) {
 	ctx, err := s.authorizeList(ctx, req.OwnerID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	return s.listFetched(ctx, req)
 }
@@ -1371,41 +1372,48 @@ func (s *Service) authorizeList(ctx context.Context, ownerID string) (context.Co
 // listFetched is List for a workspace the caller already authorized
 // (authorizeList): the enabled check, the filter, and the rows, without the
 // gate.
-func (s *Service) listFetched(ctx context.Context, req ListRequest) ([]View, error) {
+func (s *Service) listFetched(ctx context.Context, req ListRequest) ([]View, string, error) {
 	if !s.enabled() {
-		return nil, core.ErrAgentSessionsUnavailable
+		return nil, "", core.ErrAgentSessionsUnavailable
 	}
 	query, err := req.storeQuery()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if query.CreatedBy, err = s.resolveCreatedBy(ctx, query.CreatedBy); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if req.Mine {
 		subject, err := s.actingSubject(ctx, false)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if subject == "" {
-			return nil, core.ErrForbidden
+			return nil, "", core.ErrForbidden
 		}
 		query.CreatedBy = core.AppendListValue(query.CreatedBy, subject)
 	}
 	workspaceID, ok := s.Tenant(ctx)
 	if !ok {
-		return nil, core.ErrForbidden
+		return nil, "", core.ErrForbidden
 	}
+	limit := query.Limit
+	query.Limit++ // the one past the page says whether another follows
 	rows, err := s.Store.ListAgentSessions(ctx, workspaceID, query)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	next := ""
+	if len(rows) > limit {
+		rows = rows[:limit]
+		next = rows[limit-1].ID
 	}
 	out, err := s.toViews(ctx, rows)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	s.fillPendingMessages(ctx, out)
-	return out, nil
+	return out, next, nil
 }
 
 // errArchived is the coded refusal every mutation verb returns on an archived

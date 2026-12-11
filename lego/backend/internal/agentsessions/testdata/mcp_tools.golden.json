@@ -8585,7 +8585,7 @@
       "readOnlyHint": true,
       "title": "List agent sessions"
     },
-    "description": "List cloud coding-agent sessions in a workspace: one filtered page, newest first. Defaults to the unarchived working set; archived selects false|true|all; cursor is the prior page's last session id (a shorter/empty page is the end).",
+    "description": "List cloud coding-agent sessions in a workspace: one filtered page, newest first. Defaults to the unarchived working set; archived selects false|true|all; page with cursor (the previous nextCursor), which the last page does not carry.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -8613,6 +8613,7 @@
           ]
         },
         "cursor": {
+          "description": "the previous page's nextCursor",
           "type": "string"
         },
         "limit": {
@@ -9297,6 +9298,9 @@
             "null",
             "array"
           ]
+        },
+        "nextCursor": {
+          "type": "string"
         }
       },
       "required": [

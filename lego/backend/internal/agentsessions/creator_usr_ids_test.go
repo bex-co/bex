@@ -99,7 +99,7 @@ func TestSessionCreatorsAndFilterAreUsrIDs(t *testing.T) {
 			t.Errorf("session %s createdBy = %q, want %q", id, got.CreatedBy, want)
 		}
 	}
-	listed, err := svc.List(ctx, ListRequest{})
+	listed, _, err := svc.List(ctx, ListRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}

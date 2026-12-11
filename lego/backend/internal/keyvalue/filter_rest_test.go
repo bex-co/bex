@@ -86,10 +86,24 @@ func TestRESTListKeyValueSuspendedFilter(t *testing.T) {
 		t.Errorf("suspended=not_suspended = %v, want [active-kv]", got)
 	}
 
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/key-value?suspended=true", nil))
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("suspended=true (invalid enum) => 400, got %d", rec.Code)
+	// A list, as GET /v1/postgres reads it (w34-routine/207): comma-joined
+	// and repeated values are OR'd on both routes, and every value is checked.
+	for _, route := range []string{"/v1/key-value", "/v1/redis"} {
+		for _, query := range []string{"?suspended=suspended,not_suspended", "?suspended=suspended&suspended=not_suspended"} {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest("GET", route+query, nil))
+			var page []map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &page); rec.Code != http.StatusOK || err != nil || len(page) != 2 {
+				t.Errorf("GET %s%s = %d %s, want both instances", route, query, rec.Code, rec.Body.String())
+			}
+		}
+		for _, query := range []string{"?suspended=true", "?suspended=bogus", "?suspended=suspended,bogus", "?suspended=not_suspended&suspended=bogus"} {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest("GET", route+query, nil))
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("GET %s%s = %d, want 400", route, query, rec.Code)
+			}
+		}
 	}
 }
 

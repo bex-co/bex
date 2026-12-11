@@ -381,7 +381,7 @@ func TestAPIKeySessionAndAttachmentAttribution(t *testing.T) {
 
 	// Key-registry outage fails closed on session/attachment verbs.
 	svc.KeyCreators = failingKeyCreators{err: errors.New("hydra down")}
-	if _, err := svc.List(keyAlice, ListRequest{OwnerID: ws, Mine: true}); !errors.Is(err, core.ErrAuthzUnavailable) {
+	if _, _, err := svc.List(keyAlice, ListRequest{OwnerID: ws, Mine: true}); !errors.Is(err, core.ErrAuthzUnavailable) {
 		t.Fatalf("List(mine=true) on outage = %v, want ErrAuthzUnavailable", err)
 	}
 	if _, err := svc.UploadAttachment(keyAlice, UploadAttachmentRequest{

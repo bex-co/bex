@@ -505,6 +505,17 @@ func Page[T any](items []T, after string, limit int, cursorOf func(T) string) []
 	return items[start:end]
 }
 
+// PageNext is Page plus the cursor that continues it: the page's last item's
+// cursor when more items follow it, empty when the page ends the list, so a
+// caller knows the last page without asking for an empty one.
+func PageNext[T any](items []T, after string, limit int, cursorOf func(T) string) (page []T, next string) {
+	page = Page(items, after, limit, cursorOf)
+	if n := len(page); n > 0 && cursorOf(page[n-1]) != cursorOf(items[len(items)-1]) {
+		next = cursorOf(page[n-1])
+	}
+	return page, next
+}
+
 // StablePage applies cursor pagination only when requested. An omitted
 // cursor+limit returns items unchanged, preserving pre-pagination clients'
 // complete-list response and ordering. A requested page is sorted by its

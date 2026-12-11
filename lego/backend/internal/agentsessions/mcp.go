@@ -77,7 +77,7 @@ type listArgs struct {
 	PRStates        []string `json:"prStates,omitempty" jsonschema:"only the sessions whose pull request is in one of these states: open, merged, closed"`
 	CreatedBefore   string   `json:"createdBefore,omitempty"`
 	CreatedAfter    string   `json:"createdAfter,omitempty"`
-	Cursor          string   `json:"cursor,omitempty"`
+	Cursor          string   `json:"cursor,omitempty" jsonschema:"the previous page's nextCursor"`
 	Limit           *int     `json:"limit,omitempty"`
 }
 
@@ -247,6 +247,8 @@ type listAttachmentsResult struct {
 
 type listResult struct {
 	AgentSessions []View `json:"agentSessions"`
+	// NextCursor, when set, is the cursor of the next (older) page.
+	NextCursor string `json:"nextCursor,omitempty"`
 }
 
 // The tool names follow the existing early-access sandbox vocabulary:
@@ -266,7 +268,7 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 	mcputil.AddTool(server, &mcp.Tool{
 		Name:        "list_agent_sessions",
 		Title:       "List agent sessions",
-		Description: "List cloud coding-agent sessions in a workspace: one filtered page, newest first. Defaults to the unarchived working set; archived selects false|true|all; cursor is the prior page's last session id (a shorter/empty page is the end).",
+		Description: "List cloud coding-agent sessions in a workspace: one filtered page, newest first. Defaults to the unarchived working set; archived selects false|true|all; page with cursor (the previous nextCursor), which the last page does not carry.",
 		InputSchema: mcputil.InputSchema[listArgs](mcputil.NonNullProps("limit")),
 	},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in listArgs) (*mcp.CallToolResult, listResult, error) {
@@ -290,13 +292,13 @@ func (s *Service) RegisterMCP(server *mcp.Server) {
 			if err != nil {
 				return nil, listResult{}, err
 			}
-			out, err := s.listFetched(bound, ListRequest{
+			out, next, err := s.listFetched(bound, ListRequest{
 				OwnerID: in.OwnerID, Archived: in.Archived, Phases: in.Phases, States: in.States, Tag: in.Tag,
 				Repo: in.Repo, AutomationID: in.AutomationID, ParentSessionID: in.ParentSessionID, Mine: in.Mine, CreatedBy: in.CreatedBy, PRStates: in.PRStates,
 				CreatedBefore: before, CreatedAfter: after,
 				Cursor: in.Cursor, Limit: limit,
 			})
-			return nil, listResult{AgentSessions: out}, err
+			return nil, listResult{AgentSessions: out, NextCursor: next}, err
 		})
 	mcputil.AddTool(server, &mcp.Tool{Name: "get_agent_session", Title: "Get agent session", Description: "Inspect one cloud coding-agent session."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in idArgs) (*mcp.CallToolResult, View, error) {

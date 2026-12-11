@@ -894,28 +894,33 @@ func (s *Service) buildDependents(ctx context.Context, ws, buildID string) (imag
 }
 
 // ListImages lists a group's builds newest first, filtered by name and status,
-// one page after the cursor.
-func (s *Service) ListImages(ctx context.Context, groupID, imageName string, statuses []string, after string, limit int) ([]Build, error) {
+// one page after the cursor, and the cursor of the next page (empty on the
+// last).
+func (s *Service) ListImages(ctx context.Context, groupID, imageName string, statuses []string, after string, limit int) ([]Build, string, error) {
 	ctx, group, err := s.imageGroup(ctx, groupID, core.RelCanView)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	if err := checkListCursor(after, ids.SandboxBuild); err != nil {
+		return nil, "", err
 	}
 	for _, st := range statuses {
 		if !slices.Contains(buildStatuses, st) {
-			return nil, core.NewBadRequestError(CodeInvalidBuildStatus,
+			return nil, "", core.NewBadRequestError(CodeInvalidBuildStatus,
 				fmt.Sprintf("%q is not a build status; use %s", st, strings.Join(buildStatuses, ", ")),
 				map[string]any{"field": "status", "supported": buildStatuses})
 		}
 	}
 	rows, err := s.Images.Store.SandboxBuilds(ctx, group.WorkspaceID, group.ID, imageName, statuses)
 	if err != nil {
-		return nil, store.MapError(err)
+		return nil, "", store.MapError(err)
 	}
 	out := make([]Build, 0, len(rows))
 	for _, b := range rows {
 		out = append(out, buildView(b))
 	}
-	return core.Page(out, after, core.PageLimitOrDefault(limit), func(b Build) string { return b.ID }), nil
+	page, next := core.PageNext(out, after, core.PageLimitOrDefault(limit), func(b Build) string { return b.ID })
+	return page, next, nil
 }
 
 // createImage resolves a create's buildId or buildName, in the group the

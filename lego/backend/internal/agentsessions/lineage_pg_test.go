@@ -145,7 +145,7 @@ func TestChildSessionLineageAuthorizationAndLimits(t *testing.T) {
 	if got, err := e.svc.Get(caller("alice"), child.ID); err != nil || got.ParentSessionID != parent.ID || got.Depth != 1 {
 		t.Fatalf("Get(child) = %+v / %v", got, err)
 	}
-	if kids, err := e.svc.List(caller("alice"), ListRequest{OwnerID: e.ws, ParentSessionID: parent.ID}); err != nil || len(kids) != 1 || kids[0].ID != child.ID {
+	if kids, _, err := e.svc.List(caller("alice"), ListRequest{OwnerID: e.ws, ParentSessionID: parent.ID}); err != nil || len(kids) != 1 || kids[0].ID != child.ID {
 		t.Fatalf("List by parent = %+v / %v", kids, err)
 	}
 

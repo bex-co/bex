@@ -50,7 +50,7 @@ func (s *Service) registerImageREST(mux *http.ServeMux) {
 	s.handle(mux, "GET /v1/sandbox-groups/{sandboxGroupId}/builds", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		after, limit := core.PageParams(query)
-		builds, err := s.ListImages(r.Context(), r.PathValue("sandboxGroupId"), query.Get("name"), core.QueryList(query, "status"), after, limit)
+		builds, _, err := s.ListImages(r.Context(), r.PathValue("sandboxGroupId"), query.Get("name"), core.QueryList(query, "status"), after, limit)
 		if err != nil {
 			core.WriteErr(w, err)
 			return
@@ -117,8 +117,9 @@ func (s *Service) imageQueryFields() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.ListImages(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), gqlutil.Str(p.Args, "name"),
+				builds, _, err := s.ListImages(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), gqlutil.Str(p.Args, "name"),
 					gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "cursor"), limit)
+				return builds, err
 			},
 		},
 		"sandboxImage": &graphql.Field{
@@ -177,12 +178,13 @@ type listImagesArgs struct {
 	SandboxGroupID string   `json:"sandboxGroupId"`
 	Name           string   `json:"name,omitempty"`
 	Status         []string `json:"status,omitempty"`
-	Cursor         string   `json:"cursor,omitempty"`
+	Cursor         string   `json:"cursor,omitempty" jsonschema:"the cursor of the previous page; omit it for the first page"`
 	Limit          *int     `json:"limit,omitempty"`
 }
 
 type listImagesResult struct {
 	SandboxImages []Build `json:"sandboxImages"`
+	Cursor        string  `json:"cursor,omitempty" jsonschema:"pass it as cursor to get the next page; absent on the last page"`
 }
 
 type getImageArgs struct {
@@ -220,7 +222,7 @@ func (s *Service) registerImageMCP(server *mcp.Server) {
 			if err != nil {
 				return nil, listImagesResult{}, err
 			}
-			out, err := s.ListImages(ctx, in.SandboxGroupID, in.Name, in.Status, in.Cursor, limit)
-			return nil, listImagesResult{SandboxImages: out}, err
+			out, next, err := s.ListImages(ctx, in.SandboxGroupID, in.Name, in.Status, in.Cursor, limit)
+			return nil, listImagesResult{SandboxImages: out, Cursor: next}, err
 		})
 }

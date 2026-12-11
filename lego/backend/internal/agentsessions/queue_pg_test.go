@@ -161,7 +161,7 @@ func TestSteerDuringATurnQueuesInsteadOfRefusing(t *testing.T) {
 	if listed := got.queued(caller("alice")); len(listed) != 4 {
 		t.Fatalf("the read's messages = %d, want 4", len(listed))
 	}
-	listed, err := e.svc.List(caller("alice"), ListRequest{OwnerID: e.ws})
+	listed, _, err := e.svc.List(caller("alice"), ListRequest{OwnerID: e.ws})
 	if err != nil || len(listed) == 0 {
 		t.Fatalf("list = %v, %v", listed, err)
 	}

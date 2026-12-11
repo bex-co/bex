@@ -1744,7 +1744,7 @@ func TestCreateWithoutProxyFailsClosed(t *testing.T) {
 func TestReadAvailabilityDoesNotDependOnModelProxy(t *testing.T) {
 	svc, _, _, _ := fixture()
 	svc.ModelProxyURL = ""
-	views, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a"})
+	views, _, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a"})
 	if err != nil {
 		t.Fatalf("list without model proxy = %v, want stored-session reads available", err)
 	}

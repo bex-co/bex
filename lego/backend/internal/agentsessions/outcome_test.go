@@ -114,7 +114,7 @@ func TestOutcomeCarriesFailureCodeAndListSkipsSummary(t *testing.T) {
 	})
 	seedCompletedTurn(st, id, 1, `{"type":"text","text":"could not start"}`)
 
-	views, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a"})
+	views, _, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a"})
 	if err != nil {
 		t.Fatal(err)
 	}

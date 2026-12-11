@@ -97,7 +97,8 @@ func (s *Service) groupQueryFields() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.ListGroups(gqlutil.OwnerScoped(p), gqlutil.Str(p.Args, "cursor"), limit)
+				groups, _, err := s.ListGroups(gqlutil.OwnerScoped(p), gqlutil.Str(p.Args, "cursor"), limit)
+				return groups, err
 			},
 		},
 		"sandboxGroup": &graphql.Field{
@@ -207,12 +208,13 @@ func (s *Service) groupMutationFields() graphql.Fields {
 }
 
 type listGroupsArgs struct {
-	Cursor string `json:"cursor,omitempty"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"the cursor of the previous page; omit it for the first page"`
 	Limit  *int   `json:"limit,omitempty"`
 }
 
 type listGroupsResult struct {
 	SandboxGroups []Group `json:"sandboxGroups"`
+	Cursor        string  `json:"cursor,omitempty" jsonschema:"pass it as cursor to get the next page; absent on the last page"`
 }
 
 type deleteResult struct {
@@ -238,8 +240,8 @@ func (s *Service) registerGroupMCP(server *mcp.Server) {
 			if err != nil {
 				return nil, listGroupsResult{}, err
 			}
-			out, err := s.ListGroups(ctx, in.Cursor, limit)
-			return nil, listGroupsResult{SandboxGroups: out}, err
+			out, next, err := s.ListGroups(ctx, in.Cursor, limit)
+			return nil, listGroupsResult{SandboxGroups: out, Cursor: next}, err
 		})
 	addTool(s, server, &mcp.Tool{Name: "get_sandbox_group", Title: "Get sandbox group", Description: "Get one sandbox group by id."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in sandboxIDArgs) (*mcp.CallToolResult, Group, error) {

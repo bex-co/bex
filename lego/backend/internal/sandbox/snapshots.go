@@ -614,24 +614,29 @@ func (s *Service) GetSnapshot(ctx context.Context, groupID, snapshotID string) (
 }
 
 // ListSnapshots lists a group's snapshots newest first, without the deleted
-// and expired ones, filtered by name and status, one page after the cursor.
-func (s *Service) ListSnapshots(ctx context.Context, groupID, snapshotName string, statuses []string, after string, limit int) ([]Snapshot, error) {
+// and expired ones, filtered by name and status, one page after the cursor,
+// and the cursor of the next page (empty on the last).
+func (s *Service) ListSnapshots(ctx context.Context, groupID, snapshotName string, statuses []string, after string, limit int) ([]Snapshot, string, error) {
 	ctx, group, err := s.snapshotGroup(ctx, groupID, core.RelCanView)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	if err := checkListCursor(after, ids.SandboxSnapshot); err != nil {
+		return nil, "", err
 	}
 	if err := validateSnapshotStatuses(statuses); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	rows, err := s.Snapshots.Store.SandboxSnapshots(ctx, group.WorkspaceID, group.ID, snapshotName, statuses, s.Now())
 	if err != nil {
-		return nil, store.MapError(err)
+		return nil, "", store.MapError(err)
 	}
 	out := make([]Snapshot, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, snapshotView(row))
 	}
-	return core.Page(out, after, core.PageLimitOrDefault(limit), func(sn Snapshot) string { return sn.ID }), nil
+	page, next := core.PageNext(out, after, core.PageLimitOrDefault(limit), func(sn Snapshot) string { return sn.ID })
+	return page, next, nil
 }
 
 // validateSnapshotStatuses refuses a status filter value that is not a

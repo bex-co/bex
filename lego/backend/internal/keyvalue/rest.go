@@ -323,10 +323,16 @@ func (s *Service) handleListKeyValues(w http.ResponseWriter, r *http.Request, d 
 	// requires it to narrow to exactly one match).
 	names := core.QueryNameList(r.URL, "name")
 	regions := core.QueryList(q, "region")
-	suspended, err := core.ParseEnum("suspended", q.Get("suspended"), core.RenderSuspended, core.RenderNotSuspended)
-	if err != nil {
-		core.WriteErr(w, err)
-		return
+	// suspended reads as GET /v1/postgres reads it, where Render declares it an
+	// array: repeated and comma-joined values are OR'd, and each must be one of
+	// the two (w34-routine/207). Render's list-key-value declares none; bex
+	// admits it as an extension (w5/060).
+	suspended := core.QueryList(q, "suspended")
+	for _, value := range suspended {
+		if _, err := core.ParseEnum("suspended", value, core.RenderSuspended, core.RenderNotSuspended); err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 	}
 	created, err := core.QueryTimeWindow(q, "createdBefore", "createdAfter")
 	if err != nil {
@@ -342,7 +348,7 @@ func (s *Service) handleListKeyValues(w http.ResponseWriter, r *http.Request, d 
 		return (len(names) == 0 || slices.Contains(names, kv.Name) || slices.Contains(names, kv.ID)) &&
 			(len(envIDs) == 0 || slices.Contains(envIDs, kv.EnvironmentID)) &&
 			(len(regions) == 0 || slices.Contains(regions, kv.Region)) &&
-			(suspended == "" || kv.Suspended == suspended) &&
+			(len(suspended) == 0 || slices.Contains(suspended, kv.Suspended)) &&
 			created.Contains(kv.CreatedAt) && updated.Contains(kv.UpdatedAt)
 	})
 	// Render's cursor-pagination envelope — a bare array breaks the official

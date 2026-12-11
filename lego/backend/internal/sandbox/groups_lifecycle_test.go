@@ -147,11 +147,11 @@ func TestGroupListPagesTwentyAtATime(t *testing.T) {
 
 	// GraphQL and MCP reach the same Service verb, so they page the same way.
 	ctx := callerCtx()
-	if got, err := f.svc.ListGroups(ctx, "", 0); err != nil || len(got) != 20 {
-		t.Fatalf("ListGroups with no limit = %d groups (%v), want Render's default of 20", len(got), err)
+	if got, next, err := f.svc.ListGroups(ctx, "", 0); err != nil || len(got) != 20 || next != got[19].ID {
+		t.Fatalf("ListGroups with no limit = %d groups, next %q (%v), want Render's default of 20 and the 20th's cursor", len(got), next, err)
 	}
-	if got, err := f.svc.ListGroups(ctx, ids[5], 500); err != nil || len(got) != 5 {
-		t.Fatalf("ListGroups after a cursor with an oversized limit = %d groups (%v), want the 5 that remain", len(got), err)
+	if got, next, err := f.svc.ListGroups(ctx, ids[5], 500); err != nil || len(got) != 5 || next != "" {
+		t.Fatalf("ListGroups after a cursor with an oversized limit = %d groups, next %q (%v), want the 5 that remain and no next cursor", len(got), next, err)
 	}
 }
 

@@ -17,6 +17,7 @@ limitations under the License.
 package api
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -37,6 +38,18 @@ var listQueryOmissions = map[string]map[string]string{
 	"list-services":      {"includePreviews": "ADR018: bex has no preview services"},
 	"list-build-sources": {"includePreviews": "ADR018: bex has no preview services"},
 	"list-postgres":      {"includeReplicas": "ADR018: read replicas are not exposed as separate list records"},
+}
+
+// listExtensionSingles are bex query extensions on a served list that share a
+// name with a Render list's explode=false array but are another parameter, so
+// they take one value; every other such extension is read as a list, as
+// Key Value's suspended is read as Postgres's (w2/m1009).
+var listExtensionSingles = map[string]map[string]string{
+	"list-webhook-events": {
+		"ownerId": "the workspace of the one webhook whose events these are, not a filter over workspaces",
+		"status":  "a delivery's outcome, delivered or failed, not a deploy's or an event's status",
+	},
+	"list-blueprint-syncs": {"ownerId": "the workspace of the one Blueprint whose syncs these are, not a filter over workspaces"},
 }
 
 type listHandlerRoot struct {
@@ -127,6 +140,20 @@ func TestListOperationsConsumeAdmittedQueries(t *testing.T) {
 			opParams[operation] = pm
 		}
 	}
+	// The names some Render list declares as an explode=false array: a bex
+	// extension of the same name on another list reads it as a list too
+	// (w2/m1009; Key Value's suspended is Postgres's).
+	renderListArrays := map[string]bool{}
+	for op, pm := range opParams {
+		if _, isList := contract.allowedQuery[op]["limit"]; !isList {
+			continue
+		}
+		for name, p := range pm {
+			if isExplodeFalseArray(p) {
+				renderListArrays[name] = true
+			}
+		}
+	}
 
 	pkgCache := map[string]*parsedPkg{}
 	seen := map[string]bool{}
@@ -151,27 +178,8 @@ func TestListOperationsConsumeAdmittedQueries(t *testing.T) {
 		seen[op.OperationID] = true
 		t.Run(op.OperationID, func(t *testing.T) {
 			got := listHandlerQueryReads(t, pkgCache, root)
-			for param := range params {
-				if listQueryOmissions[op.OperationID][param] != "" {
-					continue
-				}
-				if !got.reads[param] {
-					t.Errorf("%s admits %q but its REST handler never reads it; implement it or document a deliberate omission in ADR018", op.OperationID, param)
-					continue
-				}
-				// Every explode=false array parameter must be parsed with a
-				// comma-splitting/multi-value helper (core.QueryList or
-				// core.QueryNameList), and explode=false `name` arrays must use
-				// core.QueryNameList so percent-encoded literal commas survive
-				// (w8/m55).
-				if isExplodeFalseArray(opParams[op][param]) {
-					if !got.commaListReads[param] {
-						t.Errorf("%s declares %q as an explode=false array, but its REST handler does not parse it with core.QueryList or core.QueryNameList", op.OperationID, param)
-					}
-					if param == "name" && !got.nameListReads[param] {
-						t.Errorf("%s declares %q as an explode=false name array, but its REST handler does not parse it with core.QueryNameList (needed for literal commas, w8/m55)", op.OperationID, param)
-					}
-				}
+			for _, problem := range listQueryReadErrors(op.OperationID, params, opParams[op], renderListArrays, got) {
+				t.Error(problem)
 			}
 			for param := range listQueryOmissions[op.OperationID] {
 				if _, ok := params[param]; !ok {
@@ -179,6 +187,11 @@ func TestListOperationsConsumeAdmittedQueries(t *testing.T) {
 				}
 				if got.reads[param] {
 					t.Errorf("%q is now consumed; remove stale omission", param)
+				}
+			}
+			for param := range listExtensionSingles[op.OperationID] {
+				if _, ok := renderQueryExtensions[compatOperationID(op.OperationID)][param]; !ok || !renderListArrays[param] || got.commaListReads[param] {
+					t.Errorf("stale listExtensionSingles entry %q: no longer a single-valued extension sharing a Render list array's name", param)
 				}
 			}
 		})
@@ -192,6 +205,70 @@ func TestListOperationsConsumeAdmittedQueries(t *testing.T) {
 		if !seen[op] {
 			t.Errorf("listQueryOmissions references unguarded or removed operation %q", op)
 		}
+	}
+	for op := range listExtensionSingles {
+		if !seen[op] {
+			t.Errorf("listExtensionSingles references unguarded or removed operation %q", op)
+		}
+	}
+}
+
+// listQueryReadErrors is what the census finds wrong with one served list's
+// reads: an admitted query its handler never reads, and a list filter it reads
+// as one value. declared is the operation's own query parameters; listArrays
+// the names some Render list declares as an explode=false array.
+func listQueryReadErrors(opID string, admitted map[string]struct{}, declared map[string]*openapi3.Parameter, listArrays map[string]bool, got queryReadSummary) []string {
+	var problems []string
+	for param := range admitted {
+		if listQueryOmissions[opID][param] != "" {
+			continue
+		}
+		if !got.reads[param] {
+			problems = append(problems, fmt.Sprintf("%s admits %q but its REST handler never reads it; implement it or document a deliberate omission in ADR018", opID, param))
+			continue
+		}
+		// Every explode=false array parameter must be parsed with a
+		// comma-splitting/multi-value helper (core.QueryList or
+		// core.QueryNameList), and explode=false `name` arrays must use
+		// core.QueryNameList so percent-encoded literal commas survive
+		// (w8/m55).
+		if isExplodeFalseArray(declared[param]) {
+			if !got.commaListReads[param] {
+				problems = append(problems, fmt.Sprintf("%s declares %q as an explode=false array, but its REST handler does not parse it with core.QueryList or core.QueryNameList", opID, param))
+			}
+			if param == "name" && !got.nameListReads[param] {
+				problems = append(problems, fmt.Sprintf("%s declares %q as an explode=false name array, but its REST handler does not parse it with core.QueryNameList (needed for literal commas, w8/m55)", opID, param))
+			}
+		}
+		// A bex extension is held to the arity of Render's same-named list
+		// filter: a single read drops a repeated value and refuses a comma
+		// pair (w34-routine/207).
+		_, extension := renderQueryExtensions[compatOperationID(opID)][param]
+		if extension && declared[param] == nil && listArrays[param] && !got.commaListReads[param] && listExtensionSingles[opID][param] == "" {
+			problems = append(problems, fmt.Sprintf("%s admits %q as a bex extension, and a Render list declares %q as an explode=false array, but its REST handler does not parse it with core.QueryList or core.QueryNameList", opID, param, param))
+		}
+	}
+	return problems
+}
+
+// The census holds an extension to the arity of Render's same-named list
+// filter: Key Value's suspended read as one value, as it was before w2/m1009,
+// is a finding; read as a list, or listed in listExtensionSingles, it is not.
+func TestListCensusHoldsExtensionsToRenderListArity(t *testing.T) {
+	admitted := map[string]struct{}{"suspended": {}}
+	listArrays := map[string]bool{"suspended": true, "status": true}
+	single := queryReadSummary{reads: map[string]bool{"suspended": true, "status": true}, commaListReads: map[string]bool{}, nameListReads: map[string]bool{}}
+	for _, op := range []string{"list-key-value", "list-redis"} {
+		if got := listQueryReadErrors(op, admitted, nil, listArrays, single); len(got) != 1 || !strings.Contains(got[0], `admits "suspended" as a bex extension`) {
+			t.Errorf("%s with suspended read singly = %q, want one finding naming it", op, got)
+		}
+	}
+	asList := queryReadSummary{reads: map[string]bool{"suspended": true}, commaListReads: map[string]bool{"suspended": true}, nameListReads: map[string]bool{}}
+	if got := listQueryReadErrors("list-key-value", admitted, nil, listArrays, asList); len(got) != 0 {
+		t.Errorf("suspended read as a list = %q, want no finding", got)
+	}
+	if got := listQueryReadErrors("list-webhook-events", map[string]struct{}{"status": {}}, nil, listArrays, single); len(got) != 0 {
+		t.Errorf("a listed single-valued extension = %q, want no finding", got)
 	}
 }
 

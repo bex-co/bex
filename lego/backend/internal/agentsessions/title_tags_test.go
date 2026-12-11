@@ -92,7 +92,7 @@ func TestListFiltersByStateAndTag(t *testing.T) {
 	list := func(req ListRequest) map[string]bool {
 		t.Helper()
 		req.OwnerID = "tea-a"
-		views, err := svc.List(caller("alice"), req)
+		views, _, err := svc.List(caller("alice"), req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +122,7 @@ func TestListFiltersByStateAndTag(t *testing.T) {
 	if got := list(ListRequest{States: []string{StateNeedsInput}}); len(got) != 0 {
 		t.Errorf("state=needs_input = %v, want none", got)
 	}
-	if _, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a", States: []string{"bogus"}}); !isCode(err, "AGENT_SESSION_FILTER_INVALID") {
+	if _, _, err := svc.List(caller("alice"), ListRequest{OwnerID: "tea-a", States: []string{"bogus"}}); !isCode(err, "AGENT_SESSION_FILTER_INVALID") {
 		t.Errorf("unknown state = %v, want AGENT_SESSION_FILTER_INVALID", err)
 	}
 }

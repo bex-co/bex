@@ -889,7 +889,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.listFetched(ctx, ListRequest{
+				views, _, err := s.listFetched(ctx, ListRequest{
 					OwnerID:         gqlutil.Str(p.Args, "ownerId"),
 					Archived:        gqlutil.Str(p.Args, "archived"),
 					Phases:          gqlutil.StringList(p.Args["phases"]),
@@ -906,6 +906,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 					Cursor:          gqlutil.Str(p.Args, "cursor"),
 					Limit:           limit,
 				})
+				return views, err
 			},
 		},
 		"agentSessionTranscript": &graphql.Field{

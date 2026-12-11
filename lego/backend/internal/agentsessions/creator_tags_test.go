@@ -49,7 +49,7 @@ func twoMemberFixture(t *testing.T) (*Service, *fakeStore, string, string) {
 
 func listIDs(t *testing.T, svc *Service, ctx context.Context, req ListRequest) []string {
 	t.Helper()
-	views, err := svc.List(ctx, req)
+	views, _, err := svc.List(ctx, req)
 	if err != nil {
 		t.Fatalf("list %+v: %v", req, err)
 	}
@@ -104,12 +104,12 @@ func TestListCreatorFilterRefusals(t *testing.T) {
 	for i := range many {
 		many[i] = "subject-" + strings.Repeat("x", i+1)
 	}
-	if _, err := svc.List(caller("alice"), ListRequest{CreatedBy: many}); !isCode(err, "AGENT_SESSION_FILTER_INVALID") {
+	if _, _, err := svc.List(caller("alice"), ListRequest{CreatedBy: many}); !isCode(err, "AGENT_SESSION_FILTER_INVALID") {
 		t.Fatalf("21 createdBy values = %v, want AGENT_SESSION_FILTER_INVALID", err)
 	}
 	// An identity with no subject has no "mine": refused, never widened to all.
 	noSubject := core.WithIdentity(context.Background(), core.Identity{Method: "session"})
-	if _, err := svc.List(noSubject, ListRequest{Mine: true}); err == nil {
+	if _, _, err := svc.List(noSubject, ListRequest{Mine: true}); err == nil {
 		t.Fatal("mine with no caller subject must be refused")
 	}
 }

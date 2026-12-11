@@ -56,7 +56,7 @@ func (s *Service) registerSnapshotREST(mux *http.ServeMux) {
 	s.handle(mux, "GET /v1/sandbox-groups/{sandboxGroupId}/snapshots", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		after, limit := core.PageParams(query)
-		snaps, err := s.ListSnapshots(core.WithWorkspace(r.Context(), query.Get("ownerId")), r.PathValue("sandboxGroupId"),
+		snaps, _, err := s.ListSnapshots(core.WithWorkspace(r.Context(), query.Get("ownerId")), r.PathValue("sandboxGroupId"),
 			query.Get("name"), core.QueryList(query, "status"), after, limit)
 		if err != nil {
 			core.WriteErr(w, err)
@@ -127,8 +127,9 @@ func (s *Service) snapshotQueryFields() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.ListSnapshots(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), gqlutil.Str(p.Args, "name"),
+				snaps, _, err := s.ListSnapshots(gqlutil.OwnerScoped(p), p.Args["sandboxGroupId"].(string), gqlutil.Str(p.Args, "name"),
 					gqlutil.StringList(p.Args["status"]), gqlutil.Str(p.Args, "cursor"), limit)
+				return snaps, err
 			},
 		},
 		"sandboxSnapshot": &graphql.Field{
@@ -213,12 +214,13 @@ type listSnapshotsArgs struct {
 	SandboxGroupID string   `json:"sandboxGroupId"`
 	Name           string   `json:"name,omitempty"`
 	Status         []string `json:"status,omitempty"`
-	Cursor         string   `json:"cursor,omitempty"`
+	Cursor         string   `json:"cursor,omitempty" jsonschema:"the cursor of the previous page; omit it for the first page"`
 	Limit          *int     `json:"limit,omitempty"`
 }
 
 type listSnapshotsResult struct {
 	SandboxSnapshots []Snapshot `json:"sandboxSnapshots"`
+	Cursor           string     `json:"cursor,omitempty" jsonschema:"pass it as cursor to get the next page; absent on the last page"`
 }
 
 type getSnapshotArgs struct {
@@ -251,7 +253,7 @@ func (s *Service) registerSnapshotMCP(server *mcp.Server) {
 			if err != nil {
 				return nil, listSnapshotsResult{}, err
 			}
-			out, err := s.ListSnapshots(ctx, in.SandboxGroupID, in.Name, in.Status, in.Cursor, limit)
-			return nil, listSnapshotsResult{SandboxSnapshots: out}, err
+			out, next, err := s.ListSnapshots(ctx, in.SandboxGroupID, in.Name, in.Status, in.Cursor, limit)
+			return nil, listSnapshotsResult{SandboxSnapshots: out, Cursor: next}, err
 		})
 }
