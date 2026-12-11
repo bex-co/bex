@@ -49,9 +49,9 @@ func recoveredCopy() (*appv1alpha1.Database, clusterParams) {
 	}
 }
 
-// reconcileRecoveredCluster runs one Cluster write and returns the stored
+// reconcileStoredCluster runs one Cluster write and returns the stored
 // spec and its bootstrap.recovery.
-func reconcileRecoveredCluster(t *testing.T, r *DatabaseReconciler, db *appv1alpha1.Database, p clusterParams) (spec, recovery map[string]any) {
+func reconcileStoredCluster(t *testing.T, r *DatabaseReconciler, db *appv1alpha1.Database, p clusterParams) (spec, recovery map[string]any) {
 	t.Helper()
 	cluster := &unstructured.Unstructured{}
 	cluster.SetGroupVersionKind(cnpgClusterGVK)
@@ -84,7 +84,7 @@ func TestARecoveredCopyBootstrapsTheRestoredApplicationDatabase(t *testing.T) {
 	var spec map[string]any
 	for pass := 1; pass <= 2; pass++ {
 		var recovery map[string]any
-		spec, recovery = reconcileRecoveredCluster(t, r, db, p)
+		spec, recovery = reconcileStoredCluster(t, r, db, p)
 		if recovery["database"] != "dpg_source" || recovery["owner"] != "dpg_source_user" || recovery["source"] != recoverySource {
 			t.Fatalf("pass %d: bootstrap.recovery = %v, want the source's database and owner", pass, recovery)
 		}
@@ -116,7 +116,7 @@ func TestARestoredClusterKeepsTheApplicationDatabaseCNPGAccepted(t *testing.T) {
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(db, existing).Build()
 	r := &DatabaseReconciler{Client: cl, Scheme: scheme}
 
-	_, recovery := reconcileRecoveredCluster(t, r, db, p)
+	_, recovery := reconcileStoredCluster(t, r, db, p)
 	if recovery["database"] != "app" || recovery["owner"] != "app" {
 		t.Fatalf("bootstrap.recovery = %v, want the accepted app/app kept", recovery)
 	}

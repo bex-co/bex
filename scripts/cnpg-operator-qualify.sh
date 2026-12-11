@@ -10,8 +10,9 @@
 # pg_duckdb, pg_ivm and, on 13-18, pg_similarity; w8/m92, w8/m104, w8/m109,
 # w8/m110, w8/m111, w3/m806) and
 # TestMajorUpgradeUpdatesExtensionsOnCNPG (an in-place 16 -> 18 upgrade that
-# updates extensions, w3/m724, keeps pg_ivm's views maintained, w8/m110, and
-# preserves pg_similarity, w3/m806),
+# updates extensions, w3/m724, keeps pg_ivm's views maintained, w8/m110,
+# preserves pg_similarity, w3/m806, and keeps the en_US.UTF8 locale,
+# w8-routine/m983),
 # unless BEX_CNPG_QUALIFY_TEST names others (a regular expression's
 # alternatives), such as TestOwnerPgauditAcrossRestartOnCNPG, the restart step
 # alone.

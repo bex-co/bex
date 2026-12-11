@@ -913,7 +913,10 @@ func waitFor(t *testing.T, timeout time.Duration, what string, done func() bool)
 // while continuing to update other extensions and keeping the cluster healthy.
 // It also carries the owner's pg_ivm IMMVs across the upgrade (w8/m110,
 // cnpg-1.30.1-bex.4): the views go on following their tables, refuse direct
-// writes, and one refreshed WITH NO DATA stays that way.
+// writes, and one refreshed WITH NO DATA stays that way. The database is made
+// with Render's en_US.UTF8 collation and character type (w8-routine/m983), and
+// every database keeps them, with its text order and a text index that
+// amcheck finds intact, though the Job's initdb names no locale.
 func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 	kubeconfig := os.Getenv("BEX_CNPG_KUBECONFIG")
 	if kubeconfig == "" {
@@ -939,6 +942,7 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 	}
 	seedIMMVsBeforeUpgrade(t, asOwner)
 	seedSimilarityBeforeUpgrade(t, asOwner)
+	seedLocaleBeforeUpgrade(t, kubeconfig, ns, dbname, asOwner)
 	for _, db := range databases {
 		ver, err := execCNPGSuperuserSQL(kubeconfig, ns, db, "SELECT installed_version FROM pg_catalog.pg_available_extensions WHERE name = 'pg_stat_statements'")
 		if err != nil || ver != "1.10" {
@@ -950,7 +954,45 @@ func TestMajorUpgradeUpdatesExtensionsOnCNPG(t *testing.T) {
 	verifyPostUpgradeExtensionsOnCNPG(t, kubeconfig, ns, databases, asOwner, upgradeLogs)
 	verifyIMMVsAfterUpgrade(t, kubeconfig, ns, dbname, asOwner, upgradeLogs)
 	verifySimilarityAfterUpgrade(t, asOwner)
+	verifyLocaleOnCNPG(t, kubeconfig, ns, dbname, asOwner, "after upgrade")
+	if out, err := execCNPGSuperuserSQL(kubeconfig, ns, dbname, "CREATE EXTENSION amcheck; SELECT bt_index_check('locale_probe_w', true)"); err != nil {
+		t.Fatalf("after upgrade: amcheck on the text index: %v %s", err, out)
+	}
 	verifyPostUpgradeExtensionFailureOnCNPG(t, ctx, cl, kubeconfig, ns)
+}
+
+// The databases a new cluster holds and the order and case rules of
+// Render's en_US.UTF8 (w8-routine/m983, docs/render-artifacts/postgres-locale.md).
+const (
+	localeDatabases = "SELECT string_agg(datname || '=' || datcollate || '/' || datctype, ',' ORDER BY datname) FROM pg_database"
+	localeWant      = "extra_db=en_US.UTF8/en_US.UTF8,orders_prod=en_US.UTF8/en_US.UTF8,postgres=en_US.UTF8/en_US.UTF8,template0=en_US.UTF8/en_US.UTF8,template1=en_US.UTF8/en_US.UTF8"
+	localeOrder     = "SELECT string_agg(w, ' ' ORDER BY w) FROM locale_probe"
+	localeOrderWant = "a A apple b B Banana e é _z z1 Z1 zebra Zoe"
+	localeCase      = "SELECT upper('é') || lower('É') || initcap('élan vital') || ('Émile Zola' ILIKE 'émile%')::text"
+	localeCaseWant  = "ÉéÉlan Vitaltrue"
+)
+
+// seedLocaleBeforeUpgrade gives the owner a text-indexed table of words whose
+// en_US.UTF8 order differs from C's in case, accents and punctuation.
+func seedLocaleBeforeUpgrade(t *testing.T, kubeconfig, ns, dbname string, asOwner func(string) (string, error)) {
+	t.Helper()
+	mustOwner(t, asOwner, "CREATE TABLE locale_probe (w text NOT NULL);"+
+		" INSERT INTO locale_probe SELECT unnest(array['a','B','b','A','_z','Z1','z1','é','e','Zoe','zebra','apple','Banana']);"+
+		" CREATE INDEX locale_probe_w ON locale_probe (w)")
+	verifyLocaleOnCNPG(t, kubeconfig, ns, dbname, asOwner, "before upgrade")
+}
+
+func verifyLocaleOnCNPG(t *testing.T, kubeconfig, ns, dbname string, asOwner func(string) (string, error), when string) {
+	t.Helper()
+	if out, err := execCNPGSuperuserSQL(kubeconfig, ns, dbname, localeDatabases); err != nil || out != localeWant {
+		t.Fatalf("%s: databases' collation/ctype = %q (%v), want %q", when, out, err, localeWant)
+	}
+	if got := mustOwner(t, asOwner, localeOrder); got != localeOrderWant {
+		t.Fatalf("%s: text order = %q, want %q", when, got, localeOrderWant)
+	}
+	if got := mustOwner(t, asOwner, localeCase); got != localeCaseWant {
+		t.Fatalf("%s: case rules = %q, want %q", when, got, localeCaseWant)
+	}
 }
 
 func execCNPGSuperuserSQL(kubeconfig, ns, db, sql string) (string, error) {

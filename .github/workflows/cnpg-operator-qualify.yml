@@ -21,7 +21,9 @@ name: CloudNativePG operator qualification (kind)
 # TestMajorUpgradeUpdatesExtensionsOnCNPG: an in-place 16 -> 18 upgrade, after
 # which the primary has updated every installed extension (patch 0002,
 # w3/m724), the owner's pg_ivm views follow their tables again (patch 0003,
-# w8/m110), and pg_similarity survives with its GIN index (w3/m806). A CloudNativePG bump that loses one of bex's patches fails here
+# w8/m110), pg_similarity survives with its GIN index (w3/m806), and every
+# database keeps the en_US.UTF8 locale it was made with, its text order and an
+# intact text index (w8-routine/m983). A CloudNativePG bump that loses one of bex's patches fails here
 # before it reaches production. Both architectures: production's nodes are amd64, local
 # clusters arm64.
 #

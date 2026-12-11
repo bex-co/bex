@@ -1,16 +1,16 @@
 # w8-routine · m983 — A new Postgres sorts and compares text as Render's does: `en_US.UTF8` collation and character type, not `C`
 
-**Worker:** worker8 **Goal:** a database created on bex orders text, folds case and matches `ILIKE`, `lower()`, `upper()`, `initcap()`, `~*` and `citext` the way the same database does on Render, whose databases are created with the `en_US.UTF8` collation and character type.
+**Worker:** worker8 **Goal:** a database created on bex orders text, folds case and matches `ILIKE`, `lower()`, `upper()`, `initcap()`, `~*` and `citext` the way the same database does on Render, whose databases are created with the `en_US.UTF8` collation and character type. **Status:** todo (t001–t005 done 2026-12-11; t006, the production check, waits for production to run the change)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A new database's cluster is initialized with Render's `en_US.UTF8` collation and character type; an existing cluster keeps its own | 45m | — |
-| [t002](t002.md) | An `en_US.UTF8` database survives an in-place major upgrade, whose `initdb` passes no locale today | 1h30m | t001 |
-| [t003](t003.md) | Blast radius: restores, read replicas, the operand base image's glibc and ADR092's "bex sets no locale" | 30m | t001 |
-| [t004](t004.md) | Simplify | 15m | t002, t003 |
-| [t005](t005.md) | Test coverage | 30m | t002, t003, t004 |
+| [t001](done/t001.md) | A new database's cluster is initialized with Render's `en_US.UTF8` collation and character type; an existing cluster keeps its own — DONE | 45m | — |
+| [t002](done/t002.md) | An `en_US.UTF8` database survives an in-place major upgrade, whose `initdb` passes no locale today — DONE | 1h30m | t001 |
+| [t003](done/t003.md) | Blast radius: restores, read replicas, the operand base image's glibc and ADR092's "bex sets no locale" — DONE | 30m | t001 |
+| [t004](done/t004.md) | Simplify — DONE | 15m | t002, t003 |
+| [t005](done/t005.md) | Test coverage — DONE | 30m | t002, t003, t004 |
 | [t006](t006.md) | Closeout: production check with the bex CLI | 20m | t005 |
 
 Total: **6 tasks, about 3h50m**.
@@ -52,4 +52,4 @@ Found by routine `cli-qa` sweep r-f1d7, 07:34–07:40 UTC. Production moved to p
 - **Why now:** every database created today is created with `C`, and a database's collation cannot be changed after `initdb`, so each one adds to the residual t003 records. The operand image already has the locale, so the change is small; the in-place upgrade (t002) is the part that needs care.
 - **Render parity task omitted:** no REST, GraphQL, MCP or dashboard field reads or sets a database's locale on Render or on bex; the parity is the SQL behavior, which t006 checks on production.
 - **Severity:** major. Results change silently; nothing errors.
-- **Unverified:** Render's value for a database created in 2026 (t001 captures it); whether Render sets `lc_messages`/`lc_monetary`/`lc_numeric`/`lc_time` to `en_US.UTF8` too; whether CNPG 1.30.1's in-place upgrade already copes with a non-`C` cluster (read from its code, not run: t002).
+- **Unverified:** Render's value for a database created in 2026 (t001 captures it); whether Render sets `lc_messages`/`lc_monetary`/`lc_numeric`/`lc_time` to `en_US.UTF8` too; whether CNPG 1.30.1's in-place upgrade already copes with a non-`C` cluster (read from its code, not run: t002). **Update 2026-12-11:** the upgrade copes with no patch, since PostgreSQL 16+'s `pg_upgrade` copies `template0`'s locale (run on the pinned operands, [t002](done/t002.md)). Render's 2026 value and its `lc_*` settings are still unread live ([w8-routine/448](../blocked/448.md)); bex leaves the four `lc_*` settings `C`.

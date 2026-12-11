@@ -701,15 +701,15 @@ func cnpgClusterSpec(p clusterParams) map[string]any {
 			"plugin": barmanCloudPlugin(sourceServerName, false),
 		}}
 	} else {
-		spec["bootstrap"] = map[string]any{
-			"initdb": map[string]any{
-				bootstrapDatabase: p.dbname,
-				bootstrapOwner:    p.owner,
-				// Create pg_stat_statements so top-queries introspection works
-				// without a manual CREATE EXTENSION after provisioning.
-				"postInitSQL": []any{"CREATE EXTENSION IF NOT EXISTS pg_stat_statements"},
-			},
+		initdb := map[string]any{
+			bootstrapDatabase: p.dbname,
+			bootstrapOwner:    p.owner,
+			// Create pg_stat_statements so top-queries introspection works
+			// without a manual CREATE EXTENSION after provisioning.
+			"postInitSQL": []any{"CREATE EXTENSION IF NOT EXISTS pg_stat_statements"},
 		}
+		maps.Copy(initdb, renderInitdbLocale)
+		spec["bootstrap"] = map[string]any{"initdb": initdb}
 	}
 	// Always load pg_stat_statements so the insights endpoints have it available.
 	// Merge user-supplied parameters on top; shared_preload_libraries is forced
@@ -1362,6 +1362,9 @@ func (r *DatabaseReconciler) reconcileCluster(ctx context.Context, db *appv1alph
 			}
 		}
 		keepRecoveryApplication(cluster, spec)
+		if !params.creating {
+			keepInitdbLocale(cluster, spec)
+		}
 		if !params.creating && params.version == "" && params.runningVersion == "" {
 			if configuration, err := unobservedOperandPostgresql(cluster); err != nil {
 				return err
@@ -1428,6 +1431,36 @@ func keepRecoveryApplication(live *unstructured.Unstructured, spec map[string]an
 	for _, key := range []string{bootstrapDatabase, bootstrapOwner} {
 		if accepted, _, _ := unstructured.NestedString(live.Object, "spec", "bootstrap", "recovery", key); accepted != "" {
 			recovery[key] = accepted
+		}
+	}
+}
+
+// renderInitdbLocale is the collation and character type initdb gives a new
+// cluster: Render's, en_US.UTF8 for every database, template0 and template1
+// included (docs/render-artifacts/postgres-locale.md, w8-routine/m983).
+// CloudNativePG's webhook defaults both keys to C when they are absent. libc
+// stays the provider, and lc_messages, lc_monetary, lc_numeric and lc_time
+// stay C, from initdb's environment.
+var renderInitdbLocale = map[string]any{"localeCollate": "en_US.UTF8", "localeCType": "en_US.UTF8"}
+
+// keepInitdbLocale keeps the collation and character type a live Cluster was
+// initialized with, which initdb fixes for the cluster's lifetime: a Cluster
+// made before renderInitdbLocale keeps the C its webhook recorded, and one
+// admitted without either key never gains it. CloudNativePG reads bootstrap
+// only when it creates the cluster, so this keeps the record true. A restore
+// or a read replica has no initdb: it copies its source's data directory, and
+// with it the source's locale.
+func keepInitdbLocale(live *unstructured.Unstructured, spec map[string]any) {
+	bootstrap, _ := spec["bootstrap"].(map[string]any)
+	initdb, _ := bootstrap["initdb"].(map[string]any)
+	if initdb == nil {
+		return
+	}
+	for key := range renderInitdbLocale {
+		if accepted, found, _ := unstructured.NestedString(live.Object, "spec", "bootstrap", "initdb", key); found {
+			initdb[key] = accepted
+		} else {
+			delete(initdb, key)
 		}
 	}
 }
