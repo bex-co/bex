@@ -326,11 +326,11 @@ Render's Deploy to Render form prompts for every `sync: false` variable without 
 
 Recounted from the 185 `render-examples` files fetched on 2026-11-26: excluding the 49 files that declare `type: workflow` or previews leaves 136 files. Of those, 65 declare at least one `sync: false` key on a service (two more, `forem` and `git-scm.com`, declare `sync: false` only inside an env group, which both Render and bex ignore per w8-routine/293). Two of the 65 fail validation on Render too (`oauth2-proxy-blog` declares a free `pserv`; `twingate-example` spells `dockerFilePath`), leaving 63 valid asked-for-values templates. Across the 65, runtimes appear as docker 33, node 23, python 16, static 9 and image 1 (`blog-thumbnails-workflows`); service types as web 76, pserv 12, cron 11, worker 7, Key Value 5 (`keyvalue` 3, `redis` 2); the most frequent keys are `RENDER_API_KEY` (19), `ANTHROPIC_API_KEY` (18) and `OPENAI_API_KEY` (17).
 
-Recounted on 2026-12-10 for [w22/m961](../../.pm/w22/done/m961/README.md), with the rule bex applies ([How the templates were chosen](#how-the-templates-were-chosen)): of the 187 files, 173 can be deployed unchanged, and 86 of them declare at least one `sync: false` key on a service. That count includes the 21 that set `previews.generation: off`, which the 2026-11-26 recount left out with every file that declares previews; bex has accepted them since `687a7a45ca` ([w8-routine/203](../../.pm/w8-routine/done/203.md)). 20 of the 86 had a row below and 66 had none. [w22/m962](../../.pm/w22/done/m962/README.md) ran 30 of them (rows 21–50), and [w22/m963](../../.pm/w22/m963/README.md) runs the other 34 that Render accepts.
+Recounted on 2026-12-10 for [w22/m961](../../.pm/w22/done/m961/README.md), with the rule bex applies ([How the templates were chosen](#how-the-templates-were-chosen)): of the 187 files, 173 can be deployed unchanged, and 86 of them declare at least one `sync: false` key on a service. That count includes the 21 that set `previews.generation: off`, which the 2026-11-26 recount left out with every file that declares previews; bex has accepted them since `687a7a45ca` ([w8-routine/203](../../.pm/w8-routine/done/203.md)). 20 of the 86 had a row below and 66 had none. [w22/m962](../../.pm/w22/done/m962/README.md) ran 30 of them (rows 21–50), and [w22/m963](../../.pm/w22/done/m963/README.md) runs the other 34 that Render accepts.
 
 Rows 21–50 are [w22/m962](../../.pm/w22/done/m962/README.md)'s 30, read on 2026-12-10: the 21 that opt out of previews (rows 21–41) and nine created before 2025-12 (rows 42–50: `zulip`, the template of [deploy-zulip](https://render.com/docs/deploy-zulip), and eight more). `oauth2-proxy-blog` and `twingate-example` are left out because Render refuses them too (above). Each template's values are committed as `scripts/render-examples-live-values/<repo>.txt`, one `<service>:<KEY>=<value>` line per service-level `sync: false` key at the commit the file's header names, and a run reads them with `--values`. `openclaw-render` and `pgadmin` (rows 2 and 7) have files too, for their reruns. Together the 32 ask for 108 keys.
 
-Rows 51–84 are [w22/m963](../../.pm/w22/m963/README.md)'s 34, read on 2026-12-11: the asked-for-values templates created from 2025-12 on that declare no preview setting. Their values files take the same form, and together they ask for 142 keys across 55 services. 14 of them ask for `RENDER_API_KEY`, and the results record where each sends it. Two declare a `fromGroup` link to an env group the file does not define (`sf-pulse-python`, `sf-pulse-python-workshop`), which their READMEs create by hand first.
+Rows 51–84 are [w22/m963](../../.pm/w22/done/m963/README.md)'s 34, read on 2026-12-11: the asked-for-values templates created from 2025-12 on that declare no preview setting. Their values files take the same form, and together they ask for 142 keys across 55 services. 14 of them ask for `RENDER_API_KEY`, and the results record where each sends it. Two declare a `fromGroup` link to an env group the file does not define (`sf-pulse-python`, `sf-pulse-python-workshop`), which their READMEs create by hand first.
 
 The 20 templates below cover all five runtimes and every service type, Postgres, Key Value, disks, env groups and `projects[].environments[]`, prefer templates with a Render guide, and include third-party-key-only templates (`openclaw-render`, `datadog-agent`, `flue`, `gpt-researcher`, `gha-runner`, `tailscale`), OAuth/OIDC clients (`scalekit-render`, `descope-render`) and `RENDER_API_KEY` templates (`webhook-receiver`, `webhook-discord-bot`, `blog-thumbnails-workflows`, `cronjob-scaler`).
 
@@ -535,6 +535,82 @@ Run between 23:56 UTC on 2026-12-10 and 01:12 UTC on 2026-12-11 in `bex-canary`,
 - The ten Render-too failures are templates that went stale or never ran unedited:
   - Upstream moved: `GitNexus-Render`'s extension URL, `firecrawl`'s `/v0` routes, `karakeep`'s gcr.io base, `openvscode-with-oauth`'s two images, `chatgpt-retrieval-plugin`'s Poetry and `sim-on-render`'s realtime image.
   - The file needs a step its README gives: `ravendr`'s env group, `postgres-s3-backups`'s database name, `saleor`'s executable bit, private submodule and storefront variable, and `zulip`'s data directory.
+
+### Results for the 34 asked-for-values templates (w22/m963)
+
+Run on 2026-12-11 between 01:39 and 02:48 UTC in `bex-canary`, on production pin `6cd8f5d7e37c` (`643fd902c8`) throughout. Each template was created from its repository with `--values scripts/render-examples-live-values/<repo>.txt` and no other change. **28 of the 34 went live through `requiredManualEnvVars` → `manualEnvVars` and passed every check, two of them after creating the env group their README creates first.** One failed on bex ([w22/072](../../.pm/w22/072.md)), three fail on Render too, and two refused their placeholders.
+
+- **Pacing:** at most three runs at a time, on Friday morning UTC, clear of the weekly run (Mondays 07:13 UTC). The five templates on a free Postgres (`RAG-chatbot-template`, `ai-hedge-fund-on-render`, `data-analyst-template`, `deepagents-on-render-py`, `docs-api-agent-template`) ran one at a time in one lane, with `deepagents-on-render-ts`, whose database has the same name as `deepagents-on-render-py`'s. No other run or QA session held a free Postgres, and no create was refused.
+- **Triage:** each run used `--keep`. A failed run's build, pre-deploy and app logs were read through `GET /v1/logs`, and its Blueprint, services, databases and project were then deleted by id (`204`).
+- **The two `sf-pulse` templates** link an env group the file does not declare: `sf-pulse-python` links `sf-pulse-python-env`, which README step 1 creates in the dashboard, and `sf-pulse-python-workshop` links `sf-pulse-env`, which its README says lives in Render's own workshop workspace. Unchanged, bex's approval answered `400` "fromGroup references unknown env group "sf-pulse-python-env" (declare it under envVarGroups: or create it first)", before creating anything. Render's [blueprint-spec](https://render.com/docs/blueprint-spec) says a `fromService` or `fromDatabase` naming a missing resource fails the sync, and says nothing about `fromGroup`. Each group was then created empty by hand (every setting it holds is optional), the template ran again and went live, and the group was deleted.
+- **No check was wrong.** Every check traced from the code passed on its first run where the deploy went live.
+- **What the round filed:** [w22/072](../../.pm/w22/072.md): a Postgres's internal URL names `<cluster>-rw.<namespace>`, where Render's is a bare `dpg-<id>-a`, so `answer-arena` verifies a self-signed chain and stops at pre-deploy.
+- **Cleanup:** a listing of `bex-canary` afterwards showed none of the runs' Blueprints, services, Postgres, Key Value, env groups or projects. The services, Key Value and env group it held before the runs were left alone. The run's API key `qa-20261211-m963-live` was revoked and the QA session logged out.
+
+| # | Template | Outcome | Failing stage | Item or evidence |
+| --- | --- | --- | --- | --- |
+| 51 | `AEO-analytics` | live | — | 3 resources up with 5 values given. The cron job was not triggered: each run POSTs `RENDER_API_KEY` to `api.render.com` (below). |
+| 52 | `DeepTutor-on-Render` | live | — | 29 values given, the most in one file. The image sets `PORT` to its `FRONTEND_PORT` (3782): the UI answered `/` and proxied `/api/v1/book/health` to FastAPI on 8001. |
+| 53 | `LightRAG` | live | — | — |
+| 54 | `RAG-chatbot-template` | live | — | on a free Postgres; `/api/chat/stats` read the pgvector table the start-up migrations made. No log of it is quoted here: `backend/src/db/config.ts:46` prints the database password. |
+| 55 | `SEO-audit-workflows` | live | — | `/status` read `"workflow_configured":true` from the three values given. |
+| 56 | `ai-hedge-fund-on-render` | live | — | a free web service on a free Postgres; `/language-models/status` listed `OpenAI` from `LLM_PROVIDER` and `LLM_API_KEY`. |
+| 57 | `ai-note-taker-template` | live | — | — |
+| 58 | `answer-arena` | failed, bex | pre-deploy | [w22/072](../../.pm/w22/072.md): `pnpm db:migrate` stopped at "Error: self-signed certificate in certificate chain" (`SELF_SIGNED_CERT_IN_CHAIN`). `packages/db/src/client.ts` verifies TLS when the database host contains a dot: bex's internal host `<cluster>-rw.<namespace>` does, and Render's `dpg-<id>-a` does not. |
+| 59 | `basic-chatgpt-app` | live | — | — |
+| 60 | `browser-use` | failed, Render too | build | "/usr/local/lib/python3.11/site-packages/playwright/driver/node: error while loading shared libraries: libatomic.so.1: cannot open shared object file". `requirements.txt` leaves `playwright` unpinned: the build installed 1.66.0's x86_64 wheel, whose driver `node` links `libatomic.so.1`, and `python:3.11-slim` has none. Render builds the same Dockerfile on linux/amd64 with the same resolution. |
+| 61 | `cursor-self-hosted-agent` | live | — | 9 values across 2 services; `/healthz` named the target repository and read Cursor, Slack and Linear configured. |
+| 62 | `data-analyst-template` | live | — | on a free Postgres |
+| 63 | `data-processor-workflow` | live | — | — |
+| 64 | `deepagents-on-render-py` | live | — | a free web service on a free Postgres |
+| 65 | `deepagents-on-render-ts` | live | — | — |
+| 66 | `docs-api-agent-template` | live | — | on a free Postgres; the front end's `/api/health` answered through the backend's `RENDER_EXTERNAL_URL`, read with `fromService` `envVarKey`. |
+| 67 | `flue-postgres` | live | — | — |
+| 68 | `hermes-render` | live | — | `RENDER_MCP_API_KEY` below |
+| 69 | `mcp-toolshed` | live | — | 12 values given; the triggered `mcp-toolshed-audit-cleanup` run ended successful. |
+| 70 | `nanobot-render` | live | — | — |
+| 71 | `openclaw-gbrain` | live | — | — |
+| 72 | `openclaw-render-template` | live | — | the setup UI's login accepted `SETUP_PASSWORD` on the service `AlphaClaw`, named as `render.yaml` spells it. |
+| 73 | `pr-summarizer-agent-scalekit` | live | — | 7 values given, `PUBLIC_BASE_URL` blank as the README says. |
+| 74 | `rag-engine` | failed, Render too | build | `rag-scheduler`: "Could not find a version that satisfies the requirement psycopg-binary==3.2.9". The repository sets no Python version, so the build used 3.14.10, Render's default for a new service ([python-version](https://render.com/docs/python-version)). PyPI has `psycopg-binary` 3.2.9 wheels for CPython 3.8 to 3.13 only, and no source. `rag-mcp` installs the same `requirements.txt`. |
+| 75 | `render-ops-agent-ts` | live | — | — |
+| 76 | `render-postgres-etl` | refused the placeholder | check | Its one service is a cron job. The triggered run logged `POST https://api.render.com/v1/task-runs "HTTP/1.1 401 Unauthorized"` and exited with "render_sdk.client.errors.ClientError: create task failed: Unauthorized". The build and its Postgres went live. |
+| 77 | `sandbox-data-analyst` | live | — | — |
+| 78 | `sf-pulse-python` | live | — | on the second run, with `sf-pulse-python-env` created empty first (above); its checks read the Key Value's pub/sub, the migrated Postgres and the Vite diagram. |
+| 79 | `sf-pulse-python-workshop` | live | — | on the second run, with `sf-pulse-env` created empty first (above). |
+| 80 | `together-render-chat-ts` | live | — | — |
+| 81 | `trender` | live | — | `/` answers `500` until the README's manual `bin/db_setup.sh` makes the schema, so the checks read a static asset and the API route's `500` from the same missing table. |
+| 82 | `voice-agent-template` | refused the placeholder | deploy | `voice-agent-worker` logged "starting worker" and, within a second, "closing worker due to error." on every start: it needs a LiveKit server at `LIVEKIT_URL` that accepts its key, and the values are placeholders. `voice-agent-app` went live: by hand `/` served "AI Voice Assistant \| Powered by LiveKit" and `/api/token` signed a token. |
+| 83 | `web-research-agent-template` | failed, Render too | build | both images stop at `RUN npm ci`: "npm error code EUSAGE … can only install with an existing package-lock.json". `render.yaml` sets `dockerContext: ./`, the repository root, and both Dockerfiles `COPY package*.json ./` from it, but the files are in `backend/` and `frontend/`. |
+| 84 | `webhook-workflow` | live | — | — |
+
+**Where each `RENDER_API_KEY` goes** (14 templates, each given `bex-placeholder-not-a-key`). One reads `RENDER_API_URL`; the other thirteen call Render directly, through an SDK whose base URL defaults to `https://api.render.com` or through a URL in their own code. No SDK version here reads `RENDER_API_URL` itself. The Python packages `render` and `render-sdk` take a `base_url` argument and read no base URL from the environment but `RENDER_USE_LOCAL_DEV` and `RENDER_LOCAL_DEV_URL`; `@renderinc/sdk` takes a `baseUrl` option. Both take an origin and add `/v1` themselves. Eleven of the 14 call Render Workflows (`/v1/task-runs`), a non-goal on bex ([DO_NOT_DO](../../.pm/DO_NOT_DO.md)). `render-ops-agent-ts` calls the REST API, `mcp-toolshed` Render's MCP server, and `sandbox-data-analyst` Render's sandboxes, which bex serves.
+
+| # | Template | Where the key goes | Code | When |
+| --- | --- | --- | --- | --- |
+| 51 | `AEO-analytics` | `@renderinc/sdk` 0.4.1 with no `baseUrl` (`https://api.render.com`); the cron job POSTs to a hard-coded `https://api.render.com/v1/task-runs` | `web/src/lib/render.ts:11-20`, `cron/index.mjs:30` | per Ping, Analyze or Digest request; every cron run |
+| 55 | `SEO-audit-workflows` | `@renderinc/sdk` 0.5.0 (a `baseUrl` only for local dev), and a constant `https://api.render.com/v1` | `typescript/api/utils.ts:26-35`, `typescript/api/config.ts:1` | per `/audit` and `/status` request |
+| 58 | `answer-arena` | **reads `RENDER_API_URL`**: `new Render({ baseUrl: process.env.RENDER_API_URL, token })` with `@renderinc/sdk` 1.2.0, which appends `/v1` itself. On Render the variable is unset and it calls `https://api.render.com/v1/task-runs`; bex's `https://api.bex.co/v1` makes it `https://api.bex.co/v1/v1/task-runs`. | `packages/composition/src/workflow-dispatcher.ts:65-68` | per submitted run |
+| 63 | `data-processor-workflow` | `render-sdk>=0.6.0` (1.14.0 today) `RenderAsync()`, and `httpx` to a hard-coded `https://api.render.com/v1/task-runs` | `python/api/main.py:29`, `:169` | per `/trigger` and `/status/{id}` request |
+| 64 | `deepagents-on-render-py` | `render_sdk>=0.6.0,<1.0.0` (0.8.0) `RenderAsync()` | `dispatch/workflow_subagent.py:66` | per `/run` or `/resume` that dispatches a subagent |
+| 65 | `deepagents-on-render-ts` | `@renderinc/sdk` 0.6.0 `new Render({ token })` | `src/workflows/render-client.ts:37` | per subagent dispatch |
+| 69 | `mcp-toolshed` | Render's hosted MCP server: `RENDER_MCP_URL`, or `https://mcp.render.com/mcp` when it is empty | `providers/render.ts:6` | at start and on each reconcile; a failure is logged and start-up goes on |
+| 74 | `rag-engine` | `render==1.1.0` `Render()` | `app/workflow_dispatch.py:19` | every `rag-scheduler` run |
+| 75 | `render-ops-agent-ts` | a hard-coded `https://api.render.com/v1` | `agent/render-api.ts:1` | per `POST /run`, when the model calls a tool |
+| 76 | `render-postgres-etl` | `render-sdk==0.7.0` `Render(token=…)`; the run's `401` is above | `cron/trigger.py:73` | every cron run |
+| 77 | `sandbox-data-analyst` | `render==1.5.0` `RenderAsync()`, for `client.sandboxes` (create, exec, copy, terminate) | `app/main.py:48`, `app/sandbox.py:64` | built at start, called per session |
+| 78 | `sf-pulse-python` | `render-sdk` 0.6.1 (`uv.lock`) `Render(token=…)` | `bin/trigger_workflow.py:34` | every `sf-pulse-python-daily` run |
+| 81 | `trender` | `render-sdk>=0.6.1` (1.14.0 today) `Client()` | `trigger/trigger.py:44` | every `trender-cron` run |
+| 84 | `webhook-workflow` | `render-sdk>=0.6.0` (1.14.0 today) `RenderAsync(token=…)` | `python/webhook/handlers.py:36` | per signed webhook and `GET /task-status/{id}` |
+
+`hermes-render` asks for `RENDER_MCP_API_KEY` instead, which `scripts/patch-config.py:45` sends to a hard-coded `https://mcp.render.com/mcp` once at start; a failure is only logged.
+
+**Seen across the 34:**
+
+- The value path worked for every template whose plan bex accepted: 142 keys across 34 committed files, including a blank answer (`pr-summarizer-agent-scalekit`), a service named with capitals (`AlphaClaw`), the same key on two services (`cursor-self-hosted-agent`, `voice-agent-template`) and 29 keys on one service (`DeepTutor-on-Render`).
+- The one bex gap is [w22/072](../../.pm/w22/072.md), the internal Postgres host's shape. bex refuses a `fromGroup` that names no group; both templates that do so create the group by hand first.
+- The three Render-too failures went stale upstream (`rag-engine`'s pin on Python 3.14, `browser-use`'s unpinned Playwright) or never built as committed (`web-research-agent-template`'s Docker context). `render-postgres-etl` and `voice-agent-template` stop where their keys are used.
+- Of the 14 templates that take `RENDER_API_KEY`, only `answer-arena` reads `RENDER_API_URL`, and it passes it to the SDK as an origin, where the webhook templates of w6/m654 and w22/m962 append paths to it as the `/v1` base. bex's value suits those and doubles `/v1` here. Its call is to Workflows, so nothing was filed. The other thirteen call `api.render.com` or Render's MCP server whatever bex sets. That includes `sandbox-data-analyst`, whose sandboxes bex serves ([render-sdk-compat](../../scripts/render-sdk-compat.sh) reaches them by passing `base_url`): its `RenderAsync()` passes none, so its sessions go to Render from bex.
 
 ## Guides and templates without a Blueprint (w6/m718)
 

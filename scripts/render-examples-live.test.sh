@@ -543,7 +543,8 @@ if [ ! -e "${values_files[0]}" ]; then
 fi
 for f in "${values_files[@]}"; do
   [ -e "$f" ] || continue
-  pairs="$(grep -Ev '^[[:space:]]*(#|$)' "$f" | sed 's/=.*//')"
+  lines="$(grep -Ev '^[[:space:]]*(#|$)' "$f")"
+  pairs="$(printf '%s\n' "$lines" | sed 's/=.*//')"
   if [ -z "$pairs" ]; then
     echo "FAIL: ${f##*/} answers no key" >&2
     fails=$((fails + 1))
@@ -554,6 +555,23 @@ for f in "${values_files[@]}"; do
     echo "FAIL: ${f##*/} repeats ${repeated% }" >&2
     fails=$((fails + 1))
     continue
+  fi
+  # The value rule (w22/m963): a key named as a credential holds a visible
+  # placeholder, never a real value: one containing "placeholder", a blank, or
+  # one character repeated (a fixed-length fill such as 000…, padding aside).
+  real=""
+  while IFS= read -r line; do
+    key="${line%%=*}" value="${line#*=}"
+    key="${key##*:}"
+    [[ "$key" =~ (^|_)(KEY|SECRET|TOKEN|PASSWORD|PASS|PAT|AUTH|CREDENTIALS?)(_|$) ]] || continue
+    value="${value%"${value##*[!=]}"}"
+    [[ -z "$value" || "$value" == *placeholder* || -z "${value//"${value:0:1}"/}" ]] || real+=" $key"
+  done <<<"$lines"
+  if [ -n "$real" ]; then
+    echo "FAIL: ${f##*/} gives credential keys a value that is not a placeholder:$real" >&2
+    fails=$((fails + 1))
+  else
+    echo "ok: ${f##*/} gives every credential key a placeholder"
   fi
   n="$(printf '%s\n' "$pairs" | wc -l | tr -d ' ')"
   ASKED="$pairs" run values-file fixture-v --values "$f"
