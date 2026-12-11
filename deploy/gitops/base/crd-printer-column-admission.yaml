@@ -1,0 +1,45 @@
+# Stop-gap for CVE-2026-124275 (w5/m984): kube-apiserver up to v1.35.11,
+# v1.36.0-v1.36.7 and v1.37.0-v1.37.3 evaluates a CRD's printer-column
+# jsonPath with a client-go jsonpath that races under concurrent table reads.
+# A column whose jsonPath uses `range` gets code execution as the apiserver
+# for anyone who can create or update a CRD and read its objects.
+#
+# This is the Kubernetes Security Response Committee's own mitigation
+# (https://github.com/kubernetes/kubernetes/issues/144789): deny any CRD
+# whose printer column's jsonPath contains `range`. That also denies a field
+# merely named `range` (.spec.range); no CRD on production had either on
+# 2026-12-10 (0 of 103). scripts/gitops-validate.sh keeps this policy while
+# the declared control plane (infra/clusterapi/overlays/hetzner-caph) runs an
+# affected release; retire it after the v1.35.12 hop (w5/m984 t008).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: bex-crd-printer-column-range
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apiextensions.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["customresourcedefinitions"]
+  validations:
+    - expression: >-
+        object.spec.versions.all(v,
+          v.?additionalPrinterColumns.orValue([]).all(c, !c.jsonPath.contains('range')))
+      message: >-
+        CVE-2026-124275: a CRD printer column's jsonPath may not contain
+        "range" until kube-apiserver runs v1.35.12, v1.36.8, v1.37.4 or later
+        (w5/m984)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: bex-crd-printer-column-range
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  policyName: bex-crd-printer-column-range
+  validationActions: [Deny]

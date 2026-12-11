@@ -3813,6 +3813,32 @@ for required_node_fence_clause in \
     fail=1
   }
 done
+# CVE-2026-124275 (w5/m984): while the declared control plane runs an affected
+# kube-apiserver (up to v1.35.11, v1.36.0-v1.36.7, v1.37.0-v1.37.3), the
+# advisory's stop-gap stays rendered and denying: no CRD printer column's
+# jsonPath may contain `range`.
+kcp_version="$(yq -N 'select(.kind == "KubeadmControlPlane") | .spec.version' infra/clusterapi/overlays/hetzner-caph/cluster.yaml)"
+if [[ "$kcp_version" =~ ^v1\.([0-9]+)\.([0-9]+)$ ]]; then
+  kcp_minor="${BASH_REMATCH[1]}"
+  kcp_patch="${BASH_REMATCH[2]}"
+  if ((kcp_minor < 35 || (kcp_minor == 35 && kcp_patch < 12) || (kcp_minor == 36 && kcp_patch < 8) || (kcp_minor == 37 && kcp_patch < 4))); then
+    crd_range_guard="$(yq -N '
+      select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == "bex-crd-printer-column-range") |
+      [.spec.failurePolicy, (.spec.matchConstraints.resourceRules[] | select(.resources[] == "customresourcedefinitions") | .operations | join(",")),
+       (.spec.validations[0].expression | contains("!c.jsonPath.contains('"'"'range'"'"')"))] | join(" ")' \
+      - <<<"$BASE_RENDER" | tr -d '\n')"
+    crd_range_binding="$(yq -N '
+      select(.kind == "ValidatingAdmissionPolicyBinding" and .spec.policyName == "bex-crd-printer-column-range") |
+      .spec.validationActions | join(",")' - <<<"$BASE_RENDER" | tr -d '\n')"
+    if [ "$crd_range_guard" != "Fail CREATE,UPDATE true" ] || [[ ",$crd_range_binding," != *",Deny,"* ]]; then
+      echo "FAIL: the control plane declares affected kube-apiserver $kcp_version, so deploy/gitops/base must render bex-crd-printer-column-range failing closed on CRD CREATE,UPDATE with a Deny binding (CVE-2026-124275; got policy '$crd_range_guard', binding '$crd_range_binding')" >&2
+      fail=1
+    fi
+  fi
+else
+  echo "FAIL: cannot read the KubeadmControlPlane version '$kcp_version' in infra/clusterapi/overlays/hetzner-caph/cluster.yaml" >&2
+  fail=1
+fi
 # w7/m57: the bex-tenant-api / bex-tenant-operator ClusterRoles grant cluster-wide
 # `secrets` write — safe ONLY because they are bound per-tenant-namespace by
 # RoleBinding (never a ClusterRoleBinding). A ClusterRoleBinding to either would
