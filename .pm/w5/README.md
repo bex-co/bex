@@ -13,6 +13,12 @@ Develop against `.pm/w5/dev-5/`, this worker's own isolated stack on the shared 
 
 `up` prints the dashboard command to point at it once bex-api is running. One shared implementation serves every workstream since `w1/m72`; `.pm/w5/dev-5/` keeps only `ports.env` (a generated record of the derivation), this README, and `.gitignore`.
 
+## Security — 2026-12-10 (CVE-2026-124275)
+
+User request 2026-12-10: research how to fix CVE-2026-124275, code execution in kube-apiserver through a racy client-go jsonpath on CRD printer columns; then fix it and land. Production's apiservers run v1.34.9, which has no fix.
+
+- [ ] **m984** — [kube-apiserver on a CVE-2026-124275-fixed release: the advisory's admission policy now, then Cilium 1.20 and a staged hop to v1.35.12](m984/README.md) (11 tasks; 11h total) ← user request 2026-12-10
+
 ## Approved queue — 2026-12-10 (brainstorm round 17)
 
 User selection 2026-12-10: "pm them to w5", over the seventeenth `/pm-brainstorm` proposal (one aspect of Render parity: sandbox exposed ports and Render's published sandbox limits, from Render's docs of 2026-12-09). Re-checked against `origin/main@d3d1bc4c3e` before filing. Four of the five items were already on the board or shipped by then, so only the remainder of item 4 is filed:
@@ -494,6 +500,8 @@ Each milestone starts with research into render.com's behavior before diagnosis 
 
 ## Inbox
 
+- [ ] **217** — [Local and test clusters to a CVE-2026-124275-fixed Kubernetes once kind publishes one](217.md) (~30m) ← w5/m984
+- [ ] **218** — [Check bex's exposure to CVE-2026-126533 (garbage collector token sent to a proxy subresource)](218.md) (~1h) ← w5/m984
 - [ ] **215** — [A settings deploy that puts a held save back to the running release stays `created` until the deploy gate times out, and deploys requested meanwhile queue behind it](blocked/215.md) (~1h, parity) — **BLOCKED (pin must carry `4c5ce0694f`, then the note's production check in `bex-canary` on a disposable Free web service: Starter saved through MCP `update_service`, then GraphQL `updateServicePlan(plan: "free")`'s deploy reaches `live` and a deploy requested right after it does not wait out the gate; delete the service and close; nothing is needed from the user)**. Fix shipped in `4c5ce0694f`: a release `rollout.Snapshot.Stamp` stamps over a held save carries its own restart stamp, so the operator adopts it ← w5/m930 t007's production check of w34-routine/392, 2026-12-11: on a Free web service with Starter saved through Update Service, GraphQL `updateServicePlan(plan: "free")` opened a `settings_change` deploy the operator never adopted (`rollout.Snapshot.Stamp` compares with the saved spec, the operator with the running release), and a manual deploy queued behind it.
 - [x] **216** — [Generate Blueprint writes `maintenanceMode: {enabled: false, uri: ""}` for a web service whose maintenance page was cleared, and nothing for one that never had a page](done/216.md) (~20m, parity) ← w5/m931 t006's production check of w34-routine/397, 2026-12-11: after a clearing `PATCH` moved a disposable service to Free, `generate_blueprint` wrote the inert block where a never-set service writes none; the export validates, so it is noise, and the one part of 397 m931 did not carry — **DONE 2026-12-10**: `generate_blueprint` writes only the `maintenanceMode` keys that are set, as Render's Generate Blueprint does (its public exports write `uri` alone for a page saved with maintenance off, and no block when neither is set), so a cleared web service exports as a never-set one; `TestGenerateBlueprintEveryServiceShapeRoundTrips` pins each shape
 

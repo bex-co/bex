@@ -1,0 +1,47 @@
+# w5 · m984 — kube-apiserver on a CVE-2026-124275-fixed release
+
+**Worker:** worker5 **Goal:** production's kube-apiserver runs a release that fixes CVE-2026-124275 (v1.35.12 or later), and the advisory's admission policy guards the cluster until it does. **Status:** todo
+
+## Tasks (in order)
+
+| id   | title                                                                                                    | est   | depends_on |
+| ---- | -------------------------------------------------------------------------------------------------------- | ----- | ---------- |
+| t001 | [Deny `range` in CRD printer-column jsonPaths until the apiserver is fixed; client-go v0.37.4](t001.md) | 1h    | —          |
+| t002 | [Cilium 1.19.5 → 1.20 on Kubernetes 1.34.9](t002.md)                                                     | 1h30m | —          |
+| t003 | [The patched kubelet at v1.35.12](t003.md)                                                               | 1h30m | —          |
+| t004 | [Let the Cluster API validator stage a one-minor hop](t004.md)                                           | 45m   | —          |
+| t005 | [Bake `bex-worker-k8s-1-35`](t005.md)                                                                    | 45m   | t003, t004 |
+| t006 | [Control plane to v1.35.12](t006.md)                                                                     | 1h30m | t002, t005 |
+| t007 | [Worker pools and Cluster Autoscaler to 1.35](t007.md)                                                   | 2h    | t006       |
+| t008 | [Verify the hop and retire the stop-gap policy](t008.md)                                                 | 1h    | t007       |
+| t009 | [Simplify](t009.md)                                                                                      | 20m   | t008       |
+| t010 | [Test coverage](t010.md)                                                                                 | 30m   | t008       |
+| t011 | [Closeout](t011.md)                                                                                      | 10m   | t009, t010 |
+
+## Definition of done
+
+1. The `bex-crd-printer-column-range` ValidatingAdmissionPolicy is live on production: a server-side dry-run CRD whose printer column's `jsonPath` contains `range` is denied by it, and one without is admitted.
+2. `kubectl -n kube-system get pods -l component=kube-apiserver` lists three pods on `registry.k8s.io/kube-apiserver:v1.35.12` (or a later fixed release), every Node reports the same release, and the KubeadmControlPlane and every MachineDeployment have converged on it.
+3. `scripts/verify-substrate.sh`, the App lifecycle smoke and the managed Postgres lifecycle/SQL smoke pass after the hop, and the post-hop etcd and OpenBao backup Jobs complete.
+4. `scripts/gitops-validate.sh` no longer requires the stop-gap, because the declared control plane runs a fixed release. The policy is removed, or kept with a recorded reason.
+
+## Source + Goal linkage
+
+- **Source:** user request 2026-12-10, to research how to fix CVE-2026-124275 for kube-apiserver and then to fix it and land. The advisory is the Kubernetes SRC's [oss-security post of 2026-12-08](https://openwall.com/lists/oss-security/2026/12/08/19), tracked upstream in [kubernetes/kubernetes#144789](https://github.com/kubernetes/kubernetes/issues/144789).
+- **The CVE:** a data race in `k8s.io/client-go/util/jsonpath`, reached through `range` in a CRD's `additionalPrinterColumns[].jsonPath` under concurrent table reads, gives code execution as kube-apiserver. It needs an identity that can create or update a CRD and read its custom resources. Affected: up to v1.35.11, v1.36.0–v1.36.7 and v1.37.0–v1.37.3 (client-go likewise). Fixed: v1.35.12, v1.36.8 and v1.37.4. The code dates from v1.11, so 1.34 is affected and has no fix.
+- **Production on 2026-12-10 (read-only checks):**
+  - Three kube-apiservers and 17 Nodes run v1.34.9.
+  - 0 of 103 CRDs have `range` in a printer column.
+  - Tenant pods mount no service-account token. CRD create/update is held by six platform identities: the Argo CD controller and server, cert-manager's cainjector, cilium-operator, the garbage collector, and the cluster-admin groups.
+  - The apiserver keeps no audit log, and all three apiservers had 0 restarts.
+  - None of bex's Go binaries (operator, backend, cli) links `client-go/util/jsonpath`.
+- **Goal linkage:** a secure, supported substrate under every workspace. An apiserver compromise exposes every tenant's Secrets.
+- **Expected outcome:** the exploit path is closed at once by t001. The durable fix, a fixed apiserver, follows by the staged hop the 1.31 → 1.34 upgrade used ([`infra/clusterapi/README.md`](../../../infra/clusterapi/README.md), [`docs/drills/2026-07-27-platform-deprecation-preflight.md`](../../../docs/drills/2026-07-27-platform-deprecation-preflight.md)).
+- **Why now, and in this order:**
+  - Likelihood is low but the consequence is high, and 1.34 is past upstream support with no patch.
+  - Cilium 1.19 is e2e-tested on Kubernetes 1.31–1.34 only (`Documentation/network/kubernetes/requirements.rst` on `v1.19`), and 1.20 on 1.33–1.36. So Cilium moves first (t002), as the 2026-07-27 preflight chose the smallest destination every component supports.
+  - The node image carries a kubelet patched for an exact release (t003).
+  - `scripts/clusterapi-validate.sh` requires every pool to equal the Packer pin, which forbids the README's staged hop (t004).
+  - The bake needs the user's approval of the `production-snapshot` environment (t005).
+  - 1.35 itself leaves upstream support around February 2027, so the 1.36 hop is next.
+- **Render parity:** omitted. This is pure infrastructure, with no REST, GraphQL, MCP or dashboard change.
