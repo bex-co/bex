@@ -406,12 +406,17 @@ func (s *Service) pathFilters(w http.ResponseWriter, r *http.Request) {
 // `project`/`environment`/`region`) resolves to a bounded set of resources;
 // bex merges each resource's series into one response.
 func (s *Service) metricQuery(w http.ResponseWriter, r *http.Request, metric string) {
-	scopeReq, q, err := parseMetricParams(r)
+	// The scope resolves (and authorizes) before the arguments are judged,
+	// like MCP get_metrics and every per-resource read: metricScopeFromQuery
+	// is pure, so this refuses nothing new — an unauthorized caller reads
+	// 403/404, never a 400 naming which argument was wrong, while an
+	// authorized caller's 400s come from the same parse below, unchanged.
+	resolved, err := s.resolveMetricScope(r.Context(), metricScopeFromQuery(r.URL.Query()), maxMetricResources, keepMetricResource(metric))
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxMetricResources, keepMetricResource(metric))
+	scopeReq, q, err := parseMetricParams(r)
 	if err != nil {
 		core.WriteErr(w, err)
 		return

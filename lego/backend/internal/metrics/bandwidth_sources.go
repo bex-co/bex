@@ -167,12 +167,15 @@ type bandwidthSourcePoint struct {
 
 // bandwidthSources answers GET /v1/metrics/bandwidth-sources.
 func (s *Service) bandwidthSources(w http.ResponseWriter, r *http.Request) {
-	scopeReq, q, err := parseMetricParams(r)
+	// The scope resolves (and authorizes) before the arguments are judged,
+	// like metricQuery and MCP get_metrics: an unauthorized caller reads
+	// 403/404, never a 400 naming which argument was wrong.
+	resolved, err := s.resolveMetricScope(r.Context(), metricScopeFromQuery(r.URL.Query()), maxBandwidthSourceResources, keepMetricResource(MetricBandwidth))
 	if err != nil {
 		core.WriteErr(w, err)
 		return
 	}
-	resolved, err := s.resolveMetricScope(r.Context(), scopeReq, maxBandwidthSourceResources, keepMetricResource(MetricBandwidth))
+	scopeReq, q, err := parseMetricParams(r)
 	if err != nil {
 		core.WriteErr(w, err)
 		return
