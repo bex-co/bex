@@ -2293,3 +2293,133 @@ func TestBuildSourceLinkedServicesLimitCanonicalSpelling(t *testing.T) {
 		t.Fatalf("DeleteBuildSource through object-name spelling coded err = %v, want BUILD_SOURCE_LINKED", err)
 	}
 }
+
+// w33/m973 t002: a Docker build source with a build context switches to a
+// native runtime on every surface without resending dockerContext: "", and
+// keeps no Docker settings. Render: dockerContext is "Only valid for the
+// docker runtime", so one the caller sends beside a native runtime is still
+// refused.
+func TestABuildSourceSwitchedOffDockerDropsItsDockerSettings(t *testing.T) {
+	svc, _, ctx := newBuildSourceService(t)
+	mux := http.NewServeMux()
+	svc.RegisterREST(mux)
+	schema := gqlSchema(t, svc)
+	cli := m836MCPClient(t, ctx, svc)
+	seed := func(name string) BuildSourceView {
+		t.Helper()
+		v, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{OwnerID: "tea-a", Name: name, Git: &BuildSourceGit{
+			RepoURL: "https://github.com/acme/mono", Branch: "main", Runtime: "docker",
+			DockerfilePath: "examples/hello/Dockerfile", DockerContext: "examples/hello",
+		}})
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		return v
+	}
+
+	surfaces := []struct {
+		name string
+		// update sends git and reports the refusal, or "" when accepted.
+		update func(id string, git map[string]any) string
+	}{
+		{"REST PATCH", func(id string, git map[string]any) string {
+			body, _ := json.Marshal(map[string]any{"git": git})
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/v1/build-sources/"+id, strings.NewReader(string(body))).WithContext(ctx))
+			if rec.Code != http.StatusOK {
+				return rec.Body.String()
+			}
+			return ""
+		}},
+		{"GraphQL updateBuildSource", func(id string, git map[string]any) string {
+			res := graphql.Do(graphql.Params{Schema: schema, Context: ctx,
+				RequestString:  `mutation($id: String!, $git: BuildSourceGitInput) { updateBuildSource(id: $id, git: $git) { id } }`,
+				VariableValues: map[string]any{"id": id, "git": git}})
+			if res.HasErrors() {
+				return res.Errors[0].Message
+			}
+			return ""
+		}},
+		{"MCP update_build_source", func(id string, git map[string]any) string {
+			res, err := cli.CallTool(context.Background(), &mcp.CallToolParams{Name: "update_build_source",
+				Arguments: map[string]any{"buildSourceId": id, "git": git}})
+			if err != nil {
+				t.Fatalf("update_build_source: %v", err)
+			}
+			if res.IsError {
+				return res.Content[0].(*mcp.TextContent).Text
+			}
+			return ""
+		}},
+	}
+	for i, surface := range surfaces {
+		t.Run(surface.name, func(t *testing.T) {
+			src := seed(fmt.Sprintf("Switch%d", i))
+			if msg := surface.update(src.ID, map[string]any{"runtime": "go", "buildCommand": "go build ."}); msg != "" {
+				t.Fatalf("docker to go without a clear => %s", msg)
+			}
+			got, err := svc.GetBuildSource(ctx, src.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Git.Runtime != "go" || got.Git.DockerfilePath != "" || got.Git.DockerContext != "" {
+				t.Fatalf("after the switch: %+v, want go with no Docker settings", got.Git)
+			}
+			if carrier := getTenantApp(t, svc.Client, "tea-a", src.ID); carrier.Spec.DockerfilePath != "" || carrier.Spec.DockerContext != "" {
+				t.Fatalf("carrier kept dockerfilePath %q, dockerContext %q", carrier.Spec.DockerfilePath, carrier.Spec.DockerContext)
+			}
+
+			// A context sent beside a native runtime is still refused, on a
+			// switch and on a native source alike, and writes nothing.
+			refused := seed(fmt.Sprintf("Refused%d", i))
+			for _, tc := range []struct {
+				id  string
+				git map[string]any
+			}{
+				{refused.ID, map[string]any{"runtime": "go", "buildCommand": "go build .", "dockerContext": "examples"}},
+				{src.ID, map[string]any{"dockerContext": "examples"}},
+			} {
+				if msg := surface.update(tc.id, tc.git); !strings.Contains(msg, "git.dockerContext is only valid for the docker runtime") {
+					t.Fatalf("%v => %q, want the dockerContext refusal", tc.git, msg)
+				}
+			}
+			if carrier := getTenantApp(t, svc.Client, "tea-a", refused.ID); carrier.Spec.Runtime != "docker" || carrier.Spec.DockerContext != "examples/hello" {
+				t.Fatalf("a refused switch wrote runtime %q, dockerContext %q", carrier.Spec.Runtime, carrier.Spec.DockerContext)
+			}
+
+			// Back to docker, the build reads Render's defaults.
+			if msg := surface.update(src.ID, map[string]any{"runtime": "docker"}); msg != "" {
+				t.Fatalf("go to docker => %s", msg)
+			}
+			if back, err := svc.GetBuildSource(ctx, src.ID); err != nil || back.Git.DockerfilePath != "" || back.Git.DockerContext != "." {
+				t.Fatalf("switch back = %+v (%v), want the default Dockerfile and context", back.Git, err)
+			}
+		})
+	}
+}
+
+// A Docker build source that detours through an image switches back to git
+// on a native runtime without a clear, and keeps no Docker settings
+// (w34-routine/289).
+func TestABuildSourceReturnsFromAnImageOnANativeRuntime(t *testing.T) {
+	svc, _, ctx := newBuildSourceService(t)
+	src, err := svc.CreateBuildSource(ctx, CreateBuildSourceRequest{OwnerID: "tea-a", Name: "Detour", Git: &BuildSourceGit{
+		RepoURL: "https://github.com/acme/mono", Branch: "main", Runtime: "docker", DockerContext: "examples/hello",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateBuildSource(ctx, src.ID, UpdateBuildSourceRequest{Image: &BuildSourceImage{ImageURL: "nginx:1"}}); err != nil {
+		t.Fatalf("switch to an image: %v", err)
+	}
+	repo, runtime, build := "https://github.com/acme/mono", "go", "go build ."
+	got, err := svc.UpdateBuildSource(ctx, src.ID, UpdateBuildSourceRequest{Git: &BuildSourceGitPatch{
+		RepoURL: &repo, Runtime: &runtime, BuildCommand: &build,
+	}})
+	if err != nil {
+		t.Fatalf("back to git on go: %v", err)
+	}
+	if got.Git == nil || got.Git.Runtime != "go" || got.Git.DockerContext != "" || got.Git.DockerfilePath != "" {
+		t.Fatalf("back on git = %+v, want go with no Docker settings", got.Git)
+	}
+}

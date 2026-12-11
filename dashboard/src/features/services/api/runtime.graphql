@@ -2,11 +2,18 @@
 # between docker and the native runtimes (elixir | go | node | python | ruby |
 # rust) and rebuilds it with the builder the runtime selects. bex-api refuses a
 # native runtime without build and start commands, an image-backed service and
-# a static site.
+# a static site. The switch also drops the settings the new runtime does not
+# read (a native build command on the way to docker, the Dockerfile path and
+# context on the way off it, w33/m973), so the result carries them too and the
+# cached service shows the cleared values instead of the old ones.
 mutation SetRuntime($id: String!, $runtime: String!, $confirm: String) {
   setRuntime(id: $id, runtime: $runtime, confirm: $confirm) {
     id
     runtime
     builder
+    buildCommand
+    startCommand
+    dockerfilePath
+    dockerContext
   }
 }

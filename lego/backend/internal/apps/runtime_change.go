@@ -57,6 +57,10 @@ func checkRuntime(a *appv1alpha1.App, runtime string) (string, string, error) {
 // stale native buildCommand and, unless the caller explicitly supplied a
 // command in the same patch, clears startCommand so the old native command
 // does not become a /bin/sh Docker Command override on the new Dockerfile.
+// Moving to a build that reads no Dockerfile clears the Dockerfile path and
+// build context, as a Blueprint sync does (ApplyBlueprintServiceSpec), so no
+// read shows them and a later switch back starts from Render's defaults
+// (w33/m973).
 func applyRuntimeChange(spec *appv1alpha1.AppSpec, runtime, builder string, dropNativeStart bool) {
 	wasDocker := readsDockerCommand(buildStrategy(*spec))
 	spec.Runtime, spec.Builder = runtime, builder
@@ -65,6 +69,9 @@ func applyRuntimeChange(spec *appv1alpha1.AppSpec, runtime, builder string, drop
 		if dropNativeStart {
 			spec.StartCommand = ""
 		}
+	}
+	if buildStrategy(*spec) != buildDockerfile {
+		spec.DockerfilePath, spec.DockerContext = "", ""
 	}
 }
 

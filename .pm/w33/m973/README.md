@@ -1,18 +1,18 @@
 # w33 · m973 — Switching a service or build source off Docker leaves no Docker settings behind, and MCP can switch a runtime
 
-**Worker:** worker33 **Goal:** Render's documented runtime change works on every surface. A service or build source moved from `docker` to a native runtime keeps no `dockerfilePath` or `dockerContext`, a switch back starts from Render's defaults, a build source's switch is never refused over a context the caller did not resend, and MCP `update_service` can switch a runtime. **Status:** todo
+**Worker:** worker33 **Goal:** Render's documented runtime change works on every surface. A service or build source moved from `docker` to a native runtime keeps no `dockerfilePath` or `dockerContext`, a switch back starts from Render's defaults, a build source's switch is never refused over a context the caller did not resend, and MCP `update_service` can switch a runtime. **Status:** todo (t001–t003, t005–t007 done; t004 replays the definition of done on production once its pin carries them)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A service switched from Docker to a native runtime drops its Docker settings | 35m | w33/m972/t001 |
-| [t002](t002.md) | A build source switched off Docker drops its Docker settings instead of refusing | 25m | — |
-| [t003](t003.md) | MCP `update_service` takes `runtime` | 30m | t001 |
+| [t001](done/t001.md) | A service switched from Docker to a native runtime drops its Docker settings — **DONE** | 35m | w33/m972/t001 |
+| [t002](done/t002.md) | A build source switched off Docker drops its Docker settings instead of refusing — **DONE** | 25m | — |
+| [t003](done/t003.md) | MCP `update_service` takes `runtime` — **DONE** | 30m | t001 |
 | [t004](t004.md) | Replay the definition of done on production | 30m | t002, t003 |
-| [t005](t005.md) | Render parity | 20m | t004 |
-| [t006](t006.md) | Simplify | 10m | t005 |
-| [t007](t007.md) | Test coverage | 30m | t005 |
+| [t005](done/t005.md) | Render parity — **DONE** | 20m | t004 |
+| [t006](done/t006.md) | Simplify — **DONE** | 10m | t005 |
+| [t007](done/t007.md) | Test coverage — **DONE** | 30m | t005 |
 | [t008](t008.md) | Closeout | 10m | t006, t007 |
 
 Eight tasks, 190m (3h10m).

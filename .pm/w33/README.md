@@ -69,6 +69,8 @@
 
 - [ ] **027** — [Commands on a service linked to a build source follow the build source](027.md) (~45m) ← same brainstorm, item 5; transfers w34-routine/291. Depends on m972 t001
 
+- [ ] **028** — [The dashboard's runtime change asks for build and start commands when the new runtime is native](028.md) (~1h) ← follow-up from w33/m973 t005 (Render parity), 2026-12-10
+
 - [x] **021** — [Show the detected port after a successful web deploy](done/021.md). Production replay on `58b9a011d998` confirmed one port and docs pair 300 seconds after the live line across CLI, GraphQL and MCP.
 
 - [x] [020](done/020.md) — Mixed MCP metrics requests. **CLOSED 2026-12-09** as a duplicate of [w37/m897](../w37/done/m897/README.md).

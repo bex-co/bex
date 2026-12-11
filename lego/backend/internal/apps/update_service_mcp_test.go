@@ -341,51 +341,101 @@ func TestUpdateServiceRejectsInvalidValues(t *testing.T) {
 // "does MCP still reach what REST reaches" stops being obvious. For each folded
 // setting it applies the change through update_service and through
 // PATCH /v1/services/{id} on two identical fixtures and requires the resulting
-// CR spec to be identical — same value, same field, same side effects.
+// CR spec to be identical — same value, same field, same side effects. A
+// dry-run case requires the same preview and no write on either; a refused
+// case requires the same refusal and no write on either.
 func TestUpdateServiceMatchesRESTPatchFieldForField(t *testing.T) {
 	tests := []struct {
 		name     string
 		mcpArgs  map[string]any
 		restBody string
+		dryRun   bool
+		refusal  string
 	}{
-		{"displayName", map[string]any{"displayName": "Customer API"}, `{"name":"Customer API"}`},
-		{"repo", map[string]any{"repo": "https://github.com/acme/next", "branch": "release"}, `{"repo":"https://github.com/acme/next","branch":"release"}`},
-		{"image", map[string]any{"image": "nginx:stable"}, `{"image":{"imagePath":"nginx:stable"}}`},
-		{"rootDir", map[string]any{"rootDir": "services/web"}, `{"rootDir":"services/web"}`},
-		{"buildCommand", map[string]any{"buildCommand": ""}, `{"serviceDetails":{"envSpecificDetails":{"buildCommand":""}}}`},
-		{"startCommand", map[string]any{"startCommand": "bin/server"}, `{"serviceDetails":{"envSpecificDetails":{"dockerCommand":"bin/server"}}}`},
-		{"dockerfilePath", map[string]any{"dockerfilePath": "docker/Dockerfile.prod"}, `{"serviceDetails":{"envSpecificDetails":{"dockerfilePath":"docker/Dockerfile.prod"}}}`},
-		{"healthCheckPath", map[string]any{"healthCheckPath": "/livez"}, `{"serviceDetails":{"healthCheckPath":"/livez"}}`},
-		{"preDeployCommand", map[string]any{"preDeployCommand": "bin/seed"}, `{"serviceDetails":{"preDeployCommand":"bin/seed"}}`},
-		{"maxShutdownDelaySeconds", map[string]any{"maxShutdownDelaySeconds": 120}, `{"serviceDetails":{"maxShutdownDelaySeconds":120}}`},
-		{"autoDeploy", map[string]any{"autoDeploy": false}, `{"autoDeploy":"no"}`},
-		{"notifyOnFail", map[string]any{"notifyOnFail": "ignore"}, `{"notifyOnFail":"ignore"}`},
-		{"renderSubdomainPolicy", map[string]any{"renderSubdomainPolicy": "disabled"}, `{"renderSubdomainPolicy":"disabled"}`},
-		{"ipAllowList", map[string]any{"ipAllowList": []map[string]any{{"cidrBlock": "198.51.100.0/24", "description": "vpn"}}},
-			`{"serviceDetails":{"ipAllowList":[{"cidrBlock":"198.51.100.0/24","description":"vpn"}]}}`},
+		{name: "displayName", mcpArgs: map[string]any{"displayName": "Customer API"}, restBody: `{"name":"Customer API"}`},
+		{name: "repo", mcpArgs: map[string]any{"repo": "https://github.com/acme/next", "branch": "release"}, restBody: `{"repo":"https://github.com/acme/next","branch":"release"}`},
+		{name: "image", mcpArgs: map[string]any{"image": "nginx:stable"}, restBody: `{"image":{"imagePath":"nginx:stable"}}`},
+		{name: "rootDir", mcpArgs: map[string]any{"rootDir": "services/web"}, restBody: `{"rootDir":"services/web"}`},
+		{name: "buildCommand", mcpArgs: map[string]any{"buildCommand": ""}, restBody: `{"serviceDetails":{"envSpecificDetails":{"buildCommand":""}}}`},
+		{name: "startCommand", mcpArgs: map[string]any{"startCommand": "bin/server"}, restBody: `{"serviceDetails":{"envSpecificDetails":{"dockerCommand":"bin/server"}}}`},
+		{name: "dockerfilePath", mcpArgs: map[string]any{"dockerfilePath": "docker/Dockerfile.prod"}, restBody: `{"serviceDetails":{"envSpecificDetails":{"dockerfilePath":"docker/Dockerfile.prod"}}}`},
+		{name: "healthCheckPath", mcpArgs: map[string]any{"healthCheckPath": "/livez"}, restBody: `{"serviceDetails":{"healthCheckPath":"/livez"}}`},
+		{name: "preDeployCommand", mcpArgs: map[string]any{"preDeployCommand": "bin/seed"}, restBody: `{"serviceDetails":{"preDeployCommand":"bin/seed"}}`},
+		{name: "maxShutdownDelaySeconds", mcpArgs: map[string]any{"maxShutdownDelaySeconds": 120}, restBody: `{"serviceDetails":{"maxShutdownDelaySeconds":120}}`},
+		{name: "autoDeploy", mcpArgs: map[string]any{"autoDeploy": false}, restBody: `{"autoDeploy":"no"}`},
+		{name: "notifyOnFail", mcpArgs: map[string]any{"notifyOnFail": "ignore"}, restBody: `{"notifyOnFail":"ignore"}`},
+		{name: "renderSubdomainPolicy", mcpArgs: map[string]any{"renderSubdomainPolicy": "disabled"}, restBody: `{"renderSubdomainPolicy":"disabled"}`},
+		{name: "ipAllowList", mcpArgs: map[string]any{"ipAllowList": []map[string]any{{"cidrBlock": "198.51.100.0/24", "description": "vpn"}}},
+			restBody: `{"serviceDetails":{"ipAllowList":[{"cidrBlock":"198.51.100.0/24","description":"vpn"}]}}`},
+		// Render's runtime change (w33/m973): docker to a native runtime with
+		// its commands, alone where the stored command can start it, previewed,
+		// echoed, and each refusal.
+		{name: "runtime with commands", mcpArgs: map[string]any{"runtime": "node", "buildCommand": "npm ci", "startCommand": "npm start"},
+			restBody: `{"serviceDetails":{"runtime":"node","envSpecificDetails":{"buildCommand":"npm ci","startCommand":"npm start"}}}`},
+		{name: "runtime alone", mcpArgs: map[string]any{"runtime": "python"}, restBody: `{"serviceDetails":{"runtime":"python"}}`},
+		{name: "runtime dryRun", mcpArgs: map[string]any{"runtime": "node", "buildCommand": "npm ci", "startCommand": "npm start"},
+			restBody: `{"serviceDetails":{"runtime":"node","envSpecificDetails":{"buildCommand":"npm ci","startCommand":"npm start"}}}`, dryRun: true},
+		{name: "runtime echo", mcpArgs: map[string]any{"runtime": "docker"}, restBody: `{"serviceDetails":{"runtime":"docker"}}`},
+		{name: "runtime without a start command", mcpArgs: map[string]any{"runtime": "node", "startCommand": ""},
+			restBody: `{"serviceDetails":{"runtime":"node","envSpecificDetails":{"startCommand":""}}}`, refusal: "native runtime node requires startCommand"},
+		{name: "runtime image on a repo", mcpArgs: map[string]any{"runtime": "image"},
+			restBody: `{"serviceDetails":{"runtime":"image"}}`, refusal: "runtime image requires image and no repo"},
+		{name: "runtime with a Dockerfile path", mcpArgs: map[string]any{"runtime": "node", "dockerfilePath": "Dockerfile"},
+			restBody: `{"serviceDetails":{"runtime":"node","envSpecificDetails":{"dockerfilePath":"Dockerfile"}}}`, refusal: "dockerfile path only applies to a Dockerfile-built service"},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			mcpSvc, _ := populatedService(t)
-			call, cleanup := appsMCPClient(t, mcpSvc)
-			defer cleanup()
+			mcpSvc, fixture := populatedService(t)
 			args := map[string]any{"serviceId": "web"}
 			for k, v := range tc.mcpArgs {
 				args[k] = v
 			}
-			call("update_service", args)
+			if tc.dryRun {
+				args["dryRun"] = true
+			}
+			mcpRefusal, mcpAnswer := updateServiceAnswer(t, mcpSvc, args)
 			viaMCP := getApp(t, mcpSvc.Client, "web").Spec
 
 			restSvc, _ := populatedService(t)
 			mux := http.NewServeMux()
 			restSvc.RegisterREST(mux)
-			rec := httptest.NewRecorder()
-			validated(t, mux).ServeHTTP(rec, httptest.NewRequest("PATCH", "/v1/services/web", strings.NewReader(tc.restBody)))
-			if rec.Code != http.StatusOK {
-				t.Fatalf("REST PATCH %s => %d: %s", tc.restBody, rec.Code, rec.Body)
+			path := "/v1/services/web"
+			if tc.dryRun {
+				path += "?dryRun=true"
 			}
+			rec := httptest.NewRecorder()
+			validated(t, mux).ServeHTTP(rec, httptest.NewRequest("PATCH", path, strings.NewReader(tc.restBody)))
 			viaREST := getApp(t, restSvc.Client, "web").Spec
+
+			if tc.refusal != "" {
+				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.refusal) {
+					t.Fatalf("REST PATCH %s => %d %s, want a 400 saying %q", tc.restBody, rec.Code, rec.Body, tc.refusal)
+				}
+				var restErr struct{ Message string }
+				if err := json.Unmarshal(rec.Body.Bytes(), &restErr); err != nil || mcpRefusal != restErr.Message {
+					t.Fatalf("MCP refused with %q, REST with %q", mcpRefusal, restErr.Message)
+				}
+			} else {
+				if rec.Code != http.StatusOK {
+					t.Fatalf("REST PATCH %s => %d: %s", tc.restBody, rec.Code, rec.Body)
+				}
+				if mcpRefusal != "" {
+					t.Fatalf("MCP update_service %v => %s", tc.mcpArgs, mcpRefusal)
+				}
+			}
+			if tc.dryRun {
+				var restAnswer map[string]any
+				if err := json.Unmarshal(rec.Body.Bytes(), &restAnswer); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(mcpAnswer["serviceDetails"], restAnswer["serviceDetails"]) {
+					t.Errorf("dry-run previews differ:\n  MCP:  %v\n  REST: %v", mcpAnswer["serviceDetails"], restAnswer["serviceDetails"])
+				}
+			}
+			if (tc.dryRun || tc.refusal != "") && !reflect.DeepEqual(viaMCP, fixture.Spec) {
+				t.Errorf("a dry run or refusal wrote the service: %+v", viaMCP)
+			}
 
 			// restartedAt is a timestamp; compare its emptiness (did this field
 			// trigger a build?) rather than the instant.
@@ -401,6 +451,30 @@ func TestUpdateServiceMatchesRESTPatchFieldForField(t *testing.T) {
 			}
 		})
 	}
+}
+
+// updateServiceAnswer calls update_service and returns its refusal ("" when
+// it was accepted) and its structured answer.
+func updateServiceAnswer(t *testing.T, svc *Service, args map[string]any) (string, map[string]any) {
+	t.Helper()
+	ctx := context.Background()
+	res, err := m836MCPClient(t, ctx, svc).CallTool(ctx, &mcp.CallToolParams{Name: "update_service", Arguments: args})
+	if err != nil {
+		t.Fatalf("update_service: %v", err)
+	}
+	if res.IsError {
+		var text strings.Builder
+		for _, c := range res.Content {
+			if tc, ok := c.(*mcp.TextContent); ok {
+				text.WriteString(tc.Text)
+			}
+		}
+		return text.String(), nil
+	}
+	out := map[string]any{}
+	b, _ := json.Marshal(res.StructuredContent)
+	_ = json.Unmarshal(b, &out)
+	return "", out
 }
 
 // --- w1/m74: the second fold (per-field update_* tools) ---

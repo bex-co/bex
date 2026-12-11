@@ -1,6 +1,9 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CombinedGraphQLErrors } from "@apollo/client/errors";
+import { ApolloClient, InMemoryCache } from "@apollo/client";
+import { MockLink } from "@apollo/client/testing";
+import { SetRuntimeDocument } from "@/graphql/definitions";
 
 const mockUseMutation = vi.fn();
 vi.mock("@apollo/client/react", () => ({
@@ -25,6 +28,56 @@ beforeEach(() => {
 });
 
 describe("useRuntime", () => {
+  // w33/m973: a switch off docker drops the Dockerfile path and context, and a
+  // switch to docker drops the native commands. The cached service must show
+  // what bex-api kept, or a switch back would show (and a later save resend)
+  // the old values.
+  it("publishes the settings the switch dropped into the cached service", async () => {
+    const id = "srv-web";
+    const cacheKey = `Service:${id}`;
+    const cache = new InMemoryCache().restore({
+      [cacheKey]: {
+        __typename: "Service",
+        id,
+        runtime: "docker",
+        builder: "dockerfile",
+        buildCommand: "",
+        startCommand: "npm start",
+        dockerfilePath: "examples/hello/Dockerfile",
+        dockerContext: "examples/hello",
+      },
+    });
+    const variables = { id, runtime: "node" };
+    const client = new ApolloClient({
+      cache,
+      link: new MockLink([
+        {
+          request: { query: SetRuntimeDocument, variables },
+          result: {
+            data: {
+              setRuntime: {
+                __typename: "Service",
+                id,
+                runtime: "node",
+                builder: "native",
+                buildCommand: "",
+                startCommand: "npm start",
+                dockerfilePath: "",
+                dockerContext: "",
+              },
+            },
+          },
+        },
+      ]),
+    });
+    await client.mutate({ mutation: SetRuntimeDocument, variables });
+    expect(cache.extract()[cacheKey]).toMatchObject({
+      runtime: "node",
+      dockerfilePath: "",
+      dockerContext: "",
+    });
+  });
+
   it("sends setRuntime with the chosen runtime and reports success", async () => {
     const mutate = vi.fn().mockResolvedValue({});
     mockUseMutation.mockReturnValue([mutate]);

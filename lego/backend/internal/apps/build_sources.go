@@ -1082,6 +1082,18 @@ func (b buildSettings) apply(a *appv1alpha1.App) error {
 		if runtime == "docker" && b.buildCommand == nil {
 			a.Spec.BuildCommand = ""
 		}
+		// A switch off Docker drops the Dockerfile path and context the
+		// caller did not resend, as a service's runtime change does, so it is
+		// never refused over a context it left behind; one sent with the
+		// switch is judged below (w33/m973).
+		if runtime != "docker" {
+			if b.dockerfilePath == nil {
+				a.Spec.DockerfilePath = ""
+			}
+			if b.dockerContext == nil {
+				a.Spec.DockerContext = ""
+			}
+		}
 	}
 	if b.buildCommand != nil {
 		if err := checkBuildCommandRuns(buildStrategy(a.Spec), *b.buildCommand); err != nil {
