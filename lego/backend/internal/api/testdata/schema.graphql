@@ -1392,6 +1392,7 @@ type Database {
   name: String
   nextStorageIncreaseAt: String
   ownerId: String
+  passwordEncryption: String
   plan: String
   poolerEnabled: Boolean
   projectId: String
@@ -2538,6 +2539,7 @@ type Mutation {
   updateDatabaseDiskAutoscaling(enabled: Boolean!, id: String!): Database
   updateDatabaseDiskSize(confirm: String, diskSizeGB: Int!, dryRun: Boolean, id: String!): Database
   updateDatabaseHighAvailability(confirm: String, dryRun: Boolean, enabled: Boolean!, id: String!): Database
+  updateDatabasePasswordEncryption(confirm: String, dryRun: Boolean, id: String!, passwordEncryption: String!): Database
   updateDatabasePlan(confirm: String, dryRun: Boolean, id: String!, plan: String!): Database
   updateDatabaseVersion(confirm: String, id: String!, version: String!): Database
   updateDisk(id: String!, mountPath: String, name: String, sizeGB: Int): Disk

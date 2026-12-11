@@ -44,12 +44,14 @@ import (
 )
 
 const (
-	renderOpenAPISHA256 = "909eb0a01beb3e70aacc937759a388a9bdf3634507adc373923cc8892f1c5be9"
+	renderOpenAPISHA256 = "8934135abf545c75a505731ee585d6cc5d551f4e3e52cc6430ab1cd7c5456b8e"
 	renderAPIPrefix     = "/v1"
 )
 
 // renderOpenAPISource is Render's complete, unversioned public contract,
-// fetched on 2026-12-10 (round-11 drift, w7/m905: 267 -> 275 operations,
+// fetched on 2026-12-11 (round-12 drift, w2/106: still 275 operations, a
+// read-only passwordEncryption on postgres and postgresDetail and a writable
+// one on postgresPATCHInput; round-11 drift on 2026-12-10, w7/m905: 267 -> 275 operations,
 // seven Postgres metrics and bulk build-source linking; round-10 drift, w3/m746: 265 -> 267 operations,
 // the Workflows deliverFlowRunSignal and stop-sandbox-execution, both
 // omissions, and create-sandbox's idleTimeoutSeconds description; round 9 on

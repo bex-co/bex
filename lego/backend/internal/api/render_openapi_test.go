@@ -42,8 +42,8 @@ func TestRenderOpenAPIPinGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(renderOpenAPISource); got != 504380 {
-		t.Fatalf("snapshot size = %d, want 504380", got)
+	if got := len(renderOpenAPISource); got != 504899 {
+		t.Fatalf("snapshot size = %d, want 504899", got)
 	}
 	if got := contract.document.OpenAPI; got != "3.0.2" {
 		t.Fatalf("OpenAPI = %q, want 3.0.2", got)

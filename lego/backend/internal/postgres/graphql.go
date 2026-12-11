@@ -94,6 +94,9 @@ var postgresGQLType = graphql.NewObject(graphql.ObjectConfig{
 		"ownerId":                   gqlutil.StrField(func(v PostgresView) any { return v.OwnerID }),
 		"projectId":                 gqlutil.OptionalStrField(func(v PostgresView) any { return v.ProjectID }),
 		"environmentId":             gqlutil.OptionalStrField(func(v PostgresView) any { return v.EnvironmentID }),
+		// passwordEncryption: Render's default for future password changes,
+		// scram-sha-256 or md5 (w2/106).
+		"passwordEncryption": gqlutil.StrField(func(v PostgresView) any { return v.PasswordEncryption }),
 		// blueprintId: the Blueprint managing this database, null when nothing
 		// does (w4/m125, bex extension).
 		"blueprintId": gqlutil.OptionalStrField(func(v PostgresView) any { return v.BlueprintID }),
@@ -789,6 +792,13 @@ func (s *Service) GraphQLMutation() graphql.Fields {
 		// and the same postgres_ha_status_changed event.
 		"updateDatabaseHighAvailability": gqlutil.PatchMutation(postgresGQLType, "enabled",
 			func(enabled bool) PostgresPatch { return PostgresPatch{EnableHighAvailability: &enabled} },
+			s.UpdatePostgres, s.UpdatePostgresDryRun),
+		// updateDatabasePasswordEncryption is REST's PATCH passwordEncryption
+		// (w2/106): scram-sha-256 switches the default for future password
+		// changes to SCRAM, a no-op on a database already there; any other
+		// value is POSTGRES_PASSWORD_ENCRYPTION_UNSUPPORTED.
+		"updateDatabasePasswordEncryption": gqlutil.PatchMutation(postgresGQLType, "passwordEncryption",
+			func(v string) PostgresPatch { return PostgresPatch{PasswordEncryption: &v} },
 			s.UpdatePostgres, s.UpdatePostgresDryRun),
 		// setDatabaseReadReplicas replaces the named replica set (w5/m138), the
 		// GraphQL form of REST's PATCH readReplicas; [] removes every replica.

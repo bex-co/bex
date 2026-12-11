@@ -496,6 +496,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.updateDatabaseDiskAutoscaling":                            {core.KeyPostgresManage},
 	"GQL Mutation.updateDatabaseDiskSize":                                   {core.KeyPostgresManage},
 	"GQL Mutation.updateDatabaseHighAvailability":                           {core.KeyPostgresManage},
+	"GQL Mutation.updateDatabasePasswordEncryption":                         {core.KeyPostgresManage},
 	"GQL Mutation.updateDatabasePlan":                                       {core.KeyPostgresManage},
 	"GQL Mutation.updateDatabaseVersion":                                    {core.KeyPostgresManage},
 	"GQL Mutation.upgradeDatabase":                                          {core.KeyPostgresManage},

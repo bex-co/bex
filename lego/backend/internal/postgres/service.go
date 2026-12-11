@@ -235,6 +235,10 @@ type PostgresView struct {
 	// ("pgbouncer" when pooled, "none" otherwise) — Render's postgres and
 	// postgresDetail schemas require it (w2/024).
 	ConnectionPool string `json:"connectionPool"`
+	// PasswordEncryption is Render's read-only passwordEncryption, the
+	// default for future password changes: scram-sha-256 or md5
+	// (passwordEncryptionOf, w2/106).
+	PasswordEncryption string `json:"passwordEncryption,omitempty"`
 	// BackupsEnabled reports whether continuous backups (and so recovery/PITR)
 	// are active for this instance — surfaced by the controller once projected.
 	BackupsEnabled bool `json:"backupsEnabled"`
@@ -803,6 +807,7 @@ func pgView(d *appv1alpha1.Database) PostgresView {
 		IPAllowList:               core.EffectiveAllowList(d.Spec.Public, d.Spec.IPAllowList),
 		PoolerEnabled:             d.Spec.Pooler,
 		ConnectionPool:            connectionPoolEnum(d.Spec.Pooler),
+		PasswordEncryption:        passwordEncryptionOf(d),
 		BackupsEnabled:            d.Status.BackupsEnabled,
 		OwnerID:                   d.Labels[core.LabelTenant],
 		ProjectID:                 d.Labels[core.LabelProject],
@@ -1716,6 +1721,10 @@ type PostgresPatch struct {
 	// slice removes every replica. CheckDatabaseAdmission judges the patched
 	// set, names included, exactly as it judges a create.
 	ReadReplicas *[]ReadReplicaInput
+	// PasswordEncryption is Render's postgresPATCHInput.passwordEncryption
+	// (w2/106): SCRAM switches the default for future password changes to
+	// scram-sha-256 (switchToSCRAM), and any other value is refused by name.
+	PasswordEncryption *string
 }
 
 // validate checks every field present in the patch (plan enum, CIDR syntax)
@@ -1747,10 +1756,14 @@ func (patch PostgresPatch) validate() error {
 	}
 	// Retired field (w2/066): refused by name on every update surface — REST
 	// PATCH and MCP update_postgres both reach UpdatePostgres, which calls this
-	// before applying anything. No update writes d.Spec.Parameters any more
-	// (a recovery still carries the source's set, see tenantParameters).
+	// before applying anything. No caller writes d.Spec.Parameters any more:
+	// only the switch to SCRAM declares password_encryption (switchToSCRAM),
+	// and a recovery still carries the source's set (tenantParameters).
 	if patch.ParameterOverrides != nil {
 		return parameterOverridesRetiredError()
+	}
+	if patch.PasswordEncryption != nil && !requestsSCRAM(*patch.PasswordEncryption) {
+		return passwordEncryptionUnsupportedError()
 	}
 	return nil
 }
@@ -1893,6 +1906,9 @@ func (patch PostgresPatch) apply(d *appv1alpha1.Database) {
 	}
 	if patch.Public != nil {
 		d.Spec.Public = *patch.Public
+	}
+	if patch.PasswordEncryption != nil {
+		switchToSCRAM(d)
 	}
 	// A replica is its name: a reordered set is the same replicas, no change.
 	if patch.ReadReplicas != nil && !sameReplicaNames(d.Spec.ReadReplicas, *patch.ReadReplicas) {
@@ -2127,6 +2143,9 @@ func (s *Service) updatePostgres(ctx context.Context, name string, patch Postgre
 	}
 	if dryRun && patch.Version != nil {
 		view.Version = *patch.Version
+	}
+	if dryRun && patch.PasswordEncryption != nil {
+		view.PasswordEncryption = PasswordEncryptionSCRAM
 	}
 	view.UpgradeNotice = notice
 	return view, nil

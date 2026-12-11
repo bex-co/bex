@@ -272,6 +272,7 @@ var classifiedOps = map[string]string{
 	"GQL Mutation.updateDatabaseDiskAutoscaling":                            core.OpClassWrite,
 	"GQL Mutation.updateDatabaseDiskSize":                                   core.OpClassWrite,
 	"GQL Mutation.updateDatabaseHighAvailability":                           core.OpClassWrite,
+	"GQL Mutation.updateDatabasePasswordEncryption":                         core.OpClassWrite,
 	"GQL Mutation.updateDatabasePlan":                                       core.OpClassWrite,
 	"GQL Mutation.updateDatabaseVersion":                                    core.OpClassWrite,
 	"GQL Mutation.updateDisk":                                               core.OpClassWrite,

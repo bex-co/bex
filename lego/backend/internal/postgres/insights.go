@@ -920,9 +920,10 @@ func parameterOverrideViews(res QueryResult) []ParameterOverrideView {
 // surface exposes. GetParameterSpec below returns the same data as a map for
 // callers that want one.
 //
-// Read-only: no API writes this set since parameterOverrides was retired
-// (w2/066), but a database that already declares parameters keeps applying
-// them. Distinct from ParameterOverrides, the observed pg_settings config,
+// No API writes this set since parameterOverrides was retired (w2/066),
+// except the switch to SCRAM, which declares password_encryption
+// (switchToSCRAM, w2/106); a database that already declares parameters keeps
+// applying them. Distinct from ParameterOverrides, the observed pg_settings config,
 // which is mostly the operator's (w6/m133).
 func (s *Service) ParameterSpec(ctx context.Context, dbID string) ([]ParameterSpecView, error) {
 	db, err := s.fetchLiveDatabase(ctx, core.RelCanView, dbID)

@@ -420,7 +420,9 @@ type updatePostgresArgs struct {
 	Public  *bool  `json:"public,omitempty" jsonschema:"expose (true) or withdraw (false) the external TLS endpoint; overrides publication inferred from ipAllowList in the same call. public:true with [] deliberately enables external access without resource-level IP restrictions; environment rules still apply"`
 	// ReadReplicas is REST's postgresPATCHInput.readReplicas (w5/m138).
 	ReadReplicas *[]ReadReplicaInput `json:"readReplicas,omitempty" jsonschema:"replaces the named read replica set with these {name} entries; [] removes every replica, omission leaves them unchanged"`
-	DryRun       bool                `json:"dryRun,omitempty" jsonschema:"if true, validate and return the resolved preview without any writes"`
+	// PasswordEncryption is REST's postgresPATCHInput.passwordEncryption (w2/106).
+	PasswordEncryption *string `json:"passwordEncryption,omitempty" jsonschema:"scram-sha-256 switches the default for future password changes to SCRAM on the primary and its read replicas, a configuration reload without a restart, and changes nothing on a database already there; existing passwords keep their format until they are next set. Any other value is refused; omission leaves it unchanged"`
+	DryRun             bool    `json:"dryRun,omitempty" jsonschema:"if true, validate and return the resolved preview without any writes"`
 }
 
 type userArgs struct {
@@ -462,8 +464,8 @@ func (s *Service) registerAccessMCP(srv *mcp.Server) {
 		// The disk-autoscaling cap is interpolated from the shared plan catalog
 		// rather than written out, so the number an agent reads cannot drift from
 		// the number the operator enforces (pinned by the adapter-parity test).
-		Description: fmt.Sprintf("Update a managed Postgres database's settings in one call: name, plan, major version, disk size, disk autoscaling, high availability (a standby, on plans with at least 1 CPU), connection pooling, external access, IP allowlist, and read replicas. Omitted fields stay unchanged; supplied lists replace the declared set (empty clears it). An empty ipAllowList disables external connections; a nonempty list enables access for its source CIDRs. An explicit public value overrides that inferred publication state. Internal access is unchanged. Pass dryRun:true to validate and preview without writes. A plan change is billable, and a version upgrade takes the database offline during pg_upgrade. Free storage is fixed at 1 GB; autoscaling and connection pooling require a paid plan. With enableDiskAutoscaling on, storage grows by 50%% rounded up to 5 GB at 90%% full, capped at %d TB, at most once every 6 hours. readReplicas replaces the named replica set: at most %d, on plans with at least %s CPU and %d GB of storage; a new name is a lowercase DNS label of at most %d characters, and each replica is a billed instance.", tiers.Postgres.DiskAutoscalingCapGB()/1024, tiers.PostgresMaxReadReplicas, tiers.PostgresReadReplicaMinCPU, tiers.PostgresReadReplicaMinStorageGB, readReplicaNameMaxLength),
-		InputSchema: mcputil.InputSchema[updatePostgresArgs](mcputil.NonNullProps("connectionPool")),
+		Description: fmt.Sprintf("Update a managed Postgres database's settings in one call: name, plan, major version, disk size, disk autoscaling, high availability (a standby, on plans with at least 1 CPU), connection pooling, external access, IP allowlist, read replicas, and the switch of future passwords to SCRAM (passwordEncryption). Omitted fields stay unchanged; supplied lists replace the declared set (empty clears it). An empty ipAllowList disables external connections; a nonempty list enables access for its source CIDRs. An explicit public value overrides that inferred publication state. Internal access is unchanged. Pass dryRun:true to validate and preview without writes. A plan change is billable, and a version upgrade takes the database offline during pg_upgrade. Free storage is fixed at 1 GB; autoscaling and connection pooling require a paid plan. With enableDiskAutoscaling on, storage grows by 50%% rounded up to 5 GB at 90%% full, capped at %d TB, at most once every 6 hours. readReplicas replaces the named replica set: at most %d, on plans with at least %s CPU and %d GB of storage; a new name is a lowercase DNS label of at most %d characters, and each replica is a billed instance.", tiers.Postgres.DiskAutoscalingCapGB()/1024, tiers.PostgresMaxReadReplicas, tiers.PostgresReadReplicaMinCPU, tiers.PostgresReadReplicaMinStorageGB, readReplicaNameMaxLength),
+		InputSchema: mcputil.InputSchema[updatePostgresArgs](mcputil.NonNullProps("connectionPool", "passwordEncryption")),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updatePostgresArgs) (*mcp.CallToolResult, renderPostgres, error) {
 		patch := PostgresPatch{
 			Name:                   in.Name,
@@ -478,6 +480,7 @@ func (s *Service) registerAccessMCP(srv *mcp.Server) {
 			IPAllowListCidrs:       in.IPAllowListCidrs,
 			Public:                 in.Public,
 			ReadReplicas:           in.ReadReplicas,
+			PasswordEncryption:     in.PasswordEncryption,
 		}
 		// The protected-environment phrase reaches the dry-run too: it is the
 		// real call stopped before its first write (w5/m116).

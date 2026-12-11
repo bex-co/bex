@@ -472,7 +472,9 @@ func (s *Service) handleUpdatePostgres(w http.ResponseWriter, r *http.Request) {
 		Public *bool `json:"public,omitempty"`
 		// ReadReplicas is Render's full replacement replica set; [] removes all.
 		ReadReplicas *[]ReadReplicaInput `json:"readReplicas,omitempty"`
-		DryRun       bool                `json:"dryRun,omitempty"`
+		// PasswordEncryption is Render's switch to SCRAM (w2/106).
+		PasswordEncryption *string `json:"passwordEncryption,omitempty"`
+		DryRun             bool    `json:"dryRun,omitempty"`
 	}
 	if !decodeOr400(w, r, &req) {
 		return
@@ -488,6 +490,7 @@ func (s *Service) handleUpdatePostgres(w http.ResponseWriter, r *http.Request) {
 		ParameterOverrides: req.ParameterOverrides,
 		Public:             req.Public,
 		ReadReplicas:       req.ReadReplicas,
+		PasswordEncryption: req.PasswordEncryption,
 	}
 	// The protected-environment phrase for a rename or version upgrade (w4/m127).
 	ctx := core.WithConfirm(r.Context(), r.URL.Query().Get("confirm"))
