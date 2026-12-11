@@ -124,10 +124,10 @@ async function landingFor(
     path: "settings",
     component: page("settings page"),
   });
-  const staticEvents = createRoute({
+  const staticDeploys = createRoute({
     getParentRoute: () => rootRoute,
-    path: "/static/$serviceId/events",
-    component: page("static events page"),
+    path: "/static/$serviceId/deploys",
+    component: page("static deploys page"),
   });
   const router = createRouter({
     routeTree: rootRoute.addChildren([
@@ -141,7 +141,7 @@ async function landingFor(
         plan,
         settings,
       ]),
-      staticEvents,
+      staticDeploys,
     ]),
     history: createMemoryHistory({ initialEntries: [initialPath] }),
     context: { client: clientFor(type, suspended), session: null },
@@ -252,8 +252,8 @@ describe("every other type keeps its pages (w3/m554)", () => {
     [
       "static_site",
       "/services/srv-1/runs",
-      "/static/srv-1/events",
-      "static events page",
+      "/static/srv-1/deploys",
+      "static deploys page",
     ],
   ])("a %s's %s lands on %s", async (type, from, href, shown) => {
     expect(await landingFor(type, from)).toEqual({ href, page: shown });

@@ -302,7 +302,7 @@ describe("ServiceSidebar (w1/m45 — Render's resource-scoped service nav)", () 
     });
   });
 
-  it("type-gates a static site: Events-first, no Deploys/Logs/Shell/Compute, adds Redirects + Headers (w5/m48, w5/m57)", async () => {
+  it("type-gates a static site: Deploys-first, no Logs/Shell/Compute, adds Redirects + Headers (w5/m48, w4/841)", async () => {
     serverState.service = {
       id: "srv-1",
       name: "docs-site",
@@ -318,12 +318,10 @@ describe("ServiceSidebar (w1/m45 — Render's resource-scoped service nav)", () 
       "/services/srv-1/headers",
     );
 
-    // Render's static sidebar leads with Events and has no Deploys tab (deploy
-    // history/detail is reached from the Events feed) nor any runtime-instance
-    // tab (w5/m57).
-    expect(
-      screen.queryByRole("link", { name: "Deploys" }),
-    ).not.toBeInTheDocument();
+    // Render's sidebar (`KW`, its public dashboard bundle, entry
+    // `index-srwP8GAU.js`, read 2026-12-11) leads every type with Deploys and
+    // Settings, Events under Monitor, and gives a static site no Logs, Shell,
+    // Compute or Disk.
     expect(
       screen
         .getAllByRole("link")
@@ -331,8 +329,9 @@ describe("ServiceSidebar (w1/m45 — Render's resource-scoped service nav)", () 
         .filter(Boolean),
     ).toEqual([
       "Dashboard",
-      "Events",
+      "Deploys",
       "Settings",
+      "Events",
       "Metrics",
       "Environment",
       "Redirects/Rewrites",
@@ -340,20 +339,53 @@ describe("ServiceSidebar (w1/m45 — Render's resource-scoped service nav)", () 
     ]);
   });
 
-  it("keeps static-site links under /static when rendered on a /static route", async () => {
-    serverState.service = {
-      id: "srv-1",
-      name: "docs-site",
-      type: "static_site",
-    } as ServiceView;
-    renderAt("/static/srv-1/events");
+  describe("a static site under /static (w4/841)", () => {
+    beforeEach(() => {
+      serverState.service = {
+        id: "srv-1",
+        name: "docs-site",
+        type: "static_site",
+      } as ServiceView;
+    });
 
-    expect(
-      await screen.findByRole("link", { name: "Settings" }),
-    ).toHaveAttribute("href", "/static/srv-1/settings");
-    expect(
-      screen.getByRole("link", { name: "Redirects/Rewrites" }),
-    ).toHaveAttribute("href", "/static/srv-1/redirects");
+    const active = () =>
+      screen
+        .getAllByRole("link")
+        .filter((link) => link.getAttribute("data-active") === "true")
+        .map((link) => link.textContent);
+
+    it("keeps its links under /static", async () => {
+      renderAt("/static/srv-1/events");
+
+      expect(
+        await screen.findByRole("link", { name: "Deploys" }),
+      ).toHaveAttribute("href", "/static/srv-1/deploys");
+      expect(screen.getByRole("link", { name: "Events" })).toHaveAttribute(
+        "href",
+        "/static/srv-1/events",
+      );
+      expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+        "href",
+        "/static/srv-1/settings",
+      );
+      expect(
+        screen.getByRole("link", { name: "Redirects/Rewrites" }),
+      ).toHaveAttribute("href", "/static/srv-1/redirects");
+    });
+
+    // Render selects Deploys on the list, a deploy's page and its Confirm
+    // Rollback (`KW`'s `hrefPatterns`).
+    it.each([
+      ["/static/srv-1/deploys", "Deploys"],
+      ["/static/srv-1/deploys/dep-1", "Deploys"],
+      ["/static/srv-1/deploys/dep-1/rollback", "Deploys"],
+      ["/static/srv-1/events", "Events"],
+    ])("highlights %s under %s", async (path, entry) => {
+      renderAt(path);
+
+      await screen.findByRole("link", { name: "Deploys" });
+      expect(active()).toEqual([entry]);
+    });
   });
 });
 

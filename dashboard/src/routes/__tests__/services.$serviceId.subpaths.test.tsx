@@ -26,6 +26,9 @@ import { Route as StaticEventsRoute } from "../static.$serviceId.events";
 import { Route as StaticDiskRoute } from "../static.$serviceId.disk";
 import { Route as StaticShellRoute } from "../static.$serviceId.shell";
 import { Route as StaticScaling } from "../static.$serviceId.scaling";
+import { Route as StaticIndex } from "../static.$serviceId.index";
+import { Route as StaticDeploysRoute } from "../static.$serviceId.deploys.index";
+import { Route as ServiceIndex } from "../services.$serviceId.index";
 import { FailedDeployBuildsDocument } from "@/graphql/definitions";
 
 // w3/m707: a link Render's dashboard builds into a service's sub-page opens
@@ -82,12 +85,15 @@ async function land(
       services.addChildren([
         ...SERVICE_PAGES.map((page) => stub(services, page, VALIDATORS[page])),
         stub(services, "deploys/$deployId"),
+        route("/", ServiceIndex as unknown as AnyRoute, services),
         route("builds/$", ServiceBuilds as unknown as AnyRoute, services),
         route("$", ServiceSubpath as unknown as AnyRoute, services),
       ]),
       statics.addChildren([
         stub(statics, "events", StaticEventsRoute as unknown as AnyRoute),
+        stub(statics, "deploys", StaticDeploysRoute as unknown as AnyRoute),
         stub(statics, "deploys/$deployId"),
+        route("/", StaticIndex as unknown as AnyRoute, statics),
         stub(statics, "metrics", StaticMetricsRoute as unknown as AnyRoute),
         stub(statics, "logs", StaticLogsRoute as unknown as AnyRoute),
         stub(statics, "disk", StaticDiskRoute as unknown as AnyRoute),
@@ -200,12 +206,31 @@ describe("a service's Render sub-page links (w3/m707)", () => {
     expect(metrics.search).toEqual({ range: "24h" });
   });
 
+  // w4/841: Render's service tree draws the Deploys list at a static site's
+  // bare URL, as at every type's (its `*` route).
+  it.each(["/static/srv-s", "/static/srv-s/", "/services/srv-s"])(
+    "lands a static site's bare URL %s on its Deploys",
+    async (href) => {
+      const location = await land(href, "static_site");
+      expect(location.pathname).toBe("/static/srv-s/deploys");
+      expect(location.search).toEqual({});
+      expect(await screen.findByText("page:deploys")).toBeVisible();
+    },
+  );
+
+  // Render's `*` replaces a path it does not route with the root.
+  it("lands a static site's one-off jobs URL on its Deploys", async () => {
+    const location = await land("/static/srv-s/jobs", "static_site");
+    expect(location.pathname).toBe("/static/srv-s/deploys");
+    expect(await screen.findByText("page:deploys")).toBeVisible();
+  });
+
   // w4/836: Render's plan page sends a static site to its root.
-  it("lands a static site's /plan on its Events", async () => {
+  it("lands a static site's /plan on its root, Deploys", async () => {
     const location = await land("/static/srv-s/plan?from=1", "static_site");
-    expect(location.pathname).toBe("/static/srv-s/events");
+    expect(location.pathname).toBe("/static/srv-s/deploys");
     expect(location.search).toEqual({});
-    expect(await screen.findByText("page:events")).toBeVisible();
+    expect(await screen.findByText("page:deploys")).toBeVisible();
   });
 
   // w4/840: Render's tree draws its Shell, Disk and Compute pages for a
@@ -262,14 +287,15 @@ describe("a service's Render sub-page links (w3/m707)", () => {
     expect(await screen.findByText("page:deploys/$deployId")).toBeVisible();
   });
 
-  it("opens a static site's build that did not fail recently on Events filtered to Deploy ended", async () => {
+  it("opens a static site's build that did not fail recently on Deploys with ?et=DeployEnded", async () => {
     const location = await land(
       "/static/srv-s/builds/dep-b?from=1",
       "static_site",
       ["dep-a"],
     );
-    expect(location.pathname).toBe("/static/srv-s/events");
+    expect(location.pathname).toBe("/static/srv-s/deploys");
     expect(location.search).toEqual({ et: "DeployEnded" });
+    expect(await screen.findByText("page:deploys")).toBeVisible();
   });
 
   // w4/839: Render's `builds/:buildId` lands a web service's, private

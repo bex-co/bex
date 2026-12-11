@@ -5,10 +5,10 @@ import { DeployHistoryView } from "@/features/deploys/components/deploy-history-
 import { parseDeployListSearch } from "@/features/deploys/lib/deploy-list-search";
 
 /**
- * A static_site has no Deploys tab in its sidebar (Render parity, w5/m57), but
- * its deploy history stays reachable under /static so the Events feed's deploy
- * links and the deploy-detail back button resolve within the /static tree
- * (loop-free) instead of bouncing to /services.
+ * A static site's Deploys, its sidebar's first entry and where its bare URL
+ * lands, as on Render (w4/841), under the /static base so its links and the
+ * deploy-detail back button resolve within the /static tree (loop-free)
+ * instead of bouncing to /services (w5/m57).
  */
 export const Route = createFileRoute("/static/$serviceId/deploys/")({
   head: serviceTabHead("services.navDeploys", "/static/$serviceId"),

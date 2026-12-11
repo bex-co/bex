@@ -30,13 +30,13 @@ import {
 
 /**
  * Land the bare service URL on its type's primary tab, under its canonical base
- * (Render parity, w5/m57): a static_site lives at `/static/<id>` and lands on
- * Events (it has no Deploys tab — deploy history/detail is reached from the
- * Events feed); a cron job lands on Runs, the page Render shows at `/cron/<id>`
- * (w3/m554); every other type lives at `/services/<id>` and lands on Deploys.
- * `type` is the raw wire serviceType (`static_site`, `web_service`, …); an
- * unknown/absent type falls back to the `/services` Deploys default. `search`
- * is a query the landing carries, none by default.
+ * (w5/m57): a cron job lands on Runs, the page Render shows at `/cron/<id>`
+ * (w3/m554), and every other type on Deploys, the list Render's service tree
+ * draws at its bare URL (w4/841), a static site's at `/static/<id>/deploys`
+ * and the rest's at `/services/<id>/deploys`. `type` is the raw wire
+ * serviceType (`static_site`, `web_service`, …); an unknown/absent type falls
+ * back to the `/services` Deploys default. `search` is a query the landing
+ * carries, none by default.
  */
 export function redirectServiceRoot(
   serviceId: string,
@@ -52,7 +52,7 @@ export function redirectServiceRoot(
 }
 
 function primaryTab(type?: string | null) {
-  if (type === "static_site") return "/static/$serviceId/events" as const;
+  if (type === "static_site") return "/static/$serviceId/deploys" as const;
   if (type && isCronType(type)) return "/services/$serviceId/runs" as const;
   return "/services/$serviceId/deploys" as const;
 }
@@ -133,9 +133,8 @@ export async function redirectBuildsByType(
  * most recent failed deploys, else the service's root with `?et=DeployEnded`.
  * bex names a service's build by its deploy's `dep-` id, and a deploy built
  * by a Build Source carries its `bld-` id in `buildId`, so either names the
- * deploy. The root is a static site's Events, which reads `et` as its filter,
- * and another type's Deploys. Neither landing keeps the link's own query or
- * hash, as Render's do not.
+ * deploy. The root is Deploys, a static site's under `/static` (w4/841).
+ * Neither landing keeps the link's own query or hash, as Render's do not.
  */
 async function redirectFailedBuild(
   client: RouterContext["client"],

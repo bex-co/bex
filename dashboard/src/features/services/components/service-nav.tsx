@@ -30,17 +30,16 @@ import { isCronType } from "@/features/services/lib/service-type";
 // serves from the object store via the shared static-server,
 // docs/ADR029-static-sites.md), so it gets no Logs, Shell, or Compute;
 // instead its Manage group carries Render's two dedicated edge-rule pages,
-// Redirects/Rewrites and Headers. It also mirrors Render's static IA (w5/m57):
-// its primary entry is Events (promoted to a top-level item), not Deploys —
-// Render's static sidebar has no Deploys tab (deploy history/detail is reached
-// from the Events feed). A cron job leads with Runs, then Deploys, as Render's
-// signed-in dashboard does (w3/m554, docs/render-artifacts/cron-dashboard.md;
-// Render's docs still call its deploy list "Builds"). Every other type keeps
-// Deploys as its primary entry because bex exposes dedicated deploy history
-// and detail routes. Compute is Render's page for the compute plan and scaling
-// (w6/m483, docs/render-artifacts/compute-page.md); a cron job has none, its
-// plan being its Settings' Compute section. Shell leads to bex's
-// running-instance SSH instructions. Disk shipped with ADR082 (the
+// Redirects/Rewrites and Headers. Every type but a cron job leads with
+// Deploys, then Settings, with Events under Monitor, a static site's
+// included, as Render's sidebar (`KW` in its public dashboard bundle, entry
+// `index-srwP8GAU.js`, read 2026-12-11, w4/841) lists them for every type.
+// A cron job leads with Runs, then Deploys, as Render's signed-in dashboard
+// does (w3/m554, docs/render-artifacts/cron-dashboard.md; Render's docs still
+// call its deploy list "Builds"). Compute is Render's page for the compute
+// plan and scaling (w6/m483, docs/render-artifacts/compute-page.md); a cron
+// job has none, its plan being its Settings' Compute section. Shell leads to
+// bex's running-instance SSH instructions. Disk shipped with ADR082 (the
 // stateless-first non-goal was reversed 2026-08-22); Previews and One-Off Jobs
 // remain DO_NOT_DO non-goals.
 //
@@ -140,14 +139,12 @@ function serviceNavGroupsForType(
   );
   const HEADERS = navItem(base, "/headers", "services.navHeaders", Tags);
 
-  // A static_site matches Render's static IA (live capture, w5/m57): Events is
-  // its top-level primary entry (no Deploys tab — deploy history/detail is
-  // reached from the Events feed), it has no runtime Logs/Shell/Compute,
-  // and its Manage group carries Render's two dedicated edge-rule pages.
+  // A static_site has no runtime Logs/Shell/Compute, and its Manage group
+  // carries Render's two dedicated edge-rule pages (w5/m57, w4/841).
   if (type === "static") {
     return [
-      { items: [EVENTS, SETTINGS] },
-      { labelKey: "common.navMonitorGroup", items: [METRICS] },
+      { items: [DEPLOYS, SETTINGS] },
+      { labelKey: "common.navMonitorGroup", items: [EVENTS, METRICS] },
       {
         labelKey: "common.navManageGroup",
         items: [ENVIRONMENT, REDIRECTS, HEADERS],
@@ -156,10 +153,9 @@ function serviceNavGroupsForType(
   }
   // While the type is still unknown (null), show only the entries that sit in
   // the same place for every type, so nothing type-specific flashes then
-  // vanishes once it resolves — a static site must never flash a Deploys tab
-  // or Shell/Compute, so those wait for the type. Events stays under
-  // Monitor here (its non-static home); a static site repositions it to
-  // top-level once its type is known.
+  // moves or vanishes once it resolves — a cron job puts Runs above Deploys,
+  // and a static site must never flash Shell/Compute, so those wait for the
+  // type.
   const topLevel =
     type === null
       ? [SETTINGS]
@@ -223,11 +219,11 @@ export function serviceTabLabelKey(
 
 /**
  * The heading of the tab a bare service URL lands on, while its pending frame
- * previews that tab (`ServiceRouteContentSkeleton`'s choice): Events on a
- * static site, Runs on a cron job, Deploys otherwise and while the type is
- * unknown (service-root-redirect.ts). Without it that frame had no heading
- * and the tab dropped 52px when the landing page replaced it (w4/m727). Null
- * anywhere but the bare URL.
+ * previews that tab (`ServiceRouteContentSkeleton`'s choice): Runs on a cron
+ * job, Deploys otherwise, a static site's included (w4/841), and while the
+ * type is unknown (service-root-redirect.ts). Without it that frame had no
+ * heading and the tab dropped 52px when the landing page replaced it
+ * (w4/m727). Null anywhere but the bare URL.
  */
 export function serviceRootLandingLabelKey(
   pathname: string,
@@ -236,7 +232,6 @@ export function serviceRootLandingLabelKey(
   serviceType: string | null,
 ): SidebarNavItem["labelKey"] | null {
   if (pathname.replace(/\/+$/, "") !== `${base}/${serviceId}`) return null;
-  if (base === "/static") return "services.navEvents";
   return serviceType && isCronType(serviceType)
     ? "services.navRuns"
     : "services.navDeploys";

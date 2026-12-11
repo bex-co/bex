@@ -54,7 +54,7 @@ export function ServiceSidebar({ serviceId }: ServiceSidebarProps) {
   // service list, after a click from it) already names and types the
   // service, so the title and the nav are the ready page's from the first
   // frame (w3/119). With nothing cached the nav stays type-less: a static
-  // site never flashes Deploys.
+  // site never flashes Shell or Compute.
   const pending = loading && service === null;
   const cachedName = useCachedServiceName(serviceId);
   const cachedType = useCachedServiceType(serviceId);

@@ -1096,7 +1096,9 @@ describe("route-shaped skeleton geometry (w5/m79)", () => {
     ["/services", "web_service", "deploys-list"],
     // A cron job's bare URL opens Runs, as on Render (w3/m554).
     ["/services", "cron_job", "cron-runs"],
-    ["/static", null, "service-events"],
+    // A static site's bare URL opens Deploys, as on Render (w4/841).
+    ["/static", null, "deploys-list"],
+    ["/static", "static_site", "deploys-list"],
   ] as const)(
     "selects the canonical root destination for %s (%s)",
     async (base, serviceType, expectedShape) => {

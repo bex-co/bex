@@ -9,8 +9,8 @@ import { prefetchDeployPage } from "@/features/deploys/lib/deploy-page-prefetch"
 
 /**
  * Static-site per-deploy page under the /static base (w5/m57) — the twin of
- * `services.$serviceId.deploys.$deployId`, reached from a static site's Events
- * feed. Same `?r=<range>` log-window param.
+ * `services.$serviceId.deploys.$deployId`, reached from a static site's
+ * Deploys and Events. Same `?r=<range>` log-window param.
  */
 export const Route = createFileRoute("/static/$serviceId/deploys/$deployId")({
   component: RouteComponent,

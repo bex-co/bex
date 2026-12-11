@@ -36,12 +36,14 @@ describe("redirectServiceRoot", () => {
     });
   });
 
-  it("lands a static_site on Events under /static (no Deploys tab — Render parity, w5/m57)", () => {
+  // w4/841: Render's service tree draws the Deploys list at every type's bare
+  // URL, a static site's `/static/<id>` included.
+  it("lands a static_site on Deploys under /static, as Render's bare URL draws its deploys", () => {
     const error = caught("srv-static", "static_site");
     expect(isRedirect(error)).toBe(true);
     expect(error).toMatchObject({
       options: {
-        to: "/static/$serviceId/events",
+        to: "/static/$serviceId/deploys",
         params: { serviceId: "srv-static" },
         replace: true,
       },
@@ -91,7 +93,7 @@ describe("the bare service URL (w3/m706)", () => {
       await thrown(
         redirectServiceRootByType(clientFor("static_site"), "srv-1"),
       ),
-    ).toMatchObject({ options: { to: "/static/$serviceId/events" } });
+    ).toMatchObject({ options: { to: "/static/$serviceId/deploys" } });
   });
 
   it("keeps the URL of an id the read finds nothing for, where the layout draws its state", async () => {
@@ -129,7 +131,7 @@ describe("a cron job's Runs, Deploys and Compute URLs (w3/m554)", () => {
     ).toMatchObject({ options: { to: "/services/$serviceId/deploys" } });
     expect(
       await thrown(redirectRunsByType(clientFor("static_site"), "srv-1")),
-    ).toMatchObject({ options: { to: "/static/$serviceId/events" } });
+    ).toMatchObject({ options: { to: "/static/$serviceId/deploys" } });
   });
 
   it("lands a cron job's Builds URL on Deploys, keeping its query", async () => {
@@ -178,7 +180,7 @@ describe("a cron job's Runs, Deploys and Compute URLs (w3/m554)", () => {
       await thrown(
         redirectBuildsByType(clientFor("static_site"), "srv-1", undefined),
       ),
-    ).toMatchObject({ options: { to: "/static/$serviceId/events" } });
+    ).toMatchObject({ options: { to: "/static/$serviceId/deploys" } });
   });
 
   it("lands a static site's build as its /static URL does (w4/836)", async () => {
@@ -289,10 +291,10 @@ describe("a Plan URL (w3/105)", () => {
 
   // w4/836, w4/840: Render's plan page sends a static site to its root, and
   // its Compute URL now draws a page of its own.
-  it("sends a static site's to its root, Events, with no query or hash", async () => {
+  it("sends a static site's to its root, Deploys, with no query or hash", async () => {
     expect(await plan(clientFor("static_site"), "top")).toMatchObject({
       options: {
-        to: "/static/$serviceId/events",
+        to: "/static/$serviceId/deploys",
         params: { serviceId: "srv-1" },
         replace: true,
       },
@@ -397,7 +399,7 @@ describe("a service URL's sub-path with no page of its own (w3/m707)", () => {
     ).toMatchObject({ options: { href: "/static/srv-2/disks" } });
   });
 
-  it("opens a static site's own pages, and its Events for one it has not", async () => {
+  it("opens a static site's own pages, and its root, Deploys, for one it has not", async () => {
     expect(
       await thrown(
         redirectServiceSubpath(
@@ -437,7 +439,7 @@ describe("a service URL's sub-path with no page of its own (w3/m707)", () => {
             at(`/static/srv-2/${splat}`),
           ),
         ),
-      ).toMatchObject({ options: { to: "/static/$serviceId/events" } });
+      ).toMatchObject({ options: { to: "/static/$serviceId/deploys" } });
     }
   });
 
@@ -524,7 +526,7 @@ describe("a static site's build URL (w4/836)", () => {
     ]);
   });
 
-  it("opens Events filtered to Deploy ended for a build that did not fail recently", async () => {
+  it("opens the root, Deploys, with ?et=DeployEnded for a build that did not fail recently", async () => {
     for (const failed of [["dep-9"], []]) {
       const error = await thrown(
         redirectServiceSubpath(
@@ -538,7 +540,7 @@ describe("a static site's build URL (w4/836)", () => {
       expect(isRedirect(error)).toBe(true);
       expect(error).toMatchObject({
         options: {
-          to: "/static/$serviceId/events",
+          to: "/static/$serviceId/deploys",
           params: { serviceId: "srv-2" },
           search: { et: "DeployEnded" },
           replace: true,

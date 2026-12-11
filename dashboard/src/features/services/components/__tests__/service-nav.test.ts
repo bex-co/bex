@@ -13,22 +13,30 @@ const tos = (groups: SidebarNavGroup[]) =>
   groups.flatMap((g) => g.items.map((i) => i.to));
 
 describe("serviceNavGroups (w5/m48, w5/m57)", () => {
-  it("static_site: Events-first, no Deploys tab, edge-rule pages, all under /static", () => {
+  // w4/841: Render's sidebar (`KW`, its public dashboard bundle, entry
+  // `index-srwP8GAU.js`, read 2026-12-11) leads every type with Deploys and
+  // Settings and puts Events under Monitor, a static site's included.
+  it("static_site: Deploys-first, Events under Monitor, edge-rule pages, all under /static", () => {
     const groups = serviceNavGroups("static", "/static");
     expect(labels(groups)).toEqual([
-      ["services.navEvents", "services.navSettings"],
-      ["services.navMetrics"],
+      ["services.navDeploys", "services.navSettings"],
+      ["services.navEvents", "services.navMetrics"],
       [
         "services.navEnvironment",
         "services.navRedirects",
         "services.navHeaders",
       ],
     ]);
-    // Every link stays within the /static tree; no Deploys/Logs/Shell/Compute.
+    expect(groups.map((group) => group.labelKey)).toEqual([
+      undefined,
+      "common.navMonitorGroup",
+      "common.navManageGroup",
+    ]);
+    // Every link stays within the /static tree; no Logs/Shell/Compute.
     expect(tos(groups).every((to) => to.startsWith("/static/$serviceId"))).toBe(
       true,
     );
-    expect(tos(groups)).not.toContain("/static/$serviceId/deploys");
+    expect(tos(groups)[0]).toBe("/static/$serviceId/deploys");
     expect(tos(groups)).not.toContain("/static/$serviceId/logs");
   });
 
@@ -127,8 +135,8 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
   it("null (still loading): only the shared entries, so nothing type-specific flashes", () => {
     const groups = serviceNavGroups(null, "/services");
     const flat = labels(groups).flat();
-    // Deploys and Shell/Compute wait for the type — a static site must
-    // never flash a Deploys tab (w5/m57).
+    // Deploys and Shell/Compute wait for the type — a cron job puts Runs
+    // above Deploys, and a static site has no Shell or Compute.
     expect(groups[0].items.map((i) => i.labelKey)).toEqual([
       "services.navSettings",
     ]);
@@ -169,7 +177,7 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
       ]);
     });
 
-    it("static_site: drops Events and the Monitor group Metrics leaves empty", () => {
+    it("static_site: drops Deploys, Events and the Monitor group Metrics leaves empty", () => {
       const groups = serviceNavGroups("static", "/static", denied);
       expect(labels(groups)).toEqual([
         ["services.navSettings"],
@@ -286,7 +294,7 @@ describe("serviceTabLabelKey (the detail layout's tab heading)", () => {
 // w4/m727: a bare service URL's pending frame previews the tab the URL lands
 // on (service-root-redirect.ts), and names it.
 describe("serviceRootLandingLabelKey (the bare URL's frame heading)", () => {
-  it("names the landing tab: Deploys, a cron job's Runs, a static site's Events", () => {
+  it("names the landing tab: Deploys, a static site's included, and a cron job's Runs", () => {
     expect(
       serviceRootLandingLabelKey("/services/srv-1", "srv-1", "/services", null),
     ).toBe("services.navDeploys");
@@ -306,14 +314,13 @@ describe("serviceRootLandingLabelKey (the bare URL's frame heading)", () => {
         "cron_job",
       ),
     ).toBe("services.navRuns");
-    expect(
-      serviceRootLandingLabelKey(
-        "/static/site-1",
-        "site-1",
-        "/static",
-        "static_site",
-      ),
-    ).toBe("services.navEvents");
+    // w4/841: a static site's bare URL lands on Deploys, as Render's does,
+    // with its type known or not.
+    for (const type of ["static_site", null]) {
+      expect(
+        serviceRootLandingLabelKey("/static/site-1", "site-1", "/static", type),
+      ).toBe("services.navDeploys");
+    }
   });
 
   it("names nothing on a tab, below one, or for another service", () => {
