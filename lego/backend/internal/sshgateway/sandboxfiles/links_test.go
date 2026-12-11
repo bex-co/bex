@@ -136,7 +136,6 @@ func TestArchiveStillRefusesWritesThroughLinksAndEscapingHardLinks(t *testing.T)
 		"a hard link to itself":              {{Name: "h", Typeflag: tar.TypeLink, Linkname: "h"}},
 		"a hard link with no target":         {file, {Name: "h", Typeflag: tar.TypeLink}},
 		"a symlink with no target":           {{Name: "s", Typeflag: tar.TypeSymlink}},
-		"a symlink target with a control":    {{Name: "s", Typeflag: tar.TypeSymlink, Linkname: "a\nb"}},
 		"a symlink target over PATH_MAX":     {{Name: "s", Typeflag: tar.TypeSymlink, Linkname: strings.Repeat("a", files.MaxPathBytes+1)}},
 		"a traversal name on a skipped fifo": {{Name: "../p", Typeflag: tar.TypeFifo}},
 	} {
@@ -228,7 +227,7 @@ func TestADownloadRefusedBeforeItsFirstByteAnswersItsCause(t *testing.T) {
 	}{
 		"an unsafe first entry": {
 			output: "directory\n" + string(archive(t, &tar.Header{Name: "./", Typeflag: tar.TypeDir}, &tar.Header{Name: "../escape", Typeflag: tar.TypeReg})),
-			status: http.StatusBadRequest, message: "invalid or unsupported sandbox archive: unsafe entry",
+			status: http.StatusBadRequest, message: `invalid or unsupported sandbox archive: unsafe entry: "../escape"`,
 		},
 		"a file the sandbox cannot read": {output: "file\n", exit: 1, status: http.StatusServiceUnavailable, message: "sandbox file operation failed"},
 	} {

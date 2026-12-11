@@ -26,6 +26,8 @@ import (
 	"runtime"
 	"sync/atomic"
 	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/sandboxfiles"
 )
 
 func readFileError(t *testing.T, response *http.Response) (int, string) {
@@ -102,8 +104,9 @@ func TestFileConnectNamesAnUnreachableGateway(t *testing.T) {
 }
 
 // Through the real gateway and its scripts, a directory download refused
-// before its first byte (here, an entry name with a newline) answers its cause
-// on a reused upstream connection: never 409 or 503 (w32/m380 t003).
+// before its first byte (here, a first entry past the 256 MiB bound: a name
+// with a newline is no refusal since w8-routine/452) answers its cause on a
+// reused upstream connection: never 409 or 503 (w32/m380 t003).
 func TestFileGatewayRefusalBeforeTheFirstByteReachesTheClient(t *testing.T) {
 	// The local executor runs the gateway's shell scripts with the host's
 	// tar. macOS bsdtar archives the directory with AppleDouble and xattr
@@ -124,11 +127,15 @@ func TestFileGatewayRefusalBeforeTheFirstByteReachesTheClient(t *testing.T) {
 	if err := os.MkdirAll(refused, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(refused, "a\nb"), nil, 0o600); err != nil {
+	// Sparse: tar sends its header before any of its bytes.
+	if err := os.WriteFile(filepath.Join(refused, "huge"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(filepath.Join(refused, "huge"), sandboxfiles.MaxTransferBytes+1); err != nil {
 		t.Fatal(err)
 	}
 	status, message := readFileError(t, redeemFile(t, f.mint(t, "download", refused), nil))
-	if status != http.StatusBadRequest || message != "invalid or unsupported sandbox archive: unsafe entry" {
+	if status != http.StatusRequestEntityTooLarge || message != "sandbox transfer exceeds 256 MiB" {
 		t.Fatalf("refused download = %d %q", status, message)
 	}
 }

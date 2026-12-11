@@ -37,7 +37,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/bex-co/bex/lego/backend/internal/apps"
 	"github.com/bex-co/bex/lego/backend/internal/core"
@@ -344,6 +343,10 @@ func (s *Server) execute(ctx context.Context, target apps.SSHInstanceTarget, com
 // Every script starts with it, and its first line takes the record's path
 // off the front of the arguments (shell puts it there), so the scripts below
 // number their own arguments from $1.
+//
+// A directory's name may end in a newline (w8-routine/452), which a command
+// substitution would drop, so each one that reads a directory prints a "."
+// after it and the script cuts the newline and the dot off again.
 const cdParent = sandboxdir.Resolve + `record=$1
 shift
 cd_parent() {
@@ -352,14 +355,16 @@ cd_parent() {
   *)
     start_dir "$record"
     [ -n "$start" ] || exit 66
-    home=$(cd -P "$start" && pwd -P) || exit 66
+    home=$(cd -P "$start" && pwd -P && echo .) || exit 66
+    home=${home%?.}
     if [ "$1" = . ]; then dir=$home
     elif [ "$home" = / ]; then dir=/$1
     else dir=$home/$1
     fi ;;
   esac
   cd -P "$dir" || exit 66
-  [ "${2:-}" = follow ] || [ "$(pwd -P)" = "$dir" ] || exit 74
+  here=$(pwd -P && echo .)
+  [ "${2:-}" = follow ] || [ "${here%?.}" = "$dir" ] || exit 74
 }
 `
 
@@ -928,6 +933,20 @@ func entryName(name string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(name, "./"), "/")
 }
 
+// maxNamedEntry bounds how much of a refused member's name its refusal
+// quotes: a PAX name can run far past a path.
+const maxNamedEntry = 256
+
+// entryError refuses an archive for one member and names it (w8-routine/452),
+// quoted so a control character in it reads as its escape in the answer and in
+// any log that carries it.
+func entryError(reason, name string) error {
+	if len(name) > maxNamedEntry {
+		name = name[:maxNamedEntry] + "..."
+	}
+	return fmt.Errorf("%w: %s: %q", errBadArchive, reason, name)
+}
+
 // copyArchive validates before forwarding each member, keeps only its
 // permission bits and modification time, and supplies end markers only after
 // the complete source (including its gzip checksum, when present) has been
@@ -943,6 +962,12 @@ func entryName(name string) string {
 // it stays inside the tree: tar archives the first name it reads for an inode
 // and each later one as a link to it. It counts as what it names: a file stays
 // a hard link, a symlink is copied, and a special entry is skipped too.
+//
+// A name, or a symlink's target, may hold any byte a Linux name can, a
+// backslash or a control character included (w8-routine/452): Render's SDK
+// archives every name under a directory, and on Linux neither byte separates
+// nor climbs. What escapes the tree is refused: "..", an absolute name and a
+// child under a symlink.
 //
 // workspace is whose share of archiveIndexMemory the archive's index draws on.
 func copyArchive(dst io.Writer, src io.Reader, workspace string) (int64, error) {
@@ -971,17 +996,16 @@ func copyArchive(dst io.Writer, src io.Reader, workspace string) (int64, error) 
 			return 0, errTooLarge
 		}
 		if name == "" || name == "." || path.IsAbs(name) || path.Clean(name) != name ||
-			name == ".." || strings.HasPrefix(name, "../") || strings.ContainsRune(name, '\\') ||
-			strings.IndexFunc(name, unicode.IsControl) >= 0 || len(name) > files.MaxPathBytes ||
+			name == ".." || strings.HasPrefix(name, "../") || len(name) > files.MaxPathBytes ||
 			strings.Count(name, "/") >= files.MaxPathDepth || h.Size < 0 {
-			return 0, fmt.Errorf("%w: unsafe entry", errBadArchive)
+			return 0, entryError("unsafe entry", name)
 		}
 		key := index.key(name)
 		if _, exists := index.kinds[key]; exists {
-			return 0, fmt.Errorf("%w: duplicate entry", errBadArchive)
+			return 0, entryError("duplicate entry", name)
 		}
 		if parent := path.Dir(name); parent != "." && index.kinds[index.key(parent)] != tar.TypeDir {
-			return 0, fmt.Errorf("%w: parent directory must precede its children", errBadArchive)
+			return 0, entryError("parent directory must precede its children", name)
 		}
 		clean := &tar.Header{Name: name, Typeflag: h.Typeflag, Mode: entryMode(h), ModTime: archiveModTime(h.ModTime)}
 		kind := h.Typeflag
@@ -989,8 +1013,8 @@ func copyArchive(dst io.Writer, src io.Reader, workspace string) (int64, error) 
 		case tar.TypeReg:
 			clean.Size = h.Size
 		case tar.TypeSymlink:
-			if h.Linkname == "" || len(h.Linkname) > files.MaxPathBytes || strings.IndexFunc(h.Linkname, unicode.IsControl) >= 0 {
-				return 0, fmt.Errorf("%w: unsafe symlink target", errBadArchive)
+			if h.Linkname == "" || len(h.Linkname) > files.MaxPathBytes {
+				return 0, entryError("unsafe symlink target", name)
 			}
 			clean.Linkname = h.Linkname
 			if err := index.keepSymlink(key, h.Linkname); err != nil {
@@ -1000,14 +1024,14 @@ func copyArchive(dst io.Writer, src io.Reader, workspace string) (int64, error) 
 			target := index.key(entryName(h.Linkname))
 			var ok bool
 			if kind, ok = index.kinds[target]; !ok || kind == tar.TypeDir {
-				return 0, fmt.Errorf("%w: a hard link must name a file earlier in the archive", errBadArchive)
+				return 0, entryError("a hard link must name a file earlier in the archive", name)
 			}
 			switch kind {
 			case tar.TypeReg:
 				clean.Linkname = entryName(h.Linkname)
 			case tar.TypeSymlink: // BusyBox archives a second name for a symlink this way
 				if clean.Linkname, ok = index.symlinks[target]; !ok {
-					return 0, fmt.Errorf("%w: too many symlink targets to copy a hard link to one", errBadArchive)
+					return 0, entryError("too many symlink targets to copy a hard link to one", name)
 				}
 				clean.Typeflag = tar.TypeSymlink
 				if err := index.keepSymlink(key, clean.Linkname); err != nil {

@@ -143,6 +143,51 @@ func TestADownloadFollowsSymlinks(t *testing.T) {
 	}
 }
 
+// w8-routine/452: a directory whose name ends in a newline is a parent like
+// any other, and so is a starting directory named so. A command substitution
+// drops trailing newlines: the upload's check that its parent is no symlink
+// read such a parent as one (74), and a relative path under such a starting
+// directory found no parent (66).
+func TestADirectoryWhoseNameEndsInANewlineIsAParent(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("publishScript needs GNU coreutils (mv -T); runs on Linux CI")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(root, "nl\n")
+	if err := os.Mkdir(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const name = "b\\s\n"
+	under := []string{"HOME=" + parent}
+	for _, tc := range []struct {
+		command []string
+		env     []string
+	}{
+		{shell(checkScript, parent, name, "file"), nil},
+		{shell(stageScript, parent, name, ".bex-copy-nl", "file"), nil},
+		{shell(publishScript, parent, name, ".bex-copy-nl", "file", "644", "0"), nil},
+		{shell(checkScript, ".", "new", "file"), under},
+	} {
+		if code, out := runCode(t, tc.command, tc.env...); code != 0 {
+			t.Fatalf("%q with env %q = exit %d %q, want 0", tc.command[5:], tc.env, code, out)
+		}
+	}
+	if info, err := os.Lstat(filepath.Join(parent, name)); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("published %v, %v; want a regular file", info, err)
+	}
+	for _, tc := range []struct {
+		parent string
+		env    []string
+	}{{parent, nil}, {".", under}} {
+		if code, out := runCode(t, shell(downloadScript, tc.parent, name), tc.env...); code != 0 || string(out) != "file\n" {
+			t.Errorf("download from %q with env %q = exit %d %q, want the empty file", tc.parent, tc.env, code, out)
+		}
+	}
+}
+
 func TestStageUsesLiteralArgumentsAndNeverPublishes(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

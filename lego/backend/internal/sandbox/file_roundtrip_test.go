@@ -17,6 +17,7 @@ limitations under the License.
 package sandbox
 
 import (
+	"archive/tar"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -24,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -252,6 +254,132 @@ func TestFileGatewayHTTPRoundtrip(t *testing.T) {
 	}
 }
 
+// w8-routine/452: through bex-api and the gateway's real scripts, a name with
+// a backslash or a control character copies in and out, as one file, inside a
+// directory in either direction, and under a parent whose own name ends in a
+// newline, as Render's SDK carries every name. Before, the file token's path
+// rule refused a single file with 400, an archive holding one with 400, and a
+// download that met one after its first member with 503.
+func TestFileTransfersCarryNamesWithBackslashesAndControlCharacters(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("needs the sandbox's tar and mv -T; runs on Linux CI")
+	}
+	f := newFileRoundtripFixture(t)
+	root := fileRoundtripTempDir(t)
+	transfer := func(t *testing.T, operation, path, media string, body []byte) []byte {
+		t.Helper()
+		ticket := f.mint(t, operation, path)
+		var reader io.Reader
+		if body != nil {
+			reader = bytes.NewReader(body)
+		}
+		req, err := http.NewRequest(ticket.Method, ticket.URI, reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+ticket.Token)
+		req.Header.Set("Content-Type", media)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		got, err := io.ReadAll(resp.Body) // Go's transport decodes the gzip
+		if err != nil || resp.StatusCode/100 != 2 {
+			t.Fatalf("%s %q = %d %s (%v)", operation, path, resp.StatusCode, got, err)
+		}
+		return got
+	}
+
+	t.Run("single files", func(t *testing.T) {
+		for _, path := range []string{
+			filepath.Join(root, "up2", `back\slash.txt`),
+			filepath.Join(root, "up2", "t\tx.txt"),
+			filepath.Join(root, "nl\n", "n\nl"),
+		} {
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			data := []byte("bytes of " + path)
+			transfer(t, "upload", path, "application/octet-stream", data)
+			if onDisk, err := os.ReadFile(path); err != nil || !bytes.Equal(onDisk, data) {
+				t.Fatalf("uploaded %q holds %q (%v)", path, onDisk, err)
+			}
+			if got := transfer(t, "download", path, "application/octet-stream", nil); !bytes.Equal(got, data) {
+				t.Fatalf("downloaded %q as %q", path, got)
+			}
+		}
+	})
+
+	t.Run("directory download", func(t *testing.T) {
+		dir := filepath.Join(root, "bs")
+		files := map[string]string{"plain.txt": "ok", `b\s.txt`: "a", "t\tx.txt": "b", "n\nl": "c"}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink("t\tx.txt", filepath.Join(dir, "link")); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		tr := tar.NewReader(bytes.NewReader(transfer(t, "download", dir, "application/octet-stream", nil)))
+		for {
+			h, err := tr.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(tr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if h.Typeflag == tar.TypeSymlink {
+				body = []byte("-> " + h.Linkname)
+			}
+			got[h.Name] = string(body)
+		}
+		files["link"] = "-> t\tx.txt"
+		if !maps.Equal(got, files) {
+			t.Fatalf("archive holds %q, want %q", got, files)
+		}
+	})
+
+	t.Run("directory upload", func(t *testing.T) {
+		var upload bytes.Buffer
+		tw := tar.NewWriter(&upload)
+		for _, h := range []*tar.Header{
+			{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755},
+			{Name: `back\slash.txt`, Typeflag: tar.TypeReg, Mode: 0o644, Size: 1},
+			{Name: "t\tx.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1},
+			{Name: `sub\dir/`, Typeflag: tar.TypeDir, Mode: 0o755},
+			{Name: "sub\\dir/n\nl", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1},
+		} {
+			if err := tw.WriteHeader(h); err != nil {
+				t.Fatal(err)
+			}
+			if h.Typeflag == tar.TypeReg {
+				_, _ = io.WriteString(tw, "x")
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		up := filepath.Join(root, "up")
+		transfer(t, "upload", up, "application/x-tar", upload.Bytes())
+		for _, name := range []string{`back\slash.txt`, "t\tx.txt", "sub\\dir/n\nl"} {
+			if got, err := os.ReadFile(filepath.Join(up, name)); err != nil || string(got) != "x" {
+				t.Errorf("uploaded %q holds %q (%v)", name, got, err)
+			}
+		}
+	})
+}
+
 // w32/045: a single file gzipped as Render's contract allows ("For gzip
 // compression, also set Content-Encoding: gzip") passes through bex-api's
 // connect route to the gateway, which stores it decoded, whether it was sent
@@ -469,6 +597,48 @@ func TestPinnedCLISandboxFileRoundtrip(t *testing.T) {
 		}
 		if _, err := os.Lstat(filepath.Join(dest, "pipe")); !os.IsNotExist(err) {
 			t.Errorf("the FIFO was downloaded: %v", err)
+		}
+	})
+	// w8-routine/452: names with a backslash or a control character copy in
+	// and out, as files and inside a tree.
+	t.Run("names", func(t *testing.T) {
+		names := map[string]string{"plain.txt": "ok", `b\s.txt`: "a", "t\tx.txt": "b", "n\nl": "c"}
+		source := filepath.Join(fileRoundtripTempDir(t), "src")
+		if err := os.MkdirAll(source, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range names {
+			if err := os.WriteFile(filepath.Join(source, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		uploaded := filepath.Join(fileRoundtripTempDir(t), "up")
+		if output, err := run(source, f.boxID+":"+uploaded); err != nil {
+			t.Fatalf("CLI upload of a tree with such names: %v\n%s", err, output)
+		}
+		dest := filepath.Join(fileRoundtripTempDir(t), "downloaded")
+		if output, err := run(f.boxID+":"+uploaded, dest); err != nil {
+			t.Fatalf("CLI download of a tree with such names: %v\n%s", err, output)
+		}
+		single := filepath.Join(fileRoundtripTempDir(t), "one.txt")
+		if output, err := run(f.boxID+":"+filepath.Join(uploaded, `b\s.txt`), single); err != nil {
+			t.Fatalf("CLI download of one such file: %v\n%s", err, output)
+		}
+		upSingle := filepath.Join(fileRoundtripTempDir(t), `back\slash.txt`)
+		if output, err := run(filepath.Join(source, "t\tx.txt"), f.boxID+":"+upSingle); err != nil {
+			t.Fatalf("CLI upload of one such file: %v\n%s", err, output)
+		}
+		for path, want := range map[string]string{single: "a", upSingle: "b"} {
+			if got, err := os.ReadFile(path); err != nil || string(got) != want {
+				t.Errorf("%q holds %q (%v), want %q", path, got, err, want)
+			}
+		}
+		for name, body := range names {
+			for _, dir := range []string{uploaded, dest} {
+				if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != body {
+					t.Errorf("%q holds %q (%v), want %q", filepath.Join(dir, name), got, err, body)
+				}
+			}
 		}
 	})
 }

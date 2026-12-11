@@ -461,11 +461,18 @@ func TestAnUploadInAnotherEncodingIsRefused(t *testing.T) {
 }
 
 func TestArchiveEntryPolicyAndBudgets(t *testing.T) {
-	for _, name := range []string{"/", "/absolute", "a/../b", "../b", "a//b", "a\nb", "a\\b", strings.Repeat("a", files.MaxPathBytes+1)} {
+	for _, name := range []string{"/", "/absolute", "a/../b", "../b", "a//b", strings.Repeat("a", files.MaxPathBytes+1), strings.Repeat("d/", files.MaxPathDepth) + "f"} {
 		t.Run(name, func(t *testing.T) {
 			data := archive(t, &tar.Header{Name: name, Typeflag: tar.TypeDir})
-			if _, err := copyArchive(io.Discard, bytes.NewReader(data), "tea-a"); err == nil {
-				t.Fatal("unsafe archive accepted")
+			_, err := copyArchive(io.Discard, bytes.NewReader(data), "tea-a")
+			// The refusal names the member, at most maxNamedEntry bytes of it
+			// (w8-routine/452).
+			named := entryName(name)
+			if len(named) > maxNamedEntry {
+				named = named[:maxNamedEntry] + "..."
+			}
+			if want := fmt.Sprintf("%v: unsafe entry: %q", errBadArchive, named); err == nil || err.Error() != want {
+				t.Fatalf("copyArchive = %v, want %s", err, want)
 			}
 		})
 	}
@@ -488,6 +495,92 @@ func TestArchiveEntryPolicyAndBudgets(t *testing.T) {
 	if _, err := io.Copy(io.Discard, &boundedReader{reader: strings.NewReader("123456789"), remaining: 8}); !errors.Is(err, errTooLarge) {
 		t.Fatalf("byte cap = %v", err)
 	}
+}
+
+// w8-routine/452: a name with a backslash or a control character, a symlink
+// to one and a hard link with one cross the gateway byte for byte in both
+// directions, as Render's SDK archives every name under a directory. Before,
+// any one of them refused the whole archive: an upload with 400, and a
+// download that met it after its first member with an abort that bex-api
+// answered as 503.
+func TestNamesWithBackslashesAndControlCharactersCrossTheGateway(t *testing.T) {
+	headers := []*tar.Header{
+		{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755},
+		{Name: "./plain.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 2},
+	}
+	want := []member{{"plain.txt", tar.TypeReg, "", "\x00\x00"}}
+	for _, name := range []string{"a\\b", "t\tx.txt", "n\nl", "esc\x1b[31m", "del\x7f", "c1\u0085"} {
+		headers = append(headers, &tar.Header{Name: "./" + name, Typeflag: tar.TypeReg, Mode: 0o644, Size: 1})
+		want = append(want, member{name, tar.TypeReg, "", "\x00"})
+	}
+	headers = append(headers,
+		&tar.Header{Name: "./dir\\with\ttab/", Typeflag: tar.TypeDir, Mode: 0o755},
+		&tar.Header{Name: "./dir\\with\ttab/in\\side", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1},
+		&tar.Header{Name: "./link", Typeflag: tar.TypeSymlink, Linkname: "t\tx.txt"},
+		&tar.Header{Name: "./hard\\link", Typeflag: tar.TypeLink, Linkname: "./a\\b"})
+	want = append(want,
+		member{"dir\\with\ttab", tar.TypeDir, "", ""},
+		member{"dir\\with\ttab/in\\side", tar.TypeReg, "", "\x00"},
+		member{"link", tar.TypeSymlink, "t\tx.txt", ""},
+		member{"hard\\link", tar.TypeLink, "a\\b", ""})
+	sandboxTar := archive(t, headers...)
+
+	t.Run("download", func(t *testing.T) {
+		s := serverFor(func(_ context.Context, _ []string, _ io.Reader, out io.Writer) (int, error) {
+			_, _ = io.WriteString(out, "directory\n")
+			_, err := out.Write(sandboxTar)
+			return 0, err
+		})
+		// A real server: a stream cut after its first member must read as a
+		// failed body, as the client sees it.
+		srv := httptest.NewServer(s.Handler())
+		defer srv.Close()
+		req := requestFor(t, http.MethodGet, nil)
+		req.RequestURI = ""
+		req.URL.Scheme, req.URL.Host = "http", strings.TrimPrefix(srv.URL, "http://")
+		client := &http.Client{Transport: &http.Transport{DisableCompression: true}}
+		defer client.CloseIdleConnections()
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(resp.Body)
+			t.Fatalf("download = %d %s", resp.StatusCode, body)
+		}
+		gz, err := gzip.NewReader(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(gz)
+		if err != nil {
+			t.Fatalf("download ended after %d bytes: %v", len(got), err)
+		}
+		equalMembers(t, members(t, got), want...)
+	})
+	t.Run("upload", func(t *testing.T) {
+		var staged bytes.Buffer
+		published := false
+		s := serverFor(func(_ context.Context, cmd []string, input io.Reader, _ io.Writer) (int, error) {
+			switch {
+			case input != nil:
+				_, err := io.Copy(&staged, input)
+				return 0, err
+			case cmd[2] == publishScript:
+				published = true
+			}
+			return 0, nil
+		})
+		r := requestFor(t, http.MethodPut, sandboxTar)
+		r.Header.Set("Content-Type", "application/x-tar")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusNoContent || !published {
+			t.Fatalf("upload = %d %s (published %v)", w.Code, w.Body, published)
+		}
+		equalMembers(t, members(t, staged.Bytes()), want...)
+	})
 }
 
 // streamArchive is a tar stream of the headers next yields, until it yields

@@ -51,8 +51,22 @@ func TestFileTicketDomainAndPathBinding(t *testing.T) {
 	if _, err := Verify(secret, execToken, now); err == nil {
 		t.Fatal("exec ticket authorized file transfer")
 	}
+	// The gateway opens a ticket for a name with a backslash or a control
+	// character as bex-api signed it (w8-routine/452).
+	for _, name := range []string{"/tmp/iso/bs/b\\s.txt", "/tmp/iso/tab/t\tx.txt", "/tmp/nl\n/f"} {
+		named := c
+		named.Path = name
+		token, err := Mint(secret, named)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Verify(secret, token, now); err != nil || got.Path != name {
+			t.Fatalf("ticket for %q opened as %q, %v", name, got.Path, err)
+		}
+	}
 	for _, mutate := range []func(*Claims){
 		func(c *Claims) { c.Operation = "stream" },
+		func(c *Claims) { c.Path = "/workspace/nul\x00x" },
 		func(c *Claims) { c.Path = "/workspace/../secret" },
 		func(c *Claims) { c.Namespace = "tea-other-sandbox" },
 		func(c *Claims) { c.SandboxID = "../pod" },
@@ -70,14 +84,17 @@ func TestFileTicketDomainAndPathBinding(t *testing.T) {
 }
 
 func TestValidatePath(t *testing.T) {
-	for _, value := range []string{"", "/", "..", "../escape", "a/../../b", "./a", "a/", "/a/../b", "/a/./b", "/a//b", "/a/", "/a\x00b", "/a\nb", "/a\\b", "/" + strings.Repeat("x", MaxPathBytes), "/" + strings.Repeat("a/", MaxPathDepth) + "b", strings.Repeat("a/", MaxPathDepth) + "b"} {
+	for _, value := range []string{"", "/", "..", "../escape", "a/../../b", "./a", "a/", "/a/../b", "/a/./b", "/a//b", "/a/", "/a\x00b", "/" + strings.Repeat("x", MaxPathBytes), "/" + strings.Repeat("a/", MaxPathDepth) + "b", strings.Repeat("a/", MaxPathDepth) + "b"} {
 		if ValidatePath(value) == nil {
 			t.Errorf("accepted unsafe path %q", value)
 		}
 	}
 	// "." is the starting directory itself, as the CLI's own help example copies
-	// it (`sandboxes cp <sbx>:. ./sandbox-home`, w32/022).
-	for _, value := range []string{"/workspace/file", "/tmp/空 白", "/tmp/$(literal);'name", "relative", "rel/f.txt", "a..b/c", "."} {
+	// it (`sandboxes cp <sbx>:. ./sandbox-home`, w32/022). A backslash and a
+	// control character are ordinary bytes of a Linux name, which Render's SDK
+	// sends as they are (w8-routine/452).
+	for _, value := range []string{"/workspace/file", "/tmp/空 白", "/tmp/$(literal);'name", "relative", "rel/f.txt", "a..b/c", ".",
+		"/tmp/iso/bs/b\\s.txt", "up/back\\slash.txt", "/tmp/t\tx.txt", "/tmp/a\nb", "/tmp/nl\n/f", "/tmp/del\x7f", "/tmp/c1\u0085"} {
 		if err := ValidatePath(value); err != nil {
 			t.Errorf("rejected safe literal path %q: %v", value, err)
 		}

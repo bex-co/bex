@@ -23,7 +23,6 @@ import (
 	"path"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/bex-co/bex/lego/backend/internal/hmacticket"
 )
@@ -132,12 +131,16 @@ func pathDepth(value string) int {
 // 2026-12-03; internal/sandboxdir). Rejecting instead of silently cleaning
 // preserves the byte binding of the public connect token, and a relative path
 // may not climb out of that directory. "." is the directory itself.
+//
+// A name may hold any byte a Linux name can, a backslash or a control
+// character included, as Render's SDK sends it (w8-routine/452): on Linux
+// neither separates nor climbs. A NUL cannot be in a Linux path, and the
+// sandbox's argv would end the path at it, so it stays refused.
 func ValidatePath(value string) error {
 	if value == "" || value == "/" || value == ".." || strings.HasPrefix(value, "../") ||
 		len(value) > MaxPathBytes || path.Clean(value) != value ||
-		strings.ContainsRune(value, '\\') || strings.IndexFunc(value, unicode.IsControl) >= 0 ||
-		pathDepth(value) > MaxPathDepth {
-		return fmt.Errorf("sandbox path must be a clean non-root path (absolute, or relative to the sandbox's starting directory without '..'), at most %d bytes and %d levels, without control characters", MaxPathBytes, MaxPathDepth)
+		strings.ContainsRune(value, 0) || pathDepth(value) > MaxPathDepth {
+		return fmt.Errorf("sandbox path must be a clean non-root path (absolute, or relative to the sandbox's starting directory without '..'), at most %d bytes and %d levels, without a NUL byte", MaxPathBytes, MaxPathDepth)
 	}
 	return nil
 }
