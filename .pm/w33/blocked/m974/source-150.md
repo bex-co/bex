@@ -65,6 +65,6 @@ Why: `objectStorageAdmin.SetBucketPublic` (`lego/backend/internal/api/object_sto
 
 ## Scope note (2026-12-10)
 
-The audit-log slice of this note (an allowed-write row recorded as `"status": "success"` before a guard that can still refuse the write, or recorded twice or for a read) is now owned by [`w37/m947`](../../w37/done/m947/README.md). That milestone holds every allowed-write row until its write lands, on every surface, by construction (`lego/backend/internal/core/base.go:1073`), with a guard test over every affected verb. Remaining open here: the scoped `objects: read_write` key bypassing `workspaces: read_write` on `SetBucketPublic`.
+The audit-log slice of this note (an allowed-write row recorded as `"status": "success"` before a guard that can still refuse the write, or recorded twice or for a read) is now owned by [`w37/m947`](../../../w37/done/m947/README.md). That milestone holds every allowed-write row until its write lands, on every surface, by construction (`lego/backend/internal/core/base.go:1073`), with a guard test over every affected verb. Remaining open here: the scoped `objects: read_write` key bypassing `workspaces: read_write` on `SetBucketPublic`.
 
-**Audit-log slice shipped 2026-12-10 in `70f21bdb8f` ([`w37/m947`](../../w37/done/m947/README.md)):** this note's refused writes leave no `success` row on any surface (`core.HeldWrites`). The rest stays open here, as the 2026-12-10 scope note says.
+**Audit-log slice shipped 2026-12-10 in `70f21bdb8f` ([`w37/m947`](../../../w37/done/m947/README.md)):** this note's refused writes leave no `success` row on any surface (`core.HeldWrites`). The rest stays open here, as the 2026-12-10 scope note says.
