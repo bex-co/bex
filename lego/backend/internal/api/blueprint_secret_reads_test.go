@@ -287,6 +287,9 @@ func TestBlueprintApplyWiresAnUnmanagedDatastoreOnlyWithItsCredentialGrant(t *te
 			if got := appCount(); got != before {
 				t.Fatalf("refused applies created services (%d -> %d)", before, got)
 			}
+			if b, err := srv.Apps.Blueprints.GetBlueprint(context.Background(), ids.BlueprintStorageID(bpID), "tea-a"); err != nil || b.Manifest != secretBlueprintManifest {
+				t.Fatalf("refused syncs left the stored manifest %q (%v), want the file it had", b.Manifest, err)
+			}
 			st, b = restAs(t, srv, withCredentials, http.MethodPost, "/v1/blueprints/deploy", `{"ownerId":"tea-a","bexYaml":`+string(mustJSON(t, stack("reader-"+strings.ToLower(strings.Fields(tc.name)[0]), tc.envVar)))+`}`)
 			if st != http.StatusOK {
 				t.Fatalf("REST deploy with the credential grant = %d %v, want 200", st, b)

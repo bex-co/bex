@@ -26,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	ids "github.com/bex-co/bex/lego/backend/internal/id"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
@@ -359,5 +360,56 @@ services:
 		if b.Repo == "https://github.com/a/other" {
 			t.Fatalf("the refused create left Blueprint %+v", b)
 		}
+	}
+}
+
+// A sync refused for wiring a datastore the caller may not read leaves the
+// Blueprint's stored file as it was, as its other preflight refusals do: the
+// refused file never becomes the stored one, whether the caller supplied it
+// or Git did. On production a refused bexYaml sync had replaced the stored
+// manifest, so the Blueprint listed none of its resources (w33/m976 t006).
+func TestARefusedDatastoreWiringLeavesTheStoredManifest(t *testing.T) {
+	const plain = `services:
+  - type: web
+    name: app
+    runtime: image
+    image:
+      url: nginx:1.27
+`
+	const wiring = plain + `    envVars:
+      - key: DB_URL
+        fromDatabase:
+          name: ext-db
+          property: connectionString
+`
+	svc, st, ctx := newOnboardingService(t, plain)
+	if _, err := svc.DeployStack(ctx, DeployRequest{OwnerID: "tea-a", Manifest: "databases:\n  - name: ext-db\n    plan: free\n"}); err != nil {
+		t.Fatal(err)
+	}
+	created, err := svc.CreateBlueprint(ctx, "tea-a", CreateBlueprintRequest{Repo: "https://github.com/a/app", Branch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := func() string { return st.blueprints[ids.BlueprintStorageID(created.ID)].Manifest }
+	svc.Authz = denyRelationChecker{deny: core.RelCanViewSensitive}
+	if _, err := svc.SyncBlueprint(ctx, created.ID, "tea-a", wiring, "", nil); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("a non-reader's bexYaml sync = %v, want forbidden", err)
+	}
+	if got := stored(); got != plain {
+		t.Fatalf("the refused bexYaml sync stored %q, want the file it had", got)
+	}
+	svc.GitFetcher = fakeBlueprintFetcher{contents: wiring}
+	if _, err := svc.SyncBlueprint(ctx, created.ID, "tea-a", "", "", nil); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("a non-reader's sync of a pushed file = %v, want forbidden", err)
+	}
+	if got := stored(); got != plain {
+		t.Fatalf("the refused sync of a pushed file stored %q, want the file it had", got)
+	}
+	svc.Authz = nil
+	if _, err := svc.SyncBlueprint(ctx, created.ID, "tea-a", "", "", nil); err != nil {
+		t.Fatalf("a reader's sync = %v", err)
+	}
+	if got := stored(); got != wiring {
+		t.Fatalf("a reader's sync stored %q, want the pushed file", got)
 	}
 }

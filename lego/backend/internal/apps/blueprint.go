@@ -2065,6 +2065,11 @@ func (s *Service) prepareSyncManifest(ctx context.Context, b store.Blueprint, br
 	if err != nil {
 		return store.Blueprint{}, nil, nil, err
 	}
+	// So is wiring a datastore's connection the caller may not read, as a
+	// create asks before admission: the apply asks again under its claim.
+	if err := s.requireReadableDatastoreRefs(ctx, parsed, b.ID, snap); err != nil {
+		return store.Blueprint{}, nil, nil, err
+	}
 	staged, err := s.Blueprints.StageBlueprintManifest(ctx, b.ID, b.TenantID, run.ExecutionGeneration, run.ID, manifest)
 	if err != nil {
 		if isBlueprintBusy(err) {

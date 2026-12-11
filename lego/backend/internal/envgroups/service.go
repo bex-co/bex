@@ -2268,9 +2268,6 @@ func GroupWritesOwed(s *Service) func(ctx context.Context, name string, literals
 			return false, core.ErrForbidden
 		}
 		if err := s.requireGroupAdmin(ctx, g, core.VerbEnvironmentVariables); err != nil {
-			if errors.Is(err, core.ErrForbidden) {
-				return false, core.ErrForbidden
-			}
 			return false, err
 		}
 		owed := false
