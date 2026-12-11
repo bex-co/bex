@@ -53,6 +53,14 @@ func (s *Service) ListOrganization(ctx context.Context, orgID string, filter Fil
 	if err != nil {
 		return nil, err
 	}
+	return s.listOrganizationAuthorized(ctx, orgID, orgKey, filter)
+}
+
+// listOrganizationAuthorized is ListOrganization for a caller the adapter
+// already authorized (with the ListOrganization verb). Adapters authorize
+// first (AuthorizeOrganizationAuditLogAs) so an unauthorized caller reads
+// the authz refusal before any filter argument is judged.
+func (s *Service) listOrganizationAuthorized(ctx context.Context, orgID string, orgKey bool, filter Filter) ([]Event, error) {
 	orgs, ok := s.Store.(organizationAuditStore)
 	if !ok {
 		return nil, core.ErrAuditUnavailable

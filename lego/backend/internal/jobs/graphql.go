@@ -21,6 +21,7 @@ import (
 
 	"github.com/graphql-go/graphql"
 
+	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/gqlutil"
 )
 
@@ -65,6 +66,14 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				"limit":     gqlutil.Arg(graphql.Int),
 			},
 			Resolve: func(p graphql.ResolveParams) (any, error) {
+				// Authorize before judging the limit, like the REST list:
+				// an unauthorized caller reads forbidden, never the
+				// argument's refusal. The As seam keeps the jobs.List audit
+				// verb the s.List call recorded instead of the closure.
+				a, err := s.AuthorizeAppAs(p.Context, "jobs.List", core.RelCanView, p.Args["serviceId"].(string))
+				if err != nil {
+					return nil, err
+				}
 				limit, _, err := gqlutil.PageLimitRange(p.Args)
 				if err != nil {
 					return nil, err
@@ -74,7 +83,7 @@ func (s *Service) GraphQLQuery() graphql.Fields {
 				if err != nil {
 					return nil, err
 				}
-				return s.List(p.Context, p.Args["serviceId"].(string), filter)
+				return s.listFetched(p.Context, a, p.Args["serviceId"].(string), filter)
 			},
 		},
 		"job": &graphql.Field{

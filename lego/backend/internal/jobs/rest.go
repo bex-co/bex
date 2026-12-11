@@ -103,12 +103,22 @@ func filterFromQuery(q url.Values) (ListFilter, error) {
 func (s *Service) RegisterREST(mux *http.ServeMux) {
 	const base = "/v1/services"
 	mux.HandleFunc("GET "+base+"/{id}/jobs", func(w http.ResponseWriter, r *http.Request) {
+		// The service resolves (and authorizes) before the filter is
+		// judged, like the deploy and metrics lists: an unauthorized caller
+		// reads 403/404, never a 400 naming which argument was wrong. The As
+		// seam keeps the audit verb the s.List call recorded (jobs.List)
+		// instead of the closure's frame.
+		a, err := s.AuthorizeAppAs(r.Context(), "jobs.List", core.RelCanView, r.PathValue("id"))
+		if err != nil {
+			core.WriteErr(w, err)
+			return
+		}
 		filter, err := filterFromQuery(r.URL.Query())
 		if err != nil {
 			core.WriteErr(w, err)
 			return
 		}
-		jobs, err := s.List(r.Context(), r.PathValue("id"), filter)
+		jobs, err := s.listFetched(r.Context(), a, r.PathValue("id"), filter)
 		if err != nil {
 			core.WriteErr(w, err)
 			return

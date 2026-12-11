@@ -132,8 +132,15 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if in.Limit != nil {
 			limit = core.PageLimit(*in.Limit)
 		}
+		// Authorize before judging the time bounds, like the REST list: an
+		// unauthorized caller reads forbidden, never the bound's 400. The As
+		// seam keeps the events.List audit verb the s.List call recorded
+		// instead of the closure's frame.
+		a, err := s.AuthorizeAppAs(ctx, "events.List", core.RelCanViewActivity, in.ServiceID)
+		if err != nil {
+			return nil, nil, err
+		}
 		filter := FilterOf(in.EventTypes, "", "", in.Cursor, limit)
-		var err error
 		filter.Since, err = parseListEventsTime("startTime", in.StartTime)
 		if err != nil {
 			return nil, nil, err
@@ -146,7 +153,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		if filter.Since.IsZero() && !filter.OpenStart {
 			filter.Since = s.Now().Add(-listEventsDefaultLookback)
 		}
-		events, err := s.List(ctx, in.ServiceID, filter)
+		events, err := s.listFetched(ctx, a, in.ServiceID, filter)
 		if err != nil {
 			return nil, nil, err
 		}

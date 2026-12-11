@@ -468,6 +468,14 @@ func (s *Service) List(ctx context.Context, ownerID string, filter Filter) ([]Ev
 	if err != nil {
 		return nil, err
 	}
+	return s.listAuthorized(ctx, ownerID, filter)
+}
+
+// listAuthorized is List for a caller the adapter already authorized (with
+// the List verb): the plan gate and the read. Adapters authorize first
+// (AuthorizeWorkspaceAuditLogAs) so an unauthorized caller reads the authz
+// refusal before any filter argument is judged.
+func (s *Service) listAuthorized(ctx context.Context, ownerID string, filter Filter) ([]Event, error) {
 	// Render: audit logs are a Pro-and-higher feature (w8/m138), and their
 	// history starts at the upgrade to Pro: "Retention starts only when you
 	// upgrade to Pro or higher. Earlier data is unavailable." (w9/098). Events

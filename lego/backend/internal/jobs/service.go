@@ -41,6 +41,7 @@ import (
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/store"
+	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
 )
 
 // ErrJobsUnavailable is returned by every verb when BEX_CP_DB_URI is unset —
@@ -141,6 +142,14 @@ func (s *Service) List(ctx context.Context, serviceID string, filter ListFilter)
 	if err != nil {
 		return nil, err
 	}
+	return s.listFetched(ctx, a, serviceID, filter)
+}
+
+// listFetched is List for a service the caller already authorized, which
+// AuthorizeApp returns only while no delete was accepted. Adapters authorize
+// first (AuthorizeAppAs with the List verb) so an unauthorized caller reads
+// the authz refusal before any filter argument is judged.
+func (s *Service) listFetched(ctx context.Context, a *appv1alpha1.App, serviceID string, filter ListFilter) ([]JobView, error) {
 	if s.Store == nil {
 		return nil, ErrJobsUnavailable
 	}

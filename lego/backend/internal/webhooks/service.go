@@ -865,13 +865,32 @@ type DeliveryFilter struct {
 }
 
 func (s *Service) ListDeliveriesFiltered(ctx context.Context, ownerID, endpointID string, filter DeliveryFilter) ([]DeliveryView, error) {
-	ctx, err := s.scopeEndpoint(ctx, ownerID, endpointID)
+	ctx, err := s.scopeDeliveries(ctx, "webhooks.ListDeliveriesFiltered", ownerID, endpointID)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Authorize(ctx, core.RelCanView); err != nil {
-		return nil, err
+	return s.listDeliveriesFetched(ctx, endpointID, filter)
+}
+
+// scopeDeliveries scopes the endpoint's workspace and authorizes the member
+// read, in that order. Adapters scope first so an unauthorized caller reads
+// the authz refusal before any filter argument is judged. The verb is
+// explicit so the denial audits as webhooks.ListDeliveriesFiltered, as the
+// s.ListDeliveriesFiltered call recorded, instead of a closure's frame.
+func (s *Service) scopeDeliveries(ctx context.Context, verb, ownerID, endpointID string) (context.Context, error) {
+	ctx, err := s.scopeEndpoint(ctx, ownerID, endpointID)
+	if err != nil {
+		return ctx, err
 	}
+	if err := s.AuthorizeAs(ctx, verb, core.RelCanView); err != nil {
+		return ctx, err
+	}
+	return ctx, nil
+}
+
+// listDeliveriesFetched is ListDeliveriesFiltered past scope and
+// authorization: the endpoint read and the filtered, paged history.
+func (s *Service) listDeliveriesFetched(ctx context.Context, endpointID string, filter DeliveryFilter) ([]DeliveryView, error) {
 	if s.Store == nil {
 		return nil, core.ErrWebhooksUnavailable
 	}
