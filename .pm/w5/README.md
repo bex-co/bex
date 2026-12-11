@@ -494,6 +494,8 @@ Each milestone starts with research into render.com's behavior before diagnosis 
 
 ## Inbox
 
+- [ ] **215** — [A settings deploy that puts a held save back to the running release stays `created` until the deploy gate times out, and deploys requested meanwhile queue behind it](215.md) (~1h, parity) ← w5/m930 t007's production check of w34-routine/392, 2026-12-11: on a Free web service with Starter saved through Update Service, GraphQL `updateServicePlan(plan: "free")` opened a `settings_change` deploy the operator never adopted (`rollout.Snapshot.Stamp` compares with the saved spec, the operator with the running release), and a manual deploy queued behind it.
+
 - [x] **059** — [Workspace settings: the Name field keeps the previous workspace's name after a switch](done/059.md) ← incidental finding from the `w5/m102` closeout walk 2026-09-17: switching workspaces updates Plan/ID/Created but not the editable Name input, and Save sits next to it — a wrong-target rename hazard. Not caused by m102. — **DONE 2026-09-17**: the name draft re-seeds on a workspace-id change (id-keyed, so an in-progress rename of the same workspace is never clobbered); both behaviors tested, the first mutation-checked.
 
 - [x] **058** — [Grafana Argo sync stalls: dashboard ConfigMap annotations exceed 262144 bytes](done/058.md) — **DONE 2026-09-14**: `ServerSideApply=true` on the `grafana` Application; annotation cleared; app `Synced`; m95 sandbox panels published.
