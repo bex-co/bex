@@ -25,7 +25,7 @@ Chromium with synthetic API data verified the four charts through loading, empty
 
 The w7/m908 charts are available to every workspace and keep both slot charts visible when empty. Render gates the new charts and requires a lag series for the two slot choices. The rollout decision remains open. The dev-7 walk needs Ready worker nodes and local authentication. At 2026-12-10T12:21:27Z production had 133,090 head series and zero index-size series. Pin `f1bb378f3af3` is live. The production dashboard deployment's image matched the pinned digest, with its replica Ready and Argo reporting Synced and Healthy. The [size canary](../m905/README.md) returned 0 to 1,359,872 index bytes via GraphQL after inserting its rows. The [slot canary](../m906/README.md) returned ten matching lag and retained-WAL points on GraphQL, REST and MCP. Both disposable databases were deleted.
 
-At 18:11 UTC before the pin, production had 135,942 head series and zero index-size series. At 18:34:47 UTC with the size canary active, it had 147,889 head series across all jobs and seven tenant index-size series. [w7/100](../100.md) tracks the index query's lock wait found during load verification. The managed dev-7 browser walk at both widths remains open.
+At 18:11 UTC before the pin, production had 135,942 head series and zero index-size series. At 18:34:47 UTC with the size canary active, it had 147,889 head series across all jobs and seven tenant index-size series. [w7/100](../../done/100.md) bounded the index query's lock wait and verified the index series returned after release on production pin `6cd8f5d7e37c`. The managed dev-7 browser walk at both widths remains open.
 
 ## Definition of done
 
