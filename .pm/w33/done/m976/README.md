@@ -1,6 +1,6 @@
 # w33 · m976 — Blueprint values stay with the callers who may read them
 
-**Worker:** worker33 **Goal:** a caller who may not read env values learns nothing about one from validate or plan and gets no manifest from a Blueprint write, and apply wires an existing datastore's credentials only for a caller who may read them. **Status:** blocked (t001–t009 done; t011 waits for production to carry `1d960fadfe`, then t010)
+**Worker:** worker33 **Goal:** a caller who may not read env values learns nothing about one from validate or plan and gets no manifest from a Blueprint write, and apply wires an existing datastore's credentials only for a caller who may read them. **Status:** done
 
 ## Tasks (in order)
 
@@ -15,8 +15,8 @@
 | [t007](done/t007.md) | Render parity — **DONE** | 30m | t006 |
 | [t008](done/t008.md) | Simplify — **DONE** | 20m | t007 |
 | [t009](done/t009.md) | Test coverage — **DONE** | 40m | t007 |
-| [t011](t011.md) | Live check that a refused sync keeps the stored file | 20m | t009 |
-| [t010](t010.md) | Closeout | 10m | t008, t009, t011 |
+| [t011](done/t011.md) | Live check that a refused sync keeps the stored file — **DONE** | 20m | t009 |
+| [t010](done/t010.md) | Closeout — **DONE** | 10m | t008, t009, t011 |
 
 11 tasks, 440m (7h20m).
 
@@ -71,3 +71,17 @@ Pin `d78ccf58f0d6`, workspace `bex-canary`, the QA user (`scripts/qa-login.sh`).
 ## Parked again 2026-12-11
 
 t001–t009 are done; `1d960fadfe` makes a refused sync keep the Blueprint's stored file, which production does not carry yet. `/loopx` resumes the item once the newest platform pin contains it: run t011 (its file has the steps), record it here, then t010.
+
+## Unblocked again 2026-12-11
+
+- **Affected:** t011, t010. **Source:** verified evidence. The newest `chore(deploy): pin platform images to e1dcd4c3be0e` (`609df743a8`) carries the commit the gate names (`git merge-base --is-ancestor 1d960fadfe e1dcd4c3be0e` holds), and both `bex-api` pods run that pin's `bex-operator` digest (`sha256:e5ded6e4…`, as `deploy/gitops/base/bex.yaml` at the pin names it). The gate cleared by itself; no decision was needed.
+- **Next:** t011's production check in `bex-canary`, then t010.
+
+## Production check 2026-12-11 (t011)
+
+Pin `e1dcd4c3be0e`, workspace `bex-canary`, the QA user (`scripts/qa-login.sh`). Two run-minted keys: an All-permissions control (`qa-20261211-m976b-all`) and `qa-20261211-m976b-apply`, holding the eight Blueprint apply writes (`blueprints`, `services`, `postgres`, `key_value`, `env_groups` and `projects` at `read_write`, `services_env` and `env_group_values` at `write`) and no credential or value read. Fixtures, each deleted afterwards: a free Postgres `qa-20261211-m976b-pg` (disposable) and the Blueprint `qa-20261211-m976b-bp` (disposable), created with the All key from `examples/retained-env/render.yaml` of this repository with `existingResources: create_new` and approved, which made one free image service `retained-env-<suffix>` (disposable). Before the syncs, the Blueprint's stored manifest was the repository file (1006 bytes), its resources listed that service and its syncs held the one `success`.
+
+1. **Refused (DoD 4).** The apply key sent the retained-env file plus a new service whose `DB_URL` is `fromDatabase: qa-20261211-m976b-pg` as the sync's `bexYaml`: REST `POST /v1/blueprints/{id}/sync` answered 403 `api_key_permission_denied` with `params.required: ["postgres.credentials.view"]`, GraphQL `syncBlueprint` `api_key_permission_denied` with `extensions.required: ["postgres.credentials.view"]`, and MCP `sync_blueprint` `isError` with `api_key_permission_denied: … View connection strings and credentials`.
+2. **Kept.** The All key's `GET /v1/blueprints/{id}` then answered the same manifest, byte for byte the repository file, and the same `resources` (the one service); `GET …/syncs` listed the three refusals as `error` syncs whose `errorMessage` names "View connection strings and credentials", above the first `success`; and no service of the refused file's new name existed. The finding of t006 item 4 is fixed on production.
+3. **Cleanup.** The Blueprint disconnected, the service and the database deleted (each 204, then 404 on `GET`), both keys revoked (204; the All key then answered 401) and the session logged out.
+
