@@ -350,6 +350,87 @@ func TestLinkServicesRefusesTheWholeBatchBeforeLinking(t *testing.T) {
 	}
 }
 
+// A batch names services by identity, not by spelling: the same service under
+// its srv- id and its object name links once, with one entry, and the ceiling
+// and deploy-subset checks read the canonical id — as TriggerBuild's custom
+// scope already treats a twice-named service (w34-routine/412) and the single
+// link's gate treats a re-link. The ceiling the batch enforces and the ceiling
+// each link enforces are then the same set.
+func TestLinkServicesCountsOneLinkedSetHoweverSpelled(t *testing.T) {
+	ctx := context.Background()
+	autoName := linkTenant + "-auto"
+	manualName := linkTenant + "-manual"
+	existingName := linkTenant + "-existing"
+
+	t.Run("a twice-named service links once with one entry", func(t *testing.T) {
+		ds := newFakeStore()
+		f := newLinkFixture(t, ds, gitSource)
+		var checked []string
+		f.svc.CheckBuildSourceLinks = func(_ context.Context, carrier *appv1alpha1.App, serviceIDs []string) (map[string]bool, error) {
+			checked = slices.Clone(serviceIDs)
+			return map[string]bool{}, nil
+		}
+		res, err := f.svc.LinkServices(ctx, f.bds, LinkServicesRequest{
+			ServiceIDs: []string{f.auto, autoName, f.manual},
+		})
+		if err != nil {
+			t.Fatalf("LinkServices: %v", err)
+		}
+		if want := []string{f.auto, f.manual}; !slices.Equal(checked, want) {
+			t.Fatalf("ceiling check saw %v, want canonical %v", checked, want)
+		}
+		var order []string
+		for _, e := range res.Services {
+			order = append(order, e.ServiceID)
+		}
+		if want := []string{f.auto, f.manual}; !slices.Equal(order, want) {
+			t.Fatalf("entries = %v, want one per distinct service %v", order, want)
+		}
+		if got := f.linked(); !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values([]string{f.auto, f.manual}))) {
+			t.Fatalf("links = %v, want each distinct service once", got)
+		}
+		if n := len(ds.byApp[f.auto]); n != 1 {
+			t.Fatalf("deploys of %s = %d, want one shared deploy", f.auto, n)
+		}
+	})
+
+	t.Run("a name-spelled re-link at the ceiling is admitted", func(t *testing.T) {
+		ds := newFakeStore()
+		f := newLinkFixture(t, ds, gitSource)
+		f.svc.CheckBuildSourceLinks = func(_ context.Context, _ *appv1alpha1.App, serviceIDs []string) (map[string]bool, error) {
+			for _, sid := range serviceIDs {
+				if sid != f.existing {
+					return nil, fmt.Errorf("%w: A Build Source can have at most 150 linked services.", core.ErrBadRequest)
+				}
+			}
+			return map[string]bool{f.existing: true}, nil
+		}
+		res, err := f.svc.LinkServices(ctx, f.bds, LinkServicesRequest{ServiceIDs: []string{existingName}})
+		if err != nil {
+			t.Fatalf("LinkServices: %v", err)
+		}
+		if e := entry(t, res, f.existing); e.Status != LinkStatusLinked || e.DeployID != "" {
+			t.Fatalf("re-link = %+v, want linked with no deploy: the batch ceiling reads the canonical id, as the single link's gate does", e)
+		}
+	})
+
+	t.Run("custom deploy subset compares identity", func(t *testing.T) {
+		ds := newFakeStore()
+		f := newLinkFixture(t, ds, gitSource)
+		listed := []string{manualName}
+		res, err := f.svc.LinkServices(ctx, f.bds, LinkServicesRequest{
+			ServiceIDs: []string{f.manual},
+			Deploy:     &BuildDeployScope{ServiceScope: BuildDeployScopeCustom, ServiceIDs: &listed},
+		})
+		if err != nil {
+			t.Fatalf("LinkServices: %v", err)
+		}
+		if e := entry(t, res, f.manual); e.Status != LinkStatusLinked || e.DeployID == "" {
+			t.Fatalf("listed-by-name %s = %+v, want linked with a deploy", f.manual, e)
+		}
+	})
+}
+
 // A deploy that waits behind one in progress is linked_deploy_queued, with
 // no deployId; the build it will ship is still the response's.
 func TestLinkServicesReportsAQueuedDeploy(t *testing.T) {

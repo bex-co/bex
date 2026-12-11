@@ -65,7 +65,7 @@ type LinkedService struct {
 }
 
 // LinkServicesResult is Render's link-services-to-build-source 200: one
-// entry per requested service in request order, and the build the deploys
+// entry per distinct service in request order, and the build the deploys
 // use, absent when no deploy started or the build source is image-based.
 type LinkServicesResult struct {
 	Build    *BuildView      `json:"build,omitempty"`
@@ -113,7 +113,25 @@ func (s *Service) LinkServices(ctx context.Context, id string, req LinkServicesR
 	if err != nil {
 		return LinkServicesResult{}, err
 	}
-	serviceIDs := distinctServiceIDs(req.ServiceIDs)
+	// The batch names services by identity, not by spelling: resolve each id
+	// to its canonical public id so the ceiling check, the deploy-subset
+	// check and the entries all read the same set the single link's gate
+	// reads. A service named twice, by its srv- id and by its name, is then
+	// one entry with one link and one deploy, as TriggerBuild's custom scope
+	// already treats it (w34-routine/412).
+	serviceIDs := s.canonicalServiceIDs(ctx, distinctServiceIDs(req.ServiceIDs))
+	// One entry per distinct service, in first-occurrence order: Render's "A
+	// repeated ID has one entry".
+	seen := make(map[string]bool, len(serviceIDs))
+	uniq := make([]string, 0, len(serviceIDs))
+	for _, sid := range serviceIDs {
+		if !seen[sid] {
+			seen[sid] = true
+			uniq = append(uniq, sid)
+		}
+	}
+	serviceIDs = uniq
+	deployIDs = s.canonicalServiceIDs(ctx, deployIDs)
 	for _, sid := range deployIDs {
 		if !slices.Contains(serviceIDs, sid) {
 			return LinkServicesResult{}, fmt.Errorf("%w: deploy.serviceIds: service %s is not in serviceIds", core.ErrBadRequest, sid)
@@ -161,6 +179,24 @@ func (s *Service) LinkServices(ctx context.Context, id string, req LinkServicesR
 		}
 	}
 	return LinkServicesResult{Build: s.deployLinked(ctx, id, carrier, targets, out), Services: out}, nil
+}
+
+// canonicalServiceIDs resolves each id to the public id of the service it
+// names, best-effort: an id that does not resolve stays as-is, and the link
+// pass reports that entry's refusal, exactly as an unknown id today. A
+// view-denied service keeps its spelling for the same reason: its link still
+// runs under its own create grant.
+func (s *Service) canonicalServiceIDs(ctx context.Context, ids []string) []string {
+	out := make([]string, len(ids))
+	for i, sid := range ids {
+		out[i] = sid
+		if a, err := s.AuthorizeApp(ctx, core.RelCanView, sid); err == nil {
+			if id := core.AppPublicID(a); id != "" {
+				out[i] = id
+			}
+		}
+	}
+	return out
 }
 
 // linkService links service sid to build source id through apps and reads it

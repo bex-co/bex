@@ -1396,7 +1396,9 @@ func (s *Service) BuildSourceLinksCheck() func(context.Context, *appv1alpha1.App
 // checkBuildSourceLinks refuses, before anything links, a batch that would
 // take build source carrier past MaxBuildSourceLinkedServices: Render's
 // "Nothing links when the build source would pass 150 linked services". Each
-// distinct requested id not already linked counts. It answers the services
+// distinct requested id not already linked counts, by canonical public id —
+// LinkServices resolves every requested spelling first, so an already-linked
+// service never counts as new however it is spelled. It answers the services
 // already linked, by public id.
 func (s *Service) checkBuildSourceLinks(ctx context.Context, carrier *appv1alpha1.App, serviceIDs []string) (map[string]bool, error) {
 	linked, err := s.buildSourceLinkedServiceIDs(ctx, carrier.Labels[core.LabelTenant], carrier, canonicalBuildSourceID(carrier, ""))
