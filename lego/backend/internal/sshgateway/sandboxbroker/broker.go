@@ -24,6 +24,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -32,7 +33,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"golang.org/x/net/http/httpguts"
 
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
 	"github.com/bex-co/bex/lego/backend/internal/sshgateway"
@@ -45,7 +49,6 @@ const (
 	defaultMaxDuration            = time.Hour
 	defaultDialTimeout            = 10 * time.Second
 	defaultTLSHandshakeTimeout    = 10 * time.Second
-	defaultResponseHeaderTimeout  = time.Minute
 	defaultMaxResponseHeaderBytes = 1 << 20
 
 	outcomeInjected    = "injected"
@@ -284,7 +287,7 @@ func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, lookupReq san
 	var sniMismatch bool
 	tlsCfg := &tls.Config{
 		MinVersion: tls.VersionTLS12,
-		NextProtos: []string{"http/1.1"},
+		NextProtos: mitmNextProtos,
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			if hello.ServerName != "" && NormalizeHost(hello.ServerName) != connectHost {
 				sniMismatch = true
@@ -296,7 +299,7 @@ func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, lookupReq san
 			}
 			return &tls.Config{
 				MinVersion:   tls.VersionTLS12,
-				NextProtos:   []string{"http/1.1"},
+				NextProtos:   mitmNextProtos,
 				Certificates: []tls.Certificate{*leaf},
 			}, nil
 		},
@@ -322,21 +325,13 @@ func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, lookupReq san
 	})
 	defer lifetime.Stop()
 
-	transport := &http.Transport{
-		Proxy: nil,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return b.dial(ctx, checkedAddr)
-		},
-		TLSClientConfig: &tls.Config{
-			ServerName: connectHost,
-			MinVersion: tls.VersionTLS12,
-			RootCAs:    b.UpstreamRootCAs,
-		},
-		DisableCompression:     true,
-		ResponseHeaderTimeout:  defaultResponseHeaderTimeout,
-		MaxResponseHeaderBytes: defaultMaxResponseHeaderBytes,
+	h2 := tlsConn.ConnectionState().NegotiatedProtocol == "h2"
+	m := &mitmConn{b: b, lookupReq: lookupReq, connectHost: connectHost, transport: b.upstreamTransport(connectHost, checkedAddr, h2)}
+	defer m.transport.CloseIdleConnections()
+	if h2 {
+		m.serveH2(r.Context(), tlsConn)
+		return
 	}
-	defer transport.CloseIdleConnections()
 
 	br := bufio.NewReader(tlsConn)
 	idle := b.idleTimeout()
@@ -352,114 +347,88 @@ func (b *Broker) serveMITM(w http.ResponseWriter, r *http.Request, lookupReq san
 		}
 		_ = tlsConn.SetReadDeadline(time.Time{})
 
-		keepAlive := b.handleMITMRequest(r.Context(), tlsConn, transport, lookupReq, connectHost, inReq)
-		if !keepAlive {
+		if !m.serveH1(r.Context(), tlsConn, br, inReq) {
 			return
 		}
 	}
 }
 
-// handleMITMRequest processes one HTTP/1.1 request inside a selectively
-// terminated TLS connection. Returns true if the connection may be kept alive.
-func (b *Broker) handleMITMRequest(ctx context.Context, tlsConn net.Conn, transport *http.Transport, lookupReq sandbox.BrokerLookupRequest, connectHost string, inReq *http.Request) bool {
+// mitmNextProtos are the ALPN protocols a terminated connection offers: h2
+// first, so gRPC and other h2-only clients complete their handshake.
+var mitmNextProtos = []string{"h2", "http/1.1"}
+
+// upstreamTransport forwards one terminated connection's requests to the
+// resolve-once checked address. It bounds the time to response headers by
+// nothing but the request's own lifetime, as the passthrough tunnel does
+// (w8-routine/m970). An h2 sandbox connection gets an h2-capable transport,
+// which falls back to HTTP/1.1 when the upstream does not offer h2.
+func (b *Broker) upstreamTransport(connectHost string, checkedAddr netip.AddrPort, h2 bool) *http.Transport {
+	return &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return b.dial(ctx, checkedAddr)
+		},
+		TLSClientConfig: &tls.Config{
+			ServerName: connectHost,
+			MinVersion: tls.VersionTLS12,
+			RootCAs:    b.UpstreamRootCAs,
+		},
+		ForceAttemptHTTP2:  h2,
+		DisableCompression: true,
+		// An h2 connection multiplexes many streams; against an HTTP/1.1
+		// upstream each would dial its own connection. Cap them at what one
+		// Pod may open to the broker, the bound before h2.
+		MaxConnsPerHost:        defaultMaxConnsPerPod,
+		MaxResponseHeaderBytes: defaultMaxResponseHeaderBytes,
+	}
+}
+
+// mitmConn is one selectively terminated TLS connection to a credentialed
+// host and the upstream transport its requests share.
+type mitmConn struct {
+	b           *Broker
+	lookupReq   sandbox.BrokerLookupRequest
+	connectHost string
+	transport   *http.Transport
+}
+
+// mitmRefusal is the broker's own answer to a request it does not forward.
+type mitmRefusal struct {
+	status  int
+	msg     string
+	outcome string
+}
+
+// serveH1 processes one HTTP/1.1 request inside a selectively terminated TLS
+// connection. Returns true if the connection may be kept alive.
+func (m *mitmConn) serveH1(ctx context.Context, tlsConn net.Conn, br *bufio.Reader, inReq *http.Request) bool {
 	defer inReq.Body.Close()
-
-	if inReq.Method == http.MethodConnect {
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
-		writeSimpleError(tlsConn, http.StatusMethodNotAllowed, "bex sandbox broker: nested CONNECT not allowed")
-		return false
-	}
-	if inReq.URL.Opaque != "" {
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
-		writeSimpleError(tlsConn, http.StatusBadRequest, "bex sandbox broker: opaque request target not allowed")
-		return false
-	}
-	if hasAmbiguousRequestPath(inReq.URL) {
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
-		writeSimpleError(tlsConn, http.StatusBadRequest, "bex sandbox broker: ambiguous or non-canonical request path")
-		return false
-	}
-	if len(inReq.TransferEncoding) > 1 || (len(inReq.TransferEncoding) == 1 && !strings.EqualFold(inReq.TransferEncoding[0], "chunked")) {
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
-		writeSimpleError(tlsConn, http.StatusBadRequest, "bex sandbox broker: unsupported transfer encoding")
-		return false
-	}
-
-	// Enforce Host == negotiated CONNECT/SNI hostname (blocks Host smuggling).
-	if !hostMatchesConnect(inReq.Host, connectHost) {
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
-		writeSimpleError(tlsConn, http.StatusMisdirectedRequest, "bex sandbox broker: Host header does not match TLS target")
-		return false
-	}
-	if inReq.URL.IsAbs() && !hostMatchesConnect(inReq.URL.Host, connectHost) {
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
-		writeSimpleError(tlsConn, http.StatusMisdirectedRequest, "bex sandbox broker: request target does not match TLS target")
-		return false
-	}
-
-	// Re-check live lookup (served from <=5s in-memory cache) so credential
-	// disable/delete/update/restore or sandbox termination cuts off promptly
-	// even over a reused keep-alive TLS connection.
-	fresh, err := b.API.Lookup(ctx, lookupReq)
-	if err != nil {
-		if errors.Is(err, sandbox.ErrBrokerForbidden) {
-			b.Metrics.SandboxBrokerRequest(outcomeDenied)
-			writeSimpleError(tlsConn, http.StatusForbidden, "forbidden")
-			return false
-		}
-		b.logf("sandbox broker: refresh lookup failed (sandbox=%s): %s", lookupReq.SandboxID, scrubErrorCause(err))
-		b.Metrics.SandboxBrokerRequest(outcomeError)
-		writeSimpleError(tlsConn, http.StatusServiceUnavailable, "bex sandbox broker unavailable")
-		return false
-	}
-	if !b.policyAllowsConnect(fresh.NetworkPolicy, connectHost, 443, false) {
-		b.Metrics.SandboxBrokerRequest(outcomeDenied)
-		writeSimpleError(tlsConn, http.StatusForbidden, "bex sandbox broker: destination denied by sandbox networkPolicy")
-		return false
-	}
-
-	outURL := *inReq.URL
-	outURL.Scheme = "https"
-	outURL.Host = connectHost
-	outURL.User = nil
-	outURL.Fragment = ""
+	b := m.b
 
 	reqCtx, cancel := context.WithTimeout(ctx, b.maxDuration())
 	defer cancel()
-	outReq := inReq.Clone(reqCtx)
-	outReq.URL = &outURL
-	outReq.RequestURI = ""
-	outReq.Host = connectHost
-	outReq.Body = inReq.Body
-	outReq.ContentLength = inReq.ContentLength
-	outReq.TransferEncoding = slices.Clone(inReq.TransferEncoding)
-	sshgateway.RemoveHopHeaders(outReq.Header)
-
-	matched, overlap := matchCredentialPaths(fresh.Credentials, connectHost, outReq.Method, outReq.URL.Path, outReq.URL.EscapedPath())
-	if matched != nil {
-		if overlap {
-			b.Metrics.SandboxBrokerOverlap()
-		}
-		if err := Inject(outReq, *matched); err != nil {
-			b.logf("sandbox broker: injection failed (sandbox=%s): %s", lookupReq.SandboxID, scrubErrorCause(err))
-			b.Metrics.SandboxBrokerRequest(outcomeError)
-			writeSimpleError(tlsConn, http.StatusBadGateway, "bex sandbox broker: credential injection failed")
-			return false
-		}
+	outReq, injected, refusal := m.upstreamRequest(reqCtx, inReq)
+	if refusal != nil {
+		b.Metrics.SandboxBrokerRequest(refusal.outcome)
+		writeSimpleError(tlsConn, refusal.status, refusal.msg)
+		return false
 	}
 
 	// RoundTrip NEVER follows HTTP redirects; 3xx responses return verbatim to
 	// the sandbox so injected secrets can never leak to a redirected host.
-	resp, err := transport.RoundTrip(outReq)
+	resp, err := m.transport.RoundTrip(outReq)
 	if err != nil {
-		// Never log err.Error() directly: *url.Error contains outReq.URL, which
-		// may carry an injected query-parameter secret.
-		b.logf("sandbox broker: upstream roundtrip failed (sandbox=%s): %s", lookupReq.SandboxID, scrubErrorCause(err))
+		m.logRoundTripFailure(err)
 		b.Metrics.SandboxBrokerRequest(outcomeError)
 		writeSimpleError(tlsConn, http.StatusBadGateway, "bex sandbox broker: upstream request failed")
 		return false
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		m.relayUpgrade(tlsConn, br, outReq, resp, injected)
+		return false
+	}
 
 	sshgateway.RemoveHopHeaders(resp.Header)
 	resp.Request = outReq
@@ -469,20 +438,335 @@ func (b *Broker) handleMITMRequest(ctx context.Context, tlsConn net.Conn, transp
 		resp.Header.Set("Connection", "close")
 	}
 
-	_ = tlsConn.SetWriteDeadline(time.Now().Add(b.idleTimeout()))
-	writeErr := resp.Write(tlsConn)
+	// Each write, not the whole response, is bounded by the idle timeout, so a
+	// response streamed for longer than it still reaches the sandbox.
+	writeErr := resp.Write(idleWriter{conn: tlsConn, idle: b.idleTimeout()})
 	_ = tlsConn.SetWriteDeadline(time.Time{})
 	if writeErr != nil {
 		b.Metrics.SandboxBrokerRequest(outcomeError)
 		return false
 	}
-
-	if matched != nil {
-		b.Metrics.SandboxBrokerRequest(outcomeInjected)
-	} else {
-		b.Metrics.SandboxBrokerRequest(outcomePassthrough)
-	}
+	b.Metrics.SandboxBrokerRequest(injectionOutcome(injected))
 	return !closeAfter
+}
+
+// upstreamRequest validates inReq, re-checks the live lookup, and returns the
+// request to forward with the winning credential (if any) injected. h1 and h2
+// requests share it, so both get the same checks, matching and injection.
+func (m *mitmConn) upstreamRequest(ctx context.Context, inReq *http.Request) (*http.Request, bool, *mitmRefusal) {
+	b := m.b
+	if inReq.Method == http.MethodConnect {
+		return nil, false, &mitmRefusal{http.StatusMethodNotAllowed, "bex sandbox broker: nested CONNECT not allowed", outcomeDenied}
+	}
+	if inReq.URL.Opaque != "" {
+		return nil, false, &mitmRefusal{http.StatusBadRequest, "bex sandbox broker: opaque request target not allowed", outcomeDenied}
+	}
+	if len(inReq.TransferEncoding) > 1 || (len(inReq.TransferEncoding) == 1 && !strings.EqualFold(inReq.TransferEncoding[0], "chunked")) {
+		return nil, false, &mitmRefusal{http.StatusBadRequest, "bex sandbox broker: unsupported transfer encoding", outcomeDenied}
+	}
+
+	// Enforce Host == negotiated CONNECT/SNI hostname (blocks Host smuggling).
+	if !hostMatchesConnect(inReq.Host, m.connectHost) {
+		return nil, false, &mitmRefusal{http.StatusMisdirectedRequest, "bex sandbox broker: Host header does not match TLS target", outcomeDenied}
+	}
+	if inReq.URL.IsAbs() && !hostMatchesConnect(inReq.URL.Host, m.connectHost) {
+		return nil, false, &mitmRefusal{http.StatusMisdirectedRequest, "bex sandbox broker: request target does not match TLS target", outcomeDenied}
+	}
+
+	// Re-check live lookup (served from <=5s in-memory cache) so credential
+	// disable/delete/update/restore or sandbox termination cuts off promptly
+	// even over a reused keep-alive TLS connection.
+	fresh, err := b.API.Lookup(ctx, m.lookupReq)
+	if err != nil {
+		if errors.Is(err, sandbox.ErrBrokerForbidden) {
+			return nil, false, &mitmRefusal{http.StatusForbidden, "forbidden", outcomeDenied}
+		}
+		b.logf("sandbox broker: refresh lookup failed (sandbox=%s): %s", m.lookupReq.SandboxID, scrubErrorCause(err))
+		return nil, false, &mitmRefusal{http.StatusServiceUnavailable, "bex sandbox broker unavailable", outcomeError}
+	}
+	if !b.policyAllowsConnect(fresh.NetworkPolicy, m.connectHost, 443, false) {
+		return nil, false, &mitmRefusal{http.StatusForbidden, "bex sandbox broker: destination denied by sandbox networkPolicy", outcomeDenied}
+	}
+
+	outURL := *inReq.URL
+	outURL.Scheme = "https"
+	outURL.Host = m.connectHost
+	outURL.User = nil
+	outURL.Fragment = ""
+
+	outReq := inReq.Clone(ctx)
+	outReq.URL = &outURL
+	outReq.RequestURI = ""
+	outReq.Host = m.connectHost
+	outReq.Body = inReq.Body
+	outReq.ContentLength = inReq.ContentLength
+	outReq.TransferEncoding = slices.Clone(inReq.TransferEncoding)
+	upgrade := upgradeType(inReq.Header)
+	sshgateway.RemoveHopHeaders(outReq.Header)
+	if upgrade != "" {
+		// A WebSocket handshake keeps its upgrade, the one hop-by-hop
+		// exchange the broker relays end to end (relayUpgrade).
+		outReq.Header.Set("Connection", "Upgrade")
+		outReq.Header.Set("Upgrade", upgrade)
+	}
+	if inReq.ProtoMajor >= 2 && strings.EqualFold(strings.TrimSpace(inReq.Header.Get("Te")), "trailers") {
+		// gRPC's `te: trailers` is the one TE value HTTP/2 allows.
+		outReq.Header.Set("Te", "trailers")
+	}
+
+	matched := m.matchCredential(fresh.Credentials, outReq)
+	if matched == nil {
+		return outReq, false, nil
+	}
+	if err := Inject(outReq, *matched); err != nil {
+		b.logf("sandbox broker: injection failed (sandbox=%s): %s", m.lookupReq.SandboxID, scrubErrorCause(err))
+		return nil, false, &mitmRefusal{http.StatusBadGateway, "bex sandbox broker: credential injection failed", outcomeError}
+	}
+	return outReq, true, nil
+}
+
+// matchCredential selects the credential to inject into outReq. A path the
+// broker cannot match safely (hasAmbiguousRequestPath: a dot segment, a
+// backslash or an empty segment) is forwarded as written: only a credential
+// with no path filter, which covers every path on the host, can match it, so
+// no normalization can pull a path-restricted secret onto a path its pattern
+// did not mean (ADR123 F3, w8-routine/m970).
+func (m *mitmConn) matchCredential(creds []sandbox.BrokerCredential, outReq *http.Request) *sandbox.BrokerCredential {
+	ambiguous := hasAmbiguousRequestPath(outReq.URL)
+	candidates := creds
+	if ambiguous {
+		candidates = slices.DeleteFunc(slices.Clone(creds), func(c sandbox.BrokerCredential) bool { return len(c.Paths) > 0 })
+	}
+	matched, overlap := matchCredentialPaths(candidates, m.connectHost, outReq.Method, outReq.URL.Path, outReq.URL.EscapedPath())
+	if overlap {
+		m.b.Metrics.SandboxBrokerOverlap()
+	}
+	if ambiguous && matched == nil {
+		if skipped, _ := matchCredentialPaths(creds, m.connectHost, outReq.Method, outReq.URL.Path, outReq.URL.EscapedPath()); skipped != nil {
+			m.b.logf("sandbox broker: ambiguous request path forwarded without credential %s (sandbox=%s)", skipped.ID, m.lookupReq.SandboxID)
+		}
+	}
+	return matched
+}
+
+func (m *mitmConn) logRoundTripFailure(err error) {
+	// Never log err.Error() directly: *url.Error contains outReq.URL, which
+	// may carry an injected query-parameter secret.
+	m.b.logf("sandbox broker: upstream roundtrip failed (sandbox=%s): %s", m.lookupReq.SandboxID, scrubErrorCause(err))
+}
+
+func injectionOutcome(injected bool) string {
+	if injected {
+		return outcomeInjected
+	}
+	return outcomePassthrough
+}
+
+// upgradeType returns the protocol an HTTP/1.1 request asks to switch to
+// (its Upgrade header when Connection lists "upgrade"), or "".
+func upgradeType(h http.Header) string {
+	if !httpguts.HeaderValuesContainsToken(h["Connection"], "upgrade") {
+		return ""
+	}
+	return h.Get("Upgrade")
+}
+
+// relayUpgrade answers an upgrade request the upstream accepted with 101 and
+// then copies bytes both ways between the sandbox and the upstream until
+// either side closes, the stream is idle in both directions for the idle
+// timeout, or the connection's lifetime ends. The stream owns the connection.
+func (m *mitmConn) relayUpgrade(tlsConn net.Conn, br *bufio.Reader, outReq *http.Request, resp *http.Response, injected bool) {
+	b := m.b
+	want := outReq.Header.Get("Upgrade")
+	got := resp.Header.Get("Upgrade")
+	upstream, ok := resp.Body.(io.ReadWriteCloser)
+	if want == "" || !strings.EqualFold(want, got) || !ok {
+		b.Metrics.SandboxBrokerRequest(outcomeError)
+		writeSimpleError(tlsConn, http.StatusBadGateway, "bex sandbox broker: upstream switched to an unrequested protocol")
+		return
+	}
+	defer upstream.Close()
+
+	sshgateway.RemoveHopHeaders(resp.Header)
+	resp.Header.Set("Connection", "Upgrade")
+	resp.Header.Set("Upgrade", got)
+	var head strings.Builder
+	head.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
+	_ = resp.Header.Write(&head)
+	head.WriteString("\r\n")
+	if _, err := io.WriteString(idleWriter{conn: tlsConn, idle: b.idleTimeout()}, head.String()); err != nil {
+		b.Metrics.SandboxBrokerRequest(outcomeError)
+		return
+	}
+	_ = tlsConn.SetWriteDeadline(time.Time{})
+	b.Metrics.SandboxBrokerRequest(injectionOutcome(injected))
+	pipeUpgraded(tlsConn, br, upstream, b.idleTimeout())
+}
+
+// pipeUpgraded copies bytes both ways between the sandbox connection (read
+// through clientReader, which may hold bytes already buffered after the
+// handshake) and an upgraded upstream stream. Both close when either
+// direction ends or nothing has been read in either direction for idle.
+func pipeUpgraded(client net.Conn, clientReader io.Reader, upstream io.ReadWriteCloser, idle time.Duration) {
+	var closeOnce sync.Once
+	closeBoth := func() {
+		closeOnce.Do(func() {
+			_ = client.Close()
+			_ = upstream.Close()
+		})
+	}
+	var lastRead atomic.Int64
+	lastRead.Store(time.Now().UnixNano())
+	var watchdog *time.Timer
+	watchdog = time.AfterFunc(idle, func() {
+		if quiet := time.Since(time.Unix(0, lastRead.Load())); quiet < idle {
+			watchdog.Reset(idle - quiet)
+			return
+		}
+		closeBoth()
+	})
+	defer watchdog.Stop()
+
+	done := make(chan struct{}, 2)
+	relay := func(dst io.Writer, src io.Reader) {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := src.Read(buf)
+			if n > 0 {
+				lastRead.Store(time.Now().UnixNano())
+				if _, werr := dst.Write(buf[:n]); werr != nil {
+					break
+				}
+			}
+			if err != nil {
+				break
+			}
+		}
+		closeBoth()
+		done <- struct{}{}
+	}
+	go relay(upstream, clientReader)
+	go relay(client, upstream)
+	<-done
+	<-done
+}
+
+// serveH2 serves an h2-negotiated terminated connection with net/http's own
+// HTTP/2 server. Every stream goes through upstreamRequest like an HTTP/1.1
+// request; responses stream back with their trailers (gRPC's grpc-status).
+func (m *mitmConn) serveH2(ctx context.Context, tlsConn *tls.Conn) {
+	idle := m.b.idleTimeout()
+	ln := newOneConnListener(tlsConn)
+	srv := &http.Server{
+		Handler:     http.HandlerFunc(m.serveH2Stream),
+		IdleTimeout: idle,
+		HTTP2:       &http.HTTP2Config{WriteByteTimeout: idle},
+		BaseContext: func(net.Listener) context.Context { return ctx },
+		ConnState: func(_ net.Conn, state http.ConnState) {
+			if state == http.StateClosed || state == http.StateHijacked {
+				ln.finish()
+			}
+		},
+		ErrorLog: log.New(logfWriter(m.b.logf), "sandbox broker: h2: ", 0),
+	}
+	// Serve returns once Accept reports the connection finished.
+	_ = srv.Serve(ln)
+}
+
+func (m *mitmConn) serveH2Stream(w http.ResponseWriter, inReq *http.Request) {
+	b := m.b
+	reqCtx, cancel := context.WithTimeout(inReq.Context(), b.maxDuration())
+	defer cancel()
+	outReq, injected, refusal := m.upstreamRequest(reqCtx, inReq)
+	if refusal != nil {
+		b.Metrics.SandboxBrokerRequest(refusal.outcome)
+		http.Error(w, refusal.msg, refusal.status)
+		return
+	}
+	resp, err := m.transport.RoundTrip(outReq)
+	if err != nil {
+		m.logRoundTripFailure(err)
+		b.Metrics.SandboxBrokerRequest(outcomeError)
+		http.Error(w, "bex sandbox broker: upstream request failed", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	sshgateway.RemoveHopHeaders(resp.Header)
+	maps.Copy(w.Header(), resp.Header)
+	w.WriteHeader(resp.StatusCode)
+	rc := http.NewResponseController(w)
+	buf := make([]byte, 32<<10)
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				b.Metrics.SandboxBrokerRequest(outcomeError)
+				return
+			}
+			_ = rc.Flush()
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			// Abort the stream rather than end it cleanly: a cut body must not
+			// read as complete (no trailers, no END_STREAM).
+			b.Metrics.SandboxBrokerRequest(outcomeError)
+			panic(http.ErrAbortHandler)
+		}
+	}
+	for k, vv := range resp.Trailer {
+		w.Header()[http.TrailerPrefix+k] = vv
+	}
+	b.Metrics.SandboxBrokerRequest(injectionOutcome(injected))
+}
+
+// oneConnListener hands one already-terminated connection to http.Server.Serve
+// and then blocks Accept until that connection is finished, so Serve returns
+// when the connection does.
+type oneConnListener struct {
+	conn     net.Conn
+	accepted atomic.Bool
+	done     chan struct{}
+	doneOnce sync.Once
+}
+
+func newOneConnListener(conn net.Conn) *oneConnListener {
+	return &oneConnListener{conn: conn, done: make(chan struct{})}
+}
+
+func (l *oneConnListener) Accept() (net.Conn, error) {
+	if l.accepted.CompareAndSwap(false, true) {
+		return l.conn, nil
+	}
+	<-l.done
+	return nil, net.ErrClosed
+}
+
+func (l *oneConnListener) finish()        { l.doneOnce.Do(func() { close(l.done) }) }
+func (l *oneConnListener) Close() error   { return nil }
+func (l *oneConnListener) Addr() net.Addr { return l.conn.LocalAddr() }
+
+// logfWriter adapts Broker.logf for http.Server.ErrorLog.
+type logfWriter func(format string, args ...any)
+
+func (f logfWriter) Write(p []byte) (int, error) {
+	f("%s", strings.TrimRight(string(p), "\n"))
+	return len(p), nil
+}
+
+// idleWriter bounds each write to the sandbox by the idle timeout instead of
+// the whole response, so a response streamed for longer than idle survives
+// while a sandbox that stops reading cannot hold the connection forever.
+type idleWriter struct {
+	conn net.Conn
+	idle time.Duration
+}
+
+func (w idleWriter) Write(p []byte) (int, error) {
+	_ = w.conn.SetWriteDeadline(time.Now().Add(w.idle))
+	return w.conn.Write(p)
 }
 
 func hostMatchesConnect(headerHost, connectHost string) bool {
@@ -504,10 +788,12 @@ func hostMatchesConnect(headerHost, connectHost string) bool {
 	return NormalizeHost(headerHost) == connectHost
 }
 
-// hasAmbiguousRequestPath rejects non-canonical request paths that could cause
+// hasAmbiguousRequestPath reports non-canonical request paths that could cause
 // a parser differential between broker path matching and upstream routing:
 // literal or percent-encoded dot segments (`.` / `..` / `%2e`), backslashes
-// (`\` / `%5c`), and collapsed empty segments (`//`) (ADR123 F3).
+// (`\` / `%5c`), and empty segments (`//`) (ADR123 F3). Such a request is
+// forwarded unchanged, and no path-restricted credential matches it
+// (mitmConn.matchCredential).
 func hasAmbiguousRequestPath(u *url.URL) bool {
 	if u == nil {
 		return true

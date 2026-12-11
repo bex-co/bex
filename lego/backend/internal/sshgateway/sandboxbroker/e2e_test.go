@@ -896,7 +896,9 @@ func TestSandboxBrokerNon443PassthroughAndQueryErrorScrubbing(t *testing.T) {
 // TestBrokerMITMPathSmugglingAndRequestHardening pins ADR123 F3: raw-vs-decoded
 // path traversal, encoded-slash segment splits, backslashes, double slashes,
 // nested CONNECT, opaque URIs, and absolute-URI userinfo smuggling must never
-// inject credentials onto unintended upstream paths.
+// inject credentials onto unintended upstream paths. Since w8-routine/m970 an
+// ambiguous path is forwarded unchanged instead of refused, and only a
+// credential with no path filter can match it.
 func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 	const secret = "sk-path-smuggle-guard-secret"
 	var sawSecretOnUnexpectedPath atomic.Bool
@@ -905,7 +907,8 @@ func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			auth := r.Header.Get("Authorization")
 			rawTarget := r.RequestURI
-			if auth != "" && rawTarget != "/v1/safe/ok" {
+			allowed := (r.Host == "api.example.com" && (rawTarget == "/v1/safe/ok" || rawTarget == "/user")) || r.Host == "live.example.com"
+			if auth != "" && !allowed {
 				sawSecretOnUnexpectedPath.Store(true)
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -919,6 +922,8 @@ func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 	brokerCA, brokerCAPEM := makeBrokerCA(t)
 	const ipA = "93.184.216.34"
 
+	var logMu sync.Mutex
+	var logBuf bytes.Buffer
 	broker := &Broker{
 		Pods: staticPodResolver{
 			"127.0.0.1": {Namespace: "tea-1-sandbox", Workspace: "tea-1", Name: "sbx-1-0", UID: "u1", SandboxID: "sbx-1", GroupID: "sbg-1"},
@@ -930,22 +935,45 @@ func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 				SandboxID:      "sbx-1",
 				SandboxGroupID: "sbg-1",
 				NetworkPolicy:  sandbox.NetworkPolicy{Default: sandbox.NetworkPolicyAllowAll},
-				Credentials: []sandbox.BrokerCredential{{
-					ID:        "safe-only",
-					Domain:    "api.example.com",
-					Methods:   []string{"GET"},
-					Paths:     []string{"/v1/safe/*"},
-					Value:     secret,
-					Injection: sandbox.GroupCredentialInjection{Type: "header", Name: "Authorization", Template: "Bearer ${SECRET}"},
-				}},
+				Credentials: []sandbox.BrokerCredential{
+					{
+						ID:        "safe-only",
+						Domain:    "api.example.com",
+						Methods:   []string{"GET"},
+						Paths:     []string{"/v1/safe/*"},
+						Value:     secret,
+						Injection: sandbox.GroupCredentialInjection{Type: "header", Name: "Authorization", Template: "Bearer ${SECRET}"},
+					},
+					{
+						ID:        "user-only",
+						Domain:    "api.example.com",
+						Paths:     []string{"/user"},
+						Value:     secret,
+						Injection: sandbox.GroupCredentialInjection{Type: "header", Name: "Authorization", Template: "User ${SECRET}"},
+					},
+					{
+						ID:        "whole-host",
+						Domain:    "live.example.com",
+						Value:     secret,
+						Injection: sandbox.GroupCredentialInjection{Type: "header", Name: "Authorization", Template: "Host ${SECRET}"},
+					},
+				},
 			},
 		},
 		CA:              brokerCA,
 		UpstreamRootCAs: upstreamRoots,
-		Resolver:        staticResolver{"api.example.com": {netip.MustParseAddr(ipA)}},
+		Resolver: staticResolver{
+			"api.example.com":  {netip.MustParseAddr(ipA)},
+			"live.example.com": {netip.MustParseAddr(ipA)},
+		},
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, network, upstreams.srvA.Listener.Addr().String())
+		},
+		Logf: func(format string, args ...any) {
+			logMu.Lock()
+			fmt.Fprintf(&logBuf, format+"\n", args...)
+			logMu.Unlock()
 		},
 	}
 
@@ -954,14 +982,14 @@ func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM(brokerCAPEM)
 
-	sendRawMITM := func(t *testing.T, rawReq string) (*http.Response, string) {
+	sendRawMITMTo := func(t *testing.T, host, rawReq string) (*http.Response, string) {
 		t.Helper()
 		rawConn, err := net.DialTimeout("tcp", srv.Listener.Addr().String(), 5*time.Second)
 		if err != nil {
 			t.Fatalf("dial broker: %v", err)
 		}
 		defer rawConn.Close()
-		if _, err := io.WriteString(rawConn, "CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443\r\n\r\n"); err != nil {
+		if _, err := io.WriteString(rawConn, "CONNECT "+host+":443 HTTP/1.1\r\nHost: "+host+":443\r\n\r\n"); err != nil {
 			t.Fatalf("write CONNECT: %v", err)
 		}
 		br := bufio.NewReader(rawConn)
@@ -970,7 +998,7 @@ func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 			t.Fatalf("CONNECT failed: resp=%v err=%v", connectResp, err)
 		}
 		tlsConn := tls.Client(&bufferedConn{Conn: rawConn, r: br}, &tls.Config{
-			ServerName: "api.example.com",
+			ServerName: host,
 			RootCAs:    roots,
 			MinVersion: tls.VersionTLS12,
 		})
@@ -989,8 +1017,25 @@ func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 		_ = resp.Body.Close()
 		return resp, string(body)
 	}
+	sendRawMITM := func(t *testing.T, rawReq string) (*http.Response, string) {
+		t.Helper()
+		return sendRawMITMTo(t, "api.example.com", rawReq)
+	}
+	echoOf := func(t *testing.T, resp *http.Response, body string) map[string]string {
+		t.Helper()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want the upstream's 200 (body %q)", resp.StatusCode, body)
+		}
+		var echo map[string]string
+		if err := json.Unmarshal([]byte(body), &echo); err != nil {
+			t.Fatalf("decode echo: %v (%s)", err, body)
+		}
+		return echo
+	}
 
-	// 1. Ambiguous / traversal / backslash / double-slash paths must be refused 400.
+	// 1. Ambiguous / traversal / backslash / double-slash paths reach the
+	// upstream unchanged and carry no path-restricted credential, even when
+	// normalizing them would land on a covered path (/x//../user -> /user).
 	for _, target := range []string{
 		"/v1/admin/..%2fsafe/ok",
 		"/v1/admin/../safe/ok",
@@ -998,23 +1043,49 @@ func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 		"/v1/safe/%2e%2e%2fadmin",
 		"/v1/safe/./ok",
 		"/v1/safe/..%5cadmin",
-		`//v1/safe/ok`,
+		"//v1/safe/ok",
+		"/v1/safe//ok",
+		"/a//b",
+		"/a/./b",
+		"/a/../b",
+		"/a%5Cb",
+		"/x/https://example.com",
+		"/x//../user",
+		"/user/.",
 	} {
-		resp, _ := sendRawMITM(t, "GET "+target+" HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n")
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("target %q status = %d, want 400", target, resp.StatusCode)
+		resp, body := sendRawMITM(t, "GET "+target+" HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n")
+		echo := echoOf(t, resp, body)
+		if echo["rawTarget"] != target {
+			t.Errorf("target %q reached the upstream as %q", target, echo["rawTarget"])
 		}
+		if echo["auth"] != "" {
+			t.Errorf("target %q carried credential %q", target, echo["auth"])
+		}
+	}
+	logMu.Lock()
+	logs := logBuf.String()
+	logMu.Unlock()
+	if !strings.Contains(logs, "forwarded without credential user-only") || strings.Contains(logs, secret) {
+		t.Errorf("ambiguous-path log should name the skipped credential and no secret: %q", logs)
+	}
+
+	// 1b. A credential with no path filter covers every path on its host, so
+	// it is injected into an ambiguous path too (the reader-API case).
+	resp, body := sendRawMITMTo(t, "live.example.com", "GET /https://example.com/ HTTP/1.1\r\nHost: live.example.com\r\nConnection: close\r\n\r\n")
+	echo := echoOf(t, resp, body)
+	if echo["rawTarget"] != "/https://example.com/" || echo["auth"] != "Host "+secret {
+		t.Fatalf("whole-host credential on URL-in-path request: %v", echo)
 	}
 
 	// 2. Nested CONNECT inside MITM tunnel must be refused 405.
-	resp, _ := sendRawMITM(t, "CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n")
+	resp, _ = sendRawMITM(t, "CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n")
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("nested CONNECT status = %d, want 405", resp.StatusCode)
 	}
 
 	// 3. Encoded slash inside a single-segment wildcard (/v1/safe/*) must NOT
 	// receive injection because decoded path has 4 segments (/v1/safe/foo/bar).
-	resp, body := sendRawMITM(t, "GET /v1/safe/foo%2fbar HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n")
+	resp, body = sendRawMITM(t, "GET /v1/safe/foo%2fbar HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("encoded slash status = %d, want 200", resp.StatusCode)
 	}
@@ -1024,21 +1095,28 @@ func TestBrokerMITMPathSmugglingAndRequestHardening(t *testing.T) {
 
 	// 4. Absolute URI carrying userinfo must strip User so Basic auth is not smuggled.
 	resp, body = sendRawMITM(t, "GET https://attacker:smuggled@api.example.com/v1/public HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("userinfo absolute URI status = %d, want 200", resp.StatusCode)
-	}
-	var echo map[string]string
-	if err := json.Unmarshal([]byte(body), &echo); err != nil {
-		t.Fatalf("decode echo: %v (%s)", err, body)
-	}
-	if echo["auth"] != "" {
+	if echo := echoOf(t, resp, body); echo["auth"] != "" {
 		t.Fatalf("userinfo smuggled Authorization=%q", echo["auth"])
 	}
 
-	// 5. Canonical matching path still injects normally.
+	// 5. Canonical matching paths still inject normally.
 	resp, body = sendRawMITM(t, "GET /v1/safe/ok HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n")
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "Bearer "+secret) {
 		t.Fatalf("canonical /v1/safe/ok failed: status=%d body=%s", resp.StatusCode, body)
+	}
+	resp, body = sendRawMITM(t, "GET /user HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "User "+secret) {
+		t.Fatalf("canonical /user failed: status=%d body=%s", resp.StatusCode, body)
+	}
+
+	// 6. Opaque targets and a Host that is not the TLS target are still refused.
+	resp, _ = sendRawMITM(t, "GET https:opaque HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n")
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("opaque target status = %d, want 400", resp.StatusCode)
+	}
+	resp, _ = sendRawMITM(t, "GET /v1/safe/ok HTTP/1.1\r\nHost: evil.example.com\r\nConnection: close\r\n\r\n")
+	if resp.StatusCode != http.StatusMisdirectedRequest {
+		t.Errorf("Host smuggling status = %d, want 421", resp.StatusCode)
 	}
 
 	if sawSecretOnUnexpectedPath.Load() {
@@ -1053,6 +1131,24 @@ type upstreamPair struct {
 }
 
 func makeUpstreamRootWithServers(t *testing.T, handlerA, handlerB http.Handler) (upstreamPair, *x509.CertPool) {
+	t.Helper()
+	ca := newUpstreamCA(t)
+	return upstreamPair{
+		srvA:    ca.startServer(t, 501, []string{"api.example.com", "uncred.example.com", "overlap.example.com", "live.example.com"}, handlerA, false),
+		srvB:    ca.startServer(t, 502, []string{"redirect-target.example.com"}, handlerB, false),
+		rootPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw}),
+	}, ca.pool
+}
+
+// upstreamCA stands in for a public root: it signs the loopback upstreams'
+// leaf certificates, and the broker verifies them against pool.
+type upstreamCA struct {
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+	pool *x509.CertPool
+}
+
+func newUpstreamCA(t *testing.T) *upstreamCA {
 	t.Helper()
 	now := time.Now().UTC()
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -1076,42 +1172,43 @@ func makeUpstreamRootWithServers(t *testing.T, handlerA, handlerB http.Handler) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	startServer := func(serial int64, hosts []string, h http.Handler) *httptest.Server {
-		leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		leafTmpl := &x509.Certificate{
-			SerialNumber:          big.NewInt(serial),
-			Subject:               pkix.Name{CommonName: hosts[0]},
-			NotBefore:             now.Add(-time.Hour),
-			NotAfter:              now.Add(24 * time.Hour),
-			KeyUsage:              x509.KeyUsageDigitalSignature,
-			ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-			BasicConstraintsValid: true,
-			DNSNames:              hosts,
-		}
-		leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &leafKey.PublicKey, caKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-		srv := httptest.NewUnstartedServer(h)
-		srv.TLS = &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			Certificates: []tls.Certificate{{
-				Certificate: [][]byte{leafDER},
-				PrivateKey:  leafKey,
-			}},
-		}
-		srv.StartTLS()
-		t.Cleanup(srv.Close)
-		return srv
-	}
 	pool := x509.NewCertPool()
 	pool.AddCert(caCert)
-	return upstreamPair{
-		srvA:    startServer(501, []string{"api.example.com", "uncred.example.com", "overlap.example.com", "live.example.com"}, handlerA),
-		srvB:    startServer(502, []string{"redirect-target.example.com"}, handlerB),
-		rootPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}),
-	}, pool
+	return &upstreamCA{cert: caCert, key: caKey, pool: pool}
+}
+
+// startServer serves h over TLS for hosts, offering h2 in ALPN when h2 is set.
+func (ca *upstreamCA) startServer(t *testing.T, serial int64, hosts []string, h http.Handler, h2 bool) *httptest.Server {
+	t.Helper()
+	now := time.Now().UTC()
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(serial),
+		Subject:               pkix.Name{CommonName: hosts[0]},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		DNSNames:              hosts,
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, ca.cert, &leafKey.PublicKey, ca.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(h)
+	srv.EnableHTTP2 = h2
+	srv.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		Certificates: []tls.Certificate{{
+			Certificate: [][]byte{leafDER},
+			PrivateKey:  leafKey,
+		}},
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv
 }

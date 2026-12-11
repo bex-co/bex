@@ -1,20 +1,20 @@
 # w8-routine · m970 — A brokered credential on a host changes nothing else about that host's traffic: slow responses, WebSockets, HTTP/2, `//` paths and other query parameters reach it as they do without one
 
-**Worker:** worker8 **Goal:** once a sandbox group has a brokered credential for a host, every HTTPS request a sandbox sends to that host still reaches it and gets its answer, as Render's egress gateway "injects the credential into any matching request, then forwards the request to its destination". Today the credential puts `bex-ssh-gateway`'s HTTP/1.1 man-in-the-middle in front of the whole host, and the MITM cuts a response that starts after 60 s, breaks WebSocket handshakes, refuses HTTP/2-only clients such as gRPC, refuses any path with `//`, and rewrites every query parameter beside the injected one. None of this depends on whether the credential matches the request. **Status:** todo
+**Worker:** worker8 **Goal:** once a sandbox group has a brokered credential for a host, every HTTPS request a sandbox sends to that host still reaches it and gets its answer, as Render's egress gateway "injects the credential into any matching request, then forwards the request to its destination". Today the credential puts `bex-ssh-gateway`'s HTTP/1.1 man-in-the-middle in front of the whole host, and the MITM cuts a response that starts after 60 s, breaks WebSocket handshakes, refuses HTTP/2-only clients such as gRPC, refuses any path with `//`, and rewrites every query parameter beside the injected one. None of this depends on whether the credential matches the request. **Status:** todo (t001–t009 done; t010 replays the definition of done once production carries the fix)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | A response that starts after 60 s reaches the sandbox through the MITM, as it does through the passthrough tunnel | 20m | — |
-| [t002](t002.md) | A WebSocket handshake to a credentialed host gets its `101` and the connection stays open, with the credential in the handshake when it matches | 1h | — |
-| [t003](t003.md) | The MITM speaks HTTP/2 when the client offers it, so gRPC and other h2-only clients reach a credentialed host | 1h30m | t002 |
-| [t004](t004.md) | A path with an empty segment, a dot segment or an encoded backslash is forwarded unchanged and never gets a credential, instead of a broker `400` | 30m | — |
-| [t005](t005.md) | Query injection sets only its own parameter and leaves the rest of the raw query as the sandbox sent it | 30m | — |
-| [t006](t006.md) | Blast radius: the agent-session egress proxy and model proxy share the hop-header and timeout code | 30m | t001, t002, t003, t004, t005 |
-| [t007](t007.md) | Render parity | 20m | t006 |
-| [t008](t008.md) | Simplify | 15m | t007 |
-| [t009](t009.md) | Test coverage | 45m | t007, t008 |
+| [t001](done/t001.md) | A response that starts after 60 s reaches the sandbox through the MITM, as it does through the passthrough tunnel — DONE | 20m | — |
+| [t002](done/t002.md) | A WebSocket handshake to a credentialed host gets its `101` and the connection stays open, with the credential in the handshake when it matches — DONE | 1h | — |
+| [t003](done/t003.md) | The MITM speaks HTTP/2 when the client offers it, so gRPC and other h2-only clients reach a credentialed host — DONE | 1h30m | t002 |
+| [t004](done/t004.md) | A path with an empty segment, a dot segment or an encoded backslash is forwarded unchanged and never gets a credential, instead of a broker `400` — DONE | 30m | — |
+| [t005](done/t005.md) | Query injection sets only its own parameter and leaves the rest of the raw query as the sandbox sent it — DONE | 30m | — |
+| [t006](done/t006.md) | Blast radius: the agent-session egress proxy and model proxy share the hop-header and timeout code — DONE | 30m | t001, t002, t003, t004, t005 |
+| [t007](done/t007.md) | Render parity — DONE | 20m | t006 |
+| [t008](done/t008.md) | Simplify — DONE | 15m | t007 |
+| [t009](done/t009.md) | Test coverage — DONE | 45m | t007, t008 |
 | [t010](t010.md) | Closeout: production replay with the bex CLI | 30m | t009 |
 
 Total: **10 tasks, about 6h10m**.

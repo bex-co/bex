@@ -284,16 +284,42 @@ func TestInjectAllModesAndDefenseInDepth(t *testing.T) {
 				t.Errorf("error for %q leaked secret value", forbidden)
 			}
 		}
-		// Malformed query fails closed without leaking secret.
-		req, _ := http.NewRequest(http.MethodGet, "https://api.example.com/v1/x", nil)
-		req.URL.RawQuery = "%zz"
-		cred := sandbox.BrokerCredential{
-			ID: "badq", Domain: "api.example.com", Value: secret,
-			Injection: sandbox.GroupCredentialInjection{Type: sandbox.CredentialInjectionQuery, Name: "k"},
-		}
-		err := Inject(req, cred)
-		if err == nil || strings.Contains(err.Error(), secret) {
-			t.Fatalf("malformed query err = %v, want non-nil secret-free error", err)
+	})
+
+	// w8-routine/m970 t005: query injection sets only its own pair and leaves
+	// the rest of the raw query as the sandbox sent it.
+	t.Run("query keeps every other pair byte for byte", func(t *testing.T) {
+		for _, tc := range []struct{ name, raw, want string }{
+			{
+				"sweep query: order, %20, bare flag and comma kept; sandbox's own api_key replaced",
+				"z=1&a=hello%20world&flag&list=1,2&api_key=mine",
+				"z=1&a=hello%20world&flag&list=1,2&api_key=val+ue%26x",
+			},
+			{"semicolon kept, pair appended", "a=1;b=2", "a=1;b=2&api_key=val+ue%26x"},
+			{"bad escape kept, pair appended", "a=%zz", "a=%zz&api_key=val+ue%26x"},
+			{"empty query gains only the pair", "", "api_key=val+ue%26x"},
+			{
+				"first encoded spelling replaced in place, later ones dropped",
+				"x=1&api%5Fkey=one&y=2&api_key=two&z=",
+				"x=1&api_key=val+ue%26x&y=2&z=",
+			},
+			{"a name that does not decode is not ours", "api_key%zz=1&q", "api_key%zz=1&q&api_key=val+ue%26x"},
+			{"empty pairs kept", "a=1&&b=2&", "a=1&&b=2&&api_key=val+ue%26x"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req, _ := http.NewRequest(http.MethodGet, "https://api.example.com/v1/x", nil)
+				req.URL.RawQuery = tc.raw
+				cred := sandbox.BrokerCredential{
+					ID: "q", Domain: "api.example.com", Value: "val ue&x",
+					Injection: sandbox.GroupCredentialInjection{Type: sandbox.CredentialInjectionQuery, Name: "api_key"},
+				}
+				if err := Inject(req, cred); err != nil {
+					t.Fatalf("Inject: %v", err)
+				}
+				if req.URL.RawQuery != tc.want {
+					t.Fatalf("RawQuery = %q, want %q", req.URL.RawQuery, tc.want)
+				}
+			})
 		}
 	})
 }

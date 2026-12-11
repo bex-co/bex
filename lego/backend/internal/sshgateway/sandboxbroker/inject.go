@@ -79,7 +79,8 @@ func Inject(req *http.Request, cred sandbox.BrokerCredential) error {
 		return nil
 
 	case sandbox.CredentialInjectionQuery:
-		return injectQuery(req.URL, cred.Injection.Name, rendered)
+		injectQuery(req.URL, cred.Injection.Name, rendered)
+		return nil
 
 	default:
 		return errors.New("unsupported credential injection type")
@@ -106,14 +107,34 @@ func injectCookie(header http.Header, name, value string) {
 	header.Set("Cookie", strings.Join(kept, "; "))
 }
 
-func injectQuery(u *url.URL, name, value string) error {
-	q, err := url.ParseQuery(u.RawQuery)
-	if err != nil {
-		// Fail closed on malformed query string rather than dropping or
-		// mangling parameters; never echo RawQuery or secret.
-		return errors.New("failed to parse request query string for credential injection")
+// injectQuery sets the credential's own name=value pair in u's raw query and
+// leaves every other pair byte for byte as the sandbox sent it, in its order
+// and encoding (Render "sets the value of a named URL query parameter"). The
+// pair takes the place of the first pair whose decoded name is name, and later
+// ones are dropped; with none it is appended. A pair that does not decode (a
+// `;` or a bad escape) is kept as it is, never a reason to refuse the request.
+func injectQuery(u *url.URL, name, value string) {
+	pair := url.QueryEscape(name) + "=" + url.QueryEscape(value)
+	if u.RawQuery == "" {
+		u.RawQuery = pair
+		return
 	}
-	q.Set(name, value)
-	u.RawQuery = q.Encode()
-	return nil
+	parts := strings.Split(u.RawQuery, "&")
+	kept := make([]string, 0, len(parts)+1)
+	placed := false
+	for _, part := range parts {
+		key, _, _ := strings.Cut(part, "=")
+		if decoded, err := url.QueryUnescape(key); err == nil && decoded == name {
+			if !placed {
+				kept = append(kept, pair)
+				placed = true
+			}
+			continue
+		}
+		kept = append(kept, part)
+	}
+	if !placed {
+		kept = append(kept, pair)
+	}
+	u.RawQuery = strings.Join(kept, "&")
 }
