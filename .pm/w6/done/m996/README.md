@@ -1,6 +1,6 @@
 # w6 · m996 — A running service takes `scp` and `sftp` over SSH, as Render's disk docs describe
 
-**Worker:** worker6 **Goal:** a paid service's instance accepts the `sftp` subsystem and the legacy SCP protocol over `ssh.bex.co`, so `scp -s`, `scp` and `sftp` move files to and from it, its disk included, as [render.com/docs/disks § Transferring files](https://render.com/docs/disks) shows. **Status:** blocked (t001–t005, t008 and t009 done in `196d63cdf8`; t006 waits for production to carry it)
+**Worker:** worker6 **Goal:** a paid service's instance accepts the `sftp` subsystem and the legacy SCP protocol over `ssh.bex.co`, so `scp -s`, `scp` and `sftp` move files to and from it, its disk included, as [render.com/docs/disks § Transferring files](https://render.com/docs/disks) shows. **Status:** done 2026-12-11 (t001–t005, t008 and t009 in `196d63cdf8`; verified on production pin `e1dcd4c3be0e`)
 
 ## Tasks (in order)
 
@@ -11,11 +11,11 @@
 | t003 | [The gateway serves `sftp` on `srv-` targets, and passes the legacy SCP protocol through as sshd does](done/t003.md) — **DONE** | 1h30m | t002 |
 | t004 | [SFTP and SCP sessions count against the channel limits, appear in the shell-session audit rows and have gateway metrics](done/t004.md) — **DONE** | 1h | t003 |
 | t005 | [Walk `scp -s`, `scp`, `scp -O` and `sftp` on dev-6 against a disk-backed service](done/t005.md) — **DONE** | 1h | t004 |
-| t006 | [Production walk in a disposable workspace, then the ledgers say what shipped](t006.md) | 1h | t005 |
-| t007 | [Render parity](t007.md) | 30m | t006 |
+| t006 | [Production walk in a disposable workspace, then the ledgers say what shipped](done/t006.md) — **DONE** | 1h | t005 |
+| t007 | [Render parity](done/t007.md) — **DONE** | 30m | t006 |
 | t008 | [Simplify](done/t008.md) — **DONE** | 20m | t007 |
 | t009 | [Test coverage](done/t009.md) — **DONE** | 45m | t007 |
-| t010 | [Closeout](t010.md) | 10m | t008, t009 |
+| t010 | [Closeout](done/t010.md) — **DONE** | 10m | t008, t009 |
 
 ## Definition of done
 
@@ -34,12 +34,25 @@
 - **Goal linkage:** [ADR008 § Render parity first](../../../../docs/ADR008-vision.md#render-parity-first). AGENTS.md: a divergence stands only with the user's sign-off in its ADR018 section file, and an older ADR that conflicts with parity is amended.
 - **User decision (2026-12-10):** the user filed this proposal with `/pm them to w6`. The proposal said that filing it is the explicit decision to reopen `.pm/DO_NOT_DO.md`'s ban on SFTP/SCP and forwarding for `srv-` targets, with the alternative (keep the ban as a signed-off divergence) offered beside it. The filing commit amends DO_NOT_DO to match. t001 amends the ADRs.
 - **Expected outcome:** the disk workflow Render documents (back up, seed or inspect `/var/data` with `scp` or `sftp`) works on bex unchanged, and the ledger's last unsigned SSH divergence for file transfer is gone.
-- **Why now:** since w6/m716, disk-backed templates such as MinIO and WordPress deploy on bex as they do on Render, and the only way to get their files in or out is a Wormhole relay through the Shell. The unsigned divergence breaks the AGENTS.md rule every day it stands. [m997](../m997/README.md) (`ssh -L`) reuses t002's helper and mount, so this milestone comes first.
+- **Why now:** since w6/m716, disk-backed templates such as MinIO and WordPress deploy on bex as they do on Render, and the only way to get their files in or out is a Wormhole relay through the Shell. The unsigned divergence breaks the AGENTS.md rule every day it stands. [m997](../../blocked/m997/README.md) (`ssh -L`) reuses t002's helper and mount, so this milestone comes first.
 - **Changed at filing:** the proposal kept the legacy SCP protocol refused, on the reading that Render requires `-s`. Render's page only recommends `-s`, and sshd runs `scp -t`/`-f` as an ordinary command. t003 therefore passes it through on `srv-` targets, which is the parity-sufficient choice. The proposal's item 2 (`ssh -L`) is m997, whose decision record shares t001 here.
 - **Render parity task included (t007):** the change is customer-facing on the SSH gateway, the dashboard's Connect › SSH panel and the pinned CLI's `ssh` command.
+
+## Closeout (2026-12-11, `/loopx w6`)
+
+- **Production walk (t006, pin `e1dcd4c3be0e`):** in `bex-canary` with disposable fixtures (the QA user's `createWorkspace` answered `PAYMENT_REQUIRED`), OpenSSH 10.2p1 through `ssh.bex.co` moved 5 MiB with `scp -s`, plain `scp` and `scp -O` both ways at `/var/data` with equal checksums, `sftp` listed, put, got, renamed and removed a file, and the file outlived a restart. A uid-65532 worker wrote its disk and got `Permission denied` at `/etc`, and its image's own `scp: not found` answered `scp -O`. A Free service and a static site were refused as `ssh` is, and an instance on the pre-pin helper image named redeploying, which brought the helper back. Everything was deleted afterwards.
+- **Ledgers (t006):** ADR035, ADR082's File transfer row, the ADR018 SSH and Persistent disks rows, [disks.md](../../../../docs/render-artifacts/disks.md) and the `disks` and `ssh` rows of [docs-pages.md](../../../../docs/render-artifacts/docs-pages.md) cite the walk.
+- **Render parity (t007):** the CLI skill pack's `bex-disks` keeps upstream's "SCP with SSH or Magic-Wormhole" again, without the rule that said "bex SSH does not support SCP"; dashboard, API and docs needed no change, and nothing was filed.
 
 ## Design notes
 
 - **Why a helper, not the image's own `sftp-server`:** a tenant image may lack OpenSSH's `sftp-server` (Alpine, distroless, `scratch`), and the agent-sandbox path's `/usr/lib/openssh/sftp-server` exists only in bex's own sandbox image. A static Go binary in bex's image, mounted the way the health probe is (`lego/operator/internal/controller/health_probe.go`: an image volume where the cluster serves them, otherwise an init container that copies it), works in any image. It needs no shell and runs as the container's own user.
 - **No rollout to add it:** the operator adds the mount only to a pod template it is already changing (a deploy, or anything else that changes the template), as `storedHealthProbeImage` keeps a running pod's stored helper. A running instance is not restarted for file transfer.
 - **Security:** SFTP and SCP read and write only what the instance's running user can already read and write in a shell (`cat > file`). They add no reach, privilege or egress.
+
+## Unblocked (2026-12-11)
+
+- **Affected IDs:** `w6/m996` (`t006`, `t007`, `t010`).
+- **Source:** verified evidence. Production's newest deploy pin `e1dcd4c3be0e` (`609df743a8 chore(deploy): pin platform images to e1dcd4c3be0e`) carries `196d63cdf8` (`git merge-base --is-ancestor 196d63cdf8 e1dcd4c3be0e` exited 0), and `bex-api`, `bex-controller-manager` and `bex-ssh-gateway` ran its operator digest `sha256:e5ded6e4c62f…` when read through the admin kubeconfig at 21:33Z.
+- **Remaining gates:** none.
+- **Next steps:** t006's production walk through `ssh.bex.co`, then t007's parity pass (the CLI skill pack's "bex SSH does not support SCP" included) and t010.

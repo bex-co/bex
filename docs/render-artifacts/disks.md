@@ -61,7 +61,7 @@ DOM evidence: headings `["Recent Metrics", "Disk Usage", "Disk Configuration", "
 - Mirror the form contract exactly: mount path + size only (no name input — bex auto-derives the API-level `name`), the `/var/data` placeholder, the five-bullet warning list, and the 1/5/10/50/100 GB quick-select with a 10 GB default.
 - Mirror the empty-state card with bex's rate: **$0.175/GB per month** (30% off, ADR082 § D8) in place of Render's $0.25.
 - Sidebar: add **"Disk"** (singular label) to the Manage group between the existing entries, replacing its current deliberate omission ([ADR018](../ADR018-render-parity.md) w1/m45 note).
-- Divergences stay as ADR082 records them: grow may complete on the next restart (Hetzner CSI offline-expansion caveat), snapshots are file-level (no Hetzner volume snapshots). SCP/SFTP transfer, once excluded by ADR035, was reopened by the user on 2026-12-10 and is [w6/m996](../../.pm/w6/blocked/m996/README.md)'s.
+- Divergences stay as ADR082 records them: grow may complete on the next restart (Hetzner CSI offline-expansion caveat), snapshots are file-level (no Hetzner volume snapshots). SCP/SFTP transfer, once excluded by ADR035, was reopened by the user on 2026-12-10 and matches Render since [w6/m996](../../.pm/w6/done/m996/README.md) (verified on production pin `e1dcd4c3be0e`, 2026-12-11).
 
 ## Free plan (w1/m693)
 

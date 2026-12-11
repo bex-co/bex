@@ -368,27 +368,34 @@ func TestPostgresSkillKeepsLogicalReplication(t *testing.T) {
 	}
 }
 
-// disksUpstream carries the upstream disk skill's lines its patches rewrite:
-// a patch that no longer matches fails the generation.
+// disksUpstream carries the upstream disk skill's lines its patches rewrite
+// (a patch that no longer matches fails the generation) and its transfer
+// sentence, which the pack keeps.
 const disksUpstream = "```\n\nFetch the current disk documentation and Blueprint specification through `references/persistent-disks.md`.\n\n" +
-	"Move backup files off the service with a currently supported transfer method such as SCP with SSH or Magic-Wormhole. Snapshot restores replace the entire disk.\n"
+	disksTransfer + " Snapshot restores replace the entire disk.\n"
 
-// bex SSH has no SCP (ADR035), so the disk skill names the transfer every
-// native runtime has, Magic-Wormhole, and the checked-in pack says so (w6/m549).
-func TestDisksSkillMovesFilesWithWormhole(t *testing.T) {
+// disksTransfer is upstream's transfer sentence, which holds on bex as
+// written: scp and sftp reach a paid service (w6/m996), and every native
+// runtime has Magic-Wormhole (w6/m549).
+const disksTransfer = "Move backup files off the service with a currently supported transfer method such as SCP with SSH or Magic-Wormhole."
+
+// The disk skill moves files with SCP over SSH or Magic-Wormhole, as
+// upstream's does, and the checked-in pack says so: no bex patch takes SCP
+// away again (w6/m996).
+func TestDisksSkillMovesFilesWithSCPOrWormhole(t *testing.T) {
 	_, out, keep, err := Rewrite("render-disks/SKILL.md", []byte(disksUpstream))
 	if err != nil || !keep {
 		t.Fatalf("Rewrite = %v, %v", keep, err)
 	}
-	if !strings.Contains(string(out), "off the service with "+disksTransfer+" Snapshot") || strings.Contains(string(out), "SCP with SSH") {
-		t.Fatalf("the disk skill still offers SCP or lost the wormhole transfer:\n%s", out)
+	if !strings.Contains(string(out), disksTransfer+" Snapshot") {
+		t.Fatalf("the disk skill lost upstream's SCP and Magic-Wormhole transfer:\n%s", out)
 	}
 	pack, err := os.ReadFile("../pack/skills/bex-disks/SKILL.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(pack), disksTransfer) || strings.Contains(string(pack), "SCP with SSH") {
-		t.Error("the checked-in bex-disks skill does not carry the generated wormhole transfer")
+	if !strings.Contains(string(pack), disksTransfer) {
+		t.Error("the checked-in bex-disks skill does not offer SCP with SSH")
 	}
 }
 
