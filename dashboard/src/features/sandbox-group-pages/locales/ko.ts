@@ -10,9 +10,9 @@ const ko: Record<string, TranslationEntry> = {
     description: "Sidebar entry and heading: a sandbox group's snapshots",
   },
   "sandboxGroupPages.navImages": {
-    message: "사용자 지정 이미지",
+    message: "이미지",
     description:
-      "Sidebar entry and heading: the images imported into a sandbox group",
+      "Sidebar entry, heading and title: the images imported into a sandbox group, in Render's word for the page",
   },
   "sandboxGroupPages.navSettings": {
     message: "설정",
@@ -1021,6 +1021,11 @@ const ko: Record<string, TranslationEntry> = {
     message: "이 그룹에서 동시에 실행할 수 있는 샌드박스의 최대 개수입니다.",
     description:
       "Help under the read-only Concurrency limit row on a sandbox group's Settings page (Render's words)",
+  },
+  "sandboxGroupPages.customImages": {
+    message: "사용자 지정 이미지",
+    description:
+      "What a group delete removes: its imported images, in Render's longer words for them there",
   },
   "sandboxGroupPages.brokeredCredentials": {
     message: "브로커 자격 증명",

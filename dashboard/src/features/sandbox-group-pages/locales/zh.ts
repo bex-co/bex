@@ -10,9 +10,9 @@ const zh: Record<string, TranslationEntry> = {
     description: "Sidebar entry and heading: a sandbox group's snapshots",
   },
   "sandboxGroupPages.navImages": {
-    message: "自定义镜像",
+    message: "镜像",
     description:
-      "Sidebar entry and heading: the images imported into a sandbox group",
+      "Sidebar entry, heading and title: the images imported into a sandbox group, in Render's word for the page",
   },
   "sandboxGroupPages.navSettings": {
     message: "设置",
@@ -1010,6 +1010,11 @@ const zh: Record<string, TranslationEntry> = {
     message: "此组中可同时运行的沙箱数量上限。",
     description:
       "Help under the read-only Concurrency limit row on a sandbox group's Settings page (Render's words)",
+  },
+  "sandboxGroupPages.customImages": {
+    message: "自定义镜像",
+    description:
+      "What a group delete removes: its imported images, in Render's longer words for them there",
   },
   "sandboxGroupPages.brokeredCredentials": {
     message: "代理凭据",

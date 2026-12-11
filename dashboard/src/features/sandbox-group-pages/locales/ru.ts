@@ -10,9 +10,9 @@ const ru: Record<string, TranslationEntry> = {
     description: "Sidebar entry and heading: a sandbox group's snapshots",
   },
   "sandboxGroupPages.navImages": {
-    message: "Пользовательские образы",
+    message: "Образы",
     description:
-      "Sidebar entry and heading: the images imported into a sandbox group",
+      "Sidebar entry, heading and title: the images imported into a sandbox group, in Render's word for the page",
   },
   "sandboxGroupPages.navSettings": {
     message: "Настройки",
@@ -1153,6 +1153,11 @@ const ru: Record<string, TranslationEntry> = {
       "Максимальное число песочниц, которые могут работать в этой группе одновременно.",
     description:
       "Help under the read-only Concurrency limit row on a sandbox group's Settings page (Render's words)",
+  },
+  "sandboxGroupPages.customImages": {
+    message: "Пользовательские образы",
+    description:
+      "What a group delete removes: its imported images, in Render's longer words for them there",
   },
   "sandboxGroupPages.brokeredCredentials": {
     message: "Исходящие учётные данные",

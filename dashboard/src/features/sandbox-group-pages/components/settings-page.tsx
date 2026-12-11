@@ -81,7 +81,7 @@ export function SandboxGroupSettingsPage() {
   const goes = [
     t("sandboxGroupPages.navSandboxes"),
     t("sandboxGroupPages.navSnapshots"),
-    t("sandboxGroupPages.navImages"),
+    t("sandboxGroupPages.customImages"),
     t("sandboxGroupPages.brokeredCredentials"),
   ];
 

@@ -1,8 +1,9 @@
 import type { TranslationEntry } from "@/i18n";
 
 // A sandbox group's pages (w1/m658): Render's Sandboxes list, sandbox drawer,
-// Credentials (w6/m865), Snapshots, Custom images and Settings. Render's own words where its
-// dashboard has them (docs/render-artifacts/sandbox-groups.md § The dashboard).
+// Credentials (w6/m865), Snapshots, Images (w6/254) and Settings. Render's
+// own words where its dashboard has them
+// (docs/render-artifacts/sandbox-groups.md § The dashboard).
 const en: Record<string, TranslationEntry> = {
   "sandboxGroupPages.navSandboxes": {
     message: "Sandboxes",
@@ -13,9 +14,9 @@ const en: Record<string, TranslationEntry> = {
     description: "Sidebar entry and heading: a sandbox group's snapshots",
   },
   "sandboxGroupPages.navImages": {
-    message: "Custom images",
+    message: "Images",
     description:
-      "Sidebar entry and heading: the images imported into a sandbox group",
+      "Sidebar entry, heading and title: the images imported into a sandbox group, in Render's word for the page",
   },
   "sandboxGroupPages.navSettings": {
     message: "Settings",
@@ -1065,6 +1066,11 @@ const en: Record<string, TranslationEntry> = {
       "The maximum number of sandboxes that can run at the same time in this group.",
     description:
       "Help under the read-only Concurrency limit row on a sandbox group's Settings page (Render's words)",
+  },
+  "sandboxGroupPages.customImages": {
+    message: "Custom images",
+    description:
+      "What a group delete removes: its imported images, in Render's longer words for them there",
   },
   "sandboxGroupPages.brokeredCredentials": {
     message: "Brokered credentials",

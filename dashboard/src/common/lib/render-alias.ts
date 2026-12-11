@@ -301,7 +301,7 @@ function withQuery(
  * pages, with a drawer as its page's search parameter (w1/m658). Sandboxes is
  * the index (`sandboxes/<sbx-id>[/<tab>]` opens that sandbox's drawer),
  * `credentials` the Credentials page (w6/m865), `snapshots[/<snp-id>]` the
- * Snapshots page, `builds[/<name>[/<tab>]]` Custom images and an image's
+ * Snapshots page, `builds[/<name>[/<tab>]]` Images and an image's
  * drawer, `settings` Settings, and an unknown sub-path the index.
  * `/sandbox-group/new`
  * is served directly by `routes/sandbox-group.new.tsx` (w3/156); any extra

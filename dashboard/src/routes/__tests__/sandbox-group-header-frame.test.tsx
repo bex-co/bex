@@ -213,7 +213,7 @@ describe("a sandbox group's header frame (w1/245)", () => {
     ["a long name that wraps", LONG_NAME, false, ""],
     ["the Default group", "default", true, ""],
     ["Snapshots", "nightly", false, "/snapshots"],
-    ["Custom images", "nightly", false, "/images"],
+    ["Images", "nightly", false, "/images"],
     ["Settings", "nightly", false, "/settings"],
   ])(
     "lays out the ready header's boxes for %s opened from the list",

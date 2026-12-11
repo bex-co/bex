@@ -340,3 +340,31 @@ describe("SandboxGroupSettingsPage: the concurrency limit (w1/229)", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe("SandboxGroupSettingsPage: what a delete takes with it (w6/254)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    gate.denied = false;
+    gate.reason = undefined;
+  });
+
+  // Render's sidebar and page say "Images", but its delete confirmation
+  // still lists "Custom images", so the list reads its own key.
+  it("lists Sandboxes, Snapshots, Custom images and Brokered credentials", async () => {
+    const user = userEvent.setup();
+    setup([]);
+    await user.click(
+      await screen.findByRole("button", { name: "Delete sandbox group" }),
+    );
+    const dialog = await screen.findByRole("alertdialog");
+    const items = within(dialog)
+      .getAllByText(/^• /)
+      .map((item) => item.textContent);
+    expect(items).toEqual([
+      "• Sandboxes",
+      "• Snapshots",
+      "• Custom images",
+      "• Brokered credentials",
+    ]);
+  });
+});

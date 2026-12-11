@@ -119,7 +119,7 @@ function RouteComponent() {
  * sidebar entry's label (Credentials' is Render's "Credential Brokering"),
  * and an `<Outlet/>` for the page. The sidebar is DashboardSidebar's
  * SandboxGroupSidebar: Sandboxes (the group's index) and Settings, then
- * Credentials, Snapshots and Custom images under Manage.
+ * Credentials, Snapshots and Images under Manage.
  */
 function SandboxGroupLayout({
   routePending = false,

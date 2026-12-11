@@ -21,7 +21,7 @@ function searchString(value: unknown): string | undefined {
 }
 
 /**
- * A sandbox group's Custom images page, Render's `builds/*` (w1/m658);
+ * A sandbox group's Images page, Render's `builds/*` (w1/m658);
  * `?image=<name>&tab=<tab>` opens an image's drawer, and `&version=<id>` one
  * of its versions, as Render's `builds/<name>?version=<id>` does (w22/066).
  */

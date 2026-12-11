@@ -11,7 +11,7 @@ import {
 // A sandbox group's pages, as Render's group sidebar lists them (w1/m658,
 // w6/m865, docs/render-artifacts/sandbox-groups.md § Credentials): Sandboxes
 // (the group's index) and Settings, then under Manage: Credentials,
-// Snapshots and Custom images. Render's `/sandbox-group/<id>` and its
+// Snapshots and Images. Render's `/sandbox-group/<id>` and its
 // `sandboxes/*`, `credentials`, `snapshots/*` and `builds/*` are bex's
 // `/sandbox-groups/<id>`, `credentials`, `snapshots` and `images`; a drawer
 // is a search parameter of its page.

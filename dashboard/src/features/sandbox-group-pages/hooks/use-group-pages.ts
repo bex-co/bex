@@ -39,13 +39,13 @@ import {
  * The reads and writes of a sandbox group's pages (w1/m658). Render keeps
  * them live over subscriptions; bex polls instead: the Sandboxes list, its
  * summary and the running count every 5 s while live updates are on, an open
- * drawer every 5 s while its sandbox runs, and the Snapshots and Custom images
+ * drawer every 5 s while its sandbox runs, and the Snapshots and Images
  * pages every 10 s while something on them is still settling.
  */
 
 /** How often a live list and an open drawer re-read. */
 export const LIVE_POLL_MS = 5_000;
-/** How often the Snapshots and Custom images pages re-read while one settles. */
+/** How often the Snapshots and Images pages re-read while one settles. */
 export const SETTLING_POLL_MS = 10_000;
 /** Rows per page, as Render's list pages. */
 export const PAGE_SIZE = 25;

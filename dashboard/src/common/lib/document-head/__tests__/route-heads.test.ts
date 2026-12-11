@@ -35,6 +35,7 @@ import { Route as StaticDeployRoute } from "@/routes/static.$serviceId.deploys.$
 import { Route as StaticRollbackRoute } from "@/routes/static.$serviceId.deploys.$deployId_.rollback";
 import { Route as SandboxGroupRoute } from "@/routes/sandbox-groups_.$sandboxGroupId";
 import { Route as SandboxGroupSnapshotsRoute } from "@/routes/sandbox-groups_.$sandboxGroupId.snapshots";
+import { Route as SandboxGroupImagesRoute } from "@/routes/sandbox-groups_.$sandboxGroupId.images";
 import { Route as SandboxLinkRoute } from "@/routes/sandboxes.$sandboxId";
 import { Route as SnapshotLinkRoute } from "@/routes/sandbox-snapshots.$snapshotId";
 import { Route as BuildSourceRoute } from "@/routes/build-sources_.$buildSourceId";
@@ -510,6 +511,19 @@ describe("production route heads", () => {
           },
         ]),
       ).toBe("An error occurred ・ bex Dashboard");
+    });
+
+    // w6/254: Render titles the group's images page "Images", as its
+    // sidebar entry reads.
+    it("titles a sandbox group's images page Images", () => {
+      expect(
+        childRouteTitle(SandboxGroupImagesRoute, undefined, [
+          {
+            routeId: "/sandbox-groups_/$sandboxGroupId",
+            loaderData: ready({ name: "agents" }),
+          },
+        ]),
+      ).toBe("Images ・ agents ・ Sandbox Group ・ bex Dashboard");
     });
 
     it.each([

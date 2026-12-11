@@ -10,9 +10,9 @@ const pt: Record<string, TranslationEntry> = {
     description: "Sidebar entry and heading: a sandbox group's snapshots",
   },
   "sandboxGroupPages.navImages": {
-    message: "Imagens personalizadas",
+    message: "Imagens",
     description:
-      "Sidebar entry and heading: the images imported into a sandbox group",
+      "Sidebar entry, heading and title: the images imported into a sandbox group, in Render's word for the page",
   },
   "sandboxGroupPages.navSettings": {
     message: "Configurações",
@@ -1111,6 +1111,11 @@ const pt: Record<string, TranslationEntry> = {
       "O número máximo de sandboxes que podem ser executados ao mesmo tempo neste grupo.",
     description:
       "Help under the read-only Concurrency limit row on a sandbox group's Settings page (Render's words)",
+  },
+  "sandboxGroupPages.customImages": {
+    message: "Imagens personalizadas",
+    description:
+      "What a group delete removes: its imported images, in Render's longer words for them there",
   },
   "sandboxGroupPages.brokeredCredentials": {
     message: "Credenciais intermediadas",

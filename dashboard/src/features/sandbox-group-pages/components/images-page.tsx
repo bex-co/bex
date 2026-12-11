@@ -117,7 +117,7 @@ function sourceRef(source: {
 }
 
 /**
- * A sandbox group's Custom images page, Render's (w1/m658): one row per
+ * A sandbox group's Images page, Render's (w1/m658): one row per
  * image name with its status, latest version and latest available one, and
  * a drawer with the name's versions, its details and the sandboxes started
  * from it. `openVersion` opens one version in the drawer instead (w22/066).

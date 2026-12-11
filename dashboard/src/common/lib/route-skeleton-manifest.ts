@@ -1211,7 +1211,7 @@ export const ROUTE_SKELETON_MANIFEST = {
     regions: ["page-header", "sandbox-groups-list"],
   },
   // A sandbox group's pages (w1/m658): the layout, Sandboxes (its index),
-  // Credentials (w6/m865), Snapshots, Custom images and Settings, and links
+  // Credentials (w6/m865), Snapshots, Images and Settings, and links
   // by a sandbox's or a snapshot's id, which land on the group's page.
   "/sandbox-groups/$sandboxGroupId": {
     kind: "render",

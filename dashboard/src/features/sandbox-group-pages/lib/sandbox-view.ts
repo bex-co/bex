@@ -246,7 +246,7 @@ export function isBuildInProgress(status: string): boolean {
 }
 
 /**
- * An image name's status on the Custom images page, as Render reads it from
+ * An image name's status on the Images page, as Render reads it from
  * the name's builds: its newest import while that is in flight, else
  * Available once any version is, else Unavailable.
  */

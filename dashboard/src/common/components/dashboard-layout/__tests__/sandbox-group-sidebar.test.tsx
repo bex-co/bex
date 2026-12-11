@@ -81,8 +81,9 @@ beforeEach(() => {
 
 describe("SandboxGroupSidebar (w1/m658, w3/139)", () => {
   // w6/m865: Render's order, Sandboxes and Settings, then under Manage:
-  // Credentials ahead of Snapshots and Custom images.
-  it("draws the Dashboard back link, the name, then Sandboxes / Settings / Manage: Credentials / Snapshots / Custom images", async () => {
+  // Credentials ahead of Snapshots and Images, Render's word for the entry
+  // (w6/254).
+  it("draws the Dashboard back link, the name, then Sandboxes / Settings / Manage: Credentials / Snapshots / Images", async () => {
     renderAt("/sandbox-groups/sbg-1/snapshots");
 
     expect(await screen.findByText("default-sandboxes")).toBeInTheDocument();
@@ -96,7 +97,7 @@ describe("SandboxGroupSidebar (w1/m658, w3/139)", () => {
       "Settings",
       "Credentials",
       "Snapshots",
-      "Custom images",
+      "Images",
     ]);
     expect(activeNames()).toEqual(["Snapshots"]);
     const manage = screen.getByText("Manage");
@@ -125,7 +126,7 @@ describe("SandboxGroupSidebar (w1/m658, w3/139)", () => {
       "Settings",
       "Credentials",
       "Snapshots",
-      "Custom images",
+      "Images",
     ]);
     expect(screen.queryByText("sbg-1")).toBeNull();
     const titleSlot = container.querySelector(
