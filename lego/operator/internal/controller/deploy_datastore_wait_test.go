@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -25,6 +26,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -146,6 +149,120 @@ func TestDeployDatastoreWaitHoldsImageServiceUntilDatastoresAreReady(t *testing.
 	var dep appsv1.Deployment
 	if err := cl.Get(ctx, depKey, &dep); err != nil {
 		t.Fatalf("expected Deployment once datastores are ready: %v", err)
+	}
+}
+
+// w22/070: Render's otari-render-template pairs a prebuilt image service with a
+// basic-256mb Postgres its Blueprint creates. On production pin f1bb378f3af3
+// the release started a minute into the database's creation, met "Connection
+// refused" and restarted twice. While CNPG bootstraps a new Cluster it writes
+// it constantly, so the operator's update of it lost the optimistic-lock race
+// on pass after pass, and each lost race marked the Database Failed /
+// ClusterFailed until the next pass; the gate reads a failed database as one
+// that holds nothing (w6/184), and let the release through. A lost race is no
+// verdict since w3-routine/233, so the database stays creating and the release
+// keeps waiting until it is Ready.
+func TestDeployDatastoreWaitHoldsWhileANewDatabaseLosesAClusterWriteRace(t *testing.T) {
+	ctx := context.Background()
+	const (
+		ws      = "tea-otariotariotariotari"
+		appName = "srv-otari"
+		dbName  = "dpg-otari"
+	)
+	db := &appv1alpha1.Database{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: dbName, Namespace: ws, UID: "uid-dpg-otari",
+			Labels: map[string]string{labelWorkspace: ws}, Finalizers: []string{dbFinalizer},
+		},
+		Spec: appv1alpha1.DatabaseSpec{Name: "otari-db", Plan: "basic-256mb", DatabaseName: "otari", DatabaseUser: "otari"},
+	}
+	app := &appv1alpha1.App{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: appName, Namespace: ws, UID: "uid-otari", Generation: 1,
+			Labels:      map[string]string{labelWorkspace: ws},
+			Annotations: map[string]string{appv1alpha1.AnnotationReleaseGeneration: "1"},
+		},
+		Spec: appv1alpha1.AppSpec{
+			Image: "docker.io/mzdotai/otari:0.2.0", Type: appv1alpha1.TypeWebService, Port: 8000,
+			Env: []appv1alpha1.EnvVar{{Name: "OTARI_DATABASE_URL", ValueFrom: &appv1alpha1.EnvVarSource{
+				SecretKeyRef: &appv1alpha1.SecretKeySelector{Name: appv1alpha1.ApplicationSecretName(dbName), Key: "uri"}}}},
+		},
+	}
+	scheme := reachScheme(t)
+	for _, gvk := range []schema.GroupVersionKind{cnpgClusterGVK, cnpgDatabaseGVK, cnpgBackupGVK, cnpgScheduledBackupGVK, cnpgPoolerGVK} {
+		scheme.AddKnownTypeWithName(gvk, &unstructured.Unstructured{})
+	}
+	refuse := &refuseOnce{}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(db, app).
+		WithStatusSubresource(&appv1alpha1.Database{}, &appv1alpha1.App{}).
+		WithInterceptorFuncs(refuse.update(func(obj client.Object) bool {
+			u, ok := obj.(*unstructured.Unstructured)
+			return ok && u.GroupVersionKind() == cnpgClusterGVK
+		})).Build()
+	databases := &DatabaseReconciler{Client: cl, Scheme: scheme}
+	apps := &AppReconciler{Client: cl, Scheme: scheme, Mode: ModeKubernetes}
+	dbReq := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: ws, Name: dbName}}
+	appReq := reconcile.Request{NamespacedName: types.NamespacedName{Namespace: ws, Name: appName}}
+	held := func(when string) {
+		t.Helper()
+		res, err := apps.Reconcile(ctx, appReq)
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if err := cl.Get(ctx, appReq.NamespacedName, &appsv1.Deployment{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("%s: the release created its Deployment before the database was Ready (err = %v)", when, err)
+		}
+		var got appv1alpha1.App
+		if err := cl.Get(ctx, appReq.NamespacedName, &got); err != nil {
+			t.Fatal(err)
+		}
+		ready := meta.FindStatusCondition(got.Status.Conditions, appv1alpha1.ConditionReady)
+		want := "Waiting for linked database " + dbName + " to become available"
+		if res.RequeueAfter != deployDatastoreWaitRequeue || ready == nil || ready.Reason != appv1alpha1.ReasonDatastorePending || ready.Message != want {
+			t.Fatalf("%s: requeue %v, Ready %+v; want %v and %s %q", when, res.RequeueAfter, ready, deployDatastoreWaitRequeue, appv1alpha1.ReasonDatastorePending, want)
+		}
+	}
+
+	// The sync applies the database first, then the service.
+	if got := reconcileDB(t, databases, cl, dbReq); got.Status.Phase != appv1alpha1.DBPhaseProvisioning {
+		t.Fatalf("new database: phase %q, want Provisioning", got.Status.Phase)
+	}
+	if _, err := apps.Reconcile(ctx, appReq); err != nil {
+		t.Fatalf("finalizer pass: %v", err)
+	}
+	held("while the database provisions")
+
+	// CNPG wrote the Cluster as it bootstraps, so the operator's next update
+	// of it loses the race: the state the database was in at 00:38:36.
+	cluster := &unstructured.Unstructured{}
+	cluster.SetGroupVersionKind(cnpgClusterGVK)
+	if err := cl.Get(ctx, dbReq.NamespacedName, cluster); err != nil {
+		t.Fatal(err)
+	}
+	if err := unstructured.SetNestedField(cluster.Object, int64(3), "spec", "instances"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Update(ctx, cluster); err != nil {
+		t.Fatal(err)
+	}
+	refuse.armed = apierrors.NewConflict(schema.GroupResource{Group: cnpgClusterGVK.Group, Resource: "clusters"}, dbName,
+		errors.New("the object has been modified; please apply your changes to the latest version and try again"))
+	if _, err := databases.Reconcile(ctx, dbReq); err == nil || refuse.refused != 1 {
+		t.Fatalf("the database pass made %d refused Cluster writes and returned %v, want 1 and the conflict", refuse.refused, err)
+	}
+	held("after the database lost a Cluster write race")
+
+	// CNPG reports the Cluster healthy: the database is Ready and the release
+	// rolls out.
+	setClusterStatus(t, cl, dbReq, "Cluster in healthy state", 1, 0)
+	if got := reconcileDB(t, databases, cl, dbReq); got.Status.Phase != appv1alpha1.DBPhaseReady || !got.Status.Provisioned {
+		t.Fatalf("healthy cluster: phase %q provisioned %v, want Ready", got.Status.Phase, got.Status.Provisioned)
+	}
+	if _, err := apps.Reconcile(ctx, appReq); err != nil {
+		t.Fatalf("reconcile after the database is Ready: %v", err)
+	}
+	if err := cl.Get(ctx, appReq.NamespacedName, &appsv1.Deployment{}); err != nil {
+		t.Fatalf("expected the Deployment once the database is Ready: %v", err)
 	}
 }
 
