@@ -407,6 +407,9 @@ type Service struct {
 	// buildSourceId link (LinkBuildSource, with the command the service has),
 	// which LinkServices links through (w2/m914):
 	// deploys must not import apps. nil answers LinkServices unavailable.
+	// serviceIDs are canonical public ids: LinkServices resolves each
+	// requested spelling first, so the check counts the same linked set the
+	// single link's gate counts.
 	CheckBuildSourceLinks func(ctx context.Context, carrier *appv1alpha1.App, serviceIDs []string) (map[string]bool, error)
 	LinkBuildSource       func(ctx context.Context, serviceID, buildSourceID string) error
 }
