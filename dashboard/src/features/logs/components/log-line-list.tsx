@@ -20,6 +20,11 @@ import {
 import { Link } from "@tanstack/react-router";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { InstantTooltip } from "@/common/components/instant-tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/common/components/ui/tooltip";
 import { useCopyToClipboard } from "@/common/hooks/use-copy-to-clipboard";
 import { useTranslations } from "@/common/hooks/use-translations";
 import {
@@ -1335,6 +1340,13 @@ function LineTime({
 // does not name (one that joined the view since its history was read) shows
 // its id, unlinked, until the next read names it; its dot is its own color
 // already, which Render picks from the id (w4/m886).
+//
+// Hovering or focusing it shows Render's tooltip (`LogLineFieldLabel`,
+// w4/822): `name (id)`, or the id alone for a resource with no name, which
+// tells apart two resources of one name. Like the time card, the tooltip
+// mounts only then; mounting it remounts the label, so a label the keyboard
+// focused takes its focus back. It opens below, clear of the time card the
+// focused line opens above.
 function ResourceTag({
   id,
   label,
@@ -1342,8 +1354,19 @@ function ResourceTag({
   id: string;
   label: LogResourceLabel | null;
 }) {
-  const className =
-    "inline-flex shrink-0 items-center gap-1.5 text-muted-foreground";
+  const [armed, setArmed] = useState<"pointer" | "focus" | null>(null);
+  const trigger = useRef<HTMLElement | null>(null);
+  const setTrigger = useCallback((node: HTMLElement | null) => {
+    trigger.current = node;
+  }, []);
+  useLayoutEffect(() => {
+    if (armed === "focus") trigger.current?.focus({ preventScroll: true });
+  }, [armed]);
+  const name = label?.name ?? id;
+  const className = cn(
+    "inline-flex shrink-0 items-center gap-1.5 rounded-sm text-muted-foreground",
+    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+  );
   const content = (
     <>
       <span
@@ -1351,19 +1374,43 @@ function ResourceTag({
         className="size-1.5 shrink-0 rounded-full"
         style={{ backgroundColor: paletteHue(id) }}
       />
-      [{label?.name ?? id}]
+      [{name}]
     </>
   );
-  const linkClass = cn(
-    className,
-    "rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-  );
-  return label?.href ? (
-    <Link to={label.href} data-touch-exempt="" className={linkClass}>
+  const arm = armed
+    ? { ref: setTrigger }
+    : {
+        onPointerEnter: () => setArmed("pointer"),
+        onFocus: () => setArmed("focus"),
+      };
+  const tag = label?.href ? (
+    <Link
+      to={label.href}
+      data-touch-exempt=""
+      className={cn(
+        className,
+        "underline-offset-2 hover:text-foreground hover:underline",
+      )}
+      {...arm}
+    >
       {content}
     </Link>
   ) : (
-    <span className={className}>{content}</span>
+    // A Tab stop, as Render's tooltip trigger is, so the keyboard reaches
+    // the id of a resource the page has not named yet.
+    // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- see above
+    <span tabIndex={0} className={className} {...arm}>
+      {content}
+    </span>
+  );
+  if (!armed) return tag;
+  return (
+    <Tooltip defaultOpen>
+      <TooltipTrigger asChild>{tag}</TooltipTrigger>
+      <TooltipContent side="bottom" className="font-mono">
+        {name === id ? id : `${name} (${id})`}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

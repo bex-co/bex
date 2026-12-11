@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import type { AnchorHTMLAttributes, ReactNode, Ref } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { LogLineList } from "../log-line-list";
 import { resourceLabels } from "../../lib/resource-labels";
 import { paletteHue } from "@/features/metrics/components/chart-layout";
@@ -13,18 +14,18 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
   Link: ({
     to,
-    params,
+    params = {},
     children,
-    className,
-  }: {
+    ...props
+  }: AnchorHTMLAttributes<HTMLAnchorElement> & {
     to: string;
-    params: Record<string, string>;
+    params?: Record<string, string>;
     children: ReactNode;
-    className?: string;
+    ref?: Ref<HTMLAnchorElement>;
   }) => (
     <a
       href={to.replace(/\$(\w+)/g, (_, key: string) => params[key])}
-      className={className}
+      {...props}
     >
       {children}
     </a>
@@ -115,6 +116,75 @@ describe("LogLineList resource labels (w3/m505)", () => {
     expect(screen.getByText("service line")).toBeInTheDocument();
     expect(screen.queryByText("[storefront]")).not.toBeInTheDocument();
     expect(screen.queryByText("[srv-web]")).not.toBeInTheDocument();
+  });
+
+  // Render's LogLineFieldLabel (w4/822): hovering a label shows the
+  // resource's name and id, which tells apart two resources of one name.
+  it("shows the resource's name and id on hover, keeping its link", async () => {
+    const user = userEvent.setup();
+    render(
+      <LogLineList
+        resourceLabels={resourceLabels(RESOURCES)}
+        lines={[line({ resource: "srv-web", message: "web line" })]}
+      />,
+    );
+    const link = screen.getByRole("link", { name: "[storefront]" });
+    // No tooltip machinery in a row until its label is hovered.
+    expect(link).not.toHaveAttribute("data-state");
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    await user.hover(link);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^storefront \(srv-web\)$/,
+    );
+    expect(screen.getByRole("link", { name: "[storefront]" })).toHaveAttribute(
+      "href",
+      "/services/srv-web",
+    );
+  });
+
+  it.each([
+    ["a resource with no name", "srv-1", [{ id: "srv-1", name: "" }]],
+    ["a resource the page has not named", "srv-new", []],
+  ])("shows %s by its id alone", async (_, id, named) => {
+    const user = userEvent.setup();
+    render(
+      <LogLineList
+        resourceLabels={resourceLabels(
+          named.map((r) => ({
+            ...r,
+            type: "web_service",
+            environmentId: null,
+          })),
+        )}
+        lines={[line({ resource: id, message: "a line" })]}
+      />,
+    );
+    await user.hover(screen.getByText(`[${id}]`));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      new RegExp(`^${id}$`),
+    );
+  });
+
+  it("opens the tooltip for the keyboard and keeps the label focused", async () => {
+    render(
+      <LogLineList
+        resourceLabels={resourceLabels(RESOURCES)}
+        lines={[line({ resource: "srv-web", message: "web line" })]}
+      />,
+    );
+    act(() => screen.getByRole("link", { name: "[storefront]" }).focus());
+    // The focused line opens its time card too, so the label's own tooltip
+    // is the one it is described by. Mounting the tooltip remounted the
+    // label: the focus is on the new one.
+    const link = screen.getByRole("link", { name: "[storefront]" });
+    const described = await waitFor(() => {
+      expect(link).toHaveAttribute("aria-describedby");
+      return link.getAttribute("aria-describedby")!;
+    });
+    expect(document.getElementById(described)).toHaveTextContent(
+      /^storefront \(srv-web\)$/,
+    );
+    expect(link).toHaveFocus();
   });
 
   it("names a resource without a name by its id", () => {
