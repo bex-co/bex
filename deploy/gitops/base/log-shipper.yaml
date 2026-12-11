@@ -185,11 +185,10 @@
 # bex-api stamps at create and the tenant cannot change. A line carries no
 # pod or container label: the pod is named by OpenSandbox's internal id,
 # which bex never shows. Level comes from the line's own JSON or logfmt
-# severity, as a service line's does, else `unknown` (a service line's is
-# Render's `info` since w4/838; w4/842); credential-shaped lines are kept, as
-# a service's are on Render. Each sandbox gets Render's
-# per-instance cap, 6,000 lines in any rolling 60 seconds of the lines' own
-# timestamps, and the excess is dropped. Retention is the store's
+# severity, else Render's `info`, as a service line's does (w4/838, w4/842);
+# credential-shaped lines are kept, as a service's are on Render. Each sandbox
+# gets Render's per-instance cap, 6,000 lines in any rolling 60 seconds of the
+# lines' own timestamps, and the excess is dropped. Retention is the store's
 # 30 days, and bex-api floors each read at the workspace plan's window. Cost
 # against loki.yaml's 20Gi: the sandbox pool holds fewer than 30 sandboxes
 # at a time, so even all of them flooding at the cap for a day is ~250M
@@ -1410,7 +1409,10 @@ spec:
                   entry_window        = "60s"
                   entry_window_reseed = "5m"
                 }
-                // A line's own severity, as app_logs reads it.
+                // A line's own severity, else Render's `info`, as app_logs
+                // reads it: the same stages, template and default, which
+                // TestAppLineLevelMatchesShipper holds to applevel.go
+                // (w4/842).
                 stage.json {
                   expressions = {
                     level    = "level",
@@ -1426,12 +1428,15 @@ spec:
                 stage.template {
                   source   = "level"
                   // Escaped for Helm's tpl pass: see HELM TPL ESCAPING.
-                  template = "{{ "{{" }} $l := ToLower (or .Value .severity) {{ "}}" }}{{ "{{" }} if or (eq $l \"emergency\") (eq $l \"emerg\") {{ "}}" }}emergency{{ "{{" }} else if eq $l \"alert\" {{ "}}" }}alert{{ "{{" }} else if or (eq $l \"critical\") (eq $l \"crit\") {{ "}}" }}critical{{ "{{" }} else if or (eq $l \"error\") (eq $l \"err\") (eq $l \"fatal\") (eq $l \"panic\") (eq $l \"50\") (eq $l \"60\") {{ "}}" }}error{{ "{{" }} else if or (eq $l \"warn\") (eq $l \"warning\") (eq $l \"40\") {{ "}}" }}warning{{ "{{" }} else if eq $l \"notice\" {{ "}}" }}notice{{ "{{" }} else if or (eq $l \"info\") (eq $l \"30\") {{ "}}" }}info{{ "{{" }} else if or (eq $l \"debug\") (eq $l \"trace\") (eq $l \"10\") (eq $l \"20\") {{ "}}" }}debug{{ "{{" }} else {{ "}}" }}unknown{{ "{{" }} end {{ "}}" }}"
+                  template = "{{ "{{" }} $l := ToLower (or .Value .severity \"\") {{ "}}" }}{{ "{{" }} if or (eq $l \"emergency\") (eq $l \"emerg\") {{ "}}" }}emergency{{ "{{" }} else if eq $l \"alert\" {{ "}}" }}alert{{ "{{" }} else if or (eq $l \"critical\") (eq $l \"crit\") {{ "}}" }}critical{{ "{{" }} else if or (eq $l \"error\") (eq $l \"err\") (eq $l \"fatal\") (eq $l \"panic\") (eq $l \"50\") (eq $l \"60\") {{ "}}" }}error{{ "{{" }} else if or (eq $l \"warn\") (eq $l \"warning\") (eq $l \"40\") {{ "}}" }}warning{{ "{{" }} else if eq $l \"notice\" {{ "}}" }}notice{{ "{{" }} else if or (eq $l \"info\") (eq $l \"30\") {{ "}}" }}info{{ "{{" }} else if or (eq $l \"debug\") (eq $l \"trace\") (eq $l \"10\") (eq $l \"20\") {{ "}}" }}debug{{ "{{" }} else {{ "}}" }}info{{ "{{" }} end {{ "}}" }}"
                 }
+                // Lines stored before w4/842 carry `unknown` where they now
+                // read `info`; a sandbox's `level=info` read selects both
+                // (bex-api's storedLevels).
                 stage.static_labels {
                   values = {
                     type  = "sandbox",
-                    level = "unknown",
+                    level = "info",
                   }
                 }
                 stage.labels {

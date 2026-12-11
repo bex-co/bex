@@ -306,7 +306,7 @@ class AppLogLevelsTest(unittest.TestCase):
             # pino (Fastify, nestjs-pino) and bunyan: numeric JSON levels (w8/195).
             '{"level":10,"msg":"pino trace"}': "debug",
             '{"level":20,"msg":"pino debug"}': "debug",
-            '{"level":30,"msg":"pino info"}': "info",
+            '{"msg":"json without a severity"}': "info",
             '{"level":40,"msg":"pino warn"}': "warning",
             '{"level":50,"msg":"pino error"}': "error",
             '{"level":60,"msg":"pino fatal"}': "error",
@@ -795,7 +795,7 @@ class RenderSandboxLogsTest(unittest.TestCase):
                                       relabel=("render_sandbox_pods", [meta for meta, _ in pods]), expect=1)
         self.assertEqual(set(actual), {"hello from a command"}, f"unexpected sandbox lines:\n{output}")
         got = actual["hello from a command"]
-        self.assertEqual({k: v for k, v in got.items()}, {"namespace": ns, "sandbox": sbx, "type": "sandbox", "level": "unknown"},
+        self.assertEqual({k: v for k, v in got.items()}, {"namespace": ns, "sandbox": sbx, "type": "sandbox", "level": "info"},
                          "a Render sandbox line carries its namespace, sandbox, type and level, and no pod, container or app")
 
     def test_marked_lines_are_unmarked_leveled_and_never_labelled_by_their_text(self):
@@ -810,15 +810,23 @@ class RenderSandboxLogsTest(unittest.TestCase):
             f"{stamp % 7} stdout F an unmarked line OpenSandbox wrote",
             f"{stamp % 8} stdout F \x1exa line with a foreign mark",
             f"{stamp % 9} stdout F \x1e",
+            f"{stamp % 10} stdout F \x1eo" + '{"level":"","msg":"an empty level"}',
+            f"{stamp % 11} stdout F \x1eolevel=custom-value msg=unrecognized",
+            f"{stamp % 12} stdout F \x1eo" + '{"msg":"json without a severity"}',
         ]
         actual, output = run_pipeline(self, "render_sandbox_logs", lines, "sandbox", RENDER_SANDBOX_TARGET, cri=True)
+        # w4/842: a line with no severity, an empty one or one not recognized
+        # reads Render's `info`, as a service line's does since w4/838.
         want = {
-            "plain output": "unknown",
-            "error: on stderr, still no level of its own": "unknown",
+            "plain output": "info",
+            "error: on stderr, still no level of its own": "info",
             '{"level":"error","msg":"structured"}': "error",
             "level=warn msg=logfmt": "warning",
-            '{namespace="tea-other-sandbox", sandbox="sbx-d4b2c0j5lhkc73a1b2f0"} injected': "unknown",
-            "password = hunter2hunter2": "unknown",
+            '{namespace="tea-other-sandbox", sandbox="sbx-d4b2c0j5lhkc73a1b2f0"} injected': "info",
+            "password = hunter2hunter2": "info",
+            '{"level":"","msg":"an empty level"}': "info",
+            "level=custom-value msg=unrecognized": "info",
+            '{"msg":"json without a severity"}': "info",
         }
         self.assertEqual(set(actual), set(want), f"render_sandbox_logs kept or lost the wrong lines:\n{output}")
         for line, level in want.items():

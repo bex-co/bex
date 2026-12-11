@@ -810,16 +810,15 @@ func labelValuePatternWith(values []string, normalizeLiteral func(string) string
 // error), so there `notice` also selects `info`, and `critical`, `alert` and
 // `emergency` select `error` (w8/031). `warning` also matches `warn`, the
 // spelling streams stored before w8/031 carry, and `fatal`, which Render does
-// not name, selects the `error` lines a fatal line is stored as. On an App,
-// `info` also matches `unknown`, what a line with no severity the shipper
-// knows was stored as before it read `info` (w4/838); `unknown` itself still
-// selects those lines.
+// not name, selects the `error` lines a fatal line is stored as. On an App or
+// a sandbox, `info` also matches `unknown`, what a line with no severity the
+// shipper knows was stored as before it read `info` (an App's since w4/838, a
+// sandbox's since w4/842); `unknown` itself still selects those lines.
 func (q LogQuery) storedLevels() []string {
 	if len(q.Level) == 0 {
 		return q.Level
 	}
 	bucketed := q.Database != "" || q.KeyValue != ""
-	appLines := !bucketed && len(q.sandboxes) == 0
 	seen := map[string]bool{}
 	var out []string
 	add := func(vs ...string) {
@@ -838,7 +837,7 @@ func (q LogQuery) storedLevels() []string {
 			add("error", "fatal")
 		case "info":
 			add(lower)
-			if appLines {
+			if !bucketed {
 				add(unknownLevel)
 			}
 		case "notice":

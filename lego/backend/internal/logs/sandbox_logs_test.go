@@ -163,8 +163,13 @@ func newSandboxLogsFixture(t *testing.T) *sandboxLogsFixture {
 	var lines []lokiPushLine
 	for i := range 5 {
 		msg := fmt.Sprintf("mine %d", i)
-		level := "unknown"
-		if i == 3 {
+		// A line with no severity: 0 and 1 stored before w4/842, when it read
+		// `unknown`, 2 and 4 since, as Render's `info`.
+		level := "info"
+		switch {
+		case i < 2:
+			level = unknownLevel
+		case i == 3:
 			level = "error"
 		}
 		f.mine = append(f.mine, msg)
@@ -275,6 +280,15 @@ func TestSandboxGroupLogsReadTheResolvedSandboxesOnly(t *testing.T) {
 	if got := sandboxPageMessages(f.rest(t, http.StatusOK, "/v1/logs?resource="+sbxGroup+"&level=error&type=sandbox&"+f.window)); !slices.Equal(got, []string{"mine 3"}) {
 		t.Errorf("level=error reads %v", got)
 	}
+	// w4/842: `info` reads the lines with no severity, those stored as
+	// `unknown` before it included, and `unknown` still reads those alone.
+	infoLines := []string{"mine 0", "mine 1", "mine 2", "mine 4"}
+	if got := sandboxPageMessages(f.rest(t, http.StatusOK, "/v1/logs?resource="+sbxGroup+"&sandbox="+sbxMine+"&level=info&direction=forward&"+f.window)); !slices.Equal(got, infoLines) {
+		t.Errorf("level=info reads %v, want %v", got, infoLines)
+	}
+	if got := sandboxPageMessages(f.rest(t, http.StatusOK, "/v1/logs?resource="+sbxGroup+"&level=unknown&direction=forward&"+f.window)); !slices.Equal(got, []string{"mine 0", "mine 1"}) {
+		t.Errorf("level=unknown reads %v", got)
+	}
 
 	// Label values: the caller's sandbox's levels and its one type.
 	values := func(label string) []string {
@@ -285,7 +299,7 @@ func TestSandboxGroupLogsReadTheResolvedSandboxesOnly(t *testing.T) {
 		}
 		return got
 	}
-	if got := values("level"); !slices.Equal(got, []string{"error", "unknown"}) {
+	if got := values("level"); !slices.Equal(got, []string{"error", "info", "unknown"}) {
 		t.Errorf("level values = %v, want the caller's sandbox's (not the hidden one's warning)", got)
 	}
 	if got := values("type"); !slices.Equal(got, []string{"sandbox"}) {
@@ -301,33 +315,52 @@ func TestSandboxGroupLogsReadTheResolvedSandboxesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	start, end := f.start.Add(-time.Second).Format(time.RFC3339), f.start.Add(time.Minute).Format(time.RFC3339)
-	res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(
-		`{ logs(resource: %q, sandbox: [%q], direction: "forward", limit: 100, startTime: %q, endTime: %q) { logs { message resource sandbox type level } } }`,
-		sbxGroup, sbxMine, start, end)})
-	if len(res.Errors) > 0 {
-		t.Fatalf("GraphQL logs: %v", res.Errors)
-	}
-	var gqlMsgs []string
-	for _, raw := range res.Data.(map[string]any)["logs"].(map[string]any)["logs"].([]any) {
-		row := raw.(map[string]any)
-		gqlMsgs = append(gqlMsgs, row["message"].(string))
-		if row["resource"] != sbxGroup || row["sandbox"] != sbxMine || row["type"] != "sandbox" {
-			t.Errorf("a GraphQL sandbox row = %v", row)
+	gqlLogs := func(level string) []string {
+		res := graphql.Do(graphql.Params{Schema: schema, Context: context.Background(), RequestString: fmt.Sprintf(
+			`{ logs(resource: %q, sandbox: [%q], level: %s, direction: "forward", limit: 100, startTime: %q, endTime: %q) { logs { message resource sandbox type level } } }`,
+			sbxGroup, sbxMine, level, start, end)})
+		if len(res.Errors) > 0 {
+			t.Fatalf("GraphQL logs: %v", res.Errors)
 		}
+		var msgs []string
+		for _, raw := range res.Data.(map[string]any)["logs"].(map[string]any)["logs"].([]any) {
+			row := raw.(map[string]any)
+			msgs = append(msgs, row["message"].(string))
+			if row["resource"] != sbxGroup || row["sandbox"] != sbxMine || row["type"] != "sandbox" {
+				t.Errorf("a GraphQL sandbox row = %v", row)
+			}
+		}
+		return msgs
 	}
-	if !slices.Equal(gqlMsgs, f.mine) {
-		t.Errorf("GraphQL reads %v, want %v", gqlMsgs, f.mine)
+	if got := gqlLogs("[]"); !slices.Equal(got, f.mine) {
+		t.Errorf("GraphQL reads %v, want %v", got, f.mine)
+	}
+	if got := gqlLogs(`["info"]`); !slices.Equal(got, infoLines) {
+		t.Errorf("GraphQL level info reads %v, want %v", got, infoLines)
 	}
 	cs := mcpClient(t, f.svc)
-	out, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: map[string]any{
-		"resource": []string{sbxGroup}, "sandbox": []string{sbxMine}, "direction": "forward", "limit": 100, "startTime": start, "endTime": end,
-	}})
-	if err != nil || out.IsError {
-		t.Fatalf("MCP list_logs: %v %+v", err, out)
+	mcpLogs := func(level []string) []string {
+		args := map[string]any{
+			"resource": []string{sbxGroup}, "sandbox": []string{sbxMine}, "direction": "forward", "limit": 100, "startTime": start, "endTime": end,
+		}
+		if len(level) > 0 {
+			args["level"] = level
+		}
+		out, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_logs", Arguments: args})
+		if err != nil || out.IsError {
+			t.Fatalf("MCP list_logs: %v %+v", err, out)
+		}
+		var page renderLogList
+		if err := json.Unmarshal([]byte(out.Content[0].(*mcp.TextContent).Text), &page); err != nil {
+			t.Fatalf("MCP list_logs: %v", err)
+		}
+		return sandboxPageMessages(page)
 	}
-	var mcpPage renderLogList
-	if err := json.Unmarshal([]byte(out.Content[0].(*mcp.TextContent).Text), &mcpPage); err != nil || !slices.Equal(sandboxPageMessages(mcpPage), f.mine) {
-		t.Errorf("MCP reads %v (%v), want %v", sandboxPageMessages(mcpPage), err, f.mine)
+	if got := mcpLogs(nil); !slices.Equal(got, f.mine) {
+		t.Errorf("MCP reads %v, want %v", got, f.mine)
+	}
+	if got := mcpLogs([]string{"info"}); !slices.Equal(got, infoLines) {
+		t.Errorf("MCP level info reads %v, want %v", got, infoLines)
 	}
 }
 

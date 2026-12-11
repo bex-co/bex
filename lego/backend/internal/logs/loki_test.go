@@ -127,19 +127,26 @@ func TestLokiQueryFor(t *testing.T) {
 			want: `{namespace="default", app="web", container="app", level="unknown"}`,
 		},
 		{
-			// A datastore's lines carry its own pipeline's buckets, and a
-			// sandbox's pipeline still stores `unknown` for a line with no
-			// severity, so `info` selects their info lines alone.
+			// A datastore's lines carry its own pipeline's buckets, so `info`
+			// selects its info lines alone.
 			name: "info on a Key Value is its info lines alone",
 			ns:   "default",
 			q:    LogQuery{KeyValue: "red-c185th5c2rvvnhbfiltg", Level: []string{"info"}},
 			want: `{namespace="default", keyvalue="red-c185th5c2rvvnhbfiltg", level="info"}`,
 		},
 		{
-			name: "info on a sandbox is its info lines alone",
+			// w4/842: a sandbox's line with no severity reads `info` too, and
+			// the ones stored before as `unknown` are still selected by it.
+			name: "info on a sandbox also selects its lines stored as unknown",
 			ns:   "tea-x-sandbox",
 			q:    LogQuery{sandboxes: []string{"sbx-d4b2c0j5lhkc73a1b2f0"}, Level: []string{"info"}},
-			want: `{namespace="tea-x-sandbox", type="sandbox", sandbox=~"^(?:sbx-d4b2c0j5lhkc73a1b2f0)$", level="info"}`,
+			want: `{namespace="tea-x-sandbox", type="sandbox", sandbox=~"^(?:sbx-d4b2c0j5lhkc73a1b2f0)$", level=~"^(info|unknown)$"}`,
+		},
+		{
+			name: "unknown on a sandbox still selects its lines stored before w4/842",
+			ns:   "tea-x-sandbox",
+			q:    LogQuery{sandboxes: []string{"sbx-d4b2c0j5lhkc73a1b2f0"}, Level: []string{"unknown"}},
+			want: `{namespace="tea-x-sandbox", type="sandbox", sandbox=~"^(?:sbx-d4b2c0j5lhkc73a1b2f0)$", level="unknown"}`,
 		},
 		{
 			// path/host are NEVER labels (unbounded — the cardinality budget): they

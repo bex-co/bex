@@ -64,9 +64,10 @@ var shipperLevelBuckets = map[string]string{
 // service writes, stderr's tracebacks included (docs/ADR018/logs.md, w4/838).
 const appDefaultLevel = "info"
 
-// unknownLevel is what the shipper stored for those lines before w4/838. Lines
-// within retention still carry it, so an App's `level=info` read also selects
-// it (storedLevels), and a `level=unknown` read still finds them.
+// unknownLevel is what the shipper stored for those lines before w4/838, and
+// for a sandbox's before w4/842. Lines within retention still carry it, so an
+// App's or a sandbox's `level=info` read also selects it (storedLevels), and a
+// `level=unknown` read still finds them.
 const unknownLevel = "unknown"
 
 // appLineLevel is the level the shipper stores for an App line's message: its

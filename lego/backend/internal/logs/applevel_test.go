@@ -158,9 +158,17 @@ func riverFields(body []string) map[string]string {
 // the deployed app_logs pipeline and fails when its severity fields, its
 // logfmt gate, its default bucket or its normalization template stop agreeing
 // with the Go copy — executing the real template, as Alloy does, over the
-// fields each corpus line yields.
+// fields each corpus line yields. A Render sandbox's command output is levelled
+// as an App line, Render's `info` included (w4/842), so render_sandbox_logs is
+// held to the same copy.
 func TestAppLineLevelMatchesShipper(t *testing.T) {
-	block := shipperProcessBlock(t, "app_logs")
+	for _, pipeline := range []string{"app_logs", "render_sandbox_logs"} {
+		t.Run(pipeline, func(t *testing.T) { checkShipperLevel(t, pipeline) })
+	}
+}
+
+func checkShipperLevel(t *testing.T, pipeline string) {
+	block := shipperProcessBlock(t, pipeline)
 
 	jsonBody, next := stageBody(t, block, "stage.json", 0)
 	if got := riverFields(jsonBody); !maps.Equal(got, map[string]string{"level": "level", "severity": "severity"}) {
@@ -191,7 +199,7 @@ func TestAppLineLevelMatchesShipper(t *testing.T) {
 
 	templateBody, next := stageBody(t, block, "stage.template", next)
 	if source := riverFields(templateBody)["source"]; source != "level" {
-		t.Fatalf(`the app_logs block's stage.template source = %q, want "level"`, source)
+		t.Fatalf(`the %s block's stage.template source = %q, want "level"`, pipeline, source)
 	}
 	var tmplText string
 	for _, l := range templateBody {
