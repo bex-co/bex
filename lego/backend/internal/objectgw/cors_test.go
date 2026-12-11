@@ -110,6 +110,7 @@ func TestPreflight(t *testing.T) {
 	e := newGW(t,
 		corsRule([]string{"https://app.example"}, []string{"GET", "HEAD"}, []string{"Range", "If-None-Match"}, []string{"ETag"}, i64(600)),
 		corsRule([]string{"https://other.example"}, []string{"GET"}, []string{"*"}, nil, nil),
+		corsRule([]string{"https://amz.example"}, []string{"GET", "PUT"}, []string{"x-amz-*", "content-type"}, nil, nil),
 	)
 	e.put("o", []byte("x"), objectstorage.ObjectHeaders{})
 	preflight := func(origin, method, headers string) *responseView {
@@ -139,8 +140,24 @@ func TestPreflight(t *testing.T) {
 			t.Errorf("preflight = %d %v", r.code, r.h)
 		}
 	})
+	t.Run("a header pattern allows the headers it names", func(t *testing.T) {
+		r := preflight("https://amz.example", "PUT", "content-type, X-Amz-Date, x-amz-meta-foo")
+		if r.code != http.StatusNoContent || r.h.Get("Access-Control-Allow-Headers") != "content-type, X-Amz-Date, x-amz-meta-foo" {
+			t.Errorf("preflight = %d %v", r.code, r.h)
+		}
+	})
+	t.Run("a preflight that asks for no headers is allowed none", func(t *testing.T) {
+		for _, origin := range []string{"https://app.example", "https://amz.example"} {
+			r := preflight(origin, "GET", "")
+			if _, sent := r.h["Access-Control-Allow-Headers"]; r.code != http.StatusNoContent || sent {
+				t.Errorf("%s: preflight = %d, Allow-Headers %q; S3 sends only requested headers", origin, r.code, r.h.Get("Access-Control-Allow-Headers"))
+			}
+		}
+	})
 	t.Run("denied", func(t *testing.T) {
 		for name, r := range map[string]*responseView{
+			"x-amzdate":      preflight("https://amz.example", "PUT", "x-amzdate"),                  // outside x-amz-*
+			"content-length": preflight("https://amz.example", "PUT", "x-amz-date, content-length"), // beside it
 			"origin":         preflight("https://evil.example", "GET", ""),
 			"method":         preflight("https://app.example", "PUT", ""),
 			"method of rule": preflight("https://other.example", "HEAD", ""), // second rule has GET only

@@ -75,8 +75,9 @@ func ParseCORS(raw json.RawMessage) ([]CORSRule, error) {
 // ValidateCORS checks a rule set against bex's limits and the stored shape:
 // at most MaxCORSRules rules in at most MaxCORSBytes, each with an origin and a
 // method, origins that are "*" or a scheme and host, known methods, header
-// names without spaces, and a max age of 0 to 86400 seconds. A breach of a limit is
-// ErrCORSOverCap; anything else malformed is an ErrInvalidCORS naming the rule.
+// names without spaces (an allowed one with at most one "*", as in S3), and a
+// max age of 0 to 86400 seconds. A breach of a limit is ErrCORSOverCap;
+// anything else malformed is an ErrInvalidCORS naming the rule.
 //
 // The S3 gateway is the only caller and hands the message to the client as it
 // is, so it names the elements of the S3 document the client sent
@@ -112,6 +113,9 @@ func ValidateCORS(rules []CORSRule) error {
 		for _, h := range rule.Allowed.Headers {
 			if !validHeader(h) {
 				return at("AllowedHeader %q is not a valid header name", h)
+			}
+			if strings.Count(h, "*") > 1 {
+				return at("AllowedHeader %q can contain at most one * wildcard", h)
 			}
 		}
 		for _, h := range rule.ExposeHeaders {

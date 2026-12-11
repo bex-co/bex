@@ -67,8 +67,7 @@ func originAllowed(allowed []string, origin string) (wildcard, ok bool) {
 			ok = true
 		case strings.Contains(pattern, "*"):
 			prefix, suffix, _ := strings.Cut(pattern, "*")
-			if len(origin) > len(prefix)+len(suffix) &&
-				strings.EqualFold(origin[:len(prefix)], prefix) && strings.EqualFold(origin[len(origin)-len(suffix):], suffix) {
+			if len(origin) > len(prefix)+len(suffix) && hasFoldAffixes(origin, prefix, suffix) {
 				ok = true
 			}
 		}
@@ -76,18 +75,34 @@ func originAllowed(allowed []string, origin string) (wildcard, ok bool) {
 	return false, ok
 }
 
-// headersAllowed reports whether every requested header is one the rule allows
-// ("*" allows any). No request headers is always allowed.
+// headersAllowed reports whether every requested header is one the rule allows.
+// No request headers is always allowed.
 func headersAllowed(allowed, requested []string) bool {
-	if slices.Contains(allowed, "*") {
-		return true
-	}
 	for _, h := range requested {
-		if !slices.ContainsFunc(allowed, func(a string) bool { return strings.EqualFold(a, h) }) {
+		if !slices.ContainsFunc(allowed, func(a string) bool { return headerMatches(a, h) }) {
 			return false
 		}
 	}
 	return true
+}
+
+// headerMatches reports whether an AllowedHeader admits the header name,
+// ignoring case. The entry may hold one "*", which stands for any run of
+// characters, as in S3 (x-amz-* admits every x-amz- header); a lone "*" admits
+// every header.
+func headerMatches(allowed, name string) bool {
+	prefix, suffix, wild := strings.Cut(allowed, "*")
+	if !wild {
+		return strings.EqualFold(allowed, name)
+	}
+	return hasFoldAffixes(name, prefix, suffix)
+}
+
+// hasFoldAffixes reports whether s starts with prefix and ends with suffix,
+// ignoring case, without the two overlapping.
+func hasFoldAffixes(s, prefix, suffix string) bool {
+	return len(s) >= len(prefix)+len(suffix) &&
+		strings.EqualFold(s[:len(prefix)], prefix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
 }
 
 // SplitHeaderList reads a comma-separated header such as
@@ -115,12 +130,10 @@ func (m CORSMatch) SetActual(h http.Header, origin string) {
 func (m CORSMatch) SetPreflight(h http.Header, origin string, requestHeaders []string) {
 	h.Set("Access-Control-Allow-Origin", m.allowOrigin(origin))
 	h.Set("Access-Control-Allow-Methods", strings.Join(m.rule.Allowed.Methods, ", "))
-	switch {
-	case len(requestHeaders) > 0:
-		// Echo what was asked: the rule has already admitted all of it.
+	if len(requestHeaders) > 0 {
+		// Echo what was asked: the rule has already admitted all of it. S3 sends
+		// only requested headers, never the rule's entries (x-amz-* is no name).
 		h.Set("Access-Control-Allow-Headers", strings.Join(requestHeaders, ", "))
-	case len(m.rule.Allowed.Headers) > 0:
-		h.Set("Access-Control-Allow-Headers", strings.Join(m.rule.Allowed.Headers, ", "))
 	}
 	if len(m.rule.ExposeHeaders) > 0 {
 		h.Set("Access-Control-Expose-Headers", strings.Join(m.rule.ExposeHeaders, ", "))

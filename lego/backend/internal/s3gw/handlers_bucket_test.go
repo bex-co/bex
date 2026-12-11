@@ -381,6 +381,7 @@ func TestARefusedRuleNamesTheS3ElementNotTheStoredField(t *testing.T) {
 	refuse("an origin that is no origin", "/rules?cors", cors(`<AllowedOrigin>example.com</AllowedOrigin><AllowedMethod>GET</AllowedMethod>`), "InvalidRequest", `AllowedOrigin "example.com"`)
 	refuse("a method outside the five", "/rules?cors", cors(`<AllowedOrigin>*</AllowedOrigin><AllowedMethod>PATCH</AllowedMethod>`), "InvalidRequest", `AllowedMethod "PATCH"`)
 	refuse("an allowed header with a space", "/rules?cors", cors(`<AllowedOrigin>*</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedHeader>x a</AllowedHeader>`), "InvalidRequest", `AllowedHeader "x a"`)
+	refuse("an allowed header with two wildcards", "/rules?cors", cors(`<AllowedOrigin>*</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedHeader>x-*-*</AllowedHeader>`), "InvalidRequest", "CORS rule 1", `AllowedHeader "x-*-*"`)
 	refuse("an empty expose header", "/rules?cors", cors(`<AllowedOrigin>*</AllowedOrigin><AllowedMethod>GET</AllowedMethod><ExposeHeader></ExposeHeader>`), "InvalidRequest", `ExposeHeader ""`)
 
 	// Nothing refused was stored.

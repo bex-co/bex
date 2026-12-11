@@ -32,7 +32,7 @@ func rule(origins []string, methods []string) objectstorage.CORSRule {
 func TestValidateCORSAcceptsTheStoredShape(t *testing.T) {
 	age := int64(3600)
 	rules := []objectstorage.CORSRule{
-		{ID: "web", Allowed: objectstorage.CORSAllowed{Origins: []string{"https://example.com", "http://localhost:3000"}, Methods: []string{"GET", "HEAD"}, Headers: []string{"*"}},
+		{ID: "web", Allowed: objectstorage.CORSAllowed{Origins: []string{"https://example.com", "http://localhost:3000"}, Methods: []string{"GET", "HEAD"}, Headers: []string{"*", "x-amz-*", "*-token"}},
 			ExposeHeaders: []string{"ETag"}, MaxAgeSeconds: &age},
 		rule([]string{"*"}, []string{"GET"}),
 		rule([]string{"https://*.example.com"}, []string{"PUT", "POST", "DELETE"}),
@@ -72,6 +72,7 @@ func TestValidateCORSRefusesWhatBreaksTheShapeOrTheCaps(t *testing.T) {
 		"origin no scheme":  {[]objectstorage.CORSRule{rule([]string{"example.com"}, []string{"GET"})}, `AllowedOrigin "example.com"`},
 		"two wildcards":     {[]objectstorage.CORSRule{rule([]string{"https://*.*.example.com"}, []string{"GET"})}, "AllowedOrigin"},
 		"space in header":   {[]objectstorage.CORSRule{{Allowed: objectstorage.CORSAllowed{Origins: []string{"*"}, Methods: []string{"GET"}, Headers: []string{"X A"}}}}, `AllowedHeader "X A"`},
+		"two header stars":  {[]objectstorage.CORSRule{{Allowed: objectstorage.CORSAllowed{Origins: []string{"*"}, Methods: []string{"GET"}, Headers: []string{"content-type", "x-*-*"}}}}, `AllowedHeader "x-*-*" can contain at most one * wildcard`},
 		"empty expose":      {[]objectstorage.CORSRule{{Allowed: objectstorage.CORSAllowed{Origins: []string{"*"}, Methods: []string{"GET"}}, ExposeHeaders: []string{""}}}, `ExposeHeader ""`},
 		"negative max age":  {[]objectstorage.CORSRule{{Allowed: objectstorage.CORSAllowed{Origins: []string{"*"}, Methods: []string{"GET"}}, MaxAgeSeconds: &neg}}, "MaxAgeSeconds"},
 		"huge max age":      {[]objectstorage.CORSRule{{Allowed: objectstorage.CORSAllowed{Origins: []string{"*"}, Methods: []string{"GET"}}, MaxAgeSeconds: &huge}}, "MaxAgeSeconds"},
