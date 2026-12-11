@@ -328,8 +328,8 @@ func TestUnavailableWorkspaceGetsANamedRefusal(t *testing.T) {
 }
 
 // A router key is a durable credential: creating one takes the mint class
-// (w33/m975 t008), so a connected agent holding every capability never
-// reaches upstream, and the person's session still creates one.
+// (w33/m975 t008), so a connected agent holding every capability is refused
+// before the router is consulted, and the person's session still creates one.
 func TestCreatingARouterKeyTakesTheMintClass(t *testing.T) {
 	var created int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -356,5 +356,17 @@ func TestCreatingARouterKeyTakesTheMintClass(t *testing.T) {
 	}
 	if ok, err := s.Create(ctx, "my key"); err != nil || !ok || created != 1 {
 		t.Fatalf("the session's create = %v, %v (upstream creates %d)", ok, err, created)
+	}
+
+	// The bridge itself takes only sessions, so only the order shows the
+	// class: it answers before the router is consulted. With no router
+	// configured, as on production (no BEX_ROUTER_URL), the agent still gets
+	// the class's refusal while the session learns the router is off.
+	s.URL = ""
+	if _, err := s.Create(agent, "agent key"); !errors.Is(err, core.ErrForbidden) || errors.Is(err, ErrNotEnabled) {
+		t.Fatalf("a connected agent's create with no router = %v, want the class's ErrForbidden, not ErrNotEnabled", err)
+	}
+	if _, err := s.Create(ctx, "my key"); !errors.Is(err, ErrNotEnabled) {
+		t.Fatalf("the session's create with no router = %v, want ErrNotEnabled", err)
 	}
 }
