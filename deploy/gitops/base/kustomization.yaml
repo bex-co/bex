@@ -70,7 +70,7 @@ resources:
   - activator-admission.yaml # API-server CEL guard: the activator may only set its two wake annotations on an App and raise a Deployment from zero to one replica (w21/m409)
   - sandbox-pod-admission.yaml # API-server guard: every sandbox Pod must retain gVisor/placement/token invariants (w3/m35)
   - sandbox-claim-admission.yaml # API-server CEL guard: a sandbox namespace's only claim is shared-filesystems on bex-sfs, and bex-sfs serves no other namespace (w6/m888)
-  - crd-printer-column-admission.yaml # API-server CEL guard: no CRD printer column's jsonPath may use `range` while the control plane runs a CVE-2026-124275-affected release (w5/m984)
+  - crd-printer-column-admission.yaml # API-server CEL guard: no CRD printer column's jsonPath may use `range` while the control plane runs a CVE-2026-124275-affected release (w5/m988)
   - sfs-store-storageclass.yaml # LUKS + XFS prjquota class for the shared-filesystems store's one volume, Retain (w6/m888, ADR104 § Shared filesystems)
   - sfs-csi-nfs.yaml # csi-driver-nfs + the bex-sfs class: sandbox nodes mount their workspace's directory of the store; declares the bex-sfs namespace (w6/m888); local overlay drops the driver
 

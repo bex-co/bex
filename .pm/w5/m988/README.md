@@ -1,4 +1,4 @@
-# w5 · m984 — kube-apiserver on a CVE-2026-124275-fixed release
+# w5 · m988 — kube-apiserver on a CVE-2026-124275-fixed release
 
 **Worker:** worker5 **Goal:** production's kube-apiserver runs a release that fixes CVE-2026-124275 (v1.35.12 or later), and the advisory's admission policy guards the cluster until it does. **Status:** todo
 

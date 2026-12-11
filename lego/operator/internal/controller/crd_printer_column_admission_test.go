@@ -34,7 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
-// The CVE-2026-124275 stop-gap (w5/m984) runs in a real API server. Admission
+// The CVE-2026-124275 stop-gap (w5/m988) runs in a real API server. Admission
 // runs after a CRD's own validation, so every denial is checked to be the
 // policy's: a jsonPath the API server rejects first would pass a bare
 // "was refused" check without the policy doing anything.

@@ -3813,7 +3813,7 @@ for required_node_fence_clause in \
     fail=1
   }
 done
-# CVE-2026-124275 (w5/m984): while the declared control plane runs an affected
+# CVE-2026-124275 (w5/m988): while the declared control plane runs an affected
 # kube-apiserver (up to v1.35.11, v1.36.0-v1.36.7, v1.37.0-v1.37.3), the
 # advisory's stop-gap stays rendered and denying: no CRD printer column's
 # jsonPath may contain `range`.

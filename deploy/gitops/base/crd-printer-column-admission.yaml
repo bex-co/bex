@@ -1,4 +1,4 @@
-# Stop-gap for CVE-2026-124275 (w5/m984): kube-apiserver up to v1.35.11,
+# Stop-gap for CVE-2026-124275 (w5/m988): kube-apiserver up to v1.35.11,
 # v1.36.0-v1.36.7 and v1.37.0-v1.37.3 evaluates a CRD's printer-column
 # jsonPath with a client-go jsonpath that races under concurrent table reads.
 # A column whose jsonPath uses `range` gets code execution as the apiserver
@@ -10,7 +10,7 @@
 # merely named `range` (.spec.range); no CRD on production had either on
 # 2026-12-10 (0 of 103). scripts/gitops-validate.sh keeps this policy while
 # the declared control plane (infra/clusterapi/overlays/hetzner-caph) runs an
-# affected release; retire it after the v1.35.12 hop (w5/m984 t008).
+# affected release; retire it after the v1.35.12 hop (w5/m988 t008).
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -32,7 +32,7 @@ spec:
       message: >-
         CVE-2026-124275: a CRD printer column's jsonPath may not contain
         "range" until kube-apiserver runs v1.35.12, v1.36.8, v1.37.4 or later
-        (w5/m984)
+        (w5/m988)
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
