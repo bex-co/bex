@@ -455,6 +455,7 @@ var _ = Describe("Reconcile convergence (w7/m84)", func() {
 		// Simulate the live CNPG webhook defaults absent from the stub CRD.
 		Expect(unstructured.SetNestedField(cluster.Object, "logical", "spec", "postgresql", "parameters", "wal_level")).To(Succeed())
 		Expect(unstructured.SetNestedField(cluster.Object, "UTF8", "spec", "bootstrap", "initdb", "encoding")).To(Succeed())
+		admitCNPGCluster(cluster)
 		Expect(k8sClient.Update(ctx, cluster)).To(Succeed())
 		rec.reset()
 		_, err = run()

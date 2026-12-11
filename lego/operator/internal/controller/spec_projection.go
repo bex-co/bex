@@ -89,7 +89,39 @@ func mergeProjectedMap(live, previous, desired map[string]any) map[string]any {
 			result[key] = mergeNamedProjectionList(current, old, next)
 			continue
 		}
+		// CNPG's webhook puts its default exporter queries
+		// (cnpg-default-monitoring) at the head of this list, and back there
+		// after any write that leaves them out. Replacing the list wrote it on
+		// every pass for the webhook to undo, and lost races with CNPG's own
+		// status writes while it bootstrapped (w3-routine/236).
+		if next, ok := value.([]any); ok && key == "customQueriesConfigMap" {
+			current, _ := live[key].([]any)
+			old, _ := previous[key].([]any)
+			result[key] = keepUnprojectedEntries(current, old, next)
+			continue
+		}
 		result[key] = runtime.DeepCopyJSONValue(value)
+	}
+	return result
+}
+
+// namedEntries indexes a list of objects by their unique "name", or is nil
+// when an entry has no name or shares one.
+func namedEntries(items []any) map[string]map[string]any {
+	result := map[string]map[string]any{}
+	for _, item := range items {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			return nil
+		}
+		name, ok := entry["name"].(string)
+		if !ok || name == "" {
+			return nil
+		}
+		if _, duplicate := result[name]; duplicate {
+			return nil
+		}
+		result[name] = entry
 	}
 	return result
 }
@@ -98,25 +130,7 @@ func mergeProjectedMap(live, previous, desired map[string]any) map[string]any {
 // atomic: retaining an omitted CIDR, SQL statement, or certificate DNS name
 // would change tenant intent.
 func mergeNamedProjectionList(live, previous, desired []any) []any {
-	byName := func(items []any) map[string]map[string]any {
-		result := map[string]map[string]any{}
-		for _, item := range items {
-			entry, ok := item.(map[string]any)
-			if !ok {
-				return nil
-			}
-			name, ok := entry["name"].(string)
-			if !ok || name == "" {
-				return nil
-			}
-			if _, duplicate := result[name]; duplicate {
-				return nil
-			}
-			result[name] = entry
-		}
-		return result
-	}
-	current, old, next := byName(live), byName(previous), byName(desired)
+	current, old, next := namedEntries(live), namedEntries(previous), namedEntries(desired)
 	if current == nil || old == nil || next == nil {
 		return runtime.DeepCopyJSONValue(desired).([]any)
 	}
@@ -127,4 +141,25 @@ func mergeNamedProjectionList(live, previous, desired []any) []any {
 		result = append(result, mergeProjectedMap(current[name], old[name], entry))
 	}
 	return result
+}
+
+// keepUnprojectedEntries is desired after the live entries that neither it
+// nor the previous projection names: admission added those, and bex never
+// owned them. An entry bex withdrew still goes. A list whose entries lack
+// unique names stays atomic.
+func keepUnprojectedEntries(live, previous, desired []any) []any {
+	current, old, next := namedEntries(live), namedEntries(previous), namedEntries(desired)
+	if current == nil || old == nil || next == nil {
+		return runtime.DeepCopyJSONValue(desired).([]any)
+	}
+	result := make([]any, 0, len(live)+len(desired))
+	for _, item := range live {
+		name := item.(map[string]any)["name"].(string)
+		_, projected := old[name]
+		_, wanted := next[name]
+		if !projected && !wanted {
+			result = append(result, runtime.DeepCopyJSONValue(item))
+		}
+	}
+	return append(result, runtime.DeepCopyJSONValue(desired).([]any)...)
 }

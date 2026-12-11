@@ -224,3 +224,55 @@ func TestSpecProjectionSingleInstancePDBFlip(t *testing.T) {
 		t.Fatalf("HA instances = %v, want 2", live["instances"])
 	}
 }
+
+// The monitoring query list keeps what CNPG's webhook added and bex never
+// projected (w3-routine/236), while bex's own membership follows intent: a
+// withdrawn ConfigMap goes, a new one is added, and a list whose entries lack
+// unique names is still replaced whole.
+func TestSpecProjectionKeepsAdmittedMonitoringQueries(t *testing.T) {
+	queries := func(names ...string) []any {
+		list := make([]any, 0, len(names))
+		for _, name := range names {
+			list = append(list, map[string]any{"name": name, "key": "queries"})
+		}
+		return list
+	}
+	monitoring := func(list []any) map[string]any {
+		return map[string]any{"monitoring": map[string]any{"customQueriesConfigMap": list}}
+	}
+	liveQueries := func(object *unstructured.Unstructured) []any {
+		list, _, _ := unstructured.NestedSlice(object.Object, "spec", "monitoring", "customQueriesConfigMap")
+		return list
+	}
+	object := &unstructured.Unstructured{Object: map[string]any{}}
+	if err := projectUnstructuredSpec(object, monitoring(queries("db-monitoring"))); err != nil {
+		t.Fatal(err)
+	}
+	// CNPG's webhook puts its default first.
+	if err := unstructured.SetNestedSlice(object.Object, queries("cnpg-default-monitoring", "db-monitoring"),
+		"spec", "monitoring", "customQueriesConfigMap"); err != nil {
+		t.Fatal(err)
+	}
+	before := object.DeepCopy()
+	if err := projectUnstructuredSpec(object, monitoring(queries("db-monitoring"))); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before.Object, object.Object) {
+		t.Fatalf("unchanged intent rewrote the admitted list: %v", liveQueries(object))
+	}
+
+	if err := projectUnstructuredSpec(object, monitoring(queries("db-monitoring-v2"))); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := liveQueries(object), queries("cnpg-default-monitoring", "db-monitoring-v2"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("replacing bex's ConfigMap: %v, want %v", got, want)
+	}
+
+	unnamed := []any{map[string]any{"key": "queries"}}
+	if err := projectUnstructuredSpec(object, monitoring(unnamed)); err != nil {
+		t.Fatal(err)
+	}
+	if got := liveQueries(object); !reflect.DeepEqual(got, unnamed) {
+		t.Fatalf("a list without unique names must stay atomic: %v", got)
+	}
+}
