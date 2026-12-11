@@ -147,14 +147,14 @@ export function servesHttp(type: string): boolean {
  * narrower than `servesHttp`: a private_service serves HTTP, but only inside
  * the platform network.
  *
- * Takes the raw wire value, like `servesHttp` and `deriveServiceType`.
+ * An allowlist, not a denylist, exactly like `TypePubliclyRoutable`: a wire
+ * type it does not recognize fails closed, so an unknown or future type gets
+ * no URL wording, no domains/networking sections, and no request-logs panel
+ * for an Ingress the operator never builds. Takes the raw wire value, like
+ * `servesHttp` and `deriveServiceType`.
  */
 export function publiclyRoutable(type: string): boolean {
-  return (
-    type !== "private_service" &&
-    type !== "background_worker" &&
-    type !== "cron_job"
-  );
+  return type === "" || type === "web_service" || type === "static_site";
 }
 
 /**
