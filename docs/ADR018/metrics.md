@@ -44,7 +44,7 @@ Every surface reads a scope value trimmed ([w34-routine/541](../../.pm/w34-routi
 
 bex's dashboard answers the same input the same way on every page Render's does: a service's Metrics (web, private service, worker, a Free service's bandwidth), a static site's, a Postgres's and a Key Value's. Every line and bar chart zooms on a drag, and a service's cluster badge zooms by pointer or keyboard. The window passes through Render's pad and floor (`zoomWindow` and `clusterZoomWindow`, `dashboard/src/features/metrics/lib/range.ts`) into the page's custom range, `range=custom&rangeStart&rangeEnd`, which replaces the history entry as every bex Metrics range change does. A cron job's and a project's Metrics do not zoom, as Render's pass their charts no `onSelectRange`. No API changes: the zoom is a range the REST, GraphQL and MCP reads already take.
 
-Still different from Render, each filed: a Postgres's Metrics has no event markers, so no cluster to click ([w37/004](../../.pm/w37/004.md)); the Scaling and Disk pages' Recent Metrics cards neither zoom nor offer Render's "Reset zoom" ([w37/005](../../.pm/w37/005.md)); and a single event's badge opens the deploy or the Events tab where Render's selects the event in its timeline ([w37/006](../../.pm/w37/006.md)).
+Still different from Render, each filed: a Postgres's Metrics has no event markers, so no cluster to click ([w37/m969](../../.pm/w37/m969/README.md)); the Scaling and Disk pages' Recent Metrics cards neither zoom nor offer Render's "Reset zoom" ([w37/005](../../.pm/w37/005.md)); and a single event's badge opens the deploy or the Events tab where Render's selects the event in its timeline ([w37/006](../../.pm/w37/006.md)).
 
 ### Outbound bandwidth units and resolution
 
