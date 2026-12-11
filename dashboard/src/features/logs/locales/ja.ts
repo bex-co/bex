@@ -487,11 +487,6 @@ const jaLogs: Record<string, TranslationEntry> = {
     description:
       "Logs tab: button in the no-match state that clears the search and every filter",
   },
-  "logs.errorTitleWithReason": {
-    message: "ログを読み込めませんでした: {reason}",
-    description:
-      "Inline banner over loaded log lines when a later read was refused; reason is the server's refusal",
-  },
   "logs.observabilityViewEyebrow": {
     message: "オブザーバビリティビュー",
     description:

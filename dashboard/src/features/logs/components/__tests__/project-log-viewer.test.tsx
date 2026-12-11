@@ -852,3 +852,61 @@ describe("ProjectLogViewer failed read in Render's words", () => {
     },
   );
 });
+
+// w4/830: Render's log list gives way to its error state whatever lines it
+// shows (`Logs-*.js`, read 2026-12-10); the history hook reports only the
+// failures that do (a failed older page or Live tail re-read reports none).
+describe("ProjectLogViewer failed read over lines already shown", () => {
+  const LOAD_OLDER_ZH = "加载更早的日志";
+  // The lines on screen, then the read that fails under them.
+  function failOverLines(error: Error, loadOlder = "Load older") {
+    Object.assign(historyState, {
+      lines: [
+        line({
+          key: "shown",
+          message: "retained project row",
+          resource: "srv-web",
+        }),
+      ],
+      resources,
+      hasMore: true,
+    });
+    const { rerender } = viewer(LOG_TYPE_APP);
+    expect(screen.getByText("retained project row")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: loadOlder })).toBeInTheDocument();
+    historyState.error = error;
+    rerender(<Viewer logType={LOG_TYPE_APP} initial={DEFAULT_LOG_RANGE} />);
+  }
+
+  it.each(LOG_READ_FAILURES)("gives way for $name", ({ error, en }) => {
+    failOverLines(error());
+    expect(screen.queryByText("retained project row")).toBeNull();
+    expect(screen.queryByText(/Couldn't load logs/)).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      LOG_READ_FAILURE_TITLE.en,
+    );
+    expect(screen.getByText(en)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
+  });
+
+  it.each(LOG_READ_FAILURES)(
+    "gives way for $name in Chinese",
+    async ({ error, zh }) => {
+      const i18n = (await import("@/i18n/init")).default;
+      await i18n.changeLanguage("zh");
+      try {
+        failOverLines(error(), LOAD_OLDER_ZH);
+        expect(screen.queryByText("retained project row")).toBeNull();
+        expect(
+          screen.queryByRole("button", { name: LOAD_OLDER_ZH }),
+        ).toBeNull();
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          LOG_READ_FAILURE_TITLE.zh,
+        );
+        expect(screen.getByText(zh)).toBeInTheDocument();
+      } finally {
+        await i18n.changeLanguage("en");
+      }
+    },
+  );
+});

@@ -247,6 +247,103 @@ describe("useLogHistory paging (w4/m107, w4/m136)", () => {
   });
 });
 
+// Render's log list gives way to its error state for the logs query's own
+// failure only: a page it fetches more of, and its Live tail, keep the lines
+// and say nothing (its dashboard bundle's `Logs-*.js`, read 2026-12-10;
+// w4/830).
+describe("useLogHistory failures over lines already read (w4/830)", () => {
+  const messages = (lines: { message: string }[]) =>
+    lines.map((line) => line.message);
+  const failWith = (error: Error) =>
+    mockUseQuery.mockImplementation(() => ({
+      data: undefined,
+      loading: false,
+      error,
+    }));
+
+  it.each([
+    [
+      "a network failure",
+      () => mockClientQuery.mockRejectedValueOnce(new Error("network")),
+    ],
+    [
+      "a timed-out search",
+      () =>
+        mockClientQuery.mockResolvedValueOnce({
+          data: undefined,
+          error: codedGraphQLError("QUERY_TIMEOUT"),
+        }),
+    ],
+  ])(
+    "keeps the lines and reports nothing when an older page meets %s",
+    async (_failure, fail) => {
+      fail();
+      const { result } = renderHook(() =>
+        useLogHistory("srv-x", EMPTY_LOG_FILTERS, WINDOW),
+      );
+      await act(async () => result.current.loadOlder());
+
+      expect(messages(result.current.lines)).toEqual(["b", "c"]);
+      expect(result.current.error).toBeUndefined();
+      expect(result.current.loadingOlder).toBe(false);
+      // The page is still there to ask for again.
+      expect(result.current.hasMore).toBe(true);
+    },
+  );
+
+  it("drops the lines for an older page the server refuses", async () => {
+    mockClientQuery.mockResolvedValueOnce({
+      data: undefined,
+      error: codedGraphQLError("FORBIDDEN"),
+    });
+    const { result } = renderHook(() =>
+      useLogHistory("srv-x", EMPTY_LOG_FILTERS, WINDOW),
+    );
+    await act(async () => result.current.loadOlder());
+
+    expect(result.current.lines).toEqual([]);
+    expect(result.current.error).toBeInstanceOf(Error);
+  });
+
+  it("reports a failed read of the window its lines came from", () => {
+    const { result, rerender } = renderHook(() =>
+      useLogHistory("srv-x", EMPTY_LOG_FILTERS, WINDOW, "1h"),
+    );
+    expect(messages(result.current.lines)).toEqual(["b", "c"]);
+
+    failWith(codedGraphQLError("QUERY_TIMEOUT"));
+    rerender();
+    expect(result.current.error).toBeInstanceOf(Error);
+  });
+
+  it("keeps a Live tail's lines when its slid window's read fails, until the window has passed them", () => {
+    const { result, rerender } = renderHook(
+      ({ window }) => useLogHistory("srv-x", EMPTY_LOG_FILTERS, window, "live"),
+      { initialProps: { window: WINDOW } },
+    );
+    expect(messages(result.current.lines)).toEqual(["b", "c"]);
+
+    failWith(new Error("network"));
+    rerender({
+      window: {
+        startTime: "2026-09-26T00:01:00Z",
+        endTime: "2026-09-26T01:01:00Z",
+      },
+    });
+    expect(messages(result.current.lines)).toEqual(["b", "c"]);
+    expect(result.current.error).toBeUndefined();
+
+    rerender({
+      window: {
+        startTime: "2026-09-26T00:52:00Z",
+        endTime: "2026-09-26T01:52:00Z",
+      },
+    });
+    expect(result.current.lines).toEqual([]);
+    expect(result.current.error).toBeInstanceOf(Error);
+  });
+});
+
 // The Logs tab explains a missing durable store instead of erroring: it reads
 // bex-api's code, never the refusal's wording (w5/m128).
 describe("useLogHistory without a durable log store", () => {

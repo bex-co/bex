@@ -782,41 +782,82 @@ describe("LogViewer on a plan without request logs (w3/122)", () => {
   });
 });
 
-describe("LogViewer populated background failures", () => {
-  it.each(["transport", "timeout", "no-store"])(
-    "keeps the reader mounted with an honest %s alert",
-    (failure) => {
-      historyState.lines = [
-        {
-          key: "reader-row",
-          timestamp: new Date(Date.now() - 60_000).toISOString(),
-          instance: "pod",
-          message: "retained investigation row",
-          type: "app",
-          level: "",
-          method: "",
-          statusCode: "",
-          host: "",
-          path: "",
-          spans: null,
-          resource: "",
-        },
-      ];
-      const { container, rerender } = render(<LogViewer resource="web" />);
-      const viewport = container.querySelector("[data-log-viewport]");
-      historyState.error =
-        failure === "timeout"
-          ? codedGraphQLError("QUERY_TIMEOUT")
-          : new Error("background request failed");
-      historyState.storeUnavailable = failure === "no-store";
-      rerender(<LogViewer resource="web" />);
-      expect(container.querySelector("[data-log-viewport]")).toBe(viewport);
-      expect(
-        screen.getByText("retained investigation row"),
-      ).toBeInTheDocument();
-      expect(screen.getByRole("alert")).toBeInTheDocument();
+// w4/830: Render's log list gives way to its error state whatever lines it
+// shows (`Logs-*.js`, read 2026-12-10); the history hook reports only the
+// failures that do (a failed older page or Live tail re-read reports none).
+describe("LogViewer failed read over lines already shown", () => {
+  const shownRow: LogLine = {
+    key: "reader-row",
+    timestamp: new Date(Date.now() - 60_000).toISOString(),
+    instance: "pod",
+    message: "retained investigation row",
+    type: "app",
+    level: "",
+    method: "",
+    statusCode: "",
+    host: "",
+    path: "",
+    spans: null,
+    resource: "",
+  };
+  const LOAD_OLDER_ZH = "加载更早的日志";
+  // The lines on screen, then the read that fails under them.
+  function failOverLines(failure: () => void, loadOlder = "Load older") {
+    historyState.lines = [shownRow];
+    historyState.hasMore = true;
+    const { rerender } = render(<LogViewer resource="web" />);
+    expect(screen.getByText("retained investigation row")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: loadOlder })).toBeInTheDocument();
+    failure();
+    rerender(<LogViewer resource="web" />);
+  }
+
+  it.each(LOG_READ_FAILURES)("gives way for $name", ({ error, en }) => {
+    failOverLines(() => {
+      historyState.error = error();
+    });
+    expect(screen.queryByText("retained investigation row")).toBeNull();
+    expect(screen.queryByText(/Couldn't load logs/)).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      LOG_READ_FAILURE_TITLE.en,
+    );
+    expect(screen.getByText(en)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
+  });
+
+  it.each(LOG_READ_FAILURES)(
+    "gives way for $name in Chinese",
+    async ({ error, zh }) => {
+      const i18n = (await import("@/i18n/init")).default;
+      await i18n.changeLanguage("zh");
+      try {
+        failOverLines(() => {
+          historyState.error = error();
+        }, LOAD_OLDER_ZH);
+        expect(screen.queryByText("retained investigation row")).toBeNull();
+        expect(
+          screen.queryByRole("button", { name: LOAD_OLDER_ZH }),
+        ).toBeNull();
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          LOG_READ_FAILURE_TITLE.zh,
+        );
+        expect(screen.getByText(zh)).toBeInTheDocument();
+      } finally {
+        await i18n.changeLanguage("en");
+      }
     },
   );
+
+  it("gives way to the log store's state when the read needs the store", () => {
+    failOverLines(() => {
+      historyState.error = codedGraphQLError("LOG_STORE_UNAVAILABLE");
+      historyState.storeUnavailable = true;
+    });
+    expect(screen.queryByText("retained investigation row")).toBeNull();
+    expect(
+      screen.getByText("Request logs need the log store"),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("LogViewer combined live reader (w4/m192)", () => {
@@ -1445,8 +1486,9 @@ describe("LogViewer Live tail range (w3/m537)", () => {
 
 describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", () => {
   it("reserves Maximize (hidden on a phone) and Options, at the ready buttons' sizes", async () => {
-    const { ServiceLogsBodySkeleton } =
-      await import("@/common/components/route-skeletons");
+    const { ServiceLogsBodySkeleton } = await import(
+      "@/common/components/route-skeletons"
+    );
     const boxes = (root: HTMLElement) =>
       [...root.querySelectorAll<HTMLElement>("button, [data-slot=skeleton]")]
         .filter((el) => el.className.includes("max-lg:size-11"))
@@ -1469,8 +1511,9 @@ describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", ()
   // Live tail is a range (w3/m537): no Live switch in the bar or its pending
   // frame, and the Filters slot spans a phone's second row as the button does.
   it("holds no Live switch, and gives Filters the ready button's phone columns", async () => {
-    const { ServiceLogsBodySkeleton } =
-      await import("@/common/components/route-skeletons");
+    const { ServiceLogsBodySkeleton } = await import(
+      "@/common/components/route-skeletons"
+    );
     const ready = render(<LogViewer resource="web" />).container;
     const pending = render(<ServiceLogsBodySkeleton />).container;
     for (const root of [ready, pending]) {
@@ -1492,8 +1535,9 @@ describe("the Logs tab's pending frame holds its explorer buttons (w3/m509)", ()
   // w3/122: a one-type service's bar has no type dropdown, and its search
   // takes the type's column on a phone, in the frame as in the ready bar.
   it("holds no type slot for a service with one log type, its search spanning the type's column", async () => {
-    const { ServiceLogsBodySkeleton } =
-      await import("@/common/components/route-skeletons");
+    const { ServiceLogsBodySkeleton } = await import(
+      "@/common/components/route-skeletons"
+    );
     const ready = render(
       <LogViewer resource="worker" servesRequests={false} />,
     ).container;

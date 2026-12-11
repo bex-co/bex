@@ -23,6 +23,14 @@ const HISTORY_LIMIT = LOG_PAGE_SIZE;
 export interface UseLogHistoryResult {
   lines: LogLine[];
   loading: boolean;
+  /**
+   * The failure that replaces the lines, as Render's log list gives way to
+   * its error state (w4/830): a failed read of the view, or a refused page
+   * (a 403 or 404 drops the lines). A failed older page, and a failed Live
+   * tail re-read of a window that slid since it last answered, keep the
+   * lines and report nothing, as Render's paging and tail do, until the
+   * window has passed every line.
+   */
   error: Error | undefined;
   /**
    * True when the query failed because it asked for request logs or a
@@ -157,21 +165,24 @@ export function useLogHistory(
     [data?.logs?.logs],
   );
   const headKey = JSON.stringify([readerKey, blocked]);
+  // `answered` is the start of the window this reader last had a page for: a
+  // sliding Live tail reads a new window each tick.
+  const windowStart = window?.startTime ?? "";
   const [head, setHead] = useState({
     key: headKey,
     firstPage,
     lower: window?.startTime,
     lines: blocked ? [] : firstPage,
+    answered: data?.logs ? windowStart : null,
   });
   if (
     head.key !== headKey ||
     head.firstPage !== firstPage ||
     head.lower !== window?.startTime
   ) {
+    const sameReader = !blocked && head.key === headKey;
     const retained =
-      !blocked &&
-      head.key === headKey &&
-      (readerSelection !== undefined || !data?.logs)
+      sameReader && (readerSelection !== undefined || !data?.logs)
         ? head.lines
         : [];
     const lower = Date.parse(window?.startTime ?? "");
@@ -184,6 +195,7 @@ export function useLogHistory(
         : dedupeLogLines([...retained, ...firstPage]).filter(
             (line) => !(Date.parse(line.timestamp) < lower),
           ),
+      answered: data?.logs ? windowStart : sameReader ? head.answered : null,
     });
   }
   const lines = useMemo(
@@ -191,14 +203,26 @@ export function useLogHistory(
     [blocked, pages.older, head.lines],
   );
 
-  const storeUnavailable = isLogStoreUnavailable(readError);
+  // Render's container passes its list the logs query's own failure only:
+  // a fetchMore failure is just reported and its tail has no error handler
+  // (`Logs-*.js`, `errors-*.js`, read 2026-12-10). Render never re-reads a
+  // Live tail; bex re-reads its sliding window, and a failed re-read keeps
+  // the lines, as Render's tail does, while any is left.
+  const tailReadFailed =
+    error !== undefined &&
+    !data?.logs &&
+    head.answered !== null &&
+    head.answered !== windowStart &&
+    lines.length > 0;
+  const failure = blocked ? readError : tailReadFailed ? undefined : error;
+  const storeUnavailable = isLogStoreUnavailable(failure);
   const resources =
     projectID && !blocked ? (data?.logs?.resources ?? undefined) : undefined;
 
   return {
     lines,
     loading: loading && lines.length === 0,
-    error: readError,
+    error: failure,
     storeUnavailable,
     hasMore: pages.hasMore,
     loadingOlder: pages.loadingOlder,

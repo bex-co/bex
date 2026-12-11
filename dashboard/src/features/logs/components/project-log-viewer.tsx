@@ -6,7 +6,6 @@ import { useTranslations } from "@/common/hooks/use-translations";
 import {
   hasGraphQLErrorCode,
   planFeatureRequired,
-  relayableReason,
 } from "@/common/lib/graphql-error";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
@@ -285,7 +284,6 @@ export function ProjectLogViewer({
     },
   );
 
-  const historyReason = relayableReason(history.error);
   // Every state without lines is drawn in the log panel's own screen-filling
   // box, as the loading panel and the lines are, so the view keeps one shape
   // whatever its read answers (as the service Logs tab does).
@@ -314,7 +312,7 @@ export function ProjectLogViewer({
         body={t("logs.tooManyResourcesBody")}
       />
     );
-  } else if (history.storeUnavailable && history.lines.length === 0) {
+  } else if (history.storeUnavailable) {
     body = (
       <LogPanelState
         fillViewport
@@ -323,8 +321,9 @@ export function ProjectLogViewer({
         body={t("logs.storeRequiredBody")}
       />
     );
-  } else if (history.error && history.lines.length === 0) {
-    // Render's words for a failed read (w4/821).
+  } else if (history.error) {
+    // Render's words for a failed read (w4/821), in place of any lines
+    // already shown, as Render's list gives way (w4/830).
     body = <LogEmptyState reason="failed" fillViewport error={history.error} />;
   } else if (history.loading && history.lines.length === 0) {
     body = <LogPanelSkeleton fillViewport />;
@@ -367,16 +366,6 @@ export function ProjectLogViewer({
           explorer.maximized && LOG_MAXIMIZED_BODY_CLASS,
         )}
       >
-        {history.error ? (
-          <div
-            role="alert"
-            className="rounded-md border border-destructive/30 px-3 py-2 text-sm text-destructive"
-          >
-            {historyReason
-              ? t("logs.errorTitleWithReason", { reason: historyReason })
-              : t("logs.errorTitle")}
-          </div>
-        ) : null}
         {history.hasMore ? (
           <LogTruncationNotice
             partial={history.lines.length < LOG_PAGE_SIZE}

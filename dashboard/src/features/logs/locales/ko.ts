@@ -489,11 +489,6 @@ const koLogs: Record<string, TranslationEntry> = {
     description:
       "Logs tab: button in the no-match state that clears the search and every filter",
   },
-  "logs.errorTitleWithReason": {
-    message: "로그를 불러오지 못했습니다: {reason}",
-    description:
-      "Inline banner over loaded log lines when a later read was refused; reason is the server's refusal",
-  },
   "logs.observabilityViewEyebrow": {
     message: "관측성 보기",
     description:

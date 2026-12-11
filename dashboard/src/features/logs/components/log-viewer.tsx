@@ -12,10 +12,7 @@ import { AlertCircle, WifiOff } from "lucide-react";
 import { PlanBillingLink } from "@/common/components/plan-billing-link";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
 import { useTranslations } from "@/common/hooks/use-translations";
-import {
-  planFeatureRequired,
-  relayableReason,
-} from "@/common/lib/graphql-error";
+import { planFeatureRequired } from "@/common/lib/graphql-error";
 import { useUrlEcho } from "@/common/hooks/use-url-echo";
 import { cn } from "@/common/lib/utils/utils.ts";
 import { EmptyState } from "@/common/components/empty-state";
@@ -396,7 +393,6 @@ export function LogViewer({
 
   // One body per state (store-unavailable / error / loading-first / empty /
   // list) — resolved to a single node so the render stays flat.
-  const historyReason = relayableReason(history.error);
   // The stream line under a state as under lines: a failed history read or an
   // empty range says nothing about whether new lines are still arriving.
   const streamLine = tailing ? <StreamStatus status={stream.status} /> : null;
@@ -416,7 +412,7 @@ export function LogViewer({
         }
       />
     );
-  } else if (history.storeUnavailable && history.lines.length === 0) {
+  } else if (history.storeUnavailable) {
     // Request logs / structured filters need the durable store, which isn't
     // wired here (local dev). An explanatory state, not a generic error.
     body = (
@@ -426,8 +422,9 @@ export function LogViewer({
         description={t("logs.storeRequiredBody")}
       />
     );
-  } else if (history.error && history.lines.length === 0) {
-    // Render's words for a failed read, with no button (w4/821).
+  } else if (history.error) {
+    // Render's words for a failed read, with no button (w4/821), in place of
+    // any lines already shown, as Render's list gives way (w4/830).
     body = <LogEmptyState reason="failed" fillViewport error={history.error} />;
   } else if (history.loading && history.lines.length === 0) {
     body = <LogPanelSkeleton fillViewport />;
@@ -468,16 +465,6 @@ export function LogViewer({
           explorer.maximized && LOG_MAXIMIZED_BODY_CLASS,
         )}
       >
-        {history.error ? (
-          <div
-            role="alert"
-            className="rounded-md border border-destructive/30 px-3 py-2 text-sm text-destructive"
-          >
-            {historyReason
-              ? t("logs.errorTitleWithReason", { reason: historyReason })
-              : t("logs.errorTitle")}
-          </div>
-        ) : null}
         {history.hasMore ? (
           <LogTruncationNotice
             partial={history.lines.length < LOG_PAGE_SIZE}

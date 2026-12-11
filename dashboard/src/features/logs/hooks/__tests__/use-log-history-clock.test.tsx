@@ -228,11 +228,17 @@ describe("relative history with real Apollo and virtual reader", () => {
         else request.deny(failure);
         await vi.advanceTimersByTimeAsync(1);
       });
-      expect(screen.getByTestId("error").textContent).not.toBe("");
-      count(failure === "network" ? 100 : 0);
-      if (failure === "network")
+      // A Live tail re-read that fails keeps the lines and says nothing, as
+      // Render's tail does; a refusal drops them for its state (w4/830).
+      if (failure === "network") {
+        expect(screen.getByTestId("error").textContent).toBe("");
+        count(100);
         expect(container.querySelector("[data-log-viewport]")).toBe(viewport);
-      else expect(screen.getByTestId("more")).toHaveTextContent("false");
+      } else {
+        expect(screen.getByTestId("error").textContent).not.toBe("");
+        count(0);
+        expect(screen.getByTestId("more")).toHaveTextContent("false");
+      }
       server.client.stop();
     },
   );
