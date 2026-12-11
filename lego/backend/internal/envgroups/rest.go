@@ -117,7 +117,7 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		// listed workspace is authorized before any filter argument is judged,
 		// so an unauthorized caller reads the authz refusal, never a 400
 		// naming which argument was wrong.
-		bound, _, err := s.authorizeGroupsList(r.Context(), EnvGroupListFilter{
+		bound, scope, err := s.authorizeGroupsList(r.Context(), EnvGroupListFilter{
 			OwnerIDs: ownerIDs, EnvironmentIDs: core.QueryList(q, "environmentId"),
 		})
 		if err != nil {
@@ -127,6 +127,9 @@ func (s *Service) RegisterREST(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
+		// Match on the head's storage spelling: the public evm- alias every
+		// view answers with names the same environment as its env- key.
+		filter.OwnerIDs, filter.EnvironmentIDs = scope.OwnerIDs, scope.EnvironmentIDs
 		out, err := s.listEnvGroupsFilteredFetched(bound, filter)
 		if err != nil {
 			return nil, err
