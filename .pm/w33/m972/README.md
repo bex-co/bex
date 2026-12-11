@@ -48,5 +48,5 @@ Eight tasks, 205m (3h25m).
 - **Expected outcome:** no service stores a setting nothing runs, and Blueprint export stops failing with `503 BLUEPRINT_GENERATE_FAILED` "this is a bex bug" on static sites.
 - **Why now:** cheap while production holds none of these values. [w33/027](../027.md) changes the same `checkCommands`, so this goes first. The [ADR018 row](../../../docs/ADR018/services-lifecycle.md) "Runtime, build strategy + Root Directory" reads ✅ on all four surfaces while these writes succeed.
 - **Render parity:** included, because create and update on REST, GraphQL and MCP change.
-- **Coordination:** [w37/m971](../../w37/m971/README.md) is open and changes the refusal order of `create_web_service`. t003 rebases onto it rather than waiting.
+- **Coordination:** [w37/m971](../../w37/done/m971/README.md) landed in `ba570958b9` while this was filed and changed the refusal order of `create_web_service`. t003 builds on it.
 - **Left in w34-routine:** none of 402 or 386. 402's docker-to-native step is moot once t001 holds: no dead build command can be stored, and production holds none.
