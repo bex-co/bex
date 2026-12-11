@@ -34,11 +34,13 @@ export function isCancelableDeployStatus(status: string): boolean {
 }
 
 /** Render's one `FAILED`, which bex splits by the step that failed. */
-const FAILED_STATUSES = new Set([
+export const FAILED_DEPLOY_STATUSES = [
   "build_failed",
   "pre_deploy_failed",
   "update_failed",
-]);
+] as const;
+
+const FAILED_STATUSES = new Set<string>(FAILED_DEPLOY_STATUSES);
 
 export function isFailedDeployStatus(status: string): boolean {
   return FAILED_STATUSES.has(status);

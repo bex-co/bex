@@ -20,12 +20,15 @@ import { Route as MetricsRoute } from "../services.$serviceId.metrics";
 import { Route as EventsRoute } from "../services.$serviceId.events";
 import { Route as StaticMetricsRoute } from "../static.$serviceId.metrics";
 import { Route as StaticLogsRoute } from "../static.$serviceId.logs";
+import { Route as StaticEventsRoute } from "../static.$serviceId.events";
+import { DeploysDocument } from "@/graphql/definitions";
 
 // w3/m707: a link Render's dashboard builds into a service's sub-page opens
 // the same bex page in the same state (the Shell's:
 // service-shell-instance-routes.test.tsx). The real alias routes, sub-path
 // landings and search validators run; each page is a stub naming itself, and
-// the router client answers the service's type.
+// the router client answers the service's type, and a static site's failed
+// deploys (w4/836).
 
 const SERVICE_PAGES = ["disk", "logs", "metrics", "events", "deploys"];
 const VALIDATORS: Record<string, AnyRoute> = {
@@ -34,7 +37,11 @@ const VALIDATORS: Record<string, AnyRoute> = {
   events: EventsRoute as unknown as AnyRoute,
 };
 
-async function land(href: string, type = "web_service") {
+async function land(
+  href: string,
+  type = "web_service",
+  failedDeploys: string[] = [],
+) {
   const root = createRootRoute({ component: Outlet });
   const route = (path: string, from: AnyRoute, parent: AnyRoute = root) =>
     createRoute({
@@ -72,7 +79,8 @@ async function land(href: string, type = "web_service") {
         route("$", ServiceSubpath as unknown as AnyRoute, services),
       ]),
       statics.addChildren([
-        stub(statics, "events"),
+        stub(statics, "events", StaticEventsRoute as unknown as AnyRoute),
+        stub(statics, "deploys/$deployId"),
         stub(statics, "metrics", StaticMetricsRoute as unknown as AnyRoute),
         stub(statics, "logs", StaticLogsRoute as unknown as AnyRoute),
         route("$", StaticSubpath as unknown as AnyRoute, statics),
@@ -81,7 +89,10 @@ async function land(href: string, type = "web_service") {
     history: createMemoryHistory({ initialEntries: [href] }),
     context: {
       client: {
-        query: async () => ({ data: { server: { type } } }),
+        query: async ({ query }: { query: unknown }) =>
+          query === DeploysDocument
+            ? { data: { deploys: failedDeploys.map((id) => ({ id })) } }
+            : { data: { server: { type } } },
       } as never,
       session: null,
     },
@@ -163,13 +174,48 @@ describe("a service's Render sub-page links (w3/m707)", () => {
     ).toMatchObject({ et: "DeployEnded" });
   });
 
-  it("opens a static site's legacy Metrics period, and its Events for a page it has not", async () => {
+  it("opens a static site's legacy Metrics period", async () => {
     const metrics = await land("/static/srv-s/metrics/24h", "static_site");
     expect(metrics.pathname).toBe("/static/srv-s/metrics");
     expect(metrics.search).toEqual({ range: "24h" });
-    expect(
-      (await land("/static/srv-s/shell/lqtnn", "static_site")).pathname,
-    ).toBe("/static/srv-s/events");
+  });
+
+  // w4/836: Render's plan page sends a static site to its root. Its tree
+  // draws Shell, Disk and Compute for a static site, and Scaling replaces
+  // itself with Compute; bex lands each on Events, a difference ADR018's
+  // Static site row records.
+  it.each([
+    "plan",
+    "shell",
+    "shell/lqtnn",
+    "disks",
+    "compute",
+    "scaling?from=1#size",
+  ])("lands a static site's /%s on its Events", async (page) => {
+    const location = await land(`/static/srv-s/${page}`, "static_site");
+    expect(location.pathname).toBe("/static/srv-s/events");
+    expect(location.search).toEqual({});
+    expect(await screen.findByText("page:events")).toBeVisible();
+  });
+
+  // w4/836: Render's `builds/:buildId` for every type, a static site's too.
+  it("opens a static site's build on the failed deploy that ran it", async () => {
+    const location = await land("/static/srv-s/builds/dep-b", "static_site", [
+      "dep-a",
+      "dep-b",
+    ]);
+    expect(location.pathname).toBe("/static/srv-s/deploys/dep-b");
+    expect(await screen.findByText("page:deploys/$deployId")).toBeVisible();
+  });
+
+  it("opens a static site's build that did not fail recently on Events filtered to Deploy ended", async () => {
+    const location = await land(
+      "/static/srv-s/builds/dep-b?from=1",
+      "static_site",
+      ["dep-a"],
+    );
+    expect(location.pathname).toBe("/static/srv-s/events");
+    expect(location.search).toEqual({ et: "DeployEnded" });
   });
 
   // w4/828: Render's route tree serves `logs` (its ServerLogs) for a static

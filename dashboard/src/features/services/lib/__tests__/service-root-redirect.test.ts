@@ -11,6 +11,7 @@ import {
   redirectServiceSubpath,
 } from "../service-root-redirect";
 import type { RouterContext } from "@/common/types/router-context";
+import { DeploysDocument } from "@/graphql/definitions";
 
 /** Capture the redirect `redirectServiceRoot` throws (it never returns). */
 function caught(serviceId: string, type?: string | null): unknown {
@@ -82,10 +83,14 @@ async function thrown(load: Promise<unknown>): Promise<unknown> {
 describe("the bare service URL (w3/m706)", () => {
   it("lands a live service on its type's primary tab", async () => {
     expect(
-      await thrown(redirectServiceRootByType(clientFor("web_service"), "srv-1")),
+      await thrown(
+        redirectServiceRootByType(clientFor("web_service"), "srv-1"),
+      ),
     ).toMatchObject({ options: { to: "/services/$serviceId/deploys" } });
     expect(
-      await thrown(redirectServiceRootByType(clientFor("static_site"), "srv-1")),
+      await thrown(
+        redirectServiceRootByType(clientFor("static_site"), "srv-1"),
+      ),
     ).toMatchObject({ options: { to: "/static/$serviceId/events" } });
   });
 
@@ -171,9 +176,26 @@ describe("a cron job's Runs, Deploys and Compute URLs (w3/m554)", () => {
     ).toMatchObject({ options: { to: "/services/$serviceId/deploys" } });
     expect(
       await thrown(
-        redirectBuildsByType(clientFor("static_site"), "srv-1", "dep-2"),
+        redirectBuildsByType(clientFor("static_site"), "srv-1", undefined),
       ),
     ).toMatchObject({ options: { to: "/static/$serviceId/events" } });
+  });
+
+  it("lands a static site's build as its /static URL does (w4/836)", async () => {
+    expect(
+      await thrown(
+        redirectBuildsByType(
+          staticSiteWithFailedDeploys(["dep-2"]),
+          "srv-1",
+          "dep-2",
+        ),
+      ),
+    ).toMatchObject({
+      options: {
+        to: "/static/$serviceId/deploys/$deployId",
+        params: { serviceId: "srv-1", deployId: "dep-2" },
+      },
+    });
   });
 
   it("sends a cron job's Compute URL to Settings' Compute section", async () => {
@@ -377,7 +399,20 @@ describe("a service URL's sub-path with no page of its own (w3/m707)", () => {
       ),
     ).toMatchObject({ options: { href: "/static/srv-2/metrics?range=24h" } });
     // Logs is a page of its own (w4/828), so its URL never reaches here.
-    for (const splat of ["disks", "shell/lqtnn", "scaling"]) {
+    // Render's plan page sends a static site to its root; it draws its
+    // Shell, Disk and Compute pages, where bex lands on Events (ADR018's
+    // Static site row, w4/836), and its Scaling replaces itself with
+    // Compute. A build URL with more segments is Render's `*`, the root.
+    for (const splat of [
+      "plan",
+      "disks",
+      "shell",
+      "shell/lqtnn",
+      "compute",
+      "scaling",
+      "builds",
+      "builds/dep-1/logs",
+    ]) {
       expect(
         await thrown(
           redirectServiceSubpath(
@@ -404,5 +439,103 @@ describe("a service URL's sub-path with no page of its own (w3/m707)", () => {
         ),
       ),
     ).toMatchObject({ options: { href: "/static/srv-gone/metrics?range=1h" } });
+  });
+});
+
+/**
+ * A static site whose Server read answers its type and whose ten most recent
+ * failed deploys are `failed`, recording each Deploys read's variables.
+ */
+function staticSiteWithFailedDeploys(
+  failed: string[],
+  reads: unknown[] = [],
+): RouterContext["client"] {
+  return {
+    query: async ({
+      query,
+      variables,
+    }: {
+      query: unknown;
+      variables: unknown;
+    }) => {
+      if (query !== DeploysDocument) {
+        return { data: { server: { type: "static_site" } } };
+      }
+      reads.push(variables);
+      return { data: { deploys: failed.map((id) => ({ id })) } };
+    },
+  } as unknown as RouterContext["client"];
+}
+
+// Render's service tree routes `builds/:buildId` for every type, a static
+// site's included (w4/836): the failed deploy that ran the build, among the
+// ten most recent, else the root with `?et=DeployEnded`.
+describe("a static site's build URL (w4/836)", () => {
+  it("opens the failed deploy that ran the build", async () => {
+    const reads: unknown[] = [];
+    const error = await thrown(
+      redirectServiceSubpath(
+        staticSiteWithFailedDeploys(["dep-9", "dep-2"], reads),
+        "srv-2",
+        "builds/dep-2",
+        "/static",
+        at("/static/srv-2/builds/dep-2?x=1#top", { x: 1 }, "top"),
+      ),
+    );
+    expect(isRedirect(error)).toBe(true);
+    expect(error).toMatchObject({
+      options: {
+        to: "/static/$serviceId/deploys/$deployId",
+        params: { serviceId: "srv-2", deployId: "dep-2" },
+        replace: true,
+      },
+    });
+    // Render keeps neither the link's query nor its hash.
+    expect(error).not.toHaveProperty("options.search");
+    expect(error).not.toHaveProperty("options.hash");
+    expect(reads).toEqual([
+      {
+        serviceId: "srv-2",
+        status: ["build_failed", "pre_deploy_failed", "update_failed"],
+        limit: 10,
+      },
+    ]);
+  });
+
+  it("opens Events filtered to Deploy ended for a build that did not fail recently", async () => {
+    for (const failed of [["dep-9"], []]) {
+      const error = await thrown(
+        redirectServiceSubpath(
+          staticSiteWithFailedDeploys(failed),
+          "srv-2",
+          "builds/dep-2",
+          "/static",
+          at("/static/srv-2/builds/dep-2"),
+        ),
+      );
+      expect(isRedirect(error)).toBe(true);
+      expect(error).toMatchObject({
+        options: {
+          to: "/static/$serviceId/events",
+          params: { serviceId: "srv-2" },
+          search: { et: "DeployEnded" },
+          replace: true,
+        },
+      });
+    }
+  });
+
+  it("sends another type's build under /static to its own base", async () => {
+    expect(
+      await thrown(
+        redirectServiceSubpath(
+          clientFor("web_service"),
+          "srv-1",
+          "builds/dep-2",
+          "/static",
+          at("/static/srv-1/builds/dep-2"),
+        ),
+      ),
+    ).toMatchObject({ options: { href: "/services/srv-1/builds/dep-2" } });
   });
 });

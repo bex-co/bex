@@ -50,7 +50,11 @@ export function serviceSubpathLanding(
   return { page: null };
 }
 
-/** The landings a static site's own pages hold: it has no Disk. */
+/**
+ * The landings a static site's own pages hold. It has no Disk: Render's tree
+ * draws its Disk page for a static site, and bex lands the URL on Events
+ * (ADR018's Static site row, w4/836).
+ */
 export const STATIC_SUBPATH_PAGES: ReadonlySet<ServiceSubpathPage> = new Set([
   "/metrics",
   "/deploys/$deployId",

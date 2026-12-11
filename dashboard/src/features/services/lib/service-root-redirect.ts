@@ -3,11 +3,18 @@ import {
   redirect,
   type ParsedLocation,
 } from "@tanstack/react-router";
-import { ServerDocument } from "@/graphql/definitions";
+import { DeploysDocument, ServerDocument } from "@/graphql/definitions";
 import type { RouterContext } from "@/common/types/router-context";
-import { isCronType } from "@/features/services/lib/service-type";
+import {
+  isCronType,
+  isStaticSiteType,
+} from "@/features/services/lib/service-type";
 import { isSuspended } from "@/features/services/lib/status";
-import { redirectPreservingSuffix } from "@/common/lib/render-alias";
+import { FAILED_DEPLOY_STATUSES } from "@/features/deploys/lib/deploy-status";
+import {
+  redirectPreservingSuffix,
+  splatParts,
+} from "@/common/lib/render-alias";
 import {
   serviceBaseForType,
   type ServiceBase,
@@ -28,15 +35,18 @@ import {
  * Events feed); a cron job lands on Runs, the page Render shows at `/cron/<id>`
  * (w3/m554); every other type lives at `/services/<id>` and lands on Deploys.
  * `type` is the raw wire serviceType (`static_site`, `web_service`, …); an
- * unknown/absent type falls back to the `/services` Deploys default.
+ * unknown/absent type falls back to the `/services` Deploys default. `search`
+ * is a query the landing carries, none by default.
  */
 export function redirectServiceRoot(
   serviceId: string,
   type?: string | null,
+  search?: Record<string, string>,
 ): never {
   throw redirect({
     to: primaryTab(type),
     params: { serviceId },
+    ...(search && { search }),
     replace: true,
   });
 }
@@ -81,9 +91,10 @@ export async function redirectRunsByType(
  * a build's detail is `/cron/<id>/builds/<id>` (w3/m554,
  * docs/render-artifacts/cron-dashboard.md). A cron job's build is its deploy,
  * so its Builds URL lands on its Deploys page with its query (the filters
- * w4/284 keeps in the URL), and a build's on that deploy's detail. Another
- * type never had a Builds URL, so it lands on its primary tab; an unknown type
- * takes the cron job's way, since the Deploys page is what Builds became.
+ * w4/284 keeps in the URL), and a build's on that deploy's detail. A static
+ * site's build lands as Render's lands it (redirectStaticBuild). Another type
+ * lands on its primary tab; an unknown type takes the cron job's way, since
+ * the Deploys page is what Builds became.
  */
 export async function redirectBuildsByType(
   client: RouterContext["client"],
@@ -91,6 +102,9 @@ export async function redirectBuildsByType(
   deployId: string | undefined,
 ): Promise<never> {
   const type = await serviceType(client, serviceId);
+  if (type !== null && isStaticSiteType(type) && deployId) {
+    return redirectStaticBuild(client, serviceId, deployId);
+  }
   if (type !== null && !isCronType(type)) redirectServiceRoot(serviceId, type);
   if (deployId) {
     throw redirect({
@@ -106,6 +120,36 @@ export async function redirectBuildsByType(
     search: true,
     replace: true,
   });
+}
+
+/**
+ * Render's `/static/<id>/builds/<buildId>` (its service route tree's
+ * `builds/:buildId`, w4/836): the deploy that ran the build when it is among
+ * the site's ten most recent failed deploys, else the site's root with
+ * `?et=DeployEnded`, which bex's root, Events, reads as its filter.
+ * A static site's build is its deploy: bex names a service's build by its
+ * deploy's `dep-` id, and a static site cannot build from a Build Source.
+ * Neither landing keeps the link's own query or hash, as Render's do not.
+ */
+export async function redirectStaticBuild(
+  client: RouterContext["client"],
+  serviceId: string,
+  buildId: string,
+): Promise<never> {
+  const { data } = await client.query({
+    query: DeploysDocument,
+    variables: { serviceId, status: [...FAILED_DEPLOY_STATUSES], limit: 10 },
+    fetchPolicy: "network-only",
+    errorPolicy: "all",
+  });
+  if (data?.deploys?.some((deploy) => deploy?.id === buildId)) {
+    throw redirect({
+      to: "/static/$serviceId/deploys/$deployId",
+      params: { serviceId, deployId: buildId },
+      replace: true,
+    });
+  }
+  redirectServiceRoot(serviceId, "static_site", { et: "DeployEnded" });
 }
 
 /**
@@ -179,7 +223,8 @@ export async function redirectPlanByType(
  * Shared beforeLoad body for both service sub-path routes (`/services/<id>/$`
  * and `/static/<id>/$`, w3/m707). A service under the other base goes to its
  * own with the sub-path kept, where that tree's pages answer it, so
- * `/static/<web-id>/logs` opens Logs. Otherwise a sub-path with no page of
+ * `/static/<web-id>/logs` opens Logs. A static site's build lands as
+ * Render's does (redirectStaticBuild). Otherwise a sub-path with no page of
  * its own lands where serviceSubpathLanding sends it, query and hash kept;
  * the root, and a page a static site has not, land on the type's primary
  * tab.
@@ -198,6 +243,15 @@ export async function redirectServiceSubpath(
       `${canonical}/${encodeURIComponent(serviceId)}/${splat ?? ""}`,
       location,
     );
+  }
+  const [segment, buildId, ...rest] = splatParts(splat);
+  if (
+    base === "/static" &&
+    segment === "builds" &&
+    buildId !== undefined &&
+    rest.length === 0
+  ) {
+    return redirectStaticBuild(client, serviceId, buildId);
   }
   const { page, deployId = "", search } = serviceSubpathLanding(splat);
   if (!page || (base === "/static" && !STATIC_SUBPATH_PAGES.has(page))) {
