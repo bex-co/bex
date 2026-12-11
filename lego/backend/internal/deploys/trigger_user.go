@@ -45,12 +45,18 @@ var personTriggers = map[string]bool{
 // usr- id and email, resolved from the stored subject in one read of each
 // lookup for every deploy given, as the events feed resolves its people
 // (core.ResolveUserRefs). An API key's deploy and cancel stored its
-// creator's subject (core.ActingSubject, w1/m805), so they name that member.
-// A deploy names nobody when the subject is not a person's (the client of a
-// key with no recorded creator, or one made before w1/m805, which has no user
-// id) or has no email (an account since deleted), when a lookup fails, and for a scoped API key
-// without View workspace members, the permission that reads people's emails
-// (keyPermissionOps). The deploy read itself never fails on it.
+// creator's subject (core.ActingSubject, w1/m805), so they name that member;
+// one made before w1/m805 stored the key's client id, which names the key's
+// creator at read time (core.KeyCreatorSubjects), as the events feed names
+// her for the same deploy (w37/011). The creators cost a second read only on
+// a page that names a key.
+//
+// A deploy names nobody when the subject is not a person's and no live key's
+// with a recorded creator (a key with no recorded creator, a revoked key, any
+// other client), when the person has no email (an account since deleted),
+// when a lookup fails, and for a scoped API key without View workspace
+// members, the permission that reads people's emails (keyPermissionOps). The
+// deploy read itself never fails on it.
 func (s *Service) withPeople(ctx context.Context, views []DeployView) {
 	type ask struct {
 		subject string
@@ -80,8 +86,36 @@ func (s *Service) withPeople(ctx context.Context, views []DeployView) {
 		return
 	}
 	people := core.ResolveUserRefs(ctx, s.Emails, s.UserIDs, refs)
+	if people == nil {
+		// Nothing tells a person from a key, so no key's creator is asked for.
+		return
+	}
+	var keys []string
 	for _, a := range asks {
-		if _, person := people[a.subject]; person && a.ref.Email != "" {
+		if _, person := people[a.subject]; !person && !store.DeletedSubject(a.subject) {
+			keys = append(keys, a.subject)
+		}
+	}
+	var creators, creatorIDs map[string]string
+	if s.Base != nil {
+		creators = core.KeyCreatorSubjects(ctx, s.KeyCreators, keys)
+	}
+	var creatorRefs []*core.UserRef
+	for _, a := range asks {
+		if creator, ok := creators[a.subject]; ok {
+			a.ref.ID, a.ref.Email = creator, ""
+			creatorRefs = append(creatorRefs, a.ref)
+		}
+	}
+	if len(creatorRefs) > 0 {
+		creatorIDs = core.ResolveUserRefs(ctx, s.Emails, s.UserIDs, creatorRefs)
+	}
+	for _, a := range asks {
+		_, named := people[a.subject]
+		if creator, ok := creators[a.subject]; ok {
+			_, named = creatorIDs[creator]
+		}
+		if named && a.ref.Email != "" {
 			*a.named = a.ref
 		}
 	}

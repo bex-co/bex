@@ -21,6 +21,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -356,5 +357,69 @@ func TestTriggerDetailsClientNeedsOnlyViewDeploys(t *testing.T) {
 	}
 	if user := triggerUserOf(t, svc, ctx, "dep-1"); user != nil {
 		t.Errorf("user = %v, want null without View workspace members", user)
+	}
+}
+
+// A deploy or a cancel an API key made before w1/m805 stored the key's own
+// client, not its creator. The deploy page names the creator from it at read
+// time, as the events feed names her for the same deploy (w37/011), in one
+// more read of each lookup for the page. A key with no recorded creator, a
+// revoked key and a key whose creator's account is gone still name nobody,
+// and a scoped key without View workspace members reads nobody.
+func TestPreKeyCreatorStampDeploysNameTheKeysCreator(t *testing.T) {
+	keys := coretest.KeyCreators{"key-client": "kratos-alice", "key-old": "", "key-orphan": "kratos-gone"}
+	byKey := func(id, subject string) store.Deploy {
+		return store.Deploy{ID: id, Trigger: store.TriggerAPI, TriggeredBy: subject,
+			CanceledBy: store.DeployCanceler{Subject: subject, APIKey: true}}
+	}
+	rows := []store.Deploy{
+		byKey("dep-key", "key-client"),
+		{ID: "dep-key-manual", Trigger: store.TriggerManual, TriggeredBy: "key-client"},
+		{ID: "dep-key-push", Trigger: store.TriggerNewCommit, TriggeredBy: "key-client"},
+		byKey("dep-old", "key-old"),
+		byKey("dep-revoked", "key-revoked"),
+		byKey("dep-orphan", "key-orphan"),
+	}
+	aliceRef := map[string]any{"id": "usr-00000000000000000001", "email": "alice@example.com"}
+	want := map[string][2]map[string]any{ // deploy → {triggerDetails.user, canceledBy}
+		"dep-key":        {aliceRef, aliceRef},
+		"dep-key-manual": {aliceRef, nil},
+	}
+	for name, tc := range map[string]struct {
+		grant keyGrant
+		named bool
+	}{
+		"members visible":  {keyGrant(core.AllKeyGrant()), true},
+		"deploys readable": {scopedKey(core.KeyGrantEntry{Permission: "deploys", Level: core.KeyLevelRead}), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, dir := cancelUserFixture(t, slices.Clone(rows)...)
+			svc.KeyCreators, svc.KeyGrants = keys, tc.grant
+			res := graphql.Do(graphql.Params{Schema: testSchema(t, svc), Context: core.WithIdentity(context.Background(), apiKey),
+				RequestString: `{ deploys(serviceId: "web") { id triggerDetails { user { id email } } canceledBy { id email } } }`})
+			if len(res.Errors) > 0 {
+				t.Fatalf("GraphQL: %v", res.Errors)
+			}
+			for _, row := range res.Data.(map[string]any)["deploys"].([]any) {
+				d := row.(map[string]any)
+				id := d["id"].(string)
+				wantPeople := want[id]
+				if !tc.named {
+					wantPeople = [2]map[string]any{}
+				}
+				for i, got := range []any{d["triggerDetails"].(map[string]any)["user"], d["canceledBy"]} {
+					if wantRef := wantPeople[i]; wantRef == nil {
+						if got != nil {
+							t.Errorf("%s person %d = %v, want null", id, i, got)
+						}
+					} else if ref, _ := got.(map[string]any); ref["id"] != wantRef["id"] || ref["email"] != wantRef["email"] {
+						t.Errorf("%s person %d = %v, want %v", id, i, got, wantRef)
+					}
+				}
+			}
+			if tc.named && (dir.emailReads != 2 || dir.idReads != 2) {
+				t.Errorf("reads = %d emails, %d ids, want two each: the page's subjects, then its keys' creators", dir.emailReads, dir.idReads)
+			}
+		})
 	}
 }
