@@ -45,6 +45,10 @@
 
 - [ ] **m960** — [Dropping an env var from `render.yaml` stops the Blueprint managing it](blocked/m960/README.md) (8 tasks) ← transferred from w34-routine/548, same brainstorm, item 3; reproduced on `origin/main` `d3d1bc4c3e` — **BLOCKED (pin must carry `9c29d1dc96`, then t004 replays the definition of done in `bex-canary` with a disposable Blueprint and deletes it)**. t001–t003 and t005–t007 done: a file that drops a variable plans an `envVars` update, and its sync rewrites `bex.co/blueprint-env` so every surface lists the variable as an ordinary one, value kept.
 
+- [ ] **m972** — [A service stores only the build and start settings its runtime reads](m972/README.md) (8 tasks) ← `/pm-brainstorm one aspect of render parity to w33` (build and start settings follow the runtime), item 1, 2026-12-10, filed by `/pmx them all to w33`; absorbs w34-routine/402 and 386, re-verified on `6c60587d96`. Refusing on every write except MCP create, which ignores the other runtime's arguments as Render's tool does, is the proposal's recommendation; Render's REST answer stays unmeasured until Render access exists (the w33/023 gate)
+
+- [ ] **m973** — [Switching a service or build source off Docker leaves no Docker settings behind, and MCP can switch a runtime](m973/README.md) (8 tasks) ← same brainstorm, item 2; absorbs w34-routine/401, 289 and the `runtime` half of 287, re-verified on `6c60587d96`. Clearing the old runtime's settings on a switch is the proposal's recommendation, following Render's read model and bex's own Blueprint sync
+
 ## Inbox
 
 - [x] **022** — [Custom-domain lists filter and page the same on REST, GraphQL and MCP, as Render's list does](done/022.md) (~1h) ← transferred from w34-routine/293, same brainstorm, item 4 — **DONE 2026-12-10**. MCP pages every call in name order like REST, and GraphQL and MCP take `name`, `createdBefore` and `createdAfter` through REST's filter.
@@ -52,6 +56,12 @@
 - [ ] **023** — [Record the user's sign-off, or a Render capture, for the four custom-domain rules bex defined itself](blocked/023.md) (~30m; needs the user's answer) ← same brainstorm, item 5 — **BLOCKED (user to sign off the four custom-domain rules or provide Render access)**. Render's custom-domains page, read again 2026-12-10, still says nothing on any of the four.
 
 - [x] **024** — [A service create or Blueprint that declares custom domains past the plan's allowance asks for a payment method while the meter is live](done/024.md) (~1h) ← follow-up from w33/m919 t003 (2026-12-10): only the Add Custom Domain verb asks today — **DONE 2026-12-10**. A create and its dry run ask after their host checks, and a Blueprint asks once for its whole stack before any write.
+
+- [ ] **025** — [A service switched between a native runtime and a Docker or image source follows its new source's port rule](025.md) (~1h) ← same brainstorm, item 3; transfers what remains of w34-routine/373. Depends on m973 t001
+
+- [ ] **026** — [REST `PATCH` reads `envSpecificDetails` by the service's runtime](026.md) (~1h) ← same brainstorm, item 4; transfers w34-routine/535
+
+- [ ] **027** — [Commands on a service linked to a build source follow the build source](027.md) (~45m) ← same brainstorm, item 5; transfers w34-routine/291. Depends on m972 t001
 
 - [x] **021** — [Show the detected port after a successful web deploy](done/021.md). Production replay on `58b9a011d998` confirmed one port and docs pair 300 seconds after the live line across CLI, GraphQL and MCP.
 
