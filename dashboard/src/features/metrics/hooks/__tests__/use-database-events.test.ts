@@ -144,6 +144,111 @@ describe("useDatabaseEvents", () => {
     expect(result.current.events.map((e) => e.id)).toEqual(["evt-1"]);
   });
 
+  it("reads the types include names, and says the read settled once every page is in", async () => {
+    const fetchMore = serve(
+      page(
+        [event("evt-2", "2026-12-10T10:00:00Z")],
+        true,
+        "2026-12-10T10:00:00Z",
+      ),
+      [page([event("evt-1", "2026-12-10T09:00:00Z")], false)],
+    );
+
+    const { result, rerender } = renderHook(() =>
+      useDatabaseEvents("dpg-abc", {
+        ...window,
+        include: ["postgres_restarted"],
+      }),
+    );
+    const [, options] = mockUseQuery.mock.calls[0] as [
+      unknown,
+      { variables: Record<string, unknown> },
+    ];
+    expect(options.variables.include).toEqual(["postgres_restarted"]);
+    // A page is left: older events are not loaded yet.
+    expect(result.current.settled).toBe(false);
+    expect(result.current.loadedFrom).toBe(Date.parse("2026-12-10T10:00:00Z"));
+
+    await waitFor(() => expect(fetchMore).toHaveBeenCalledTimes(1));
+    rerender();
+    expect(result.current.settled).toBe(true);
+    expect(result.current.loadedFrom).toBeUndefined();
+  });
+
+  it("drops a page in flight for a pick the panel has left", async () => {
+    let resolvePage: (() => void) | undefined;
+    let data = page(
+      [event("evt-2", "2026-12-10T10:00:00Z")],
+      true,
+      "2026-12-10T10:00:00Z",
+    );
+    const fetchMore = vi.fn(
+      ({
+        updateQuery,
+      }: {
+        updateQuery: (
+          previous: typeof data,
+          input: { fetchMoreResult: typeof data },
+        ) => typeof data;
+      }) =>
+        new Promise<void>((resolve) => {
+          resolvePage = () => {
+            data = updateQuery(data, {
+              fetchMoreResult: page(
+                [event("evt-old", "2026-12-10T09:00:00Z")],
+                false,
+              ),
+            });
+            resolve();
+          };
+        }),
+    );
+    // Apollo answers each pick's read apart: the new one has nothing yet.
+    mockUseQuery.mockImplementation(
+      (
+        _document: unknown,
+        { variables }: { variables: { include?: string[] } },
+      ) =>
+        variables.include?.[0] === "postgres_restarted"
+          ? { data, loading: false, error: undefined, fetchMore }
+          : { data: undefined, loading: true, error: undefined, fetchMore },
+    );
+
+    const { result, rerender } = renderHook(
+      ({ include }: { include?: string[] }) =>
+        useDatabaseEvents("dpg-abc", { ...window, include }),
+      { initialProps: { include: ["postgres_restarted"] } },
+    );
+    await waitFor(() => expect(fetchMore).toHaveBeenCalledTimes(1));
+    // The pick changes while the older page is on its way.
+    rerender({ include: ["plan_changed"] });
+    expect(result.current).toMatchObject({
+      events: [],
+      loading: true,
+      settled: false,
+    });
+    resolvePage?.();
+    rerender({ include: ["postgres_restarted"] });
+
+    expect(result.current.events.map((e) => e.id)).toEqual(["evt-2"]);
+  });
+
+  it("stops at Render's 2,000 events and says where the loaded ones start", () => {
+    const many = Array.from({ length: 2000 }, (_, i) =>
+      event(
+        `evt-${i}`,
+        new Date(Date.parse(window.endTime) - i * 1000).toISOString(),
+      ),
+    );
+    const fetchMore = serve(page(many, true, "2026-12-10T00:00:01Z"), []);
+
+    const { result } = renderHook(() => useDatabaseEvents("dpg-abc", window));
+
+    expect(fetchMore).not.toHaveBeenCalled();
+    expect(result.current.settled).toBe(true);
+    expect(result.current.loadedFrom).toBe(Date.parse(many[1999].timestamp!));
+  });
+
   it("reads nothing when skipped", () => {
     serve(page([event("evt-1", "2026-12-10T09:00:00Z")], true, "x"), []);
 
@@ -157,5 +262,7 @@ describe("useDatabaseEvents", () => {
     ];
     expect(options.skip).toBe(true);
     expect(result.current.events).toEqual([]);
+    expect(result.current).toMatchObject({ loading: false, settled: true });
+    expect(result.current.loadedFrom).toBeUndefined();
   });
 });

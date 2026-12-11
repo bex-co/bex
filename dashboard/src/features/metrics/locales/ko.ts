@@ -1308,6 +1308,382 @@ const koMetrics: Record<string, TranslationEntry> = {
     message: "인스턴스 ID를 복사하지 못했습니다",
     description: "Toast when the clipboard refused Copy instance ID (w4/717)",
   },
+  "metrics.databaseEventGroup.databaseStatus": {
+    message: "데이터베이스 상태",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
+  },
+  "metrics.databaseEventGroup.backups": {
+    message: "백업",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
+  },
+  "metrics.databaseEventGroup.pitr": {
+    message: "PITR",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007); PITR is point-in-time recovery",
+  },
+  "metrics.databaseEventGroup.upgrades": {
+    message: "업그레이드",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
+  },
+  "metrics.databaseEventGroup.highAvailability": {
+    message: "고가용성",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
+  },
+  "metrics.databaseEventGroup.maintenance": {
+    message: "유지 관리",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
+  },
+  "metrics.databaseEventGroup.configuration": {
+    message: "구성",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseAvailable": {
+    message: "데이터베이스 사용 가능",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.SuspenderRemoved": {
+    message: "데이터베이스 재개됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.SuspenderAdded": {
+    message: "데이터베이스 일시 중지됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseCreated": {
+    message: "데이터베이스 생성됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseRestarted": {
+    message: "데이터베이스 재시작됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseUnavailable": {
+    message: "데이터베이스 사용 불가",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseBackupStarted": {
+    message: "백업 시작됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseBackupCompleted": {
+    message: "백업 완료됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseBackupFailed": {
+    message: "백업 실패",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseRestoreSucceeded": {
+    message: "복원 성공",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseRestoreFailed": {
+    message: "복원 실패",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseWalArchiveFailed": {
+    message: "WAL 아카이브 실패",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabasePitrCheckpointStarted": {
+    message: "PITR 체크포인트 시작됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabasePitrCheckpointCompleted": {
+    message: "PITR 체크포인트 완료됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabasePitrCheckpointFailed": {
+    message: "PITR 체크포인트 실패",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseUpgradeStarted": {
+    message: "업그레이드 시작됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseUpgradeSucceeded": {
+    message: "업그레이드 성공",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseUpgradeFailed": {
+    message: "업그레이드 실패",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseClusterLeaderChanged": {
+    message: "HA 장애 조치",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseHAStatusChanged": {
+    message: "HA 상태 변경됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseReadReplicaStale": {
+    message: "읽기 복제본 지연",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.ReadReplicasChanged": {
+    message: "읽기 복제본 변경됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.MaintenanceStarted": {
+    message: "유지 관리 시작됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.MaintenanceEnded": {
+    message: "유지 관리 종료됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseConnectionPoolChanged": {
+    message: "연결 풀 변경됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseConnectionPoolEnabledChanged": {
+    message: "연결 풀 전환됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseCredentialsCreated": {
+    message: "자격 증명 생성됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseCredentialsDeleted": {
+    message: "자격 증명 삭제됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseDiskAutoscalingEnabledChanged": {
+    message: "디스크 자동 확장 변경됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseDiskSizeGiBChanged": {
+    message: "디스크 크기 변경됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseParameterOverridesChanged": {
+    message: "매개변수 재정의 변경됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabasePlanChanged": {
+    message: "플랜 변경됨",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.eventsPicker": {
+    message: "이벤트",
+    description:
+      "Metrics toolbar button opening the events picker, beside the count of picked event types (Render's wording, w37/m1007)",
+  },
+  "metrics.eventsPickerSearch": {
+    message: "이벤트 검색",
+    description:
+      "Search box of the Metrics events picker (Render's wording, w37/m1007)",
+  },
+  "metrics.eventsPickerHideGroup": {
+    message: "{group} 항목 숨기기",
+    description:
+      "Accessible label of the button collapsing a group of the Metrics events picker; group is the group's name (Render's wording, w37/m1007)",
+  },
+  "metrics.eventsPickerShowGroup": {
+    message: "{group} 항목 표시",
+    description:
+      "Accessible label of the button expanding a collapsed group of the Metrics events picker; group is the group's name (Render's wording, w37/m1007)",
+  },
+  "metrics.eventsPickerNoMatches": {
+    message: "일치하는 결과가 없습니다.",
+    description:
+      "The Metrics events picker when its search matches no event type (Render's wording, w37/m1007)",
+  },
+  "metrics.eventsPickerResetSearch": {
+    message: "검색 초기화",
+    description:
+      "Link clearing the Metrics events picker's search when it matches nothing (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineShow": {
+    message: "이벤트 타임라인 표시",
+    description:
+      "Tooltip and accessible label of the Metrics toolbar toggle while the event timeline is hidden (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineHide": {
+    message: "이벤트 타임라인 숨기기",
+    description:
+      "Tooltip and accessible label of the Metrics toolbar toggle while the event timeline shows (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineCollapse": {
+    message: "타임라인 접기",
+    description:
+      "Accessible label of the button closing the event timeline's small-screen overlay (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.30m": {
+    message: "지난 30분 동안 아무 일도 없었습니다.",
+    description:
+      "The event timeline's empty state under No events, for the last 30 min range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.1h": {
+    message: "지난 1시간 동안 아무 일도 없었습니다.",
+    description:
+      "The event timeline's empty state under No events, for the last hour range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.4h": {
+    message: "지난 4시간 동안 아무 일도 없었습니다.",
+    description:
+      "The event timeline's empty state under No events, for the last 4 hours range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.12h": {
+    message: "지난 12시간 동안 아무 일도 없었습니다.",
+    description:
+      "The event timeline's empty state under No events, for the last 12 hours range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.24h": {
+    message: "지난 24시간 동안 아무 일도 없었습니다.",
+    description:
+      "The event timeline's empty state under No events, for the last 24 hours range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.2d": {
+    message: "지난 2일 동안 아무 일도 없었습니다.",
+    description:
+      "The event timeline's empty state under No events, for the last 2 days range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.7d": {
+    message: "지난 7일 동안 아무 일도 없었습니다.",
+    description:
+      "The event timeline's empty state under No events, for the last 7 days range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.14d": {
+    message: "지난 14일 동안 아무 일도 없었습니다.",
+    description:
+      "The event timeline's empty state under No events, for the last 14 days range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.30d": {
+    message: "지난 30일 동안 아무 일도 없었습니다.",
+    description:
+      "The event timeline's empty state under No events, for the last 30 days range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.custom": {
+    message: "이 기간에는 아무 일도 없었습니다.",
+    description:
+      "The event timeline's empty state under No events, for a custom range (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineResetFilters": {
+    message: "필터 초기화",
+    description:
+      "Link under the event timeline's empty state while the events picker picks nothing: picks every event type again (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineOlderNotLoaded": {
+    message: "이전 이벤트를 불러오지 않음",
+    description:
+      "Event timeline title when the 2,000 loaded events hold none of the window's older part (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineLoadedFrom": {
+    message: "불러온 이벤트는 {time}부터입니다.",
+    description:
+      "Event timeline line under Older events not loaded; time is the oldest loaded event's date and time (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineBeforeNotLoaded": {
+    message: "{time} 이전 이벤트는 불러오지 않았습니다.",
+    description:
+      "Line closing an event timeline the 2,000-event cap cut short; time is the oldest loaded event's date and time (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailFrom": {
+    message: "이전",
+    description:
+      "Label of a selected database event's detail in the event timeline: the plan before the change (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailTo": {
+    message: "이후",
+    description:
+      "Label of a selected database event's detail in the event timeline: the plan after the change (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailUpdatePlan": {
+    message: "컴퓨팅 플랜 업데이트",
+    description:
+      "Action on a selected plan change in the event timeline when the database is still on that plan: opens its plan page in a new tab (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailReason": {
+    message: "원인",
+    description:
+      "Label of a selected database event's detail in the event timeline: why it happened (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailDatabaseOom": {
+    message: "데이터베이스의 메모리가 부족했습니다.",
+    description:
+      "The Reason of a selected database outage the database's running out of memory caused (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailTrigger": {
+    message: "트리거",
+    description:
+      "Label of a selected database event's detail in the event timeline: who or what started it (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailRestartedByYou": {
+    message: "내가 재시작함",
+    description:
+      "The Trigger of a database restart the viewer made (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailRestartedBy": {
+    message: "{user}님이 재시작함",
+    description:
+      "The Trigger of a database restart another member made; user is their email (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailStartedByYou": {
+    message: "내가 시작함",
+    description:
+      "The Trigger of a database upgrade the viewer started (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailStartedBy": {
+    message: "{user}님이 시작함",
+    description:
+      "The Trigger of a database upgrade another member started; user is their email (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailNewPrimary": {
+    message: "새 기본 인스턴스",
+    description:
+      "Label of a selected database event's detail in the event timeline: the instance a failover promoted (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailAbout": {
+    message: "정보",
+    description:
+      "Label of a selected database event's detail in the event timeline: a note on what it means (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailWalArchiveFailed": {
+    message:
+      "bex가 이 시각 이후의 선행 기록 로그(WAL) 파일을 아카이브하지 못했습니다. 특정 시점 복구로 이후 시각까지 복원하지 못할 수 있습니다.",
+    description:
+      "The About of a selected WAL archive failure (Render's wording with bex for Render, w37/m1007)",
+  },
 };
 
 export default koMetrics;

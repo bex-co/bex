@@ -52,6 +52,7 @@ import {
 } from "@/features/metrics/hooks/use-chart-zoom";
 import {
   ChartEventSelectionContext,
+  useSelectedEventMarker,
   type ChartEventSelection,
 } from "@/features/metrics/hooks/use-chart-event-selection";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
@@ -342,22 +343,17 @@ function ServiceMetricsCharts({
   // deselects it, and a link naming one opens the timeline on it. A link
   // naming none of the window's events loses the key once they have all
   // loaded, as Render's.
-  const selectedMarker = useMemo(() => {
-    const time = Date.parse(search.event ?? "");
-    return markers.find((marker) => marker.time === time);
-  }, [markers, search.event]);
+  const selectedMarker = useSelectedEventMarker(
+    markers,
+    search.event,
+    !eventsLoading && !eventsLoadingMore && !eventsHaveMore && !eventsError,
+    useCallback(() => onSearchChange({ event: undefined }), [onSearchChange]),
+  );
   const selectEvent = useCallback(
     (event: { timestamp?: string | null } | undefined) =>
       onSearchChange({ event: event?.timestamp ?? undefined }),
     [onSearchChange],
   );
-  const eventsSettled =
-    !eventsLoading && !eventsLoadingMore && !eventsHaveMore && !eventsError;
-  useEffect(() => {
-    if (search.event !== undefined && eventsSettled && !selectedMarker) {
-      onSearchChange({ event: undefined });
-    }
-  }, [search.event, eventsSettled, selectedMarker, onSearchChange]);
   // Each newly selected event opens the timeline, as Render's.
   const [openedFor, setOpenedFor] = useState<string>();
   if (selectedMarker?.id !== openedFor) {

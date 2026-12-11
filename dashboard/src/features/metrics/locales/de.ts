@@ -1361,6 +1361,382 @@ const deMetrics: Record<string, TranslationEntry> = {
     message: "Instanz-ID konnte nicht kopiert werden",
     description: "Toast when the clipboard refused Copy instance ID (w4/717)",
   },
+  "metrics.databaseEventGroup.databaseStatus": {
+    message: "Datenbankstatus",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
+  },
+  "metrics.databaseEventGroup.backups": {
+    message: "Backups",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
+  },
+  "metrics.databaseEventGroup.pitr": {
+    message: "PITR",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007); PITR is point-in-time recovery",
+  },
+  "metrics.databaseEventGroup.upgrades": {
+    message: "Upgrades",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
+  },
+  "metrics.databaseEventGroup.highAvailability": {
+    message: "Hochverfügbarkeit",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
+  },
+  "metrics.databaseEventGroup.maintenance": {
+    message: "Wartung",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
+  },
+  "metrics.databaseEventGroup.configuration": {
+    message: "Konfiguration",
+    description:
+      "A Postgres's Metrics events picker group, Render's (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseAvailable": {
+    message: "Datenbank verfügbar",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.SuspenderRemoved": {
+    message: "Datenbank fortgesetzt",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.SuspenderAdded": {
+    message: "Datenbank angehalten",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseCreated": {
+    message: "Datenbank erstellt",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseRestarted": {
+    message: "Datenbank neu gestartet",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseUnavailable": {
+    message: "Datenbank nicht verfügbar",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseBackupStarted": {
+    message: "Backup gestartet",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseBackupCompleted": {
+    message: "Backup abgeschlossen",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseBackupFailed": {
+    message: "Backup fehlgeschlagen",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseRestoreSucceeded": {
+    message: "Wiederherstellung erfolgreich",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseRestoreFailed": {
+    message: "Wiederherstellung fehlgeschlagen",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseWalArchiveFailed": {
+    message: "WAL-Archivierung fehlgeschlagen",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabasePitrCheckpointStarted": {
+    message: "PITR-Checkpoint gestartet",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabasePitrCheckpointCompleted": {
+    message: "PITR-Checkpoint abgeschlossen",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabasePitrCheckpointFailed": {
+    message: "PITR-Checkpoint fehlgeschlagen",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseUpgradeStarted": {
+    message: "Upgrade gestartet",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseUpgradeSucceeded": {
+    message: "Upgrade erfolgreich",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseUpgradeFailed": {
+    message: "Upgrade fehlgeschlagen",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseClusterLeaderChanged": {
+    message: "HA-Failover",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseHAStatusChanged": {
+    message: "HA-Status geändert",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseReadReplicaStale": {
+    message: "Lesereplikat veraltet",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.ReadReplicasChanged": {
+    message: "Lesereplikate geändert",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.MaintenanceStarted": {
+    message: "Wartung gestartet",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.MaintenanceEnded": {
+    message: "Wartung beendet",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseConnectionPoolChanged": {
+    message: "Verbindungspool geändert",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseConnectionPoolEnabledChanged": {
+    message: "Verbindungspool umgeschaltet",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseCredentialsCreated": {
+    message: "Anmeldedaten erstellt",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseCredentialsDeleted": {
+    message: "Anmeldedaten gelöscht",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseDiskAutoscalingEnabledChanged": {
+    message: "Automatische Festplattenskalierung geändert",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseDiskSizeGiBChanged": {
+    message: "Festplattengröße geändert",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabaseParameterOverridesChanged": {
+    message: "Parameterüberschreibungen geändert",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.databaseEventType.DatabasePlanChanged": {
+    message: "Plan geändert",
+    description:
+      "A Postgres's Metrics events picker type, Render's startCase'd label (w37/m1007)",
+  },
+  "metrics.eventsPicker": {
+    message: "Ereignisse",
+    description:
+      "Metrics toolbar button opening the events picker, beside the count of picked event types (Render's wording, w37/m1007)",
+  },
+  "metrics.eventsPickerSearch": {
+    message: "Ereignisse suchen",
+    description:
+      "Search box of the Metrics events picker (Render's wording, w37/m1007)",
+  },
+  "metrics.eventsPickerHideGroup": {
+    message: "Einträge in {group} ausblenden",
+    description:
+      "Accessible label of the button collapsing a group of the Metrics events picker; group is the group's name (Render's wording, w37/m1007)",
+  },
+  "metrics.eventsPickerShowGroup": {
+    message: "Einträge in {group} anzeigen",
+    description:
+      "Accessible label of the button expanding a collapsed group of the Metrics events picker; group is the group's name (Render's wording, w37/m1007)",
+  },
+  "metrics.eventsPickerNoMatches": {
+    message: "Keine passenden Ergebnisse.",
+    description:
+      "The Metrics events picker when its search matches no event type (Render's wording, w37/m1007)",
+  },
+  "metrics.eventsPickerResetSearch": {
+    message: "Suche zurücksetzen",
+    description:
+      "Link clearing the Metrics events picker's search when it matches nothing (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineShow": {
+    message: "Ereignis-Timeline anzeigen",
+    description:
+      "Tooltip and accessible label of the Metrics toolbar toggle while the event timeline is hidden (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineHide": {
+    message: "Ereignis-Timeline ausblenden",
+    description:
+      "Tooltip and accessible label of the Metrics toolbar toggle while the event timeline shows (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineCollapse": {
+    message: "Timeline einklappen",
+    description:
+      "Accessible label of the button closing the event timeline's small-screen overlay (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.30m": {
+    message: "In den letzten 30 Minuten war es ruhig.",
+    description:
+      "The event timeline's empty state under No events, for the last 30 min range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.1h": {
+    message: "In der letzten Stunde war es ruhig.",
+    description:
+      "The event timeline's empty state under No events, for the last hour range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.4h": {
+    message: "In den letzten 4 Stunden war es ruhig.",
+    description:
+      "The event timeline's empty state under No events, for the last 4 hours range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.12h": {
+    message: "In den letzten 12 Stunden war es ruhig.",
+    description:
+      "The event timeline's empty state under No events, for the last 12 hours range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.24h": {
+    message: "In den letzten 24 Stunden war es ruhig.",
+    description:
+      "The event timeline's empty state under No events, for the last 24 hours range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.2d": {
+    message: "In den letzten 2 Tagen war es ruhig.",
+    description:
+      "The event timeline's empty state under No events, for the last 2 days range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.7d": {
+    message: "In den letzten 7 Tagen war es ruhig.",
+    description:
+      "The event timeline's empty state under No events, for the last 7 days range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.14d": {
+    message: "In den letzten 14 Tagen war es ruhig.",
+    description:
+      "The event timeline's empty state under No events, for the last 14 days range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.30d": {
+    message: "In den letzten 30 Tagen war es ruhig.",
+    description:
+      "The event timeline's empty state under No events, for the last 30 days range (Render's wording, with the range's label lowercased, w37/m1007)",
+  },
+  "metrics.eventTimelineQuiet.custom": {
+    message: "In diesem Zeitraum war es ruhig.",
+    description:
+      "The event timeline's empty state under No events, for a custom range (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineResetFilters": {
+    message: "Filter zurücksetzen",
+    description:
+      "Link under the event timeline's empty state while the events picker picks nothing: picks every event type again (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineOlderNotLoaded": {
+    message: "Ältere Ereignisse nicht geladen",
+    description:
+      "Event timeline title when the 2,000 loaded events hold none of the window's older part (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineLoadedFrom": {
+    message: "Die geladenen Ereignisse beginnen am {time}.",
+    description:
+      "Event timeline line under Older events not loaded; time is the oldest loaded event's date and time (Render's wording, w37/m1007)",
+  },
+  "metrics.eventTimelineBeforeNotLoaded": {
+    message: "Ereignisse vor {time} sind nicht geladen.",
+    description:
+      "Line closing an event timeline the 2,000-event cap cut short; time is the oldest loaded event's date and time (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailFrom": {
+    message: "Von",
+    description:
+      "Label of a selected database event's detail in the event timeline: the plan before the change (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailTo": {
+    message: "Nach",
+    description:
+      "Label of a selected database event's detail in the event timeline: the plan after the change (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailUpdatePlan": {
+    message: "Compute-Plan aktualisieren",
+    description:
+      "Action on a selected plan change in the event timeline when the database is still on that plan: opens its plan page in a new tab (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailReason": {
+    message: "Grund",
+    description:
+      "Label of a selected database event's detail in the event timeline: why it happened (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailDatabaseOom": {
+    message: "Der Datenbank ist der Arbeitsspeicher ausgegangen.",
+    description:
+      "The Reason of a selected database outage the database's running out of memory caused (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailTrigger": {
+    message: "Auslöser",
+    description:
+      "Label of a selected database event's detail in the event timeline: who or what started it (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailRestartedByYou": {
+    message: "Von dir neu gestartet",
+    description:
+      "The Trigger of a database restart the viewer made (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailRestartedBy": {
+    message: "Neu gestartet von {user}",
+    description:
+      "The Trigger of a database restart another member made; user is their email (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailStartedByYou": {
+    message: "Von dir gestartet",
+    description:
+      "The Trigger of a database upgrade the viewer started (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailStartedBy": {
+    message: "Gestartet von {user}",
+    description:
+      "The Trigger of a database upgrade another member started; user is their email (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailNewPrimary": {
+    message: "Neuer Primärknoten",
+    description:
+      "Label of a selected database event's detail in the event timeline: the instance a failover promoted (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailAbout": {
+    message: "Info",
+    description:
+      "Label of a selected database event's detail in the event timeline: a note on what it means (Render's wording, w37/m1007)",
+  },
+  "metrics.eventDetailWalArchiveFailed": {
+    message:
+      "bex konnte nach diesem Zeitpunkt keine Write-Ahead-Log-Dateien (WAL) archivieren. Die Point-in-Time-Wiederherstellung reicht möglicherweise nicht bis zu einem späteren Zeitpunkt.",
+    description:
+      "The About of a selected WAL archive failure (Render's wording with bex for Render, w37/m1007)",
+  },
 };
 
 export default deMetrics;

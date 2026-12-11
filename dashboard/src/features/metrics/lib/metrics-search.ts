@@ -253,6 +253,27 @@ export function parseDatastoreMetricsSearch(
   };
 }
 
+/**
+ * A Postgres's Metrics URL state (w37/m1007): a datastore page's, with
+ * Render's events picker pick in `et` (its type ids, absent while every type
+ * is picked) and the selected event's timestamp in `event`. A Key Value's
+ * page has neither.
+ */
+export interface DatabaseMetricsSearch extends DatastoreMetricsSearch {
+  et?: string;
+  event?: string;
+}
+
+export function parseDatabaseMetricsSearch(
+  search: Record<string, unknown>,
+): DatabaseMetricsSearch {
+  return {
+    ...parseDatastoreMetricsSearch(search),
+    et: str(search.et),
+    event: str(search.event),
+  };
+}
+
 export function percentageFromSearch(u: MetricsUnitParam | undefined): boolean {
   return u !== "total";
 }

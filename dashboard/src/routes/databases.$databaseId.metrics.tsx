@@ -12,10 +12,11 @@ import {
   rangeToSearch,
 } from "@/features/metrics/lib/range";
 import {
-  parseDatastoreMetricsSearch,
+  parseDatabaseMetricsSearch,
   percentageFromSearch,
   unitToParam,
 } from "@/features/metrics/lib/metrics-search";
+import { useViewerEmail } from "@/common/hooks/use-viewer-email";
 import { useDatabaseInstanceTypes } from "@/features/databases/hooks/use-database-instance-types";
 import { databasePageHead } from "@/features/databases/lib/database-page-head";
 import { useDatabaseDetail } from "@/features/databases/lib/database-detail";
@@ -37,14 +38,15 @@ const InsightsPanel = lazy(() =>
  * the charts, then Insights, as Render keeps its table and index sizes,
  * processes and top queries below its charts. The range persists in the
  * shared `range`/`rangeStart`/`rangeEnd` URL keys (w6/065, w4/703), the
- * Percentage/Total unit in `u` and the read replica shown in `replica`
- * (w6/m871), so each survives a reload and a copied link.
+ * Percentage/Total unit in `u`, the read replica shown in `replica`
+ * (w6/m871), and Render's events picker pick in `et` and selected event in
+ * `event` (w37/m1007), so each survives a reload and a copied link.
  */
 export const Route = createFileRoute("/databases/$databaseId/metrics")({
   head: databasePageHead("databases.navMetrics"),
   component: RouteComponent,
   pendingComponent: DatabaseMetricsSkeleton,
-  validateSearch: parseDatastoreMetricsSearch,
+  validateSearch: parseDatabaseMetricsSearch,
 });
 
 function RouteComponent() {
@@ -68,6 +70,10 @@ function RouteComponent() {
             onPercentageChange={(p) => setSearch({ u: unitToParam(p) })}
             replica={search.replica}
             onReplicaChange={(replica) => setSearch({ replica })}
+            eventTypes={search.et}
+            onEventTypesChange={(et) => setSearch({ et })}
+            event={search.event}
+            onEventChange={(event) => setSearch({ event })}
           />
         </Suspense>
       </section>
@@ -98,13 +104,20 @@ function DatabaseMetrics({
   | "onPercentageChange"
   | "replica"
   | "onReplicaChange"
+  | "eventTypes"
+  | "onEventTypesChange"
+  | "event"
+  | "onEventChange"
 >) {
   const { instanceTypes } = useDatabaseInstanceTypes();
+  const viewerEmail = useViewerEmail();
   return (
     <DatastoreMetricsPanel
       kind="database"
       resource={database.id}
       {...panel}
+      plan={database.plan}
+      viewerEmail={viewerEmail}
       readReplicas={database.readReplicas.flatMap((r) =>
         r.id ? [{ id: r.id, name: r.name }] : [],
       )}

@@ -1,6 +1,13 @@
-import { useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpCircle, Zap } from "lucide-react";
+import { ArrowUpCircle, PanelRight, Zap } from "lucide-react";
 import { Badge } from "@/common/components/ui/badge";
 import { Button } from "@/common/components/ui/button";
 import {
@@ -43,7 +50,26 @@ import {
 } from "@/features/metrics/components/chart-layout";
 import { useDatastoreMetrics } from "@/features/metrics/hooks/use-datastore-metrics";
 import { useDatabaseEvents } from "@/features/metrics/hooks/use-database-events";
-import { toDatabaseEventMarkers } from "@/features/metrics/lib/chart-events";
+import {
+  toDatabaseEventMarkers,
+  type ChartEventMarker,
+} from "@/features/metrics/lib/chart-events";
+import {
+  ChartEventSelectionContext,
+  useSelectedEventMarker,
+  type ChartEventSelection,
+} from "@/features/metrics/hooks/use-chart-event-selection";
+import { useEventTimelineState } from "@/features/metrics/hooks/use-event-timeline-state";
+import { EventsPicker } from "@/features/metrics/components/events-picker";
+import { EventTimelinePanel } from "@/features/metrics/components/event-timeline-panel";
+import { databaseEventDetails } from "@/features/metrics/components/database-event-details";
+import {
+  DATABASE_EVENT_TYPE_IDS,
+  DATABASE_EVENT_TYPES,
+  databaseEventTypesFromParam,
+  databaseEventTypesToParam,
+  databaseEventsInclude,
+} from "@/features/metrics/lib/database-event-types";
 import type { UseMetricsResult } from "@/features/metrics/hooks/use-metrics";
 import { useLiveRange } from "@/features/metrics/hooks/use-live-range";
 import { useMetricsRetentionBound } from "@/features/metrics/hooks/use-metrics-retention";
@@ -346,6 +372,24 @@ interface DatastoreMetricsPanelProps {
    */
   range?: RangeSelection;
   onRangeChange?: (range: RangeSelection) => void;
+  /**
+   * A Postgres's events picker, Render's `et` (w37/m1007): the picked type
+   * ids, absent while every type is picked. A host that does not persist it
+   * keeps the pick in the panel. Ignored for keyvalue and service.
+   */
+  eventTypes?: string;
+  onEventTypesChange?: (eventTypes: string | undefined) => void;
+  /**
+   * A Postgres's selected event, Render's `event`: its timestamp. A host
+   * that does not persist it keeps it in the panel. Ignored for keyvalue and
+   * service.
+   */
+  event?: string;
+  onEventChange?: (event: string | undefined) => void;
+  /** The Postgres's plan now, which its plan change's details compare. */
+  plan?: string | null;
+  /** The signed-in viewer's email: their own restart reads "by you". */
+  viewerEmail?: string | null;
 }
 
 /**
@@ -403,6 +447,12 @@ function DatastoreMetrics({
   defaultRange = DEFAULT_RANGE_PRESET,
   range: rangeProp,
   onRangeChange,
+  eventTypes,
+  onEventTypesChange,
+  event: eventProp,
+  onEventChange,
+  plan,
+  viewerEmail = null,
 }: DatastoreMetricsPanelProps) {
   const { t, i18n } = useTranslations();
   const isDatabase = kind === "database";
@@ -446,13 +496,42 @@ function DatastoreMetrics({
   // limit and capacity reads take it too, so a past custom range labels the
   // limit that applied then.
   const live = { ...useLiveRange(range), pollIntervalMs: 0 };
+  // A Postgres's events picker (w37/m1007): every type picked as the page
+  // opens, the pick mirrored to `et` as Render's page writes it, and a link
+  // naming another pick read anew.
+  const [pickedTypes, setPickedTypes] = useState(() =>
+    databaseEventTypesFromParam(eventTypes),
+  );
+  const [seenEventTypes, setSeenEventTypes] = useState(eventTypes);
+  if (eventTypes !== seenEventTypes) {
+    setSeenEventTypes(eventTypes);
+    // The URL catching up with the pick leaves it; another `et` replaces it.
+    if (eventTypes !== databaseEventTypesToParam(pickedTypes)) {
+      setPickedTypes(databaseEventTypesFromParam(eventTypes));
+    }
+  }
+  const pickTypes = (next: readonly string[]) => {
+    setPickedTypes(next);
+    onEventTypesChange?.(databaseEventTypesToParam(next));
+  };
+  const { skip: noTypes, include } = useMemo(
+    () => databaseEventsInclude(pickedTypes),
+    [pickedTypes],
+  );
   // A Postgres's events, marked on every chart of its page as Render marks
-  // them (w37/m969): the database's own, whichever replica the charts read.
+  // them (w37/m969) and listed in its event timeline (w37/m1007): the
+  // database's own, whichever replica the charts read, of the picked types.
   // A Key Value's and a service disk's charts carry none, as on Render.
-  const { events } = useDatabaseEvents(resource, {
+  const {
+    events,
+    loading: eventsLoading,
+    settled: eventsSettled,
+    loadedFrom,
+  } = useDatabaseEvents(resource, {
     startTime: live.startTime,
     endTime: live.endTime,
-    skip: !isDatabase,
+    include,
+    skip: !isDatabase || noTypes,
   });
   const markers = useMemo(
     () =>
@@ -460,6 +539,67 @@ function DatastoreMetrics({
         ? toDatabaseEventMarkers(events, live.startTime, live.endTime)
         : undefined,
     [isDatabase, events, live.startTime, live.endTime],
+  );
+
+  // The selected event, Render's `?event=<timestamp>`, as on a service's
+  // Metrics (w37/006): a single badge's click or a timeline row selects it, a
+  // second click on its badge deselects it, and a link naming one opens the
+  // timeline on it. A link naming none of the loaded events loses the key
+  // once they have all loaded, as does a pick that no longer reads it.
+  const [localEvent, setLocalEvent] = useState<string>();
+  const eventParam = onEventChange ? eventProp : localEvent;
+  const setEventParam = onEventChange ?? setLocalEvent;
+  const selectedMarker = useSelectedEventMarker(
+    markers,
+    eventParam,
+    isDatabase && eventsSettled,
+    useCallback(() => setEventParam(undefined), [setEventParam]),
+  );
+  const {
+    measure: measureTimeline,
+    open: timelineOpen,
+    overlay: timelineOverlay,
+    toggle: toggleTimeline,
+    openForLink,
+    openForSelection,
+  } = useEventTimelineState(selectedMarker !== undefined);
+  // A selection made on the page opens the timeline itself; one a link made
+  // opens it as Render's does once the event loads.
+  const selectedOnPage = useRef(false);
+  const selectedId = selectedMarker?.id;
+  useEffect(() => {
+    if (selectedId === undefined) return;
+    if (selectedOnPage.current) selectedOnPage.current = false;
+    else openForLink();
+  }, [selectedId, openForLink]);
+  const eventsById = useMemo(
+    () => new Map(events.map((e) => [e.id, e])),
+    [events],
+  );
+  const selectEvent = useCallback(
+    (marker: ChartEventMarker | undefined) => {
+      selectedOnPage.current = marker !== undefined;
+      setEventParam(
+        (marker && eventsById.get(marker.id)?.timestamp) ?? undefined,
+      );
+    },
+    [eventsById, setEventParam],
+  );
+  const [hoveredTime, setHoveredTime] = useState<number>();
+  const selection = useMemo<ChartEventSelection>(
+    () => ({
+      selectedTime: selectedMarker?.time,
+      hoveredTime,
+      onToggle: (marker) => {
+        if (marker.id === selectedMarker?.id) {
+          selectEvent(undefined);
+          return;
+        }
+        selectEvent(marker);
+        openForSelection();
+      },
+    }),
+    [selectedMarker, hoveredTime, selectEvent, openForSelection],
   );
   const databaseChartReadOptions = (
     id: DatabaseChartId,
@@ -915,6 +1055,160 @@ function DatastoreMetrics({
     },
   };
 
+  const charts = (
+    <>
+      {isInMemoryKeyValue ? (
+        <InMemoryKeyValueDiskSection resource={resource} />
+      ) : (
+        <>
+          <MetricSection
+            eventLane={isDatabase}
+            title={t("metrics.diskTitle")}
+            result={disk}
+            headerExtra={
+              diskCapacityLabel !== undefined ? (
+                diskCapacityLabel
+              ) : (
+                <div className="flex flex-wrap items-center justify-end gap-3">
+                  {diskCapacityValue != null ? (
+                    <span className="text-xs text-muted-foreground">
+                      {t("metrics.diskCapacityLabel", {
+                        value: formatDiskCapacity(diskCapacityValue),
+                      })}
+                    </span>
+                  ) : diskCapacity.loading ? (
+                    // Hold the label's slot while it loads: beside the Postgres
+                    // autoscaling box at phone width it takes a row of its own,
+                    // so arriving late would push the chart down.
+                    <Skeleton
+                      aria-hidden="true"
+                      data-testid="disk-capacity-pending"
+                      className="h-4 w-24"
+                    />
+                  ) : null}
+                </div>
+              )
+            }
+          >
+            <SvgLineChart
+              markers={markers}
+              unit={usageUnit(disk.series[0]?.unit ?? "bytes", diskPercentage)}
+              series={diskSeries}
+              referenceValue={limitLine(diskCapacityValue, diskPercentage)}
+            />
+          </MetricSection>
+
+          <MetricSection
+            eventLane={isDatabase}
+            title={t("metrics.diskActivityTitle")}
+            result={diskActivity}
+          >
+            <SvgLineChart
+              markers={markers}
+              unit={diskActivity.series[0]?.unit ?? "bytes"}
+              series={diskActivitySeries}
+            />
+          </MetricSection>
+        </>
+      )}
+
+      {!isKeyValue && (
+        <MetricSection
+          eventLane={isDatabase}
+          title={t("metrics.diskOperationsTitle")}
+          result={diskOperations}
+        >
+          {/* Render draws its per-bucket counts as bars, with a legend
+                (w2/096); its line charts have none. */}
+          <SvgBarChart
+            markers={markers}
+            unit={diskOperations.series[0]?.unit ?? "count"}
+            series={diskOperationSeries}
+          />
+          <ChartLegend entries={diskOperationSeries} />
+        </MetricSection>
+      )}
+
+      {isDatastore && (
+        <>
+          <MetricSection
+            eventLane={isDatabase}
+            title={t("metrics.datastoreCpuTitle")}
+            result={cpu}
+            headerExtra={limitLabel("cpu", cpuLimitValue)}
+          >
+            <SvgLineChart
+              markers={markers}
+              unit={usageUnit(cpu.series[0]?.unit ?? "cpu")}
+              series={cpuSeries}
+              referenceValue={limitLine(cpuLimitValue)}
+            />
+          </MetricSection>
+
+          <MetricSection
+            eventLane={isDatabase}
+            title={t("metrics.memoryTitle")}
+            result={memory}
+            headerExtra={limitLabel("bytes", memoryLimitValue)}
+          >
+            {/* No legend: Render names each line in the tooltip. */}
+            <SvgLineChart
+              markers={markers}
+              unit={usageUnit(memory.series[0]?.unit ?? "bytes")}
+              series={memorySeries}
+              referenceValue={limitLine(memoryLimitValue)}
+            />
+          </MetricSection>
+        </>
+      )}
+
+      {isDatabase && (
+        <>
+          <MetricSection
+            eventLane
+            title={t("metrics.networkActivityTitle")}
+            result={networkActivity}
+          >
+            <SvgLineChart
+              markers={markers}
+              unit={networkActivity.series[0]?.unit ?? "bytes"}
+              series={networkSeries}
+            />
+          </MetricSection>
+          {chartOptions
+            .filter((chart) => chartVisible(chart.id))
+            .map((chart) => (
+              <MetricSection
+                eventLane
+                key={chart.id}
+                title={t(chart.title)}
+                description={
+                  "description" in chart ? t(chart.description) : undefined
+                }
+                {...databaseCharts[chart.id]}
+              />
+            ))}
+        </>
+      )}
+
+      {isKeyValue && (
+        <MetricSection
+          title={t("metrics.connectionsTitle")}
+          result={kvConnections}
+          headerExtra={connectionLimitLabel}
+        >
+          <SvgLineChart
+            unit={kvConnections.series[0]?.unit ?? "count"}
+            series={kvConnectionSeries}
+          />
+        </MetricSection>
+      )}
+    </>
+  );
+  const timelineToggleLabel = t(
+    timelineOpen ? "metrics.eventTimelineHide" : "metrics.eventTimelineShow",
+  );
+
   const panel = (
     <Card>
       <CardHeader>
@@ -992,156 +1286,83 @@ function DatastoreMetrics({
               }
             />
           )}
+          {isDatabase && (
+            // Render's right of the toolbar: the events picker and the
+            // event timeline's toggle (w37/m1007).
+            <div className="ml-auto flex items-center gap-3 max-sm:gap-2">
+              <EventsPicker
+                items={DATABASE_EVENT_TYPES}
+                picked={pickedTypes}
+                onChange={pickTypes}
+                groupLabel={(group) => t(`metrics.databaseEventGroup.${group}`)}
+              />
+              <Button
+                size="sm"
+                variant={timelineOpen ? "default" : "outline"}
+                className="max-lg:min-w-11 pointer-coarse:min-w-11"
+                aria-pressed={timelineOpen}
+                aria-label={timelineToggleLabel}
+                title={timelineToggleLabel}
+                onClick={toggleTimeline}
+              >
+                <PanelRight aria-hidden="true" />
+              </Button>
+            </div>
+          )}
         </div>
 
-        {isInMemoryKeyValue ? (
-          <InMemoryKeyValueDiskSection resource={resource} />
-        ) : (
-          <>
-            <MetricSection
-              eventLane={isDatabase}
-              title={t("metrics.diskTitle")}
-              result={disk}
-              headerExtra={
-                diskCapacityLabel !== undefined ? (
-                  diskCapacityLabel
-                ) : (
-                  <div className="flex flex-wrap items-center justify-end gap-3">
-                    {diskCapacityValue != null ? (
-                      <span className="text-xs text-muted-foreground">
-                        {t("metrics.diskCapacityLabel", {
-                          value: formatDiskCapacity(diskCapacityValue),
-                        })}
-                      </span>
-                    ) : diskCapacity.loading ? (
-                      // Hold the label's slot while it loads: beside the Postgres
-                      // autoscaling box at phone width it takes a row of its own,
-                      // so arriving late would push the chart down.
-                      <Skeleton
-                        aria-hidden="true"
-                        data-testid="disk-capacity-pending"
-                        className="h-4 w-24"
-                      />
-                    ) : null}
-                  </div>
-                )
-              }
-            >
-              <SvgLineChart
-                markers={markers}
-                unit={usageUnit(
-                  disk.series[0]?.unit ?? "bytes",
-                  diskPercentage,
-                )}
-                series={diskSeries}
-                referenceValue={limitLine(diskCapacityValue, diskPercentage)}
-              />
-            </MetricSection>
-
-            <MetricSection
-              eventLane={isDatabase}
-              title={t("metrics.diskActivityTitle")}
-              result={diskActivity}
-            >
-              <SvgLineChart
-                markers={markers}
-                unit={diskActivity.series[0]?.unit ?? "bytes"}
-                series={diskActivitySeries}
-              />
-            </MetricSection>
-          </>
-        )}
-
-        {!isKeyValue && (
-          <MetricSection
-            eventLane={isDatabase}
-            title={t("metrics.diskOperationsTitle")}
-            result={diskOperations}
-          >
-            {/* Render draws its per-bucket counts as bars, with a legend
-                (w2/096); its line charts have none. */}
-            <SvgBarChart
-              markers={markers}
-              unit={diskOperations.series[0]?.unit ?? "count"}
-              series={diskOperationSeries}
-            />
-            <ChartLegend entries={diskOperationSeries} />
-          </MetricSection>
-        )}
-
-        {isDatastore && (
-          <>
-            <MetricSection
-              eventLane={isDatabase}
-              title={t("metrics.datastoreCpuTitle")}
-              result={cpu}
-              headerExtra={limitLabel("cpu", cpuLimitValue)}
-            >
-              <SvgLineChart
-                markers={markers}
-                unit={usageUnit(cpu.series[0]?.unit ?? "cpu")}
-                series={cpuSeries}
-                referenceValue={limitLine(cpuLimitValue)}
-              />
-            </MetricSection>
-
-            <MetricSection
-              eventLane={isDatabase}
-              title={t("metrics.memoryTitle")}
-              result={memory}
-              headerExtra={limitLabel("bytes", memoryLimitValue)}
-            >
-              {/* No legend: Render names each line in the tooltip. */}
-              <SvgLineChart
-                markers={markers}
-                unit={usageUnit(memory.series[0]?.unit ?? "bytes")}
-                series={memorySeries}
-                referenceValue={limitLine(memoryLimitValue)}
-              />
-            </MetricSection>
-          </>
-        )}
-
-        {isDatabase && (
-          <>
-            <MetricSection
-              eventLane
-              title={t("metrics.networkActivityTitle")}
-              result={networkActivity}
-            >
-              <SvgLineChart
-                markers={markers}
-                unit={networkActivity.series[0]?.unit ?? "bytes"}
-                series={networkSeries}
-              />
-            </MetricSection>
-            {chartOptions
-              .filter((chart) => chartVisible(chart.id))
-              .map((chart) => (
-                <MetricSection
-                  eventLane
-                  key={chart.id}
-                  title={t(chart.title)}
-                  description={
-                    "description" in chart ? t(chart.description) : undefined
+        {isDatabase ? (
+          // The charts beside Render's event timeline: a panel at their
+          // right, or below 768 pixels an overlay at the screen's right.
+          <div ref={measureTimeline} className="flex gap-6">
+            <div className="min-w-0 flex-1 space-y-6">{charts}</div>
+            {timelineOpen && (
+              <div
+                className={
+                  timelineOverlay
+                    ? "fixed -top-px right-0 z-50 h-[calc(100vh+2px)] w-full max-w-[calc(100%-2.75rem)]"
+                    : "sticky top-4 self-start"
+                }
+              >
+                <EventTimelinePanel
+                  markers={markers ?? []}
+                  loading={eventsLoading}
+                  loadedFrom={loadedFrom}
+                  quiet={t(`metrics.eventTimelineQuiet.${range.id}`)}
+                  emptyStateEnd={
+                    pickedTypes.length === 0 ? (
+                      <Button
+                        variant="link"
+                        size="sm"
+                        className="mt-2 h-auto p-0"
+                        onClick={() => pickTypes(DATABASE_EVENT_TYPE_IDS)}
+                      >
+                        {t("metrics.eventTimelineResetFilters")}
+                      </Button>
+                    ) : undefined
                   }
-                  {...databaseCharts[chart.id]}
+                  selectedTime={selectedMarker?.time}
+                  onSelect={selectEvent}
+                  onHover={(marker) => setHoveredTime(marker?.time)}
+                  details={(marker) => {
+                    const event = eventsById.get(marker.id);
+                    return event
+                      ? databaseEventDetails(event, {
+                          t,
+                          viewerEmail,
+                          databaseId: resource,
+                          plan,
+                        })
+                      : {};
+                  }}
+                  overlay={timelineOverlay}
+                  onClose={toggleTimeline}
                 />
-              ))}
-          </>
-        )}
-
-        {isKeyValue && (
-          <MetricSection
-            title={t("metrics.connectionsTitle")}
-            result={kvConnections}
-            headerExtra={connectionLimitLabel}
-          >
-            <SvgLineChart
-              unit={kvConnections.series[0]?.unit ?? "count"}
-              series={kvConnectionSeries}
-            />
-          </MetricSection>
+              </div>
+            )}
+          </div>
+        ) : (
+          charts
         )}
       </CardContent>
     </Card>
@@ -1152,18 +1373,20 @@ function DatastoreMetrics({
   // disk has none.
   return (
     <ChartZoomContext value={zoom}>
-      {isDatastore ? (
-        <div className="space-y-6">
-          {panel}
-          <DatastoreNetworkMetricsCard
-            resource={target}
-            window={live}
-            markers={markers}
-          />
-        </div>
-      ) : (
-        panel
-      )}
+      <ChartEventSelectionContext value={isDatabase ? selection : null}>
+        {isDatastore ? (
+          <div className="space-y-6">
+            {panel}
+            <DatastoreNetworkMetricsCard
+              resource={target}
+              window={live}
+              markers={markers}
+            />
+          </div>
+        ) : (
+          panel
+        )}
+      </ChartEventSelectionContext>
     </ChartZoomContext>
   );
 }

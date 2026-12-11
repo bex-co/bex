@@ -13,6 +13,8 @@ import {
   filterValuesFromParam,
   parseHostParam,
   parsePathParam,
+  parseDatabaseMetricsSearch,
+  parseDatastoreMetricsSearch,
   parseServiceMetricsSearch,
   parseStatusCodeParam,
   percentageFromSearch,
@@ -277,5 +279,38 @@ describe("state ↔ URL param conversions and mergeServiceMetricsSearch", () => 
       range: "4h",
       a: "avg",
     });
+  });
+});
+
+describe("parseDatabaseMetricsSearch (w37/m1007)", () => {
+  it("keeps a Postgres's events picker pick and selected event", () => {
+    expect(
+      parseDatabaseMetricsSearch({
+        range: "12h",
+        u: "total",
+        replica: "east",
+        et: "DatabaseRestarted,DatabasePlanChanged",
+        event: "2026-12-10T10:00:00Z",
+      }),
+    ).toMatchObject({
+      range: "12h",
+      u: "total",
+      replica: "east",
+      et: "DatabaseRestarted,DatabasePlanChanged",
+      event: "2026-12-10T10:00:00Z",
+    });
+  });
+
+  it("reads an empty et as no key: every type picked", () => {
+    expect(parseDatabaseMetricsSearch({ et: "" }).et).toBeUndefined();
+  });
+
+  it("is a Postgres's alone: a Key Value's page keeps neither key", () => {
+    const search = parseDatastoreMetricsSearch({
+      et: "DatabaseRestarted",
+      event: "2026-12-10T10:00:00Z",
+    });
+    expect(search).not.toHaveProperty("et");
+    expect(search).not.toHaveProperty("event");
   });
 });

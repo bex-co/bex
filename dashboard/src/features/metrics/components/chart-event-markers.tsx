@@ -66,6 +66,9 @@ const KIND_BADGE_CLASS: Record<ChartEventKind, string> = {
 
 const DEPLOY_KINDS = new Set<ChartEventKind>(["start", "success", "failure"]);
 
+// A badge holding the event a timeline row is hovered over (w37/m1007).
+const HOVERED_CLASS = "ring-1 ring-ring opacity-100";
+
 // Render's badge states while an event is selected: the badges holding it
 // read active, every other one inactive.
 const SELECTION_CLASS = {
@@ -79,12 +82,11 @@ const SELECTION_CLASS = {
  * when events collapse together. Hover and focus show the events' labels and
  * times. On a page whose charts zoom, a count badge is a button zooming the
  * page to the cluster's window, as Render's (w37/m925). On a page with an
- * event selection (a service's Metrics), a single event's badge is a toggle
- * selecting that event in the page's event timeline, as Render's (w37/006).
- *
- * A Postgres's strip (no serviceId, w37/m969) selects nothing: its count
- * badge zooms, and a single badge shows its tooltip, since bex has no
- * Postgres event timeline for it to open (w37/014).
+ * event selection (a service's Metrics, w37/006, and a Postgres's,
+ * w37/m1007), a single event's badge is a toggle selecting that event in the
+ * page's event timeline, as Render's, and the badges holding the event a
+ * timeline row is hovered over are highlighted. A strip with no selection
+ * (none of bex's pages since w37/m1007) shows a single badge's tooltip.
  */
 export function ChartEventStrip({
   clusters,
@@ -102,6 +104,7 @@ export function ChartEventStrip({
   const zoom = useChartZoom();
   const selection = useChartEventSelection();
   const selectedTime = selection?.selectedTime;
+  const hoveredTime = selection?.hoveredTime;
 
   if (clusters.length === 0) return <EventLaneSlot />;
 
@@ -125,6 +128,9 @@ export function ChartEventStrip({
           cluster.markers.some((m) => m.time === selectedTime);
         const selectionState =
           selectedTime === undefined ? "none" : pressed ? "active" : "inactive";
+        const hovered =
+          hoveredTime !== undefined &&
+          cluster.markers.some((m) => m.time === hoveredTime);
         const focusProps = {
           className:
             "block rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -133,7 +139,8 @@ export function ChartEventStrip({
         };
         const badge = (
           <span
-            className={`flex h-5 w-5 items-center justify-center rounded-sm border text-[10px] font-medium ${badgeClass(cluster)} ${SELECTION_CLASS[selectionState]}`}
+            className={`flex h-5 w-5 items-center justify-center rounded-sm border text-[10px] font-medium ${badgeClass(cluster)} ${SELECTION_CLASS[selectionState]} ${hovered ? HOVERED_CLASS : ""}`}
+            data-hovered={hovered || undefined}
           >
             {single ? <BadgeIcon marker={single} /> : count}
           </span>
@@ -223,6 +230,25 @@ const ICONS: Record<ChartEventIcon, typeof CircleDot> = {
   close: X,
   info: CircleDot,
 };
+
+const STATUS_ICON_CLASS: Partial<Record<ChartEventKind, string>> = {
+  success: "text-emerald-600 dark:text-emerald-400",
+  failure: "text-destructive",
+};
+
+/**
+ * A success's or a failure's icon as its badge draws it, the status an event
+ * timeline row shows at its right (Render's `success` and `critical`); none
+ * for another kind.
+ */
+export function ChartEventStatusIcon({ marker }: { marker: ChartEventMarker }) {
+  const color = STATUS_ICON_CLASS[marker.kind];
+  return color ? (
+    <span className={color} aria-hidden="true">
+      <BadgeIcon marker={marker} />
+    </span>
+  ) : null;
+}
 
 /** A single badge's icon: the marker's own, else its kind's. */
 function BadgeIcon({ marker }: { marker: ChartEventMarker }) {

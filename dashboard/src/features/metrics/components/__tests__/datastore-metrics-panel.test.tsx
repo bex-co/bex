@@ -7,7 +7,14 @@ import {
   beforeEach,
   afterEach,
 } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n/init";
 import { PlainLink } from "@/test/mocks/router-link";
@@ -76,8 +83,16 @@ vi.mock("@/features/metrics/hooks/use-month-to-date-bandwidth", () => ({
 // A Postgres's events (w37/m969) are Apollo too; their hook has its own
 // test, so the panel's tests set the events it answers.
 vi.mock("@/features/metrics/hooks/use-database-events", () => ({
-  useDatabaseEvents: vi.fn(() => ({ events: [] })),
+  useDatabaseEvents: vi.fn(() => eventsRead([])),
 }));
+
+/** useDatabaseEvents' answer once every page is in. */
+function eventsRead(
+  events: DatabaseEventView[],
+  read: Partial<ReturnType<typeof useDatabaseEvents>> = {},
+): ReturnType<typeof useDatabaseEvents> {
+  return { events, loading: false, settled: true, ...read };
+}
 // The plan's window is bex-api's `metricsRetention` (Apollo); its own hook
 // test covers the read, so the panel's tests set the bound it hands over.
 vi.mock("@/features/metrics/hooks/use-metrics-retention", () => ({
@@ -1899,6 +1914,9 @@ describe("DatastoreMetricsPanel event markers", () => {
       leaderId: null,
       message: null,
       reasonCode: null,
+      planFrom: null,
+      planTo: null,
+      user: null,
       ...details,
     },
   });
@@ -1918,7 +1936,7 @@ describe("DatastoreMetricsPanel event markers", () => {
     mockUseMetricsRetentionBound.mockReset();
     mockUseDatabaseEvents.mockReset();
     mockUseDatastoreMetrics.mockReturnValue(seriesResult("bytes", [1, 2, 3]));
-    mockUseDatabaseEvents.mockReturnValue({ events: EVENTS });
+    mockUseDatabaseEvents.mockReturnValue(eventsRead(EVENTS));
   });
 
   function renderPanel(kind: "database" | "keyvalue", onRangeChange = vi.fn()) {
@@ -1939,6 +1957,7 @@ describe("DatastoreMetricsPanel event markers", () => {
     expect(mockUseDatabaseEvents).toHaveBeenLastCalledWith("dpg-abc", {
       startTime: RANGE.startTime,
       endTime: RANGE.endTime,
+      include: undefined,
       skip: false,
     });
     const charts = screen.getAllByRole("img", {
@@ -1954,25 +1973,30 @@ describe("DatastoreMetricsPanel event markers", () => {
       expect(
         within(badges[0]).getByRole("button", { name: "Zoom to 2 events" }),
       ).toHaveTextContent("2");
+      // A single event's badge selects it in the timeline (w37/m1007).
       expect(
-        within(badges[1]).getByRole("img", { name: "HA failover completed" }),
+        within(badges[1]).getByRole("button", {
+          name: "HA failover completed",
+          pressed: false,
+        }),
       ).toBeInTheDocument();
     }
-    // A Postgres's badge opens nothing: bex has no Postgres event timeline.
     expect(within(strips[0]).queryByRole("link")).toBeNull();
   });
 
-  it("names a single badge's event in its tooltip on focus", async () => {
+  it("names a single badge's event in its tooltip on focus, and what its click does", async () => {
     renderPanel("database");
     const [strip] = screen.getAllByRole("list", { name: "Database events" });
-    const failover = within(strip).getByRole("img", {
+    const failover = within(strip).getByRole("button", {
       name: "HA failover completed",
     });
 
     act(() => failover.focus());
 
     expect(within(strip).getByText("HA failover completed")).toBeVisible();
-    expect(within(strip).queryByText("Click to view details")).toBeNull();
+    expect(
+      within(strip).getByText("Click to view event details"),
+    ).toBeVisible();
   });
 
   // Render pads a cluster under 5 minutes by 10 s each side, then widens a
@@ -2018,5 +2042,645 @@ describe("DatastoreMetricsPanel event markers", () => {
       [],
     );
     expect(screen.queryByRole("button", { name: /^Zoom to/ })).toBeNull();
+  });
+});
+
+// w37/m1007: a Postgres's Metrics has Render's events picker, its event
+// timeline beside the charts, and a single badge selecting its event there.
+describe("DatastoreMetricsPanel events picker, timeline and selection", () => {
+  const T0 = 1_751_800_000_000;
+  const RANGE: CustomRange = {
+    id: "custom",
+    startTime: new Date(T0 - 2 * 86_400_000).toISOString(),
+    endTime: new Date(T0 + 2 * 60_000).toISOString(),
+    resolutionSeconds: 60,
+  };
+  const at = (seconds: number) => new Date(T0 + seconds * 1000).toISOString();
+  const dbEvent = (
+    id: string,
+    type: string,
+    seconds: number,
+    details: Partial<NonNullable<DatabaseEventView["details"]>> = {},
+  ): DatabaseEventView => ({
+    __typename: "ServiceEvent",
+    id,
+    type,
+    timestamp: at(seconds),
+    details: {
+      __typename: "ServiceEventDetails",
+      enabled: null,
+      leaderId: null,
+      message: null,
+      reasonCode: null,
+      planFrom: null,
+      planTo: null,
+      user: null,
+      ...details,
+    },
+  });
+  const RESTART = dbEvent("evt-restart", "postgres_restarted", 30, {
+    user: { __typename: "EventUser", email: "me@example.com" },
+  });
+  const FAILOVER = dbEvent(
+    "evt-failover",
+    "postgres_cluster_leader_changed",
+    100,
+    {
+      leaderId: "dpg-abc-2",
+    },
+  );
+  // A day before: under its own day heading.
+  const BACKUP = dbEvent("evt-backup", "postgres_backup_failed", -86_400);
+  const EVENTS = [FAILOVER, RESTART, BACKUP];
+
+  beforeEach(() => {
+    mockUseDatastoreMetrics.mockReset();
+    mockUseMetricsRetentionBound.mockReset();
+    mockUseDatabaseEvents.mockReset();
+    mockUseDatastoreMetrics.mockReturnValue(seriesResult("bytes", [1, 2, 3]));
+    mockUseDatabaseEvents.mockReturnValue(eventsRead(EVENTS));
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function renderPanel(
+    props: Partial<Parameters<typeof DatastoreMetricsPanel>[0]> = {},
+  ) {
+    const onEventTypesChange = vi.fn();
+    const onEventChange = vi.fn();
+    const view = render(
+      <DatastoreMetricsPanel
+        kind="database"
+        resource="dpg-abc"
+        range={RANGE}
+        onRangeChange={vi.fn()}
+        onEventTypesChange={onEventTypesChange}
+        onEventChange={onEventChange}
+        viewerEmail="me@example.com"
+        {...props}
+      />,
+    );
+    return { ...view, onEventTypesChange, onEventChange };
+  }
+  const lastRead = () => mockUseDatabaseEvents.mock.lastCall?.[1];
+  const timeline = () =>
+    screen.queryByRole("region", { name: "Event timeline" });
+  const openPicker = () =>
+    userEvent.click(screen.getByRole("button", { name: /^Events/ }));
+
+  describe("events picker", () => {
+    it("lists Render's groups and types in its order, every type picked as the page opens", async () => {
+      renderPanel();
+      expect(screen.getByRole("button", { name: /^Events/ })).toHaveTextContent(
+        "32",
+      );
+      expect(lastRead()).toMatchObject({ include: undefined, skip: false });
+
+      await openPicker();
+      const menu = screen.getByRole("dialog", { name: "Events" });
+      const boxes = within(menu).getAllByRole("checkbox");
+      expect(boxes.map((b) => b.getAttribute("aria-label"))).toEqual([
+        "All events",
+        "Database Status",
+        "Database Available",
+        "Database Resumed",
+        "Database Suspended",
+        "Database Created",
+        "Database Restarted",
+        "Database Unavailable",
+        "Backups",
+        "Backup Started",
+        "Backup Completed",
+        "Backup Failed",
+        "Restore Succeeded",
+        "Restore Failed",
+        "WAL Archive Failed",
+        "PITR",
+        "PITR Checkpoint Started",
+        "PITR Checkpoint Completed",
+        "PITR Checkpoint Failed",
+        "Upgrades",
+        "Upgrade Started",
+        "Upgrade Succeeded",
+        "Upgrade Failed",
+        "High Availability",
+        "HA Failover",
+        "HA Status Changed",
+        "Read Replica Stale",
+        "Read Replicas Changed",
+        "Maintenance",
+        "Maintenance Started",
+        "Maintenance Ended",
+        "Configuration",
+        "Connection Pool Changed",
+        "Connection Pool Toggled",
+        "Credentials Created",
+        "Credentials Deleted",
+        "Disk Autoscaling Changed",
+        "Disk Size Changed",
+        "Parameter Overrides Changed",
+        "Plan Changed",
+      ]);
+      for (const box of boxes) expect(box).toBeChecked();
+    });
+
+    it("reads only the picked types through include, and writes them to et", async () => {
+      const { onEventTypesChange } = renderPanel();
+      await openPicker();
+
+      await userEvent.click(
+        screen.getByRole("checkbox", { name: "Database Restarted" }),
+      );
+
+      const { include } = lastRead() ?? {};
+      expect(include).toHaveLength(25);
+      expect(include).not.toContain("postgres_restarted");
+      expect(onEventTypesChange).toHaveBeenLastCalledWith(
+        expect.not.stringContaining("DatabaseRestarted"),
+      );
+      expect(
+        screen.getByRole("checkbox", { name: "All events" }),
+      ).toHaveAttribute("data-state", "indeterminate");
+      expect(
+        screen.getByRole("checkbox", { name: "Database Status" }),
+      ).toHaveAttribute("data-state", "indeterminate");
+
+      // The group's checkbox clears it while any of it is picked …
+      await userEvent.click(
+        screen.getByRole("checkbox", { name: "Database Status" }),
+      );
+      expect(lastRead()?.include).not.toContain("postgres_available");
+      // … and picks it all again from none, back to every type.
+      await userEvent.click(
+        screen.getByRole("checkbox", { name: "Database Status" }),
+      );
+      expect(lastRead()).toMatchObject({ include: undefined, skip: false });
+      expect(onEventTypesChange).toHaveBeenLastCalledWith(undefined);
+    });
+
+    it("reads nothing when nothing is picked, or only types bex never emits, and marks nothing", async () => {
+      const { onEventTypesChange } = renderPanel();
+      await openPicker();
+
+      await userEvent.click(
+        screen.getByRole("checkbox", { name: "All events" }),
+      );
+      expect(lastRead()).toMatchObject({ skip: true });
+      // Render's URL drops et for no pick too.
+      expect(onEventTypesChange).toHaveBeenLastCalledWith(undefined);
+      expect(screen.getByRole("button", { name: /^Events/ })).toHaveTextContent(
+        "0",
+      );
+
+      await userEvent.click(
+        screen.getByRole("checkbox", { name: "Maintenance" }),
+      );
+      expect(lastRead()).toMatchObject({ skip: true });
+      expect(onEventTypesChange).toHaveBeenLastCalledWith(
+        "MaintenanceStarted,MaintenanceEnded",
+      );
+    });
+
+    it("opens on the pick a link names, keeping only the types the list has", () => {
+      renderPanel({ eventTypes: "DatabaseRestarted,Bogus" });
+      expect(lastRead()).toMatchObject({
+        include: ["postgres_restarted"],
+        skip: false,
+      });
+      expect(screen.getByRole("button", { name: /^Events/ })).toHaveTextContent(
+        "1",
+      );
+    });
+
+    it("reads an et naming none of the types as nothing picked", () => {
+      renderPanel({ eventTypes: "Bogus" });
+      expect(lastRead()).toMatchObject({ skip: true });
+    });
+
+    it("follows a link that changes et while the page is open", () => {
+      const view = renderPanel({ eventTypes: "DatabaseRestarted" });
+      view.rerender(
+        <DatastoreMetricsPanel
+          kind="database"
+          resource="dpg-abc"
+          range={RANGE}
+          eventTypes="DatabasePlanChanged"
+          onEventTypesChange={view.onEventTypesChange}
+        />,
+      );
+      expect(lastRead()).toMatchObject({ include: ["plan_changed"] });
+    });
+
+    it("searches the types by label and Render's keywords, and says when nothing matches", async () => {
+      renderPanel();
+      await openPicker();
+      const search = screen.getByRole("searchbox", { name: "Search events" });
+
+      await userEvent.type(search, "reboot");
+      expect(
+        screen
+          .getAllByRole("checkbox")
+          .map((b) => b.getAttribute("aria-label")),
+      ).toEqual(["All events", "Database Status", "Database Restarted"]);
+
+      await userEvent.clear(search);
+      await userEvent.type(search, "zzz");
+      expect(screen.getByText("No matching results.")).toBeVisible();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Reset search" }),
+      );
+      expect(search).toHaveValue("");
+      expect(screen.getAllByRole("checkbox")).toHaveLength(40);
+    });
+
+    it("collapses a group behind its count", async () => {
+      renderPanel();
+      await openPicker();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Hide Backups items" }),
+      );
+      const show = screen.getByRole("button", { name: "Show Backups items" });
+      expect(show).toHaveAttribute("aria-expanded", "false");
+      expect(
+        screen.queryByRole("checkbox", { name: "Backup Started" }),
+      ).toBeNull();
+      expect(
+        screen.getByRole("checkbox", { name: "Backups" }).closest("label"),
+      ).toHaveTextContent("Backups6");
+    });
+
+    it("is a Postgres's only: a Key Value's page has no picker, timeline or selection", () => {
+      renderPanel({ kind: "keyvalue" });
+      expect(screen.queryByRole("button", { name: /^Events/ })).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /event timeline$/ }),
+      ).toBeNull();
+      expect(timeline()).toBeNull();
+      expect(
+        screen.queryAllByRole("list", { name: "Database events" }),
+      ).toEqual([]);
+    });
+  });
+
+  describe("event timeline", () => {
+    it("lists the events newest first under a heading per day, beside the charts", () => {
+      renderPanel();
+      const panel = timeline();
+      expect(panel).not.toBeNull();
+      expect(
+        within(panel!).getByRole("heading", {
+          level: 3,
+          name: "Event timeline",
+        }),
+      ).toBeVisible();
+      const days = within(panel!).getAllByRole("heading", { level: 4 });
+      expect(days.map((d) => d.textContent)).toEqual([
+        "July 6, 2025",
+        "July 5, 2025",
+      ]);
+      const rows = within(panel!).getAllByRole("button");
+      expect(rows.map((r) => r.textContent)).toEqual([
+        expect.stringContaining("HA failover completed"),
+        expect.stringContaining("Database restarted"),
+        expect.stringContaining("Backup failed"),
+      ]);
+      // A success's or a failure's status icon at its right; none for a
+      // neutral event.
+      expect(rows[0].querySelector("svg")).not.toBeNull();
+      expect(rows[1].querySelector("svg")).toBeNull();
+      expect(rows[2].querySelector("svg")).not.toBeNull();
+    });
+
+    it("hides and shows with Render's toggle", async () => {
+      renderPanel();
+      const hide = screen.getByRole("button", {
+        name: "Hide event timeline",
+        pressed: true,
+      });
+
+      await userEvent.click(hide);
+      expect(timeline()).toBeNull();
+      await userEvent.click(
+        screen.getByRole("button", {
+          name: "Show event timeline",
+          pressed: false,
+        }),
+      );
+      expect(timeline()).not.toBeNull();
+    });
+
+    it.each([
+      [800, "starts closed on a page under 920 pixels wide"],
+      [500, "starts closed, as an overlay, under 768"],
+    ])("%i: %s", async (width) => {
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, width, 400),
+      );
+      renderPanel();
+      expect(timeline()).toBeNull();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Show event timeline" }),
+      );
+      expect(timeline()).not.toBeNull();
+      const close = screen.queryByRole("button", { name: "Collapse timeline" });
+      if (width < 768) {
+        await userEvent.click(close!);
+        expect(timeline()).toBeNull();
+      } else {
+        expect(close).toBeNull();
+      }
+    });
+
+    it("says it has been quiet for the range, Render's words", () => {
+      mockUseDatabaseEvents.mockReturnValue(eventsRead([]));
+      renderPanel({ range: RANGE_PRESETS.find((p) => p.id === "12h") });
+      expect(within(timeline()!).getByText("No events")).toBeVisible();
+      expect(
+        within(timeline()!).getByText("It’s been quiet for last 12 hours."),
+      ).toBeVisible();
+      expect(
+        within(timeline()!).queryByRole("button", { name: "Reset filters" }),
+      ).toBeNull();
+    });
+
+    it("offers Reset filters while nothing is picked, picking every type again", async () => {
+      // The read is skipped, so the hook answers no events.
+      mockUseDatabaseEvents.mockReturnValue(eventsRead([]));
+      const { onEventTypesChange } = renderPanel({ eventTypes: "Bogus" });
+      expect(lastRead()).toMatchObject({ skip: true });
+
+      await userEvent.click(
+        within(timeline()!).getByRole("button", { name: "Reset filters" }),
+      );
+      expect(lastRead()).toMatchObject({ include: undefined, skip: false });
+      expect(onEventTypesChange).toHaveBeenLastCalledWith(undefined);
+    });
+
+    it("shows a skeleton while the first page loads", () => {
+      mockUseDatabaseEvents.mockReturnValue(
+        eventsRead([], { loading: true, settled: false }),
+      );
+      renderPanel();
+      expect(
+        within(timeline()!).getByRole("status", { name: "Loading events…" }),
+      ).toBeInTheDocument();
+    });
+
+    it("says which part of the window the 2,000-event cap left unread", () => {
+      const loadedFrom = Date.parse(BACKUP.timestamp!);
+      mockUseDatabaseEvents.mockReturnValue(eventsRead(EVENTS, { loadedFrom }));
+      renderPanel();
+      expect(
+        within(timeline()!).getByText(/^Events before .+ aren’t loaded\.$/),
+      ).toBeVisible();
+    });
+
+    it("says older events are not loaded when the loaded ones hold none of the window", () => {
+      mockUseDatabaseEvents.mockReturnValue(
+        eventsRead([dbEvent("evt-later", "postgres_created", 3600)], {
+          loadedFrom: T0 + 3_600_000,
+        }),
+      );
+      renderPanel();
+      expect(
+        within(timeline()!).getByText("Older events not loaded"),
+      ).toBeVisible();
+      expect(
+        within(timeline()!).getByText(/^Loaded events start at .+\.$/),
+      ).toBeVisible();
+    });
+
+    it("highlights the badges of the event a row is hovered over", async () => {
+      renderPanel();
+      const [strip] = screen.getAllByRole("list", { name: "Database events" });
+      const badge = () =>
+        within(strip)
+          .getByRole("button", { name: "HA failover completed" })
+          .querySelector("[data-hovered]");
+      expect(badge()).toBeNull();
+
+      await userEvent.hover(
+        within(timeline()!).getByRole("button", { name: /HA failover/ }),
+      );
+      expect(badge()).not.toBeNull();
+      await userEvent.unhover(timeline()!);
+      expect(badge()).toBeNull();
+    });
+  });
+
+  describe("selection", () => {
+    it("selects a single badge's event in the URL, and a second click deselects it", async () => {
+      const { onEventChange, rerender } = renderPanel();
+      const [strip] = screen.getAllByRole("list", { name: "Database events" });
+
+      await userEvent.click(
+        within(strip).getByRole("button", { name: "HA failover completed" }),
+      );
+      expect(onEventChange).toHaveBeenLastCalledWith(FAILOVER.timestamp);
+
+      rerender(
+        <DatastoreMetricsPanel
+          kind="database"
+          resource="dpg-abc"
+          range={RANGE}
+          event={FAILOVER.timestamp!}
+          onEventChange={onEventChange}
+        />,
+      );
+      const [selectedStrip] = screen.getAllByRole("list", {
+        name: "Database events",
+      });
+      const pressed = within(selectedStrip).getByRole("button", {
+        name: "HA failover completed",
+        pressed: true,
+      });
+      await userEvent.click(pressed);
+      expect(onEventChange).toHaveBeenLastCalledWith(undefined);
+    });
+
+    it("opens a closed timeline on a badge's selection", async () => {
+      renderPanel();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Hide event timeline" }),
+      );
+      const [strip] = screen.getAllByRole("list", { name: "Database events" });
+      await userEvent.click(
+        within(strip).getByRole("button", { name: "HA failover completed" }),
+      );
+      expect(timeline()).not.toBeNull();
+    });
+
+    it("selects a row's event", async () => {
+      const { onEventChange } = renderPanel();
+      await userEvent.click(
+        within(timeline()!).getByRole("button", { name: /Database restarted/ }),
+      );
+      expect(onEventChange).toHaveBeenLastCalledWith(RESTART.timestamp);
+    });
+
+    it("shows the selected event with Back focused, its details, and Render's keys", async () => {
+      const { onEventChange } = renderPanel({ event: RESTART.timestamp! });
+      const panel = timeline()!;
+
+      const back = within(panel).getByRole("button", {
+        name: "Return to overview",
+      });
+      expect(back).toHaveFocus();
+      expect(
+        within(panel).getByRole("heading", {
+          level: 3,
+          name: "Database restarted",
+        }),
+      ).toBeVisible();
+      expect(within(panel).getByText("Trigger")).toBeVisible();
+      expect(within(panel).getByText("Restarted by you")).toBeVisible();
+
+      await userEvent.keyboard("{ArrowLeft}");
+      expect(onEventChange).toHaveBeenLastCalledWith(BACKUP.timestamp);
+      await userEvent.keyboard("n");
+      expect(onEventChange).toHaveBeenLastCalledWith(FAILOVER.timestamp);
+      await userEvent.keyboard("{End}");
+      expect(onEventChange).toHaveBeenLastCalledWith(BACKUP.timestamp);
+      await userEvent.click(
+        within(panel).getByRole("button", { name: /Previous/ }),
+      );
+      expect(onEventChange).toHaveBeenLastCalledWith(BACKUP.timestamp);
+      await userEvent.keyboard("{Escape}");
+      expect(onEventChange).toHaveBeenLastCalledWith(undefined);
+    });
+
+    it("opens on a link's event once it loads, and drops one none of the events has once all are in", () => {
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(0, 0, 800, 400),
+      );
+      const { onEventChange } = renderPanel({ event: FAILOVER.timestamp! });
+      // A link opens the timeline where the page would start it closed.
+      expect(
+        within(timeline()!).getByRole("heading", {
+          level: 3,
+          name: "HA failover completed",
+        }),
+      ).toBeVisible();
+      expect(within(timeline()!).getByText("dpg-abc-2")).toBeVisible();
+      expect(onEventChange).not.toHaveBeenCalled();
+    });
+
+    it("drops a selected event the read no longer has once every page is in, and not before", () => {
+      mockUseDatabaseEvents.mockReturnValue(
+        eventsRead(EVENTS, { settled: false }),
+      );
+      const missing = at(55);
+      const view = renderPanel({ event: missing });
+      expect(view.onEventChange).not.toHaveBeenCalled();
+
+      mockUseDatabaseEvents.mockReturnValue(eventsRead(EVENTS));
+      view.rerender(
+        <DatastoreMetricsPanel
+          kind="database"
+          resource="dpg-abc"
+          range={RANGE}
+          event={missing}
+          onEventChange={view.onEventChange}
+        />,
+      );
+      expect(view.onEventChange).toHaveBeenLastCalledWith(undefined);
+    });
+
+    it("drops the selection when the picker stops reading its type", async () => {
+      const { onEventChange } = renderPanel({ event: RESTART.timestamp! });
+      mockUseDatabaseEvents.mockImplementation((_id, options) =>
+        eventsRead(
+          options.include ? EVENTS.filter((e) => e !== RESTART) : EVENTS,
+        ),
+      );
+      await openPicker();
+      await userEvent.click(
+        screen.getByRole("checkbox", { name: "Database Restarted" }),
+      );
+      expect(onEventChange).toHaveBeenLastCalledWith(undefined);
+    });
+  });
+
+  describe("a selected event's details", () => {
+    function selected(event: DatabaseEventView, plan?: string) {
+      mockUseDatabaseEvents.mockReturnValue(eventsRead([event]));
+      renderPanel({ event: event.timestamp!, plan });
+      return timeline()!;
+    }
+
+    it("names who restarted it when that is another member", () => {
+      const panel = selected(
+        dbEvent("evt-r", "postgres_restarted", 10, {
+          user: { __typename: "EventUser", email: "ops@example.com" },
+        }),
+      );
+      // Their avatar sits before their email, as on Render.
+      expect(panel).toHaveTextContent(/Restarted by .?ops@example\.com/);
+      expect(within(panel).queryByText("Restarted by you")).toBeNull();
+    });
+
+    it("names who started an upgrade", () => {
+      const panel = selected(
+        dbEvent("evt-u", "postgres_upgrade_started", 10, {
+          user: { __typename: "EventUser", email: "me@example.com" },
+        }),
+      );
+      expect(within(panel).getByText("Started by you")).toBeVisible();
+    });
+
+    it("shows a plan change's From and To, and Update compute plan while the database is on its new plan", () => {
+      const panel = selected(
+        dbEvent("evt-p", "plan_changed", 10, {
+          planFrom: "basic_256mb",
+          planTo: "pro_4gb",
+        }),
+        "pro_4gb",
+      );
+      expect(within(panel).getByText("basic_256mb")).toBeVisible();
+      expect(within(panel).getByText("pro_4gb")).toBeVisible();
+      const update = within(panel).getByRole("link", {
+        name: "Update compute plan",
+      });
+      expect(update).toHaveAttribute("href", "/databases/dpg-abc/plan");
+      expect(update).toHaveAttribute("target", "_blank");
+    });
+
+    it("offers no plan update when the database has moved on", () => {
+      const panel = selected(
+        dbEvent("evt-p", "plan_changed", 10, {
+          planFrom: "basic_256mb",
+          planTo: "pro_4gb",
+        }),
+        "pro_8gb",
+      );
+      expect(within(panel).queryByRole("link")).toBeNull();
+    });
+
+    it("explains an outage the database's memory caused, and a WAL archive failure", () => {
+      let panel = selected(
+        dbEvent("evt-o", "postgres_unavailable", 10, {
+          reasonCode: "oom_killed",
+        }),
+      );
+      expect(
+        within(panel).getByText("The database ran out of memory."),
+      ).toBeVisible();
+      cleanup();
+      panel = selected(dbEvent("evt-w", "postgres_wal_archive_failed", 10));
+      expect(within(panel).getByText("About")).toBeVisible();
+      expect(panel).toHaveTextContent(
+        "bex couldn't archive write-ahead log (WAL) files after this time.",
+      );
+    });
+
+    it("shows no details for a type Render gives none", () => {
+      const panel = selected(
+        dbEvent("evt-c", "postgres_credentials_created", 10),
+      );
+      expect(panel.querySelector("dl")).toBeNull();
+    });
   });
 });

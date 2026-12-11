@@ -59,6 +59,12 @@ const NO_DATASTORE_METRICS_SEARCH = {
   u: undefined,
   replica: undefined,
 };
+// A Postgres's Metrics adds Render's events picker and selected event (w37/m1007).
+const NO_DATABASE_METRICS_SEARCH = {
+  ...NO_DATASTORE_METRICS_SEARCH,
+  et: undefined,
+  event: undefined,
+};
 // A service/static Metrics page's keys: range + Render's short filter keys (w3/161).
 const NO_SERVICE_METRICS_SEARCH = {
   ...NO_METRICS_RANGE,
@@ -223,14 +229,25 @@ describe.each([
   [
     "/databases/$databaseId/metrics",
     DatabaseMetricsRoute,
-    { range: "4h", rangeStart: "x", text: "boom", replica: "" },
-    { ...NO_DATASTORE_METRICS_SEARCH, range: "4h" },
+    { range: "4h", rangeStart: "x", text: "boom", replica: "", et: "" },
+    { ...NO_DATABASE_METRICS_SEARCH, range: "4h" },
   ],
   [
     "/databases/$databaseId/metrics",
     DatabaseMetricsRoute,
-    { u: "total", replica: "reader-a" },
-    { ...NO_DATASTORE_METRICS_SEARCH, u: "total", replica: "reader-a" },
+    {
+      u: "total",
+      replica: "reader-a",
+      et: "DatabaseRestarted",
+      event: "2026-12-10T10:00:00Z",
+    },
+    {
+      ...NO_DATABASE_METRICS_SEARCH,
+      u: "total",
+      replica: "reader-a",
+      et: "DatabaseRestarted",
+      event: "2026-12-10T10:00:00Z",
+    },
   ],
   // Render's `/d/<id>/recovery/new/database` lands with `?restore=true` (w3/148).
   [

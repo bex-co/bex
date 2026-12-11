@@ -14,28 +14,56 @@ const PAGE_SIZE = 100;
 /** How many events Render's database Metrics page loads at most. */
 const MAX_DATABASE_EVENTS = 2000;
 
+/** useDatabaseEvents' answer. */
+export interface DatabaseEventsRead {
+  events: DatabaseEventView[];
+  /** The first page is still on its way, with nothing read yet. */
+  loading: boolean;
+  /**
+   * Every page the read will take is in: no page is on its way or left to
+   * ask for, and the read did not fail. A link's selected event that none of
+   * the events has is dropped only then.
+   */
+  settled: boolean;
+  /**
+   * Epoch ms of the oldest event loaded while older ones are left unread
+   * (Render's `eventsLoadedFrom`): the 2,000-event cap stopped the read, or a
+   * page is still on its way. Undefined once the window is read to its start.
+   */
+  loadedFrom?: number;
+}
+
 /**
  * A Postgres's events in a window, for its Metrics charts' markers
- * (w37/m969), read as Render's page reads databaseEvents: newest first, each
- * page after the first passing the last one's cursor as `before`, until
- * nothing is left or MAX_DATABASE_EVENTS are loaded. A cursor repeats the
- * events of its instant, so each page keeps only the ids it adds, and one that
- * adds none ends the read.
+ * (w37/m969) and its event timeline (w37/m1007), read as Render's page reads
+ * databaseEvents: newest first, of the types `include` names (every type
+ * while it is undefined), each page after the first passing the last one's
+ * cursor as `before`, until nothing is left or MAX_DATABASE_EVENTS are
+ * loaded. A cursor repeats the events of its instant, so each page keeps only
+ * the ids it adds, and one that adds none ends the read. A changed window or
+ * `include` is a new read.
  */
 export function useDatabaseEvents(
   databaseId: string,
   {
     startTime,
     endTime,
+    include,
     skip = false,
-  }: { startTime: string; endTime: string; skip?: boolean },
-): { events: DatabaseEventView[] } {
-  const { data, loading, fetchMore } = useQuery(DatabaseEventsDocument, {
+  }: {
+    startTime: string;
+    endTime: string;
+    include?: readonly string[];
+    skip?: boolean;
+  },
+): DatabaseEventsRead {
+  const { data, loading, error, fetchMore } = useQuery(DatabaseEventsDocument, {
     variables: {
       databaseId,
       after: startTime,
       before: endTime,
       limit: PAGE_SIZE,
+      include: include ? [...include] : undefined,
     },
     skip,
     fetchPolicy: "cache-and-network",
@@ -50,16 +78,19 @@ export function useDatabaseEvents(
     [page],
   );
 
-  // A page in flight for a window the panel has left is dropped.
-  const request = `${databaseId}\u0000${startTime}\u0000${endTime}`;
+  // A page in flight for a window or pick the panel has left is dropped.
+  const request = [databaseId, startTime, endTime, ...(include ?? ["*"])].join(
+    "\u0000",
+  );
   const requestRef = useRef(request);
   useEffect(() => {
     requestRef.current = request;
   }, [request]);
 
+  const more = !skip && !!page?.hasMore && !!page.cursor;
   const cursor =
-    !loading && page?.hasMore && events.length < MAX_DATABASE_EVENTS
-      ? (page.cursor ?? undefined)
+    !loading && more && events.length < MAX_DATABASE_EVENTS
+      ? (page?.cursor ?? undefined)
       : undefined;
   useEffect(() => {
     if (!cursor) return;
@@ -85,5 +116,11 @@ export function useDatabaseEvents(
     });
   }, [cursor, fetchMore, request]);
 
-  return { events };
+  const oldest = Date.parse(events.at(-1)?.timestamp ?? "");
+  return {
+    events,
+    loading: !skip && loading && !page,
+    settled: skip || (!loading && !cursor && !error && !!page),
+    loadedFrom: more && Number.isFinite(oldest) ? oldest : undefined,
+  };
 }

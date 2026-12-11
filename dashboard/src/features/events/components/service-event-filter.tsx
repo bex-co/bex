@@ -15,8 +15,7 @@ import {
   SERVICE_EVENT_GROUPS,
   serviceEventFilterLabelKey,
 } from "@/features/events/service-event-catalog";
-
-type TriState = boolean | "indeterminate";
+import { checkboxState } from "@/features/metrics/lib/event-picker";
 
 // Group key for feed types this build has no catalog entry for.
 const UNCATALOGUED_GROUP = "other";
@@ -33,11 +32,6 @@ function optionLabel(
   return groupKey === UNCATALOGUED_GROUP
     ? type
     : t(serviceEventFilterLabelKey(type));
-}
-
-function triState(selected: number, total: number): TriState {
-  if (selected === 0) return false;
-  return selected === total ? true : "indeterminate";
 }
 
 // The filter tracks HIDDEN types, not selected ones (w6/m122). With a selected
@@ -100,7 +94,7 @@ export function ServiceEventFilter({
     [groups, needle, t],
   );
   const shownCount = allTypes.filter((type) => !hidden.has(type)).length;
-  const allState = triState(shownCount, allTypes.length);
+  const allState = checkboxState(shownCount, allTypes.length);
 
   function setMany(types: string[], checked: boolean) {
     const next = new Set(hidden);
@@ -170,7 +164,7 @@ export function ServiceEventFilter({
         <div className="space-y-4 p-3">
           {visible.map((group) => {
             const shown = group.types.filter((type) => !hidden.has(type));
-            const state = triState(shown.length, group.types.length);
+            const state = checkboxState(shown.length, group.types.length);
             const groupLabel = t(`services.eventsFilterGroup.${group.key}`);
             return (
               <section key={group.key} aria-label={groupLabel}>

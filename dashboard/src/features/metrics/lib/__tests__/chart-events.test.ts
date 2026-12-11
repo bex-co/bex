@@ -343,6 +343,9 @@ describe("toDatabaseEventMarkers", () => {
         leaderId: null,
         message: null,
         reasonCode: null,
+        planFrom: null,
+        planTo: null,
+        user: null,
         ...details,
       },
     };

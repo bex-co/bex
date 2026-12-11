@@ -33,6 +33,7 @@ import {
   chartEventLabel,
   toChartEventMarkers,
 } from "@/features/metrics/lib/chart-events";
+import { useEventStepKeys } from "@/features/metrics/hooks/use-event-step-keys";
 
 // The category filter lives in the Metrics toolbar (Render's filter-events
 // control, w5/m42) — the timeline itself just renders whatever the filter
@@ -227,30 +228,7 @@ function SelectedEvent({
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => back.current?.focus(), []);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (e.target instanceof Element && e.target.closest(KEYS_ELSEWHERE)) {
-        return;
-      }
-      const to =
-        e.key === "ArrowLeft" || e.key === "p"
-          ? older
-          : e.key === "ArrowRight" || e.key === "n"
-            ? newer
-            : e.key === "Home"
-              ? ordered[0]
-              : e.key === "End"
-                ? ordered.at(-1)
-                : undefined;
-      if (e.key === "Escape") onBack();
-      else if (to) onSelectEvent(to);
-      else return;
-      e.preventDefault();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [older, newer, ordered, onBack, onSelectEvent]);
+  useEventStepKeys({ ordered, older, newer, onSelect: onSelectEvent, onBack });
 
   const deployId = event.details?.deployId;
   return (
@@ -314,7 +292,3 @@ function SelectedEvent({
     </Card>
   );
 }
-
-/** Where a key belongs to what has focus, not to the timeline. */
-const KEYS_ELSEWHERE =
-  'input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"], [role="dialog"]';
