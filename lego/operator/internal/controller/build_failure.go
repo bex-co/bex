@@ -45,12 +45,12 @@ var buildFaultViews = map[build.Fault]buildFaultView{
 	build.FaultInfra: {
 		outcome: buildOutcomeInfraFailed,
 		reason:  appv1alpha1.ReasonBuildFailedInfrastructure,
-		message: "build failed for an infrastructure reason and was retried",
+		message: appv1alpha1.BuildInfrastructureFailureMessage,
 	},
 	build.FaultTimeout: {
 		outcome: buildOutcomeTimeout,
 		reason:  appv1alpha1.ReasonBuildFailed,
-		message: "build exceeded its time limit",
+		message: appv1alpha1.BuildTimeLimitMessage,
 	},
 }
 

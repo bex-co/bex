@@ -24,8 +24,17 @@ import (
 // BuildFailedMessage opens the reason of a build whose own work failed: its
 // build command, a Dockerfile step, or another phase of the build Job, as
 // FormatBuildFailed words it (w6/m123). Render's deploy log closes such a
-// build with `==> Build failed 😞` (w8/393).
-const BuildFailedMessage = "build failed"
+// build with `==> Build failed 😞` (w8/393). It opens a sentence, as Render's
+// reasons do (w3-routine/248).
+const BuildFailedMessage = "Build failed"
+
+// The reasons of the build's two other terminal failures open with these
+// (w3-routine/248): one that failed for an infrastructure fault, and one reaped
+// at its time limit. Neither is the build's own failure (IsBuildFailed).
+const (
+	BuildInfrastructureFailureMessage = "Build failed for an infrastructure reason and was retried"
+	BuildTimeLimitMessage             = "Build exceeded its time limit"
+)
 
 // buildFailedNoTail ends a build failure whose output capture did not survive.
 const buildFailedNoTail = " — check the build logs for the failing step's output"
@@ -54,7 +63,19 @@ const PublishStep = "publish"
 // FormatBuildFailed(PublishStep, output) wrote; ok is false for any other
 // reason, a build's own failure included.
 func PublishOutput(reason string) (output string, ok bool) {
-	return strings.CutPrefix(reason, BuildFailedMessage+" in the "+PublishStep+" step:\n")
+	rest, ok := cutBuildFailedMessage(reason)
+	if !ok {
+		return "", false
+	}
+	return strings.CutPrefix(rest, " in the "+PublishStep+" step:\n")
+}
+
+// cutBuildFailedMessage is reason after the opening FormatBuildFailed wrote.
+// A row stored before w3-routine/248 opened in lower case, and its log still
+// closes as Render's does.
+func cutBuildFailedMessage(reason string) (rest string, ok bool) {
+	raised, _ := raiseOpening(reason)
+	return strings.CutPrefix(raised, BuildFailedMessage)
 }
 
 // IsBuildFailed reports a reason FormatBuildFailed or BuildOutOfMemoryReason
@@ -66,7 +87,7 @@ func IsBuildFailed(reason string) bool {
 	if IsBuildOutOfMemory(reason) {
 		return true
 	}
-	rest, ok := strings.CutPrefix(reason, BuildFailedMessage)
+	rest, ok := cutBuildFailedMessage(reason)
 	if !ok {
 		return false
 	}

@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/bex-co/bex/lego/operator/internal/build"
 	appv1alpha1 "github.com/bex-co/bex/lego/types/v1alpha1"
@@ -97,7 +99,7 @@ func TestBuildFailureMessageQuotesTheFailingStep(t *testing.T) {
 // different tenant-facing sentences — m123 improves the message without
 // collapsing the classification.
 // A toolchain bex supplies that failed to arrive (w8/m148) reads as the
-// platform's, with its own sentence, not "build failed in the docker build
+// platform's, with its own sentence, not "Build failed in the docker build
 // step:" followed by a digest.
 func TestBuildFailureMessageNamesAPlatformFetch(t *testing.T) {
 	for _, tc := range []struct {
@@ -163,6 +165,32 @@ func TestBuildFailureMessageReadsBackAsTheBuildsOwnFailure(t *testing.T) {
 		if msg := buildFailureMessage(viewForBuildFault(obs.Fault), obs); appv1alpha1.IsBuildFailed(msg) {
 			t.Errorf("%s: %q reads as the build's own failure", obs.Fault, msg)
 		}
+	}
+}
+
+// TestEveryBuildFailureMessageOpensASentence is w3-routine/248: the reason a
+// tenant reads on Notices, the Deploys row and Events opens a sentence, as
+// Render's do, for every fault class with or without a tail. A toolchain bex
+// could not download opens with the brand.
+func TestEveryBuildFailureMessageOpensASentence(t *testing.T) {
+	fetch := build.PlatformFetch{Tool: "Hugo toolchain", Host: "github.com", Status: "504"}
+	for _, fault := range []build.Fault{build.FaultTenant, build.FaultInfra, build.FaultTimeout, build.FaultNone} {
+		for _, obs := range []build.Observation{
+			{Fault: fault, FailedStep: "build command", Tail: "error: build command 'exit 3' exited with code 3"},
+			{Fault: fault, FailedStep: "docker build"},
+			{Fault: fault, Tail: "boom"},
+			{Fault: fault},
+			{Fault: fault, OOMKilled: true, MemoryLimit: "8G"},
+			{Fault: fault, MemoryPressureEvicted: true, Message: "Build stopped after two attempts were evicted because the build node ran low on memory."},
+		} {
+			msg := buildFailureMessage(viewForBuildFault(fault), obs)
+			if first, _ := utf8.DecodeRuneInString(msg); !unicode.IsUpper(first) {
+				t.Errorf("%s: %q opens in lower case", fault, msg)
+			}
+		}
+	}
+	if msg := buildFailureMessage(viewForBuildFault(build.FaultInfra), build.Observation{Fault: build.FaultInfra, PlatformFetch: &fetch}); !strings.HasPrefix(msg, "bex could not download its ") {
+		t.Errorf("platform fetch: %q, want it to open with the brand", msg)
 	}
 }
 

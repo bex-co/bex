@@ -16,7 +16,11 @@ limitations under the License.
 
 package v1alpha1
 
-import "testing"
+import (
+	"testing"
+	"unicode"
+	"unicode/utf8"
+)
 
 // TestIsBuildFailedReadsOnlyWhatFormatBuildFailedWrote is w8/393: bex-api
 // closes a build's log with Render's `==> Build failed 😞` only for a build
@@ -25,10 +29,10 @@ import "testing"
 func TestIsBuildFailedReadsOnlyWhatFormatBuildFailedWrote(t *testing.T) {
 	for _, c := range []struct{ step, tail, want string }{
 		{"build command", "error: build command 'exit 3' exited with code 3",
-			"build failed in the build command step:\nerror: build command 'exit 3' exited with code 3"},
-		{"docker build", "", "build failed in the docker build step — check the build logs for the failing step's output"},
-		{"", "boom", "build failed:\nboom"},
-		{"", "", "build failed — check the build logs for the failing step's output"},
+			"Build failed in the build command step:\nerror: build command 'exit 3' exited with code 3"},
+		{"docker build", "", "Build failed in the docker build step — check the build logs for the failing step's output"},
+		{"", "boom", "Build failed:\nboom"},
+		{"", "", "Build failed — check the build logs for the failing step's output"},
 	} {
 		got := FormatBuildFailed(c.step, c.tail)
 		if got != c.want {
@@ -40,19 +44,68 @@ func TestIsBuildFailedReadsOnlyWhatFormatBuildFailedWrote(t *testing.T) {
 	}
 	for _, reason := range []string{
 		"",
+		"Build failed",
 		"build failed",
 		"boom",
+		BuildInfrastructureFailureMessage + " — this was not caused by a change in your code; trigger a new deploy to retry, and contact support if it keeps happening",
+		BuildTimeLimitMessage + " (60 minutes) — reduce work done at build time, or enable the build cache so unchanged layers are reused",
+		// Rows stored before w3-routine/248.
 		"build failed for an infrastructure reason and was retried — this was not caused by a change in your code; trigger a new deploy to retry, and contact support if it keeps happening",
 		"build exceeded its time limit (60 minutes) — reduce work done at build time, or enable the build cache so unchanged layers are reused",
 		FormatDeployReason(DeployReasonBuildTimedOut),
 		FormatDeployReason(DeployReasonBuildAbandoned),
 		BuildMinutesExhaustedMessage,
 		"build source bld-1: not found",
+		"Build failed in the build command",
 		"build failed in the build command",
 	} {
 		if IsBuildFailed(reason) {
 			t.Fatalf("IsBuildFailed(%q) = true, want false", reason)
 		}
+	}
+}
+
+// TestEveryBuildFailureReasonOpensASentence is w3-routine/248: Notices, the
+// Deploys row and Events print a build's reason as a sentence of its own, as
+// Render's are ("Exited with status 1 while building your code."), so each
+// reason the build writes opens with a capital, whatever step failed and
+// whether its output survived.
+func TestEveryBuildFailureReasonOpensASentence(t *testing.T) {
+	reasons := []string{BuildInfrastructureFailureMessage, BuildTimeLimitMessage, BuildOutOfMemoryReason("8G")}
+	for _, step := range []string{"", "build command", "docker build", "install", "source checkout", PublishStep} {
+		for _, tail := range []string{"", "Publish directory nope does not exist!", "npm ERR! missing script: build"} {
+			reasons = append(reasons, FormatBuildFailed(step, tail))
+		}
+	}
+	for _, reason := range reasons {
+		if first, _ := utf8.DecodeRuneInString(reason); !unicode.IsUpper(first) {
+			t.Errorf("%q opens in lower case", reason)
+		}
+	}
+}
+
+// TestABuildFailureStoredInLowerCaseStillReads is w3-routine/248's other
+// half: a deploy that failed before its reason opened a sentence stored it in
+// lower case, and its log must still close as Render's does, the publish
+// step's own output first.
+func TestABuildFailureStoredInLowerCaseStillReads(t *testing.T) {
+	const said = "Publish directory does-not-exist does not exist!"
+	for _, stored := range []string{
+		"build failed in the build command step:\nerror: build command 'exit 3' exited with code 3",
+		"build failed in the docker build step — check the build logs for the failing step's output",
+		"build failed:\nboom",
+		"build failed — check the build logs for the failing step's output",
+		"build failed in the publish step:\n" + said,
+	} {
+		if !IsBuildFailed(stored) {
+			t.Errorf("IsBuildFailed(%q) = false, want true", stored)
+		}
+	}
+	if got, ok := PublishOutput("build failed in the publish step:\n" + said); !ok || got != said {
+		t.Errorf("PublishOutput of a stored publish failure = %q, %v; want %q", got, ok, said)
+	}
+	if got, ok := PublishOutput("build failed in the build command step:\n" + said); ok {
+		t.Errorf("PublishOutput of a stored build command failure = %q, true; want false", got)
 	}
 }
 

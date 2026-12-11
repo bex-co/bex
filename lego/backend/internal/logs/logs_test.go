@@ -1192,30 +1192,41 @@ func TestClosingLinesCloseAFailedBuildAndAnExitAsRendersDo(t *testing.T) {
 		return []string{renderlog.PlatformFailure.Line("Exited with status " + code), rendersTroubleshoot}
 	}
 	const (
-		command   = "build failed in the build command step:\n==> Running build command 'exit 3'...\nerror: build command 'exit 3' exited with code 3"
 		crash     = "Container exited shortly after start and its instance has stopped (last exit code 1) — check the service logs for the crash output."
-		infra     = "build failed for an infrastructure reason and was retried — this was not caused by a change in your code; trigger a new deploy to retry, and contact support if it keeps happening"
-		buildTime = "build exceeded its time limit (60 minutes) — reduce work done at build time, or enable the build cache so unchanged layers are reused"
+		infra     = appv1alpha1.BuildInfrastructureFailureMessage + " — this was not caused by a change in your code; trigger a new deploy to retry, and contact support if it keeps happening"
+		buildTime = appv1alpha1.BuildTimeLimitMessage + " (60 minutes) — reduce work done at build time, or enable the build cache so unchanged layers are reused"
 		pull      = "The image docker.io/library/nope:1 was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists"
 		oom       = "The instance ran out of memory during startup (512Mi limit on its compute plan; exit code 137) — reduce memory use or choose a larger compute plan"
+		// Rows stored before w3-routine/248, whose reasons opened in lower
+		// case.
+		storedCommand   = "build failed in the build command step:\n==> Running build command 'exit 3'...\nerror: build command 'exit 3' exited with code 3"
+		storedInfra     = "build failed for an infrastructure reason and was retried — this was not caused by a change in your code; trigger a new deploy to retry, and contact support if it keeps happening"
+		storedBuildTime = "build exceeded its time limit (60 minutes) — reduce work done at build time, or enable the build cache so unchanged layers are reused"
 	)
+	command := appv1alpha1.FormatBuildFailed("build command", "==> Running build command 'exit 3'...\nerror: build command 'exit 3' exited with code 3")
 	for _, c := range []struct {
 		name string
 		d    DeployProgress
 		want []string
 	}{
 		{"the build command failed", DeployProgress{Status: "build_failed", FailureReason: command}, rendersBuildFailed},
+		{"a build command failure stored in lower case", DeployProgress{Status: "build_failed", FailureReason: storedCommand}, rendersBuildFailed},
 		{"a Dockerfile step failed with no tail", DeployProgress{Status: "build_failed",
+			FailureReason: appv1alpha1.FormatBuildFailed("docker build", "")}, rendersBuildFailed},
+		{"a Dockerfile step with no tail stored in lower case", DeployProgress{Status: "build_failed",
 			FailureReason: "build failed in the docker build step — check the build logs for the failing step's output"}, rendersBuildFailed},
 		{"a missing publish directory", DeployProgress{Status: "build_failed",
-			FailureReason: "build failed in the publish directory step:\nPublish directory nope does not exist!"}, rendersBuildFailed},
+			FailureReason: appv1alpha1.FormatBuildFailed("publish directory", "Publish directory nope does not exist!")}, rendersBuildFailed},
 		// w8/395: the publish Job's output is not in the build log, so its
 		// line comes first.
 		{"a publish with no publish directory", DeployProgress{Status: "build_failed",
+			FailureReason: appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, "Publish directory nope does not exist!")},
+			append([]string{"==> Publish directory nope does not exist!"}, rendersBuildFailed...)},
+		{"a publish with no publish directory stored in lower case", DeployProgress{Status: "build_failed",
 			FailureReason: "build failed in the publish step:\nPublish directory nope does not exist!"},
 			append([]string{"==> Publish directory nope does not exist!"}, rendersBuildFailed...)},
 		{"a publish's root directory that does not exist", DeployProgress{Status: "build_failed",
-			FailureReason: "build failed in the publish step:\n" + renderlog.MissingRootDirectory("nope") + "\n" + renderlog.RootDirectoryCdFailure("nope")},
+			FailureReason: appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, renderlog.MissingRootDirectory("nope")+"\n"+renderlog.RootDirectoryCdFailure("nope"))},
 			append([]string{
 				`==> Root directory "nope" does not exist. Verify the Root Directory configured in your service settings.`,
 				"builder.sh: line 51: cd: /opt/render/project/src/nope: No such file or directory",
@@ -1229,7 +1240,9 @@ func TestClosingLinesCloseAFailedBuildAndAnExitAsRendersDo(t *testing.T) {
 		{"a build that ran out of memory", DeployProgress{Status: "build_failed", FailureReason: appv1alpha1.BuildOutOfMemoryReason("8G")},
 			append([]string{"==> " + appv1alpha1.BuildOutOfMemoryReason("8G")}, rendersBuildFailed...)},
 		{"an infrastructure fault", DeployProgress{Status: "build_failed", FailureReason: infra}, []string{"==> Build failed: " + infra}},
+		{"an infrastructure fault stored in lower case", DeployProgress{Status: "build_failed", FailureReason: storedInfra}, []string{"==> Build failed: " + storedInfra}},
 		{"the build's time limit", DeployProgress{Status: "build_failed", FailureReason: buildTime}, []string{"==> Build failed: " + buildTime}},
+		{"the build's time limit stored in lower case", DeployProgress{Status: "build_failed", FailureReason: storedBuildTime}, []string{"==> Build failed: " + storedBuildTime}},
 		{"a build that never started", DeployProgress{Status: "build_failed", FailureReason: "The build never started: waiting"},
 			[]string{"==> Build failed: The build never started: waiting"}},
 		{"a build with no reason", DeployProgress{Status: "build_failed"}, []string{"==> Build failed"}},
@@ -1259,36 +1272,46 @@ func TestClosingLinesCloseAFailedBuildAndAnExitAsRendersDo(t *testing.T) {
 // first, all at the close. Render's log (EthanM32122/cloaket#1) ends
 // `==> Publish directory 1.0 does not exist!`, `==> Build failed 😞`, then the
 // troubleshooting line.
+//
+// A row stored before w3-routine/248, whose reason opened in lower case,
+// reads the same.
 func TestNoBuildPublishFailureReadsAsRendersLog(t *testing.T) {
-	app := sampleApp("site")
-	app.Spec.Type, app.Spec.Repo = appv1alpha1.TypeStaticSite, "https://github.com/x/site"
-	svc := newService(nil, app)
-	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
-	failed := inFlightDeploy()
-	failed.Status, failed.Built = "build_failed", true
-	failed.FailureReason = appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, "Publish directory nope does not exist!")
-	failed.FinishedAt = failed.StartedAt.Add(20 * time.Second)
-	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
-		return []DeployProgress{failed}, nil
-	}
-	entries, err := svc.QueryLogs(context.Background(), LogQuery{App: "site", Types: []string{LogTypeBuild},
-		Since: failed.CreatedAt, End: failed.FinishedAt})
-	if err != nil {
-		t.Fatalf("QueryLogs: %v", err)
-	}
-	want := []string{
-		"==> Build queued",
-		"==> Building from https://github.com/x/site@abc1234",
-		"==> Publish directory nope does not exist!",
-		"==> Build failed 😞",
-		rendersTroubleshoot,
-	}
-	got := make([]string, len(entries))
-	for i, e := range entries {
-		got[i] = e.Message
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("build log = %q, want %q", got, want)
+	for name, reason := range map[string]string{
+		"now":                  appv1alpha1.FormatBuildFailed(appv1alpha1.PublishStep, "Publish directory nope does not exist!"),
+		"stored in lower case": "build failed in the publish step:\nPublish directory nope does not exist!",
+	} {
+		t.Run(name, func(t *testing.T) {
+			app := sampleApp("site")
+			app.Spec.Type, app.Spec.Repo = appv1alpha1.TypeStaticSite, "https://github.com/x/site"
+			svc := newService(nil, app)
+			svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
+			failed := inFlightDeploy()
+			failed.Status, failed.Built = "build_failed", true
+			failed.FailureReason = reason
+			failed.FinishedAt = failed.StartedAt.Add(20 * time.Second)
+			svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
+				return []DeployProgress{failed}, nil
+			}
+			entries, err := svc.QueryLogs(context.Background(), LogQuery{App: "site", Types: []string{LogTypeBuild},
+				Since: failed.CreatedAt, End: failed.FinishedAt})
+			if err != nil {
+				t.Fatalf("QueryLogs: %v", err)
+			}
+			want := []string{
+				"==> Build queued",
+				"==> Building from https://github.com/x/site@abc1234",
+				"==> Publish directory nope does not exist!",
+				"==> Build failed 😞",
+				rendersTroubleshoot,
+			}
+			got := make([]string, len(entries))
+			for i, e := range entries {
+				got[i] = e.Message
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("build log = %q, want %q", got, want)
+			}
+		})
 	}
 }
 
