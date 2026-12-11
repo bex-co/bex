@@ -565,10 +565,12 @@ func (s *Service) finalizeEnvironmentPatch(ctx context.Context, a *appv1alpha1.A
 	suspendedAtWrite := false
 	// A deploying save's release opens its deploy here (rollout.Tracker.Open).
 	appCtx, opened := rollout.WithOpenedDeploy(ctx)
-	if saveMode == SaveModeOnly && len(txn.moved) > 0 {
+	if (saveMode == SaveModeOnly || waiting != "") && len(txn.moved) > 0 {
 		// A moved literal leaves the pod template, which rolls a release. Save
 		// only keeps it for the next deploy, as every other save-only write
-		// that changes the template does (rollout.WithSaveOnly).
+		// that changes the template does (rollout.WithSaveOnly), and so does a
+		// save the waiting deploy runs: rolled now, it would open a second
+		// deploy that supersedes the waiting one (w34-routine/409).
 		appCtx = rollout.WithSaveOnly(appCtx)
 	}
 	err := s.rollApp(appCtx, a, func(a *appv1alpha1.App) error {

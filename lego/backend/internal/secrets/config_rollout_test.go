@@ -363,6 +363,78 @@ func TestDeployingEnvironmentSaveWaitsForTheDeployInFlight(t *testing.T) {
 	}
 }
 
+// w34-routine/409: a deploying save that moves a Blueprint-declared variable
+// off spec.Env, behind a deploy in flight, stages that move for the waiting
+// deploy like the rest of the save. Rolled at once, it opened a second deploy
+// that superseded the waiting one and rebuilt instead of running the served
+// build. A save-only edit of the same variable keeps holding it.
+func TestDeployingSaveOfADeclaredVariableWaitsForTheDeployInFlight(t *testing.T) {
+	ctx := context.Background()
+	served := store.Deploy{ID: "dep-live", Status: store.DeployLive, ResolvedImage: "zot.bex-registry.svc:5000/t/web:gen-2@sha256:4d8c", Commit: "0f312a9"}
+	for _, mode := range []SaveMode{SaveModeDeploy, SaveModeOnly} {
+		t.Run(string(mode), func(t *testing.T) {
+			svc, live := sourceBuiltService(appv1alpha1.TypeWebService, served)
+			deploys := &deferringDeploys{liveDeploys: live, inFlight: true}
+			svc.Rollout = &rollout.Tracker{Store: deploys}
+			before := readWeb(t, svc)
+			before.Spec.Env = []appv1alpha1.EnvVar{{Name: "EXTRA", Value: "old"}}
+			before.Status.ReleaseGeneration = 3
+			if err := svc.Client.Update(ctx, before); err != nil {
+				t.Fatal(err)
+			}
+			before = readWeb(t, svc)
+
+			res, err := svc.PatchEnvironment(ctx, "web", EnvironmentPatch{
+				EnvVars: []EnvVarPatch{{Key: "EXTRA", Value: "new", ValueSet: true}}, SaveMode: mode,
+			})
+			if err != nil {
+				t.Fatalf("PatchEnvironment(%s) = %v", mode, err)
+			}
+			a := readWeb(t, svc)
+			if _, still := specEnvNames(a)["EXTRA"]; still {
+				t.Fatalf("spec.Env still carries EXTRA, which would shadow the saved value")
+			}
+			if v, err := svc.GetEnvVar(ctx, "web", "EXTRA"); err != nil || v.Value != "new" {
+				t.Fatalf("saved EXTRA = %+v, %v", v, err)
+			}
+			if len(live.rows) != 0 || len(deploys.canceled) != 0 {
+				t.Fatalf("opened %+v, canceled %v; want no release and no superseded deploy", live.rows, deploys.canceled)
+			}
+			if a.Annotations[appv1alpha1.AnnotationReleaseGeneration] != before.Annotations[appv1alpha1.AnnotationReleaseGeneration] ||
+				a.Spec.RestartedAt != before.Spec.RestartedAt || a.Spec.ReleaseConfig != nil {
+				t.Fatalf("the save stamped a release while a deploy is in flight: annotations %v", a.Annotations)
+			}
+			if mode == SaveModeOnly {
+				if len(deploys.waiting) != 0 || res.RolledOut {
+					t.Fatalf("save only = %+v, waiting %+v; want it held with no deploy", res, deploys.waiting)
+				}
+				return
+			}
+			if len(deploys.waiting) != 1 || !res.RolledOut || res.DeployID != deploys.waiting[0].ID {
+				t.Fatalf("PatchEnvironment = %+v, waiting %+v; want the one waiting deploy", res, deploys.waiting)
+			}
+
+			// The deploy ahead goes live with a newer build; the waiting deploy
+			// runs it once, with the saved variable.
+			newer := store.Deploy{ID: "dep-newer", Status: store.DeployLive, ResolvedImage: "zot.bex-registry.svc:5000/t/web:gen-3@sha256:9e1f", Commit: "a1b2c3d"}
+			live.live, deploys.inFlight = []store.Deploy{newer}, false
+			if err := svc.DeployServedBuild(ctx, a); err != nil {
+				t.Fatalf("DeployServedBuild: %v", err)
+			}
+			a = readWeb(t, svc)
+			if ref := a.Spec.ReleaseConfig; ref == nil || ref.Image != newer.ResolvedImage {
+				t.Fatalf("releaseConfig = %+v, want the build serving when the deploy runs (%s)", ref, newer.ResolvedImage)
+			}
+			if len(live.rows) != 1 || live.rows[0].Image != newer.ResolvedImage || len(deploys.canceled) != 0 {
+				t.Fatalf("rows = %+v, canceled %v; want one release of the newer build", live.rows, deploys.canceled)
+			}
+			if _, still := specEnvNames(a)["EXTRA"]; still || a.Spec.EnvFromSecret == "" {
+				t.Fatalf("released spec.Env %+v, envFrom %q; want EXTRA from the store", a.Spec.Env, a.Spec.EnvFromSecret)
+			}
+		})
+	}
+}
+
 // imageService is a prebuilt-image web service saved on busybox:1.36 whose
 // deploy history answers live.
 func imageService(live ...store.Deploy) (*Service, *deferringDeploys) {

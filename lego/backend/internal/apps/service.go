@@ -6723,8 +6723,9 @@ func (s *Service) SetPort(ctx context.Context, name string, port int32) (AppView
 	if err != nil {
 		return AppView{}, err
 	}
-	// Clearing a port that is not set changes nothing, so it deploys nothing.
-	if mode == a.Spec.PortMode && port == appv1alpha1.DefaultPort && !appv1alpha1.IsConfiguredPortMode(mode) {
+	// The port the service already has changes nothing, so it writes and
+	// deploys nothing (w34-routine/130).
+	if portUnchanged(a.Spec, port, mode) {
 		return s.view(a), nil
 	}
 	result, err := s.writeThroughStoreFetched(ctx, a, func(ctx context.Context, id string) error {
@@ -8033,8 +8034,14 @@ func (s *Service) SetPublishPath(ctx context.Context, name, publishPath string) 
 	if err := checkPublishPath(a, name, publishPath); err != nil {
 		return AppView{}, err
 	}
+	publishPath = strings.TrimSpace(publishPath)
+	// The path the site already publishes changes nothing, so it writes and
+	// deploys nothing (w34-routine/133).
+	if publishPath == a.Spec.PublishPath {
+		return s.view(a), nil
+	}
 	return s.recordedPatch(ctx, core.AuditVerbSetPublishPath, a, func(a *appv1alpha1.App) {
-		a.Spec.PublishPath = strings.TrimSpace(publishPath)
+		a.Spec.PublishPath = publishPath
 		a.Spec.RestartedAt = s.Now().UTC().Format(time.RFC3339)
 	})
 }

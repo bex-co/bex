@@ -343,6 +343,9 @@ func (s *Service) resolveBuildDeployTargets(origCtx context.Context, carrier *ap
 	case BuildDeployScopeCustom:
 		var targets []*appv1alpha1.App
 		skipped := []SkippedBuildService{}
+		// A service named twice, by its srv- id and by its name, is one
+		// target: it gets one deploy, or one skip (w34-routine/412).
+		seen := make(map[string]bool, len(serviceIDs))
 		for _, sid := range serviceIDs {
 			a, err := s.AuthorizeApp(origCtx, core.RelCanOperate, sid)
 			if err != nil {
@@ -354,9 +357,14 @@ func (s *Service) resolveBuildDeployTargets(origCtx context.Context, carrier *ap
 			if a.Spec.BuildSource == nil || a.Spec.BuildSource.Name != carrier.Name {
 				return nil, nil, fmt.Errorf("%w: deploy.serviceIds: service %s is not linked to build source %s", core.ErrBadRequest, sid, core.AppPublicID(carrier))
 			}
+			id := core.AppPublicID(a)
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
 			if a.Spec.Suspended {
 				skipped = append(skipped, SkippedBuildService{
-					ServiceID: core.AppPublicID(a),
+					ServiceID: id,
 					Reason:    SkipReasonSuspended,
 				})
 				continue

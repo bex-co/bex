@@ -529,6 +529,17 @@ func portChange(a *appv1alpha1.App, port int32) (int32, string, error) {
 	return port, configuredPortMode(a.Spec), nil
 }
 
+// portUnchanged reports a resolved port change (portChange) that leaves spec
+// as it is: the same mode, with the port the service listens on, or with no
+// configured port at all, as when clearing an image-port service's port that
+// is not set.
+func portUnchanged(spec appv1alpha1.AppSpec, port int32, mode string) bool {
+	if mode != spec.PortMode {
+		return false
+	}
+	return port == spec.EffectivePort() || (spec.HasImagePorts() && !appv1alpha1.IsConfiguredPortMode(mode))
+}
+
 // imagePortMode is the unconfigured port mode of a service whose image
 // supplies its ports, whether or not a port is configured now.
 func imagePortMode(spec appv1alpha1.AppSpec) (string, bool) {

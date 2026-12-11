@@ -22,6 +22,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -525,5 +526,75 @@ func TestBuildReadsListTheDeploysThatShipIt(t *testing.T) {
 	}
 	if encoded, _ := json.Marshal(got.StructuredContent); strings.Contains(string(encoded), "deploys") {
 		t.Errorf("MCP build = %s, want Render's build object", encoded)
+	}
+}
+
+// One build deploys a service once however the request names it
+// (w34-routine/412): its srv- id and its name resolve to the same service, so
+// a custom scope naming it both ways opens one awaiting_build deploy, and a
+// suspended service named twice is skipped once. Distinct services keep their
+// first-seen order.
+func TestTriggerBuildDeploysAServiceNamedTwiceOnce(t *testing.T) {
+	svc, ds, bdsID, autoID, manualID, suspID, _ := buildSourceScopeFixture(t)
+	name := func(service string) string { return store.CRName("tea-scope", service) }
+	trigger := func(serviceIDs ...string) TriggerBuildResult {
+		t.Helper()
+		res, err := svc.TriggerBuild(context.Background(), bdsID, BuildRequest{Deploy: &BuildDeployScope{
+			ServiceScope: store.BuildDeployScopeCustom,
+			ServiceIDs:   &serviceIDs,
+		}})
+		if err != nil {
+			t.Fatalf("TriggerBuild(%v): %v", serviceIDs, err)
+		}
+		return res
+	}
+	deployed := func(res TriggerBuildResult) []string {
+		var out []string
+		for _, d := range res.Deploys {
+			out = append(out, d.ServiceID)
+		}
+		return out
+	}
+	awaiting := func(res TriggerBuildResult) []string {
+		t.Helper()
+		rows, err := ds.ListBuildAwaitingDeploys(context.Background(), res.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, d := range rows {
+			out = append(out, d.AppID)
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	res := trigger(manualID, name("manual"))
+	if got := deployed(res); !slices.Equal(got, []string{manualID}) {
+		t.Fatalf("deploys = %v, want [%s]", got, manualID)
+	}
+	if got := awaiting(res); !slices.Equal(got, []string{manualID}) {
+		t.Fatalf("awaiting_build rows = %v, want one for %s", got, manualID)
+	}
+	if len(res.SkippedServices) != 0 {
+		t.Fatalf("skippedServices = %+v, want none", res.SkippedServices)
+	}
+
+	res = trigger(suspID, name("susp"), manualID)
+	if len(res.SkippedServices) != 1 || res.SkippedServices[0].ServiceID != suspID || res.SkippedServices[0].Reason != SkipReasonSuspended {
+		t.Fatalf("skippedServices = %+v, want one suspended entry for %s", res.SkippedServices, suspID)
+	}
+	if got := deployed(res); !slices.Equal(got, []string{manualID}) {
+		t.Fatalf("deploys = %v, want [%s]", got, manualID)
+	}
+
+	res = trigger(name("auto"), manualID, autoID, name("manual"))
+	if got := deployed(res); !slices.Equal(got, []string{autoID, manualID}) {
+		t.Fatalf("deploys = %v, want [%s %s] in first-seen order", got, autoID, manualID)
+	}
+	want := []string{autoID, manualID}
+	slices.Sort(want)
+	if got := awaiting(res); !slices.Equal(got, want) {
+		t.Fatalf("awaiting_build rows = %v, want one each for %v", got, want)
 	}
 }
