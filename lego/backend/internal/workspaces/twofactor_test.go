@@ -30,6 +30,7 @@ import (
 	"github.com/graphql-go/graphql/gqlerrors"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/twofactor"
 )
@@ -121,6 +122,15 @@ func newTwoFactorFixture(t *testing.T) *twoFactorFixture {
 	}
 	f.workspace = w.ID
 	return f
+}
+
+// bindKeys makes each key a bex API key bound to the fixture's workspace and
+// minted by its creator, as an attributed key is in production: the export
+// class the sign-in settings take admits only such a key (w33/m975).
+func (f *twoFactorFixture) bindKeys(creators coretest.KeyCreators) {
+	for key, creator := range creators {
+		bindAPIKey(f.svc.Base, f.store, f.workspace, key, creator)
+	}
 }
 
 func isCoded(err error, sentinel error, code string) bool {
@@ -283,13 +293,16 @@ func TestSetRequireTwoFactor_EnforcingItNeedsProAndAHobbyWorkspaceKeepsWhatItHas
 func TestSetRequireTwoFactor_TheGuardSpeaksForAKeysCreator(t *testing.T) {
 	f := newTwoFactorFixture(t)
 	f.svc.KeyOwners = fakeKeyOwners{"key-by-enrolled": "admin-1", "key-by-unenrolled": "admin-2"}
-	f.svc.Base.Authz = roleChecker{"key-by-enrolled": "admin", "key-by-unenrolled": "admin", "orphan-key": "admin"}
+	f.bindKeys(coretest.KeyCreators{"key-by-enrolled": "admin-1", "key-by-unenrolled": "admin-2"})
+	f.svc.Base.Authz = roleChecker{"admin-1": "admin", "admin-2": "admin", "key-by-enrolled": "admin", "key-by-unenrolled": "admin", "orphan-key": "admin"}
 
 	if _, err := f.svc.SetRequireTwoFactor(ctxAsAPIKey("key-by-unenrolled"), f.workspace, true); !isCoded(err, core.ErrConflict, core.CodeWorkspaceTwoFactorAdminNotEnrolled) {
 		t.Fatalf("a key whose creator has no second factor = %v, want the coded 409", err)
 	}
-	if _, err := f.svc.SetRequireTwoFactor(ctxAsAPIKey("orphan-key"), f.workspace, true); !isCoded(err, core.ErrConflict, core.CodeWorkspaceTwoFactorAdminNotEnrolled) {
-		t.Fatalf("a key with no recorded creator = %v, want the coded 409", err)
+	// A key with no recorded creator acts for nobody: the export class refuses
+	// it before the guard asks (ADR012 §7, w33/m975).
+	if _, err := f.svc.SetRequireTwoFactor(ctxAsAPIKey("orphan-key"), f.workspace, true); !errors.Is(err, core.ErrForbidden) || isCoded(err, core.ErrConflict, core.CodeWorkspaceTwoFactorAdminNotEnrolled) {
+		t.Fatalf("a key with no recorded creator = %v, want the export class's refusal", err)
 	}
 	if w, err := f.svc.SetRequireTwoFactor(ctxAsAPIKey("key-by-enrolled"), f.workspace, true); err != nil || !w.RequireTwoFactor {
 		t.Fatalf("a key created by an enrolled admin = (%+v, %v), want allowed", w, err)

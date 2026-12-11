@@ -444,6 +444,12 @@ func (s *Service) CreateGroupCredential(ctx context.Context, groupID string, req
 // UpdateGroupCredential updates a credential with split RBAC (ADR122 D4):
 // Developers (`can_create`) may update `injection`, `methods`, `paths`, and
 // `enabled`; changing `domain` or `value` requires an Admin (`can_manage`).
+//
+// Moving a credential to another domain without resending its value sends the
+// stored secret to a host the caller names, which nobody who set it chose:
+// that branch alone takes the export class (ADR012 §7, w33/m975), as
+// repointing a webhook does. Render's keys may manage sandbox credentials, so
+// an attributed key passes; a delegated third-party client does not.
 func (s *Service) UpdateGroupCredential(ctx context.Context, groupID, credID string, req UpdateGroupCredentialRequest) (GroupCredential, error) {
 	rel := core.RelCanCreate
 	if req.Domain != nil || req.Value != nil {
@@ -452,6 +458,12 @@ func (s *Service) UpdateGroupCredential(ctx context.Context, groupID, credID str
 	ctx, group, err := s.credentialGroup(ctx, groupID, rel)
 	if err != nil {
 		return GroupCredential{}, err
+	}
+	// The class is asked here, outside the store's transaction, and applied
+	// inside it once the stored domain is known to differ.
+	var moveSecret error
+	if req.Domain != nil && req.Value == nil {
+		moveSecret = s.AuthorizeExportClass(ctx)
 	}
 	if err := ValidateCredentialID(credID); err != nil {
 		return GroupCredential{}, err
@@ -493,6 +505,9 @@ func (s *Service) UpdateGroupCredential(ctx context.Context, groupID, credID str
 		func(txCtx context.Context, salt []byte, cur store.SandboxCredential) (store.SandboxCredentialPreparedWrite, error) {
 			merged := cur.Config
 			if req.Domain != nil {
+				if moveSecret != nil && newDomain != cur.Config.Domain {
+					return store.SandboxCredentialPreparedWrite{}, moveSecret
+				}
 				merged.Domain = newDomain
 			}
 			if req.Enabled != nil {

@@ -1,20 +1,20 @@
 # w33 · m975 — A third-party agent client cannot delete a workspace, weaken its sign-in rules, or turn write access into a secret
 
-**Worker:** worker33 **Goal:** ADR012 §7 states which verbs a third-party OAuth client may not call, every such verb enforces it on every surface while Render's API-key paths keep the export gate, and a census keeps gates and classes in step. **Status:** todo
+**Worker:** worker33 **Goal:** ADR012 §7 states which verbs a third-party OAuth client may not call, every such verb enforces it on every surface while Render's API-key paths keep the export gate, and a census keeps gates and classes in step. **Status:** todo (t001–t009 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| [t001](t001.md) | ADR012 §7 states which verbs a third-party client may not call | 45m | — |
-| [t002](t002.md) | Deleting a workspace takes the mint gate | 30m | t001 |
-| [t003](t003.md) | Sign-in, 2FA, IP-allow-list and rename policy changes take their class gate | 1h15m | t001 |
-| [t004](t004.md) | Changing a sandbox credential's domain without resending its value takes the export gate | 45m | t001 |
-| [t005](t005.md) | Revoking an organization audit-log token takes the mint gate | 20m | t001 |
-| [t006](t006.md) | Making a bucket public needs the sensitive class | 30m | t001, w33/m974/t004 |
-| [t007](t007.md) | The billing email and a customer-supplied model key take the export gate | 45m | t001 |
-| [t008](t008.md) | Creating a router key takes the mint gate | 20m | t001 |
-| [t009](t009.md) | A census keeps every class gate and its operations' class in step | 2h | t002, t003, t004, t005, t006, t007, t008 |
+| [t001](done/t001.md) | ADR012 §7 states which verbs a third-party client may not call — **DONE** | 45m | — |
+| [t002](done/t002.md) | Deleting a workspace takes the mint gate — **DONE** | 30m | t001 |
+| [t003](done/t003.md) | Sign-in, 2FA, IP-allow-list and rename policy changes take their class gate — **DONE** | 1h15m | t001 |
+| [t004](done/t004.md) | Changing a sandbox credential's domain without resending its value takes the export gate — **DONE** | 45m | t001 |
+| [t005](done/t005.md) | Revoking an organization audit-log token takes the mint gate — **DONE** | 20m | t001 |
+| [t006](done/t006.md) | Making a bucket public needs the sensitive class — **DONE** | 30m | t001, w33/m974/t004 |
+| [t007](done/t007.md) | The billing email and a customer-supplied model key take the export gate — **DONE** | 45m | t001 |
+| [t008](done/t008.md) | Creating a router key takes the mint gate — **DONE** | 20m | t001 |
+| [t009](done/t009.md) | A census keeps every class gate and its operations' class in step — **DONE** | 2h | t002, t003, t004, t005, t006, t007, t008 |
 | [t010](t010.md) | Live check on production | 30m | t009 |
 | [t011](t011.md) | Render parity | 30m | t010 |
 | [t012](t012.md) | Simplify | 20m | t011 |

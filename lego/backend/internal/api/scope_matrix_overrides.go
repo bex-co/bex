@@ -206,4 +206,46 @@ var scopeClassOverrides = map[string]string{
 	// guards, network isolation, and inbound IP allow-lists (w31/276).
 	"REST PATCH /v1/environments/{id}/acl": core.OpClassMint,
 	"GQL Mutation.setEnvironmentACL":       core.OpClassMint,
+
+	// Verbs whose effect outlives a delegated client's consent where the
+	// person would not see it (ADR012 §7, w33/m975). Each takes its class gate
+	// at the verb, and classGateCensus pins the pair: deleting a workspace,
+	// an org's sign-in rules, name and audit-log key revocation (the mint
+	// gate), a workspace's sign-in rules, name, IP rules and billing email
+	// (the export gate, so an attributed key with workspace.settings.manage
+	// keeps them).
+	"GQL Mutation.deleteWorkspace":                        core.OpClassMint,
+	"GQL Mutation.renameOrganization":                     core.OpClassMint,
+	"GQL Mutation.setOrganizationRequireTwoFactor":        core.OpClassMint,
+	"GQL Mutation.updateIs2FARequiredForOrg":              core.OpClassMint,
+	"GQL Mutation.setOrganizationRequireGoogleLogin":      core.OpClassMint,
+	"GQL Mutation.updateOrgAllowedLoginMethods":           core.OpClassMint,
+	"GQL Mutation.revokeOrganizationAPIToken":             core.OpClassMint,
+	"GQL Mutation.renameWorkspace":                        core.OpClassMint,
+	"GQL Mutation.setWorkspaceRequireTwoFactor":           core.OpClassMint,
+	"GQL Mutation.setWorkspaceRequireGoogleLogin":         core.OpClassMint,
+	"GQL Mutation.setWorkspaceIPAllowList":                core.OpClassMint,
+	"GQL Mutation.setWorkspaceBillingEmail":               core.OpClassMint,
+	"MCP update_billing_email":                            core.OpClassMint,
+	"REST PUT /v1/workspaces/{workspaceId}/billing/email": core.OpClassMint,
+	// Creating a workspace makes its creator a durable admin, and has taken
+	// the mint gate since round 24; its two reads ask can_create too, so they
+	// are mint, not read (w34-routine/210).
+	"GQL Mutation.createWorkspace":             core.OpClassMint,
+	"GQL Mutation.prepareWorkspaceCreation":    core.OpClassMint,
+	"GQL Mutation.finalizeWorkspaceCreation":   core.OpClassMint,
+	"GQL Mutation.cancelWorkspaceCreation":     core.OpClassMint,
+	"GQL Query.workspaceCreationPolicy":        core.OpClassMint,
+	"GQL Query.workspaceCreationAttempt":       core.OpClassMint,
+	"GQL Mutation.createOrganizationWorkspace": core.OpClassMint,
+	"MCP create_organization_workspace":        core.OpClassMint,
+
+	// Publishing a bucket exposes objects a token without bex.sensitive may
+	// not read (w33/m975 t006); cloning an env group copies, and on REST
+	// returns, every value it holds (w34-routine/210).
+	"GQL Mutation.setObjectBucketPublic":                            core.OpClassSensitive,
+	"REST PUT /v1/object-storage/{ownerId}/buckets/{bucket}/public": core.OpClassSensitive,
+	"GQL Mutation.cloneEnvGroup":                                    core.OpClassSensitive,
+	"MCP clone_env_group":                                           core.OpClassSensitive,
+	"REST POST /v1/env-groups/{id}/clone":                           core.OpClassSensitive,
 }

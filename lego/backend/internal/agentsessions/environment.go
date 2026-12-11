@@ -458,6 +458,15 @@ func (s *Service) UpdateEnvironment(ctx context.Context, ownerID string, input E
 	if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
 		return Environment{}, err
 	}
+	// Setting a customer-supplied key sends every session's model traffic to
+	// the provider account that key belongs to, which the workspace does not
+	// see: the export class (ADR012 §7, w33/m975), as a webhook's destination
+	// takes. A clear returns sessions to the bex-provided model and stays open.
+	if key != "" {
+		if err := s.AuthorizeExportClass(ctx); err != nil {
+			return Environment{}, err
+		}
+	}
 	workspaceID, err := s.AuthorizeWorkspaceTarget(ctx, core.RelCanManage, ownerID, target)
 	if err != nil {
 		return Environment{}, err

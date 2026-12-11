@@ -250,9 +250,11 @@ func TestKeyPermissionSensitiveGuardReportsTheShellOnAWriteAlone(t *testing.T) {
 // call AuthorizeExportClass rather than AuthorizeMintClass, so an attributed
 // bex API key holding the documented catalog action can legitimately call them
 // (w9/m481 webhooks create, w9/117 Postgres user create, w9/116 workspace
-// member role change, w31/276 environment ACL). Every other OpClassMint
-// operation calls AuthorizeMintClass and refuses every API key, so it must map
-// to {core.KeyNoGrant} (w34-routine/043).
+// member role change, w31/276 environment ACL, w33/m975 a workspace's sign-in
+// rules, name, IP rules and billing email). Every other OpClassMint operation
+// calls AuthorizeMintClass and refuses every API key, so it must map to
+// {core.KeyNoGrant} (w34-routine/043). classGateCensus keeps this list equal
+// to the operations only an export gate reaches.
 var exportClassMintOps = map[string][]core.KeyAction{
 	"REST POST /v1/webhooks":                                    {core.KeyWorkspaceWebhooksManage},
 	"GQL Mutation.createWebhookEndpoint":                        {core.KeyWorkspaceWebhooksManage},
@@ -275,6 +277,13 @@ var exportClassMintOps = map[string][]core.KeyAction{
 	"MCP change_workspace_member_role":                          {core.KeyWorkspaceMembersManage},
 	"REST PATCH /v1/environments/{id}/acl":                      {core.KeyProjectsProtect},
 	"GQL Mutation.setEnvironmentACL":                            {core.KeyProjectsProtect},
+	"GQL Mutation.renameWorkspace":                              {core.KeyWorkspaceSettingsManage},
+	"GQL Mutation.setWorkspaceRequireTwoFactor":                 {core.KeyWorkspaceSettingsManage},
+	"GQL Mutation.setWorkspaceRequireGoogleLogin":               {core.KeyWorkspaceSettingsManage},
+	"GQL Mutation.setWorkspaceIPAllowList":                      {core.KeyWorkspaceSettingsManage},
+	"GQL Mutation.setWorkspaceBillingEmail":                     {core.KeyWorkspaceSettingsManage},
+	"MCP update_billing_email":                                  {core.KeyWorkspaceSettingsManage},
+	"REST PUT /v1/workspaces/{workspaceId}/billing/email":       {core.KeyWorkspaceSettingsManage},
 }
 
 // Every OpClassMint operation outside the documented AuthorizeExportClass set

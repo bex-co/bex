@@ -59,8 +59,12 @@ type IPLayerTarget interface {
 // downgraded workspace keeps enforcing its rules and can always lift them.
 // An empty list is deny-all. Re-saving the stored list re-runs the
 // projection, which is how a change whose projection failed part-way is
-// completed.
+// completed. Opening the rules outlives the consent of whoever opened them:
+// the export class, as the sign-in rules take (ADR012 §7, w33/m975).
 func (s *Service) SetIPAllowList(ctx context.Context, ownerID string, entries []core.IPAllowListEntry) (WorkspaceView, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return WorkspaceView{}, err
+	}
 	// The one allowed-write row is recorded once the rules are saved; the
 	// fan-out's own authorizations record denials only.
 	deferred := core.WithDeferredAllowedWriteAudit(ctx)

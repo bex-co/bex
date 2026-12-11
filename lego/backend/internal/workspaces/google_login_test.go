@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 	"github.com/bex-co/bex/lego/backend/internal/twofactor"
 )
@@ -143,9 +144,11 @@ func TestSetRequireGoogleLogin_AnAdminNotSignedInWithGoogleCannotLockThemselvesO
 		"an API key with no stamp": ctxAsAPIKey("key-1"),
 	} {
 		if name == "an API key with no stamp" {
-			// A key with no creator stamp cannot be attributed: no Keys lookup
-			// is wired, so the guard cannot establish it and fails closed.
+			// The gate has no Keys lookup wired, so it cannot tell whom the
+			// key acts for and fails closed. The key is attributed in the
+			// registry (bindKeys), or the export class refuses it first.
 			f.svc.Base.Authz = roleChecker{"admin-1": "admin", "admin-2": "admin", "key-1": "admin"}
+			f.bindKeys(coretest.KeyCreators{"key-1": "admin-1"})
 			if _, err := f.svc.SetRequireGoogleLogin(ctx, f.workspace, true); !errors.Is(err, core.ErrAuthzUnavailable) {
 				t.Fatalf("%s = %v, want ErrAuthzUnavailable", name, err)
 			}

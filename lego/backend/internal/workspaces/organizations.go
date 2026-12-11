@@ -360,8 +360,12 @@ func (s *Service) SetWorkspacePrivacy(ctx context.Context, workspaceID, privacy 
 }
 
 // RenameOrganization renames an org. Owner only; recorded as Render's
-// ChangeOrgNameEvent.
+// ChangeOrgNameEvent. Like every org policy change it takes the mint class
+// (ADR012 §7, w33/m975): Render's API has no org verbs, so no key reaches it.
 func (s *Service) RenameOrganization(ctx context.Context, orgID, name string) (OrganizationView, error) {
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return OrganizationView{}, err
+	}
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	if err := s.AuthorizeOn(ctx, core.RelCanManage, core.OrganizationObject(orgID)); err != nil {
 		return OrganizationView{}, err
@@ -486,8 +490,12 @@ func (s *Service) setOrganizationLoginMethods(ctx context.Context, orgID string,
 
 // ownedOrganization authorizes the caller as an Owner of orgID, the login
 // setters' preamble (denials stay on the record; the allowed row waits for
-// the write).
+// the write). A weakened org sign-in rule outlives a delegated client's
+// consent, so the mint class comes first (ADR012 §7, w33/m975).
 func (s *Service) ownedOrganization(ctx context.Context, orgID string) (OrganizationStore, store.Organization, error) {
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return nil, store.Organization{}, err
+	}
 	if err := s.AuthorizeOn(ctx, core.RelCanManage, core.OrganizationObject(orgID)); err != nil {
 		return nil, store.Organization{}, err
 	}

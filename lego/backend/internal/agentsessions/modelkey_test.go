@@ -228,6 +228,33 @@ func TestModelKeyWriteRefusedForNonAdmins(t *testing.T) {
 	}
 }
 
+// Setting a customer-supplied key sends every session's model traffic to the
+// provider account behind it, so it takes the export class (w33/m975 t007): a
+// connected agent holding every capability is refused before anything is
+// read or written, while it may still clear the key and change the other
+// settings; the Admin's session sets it.
+func TestSettingAModelKeyTakesTheExportClass(t *testing.T) {
+	keys := &fakeModelKeys{}
+	svc, _ := modelKeyService("tea-a", keys)
+	agent := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "admin", Method: core.MethodOAuth2, Human: true, ClientID: "claude",
+		CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite + " " + core.ScopeSensitive,
+	})
+	if _, err := svc.UpdateEnvironment(agent, "tea-a", EnvironmentInput{ModelAPIKey: ptr(restModelKey)}); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("a connected agent setting the key = %v, want ErrForbidden", err)
+	}
+	if len(keys.data) != 0 {
+		t.Fatal("a refused set reached the secret store")
+	}
+	if _, err := svc.UpdateEnvironment(caller("admin"), "tea-a", EnvironmentInput{ModelAPIKey: ptr(restModelKey)}); err != nil || len(keys.data) != 1 {
+		t.Fatalf("the Admin's set = %v (stored %d)", err, len(keys.data))
+	}
+	got, err := svc.UpdateEnvironment(agent, "tea-a", EnvironmentInput{ClearModelAPIKey: true, NetworkTier: ptr(NetworkTierFull)})
+	if err != nil || got.ModelKeySet || got.NetworkTier != NetworkTierFull || len(keys.data) != 0 {
+		t.Fatalf("a connected agent's clear = (%+v, %v), want the key cleared and the tier set", got, err)
+	}
+}
+
 // A malformed key is a typed 400 that never echoes the value; surrounding
 // whitespace (a pasted newline) is trimmed.
 func TestModelKeyValidation(t *testing.T) {

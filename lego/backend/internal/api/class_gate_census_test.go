@@ -1,0 +1,514 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package api
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/bex-co/bex/lego/backend/internal/core"
+)
+
+// The two credential-class gates a verb can take (ADR012 §7).
+const (
+	mintGate   = "AuthorizeMintClass"
+	exportGate = "AuthorizeExportClass"
+)
+
+// classGate is one census entry: the gate a function takes and either the
+// operations that always reach it (each must be core.OpClassMint, or a
+// gatedRead) or, for a gate on one branch of the verb, that branch. A branch
+// gate leaves its operations their write class: the class is decided at
+// dispatch, before the verb knows the branch (webhook repoint, w9/m481).
+type classGate struct {
+	gate   string
+	ops    []string
+	branch string
+}
+
+// classGateCensus is every function that takes a credential-class gate, by
+// <package>.<Receiver>.<Method>, with the operations that reach it (w33/m975
+// t009). It fails both ways: a gated operation that is not mint, a mint
+// operation no gate pins, a function that took or dropped a gate without its
+// entry changing. Adding a gate is a decision ADR012 §7's test makes; record
+// the verb there and here in the same change.
+var classGateCensus = map[string]classGate{
+	// Durable credentials.
+	"apikeys.Service.CreateAPIKey": {gate: mintGate, ops: []string{
+		"REST POST /v1/api-keys", "GQL Mutation.createApiKey", "MCP create_api_key"}},
+	"apikeys.Service.UpdateAPIKeyPermissions": {gate: mintGate, ops: []string{
+		"REST PATCH /v1/api-keys/{id}", "GQL Mutation.updateApiKeyPermissions", "MCP update_api_key_permissions"}},
+	"apikeys.Service.ProvisionOrganizationAuditLogToken": {gate: mintGate, ops: []string{
+		"GQL Mutation.provisionOrganizationAuditLogToken"}},
+	"apikeys.Service.RevokeOrganizationAPIToken": {gate: mintGate, ops: []string{
+		"GQL Mutation.revokeOrganizationAPIToken"}},
+	"sshkeys.Service.Create": {gate: mintGate, ops: []string{
+		"REST POST /v1/ssh-keys", "GQL Mutation.createSSHKey", "MCP add_ssh_key"}},
+	"api.objectStorageAdmin.CreateAccessKey": {gate: mintGate, ops: []string{
+		"REST POST /v1/object-storage/{ownerId}/access-keys", "GQL Mutation.createObjectAccessKey"}},
+	"api.objectStorageAdmin.RevokeAccessKey": {gate: mintGate, ops: []string{
+		"REST DELETE /v1/object-storage/{ownerId}/access-keys/{id}", "GQL Mutation.revokeObjectAccessKey"}},
+	"deploys.Service.GetDeployHook": {gate: mintGate, ops: []string{
+		"REST GET /v1/services/{id}/deploy-hook", "GQL Query.deployHook", "MCP get_deploy_hook"}},
+	"deploys.Service.RegenerateDeployHook": {gate: mintGate, ops: []string{
+		"REST POST /v1/services/{id}/deploy-hook/regenerate", "GQL Mutation.regenerateDeployHook", "MCP regenerate_deploy_hook"}},
+	"router.Service.Create": {gate: mintGate, ops: []string{"GQL Mutation.createRouterKey"}},
+	"postgres.Service.CreateUser": {gate: exportGate, ops: []string{
+		"REST POST /v1/postgres/{id}/users", "GQL Mutation.createDatabaseUser", "MCP create_postgres_user"}},
+	"postgres.Service.CreateCredential": {gate: exportGate, ops: []string{
+		"REST POST /v1/postgres/{id}/credentials", "GQL Mutation.createDatabaseCredential", "MCP create_postgres_credential"}},
+	"postgres.Service.authorizeCredentialDelete": {gate: exportGate, ops: []string{
+		"REST DELETE /v1/postgres/{id}/users/{user}", "REST DELETE /v1/postgres/{id}/credentials/{user}",
+		"GQL Mutation.deleteDatabaseUser", "GQL Mutation.deleteDatabaseCredential",
+		"MCP delete_postgres_user", "MCP delete_postgres_credential"}},
+	"webhooks.Service.Create": {gate: exportGate, ops: []string{
+		"REST POST /v1/webhooks", "GQL Mutation.createWebhookEndpoint", "MCP create_webhook_endpoint"}},
+
+	// Membership.
+	"members.Service.Invite": {gate: mintGate, ops: []string{
+		"REST POST /v1/workspaces/{workspaceId}/members", "GQL Mutation.inviteWorkspaceMember", "MCP invite_workspace_member"}},
+	"members.Service.ResendInvite": {gate: mintGate, ops: []string{
+		"REST POST /v1/workspaces/{workspaceId}/invites/{inviteId}/resend", "GQL Mutation.resendWorkspaceInvite", "MCP resend_workspace_invite"}},
+	"members.Service.PreviewInvite": {gate: mintGate, ops: []string{
+		"REST POST /v1/invites/preview", "GQL Query.workspaceInvitePreview", "MCP preview_workspace_invite"}},
+	"members.Service.AcceptInvite": {gate: mintGate, ops: []string{
+		"REST POST /v1/invites/accept", "GQL Mutation.acceptWorkspaceInvite", "MCP accept_workspace_invite"}},
+	"members.Service.ChangeRole": {gate: exportGate, ops: []string{
+		"REST PATCH /v1/workspaces/{workspaceId}/members/{subject}", "REST PATCH /v1/owners/{ownerId}/members/{userId}",
+		"GQL Mutation.changeWorkspaceMemberRole", "MCP change_workspace_member_role"}},
+	"members.Service.InviteToOrganization": {gate: mintGate, ops: []string{
+		"GQL Mutation.inviteOrganizationMember", "MCP invite_organization_member"}},
+	"members.Service.PreviewOrganizationInvite": {gate: mintGate, ops: []string{
+		"GQL Query.organizationInvitePreview", "MCP preview_organization_invite"}},
+	"members.Service.AcceptOrganizationInvite": {gate: mintGate, ops: []string{
+		"GQL Mutation.acceptOrganizationInvite", "MCP accept_organization_invite"}},
+	"members.Service.ChangeOrganizationRole": {gate: mintGate, ops: []string{
+		"GQL Mutation.changeOrganizationMemberRole", "MCP change_organization_member_role"}},
+
+	// Workspaces and organizations.
+	"workspaces.Service.Create": {gate: mintGate, ops: []string{"GQL Mutation.createWorkspace"}},
+	"workspaces.Service.WorkspaceCreationPolicy": {gate: mintGate, ops: []string{
+		"GQL Query.workspaceCreationPolicy"}},
+	"workspaces.Service.authorizeWorkspaceCreation": {gate: mintGate, ops: []string{
+		"GQL Mutation.prepareWorkspaceCreation", "GQL Mutation.finalizeWorkspaceCreation",
+		"GQL Mutation.cancelWorkspaceCreation", "GQL Query.workspaceCreationAttempt"}},
+	"workspaces.Service.CreateOrganizationWorkspace": {gate: mintGate, ops: []string{
+		"GQL Mutation.createOrganizationWorkspace", "MCP create_organization_workspace"}},
+	"workspaces.Service.Delete": {gate: mintGate, ops: []string{"GQL Mutation.deleteWorkspace"}},
+	"workspaces.Service.RenameOrganization": {gate: mintGate, ops: []string{
+		"GQL Mutation.renameOrganization"}},
+	"workspaces.Service.ownedOrganization": {gate: mintGate, ops: []string{
+		"GQL Mutation.setOrganizationRequireTwoFactor", "GQL Mutation.updateIs2FARequiredForOrg",
+		"GQL Mutation.setOrganizationRequireGoogleLogin", "GQL Mutation.updateOrgAllowedLoginMethods"}},
+	"workspaces.Service.Rename":                {gate: exportGate, ops: []string{"GQL Mutation.renameWorkspace"}},
+	"workspaces.Service.SetRequireTwoFactor":   {gate: exportGate, ops: []string{"GQL Mutation.setWorkspaceRequireTwoFactor"}},
+	"workspaces.Service.SetRequireGoogleLogin": {gate: exportGate, ops: []string{"GQL Mutation.setWorkspaceRequireGoogleLogin"}},
+	"workspaces.Service.SetIPAllowList":        {gate: exportGate, ops: []string{"GQL Mutation.setWorkspaceIPAllowList"}},
+	"workspaces.Service.SetBillingEmail": {gate: exportGate, ops: []string{
+		"GQL Mutation.setWorkspaceBillingEmail", "MCP update_billing_email", "REST PUT /v1/workspaces/{workspaceId}/billing/email"}},
+	"environments.Service.SetACL": {gate: exportGate, ops: []string{
+		"REST PATCH /v1/environments/{id}/acl", "GQL Mutation.setEnvironmentACL"}},
+
+	// Gates on one branch of a write.
+	"webhooks.Service.Update":                 {gate: exportGate, branch: "a new destination URL (w9/m481)"},
+	"projects.Service.createWithEnvironments": {gate: exportGate, branch: "environments created with access-control settings (w31/276)"},
+	"environments.Service.createWithACL":      {gate: exportGate, branch: "an environment created with access-control settings (w31/276)"},
+	"environments.Service.authorizeWorkspaceACLPolicy": {gate: exportGate,
+		branch: "a change to an environment's access-control settings, or a move into one that has them (w31/276)"},
+	"environments.Service.authorizeACLBearingMutationAs": {gate: exportGate,
+		branch: "deleting an environment, or a project holding one, that has access-control settings (w34-routine/234)"},
+	"sandbox.Service.UpdateGroupCredential": {gate: exportGate, branch: "a new domain without the value (w33/m975 t004)"},
+	"agentsessions.Service.UpdateEnvironment": {gate: exportGate,
+		branch: "setting a customer-supplied model key (w33/m975 t007)"},
+}
+
+// gatedReads are the reads that take a gate: each previews an invite on the
+// same person-only boundary as accepting it (w34-routine/044), and asks only
+// can_view, so bex.read is its class. A read that asks a write relation is
+// mint instead (the workspace-creation reads, w34-routine/210).
+var gatedReads = map[string]bool{
+	"REST POST /v1/invites/preview":       true,
+	"GQL Query.workspaceInvitePreview":    true,
+	"MCP preview_workspace_invite":        true,
+	"GQL Query.organizationInvitePreview": true,
+	"MCP preview_organization_invite":     true,
+}
+
+// classGateCensusOps is every operation a whole-verb gate pins.
+func classGateCensusOps(census map[string]classGate) map[string]bool {
+	out := map[string]bool{}
+	for _, g := range census {
+		for _, op := range g.ops {
+			out[op] = true
+		}
+	}
+	return out
+}
+
+// classGateSites names each function under root that refers to a class gate,
+// with the gates it refers to. core's AuthorizeExportClass is the gate itself
+// (it falls through to AuthorizeMintClass), not a verb.
+func classGateSites(t *testing.T, root string) map[string][]string {
+	t.Helper()
+	got := map[string][]string{}
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if name := d.Name(); name == "testdata" || strings.HasPrefix(name, ".") && path != root {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err != nil || !bytes.Contains(src, []byte("Class")) {
+			return err
+		}
+		maps.Copy(got, classGateSitesIn(t, path, src))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(got, "core.Base."+exportGate)
+	return got
+}
+
+// classGateSitesIn names each declaration in one file that refers to a gate
+// in any way (a call, or the method as a value) as
+// <package>.<Receiver>.<Method>, <package>.<func> or <package>.<var names>,
+// with the sorted gates it refers to.
+func classGateSitesIn(t *testing.T, path string, src []byte) map[string][]string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), path, src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	gates := func(n ast.Node) []string {
+		var out []string
+		ast.Inspect(n, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && (id.Name == mintGate || id.Name == exportGate) && !slices.Contains(out, id.Name) {
+				out = append(out, id.Name)
+			}
+			return true
+		})
+		slices.Sort(out)
+		return out
+	}
+	sites := map[string][]string{}
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Body == nil {
+				continue
+			}
+			found := gates(d.Body)
+			if len(found) == 0 {
+				continue
+			}
+			name := file.Name.Name + "."
+			if d.Recv != nil && len(d.Recv.List) == 1 {
+				typ := d.Recv.List[0].Type
+				if star, ok := typ.(*ast.StarExpr); ok {
+					typ = star.X
+				}
+				if id, ok := typ.(*ast.Ident); ok {
+					name += id.Name + "."
+				}
+			}
+			sites[name+d.Name.Name] = found
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				var found []string
+				for _, v := range vs.Values {
+					found = append(found, gates(v)...)
+				}
+				if len(found) == 0 {
+					continue
+				}
+				slices.Sort(found)
+				var names []string
+				for _, n := range vs.Names {
+					names = append(names, n.Name)
+				}
+				sites[file.Name.Name+"."+strings.Join(names, ",")] = slices.Compact(found)
+			}
+		}
+	}
+	return sites
+}
+
+// censusSiteProblems compares the gated functions found in the code with the
+// census.
+func censusSiteProblems(census map[string]classGate, sites map[string][]string) []string {
+	var out []string
+	for site, gates := range sites {
+		entry, ok := census[site]
+		switch {
+		case !ok:
+			out = append(out, fmt.Sprintf("%s takes %v but is not in classGateCensus: add it with the operations that reach it", site, gates))
+		case !slices.Equal(gates, []string{entry.gate}):
+			out = append(out, fmt.Sprintf("%s takes %v, census says %s", site, gates, entry.gate))
+		}
+	}
+	for site := range census {
+		if _, ok := sites[site]; !ok {
+			out = append(out, fmt.Sprintf("classGateCensus lists %s, which takes no class gate any more", site))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// censusClassProblems checks the census against the operation classes: a
+// whole-verb gate's operations are mint (or a gatedRead), a branch gate names
+// no operations, and every mint operation reaches a whole-verb gate.
+func censusClassProblems(census map[string]classGate, classes map[string]string) []string {
+	var out []string
+	for site, g := range census {
+		if g.gate != mintGate && g.gate != exportGate {
+			out = append(out, fmt.Sprintf("%s: unknown gate %q", site, g.gate))
+		}
+		if (g.branch == "") == (len(g.ops) == 0) {
+			out = append(out, fmt.Sprintf("%s: give either its operations or its branch", site))
+		}
+		for _, op := range g.ops {
+			class, live := classes[op]
+			want := core.OpClassMint
+			if gatedReads[op] {
+				want = core.OpClassRead
+			}
+			switch {
+			case !live:
+				out = append(out, fmt.Sprintf("%s: %s is not a live operation", site, op))
+			case class != want:
+				out = append(out, fmt.Sprintf("%s reaches %s, so %s must be %s, not %s", op, site, op, want, class))
+			}
+		}
+	}
+	censused := classGateCensusOps(census)
+	for op, class := range classes {
+		if class == core.OpClassMint && !censused[op] {
+			out = append(out, fmt.Sprintf("%s is mint but reaches no gate in classGateCensus: gate its verb or reclassify it", op))
+		}
+	}
+	for op := range gatedReads {
+		if !censused[op] {
+			out = append(out, fmt.Sprintf("gatedReads lists %s, which no census entry reaches (remove it)", op))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// exportOnlyOps are the operations an attributed API key may call through
+// their gate: an export gate reaches them and no mint gate does.
+func exportOnlyOps(census map[string]classGate) map[string]bool {
+	export, mint := map[string]bool{}, map[string]bool{}
+	for _, g := range census {
+		for _, op := range g.ops {
+			if g.gate == exportGate {
+				export[op] = true
+			} else {
+				mint[op] = true
+			}
+		}
+	}
+	for op := range mint {
+		delete(export, op)
+	}
+	return export
+}
+
+// censusKeyProblems ties the census to the key-permission table: an
+// operation only the export gate reaches is in exportClassMintOps (the catalog
+// action an attributed key needs), and an operation a mint gate reaches is
+// KeyNoGrant, since no key passes it.
+func censusKeyProblems(census map[string]classGate, exportOps map[string][]core.KeyAction, keyOps map[string][]core.KeyAction) []string {
+	var out []string
+	exportOnly := exportOnlyOps(census)
+	for op := range exportOnly {
+		if _, ok := exportOps[op]; !ok {
+			out = append(out, fmt.Sprintf("%s takes only the export gate but is not in exportClassMintOps", op))
+		}
+	}
+	for op := range exportOps {
+		if !exportOnly[op] {
+			out = append(out, fmt.Sprintf("exportClassMintOps lists %s, which no export gate alone reaches", op))
+		}
+	}
+	for op := range classGateCensusOps(census) {
+		if !exportOnly[op] && !slices.Equal(keyOps[op], []core.KeyAction{core.KeyNoGrant}) {
+			out = append(out, fmt.Sprintf("%s takes the mint gate, so no key passes it, but it needs %v", op, keyOps[op]))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestClassGateCensusMatchesTheCode(t *testing.T) {
+	sites := classGateSites(t, "..")
+	if len(sites) < 30 {
+		t.Fatalf("found %d gated functions; the walk looks broken", len(sites))
+	}
+	for _, p := range censusSiteProblems(classGateCensus, sites) {
+		t.Error(p)
+	}
+}
+
+func TestClassGateCensusPinsEachOperationsClass(t *testing.T) {
+	for _, p := range censusClassProblems(classGateCensus, classifiedOps) {
+		t.Error(p)
+	}
+}
+
+func TestClassGateCensusAgreesWithKeyPermissions(t *testing.T) {
+	for _, p := range censusKeyProblems(classGateCensus, exportClassMintOps, keyPermissionOps) {
+		t.Error(p)
+	}
+}
+
+// A mint-class tool changes or issues something: an MCP host that
+// auto-approves readOnlyHint tools must still ask the person
+// (w34-routine/136).
+func TestMintClassMCPToolsAreNotReadOnly(t *testing.T) {
+	cs := mcpSession(t, matrixServer(t))
+	tools, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readOnly := map[string]bool{}
+	for _, tool := range tools.Tools {
+		readOnly["MCP "+tool.Name] = tool.Annotations != nil && tool.Annotations.ReadOnlyHint
+	}
+	for _, p := range readOnlyMintTools(classifiedOps, readOnly) {
+		t.Error(p)
+	}
+}
+
+func readOnlyMintTools(classes map[string]string, readOnly map[string]bool) []string {
+	var out []string
+	for op, ro := range readOnly {
+		if ro && classes[op] == core.OpClassMint {
+			out = append(out, fmt.Sprintf("%s is mint but advertises readOnlyHint", op))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// The census has teeth: each way a gate and its class can drift apart is
+// reported, on a copy of the real tables (t009's "show each check failing").
+func TestClassGateCensusReportsEachDrift(t *testing.T) {
+	sites := map[string][]string{}
+	for site, g := range classGateCensus {
+		sites[site] = []string{g.gate}
+	}
+	if p := censusSiteProblems(classGateCensus, sites); len(p) != 0 {
+		t.Fatalf("baseline reports %v", p)
+	}
+
+	// A gate removed from a verb (t002's workspace delete).
+	removed := maps.Clone(sites)
+	delete(removed, "workspaces.Service.Delete")
+	if p := censusSiteProblems(classGateCensus, removed); len(p) != 1 || !strings.Contains(p[0], "workspaces.Service.Delete") {
+		t.Errorf("a removed gate reports %v", p)
+	}
+	// A gate added without its entry, or swapped for the other one.
+	added := maps.Clone(sites)
+	added["workspaces.Service.ChangePlan"] = []string{mintGate}
+	added["workspaces.Service.SetBillingEmail"] = []string{mintGate}
+	if p := censusSiteProblems(classGateCensus, added); len(p) != 2 {
+		t.Errorf("an unlisted and a swapped gate report %v", p)
+	}
+
+	// A gated operation reclassified as a plain write (t003's org 2FA).
+	classes := maps.Clone(classifiedOps)
+	classes["GQL Mutation.setOrganizationRequireTwoFactor"] = core.OpClassWrite
+	if p := censusClassProblems(classGateCensus, classes); len(p) != 1 || !strings.Contains(p[0], "setOrganizationRequireTwoFactor") {
+		t.Errorf("a downgraded gated operation reports %v", p)
+	}
+	// A mint operation whose verb takes no gate (t008's router key, before).
+	census := maps.Clone(classGateCensus)
+	delete(census, "router.Service.Create")
+	if p := censusClassProblems(census, classifiedOps); len(p) != 1 || !strings.Contains(p[0], "createRouterKey") {
+		t.Errorf("an ungated mint operation reports %v", p)
+	}
+	// A gated read promoted, or a branch entry that names operations.
+	classes = maps.Clone(classifiedOps)
+	classes["MCP preview_workspace_invite"] = core.OpClassMint
+	census = maps.Clone(classGateCensus)
+	census["sandbox.Service.UpdateGroupCredential"] = classGate{gate: exportGate, branch: "x", ops: []string{"MCP update_sandbox_group_credential"}}
+	if p := censusClassProblems(census, classes); len(p) != 3 {
+		t.Errorf("a promoted gated read and a branch with operations report %v", p)
+	}
+
+	// An export-gated operation whose key needs nothing, or a mint-gated one a key could pass.
+	exportOps := maps.Clone(exportClassMintOps)
+	delete(exportOps, "GQL Mutation.setWorkspaceRequireTwoFactor")
+	keyOps := maps.Clone(keyPermissionOps)
+	keyOps["GQL Mutation.deleteWorkspace"] = []core.KeyAction{core.KeyWorkspaceSettingsManage}
+	if p := censusKeyProblems(classGateCensus, exportOps, keyOps); len(p) != 2 {
+		t.Errorf("a missing export entry and a grantable mint operation report %v", p)
+	}
+
+	// A mint tool that says it is read-only (w34-routine/136's get_deploy_hook).
+	if p := readOnlyMintTools(classifiedOps, map[string]bool{"MCP get_deploy_hook": true, "MCP list_services": true}); len(p) != 1 {
+		t.Errorf("a read-only mint tool reports %v", p)
+	}
+}
+
+// The detector names every reference by its enclosing declaration and the
+// gates it takes, and skips declarations that take none.
+func TestClassGateSitesNamesTheEnclosingDeclaration(t *testing.T) {
+	src := `package workspaces
+func (s *Service) Delete(ctx context.Context) error { return s.AuthorizeMintClass(ctx) }
+func (s Service) Both(ctx context.Context) { _ = s.AuthorizeExportClass(ctx); go func() { s.AuthorizeMintClass(ctx) }() }
+func helper(b *core.Base, ctx context.Context) error { return b.AuthorizeExportClass(ctx) }
+func (s *Service) Clean(ctx context.Context) error { return s.Authorize(ctx, "x") }
+var gate = func(s *Service) func(context.Context) error { return s.AuthorizeMintClass }
+`
+	got := classGateSitesIn(t, "x.go", []byte(src))
+	want := map[string][]string{
+		"workspaces.Service.Delete": {mintGate},
+		"workspaces.Service.Both":   {exportGate, mintGate},
+		"workspaces.helper":         {exportGate},
+		"workspaces.gate":           {mintGate},
+	}
+	if !maps.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("sites = %v, want %v", got, want)
+	}
+}

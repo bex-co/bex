@@ -209,9 +209,14 @@ func (s *Service) ListOrganizationAPITokens(ctx context.Context, orgID string) (
 // RevokeOrganizationAPIToken revokes orgID's key tokenID. Its row stops it at
 // once on every replica, since the audit-log reads check it uncached; then
 // its Hydra client is deleted. A key that is not a live key of orgID, another
-// org's included, is not found.
+// org's included, is not found. Revoking one blinds whatever reads the org's
+// audit log with it, so it takes the mint class, as provisioning does
+// (ADR012 §7, w33/m975): a delegated third-party client cannot.
 func (s *Service) RevokeOrganizationAPIToken(ctx context.Context, orgID, tokenID string) error {
 	ctx = withoutOrganizationEvent(ctx)
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return err
+	}
 	orgs, err := s.authorizeOrganizationKeys(ctx, orgID)
 	if err != nil {
 		return err

@@ -162,7 +162,12 @@ func (s *Service) keys(ctx context.Context) (string, []Key, error) {
 	return workspace, keys, nil
 }
 
+// Create mints a router access key: a durable credential, so it takes the
+// mint class its operation is classed with (ADR012 §7, w33/m975).
 func (s *Service) Create(ctx context.Context, name string) (bool, error) {
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return false, err
+	}
 	if err := s.Authorize(ctx, core.RelCanManageKeys); err != nil {
 		return false, err
 	}

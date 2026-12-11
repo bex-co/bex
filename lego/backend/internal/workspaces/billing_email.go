@@ -129,8 +129,14 @@ func (s *Service) billingEmailView(ctx context.Context, id string) (BillingEmail
 // Customer's email first, then bex's own record, so a Stripe failure changes
 // nothing. Admin and Billing (can_manage_billing), as Render's Billing role
 // "Has full access to the workspace's billing settings". A Hobby workspace is
-// refused with PLAN_FEATURE_REQUIRED whatever the address.
+// refused with PLAN_FEATURE_REQUIRED whatever the address. Invoices sent
+// elsewhere go unseen by the people who pay them, so the verb takes the
+// export class (ADR012 §7, w33/m975): a delegated third-party client cannot
+// redirect them; an attributed key with workspace.settings.manage can.
 func (s *Service) SetBillingEmail(ctx context.Context, workspaceID, email string) (BillingEmailView, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return BillingEmailView{}, err
+	}
 	id, err := s.AuthorizeWorkspace(ctx, core.RelCanManageBilling, workspaceID)
 	if err != nil {
 		return BillingEmailView{}, err

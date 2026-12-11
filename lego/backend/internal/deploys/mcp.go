@@ -106,6 +106,10 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 		Name:        "get_deploy_hook",
 		Title:       "Get deploy hook URL",
 		Description: "Get (or lazily create) a service's secret deploy-hook URL. Anyone holding the URL can trigger a deploy without an API key; treat it as a credential and do not log it. bex extension: Render exposes this only in its dashboard.",
+		// Its first call mints the hook and every call reveals a credential,
+		// so it is not read-only, whatever its get_ prefix says: a host that
+		// auto-approves reads still asks (w34-routine/136).
+		Annotations: mcputil.NonDestructiveAnnotations(true, false),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in serviceArgs) (*mcp.CallToolResult, DeployHookView, error) {
 		hook, err := s.GetDeployHook(ctx, in.ServiceID)
 		return nil, hook, err

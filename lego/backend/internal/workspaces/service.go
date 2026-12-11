@@ -1256,8 +1256,13 @@ func (s *Service) Create(ctx context.Context, name, plan string) (WorkspaceView,
 
 // Rename changes a workspace's display name — freeform, as on Render (w3/m246).
 // Admin-only (can_manage on the exact workspace). The id and slug stay the
-// keys, so a rename breaks no references.
+// keys, so a rename breaks no references. Like the workspace's sign-in
+// policy it takes the export class (ADR012 §7, w33/m975): a person or their
+// attributed key renames it, a delegated third-party client does not.
 func (s *Service) Rename(ctx context.Context, id, name string) (WorkspaceView, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return WorkspaceView{}, err
+	}
 	id, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, id)
 	if err != nil {
 		return WorkspaceView{}, err
@@ -1327,7 +1332,16 @@ func (s *Service) followRenameInStripe(ctx context.Context, workspaceID, previou
 // Turning it on emails the day's reminders to the members without 2FA, as
 // Render's confirmation promises (w1/m647, SendTwoFactorReminders' batch and
 // daily limit), best-effort: the setting is on whatever the mail does.
+//
+// A weakened sign-in rule outlives the consent of whoever weakened it, so the
+// verb takes the export class first (ADR012 §7, w33/m975): a session, a
+// platform client or an attributed key with workspace.settings.manage, never
+// a delegated third-party client. SetRequireGoogleLogin and SetIPAllowList
+// take it too.
 func (s *Service) SetRequireTwoFactor(ctx context.Context, id string, enabled bool) (WorkspaceView, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return WorkspaceView{}, err
+	}
 	// Denials stay on the record; the allowed row waits for the write, so a
 	// no-op leaves none.
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
@@ -1348,6 +1362,9 @@ func (s *Service) SetRequireTwoFactor(ctx context.Context, id string, enabled bo
 // cannot look up Google accounts, and for the default workspace (both 409
 // WORKSPACE_GOOGLE_LOGIN_UNAVAILABLE).
 func (s *Service) SetRequireGoogleLogin(ctx context.Context, id string, enabled bool) (WorkspaceView, error) {
+	if err := s.AuthorizeExportClass(ctx); err != nil {
+		return WorkspaceView{}, err
+	}
 	ctx = core.WithDeferredAllowedWriteAudit(ctx)
 	id, err := s.AuthorizeWorkspace(ctx, core.RelCanManage, id)
 	if err != nil {
@@ -1891,6 +1908,12 @@ func DeleteConfirmation(name string) string { return "sudo delete workspace " + 
 // API key (its purger revoked it anyway), and not an admin of a workspace no
 // delete has reached.
 func (s *Service) Delete(ctx context.Context, id, confirmName string) error {
+	// A deleted workspace outlives any consent a delegated client was given,
+	// and Render's API offers no workspace delete: the mint class (ADR012 §7,
+	// w33/m975), asked before the confirmation and the auditing check.
+	if err := s.AuthorizeMintClass(ctx); err != nil {
+		return err
+	}
 	// codex-security round-6 #16: destroying a workspace is the most
 	// destructive verb the API has, so can_manage is decided against the source
 	// of truth, uncached — a just-revoked admin must not ride a ≤PositiveTTL

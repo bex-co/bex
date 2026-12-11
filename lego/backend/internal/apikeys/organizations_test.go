@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
+	"github.com/bex-co/bex/lego/backend/internal/core/coretest"
 	"github.com/bex-co/bex/lego/backend/internal/store"
 )
 
@@ -145,6 +146,43 @@ func TestOrganizationKeyLifecycle(t *testing.T) {
 	}
 }
 
+// Revoking an org's audit-log key blinds whatever reads the org's audit log
+// with it, so it takes the mint class, as provisioning does (w33/m975): a
+// connected agent holding every capability and an API key are refused before
+// the org is read, and the key keeps working; the Owner's bex CLI revokes it.
+func TestRevokingAnOrganizationKeyTakesTheMintClass(t *testing.T) {
+	s, keys, _ := orgKeyService()
+	s.Base.PlatformClients = coretest.PlatformClients{"bex-cli": true}
+	token, err := s.ProvisionOrganizationAuditLogToken(session("owner"), "org-a", "siem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _, _ := ParseBearerKey(token)
+	agent := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "owner", Method: core.MethodOAuth2, Human: true, ClientID: "claude",
+		CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite + " " + core.ScopeSensitive,
+	})
+	key := core.WithIdentity(context.Background(), core.Identity{Subject: "key-1", ClientID: "key-1", Method: core.MethodOAuth2})
+	for name, ctx := range map[string]context.Context{"connected agent": agent, "API key": key} {
+		if err := s.RevokeOrganizationAPIToken(ctx, "org-a", id); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("%s revoke = %v, want ErrForbidden", name, err)
+		}
+	}
+	if listed, _ := s.ListOrganizationAPITokens(session("owner"), "org-a"); len(listed) != 1 {
+		t.Fatalf("a refused revoke ended the key: %+v", listed)
+	}
+	cli := core.WithIdentity(context.Background(), core.Identity{
+		Subject: "owner", Method: core.MethodOAuth2, Human: true, ClientID: "bex-cli", PlatformClient: true,
+		CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite,
+	})
+	if err := s.RevokeOrganizationAPIToken(cli, "org-a", id); err != nil {
+		t.Fatalf("the Owner's bex CLI revoke = %v", err)
+	}
+	if _, ok := keys.keys[id]; ok {
+		t.Error("the revoked key's client is still in Hydra")
+	}
+}
+
 // A Member and a Guest are refused 403 FORBIDDEN, never told that an org they
 // are in was not found (ORGANIZATION_NOT_FOUND is a 403 too, so the code is
 // what tells them apart; production answered it to a Member, w1/m657 t007);
@@ -198,11 +236,16 @@ func TestOrganizationKeyRefusals(t *testing.T) {
 	}
 	// A write-only human OAuth token holds can_manage but lacks can_view: the
 	// view gate's capability failure is insufficient_scope too, never an
-	// existence answer — the uncovered cell of the same table.
+	// existence answer — the uncovered cell of the same table. The token is a
+	// platform client's, since the revoke's mint class refuses any other
+	// before the view gate (w33/m975).
+	s.Base.PlatformClients = coretest.PlatformClients{"platform-cli": true}
 	writeOnly := core.WithIdentity(context.Background(), core.Identity{
 		Subject:         "owner",
 		Method:          core.MethodOAuth2,
 		Human:           true,
+		ClientID:        "platform-cli",
+		PlatformClient:  true,
 		CanonicalScopes: core.ScopeWrite,
 	})
 	for _, org := range []string{"org-a", "org-missing"} {

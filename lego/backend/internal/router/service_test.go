@@ -326,3 +326,35 @@ func TestUnavailableWorkspaceGetsANamedRefusal(t *testing.T) {
 		t.Fatalf("the upstream was called %d times for a workspace with no router", reached)
 	}
 }
+
+// A router key is a durable credential: creating one takes the mint class
+// (w33/m975 t008), so a connected agent holding every capability never
+// reaches upstream, and the person's session still creates one.
+func TestCreatingARouterKeyTakesTheMintClass(t *testing.T) {
+	var created int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Query string }
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		if strings.Contains(request.Query, "RouterWorkspace") {
+			_, _ = w.Write([]byte(`{"data":{"myWorkspaces":[{"id":"ws-mapped"}]}}`))
+			return
+		}
+		created++
+		_, _ = w.Write([]byte(`{"data":{"createAccessKey":true}}`))
+	}))
+	defer server.Close()
+	s, ctx, _ := testService(server.URL)
+	agent := core.WithWorkspace(core.WithIdentity(context.Background(), core.Identity{
+		Subject: "test-identity", Method: "oauth2", Human: true, ClientID: "claude", Email: "test@example.com", EmailVerified: true,
+		CanonicalScopes: core.ScopeRead + " " + core.ScopeWrite + " " + core.ScopeSensitive,
+	}), BetaWorkspace)
+	if _, err := s.Create(agent, "agent key"); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("a connected agent's create = %v, want ErrForbidden", err)
+	}
+	if created != 0 {
+		t.Fatal("a refused create reached upstream")
+	}
+	if ok, err := s.Create(ctx, "my key"); err != nil || !ok || created != 1 {
+		t.Fatalf("the session's create = %v, %v (upstream creates %d)", ok, err, created)
+	}
+}

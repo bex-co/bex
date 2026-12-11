@@ -34,7 +34,8 @@ import "github.com/bex-co/bex/lego/backend/internal/core"
 //     (env-var values, connection strings, exports), not the resource's, a
 //     write that reveals one too (a service's shell reads every variable and
 //     secret file, so it needs services.env.view beside services.jobs:
-//     w33/m974);
+//     w33/m974; publishing a bucket serves its objects to anyone, so it needs
+//     objects.view beside objects.manage: w33/m975);
 //   - an operation whose verb is Admin-only needs an action only an Admin can
 //     grant, since a key's relation checks run on its creator's role (agent
 //     skills and repository environments, publishing a bucket: w33/m974,
@@ -246,7 +247,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"GQL Mutation.createObjectAccessKey":                                    {core.KeyNoGrant},
 	"GQL Mutation.deployPostgresAdminApp":                                   {core.KeyServicesManage, core.KeyServicesEnvSet, core.KeyPostgresCredentials},
 	"GQL Mutation.revokeObjectAccessKey":                                    {core.KeyNoGrant},
-	"GQL Mutation.setObjectBucketPublic":                                    {core.KeyObjectsManage, core.KeyWorkspaceSettingsManage},
+	"GQL Mutation.setObjectBucketPublic":                                    {core.KeyObjectsView, core.KeyObjectsManage, core.KeyWorkspaceSettingsManage},
 	"GQL Query.objectAccessKeys":                                            {core.KeyObjectsView},
 	"GQL Query.objectBucket":                                                {core.KeyObjectsView},
 	"REST DELETE /v1/object-storage/{ownerId}/access-keys/{id}":             {core.KeyNoGrant},
@@ -254,7 +255,7 @@ var keyPermissionOps = map[string][]core.KeyAction{
 	"REST GET /v1/object-storage/{ownerId}/buckets/{bucket}":                {core.KeyObjectsView},
 	"REST GET /v1/object-storage/{ownerId}/buckets/{bucket}/public":         {core.KeyObjectsView},
 	"REST POST /v1/object-storage/{ownerId}/access-keys":                    {core.KeyNoGrant},
-	"REST PUT /v1/object-storage/{ownerId}/buckets/{bucket}/public":         {core.KeyObjectsManage, core.KeyWorkspaceSettingsManage},
+	"REST PUT /v1/object-storage/{ownerId}/buckets/{bucket}/public":         {core.KeyObjectsView, core.KeyObjectsManage, core.KeyWorkspaceSettingsManage},
 	"GQL Mutation.provisionOrganizationAuditLogToken":                       {core.KeyNoGrant},
 	"GQL Mutation.revokeOrganizationAPIToken":                               {core.KeyNoGrant},
 	"GQL Query.orgUserAuthStatus":                                           {core.KeyNoGrant},

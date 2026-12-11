@@ -242,6 +242,12 @@ func heuristicRequiredClass(op string) (want string, ok bool) {
 	// A database's admin app is born with its credential (w4/m551).
 	case op == "GQL Mutation.deployPostgresAdminApp":
 		return core.OpClassSensitive, true
+	// A public bucket serves objects to anyone (w33/m975 t006); a clone
+	// copies every value of the env group it reads (w34-routine/210).
+	case op == "GQL Mutation.setObjectBucketPublic" || op == "REST PUT /v1/object-storage/{ownerId}/buckets/{bucket}/public" ||
+		strings.Contains(op, "cloneEnvGroup") || strings.Contains(op, "clone_env_group") ||
+		op == "REST POST /v1/env-groups/{id}/clone":
+		return core.OpClassSensitive, true
 	case strings.Contains(op, "shell-ticket") || strings.Contains(op, "ShellSession") ||
 		strings.Contains(op, "create_shell_session"):
 		return core.OpClassSensitive, true
@@ -270,11 +276,17 @@ func TestMintAndSensitiveHeuristics(t *testing.T) {
 // Sensitive/Mint override must match heuristicRequiredClass so deleting the
 // override + regenerating the matrix fails the suite instead of silently
 // downgrading to defaultScopeClass (Read/Write). Invite-preview Read overrides
-// are intentionally omitted — Write→Read is the safe direction.
+// are intentionally omitted — Write→Read is the safe direction. A Mint
+// override that classGateCensus pins needs no heuristic: the census fails on
+// its downgrade (w33/m975).
 func TestSensitiveMintOverridesAreHeuristicallyPinned(t *testing.T) {
+	censused := classGateCensusOps(classGateCensus)
 	var unprotected []string
 	for op, want := range scopeClassOverrides {
 		if want != core.OpClassSensitive && want != core.OpClassMint {
+			continue
+		}
+		if want == core.OpClassMint && censused[op] {
 			continue
 		}
 		got, matched := heuristicRequiredClass(op)
