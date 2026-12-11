@@ -200,8 +200,16 @@ func hasEnvName(env []corev1.EnvVar, name string) bool {
 // ClusterIP, no ports, selecting all of the App's runtime pods across
 // revisions. Present for web, private and worker services, removed for every
 // other type; a name another object owns is left alone, like the slug alias.
+// Like the slug alias, a name that starts with a digit is carried by the
+// Service serviceNameForHost names (w22/068).
 func (r *AppReconciler) reconcileDiscoveryService(ctx context.Context, app *appv1alpha1.App) error {
-	name := renderenv.DiscoveryServiceName(app)
+	host := renderenv.DiscoveryServiceName(app)
+	name := serviceNameForHost(host)
+	if name == "" {
+		logf.FromContext(ctx).Info("no Service can be named for the discovery host; skipping it",
+			"app", app.Name, "host", host)
+		return nil
+	}
 	existing := &corev1.Service{}
 	err := r.Get(ctx, client.ObjectKey{Name: name, Namespace: app.Namespace}, existing)
 	if err != nil && !apierrors.IsNotFound(err) {

@@ -4363,15 +4363,23 @@ func routablePod(p *corev1.Pod) bool {
 // hand-applied CR whose *name* equals this App's slug — the store cannot see
 // such CRs when minting slugs), the alias is skipped with a log rather than
 // failing the deploy; deletion likewise touches only an object this App
-// controls.
+// controls. A slug that starts with a digit is no Service name, so its alias
+// takes the name serviceNameForHost gives it, which CoreDNS answers the slug
+// with (w22/068).
 func (r *AppReconciler) reconcileSlugService(ctx context.Context, app *appv1alpha1.App, port int) error {
 	slug := app.Spec.PlatformSubdomain(app.Name)
 	if slug == app.Name {
 		return nil // the CR-named Service already answers this hostname
 	}
+	name := serviceNameForHost(slug)
+	if name == "" {
+		logf.FromContext(ctx).Info("no Service can be named for the slug; skipping the alias",
+			"app", app.Name, "slug", slug)
+		return nil
+	}
 	if !app.Spec.InternallyAddressable() {
 		svc := &corev1.Service{}
-		if err := r.Get(ctx, client.ObjectKey{Name: slug, Namespace: app.Namespace}, svc); err != nil {
+		if err := r.Get(ctx, client.ObjectKey{Name: name, Namespace: app.Namespace}, svc); err != nil {
 			if apierrors.IsNotFound(err) {
 				return nil
 			}
@@ -4382,10 +4390,10 @@ func (r *AppReconciler) reconcileSlugService(ctx context.Context, app *appv1alph
 		}
 		return r.Delete(ctx, svc)
 	}
-	err := r.applyClusterIPService(ctx, app, slug, port)
+	err := r.applyClusterIPService(ctx, app, name, port)
 	if _, ok := errors.AsType[*controllerutil.AlreadyOwnedError](err); ok {
 		logf.FromContext(ctx).Info("slug Service name already owned by another object; skipping the alias",
-			"app", app.Name, "slug", slug)
+			"app", app.Name, "slug", slug, "service", name)
 		return nil
 	}
 	return err

@@ -1,0 +1,54 @@
+# The cluster's CoreDNS Corefile: kubeadm's default (CoreDNS v1.11.1, as
+# production runs it) plus one rewrite, so a host that starts with a digit
+# resolves inside the cluster (w22/068, docs/ADR041-service-addresses.md D2).
+#
+# Render's internal address is `<slug>:<port>`, and Render's hostnames follow
+# RFC 1123, so a slug may start with a digit (Render's `9router` template). A
+# Kubernetes Service name is a DNS-1035 label and must start with a letter, so
+# the operator names that slug's Services `slug--<slug>` and
+# `slug--<slug>-discovery` (digitHostServicePrefix,
+# lego/operator/internal/controller/slug_dns.go). The rewrite asks the
+# kubernetes plugin for that name and puts the asked-for name back on the
+# answer. It touches only `<label>.<namespace>.svc.cluster.local` names whose
+# first label starts with a digit, which no Service can carry, so every name
+# that resolved before resolves the same. TestCorefileRewritesADigitHost
+# applies these two patterns to the operator's names.
+#
+# kubeadm created this ConfigMap; Argo owns its Corefile from here on. A
+# Cluster API control-plane rollout migrates the Corefile only when the CoreDNS
+# version changes: bring this copy to the migrated default then, keeping the
+# rewrite. Never pruned or deleted with the Application: a cluster without
+# this ConfigMap has no DNS once CoreDNS restarts.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coredns
+  namespace: kube-system
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+data:
+  Corefile: |
+    .:53 {
+        errors
+        health {
+           lameduck 5s
+        }
+        ready
+        rewrite stop {
+            name regex ^([0-9][a-z0-9-]*)\.([a-z0-9-]+)\.svc\.cluster\.local\.$ slug--{1}.{2}.svc.cluster.local.
+            answer name ^slug--([0-9][a-z0-9-]*)\.([a-z0-9-]+)\.svc\.cluster\.local\.$ {1}.{2}.svc.cluster.local.
+        }
+        kubernetes cluster.local in-addr.arpa ip6.arpa {
+           pods insecure
+           fallthrough in-addr.arpa ip6.arpa
+           ttl 30
+        }
+        prometheus :9153
+        forward . /etc/resolv.conf {
+           max_concurrent 1000
+        }
+        cache 30
+        loop
+        reload
+        loadbalance
+    }

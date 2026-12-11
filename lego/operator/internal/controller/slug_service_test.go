@@ -98,6 +98,50 @@ var _ = Describe("Slug-named Service (ADR041 D2)", func() {
 		})
 	})
 
+	Context("slug that starts with a digit (w22/068)", func() {
+		// Render's 9router template names its web service `9router`. Kubernetes
+		// refused a Service by that name, and the refusal failed the release.
+		const name = "tea-d9-9router"
+		const slug = "9router"
+		nn := types.NamespacedName{Name: name, Namespace: "default"}
+		AfterEach(func() { cleanup(nn, name, "slug--9router", "slug--9router-discovery") })
+
+		It("names its Services so Kubernetes accepts them, and the release goes live", func() {
+			app := &appv1alpha1.App{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+				Spec: appv1alpha1.AppSpec{
+					Type: appv1alpha1.TypeWebService, Subdomain: slug,
+					Image: "traefik/whoami", Port: 8080, Replicas: 1,
+				},
+			}
+			Expect(k8sClient.Create(ctx, app)).To(Succeed())
+			reconcileN(nn)
+
+			By("the alias the CoreDNS rewrite answers 9router with selects the same pods")
+			primary := &corev1.Service{}
+			Expect(k8sClient.Get(ctx, nn, primary)).To(Succeed())
+			alias := &corev1.Service{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "slug--9router", Namespace: "default"}, alias)).To(Succeed())
+			Expect(alias.Spec.Selector).To(Equal(primary.Spec.Selector))
+			Expect(alias.Spec.Ports).To(Equal(primary.Spec.Ports))
+			discovery := &corev1.Service{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: "slug--9router-discovery", Namespace: "default"}, discovery)).To(Succeed())
+			Expect(discovery.Spec.ClusterIP).To(Equal(corev1.ClusterIPNone))
+			got := envtestApp(nn)
+			Expect(metav1.IsControlledBy(alias, got)).To(BeTrue())
+			Expect(metav1.IsControlledBy(discovery, got)).To(BeTrue())
+
+			By("the service still reads its Render-shaped names")
+			Expect(got.InternalAddress()).To(Equal("9router:8080"))
+			Expect(envtestDeployment(nn).Spec.Template.Spec.Containers[0].Env).To(ContainElement(
+				corev1.EnvVar{Name: renderenv.DiscoveryService, Value: "9router-discovery"}))
+
+			By("the release goes live")
+			serveEnvtestRelease(nn, func() { reconcileN(nn) })
+			Expect(envtestApp(nn).Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
+		})
+	})
+
 	Context("non-addressable App with a leftover slug alias", func() {
 		// spec.type is CRD-immutable (app_types.go XValidation), so a live type
 		// flip cannot create this state — but a CR predating the rule, object
