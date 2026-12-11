@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DeployLogPanel } from "../deploy-log-panel";
 import { useDownloadLogs } from "@/features/logs/hooks/use-download-logs";
@@ -198,7 +205,7 @@ describe("DeployLogPanel", () => {
     const view = render(<DeployLogPanel {...props} />);
     const user = userEvent.setup();
 
-    await user.type(screen.getByPlaceholderText("Search logs…"), "nowhere");
+    await user.type(screen.getByPlaceholderText("Search logs"), "nowhere");
     expect(await screen.findByText("No matching logs")).toBeInTheDocument();
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent(PARTIAL);
@@ -251,7 +258,7 @@ describe("DeployLogPanel", () => {
     expect(
       screen.queryByText("No logs in this time range"),
     ).not.toBeInTheDocument();
-    expect(screen.getByPlaceholderText("Search logs…")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Search logs")).toBeInTheDocument();
   });
 
   it("keeps a successful empty range distinct from a store outage", () => {
@@ -314,7 +321,7 @@ describe("DeployLogPanel", () => {
       />,
     );
     const user = userEvent.setup();
-    await user.type(screen.getByPlaceholderText("Search logs…"), "nowhere");
+    await user.type(screen.getByPlaceholderText("Search logs"), "nowhere");
 
     expect(await screen.findByText("No matching logs")).toBeInTheDocument();
     expect(
@@ -443,7 +450,7 @@ describe("DeployLogPanel", () => {
       />,
     );
     const user = userEvent.setup();
-    await user.type(screen.getByPlaceholderText("Search logs…"), term);
+    await user.type(screen.getByPlaceholderText("Search logs"), term);
     await waitFor(() => {
       for (const message of all.filter((m) => !want.includes(m))) {
         expect(screen.queryByText(message)).not.toBeInTheDocument();
@@ -492,7 +499,7 @@ describe("DeployLogPanel", () => {
     const user = userEvent.setup();
 
     await user.type(
-      screen.getByPlaceholderText("Search logs…"),
+      screen.getByPlaceholderText("Search logs"),
       "feed-reserve",
     );
 
@@ -564,7 +571,7 @@ describe("DeployLogPanel", () => {
 
     const user = userEvent.setup();
     await user.type(
-      screen.getByPlaceholderText("Search logs…"),
+      screen.getByPlaceholderText("Search logs"),
       "==> Deploying",
     );
     await waitFor(() => {
@@ -628,12 +635,13 @@ describe("DeployLogPanel", () => {
     await user.click(instance);
     expect(screen.getByText("selected instance")).toBeInTheDocument();
     expect(screen.queryByText("other instance")).not.toBeInTheDocument();
+    // The pick is the search box's `instance:` chip, by its slug (w4/825).
     expect(
-      screen.getByText(`Instance: ${selectedInstance}`),
-    ).toBeInTheDocument();
+      screen.getByRole("button", { name: "instance: bv612" }),
+    ).toHaveAttribute("title", `instance: ${selectedInstance}`);
 
     await user.click(
-      screen.getByRole("button", { name: "Remove Instance filter" }),
+      screen.getByRole("button", { name: "Remove instance filter" }),
     );
     expect(screen.getByText("other instance")).toBeInTheDocument();
   });
@@ -685,6 +693,174 @@ describe("DeployLogPanel", () => {
   });
 });
 
+// w4/825: a deploy's log searches with Render's box, as its Logs tab does.
+// Render's deploy explorer names each line's instance and carries the
+// deploy's types (`DeployContainer-*.js`, read 2026-12-09), so Add a filter
+// offers `level:` and `instance:` under All and Application logs and
+// `level:` alone under Build logs (`log-filters-*.js`).
+describe("DeployLogPanel search box (w4/825)", () => {
+  const search = () => screen.getByRole("textbox", { name: "Search logs" });
+  const offered = () =>
+    within(screen.getByRole("listbox", { name: "Add a filter" }))
+      .getAllByRole("option")
+      .map((option) => option.textContent?.split(":")[0]);
+  const leveled = (message: string, type: string, level: string) => ({
+    ...line(message, type),
+    level,
+  });
+  const panel = () => (
+    <DeployLogPanel
+      resource="web"
+      startTime="2026-07-14T00:00:00Z"
+      endTime="2026-07-14T00:05:00Z"
+      hasPreDeploy={false}
+      followBuild={false}
+    />
+  );
+  const pickType = async (
+    user: ReturnType<typeof userEvent.setup>,
+    name: string,
+  ) => {
+    await user.click(screen.getByRole("button", { name: "Log type" }));
+    await user.click(screen.getByRole("menuitemradio", { name }));
+  };
+
+  it("offers level: and instance: under All and Application logs, and level: alone under Build logs", async () => {
+    const user = userEvent.setup();
+    logState.lines = [line("compiling", "build"), line("listening", "app")];
+    render(panel());
+
+    await user.click(search());
+    expect(offered()).toEqual(["level", "instance"]);
+    expect(screen.getByRole("link", { name: "Syntax tips" })).toBeVisible();
+
+    await pickType(user, "Application logs");
+    await user.click(search());
+    expect(offered()).toEqual(["level", "instance"]);
+
+    await pickType(user, "Build logs");
+    await user.click(search());
+    expect(offered()).toEqual(["level"]);
+  });
+
+  it("makes level:error a chip that leaves only error lines", async () => {
+    const user = userEvent.setup();
+    logState.lines = [
+      leveled("listening on 10000", "app", "info"),
+      leveled("connection refused", "app", "error"),
+      line("==> Build successful", "build"),
+    ];
+    render(panel());
+
+    await user.click(search());
+    await user.keyboard("level:error{Enter}");
+    expect(screen.getByRole("button", { name: "level: error" })).toBeVisible();
+    expect(screen.getByText("connection refused")).toBeInTheDocument();
+    expect(screen.queryByText("listening on 10000")).not.toBeInTheDocument();
+    expect(screen.queryByText("==> Build successful")).not.toBeInTheDocument();
+
+    // Its ✕ shows every line again.
+    await user.click(
+      screen.getByRole("button", { name: "Remove level filter" }),
+    );
+    expect(screen.getByText("listening on 10000")).toBeInTheDocument();
+    expect(screen.getByText("==> Build successful")).toBeInTheDocument();
+  });
+
+  it("lists the levels and instances the lines carry as Common filter values", async () => {
+    const user = userEvent.setup();
+    logState.lines = [
+      { ...leveled("one", "app", "info"), instance: "srv-web-bv612" },
+      { ...leveled("two", "app", "unknown"), instance: "srv-web-r9x2p" },
+    ];
+    render(panel());
+    const values = () =>
+      within(screen.getByRole("listbox", { name: "Common filter values" }))
+        .getAllByRole("option")
+        .map((option) => option.textContent);
+
+    await user.click(search());
+    await user.keyboard("level:");
+    expect(values()).toEqual([
+      "debug",
+      "info",
+      "notice",
+      "warning",
+      "error",
+      "critical",
+      "alert",
+      "emergency",
+      "unknown",
+    ]);
+    await user.keyboard("{Escape}");
+
+    await user.keyboard("instance:");
+    // An instance reads as its slug, as on a line.
+    expect(values()).toEqual(["bv612", "r9x2p"]);
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(
+      screen.getByRole("button", { name: "instance: r9x2p" }),
+    ).toBeVisible();
+    expect(screen.getByText("two")).toBeInTheDocument();
+    expect(screen.queryByText("one")).not.toBeInTheDocument();
+  });
+
+  it("lifts a pasted level: out of the text after the pause, leaving the words to search", async () => {
+    logState.lines = [
+      leveled("worker boot failed", "app", "error"),
+      leveled("worker boot ok", "app", "info"),
+      leveled("database unreachable", "app", "error"),
+    ];
+    render(panel());
+    fireEvent.change(search(), { target: { value: "level:error boot" } });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+
+    expect(search()).toHaveValue("boot");
+    expect(screen.getByRole("button", { name: "level: error" })).toBeVisible();
+    expect(screen.getByText("worker boot failed")).toBeInTheDocument();
+    expect(screen.queryByText("worker boot ok")).not.toBeInTheDocument();
+    expect(screen.queryByText("database unreachable")).not.toBeInTheDocument();
+  });
+
+  it("keeps instance: as text under Build logs, which offers no such filter", async () => {
+    const user = userEvent.setup();
+    logState.lines = [line("instance:abc in a build", "build")];
+    render(panel());
+    await pickType(user, "Build logs");
+    fireEvent.change(search(), { target: { value: "instance:abc" } });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+
+    expect(search()).toHaveValue("instance:abc");
+    expect(
+      screen.queryByRole("button", { name: /^instance:/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("instance:abc in a build")).toBeInTheDocument();
+  });
+
+  // Render's search takes wildcards and regular expressions (its logging
+  // docs, bex-api's filterpattern.go): the deploy's lines filter by them as
+  // a Logs tab's read does.
+  it.each([
+    ["a wildcard", "npm*added", ["npm WARN added 12 packages"]],
+    ["a regular expression", "/^Step \\d+\\/\\d+/", ["Step 2/9 : RUN"]],
+    ["a literal, not a pattern", "step 2/9", ["Step 2/9 : RUN"]],
+  ])("searches with %s", async (_, term, want) => {
+    const all = ["npm WARN added 12 packages", "Step 2/9 : RUN", "added later"];
+    logState.lines = all.map((message) => line(message, "build"));
+    render(panel());
+    fireEvent.change(search(), { target: { value: term } });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+
+    for (const message of all) {
+      if (want.includes(message)) {
+        expect(screen.getByText(message)).toBeInTheDocument();
+      } else {
+        expect(screen.queryByText(message)).not.toBeInTheDocument();
+      }
+    }
+  });
+});
+
 // w4/m219 (a838): text typed into the server-rendered deploy log search before
 // handlers attach is wiped by hydration.
 it("keeps the deploy log search uneditable until hydration (w4/m219)", async () => {
@@ -698,7 +874,7 @@ it("keeps the deploy log search uneditable until hydration (w4/m219)", async () 
       followBuild={false}
     />,
   );
-  const search = () => getByPlaceholderText<HTMLInputElement>("Search logs…");
+  const search = () => getByPlaceholderText<HTMLInputElement>("Search logs");
   expect(search().disabled).toBe(true);
   await hydrate();
   expect(search().disabled).toBe(false);

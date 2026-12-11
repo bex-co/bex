@@ -1,12 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, WifiOff } from "lucide-react";
 import { useTranslations } from "@/common/hooks/use-translations";
 import { useIsHydrated } from "@/common/hooks/use-is-hydrated";
-import { useDebounce } from "@/common/hooks/use-debounce";
 import { EmptyState } from "@/common/components/empty-state";
-import { Input } from "@/common/components/ui/input";
 import { Button } from "@/common/components/ui/button";
-import { RemovableChip } from "@/common/components/removable-chip";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -26,8 +23,18 @@ import type { LogDownloadTarget } from "@/features/logs/lib/log-download";
 import { LogLineList } from "@/features/logs/components/log-line-list";
 import { LogPanelSkeleton } from "@/features/logs/components/log-panel-skeleton";
 import { LogTruncationNotice } from "@/features/logs/components/log-truncation-notice";
-import { stripAnsi } from "@/features/logs/lib/ansi";
-import { goLowercase } from "@/features/logs/lib/go-lowercase";
+import { LogSearchBox } from "@/features/logs/components/log-search-box";
+import { logLineMatcher } from "@/features/logs/lib/log-line-match";
+import {
+  parseSearchOperators,
+  searchFields,
+} from "@/features/logs/lib/log-search-operators";
+import {
+  APP_LOG_LEVELS,
+  EMPTY_LOG_FILTERS,
+  type LogLine,
+  type StructuredFilterKey,
+} from "@/features/logs/types";
 import type { EventSourceFactory } from "@/features/logs/hooks/use-live-logs";
 import { useDeployLogs } from "../hooks/use-deploy-logs";
 import {
@@ -51,6 +58,39 @@ const LOG_TYPE_KEYS: Record<LogTypeChoice, string> = {
   app: "deploys.logTypeApp",
   build: "deploys.logTypeBuild",
 };
+
+// Render's deploy explorer names each line's instance
+// (`shouldDisplayInstanceId: true`), so its search box's Add a filter offers
+// `level:` and `instance:` under All and Application logs and `level:` alone
+// under Build logs (`DeployContainer-*.js`, `log-filters-*.js`, w4/825).
+const SEARCH_FIELDS: Record<LogTypeChoice, readonly StructuredFilterKey[]> = {
+  all: searchFields(false),
+  app: searchFields(false),
+  build: searchFields(false, { instances: false }),
+};
+
+/**
+ * The box's Common filter values: the levels and instances the shown lines
+ * carry. Once any line names a level, the levels are Render's eight and then
+ * any other a line carries, as the Logs tab's are; with none, the box shows
+ * Render's examples instead.
+ */
+function knownValues(
+  lines: readonly LogLine[],
+): Partial<Record<StructuredFilterKey, readonly string[]>> {
+  const levels = new Set<string>();
+  const instances = new Set<string>();
+  for (const line of lines) {
+    if (line.level) levels.add(line.level);
+    if (line.instance) instances.add(line.instance);
+  }
+  const named: readonly string[] = APP_LOG_LEVELS;
+  const others = [...levels].filter((level) => !named.includes(level)).sort();
+  return {
+    level: levels.size === 0 ? [] : [...named, ...others],
+    instance: [...instances].sort(),
+  };
+}
 
 export interface DeployLogPanelProps {
   resource: string;
@@ -99,10 +139,12 @@ export interface DeployLogPanelProps {
  * window and defaults to build+predeploy+app interleaved. Render's deploy
  * explorer offers exactly a type selector (All / Application / Build logs) on
  * top of that default, so this panel carries the same three-way choice as a
- * client-side filter over the merged lines (w1/029). Search is likewise a
- * plain client-side substring filter (the windowed query itself has no `text`
- * arg wired here, since it would triple-fetch on every keystroke across three
- * type queries); follow-to-bottom comes from the reused LogLineList.
+ * client-side filter over the merged lines (w1/029). Its search is Render's
+ * box (w4/825): Add a filter, the `level:` and `instance:` chips and the
+ * text, with Render's wildcards and regular expressions, filter the merged
+ * lines in the browser as bex-api filters a Logs tab's read (the windowed
+ * queries take none of them, since each change would refetch three type
+ * queries); follow-to-bottom comes from the reused LogLineList.
  *
  * w9/003 adds Render's viewer affordances: an options menu (the `?r=` time
  * range the URL owns, plus wrap/timestamp display toggles) and a maximize
@@ -130,9 +172,13 @@ export function DeployLogPanel({
 }: DeployLogPanelProps) {
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
-  const [search, setSearch] = useState("");
-  const debouncedSearch = useDebounce(search, 300);
   const [typeChoice, setTypeChoice] = useState<LogTypeChoice>("all");
+  const fields = SEARCH_FIELDS[typeChoice];
+  // `search` is the box's text as typed; `committedText` is what filters,
+  // 300 ms behind it, as a Logs tab's search is.
+  const [search, setSearch] = useState("");
+  const [committedText, setCommittedText] = useState("");
+  const [level, setLevel] = useState("");
   const [instanceFilter, setInstanceFilter] = useState("");
   const [wrap, setWrap] = useState(true);
   const [showTimestamps, setShowTimestamps] = useState(true);
@@ -162,30 +208,55 @@ export function DeployLogPanel({
     buildEndTime,
   );
 
-  const filtered = useMemo(() => {
-    let out =
+  // A typed or pasted `level:error` (or `instance:…` where Add a filter
+  // offers it) becomes its chip after the pause, and only the remaining words
+  // search, as on the Logs tab (w4/538).
+  const pendingText = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(pendingText.current), []);
+  const changeText = (value: string) => {
+    setSearch(value);
+    clearTimeout(pendingText.current);
+    pendingText.current = setTimeout(() => {
+      const typed = parseSearchOperators(value, fields);
+      const { level: typedLevel, instance: typedInstance } = typed.filters;
+      const next = typedLevel || typedInstance ? typed.text : value;
+      if (next !== value) setSearch(next);
+      setCommittedText(next);
+      if (typedLevel) setLevel(typedLevel);
+      if (typedInstance) setInstanceFilter(typedInstance);
+    }, 300);
+  };
+
+  const shown = useMemo(
+    () =>
       typeChoice === "all"
         ? lines
-        : lines.filter((l) => inLogBucket(l, typeChoice));
-    if (debouncedSearch) {
-      // Match the *displayed* text, not the wire bytes: a build line's color
-      // escapes sit between words, so a raw substring search silently misses
-      // any needle that straddles one. Case folds the way the server's log
-      // search does (Go's per-rune lowercase), so the same term finds the
-      // same lines here as in service Logs (w4/m216).
-      const needle = goLowercase(debouncedSearch);
-      out = out.filter((l) =>
-        goLowercase(stripAnsi(l.message)).includes(needle),
-      );
-    }
-    if (instanceFilter) {
-      out = out.filter((l) => l.instance === instanceFilter);
-    }
-    return out;
-  }, [lines, inLogBucket, debouncedSearch, typeChoice, instanceFilter]);
+        : lines.filter((l) => inLogBucket(l, typeChoice)),
+    [lines, inLogBucket, typeChoice],
+  );
+  const matches = useMemo(
+    () =>
+      logLineMatcher({
+        text: committedText,
+        level,
+        instance: instanceFilter,
+      }),
+    [committedText, level, instanceFilter],
+  );
+  const filtered = useMemo(
+    () => (matches ? shown.filter(matches) : shown),
+    [shown, matches],
+  );
+  // Common filter values, read from the lines only while a chip is typed.
+  const [valueField, setValueField] = useState<StructuredFilterKey | null>(
+    null,
+  );
+  const values = useMemo(
+    () => (valueField ? knownValues(shown) : undefined),
+    [valueField, shown],
+  );
 
-  const narrowed =
-    !!debouncedSearch || typeChoice !== "all" || !!instanceFilter;
+  const narrowed = !!matches || typeChoice !== "all";
 
   let body;
   if (error) {
@@ -276,16 +347,25 @@ export function DeployLogPanel({
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Input
-          ref={attachSearch}
-          value={search}
-          // Uneditable until handlers attach: text typed into the server HTML
-          // is wiped by hydration (w4/m219).
+        <LogSearchBox
+          text={search}
+          onTextChange={changeText}
+          filters={{ ...EMPTY_LOG_FILTERS, level, instance: instanceFilter }}
+          onFilterChange={(key, value) =>
+            key === "instance" ? setInstanceFilter(value) : setLevel(value)
+          }
+          fields={fields}
+          values={values}
+          onEditField={setValueField}
+          inputRef={attachSearch}
+          // Uneditable until handlers attach: text typed into the server
+          // HTML is wiped by hydration (w4/m219).
           disabled={!hydrated}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={t("deploys.logSearchPlaceholder")}
-          // Search takes the row's spare width, as Render's does.
-          className="min-w-0 flex-1"
+          placeholder={t("logs.searchPlaceholder")}
+          // Search takes the row's spare width, as Render's does, and
+          // shrinks with it on the narrowest phones.
+          className="min-w-0"
+          heightClassName="min-h-9"
         />
         {followBuild && buildLiveStatus === "error" && (
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -346,18 +426,6 @@ export function DeployLogPanel({
           />
         </div>
       </div>
-      {instanceFilter ? (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <RemovableChip
-            removeLabel={t("logs.chipRemove", {
-              label: t("logs.instanceLabel"),
-            })}
-            onRemove={() => setInstanceFilter("")}
-          >
-            {t("logs.instanceLabel")}: {instanceFilter}
-          </RemovableChip>
-        </div>
-      ) : null}
       {buildStoreUnavailable && lines.length > 0 ? (
         <div
           role="status"
