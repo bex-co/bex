@@ -9,11 +9,11 @@
 
 # Go = the Kubernetes release's .go-version (checked below): with
 # GOTOOLCHAIN=local any other Go changes the kubelet's bytes off the pin.
-FROM --platform=$BUILDPLATFORM golang:1.25.11-bookworm@sha256:b96f24a8d7d010ea0acb9c3ba99064740f02b6b984612b28bd3c9c5ab9453e38 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm@sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52 AS build
 ARG TARGETARCH
-# Tag v1.34.9; bump with release.conf's KUBERNETES_VERSION and re-prove the patch.
-ARG KUBERNETES_COMMIT=ad7c7374b74c04d07ea041d367ecb1a526bdf758
-ARG KUBERNETES_VERSION=v1.34.9
+# Tag v1.35.12; bump with release.conf's KUBERNETES_VERSION and re-prove the patch.
+ARG KUBERNETES_COMMIT=5648fbb1c7169bc349a9a355d8d8421a8c5f5d6c
+ARG KUBERNETES_VERSION=v1.35.12
 # The kubelet links cgo, as upstream's release build does; cross-compile it.
 RUN apt-get update -q && apt-get install -qy --no-install-recommends gcc-x86-64-linux-gnu libc6-dev-amd64-cross rsync \
     && rm -rf /var/lib/apt/lists/*

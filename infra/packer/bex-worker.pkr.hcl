@@ -47,7 +47,7 @@ variable "hcloud_token" {
 # the CONTAINERD/RUNC the KubeadmConfigTemplates used before the bake.
 variable "kubernetes_version" {
   type    = string
-  default = "1.34.9"
+  default = "1.35.12"
 }
 
 variable "containerd_version" {
@@ -77,19 +77,19 @@ variable "containerd_amd64_sha256" {
 # new sha256; kubelet-artifact.yml publishes only these exact bytes.
 variable "kubelet_release_tag" {
   type    = string
-  default = "bex-kubelet/v1.34.9-cri-records.1"
+  default = "bex-kubelet/v1.35.12-cri-records.1"
 }
 
 variable "kubelet_amd64_sha256" {
   type    = string
-  default = "0857047b00faf0c9c56d19450f181c5d387d2a6e02f12d852a50fa56ced13809"
+  default = "e7d1e31adc36a9eff7fa51519e4fd5e2d354349ba94ca758ee5b733912762101"
 }
 
 # Expected newest kernel after the bake's apt upgrade; any other fails the bake,
 # so each kernel change is reviewed (infra/packer/README.md § Kernel).
 variable "kernel_version" {
   type    = string
-  default = "6.8.0-149" # CVE-2026-98432 fix, in noble-security since 2026-11 (w1/144)
+  default = "6.8.0-155" # newest in noble-security for the 1.35 bake (w5/m988); 149 fixed CVE-2026-98432 (w1/144)
 }
 
 variable "kubernetes_release_key_sha256" {
@@ -127,7 +127,7 @@ variable "location" {
 # immediately after a successful bake.
 variable "image_name" {
   type    = string
-  default = "bex-worker-k8s-1-34"
+  default = "bex-worker-k8s-1-35"
 }
 
 source "hcloud" "worker" {
