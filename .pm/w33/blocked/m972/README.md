@@ -1,6 +1,6 @@
 # w33 · m972 — A service stores only the build and start settings its runtime reads
 
-**Worker:** worker33 **Goal:** a Docker, image or buildpack service never stores a native build command, a static site never stores Docker build settings, and MCP `create_web_service`/`create_cron_job` treat the other runtime's arguments as Render's tool does, so every read shows only the settings the service's runtime uses and every such service exports as a Blueprint. **Status:** todo (t001–t003, t005–t007 done; t004 replays the definition of done on production once its pin carries the code commit)
+**Worker:** worker33 **Goal:** a Docker, image or buildpack service never stores a native build command, a static site never stores Docker build settings, and MCP `create_web_service`/`create_cron_job` treat the other runtime's arguments as Render's tool does, so every read shows only the settings the service's runtime uses and every such service exports as a Blueprint. **Status:** blocked (t001–t003, t005–t007 done in `995d659f3e`; t004 replays the definition of done on production once its pin carries that commit)
 
 ## Tasks (in order)
 
@@ -42,11 +42,11 @@ Eight tasks, 205m (3h25m).
 - **Decision state (the proposal's recommendation, under ADR008 Render parity first; not a user decision):**
   - MCP create ignores the other runtime's arguments, exactly as Render's tool does.
   - Every other write refuses, as Render's CLI and docs do.
-  - Render's REST answer to a mismatched `envSpecificDetails` is unmeasured: no Render API key is available here. t005 records it as unmeasured under the same Render-access gate as [w33/023](../blocked/023.md). If a capture shows Render's REST ignores these fields, REST should ignore them too.
+  - Render's REST answer to a mismatched `envSpecificDetails` is unmeasured: no Render API key is available here. t005 records it as unmeasured under the same Render-access gate as [w33/023](../023.md). If a capture shows Render's REST ignores these fields, REST should ignore them too.
 - **Production (read-only, 2026-12-10):** none of production's 40 Apps stores a build command on a Docker, buildpack or image service, or Docker settings on a native service or static site. No data repair is needed.
-- **Goal linkage:** [Render parity first](../../../docs/ADR008-vision.md#render-parity-first); ADR006 keeps bex-api Render-compatible. AI-native: agents follow Render's tool description ("Required unless runtime is 'docker'") and pass both commands anyway.
+- **Goal linkage:** [Render parity first](../../../../docs/ADR008-vision.md#render-parity-first); ADR006 keeps bex-api Render-compatible. AI-native: agents follow Render's tool description ("Required unless runtime is 'docker'") and pass both commands anyway.
 - **Expected outcome:** no service stores a setting nothing runs, and Blueprint export stops failing with `503 BLUEPRINT_GENERATE_FAILED` "this is a bex bug" on static sites.
-- **Why now:** cheap while production holds none of these values. [w33/027](../027.md) changes the same `checkCommands`, so this goes first. The [ADR018 row](../../../docs/ADR018/services-lifecycle.md) "Runtime, build strategy + Root Directory" reads ✅ on all four surfaces while these writes succeed.
+- **Why now:** cheap while production holds none of these values. [w33/027](../../027.md) changes the same `checkCommands`, so this goes first. The [ADR018 row](../../../../docs/ADR018/services-lifecycle.md) "Runtime, build strategy + Root Directory" reads ✅ on all four surfaces while these writes succeed.
 - **Render parity:** included, because create and update on REST, GraphQL and MCP change.
-- **Coordination:** [w37/m971](../../w37/done/m971/README.md) landed in `ba570958b9` while this was filed and changed the refusal order of `create_web_service`. t003 builds on it.
+- **Coordination:** [w37/m971](../../../w37/done/m971/README.md) landed in `ba570958b9` while this was filed and changed the refusal order of `create_web_service`. t003 builds on it.
 - **Left in w34-routine:** none of 402 or 386. 402's docker-to-native step is moot once t001 holds: no dead build command can be stored, and production holds none.
