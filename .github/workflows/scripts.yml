@@ -211,7 +211,9 @@ jobs:
       # w22/m986: the Render SDK harness's hosting leg, against the pinned
       # render-sdk, names a parse failure by model and JSON path and never a
       # field value, pages a list to its end, and exits non-zero on a failure.
-      - name: Render SDK hosting leg self-test
+      # w22/m987: the corpus check fails on a failure models_known.txt does
+      # not list and on a listed one no response reproduces.
+      - name: Render SDK hosting leg and models check self-test
         run: |
           version="$(sed -nE 's/^python_sdk_version=([0-9][0-9.]*)$/\1/p' scripts/render-sdk-compat.sh)"
           python3 -m venv "$RUNNER_TEMP/render-sdk"

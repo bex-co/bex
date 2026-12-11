@@ -330,6 +330,20 @@ class BoardValidateTest(unittest.TestCase):
         board.write({".pm/w34-routine/m50/t002.md": "---\nid: w34/m50/t002\n---\n"})
         self.assertRed(board, ".pm/w34-routine/m50/t002.md has id: w34/m50/t002, want w34-routine/m50/t002")
 
+    def test_a_known_failure_list_line_needs_an_open_owner(self):
+        known = "scripts/render-sdk-compat/models_known.txt"
+        board = self.board({".pm/w2/004.md": "# a note\n"})
+        board.write({known: "# <operationId> | <failure> | <owner>\n\na | f | w1/m5\nb | f | w2/m7\nc | f | w2/004\n"})
+        self.assertGreen(board)
+        board.write({known: "a | f | w1/m5\nb | f | w1/m3\n"})  # w1/m3 is in done/
+        self.assertRed(board, f"{known}:2: its owner w1/m3 is not an open or blocked milestone or inbox note")
+        board.git("add", "-A")
+        board.git("commit", "-q", "-m", "a closed owner")
+        board.write({known: "a | f | w1/m5\n"})
+        code, out = board.run(head="HEAD")  # the committed list, not the working tree's
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"{known}:2: its owner w1/m3", out)
+
     def test_the_repositorys_own_board_passes(self):
         done = subprocess.run(
             [sys.executable, str(SCRIPT), "--root", str(REPO), "--head", "HEAD"],

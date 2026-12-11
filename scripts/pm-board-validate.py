@@ -38,6 +38,9 @@ matches their path after re-homings. Repairing that history is churn, and the
   4. An open milestone's `README.md` (`.pm/wN/mN/README.md`, outside `done/`
      and `blocked/`) has no broken relative Markdown links, catching off-by-one
      `../` paths when milestones are filed.
+  5. Each line of a list in OWNED_LISTS names, as its last ` | ` field, an
+     open or blocked milestone or inbox note: a closed owner leaves its known
+     failure excused by nobody (w22/m987).
 
   python3 scripts/pm-board-validate.py [--root DIR] [--base REV] [--head REV]
 
@@ -80,6 +83,10 @@ INLINE_CODE = re.compile(r"(`+)(?:(?!\1).)*?\1")
 INLINE_LINK = re.compile(r"\]\(\s*(<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)")
 REF_DEF = re.compile(r"^ {0,3}\[(?!\^)[^\]\n]+\]:\s*(<[^>\n]*>|\S+)")
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+# An open or blocked milestone (its README) or inbox note, as wN/mN or wN/NNN.
+OPEN_ITEM = re.compile(rf"^\.pm/({WORKSTREAM_RE})/(?:blocked/)?(?:(m\d+)/README|(\d{{3}}))\.md$")
+# Known-failure lists whose every `<…> | <…> | <owner>` line an open item owns.
+OWNED_LISTS = ["scripts/render-sdk-compat/models_known.txt"]
 
 Milestone = tuple[str, str, str]  # (number, workstream, directory)
 
@@ -357,6 +364,39 @@ def check_open_milestone_links(root: str, tree: list[str], head: str | None = No
     return problems
 
 
+def check_owned_lists(root: str, tree: list[str], head: str | None = None) -> list[str]:
+    open_items = set()
+    for path in tree:
+        match = OPEN_ITEM.match(path)
+        if match:
+            ws, milestone, note = match.groups()
+            open_items.add(f"{ws}/{milestone or note}")
+    if head:
+        missing = missing_tree_paths(root, head, set(OWNED_LISTS))
+        texts = git_read_blobs(root, head, [path for path in OWNED_LISTS if path not in missing])
+    else:
+        texts = {}
+        for path in OWNED_LISTS:
+            try:
+                with open(os.path.join(root, path), encoding="utf-8") as handle:
+                    texts[path] = handle.read()
+            except FileNotFoundError:
+                pass
+    problems = []
+    for path, text in sorted(texts.items()):
+        for number, line in enumerate(text.splitlines(), 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            owner = line.rsplit(" | ", 1)[-1].strip()
+            if owner not in open_items:
+                problems.append(
+                    f"{path}:{number}: its owner {owner} is not an open or blocked milestone or inbox note; "
+                    "fix the failure and drop the line, or name the open item that now owns it"
+                )
+    return problems
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -386,10 +426,11 @@ def main() -> int:
         task_problems = check_task_ids(root, tree, head=args.head)
         gate_problems = check_gates(root, tree, head=args.head)
         link_problems = check_open_milestone_links(root, tree, head=args.head)
+        owner_problems = check_owned_lists(root, tree, head=args.head)
     except RuntimeError as err:
         print(f"pm-board-validate: {err}", file=sys.stderr)
         return 2
-    problems = duplicates + task_problems + gate_problems + link_problems
+    problems = duplicates + task_problems + gate_problems + link_problems + owner_problems
     for note in notes:
         print(f"note: {note}", file=sys.stderr)
     for problem in problems:

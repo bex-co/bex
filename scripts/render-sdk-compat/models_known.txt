@@ -1,0 +1,7 @@
+# Responses bex's Go suites produce that Render's Python SDK cannot parse, each
+# owned by the open board item that will fix it (w22/m987, ADR018 § API
+# contract). models_check.py fails on a failure not listed here and on a line
+# no response reproduces any more, so this list only shrinks; and
+# scripts/pm-board-validate.py fails a line whose owner is no longer open.
+#
+# <operationId> | <failure, as models_check.py prints it> | <owner>
