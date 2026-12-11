@@ -2504,16 +2504,41 @@ const zhServices: Record<string, TranslationEntry> = {
     message: "切换平台子域名",
     description: "Accessible label for the platform-subdomain Switch",
   },
-  "services.platformSubdomainNeedsVerifiedDomain": {
-    message:
-      "请先验证一个自定义域名，再关闭平台子域名，以确保服务仍有访问地址。",
+  "services.platformSubdomainNeedsCustomDomain": {
+    message: "请先添加一个自定义域名，再移除平台子域名。",
     description:
-      "Hint beside the platform-subdomain switch when no custom domain is verified yet (w4/142)",
+      'Hint beside the platform-subdomain switch when the service has no custom domain, Render\'s "Add a custom domain before removing the Render subdomain." (w4/m965)',
   },
-  "services.platformSubdomainNeedsVerifiedDomainPending": {
-    message: "{names} 需完成验证后才能关闭平台子域名。",
+  "services.platformSubdomainDisableTitle": {
+    message: "禁用平台子域名",
     description:
-      "Hint beside the platform-subdomain switch when custom domains exist but are all still pending verification (w4/142)",
+      'Title and confirm button of the typed confirmation that turns the platform subdomain off, Render\'s "Disable Render Subdomain" (w4/m965)',
+  },
+  "services.platformSubdomainEnableTitle": {
+    message: "启用平台子域名",
+    description:
+      'Title and confirm button of the typed confirmation that turns the platform subdomain back on, Render\'s "Enable Render Subdomain" (w4/m965)',
+  },
+  "services.platformSubdomainDisableBody": {
+    message:
+      "此服务将无法再通过公共互联网在 {url} 访问。bex 仍会为所有自定义域名提供流量。",
+    description:
+      "Body of the disable confirmation; {url} is the platform URL, or platformSubdomainItsSubdomain when the service has none yet (w4/m965)",
+  },
+  "services.platformSubdomainEnableBody": {
+    message: "这将恢复通过 {url} 访问你服务的公共互联网流量。",
+    description:
+      "Body of the enable confirmation; {url} is the platform URL, or platformSubdomainItsSubdomain when the service has none yet (w4/m965)",
+  },
+  "services.platformSubdomainSudoPrompt": {
+    message: "在下方输入 {phrase} 以确认。",
+    description:
+      "Prompt naming Render's exact 'sudo subdomain <type> <name>' phrase (rendered bold by SudoCommandField)",
+  },
+  "services.platformSubdomainItsSubdomain": {
+    message: "其平台子域名",
+    description:
+      "Stands in for {url} in the platform-subdomain confirmation bodies when the service has no URL yet",
   },
   "services.subdomainPolicySuccess": {
     message: "平台子域名设置已更新。",

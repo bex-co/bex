@@ -1100,7 +1100,7 @@ function DomainsCardSkeleton({
           {enabled ? (
             <p className="relative w-fit text-sm">
               <ReservedText>
-                {t("services.platformSubdomainNeedsVerifiedDomain")}
+                {t("services.platformSubdomainNeedsCustomDomain")}
               </ReservedText>
             </p>
           ) : null}

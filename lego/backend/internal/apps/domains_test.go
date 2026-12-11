@@ -3249,24 +3249,34 @@ func TestCertificateReasonAbsentWhenIssued(t *testing.T) {
 	}
 }
 
-// w4/142: the subdomain guard counts only verified domains (a pending claim
-// never serves), so its refusal must say that and name the pending domain,
-// rather than "without at least one custom domain" next to a listed one.
-func TestDisablingTheSubdomainNamesThePendingDomain(t *testing.T) {
+// w4/m965: a custom domain still pending DNS lets the platform subdomain turn
+// off, as Render's rule asks only for "at least one custom domain"; with none
+// the refusal says what to do in Render's words, never naming the field
+// (w4/142).
+func TestDisablingTheSubdomainNeedsAnyCustomDomain(t *testing.T) {
 	claims := newMemoryDomainClaimStore()
-	svc, _ := newService(claims, managedApp("web", "srv-1"))
-	if _, err := svc.AddDomain(context.Background(), "web", "app.qa-example.com"); err != nil {
-		t.Fatalf("AddDomain: %v", err)
-	}
+	svc, cl := newService(claims, managedApp("web", "srv-1"))
 
 	_, err := svc.SetSubdomainPolicy(context.Background(), "web", appv1alpha1.SubdomainPolicyDisabled)
 	if !errors.Is(err, core.ErrBadRequest) {
-		t.Fatalf("err = %v, want a 400", err)
+		t.Fatalf("no custom domain: err = %v, want a 400", err)
 	}
-	if msg := err.Error(); !strings.Contains(msg, "until a custom domain is verified") ||
-		!strings.Contains(msg, "app.qa-example.com still pending verification") ||
+	if msg := err.Error(); !strings.Contains(msg, "add a custom domain before disabling the platform subdomain") ||
 		strings.Contains(msg, "renderSubdomainPolicy") {
-		t.Fatalf("message = %q, want the verified-domain rule naming the pending domain", msg)
+		t.Fatalf("message = %q, want Render's add-a-custom-domain rule", msg)
+	}
+
+	if _, err := svc.AddDomain(context.Background(), "web", "app.qa-example.com"); err != nil {
+		t.Fatalf("AddDomain: %v", err)
+	}
+	if claims.claims["app.qa-example.com"].ClaimState != "pending" {
+		t.Fatalf("claim = %+v, want pending", claims.claims["app.qa-example.com"])
+	}
+	if _, err := svc.SetSubdomainPolicy(context.Background(), "web", appv1alpha1.SubdomainPolicyDisabled); err != nil {
+		t.Fatalf("a pending custom domain: %v, want the subdomain off", err)
+	}
+	if got := getApp(t, cl, "web").Spec.SubdomainPolicy; got != appv1alpha1.SubdomainPolicyDisabled {
+		t.Fatalf("spec.subdomainPolicy = %q, want disabled", got)
 	}
 }
 

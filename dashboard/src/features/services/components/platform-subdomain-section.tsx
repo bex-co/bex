@@ -1,12 +1,17 @@
-import { ExternalLink } from "lucide-react";
+import { useState } from "react";
+import { ExternalLink, Loader2 } from "lucide-react";
 import { Switch } from "@/common/components/ui/switch";
 import { Label } from "@/common/components/ui/label";
+import { ConfirmDialog } from "@/common/components/confirm-dialog";
+import { SudoCommandField } from "@/common/components/sudo-command-field";
 import { useTranslations } from "@/common/hooks/use-translations";
+import { sudoCommandMatches } from "@/common/lib/sudo-command";
 import { PermissionTooltip } from "@/features/capabilities/components/permission-tooltip";
 import { useCapabilityGate } from "@/features/capabilities/hooks/use-capability-gate";
 import { safeHttpHref } from "@/common/lib/external-url";
 import { useSubdomainPolicy } from "@/features/services/hooks/use-subdomain-policy";
-import type { CustomDomainView } from "@/features/services/types";
+import { serviceSudoPhrase } from "@/features/services/lib/service-type";
+import type { CustomDomainView, ServiceView } from "@/features/services/types";
 
 /**
  * The platform-subdomain toggle row (URL link/note + on-off switch): bex's
@@ -15,27 +20,32 @@ import type { CustomDomainView } from "@/features/services/types";
  * domains opt the platform `.onbex.co` subdomain out. Embedded at the bottom of
  * the Custom Domains card (w5/m52); `withHeading` renders its own label +
  * description. Sourced from the same `server(id)` the settings page already loads.
+ *
+ * As on Render (w4/m965): the switch turns the subdomain off whenever the
+ * service has any custom domain, pending or verified, and flipping it either
+ * way opens Render's typed confirmation, `sudo subdomain <type words> <name>`,
+ * before anything changes.
  */
 export function PlatformSubdomainRow({
   serviceId,
+  service,
   url,
   renderSubdomainPolicy,
   domains,
   withHeading = true,
 }: {
   serviceId: string;
+  /** The name and type the typed confirmation phrase is made of. */
+  service: Pick<ServiceView, "name" | "type">;
   url: string | null;
   renderSubdomainPolicy: string | null | undefined;
   /**
-   * The service's custom domains, when the caller has them. The server keeps
-   * the platform subdomain on until at least one directly-serving custom domain
-   * is verified (a pending domain never serves, and a redirecting sibling only
-   * redirects to its canonical target), so the switch explains that up front
-   * instead of a refusal toast after the click (w4/142, w22/m829). Absent =>
+   * The service's custom domains, when the caller has them. With none, the
+   * switch cannot turn the subdomain off and says so up front, in Render's
+   * words, instead of a refusal toast after the click (w4/142). Absent =>
    * no pre-check.
    */
-  domains?: (Pick<CustomDomainView, "name" | "dnsVerified"> &
-    Partial<Pick<CustomDomainView, "redirectForName">>)[];
+  domains?: Pick<CustomDomainView, "name">[];
   withHeading?: boolean;
 }) {
   const { t } = useTranslations();
@@ -43,18 +53,34 @@ export function PlatformSubdomainRow({
   const { denied: createDenied, reason: createReason } =
     useCapabilityGate("canCreate");
   const enabled = (renderSubdomainPolicy ?? "enabled") === "enabled";
-  const pending = (domains ?? []).filter((d) => !d.dnsVerified);
-  const cannotDisable =
-    enabled &&
-    !!domains &&
-    !domains.some((d) => d.dnsVerified && !d.redirectForName);
-  const disableHint = !cannotDisable
-    ? null
-    : pending.length > 0
-      ? t("services.platformSubdomainNeedsVerifiedDomainPending", {
-          names: pending.map((d) => d.name).join(", "),
-        })
-      : t("services.platformSubdomainNeedsVerifiedDomain");
+  // Render's switch reads only domains.length > 0 (its dashboard bundle).
+  const cannotDisable = enabled && !!domains && domains.length === 0;
+  const disableHint = cannotDisable
+    ? t("services.platformSubdomainNeedsCustomDomain")
+    : null;
+  // The action the open confirmation asks about; null while it is closed.
+  const [action, setAction] = useState<"enable" | "disable" | null>(null);
+  const [typed, setTyped] = useState("");
+  const phrase = serviceSudoPhrase("subdomain", service);
+  const closeConfirmation = () => {
+    setAction(null);
+    setTyped("");
+  };
+  async function confirm() {
+    if (!action || !sudoCommandMatches(typed, phrase)) return;
+    await setSubdomainPolicy(
+      serviceId,
+      action === "enable" ? "enabled" : "disabled",
+    );
+    closeConfirmation();
+  }
+  const enabling = action === "enable";
+  const confirmTitle = t(
+    enabling
+      ? "services.platformSubdomainEnableTitle"
+      : "services.platformSubdomainDisableTitle",
+  );
+  const shownUrl = url ?? t("services.platformSubdomainItsSubdomain");
   // Never place a non-http(s) scheme into href (codex-security target #4).
   const safeUrl = safeHttpHref(url);
 
@@ -108,10 +134,7 @@ export function PlatformSubdomainRow({
               checked={enabled}
               disabled={busy || cannotDisable || createDenied}
               onCheckedChange={(checked) =>
-                void setSubdomainPolicy(
-                  serviceId,
-                  checked ? "enabled" : "disabled",
-                )
+                setAction(checked ? "enable" : "disable")
               }
               aria-label={t("services.platformSubdomainToggleLabel")}
               aria-describedby={
@@ -129,6 +152,38 @@ export function PlatformSubdomainRow({
           {disableHint}
         </p>
       )}
+      <ConfirmDialog
+        open={action !== null}
+        onOpenChange={(next) => {
+          if (!next) closeConfirmation();
+        }}
+        title={confirmTitle}
+        description={t(
+          enabling
+            ? "services.platformSubdomainEnableBody"
+            : "services.platformSubdomainDisableBody",
+          { url: shownUrl },
+        )}
+        confirmLabel={
+          <>
+            {busy ? <Loader2 className="animate-spin" /> : null}
+            {confirmTitle}
+          </>
+        }
+        destructive={!enabling}
+        confirmDisabled={!sudoCommandMatches(typed, phrase)}
+        pending={busy}
+        closeOnConfirm={false}
+        onConfirm={() => void confirm()}
+      >
+        <SudoCommandField
+          id="platform-subdomain-sudo"
+          promptKey="services.platformSubdomainSudoPrompt"
+          phrase={phrase}
+          value={typed}
+          onValueChange={setTyped}
+        />
+      </ConfirmDialog>
     </div>
   );
 }

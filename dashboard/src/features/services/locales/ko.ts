@@ -2559,17 +2559,42 @@ const koServices: Record<string, TranslationEntry> = {
     message: "플랫폼 서브도메인 전환",
     description: "Accessible label for the platform-subdomain Switch",
   },
-  "services.platformSubdomainNeedsVerifiedDomain": {
+  "services.platformSubdomainNeedsCustomDomain": {
     message:
-      "서비스가 주소를 유지할 수 있도록 플랫폼 서브도메인을 끄기 전에 사용자 지정 도메인을 확인하세요.",
+      "플랫폼 서브도메인을 제거하기 전에 사용자 지정 도메인을 추가하세요.",
     description:
-      "Hint beside the platform-subdomain switch when no custom domain is verified yet (w4/142)",
+      'Hint beside the platform-subdomain switch when the service has no custom domain, Render\'s "Add a custom domain before removing the Render subdomain." (w4/m965)',
   },
-  "services.platformSubdomainNeedsVerifiedDomainPending": {
-    message:
-      "플랫폼 서브도메인을 끄려면 먼저 {names} 확인이 완료되어야 합니다.",
+  "services.platformSubdomainDisableTitle": {
+    message: "플랫폼 서브도메인 비활성화",
     description:
-      "Hint beside the platform-subdomain switch when custom domains exist but are all still pending verification (w4/142)",
+      'Title and confirm button of the typed confirmation that turns the platform subdomain off, Render\'s "Disable Render Subdomain" (w4/m965)',
+  },
+  "services.platformSubdomainEnableTitle": {
+    message: "플랫폼 서브도메인 활성화",
+    description:
+      'Title and confirm button of the typed confirmation that turns the platform subdomain back on, Render\'s "Enable Render Subdomain" (w4/m965)',
+  },
+  "services.platformSubdomainDisableBody": {
+    message:
+      "이 서비스는 {url}에서 공용 인터넷으로 접근할 수 없게 됩니다. bex는 모든 사용자 지정 도메인의 트래픽을 계속 처리합니다.",
+    description:
+      "Body of the disable confirmation; {url} is the platform URL, or platformSubdomainItsSubdomain when the service has none yet (w4/m965)",
+  },
+  "services.platformSubdomainEnableBody": {
+    message: "{url}에서 서비스로 향하는 공용 인터넷 트래픽을 다시 시작합니다.",
+    description:
+      "Body of the enable confirmation; {url} is the platform URL, or platformSubdomainItsSubdomain when the service has none yet (w4/m965)",
+  },
+  "services.platformSubdomainSudoPrompt": {
+    message: "확인하려면 아래에 다음을 입력하세요: {phrase}",
+    description:
+      "Prompt naming Render's exact 'sudo subdomain <type> <name>' phrase (rendered bold by SudoCommandField)",
+  },
+  "services.platformSubdomainItsSubdomain": {
+    message: "플랫폼 서브도메인",
+    description:
+      "Stands in for {url} in the platform-subdomain confirmation bodies when the service has no URL yet",
   },
   "services.subdomainPolicySuccess": {
     message: "플랫폼 서브도메인 설정을 업데이트했습니다.",

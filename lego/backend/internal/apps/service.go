@@ -3151,7 +3151,7 @@ func (s *Service) planNewApp(ctx context.Context, req CreateRequest, a *appv1alp
 	if err := s.previewHostsClaimable(ctx, a, req.Name); err != nil {
 		return err
 	}
-	if err := s.checkNewServingDomain(ctx, a, tenantID); err != nil {
+	if err := s.checkDeclaredServingDomain(a); err != nil {
 		return err
 	}
 	if managed {
@@ -6937,34 +6937,9 @@ func (s *Service) SetPreviewNotificationsEnabled(ctx context.Context, name, valu
 
 // SetSubdomainPolicy changes Render's renderSubdomainPolicy (enabled|disabled):
 // whether the platform host <slug>.<domain> appears in the Ingress and status
-// URL. Cannot be set to "disabled" without at least one custom host already
-// configured on the App — that would leave the service silently unreachable.
-// subdomainNeedsVerifiedDomain is the rule the subdomain guard enforces, in the
-// user's terms. A custom domain only serves the app once its traffic DNS
-// is verified (projectDomainClaims admits verified claims into spec.hosts),
-// so an unverified domain does not count. The old message said "without at least one
-// custom domain" to a user looking at one (w4/142).
-const subdomainNeedsVerifiedDomain = "the platform subdomain can't be disabled until a custom domain is verified, since the service would have no address left"
-
-// noVerifiedDomainError refuses disabling the platform subdomain, naming the
-// custom domains still pending verification when there are any.
-func (s *Service) noVerifiedDomainError(ctx context.Context, a *appv1alpha1.App) error {
-	var pending []string
-	if claims, appID, ok := s.managedDomainClaims(a); ok {
-		if rows, err := claims.ListDomainClaims(ctx, appID); err == nil {
-			for _, row := range rows {
-				if row.ClaimState == "pending" {
-					pending = append(pending, row.Host)
-				}
-			}
-		}
-	}
-	if len(pending) == 0 {
-		return fmt.Errorf("%w: %s", core.ErrBadRequest, subdomainNeedsVerifiedDomain)
-	}
-	return fmt.Errorf("%w: %s (%s still pending verification)", core.ErrBadRequest, subdomainNeedsVerifiedDomain, strings.Join(pending, ", "))
-}
-
+// URL. "disabled" needs the service to have a custom domain, pending or
+// verified, as on Render (checkSubdomainPolicy, w4/m965); until one verifies,
+// the service has no public address, which Render's confirmation also warns of.
 func (s *Service) SetSubdomainPolicy(ctx context.Context, name, policy string) (AppView, error) {
 	// The enum is validated before authorization — a malformed value is a 400
 	// regardless of who asked. The App-dependent guards below need the App.
@@ -6982,17 +6957,6 @@ func (s *Service) SetSubdomainPolicy(ctx context.Context, name, policy string) (
 			return err
 		}
 		if normalized == appv1alpha1.SubdomainPolicyDisabled {
-			if claims, id, ok := s.managedDomainClaims(fresh); ok {
-				rows, err := claims.ListDomainClaims(ctx, id)
-				if err != nil {
-					return err
-				}
-				probe := fresh.DeepCopy()
-				applyVerifiedDomainClaims(&probe.Spec, rows)
-				if _, err := s.checkSubdomainPolicy(ctx, probe, normalized); err != nil {
-					return err
-				}
-			}
 			s.recordRoutersBeforeHostChange(ctx, fresh)
 		}
 		view, err = s.recordedPatch(ctx, core.AuditVerbSetSubdomainPolicy, fresh, func(a *appv1alpha1.App) {

@@ -361,6 +361,7 @@ export function ServiceSettingsPage({ serviceId }: { serviceId: string }) {
             subdomain={{
               url: service?.url ?? null,
               renderSubdomainPolicy: service?.renderSubdomainPolicy,
+              service: { name: service?.name ?? "", type: service?.type ?? "" },
             }}
           />
         );

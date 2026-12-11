@@ -2604,17 +2604,43 @@ const ruServices: Record<string, TranslationEntry> = {
     message: "Переключить поддомен платформы",
     description: "Accessible label for the platform-subdomain Switch",
   },
-  "services.platformSubdomainNeedsVerifiedDomain": {
+  "services.platformSubdomainNeedsCustomDomain": {
     message:
-      "Проверьте пользовательский домен, прежде чем отключать поддомен платформы, чтобы у сервиса оставался адрес.",
+      "Добавьте пользовательский домен, прежде чем удалять поддомен платформы.",
     description:
-      "Hint beside the platform-subdomain switch when no custom domain is verified yet (w4/142)",
+      'Hint beside the platform-subdomain switch when the service has no custom domain, Render\'s "Add a custom domain before removing the Render subdomain." (w4/m965)',
   },
-  "services.platformSubdomainNeedsVerifiedDomainPending": {
-    message:
-      "Чтобы отключить поддомен платформы, сначала должна завершиться проверка: {names}.",
+  "services.platformSubdomainDisableTitle": {
+    message: "Отключить поддомен платформы",
     description:
-      "Hint beside the platform-subdomain switch when custom domains exist but are all still pending verification (w4/142)",
+      'Title and confirm button of the typed confirmation that turns the platform subdomain off, Render\'s "Disable Render Subdomain" (w4/m965)',
+  },
+  "services.platformSubdomainEnableTitle": {
+    message: "Включить поддомен платформы",
+    description:
+      'Title and confirm button of the typed confirmation that turns the platform subdomain back on, Render\'s "Enable Render Subdomain" (w4/m965)',
+  },
+  "services.platformSubdomainDisableBody": {
+    message:
+      "Этот сервис станет недоступен из публичного интернета по адресу {url}. bex продолжит обслуживать трафик всех пользовательских доменов.",
+    description:
+      "Body of the disable confirmation; {url} is the platform URL, or platformSubdomainItsSubdomain when the service has none yet (w4/m965)",
+  },
+  "services.platformSubdomainEnableBody": {
+    message:
+      "Публичный интернет-трафик к вашему сервису по адресу {url} будет возобновлён.",
+    description:
+      "Body of the enable confirmation; {url} is the platform URL, or platformSubdomainItsSubdomain when the service has none yet (w4/m965)",
+  },
+  "services.platformSubdomainSudoPrompt": {
+    message: "Введите {phrase} ниже для подтверждения.",
+    description:
+      "Prompt naming Render's exact 'sudo subdomain <type> <name>' phrase (rendered bold by SudoCommandField)",
+  },
+  "services.platformSubdomainItsSubdomain": {
+    message: "поддомена платформы",
+    description:
+      "Stands in for {url} in the platform-subdomain confirmation bodies when the service has no URL yet",
   },
   "services.subdomainPolicySuccess": {
     message: "Настройка поддомена платформы обновлена.",

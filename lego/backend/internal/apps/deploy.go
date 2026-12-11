@@ -2748,7 +2748,7 @@ func (s *Service) previewBlueprintHosts(ctx context.Context, name string, desire
 		}
 	}
 	if !existing {
-		return s.checkNewServingDomain(ctx, probe, probe.Labels[core.LabelTenant])
+		return s.checkDeclaredServingDomain(probe)
 	}
 	if !changesBlueprintDomains(fields) {
 		return nil
@@ -2758,17 +2758,10 @@ func (s *Service) previewBlueprintHosts(ctx context.Context, name string, desire
 		return fmt.Errorf("%w: %w", core.ErrBadRequest, err)
 	}
 	s.pruneUnpairableSiblings(&probe.Spec, s.ownPlatformHost(current))
-	if probe.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled {
-		if claims, appID, managed := s.managedDomainClaims(current); managed {
-			rows, err := claims.ListDomainClaims(ctx, appID)
-			if err != nil {
-				return err
-			}
-			if declaresBlueprintDomains(fields) {
-				return s.checkBlueprintServingDomain(ctx, probe, rows)
-			}
-			applyVerifiedDomainClaims(&probe.Spec, rows)
-		}
+	// Declared domains are the service's domains after the apply; otherwise it
+	// keeps the ones it has, a managed service's pending claims included.
+	if declaresBlueprintDomains(fields) {
+		return s.checkDeclaredServingDomain(probe)
 	}
 	return s.checkServingDomain(ctx, probe)
 }
@@ -5168,7 +5161,7 @@ func (s *Service) updateStackServiceIntent(ctx context.Context, req CreateReques
 	if checkDomains {
 		var err error
 		if domainsChanged {
-			err = s.checkBlueprintServingDomain(ctx, final, domainClaims)
+			err = s.checkDeclaredServingDomain(final)
 		} else {
 			err = s.checkServingDomain(ctx, final)
 		}

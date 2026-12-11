@@ -1247,32 +1247,6 @@ func applyVerifiedDomainClaims(spec *appv1alpha1.AppSpec, claims []store.Domain)
 	spec.HostRedirects = redirects
 }
 
-// checkBlueprintServingDomain predicts the domains that remain verified after a
-// declaration replacement. The store retains verification for unchanged host
-// names and applies the new primary and redirect roles.
-func (s *Service) checkBlueprintServingDomain(ctx context.Context, a *appv1alpha1.App, before []store.Domain) error {
-	if a.Spec.SubdomainPolicy != appv1alpha1.SubdomainPolicyDisabled {
-		return nil
-	}
-	if _, _, managed := s.managedDomainClaims(a); !managed {
-		return s.checkServingDomain(ctx, a)
-	}
-	states := make(map[string]string, len(before))
-	for _, row := range before {
-		states[row.Host] = row.ClaimState
-	}
-	declarations := s.claimDeclarations(a)
-	rows := make([]store.Domain, 0, len(declarations))
-	for _, d := range declarations {
-		rows = append(rows, store.Domain{
-			Host: d.Host, Primary: d.Primary, RedirectForName: d.RedirectForName, ClaimState: states[d.Host],
-		})
-	}
-	probe := a.DeepCopy()
-	applyVerifiedDomainClaims(&probe.Spec, rows)
-	return s.checkServingDomain(ctx, probe)
-}
-
 // projectDomainClaims is the only managed-claim bridge into serving intent.
 // Pending rows are absent from Host/Hosts/HostRedirects; a verified redirecting
 // sibling emits its redirect as long as its canonical target claim exists on
@@ -2529,8 +2503,8 @@ func (s *Service) DeleteDomain(ctx context.Context, appName, hostname string) (e
 }
 
 // Domain removal, policy changes, and Blueprint replacement all consume the
-// same verified host set. Read fresh intent while holding the per-service lock
-// so two replicas cannot independently remove the last usable address.
+// same custom-domain set. Read fresh intent while holding the per-service lock
+// so two replicas cannot independently remove the last custom domain.
 func (s *Service) withServingDomainLock(ctx context.Context, app *appv1alpha1.App, fn func(*appv1alpha1.App) error) error {
 	locker, ok := s.Store.(interface {
 		WithAppAdvisoryLock(context.Context, string, func() error) error
@@ -2598,15 +2572,11 @@ func (s *Service) deleteDomain(ctx context.Context, app *appv1alpha1.App, hostna
 				goes = append(goes, c.Host)
 			}
 		}
-		if app.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled {
-			probe := app.DeepCopy()
-			remaining := slices.DeleteFunc(slices.Clone(before), func(domain store.Domain) bool {
-				return slices.Contains(goes, domain.Host)
-			})
-			applyVerifiedDomainClaims(&probe.Spec, remaining)
-			if err := s.checkDomainRemoval(probe); err != nil {
-				return err
-			}
+		remains := slices.ContainsFunc(before, func(domain store.Domain) bool {
+			return !slices.Contains(goes, domain.Host)
+		})
+		if err := checkDomainRemoval(app, remains); err != nil {
+			return err
 		}
 		if err := s.Store.RemoveDomain(ctx, appID, hostname); err != nil {
 			return fmt.Errorf("delete domain claim: %w", err)
@@ -2654,7 +2624,7 @@ func (s *Service) deleteDomain(ctx context.Context, app *appv1alpha1.App, hostna
 	for host := range removed {
 		setHostRedirect(app, host, "")
 	}
-	if err := s.checkDomainRemoval(app); err != nil {
+	if err := checkDomainRemoval(app, s.specHasCustomDomain(app)); err != nil {
 		return err
 	}
 	if s.Store != nil {
@@ -2668,9 +2638,13 @@ func (s *Service) deleteDomain(ctx context.Context, app *appv1alpha1.App, hostna
 	return s.Client.Patch(ctx, app, base)
 }
 
-func (s *Service) checkDomainRemoval(app *appv1alpha1.App) error {
-	if app.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled && !s.hasServingCustomDomain(app) {
-		return fmt.Errorf("%w: enable the platform subdomain or verify another custom domain before removing the last verified custom domain", core.ErrBadRequest)
+// checkDomainRemoval refuses a removal after which no custom domain, verified
+// or not, remains while the platform subdomain is off: Render's rule never lets
+// a service reach that state (specHasCustomDomain). From w36/m891, rebased on
+// Render's rule by w4/m965.
+func checkDomainRemoval(app *appv1alpha1.App, remains bool) error {
+	if app.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled && !remains {
+		return fmt.Errorf("%w: enable the platform subdomain before removing the service's last custom domain", core.ErrBadRequest)
 	}
 	return nil
 }

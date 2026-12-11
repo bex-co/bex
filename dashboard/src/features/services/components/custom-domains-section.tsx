@@ -69,6 +69,7 @@ import { PlatformSubdomainRow } from "@/features/services/components/platform-su
 import {
   pairedSibling,
   type CustomDomainView,
+  type ServiceView,
 } from "@/features/services/types";
 import { dnsInstructionZone } from "@/features/services/lib/dns-instruction-host";
 import {
@@ -100,6 +101,8 @@ export function CustomDomainsSection({
   subdomain?: {
     url: string | null;
     renderSubdomainPolicy: string | null | undefined;
+    /** The service's name and type, which its typed confirmation names. */
+    service: Pick<ServiceView, "name" | "type">;
   };
 }) {
   const { t } = useTranslations();
@@ -185,6 +188,7 @@ export function CustomDomainsSection({
             <Separator />
             <PlatformSubdomainRow
               serviceId={serviceId}
+              service={subdomain.service}
               url={subdomain.url}
               renderSubdomainPolicy={subdomain.renderSubdomainPolicy}
               domains={domains}

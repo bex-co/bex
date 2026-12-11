@@ -2573,17 +2573,43 @@ const jaServices: Record<string, TranslationEntry> = {
     message: "プラットフォームのサブドメインを切り替え",
     description: "Accessible label for the platform-subdomain Switch",
   },
-  "services.platformSubdomainNeedsVerifiedDomain": {
+  "services.platformSubdomainNeedsCustomDomain": {
     message:
-      "サービスのアドレスを維持するため、プラットフォームのサブドメインをオフにする前にカスタムドメインを検証してください。",
+      "プラットフォームのサブドメインを削除する前に、カスタムドメインを追加してください。",
     description:
-      "Hint beside the platform-subdomain switch when no custom domain is verified yet (w4/142)",
+      'Hint beside the platform-subdomain switch when the service has no custom domain, Render\'s "Add a custom domain before removing the Render subdomain." (w4/m965)',
   },
-  "services.platformSubdomainNeedsVerifiedDomainPending": {
-    message:
-      "プラットフォームのサブドメインをオフにするには、{names} の検証を完了する必要があります。",
+  "services.platformSubdomainDisableTitle": {
+    message: "プラットフォームのサブドメインを無効にする",
     description:
-      "Hint beside the platform-subdomain switch when custom domains exist but are all still pending verification (w4/142)",
+      'Title and confirm button of the typed confirmation that turns the platform subdomain off, Render\'s "Disable Render Subdomain" (w4/m965)',
+  },
+  "services.platformSubdomainEnableTitle": {
+    message: "プラットフォームのサブドメインを有効にする",
+    description:
+      'Title and confirm button of the typed confirmation that turns the platform subdomain back on, Render\'s "Enable Render Subdomain" (w4/m965)',
+  },
+  "services.platformSubdomainDisableBody": {
+    message:
+      "このサービスは {url} でパブリックインターネットから到達できなくなります。bex はすべてのカスタムドメインへのトラフィックを引き続き処理します。",
+    description:
+      "Body of the disable confirmation; {url} is the platform URL, or platformSubdomainItsSubdomain when the service has none yet (w4/m965)",
+  },
+  "services.platformSubdomainEnableBody": {
+    message:
+      "{url} でのサービスへのパブリックインターネットトラフィックを再開します。",
+    description:
+      "Body of the enable confirmation; {url} is the platform URL, or platformSubdomainItsSubdomain when the service has none yet (w4/m965)",
+  },
+  "services.platformSubdomainSudoPrompt": {
+    message: "確認のため、下に {phrase} と入力してください。",
+    description:
+      "Prompt naming Render's exact 'sudo subdomain <type> <name>' phrase (rendered bold by SudoCommandField)",
+  },
+  "services.platformSubdomainItsSubdomain": {
+    message: "プラットフォームのサブドメイン",
+    description:
+      "Stands in for {url} in the platform-subdomain confirmation bodies when the service has no URL yet",
   },
   "services.subdomainPolicySuccess": {
     message: "プラットフォームのサブドメイン設定を更新しました。",

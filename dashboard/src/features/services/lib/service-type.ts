@@ -55,12 +55,20 @@ const SUDO_TYPE_WORDS: Record<ServiceTypeKey, string> = {
 };
 
 /** Lowercase type words used inside a service's sudo confirmation phrase. */
-export function sudoServiceTypeWords(s: ServiceView): string {
+export function sudoServiceTypeWords(s: Pick<ServiceView, "type">): string {
   return SUDO_TYPE_WORDS[deriveServiceType(s.type)];
 }
 
-/** Render's exact sudo confirmation phrase for a destructive service verb. */
-export function serviceSudoPhrase(verb: "delete", s: ServiceView): string {
+/**
+ * Render's exact sudo confirmation phrase for a service verb: `sudo delete
+ * web service api`, or `sudo subdomain web service api` for either direction
+ * of the platform-subdomain switch (Render's bundle builds it from the
+ * service's userFacingType, not the action; w4/m965).
+ */
+export function serviceSudoPhrase(
+  verb: "delete" | "subdomain",
+  s: Pick<ServiceView, "type" | "name">,
+): string {
   return `sudo ${verb} ${sudoServiceTypeWords(s)} ${s.name}`;
 }
 

@@ -600,22 +600,45 @@ func configuredPortMode(spec appv1alpha1.AppSpec) string {
 	}
 }
 
-// hasServingCustomDomain reports whether spec has at least one custom domain that
-// serves the app directly (not solely a www<->apex redirect source).
-func (s *Service) hasServingCustomDomain(a *appv1alpha1.App) bool {
-	spec := a.Spec
+// specHasCustomDomain reports whether a's spec names at least one custom domain
+// other than its own platform host, whatever its role in a www/apex pair.
+// That is Render's prerequisite for turning the platform subdomain off: "Disabling
+// a service's onrender.com subdomain requires the service to have at least one
+// custom domain" (blueprint-spec), and its dashboard switch reads only
+// domains.length > 0. Verification is not part of it, so Render's own Blueprint
+// example, a new service declaring domains with the subdomain disabled, applies
+// (w4/m965; the verified-only rule of w22/m829 and w36/m891 had no sign-off).
+func (s *Service) specHasCustomDomain(a *appv1alpha1.App) bool {
 	platformHost := s.ownPlatformHost(a)
-	isDirect := func(h string) bool {
-		if h == "" || h == platformHost {
-			return false
-		}
-		target := spec.HostRedirects[h]
-		return target == "" || target == h
-	}
-	return isDirect(spec.Host) || slices.ContainsFunc(spec.Hosts, isDirect)
+	custom := func(h string) bool { return h != "" && h != platformHost }
+	return custom(a.Spec.Host) || slices.ContainsFunc(a.Spec.Hosts, custom)
 }
 
+// hasCustomDomain is specHasCustomDomain for a service as stored: a managed
+// service's custom domains are its claims, pending ones included, while its
+// spec carries only the verified ones it serves.
+func (s *Service) hasCustomDomain(ctx context.Context, a *appv1alpha1.App) (bool, error) {
+	if claims, appID, ok := s.managedDomainClaims(a); ok {
+		rows, err := claims.ListDomainClaims(ctx, appID)
+		return len(rows) > 0, err
+	}
+	return s.specHasCustomDomain(a), nil
+}
+
+// errSubdomainNeedsCustomDomain refuses turning the platform subdomain off on
+// a service with no custom domain, in the words of Render's switch.
+func errSubdomainNeedsCustomDomain() error {
+	return fmt.Errorf("%w: add a custom domain before disabling the platform subdomain", core.ErrBadRequest)
+}
+
+// checkSubdomainPolicy validates policy for a service as stored.
 func (s *Service) checkSubdomainPolicy(ctx context.Context, a *appv1alpha1.App, policy string) (string, error) {
+	return checkSubdomainPolicyWith(a, policy, func() (bool, error) { return s.hasCustomDomain(ctx, a) })
+}
+
+// checkSubdomainPolicyWith validates policy for a, asking hasCustomDomain only
+// when the policy turns the platform subdomain off.
+func checkSubdomainPolicyWith(a *appv1alpha1.App, policy string, hasCustomDomain func() (bool, error)) (string, error) {
 	normalized, err := normalizeSubdomainPolicy(policy)
 	if err != nil {
 		return "", err
@@ -629,12 +652,20 @@ func (s *Service) checkSubdomainPolicy(ctx context.Context, a *appv1alpha1.App, 
 	if !a.Spec.PubliclyRoutable() {
 		return "", errSubdomainPolicyNotApplicable(effectiveType(a.Spec.Type))
 	}
-	if normalized == appv1alpha1.SubdomainPolicyDisabled && !s.hasServingCustomDomain(a) {
-		return "", s.noVerifiedDomainError(ctx, a)
+	if normalized == appv1alpha1.SubdomainPolicyDisabled {
+		has, err := hasCustomDomain()
+		if err != nil {
+			return "", err
+		}
+		if !has {
+			return "", errSubdomainNeedsCustomDomain()
+		}
 	}
 	return normalized, nil
 }
 
+// checkServingDomain checks a stored service's own policy against its custom
+// domains.
 func (s *Service) checkServingDomain(ctx context.Context, a *appv1alpha1.App) error {
 	if a.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled {
 		_, err := s.checkSubdomainPolicy(ctx, a, a.Spec.SubdomainPolicy)
@@ -643,14 +674,17 @@ func (s *Service) checkServingDomain(ctx context.Context, a *appv1alpha1.App) er
 	return nil
 }
 
-func (s *Service) checkNewServingDomain(ctx context.Context, a *appv1alpha1.App, tenantID string) error {
-	// The first claims on a managed service start pending, so none will
-	// serve traffic when the service is created.
-	if _, tracksClaims := s.Store.(domainClaimStore); tracksClaims && tenantID != "" &&
-		a.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled {
-		return s.noVerifiedDomainError(ctx, a)
+// checkDeclaredServingDomain checks a's own policy against the custom domains
+// its spec declares: a new service, or a Blueprint replacing a service's
+// domains, before any claim for them is written.
+func (s *Service) checkDeclaredServingDomain(a *appv1alpha1.App) error {
+	if a.Spec.SubdomainPolicy == appv1alpha1.SubdomainPolicyDisabled {
+		_, err := checkSubdomainPolicyWith(a, a.Spec.SubdomainPolicy, func() (bool, error) {
+			return s.specHasCustomDomain(a), nil
+		})
+		return err
 	}
-	return s.checkServingDomain(ctx, a)
+	return nil
 }
 
 func (s *Service) checkCronJob(ctx context.Context, a *appv1alpha1.App, name string, schedule, command *string) error {

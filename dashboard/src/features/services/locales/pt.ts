@@ -2603,17 +2603,43 @@ const ptServices: Record<string, TranslationEntry> = {
     message: "Alternar subdomínio da plataforma",
     description: "Accessible label for the platform-subdomain Switch",
   },
-  "services.platformSubdomainNeedsVerifiedDomain": {
+  "services.platformSubdomainNeedsCustomDomain": {
     message:
-      "Verifique um domínio personalizado antes de desativar o subdomínio da plataforma, para que o serviço mantenha um endereço.",
+      "Adicione um domínio personalizado antes de remover o subdomínio da plataforma.",
     description:
-      "Hint beside the platform-subdomain switch when no custom domain is verified yet (w4/142)",
+      'Hint beside the platform-subdomain switch when the service has no custom domain, Render\'s "Add a custom domain before removing the Render subdomain." (w4/m965)',
   },
-  "services.platformSubdomainNeedsVerifiedDomainPending": {
-    message:
-      "{names} precisa concluir a verificação antes que o subdomínio da plataforma possa ser desativado.",
+  "services.platformSubdomainDisableTitle": {
+    message: "Desativar subdomínio da plataforma",
     description:
-      "Hint beside the platform-subdomain switch when custom domains exist but are all still pending verification (w4/142)",
+      'Title and confirm button of the typed confirmation that turns the platform subdomain off, Render\'s "Disable Render Subdomain" (w4/m965)',
+  },
+  "services.platformSubdomainEnableTitle": {
+    message: "Ativar subdomínio da plataforma",
+    description:
+      'Title and confirm button of the typed confirmation that turns the platform subdomain back on, Render\'s "Enable Render Subdomain" (w4/m965)',
+  },
+  "services.platformSubdomainDisableBody": {
+    message:
+      "Este serviço ficará inacessível pela internet pública em {url}. O bex continuará atendendo o tráfego de todos os domínios personalizados.",
+    description:
+      "Body of the disable confirmation; {url} is the platform URL, or platformSubdomainItsSubdomain when the service has none yet (w4/m965)",
+  },
+  "services.platformSubdomainEnableBody": {
+    message:
+      "Isso retomará o tráfego da internet pública para o seu serviço em {url}.",
+    description:
+      "Body of the enable confirmation; {url} is the platform URL, or platformSubdomainItsSubdomain when the service has none yet (w4/m965)",
+  },
+  "services.platformSubdomainSudoPrompt": {
+    message: "Digite {phrase} abaixo para confirmar.",
+    description:
+      "Prompt naming Render's exact 'sudo subdomain <type> <name>' phrase (rendered bold by SudoCommandField)",
+  },
+  "services.platformSubdomainItsSubdomain": {
+    message: "seu subdomínio da plataforma",
+    description:
+      "Stands in for {url} in the platform-subdomain confirmation bodies when the service has no URL yet",
   },
   "services.subdomainPolicySuccess": {
     message: "Configuração do subdomínio da plataforma atualizada.",

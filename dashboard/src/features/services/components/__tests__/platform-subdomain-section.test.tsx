@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { beforeEach, describe, it, expect, vi } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { PlatformSubdomainRow } from "@/features/services/components/platform-subdomain-section";
 
@@ -12,11 +12,16 @@ vi.mock("@/features/services/hooks/use-subdomain-policy", () => ({
   }),
 }));
 
+const WEB = { name: "web", type: "web_service" };
+
 describe("PlatformSubdomainRow", () => {
+  beforeEach(() => mockSetSubdomainPolicy.mockClear());
+
   it("shows the service URL as a link when policy is enabled", () => {
     render(
       <PlatformSubdomainRow
         serviceId="my-svc"
+        service={WEB}
         url="https://web.onbex.co"
         renderSubdomainPolicy="enabled"
       />,
@@ -32,6 +37,7 @@ describe("PlatformSubdomainRow", () => {
     render(
       <PlatformSubdomainRow
         serviceId="my-svc"
+        service={WEB}
         url={null}
         renderSubdomainPolicy="enabled"
       />,
@@ -47,6 +53,7 @@ describe("PlatformSubdomainRow", () => {
     render(
       <PlatformSubdomainRow
         serviceId="my-svc"
+        service={WEB}
         url="https://web.onbex.co"
         renderSubdomainPolicy="disabled"
       />,
@@ -63,6 +70,7 @@ describe("PlatformSubdomainRow", () => {
     render(
       <PlatformSubdomainRow
         serviceId="my-svc"
+        service={WEB}
         url="https://web.onbex.co"
         renderSubdomainPolicy={null}
       />,
@@ -77,6 +85,7 @@ describe("PlatformSubdomainRow", () => {
     render(
       <PlatformSubdomainRow
         serviceId="my-svc"
+        service={WEB}
         url="javascript:alert(document.domain)"
         renderSubdomainPolicy="enabled"
       />,
@@ -89,77 +98,167 @@ describe("PlatformSubdomainRow", () => {
     ).toBeInTheDocument();
   });
 
-  it("calls setSubdomainPolicy when the switch is toggled", async () => {
+  // w4/m965: Render's switch opens a typed confirmation before it changes
+  // anything ("Toggle the Render Subdomain setting to Disabled and confirm."),
+  // titled for the action, with the service's type words and name as the phrase.
+  it("turns the subdomain off only after Render's typed confirmation", async () => {
     const user = userEvent.setup();
     render(
       <PlatformSubdomainRow
         serviceId="my-svc"
+        service={WEB}
         url="https://web.onbex.co"
         renderSubdomainPolicy="enabled"
+        domains={[{ name: "app.example.com" }]}
       />,
     );
 
-    const toggle = screen.getByRole("switch");
-    await user.click(toggle);
-    expect(mockSetSubdomainPolicy).toHaveBeenCalledWith("my-svc", "disabled");
-  });
-
-  // w4/142: the server keeps the subdomain on until a custom domain is
-  // verified; the switch says so before the click instead of a refusal toast
-  // that also leaked the field name.
-  it("explains before the click that a pending domain can't replace the subdomain yet", () => {
-    render(
-      <PlatformSubdomainRow
-        serviceId="my-svc"
-        url="https://web.onbex.co"
-        renderSubdomainPolicy="enabled"
-        domains={[{ name: "qa-20260925.example.com", dnsVerified: false }]}
-      />,
-    );
-
-    const toggle = screen.getByRole("switch", {
-      name: "Toggle platform subdomain",
+    await user.click(screen.getByRole("switch"));
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Disable Platform Subdomain",
     });
-    expect(toggle).toBeDisabled();
-    expect(toggle).toHaveAccessibleDescription(
-      "qa-20260925.example.com must finish verifying before the platform subdomain can be turned off.",
+    expect(dialog).toHaveTextContent(
+      "This service will be unreachable from the public internet at https://web.onbex.co. bex will still serve traffic for all custom domains.",
+    );
+    expect(dialog).toHaveTextContent(
+      "Type sudo subdomain web service web below to confirm.",
+    );
+    const confirm = within(dialog).getByRole("button", {
+      name: "Disable Platform Subdomain",
+    });
+    expect(confirm).toBeDisabled();
+
+    const input = within(dialog).getByRole("textbox");
+    // The action is not part of Render's phrase.
+    await user.type(input, "sudo subdomain disable web");
+    expect(confirm).toBeDisabled();
+    await user.clear(input);
+    await user.type(input, "sudo subdomain web service web");
+    expect(confirm).toBeEnabled();
+    expect(mockSetSubdomainPolicy).not.toHaveBeenCalled();
+
+    await user.click(confirm);
+    expect(mockSetSubdomainPolicy).toHaveBeenCalledExactlyOnceWith(
+      "my-svc",
+      "disabled",
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
     );
   });
 
-  it("lets a service with a verified domain turn the subdomain off", () => {
+  it("changes nothing when the confirmation is cancelled", async () => {
+    const user = userEvent.setup();
     render(
       <PlatformSubdomainRow
         serviceId="my-svc"
+        service={WEB}
         url="https://web.onbex.co"
         renderSubdomainPolicy="enabled"
-        domains={[
-          { name: "www.example.com", dnsVerified: true, redirectForName: null },
-        ]}
+        domains={[{ name: "app.example.com" }]}
       />,
     );
+
+    await user.click(screen.getByRole("switch"));
+    const dialog = screen.getByRole("alertdialog");
+    await user.type(
+      within(dialog).getByRole("textbox"),
+      "sudo subdomain web service web",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(mockSetSubdomainPolicy).not.toHaveBeenCalled();
+    expect(screen.getByRole("switch")).toBeChecked();
+
+    // Opening it again starts from an empty phrase.
+    await user.click(screen.getByRole("switch"));
     expect(
-      screen.getByRole("switch", { name: "Toggle platform subdomain" }),
-    ).toBeEnabled();
-    expect(screen.queryByText(/must finish verifying/)).not.toBeInTheDocument();
+      within(screen.getByRole("alertdialog")).getByRole("textbox"),
+    ).toHaveValue("");
   });
 
-  // w22/m829: a verified redirecting sibling only redirects to its canonical
-  // target and never serves the app directly, so it cannot satisfy the
-  // direct-serving requirement while its canonical target is still pending.
-  it("blocks disabling the subdomain when only a redirecting sibling is verified", () => {
+  it("turns the subdomain back on behind Render's Enable confirmation, with the same phrase", async () => {
+    const user = userEvent.setup();
+    render(
+      <PlatformSubdomainRow
+        serviceId="my-site"
+        service={{ name: "docs", type: "static_site" }}
+        url="https://docs.onbex.co"
+        renderSubdomainPolicy="disabled"
+        domains={[]}
+      />,
+    );
+
+    await user.click(screen.getByRole("switch"));
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Enable Platform Subdomain",
+    });
+    expect(dialog).toHaveTextContent(
+      "This will resume public internet traffic to your service at https://docs.onbex.co.",
+    );
+    // Render's SudoCommand ignores case and repeated spaces.
+    await user.type(
+      within(dialog).getByRole("textbox"),
+      "Sudo  subdomain static site docs",
+    );
+    await user.click(
+      within(dialog).getByRole("button", { name: "Enable Platform Subdomain" }),
+    );
+    expect(mockSetSubdomainPolicy).toHaveBeenCalledExactlyOnceWith(
+      "my-site",
+      "enabled",
+    );
+  });
+
+  it("names the platform subdomain when the service has no URL yet", async () => {
+    const user = userEvent.setup();
     render(
       <PlatformSubdomainRow
         serviceId="my-svc"
+        service={WEB}
+        url={null}
+        renderSubdomainPolicy="enabled"
+        domains={[{ name: "app.example.com" }]}
+      />,
+    );
+
+    await user.click(screen.getByRole("switch"));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "This service will be unreachable from the public internet at its platform subdomain.",
+    );
+  });
+
+  // w4/m965: Render's switch reads only domains.length > 0, so a domain still
+  // waiting on DNS, or only the redirect half of a pair, is enough.
+  it("lets a service whose only domain is pending turn the subdomain off", () => {
+    render(
+      <PlatformSubdomainRow
+        serviceId="my-svc"
+        service={WEB}
         url="https://web.onbex.co"
         renderSubdomainPolicy="enabled"
-        domains={[
-          { name: "example.com", dnsVerified: false, redirectForName: null },
-          {
-            name: "www.example.com",
-            dnsVerified: true,
-            redirectForName: "example.com",
-          },
-        ]}
+        domains={[{ name: "qa-20260925.example.com" }]}
+      />,
+    );
+
+    const toggle = screen.getByRole("switch", {
+      name: "Toggle platform subdomain",
+    });
+    expect(toggle).toBeEnabled();
+    expect(toggle).not.toHaveAccessibleDescription();
+  });
+
+  // w4/142: the switch says what to do before the click, in Render's words,
+  // instead of a refusal toast after it.
+  it("explains before the click that a custom domain must come first", () => {
+    render(
+      <PlatformSubdomainRow
+        serviceId="my-svc"
+        service={WEB}
+        url="https://web.onbex.co"
+        renderSubdomainPolicy="enabled"
+        domains={[]}
       />,
     );
 
@@ -168,61 +267,15 @@ describe("PlatformSubdomainRow", () => {
     });
     expect(toggle).toBeDisabled();
     expect(toggle).toHaveAccessibleDescription(
-      "example.com must finish verifying before the platform subdomain can be turned off.",
+      "Add a custom domain before removing the platform subdomain.",
     );
-  });
-
-  it("blocks disabling the subdomain when only a verified redirecting host exists", () => {
-    render(
-      <PlatformSubdomainRow
-        serviceId="my-svc"
-        url="https://web.onbex.co"
-        renderSubdomainPolicy="enabled"
-        domains={[
-          {
-            name: "www.example.com",
-            dnsVerified: true,
-            redirectForName: "example.com",
-          },
-        ]}
-      />,
-    );
-
-    const toggle = screen.getByRole("switch", {
-      name: "Toggle platform subdomain",
-    });
-    expect(toggle).toBeDisabled();
-    expect(toggle).toHaveAccessibleDescription(
-      "Verify a custom domain before turning the platform subdomain off, so the service keeps an address.",
-    );
-  });
-
-  it("enables disabling once the canonical host of a redirecting pair verifies", () => {
-    render(
-      <PlatformSubdomainRow
-        serviceId="my-svc"
-        url="https://web.onbex.co"
-        renderSubdomainPolicy="enabled"
-        domains={[
-          { name: "example.com", dnsVerified: true, redirectForName: null },
-          {
-            name: "www.example.com",
-            dnsVerified: true,
-            redirectForName: "example.com",
-          },
-        ]}
-      />,
-    );
-
-    expect(
-      screen.getByRole("switch", { name: "Toggle platform subdomain" }),
-    ).toBeEnabled();
   });
 
   it("never blocks turning a disabled subdomain back on", () => {
     render(
       <PlatformSubdomainRow
         serviceId="my-svc"
+        service={WEB}
         url="https://web.onbex.co"
         renderSubdomainPolicy="disabled"
         domains={[]}

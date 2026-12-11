@@ -2606,17 +2606,43 @@ const deServices: Record<string, TranslationEntry> = {
     message: "Plattform-Subdomain umschalten",
     description: "Accessible label for the platform-subdomain Switch",
   },
-  "services.platformSubdomainNeedsVerifiedDomain": {
+  "services.platformSubdomainNeedsCustomDomain": {
     message:
-      "Verifiziere eine benutzerdefinierte Domain, bevor du die Plattform-Subdomain abschaltest, damit der Service eine Adresse behält.",
+      "Füge eine benutzerdefinierte Domain hinzu, bevor du die Plattform-Subdomain entfernst.",
     description:
-      "Hint beside the platform-subdomain switch when no custom domain is verified yet (w4/142)",
+      'Hint beside the platform-subdomain switch when the service has no custom domain, Render\'s "Add a custom domain before removing the Render subdomain." (w4/m965)',
   },
-  "services.platformSubdomainNeedsVerifiedDomainPending": {
-    message:
-      "{names} muss die Verifizierung abschließen, bevor die Plattform-Subdomain abgeschaltet werden kann.",
+  "services.platformSubdomainDisableTitle": {
+    message: "Plattform-Subdomain deaktivieren",
     description:
-      "Hint beside the platform-subdomain switch when custom domains exist but are all still pending verification (w4/142)",
+      'Title and confirm button of the typed confirmation that turns the platform subdomain off, Render\'s "Disable Render Subdomain" (w4/m965)',
+  },
+  "services.platformSubdomainEnableTitle": {
+    message: "Plattform-Subdomain aktivieren",
+    description:
+      'Title and confirm button of the typed confirmation that turns the platform subdomain back on, Render\'s "Enable Render Subdomain" (w4/m965)',
+  },
+  "services.platformSubdomainDisableBody": {
+    message:
+      "Dieser Service ist unter {url} nicht mehr aus dem öffentlichen Internet erreichbar. bex liefert weiterhin Traffic für alle benutzerdefinierten Domains aus.",
+    description:
+      "Body of the disable confirmation; {url} is the platform URL, or platformSubdomainItsSubdomain when the service has none yet (w4/m965)",
+  },
+  "services.platformSubdomainEnableBody": {
+    message:
+      "Damit wird öffentlicher Internet-Traffic zu deinem Service unter {url} wieder aufgenommen.",
+    description:
+      "Body of the enable confirmation; {url} is the platform URL, or platformSubdomainItsSubdomain when the service has none yet (w4/m965)",
+  },
+  "services.platformSubdomainSudoPrompt": {
+    message: "Gib unten {phrase} zur Bestätigung ein.",
+    description:
+      "Prompt naming Render's exact 'sudo subdomain <type> <name>' phrase (rendered bold by SudoCommandField)",
+  },
+  "services.platformSubdomainItsSubdomain": {
+    message: "seiner Plattform-Subdomain",
+    description:
+      "Stands in for {url} in the platform-subdomain confirmation bodies when the service has no URL yet",
   },
   "services.subdomainPolicySuccess": {
     message: "Einstellung der Plattform-Subdomain aktualisiert.",
