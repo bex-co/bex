@@ -80,14 +80,14 @@ For connections whose resolved target is an agent-session sandbox, the gateway d
 
 The 4-hour `BEX_SSH_SESSION_TIMEOUT` applies to the whole connection; Zed's proxy reconnects (`--reconnect`) when the master drops, so an expiry mid-session degrades to a reconnect, not data loss (Zed persists unsaved buffers locally).
 
-Still banned on every path, sandbox included: `direct-tcpip`, remote/agent/X11 forwarding, environment requests. Zed does not need them; a user's `port_forwards` setting will not work against bex and the docs say so.
+Still banned on every sandbox path: `direct-tcpip`, remote/agent/X11 forwarding, environment requests. Zed does not need them; a user's `port_forwards` setting will not work against bex and the docs say so. D3 stays sandbox-only: a service instance (`srv-…`) keeps one `session` channel per connection, and the `direct-tcpip` that w6/m997 opens there is its own channel type, not a D3 exception ([ADR035 § File transfer and local forwarding on service instances](ADR035-ssh.md#file-transfer-and-local-forwarding-on-service-instances-2026-12-10)).
 
 ### D4 — Server binary install: bridge the SFTP subsystem; keep egress closed
 
 The sandbox's agent-phase egress allowlist stays exactly as ADR047 defines it — `zed.dev` is **not** added, so Zed's in-sandbox `curl` download fails closed. Zed then falls back automatically to local-download-then-upload, and the gateway makes that work:
 
-- For `ags-…` targets only, a `subsystem: sftp` request is honored by exec-ing the distro's `sftp-server` binary in the sandbox pod (`/usr/lib/openssh/sftp-server`, added to `lego/agent-image/Dockerfile` via the `openssh-sftp-server` package — the image already carries `openssh-client`), with the channel bridged as stdio like any other exec. This is not generic subsystem support: the subsystem name must be exactly `sftp`, the exec'd argv is the fixed server path (never caller input), and `srv-…` targets continue to reject all subsystems.
-- The classic SCP server protocol (`scp -t`/`-f`) stays rejected; SFTP is the supported upload path.
+- For `ags-…` targets only, a `subsystem: sftp` request is honored by exec-ing the distro's `sftp-server` binary in the sandbox pod (`/usr/lib/openssh/sftp-server`, added to `lego/agent-image/Dockerfile` via the `openssh-sftp-server` package — the image already carries `openssh-client`), with the channel bridged as stdio like any other exec. This is not generic subsystem support: the subsystem name must be exactly `sftp`, the exec'd argv is the fixed server path (never caller input). `srv-…` targets rejected all subsystems until 2026-12-10; since then they answer `sftp` with bex's own static ssh-helper rather than this bridge (w6/m996, [ADR035 § File transfer and local forwarding on service instances](ADR035-ssh.md#file-transfer-and-local-forwarding-on-service-instances-2026-12-10)), because a tenant image may have no `sftp-server` and no shell.
+- The classic SCP server protocol (`scp -t`/`-f`) stays rejected on sandbox targets; SFTP is the supported upload path. (A service instance runs it as an ordinary command since 2026-12-10, w6/m996.)
 - Uploads land in `/home/bex/.zed_server/` on the sandbox's writable rootfs (uid 10001, `HOME=/home/bex`). They survive Resume (same pod) and die with teardown, which is correct: the session is the unit of persistence.
 
 Optionally, the agent image may bake a pinned `zed-remote-server` (the musl static build) at the versioned path Zed probes, as a fast path for clients on that exact version — Zed requires an exact version match, so this is an optimization, never the mechanism. The upload path is what keeps arbitrary client versions working.
@@ -285,7 +285,7 @@ The dashboard says why in each case: "This session isn't running, and its sandbo
 ## Non-goals
 
 - ACP-based Zed agent-panel attach (ADR047 D8 phase 2+) — separate feature, unchanged by this ADR.
-- Zed (or any editor) remoting into **App service instances** — `srv-…` targets keep the single-channel, no-subsystem contract; this ADR's carve-outs are sandbox-only.
+- Zed (or any editor) remoting into **App service instances** — `srv-…` targets keep the single-channel contract; this ADR's carve-outs are sandbox-only. Their `sftp` subsystem (since 2026-12-10, w6/m996) is bex's ssh-helper, not this bridge.
 - VS Code Remote-SSH support — the copyable `ssh` command may work for a shell, but VS Code's server bootstrap is untested and not a supported target here.
 - An sshd, SFTP daemon, or any listener inside tenant or sandbox images.
 - Keeping sandboxes alive indefinitely for editing — the 4-hour connection cap is the ceiling; a "workspace persistence" product is out of scope (`.pm/DO_NOT_DO.md` hosted-execution boundary otherwise stands).

@@ -276,6 +276,9 @@ type deploymentParams struct {
 	// applyDeploymentSpec sets it, keeping a stored template's own while
 	// nothing else about the template changes.
 	spread bool
+	// sshHelper is an App the SSH gateway opens sessions on, whose pods
+	// carry bex's helpers for its file transfer (sshHelperEligible, w6/m996).
+	sshHelper bool
 }
 
 // usesHealthProbeBinary reports whether the App's pods carry bex's
@@ -284,6 +287,23 @@ type deploymentParams struct {
 // checks its health first, on an operator that knows its own image.
 func (p deploymentParams) usesHealthProbeBinary(app *appv1alpha1.App) bool {
 	return !p.worker && (p.healthPath(app) != "" || p.openPortCheck || p.drainCheck) && p.healthProbeImage != ""
+}
+
+// carriesHelpers reports whether the App's pods mount bex's helper directory
+// at healthProbeMountPath: for the health probe (usesHealthProbeBinary), or
+// for the ssh-helper the SSH gateway execs for scp and sftp (w6/m996), on an
+// operator that knows its own image.
+func (p deploymentParams) carriesHelpers(app *appv1alpha1.App) bool {
+	return p.usesHealthProbeBinary(app) || p.sshHelper && p.healthProbeImage != ""
+}
+
+// sshHelperEligible reports an App the SSH gateway opens sessions on: a web
+// service, private service or background worker on a paid plan, the rule of
+// bex-api's sshEligible. Its pods carry bex's ssh-helper, which serves the
+// `sftp` subsystem that `scp -s`, `scp` and `sftp` open (w6/m996). Suspension
+// is left out: a suspended App runs no pod to carry anything.
+func sshHelperEligible(app *appv1alpha1.App) bool {
+	return !isFreeApp(app) && appv1alpha1.TypeSupportsScaling(app.Spec.Type)
 }
 
 // healthPath is the path the App's HTTP health check GETs: a web service's
@@ -545,7 +565,6 @@ func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) co
 			case httpPath != "":
 				handler = healthProbeExecHandler(httpPath, p.port, probeHost)
 			}
-			container.VolumeMounts = append(container.VolumeMounts, healthProbeMount(p.healthProbeImageVolume))
 		}
 		startupPeriod := cmp.Or(p.startupPeriod, startupPeriodFor(app))
 		container.StartupProbe = &corev1.Probe{
@@ -566,6 +585,9 @@ func appContainer(app *appv1alpha1.App, p deploymentParams, probeHost string) co
 			PeriodSeconds:    healthCheckPeriodSeconds,
 			FailureThreshold: healthCheckLivenessFailureThreshold,
 		}
+	}
+	if p.carriesHelpers(app) {
+		container.VolumeMounts = append(container.VolumeMounts, healthProbeMount(p.healthProbeImageVolume))
 	}
 	return container
 }
@@ -858,6 +880,7 @@ func applyDeploymentSpec(dep *appsv1.Deployment, app *appv1alpha1.App, p deploym
 	p.livenessGrace = p.drainCheck
 	p.openPortCheck = checksAnyOpenPort(dep.Spec.Template, app, p)
 	p.spread = spreadsAcrossNodes(app)
+	p.sshHelper = sshHelperEligible(app)
 	if len(dep.Spec.Template.Spec.Containers) > 0 {
 		drain, p = keepStoredTemplate(dep, app, p, drain, probeHost)
 	}
@@ -879,8 +902,12 @@ func keepStoredTemplate(dep *appsv1.Deployment, app *appv1alpha1.App, p deployme
 	// The no-redirect probe (w8/m133) is adopted the same lazy way: a
 	// running release keeps its HTTP probe, or the helper image it was
 	// installed from, until its template changes for another reason, so
-	// an operator upgrade never rolls the fleet.
-	probeStale := !p.worker && (app.Spec.HTTPHealthCheckPath() != "" || p.openPortCheck || p.drainCheck) && keptProbeImage != p.healthProbeImage
+	// an operator upgrade never rolls the fleet. So does the ssh-helper
+	// (w6/m996): a paid service stored without bex's helpers gains them,
+	// and with them scp and sftp, on its next deploy, restart or settings
+	// change, and a running instance is never restarted for them.
+	wantsHelpers := !p.worker && (app.Spec.HTTPHealthCheckPath() != "" || p.openPortCheck || p.drainCheck) || p.sshHelper
+	probeStale := wantsHelpers && keptProbeImage != p.healthProbeImage
 	// So is the installer's CPU (w6/170): one installed at 20m keeps it
 	// until the next roll, so the upgrade that gives it the app
 	// container's CPU rolls no service and Recreates no disk service.
@@ -1118,7 +1145,7 @@ func projectDeployment(dep *appsv1.Deployment, app *appv1alpha1.App, p deploymen
 	dep.Spec.Template.Spec.Containers = []corev1.Container{container}
 	withManagedOIDCPod(&dep.Spec.Template, app, p.managedOIDC)
 	dep.Spec.Template.Spec.InitContainers = nil
-	if p.usesHealthProbeBinary(app) {
+	if p.carriesHelpers(app) {
 		if p.healthProbeImageVolume {
 			dep.Spec.Template.Spec.Volumes = append(dep.Spec.Template.Spec.Volumes, healthProbeImageVolume(p.healthProbeImage))
 		} else {

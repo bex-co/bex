@@ -267,3 +267,41 @@ func TestInstall(t *testing.T) {
 		t.Fatalf("temporary files left behind: %v", entries)
 	}
 }
+
+// install copies the helpers beside the executable into the destination's
+// directory, so a pod that installs them finds ssh-helper where an image
+// volume mounts it, and an image without one still installs the probe.
+func TestInstallCopiesTheHelpersBesideIt(t *testing.T) {
+	image := t.TempDir()
+	src := filepath.Join(image, "health-probe")
+	for name, body := range map[string]string{"health-probe": "probe", "ssh-helper": "helper"} {
+		if err := os.WriteFile(filepath.Join(image, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	volume := t.TempDir()
+	if err := install(src, filepath.Join(volume, "health-probe")); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"health-probe": "probe", "ssh-helper": "helper"} {
+		path := filepath.Join(volume, name)
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != body {
+			t.Fatalf("%s = %q, %v; want %q", name, got, err, body)
+		}
+		if info, _ := os.Stat(path); info.Mode().Perm() != 0o555 {
+			t.Errorf("%s installed %v, want r-xr-xr-x", name, info.Mode())
+		}
+	}
+
+	if err := os.Remove(filepath.Join(image, "ssh-helper")); err != nil {
+		t.Fatal(err)
+	}
+	bare := t.TempDir()
+	if err := install(src, filepath.Join(bare, "health-probe")); err != nil {
+		t.Fatalf("an image without ssh-helper: %v", err)
+	}
+	if entries, _ := os.ReadDir(bare); len(entries) != 1 {
+		t.Fatalf("installed %v, want the probe alone", entries)
+	}
+}

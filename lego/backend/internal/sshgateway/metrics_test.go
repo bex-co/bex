@@ -52,6 +52,7 @@ func TestMetricsUseOnlyBoundedPrivacySafeLabels(t *testing.T) {
 		"bex_ssh_gateway_active_sessions",
 		"bex_ssh_gateway_authentications_total",
 		"bex_ssh_gateway_channel_reauthorizations_total",
+		"bex_ssh_gateway_channel_requests_total",
 		"bex_ssh_gateway_channels_total",
 		"bex_ssh_gateway_drain_buffered_bytes",
 		"bex_ssh_gateway_drain_fallback_writes_total",
@@ -65,6 +66,7 @@ func TestMetricsUseOnlyBoundedPrivacySafeLabels(t *testing.T) {
 		"bex_ssh_gateway_sandbox_broker_requests_total",
 		"bex_ssh_gateway_session_duration_seconds",
 		"bex_ssh_gateway_sessions_total",
+		"bex_ssh_gateway_sftp_bytes_total",
 		"bex_ssh_gateway_two_factor_refusals_total",
 	}
 	got := make([]string, 0, len(families))
@@ -72,7 +74,8 @@ func TestMetricsUseOnlyBoundedPrivacySafeLabels(t *testing.T) {
 		got = append(got, family.GetName())
 		for _, metric := range family.Metric {
 			for _, label := range metric.Label {
-				if label.GetName() != "result" && label.GetName() != "scope" && label.GetName() != "cause" && label.GetName() != "outcome" && label.GetName() != "pool" && label.GetName() != "transport" {
+				if label.GetName() != "result" && label.GetName() != "scope" && label.GetName() != "cause" && label.GetName() != "outcome" && label.GetName() != "pool" && label.GetName() != "transport" &&
+					label.GetName() != "kind" && label.GetName() != "direction" {
 					t.Fatalf("metric %s has privacy-unsafe/unbounded label %q", family.GetName(), label.GetName())
 				}
 			}

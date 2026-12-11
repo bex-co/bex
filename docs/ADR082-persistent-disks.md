@@ -97,7 +97,7 @@ Behavior table (Render → bex):
 | Delete disk | all data lost immediately | same; bex additionally deletes the disk's snapshots (Render leaves this undocumented; bex chooses the private option) |
 | Snapshots | automatic daily, ≥7 days, full-disk restore, restore restarts, keys expire 24 h, free | same semantics, file-level mechanism (§ D5), same 7-day retention, same 24 h key expiry, not billed |
 | Encrypted at rest | yes | yes: LUKS StorageClass for the volume + age-encrypted snapshots (§ D3) |
-| File transfer | SSH + `scp`/Magic-Wormhole; "the `magic-wormhole` library is pre-installed on all Render native runtimes" | **Magic-Wormhole: same** (w6/m549): every native runtime image carries its suite's Debian `magic-wormhole`, so `wormhole send <file>` in the Shell or an SSH session and `wormhole receive <code>` on the other machine move a disk file either way through the public relay. A Docker-runtime service has it only if its image installs it, as on Render. **SCP/SFTP: divergence**: ADR035's no-SFTP/no-SCP ban on `srv-` SSH stands |
+| File transfer | SSH + `scp`/Magic-Wormhole; "the `magic-wormhole` library is pre-installed on all Render native runtimes" | **Magic-Wormhole: same** (w6/m549): every native runtime image carries its suite's Debian `magic-wormhole`, so `wormhole send <file>` in the Shell or an SSH session and `wormhole receive <code>` on the other machine move a disk file either way through the public relay. A Docker-runtime service has it only if its image installs it, as on Render. **SCP/SFTP: owned by [w6/m996](../.pm/w6/m996/README.md)** (reopened by the user on 2026-12-10, [ADR035 § File transfer and local forwarding on service instances](ADR035-ssh.md#file-transfer-and-local-forwarding-on-service-instances-2026-12-10)): `scp -s`, `scp` and `sftp` reach a paid service and its disk through bex's ssh-helper from the service's next deploy, restart or settings change; the production walk is pending |
 | API | `/v1/disks` CRUD + snapshots, `dsk-` ids | same routes/shapes, `id.Disk` (`dsk` prefix) minted via `internal/id` |
 | CLI | no disk commands | nothing to do (checklist note only) |
 | Previews | preview services get a fresh empty disk | n/a — PR previews remain a bex non-goal (unchanged) |
@@ -370,7 +370,6 @@ Each stage is independently shippable; disk-less Apps are untouched at every sta
 - Disk billing runs creation → deletion on provisioned `sizeGB`, independent of replicas, suspension, or attachment; deleting the disk is the one act that stops it (and deletes the Hetzner volume).
 - Snapshots are age-encrypted, live only in the platform backup store, and are deleted with their disk.
 - No prices in `tiers.yaml`; the operator never sees money (ADR030).
-- ADR035's SSH bans (no SFTP/SCP/forwarding on `srv-` targets) are unchanged by this feature.
 
 ---
 

@@ -1,20 +1,20 @@
 # w6 · m996 — A running service takes `scp` and `sftp` over SSH, as Render's disk docs describe
 
-**Worker:** worker6 **Goal:** a paid service's instance accepts the `sftp` subsystem and the legacy SCP protocol over `ssh.bex.co`, so `scp -s`, `scp` and `sftp` move files to and from it, its disk included, as [render.com/docs/disks § Transferring files](https://render.com/docs/disks) shows. **Status:** todo
+**Worker:** worker6 **Goal:** a paid service's instance accepts the `sftp` subsystem and the legacy SCP protocol over `ssh.bex.co`, so `scp -s`, `scp` and `sftp` move files to and from it, its disk included, as [render.com/docs/disks § Transferring files](https://render.com/docs/disks) shows. **Status:** todo (t001–t005, t008 and t009 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Record the 2026-12-10 reopening in ADR035, ADR054, ADR082 and the ADR018 rows](t001.md) | 40m | — |
-| t002 | [A static SSH helper in bex's image, mounted read-only into every SSH-eligible service from its next release](t002.md) | 1h45m | t001 |
-| t003 | [The gateway serves `sftp` on `srv-` targets, and passes the legacy SCP protocol through as sshd does](t003.md) | 1h30m | t002 |
-| t004 | [SFTP and SCP sessions count against the channel limits, appear in the shell-session audit rows and have gateway metrics](t004.md) | 1h | t003 |
-| t005 | [Walk `scp -s`, `scp`, `scp -O` and `sftp` on dev-6 against a disk-backed service](t005.md) | 1h | t004 |
+| t001 | [Record the 2026-12-10 reopening in ADR035, ADR054, ADR082 and the ADR018 rows](done/t001.md) — **DONE** | 40m | — |
+| t002 | [A static SSH helper in bex's image, mounted read-only into every SSH-eligible service from its next release](done/t002.md) — **DONE** | 1h45m | t001 |
+| t003 | [The gateway serves `sftp` on `srv-` targets, and passes the legacy SCP protocol through as sshd does](done/t003.md) — **DONE** | 1h30m | t002 |
+| t004 | [SFTP and SCP sessions count against the channel limits, appear in the shell-session audit rows and have gateway metrics](done/t004.md) — **DONE** | 1h | t003 |
+| t005 | [Walk `scp -s`, `scp`, `scp -O` and `sftp` on dev-6 against a disk-backed service](done/t005.md) — **DONE** | 1h | t004 |
 | t006 | [Production walk in a disposable workspace, then the ledgers say what shipped](t006.md) | 1h | t005 |
 | t007 | [Render parity](t007.md) | 30m | t006 |
-| t008 | [Simplify](t008.md) | 20m | t007 |
-| t009 | [Test coverage](t009.md) | 45m | t007 |
+| t008 | [Simplify](done/t008.md) — **DONE** | 20m | t007 |
+| t009 | [Test coverage](done/t009.md) — **DONE** | 45m | t007 |
 | t010 | [Closeout](t010.md) | 10m | t008, t009 |
 
 ## Definition of done

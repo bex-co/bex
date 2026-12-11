@@ -68,12 +68,14 @@ func TestANewOperatorImageChangesNoLongLivedTenantPodTemplate(t *testing.T) {
 			}),
 			helpers: map[string][]string{"Deployment web": {healthProbeInitName}, tier: {edgeCacheContainerName}},
 		},
+		// A paid disk service has no drain, and so no health-probe helper
+		// of its own, but carries bex's helpers for SSH's ssh-helper (w6/m996).
 		"an edge-cached web service with a disk": {
 			app: paidWebApp(func(a *appv1alpha1.App) {
 				a.Spec.CacheProfile = appv1alpha1.CacheProfileAll
 				a.Spec.Disk = &appv1alpha1.DiskSpec{Name: "data", MountPath: "/var/data", SizeGB: 10}
 			}),
-			helpers: map[string][]string{tier: {edgeCacheContainerName}},
+			helpers: map[string][]string{"Deployment web": {healthProbeInitName}, tier: {edgeCacheContainerName}},
 		},
 		"a web service": {
 			app:     paidWebApp(),
@@ -91,6 +93,10 @@ func TestANewOperatorImageChangesNoLongLivedTenantPodTemplate(t *testing.T) {
 			helpers: map[string][]string{"Deployment web": {healthProbeInitName}},
 		},
 		"a background worker": {app: heldWorkerApp("tea-m484"), helpers: map[string][]string{}},
+		"a paid background worker": {
+			app:     paidWebApp(func(a *appv1alpha1.App) { a.Spec.Type, a.Spec.Expose = appv1alpha1.TypeBackgroundWorker, false }),
+			helpers: map[string][]string{"Deployment web": {healthProbeInitName}},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, cl, nn := lifecycleFixture(t, tc.app)

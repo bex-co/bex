@@ -720,8 +720,8 @@ func TestGatewayRejectsUnsupportedRequestsBeforeExec(t *testing.T) {
 	if err := session.Setenv("SHOULD_NOT_REACH_APP", "secret"); err == nil {
 		t.Fatal("environment request unexpectedly accepted")
 	}
-	if err := session.RequestSubsystem("sftp"); err == nil {
-		t.Fatal("SFTP subsystem unexpectedly accepted")
+	if err := session.RequestSubsystem("netconf"); err == nil {
+		t.Fatal("a subsystem other than sftp unexpectedly accepted")
 	}
 	output, err := session.CombinedOutput("true")
 	if err != nil || string(output) != "inside-app\n" {
@@ -729,33 +729,6 @@ func TestGatewayRejectsUnsupportedRequestsBeforeExec(t *testing.T) {
 	}
 	if !slices.Equal(executor.Command, userShellCommand("exec", "true")) {
 		t.Fatalf("executor received unexpected command: %#v", executor.Command)
-	}
-}
-
-func TestGatewayRejectsSCPProtocolBeforeExec(t *testing.T) {
-	for _, command := range []string{"scp -t /tmp/file", "/usr/bin/scp -qpf /tmp/file"} {
-		t.Run(command, func(t *testing.T) {
-			clientSigner := signer(t)
-			executor := &gatewaytest.FakeExecutor{}
-			addr, stop := startGateway(t, &gatewaytest.FakeStore{}, &gatewaytest.FakeResolver{}, executor, clientSigner)
-			defer stop()
-			client, err := dialGateway(addr, "srv-abcdeabcdeabcdeabcde", clientSigner)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer client.Close()
-			session, err := client.NewSession()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer session.Close()
-			if err := session.Run(command); err == nil {
-				t.Fatal("SCP protocol command unexpectedly accepted")
-			}
-			if executor.Command != nil {
-				t.Fatalf("SCP protocol reached executor: %#v", executor.Command)
-			}
-		})
 	}
 }
 

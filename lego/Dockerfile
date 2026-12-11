@@ -54,6 +54,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/backup-encrypt ./cmd/backup-encrypt
 # The no-redirect health probe a service's init container installs into its pod (w8/m133).
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath -ldflags='-s -w' -o /workspace/health-probe ./cmd/health-probe
+# The SFTP server the SSH gateway execs in a service's app container for scp and sftp (w6/m996).
+RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath -ldflags='-s -w' -o /workspace/ssh-helper ./cmd/ssh-helper
 RUN --mount=type=cache,target=/root/.cache/go-build cd operator && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -o /workspace/native-resolve ./cmd/native-resolve
 # native-init ships inside every native tenant service image (w8/m88, w8/290): stripped
 # and path-free so each release adds one small, reproducible layer.
@@ -98,6 +100,11 @@ COPY --from=builder /workspace/health-probe /health-probe
 # volume. /health-probe stays for the bex-health-probe-install init container,
 # whose own volume shadows /bex-health.
 COPY --from=builder /workspace/health-probe /bex-health/health-probe
+# The SSH gateway's file-transfer helper sits beside it, so the same mount gives
+# a service /bex-health/ssh-helper (w6/m996): from the image volume directly,
+# or copied by the installer from /ssh-helper, which sits beside /health-probe.
+COPY --from=builder /workspace/ssh-helper /ssh-helper
+COPY --from=builder /workspace/ssh-helper /bex-health/ssh-helper
 COPY --from=builder /workspace/native-resolve /native-resolve
 COPY --from=builder /workspace/native-init /native-init
 COPY --from=builder /workspace/disk-snapshot /disk-snapshot

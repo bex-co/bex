@@ -51,7 +51,22 @@ type Metrics struct {
 	drainBuffered              prometheus.Gauge
 	drainFallbacks             prometheus.Counter
 	execStreams                *prometheus.CounterVec
+	channelRequests            *prometheus.CounterVec
+	sftpBytes                  *prometheus.CounterVec
 }
+
+// The kinds of request a native SSH session channel serves, the bounded
+// label of channel_requests_total (w6/m996): an interactive shell, a command,
+// a command in the legacy SCP protocol (`scp -O` sends `scp -t`/`-f`), and
+// the `sftp` subsystem, which `scp -s`, `scp` and `sftp` open.
+const (
+	RequestShell = "shell"
+	RequestExec  = "exec"
+	RequestSCP   = "scp"
+	RequestSFTP  = "sftp"
+)
+
+var channelRequestKinds = []string{RequestShell, RequestExec, RequestSCP, RequestSFTP}
 
 func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	m := &Metrics{
@@ -176,6 +191,22 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "exec_streams_total",
 			Help: "pods/exec streams ended, by the transport that carried them: websocket, or spdy when kube-apiserver refused the WebSocket upgrade.",
 		}, []string{"transport"}),
+		// w6/m996: file transfer into a running service rides the same
+		// session channels as a shell, so the kind tells them apart.
+		channelRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "bex", Subsystem: "ssh_gateway", Name: "channel_requests_total",
+			Help: "Native SSH session channel requests accepted, by kind: shell (an interactive shell), exec (a command), scp (a command in the legacy SCP protocol, scp -O) or sftp (the sftp subsystem, which scp and sftp open).",
+		}, []string{"kind"}),
+		sftpBytes: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "bex", Subsystem: "ssh_gateway", Name: "sftp_bytes_total",
+			Help: "SFTP protocol bytes carried by native SSH sftp subsystems, by direction: to_instance (from the client) or from_instance (to the client).",
+		}, []string{"direction"}),
+	}
+	for _, kind := range channelRequestKinds {
+		m.channelRequests.WithLabelValues(kind)
+	}
+	for _, direction := range []string{"to_instance", "from_instance"} {
+		m.sftpBytes.WithLabelValues(direction)
 	}
 	for _, pool := range []string{sandboxPoolCaller, sandboxPoolPlatform, sandboxPoolDetached} {
 		m.activeSandboxStreams.WithLabelValues(pool)
@@ -183,7 +214,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	for _, transport := range []string{ExecTransportWebSocket, ExecTransportSPDY} {
 		m.execStreams.WithLabelValues(transport)
 	}
-	registerer.MustRegister(m.handshakes, m.authentications, m.activeSessions, m.activeSandboxStreams, m.detachedStreams, m.sessions, m.durations, m.limitRejections, m.channels, m.activeChannels, m.reauths, m.sessionWakes, m.webShellWakes, m.twoFactor, m.gitUpstream, m.modelUsage, m.egressConns, m.egressBytes, m.sandboxBrokerRequests, m.sandboxBrokerOverlaps, m.sandboxBrokerLookupSeconds, m.sandboxBrokerCache, m.drainBuffered, m.drainFallbacks, m.execStreams)
+	registerer.MustRegister(m.handshakes, m.authentications, m.activeSessions, m.activeSandboxStreams, m.detachedStreams, m.sessions, m.durations, m.limitRejections, m.channels, m.activeChannels, m.reauths, m.sessionWakes, m.webShellWakes, m.twoFactor, m.gitUpstream, m.modelUsage, m.egressConns, m.egressBytes, m.sandboxBrokerRequests, m.sandboxBrokerOverlaps, m.sandboxBrokerLookupSeconds, m.sandboxBrokerCache, m.drainBuffered, m.drainFallbacks, m.execStreams, m.channelRequests, m.sftpBytes)
 	return m
 }
 
@@ -408,5 +439,22 @@ func (m *Metrics) DrainFallback() {
 func (m *Metrics) ExecStream(transport string) {
 	if m != nil {
 		m.execStreams.WithLabelValues(transport).Inc()
+	}
+}
+
+// ChannelRequest counts one accepted session channel request of kind: shell,
+// exec, scp or sftp (channelRequestKinds).
+func (m *Metrics) ChannelRequest(kind string) {
+	if m != nil {
+		m.channelRequests.WithLabelValues(kind).Inc()
+	}
+}
+
+// SFTPBytes adds one sftp subsystem's protocol bytes: in from the client to
+// the instance, out from the instance to the client.
+func (m *Metrics) SFTPBytes(in, out int64) {
+	if m != nil {
+		m.sftpBytes.WithLabelValues("to_instance").Add(float64(in))
+		m.sftpBytes.WithLabelValues("from_instance").Add(float64(out))
 	}
 }

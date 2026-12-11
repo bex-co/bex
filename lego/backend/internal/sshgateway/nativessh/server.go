@@ -714,7 +714,7 @@ func (s *Server) serveConn(ctx context.Context, raw net.Conn, config *ssh.Server
 		// while the exec is LIVE, not only at admission — a revocation cancels
 		// the stream's context from below. lifetime still bounds it.
 		streamCtx, cancelStream := sshgateway.WithRevalidation(lifetime, s.RevalidateInterval, s.revalidator(subject, fingerprint, connUser, sticky, nil))
-		err = serveSession(streamCtx, channel, channelRequests, s.Executor, resolved, nil)
+		err = serveSession(streamCtx, channel, channelRequests, s.Executor, resolved, nil, channelObserver{metrics: s.Metrics, fingerprint: fingerprint})
 		cancelStream()
 		s.ChannelLimits.ReleaseChannel(subject)
 		s.Metrics.ChannelClosed()
@@ -910,7 +910,7 @@ func (s *Server) serveMultiChannel(ctx context.Context, channels <-chan ssh.NewC
 			defer s.Metrics.ChannelClosed()
 			defer s.ChannelLimits.ReleaseChannel(subject)
 			defer func() { <-sem }()
-			_ = serveSession(mctx, channel, channelRequests, s.Executor, resolved, pending)
+			_ = serveSession(mctx, channel, channelRequests, s.Executor, resolved, pending, channelObserver{metrics: s.Metrics, fingerprint: fingerprint})
 		}()
 	}
 }

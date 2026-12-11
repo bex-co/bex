@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -181,17 +182,46 @@ func PodAddrs() []string {
 // Install copies the running executable to dest (mode 0555) through a
 // temporary sibling, so a pod restart never leaves a half-written binary where
 // the probe is exec'd. The init container runs this against the shared volume.
+// It copies each of bex's other helpers that sits beside the executable into
+// dest's directory the same way, so a pod that installs the helpers has them
+// all where an image volume would mount them (Helpers). Only the probe's own
+// copy can fail the install: the probe gates the pod, and the other helpers
+// serve nothing it needs to start.
 func Install(dest string) error {
 	src, err := os.Executable()
 	if err != nil {
 		return err
 	}
+	return install(src, dest)
+}
+
+// install is Install with the executable it copies named.
+func install(src, dest string) error {
+	if err := installFile(src, dest); err != nil {
+		return err
+	}
+	for _, name := range Helpers {
+		err := installFile(filepath.Join(filepath.Dir(src), name), filepath.Join(filepath.Dir(dest), name))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			_, _ = fmt.Fprintf(os.Stderr, "health-probe install: %s: %v\n", name, err)
+		}
+	}
+	return nil
+}
+
+// Helpers are the binaries bex's image keeps beside the health probe, in the
+// directory a tenant pod mounts at /bex-health: ssh-helper, which serves a
+// service's file transfer over SSH (w6/m996, v1alpha1.SSHHelperPath).
+var Helpers = []string{"ssh-helper"}
+
+// installFile copies src to dest (mode 0555) through a temporary sibling.
+func installFile(src, dest string) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	tmp, err := os.CreateTemp(filepath.Dir(dest), ".health-probe-*")
+	tmp, err := os.CreateTemp(filepath.Dir(dest), ".install-*")
 	if err != nil {
 		return err
 	}
