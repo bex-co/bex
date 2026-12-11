@@ -255,8 +255,10 @@ func beforeIn(ctx context.Context, a *appv1alpha1.App) Snapshot {
 // deploys while the service is suspended, or until the caller deploys. A
 // held change behind a deploy the operator has not adopted yet records that
 // deploy's spec (RecordRequestedRelease), so the deploy still runs it. A
-// release stamped over a held change restarts (restampHeldSaveRelease).
-func (s *Snapshot) Stamp(a *appv1alpha1.App) (bool, error) {
+// release stamped over a held change restarts (restampHeldSaveRelease), and so
+// does one stamped while a release is still in flight ahead of it
+// (restampRacingRelease).
+func (s *Snapshot) Stamp(ctx context.Context, a *appv1alpha1.App, lister DeployLister) (bool, error) {
 	if s == nil || a == nil || s.appID == "" {
 		return false, nil
 	}
@@ -283,6 +285,7 @@ func (s *Snapshot) Stamp(a *appv1alpha1.App) (bool, error) {
 	// (w4/m355), and any save-only environment or secret-file projections.
 	PrepareGroupRefsForRelease(a)
 	restampHeldSaveRelease(a, s.spec)
+	restampRacingRelease(ctx, lister, a, s.spec)
 	a.Annotations[appv1alpha1.AnnotationReleaseGeneration] = strconv.FormatInt(s.generation+1, 10)
 	ActivatePendingProjectionReferences(a)
 	return true, nil
@@ -303,6 +306,27 @@ func restampHeldSaveRelease(a *appv1alpha1.App, before appv1alpha1.AppSpec) {
 	pending, held := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationPendingSourceGeneration)
 	stamped, _ := appv1alpha1.GenerationAnnotation(a, appv1alpha1.AnnotationReleaseGeneration)
 	if held && pending > stamped && a.Spec.RestartedAt == before.RestartedAt {
+		a.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+}
+
+// restampRacingRelease gives the release a write stamps while the operator has
+// not adopted the release ahead of it a restart stamp of its own, as
+// restampHeldSaveRelease does over a held save. A write that lands while a
+// release is still in flight cannot tell whether its change will still differ
+// from the running release once the flight settles: reverting the in-flight
+// change back to the running values stamps a release identical to the one
+// running, which the operator never adopts, so its deploy row waits out the
+// deploy gate and holds every deploy behind it. The stamp costs nothing when
+// the release differs anyway: it rolls once either way, and the stamp is only
+// release identity, never an extra restart. A write that stamps its own
+// restart keeps it. A list failure degrades to no stamp, like AwaitAdoption's
+// write-through, so a read outage cannot wedge saves.
+func restampRacingRelease(ctx context.Context, lister DeployLister, a *appv1alpha1.App, before appv1alpha1.AppSpec) {
+	if a.Spec.RestartedAt != before.RestartedAt {
+		return
+	}
+	if ahead, err := DeployAheadUnadopted(ctx, lister, a); err == nil && ahead {
 		a.Spec.RestartedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 }
@@ -348,7 +372,8 @@ func (t *Tracker) Patch(ctx context.Context, cl client.Client, a *appv1alpha1.Ap
 	if err := t.keepSelectedImage(ctx, trigger, before, a); err != nil {
 		return err
 	}
-	tracked, err := before.Stamp(a)
+	lister, _ := t.history(a)
+	tracked, err := before.Stamp(ctx, a, lister)
 	if err != nil {
 		return err
 	}
@@ -387,7 +412,8 @@ func (t *Tracker) PatchLocked(ctx context.Context, cl client.Client, a *appv1alp
 			return err
 		}
 		var err error
-		if tracked, err = before.Stamp(a); err != nil {
+		lister, _ := t.history(a)
+		if tracked, err = before.Stamp(ctx, a, lister); err != nil {
 			return err
 		}
 		if err := t.refresh(ctx, &clone, before, a); err != nil {
