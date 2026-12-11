@@ -1,18 +1,18 @@
 # w37 · m949 — Creating or deleting a project records its environments' events, as Render's audit log does
 
-**Worker:** worker37 **Goal:** A project create records a `CreateEnvironmentEvent` for each environment it creates beside its `CreateProjectEvent`, and a project delete records a `DeleteEnvironmentEvent` for each environment it removes beside its `DeleteProjectEvent`, as render.com/docs/audit-logs says. **Status:** todo
+**Worker:** worker37 **Goal:** A project create records a `CreateEnvironmentEvent` for each environment it creates beside its `CreateProjectEvent`, and a project delete records a `DeleteEnvironmentEvent` for each environment it removes beside its `DeleteProjectEvent`, as render.com/docs/audit-logs says. **Status:** in progress (t001–t003 and t005–t007 done; t004 and t008 left)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [A project create records a `CreateEnvironmentEvent` for each environment it creates](t001.md) | 30m | — |
-| t002 | [A project delete records a `DeleteEnvironmentEvent` for each environment it removes](t002.md) | 45m | — |
-| t003 | [Ledger and the event inventory](t003.md) | 20m | t001, t002 |
+| t001 | [A project create records a `CreateEnvironmentEvent` for each environment it creates](done/t001.md) — **DONE** | 30m | — |
+| t002 | [A project delete records a `DeleteEnvironmentEvent` for each environment it removes](done/t002.md) — **DONE** | 45m | — |
+| t003 | [Ledger and the event inventory](done/t003.md) — **DONE** | 20m | t001, t002 |
 | t004 | [Live check on dev-37](t004.md) | 30m | t003 |
-| t005 | [Render parity](t005.md) | 20m | t004 |
-| t006 | [Simplify](t006.md) | 15m | t005 |
-| t007 | [Test coverage](t007.md) | 30m | t005 |
+| t005 | [Render parity](done/t005.md) — **DONE** | 20m | t004 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 15m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 30m | t005 |
 | t008 | [Closeout](t008.md) | 15m | t007 |
 
 ## Definition of done

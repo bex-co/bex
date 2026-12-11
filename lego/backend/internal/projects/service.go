@@ -446,6 +446,12 @@ type EnvironmentInput struct {
 	IPAllowList             []core.IPAllowListEntry `json:"ipAllowList"`
 }
 
+// aclBearing reports whether e asks for a protected-environment ACL, which
+// creating it needs the workspace's can_manage for (w31/449).
+func (e EnvironmentInput) aclBearing() bool {
+	return core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, core.EnvironmentAllowListOrSeed(e.IPAllowList))
+}
+
 // CreateWithEnvironments creates the project and requested environments in one transaction.
 func (s *Service) CreateWithEnvironments(ctx context.Context, workspaceID, name string, environments []EnvironmentInput) (ProjectView, error) {
 	// One CreateProjectEvent, once the project exists: the per-environment
@@ -456,6 +462,17 @@ func (s *Service) CreateWithEnvironments(ctx context.Context, workspaceID, name 
 		return ProjectView{}, err
 	}
 	s.RecordAllowedWrite(ctx, "projects.CreateWithEnvironments", core.RelCanCreate, workspaceID, core.ProjectTarget(v.ID), v.Name)
+	// Then one CreateEnvironmentEvent per environment the project brought, as
+	// Render's log accompanies a CreateProjectEvent (w37/m949), each recorded
+	// as POST /v1/environments would record it. createWithEnvironments made
+	// them in input order and trimmed each input's name in place.
+	for i, id := range v.EnvironmentIDs {
+		relation := core.RelCanCreate
+		if environments[i].aclBearing() {
+			relation = core.RelCanManage
+		}
+		s.RecordAllowedWrite(ctx, "environments.Create", relation, workspaceID, core.EnvironmentTarget(id), environments[i].Name)
+	}
 	return v, nil
 }
 
@@ -470,19 +487,15 @@ func (s *Service) createWithEnvironments(ctx context.Context, workspaceID, name 
 	// tokens (bex.write) fail closed with 403 (w31/449). Stating the defaults,
 	// as Render's Terraform provider does for every environment, stays
 	// can_create (w9/106).
-	for i := range environments {
-		e := &environments[i]
-		if core.EnvironmentACLBearing(e.ProtectedStatus, e.NetworkIsolationEnabled, core.EnvironmentAllowListOrSeed(e.IPAllowList)) {
-			if err := s.AuthorizeOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
-				return ProjectView{}, "", err
-			}
-			if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
-				return ProjectView{}, "", err
-			}
-			if err := s.AuthorizeExportClass(ctx); err != nil {
-				return ProjectView{}, "", err
-			}
-			break
+	if slices.ContainsFunc(environments, EnvironmentInput.aclBearing) {
+		if err := s.AuthorizeOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
+			return ProjectView{}, "", err
+		}
+		if err := s.AuthorizeFreshOn(ctx, core.RelCanManage, core.WorkspaceObject(workspaceID)); err != nil {
+			return ProjectView{}, "", err
+		}
+		if err := s.AuthorizeExportClass(ctx); err != nil {
+			return ProjectView{}, "", err
 		}
 	}
 	if s.Store == nil {
@@ -650,12 +663,24 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.deleteProject(ctx, p, true); err != nil {
+	environments, err := s.deleteProject(ctx, p, true)
+	if err != nil {
 		return err
 	}
-	// One DeleteProjectEvent, for a delete that happened (w4/m321).
-	s.RecordAllowedWrite(ctx, "projects.Delete", core.RelCanCreate, p.TenantID, core.ProjectTarget(p.ID), p.Name)
+	s.recordProjectDeleted(ctx, "projects.Delete", p, environments)
 	return nil
+}
+
+// recordProjectDeleted records a project delete that happened: one
+// DeleteEnvironmentEvent per environment the store cascade removed, then the
+// project's one DeleteProjectEvent (w4/m321), as Render's log accompanies a
+// DeleteProjectEvent (w37/m949). Each environment row is the one
+// environments.Delete records.
+func (s *Service) recordProjectDeleted(ctx context.Context, verb string, p store.Project, environments []store.Environment) {
+	for _, e := range environments {
+		s.RecordAllowedWrite(ctx, "environments.Delete", core.RelCanCreate, p.TenantID, core.EnvironmentTarget(ids.EnvironmentPublicID(e.ID)), e.Name)
+	}
+	s.RecordAllowedWrite(ctx, verb, core.RelCanCreate, p.TenantID, core.ProjectTarget(p.ID), p.Name)
 }
 
 // BuildSourceDeleter deletes a project-scoped build source when its owning
@@ -762,38 +787,40 @@ func (s *Service) preflightProjectBuildSourceDeletes(ctx context.Context, projec
 	return nil
 }
 
-func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServices bool) error {
+// deleteProject deletes p and returns the environments its store cascade
+// removed, listed before anything is deleted.
+func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServices bool) ([]store.Environment, error) {
 	id := p.ID
 	if deleteServices {
 		if err := s.authorizeProjectEnvironmentDeletes(core.WithDeferredAllowedWriteAudit(ctx), "projects.Delete", p.ID); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	isolated, err := s.hasIsolatedEnvironment(ctx, p.ID)
+	environments, err := s.projectEnvironments(ctx, p.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var doomed, doomedPostgres, doomedKeyValues, doomedBuildSources, doomedSandboxGroups []string
 	if deleteServices {
 		if s.Services != nil {
 			byProject, err := s.Store.ListServicesForProjects(ctx, []string{p.ID})
 			if err != nil {
-				return err
+				return nil, err
 			}
 			doomed = byProject[p.ID]
 		}
 		if doomedPostgres, err = s.projectMemberIDs(ctx, s.databases(), p); err != nil {
-			return err
+			return nil, err
 		}
 		if doomedKeyValues, err = s.projectMemberIDs(ctx, s.keyValues(), p); err != nil {
-			return err
+			return nil, err
 		}
 		if doomedBuildSources, err = s.projectBuildSources(ctx, p.ID); err != nil {
-			return err
+			return nil, err
 		}
 		if cascade, ok := s.Environments.(projectSandboxGroupCascade); ok {
 			if doomedSandboxGroups, err = cascade.ProjectSandboxGroups(ctx, p.ID); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		// Scoped API-key cascade preflight (w31/059, w22/044): require the
@@ -816,11 +843,11 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 			needed = append(needed, core.KeySandboxesGroups)
 		}
 		if err := s.RequireMissingKeyGrants(ctx, needed...); err != nil {
-			return err
+			return nil, err
 		}
 		if len(doomedBuildSources) > 0 {
 			if err := s.preflightProjectBuildSourceDeletes(ctx, p.ID, doomedBuildSources, doomed); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
@@ -831,13 +858,13 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 		if deleteServices {
 			if cascade, ok := s.Environments.(projectSandboxGroupCascade); ok {
 				if err := cascade.ClearMembersAndDeleteSandboxGroupsForProject(ctx, p.ID); err != nil {
-					return err
+					return nil, err
 				}
 			} else if err := s.Environments.ClearMembersForProject(core.WithDeferredAllowedWriteAudit(ctx), p.ID); err != nil {
-				return err
+				return nil, err
 			}
 		} else if err := s.Environments.ClearMembersForProject(core.WithDeferredAllowedWriteAudit(ctx), p.ID); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	// Each child's delete runs under a held-rows buffer of its own: a service,
@@ -845,7 +872,7 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 	// while the project delete's own row waits for the project (w37/m947).
 	for _, svc := range doomed {
 		if err := core.RunHeld(ctx, func(ctx context.Context) error { return s.Services.Delete(ctx, svc) }); err != nil && !errors.Is(err, core.ErrNotFound) {
-			return err
+			return nil, err
 		}
 	}
 	kinds := []struct {
@@ -869,7 +896,7 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 		members := k.members
 		if !deleteServices {
 			if members, err = s.projectMemberIDs(ctx, k.idx, p); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		for _, memberID := range members {
@@ -877,12 +904,12 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 			// failure leaves the project row and a retry finds it again.
 			if k.del != nil {
 				if err := k.del(ctx, memberID); err != nil && !errors.Is(err, core.ErrNotFound) {
-					return err
+					return nil, err
 				}
 				continue
 			}
 			if err := k.idx.ClearProjectID(ctx, memberID, p.ID); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
@@ -890,26 +917,28 @@ func (s *Service) deleteProject(ctx context.Context, p store.Project, deleteServ
 		deleteBuildSource := core.HeldVerb(bdsDel.DeleteBuildSource)
 		for _, bdsID := range doomedBuildSources {
 			if err := deleteBuildSource(ctx, bdsID); err != nil && !errors.Is(err, core.ErrNotFound) {
-				return err
+				return nil, err
 			}
 		}
 	}
 	if err := s.Store.DeleteProject(ctx, id); err != nil {
 		if errors.Is(err, store.ErrContainsDefaultSandboxGroup) {
-			return core.ContainsDefaultSandboxGroup("project", id)
+			return nil, core.ContainsDefaultSandboxGroup("project", id)
 		}
 		if errors.Is(err, store.ErrProjectHasBuildSources) {
-			return projectNotEmptyError(id,
+			return nil, projectNotEmptyError(id,
 				"the project still contains scoped build sources; delete them first, then delete the project")
 		}
-		return store.MapError(err)
+		return nil, store.MapError(err)
 	}
 	// The cascade deletes the project's environments, and an isolated one's
 	// boundary goes with it now rather than at the next resync (w4/m342).
-	if isolated {
-		return s.EnforceEnvironmentIsolation(ctx, p.TenantID)
+	if slices.ContainsFunc(environments, func(e store.Environment) bool { return e.NetworkIsolationEnabled }) {
+		if err := s.EnforceEnvironmentIsolation(ctx, p.TenantID); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	return environments, nil
 }
 
 // projectEnvironments lists projectID's environments; none when the store
@@ -920,13 +949,6 @@ func (s *Service) projectEnvironments(ctx context.Context, projectID string) ([]
 		return nil, nil
 	}
 	return lister.ListEnvironmentsForProjects(ctx, []string{projectID})
-}
-
-// hasIsolatedEnvironment reports whether any of projectID's environments has
-// network isolation on; false when the store lists no environments.
-func (s *Service) hasIsolatedEnvironment(ctx context.Context, projectID string) (bool, error) {
-	environments, err := s.projectEnvironments(ctx, projectID)
-	return slices.ContainsFunc(environments, func(e store.Environment) bool { return e.NetworkIsolationEnabled }), err
 }
 
 // DeleteIfEmpty is Render's project delete (w8/188): the project and every
@@ -945,11 +967,12 @@ func (s *Service) DeleteIfEmpty(ctx context.Context, id string) error {
 	if err := s.refuseOccupiedProject(ctx, p); err != nil {
 		return err
 	}
-	if err := s.deleteProject(ctx, p, false); err != nil {
+	environments, err := s.deleteProject(ctx, p, false)
+	if err != nil {
 		return err
 	}
 	// A refused delete (the project is not empty) records nothing (w4/m321).
-	s.RecordAllowedWrite(ctx, "projects.DeleteIfEmpty", core.RelCanCreate, p.TenantID, core.ProjectTarget(p.ID), p.Name)
+	s.recordProjectDeleted(ctx, "projects.DeleteIfEmpty", p, environments)
 	return nil
 }
 

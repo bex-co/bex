@@ -81,8 +81,8 @@ Every **workspace** event [render.com/docs/audit-logs](https://render.com/docs/a
 | `DeleteEnvGroupEvent` | `envgroups.DeleteEnvGroup` | recorded |
 | `CreateWebhookEvent`, `UpdateWebhookEvent`, `DeleteWebhookEvent` | `webhooks.Create`, `webhooks.Update`, `webhooks.Delete` | recorded |
 | `CreateOtelIntegrationEvent`, `UpdateOtelIntegrationEvent`, `DeleteOtelIntegrationEvent` | — | non-goal: external metrics streams (`.pm/DO_NOT_DO.md`, external log/metric drains) |
-| `CreateProjectEvent`, `DeleteProjectEvent` | `projects.Create`, `projects.CreateWithEnvironments`, `projects.Delete`, `projects.DeleteIfEmpty` | recorded |
-| `CreateEnvironmentEvent`, `DeleteEnvironmentEvent` | `environments.Create`, `environments.CreateWithACL`, `environments.Delete`, `environments.DeleteIfEmpty` | recorded |
+| `CreateProjectEvent`, `DeleteProjectEvent` | `projects.Create`, `projects.CreateWithEnvironments`, `projects.Delete`, `projects.DeleteIfEmpty` | recorded; a project create also records a `CreateEnvironmentEvent` for each environment it made, after the project's row, and a project delete (REST's once empty, or the cascading one GraphQL and MCP use) a `DeleteEnvironmentEvent` for each environment it removed, before the project's row, as Render's log accompanies them (w37/m949). One row per environment and that order are bex's choice under ADR008 until a capture of Render's log ([w10/002](../../.pm/w10/blocked/002.md)) settles them |
+| `CreateEnvironmentEvent`, `DeleteEnvironmentEvent` | `environments.Create`, `environments.CreateWithACL`, `environments.Delete`, `environments.DeleteIfEmpty` | recorded, by the environment verbs and by a project create or delete for each environment it made or removed (w37/m949), each row naming the environment's `evm-` id and its name |
 | `MoveEnvironmentResourceEvent` | `projects.MoveService`, `environments.MoveService` | recorded |
 | `ChangeEnvironmentProtectionEvent` | `environments.SetProtection` | recorded |
 | `UpdateEnvironmentIsolatedEvent` | `environments.SetNetworkIsolation` | recorded, docs only |
