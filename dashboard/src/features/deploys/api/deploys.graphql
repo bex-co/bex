@@ -133,3 +133,15 @@ query DeployBuildAvailability($serviceId: String!) {
     buildAvailable
   }
 }
+
+# The builds a service's recent failed deploys ran, for Render's
+# `builds/:buildId` (w4/836, w4/839): its `ive` reads the ten most recent
+# failed deploys and opens the one whose build the URL names. bex names a
+# service's build by its deploy's `dep-` id, and a deploy built by a Build
+# Source carries its `bld-` id in `buildId`.
+query FailedDeployBuilds($serviceId: String!, $status: [String], $limit: Int) {
+  deploys(serviceId: $serviceId, status: $status, limit: $limit) {
+    id
+    buildId
+  }
+}

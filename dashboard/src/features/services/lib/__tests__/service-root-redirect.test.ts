@@ -11,7 +11,7 @@ import {
   redirectServiceSubpath,
 } from "../service-root-redirect";
 import type { RouterContext } from "@/common/types/router-context";
-import { DeploysDocument } from "@/graphql/definitions";
+import { FailedDeployBuildsDocument } from "@/graphql/definitions";
 
 /** Capture the redirect `redirectServiceRoot` throws (it never returns). */
 function caught(serviceId: string, type?: string | null): unknown {
@@ -185,7 +185,7 @@ describe("a cron job's Runs, Deploys and Compute URLs (w3/m554)", () => {
     expect(
       await thrown(
         redirectBuildsByType(
-          staticSiteWithFailedDeploys(["dep-2"]),
+          withFailedDeploys("static_site", ["dep-2"]),
           "srv-1",
           "dep-2",
         ),
@@ -443,11 +443,13 @@ describe("a service URL's sub-path with no page of its own (w3/m707)", () => {
 });
 
 /**
- * A static site whose Server read answers its type and whose ten most recent
- * failed deploys are `failed`, recording each Deploys read's variables.
+ * A service whose Server read answers `type` and whose ten most recent failed
+ * deploys are `failed`, each a `dep-` id or a deploy built by a Build Source
+ * with its `bld-` id, recording each read's variables.
  */
-function staticSiteWithFailedDeploys(
-  failed: string[],
+function withFailedDeploys(
+  type: string,
+  failed: Array<string | { id: string; buildId: string }>,
   reads: unknown[] = [],
 ): RouterContext["client"] {
   return {
@@ -458,11 +460,17 @@ function staticSiteWithFailedDeploys(
       query: unknown;
       variables: unknown;
     }) => {
-      if (query !== DeploysDocument) {
-        return { data: { server: { type: "static_site" } } };
+      if (query !== FailedDeployBuildsDocument) {
+        return { data: { server: { type } } };
       }
       reads.push(variables);
-      return { data: { deploys: failed.map((id) => ({ id })) } };
+      return {
+        data: {
+          deploys: failed.map((deploy) =>
+            typeof deploy === "string" ? { id: deploy, buildId: null } : deploy,
+          ),
+        },
+      };
     },
   } as unknown as RouterContext["client"];
 }
@@ -475,7 +483,7 @@ describe("a static site's build URL (w4/836)", () => {
     const reads: unknown[] = [];
     const error = await thrown(
       redirectServiceSubpath(
-        staticSiteWithFailedDeploys(["dep-9", "dep-2"], reads),
+        withFailedDeploys("static_site", ["dep-9", "dep-2"], reads),
         "srv-2",
         "builds/dep-2",
         "/static",
@@ -506,7 +514,7 @@ describe("a static site's build URL (w4/836)", () => {
     for (const failed of [["dep-9"], []]) {
       const error = await thrown(
         redirectServiceSubpath(
-          staticSiteWithFailedDeploys(failed),
+          withFailedDeploys("static_site", failed),
           "srv-2",
           "builds/dep-2",
           "/static",
@@ -537,5 +545,100 @@ describe("a static site's build URL (w4/836)", () => {
         ),
       ),
     ).toMatchObject({ options: { href: "/services/srv-1/builds/dep-2" } });
+  });
+});
+
+// w4/839: Render's `builds/:buildId` lands a web service's, private
+// service's and background worker's build as it lands a static site's, the
+// root being their Deploys.
+describe("a web service's, private service's and background worker's build URL (w4/839)", () => {
+  it.each(["web_service", "private_service", "background_worker"])(
+    "opens a %s's failed deploy that ran the build",
+    async (type) => {
+      const reads: unknown[] = [];
+      const error = await thrown(
+        redirectBuildsByType(
+          withFailedDeploys(type, ["dep-9", "dep-2"], reads),
+          "srv-1",
+          "dep-2",
+        ),
+      );
+      expect(isRedirect(error)).toBe(true);
+      expect(error).toMatchObject({
+        options: {
+          to: "/services/$serviceId/deploys/$deployId",
+          params: { serviceId: "srv-1", deployId: "dep-2" },
+          replace: true,
+        },
+      });
+      // Render keeps neither the link's query nor its hash.
+      expect(error).not.toHaveProperty("options.search");
+      expect(error).not.toHaveProperty("options.hash");
+      expect(reads).toEqual([
+        {
+          serviceId: "srv-1",
+          status: ["build_failed", "pre_deploy_failed", "update_failed"],
+          limit: 10,
+        },
+      ]);
+    },
+  );
+
+  it("opens the failed deploy a Build Source build ran, named by its bld- id", async () => {
+    expect(
+      await thrown(
+        redirectBuildsByType(
+          withFailedDeploys("web_service", [
+            "dep-9",
+            { id: "dep-3", buildId: "bld-7" },
+          ]),
+          "srv-1",
+          "bld-7",
+        ),
+      ),
+    ).toMatchObject({
+      options: {
+        to: "/services/$serviceId/deploys/$deployId",
+        params: { serviceId: "srv-1", deployId: "dep-3" },
+      },
+    });
+  });
+
+  it("opens Deploys with ?et=DeployEnded for a build that did not fail recently", async () => {
+    for (const failed of [["dep-9"], []]) {
+      const error = await thrown(
+        redirectBuildsByType(
+          withFailedDeploys("private_service", failed),
+          "srv-1",
+          "dep-2",
+        ),
+      );
+      expect(isRedirect(error)).toBe(true);
+      expect(error).toMatchObject({
+        options: {
+          to: "/services/$serviceId/deploys",
+          params: { serviceId: "srv-1" },
+          search: { et: "DeployEnded" },
+          replace: true,
+        },
+      });
+      expect(error).not.toHaveProperty("options.hash");
+    }
+  });
+
+  it("sends a build URL with more segments, Render's *, to the root", async () => {
+    const reads: unknown[] = [];
+    const error = await thrown(
+      redirectBuildsByType(
+        withFailedDeploys("background_worker", ["dep-2"], reads),
+        "srv-1",
+        "dep-2/logs",
+      ),
+    );
+    expect(error).toMatchObject({
+      options: { to: "/services/$serviceId/deploys" },
+    });
+    expect(error).not.toHaveProperty("options.search");
+    expect(reads).toEqual([]);
   });
 });

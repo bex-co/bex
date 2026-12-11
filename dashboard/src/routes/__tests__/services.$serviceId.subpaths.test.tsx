@@ -14,33 +14,36 @@ import { Route as WorkerAlias } from "../worker.$";
 import { Route as PservAlias } from "../pserv.$";
 import { Route as CronAlias } from "../cron.$";
 import { Route as ServiceSubpath } from "../services.$serviceId.$";
+import { Route as ServiceBuilds } from "../services.$serviceId.builds.$";
 import { Route as StaticSubpath } from "../static.$serviceId.$";
 import { Route as LogsRoute } from "../services.$serviceId.logs";
 import { Route as MetricsRoute } from "../services.$serviceId.metrics";
 import { Route as EventsRoute } from "../services.$serviceId.events";
+import { Route as DeploysRoute } from "../services.$serviceId.deploys.index";
 import { Route as StaticMetricsRoute } from "../static.$serviceId.metrics";
 import { Route as StaticLogsRoute } from "../static.$serviceId.logs";
 import { Route as StaticEventsRoute } from "../static.$serviceId.events";
-import { DeploysDocument } from "@/graphql/definitions";
+import { FailedDeployBuildsDocument } from "@/graphql/definitions";
 
 // w3/m707: a link Render's dashboard builds into a service's sub-page opens
 // the same bex page in the same state (the Shell's:
 // service-shell-instance-routes.test.tsx). The real alias routes, sub-path
 // landings and search validators run; each page is a stub naming itself, and
-// the router client answers the service's type, and a static site's failed
-// deploys (w4/836).
+// the router client answers the service's type, and its failed deploys
+// (w4/836, w4/839).
 
 const SERVICE_PAGES = ["disk", "logs", "metrics", "events", "deploys"];
 const VALIDATORS: Record<string, AnyRoute> = {
   logs: LogsRoute as unknown as AnyRoute,
   metrics: MetricsRoute as unknown as AnyRoute,
   events: EventsRoute as unknown as AnyRoute,
+  deploys: DeploysRoute as unknown as AnyRoute,
 };
 
 async function land(
   href: string,
   type = "web_service",
-  failedDeploys: string[] = [],
+  failedDeploys: Array<string | { id: string; buildId: string }> = [],
 ) {
   const root = createRootRoute({ component: Outlet });
   const route = (path: string, from: AnyRoute, parent: AnyRoute = root) =>
@@ -76,6 +79,7 @@ async function land(
       services.addChildren([
         ...SERVICE_PAGES.map((page) => stub(services, page, VALIDATORS[page])),
         stub(services, "deploys/$deployId"),
+        route("builds/$", ServiceBuilds as unknown as AnyRoute, services),
         route("$", ServiceSubpath as unknown as AnyRoute, services),
       ]),
       statics.addChildren([
@@ -90,8 +94,16 @@ async function land(
     context: {
       client: {
         query: async ({ query }: { query: unknown }) =>
-          query === DeploysDocument
-            ? { data: { deploys: failedDeploys.map((id) => ({ id })) } }
+          query === FailedDeployBuildsDocument
+            ? {
+                data: {
+                  deploys: failedDeploys.map((deploy) =>
+                    typeof deploy === "string"
+                      ? { id: deploy, buildId: null }
+                      : deploy,
+                  ),
+                },
+              }
             : { data: { server: { type } } },
       } as never,
       session: null,
@@ -216,6 +228,61 @@ describe("a service's Render sub-page links (w3/m707)", () => {
     );
     expect(location.pathname).toBe("/static/srv-s/events");
     expect(location.search).toEqual({ et: "DeployEnded" });
+  });
+
+  // w4/839: Render's `builds/:buildId` lands a web service's, private
+  // service's and background worker's build as a static site's, the root
+  // being their Deploys.
+  it.each([
+    ["web", "web_service"],
+    ["pserv", "private_service"],
+    ["worker", "background_worker"],
+  ])(
+    "opens /%s/<id>/builds/<id> on the failed deploy that ran it",
+    async (segment, type) => {
+      const location = await land(
+        `/${segment}/srv-a/builds/dep-b?from=1#top`,
+        type,
+        ["dep-a", "dep-b"],
+      );
+      expect(location.pathname).toBe("/services/srv-a/deploys/dep-b");
+      expect(location.search).toEqual({});
+      expect(location.hash).toBe("");
+      expect(await screen.findByText("page:deploys/$deployId")).toBeVisible();
+    },
+  );
+
+  it("opens a Build Source build on the failed deploy that ran it", async () => {
+    const location = await land("/web/srv-a/builds/bld-c", "web_service", [
+      "dep-a",
+      { id: "dep-b", buildId: "bld-c" },
+    ]);
+    expect(location.pathname).toBe("/services/srv-a/deploys/dep-b");
+  });
+
+  it.each([
+    ["web", "web_service"],
+    ["pserv", "private_service"],
+    ["worker", "background_worker"],
+  ])(
+    "opens /%s/<id>/builds/<id> that did not fail recently on Deploys with ?et=DeployEnded",
+    async (segment, type) => {
+      const location = await land(
+        `/${segment}/srv-a/builds/dep-b?from=1#top`,
+        type,
+        ["dep-a"],
+      );
+      expect(location.pathname).toBe("/services/srv-a/deploys");
+      expect(location.search).toEqual({ et: "DeployEnded" });
+      expect(location.hash).toBe("");
+      expect(await screen.findByText("page:deploys")).toBeVisible();
+    },
+  );
+
+  it("opens a cron job's build on its deploy, as Render's cron tree does", async () => {
+    const location = await land("/cron/srv-c/builds/dep-b?x=1", "cron_job");
+    expect(location.pathname).toBe("/services/srv-c/deploys/dep-b");
+    expect(location.search).toEqual({ x: 1 });
   });
 
   // w4/828: Render's route tree serves `logs` (its ServerLogs) for a static
