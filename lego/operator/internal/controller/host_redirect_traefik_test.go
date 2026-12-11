@@ -34,19 +34,16 @@ import (
 // HTTP goes to HTTPS on its own host, HTTPS on to the canonical host, each
 // with 301 for GET and HEAD and 307 for every other method, Go's
 // http.Redirect body, the path and raw query byte for byte, the host in
-// lower case, cf-cache-status DYNAMIC, a cf-ray and no rndr-id. While an
-// edge pod still runs a plugin from before redirectHosts, the RedirectRegex
-// behind it still sends HTTPS to the canonical host, and an inbound IP rule
-// refuses a caller before either. Opt-in: needs Docker.
+// lower case, cf-cache-status DYNAMIC, a cf-ray and no rndr-id. The plugin's
+// redirect stands alone (w4/846), an inbound IP rule refuses a caller before
+// it, and where BEX_HTTPS_REDIRECT is off the RedirectRegex alone still sends
+// the redirecting half to the canonical host. Opt-in: needs Docker.
 func TestHostRedirectOnTheDeployedTraefik(t *testing.T) {
 	if os.Getenv("BEX_TRAEFIK_INTEGRATION") == "" {
 		t.Skip("set BEX_TRAEFIK_INTEGRATION=1 to run the www/apex redirect on the deployed Traefik release")
 	}
 	const source, canonical = "www.example.com", "example.com"
-	pair := map[string]any{
-		"probe-pair":  hostRedirectsSpec(map[string]string{source: canonical}, false),
-		"probe-regex": redirectRegexHTTPMiddlewareSpec(source, canonical),
-	}
+	pair := map[string]any{"probe-pair": hostRedirectsSpec(map[string]string{source: canonical}, false)}
 	origin := http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		_, _ = io.WriteString(rw, "app "+req.Method)
 	})
@@ -78,7 +75,7 @@ func TestHostRedirectOnTheDeployedTraefik(t *testing.T) {
 	}
 
 	t.Run("the operator's chain", func(t *testing.T) {
-		base, tlsBase := run(t, "host-redirect", []string{"probe-pair", "probe-regex"}, pair, http.StatusMovedPermanently)
+		base, tlsBase := run(t, "host-redirect", []string{"probe-pair"}, pair, http.StatusMovedPermanently)
 		const path = "/m966/a%20b/c;d?x=%zz&y=1+2&&z"
 		for _, tc := range []struct {
 			name, method string
@@ -126,8 +123,8 @@ func TestHostRedirectOnTheDeployedTraefik(t *testing.T) {
 	// and the hop on to the canonical host reads BYPASS, both varying by
 	// encoding.
 	t.Run("a static site's pair", func(t *testing.T) {
-		static := map[string]any{"probe-pair": hostRedirectsSpec(map[string]string{source: canonical}, true), "probe-regex": pair["probe-regex"]}
-		base, tlsBase := run(t, "host-redirect-static", []string{"probe-pair", "probe-regex"}, static, http.StatusMovedPermanently)
+		static := map[string]any{"probe-pair": hostRedirectsSpec(map[string]string{source: canonical}, true)}
+		base, tlsBase := run(t, "host-redirect-static", []string{"probe-pair"}, static, http.StatusMovedPermanently)
 		for i, tc := range []struct {
 			url, location, status string
 		}{
@@ -144,24 +141,23 @@ func TestHostRedirectOnTheDeployedTraefik(t *testing.T) {
 		}
 	})
 
-	// An edge pod not yet on redirectHosts reads the plugin's spec as
-	// httpsRedirectSpec: HTTP still goes to HTTPS on its own host, and HTTPS
-	// reaches the RedirectRegex, never the app.
-	t.Run("an older plugin", func(t *testing.T) {
-		older := map[string]any{"probe-pair": httpsRedirectSpec, "probe-regex": pair["probe-regex"]}
-		base, tlsBase := run(t, "host-redirect-older", []string{"probe-pair", "probe-regex"}, older, http.StatusMovedPermanently)
-		if resp, _ := send(t, http.MethodGet, base+"/x?q=1", source); resp.StatusCode != 301 || resp.Header.Get("Location") != "https://"+source+"/x?q=1" {
-			t.Errorf("http GET: %d Location %q; want 301 to https on the same host", resp.StatusCode, resp.Header.Get("Location"))
-		}
-		if resp, body := send(t, http.MethodGet, tlsBase+"/x?q=1", source); resp.StatusCode != 301 || resp.Header.Get("Location") != "https://"+canonical+"/x?q=1" {
-			t.Errorf("https GET: %d Location %q body %q; want the RedirectRegex's 301 to the canonical host", resp.StatusCode, resp.Header.Get("Location"), body)
+	// BEX_HTTPS_REDIRECT=false: the RedirectRegex alone sends either scheme
+	// to the canonical host in one hop, never to the app. It matches only the
+	// redirecting host, so the readiness probe reaches the origin.
+	t.Run("the redirect turned off", func(t *testing.T) {
+		regex := map[string]any{"probe-regex": redirectRegexHTTPMiddlewareSpec(source, canonical)}
+		base, tlsBase := run(t, "host-redirect-off", []string{"probe-regex"}, regex, http.StatusOK)
+		for _, url := range []string{base + "/x?q=1", tlsBase + "/x?q=1"} {
+			if resp, body := send(t, http.MethodGet, url, "WWW.Example.COM"); resp.StatusCode != 301 || resp.Header.Get("Location") != "https://"+canonical+"/x?q=1" {
+				t.Errorf("%s: %d Location %q body %q; want the RedirectRegex's 301 to the canonical host", url, resp.StatusCode, resp.Header.Get("Location"), body)
+			}
 		}
 	})
 
 	t.Run("an inbound IP rule refuses first", func(t *testing.T) {
 		refused := map[string]any{"probe-deny": cidrMiddlewareSpec([]string{"192.0.2.0/24"})}
 		maps.Copy(refused, pair)
-		base, tlsBase := run(t, "host-redirect-deny", []string{"probe-deny", "probe-pair", "probe-regex"}, refused, http.StatusForbidden)
+		base, tlsBase := run(t, "host-redirect-deny", []string{"probe-deny", "probe-pair"}, refused, http.StatusForbidden)
 		for _, url := range []string{base + "/x?q=1", tlsBase + "/x?q=1"} {
 			if resp, _ := send(t, http.MethodGet, url, source); resp.StatusCode != http.StatusForbidden || resp.Header.Get("Location") != "" {
 				t.Errorf("%s: %d Location %q; want 403 before any redirect", url, resp.StatusCode, resp.Header.Get("Location"))

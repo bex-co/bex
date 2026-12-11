@@ -5487,10 +5487,10 @@ func effectiveHostRedirects(app *appv1alpha1.App, hosts []string) map[string]str
 // HTTP goes to HTTPS on the same host first, then HTTPS to the canonical
 // host, with Render's codes, body and edge headers
 // (docs/render-artifacts/custom-domain-pairing.md), where Traefik's
-// redirectRegex answers HEAD and every other method with 308. A plugin from
-// before redirectHosts reads it as httpsRedirectSpec (or
-// staticSiteRedirectSpec) and passes HTTPS on to the redirectRegex fallback
-// behind it, so the plugin and the operator roll out in either order.
+// redirectRegex answers HEAD and every other method with 308. It stands
+// alone: every edge pod has run a plugin with redirectHosts since production
+// pin e1dcd4c3be0e (w4/846), and one from before it would read this as
+// httpsRedirectSpec and pass HTTPS on to the app.
 func hostRedirectsSpec(redirects map[string]string, staticSite bool) map[string]any {
 	hosts := make(map[string]any, len(redirects))
 	for source, target := range redirects {
@@ -5503,13 +5503,14 @@ func hostRedirectsSpec(redirects map[string]string, staticSite bool) map[string]
 	return map[string]any{traefikPluginKey: map[string]any{clientIPHeadersPluginKey: config}}
 }
 
-// redirectRegexHTTPMiddlewareSpec builds the Traefik RedirectRegex that pins
-// Render's captured sibling behavior: permanent 301, HTTPS canonical target,
-// case-insensitive host matching with optional explicit port and bare-host/root
-// paths, and the complete path/query suffix preserved by the single capture
-// group. Behind hostRedirectsSpec it answers only while an edge pod still
-// runs a plugin from before redirectHosts, and alone where BEX_HTTPS_REDIRECT
-// is off.
+// redirectRegexHTTPMiddlewareSpec builds the Traefik RedirectRegex for the
+// redirecting half where BEX_HTTPS_REDIRECT is off, on a cluster that may not
+// load the edge plugin: a permanent redirect to the HTTPS canonical target,
+// case-insensitive host matching with optional explicit port and
+// bare-host/root paths, and the complete path/query suffix preserved by the
+// single capture group. It sends plain HTTP to the canonical host in one hop
+// and answers HEAD and every other method with 308, where hostRedirectsSpec
+// answers as Render does.
 func redirectRegexHTTPMiddlewareSpec(source, target string) map[string]any {
 	return map[string]any{"redirectRegex": map[string]any{
 		"regex":       `(?i)^https?://` + regexp.QuoteMeta(source) + `(?::\d+)?(?:/(.*))?$`,
@@ -5537,9 +5538,8 @@ func hostRedirectIngressName(appName string) string {
 // stay on the plain serving router. Its chain is any active inbound IP
 // allowlist middlewares, so disallowed IPs receive 403 Forbidden before any
 // redirect runs, then the edge plugin's redirect for every sibling
-// (hostRedirectsSpec, unless BEX_HTTPS_REDIRECT is off), then a per-host
-// RedirectRegex fallback. Each redirecting host retains its original
-// per-host TLS secret.
+// (hostRedirectsSpec), or a per-host RedirectRegex where BEX_HTTPS_REDIRECT
+// is off. Each redirecting host retains its original per-host TLS secret.
 func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1alpha1.App, hosts []string, svc string, port int32, ipAllowNames []string) (map[string]bool, error) {
 	redirects := effectiveHostRedirects(app, hosts)
 	desiredMiddleware := make(map[string]bool, len(redirects)+1)
@@ -5574,13 +5574,15 @@ func (r *AppReconciler) reconcileHostRedirects(ctx context.Context, app *appv1al
 		})
 		return err
 	}
-	if r.HTTPSRedirect && len(redirects) > 0 {
-		if err := upsert(hostRedirectIngressName(app.Name), hostRedirectsSpec(redirects, app.Spec.Type == appv1alpha1.TypeStaticSite)); err != nil {
-			return nil, err
+	switch {
+	case !r.HTTPSRedirect:
+		for _, source := range sources {
+			if err := upsert(hostRedirectResourceName(app.Name, source), redirectRegexHTTPMiddlewareSpec(source, redirects[source])); err != nil {
+				return nil, err
+			}
 		}
-	}
-	for _, source := range sources {
-		if err := upsert(hostRedirectResourceName(app.Name, source), redirectRegexHTTPMiddlewareSpec(source, redirects[source])); err != nil {
+	case len(redirects) > 0:
+		if err := upsert(hostRedirectIngressName(app.Name), hostRedirectsSpec(redirects, app.Spec.Type == appv1alpha1.TypeStaticSite)); err != nil {
 			return nil, err
 		}
 	}

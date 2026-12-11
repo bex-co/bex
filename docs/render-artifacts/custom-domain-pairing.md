@@ -69,9 +69,9 @@ Every redirect carries `server: cloudflare` and a `cf-ray`, and none carries `rn
 
 ### bex
 
-Before w4/m966 the redirecting half was Traefik's `redirectRegex` with `permanent: true`. It took plain HTTP to the canonical host in one hop, and answered `HEAD` and every other method with `308`. Its answer carried the sanitizer's `Rndr-Id` and no `cf-cache-status`. Now the redirect Ingress's chain is the inbound IP allowlists, then the edge plugin's redirect for every sibling (`hostRedirectsSpec`, `redirectHosts`, with `staticSite` for a static site), then the `redirectRegex` as a fallback for an edge pod still on the older plugin.
+Before w4/m966 the redirecting half was Traefik's `redirectRegex` with `permanent: true`. It took plain HTTP to the canonical host in one hop, and answered `HEAD` and every other method with `308`. Its answer carried the sanitizer's `Rndr-Id` and no `cf-cache-status`. Now the redirect Ingress's chain is the inbound IP allowlists, then the edge plugin's redirect for every sibling (`hostRedirectsSpec`, `redirectHosts`, with `staticSite` for a static site). The `redirectRegex` stayed behind it as a fallback for an edge pod on the older plugin until every edge pod mounted the new one, and it remains only where `BEX_HTTPS_REDIRECT=false` (w4/846, 2026-12-11).
 
-`TestHostRedirectOnTheDeployedTraefik` (`lego/operator/internal/controller/host_redirect_traefik_test.go`, `BEX_TRAEFIK_INTEGRATION=1`, Docker) runs that chain in the deployed Traefik release, `v3.7.17`, behind the production entrypoint sanitizer, on 2026-12-11:
+`TestHostRedirectOnTheDeployedTraefik` (`lego/operator/internal/controller/host_redirect_traefik_test.go`, `BEX_TRAEFIK_INTEGRATION=1`, Docker) runs that chain in the deployed Traefik release, `v3.7.17`, behind the production entrypoint sanitizer, on 2026-12-11, and again without the fallback (w4/846):
 
 | Request to `www.example.com` (canonical `example.com`) | bex |
 | --- | --- |
@@ -83,10 +83,14 @@ Before w4/m966 the redirecting half was Traefik's `redirectRegex` with `permanen
 | `Host: www.example.com:443` | `301` to the canonical host |
 | `/m966/a%20b/c;d?x=%zz&y=1+2&&z` | kept byte for byte |
 | static site | `https`: `301` reading `BYPASS` twice, `vary: accept-encoding`; `http`: `MISS`, then `HIT` |
-| an older plugin | `http`: `301` to the same host; `https`: the `redirectRegex`'s `301` to the canonical host, never the app |
+| the redirect turned off (`BEX_HTTPS_REDIRECT=false`) | `http` and `https`: the `redirectRegex`'s `301` to the canonical host in one hop, never the app |
 | a caller an inbound IP rule refuses | `403` on `http` and `https`, before any redirect |
 
-The two matrices match, with two exceptions. Render's static site adds `vary: accept-encoding` to a `PUT`'s `307`, and bex does not (w4/845). The production matrix waits for a pin carrying the change (w4/846).
+The two matrices match, with one exception: Render's static site adds `vary: accept-encoding` to a `PUT`'s `307`, and bex does not (w4/845).
+
+### bex on production (2026-12-11, w4/846)
+
+Read only, on production pin `e1dcd4c3be0e`. Both Traefik pods mount `bex-client-ip-headers-plugin-47t944mfbf`, the plugin ConfigMap `traefik.values.yaml` names, which carries `redirectHosts`. No App on production has a www/apex pair: none carries `spec.hostRedirects`, and no Middleware carries `app.bex.co/host-redirect-owner`. So there is no redirecting half to probe yet. The matrix above runs against the first verified pair, on a domain bex owns.
 
 ## What Render does
 
@@ -134,7 +138,7 @@ Not explicitly demonstrated in Render's docs, but implied by the general behavio
 | --- | --- | --- |
 | Add apex → auto-add www | ✅ auto-added, redirects to apex | ✅ mirrored: auto-add `www.<host>` as a second entry in `spec.hosts[]` |
 | Add www → auto-add apex | ✅ auto-added, redirects to www | ✅ mirrored: auto-add the apex as a second entry in `spec.hosts[]` |
-| Sibling redirect (3xx) | ✅ 301 for `GET`/`HEAD`, 307 otherwise; plain HTTP to HTTPS on the same host first; path/query preserved; Go's `http.Redirect` body, no `rndr-id` | ✅ mirrored by w6/m30 and w4/m966: a dedicated TLS-bearing Ingress chains the edge plugin's `redirectHosts` redirect (with a per-sibling `RedirectRegex` fallback) to the explicitly added canonical host |
+| Sibling redirect (3xx) | ✅ 301 for `GET`/`HEAD`, 307 otherwise; plain HTTP to HTTPS on the same host first; path/query preserved; Go's `http.Redirect` body, no `rndr-id` | ✅ mirrored by w6/m30 and w4/m966: a dedicated TLS-bearing Ingress chains the edge plugin's `redirectHosts` redirect (a per-sibling `RedirectRegex` where `BEX_HTTPS_REDIRECT=false`) to the explicitly added canonical host |
 | Add one half when the other is already served directly | The docs describe creating the missing partner as a redirect and leave this existing-partner case unspecified | The pre-existing partner stays direct. The response lists only the host just added, and deleting it preserves the other host (w33/m918). |
 | Re-adding the already-auto-added sibling | (not documented; Render's UI shows it as already present) | makes the sibling explicit: clears its redirect so both hosts serve directly, without adding a duplicate |
 | Delete one half of a pair | undocumented as of 2026-08-28 | **bex-defined:** deleting the canonical/direct claim also removes its generated redirecting sibling; deleting the generated sibling preserves the canonical claim; two explicitly claimed direct siblings are independent |
