@@ -1,6 +1,6 @@
 # w8-routine · m983 — A new Postgres sorts and compares text as Render's does: `en_US.UTF8` collation and character type, not `C`
 
-**Worker:** worker8 **Goal:** a database created on bex orders text, folds case and matches `ILIKE`, `lower()`, `upper()`, `initcap()`, `~*` and `citext` the way the same database does on Render, whose databases are created with the `en_US.UTF8` collation and character type. **Status:** blocked (t001–t005 done 2026-12-11 in `8166f670de`; t006, the production check, waits for a production pin that carries it)
+**Worker:** worker8 **Goal:** a database created on bex orders text, folds case and matches `ILIKE`, `lower()`, `upper()`, `initcap()`, `~*` and `citext` the way the same database does on Render, whose databases are created with the `en_US.UTF8` collation and character type. **Status:** done (t001–t005 2026-12-11 in `8166f670de`; t006 checked the definition of done on production pin `d78ccf58f0d6` the same day)
 
 ## Tasks (in order)
 
@@ -11,7 +11,7 @@
 | [t003](done/t003.md) | Blast radius: restores, read replicas, the operand base image's glibc and ADR092's "bex sets no locale" — DONE | 30m | t001 |
 | [t004](done/t004.md) | Simplify — DONE | 15m | t002, t003 |
 | [t005](done/t005.md) | Test coverage — DONE | 30m | t002, t003, t004 |
-| [t006](t006.md) | Closeout: production check with the bex CLI | 20m | t005 |
+| [t006](done/t006.md) | Closeout: production check with the bex CLI — DONE | 20m | t005 |
 
 Total: **6 tasks, about 3h50m**.
 
@@ -52,4 +52,22 @@ Found by routine `cli-qa` sweep r-f1d7, 07:34–07:40 UTC. Production moved to p
 - **Why now:** every database created today is created with `C`, and a database's collation cannot be changed after `initdb`, so each one adds to the residual t003 records. The operand image already has the locale, so the change is small; the in-place upgrade (t002) is the part that needs care.
 - **Render parity task omitted:** no REST, GraphQL, MCP or dashboard field reads or sets a database's locale on Render or on bex; the parity is the SQL behavior, which t006 checks on production.
 - **Severity:** major. Results change silently; nothing errors.
-- **Unverified:** Render's value for a database created in 2026 (t001 captures it); whether Render sets `lc_messages`/`lc_monetary`/`lc_numeric`/`lc_time` to `en_US.UTF8` too; whether CNPG 1.30.1's in-place upgrade already copes with a non-`C` cluster (read from its code, not run: t002). **Update 2026-12-11:** the upgrade copes with no patch, since PostgreSQL 16+'s `pg_upgrade` copies `template0`'s locale (run on the pinned operands, [t002](done/t002.md)). Render's 2026 value and its `lc_*` settings are still unread live ([w8-routine/448](../448.md)); bex leaves the four `lc_*` settings `C`.
+- **Unverified:** Render's value for a database created in 2026 (t001 captures it); whether Render sets `lc_messages`/`lc_monetary`/`lc_numeric`/`lc_time` to `en_US.UTF8` too; whether CNPG 1.30.1's in-place upgrade already copes with a non-`C` cluster (read from its code, not run: t002). **Update 2026-12-11:** the upgrade copes with no patch, since PostgreSQL 16+'s `pg_upgrade` copies `template0`'s locale (run on the pinned operands, [t002](done/t002.md)). Render's 2026 value and its `lc_*` settings are still unread live ([w8-routine/448](../../blocked/448.md)); bex leaves the four `lc_*` settings `C`.
+
+## Unblock record (2026-12-11)
+
+- **Affected:** w8-routine/m983 t006.
+- **Source:** verified evidence. The newest `chore(deploy): pin platform images to d78ccf58f0d6` on `origin/main` carries `8166f670de` (`git merge-base --is-ancestor 8166f670de d78ccf58f0d6` succeeds), so the `pin must carry` gate holds.
+- **Next:** t006's production check as the QA user in `bex-canary` with the bex CLI: one Free fixture on 17, the DoD's queries 1–3, the in-place upgrade to 18 and the same queries again, the pre-deploy Clusters' locale as counts only, then delete the fixture (404) and close. The workspace's one Free Postgres slot is the only remaining dependency; if another session holds it, wait or park on it, never a paid plan.
+
+## Outcome
+
+- **2026-12-11, live on production (pin `d78ccf58f0d6`, which carries `8166f670de`; the operator rolled at 14:33:09 UTC), as the QA user in `bex-canary` with the bex CLI built at `e5f40dea92` (Render CLI v2.43.0):**
+  - **Fixture.** `qa-20261211-67e8-locale` (`dpg-dce10aibuk7s73c6glr0`, disposable), made at 15:00:58 UTC by `bex pg create --name qa-20261211-67e8-locale --plan free --version 17`, `available` at 15:03 on PostgreSQL 17.12. Every query ran through `bex psql dpg-dce10aibuk7s73c6glr0 --command '…' -o text`.
+  - **DoD 1 holds.** `dpg_dce10aibuk7s73c6glr0`, `postgres`, `template0` and `template1` each read `en_US.UTF8` | `en_US.UTF8` | `c`, encoding `UTF8`. `lc_messages`, `lc_monetary`, `lc_numeric` and `lc_time` read `C`, as t001 left them.
+  - **DoD 2 holds.** `a A apple b B Banana e é _z z1 Z1 zebra Zoe`.
+  - **DoD 3 holds.** `É | é | Élan Vital | t | àéîõü`, and `'ÉMILE' ~* 'émile'` reads `t`. After `create extension citext`, `'Émile'::citext = 'émile'::citext` reads `t`.
+  - **DoD 5 holds.** Before the upgrade the fixture got a table `words (x text, c citext)` holding the 13 words (`c` = `x`) and 5,000 generated rows ending in accented capitals, with b-tree indexes on `x` and on `c`. REST `PATCH /v1/postgres/dpg-dce10aibuk7s73c6glr0` with `{"version":"18"}` (200, sent with the CLI's token, because the pinned `bex pg update` has no version flag) started upgrade run `pgu-dce12u2buk7s73c6gmp0` at 15:06:32. GraphQL `lastUpgradeRun` read `SUCCEEDED` from 17 to 18 at 15:09:27, with `version` 18 and status `available`. On PostgreSQL 18.7, DoD 1–3 read exactly as on 17. `words` kept its 5,013 rows and the same `md5` over the sorted column. An index-only scan of the `x` index returned that same order, every row a TID range scan of the heap reads was found by an index lookup on `x` (0 missed), and every `citext` value was found through the `c` index by its upper-case form (0 missed). The extensions moved to 18's versions (`citext` 1.6 → 1.8, `amcheck` 1.4 → 1.5).
+  - **`bt_index_check` was not run on production.** Its `EXECUTE` is granted to `postgres` only, so the database owner gets `permission denied for function bt_index_check`; the index lookups and the index-order comparison above stand in for it, and t002 ran `amcheck` as the superuser on the pinned operands.
+  - **DoD 4 holds.** Read with a production kubeconfig (read-only, deleted afterwards), recorded as counts only: 11 CloudNativePG Clusters. The 10 created before the operator's roll all read `bootstrap.initdb` `localeCollate`/`localeCType` `C`/`C`, all are in healthy state with every instance ready (4 with two instances, 6 with one), and none of their 14 instance pods was created, restarted or started after the roll. The 11th, the fixture, read `en_US.UTF8`/`en_US.UTF8`. The QA user owns no `C` database in `bex-canary` to read through `bex psql`.
+  - **Cleanup.** `bex pg delete dpg-dce10aibuk7s73c6glr0 --confirm` at 15:11; REST `GET /v1/postgres/dpg-dce10aibuk7s73c6glr0` answered `404` at 15:11:38, and `bex-canary` lists no Postgres. The run's CLI session and QA browser session were logged out.
