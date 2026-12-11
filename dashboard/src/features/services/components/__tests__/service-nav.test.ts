@@ -46,10 +46,10 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
       ["services.navDeploys", "services.navSettings"],
       ["services.navEvents", "services.navLogs", "services.navMetrics"],
       [
-        "services.navEnvironment",
-        "services.navDisk",
-        "services.navShell",
         "services.navCompute",
+        "services.navEnvironment",
+        "services.navShell",
+        "services.navDisk",
       ],
     ]);
     expect(
@@ -57,18 +57,22 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
     ).toBe(true);
   });
 
-  // w6/m483: one Compute entry, where Render's Manage group had Scaling,
-  // replaces bex's Scaling and Plan entries for every type that runs
-  // instances.
+  // w6/m483: one Compute entry replaces bex's Scaling and Plan entries for
+  // every type that runs instances. w4/843: Render's sidebar (`KW`, entry
+  // `index-srwP8GAU.js`, read 2026-12-11) orders Manage as Compute,
+  // Environment, Shell, Previews, Disk, One-Off Jobs; bex has neither
+  // Previews nor One-Off Jobs.
   it.each(["web", "private", "worker"] as const)(
-    "%s has one Compute entry and neither Scaling nor Plan",
+    "%s's Manage reads Compute, Environment, Shell, Disk, with neither Scaling nor Plan",
     (type) => {
       const groups = serviceNavGroups(type);
-      const manage = groups[2].items;
-      expect(manage.at(-1)).toMatchObject({
-        labelKey: "services.navCompute",
-        to: "/services/$serviceId/compute",
-      });
+      expect(groups[2].labelKey).toBe("common.navManageGroup");
+      expect(groups[2].items.map((i) => [i.labelKey, i.to])).toEqual([
+        ["services.navCompute", "/services/$serviceId/compute"],
+        ["services.navEnvironment", "/services/$serviceId/env"],
+        ["services.navShell", "/services/$serviceId/shell"],
+        ["services.navDisk", "/services/$serviceId/disk"],
+      ]);
       expect(tos(groups)).not.toContain("/services/$serviceId/plan");
       expect(tos(groups)).not.toContain("/services/$serviceId/scaling");
     },
@@ -84,17 +88,12 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
       );
     expect(
       badged(serviceNavGroups("web", "/services", { upgradeBadge: badge })),
-    ).toEqual(["services.navDisk", "services.navShell"]);
+    ).toEqual(["services.navShell", "services.navDisk"]);
     expect(
       serviceNavGroups("web")
         .flatMap((g) => g.items)
         .some((i) => i.badge !== undefined),
     ).toBe(false);
-  });
-
-  it("worker keeps Disk (same eligible set as the API)", () => {
-    const flat = labels(serviceNavGroups("worker")).flat();
-    expect(flat).toContain("services.navDisk");
   });
 
   // Render's signed-in cron sidebar (w3/m554,
@@ -161,10 +160,10 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
         ["services.navSettings"],
         ["services.navLogs"],
         [
-          "services.navEnvironment",
-          "services.navDisk",
-          "services.navShell",
           "services.navCompute",
+          "services.navEnvironment",
+          "services.navShell",
+          "services.navDisk",
         ],
       ]);
     });
@@ -210,10 +209,10 @@ describe("serviceNavGroups (w5/m48, w5/m57)", () => {
         ["services.navDeploys", "services.navSettings"],
         ["services.navEvents", "services.navMetrics"],
         [
-          "services.navEnvironment",
-          "services.navDisk",
-          "services.navShell",
           "services.navCompute",
+          "services.navEnvironment",
+          "services.navShell",
+          "services.navDisk",
         ],
       ]);
     });

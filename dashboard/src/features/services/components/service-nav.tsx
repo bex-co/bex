@@ -162,29 +162,28 @@ function serviceNavGroupsForType(
       : type === "cron"
         ? [RUNS, DEPLOYS, SETTINGS]
         : [DEPLOYS, SETTINGS];
-  // Render orders Manage as Environment, Previews, Disk, One-Off Jobs, Shell;
-  // bex has neither Previews nor Jobs, so Disk sits directly after Environment.
-  //
-  // Disk is type-gated to exactly what the API accepts — web, private, and
-  // worker (validateDisk in lego/backend/internal/apps/disks.go). A cron job
-  // has no long-running instance to mount a volume on, so offering the tab
-  // there would lead to an Add Disk button that always 400s.
+  // Render's sidebar (`KW`, entry `index-srwP8GAU.js`, read 2026-12-11,
+  // w4/843) orders Manage as Compute, Environment, Shell, Previews, Disk,
+  // One-Off Jobs; bex has neither Previews nor One-Off Jobs, so Disk follows
+  // Shell directly. Disk is type-gated to exactly what the API accepts — web,
+  // private, and worker (validateDisk in lego/backend/internal/apps/disks.go).
+  // A cron job's own sidebar on Render (cron-dashboard.md) has Environment
+  // and Shell, and no Disk or Compute: it has no long-running instance to
+  // mount a volume on, and its plan is its Settings' Compute section.
+  // While the type is unknown Manage shows Environment alone: every type has
+  // it, and the entries the type adds around it never reorder it.
   const diskEligible =
     type === "web" || type === "private" || type === "worker";
-  // Compute sits where Render's Manage group had Scaling. A cron job has no
-  // Compute entry, as on Render: its plan is its Settings' Compute section.
-  const manageTail =
+  const manage =
     type === null
-      ? []
-      : [
-          ...(diskEligible ? [DISK] : []),
-          SHELL,
-          ...(type === "cron" ? [] : [COMPUTE]),
-        ];
+      ? [ENVIRONMENT]
+      : type === "cron"
+        ? [ENVIRONMENT, SHELL]
+        : [COMPUTE, ENVIRONMENT, SHELL, ...(diskEligible ? [DISK] : [])];
   return [
     { items: topLevel },
     { labelKey: "common.navMonitorGroup", items: [EVENTS, LOGS, METRICS] },
-    { labelKey: "common.navManageGroup", items: [ENVIRONMENT, ...manageTail] },
+    { labelKey: "common.navManageGroup", items: manage },
   ];
 }
 

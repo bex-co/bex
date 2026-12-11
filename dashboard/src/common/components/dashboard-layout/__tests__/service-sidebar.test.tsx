@@ -103,10 +103,10 @@ describe("ServiceSidebar per role (w9/m621, w9/145)", () => {
     expect(linkNames()).toEqual([
       "Dashboard",
       "Settings",
-      "Environment",
-      "Disk",
-      "Shell",
       "Compute",
+      "Environment",
+      "Shell",
+      "Disk",
     ]);
   });
 
@@ -121,10 +121,10 @@ describe("ServiceSidebar per role (w9/m621, w9/145)", () => {
       "Settings",
       "Events",
       "Metrics",
-      "Environment",
-      "Disk",
-      "Shell",
       "Compute",
+      "Environment",
+      "Shell",
+      "Disk",
     ]);
   });
 
@@ -140,10 +140,10 @@ describe("ServiceSidebar per role (w9/m621, w9/145)", () => {
       "Events",
       "Logs",
       "Metrics",
-      "Environment",
-      "Disk",
-      "Shell",
       "Compute",
+      "Environment",
+      "Shell",
+      "Disk",
     ]);
   });
 
@@ -175,7 +175,9 @@ describe("ServiceSidebar (w1/m45 — Render's resource-scoped service nav)", () 
     expect(screen.getByText("storefront-api")).toBeInTheDocument();
 
     // Navigation: top items {Deploys, Settings}, Monitor {Events, Logs,
-    // Metrics}, Manage {Environment, Disk, Shell, Compute}.
+    // Metrics}, Manage {Compute, Environment, Shell, Disk} — Render's order
+    // (`KW` in its public dashboard bundle, entry `index-srwP8GAU.js`, read
+    // 2026-12-11, w4/843).
     expect(screen.getByText("Monitor")).toBeInTheDocument();
     expect(screen.getByText("Manage")).toBeInTheDocument();
     for (const [name, href, iconClass] of [
@@ -184,10 +186,10 @@ describe("ServiceSidebar (w1/m45 — Render's resource-scoped service nav)", () 
       ["Events", "/services/srv-1/events", "lucide-activity"],
       ["Logs", "/services/srv-1/logs", "lucide-scroll-text"],
       ["Metrics", "/services/srv-1/metrics", "lucide-chart-no-axes-combined"],
-      ["Environment", "/services/srv-1/env", "lucide-braces"],
-      ["Disk", "/services/srv-1/disk", "lucide-hard-drive"],
-      ["Shell", "/services/srv-1/shell", "lucide-square-terminal"],
       ["Compute", "/services/srv-1/compute", "lucide-cpu"],
+      ["Environment", "/services/srv-1/env", "lucide-braces"],
+      ["Shell", "/services/srv-1/shell", "lucide-square-terminal"],
+      ["Disk", "/services/srv-1/disk", "lucide-hard-drive"],
     ] as const) {
       const link = screen.getByRole("link", { name });
       expect(link).toHaveAttribute("href", href);
@@ -206,10 +208,10 @@ describe("ServiceSidebar (w1/m45 — Render's resource-scoped service nav)", () 
       "Events",
       "Logs",
       "Metrics",
-      "Environment",
-      "Disk",
-      "Shell",
       "Compute",
+      "Environment",
+      "Shell",
+      "Disk",
     ]);
   });
 
@@ -491,7 +493,7 @@ describe("ServiceSidebar's upgrade badge (w1/m693)", () => {
     renderAt("/services/srv-1/settings");
 
     await screen.findByRole("link", { name: "Shell" });
-    expect(badged()).toEqual(["Disk", "Shell"]);
+    expect(badged()).toEqual(["Shell", "Disk"]);
     expect(screen.getByRole("link", { name: "Disk" })).toBeInTheDocument();
   });
 
@@ -514,7 +516,7 @@ describe("ServiceSidebar's upgrade badge (w1/m693)", () => {
     renderAt("/services/srv-1/settings");
 
     await screen.findByRole("link", { name: "Shell" });
-    expect(badged()).toEqual(["Disk", "Shell"]);
+    expect(badged()).toEqual(["Shell", "Disk"]);
   });
 
   it("opens Render's popover on a resting pointer, and its link opens Compute, not the tab", async () => {
