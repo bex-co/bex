@@ -1854,7 +1854,7 @@ spec:
       - grep VERSION= /etc/os-release; uname -a
       - export CONTAINERD=2.3.3
       - export RUNC=1.5.1
-      - export KUBERNETES_VERSION=$(echo v1.34.9 | sed 's/^v//')
+      - export KUBERNETES_VERSION=$(echo v1.35.12 | sed 's/^v//')
       # The versioned node snapshot is baked from a reviewed Hetzner image ID
       # and repository-pinned runtime/key digests. Bootstrap must use those
       # bytes, never replace them from a live publisher before running as root.
@@ -1903,8 +1903,8 @@ spec:
       # the control plane is rotated back to the cx33 template below. Roll ONE
       # etcd member at a time and keep CP on 8 GB cx33 (never 4 GB cx23 — CP
       # live memory is ~3.8 GiB). cpx32 stays the fallback for the next
-      # stock-out (repoint to bex-control-plane-cpx32-k134).
-      name: bex-control-plane-k134
+      # stock-out (repoint to bex-control-plane-cpx32-k135).
+      name: bex-control-plane-k135
   # 3 = etcd quorum (rearchitecture decision 2) — CP is HA and tainted; the KCP
   # webhook forbids even counts with stacked etcd.
   replicas: 3
@@ -1916,8 +1916,9 @@ spec:
   rolloutAfter: "2026-11-02T06:59:18Z"
   # Bumping this k8s version? Verify the stacked-etcd image and execute the
   # backup Job after the hop. The backup/restore client intentionally stays on
-  # an etcd 3.6 image that contains both etcdctl and etcdutl.
-  version: v1.34.9
+  # an etcd 3.6 image that contains both etcdctl and etcdutl. kubeadm v1.35.12
+  # runs stacked etcd 3.6.6-0 (v1.34.9 ran 3.6.5-0).
+  version: v1.35.12
 ---
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: HCloudMachineTemplate
@@ -1942,6 +1943,31 @@ spec:
   template:
     spec:
       imageName: bex-worker-k8s-1-34
+      placementGroupName: control-plane
+      type: cpx32
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
+  # Kubernetes 1.35 (w5/m983): the k134 templates above stay for rollback.
+  name: bex-control-plane-k135
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35
+      placementGroupName: control-plane
+      type: cx33
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: HCloudMachineTemplate
+metadata:
+  name: bex-control-plane-cpx32-k135
+  namespace: bex-capi
+spec:
+  template:
+    spec:
+      imageName: bex-worker-k8s-1-35
       placementGroupName: control-plane
       type: cpx32
 ---
