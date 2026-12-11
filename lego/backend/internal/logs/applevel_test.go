@@ -90,9 +90,10 @@ func TestAppLineLevelClassifiesLikeTheShipper(t *testing.T) {
 	}
 }
 
-// shipperAppLogsBlock returns the lines of log-shipper.yaml's
-// `loki.process "app_logs"` block: the pipeline that stamps an App line's level.
-func shipperAppLogsBlock(t *testing.T) []string {
+// shipperProcessBlock returns the lines of log-shipper.yaml's
+// `loki.process "<name>"` block up to its forward_to: "app_logs" stamps an App
+// line's level, "build_logs" a build line's.
+func shipperProcessBlock(t *testing.T, name string) []string {
 	t.Helper()
 	path := findRepoFile(t, filepath.Join("deploy", "gitops", "base", "log-shipper.yaml"))
 	data, err := os.ReadFile(path)
@@ -100,13 +101,13 @@ func shipperAppLogsBlock(t *testing.T) []string {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	lines := strings.Split(string(data), "\n")
-	start := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) == `loki.process "app_logs" {` })
+	start := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) == `loki.process "`+name+`" {` })
 	if start < 0 {
-		t.Fatal(`log-shipper.yaml has no loki.process "app_logs" block`)
+		t.Fatalf(`log-shipper.yaml has no loki.process %q block`, name)
 	}
 	end := slices.IndexFunc(lines[start:], func(l string) bool { return strings.HasPrefix(strings.TrimSpace(l), "forward_to =") })
 	if end < 0 {
-		t.Fatal(`the app_logs block has no forward_to line`)
+		t.Fatalf(`the %s block has no forward_to line`, name)
 	}
 	return lines[start : start+end]
 }
@@ -127,7 +128,7 @@ func stageBody(t *testing.T, block []string, stage string, from int) ([]string, 
 			}
 		}
 	}
-	t.Fatalf("the app_logs block has no %s stage after line %d", stage, from)
+	t.Fatalf("the shipper block has no %s stage after line %d", stage, from)
 	return nil, 0
 }
 
@@ -149,7 +150,7 @@ func riverFields(body []string) map[string]string {
 // with the Go copy — executing the real template, as Alloy does, over the
 // fields each corpus line yields.
 func TestAppLineLevelMatchesShipper(t *testing.T) {
-	block := shipperAppLogsBlock(t)
+	block := shipperProcessBlock(t, "app_logs")
 
 	jsonBody, next := stageBody(t, block, "stage.json", 0)
 	if got := riverFields(jsonBody); !maps.Equal(got, map[string]string{"level": "level", "severity": "severity"}) {

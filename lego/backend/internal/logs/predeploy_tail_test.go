@@ -177,11 +177,11 @@ func TestWebSocketBuildTailCarriesPreDeployOutputInOrderWithHistoryIDs(t *testin
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) {
 		return []LogEntry{
 			{Timestamp: buildAt.Format(time.RFC3339Nano), Message: "==> Build successful 🎉",
-				Labels: map[string]string{LabelType: LogTypeBuild, LabelInstance: buildPodName, "container": "buildkit"}},
+				Labels: map[string]string{LabelType: LogTypeBuild, LabelInstance: buildPodName, LabelLevel: buildLineLevel, "container": "buildkit"}},
 			{Timestamp: out1At.Format(time.RFC3339Nano), Message: out1,
-				Labels: map[string]string{LabelType: LogTypeBuild, LabelInstance: stepPodName, "container": core.PreDeployContainer}},
+				Labels: map[string]string{LabelType: LogTypeBuild, LabelInstance: stepPodName, LabelLevel: buildLineLevel, "container": core.PreDeployContainer}},
 			{Timestamp: out2At.Format(time.RFC3339Nano), Message: out2,
-				Labels: map[string]string{LabelType: LogTypeBuild, LabelInstance: stepPodName, "container": core.PreDeployContainer}},
+				Labels: map[string]string{LabelType: LogTypeBuild, LabelInstance: stepPodName, LabelLevel: buildLineLevel, "container": core.PreDeployContainer}},
 		}, nil
 	}
 

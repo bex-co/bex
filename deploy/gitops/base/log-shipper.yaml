@@ -41,7 +41,8 @@
 #              vocabulary (dashboard|bex-api|hydra|kratos|grafana) — never `host=…`.
 # A request stream's level is its status class (5xx error, 4xx warning, else
 # info, as Render labels request lines, w4/584): a function of status, so it
-# adds no streams.
+# adds no streams. A build stream's level is always `info`, as Render labels
+# build lines (w4/833), so it adds none either.
 # Worst case ≈ replicas×levels + methods×statuses streams per App (low hundreds);
 # typically under 20. Raising `path` to a label would be a cardinality incident.
 #
@@ -1075,8 +1076,17 @@ spec:
                   expression          = "^$"
                   drop_counter_reason = "not_a_build_pod"
                 }
+                // Render gives every line its build writes `level: info`, the
+                // build's own `==>` lines included; only the platform's deploy
+                // narration, which bex-api writes at read time, carries none
+                // (w4/833; docs/ADR018/logs.md, Build logs). bex-api's build
+                // tail stamps the same value (buildLineLevel), and
+                // TestBuildLineLevelMatchesShipper holds the two together.
                 stage.static_labels {
-                  values = { type = "build" }
+                  values = {
+                    type  = "build",
+                    level = "info",
+                  }
                 }
                 forward_to = [loki.write.default.receiver]
               }

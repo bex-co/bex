@@ -145,12 +145,12 @@ func TestNormalizeTypesAcceptsPreDeploy(t *testing.T) {
 // read, not a tail), or a filter the requested type's lines cannot carry — must
 // be refused with a bounded bad request rather than parking on ctx.Done() and
 // holding one of the process-global SSE slots. Request logs have a producer
-// since w4/m237 (the store poll), alone or with their structured filters, and
-// app lines take `level` since w8/m147.
+// since w4/m237 (the store poll), alone or with their structured filters, app
+// lines take `level` since w8/m147, and build lines since w4/833.
 func TestLiveSubscribableRejectsProducerlessTypes(t *testing.T) {
 	for _, q := range []LogQuery{
 		{Types: []string{LogTypePreDeploy}},
-		{Types: []string{LogTypeBuild}, Level: []string{"error"}},
+		{Types: []string{LogTypeBuild}, StatusCode: []string{"500"}},
 		{Types: []string{LogTypeApp}, StatusCode: []string{"500"}},
 	} {
 		if _, err := q.liveSubscribable(); !errors.Is(err, core.ErrBadRequest) {
@@ -165,6 +165,7 @@ func TestLiveSubscribableRejectsProducerlessTypes(t *testing.T) {
 		{Types: []string{LogTypeRequest}},
 		{Types: []string{LogTypeRequest}, StatusCode: []string{"500"}},
 		{Types: []string{LogTypeApp}, Level: []string{"error"}},
+		{Types: []string{LogTypeBuild}, Level: []string{"error"}},
 		{Level: []string{"error"}},
 		{Path: []string{"/x"}},
 		{Level: []string{"error"}, StatusCode: []string{"500"}},

@@ -350,6 +350,22 @@ class AppLogLevelsTest(unittest.TestCase):
                        and re.search(r'"level":"(error|warn)"', line)]
         self.assertEqual(diagnostics, [], "app_logs emitted parse diagnostics")
 
+    def test_every_build_line_ships_level_info(self):
+        # w4/833: Render gives every line its build writes `level: info`, its
+        # `==>` lines and a structured line's own severity alike (ADR018 logs,
+        # Build logs), so the shipper never parses a build line's words.
+        lines = [
+            "\x1b[34m\x1b[1m==>\x1b(B\x1b[m \x1b[1mRunning build command 'npm ci'...\x1b(B\x1b[m",
+            "npm warn deprecated inflight@1.0.6",
+            '{"level":"error","msg":"a JSON build line"}',
+            "level=error msg=logfmt-build-line",
+        ]
+        actual, output = run_pipeline(self, "build_logs", lines, "build", BUILD_TARGET, cri=True)
+        self.assertEqual(set(actual), set(lines), f"missing or changed build lines:\n{output}")
+        for line in lines:
+            with self.subTest(line=line):
+                self.assertEqual(actual[line].get("level"), "info")
+
 
 class TenantDatastoreLogsTest(unittest.TestCase):
     """w8/030: CNPG's instance-manager chatter is dropped, and PostgreSQL's own

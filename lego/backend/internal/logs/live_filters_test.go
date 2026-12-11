@@ -39,9 +39,9 @@ import (
 )
 
 // w8/m147: a live tail takes every filter Render's /logs/subscribe takes. The
-// request filters select request lines, and `level` selects app lines and
-// request lines by their status class (w4/584), as the same labels narrow a
-// history query's streams.
+// request filters select request lines, and `level` selects app lines, request
+// lines by their status class (w4/584) and build lines by buildLineLevel
+// (w4/833), as the same labels narrow a history query's streams.
 
 func TestLiveSubscribableRoutesFiltersToTheirProducers(t *testing.T) {
 	app, request, both := []string{LogTypeApp}, []string{LogTypeRequest}, []string{LogTypeApp, LogTypeRequest}
@@ -67,7 +67,8 @@ func TestLiveSubscribableRoutesFiltersToTheirProducers(t *testing.T) {
 		{name: "type=app refuses statusCode", q: LogQuery{Types: app, StatusCode: []string{"500"}}, refuses: "statusCode"},
 		{name: "type=app refuses method and path", q: LogQuery{Types: app, Method: []string{"GET"}, Path: []string{"/x"}}, refuses: "method, path"},
 		{name: "type=build refuses host", q: LogQuery{Types: []string{LogTypeBuild}, Host: []string{"h"}}, refuses: "host"},
-		{name: "type=build refuses level", q: LogQuery{Types: []string{LogTypeBuild}, Level: []string{"error"}}, refuses: "level"},
+		{name: "level with type=build", q: LogQuery{Types: []string{LogTypeBuild}, Level: []string{"info"}}, want: []string{LogTypeBuild}},
+		{name: "type=predeploy refuses level", q: LogQuery{Types: []string{LogTypePreDeploy}, Level: []string{"info"}}, refuses: "level"},
 		{name: "a datastore keeps its own contract", q: LogQuery{App: keyValueID, Level: []string{"warning"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -295,7 +296,7 @@ func TestSubscribeRoutesStructuredFiltersBeforeStreaming(t *testing.T) {
 		body, absent string
 	}{
 		{"resource=web&type=app&statusCode=500", true, http.StatusBadRequest, "statusCode filters request logs", ""},
-		{"resource=web&type=build&level=error", true, http.StatusBadRequest, "level filters app and request logs", ""},
+		{"resource=web&type=build&statusCode=500", true, http.StatusBadRequest, "statusCode filters request logs", ""},
 		{"resource=web&type=request&level=error", true, http.StatusOK, "GET /other 500", "GET /mk-1 404"},
 		{"resource=web&path=/mk-1", false, http.StatusServiceUnavailable, "", ""},
 		{"resource=web&path=/mk-1", true, http.StatusOK, "POST /mk-1 500", "json boom"},

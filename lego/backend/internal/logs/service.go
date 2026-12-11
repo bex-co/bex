@@ -645,10 +645,11 @@ func (q LogQuery) requestFilters() []string {
 // short-interval store poll for request logs (w4/m237). An App tail's
 // structured filters select producers the way the same labels narrow a
 // history query's streams (w8/m147): request filters select request lines
-// alone, and `level` selects app lines and request lines, whose level is
-// their status class, as on Render (w4/584). Every filter applies to every
-// line it follows. Refused: a filter the requested type cannot carry, named,
-// and a producerless type (e.g. type=predeploy). Refusing up front
+// alone, and `level` selects app lines, request lines, whose level is their
+// status class (w4/584), and build lines, which carry buildLineLevel (w4/833),
+// as on Render. Every filter applies to every line it follows. Refused: a
+// filter the requested type cannot carry, named, and a producerless type (e.g.
+// type=predeploy). Refusing up front
 // keeps such a subscription from being accepted into an idle stream that
 // holds a process-global SSE slot until the client disconnects (codex #3).
 // Note: build logs CAN be tailed live (the build Job's pod stdout, w3/m14).
@@ -676,8 +677,8 @@ func (q LogQuery) liveSubscribable() (LogQuery, error) {
 		}
 		routed = []string{LogTypeRequest}
 	}
-	if len(q.Level) > 0 && !q.wants(LogTypeApp) && !q.wants(LogTypeRequest) {
-		return q, fmt.Errorf("%w: %s filters %s and %s logs, which type=%v does not include — drop the filter, or ask for app or request logs", core.ErrBadRequest, LabelLevel, LogTypeApp, LogTypeRequest, q.Types)
+	if len(q.Level) > 0 && !q.wants(LogTypeApp) && !q.wants(LogTypeRequest) && !q.wants(LogTypeBuild) {
+		return q, fmt.Errorf("%w: %s filters %s, %s and %s logs, which type=%v does not include — drop the filter, or ask for app, request or build logs", core.ErrBadRequest, LabelLevel, LogTypeApp, LogTypeRequest, LogTypeBuild, q.Types)
 	}
 	if routed != nil {
 		q.Types = routed
@@ -702,16 +703,17 @@ func dropStaticSiteRequests(app *appv1alpha1.App, q *LogQuery) bool {
 
 // scopeToBuildSource adapts q for a Build Source carrier (TypeBuildSource,
 // w2/m611): carriers run build Jobs only — no app pods, no HTTP edge routes,
-// and no pre-deploy Jobs (ADR097 §Decision 1). Untyped reads without request or
-// level filters default to type=build; reads asking solely for non-build types
-// or non-build filters answer empty.
+// and no pre-deploy Jobs (ADR097 §Decision 1). Untyped reads without request
+// filters default to type=build, a level filter selecting build lines by
+// buildLineLevel (w4/833); reads asking solely for non-build types or request
+// filters answer empty.
 func scopeToBuildSource(app *appv1alpha1.App, q *LogQuery) (isBuildSource, empty bool) {
 	if !core.IsBuildSource(app) {
 		return false, false
 	}
 	q.noRequest = true
 	if len(q.Types) == 0 {
-		if len(q.requestFilters()) > 0 || len(q.Level) > 0 {
+		if len(q.requestFilters()) > 0 {
 			return true, true
 		}
 		q.Types = []string{LogTypeBuild}
@@ -2188,13 +2190,14 @@ func withoutBuild(types []string) []string {
 // (w8/m159): the App's pods and request log as followPods streams them, and
 // every build as followBuilds does, onto one transport. Writes and keepalives
 // are serialized; the first producer to fail ends both. A positive level filter
-// selects app and request lines only (a build line has none), and a positive
-// instance filter that resolved only to App pods or noSuchInstance cannot match
-// a build pod or deploy narration, so those skip the build producer.
+// that does not select buildLineLevel (a build line's only level, and the
+// deploy narration has none), and a positive instance filter that resolved
+// only to App pods or noSuchInstance, cannot match a build pod or deploy
+// narration, so those skip the build producer.
 func (s *Service) followPodsAndBuilds(ctx context.Context, q LogQuery, selectors []string, target tailTarget, pods []corev1.Pod, resource string, pc progressContext, emit func(LogEntry) error, heartbeat func() error) error {
 	rest := q
 	rest.Types = withoutBuild(q.Types)
-	if (len(q.Level) > 0 && !q.negates(LabelLevel)) ||
+	if (q.levelFilter != nil && !q.negates(LabelLevel) && !q.levelFilter.MatchString(buildLineLevel)) ||
 		(len(q.Instance) > 0 && !q.negates(LabelInstance) && !hasInstancePattern(selectors) && !instanceMayMatchBuild(q.Instance, pods)) {
 		return s.followPods(ctx, rest, selectors, target, pods, emit, heartbeat)
 	}
@@ -3342,18 +3345,29 @@ func parseContainerLogLine(service, pod, container, logType, line string) LogEnt
 }
 
 // tenantLogEntry is a line a container wrote. An App line carries the level
-// the shipper would store for it (appLineLevel), so a tail's line has the
-// labels the same line has in history, and a tail's level filter selects what
-// history's does (w8/m147).
+// the shipper would store for it (appLineLevel), and a build or pre-deploy
+// line buildLineLevel, so a tail's line has the labels the same line has in
+// history, and a tail's level filter selects what history's does (w8/m147).
 func tenantLogEntry(service, pod, container, logType, ts, msg string) LogEntry {
 	entry := newLogEntry(service, pod, container, logType, ts, msg)
-	if logType == LogTypeApp {
+	switch logType {
+	case LogTypeApp:
 		if level := appLineLevel(msg); level != "" {
 			entry.Labels[LabelLevel] = level
 		}
+	case LogTypeBuild, LogTypePreDeploy:
+		entry.Labels[LabelLevel] = buildLineLevel
 	}
 	return entry
 }
+
+// buildLineLevel is the level Render gives every line its build writes, the
+// build command's own output and the build's `==>` lines alike, where the
+// platform's deploy narration carries none (w4/833; docs/ADR018/logs.md, Build
+// logs). The shipper's build_logs pipeline stores it on each build and
+// pre-deploy pod line (deploy/gitops/base/log-shipper.yaml), and
+// TestBuildLineLevelMatchesShipper keeps the two equal.
+const buildLineLevel = "info"
 
 // capLogMessage applies maxLogMessageBytes. Every reader — live pod stream,
 // fallback, and durable history — returns messages through it, so one emitted
