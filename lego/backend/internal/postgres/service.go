@@ -1367,14 +1367,17 @@ func (s *Service) PostgresConnectionInfo(ctx context.Context, name string) (Post
 		internal = conn.URL()
 	}
 
+	// The command names the same canonical private host as the internal
+	// string (w6/m93): the bare "<id>-a" once CNPG serves it (w22/072), else
+	// the -rw Service's namespaced host. The bare host resolves wherever the
+	// internal string does — inside the workspace's namespace, where this
+	// command runs — and the external forms above cover anywhere else.
+	psqlHost := cmp.Or(conn.Host, fmt.Sprintf("%s-rw.%s.svc", d.Name, d.Namespace))
 	info := PostgresConnectionInfo{
 		Password:                 pass,
 		InternalConnectionString: internal,
-		// Qualify with the Database's OWN namespace (ADR043 D8) — this command is
-		// copy-pasted by humans from anywhere, so it must never depend on the
-		// reader happening to sit in the same namespace.
-		PSQLCommand: fmt.Sprintf("PGPASSWORD=%s psql -h %s-rw.%s.svc -U %s %s",
-			pass, d.Name, d.Namespace, user, dbn),
+		PSQLCommand: fmt.Sprintf("PGPASSWORD=%s psql -h %s -U %s %s",
+			pass, psqlHost, user, dbn),
 	}
 	switch {
 	case externalHost != "":
