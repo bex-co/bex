@@ -506,10 +506,20 @@ func (s *Service) generateServiceEntry(ctx context.Context, a, carrier *appv1alp
 	// A Free web service can hold a custom page URL saved before the move to
 	// Free refused one (w5/m931). Its plan cannot declare it, so the export
 	// leaves maintenanceMode out, which a re-apply reads as keeping the live
-	// setting; the service read still reports it.
-	if m := a.Spec.MaintenanceMode; m != nil {
+	// setting; the service read still reports it. Render's generator writes
+	// only the keys that are set, `uri` alone for a page saved with
+	// maintenance off, and no block when neither is, so a cleared service
+	// exports as a never-set one does (w5/216).
+	if m := a.Spec.MaintenanceMode; m != nil && (m.Enabled || m.URI != "") {
 		if view := maintenanceModeView(m); validateMaintenanceEligibility(svcType, a.Spec.Tier, &view) == nil {
-			entry["maintenanceMode"] = view
+			block := map[string]any{}
+			if view.Enabled {
+				block["enabled"] = true
+			}
+			if view.URI != "" {
+				block["uri"] = view.URI
+			}
+			entry["maintenanceMode"] = block
 		}
 	}
 	if disk := serviceDiskView(a.Spec.Disk); disk != nil {

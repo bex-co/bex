@@ -18,7 +18,7 @@ package apps
 
 import (
 	"context"
-	"strings"
+	"reflect"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -33,23 +33,31 @@ import (
 // came from. A Free web service holding a custom maintenance page URL saved
 // before the move to Free refused one exports without maintenanceMode, which
 // a re-apply reads as keeping the live setting, and its read still reports
-// the URL.
+// the URL. maintenanceMode carries only the keys that are set, as Render's
+// generator writes it (w5/216): `uri` alone for a page saved with
+// maintenance off, and no block for one cleared to {enabled: false, uri: ""},
+// which exports as a never-set service does.
 func TestGenerateBlueprintEveryServiceShapeRoundTrips(t *testing.T) {
 	cpu := int32(70)
 	page := &appv1alpha1.MaintenanceModeSpec{URI: maintenancePage}
 	for _, tc := range []struct {
 		name string
 		spec appv1alpha1.AppSpec
-		// exported is whether the file carries maintenanceMode.
-		exported bool
+		// maintenance is the file's maintenanceMode block; nil when the file
+		// carries none.
+		maintenance map[string]any
 	}{
 		{name: "free web", spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1", Tier: "free"}},
 		{name: "free web holding a page URL", spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1", Tier: "free", MaintenanceMode: page}},
-		{name: "free web with maintenance cleared", exported: true, spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1", Tier: "free",
+		{name: "free web with maintenance cleared", spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1", Tier: "free",
 			MaintenanceMode: &appv1alpha1.MaintenanceModeSpec{}}},
-		{name: "starter web in maintenance", exported: true, spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1", Tier: "starter",
+		{name: "starter web with maintenance cleared", spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1", Tier: "starter",
+			MaintenanceMode: &appv1alpha1.MaintenanceModeSpec{}}},
+		{name: "starter web in maintenance", maintenance: map[string]any{"enabled": true, "uri": maintenancePage}, spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1", Tier: "starter",
 			MaintenanceMode: &appv1alpha1.MaintenanceModeSpec{Enabled: true, URI: maintenancePage}}},
-		{name: "starter web with a page URL", exported: true, spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1", Tier: "starter", MaintenanceMode: page}},
+		{name: "starter web in maintenance on the default page", maintenance: map[string]any{"enabled": true}, spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1", Tier: "starter",
+			MaintenanceMode: &appv1alpha1.MaintenanceModeSpec{Enabled: true}}},
+		{name: "starter web with a page URL", maintenance: map[string]any{"uri": maintenancePage}, spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1", Tier: "starter", MaintenanceMode: page}},
 		{name: "starter web with a pre-deploy command", spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1", Tier: "starter", PreDeployCommand: "./migrate", Replicas: 2}},
 		{name: "pro web autoscaling", spec: appv1alpha1.AppSpec{Type: appv1alpha1.TypeWebService, Image: "nginx:1", Tier: "pro",
 			Autoscaling: &appv1alpha1.AutoscalingSpec{Enabled: true, MinReplicas: 1, MaxReplicas: 3, TargetCPUPercent: &cpu}}},
@@ -71,8 +79,9 @@ func TestGenerateBlueprintEveryServiceShapeRoundTrips(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GenerateBlueprint: %v", err)
 			}
-			if got := strings.Contains(out.Manifest, "maintenanceMode"); got != tc.exported {
-				t.Fatalf("manifest carries maintenanceMode = %v, want %v:\n%s", got, tc.exported, out.Manifest)
+			byName, _ := generatedServicesByName(t, out.Manifest)
+			if got, _ := byName["shape"]["maintenanceMode"].(map[string]any); !reflect.DeepEqual(got, tc.maintenance) {
+				t.Fatalf("maintenanceMode = %#v, want %#v:\n%s", got, tc.maintenance, out.Manifest)
 			}
 			v, err := svc.ValidateBlueprint(ctx, "", out.Manifest, "")
 			if err != nil || !v.Valid {
