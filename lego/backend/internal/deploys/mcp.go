@@ -77,6 +77,17 @@ type triggerDeployArgs struct {
 	Confirm    string `json:"confirm,omitempty" jsonschema:"accepted for compatibility and ignored: a protected environment restricts this to workspace Admins (w8/187) and needs no phrase"`
 }
 
+// triggerDeployClearCache maps the tool's clearCache the way the handler
+// does, so the beforeWorkspace check refuses exactly what a workspace-bound
+// call refuses (w37/m971).
+func triggerDeployClearCache(raw any) (string, error) {
+	clearCache, err := mcputil.BoolOrEnum("clearCache", raw, "clear", "do_not_clear")
+	if err != nil {
+		return "", err
+	}
+	return clearCache, checkTriggerClearCache(clearCache)
+}
+
 // rollbackDeployArgs is rollback_deploy's input: getDeployArgs plus the
 // protected-environment confirmation (w4/m176).
 type rollbackDeployArgs struct {
@@ -202,7 +213,7 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			mcputil.PropTypes("clearCache", "boolean", "string"),
 		),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in triggerDeployArgs) (*mcp.CallToolResult, renderDeploy, error) {
-		clearCache, err := mcputil.BoolOrEnum("clearCache", in.ClearCache, "clear", "do_not_clear")
+		clearCache, err := triggerDeployClearCache(in.ClearCache)
 		if err != nil {
 			return nil, renderDeploy{}, err
 		}
@@ -223,6 +234,12 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: queuedTriggerText}}}, toRenderDeploy(d), nil
 		}
 		return nil, toRenderDeploy(d), nil
+	}, func(in triggerDeployArgs) error {
+		// With no workspace selected (w37/m971), Render's handler refuses
+		// clearCache before it reads the workspace, with no check of the
+		// caller first; the gate has checked the call's scope.
+		_, err := triggerDeployClearCache(in.ClearCache)
+		return err
 	})
 	s.registerBuildTools(srv)
 }
