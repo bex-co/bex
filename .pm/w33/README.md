@@ -71,7 +71,7 @@
 
 - [x] **028** — [The dashboard's runtime change asks for build and start commands when the new runtime is native](done/028.md) (~1h) ← follow-up from w33/m973 t005 (Render parity), 2026-12-10 — **DONE 2026-12-11**: the Runtime row's confirmation asks a native runtime's Build Command and Start Command (a cron's Command), prefilled and required, and none for Docker; GraphQL `setRuntime` takes them, judged by REST `PATCH`'s preflight and saved with the runtime in one write
 
-- [ ] **029** — [A create that loses the race to the control-plane reconciler answers "name is already in use" for a name nobody holds](029.md) (~1h) ← found by w33/m973's production replay, 2026-12-11
+- [x] **029** — [A create that loses the race to the control-plane reconciler answers "name is already in use" for a name nobody holds](done/029.md) (~1h) ← found by w33/m973's production replay, 2026-12-11 — **DONE 2026-12-11**: every API create withholds its row from the projector until its own App exists, so a projector pass can no longer create the App first and turn the create into "name is already in use". Reproduced and covered by `TestPGCreateWinsTheProjectorRace` for a service and a build source
 
 - [x] **021** — [Show the detected port after a successful web deploy](done/021.md). Production replay on `58b9a011d998` confirmed one port and docs pair 300 seconds after the live line across CLI, GraphQL and MCP.
 

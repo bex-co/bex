@@ -404,7 +404,9 @@ func TestPGBlueprintInitialGroupDeployLifecycle(t *testing.T) {
 			}
 		})
 	}
-	if pendingObservations != 4 {
-		t.Errorf("observed %d pending creation barriers, want 4", pendingObservations)
+	// Every Blueprint create is withheld until its App exists, the literal
+	// one with no group included (w33/029).
+	if pendingObservations != 5 {
+		t.Errorf("observed %d pending creation barriers, want 5", pendingObservations)
 	}
 }

@@ -474,6 +474,9 @@ type IntentStore interface {
 	// external, name-keyed secret has been purged, then removes it before the CR.
 	// ErrNotFound for unknown ids.
 	DeleteApp(ctx context.Context, id string) error
+	// CompleteAppCreation releases a row CreateApp wrote withheld from the
+	// projector, once the create's own App exists (w33/029).
+	CompleteAppCreation(ctx context.Context, id string) error
 	// Persistent service disks (docs/ADR082-persistent-disks.md). The row is
 	// intent — the projector turns it into spec.disk — and simultaneously the
 	// billing record the provisioned-capacity meter integrates.
@@ -3615,7 +3618,11 @@ func (s *Service) provisionAppIdentity(ctx context.Context, req CreateRequest, a
 			EnvironmentID:        environment.ID,
 			// Provenance for the first deploy row CreateApp opens (w9/001).
 			FirstDeployCommit: firstCommit,
-			CreationPending:   req.linksInitialGroups(),
+			// Withheld from the projector until this create's own App exists
+			// (writeInitialApp completes it). A pass in between would create
+			// the App from the row's narrower projection, and this create's
+			// write would then meet it as a name already in use (w33/029).
+			CreationPending: true,
 			// A re-created service's App beside its predecessor's (w2/m365).
 			ObjectName: suffixedObjectName(a.Name, tenantID, req.Name),
 		})
@@ -3989,7 +3996,8 @@ func (r CreateRequest) linksInitialGroups() bool {
 	return len(r.initialEnvGroups) > 0 || len(r.EnvGroupIDs) > 0
 }
 
-// writeInitialApp keeps group attachment inside the create compensation
+// writeInitialApp writes a new App and then releases its row to the projector,
+// keeping group attachment and that release inside the create compensation
 // boundary. Existing Apps never enter this path; their normal link/rollout
 // policy continues to apply.
 func (s *Service) writeInitialApp(ctx context.Context, req CreateRequest, a *appv1alpha1.App, seed createSeed, rowID string, rollbackRow func(error) (error, bool)) error {
@@ -4045,45 +4053,47 @@ func (s *Service) writeInitialApp(ctx context.Context, req CreateRequest, a *app
 		}
 		return cause
 	}
+	// The row was written withheld from the projector (provisionAppIdentity):
+	// it is released once the App below exists.
+	complete := func() error {
+		if rowID == "" {
+			return nil
+		}
+		return s.Store.CompleteAppCreation(ctx, rowID)
+	}
+	created := false
+	var err error
 	if !linksGroups {
-		return fail(s.writeNewApp(ctx, req.Name, a, seed))
-	}
-	if s.EnvGroups == nil {
-		return fail(core.ErrSecretsUnavailable)
-	}
-	// A Blueprint names its groups; the create form names them by id.
-	withGroups, refs := s.EnvGroups.WithInitialEnvGroups, req.initialEnvGroups
-	if len(req.EnvGroupIDs) > 0 {
-		withGroups, refs = s.EnvGroups.WithInitialEnvGroupIDs, req.EnvGroupIDs
-	}
-	var complete func() error
-	if rowID != "" {
-		store, ok := s.Store.(interface {
-			CompleteAppCreation(context.Context, string) error
-		})
-		if !ok {
+		if err = s.writeNewApp(ctx, req.Name, a, seed); err != nil {
+			return fail(err)
+		}
+		created = true
+		err = complete()
+	} else {
+		if s.EnvGroups == nil {
 			return fail(core.ErrSecretsUnavailable)
 		}
-		complete = func() error {
+		// A Blueprint names its groups; the create form names them by id.
+		withGroups, refs := s.EnvGroups.WithInitialEnvGroups, req.initialEnvGroups
+		if len(req.EnvGroupIDs) > 0 {
+			withGroups, refs = s.EnvGroups.WithInitialEnvGroupIDs, req.EnvGroupIDs
+		}
+		err = withGroups(ctx, refs, a, func() error {
 			if err := requireDeployAuthority(ctx, s); err != nil {
 				return err
 			}
-			return store.CompleteAppCreation(ctx, rowID)
-		}
-	} else {
-		complete = func() error { return requireDeployAuthority(ctx, s) }
+			if err := s.writeNewApp(ctx, req.Name, a, seed); err != nil {
+				return err
+			}
+			created = true
+			return nil
+		}, func() error {
+			if err := requireDeployAuthority(ctx, s); err != nil {
+				return err
+			}
+			return complete()
+		})
 	}
-	created := false
-	err := withGroups(ctx, refs, a, func() error {
-		if err := requireDeployAuthority(ctx, s); err != nil {
-			return err
-		}
-		if err := s.writeNewApp(ctx, req.Name, a, seed); err != nil {
-			return err
-		}
-		created = true
-		return nil
-	}, complete)
 	if err == nil {
 		return nil
 	}

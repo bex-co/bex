@@ -202,8 +202,10 @@ type App struct {
 	// ScopeProjectID is a build source carrier's project scope (Render's
 	// projectId on a build source); empty for every other app.
 	ScopeProjectID string `json:"-"`
-	// CreationPending prevents the projector from dispatching a Blueprint App
-	// before its initial environment-group composition has committed.
+	// CreationPending withholds a row from the projector while the API's
+	// create writes its App (and composes any initial environment groups): a
+	// projector pass would otherwise create the App from the row's narrower
+	// projection first (w33/029).
 	CreationPending bool `json:"-"`
 	// ObjectName is the App object's name when it is not CRName(TenantID,
 	// Name): a service re-created while its predecessor's App still tears down

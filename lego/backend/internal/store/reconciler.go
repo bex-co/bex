@@ -1174,7 +1174,7 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) error {
 //
 // Every OTHER path to a terminal state runs inside recordDeploy, which
 // ReconcileOnce reaches only after the CR is found, owned, and converged. Four
-// `continue`s skip it: initial composition is pending, the CR is missing
+// `continue`s skip it: the create has not completed, the CR is missing
 // from the List, it belongs to another control plane, or the spec Update failed.
 // Each is normally transient and the next pass observes the row — but none of them is GUARANTEED to clear, and
 // while one persists the deploy row is not merely un-advanced, it is
