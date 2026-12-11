@@ -272,8 +272,12 @@ func main() {
 		// Zed remoting into an agent-session sandbox multiplexes many session
 		// channels over one connection (ADR054 D3). This per-connection channel cap
 		// bounds that fan-out for sandbox targets only; 0 disables the exception and
-		// restores single-channel everywhere. srv-… App targets are always single.
+		// restores single-channel everywhere. srv-… App targets keep one session.
 		MaxChannelsPerConn: intEnvAllowZero("BEX_SSH_MAX_CHANNELS_PER_CONN", 16),
+		// `ssh -L` into a running service (w6/m997): each forwarded connection
+		// is a direct-tcpip channel and its own pods/exec stream, bounded per
+		// SSH connection here and per identity by BEX_SSH_MAX_CHANNELS_PER_IDENTITY.
+		MaxForwardsPerConn: intEnv("BEX_SSH_MAX_FORWARDS_PER_CONN", 16),
 		// Live-stream revalidation cadence for every accepted channel (round-9 #6).
 		RevalidateInterval: revalidateInterval,
 		// Traefik's pod network, so ssh_sessions.remote_address records the real

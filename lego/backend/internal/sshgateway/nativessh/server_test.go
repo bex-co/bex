@@ -672,7 +672,7 @@ func TestGatewayShelllessImageReturnsBoundedExit126(t *testing.T) {
 	}
 }
 
-func TestGatewayRejectsDeletedKeyForbiddenTargetAndForwarding(t *testing.T) {
+func TestGatewayRejectsDeletedKeyAndForbiddenTarget(t *testing.T) {
 	clientSigner := signer(t)
 	for name, tc := range map[string]struct {
 		st       *gatewaytest.FakeStore
@@ -690,17 +690,7 @@ func TestGatewayRejectsDeletedKeyForbiddenTargetAndForwarding(t *testing.T) {
 			}
 		})
 	}
-
-	addr, stop := startGateway(t, &gatewaytest.FakeStore{}, &gatewaytest.FakeResolver{}, &gatewaytest.FakeExecutor{}, clientSigner)
-	defer stop()
-	client, err := dialGateway(addr, "srv-abcdeabcdeabcdeabcde", clientSigner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	if _, _, err := client.OpenChannel("direct-tcpip", nil); err == nil {
-		t.Fatal("direct-tcpip unexpectedly accepted")
-	}
+	// Forwarding (direct-tcpip, w6/m997) and what stays refused: forward_test.go.
 }
 
 func TestGatewayRejectsUnsupportedRequestsBeforeExec(t *testing.T) {

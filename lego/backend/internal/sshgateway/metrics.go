@@ -53,6 +53,8 @@ type Metrics struct {
 	execStreams                *prometheus.CounterVec
 	channelRequests            *prometheus.CounterVec
 	sftpBytes                  *prometheus.CounterVec
+	forwardedChannels          *prometheus.CounterVec
+	forwardedBytes             *prometheus.CounterVec
 }
 
 // The kinds of request a native SSH session channel serves, the bounded
@@ -67,6 +69,21 @@ const (
 )
 
 var channelRequestKinds = []string{RequestShell, RequestExec, RequestSCP, RequestSFTP}
+
+// The results of a native SSH `direct-tcpip` channel, which `ssh -L` opens
+// (w6/m997), the bounded label of forwarded_channels_total: opened, refused by
+// a limit, refused for a malformed destination, refused because the instance
+// could not connect to the destination, or refused because the instance runs
+// a release from before forwarding.
+const (
+	ForwardOpened        = "opened"
+	ForwardLimit         = "limit"
+	ForwardInvalid       = "invalid"
+	ForwardConnectFailed = "connect_failed"
+	ForwardHelperMissing = "helper_missing"
+)
+
+var forwardedChannelResults = []string{ForwardOpened, ForwardLimit, ForwardInvalid, ForwardConnectFailed, ForwardHelperMissing}
 
 func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	m := &Metrics{
@@ -201,12 +218,27 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 			Namespace: "bex", Subsystem: "ssh_gateway", Name: "sftp_bytes_total",
 			Help: "SFTP protocol bytes carried by native SSH sftp subsystems, by direction: to_instance (from the client) or from_instance (to the client).",
 		}, []string{"direction"}),
+		// w6/m997: `ssh -L` into a running service. Each forwarded connection
+		// is its own channel and pods/exec stream; the destination is in the
+		// gateway's log, never a label.
+		forwardedChannels: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "bex", Subsystem: "ssh_gateway", Name: "forwarded_channels_total",
+			Help: "Native SSH direct-tcpip channels (ssh -L) into service instances, by result: opened, limit (the per-connection cap BEX_SSH_MAX_FORWARDS_PER_CONN or a channel limit), invalid (a malformed destination), connect_failed (the instance could not connect to the destination) or helper_missing (the instance runs a release from before forwarding).",
+		}, []string{"result"}),
+		forwardedBytes: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "bex", Subsystem: "ssh_gateway", Name: "forwarded_bytes_total",
+			Help: "Bytes carried by native SSH direct-tcpip channels (ssh -L), by direction: to_instance (from the client) or from_instance (to the client).",
+		}, []string{"direction"}),
 	}
 	for _, kind := range channelRequestKinds {
 		m.channelRequests.WithLabelValues(kind)
 	}
 	for _, direction := range []string{"to_instance", "from_instance"} {
 		m.sftpBytes.WithLabelValues(direction)
+		m.forwardedBytes.WithLabelValues(direction)
+	}
+	for _, result := range forwardedChannelResults {
+		m.forwardedChannels.WithLabelValues(result)
 	}
 	for _, pool := range []string{sandboxPoolCaller, sandboxPoolPlatform, sandboxPoolDetached} {
 		m.activeSandboxStreams.WithLabelValues(pool)
@@ -214,7 +246,7 @@ func NewMetrics(registerer prometheus.Registerer) *Metrics {
 	for _, transport := range []string{ExecTransportWebSocket, ExecTransportSPDY} {
 		m.execStreams.WithLabelValues(transport)
 	}
-	registerer.MustRegister(m.handshakes, m.authentications, m.activeSessions, m.activeSandboxStreams, m.detachedStreams, m.sessions, m.durations, m.limitRejections, m.channels, m.activeChannels, m.reauths, m.sessionWakes, m.webShellWakes, m.twoFactor, m.gitUpstream, m.modelUsage, m.egressConns, m.egressBytes, m.sandboxBrokerRequests, m.sandboxBrokerOverlaps, m.sandboxBrokerLookupSeconds, m.sandboxBrokerCache, m.drainBuffered, m.drainFallbacks, m.execStreams, m.channelRequests, m.sftpBytes)
+	registerer.MustRegister(m.handshakes, m.authentications, m.activeSessions, m.activeSandboxStreams, m.detachedStreams, m.sessions, m.durations, m.limitRejections, m.channels, m.activeChannels, m.reauths, m.sessionWakes, m.webShellWakes, m.twoFactor, m.gitUpstream, m.modelUsage, m.egressConns, m.egressBytes, m.sandboxBrokerRequests, m.sandboxBrokerOverlaps, m.sandboxBrokerLookupSeconds, m.sandboxBrokerCache, m.drainBuffered, m.drainFallbacks, m.execStreams, m.channelRequests, m.sftpBytes, m.forwardedChannels, m.forwardedBytes)
 	return m
 }
 
@@ -456,5 +488,22 @@ func (m *Metrics) SFTPBytes(in, out int64) {
 	if m != nil {
 		m.sftpBytes.WithLabelValues("to_instance").Add(float64(in))
 		m.sftpBytes.WithLabelValues("from_instance").Add(float64(out))
+	}
+}
+
+// ForwardedChannel counts one direct-tcpip channel by its result
+// (forwardedChannelResults).
+func (m *Metrics) ForwardedChannel(result string) {
+	if m != nil {
+		m.forwardedChannels.WithLabelValues(result).Inc()
+	}
+}
+
+// ForwardedBytes adds one forwarded channel's bytes: in from the client to
+// the instance, out from the instance to the client.
+func (m *Metrics) ForwardedBytes(in, out int64) {
+	if m != nil {
+		m.forwardedBytes.WithLabelValues("to_instance").Add(float64(in))
+		m.forwardedBytes.WithLabelValues("from_instance").Add(float64(out))
 	}
 }

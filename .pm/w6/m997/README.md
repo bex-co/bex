@@ -1,18 +1,18 @@
 # w6 · m997 — `ssh -L` forwards a local port into a running service, as Render's CLI documents
 
-**Worker:** worker6 **Goal:** a `direct-tcpip` channel to a paid service's instance opens a TCP connection from inside that instance, so `render ssh srv-… -- -L 5432:localhost:5432`, the example in [render.com/docs/cli-reference § ssh](https://render.com/docs/cli-reference), works against bex with the pinned Render CLI unmodified, and so does plain `ssh -N -L`. **Status:** todo
+**Worker:** worker6 **Goal:** a `direct-tcpip` channel to a paid service's instance opens a TCP connection from inside that instance, so `render ssh srv-… -- -L 5432:localhost:5432`, the example in [render.com/docs/cli-reference § ssh](https://render.com/docs/cli-reference), works against bex with the pinned Render CLI unmodified, and so does plain `ssh -N -L`. **Status:** todo (t001–t003, t006 and t007 done; t004 waits for production to carry them)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [The gateway accepts `direct-tcpip` on `srv-` targets beside the one session, relayed from inside the instance](t001.md) | 2h | w6/m996/t001, w6/m996/t002 |
-| t002 | [Forwarded channels are capped, logged with their destination, and end with the session or the instance](t002.md) | 1h15m | t001 |
-| t003 | [Walk `render ssh … -- -L` and `ssh -N -L` on dev-6](t003.md) | 1h15m | t002 |
+| t001 | [The gateway accepts `direct-tcpip` on `srv-` targets beside the one session, relayed from inside the instance](done/t001.md) — **DONE** | 2h | w6/m996/t001, w6/m996/t002 |
+| t002 | [Forwarded channels are capped, logged with their destination, and end with the session or the instance](done/t002.md) — **DONE** | 1h15m | t001 |
+| t003 | [Walk `render ssh … -- -L` and `ssh -N -L` on dev-6](done/t003.md) — **DONE** | 1h15m | t002 |
 | t004 | [Production walk, then the CLI checklist and ledgers say what shipped](t004.md) | 45m | t003 |
 | t005 | [Render parity](t005.md) | 30m | t004 |
-| t006 | [Simplify](t006.md) | 20m | t005 |
-| t007 | [Test coverage](t007.md) | 45m | t005 |
+| t006 | [Simplify](done/t006.md) — **DONE** | 20m | t005 |
+| t007 | [Test coverage](done/t007.md) — **DONE** | 45m | t005 |
 | t008 | [Closeout](t008.md) | 10m | t006, t007 |
 
 ## Definition of done

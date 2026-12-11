@@ -23,3 +23,18 @@ package v1alpha1
 // shell, for a session's `sftp` subsystem, which `scp -s`, `scp` and `sftp`
 // open. An instance started before its service carried it has no file here.
 const SSHHelperPath = "/bex-health/ssh-helper"
+
+// The relay protocol (w6/m997): for a `direct-tcpip` channel, which `ssh -L`
+// opens, the gateway execs `SSHHelperPath relay HOST PORT` in the instance's
+// app container. The helper dials HOST:PORT from inside the instance, writes
+// SSHHelperRelayReady as the first byte of its stdout once the connection is
+// open, and then copies bytes both ways. A dial that fails prints one line
+// with its reason on stderr and exits 1, before any byte on stdout, so the
+// gateway refuses the channel with that reason. A helper from before relay
+// (w6/m996's, sftp only) exits SSHHelperExitUsage, as the helper does for
+// any arguments it does not know.
+const SSHHelperRelayReady byte = 0x06
+
+// SSHHelperExitUsage is the helper's exit status for arguments it does not
+// know.
+const SSHHelperExitUsage = 2

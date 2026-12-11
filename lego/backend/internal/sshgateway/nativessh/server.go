@@ -124,9 +124,16 @@ type Server struct {
 	// MaxChannelsPerConn bounds concurrent session channels on ONE connection for
 	// agent-session sandbox targets (ADR054 D3), which Zed's ControlMaster remoting
 	// multiplexes. 0 disables the exception: sandbox targets fall back to the
-	// single-channel App path. App (srv-…) targets are always single-channel
+	// single-channel App path. App (srv-…) targets keep one session channel
 	// regardless of this value.
 	MaxChannelsPerConn int
+
+	// MaxForwardsPerConn bounds concurrent `direct-tcpip` channels (`ssh -L`)
+	// on ONE service connection (w6/m997); each is its own pods/exec stream
+	// and also holds a ChannelLimits slot. The excess is refused with
+	// ResourceShortage and the connection keeps running. 0 gets the default
+	// (16, the sandbox channel cap's).
+	MaxForwardsPerConn int
 
 	// RevalidateInterval is how often an ESTABLISHED exec stream re-runs the
 	// fresh key + target authorization the channel-open path performs (codex
@@ -293,6 +300,9 @@ func (s *Server) defaults() {
 	}
 	if s.RevalidateInterval == 0 {
 		s.RevalidateInterval = sshgateway.DefaultRevalidateInterval
+	}
+	if s.MaxForwardsPerConn <= 0 {
+		s.MaxForwardsPerConn = defaultMaxForwardsPerConn
 	}
 	if s.Limits == nil {
 		s.Limits = sshgateway.NewSessionLimiter(0, 0)
@@ -657,95 +667,256 @@ func (s *Server) serveConn(ctx context.Context, raw net.Conn, config *ssh.Server
 		return nil
 	}
 
-	for {
-		var newChannel ssh.NewChannel
-		select {
-		case <-sessionCtx.Done():
-			result = "failed"
-			return sessionCtx.Err()
-		case channel, ok := <-channels:
-			if !ok {
-				return nil
-			}
-			newChannel = channel
+	// A service connection (srv-…) also takes `ssh -L` (w6/m997); a sandbox
+	// connection here, with the multi-channel exception off, does not (w1/145).
+	result, err = s.serveService(lifetime, sessionCtx, channels, subject, fingerprint, connUser, sticky, !target.Sandbox)
+	return err
+}
+
+// clientCloseGrace bounds how long a connection whose session ended, and
+// that carries no forward, waits for its client to disconnect, so a client
+// that never closes cannot hold a session slot.
+const clientCloseGrace = 30 * time.Second
+
+// defaultMaxForwardsPerConn is MaxForwardsPerConn's default.
+const defaultMaxForwardsPerConn = 16
+
+// sessionState is a service connection's one session channel: not opened
+// yet, running, or ended.
+type sessionState int
+
+const (
+	sessionNone sessionState = iota
+	sessionOpen
+	sessionEnded
+)
+
+// admission is what serveService's check of a new channel decided.
+type admission int
+
+const (
+	admitted admission = iota
+	// refused: the reauthorization got no answer; this channel only.
+	refused
+	// limited: a channel limit is full; this channel only.
+	limited
+	// endRevoked: a definite refusal, which ends the connection.
+	endRevoked
+	// endFailed: no answer for a connection that has nothing else open.
+	endFailed
+)
+
+// channelEnd is how an accepted channel of a service connection ended.
+type channelEnd struct {
+	session bool
+	// err is a session's error: its exec failed or its context ended.
+	err error
+	// abnormal marks a forward whose relay failed or was killed.
+	abnormal bool
+}
+
+// serveService serves a service instance connection (srv-…): one `session`
+// channel at most, as ADR035 has it, and, when forwarding, any number of
+// `direct-tcpip` channels up to MaxForwardsPerConn, opened before, during or
+// after it (w6/m997), which `ssh -L`, `ssh -N -L` and `render ssh … -- -L`
+// open. A second session channel is refused and the first keeps running.
+//
+// Every channel is reauthorized, uncached, before it is accepted (codex
+// round-8 #5). The first channel admitted attaches the connection to its
+// instance: from then on every channel and every revalidation tick must find
+// that same instance Ready in the serving release, so a restart or a deploy
+// that stops it ends the connection with its shell and its tunnels, as Render
+// closes SSH sessions then (render.com/docs/ssh § Automatic session closure).
+// A forward whose relay failed or was killed checks at once, so a tunnel ends
+// with its instance rather than at the next tick.
+//
+// The connection lasts while its client keeps it, with no time limit once a
+// channel was admitted (w6/174): an `ssh -N` tunnel with no forwarded
+// connection open stays up. Once its session ended and no forward is open,
+// the client gets clientCloseGrace to close it (w6/096). Until a channel is
+// admitted, sessionCtx bounds the wait.
+func (s *Server) serveService(lifetime, sessionCtx context.Context, channels <-chan ssh.NewChannel, subject, fingerprint, connUser string, sticky *connectionTarget, forwarding bool) (string, error) {
+	result := "closed"
+	session := sessionNone
+	forwards := 0
+	// live is the attached connection's context, under the watchdog that
+	// re-runs the channel-open reauthorization on the interval (codex
+	// round-9 #6): a revocation, or the instance stopping, cancels every
+	// channel at once. It starts with the first admitted channel; until then
+	// done is sessionCtx's.
+	var live context.Context
+	stopLive := context.CancelFunc(func() {})
+	done := sessionCtx.Done()
+	var grace <-chan time.Time
+	// One slot per channel that can be running (one session and the forward
+	// cap), so a channel's goroutine never blocks sending its end and the
+	// deferred wg.Wait cannot wait on one.
+	ended := make(chan channelEnd, s.MaxForwardsPerConn+1)
+	var wg sync.WaitGroup
+	defer func() {
+		stopLive()
+		wg.Wait()
+	}()
+	// liveEnded is the result of a connection whose live context ended: the
+	// watchdog refused (a revocation, or the instance stopped), or the
+	// gateway's own bound passed.
+	liveEnded := func() string {
+		if lifetime.Err() != nil {
+			return "failed"
 		}
-		if newChannel.ChannelType() != "session" {
-			_ = newChannel.Reject(ssh.UnknownChannelType, "unsupported channel type")
-			continue
-		}
-		// codex round-8 #5: the transport may outlive the auth-time decision by
-		// hours; re-read the key and re-resolve + re-authorize (uncached) the
-		// target immediately before accepting the channel. A revocation after
-		// transport auth ends the transport, not just this channel — an
-		// already-open channel is a stream in flight, but no NEW exec may start
-		// against a decision that is hours stale.
-		resolved, err := s.reauthorize(ctx, subject, fingerprint, connUser, sticky)
+		return "revoked"
+	}
+	// admit reauthorizes a new channel and takes its exec stream's slot under
+	// ChannelLimits. A definite refusal ends the connection; a check that got
+	// no answer refuses only this channel on an attached connection, whose
+	// watchdog retries it (w6/147), and ends one that has nothing else to do.
+	admit := func(newChannel ssh.NewChannel) (apps.SSHInstanceTarget, admission) {
+		target, err := s.reauthorize(lifetime, subject, fingerprint, connUser, sticky)
 		if err != nil {
 			_ = newChannel.Reject(ssh.Prohibited, channelRefusal(err))
-			result = "failed" // no answer refuses the channel too, but revoked nothing (w6/147)
-			if definiteRefusal(err) {
-				result = "revoked"
+			switch {
+			case definiteRefusal(err):
+				return target, endRevoked
+			case live == nil:
+				return target, endFailed
 			}
-			return nil
+			return target, refused
 		}
 		if ok, scope := s.ChannelLimits.AcquireChannel(subject); !ok {
 			s.Metrics.LimitRejected(scope)
 			_ = newChannel.Reject(ssh.ResourceShortage, "channel limit reached")
+			return target, limited
+		}
+		return target, admitted
+	}
+
+	for {
+		var newChannel ssh.NewChannel
+		select {
+		case <-done:
+			if live == nil {
+				return "failed", sessionCtx.Err()
+			}
+			return liveEnded(), nil
+		case <-grace:
+			return result, nil
+		case end := <-ended:
+			if live.Err() != nil {
+				return liveEnded(), nil
+			}
+			if end.session {
+				session = sessionEnded
+				result = "completed"
+				if end.err != nil {
+					result = "failed"
+					if forwards == 0 {
+						return result, end.err
+					}
+				}
+			} else {
+				forwards--
+			}
+			// A channel that failed or was killed may mean its instance
+			// stopped: check now rather than at the next tick.
+			if end.err != nil || end.abnormal {
+				if _, err := s.reauthorize(live, subject, fingerprint, connUser, sticky); definiteRefusal(err) {
+					return "revoked", nil
+				}
+			}
+			if session == sessionEnded && forwards == 0 {
+				grace = time.After(clientCloseGrace)
+			}
+			continue
+		case channel, ok := <-channels:
+			if !ok {
+				if session == sessionOpen {
+					result = "failed" // the client left while its session ran, as before
+				}
+				return result, nil
+			}
+			newChannel = channel
+		}
+
+		var dest directTCPIP
+		forward := newChannel.ChannelType() == "direct-tcpip"
+		switch {
+		case newChannel.ChannelType() == "session":
+			// The connection is deliberately single-session, so a client
+			// cannot queue a second shell behind a long-running first one.
+			if session != sessionNone {
+				_ = newChannel.Reject(ssh.Prohibited, "only one session channel is allowed")
+				continue
+			}
+		case forward && forwarding:
+			var ok bool
+			if dest, ok = parseDirectTCPIP(newChannel.ExtraData()); !ok {
+				s.Metrics.ForwardedChannel(sshgateway.ForwardInvalid)
+				_ = newChannel.Reject(ssh.ConnectionFailed, "invalid destination")
+				continue
+			}
+			if forwards >= s.MaxForwardsPerConn {
+				s.Metrics.ForwardedChannel(sshgateway.ForwardLimit)
+				_ = newChannel.Reject(ssh.ResourceShortage, "channel limit reached")
+				continue
+			}
+		default:
+			// `ssh -R` asks with a global request, which the connection's
+			// DiscardRequests refuses. A Unix-socket forward
+			// (direct-streamlocal@openssh.com), X11 and agent channels, and
+			// a sandbox's direct-tcpip, are refused here; none reaches
+			// Kubernetes.
+			_ = newChannel.Reject(ssh.UnknownChannelType, "unsupported channel type")
 			continue
 		}
-		channel, channelRequests, err := newChannel.Accept()
-		if err != nil {
-			s.ChannelLimits.ReleaseChannel(subject)
-			result = "failed"
-			return err
-		}
-		s.Metrics.ChannelOpened()
-		// The connection is deliberately single-session. Drain the connection's
-		// channel stream while the accepted exec is active so a client cannot
-		// queue a second shell behind a long-running first one and consume server
-		// resources indefinitely. Closing conn below ends this goroutine; so does
-		// the client closing it, which clientClosed reports.
-		clientClosed := make(chan struct{})
-		go func() {
-			rejectAdditionalChannels(channels)
-			close(clientClosed)
-		}()
-		// codex round-9 #6: keep re-running the channel-open reauthorization
-		// while the exec is LIVE, not only at admission — a revocation cancels
-		// the stream's context from below. lifetime still bounds it.
-		streamCtx, cancelStream := sshgateway.WithRevalidation(lifetime, s.RevalidateInterval, s.revalidator(subject, fingerprint, connUser, sticky, nil))
-		err = serveSession(streamCtx, channel, channelRequests, s.Executor, resolved, nil, channelObserver{metrics: s.Metrics, fingerprint: fingerprint})
-		cancelStream()
-		s.ChannelLimits.ReleaseChannel(subject)
-		s.Metrics.ChannelClosed()
-		if err != nil {
-			result = "failed"
-			if lifetime.Err() == nil && streamCtx.Err() != nil {
-				result = "revoked" // the watchdog, not the client, ended the stream
+
+		target, verdict := admit(newChannel)
+		switch verdict {
+		case endRevoked:
+			return "revoked", nil
+		case endFailed:
+			return "failed", nil
+		case limited:
+			if forward {
+				s.Metrics.ForwardedChannel(sshgateway.ForwardLimit)
 			}
-			return err
+			continue
+		case refused:
+			continue
 		}
-		// One SSH connection maps to one exec stream. This bounds resource use and
-		// rejects attempts to multiplex extra shells over an authorized channel.
-		result = "completed"
-		// Let the client close the transport, as OpenSSH's sshd does (w6/096).
-		// Output the exec wrote may still be in flight, in this socket's send
-		// buffer or the edge proxy's; closing first while the client's window
-		// adjustments sit unread resets the connection and drops that tail, so
-		// `ssh host 'head -c 1M /dev/urandom'` delivered a fraction of it.
-		select {
-		case <-clientClosed:
-		case <-lifetime.Done():
-		case <-time.After(clientCloseGrace):
+		// serve runs once live is set: it reads live when its goroutine runs.
+		var serve func() channelEnd
+		if forward {
+			forwards++
+			serve = func() channelEnd { return s.serveForward(live, newChannel, dest, target, fingerprint) }
+		} else {
+			channel, requests, err := newChannel.Accept()
+			if err != nil {
+				s.ChannelLimits.ReleaseChannel(subject)
+				return "failed", err
+			}
+			session = sessionOpen
+			s.Metrics.ChannelOpened()
+			serve = func() channelEnd {
+				defer s.Metrics.ChannelClosed()
+				err := serveSession(live, channel, requests, s.Executor, target, nil, channelObserver{metrics: s.Metrics, fingerprint: fingerprint})
+				return channelEnd{session: true, err: err}
+			}
 		}
-		return nil
+		if live == nil {
+			sticky.Attach()
+			live, stopLive = sshgateway.WithRevalidation(lifetime, s.RevalidateInterval, s.revalidator(subject, fingerprint, connUser, sticky, nil))
+			done = live.Done()
+		}
+		grace = nil
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			end := serve()
+			s.ChannelLimits.ReleaseChannel(subject)
+			ended <- end
+		}()
 	}
 }
-
-// clientCloseGrace bounds how long a finished single-session connection waits
-// for its client to disconnect, so a client that never closes cannot hold a
-// session slot.
-const clientCloseGrace = 30 * time.Second
 
 // keepaliveRequest is OpenSSH's keepalive global request. Clients answer a
 // request they do not know with a failure, which is an answer all the same.
@@ -969,9 +1140,11 @@ const maxLoggedErrorLength = 200
 // is an authoritative decision, not a cached one (codex round-8 #5). It first
 // resolves the connection's sticky instance ID, so a bare service username
 // cannot randomly select a different Ready replica between the audit row and
-// pods/exec. Only an exact-instance not-found result permits selecting a new
-// Ready target; authorization and store failures remain fail closed. Every
-// failure is a *reauthFailure, counted and logged with its cause (w6/147).
+// pods/exec. Only an exact-instance not-found result on a connection not yet
+// attached to its instance permits selecting a new Ready target; once
+// attached, it is the instance gone (w6/m997). Authorization and store
+// failures remain fail closed. Every failure is a *reauthFailure, counted and
+// logged with its cause (w6/147).
 func (s *Server) reauthorize(ctx context.Context, subject, fingerprint, connUser string, sticky *connectionTarget) (apps.SSHInstanceTarget, error) {
 	target, failure := s.reassert(ctx, subject, fingerprint, connUser, sticky)
 	switch {
@@ -1007,7 +1180,7 @@ func (s *Server) reassert(ctx context.Context, subject, fingerprint, connUser st
 	}
 	authCtx := core.WithIdentity(lookupCtx, keyIdentity(registered))
 	target, err := s.Apps.ResolveSSHSession(authCtx, sticky.Get().ID)
-	if errors.Is(err, core.ErrNotFound) {
+	if errors.Is(err, core.ErrNotFound) && !sticky.Attached() {
 		target, err = s.Apps.ResolveSSHSession(authCtx, connUser)
 	}
 	if err != nil {
@@ -1140,10 +1313,15 @@ func (s *Server) revalidator(subject, fingerprint, connUser string, sticky *conn
 
 // connectionTarget is the instance selected at transport authentication. It is
 // shared by all channels on a multiplexed connection and changes only when the
-// exact sticky instance is no longer Ready and the resolver selects a fallback.
+// exact sticky instance is no longer Ready and the resolver selects a fallback,
+// which a service connection allows only until it is attached.
 type connectionTarget struct {
 	mu     sync.RWMutex
 	target apps.SSHInstanceTarget
+	// attached is set once a service connection accepted its first channel
+	// (w6/m997): from then on its instance no longer being Ready ends it,
+	// rather than moving it to another replica.
+	attached bool
 	// keyActions are fixed at authentication: the actions a connection whose
 	// key's owner is a bex API key is held to on every reauthorization
 	// (w9/125), none for a person's.
@@ -1162,10 +1340,17 @@ func (t *connectionTarget) Set(target apps.SSHInstanceTarget) {
 	t.target = target
 }
 
-func rejectAdditionalChannels(channels <-chan ssh.NewChannel) {
-	for channel := range channels {
-		_ = channel.Reject(ssh.Prohibited, "only one session channel is allowed")
-	}
+// Attach pins the connection to its current instance.
+func (t *connectionTarget) Attach() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.attached = true
+}
+
+func (t *connectionTarget) Attached() bool {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.attached
 }
 
 func encodeTarget(target apps.SSHInstanceTarget) string {
