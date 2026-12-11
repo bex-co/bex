@@ -341,3 +341,74 @@ func TestBlueprintSyncOfEnvWritesWaitsForApprovalAndAppliesThem(t *testing.T) {
 		t.Fatalf("re-plan = %+v, %v; want no_changes", again, err)
 	}
 }
+
+// rotateDefaultCredentialForTest makes user the default credential of the
+// workspace's database named name, as bex-api's create-credential and the
+// operator's cutover leave it: a spec.users entry with its own credential
+// Secret, and status.secretName on that credential's own connection Secret.
+func rotateDefaultCredentialForTest(ctx context.Context, t *testing.T, svc *Service, name, user string) string {
+	t.Helper()
+	var list appv1alpha1.DatabaseList
+	if err := svc.Client.List(ctx, &list); err != nil {
+		t.Fatal(err)
+	}
+	for i := range list.Items {
+		db := &list.Items[i]
+		if db.Spec.Name != name {
+			continue
+		}
+		userSecret := db.Name + "-user-" + user
+		db.Spec.Users = append(db.Spec.Users, appv1alpha1.DatabaseUser{Name: user, SecretName: userSecret, OwnerPrivileges: true})
+		db.Spec.DefaultUser = user
+		db.Status.SecretName = appv1alpha1.CredentialConnectionSecretName(db.Name, userSecret)
+		if err := svc.Client.Update(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+		return db.Status.SecretName
+	}
+	t.Fatalf("no database %q", name)
+	return ""
+}
+
+// w8-routine/440: from a database's second credential rotation on, a sync
+// planned no_changes, because the operator rewrote one "<id>-default-app"
+// Secret in place and the plan compares the Secret a reference names. Every
+// credential now has its own Secret, so each rotation's sync plans an envVars
+// update, its apply re-points DATABASE_URL, and the next plan is no change. A
+// host reference reads CNPG's Secret, which no rotation changes.
+func TestBlueprintPlanFollowsEveryCredentialRotation(t *testing.T) {
+	manifest := refsManifest(dbRef("db")+"\n      - {key: DATABASE_HOST, fromDatabase: {name: db, property: host}}", "", "")
+	svc, ctx := newRefsPlanService(t, manifest)
+	refs := func() (url, host string) {
+		t.Helper()
+		for _, e := range getApp(t, svc.Client, "web").Spec.Env {
+			if e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil {
+				continue
+			}
+			switch e.Name {
+			case "DATABASE_URL":
+				url = e.ValueFrom.SecretKeyRef.Name
+			case "DATABASE_HOST":
+				host = e.ValueFrom.SecretKeyRef.Name
+			}
+		}
+		return url, host
+	}
+	_, ownerHost := refs()
+	for _, user := range []string{"rot1", "rot2", "rot3"} {
+		current := rotateDefaultCredentialForTest(ctx, t, svc, "db", user)
+		web := planAction(t, planActionsForTest(ctx, t, svc, manifest), "web")
+		if web.Operation != BlueprintPlanUpdate || len(web.ChangedFields) != 1 || web.ChangedFields[0].Path != "envVars" {
+			t.Fatalf("after rotating to %s, web plan = %+v, want an update of envVars alone", user, web)
+		}
+		if _, err := svc.DeployStack(ctx, DeployRequest{Manifest: manifest}); err != nil {
+			t.Fatalf("sync after rotating to %s: %v", user, err)
+		}
+		if url, host := refs(); url != current || host != ownerHost {
+			t.Fatalf("after the sync DATABASE_URL reads %s and DATABASE_HOST %s, want %s and %s", url, host, current, ownerHost)
+		}
+		if web := planAction(t, planActionsForTest(ctx, t, svc, manifest), "web"); web.Operation != BlueprintPlanNoop {
+			t.Fatalf("re-plan after rotating to %s = %+v, want no change", user, web)
+		}
+	}
+}

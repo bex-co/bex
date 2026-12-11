@@ -117,6 +117,7 @@ func TestDefaultConnectionDataSwapsTheCredentialEverywhere(t *testing.T) {
 func TestDatabaseIDFromSecretName(t *testing.T) {
 	for in, want := range map[string]string{
 		"dpg-a-app": "dpg-a", "dpg-a-default-app": "dpg-a", "dpg-a-pooler-app": "dpg-a",
+		"dpg-a-default-0f3c9e-app": "dpg-a", "dpg-a-pooler-0f3c9e-app": "dpg-a",
 	} {
 		if got, ok := appv1alpha1.DatabaseIDFromSecretName(in); !ok || got != want {
 			t.Errorf("%s → %q,%v want %q", in, got, ok, want)
@@ -211,18 +212,28 @@ func assertDefaultSecretCreds(t *testing.T, cl client.Client, ns, name, wantUser
 	}
 }
 
-func assertPoolerURIPrefix(t *testing.T, r *DatabaseReconciler, cl client.Client, db *appv1alpha1.Database, wantPrefix string) {
+// assertPoolerURIPrefix reconciles the pooler Secret of db's current
+// credential, which must be named wantName, and checks its uri.
+func assertPoolerURIPrefix(t *testing.T, r *DatabaseReconciler, cl client.Client, db *appv1alpha1.Database, wantName, wantPrefix string) {
 	t.Helper()
 	ctx := context.Background()
 	if ok, err := r.reconcilePoolerConnectionSecret(ctx, db); err != nil || !ok {
 		t.Fatalf("pooler reconcile: ok=%v err=%v", ok, err)
 	}
+	if got := db.CurrentPoolerSecretName(); got != wantName {
+		t.Fatalf("current pooler Secret = %s, want %s", got, wantName)
+	}
+	assertPoolerSecretURIPrefix(t, cl, db.Namespace, wantName, wantPrefix)
+}
+
+func assertPoolerSecretURIPrefix(t *testing.T, cl client.Client, ns, name, wantPrefix string) {
+	t.Helper()
 	var pooler corev1.Secret
-	if err := cl.Get(ctx, client.ObjectKey{Namespace: db.Namespace, Name: db.Name + "-pooler-app"}, &pooler); err != nil {
+	if err := cl.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: name}, &pooler); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(string(pooler.Data["uri"]), wantPrefix) {
-		t.Fatalf("pooler uri = %s, want prefix %s", pooler.Data["uri"], wantPrefix)
+		t.Fatalf("pooler %s uri = %s, want prefix %s", name, pooler.Data["uri"], wantPrefix)
 	}
 }
 
@@ -254,10 +265,13 @@ func setClusterManagedRolesStatus(
 	}
 }
 
-// w5/m265 + w34-routine/036: a rotation projects the default user's credentials
-// into "<id>-default-app" and status.secretName moves only once CNPG has
-// reconciled that role (and its password Secret revision) into PostgreSQL;
-// clearing the default removes it and returns to CNPG's Secret.
+// w5/m265 + w34-routine/036 + w8-routine/440: a rotation projects the default
+// user's credentials into that credential's own Secret, and status.secretName
+// moves only once CNPG has reconciled that role (and its password Secret
+// revision) into PostgreSQL. A later rotation writes another Secret and never
+// rewrites the earlier one, so a fromDatabase reference to it changes name
+// (the next Blueprint sync plans it) and a service not synced yet keeps its
+// login.
 func TestDefaultConnectionSecretFollowsTheRotation(t *testing.T) {
 	scheme := datastoreSecretScheme(t)
 	const ns = "tea-rotate"
@@ -289,7 +303,7 @@ func TestDefaultConnectionSecretFollowsTheRotation(t *testing.T) {
 	}
 
 	// 2. First rotation (owner -> rotated): userSecret exists, but CNPG has not
-	// reconciled "rotated" yet. Keep dpg-r-app, leave dpg-r-default-app uncreated.
+	// reconciled "rotated" yet. Keep dpg-r-app, leave rotated's Secret uncreated.
 	db.Status.SecretName = "dpg-r-app"
 	if err := uncached.Create(ctx, userSecret); err != nil {
 		t.Fatal(err)
@@ -302,34 +316,36 @@ func TestDefaultConnectionSecretFollowsTheRotation(t *testing.T) {
 	if db.Status.SecretName != "dpg-r-app" {
 		t.Fatalf("status.secretName = %q, want dpg-r-app kept while CNPG reconciles", db.Status.SecretName)
 	}
-	assertDefaultSecretMissing(t, uncached, ns, "dpg-r-default-app")
-	assertPoolerURIPrefix(t, r, uncached, db, "postgresql://dpg_r_user:ownerpw@dpg-r-pooler.")
+	assertDefaultSecretMissing(t, uncached, ns, "dpg-r-default-1-app")
+	assertPoolerURIPrefix(t, r, uncached, db, "dpg-r-pooler-app", "postgresql://dpg_r_user:ownerpw@dpg-r-pooler.")
 
 	// Reconciled name with a mismatched password Secret RV still holds back cutover.
 	staleRVCluster := cnpgClusterWithManagedRoles([]string{"dpg_r_user", "rotated"}, map[string]string{"rotated": "stale-rv"})
 	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, staleRVCluster); err != nil || current != "" {
 		t.Fatalf("stale password RV: current=%q err=%v, want empty", current, err)
 	}
-	assertDefaultSecretMissing(t, uncached, ns, "dpg-r-default-app")
+	assertDefaultSecretMissing(t, uncached, ns, "dpg-r-default-1-app")
 
-	// 3. Once CNPG reconciles "rotated" with userSecret's RV, cut over.
+	// 3. Once CNPG reconciles "rotated" with userSecret's RV, cut over to its
+	// own Secret.
 	reconciled1 := cnpgClusterWithManagedRoles(
 		[]string{"dpg_r_user", "rotated"},
 		map[string]string{"rotated": userSecret.ResourceVersion},
 	)
-	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, reconciled1); err != nil || current != "dpg-r-default-app" {
+	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, reconciled1); err != nil || current != "dpg-r-default-1-app" {
 		t.Fatalf("reconciled first rotation: current=%q err=%v", current, err)
 	}
 	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
-	if db.Status.SecretName != "dpg-r-default-app" {
-		t.Fatalf("status.secretName = %q", db.Status.SecretName)
+	if db.Status.SecretName != "dpg-r-default-1-app" || db.ConnectionSecretName() != db.Status.SecretName {
+		t.Fatalf("status.secretName = %q, ConnectionSecretName %q", db.Status.SecretName, db.ConnectionSecretName())
 	}
-	assertDefaultSecretCreds(t, uncached, ns, "dpg-r-default-app", "rotated", "newpw",
+	assertDefaultSecretCreds(t, uncached, ns, "dpg-r-default-1-app", "rotated", "newpw",
 		"postgresql://rotated:newpw@dpg-r-rw."+ns+".svc:5432/d")
-	assertPoolerURIPrefix(t, r, uncached, db, "postgresql://rotated:newpw@dpg-r-pooler.")
+	assertPoolerURIPrefix(t, r, uncached, db, "dpg-r-pooler-1-app", "postgresql://rotated:newpw@dpg-r-pooler.")
+	assertPoolerSecretURIPrefix(t, uncached, ns, "dpg-r-pooler-app", "postgresql://dpg_r_user:ownerpw@dpg-r-pooler.")
 
-	// 4. Second rotation (rotated -> rotated2): keep dpg-r-default-app on
-	// rotated/newpw until CNPG reconciles rotated2.
+	// 4. Second rotation (rotated -> rotated2): keep rotated's Secret current
+	// until CNPG reconciles rotated2.
 	userSecret2 := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "dpg-r-user-2", Namespace: ns},
 		Data: map[string][]byte{"username": []byte("rotated2"), "password": []byte("newpw2")}}
 	if err := uncached.Create(ctx, userSecret2); err != nil {
@@ -342,42 +358,44 @@ func TestDefaultConnectionSecretFollowsTheRotation(t *testing.T) {
 		t.Fatalf("unreconciled second rotation: current=%q err=%v, want empty", current, err)
 	}
 	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
-	if db.Status.SecretName != "dpg-r-default-app" {
-		t.Fatalf("status.secretName = %q, want dpg-r-default-app kept", db.Status.SecretName)
+	if db.Status.SecretName != "dpg-r-default-1-app" {
+		t.Fatalf("status.secretName = %q, want dpg-r-default-1-app kept", db.Status.SecretName)
 	}
-	assertDefaultSecretCreds(t, uncached, ns, "dpg-r-default-app", "rotated", "newpw", "")
-	assertPoolerURIPrefix(t, r, uncached, db, "postgresql://rotated:newpw@dpg-r-pooler.")
+	assertDefaultSecretMissing(t, uncached, ns, "dpg-r-default-2-app")
+	assertPoolerURIPrefix(t, r, uncached, db, "dpg-r-pooler-1-app", "postgresql://rotated:newpw@dpg-r-pooler.")
 
-	// 5. Once CNPG reconciles rotated2, update dpg-r-default-app and the pooler.
+	// 5. Once CNPG reconciles rotated2, cut over to rotated2's own Secrets. The
+	// first rotation's stay as they were: a service still referencing them
+	// keeps rotated's login until a sync re-points it.
 	reconciled2 := cnpgClusterWithManagedRoles(
 		[]string{"dpg_r_user", "rotated", "rotated2"},
 		map[string]string{"rotated": userSecret.ResourceVersion, "rotated2": userSecret2.ResourceVersion},
 	)
-	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, reconciled2); err != nil || current != "dpg-r-default-app" {
+	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, reconciled2); err != nil || current != "dpg-r-default-2-app" {
 		t.Fatalf("reconciled second rotation: current=%q err=%v", current, err)
 	}
-	assertDefaultSecretCreds(t, uncached, ns, "dpg-r-default-app", "rotated2", "newpw2",
+	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
+	assertDefaultSecretCreds(t, uncached, ns, "dpg-r-default-2-app", "rotated2", "newpw2",
 		"postgresql://rotated2:newpw2@dpg-r-rw."+ns+".svc:5432/d")
-	assertPoolerURIPrefix(t, r, uncached, db, "postgresql://rotated2:newpw2@dpg-r-pooler.")
+	assertPoolerURIPrefix(t, r, uncached, db, "dpg-r-pooler-2-app", "postgresql://rotated2:newpw2@dpg-r-pooler.")
+	assertDefaultSecretCreds(t, uncached, ns, "dpg-r-default-1-app", "rotated", "newpw",
+		"postgresql://rotated:newpw@dpg-r-rw."+ns+".svc:5432/d")
+	assertPoolerSecretURIPrefix(t, uncached, ns, "dpg-r-pooler-1-app", "postgresql://rotated:newpw@dpg-r-pooler.")
 
-	// 6. Clearing spec.defaultUser removes dpg-r-default-app and returns to CNPG's Secret.
+	// 6. Clearing spec.defaultUser returns to CNPG's Secret.
 	db.Spec.DefaultUser = ""
 	if current, err = r.reconcileDefaultConnectionSecret(ctx, db, unreconciledCluster); err != nil || current != "dpg-r-app" {
 		t.Fatalf("clear: current=%q err=%v", current, err)
 	}
-	r.stampConnectionStatus(db, 1, databaseBackupIntent{}, current)
-	if db.Status.SecretName != "dpg-r-app" {
-		t.Fatalf("status.secretName = %q, want CNPG's", db.Status.SecretName)
-	}
-	assertDefaultSecretMissing(t, uncached, ns, "dpg-r-default-app")
 }
 
 // w34-routine/036: full Reconcile pass of a live credential rotation.
 // bex-api creates the user Secret before patching spec.defaultUser; Reconcile
 // must project the role into Cluster.spec.managed.roles while keeping
-// status.secretName and "<id>-default-app" on the previous working credential
-// (and scheduling a fallback requeue) until CNPG updates
-// cluster.status.managedRolesStatus.
+// status.secretName on the previous working credential (and scheduling a
+// fallback requeue) until CNPG updates cluster.status.managedRolesStatus. Each
+// credential gets its own Secret (w8-routine/440), and an earlier one stays
+// after its login is deleted: a service or a rollback may still name it.
 func TestDatabaseReconcileHoldsDefaultCredentialCutoverUntilCNPGReconcilesRole(t *testing.T) {
 	ctx := context.Background()
 	appSecret := &corev1.Secret{
@@ -440,7 +458,7 @@ func TestDatabaseReconcileHoldsDefaultCredentialCutoverUntilCNPGReconcilesRole(t
 	if db.Status.SecretName != appSecret.Name {
 		t.Fatalf("status.secretName = %q, want %q kept before CNPG reconciles", db.Status.SecretName, appSecret.Name)
 	}
-	assertDefaultSecretMissing(t, cl, "default", "upgrade-db-default-app")
+	assertDefaultSecretMissing(t, cl, "default", "upgrade-db-default-1-app")
 	if err := cl.Get(ctx, req.NamespacedName, cluster); err != nil {
 		t.Fatal(err)
 	}
@@ -463,12 +481,12 @@ func TestDatabaseReconcileHoldsDefaultCredentialCutoverUntilCNPGReconcilesRole(t
 	if err := cl.Get(ctx, req.NamespacedName, &db); err != nil {
 		t.Fatal(err)
 	}
-	if db.Status.SecretName != "upgrade-db-default-app" {
-		t.Fatalf("status.secretName = %q, want upgrade-db-default-app after CNPG reconciled", db.Status.SecretName)
+	if db.Status.SecretName != "upgrade-db-default-1-app" {
+		t.Fatalf("status.secretName = %q, want upgrade-db-default-1-app after CNPG reconciled", db.Status.SecretName)
 	}
-	assertDefaultSecretCreds(t, cl, "default", "upgrade-db-default-app", "qa_rot_user", "rotpw1", "")
+	assertDefaultSecretCreds(t, cl, "default", "upgrade-db-default-1-app", "qa_rot_user", "rotpw1", "")
 
-	// Pass 3: Second rotation keeps upgrade-db-default-app on qa_rot_user/rotpw1
+	// Pass 3: Second rotation keeps status.secretName on qa_rot_user's Secret
 	// until CNPG reconciles qa_rot_user2.
 	userSecret2 := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "upgrade-db-user-2", Namespace: "default"},
@@ -488,9 +506,16 @@ func TestDatabaseReconcileHoldsDefaultCredentialCutoverUntilCNPGReconcilesRole(t
 	if res.RequeueAfter != defaultCredentialRequeue {
 		t.Fatalf("unreconciled second rotation RequeueAfter = %v, want %v", res.RequeueAfter, defaultCredentialRequeue)
 	}
-	assertDefaultSecretCreds(t, cl, "default", "upgrade-db-default-app", "qa_rot_user", "rotpw1", "")
+	if err := cl.Get(ctx, req.NamespacedName, &db); err != nil {
+		t.Fatal(err)
+	}
+	if db.Status.SecretName != "upgrade-db-default-1-app" {
+		t.Fatalf("status.secretName = %q, want upgrade-db-default-1-app kept", db.Status.SecretName)
+	}
+	assertDefaultSecretMissing(t, cl, "default", "upgrade-db-default-2-app")
 
-	// Pass 4: CNPG reconciles qa_rot_user2 -> Reconcile updates default-app.
+	// Pass 4: CNPG reconciles qa_rot_user2 -> Reconcile writes its own Secret
+	// and leaves qa_rot_user's as it was.
 	var storedUser2 corev1.Secret
 	if err := cl.Get(ctx, client.ObjectKeyFromObject(userSecret2), &storedUser2); err != nil {
 		t.Fatal(err)
@@ -502,5 +527,26 @@ func TestDatabaseReconcileHoldsDefaultCredentialCutoverUntilCNPGReconcilesRole(t
 	if _, err := r.Reconcile(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	assertDefaultSecretCreds(t, cl, "default", "upgrade-db-default-app", "qa_rot_user2", "rotpw2", "")
+	if err := cl.Get(ctx, req.NamespacedName, &db); err != nil {
+		t.Fatal(err)
+	}
+	if db.Status.SecretName != "upgrade-db-default-2-app" {
+		t.Fatalf("status.secretName = %q, want upgrade-db-default-2-app", db.Status.SecretName)
+	}
+	assertDefaultSecretCreds(t, cl, "default", "upgrade-db-default-2-app", "qa_rot_user2", "rotpw2", "")
+	assertDefaultSecretCreds(t, cl, "default", "upgrade-db-default-1-app", "qa_rot_user", "rotpw1", "")
+
+	// Pass 5: deleting qa_rot_user keeps its Secret, so a service still
+	// naming it fails to log in, as Render's literal value would, rather than
+	// failing to start.
+	db.Spec.Users = db.Spec.Users[1:]
+	db.Spec.DeletedUsers = append(db.Spec.DeletedUsers, "qa_rot_user")
+	if err := cl.Update(ctx, &db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	assertDefaultSecretCreds(t, cl, "default", "upgrade-db-default-1-app", "qa_rot_user", "rotpw1", "")
+	assertDefaultSecretCreds(t, cl, "default", "upgrade-db-default-2-app", "qa_rot_user2", "rotpw2", "")
 }

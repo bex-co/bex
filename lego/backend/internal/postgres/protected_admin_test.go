@@ -327,7 +327,7 @@ func TestProtectedDatabaseCredentialsSQLAndInsightsNeedAnAdmin(t *testing.T) {
 			{Name: "rotated", SecretName: "dpg-orders-user-rot", OwnerPrivileges: true},
 			{Name: "appuser", SecretName: "dpg-orders-user-app"},
 		}
-		db.Status.SecretName = appv1alpha1.DefaultConnectionSecretName("dpg-orders")
+		db.Status.SecretName = db.ConnectionSecretName()
 		if err := cl.Update(context.Background(), &db); err != nil {
 			t.Fatal(err)
 		}

@@ -39,34 +39,32 @@ import (
 const defaultCredentialRequeue = 10 * time.Second
 
 // reconcileDefaultConnectionSecret projects a non-owner default credential
-// (spec.defaultUser) into DefaultConnectionSecretName: CNPG's "-app" Secret
-// with the default user's username and password substituted, so every
-// consumer of status.secretName — connection info, Blueprint fromDatabase
-// references, the pooler Secret and exports — keeps reading one key set.
+// (spec.defaultUser) into that credential's own Secret,
+// CredentialConnectionSecretName: CNPG's "-app" Secret with the default
+// user's username and password substituted, so every consumer of
+// status.secretName — connection info, Blueprint fromDatabase references, the
+// pooler Secret and exports — keeps reading one key set. Each credential has
+// its own Secret, never rewritten for another login: a rotation changes the
+// Secret a fromDatabase reference names, so the next Blueprint sync plans and
+// applies it, and a service not synced yet keeps the login it was synced with
+// (w8-routine/440). An earlier credential's Secret stays as long as the
+// Database does (its owner reference collects it): a service not re-pointed,
+// or a rollback that restores a release's env, keeps reading it, and once its
+// login is deleted fails with PostgreSQL's login error, as Render's literal
+// value would, never with a missing Secret.
 //
 // It returns the Secret current for the default credential, or "" while a
 // source Secret does not exist yet (CNPG has not generated "-app", or
 // bex-api's user Secret is still being written) or while CNPG has not yet
 // reconciled spec.defaultUser and its password Secret into PostgreSQL. When it
-// returns "", DefaultConnectionSecretName is left untouched and the caller
-// keeps the previous status.secretName, so consumers never switch to a role
-// PostgreSQL cannot authenticate yet.
+// returns "", the caller keeps the previous status.secretName, so consumers
+// never switch to a role PostgreSQL cannot authenticate yet.
 func (r *DatabaseReconciler) reconcileDefaultConnectionSecret(
 	ctx context.Context,
 	db *appv1alpha1.Database,
 	cluster *unstructured.Unstructured,
 ) (string, error) {
-	target := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-		Name: appv1alpha1.DefaultConnectionSecretName(db.Name), Namespace: db.Namespace,
-	}}
 	if db.Spec.DefaultUser == "" {
-		// Only a database that was rotated has the Secret to remove; the
-		// rest read nothing here.
-		if db.Status.SecretName == target.Name {
-			if err := r.secretClient().Delete(ctx, target); client.IgnoreNotFound(err) != nil {
-				return "", err
-			}
-		}
 		return appv1alpha1.ApplicationSecretName(db.Name), nil
 	}
 	var userSecretName string
@@ -97,6 +95,9 @@ func (r *DatabaseReconciler) reconcileDefaultConnectionSecret(
 	if err != nil {
 		return "", err
 	}
+	target := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+		Name: appv1alpha1.CredentialConnectionSecretName(db.Name, userSecretName), Namespace: db.Namespace,
+	}}
 	if _, err := controllerutil.CreateOrUpdate(ctx, r.secretClient(), target, func() error {
 		target.Type = corev1.SecretTypeOpaque
 		target.Data = data

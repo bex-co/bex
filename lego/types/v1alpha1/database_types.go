@@ -261,9 +261,10 @@ type DatabaseSpec struct {
 	// credential, Render's model: every credential added through
 	// POST /postgres/{id}/credentials becomes the new default (w5/m265). Empty
 	// keeps the create-time owner as the default. The operator projects the
-	// default's credentials into DefaultConnectionSecretName, which
-	// status.secretName then names, so connection info, Blueprint fromDatabase
-	// references, the pooler and exports all follow it. Listing the owner in
+	// default's credentials into that credential's own Secret
+	// (CredentialConnectionSecretName), which status.secretName then names, so
+	// connection info, Blueprint fromDatabase references, the pooler and
+	// exports all follow it. Listing the owner in
 	// DeletedUsers retires its login (Render "deletes" the original user that
 	// way) while it keeps owning the database's objects.
 	// +optional
@@ -534,7 +535,9 @@ type DatabaseUser struct {
 func ApplicationSecretName(resourceID string) string { return resourceID + "-app" }
 
 // PoolerSecretName is the operator-owned Secret whose "uri" targets the
-// Database's PgBouncer Service with its default credential.
+// Database's PgBouncer Service with the create-time owner's credential (and,
+// before w8-routine/440, with whichever credential was the default).
+// PoolerConnectionSecretName names the one for another default credential.
 func PoolerSecretName(resourceID string) string { return resourceID + "-pooler-app" }
 
 // Storage-increase stamps on a Database (RFC 3339, UTC). Render allows one
@@ -620,29 +623,82 @@ const StorageFullResumeGrace = 30 * time.Minute
 // strings stay on 5432, reached by the -pool host (a signed-off difference).
 const PoolerPort = 6432
 
-// DefaultConnectionSecretName is the operator-owned Secret holding the
-// connection details of a Database whose default credential is not the owner
-// (spec.defaultUser). Same keys as ApplicationSecretName's.
+// DefaultConnectionSecretName is the one Secret that held a rotated
+// default credential before w8-routine/440. It was rewritten in place at
+// every rotation, so a fromDatabase reference to it never changed name and a
+// Blueprint sync planned nothing from the second rotation on. The operator
+// no longer writes it; one that exists is an earlier credential's Secret,
+// which services and release records may still reference.
 func DefaultConnectionSecretName(resourceID string) string { return resourceID + "-default-app" }
 
+const (
+	defaultConnectionInfix = "-default-"
+	poolerConnectionInfix  = "-pooler-"
+	connectionSecretSuffix = "-app"
+	userSecretInfix        = "-user-"
+)
+
+// CredentialConnectionSecretName is the Secret holding the connection details
+// of a default credential other than the owner: CNPG's "-app" key set with
+// that credential's login, named after the credential Secret bex-api issued
+// it with ("<id>-user-<generation>" → "<id>-default-<generation>-app"). Each
+// issuance has its own, so a rotation changes the Secret a fromDatabase
+// reference names and the next Blueprint sync re-points it (w8-routine/440),
+// while a service not synced yet keeps reading the credential it was synced
+// with, as Render's literal value does.
+func CredentialConnectionSecretName(resourceID, userSecretName string) string {
+	generation := strings.TrimPrefix(userSecretName, resourceID+userSecretInfix)
+	return resourceID + defaultConnectionInfix + generation + connectionSecretSuffix
+}
+
+// PoolerConnectionSecretName is the pooled counterpart of the connection
+// Secret connectionSecret: "<id>-pooler-<generation>-app" for a credential's
+// own Secret, else PoolerSecretName (CNPG's owner Secret, and the legacy
+// DefaultConnectionSecretName).
+func PoolerConnectionSecretName(resourceID, connectionSecret string) string {
+	rest, ok := strings.CutPrefix(connectionSecret, resourceID+defaultConnectionInfix)
+	if generation, own := strings.CutSuffix(rest, connectionSecretSuffix); ok && own && generation != "" {
+		return resourceID + poolerConnectionInfix + generation + connectionSecretSuffix
+	}
+	return PoolerSecretName(resourceID)
+}
+
 // DatabaseIDFromSecretName inverts the connection Secret names a fromDatabase
-// reference can carry: "<id>-pooler-app", "<id>-default-app" and "<id>-app".
+// reference can carry: "<id>-app", "<id>-default-app", "<id>-pooler-app",
+// "<id>-default-<generation>-app" and "<id>-pooler-<generation>-app". A
+// generation never contains "-" (it is hex, or a legacy role name), and a
+// minted Database id never contains either infix.
 func DatabaseIDFromSecretName(secretName string) (string, bool) {
-	for _, suffix := range []string{PoolerSecretName(""), DefaultConnectionSecretName(""), ApplicationSecretName("")} {
-		if id, ok := strings.CutSuffix(secretName, suffix); ok {
+	for _, suffix := range []string{PoolerSecretName(""), DefaultConnectionSecretName("")} {
+		if id, ok := strings.CutSuffix(secretName, suffix); ok && id != "" {
 			return id, true
 		}
 	}
-	return "", false
+	rest, ok := strings.CutSuffix(secretName, connectionSecretSuffix)
+	if !ok || rest == "" {
+		return "", false
+	}
+	for _, infix := range []string{poolerConnectionInfix, defaultConnectionInfix} {
+		if i := strings.LastIndex(rest, infix); i > 0 && !strings.Contains(rest[i+len(infix):], "-") {
+			return rest[:i], true
+		}
+	}
+	return rest, true
 }
 
 // ConnectionSecretName is the Secret the Database's default credential should
-// be read from: the default-user Secret when one is set, else CNPG's.
+// be read from: the default credential's own Secret when one is set, else
+// CNPG's.
 func (d *Database) ConnectionSecretName() string {
-	if d.Spec.DefaultUser != "" {
-		return DefaultConnectionSecretName(d.Name)
+	if d.Spec.DefaultUser == "" {
+		return ApplicationSecretName(d.Name)
 	}
-	return ApplicationSecretName(d.Name)
+	for _, u := range d.Spec.Users {
+		if u.Name == d.Spec.DefaultUser && u.SecretName != "" {
+			return CredentialConnectionSecretName(d.Name, u.SecretName)
+		}
+	}
+	return DefaultConnectionSecretName(d.Name)
 }
 
 // CurrentConnectionSecretName is the Secret consumers read now:
@@ -653,6 +709,12 @@ func (d *Database) CurrentConnectionSecretName() string {
 		return d.Status.SecretName
 	}
 	return ApplicationSecretName(d.Name)
+}
+
+// CurrentPoolerSecretName is the pooled Secret consumers read now, the
+// pooled counterpart of CurrentConnectionSecretName.
+func (d *Database) CurrentPoolerSecretName() string {
+	return PoolerConnectionSecretName(d.Name, d.CurrentConnectionSecretName())
 }
 
 // DefaultCredential names the login that is the database's default.

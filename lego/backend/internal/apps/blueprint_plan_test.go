@@ -475,6 +475,14 @@ func TestResolveDatabasePoolerReferenceStaysSecretBacked(t *testing.T) {
 	if value.ValueFrom == nil || value.ValueFrom.SecretKeyRef == nil || value.ValueFrom.SecretKeyRef.Name != "dpg-orders-pooler-app" || value.ValueFrom.SecretKeyRef.Key != "uri" {
 		t.Fatalf("pooled reference = %#v, want pooler Secret uri ref", value)
 	}
+	// w8-routine/440: each credential has its own pooled Secret too, so a
+	// rotation re-points a pooled reference on the next sync.
+	value, err = resolveDatabaseRef(bexEnvVar{Key: "DATABASE_POOL_URL", FromDatabase: &bexFromRef{
+		Name: "orders", Property: "connectionPoolString",
+	}}, map[string]databaseRef{"orders": {id: "dpg-orders", secret: appv1alpha1.CredentialConnectionSecretName("dpg-orders", "dpg-orders-user-rot")}})
+	if err != nil || value.ValueFrom.SecretKeyRef.Name != "dpg-orders-pooler-rot-app" {
+		t.Fatalf("pooled reference of a rotated credential = %#v, %v; want dpg-orders-pooler-rot-app", value, err)
+	}
 
 	_, err = parseStack(DeployRequest{Manifest: `
 databases:

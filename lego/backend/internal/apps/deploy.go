@@ -307,8 +307,10 @@ type StackDatabaseView struct {
 
 // databaseRef is what a fromDatabase reference resolves to: the Database's
 // resource id and the Secret currently carrying its default credential
-// (CNPG's "-app", or the default-user Secret once a credential rotation has
-// been applied).
+// (CNPG's "-app", or the default credential's own Secret once a credential
+// rotation has been applied). Each credential has its own Secret, so every
+// rotation changes the name a reference resolves to and the next sync plans
+// and applies it (w8-routine/440).
 type databaseRef struct{ id, secret string }
 
 func databaseRefOf(d *appv1alpha1.Database) databaseRef {
@@ -4728,7 +4730,9 @@ func validateKeyedEnv(e bexEnvVar) error {
 //
 // The Secret is the database's current default credential, so a Blueprint
 // sync after a credential rotation re-points the service at the new default,
-// as Render's "update their value on the next Blueprint sync" (w5/m265).
+// as Render's "update their value on the next Blueprint sync" (w5/m265). A
+// property no credential changes (host, port, database) reads CNPG's Secret,
+// so a rotation re-points only the variables whose value it changes.
 func resolveDatabaseRef(e bexEnvVar, dbRefs map[string]databaseRef) (appv1alpha1.EnvVar, error) {
 	ref := e.FromDatabase
 	if ref == nil {
@@ -4739,8 +4743,11 @@ func resolveDatabaseRef(e bexEnvVar, dbRefs map[string]databaseRef) (appv1alpha1
 		return appv1alpha1.EnvVar{}, fmt.Errorf("fromDatabase references unresolved database %q", ref.Name)
 	}
 	secretName := db.secret
-	if ref.Property == dbPropertyConnectionPoolString {
-		secretName = appv1alpha1.PoolerSecretName(db.id)
+	switch ref.Property {
+	case dbPropertyConnectionPoolString:
+		secretName = appv1alpha1.PoolerConnectionSecretName(db.id, db.secret)
+	case dbPropertyHost, dbPropertyPort, dbPropertyDatabase:
+		secretName = appv1alpha1.ApplicationSecretName(db.id)
 	}
 	return appv1alpha1.EnvVar{
 		Name: e.Key,

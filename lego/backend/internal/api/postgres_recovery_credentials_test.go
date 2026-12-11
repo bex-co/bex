@@ -118,7 +118,7 @@ func TestRenderPostgresRecoveryAndCredentials(t *testing.T) {
 	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(db), &persisted); err != nil {
 		t.Fatal(err)
 	}
-	persisted.Status.SecretName = appv1alpha1.DefaultConnectionSecretName(db.Name)
+	persisted.Status.SecretName = persisted.ConnectionSecretName()
 	if err := cl.Update(context.Background(), &persisted); err != nil {
 		t.Fatal(err)
 	}

@@ -79,9 +79,10 @@ spec:
                   credential, Render's model: every credential added through
                   POST /postgres/{id}/credentials becomes the new default (w5/m265). Empty
                   keeps the create-time owner as the default. The operator projects the
-                  default's credentials into DefaultConnectionSecretName, which
-                  status.secretName then names, so connection info, Blueprint fromDatabase
-                  references, the pooler and exports all follow it. Listing the owner in
+                  default's credentials into that credential's own Secret
+                  (CredentialConnectionSecretName), which status.secretName then names, so
+                  connection info, Blueprint fromDatabase references, the pooler and
+                  exports all follow it. Listing the owner in
                   DeletedUsers retires its login (Render "deletes" the original user that
                   way) while it keeps owning the database's objects.
                 maxLength: 63

@@ -1785,11 +1785,13 @@ func relabelPoolerPods(ctx context.Context, cl client.Client, namespace, name, r
 }
 
 // reconcilePoolerConnectionSecret projects the default credential
-// (status.secretName: CNPG's rotating application Secret, or the default-user
-// Secret after a w5/m265 rotation) into a second Secret whose URI targets the owned PgBouncer
-// Service. A Blueprint fromDatabase.connectionPoolString can therefore remain
-// a normal SecretKeyRef rather than injecting a password-bearing URL into an
-// App spec. The source Secret is never mutated.
+// (status.secretName: CNPG's rotating application Secret, or the default
+// credential's own Secret after a w5/m265 rotation) into a second Secret whose
+// URI targets the owned PgBouncer Service, one per credential like the direct
+// one (CurrentPoolerSecretName, w8-routine/440). A Blueprint
+// fromDatabase.connectionPoolString can therefore remain a normal SecretKeyRef
+// rather than injecting a password-bearing URL into an App spec, and a
+// rotation re-points it on the next sync. The source Secret is never mutated.
 func (r *DatabaseReconciler) reconcilePoolerConnectionSecret(ctx context.Context, db *appv1alpha1.Database) (bool, error) {
 	source, ok, err := r.optionalSecret(ctx, db.Namespace, db.CurrentConnectionSecretName())
 	if !ok || err != nil {
@@ -1799,7 +1801,7 @@ func (r *DatabaseReconciler) reconcilePoolerConnectionSecret(ctx context.Context
 	if len(username) == 0 || len(password) == 0 || len(databaseName) == 0 {
 		return false, fmt.Errorf("connection Secret %q lacks username, password, or dbname", source.Name)
 	}
-	target := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.PoolerSecretName(db.Name), Namespace: db.Namespace}}
+	target := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: db.CurrentPoolerSecretName(), Namespace: db.Namespace}}
 	_, err = controllerutil.CreateOrUpdate(ctx, r.secretClient(), target, func() error {
 		target.Type = corev1.SecretTypeOpaque
 		target.Data = map[string][]byte{
@@ -1919,7 +1921,7 @@ func deleteProjectedBackupCredential(ctx context.Context, cl client.Client, name
 }
 
 func (r *DatabaseReconciler) deletePoolerConnectionSecret(ctx context.Context, db *appv1alpha1.Database) error {
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: appv1alpha1.PoolerSecretName(db.Name), Namespace: db.Namespace}}
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: db.CurrentPoolerSecretName(), Namespace: db.Namespace}}
 	// Existence check first: a Database without a pooler has no such Secret on
 	// any pass, and a blind Delete is a per-reconcile round trip that deletes
 	// nothing (w7/m84). secretClient() is the deliberately uncached client, so

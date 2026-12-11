@@ -181,8 +181,9 @@ func keyValueCreating(kv *appv1alpha1.KeyValue) bool {
 // that is still being created, so a build (w8/m129) or runtime release
 // (w6/184) waits for it instead of failing migrations or startup connections
 // against a datastore that is not accepting connections yet. A fromDatabase
-// Secret is "<db>-app", "<db>-default-app" (w5/m265) or "<db>-pooler-app"; a
-// Key Value fromService Secret is "<kv>". A Secret that names no creating
+// Secret is one DatabaseIDFromSecretName inverts ("<db>-app", a rotated
+// credential's "<db>-default-<generation>-app", or a pooled one); a Key Value
+// fromService Secret is "<kv>". A Secret that names no creating
 // Database or KeyValue never holds the deploy.
 func (r *AppReconciler) datastorePending(ctx context.Context, namespace string, refs []buildEnvRef) (pendingDatastore, error) {
 	seen := make(map[string]struct{}, len(refs))
