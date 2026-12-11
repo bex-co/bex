@@ -275,12 +275,17 @@ const TOOLBAR_ICON_BUTTON = `w-9 max-lg:w-11 pointer-coarse:w-11 ${TOOLBAR_CONTR
 
 /**
  * The deploy log's toolbar while the page loads: type menu, search taking
- * the spare width, then the options and maximize buttons.
+ * the spare width, then the options and maximize buttons. A deploy with one
+ * log type has no type menu (w4/826).
  */
-export function DeployLogToolbarSkeleton() {
+export function DeployLogToolbarSkeleton({
+  typeMenu = true,
+}: {
+  typeMenu?: boolean;
+} = {}) {
   return (
     <div className={DEPLOY_LOG_TOOLBAR_CLASS}>
-      <Skeleton className={`w-24 ${TOOLBAR_CONTROL}`} />
+      {typeMenu ? <Skeleton className={`w-24 ${TOOLBAR_CONTROL}`} /> : null}
       <Skeleton className={`min-w-0 flex-1 ${TOOLBAR_CONTROL}`} />
       <div className={DEPLOY_LOG_TOOLBAR_END_CLASS}>
         <Skeleton className={TOOLBAR_ICON_BUTTON} />

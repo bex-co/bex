@@ -30,6 +30,7 @@ import { deployTitle } from "../lib/deploy-presentation";
 import { offersDashboardRollback } from "../lib/deploy-status";
 import { rangeStart, type LogRange } from "../lib/log-range";
 import { deployLogDownload } from "../lib/deploy-log-download";
+import { deployLogTypes, type DeployLogType } from "../lib/deploy-log-types";
 import { DeployHeader } from "./deploy-header";
 import { DeployHeaderFrame } from "./deploy-page-skeletons";
 import { DeployLogPanel } from "./deploy-log-panel";
@@ -278,6 +279,7 @@ function DeployDetail({
           serviceName={service?.name}
           deployId={deployId}
           deploy={deploy}
+          logTypes={deployLogTypes(service)}
           range={range}
           onRangeChange={onRangeChange}
         />
@@ -292,6 +294,9 @@ interface DeployBodyProps {
   serviceName?: string;
   deployId: string;
   deploy: DeployView | null;
+  /** The deploy's log types: a static site's Build logs alone, a prebuilt
+   *  image's Application logs alone (w4/826). */
+  logTypes: readonly DeployLogType[];
   range?: LogRange;
   onRangeChange?: (range: LogRange | undefined) => void;
 }
@@ -303,6 +308,7 @@ function DeployBody({
   serviceName,
   deployId,
   deploy,
+  logTypes,
   range,
   onRangeChange,
 }: DeployBodyProps) {
@@ -388,6 +394,7 @@ function DeployBody({
           onRangeChange={onRangeChange}
           limitedWindow={limitedWindow}
           download={download}
+          logTypes={logTypes}
         />
       </LogsGate>
       <DeployTimeline serviceId={serviceId} deploy={deploy} />

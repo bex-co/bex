@@ -498,10 +498,7 @@ describe("DeployLogPanel", () => {
     );
     const user = userEvent.setup();
 
-    await user.type(
-      screen.getByPlaceholderText("Search logs"),
-      "feed-reserve",
-    );
+    await user.type(screen.getByPlaceholderText("Search logs"), "feed-reserve");
 
     await waitFor(() => {
       expect(screen.queryByText("unrelated line")).not.toBeInTheDocument();
@@ -690,6 +687,76 @@ describe("DeployLogPanel", () => {
     expect(
       screen.getByText("Live tail disconnected — reconnecting…"),
     ).toBeInTheDocument();
+  });
+});
+
+// w4/826: Render gives a deploy the log types `static ? [build] :
+// isImageBacked ? [app] : [app, build]` (`log-filters-*.js`), draws no type
+// dropdown for a single type, and blanks a repeated second when build is the
+// only type (`Logs-*.js`).
+describe("DeployLogPanel with one log type (w4/826)", () => {
+  const blank = () =>
+    [...document.querySelectorAll("time")].map((time) =>
+      time.hasAttribute("data-omitted"),
+    );
+  const offered = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("textbox", { name: "Search logs" }));
+    return within(screen.getByRole("listbox", { name: "Add a filter" }))
+      .getAllByRole("option")
+      .map((option) => option.textContent?.split(":")[0]);
+  };
+  const panel = (logTypes: readonly ("app" | "build")[]) => (
+    <DeployLogPanel
+      resource="static"
+      startTime="2026-07-14T00:00:00Z"
+      endTime="2026-07-14T00:05:00Z"
+      hasPreDeploy={false}
+      followBuild={false}
+      logTypes={logTypes}
+    />
+  );
+  beforeEach(() => {
+    logState.lines = [
+      {
+        ...line("==> Cloning", "build"),
+        timestamp: "2026-07-14T00:01:00.100Z",
+      },
+      {
+        ...line("==> Uploading build", "build"),
+        timestamp: "2026-07-14T00:01:00.600Z",
+      },
+      { ...line("listening", "app"), timestamp: "2026-07-14T00:01:00.800Z" },
+    ];
+  });
+
+  it("shows a static site's deploy as Build logs from the first view, with no Log type button", async () => {
+    render(panel(["build"]));
+    expect(
+      screen.queryByRole("button", { name: "Log type" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("==> Cloning")).toBeInTheDocument();
+    expect(screen.queryByText("listening")).not.toBeInTheDocument();
+    // The second line's second is the first's: its time is blank.
+    expect(blank()).toEqual([false, true]);
+    expect(await offered(userEvent.setup())).toEqual(["level"]);
+  });
+
+  it("shows a prebuilt image's deploy as Application logs, with no Log type button", async () => {
+    render(panel(["app"]));
+    expect(
+      screen.queryByRole("button", { name: "Log type" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("listening")).toBeInTheDocument();
+    expect(screen.queryByText("==> Cloning")).not.toBeInTheDocument();
+    expect(blank()).toEqual([false]);
+    expect(await offered(userEvent.setup())).toEqual(["level", "instance"]);
+  });
+
+  it("says a one-type deploy with no lines of its type has none, offering nothing to clear", () => {
+    logState.lines = [line("listening", "app")];
+    render(panel(["build"]));
+    expect(screen.getByText("No logs in this time range")).toBeInTheDocument();
+    expect(screen.queryByText("No matching logs")).not.toBeInTheDocument();
   });
 });
 

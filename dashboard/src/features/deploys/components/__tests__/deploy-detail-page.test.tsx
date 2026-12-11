@@ -73,6 +73,7 @@ const serverState: {
         name?: string;
         type?: string;
         repo?: string | null;
+        imagePath?: string | null;
         buildSourceId?: string | null;
         autoDeploy?: boolean | null;
       }
@@ -190,12 +191,14 @@ vi.mock("../deploy-log-panel", async () => {
       startedAt,
       hasPreDeploy,
       download,
+      logTypes,
     }: {
       followBuild: boolean;
       endTime: string | undefined;
       startedAt: string | undefined;
       hasPreDeploy: boolean;
       download?: { fileName: string; start: string; end: string | null };
+      logTypes?: readonly string[];
     }) => {
       const [mount] = useState(() => ++panelMounts);
       return (
@@ -205,6 +208,7 @@ vi.mock("../deploy-log-panel", async () => {
           data-end-time={endTime ?? "open"}
           data-started-at={startedAt ?? "none"}
           data-has-pre-deploy={String(hasPreDeploy)}
+          data-log-types={logTypes?.join(" ") ?? "default"}
           data-mount={mount}
           data-download={
             download
@@ -349,6 +353,26 @@ describe("DeployDetailPage", () => {
       expect(screen.getByTestId("deploy-actions")).toHaveAttribute(
         "data-offer-rollback",
         offered,
+      );
+      unmount();
+    }
+  });
+
+  // w4/826: Render's deploy page shows a static site's Build logs alone and a
+  // prebuilt image's Application logs alone (`log-filters-*.js`).
+  it("gives the log the service's deploy log types", () => {
+    for (const [service, want] of [
+      [{ id: "web", type: "static_site" }, "build"],
+      [{ id: "web", type: "web_service", imagePath: "nginx:1.27" }, "app"],
+      [{ id: "web", type: "web_service", repo: "acme/web" }, "app build"],
+    ] as const) {
+      serverState.service = service;
+      const { unmount } = render(
+        <DeployDetailPage serviceId="web" deployId="dep-1" />,
+      );
+      expect(screen.getByTestId("build-log")).toHaveAttribute(
+        "data-log-types",
+        want,
       );
       unmount();
     }

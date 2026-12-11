@@ -42,6 +42,7 @@ import {
   DEPLOY_LOG_TOOLBAR_END_CLASS,
 } from "./deploy-page-layout";
 import { LOG_RANGES, RANGE_LABEL_KEYS, type LogRange } from "../lib/log-range";
+import { deployLogTypes, type DeployLogType } from "../lib/deploy-log-types";
 import { LogThemeFrame } from "@/features/logs/components/log-theme-frame";
 
 // The radio group needs a value for "no ?r= param" (the deploy window).
@@ -51,7 +52,7 @@ const DEPLOY_WINDOW = "deploy";
 // Build logs — a client-side filter over the already-merged lines, so the
 // three windowed queries stay untouched. "app" covers app + pre-deploy lines
 // (Render's Application bucket has no separate pre-deploy entry).
-type LogTypeChoice = "all" | "app" | "build";
+type LogTypeChoice = "all" | DeployLogType;
 
 const LOG_TYPE_KEYS: Record<LogTypeChoice, string> = {
   all: "deploys.logTypeAll",
@@ -130,6 +131,11 @@ export interface DeployLogPanelProps {
   /** What Options ▸ Download logs saves: the deploy's own window, whatever
    *  range is shown, as on Render (w4/m885). Omitted => no item. */
   download?: LogDownloadTarget;
+  /** The log types this deploy has (`deployLogTypes`): with one, a static
+   *  site's build or a prebuilt image's application, the panel shows that
+   *  type alone and draws no type selector, as Render's does (w4/826).
+   *  Omitted => both. */
+  logTypes?: readonly DeployLogType[];
 }
 
 /**
@@ -139,7 +145,9 @@ export interface DeployLogPanelProps {
  * window and defaults to build+predeploy+app interleaved. Render's deploy
  * explorer offers exactly a type selector (All / Application / Build logs) on
  * top of that default, so this panel carries the same three-way choice as a
- * client-side filter over the merged lines (w1/029). Its search is Render's
+ * client-side filter over the merged lines (w1/029); a deploy with one type
+ * (a static site's Build logs, a prebuilt image's Application logs) shows it
+ * with no selector, as Render's does (w4/826). Its search is Render's
  * box (w4/825): Add a filter, the `level:` and `instance:` chips and the
  * text, with Render's wildcards and regular expressions, filter the merged
  * lines in the browser as bex-api filters a Logs tab's read (the windowed
@@ -169,10 +177,14 @@ export function DeployLogPanel({
   createEventSource,
   limitedWindow,
   download: downloadTarget,
+  logTypes = deployLogTypes(null),
 }: DeployLogPanelProps) {
   const { t } = useTranslations();
   const hydrated = useIsHydrated();
-  const [typeChoice, setTypeChoice] = useState<LogTypeChoice>("all");
+  const [pickedType, setPickedType] = useState<LogTypeChoice>("all");
+  // A deploy with one type shows it from the first view, with no selector.
+  const typeMenu = logTypes.length > 1;
+  const typeChoice = typeMenu ? pickedType : logTypes[0];
   const fields = SEARCH_FIELDS[typeChoice];
   // `search` is the box's text as typed; `committedText` is what filters,
   // 300 ms behind it, as a Logs tab's search is.
@@ -256,7 +268,9 @@ export function DeployLogPanel({
     [valueField, shown],
   );
 
-  const narrowed = !!matches || typeChoice !== "all";
+  // Only a type the user picked narrows the log; a one-type deploy's is
+  // the whole of it.
+  const narrowed = !!matches || (typeMenu && typeChoice !== "all");
 
   let body;
   if (error) {
@@ -308,7 +322,8 @@ export function DeployLogPanel({
         onLoadOlder={loadOlder}
         startedAt={startedAt}
         // Build logs leave a line's time blank in the second before's, as
-        // Render's deploy page does for its Build logs type.
+        // Render's deploy page does under its Build logs type and when build
+        // is its only type, a static site's.
         omitRepeatedTimes={typeChoice === "build"}
       />
     );
@@ -323,30 +338,32 @@ export function DeployLogPanel({
         <p className="truncate text-sm font-medium">{title}</p>
       ) : null}
       <div className={DEPLOY_LOG_TOOLBAR_CLASS}>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="outline"
-              className="shrink-0"
-              aria-label={t("deploys.logTypeFilter")}
-            >
-              {t(LOG_TYPE_KEYS[typeChoice] as Parameters<typeof t>[0])}
-              <ChevronDown className="ml-1 h-4 w-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-48">
-            <DropdownMenuRadioGroup
-              value={typeChoice}
-              onValueChange={(v) => setTypeChoice(v as LogTypeChoice)}
-            >
-              {(Object.keys(LOG_TYPE_KEYS) as LogTypeChoice[]).map((choice) => (
-                <DropdownMenuRadioItem key={choice} value={choice}>
-                  {t(LOG_TYPE_KEYS[choice] as Parameters<typeof t>[0])}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {typeMenu ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                className="shrink-0"
+                aria-label={t("deploys.logTypeFilter")}
+              >
+                {t(LOG_TYPE_KEYS[typeChoice] as Parameters<typeof t>[0])}
+                <ChevronDown className="ml-1 h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-48">
+              <DropdownMenuRadioGroup
+                value={typeChoice}
+                onValueChange={(v) => setPickedType(v as LogTypeChoice)}
+              >
+                {(["all", ...logTypes] as LogTypeChoice[]).map((choice) => (
+                  <DropdownMenuRadioItem key={choice} value={choice}>
+                    {t(LOG_TYPE_KEYS[choice] as Parameters<typeof t>[0])}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
         <LogSearchBox
           text={search}
           onTextChange={changeText}

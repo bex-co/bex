@@ -278,6 +278,7 @@ import {
   DEPLOY_BODY_CLASS,
   DEPLOY_PAGE_TOP_CLASS,
 } from "@/features/deploys/components/deploy-page-layout";
+import { deployLogTypes } from "@/features/deploys/lib/deploy-log-types";
 import { CHART_FRAME_STYLE } from "@/features/metrics/components/chart-layout";
 import { DATABASE_CHARTS } from "@/features/metrics/lib/database-charts";
 import { FreeApplicationMetricsCard } from "@/features/metrics/components/free-application-metrics-card";
@@ -3409,7 +3410,9 @@ export function DeployDetailSkeleton() {
       </Region>
       <div className={DEPLOY_BODY_CLASS}>
         <Region name="deploy-logs" className="space-y-3">
-          <DeployLogToolbarSkeleton />
+          <DeployLogToolbarSkeleton
+            typeMenu={deployLogTypes(service).length > 1}
+          />
           <LogPanelSkeleton fillViewport="flush" />
         </Region>
         <Region name="deploy-timeline">

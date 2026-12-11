@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
@@ -35,10 +35,17 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   Link: (await import("@/test/mocks/router-link")).PlainLink,
 }));
 
-const cachedService = { type: "web_service" as string | null };
+const cachedService = {
+  type: "web_service" as string | null,
+  imagePath: null as string | null,
+};
 vi.mock("@/features/services/hooks/use-server", () => ({
   useServer: (id: string) => ({
-    service: { id, type: cachedService.type },
+    service: {
+      id,
+      type: cachedService.type,
+      imagePath: cachedService.imagePath,
+    },
     loading: false,
     error: undefined,
     refetch: vi.fn(),
@@ -415,8 +422,12 @@ describe("DeployHeaderFrame for a deploy opened from the Events feed (w1/238)", 
 });
 
 describe("DeployDetailSkeleton (w1/172)", () => {
-  it("lays the cached deploy's title and its Rollback out in the route's frame", async () => {
+  beforeEach(() => {
     cachedService.type = "web_service";
+    cachedService.imagePath = null;
+  });
+
+  it("lays the cached deploy's title and its Rollback out in the route's frame", async () => {
     const root = createRootRoute();
     const page = createRoute({
       getParentRoute: () => root,
@@ -448,4 +459,47 @@ describe("DeployDetailSkeleton (w1/172)", () => {
       header.querySelector('[data-skeleton-item="actions"]')?.textContent,
     ).toBe("Rollback");
   });
+
+  // w4/826: a static site's deploy shows Build logs alone and a prebuilt
+  // image's Application logs alone, with no type menu, as Render's does; the
+  // frame holds no slot for one either.
+  it.each([
+    ["a repo-backed web service", "web_service", null, ["type", "search"]],
+    ["a static site", "static_site", null, ["search"]],
+    ["a prebuilt image's web service", "web_service", "nginx:1.27", ["search"]],
+  ])(
+    "holds a type menu slot only where the deploy has two log types: %s",
+    async (_, type, imagePath, controls) => {
+      cachedService.type = type;
+      cachedService.imagePath = imagePath;
+      const root = createRootRoute();
+      const page = createRoute({
+        getParentRoute: () => root,
+        path: "/services/$serviceId/deploys/$deployId",
+        component: DeployDetailSkeleton,
+      });
+      const router = createRouter({
+        routeTree: root.addChildren([page]),
+        history: createMemoryHistory({
+          initialEntries: ["/services/srv-1/deploys/dep-1"],
+        }),
+        context: { client: {} as never, session: null },
+      });
+      const { container } = render(<RouterProvider router={router} />, {
+        wrapper: apollo([deployView()]),
+      });
+      const logs = await waitFor(() => {
+        const region = container.querySelector(
+          '[data-skeleton-region="deploy-logs"]',
+        );
+        expect(region).not.toBeNull();
+        return region!;
+      });
+      // The toolbar's own controls ahead of the options and maximize pair.
+      const toolbar = logs.firstElementChild!;
+      expect(
+        toolbar.querySelectorAll(":scope > [data-slot=skeleton]"),
+      ).toHaveLength(controls.length);
+    },
+  );
 });
