@@ -539,7 +539,10 @@ describe("DatastoreMetricsPanel", () => {
     const lag = (replica: string, value: number) => ({
       unit: "seconds",
       labels: { INSTANCE: `pg-${replica}-1`, replica },
-      points: [{ timestamp: new Date(1_751_800_000_000).toISOString(), value }],
+      points: [1_751_800_000_000, 1_751_800_060_000].map((ms) => ({
+        timestamp: new Date(ms).toISOString(),
+        value,
+      })),
     });
     mockUseDatastoreMetrics.mockImplementation((_kind, resource, metric) => {
       if (metric !== "replication_lag" && metric !== "replication_apply_lag") {

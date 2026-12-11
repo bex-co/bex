@@ -62,7 +62,17 @@ interface SvgLineChartProps {
   markersServiceId?: string;
   /** Per-instance chart actions (w4/717: Render's click-a-series action card). */
   instanceActions?: ChartInstanceActions;
+  /**
+   * The selected range, [start, end] in ms, for x to span. The data's own
+   * span still widens it, so an hourly sample stamped before the range's
+   * start stays on the plot. Without it, or for a bound that is not a finite
+   * number, x spans the data alone.
+   */
+  domain?: readonly [start: number, end: number];
 }
+
+/** A lone sample's dot: about the 2px line's weight, under the 4px hover dot. */
+const LONE_POINT_RADIUS = 3;
 
 interface OpenInstanceMenu {
   instanceId: string;
@@ -78,7 +88,8 @@ interface OpenInstanceMenu {
  * snaps to the nearest sample time. Accepts one or many series; x is mapped by
  * timestamp (not index) so series that start late — a pod created mid-range —
  * still align. The area wash only draws for a single series (stacked washes
- * turn to mud).
+ * turn to mud). A series of one sample, which no line can stroke, draws as a
+ * dot (w3-routine/237).
  */
 export function SvgLineChart({
   unit,
@@ -88,6 +99,7 @@ export function SvgLineChart({
   markers,
   markersServiceId,
   instanceActions,
+  domain,
 }: SvgLineChartProps) {
   const { t, i18n } = useTranslations();
   const [activeFrame, setActiveFrame] = useState<number | null>(null);
@@ -97,9 +109,21 @@ export function SvgLineChart({
   const { ref: svgRef, box } = useChartBox<SVGSVGElement>();
   const { width: WIDTH, height: HEIGHT } = box;
 
+  // Keyed by the bounds, not the tuple, so a caller's fresh array each
+  // render does not re-lay the chart.
+  const [domainStart, domainEnd] = domain ?? [];
   const geo = useMemo(
-    () => buildGeometry(series, referenceValue, unit, WIDTH, HEIGHT),
-    [series, referenceValue, unit, WIDTH, HEIGHT],
+    () =>
+      buildGeometry(
+        series,
+        referenceValue,
+        unit,
+        WIDTH,
+        HEIGHT,
+        domainStart,
+        domainEnd,
+      ),
+    [series, referenceValue, unit, WIDTH, HEIGHT, domainStart, domainEnd],
   );
 
   const eventClusters = useMemo(
@@ -379,23 +403,39 @@ export function SvgLineChart({
           <ChartEventLines clusters={eventClusters} height={HEIGHT} />
         )}
 
-        {/* Area wash (~10% opacity, single series only) then the 2px lines. */}
-        {paths.map((p, i) => (
-          <g key={i}>
-            {p.areaPath && (
-              <path d={p.areaPath} fill={p.color} opacity={0.1} stroke="none" />
-            )}
-            <path
-              d={p.linePath}
-              fill="none"
-              stroke={p.color}
-              strokeWidth={2}
-              strokeDasharray={p.dashed ? "4 3" : undefined}
-              strokeLinejoin="round"
-              strokeLinecap="round"
+        {/* Area wash (~10% opacity, single series only) then the 2px lines;
+            a lone sample, which no line strokes, as a dot. */}
+        {paths.map((p, i) =>
+          p.dot ? (
+            <circle
+              key={i}
+              cx={p.dot.x}
+              cy={p.dot.y}
+              r={LONE_POINT_RADIUS}
+              fill={p.color}
             />
-          </g>
-        ))}
+          ) : (
+            <g key={i}>
+              {p.areaPath && (
+                <path
+                  d={p.areaPath}
+                  fill={p.color}
+                  opacity={0.1}
+                  stroke="none"
+                />
+              )}
+              <path
+                d={p.linePath}
+                fill="none"
+                stroke={p.color}
+                strokeWidth={2}
+                strokeDasharray={p.dashed ? "4 3" : undefined}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+            </g>
+          ),
+        )}
 
         {/* Crosshair + active markers, one per series with a sample here. */}
         {active && (
@@ -656,6 +696,8 @@ interface LineGeometry {
     areaPath: string;
     color: string;
     dashed?: boolean;
+    /** A one-sample series' point, drawn as a dot instead of its path. */
+    dot: { x: number; y: number } | null;
   }[];
   /** y of the reference line, when one is drawn. */
   referenceY: number | null;
@@ -664,15 +706,15 @@ interface LineGeometry {
   /** The time domain the x axis spans. */
   minT: number;
   maxT: number;
-  /** xForT's inverse; null for a single sample time, which spans no time. */
+  /** xForT's inverse; null when the domain is a single instant. */
   tForX: ((x: number) => number) | null;
 }
 
 /**
- * Time-mapped geometry shared by every series: x from the union time domain,
- * y from the union value domain (plus the reference value when it's close
- * enough to the data to draw without flattening it). Null when there is
- * nothing to draw.
+ * Time-mapped geometry shared by every series: x from the union time domain
+ * (widened to the caller's [domainStart, domainEnd] when given), y from the
+ * union value domain (plus the reference value when it's close enough to the
+ * data to draw without flattening it). Null when there is nothing to draw.
  */
 function buildGeometry(
   seriesList: LineSeriesInput[],
@@ -680,14 +722,20 @@ function buildGeometry(
   unit: string,
   WIDTH: number,
   HEIGHT: number,
+  domainStart: number | undefined,
+  domainEnd: number | undefined,
 ): LineGeometry | null {
   const drawn = seriesList.filter((s) => s.points.length > 0);
   if (drawn.length === 0) {
     return null;
   }
 
-  let minT = Infinity;
-  let maxT = -Infinity;
+  let minT =
+    domainStart != null && Number.isFinite(domainStart)
+      ? domainStart
+      : Infinity;
+  let maxT =
+    domainEnd != null && Number.isFinite(domainEnd) ? domainEnd : -Infinity;
   let dataMax = 0;
   let minVal = 0;
   for (const { points } of drawn) {
@@ -739,7 +787,18 @@ function buildGeometry(
       drawn.length === 1 && !s.dashed
         ? `${line} L${xForT(Date.parse(last.timestamp))},${PAD.top + innerHeight} L${xForT(Date.parse(first.timestamp))},${PAD.top + innerHeight} Z`
         : "";
-    return { linePath: line, areaPath: area, color: s.color, dashed: s.dashed };
+    // SVG never strokes a lone moveto, so a one-sample series is a dot.
+    const dot =
+      s.points.length === 1
+        ? { x: xForT(Date.parse(first.timestamp)), y: yFor(first.value) }
+        : null;
+    return {
+      linePath: line,
+      areaPath: area,
+      color: s.color,
+      dashed: s.dashed,
+      dot,
+    };
   });
 
   const yTicks = tickValues.map((v, i) => ({

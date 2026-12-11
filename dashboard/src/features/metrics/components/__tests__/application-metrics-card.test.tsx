@@ -806,11 +806,13 @@ describe("ApplicationMetricsCard usage header across instances (w4/258)", () => 
   }
 
   /** The lines the CPU chart draws, the only chart with points, once drawn. */
+  /** The series the CPU chart draws: a line each, or a lone sample's dot. */
   async function cpuLines(): Promise<number> {
     const chart = await screen.findByRole("img", { name: /data point/ });
-    return [...chart.querySelectorAll("path[stroke]")].filter(
+    const lines = [...chart.querySelectorAll("path[stroke]")].filter(
       (path) => path.getAttribute("stroke") !== "none",
-    ).length;
+    );
+    return lines.length + chart.querySelectorAll("circle").length;
   }
 
   const OLD = "web-old";

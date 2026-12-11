@@ -1,8 +1,9 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SvgLineChart, EmptyChart, ChartLegend } from "../svg-line-chart";
 import type { ChartInstanceActions } from "../chart-instance-menu";
+import type { ChartEventMarker } from "@/features/metrics/lib/chart-events";
 
 const POINTS = [
   { timestamp: "2026-07-06T09:00:00Z", value: 1 },
@@ -70,6 +71,161 @@ describe("SvgLineChart small positive values", () => {
   });
 });
 
+// w3-routine/237: an hourly chart (Outbound Bandwidth) holds one sample on
+// Last hour and in a service's first hours. It spans the selected range,
+// and a series of one sample, which no line strokes, draws as a dot.
+describe("SvgLineChart over a selected range, with lone samples", () => {
+  const HOUR = 3_600_000;
+  const T0 = Date.parse("2026-12-09T16:00:00Z");
+  const at = (ms: number) => new Date(ms).toISOString();
+  const TWELVE_HOURS = [T0, T0 + 12 * HOUR] as const;
+
+  /** The plot's left and right edges: the gridlines' ends. */
+  function plotEdges(container: HTMLElement) {
+    const grid = container.querySelector("svg g > line")!;
+    return {
+      left: Number(grid.getAttribute("x1")),
+      right: Number(grid.getAttribute("x2")),
+    };
+  }
+  const dots = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll("svg circle"), (c) => ({
+      cx: Number(c.getAttribute("cx")),
+      fill: c.getAttribute("fill"),
+    }));
+  const strokedPaths = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll("svg path")).filter(
+      (p) => p.getAttribute("fill") === "none",
+    );
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("dots a lone sample at its own time, ticks time across the range, and marks an event at its own time", () => {
+    // Measured, so the time axis draws (unmeasured it waits for the browser).
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+      DOMRect.fromRect({ width: 600, height: 180 }),
+    );
+    const markers: ChartEventMarker[] = [
+      {
+        id: "evt-1",
+        time: T0 + 10 * HOUR,
+        kind: "success",
+        labelKey: "metrics.eventDeployLive",
+      },
+    ];
+    const { container } = render(
+      <SvgLineChart
+        unit="bytes"
+        series={[
+          {
+            points: [{ timestamp: at(T0 + 9 * HOUR), value: 4267 }],
+            color: "var(--series-4)",
+          },
+        ]}
+        domain={TWELVE_HOURS}
+        markers={markers}
+      />,
+    );
+    const { left, right } = plotEdges(container);
+    const xAt = (hours: number) => left + (hours / 12) * (right - left);
+
+    expect(dots(container)).toEqual([
+      { cx: expect.closeTo(xAt(9), 6), fill: "var(--series-4)" },
+    ]);
+    expect(strokedPaths(container)).toHaveLength(0);
+
+    const timeTicks = Array.from(
+      container.querySelectorAll('svg text[text-anchor="middle"]'),
+      (t) => Number(t.getAttribute("x")),
+    );
+    expect(timeTicks.length).toBeGreaterThanOrEqual(3);
+    expect(Math.min(...timeTicks)).toBeLessThan(xAt(3));
+    expect(Math.max(...timeTicks)).toBeGreaterThan(xAt(9));
+
+    const eventLine = container.querySelector(
+      'svg line[stroke-dasharray="3 3"]',
+    )!;
+    expect(Number(eventLine.getAttribute("x1"))).toBeCloseTo(xAt(10), 6);
+  });
+
+  it("keeps a sample stamped before the range's start on the plot, at its left edge", () => {
+    // Last 30 minutes at 04:03: the 03:00 hour's sample opened before it.
+    const end = Date.parse("2026-12-10T04:03:00Z");
+    const { container } = render(
+      <SvgLineChart
+        unit="bytes"
+        series={[
+          {
+            points: [{ timestamp: "2026-12-10T03:00:00Z", value: 1 }],
+            color: "var(--series-4)",
+          },
+        ]}
+        domain={[end - 30 * 60_000, end]}
+      />,
+    );
+    expect(dots(container)).toEqual([
+      { cx: plotEdges(container).left, fill: "var(--series-4)" },
+    ]);
+  });
+
+  it("dots each of several one-sample series in its own hue", () => {
+    const sample = (value: number) => [{ timestamp: at(T0 + 9 * HOUR), value }];
+    const { container } = render(
+      <SvgLineChart
+        unit="bytes"
+        series={[
+          { points: sample(4267), color: "var(--series-4)" },
+          { points: sample(0), color: "var(--series-8)" },
+          { points: sample(0), color: "var(--series-12)" },
+        ]}
+        domain={TWELVE_HOURS}
+      />,
+    );
+    expect(dots(container).map((d) => d.fill)).toEqual([
+      "var(--series-4)",
+      "var(--series-8)",
+      "var(--series-12)",
+    ]);
+  });
+
+  it("strokes a series of several samples as a line, with no dots", () => {
+    const { container } = render(
+      <SvgLineChart
+        unit="cpu"
+        series={[
+          { points: POINTS, color: "var(--chart-1)" },
+          { points: POINTS.slice(1), color: "var(--chart-2)" },
+        ]}
+      />,
+    );
+    expect(
+      strokedPaths(container).map((p) => p.getAttribute("stroke")),
+    ).toEqual(["var(--chart-1)", "var(--chart-2)"]);
+    expect(dots(container)).toEqual([]);
+  });
+
+  it("spans the data alone without a range, or with one that is not a time", () => {
+    for (const domain of [undefined, [NaN, NaN] as const]) {
+      const { container, unmount } = render(
+        <SvgLineChart
+          unit="cpu"
+          series={[{ points: POINTS, color: "var(--chart-1)" }]}
+          domain={domain}
+        />,
+      );
+      const { left, right } = plotEdges(container);
+      const xs = Array.from(
+        strokedPaths(container)[0]
+          .getAttribute("d")!
+          .matchAll(/[ML]([\d.]+),/g),
+        (m) => Number(m[1]),
+      );
+      expect(xs).toEqual([left, (left + right) / 2, right]);
+      unmount();
+    }
+  });
+});
+
 describe("EmptyChart", () => {
   it("renders the 'no data' message at the given height", () => {
     const { container } = render(<EmptyChart height={120} />);
@@ -118,7 +274,11 @@ describe("ChartLegend", () => {
     const { container } = render(
       <ChartLegend
         entries={[
-          { color: "red", label: "503 Service Unavailable", legendLabel: "503" },
+          {
+            color: "red",
+            label: "503 Service Unavailable",
+            legendLabel: "503",
+          },
         ]}
       />,
     );

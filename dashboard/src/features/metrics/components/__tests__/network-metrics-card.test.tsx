@@ -387,7 +387,10 @@ describe("NetworkMetricsCard", () => {
           labels: (opts && "quantiles" in opts
             ? { quantile: String(q) }
             : {}) as Record<string, string>,
-          points: [{ timestamp: "2026-07-06T09:00:00Z", value: Number(q) }],
+          points: [
+            { timestamp: "2026-07-06T09:00:00Z", value: Number(q) },
+            { timestamp: "2026-07-06T09:01:00Z", value: Number(q) },
+          ],
         })),
       };
     });
@@ -1305,6 +1308,38 @@ describe("NetworkMetricsCard", () => {
     expect(
       tooltip.queryByText("Service-Initiated (Private Link)"),
     ).not.toBeInTheDocument();
+  });
+
+  // w3-routine/237: an hourly read leaves Last hour one sample per type. The
+  // chart spans the window, so the 09:00 sample sits at its start, as a dot
+  // per type, not alone at the centre of a chart spanning no time.
+  it("spans the window, dotting each traffic type's one hourly sample at its own time", () => {
+    const hourly = (source: string, value: number) => ({
+      ...trafficSeries(source, value),
+      points: [{ timestamp: "2026-07-06T09:00:00Z", value }],
+    });
+    mockUseMetrics.mockImplementation((_resource, metric) =>
+      metric === "bandwidth"
+        ? {
+            ...emptyResult(),
+            series: [hourly("http", 4267), hourly("nat", 0)],
+          }
+        : emptyResult(),
+    );
+
+    renderCard();
+
+    const chart = screen.getByRole("img", { name: /1 data point$/ });
+    const plotLeft = chart.querySelector("g > line")!.getAttribute("x1");
+    expect(
+      Array.from(chart.querySelectorAll("circle"), (dot) => [
+        dot.getAttribute("cx"),
+        dot.getAttribute("fill"),
+      ]),
+    ).toEqual([
+      [plotLeft, "var(--series-4)"],
+      [plotLeft, "var(--series-8)"],
+    ]);
   });
 
   // The w1/m50 three-state contract: data with a degradation annotation,

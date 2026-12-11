@@ -146,6 +146,13 @@ export function OutboundBandwidth({
           series={series}
           markers={markers ?? NO_MARKERS}
           markersServiceId={markersServiceId}
+          // The selected range, not its hourly samples' span: Last hour
+          // holds one sample, which would otherwise be the whole x axis,
+          // with every event on it (w3-routine/237).
+          domain={[
+            Date.parse(window.startTime ?? ""),
+            Date.parse(window.endTime ?? ""),
+          ]}
         />
         {/* Each type is named in the tooltip, with no legend, as Render's
             line charts name a series (w2/089). */}
