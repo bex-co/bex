@@ -19,7 +19,7 @@
 
 # The helper is a static, standard-library-only binary: it builds from its own
 # source and go.mod with no module download, cross-compiled on the build host.
-FROM --platform=$BUILDPLATFORM golang:1.26.11@sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12@sha256:2c0eaf6743e8e92dbd002be17345b4abe0579a4c76cb393d2bd7cf1c6d23f8bb AS builder
 ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /workspace/backend

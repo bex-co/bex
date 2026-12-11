@@ -13,7 +13,7 @@
 # binary below is CGO_ENABLED=0 with GOARCH=${TARGETARCH}, so an ARM64 runner
 # no longer compiles amd64 under emulation (w6/m158). Go cross-builds are
 # byte-identical to native ones.
-FROM --platform=$BUILDPLATFORM golang:1.26.11@sha256:957952ae74dc010608717144399a59a2c6e82ea03d63be1c7ff6577c5a135f93 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12@sha256:2c0eaf6743e8e92dbd002be17345b4abe0579a4c76cb393d2bd7cf1c6d23f8bb AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
