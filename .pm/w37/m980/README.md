@@ -1,17 +1,17 @@
 # w37 · m980 — A service's deploy budget is spent only by callers who may deploy it, and answers Render's rate-limit headers
 
-**Worker:** worker37 **Goal:** Render's ten-a-minute per-service budget for updates, deploys, suspend, resume and deploy hooks is spent only by requests that may act on that service, keyed by its canonical id, and every answer carries that bucket's `Ratelimit-*` headers. **Status:** todo
+**Worker:** worker37 **Goal:** Render's ten-a-minute per-service budget for updates, deploys, suspend, resume and deploy hooks is spent only by requests that may act on that service, keyed by its canonical id, and every answer carries that bucket's `Ratelimit-*` headers. **Status:** todo (t001, t002 and t004–t006 done)
 
 ## Tasks (in order)
 
 | id | title | est | depends_on |
 | --- | --- | --- | --- |
-| t001 | [Charge a service's deploy bucket only after the caller may deploy it, keyed by its `srv-` id](t001.md) | 50m | — |
-| t002 | [A settled deploy spend answers the bucket's `Ratelimit-*` headers, and a refusal its `Retry-After`](t002.md) | 30m | t001 |
+| t001 | [Charge a service's deploy bucket only after the caller may deploy it, keyed by its `srv-` id](done/t001.md) — **DONE** | 50m | — |
+| t002 | [A settled deploy spend answers the bucket's `Ratelimit-*` headers, and a refusal its `Retry-After`](done/t002.md) — **DONE** | 30m | t001 |
 | t003 | [Live check on dev-37](t003.md) | 30m | t002 |
-| t004 | [Render parity](t004.md) | 20m | t003 |
-| t005 | [Simplify](t005.md) | 15m | t004 |
-| t006 | [Test coverage](t006.md) | 30m | t004 |
+| t004 | [Render parity](done/t004.md) — **DONE** | 20m | t003 |
+| t005 | [Simplify](done/t005.md) — **DONE** | 15m | t004 |
+| t006 | [Test coverage](done/t006.md) — **DONE** | 30m | t004 |
 | t007 | [Closeout](t007.md) | 15m | t006 |
 
 ## Definition of done
@@ -30,3 +30,9 @@
 - **Expected outcome:** Nobody outside a workspace can stop its services from deploying by spending their budget. A client reads the same remaining budget whichever spelling it used.
 - **Why now:** Any signed-in caller can block another tenant's deploys, suspends and deploy hooks for a minute at a time with ten refused calls. w22/042 and w8-routine/410 just settled the per-service row, so its spend point is the open part.
 - **Render parity:** Included: REST and MCP rate-limited operations and deploy hooks.
+
+## Outcome
+
+- **2026-12-11:** A service's deploy row is spent only once the verb has authorized the caller, keyed by the service's `srv-` id (`core.SettleDeployRowSpend`), on REST, MCP and, as before, deploy hooks. Until then the request holds one token of its caller's own general bucket, which the settle gives back. Another workspace's calls, a read-only key's, a viewer's and an unknown id's are refused on that token, open no bucket and leave the owner's ten whole. Every spelling a surface resolves (id, name, MCP suspend and resume's padded ids) shares the bucket, and each settled call answers that bucket's `RateLimit-*` headers, with `Retry-After` and REST's `{"id":"rate_limited",…}` 429 or MCP's `rate_limited` tool error on refusal. Definition of done items 1–3 hold in `lego/backend/internal/api/render_ratelimit_test.go` against the composed server; item 4 holds: `go test ./...` passes in `lego/backend`.
+- **Reading of item 2's padded spellings:** REST paths and MCP `trigger_deploy` take the id as given, as Render's API does, so a padded id there is a 404 that spends nothing rather than the service's eleventh call; MCP `suspend_service` and `resume_service`, which trim, spend the service's bucket.
+- **Left:** t003's live check (definition of done items 1–3 on a real bex-api). `dev-37` cannot exist: `scripts/dev-env.sh` takes 1 to 10, and this host has no kind, kubectl or helm. It runs on production as the QA user once its pin carries this change, then t007 closes out, closing w34-routine/506 and 520.

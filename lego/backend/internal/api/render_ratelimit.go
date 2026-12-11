@@ -18,7 +18,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"time"
 
@@ -36,6 +35,13 @@ import (
 // first. GraphQL is the dashboard's transport, not a Render surface, so it
 // keeps the general budget; so does a Kratos session on REST, which is the
 // dashboard's browser (Render's public API takes API keys only).
+//
+// The deploy row is the exception to "one token of one row" at the limiter: it
+// is ten a minute per service, so only a caller the verb has authorized spends
+// it, keyed by the service's srv- id (core.SettleDeployRowSpend, w37/m980).
+// Until then the request holds one token of the caller's own budget, which the
+// settle gives back: a refused call (another workspace's, a read-only key's,
+// an unknown id) costs the caller and never the service.
 
 // renderRateRow is one row of Render's table.
 type renderRateRow string
@@ -178,8 +184,9 @@ func (l *RenderRateLimits) SetSharedStore(store core.RateLimitStore) {
 	}
 }
 
-// ServiceDeploys is the deploy row's limiter, keyed by service id. A deploy
-// hook spends it too: Render counts hooks in the same ten a minute.
+// ServiceDeploys is the deploy row's limiter, keyed by service id. The verbs
+// spend it once they have authorized the caller, and a deploy hook once its
+// key names the service: Render counts hooks in the same ten a minute.
 func (l *RenderRateLimits) ServiceDeploys() *core.KeyedRateLimiter[string] {
 	return l.rows[renderRowDeploy]
 }
@@ -191,18 +198,11 @@ func renderLimited(ctx context.Context) bool {
 	return core.RenderLimitedCaller(ctx)
 }
 
-// buckets are what one request of row spends: that row's bucket alone. The
-// deploy row is keyed by service, every other row by the caller's user; an
-// operation of the deploy row with no service id falls back to the write row.
-func (l *RenderRateLimits) buckets(ctx context.Context, row renderRateRow, serviceID string) []core.RateLimitBucket {
-	key := serviceID
-	if row != renderRowDeploy || serviceID == "" {
-		if row == renderRowDeploy {
-			row = renderRowWrite
-		}
-		key = core.RateLimitUser(ctx, l.Keys)
-	}
-	return []core.RateLimitBucket{l.rows[row].Handle(key)}
+// bucket is what one request of a per-user row spends: the caller's user's
+// bucket of that row. The deploy row is per service and spent by the verb
+// (ServiceDeploys).
+func (l *RenderRateLimits) bucket(ctx context.Context, row renderRateRow) core.RateLimitBucket {
+	return l.rows[row].Handle(core.RateLimitUser(ctx, l.Keys))
 }
 
 // renderRESTOperations is the REST mount's hook into the general limiter
@@ -213,6 +213,9 @@ type renderRESTOperations struct {
 	limits   *RenderRateLimits
 	rest     *http.ServeMux
 	contract *renderOpenAPIContract
+	// general is the limiter whose caller bucket a deploy-row request holds
+	// until its verb settles (core.SettleDeployRowSpend).
+	general *RateLimiter
 }
 
 func (o renderRESTOperations) RequestBuckets(r *http.Request) []core.RateLimitBucket {
@@ -230,12 +233,18 @@ func (o renderRESTOperations) RequestBuckets(r *http.Request) []core.RateLimitBu
 	if pattern == "" {
 		return nil
 	}
-	route, params, _, ok := o.contract.renderOperation(pattern, probe)
+	route, _, _, ok := o.contract.renderOperation(pattern, probe)
 	if !ok {
 		return nil
 	}
 	row := renderOperationRow(compatOperationID(route.Operation.OperationID), probe.Method)
-	return o.limits.buckets(r.Context(), row, params["serviceId"])
+	if row == renderRowDeploy {
+		// The verb spends the service's bucket once it has authorized the
+		// caller and gives this token back; its workspace's general bucket,
+		// which no Render row spends (w22/042), is left alone.
+		return []core.RateLimitBucket{o.general.Handle(o.general.callerKey(r))}
+	}
+	return []core.RateLimitBucket{o.limits.bucket(r.Context(), row)}
 }
 
 // restRateLimitMiddleware is the general limiter for the REST mount, which
@@ -244,8 +253,9 @@ func (s *Server) restRateLimitMiddleware(restMux *http.ServeMux, contract *rende
 	if s.RateLimiter == nil || s.RenderRateLimits == nil {
 		return s.rateLimitMiddleware()
 	}
-	ops := operationChain{s.RateLimiter.Operations, renderRESTOperations{limits: s.RenderRateLimits, rest: restMux, contract: contract}}
-	return func(next http.Handler) http.Handler { return s.RateLimiter.middlewareWith(ops, next) }
+	rl := s.RateLimiter
+	ops := operationChain{rl.Operations, renderRESTOperations{limits: s.RenderRateLimits, rest: restMux, contract: contract, general: rl}}
+	return func(next http.Handler) http.Handler { return rl.middlewareWith(ops, next) }
 }
 
 // LimitRenderOperations gives the Render-contract REST operations and MCP
@@ -268,10 +278,10 @@ func (s *Server) LimitRenderOperations() {
 	if s.Deploys != nil {
 		s.Deploys.ServiceDeployRate = s.RenderRateLimits.ServiceDeploys()
 	}
-	// The suspend, resume and update verbs settle name spellings onto the
-	// same per-service bucket the trigger verb and the deploy hook spend, so
-	// apps verbs share the limiter instance (w22/042 limits deploys per
-	// service, however the caller spells it).
+	// The suspend, resume and update verbs spend the same per-service bucket
+	// the trigger verb and the deploy hook spend, so apps verbs share the
+	// limiter instance (w22/042 limits deploys per service, however the
+	// caller spells it).
 	if s.Apps != nil {
 		s.Apps.ServiceDeployRate = s.RenderRateLimits.ServiceDeploys()
 	}
@@ -280,7 +290,9 @@ func (s *Server) LimitRenderOperations() {
 // mcpRenderRateLimits charges a Render MCP tool call to its row and gives the
 // request's general token back, so the call is counted once, as its REST
 // request is. A bex-only tool, a call no HTTP limiter admitted (stdio) and a
-// session caller keep the general budget.
+// session caller keep the general budget. A deploy-row tool keeps the general
+// token until its verb has authorized the caller and spends the service's
+// bucket in its place (core.SettleDeployRowSpend).
 func (s *Server) mcpRenderRateLimits(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		call, ok := req.(*mcp.CallToolRequest)
@@ -289,19 +301,12 @@ func (s *Server) mcpRenderRateLimits(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 		row, ok := renderMCPToolRows[call.Params.Name]
 		scope := core.RateLimitScopeFrom(ctx)
-		if !ok || scope == nil || !renderLimited(ctx) {
+		if !ok || row == renderRowDeploy || scope == nil || !renderLimited(ctx) {
 			return next(ctx, method, req)
-		}
-		var args struct {
-			ServiceID string `json:"serviceId"`
-		}
-		if row == renderRowDeploy {
-			_ = json.Unmarshal(call.Params.Arguments, &args)
 		}
 		now := s.RateLimiter.clock()
 		scope.Refund(ctx, now)
-		buckets := s.RenderRateLimits.buckets(ctx, row, args.ServiceID)
-		states, err := core.ChargeRateLimit(ctx, scope.Header(), now, "rate_limited", buckets...)
+		states, err := core.ChargeRateLimit(ctx, scope.Header(), now, core.RateLimitedCode, s.RenderRateLimits.bucket(ctx, row))
 		if err != nil {
 			return mcpCallError(ctx, core.MCPError(err)), nil
 		}

@@ -126,25 +126,22 @@ func (rl *RateLimiter) QuietMiddleware(next http.Handler) http.Handler {
 // mount adds Render's per-endpoint rows to the sandbox classes (w8/410).
 func (rl *RateLimiter) middlewareWith(ops OperationLimits, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		workspace := rl.workspaceKey(r)
 		var buckets []core.RateLimitBucket
 		if ops != nil {
 			buckets = ops.RequestBuckets(r)
 		}
-		classified := buckets != nil
-		if !classified {
-			buckets = rl.generalBuckets(r, workspace)
+		if buckets == nil {
+			buckets = rl.generalBuckets(r, rl.workspaceKey(r))
 		}
 		admitted, usedStore := rl.reserve(w, r, 1, buckets)
 		if !admitted {
 			return
 		}
-		if !classified {
-			// A GraphQL field or an MCP tool with a budget of its own is only
-			// known once the body is read: it charges that budget and gives
-			// this token back.
-			r = r.WithContext(core.WithRateLimitScope(r.Context(), core.NewRateLimitScope(w.Header(), buckets, usedStore)))
-		}
+		// A GraphQL field or an MCP tool with a budget of its own is only
+		// known once the body is read, and a deploy-row verb's service once
+		// the caller is authorized: it charges that budget and gives this
+		// token back.
+		r = r.WithContext(core.WithRateLimitScope(r.Context(), core.NewRateLimitScope(w.Header(), buckets, usedStore)))
 		next.ServeHTTP(w, r)
 	})
 }
@@ -283,7 +280,7 @@ func writeTooManyRequests(w http.ResponseWriter, r *http.Request, retryAfterSeco
 		return
 	}
 	core.WriteJSON(w, http.StatusTooManyRequests, map[string]any{
-		"id":      "rate_limited",
+		"id":      core.RateLimitedCode,
 		"message": core.RateLimitExceededMessage(retryAfterSeconds),
 	})
 }

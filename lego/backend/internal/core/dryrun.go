@@ -57,12 +57,19 @@ func (b *Base) PreviewOf(ctx context.Context, labels map[string]string, relation
 	return context.WithValue(ctx, dryRunKey{}, mayPerform)
 }
 
+// PreviewMayPerform reports whether the caller may perform the verb ctx
+// serves: always outside a dry-run, and in one (PreviewOf) only when the
+// caller holds every relation the real call authorizes against.
+func PreviewMayPerform(ctx context.Context) bool {
+	mayPerform, dryRun := ctx.Value(dryRunKey{}).(func() bool)
+	return !dryRun || mayPerform()
+}
+
 // BillingHiddenFromPreview reports a dry-run by a caller who may not perform
 // the real verb (PreviewOf): every billing gate passes it, as does a refusal
 // that reads the workspace's metered usage.
 func BillingHiddenFromPreview(ctx context.Context) bool {
-	mayPerform, dryRun := ctx.Value(dryRunKey{}).(func() bool)
-	return dryRun && !mayPerform()
+	return !PreviewMayPerform(ctx)
 }
 
 // DryRunCreate runs obj's Create through the API server's admission — schema

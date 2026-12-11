@@ -734,13 +734,13 @@ func (s *Service) preflightServicePatch(ctx context.Context, id string, p Servic
 	if err != nil {
 		return ctx, nil, nil, err
 	}
-	// Settle the limiter's spelling spend onto the service's canonical bucket
-	// (core.SettleDeployRowSpend): a name-spelled PATCH shares the ten a
-	// minute with every other spelling and surface. A resolved patch counts
-	// here, before its rows' checks, as the limiter counts it before the
-	// validator; the fieldless no-op above never resolves, so it spends only
-	// the limiter's spelling bucket.
-	if err := core.SettleDeployRowSpend(ctx, s.ServiceDeployRate, s.Now(), id, core.AppPublicID(a)); err != nil {
+	// Once authorized, a Render-surface PATCH spends the service's deploy row,
+	// whatever its spelling (core.SettleDeployRowSpend), before its rows'
+	// checks: a refused field still counts, as on every other row. A dry-run
+	// spends it only for a caller who may make the save it previews, so a
+	// viewer cannot exhaust the service's deploys. The fieldless no-op above
+	// changes nothing and spends only the caller's own budget.
+	if err := core.SettleDeployRowSpend(ctx, s.ServiceDeployRate, s.Now(), core.AppPublicID(a)); err != nil {
 		return ctx, nil, nil, err
 	}
 	if p.NotifyOnFail != nil && p.NotificationsToSend != nil {

@@ -465,19 +465,28 @@ func ReserveEach(now time.Time, n int, buckets ...*rate.Limiter) (taken []*rate.
 	return taken, 0
 }
 
+// RateLimitedCode is the code of a rate limiter's refusal: an MCP tool
+// error's ("rate_limited: rate limit exceeded; retry in …") and, on REST, its
+// 429 body's Render error id ({"id":"rate_limited","message":…}).
+const RateLimitedCode = "rate_limited"
+
 // ChargeRateLimit takes one token from every bucket at now, or none. On a
 // refusal it writes the refusal's Retry-After and RateLimit headers to h (nil
 // writes nothing) and returns the surface's 429 coded code: what a GraphQL
-// field or an MCP tool with a budget of its own answers. On admission it
-// returns the post-take bucket states so callers can refresh response headers.
+// field or an MCP tool with a budget of its own answers, and on REST (a
+// deploy-row verb's SettleDeployRowSpend) a body with the limiter's own id.
+// On admission it returns the post-take bucket states so callers can refresh
+// response headers.
 func ChargeRateLimit(ctx context.Context, h http.Header, now time.Time, code string, buckets ...RateLimitBucket) ([]RateLimitBucketState, error) {
 	states, wait, _ := TakeRateLimitBuckets(ctx, now, 1, buckets...)
 	if wait == 0 {
 		return states, nil
 	}
 	seconds := SetRateLimitRefusal(h, wait, states...)
-	return nil, NewTooManyRequestsError(code, RateLimitExceededMessage(seconds),
+	err := NewTooManyRequestsError(code, RateLimitExceededMessage(seconds),
 		map[string]any{"retryAfterSeconds": seconds})
+	err.Fields = map[string]any{"id": RateLimitedCode}
+	return nil, err
 }
 
 // RateLimitExceededMessage is a rate-limit refusal's message on every surface:
@@ -491,38 +500,6 @@ func RateLimitExceededMessage(retryAfterSeconds int) string {
 	return fmt.Sprintf("rate limit exceeded; retry in %d seconds", retryAfterSeconds)
 }
 
-// WithSettleDeployRow notes that ctx serves a Render public-API deploy-row
-// operation (a REST update/deploy/suspend/resume or an MCP deploy tool): the
-// rate limiter already spent the address spelling the caller used, and the
-// verb settles that spend onto the service's canonical bucket once it resolves
-// the service (SettleDeployRowSpend). Only Render-surface adapters set it;
-// the dashboard (GraphQL), internal callers and the deploy hook (which spends
-// the canonical bucket directly) never do, so they are unaffected.
-func WithSettleDeployRow(ctx context.Context) context.Context {
-	return context.WithValue(ctx, settleDeployRowKey{}, true)
-}
-
-// SettleDeployRowFrom reports whether ctx serves a Render deploy-row
-// operation that still owes its service's canonical bucket.
-func SettleDeployRowFrom(ctx context.Context) bool {
-	settle, _ := ctx.Value(settleDeployRowKey{}).(bool)
-	return settle
-}
-
-type settleDeployRowKey struct{}
-
-// SettleDeployRowSpend charges one token of limiter's canonical-bucket for a
-// Render deploy-row operation the caller addressed as raw, after the verb
-// resolved it to the service whose public id is canonical. Render's deploy
-// row is one bucket per service, but bex also addresses services by name
-// (Render takes srv- ids only): without this, each spelling spends its own
-// bucket and the per-service budget multiplies. The limiter's own spend on
-// the raw spelling stands, so a name-spelled call costs that spelling's
-// bucket too — a phantom both spellings of one service share, and a second
-// bound no caller exceeds. A nil limiter (rate limiting disabled), a call
-// outside the Render surface, or an already-canonical spelling settles
-// nothing. On refusal it returns the surface's 429-coded error, as
-// ChargeRateLimit does.
 // RenderLimitedCaller reports whether the caller spends Render's rows: every
 // authenticated caller but a Kratos session, the dashboard's browser (whose
 // limits are the general budget). Single source of truth for the middleware
@@ -533,16 +510,56 @@ func RenderLimitedCaller(ctx context.Context) bool {
 	return ok && id.Subject != "" && id.Method != MethodSession
 }
 
-func SettleDeployRowSpend(ctx context.Context, limiter *KeyedRateLimiter[string], now time.Time, raw, canonical string) error {
-	if limiter == nil || !SettleDeployRowFrom(ctx) || !RenderLimitedCaller(ctx) || raw == canonical {
+// WithSettleDeployRow notes that ctx serves one Render public-API deploy-row
+// operation (a REST update, deploy, suspend or resume, or an MCP deploy tool),
+// which owes its service's bucket one token once the verb has authorized the
+// service (SettleDeployRowSpend). Only Render-surface adapters set it; the
+// dashboard (GraphQL), internal callers and the deploy hook (which spends the
+// service's bucket directly) never do, so they are unaffected. A ctx already
+// marked keeps its mark, so a verb that runs another deploy-row verb inside
+// the same request spends once.
+func WithSettleDeployRow(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(settleDeployRowKey{}).(*deployRowSettle); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, settleDeployRowKey{}, &deployRowSettle{})
+}
+
+type settleDeployRowKey struct{}
+
+// deployRowSettle is one request's debt to its service's deploy bucket.
+type deployRowSettle struct{ spent atomic.Bool }
+
+// SettleDeployRowSpend spends one token of the bucket limiter keeps for the
+// service whose public id is canonical, for the Render deploy-row operation
+// ctx serves, once the verb has resolved the caller's spelling and authorized
+// the caller (w37/m980). Render's deploy row is ten a minute per service
+// (api-docs.render.com/reference/rate-limiting): spending it before
+// authorization let any caller, another workspace's included, exhaust a
+// service's deploys with refused calls, and keying it by the spelling let a
+// name or a padded id spend a bucket of its own. Until the settle the request
+// holds one token of the caller's own budget (the general limiter's, or its
+// MCP request's), which the settle gives back, so an authorized call costs
+// the service's bucket alone and a refused one only the caller's.
+//
+// It spends once per request, writes the bucket's RateLimit headers to the
+// response (Retry-After too on a refusal), and on a refusal returns the
+// surface's 429-coded error, as ChargeRateLimit does. A nil limiter (rate
+// limiting disabled), an unmarked ctx, a caller outside the Render surface and
+// a dry-run by a caller who may not perform its real call spend nothing.
+func SettleDeployRowSpend(ctx context.Context, limiter *KeyedRateLimiter[string], now time.Time, canonical string) error {
+	settle, _ := ctx.Value(settleDeployRowKey{}).(*deployRowSettle)
+	if limiter == nil || settle == nil || !RenderLimitedCaller(ctx) || !PreviewMayPerform(ctx) || !settle.spent.CompareAndSwap(false, true) {
 		return nil
 	}
-	states, wait, _ := TakeRateLimitBuckets(ctx, now, 1, limiter.Handle(canonical))
-	if wait == 0 {
-		return nil
+	scope := RateLimitScopeFrom(ctx)
+	scope.Refund(ctx, now)
+	states, err := ChargeRateLimit(ctx, scope.Header(), now, RateLimitedCode, limiter.Handle(canonical))
+	if err != nil {
+		return err
 	}
-	seconds := SetRateLimitRefusal(nil, wait, states...)
-	return NewTooManyRequestsError("rate_limited", RateLimitExceededMessage(seconds), map[string]any{"retryAfterSeconds": seconds})
+	SetRateLimitHeaders(scope.Header(), false, states...)
+	return nil
 }
 
 // SetRateLimitRefusal writes a refused request's Retry-After (whole seconds,
@@ -559,11 +576,11 @@ func SetRateLimitRefusal(h http.Header, wait time.Duration, states ...RateLimitB
 
 // RateLimitScope is what the general limiter leaves in the context of a
 // request it admitted, for an operation that has a budget of its own and is
-// only known after the request is read (a GraphQL field, an MCP tool). Such an
-// operation charges its own buckets and gives the general ones back, so it is
-// counted once, as the same operation is on a REST route the limiter can
-// classify by its pattern. A nil scope is a request no limiter admitted
-// (a test, the stdio transport): every method is a no-op.
+// only known after the request is read (a GraphQL field, an MCP tool) or once
+// the caller is authorized (a deploy-row verb, SettleDeployRowSpend). Such an
+// operation charges its own buckets and gives back the ones the limiter took,
+// so it is counted once. A nil scope is a request no limiter admitted (a
+// test, the stdio transport): every method is a no-op.
 type RateLimitScope struct {
 	header    http.Header
 	general   []RateLimitBucket
@@ -573,8 +590,8 @@ type RateLimitScope struct {
 }
 
 // NewRateLimitScope records the response header a refusal may still write to,
-// the general buckets the request took one token from, and whether the shared
-// store handled the take.
+// the buckets the request's limiter took one token from, and whether the
+// shared store handled the take.
 func NewRateLimitScope(header http.Header, general []RateLimitBucket, usedStore bool) *RateLimitScope {
 	return &RateLimitScope{header: header, general: general, usedStore: usedStore}
 }

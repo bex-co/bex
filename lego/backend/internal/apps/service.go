@@ -7186,10 +7186,9 @@ func (s *Service) suspend(ctx context.Context, name string, anySuspendedNoOp boo
 	if err != nil {
 		return AppView{}, false, err
 	}
-	// Settle the limiter's spelling spend onto the service's canonical bucket
-	// (core.SettleDeployRowSpend): a name-spelled suspend shares the ten a
-	// minute with every other spelling and surface.
-	if err := core.SettleDeployRowSpend(ctx, s.ServiceDeployRate, s.Now(), name, core.AppPublicID(a)); err != nil {
+	// Once authorized, a Render-surface suspend spends the service's deploy
+	// row, whatever its spelling (core.SettleDeployRowSpend).
+	if err := core.SettleDeployRowSpend(ctx, s.ServiceDeployRate, s.Now(), core.AppPublicID(a)); err != nil {
 		return AppView{}, false, err
 	}
 	if err := s.requireUnprotected(ctx, a, "suspend"); err != nil {
@@ -7268,10 +7267,9 @@ func (s *Service) resumeService(ctx context.Context, name string, mode resumeMod
 	if err != nil {
 		return AppView{}, false, err
 	}
-	// Settle the limiter's spelling spend onto the service's canonical bucket
-	// (core.SettleDeployRowSpend): a name-spelled resume shares the ten a
-	// minute with every other spelling and surface.
-	if err := core.SettleDeployRowSpend(ctx, s.ServiceDeployRate, s.Now(), name, core.AppPublicID(a)); err != nil {
+	// Once authorized, a Render-surface resume spends the service's deploy
+	// row, whatever its spelling (core.SettleDeployRowSpend).
+	if err := core.SettleDeployRowSpend(ctx, s.ServiceDeployRate, s.Now(), core.AppPublicID(a)); err != nil {
 		return AppView{}, false, err
 	}
 	if err := s.requireUnprotected(ctx, a, "resume"); err != nil {

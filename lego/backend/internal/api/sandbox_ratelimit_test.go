@@ -45,10 +45,17 @@ import (
 
 // rateKeys maps each test bearer to the API key (OAuth client) it is, and
 // rateKeyCreators each key to the user who created it: key-a and key-b are one
-// user's, key-c another's.
+// user's, key-c another's. key-ro, key-v and key-x are renderRateServer's
+// read-only key, viewer's key and other workspace's key.
 var (
-	rateKeys        = map[string]string{"token-a": "key-a", "token-b": "key-b", "token-c": "key-c"}
-	rateKeyCreators = keyCreators{"key-a": "identity-1", "key-b": "identity-1", "key-c": "identity-2"}
+	rateKeys = map[string]string{
+		"token-a": "key-a", "token-b": "key-b", "token-c": "key-c",
+		"token-ro": "key-ro", "token-v": "key-v", "token-x": "key-x",
+	}
+	rateKeyCreators = keyCreators{
+		"key-a": "identity-1", "key-b": "identity-1", "key-c": "identity-2",
+		"key-ro": "identity-1", "key-v": "identity-4", "key-x": "identity-3",
+	}
 )
 
 type keyCreators map[string]string

@@ -305,47 +305,89 @@ func drain(bucket *rate.Limiter, now time.Time) int {
 	return n
 }
 
-// Settling a deploy-row spend onto the canonical bucket is a no-op without a
-// limiter, without the Render-surface mark, for a session caller (the
-// dashboard keeps the general budget), or for the canonical spelling itself.
-// Otherwise one token moves, and an empty bucket refuses with the surface's
-// 429-coded error.
-func TestSettleDeployRowSpendSettlesOnlyRenderSpellingCalls(t *testing.T) {
+// A deploy-row verb spends its service's bucket once it has authorized the
+// caller (w37/m980): once per request, whatever the spelling (the verb passes
+// the srv- id), giving back the token the request's limiter held for it, and
+// answering the bucket's RateLimit headers, with Retry-After on a refusal.
+// Nothing is spent without a limiter, without the Render-surface mark, for a
+// session caller (the dashboard keeps the general budget), or for a dry-run
+// by a caller who may not make the real call.
+func TestSettleDeployRowSpendSpendsTheServicesBucketOncePerAuthorizedRequest(t *testing.T) {
 	limiter := NewKeyedRateLimiter[string](10, 10, time.Minute, time.Minute)
 	apiKey := WithIdentity(t.Context(), Identity{Subject: "key-a", ClientID: "key-a", Method: MethodOAuth2})
 	session := WithIdentity(t.Context(), Identity{Subject: "user-a", Method: MethodSession})
-	marked := WithSettleDeployRow(apiKey)
-	now := time.Now()
-	if err := SettleDeployRowSpend(marked, limiter, now, "srv-web", "srv-web"); err != nil {
-		t.Fatalf("canonical spelling settles nothing, got %v", err)
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	remaining := func() float64 {
+		return PeekRateLimitBucket(t.Context(), now, limiter.Handle("srv-web")).Tokens
 	}
-	if err := SettleDeployRowSpend(t.Context(), limiter, now, "web", "srv-web"); err != nil {
-		t.Fatalf("unmarked call settles nothing, got %v", err)
+	// request is one Render-surface request: the limiter took a token of the
+	// caller's general bucket and left its scope, and the adapter marked it.
+	request := func(ctx context.Context) (context.Context, http.Header, *rate.Limiter) {
+		general := rate.NewLimiter(rate.Limit(500.0/60), 500)
+		general.ReserveN(now, 1)
+		h := http.Header{}
+		scope := NewRateLimitScope(h, []RateLimitBucket{LocalRateLimitBucket(general)}, false)
+		return WithRateLimitScope(WithSettleDeployRow(ctx), scope), h, general
 	}
-	if err := SettleDeployRowSpend(WithSettleDeployRow(session), limiter, now, "web", "srv-web"); err != nil {
-		t.Fatalf("session call settles nothing, got %v", err)
-	}
-	if err := SettleDeployRowSpend(marked, nil, now, "web", "srv-web"); err != nil {
-		t.Fatalf("disabled limiter settles nothing, got %v", err)
-	}
-	if err := SettleDeployRowSpend(marked, limiter, now, "web", "srv-web"); err != nil {
-		t.Fatalf("name spelling spends the service bucket, got %v", err)
-	}
-	for range 9 {
-		if err := SettleDeployRowSpend(marked, limiter, now, "web", "srv-web"); err != nil {
-			t.Fatalf("name spelling spends the service bucket, got %v", err)
+	viewerPreview := context.WithValue(apiKey, dryRunKey{}, func() bool { return false })
+	ownerPreview := context.WithValue(apiKey, dryRunKey{}, func() bool { return true })
+	for name, ctx := range map[string]context.Context{
+		"an unmarked call":                   apiKey,
+		"a session":                          WithSettleDeployRow(session),
+		"a viewer's dry-run":                 WithSettleDeployRow(viewerPreview),
+		"a call with rate limiting disabled": nil,
+	} {
+		l := limiter
+		if ctx == nil {
+			ctx, l = WithSettleDeployRow(apiKey), nil
+		}
+		if err := SettleDeployRowSpend(ctx, l, now, "srv-web"); err != nil || remaining() != 10 {
+			t.Fatalf("%s spent the service's bucket: err %v, %v tokens left", name, err, remaining())
 		}
 	}
-	err := SettleDeployRowSpend(marked, limiter, now, "web", "srv-web")
+
+	ctx, h, general := request(apiKey)
+	if err := SettleDeployRowSpend(ctx, limiter, now, "srv-web"); err != nil {
+		t.Fatal(err)
+	}
+	if remaining() != 9 || general.TokensAt(now) != 500 {
+		t.Fatalf("first settle: service %v tokens, caller %v; want 9 and its token back (500)", remaining(), general.TokensAt(now))
+	}
+	if h.Get("RateLimit-Limit") != "10" || h.Get("RateLimit-Remaining") != "9" || h.Get("RateLimit-Reset") != "6" {
+		t.Fatalf("admitted settle headers = %v, want the service bucket's 10, 9 and 6", h)
+	}
+	// The same request settling again, or a deploy-row verb it runs inside
+	// itself, spends nothing more.
+	for _, again := range []context.Context{ctx, WithSettleDeployRow(ctx)} {
+		if err := SettleDeployRowSpend(again, limiter, now, "srv-web"); err != nil || remaining() != 9 {
+			t.Fatalf("a second settle in one request: err %v, %v tokens left, want 9", err, remaining())
+		}
+	}
+	ctx, _, _ = request(ownerPreview)
+	if err := SettleDeployRowSpend(ctx, limiter, now, "srv-web"); err != nil || remaining() != 8 {
+		t.Fatalf("an owner's dry-run: err %v, %v tokens left, want 8", err, remaining())
+	}
+	for range 8 {
+		ctx, _, _ = request(apiKey)
+		if err := SettleDeployRowSpend(ctx, limiter, now, "srv-web"); err != nil {
+			t.Fatalf("settle within the ten: %v", err)
+		}
+	}
+
+	ctx, h, general = request(apiKey)
+	err := SettleDeployRowSpend(ctx, limiter, now, "srv-web")
 	if !errors.Is(err, ErrTooManyRequests) {
 		t.Fatalf("empty service bucket refuses with 429, got %v", err)
 	}
 	var coded *CodedError
-	if !errors.As(err, &coded) || coded.Code != "rate_limited" {
-		t.Fatalf("refusal carries the rate_limited code, got %v", err)
+	if !errors.As(err, &coded) || coded.Code != "rate_limited" || coded.Params["retryAfterSeconds"] != 6 {
+		t.Fatalf("refusal = %v, want rate_limited with retryAfterSeconds 6", err)
 	}
-	if seconds, ok := coded.Params["retryAfterSeconds"].(int); !ok || seconds < 1 {
-		t.Fatalf("refusal names its Retry-After, got %+v", coded.Params)
+	if h.Get("Retry-After") != "6" || h.Get("RateLimit-Limit") != "10" || h.Get("RateLimit-Remaining") != "0" {
+		t.Fatalf("refused settle headers = %v, want Retry-After 6 and the service bucket's 10 and 0", h)
+	}
+	if general.TokensAt(now) != 500 {
+		t.Fatalf("a refused settle kept the caller's token (%v left), want it given back as a row's refusal does", general.TokensAt(now))
 	}
 }
 

@@ -21,9 +21,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/bex-co/bex/lego/backend/internal/core"
 	"github.com/bex-co/bex/lego/backend/internal/sandbox"
@@ -36,30 +40,75 @@ import (
 // composed server.
 
 // renderRateServer is the composed server with the general limiter at 500 a
-// minute and Render's rows on, over one service srv-web. With a fixed clock
-// the buckets never refill unless advance moves it; without, they run on the
-// wall clock (a deploy hook reads time.Now).
+// minute and Render's rows on, over two services of workspace tea-a, web
+// (srv-web) and api (srv-api), in the workspace's own namespace as
+// store-managed Apps are, so REST and MCP each resolve them by id and by name.
+// Its callers are rateKeys': tea-a's token-a and token-b (one user's keys) and
+// token-c (another member's), a read-only key token-ro, a viewer's key
+// token-v, and token-x, a key of another workspace (renderRateAuthz,
+// renderRateGrants). With a fixed clock the buckets never refill unless
+// advance moves it; without, they run on the wall clock (a deploy hook's own
+// bucket reads time.Now).
 func renderRateServer(t *testing.T, fixedClock bool) (*Server, http.Handler, func(time.Duration)) {
 	t.Helper()
-	app := sampleApp("web")
-	app.Labels = map[string]string{store.LabelAppID: "srv-web", core.LabelTenant: "tea-a"}
-	workspace := fakeWorkspace{"key-a": "tea-a", "key-b": "tea-a", "key-c": "tea-a", "identity-1": "tea-a"}
-	srv := NewServer(&core.Base{
-		Client: fakeClient(app), Namespace: "default", Workspace: workspace, Authz: &fakeChecker{allow: true},
-	}, Deps{DeployStore: deployHookStore{}})
+	var apps []client.Object
+	for _, name := range []string{"web", "api"} {
+		app := sampleApp(name)
+		app.Namespace = "tea-a"
+		app.Labels = map[string]string{store.LabelAppID: "srv-" + name, core.LabelTenant: "tea-a"}
+		apps = append(apps, app)
+	}
+	workspace := fakeWorkspace{
+		"key-a": "tea-a", "key-b": "tea-a", "key-c": "tea-a", "key-ro": "tea-a", "key-v": "tea-a", "identity-1": "tea-a",
+		"key-x": "tea-b",
+	}
+	base := &core.Base{
+		Client: fakeClient(apps...), Namespace: "default", Workspace: workspace,
+		Authz: renderRateAuthz{}, KeyGrants: renderRateGrants{},
+	}
+	srv := NewServer(base, Deps{DeployStore: deployHookStore{}})
 	srv.HydraAdminURL = rateKeysHydra(t)
 	srv.KratosURL = fakeKratos(t).URL
 	srv.RateLimiter = NewRateLimiter(500, 0)
 	srv.RateLimiter.Workspace = workspace
 	advance := func(time.Duration) { t.Fatal("advance needs the fixed clock") }
 	if fixedClock {
+		// The general limiter, the verbs' settle and the deploy hook's spend
+		// of the service's bucket all read this clock.
 		now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
-		srv.RateLimiter.now = func() time.Time { return now }
+		clock := func() time.Time { return now }
+		srv.RateLimiter.now, base.Clock, srv.Deploys.RateLimitNow = clock, clock, clock
 		advance = func(d time.Duration) { now = now.Add(d) }
 	}
 	srv.LimitRenderOperations()
 	srv.RenderRateLimits.Keys = rateKeyCreators
 	return srv, buildHandler(t, srv), advance
+}
+
+// renderRateAuthz allows tea-a's members everything, its viewer (key-v,
+// created by identity-4) only can_view, and another workspace's key (key-x,
+// created by identity-3) nothing.
+type renderRateAuthz struct{}
+
+func (renderRateAuthz) Check(_ context.Context, subject, relation, _ string) (bool, error) {
+	switch strings.TrimPrefix(subject, "user:") {
+	case "key-x", "identity-3":
+		return false, nil
+	case "key-v", "identity-4":
+		return relation == core.RelCanView, nil
+	}
+	return true, nil
+}
+
+// renderRateGrants scopes key-ro to reading services and deploys; every other
+// key has every permission.
+type renderRateGrants struct{}
+
+func (renderRateGrants) APIKeyGrant(_ context.Context, clientID string) (core.KeyGrant, error) {
+	if clientID == "key-ro" {
+		return core.KeyGrantFromEntries([]string{"services:read", "deploys:read"}), nil
+	}
+	return core.AllKeyGrant(), nil
 }
 
 // limited sends n identical requests and answers how many were refused 429.
@@ -75,8 +124,8 @@ func limited(t *testing.T, h http.Handler, n int, method, path, token, body stri
 }
 
 // Each row reports its own budget in Render's headers: 400 on a GET, 30 on a
-// write and on a log read, 20 on a service create. GraphQL and a bex-native
-// route keep the general 500.
+// write and on a log read, 20 on a service create, and a service's 10 on a
+// deploy or an update. GraphQL and a bex-native route keep the general 500.
 func TestRenderRowsReportTheirOwnBudgets(t *testing.T) {
 	_, h, _ := renderRateServer(t, true)
 	for _, c := range []struct {
@@ -91,10 +140,13 @@ func TestRenderRowsReportTheirOwnBudgets(t *testing.T) {
 		{http.MethodPost, "/v1/services/srv-web/custom-domains", `{}`, "50", "49"},
 		{http.MethodPost, "/v1/services/srv-web/jobs", `{}`, "100", "99"},
 		{http.MethodPost, "/v1/services/srv-web/deploys", `{}`, "10", "9"},
-		{http.MethodPatch, "/v1/services/srv-web", `{}`, "10", "8"},
+		{http.MethodPatch, "/v1/services/srv-web?dryRun=true", `{"serviceDetails":{"plan":"free"}}`, "10", "8"},
 		{http.MethodPut, "/v1/services/srv-web/env-vars", `[]`, "30", "28"},
-		{http.MethodPost, "/graphql", gqlBody(`{ __typename }`), "500", "499"},
-		{http.MethodGet, "/v1/webhooks/event-types", "", "500", "498"},
+		// A PATCH naming no field changes nothing and spends the caller's
+		// general budget, not the service's ten (w37/m980).
+		{http.MethodPatch, "/v1/services/srv-web", `{}`, "500", "499"},
+		{http.MethodPost, "/graphql", gqlBody(`{ __typename }`), "500", "498"},
+		{http.MethodGet, "/v1/webhooks/event-types", "", "500", "497"},
 	} {
 		rec := do(t, h, c.method, c.path, "token-a", c.body)
 		if rec.Code == http.StatusTooManyRequests || rec.Header().Get("RateLimit-Limit") != c.limit || rec.Header().Get("RateLimit-Remaining") != c.remaining {
@@ -130,35 +182,41 @@ func TestRenderServiceCreatesAreTwentyAnHourPerUser(t *testing.T) {
 	}
 }
 
-// The deploy row is ten a minute per service, whoever sends them, across
-// update, deploy, suspend and resume; another service has its own ten.
+// The deploy row is ten a minute per service, whichever of its workspace's
+// members sends them, across update, deploy, suspend and resume; another
+// service has its own ten.
 func TestRenderDeploysAreTenAMinutePerService(t *testing.T) {
-	_, h, _ := renderRateServer(t, true)
-	sent := limited(t, h, 4, http.MethodPost, "/v1/services/srv-a/deploys", "token-a", `{}`) +
-		limited(t, h, 3, http.MethodPatch, "/v1/services/srv-a", "token-c", `{}`) +
-		limited(t, h, 2, http.MethodPost, "/v1/services/srv-a/suspend", "token-a", "") +
-		limited(t, h, 1, http.MethodPost, "/v1/services/srv-a/resume", "token-c", "")
+	_, h, advance := renderRateServer(t, true)
+	sent := limited(t, h, 4, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`) +
+		limited(t, h, 4, http.MethodPatch, "/v1/services/srv-web?dryRun=true", "token-c", `{"serviceDetails":{"plan":"free"}}`) +
+		limited(t, h, 1, http.MethodPost, "/v1/services/srv-web/suspend", "token-a", "") +
+		limited(t, h, 1, http.MethodPost, "/v1/services/srv-web/resume", "token-c", "")
 	if sent != 0 {
-		t.Fatalf("%d of srv-a's first 10 deploy-row calls were rate limited", sent)
+		t.Fatalf("%d of srv-web's first 10 deploy-row calls were rate limited", sent)
 	}
-	if got := do(t, h, http.MethodPost, "/v1/services/srv-a/deploys", "token-c", `{}`).Code; got != http.StatusTooManyRequests {
-		t.Fatalf("srv-a's 11th deploy-row call = %d, want 429", got)
+	if got := do(t, h, http.MethodPost, "/v1/services/srv-web/deploys", "token-c", `{}`).Code; got != http.StatusTooManyRequests {
+		t.Fatalf("srv-web's 11th deploy-row call = %d, want 429", got)
 	}
-	if n := limited(t, h, 10, http.MethodPost, "/v1/services/srv-b/deploys", "token-a", `{}`); n != 0 {
-		t.Fatalf("%d of srv-b's deploys were refused by srv-a's bucket", n)
+	if n := limited(t, h, 10, http.MethodPost, "/v1/services/srv-api/deploys", "token-a", `{}`); n != 0 {
+		t.Fatalf("%d of srv-api's deploys were refused by srv-web's bucket", n)
 	}
 	// A restart is another write, not the deploy row.
-	if got := do(t, h, http.MethodPost, "/v1/services/srv-a/restart", "token-a", "").Code; got == http.StatusTooManyRequests {
+	if got := do(t, h, http.MethodPost, "/v1/services/srv-web/restart", "token-a", "").Code; got == http.StatusTooManyRequests {
 		t.Fatal("a restart was refused by the deploy row")
+	}
+	// The bucket refills one call every six seconds.
+	advance(6 * time.Second)
+	if n := limited(t, h, 2, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`); n != 1 {
+		t.Fatalf("%d of 2 deploys six seconds later were rate limited, want exactly the second", n)
 	}
 }
 
 // Render's limits are per user, and per service for deploys, and nothing else
 // (w22/042): the members of one workspace each spend their own rows, and so
 // does each API key with no recorded creator, and no bucket keyed on the
-// workspace refuses them together. 20 of them spending every row in full send
-// 12,800 requests in one instant, past the 10,000 a minute bex once bounded a
-// workspace's Render rows at.
+// workspace refuses them together. 20 of them spending every per-user row in
+// full send 12,600 requests in one instant, past the 10,000 a minute bex once
+// bounded a workspace's Render rows at.
 func TestAWorkspacesMembersEachSpendTheirOwnRenderRowsAndNothingBoundsThemTogether(t *testing.T) {
 	srv := NewServer(&core.Base{Client: fakeClient(), Namespace: "default"}, Deps{})
 	srv.HydraAdminURL = fakeHydraURL(t)
@@ -189,7 +247,6 @@ func TestAWorkspacesMembersEachSpendTheirOwnRenderRowsAndNothingBoundsThemTogeth
 			{http.MethodPost, "/v1/services/srv-web/jobs", 100},
 			{http.MethodPost, "/v1/services/srv-web/custom-domains", 50},
 			{http.MethodPost, "/v1/services", 20},
-			{http.MethodPost, fmt.Sprintf("/v1/services/srv-%d/deploys", member), 10}, // the member's own service
 		} {
 			got := 0
 			for range row.limit + 1 {
@@ -206,149 +263,231 @@ func TestAWorkspacesMembersEachSpendTheirOwnRenderRowsAndNothingBoundsThemTogeth
 			admitted += got
 		}
 	}
-	if admitted != 12800 {
-		t.Fatalf("the workspace was admitted %d requests, want 12,800", admitted)
+	if admitted != 12600 {
+		t.Fatalf("the workspace was admitted %d requests, want 12,600", admitted)
 	}
-}
-
-// A deploy hook spends its service's deploy row: ten REST deploys leave the
-// hook none, and its refusal is the hook's own 429.
-func TestADeployHookSharesItsServicesDeployRow(t *testing.T) {
-	srv, h, _ := renderRateServer(t, false)
-	owner := core.WithIdentity(context.Background(), core.Identity{Subject: "identity-1", Method: core.MethodSession})
-	hook, err := srv.Deploys.GetDeployHook(owner, "web")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := limited(t, h, 10, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`); n != 0 {
-		t.Fatalf("%d of 10 REST deploys were rate limited", n)
-	}
-	rec := do(t, h, http.MethodPost, hook.URL, "", "")
-	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "deploy hook rate limit exceeded") ||
-		rec.Header().Get("Retry-After") == "" || rec.Header().Get("RateLimit-Limit") != "10" || rec.Header().Get("RateLimit-Remaining") != "0" {
-		t.Fatalf("hook after 10 REST deploys = %d %s %v, want the hook's 429 on the service's bucket", rec.Code, rec.Body.String(), rec.Header())
-	}
-}
-
-// renderNamedWorkspaceRateServer is renderRateServer with the service in its
-// workspace's own namespace, as store-managed Apps are: MCP calls name their
-// workspace, and the named resolution path only looks in that namespace, so a
-// name-spelled MCP tool needs the production layout to resolve. REST resolves
-// the same App with or without a named workspace.
-func renderNamedWorkspaceRateServer(t *testing.T) (*Server, http.Handler) {
-	t.Helper()
-	app := sampleApp("web")
-	app.Namespace = "tea-a"
-	app.Labels = map[string]string{store.LabelAppID: "srv-web", core.LabelTenant: "tea-a"}
-	workspace := fakeWorkspace{"key-a": "tea-a", "key-b": "tea-a", "key-c": "tea-a", "identity-1": "tea-a"}
-	srv := NewServer(&core.Base{
-		Client: fakeClient(app), Namespace: "default", Workspace: workspace, Authz: &fakeChecker{allow: true},
-	}, Deps{DeployStore: deployHookStore{}})
-	srv.HydraAdminURL = rateKeysHydra(t)
-	srv.KratosURL = fakeKratos(t).URL
-	srv.RateLimiter = NewRateLimiter(500, 0)
-	srv.RateLimiter.Workspace = workspace
-	srv.LimitRenderOperations()
-	srv.RenderRateLimits.Keys = rateKeyCreators
-	return srv, buildHandler(t, srv)
-}
-
-// Render's deploy row is one bucket per service, not per spelling or surface:
-// bex addresses services by name as well as by srv- id (a bex extension;
-// Render takes ids only), so the row must settle every spelling onto the
-// service's canonical id. Otherwise the same service spends one ten-a-minute
-// bucket per spelling, and REST, MCP and the deploy hook disagree about when
-// the service is out of budget.
-func TestDeployRowSettlesEverySpellingOntoTheServicesBucket(t *testing.T) {
-	srv, h := renderNamedWorkspaceRateServer(t)
-	// Five deploys by id and five by name spend the service's ten; none is
-	// refused, whatever non-429 the trigger itself answers on the fixture.
-	if n := limited(t, h, 5, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`); n != 0 {
-		t.Fatalf("%d of 5 id-spelled deploys were rate limited", n)
-	}
-	if n := limited(t, h, 5, http.MethodPost, "/v1/services/web/deploys", "token-a", `{}`); n != 0 {
-		t.Fatalf("%d of 5 name-spelled deploys were rate limited", n)
-	}
-	// The eleventh, by name, is refused: its spelling's bucket still has
-	// room, the service's does not. Its refusal carries Retry-After, as the
-	// limiter's own 429s do.
-	rec := do(t, h, http.MethodPost, "/v1/services/web/deploys", "token-a", `{}`)
-	if rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("11th deploy (name-spelled) = %d, want 429: the name spent its own bucket, not the service's", rec.Code)
-	}
-	if rec.Header().Get("Retry-After") == "" {
-		t.Fatal("11th deploy (name-spelled) carries no Retry-After")
-	}
-	if !strings.Contains(rec.Body.String(), "rate limit exceeded") {
-		t.Fatalf("11th deploy (name-spelled) body = %q, want the rate-limit message", rec.Body.String())
-	}
-	// The id spelling is refused too, and so is the deploy hook: it spends
-	// the service's bucket directly.
-	if got := do(t, h, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`).Code; got != http.StatusTooManyRequests {
-		t.Fatalf("11th deploy (id-spelled) = %d, want 429", got)
-	}
-	owner := core.WithIdentity(context.Background(), core.Identity{Subject: "identity-1", Method: core.MethodSession})
-	hook, err := srv.Deploys.GetDeployHook(owner, "web")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := do(t, h, http.MethodPost, hook.URL, "", "").Code; got != http.StatusTooManyRequests {
-		t.Fatalf("deploy hook after 10 mixed-spelling REST deploys = %d, want the hook's 429 on the service's bucket", got)
-	}
-	// The MCP trigger spends the same bucket in both spellings: its row is
-	// the row of the REST request it maps to.
-	for _, serviceID := range []string{"web", "srv-web"} {
-		deploy := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"trigger_deploy","arguments":{"serviceId":%q,"workspaceId":"tea-a"}}}`, serviceID)
-		if body := mcpHTTPCall(t, h, "token-a", deploy).Body.String(); !strings.Contains(body, "rate_limited") {
-			t.Fatalf("MCP trigger_deploy %q of a service out of budget = %s, want a rate_limited tool error", serviceID, body)
+	// The deploy row is per service, spent by the verb once it authorizes
+	// the caller (TestRenderDeploysAreTenAMinutePerService). Until then a
+	// request holds only its caller's general token, never the workspace's:
+	// 26 from each member, 520 in all, pass the workspace's 500.
+	for member := range 20 {
+		id := core.Identity{Subject: fmt.Sprintf("key-%d", member), ClientID: fmt.Sprintf("key-%d", member), Method: core.MethodOAuth2}
+		for range 26 {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, reqWith(http.MethodPost, fmt.Sprintf("/v1/services/srv-%d/deploys", member), id))
+			if rec.Code == http.StatusTooManyRequests {
+				t.Fatalf("member %d's deploy-row request was refused by a bucket the workspace shares: %v", member, rec.Header())
+			}
 		}
 	}
 }
 
-// The same convergence holds for the suspend, resume and update rows and for
-// the MCP tools: every spelling and surface shares the service's bucket.
-func TestDeployRowSettlesSuspendResumeAndUpdateOntoTheServicesBucket(t *testing.T) {
-	_, h := renderNamedWorkspaceRateServer(t)
+// A deploy hook spends its service's deploy row, the bucket the API's deploys
+// spend, both ways round, and its refusal is the hook's own 429. A hook call
+// whose key names no service spends no service's bucket.
+func TestADeployHookSharesItsServicesDeployRow(t *testing.T) {
+	srv, h, _ := renderRateServer(t, true)
+	owner := core.WithIdentity(context.Background(), core.Identity{Subject: "identity-1", Method: core.MethodSession})
+	hook, err := srv.Deploys.GetDeployHook(owner, "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(hook.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("key", "not-a-hook-key")
+	u.RawQuery = q.Encode()
+	for range 10 {
+		if got := do(t, h, http.MethodPost, u.String(), "", "").Code; got != http.StatusNotFound && got != http.StatusTooManyRequests {
+			t.Fatalf("hook with an unknown key = %d, want a refusal", got)
+		}
+	}
+	if n := srv.RenderRateLimits.ServiceDeploys().Entries(); n != 0 {
+		t.Fatalf("hook calls naming no service opened %d service buckets", n)
+	}
+	if n := limited(t, h, 5, http.MethodPost, hook.URL, "", ""); n != 0 {
+		t.Fatalf("%d of 5 hook deploys were rate limited", n)
+	}
+	if n := limited(t, h, 5, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`); n != 0 {
+		t.Fatalf("%d of 5 REST deploys after 5 hook deploys were rate limited", n)
+	}
+	if got := do(t, h, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`).Code; got != http.StatusTooManyRequests {
+		t.Fatalf("REST deploy after 5 hook and 5 REST deploys = %d, want 429", got)
+	}
+	rec := do(t, h, http.MethodPost, hook.URL, "", "")
+	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "deploy hook rate limit exceeded") ||
+		rec.Header().Get("Retry-After") == "" || rec.Header().Get("RateLimit-Limit") != "10" || rec.Header().Get("RateLimit-Remaining") != "0" {
+		t.Fatalf("hook after 10 deploys = %d %s %v, want the hook's 429 on the service's bucket", rec.Code, rec.Body.String(), rec.Header())
+	}
+}
+
+// mcpTool calls one MCP tool over HTTP with args, a JSON object.
+func mcpTool(t *testing.T, h http.Handler, token, tool, args string) *httptest.ResponseRecorder {
+	t.Helper()
+	return mcpHTTPCall(t, h, token, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, tool, args))
+}
+
+// A call that may not act on a service spends nothing of its deploy row
+// (w37/m980): another workspace's key, a read-only key, a viewer, a spelling
+// that names no service, on REST and on MCP. Each is refused, or previewed,
+// on its caller's own general budget, whose RateLimit headers it reports, and
+// opens no bucket, so the owner's ten deploys a minute stand.
+func TestRefusedCallsLeaveTheServicesDeployRowWhole(t *testing.T) {
+	srv, h, _ := renderRateServer(t, true)
 	patch := `{"serviceDetails":{"plan":"free"}}`
-	// Five update-service dry-runs by id and five by name spend the ten. A
-	// dry-run writes nothing but meets the same guards, so it spends like the
-	// save it previews.
-	if n := limited(t, h, 5, http.MethodPatch, "/v1/services/srv-web?dryRun=true", "token-a", patch); n != 0 {
-		t.Fatalf("%d of 5 id-spelled dry-run patches were rate limited", n)
+	for _, c := range []struct{ method, path, token, body string }{
+		{http.MethodPost, "/v1/services/srv-web/deploys", "token-x", `{}`},
+		{http.MethodPatch, "/v1/services/srv-web", "token-x", patch},
+		{http.MethodPost, "/v1/services/srv-web/suspend", "token-x", ""},
+		{http.MethodPost, "/v1/services/srv-web/resume", "token-x", ""},
+		{http.MethodPost, "/v1/services/srv-web/deploys", "token-ro", `{}`},
+		{http.MethodPatch, "/v1/services/srv-web", "token-ro", patch},
+		{http.MethodPost, "/v1/services/srv-web/suspend", "token-ro", ""},
+		{http.MethodPost, "/v1/services/srv-web/suspend", "token-v", ""},
+		{http.MethodPatch, "/v1/services/srv-web?dryRun=true", "token-v", patch},
+		{http.MethodPost, "/v1/services/srv-nope/deploys", "token-a", `{}`},
+		{http.MethodPost, "/v1/services/%20srv-web/deploys", "token-a", `{}`},
+	} {
+		for range 10 {
+			rec := do(t, h, c.method, c.path, c.token, c.body)
+			if rec.Code == http.StatusTooManyRequests || rec.Header().Get("RateLimit-Limit") != "500" {
+				t.Fatalf("%s %s by %s = %d RateLimit-Limit %q, want its caller's general 500",
+					c.method, c.path, c.token, rec.Code, rec.Header().Get("RateLimit-Limit"))
+			}
+		}
 	}
-	if n := limited(t, h, 5, http.MethodPatch, "/v1/services/web?dryRun=true", "token-a", patch); n != 0 {
-		t.Fatalf("%d of 5 name-spelled dry-run patches were rate limited", n)
+	for _, c := range []struct{ token, tool, args string }{
+		{"token-x", "trigger_deploy", `{"serviceId":"srv-web","workspaceId":"tea-a"}`},
+		{"token-x", "trigger_deploy", `{"serviceId":"srv-web"}`},
+		{"token-ro", "trigger_deploy", `{"serviceId":"srv-web","workspaceId":"tea-a"}`},
+		{"token-ro", "suspend_service", `{"serviceId":"srv-web","workspaceId":"tea-a"}`},
+		{"token-v", "resume_service", `{"serviceId":"web","workspaceId":"tea-a"}`},
+		{"token-a", "trigger_deploy", `{"serviceId":" srv-web ","workspaceId":"tea-a"}`},
+	} {
+		for range 10 {
+			rec := mcpTool(t, h, c.token, c.tool, c.args)
+			if body := rec.Body.String(); !strings.Contains(body, `"isError":true`) || strings.Contains(body, "rate_limited") ||
+				rec.Header().Get("RateLimit-Limit") != "500" {
+				t.Fatalf("MCP %s %s by %s = %s RateLimit-Limit %q, want a refusal on its caller's general 500",
+					c.tool, c.args, c.token, body, rec.Header().Get("RateLimit-Limit"))
+			}
+		}
 	}
-	if got := do(t, h, http.MethodPatch, "/v1/services/web?dryRun=true", "token-a", patch).Code; got != http.StatusTooManyRequests {
-		t.Fatalf("11th dry-run patch (name-spelled) = %d, want 429", got)
+	if n := srv.RenderRateLimits.ServiceDeploys().Entries(); n != 0 {
+		t.Fatalf("refused calls opened %d service buckets, want none", n)
 	}
-	// A resume and a suspend by name are refused too: their spellings' buckets
-	// have room, the service's does not. The service still runs, so the resume
-	// would be a 400 (nothing to resume) and the suspend a 202, not a 429,
-	// while the service has budget left.
-	if got := do(t, h, http.MethodPost, "/v1/services/web/resume", "token-a", "").Code; got != http.StatusTooManyRequests {
-		t.Fatalf("name-spelled resume of a service out of budget = %d, want 429", got)
+	for i := range 10 {
+		rec := do(t, h, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`)
+		if want := strconv.Itoa(9 - i); rec.Code == http.StatusTooManyRequests || rec.Header().Get("RateLimit-Remaining") != want {
+			t.Fatalf("owner's deploy %d after the refusals = %d RateLimit-Remaining %q, want admitted with %s", i+1, rec.Code, rec.Header().Get("RateLimit-Remaining"), want)
+		}
 	}
-	if got := do(t, h, http.MethodPost, "/v1/services/web/suspend", "token-a", "").Code; got != http.StatusTooManyRequests {
-		t.Fatalf("name-spelled suspend of a service out of budget = %d, want 429", got)
+	if got := do(t, h, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`).Code; got != http.StatusTooManyRequests {
+		t.Fatalf("owner's 11th deploy = %d, want 429", got)
 	}
-	// The MCP suspend tool answers its rate_limited tool error, spending the
-	// same bucket its REST request spends.
-	if body := mcpHTTPCall(t, h, "token-a", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"suspend_service","arguments":{"serviceId":"web","workspaceId":"tea-a"}}}`).Body.String(); !strings.Contains(body, "rate_limited") {
-		t.Fatalf("name-spelled MCP suspend of a service out of budget = %s, want a rate_limited tool error", body)
+}
+
+// Every spelling of a service a surface resolves, its srv- id, its name and,
+// on MCP's suspend and resume, either padded with whitespace, spends the
+// service's one bucket across REST and MCP, and every answer reads that
+// bucket's RateLimit headers, counting down whatever the spelling.
+func TestEverySpellingSpendsTheServicesBucketAndReadsIt(t *testing.T) {
+	_, h, _ := renderRateServer(t, true)
+	patch := `{"serviceDetails":{"plan":"free"}}`
+	rest := func(method, path, token, body string) func() *httptest.ResponseRecorder {
+		return func() *httptest.ResponseRecorder { return do(t, h, method, path, token, body) }
 	}
-	// A dashboard session keeps the general budget even with a name spelling:
-	// the settle covers Render-surface callers (API keys) only, exactly the
-	// callers the limiter classifies into rows.
-	r := httptest.NewRequest(http.MethodPatch, "/v1/services/web?dryRun=true", strings.NewReader(patch))
-	r.Header.Set("Cookie", "ory_kratos_session=live")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, r)
-	if rec.Code == http.StatusTooManyRequests {
-		t.Fatal("session name-spelled dry-run patch = 429, want the general budget: the settle is for Render-surface callers only")
+	mcp := func(token, tool, serviceID string) func() *httptest.ResponseRecorder {
+		return func() *httptest.ResponseRecorder {
+			return mcpTool(t, h, token, tool, fmt.Sprintf(`{"serviceId":%q,"workspaceId":"tea-a"}`, serviceID))
+		}
 	}
-	if got := rec.Header().Get("RateLimit-Limit"); got != "500" {
-		t.Fatalf("session name-spelled dry-run patch RateLimit-Limit = %q, want the general 500", got)
+	for i, call := range []func() *httptest.ResponseRecorder{
+		rest(http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`),
+		rest(http.MethodPost, "/v1/services/web/deploys", "token-b", `{}`),
+		rest(http.MethodPatch, "/v1/services/web?dryRun=true", "token-c", patch),
+		mcp("token-a", "trigger_deploy", "web"),
+		mcp("token-c", "trigger_deploy", "srv-web"),
+		mcp("token-a", "suspend_service", " srv-web"),
+		mcp("token-b", "resume_service", "web "),
+		rest(http.MethodPost, "/v1/services/srv-web/suspend", "token-a", ""),
+		rest(http.MethodPost, "/v1/services/web/resume", "token-c", ""),
+		rest(http.MethodPatch, "/v1/services/web", "token-a", patch),
+	} {
+		rec := call()
+		limit, remaining := rec.Header().Get("RateLimit-Limit"), rec.Header().Get("RateLimit-Remaining")
+		if rec.Code == http.StatusTooManyRequests || strings.Contains(rec.Body.String(), "rate_limited") ||
+			limit != "10" || remaining != strconv.Itoa(9-i) || rec.Header().Get("RateLimit-Reset") != strconv.Itoa(6*(i+1)) {
+			t.Fatalf("call %d = %d RateLimit %s/%s reset %s (%s), want admitted on the service's 10 with %d left",
+				i+1, rec.Code, remaining, limit, rec.Header().Get("RateLimit-Reset"), rec.Body.String(), 9-i)
+		}
+	}
+	rec := do(t, h, http.MethodPost, "/v1/services/srv-api/deploys", "token-a", `{}`)
+	if rec.Header().Get("RateLimit-Limit") != "10" || rec.Header().Get("RateLimit-Remaining") != "9" {
+		t.Fatalf("another service's first deploy reads %v, want its own 10 with 9 left", rec.Header())
+	}
+}
+
+// Once a service's ten are spent, each operation of its deploy row is
+// refused, in every spelling the surface resolves: REST with 429 and the
+// limiter's body, MCP with a rate_limited tool error, each with Retry-After
+// and the service bucket's RateLimit headers reading 0 left.
+func TestEachDeployRowOperationIsRefusedAsTheEleventh(t *testing.T) {
+	patch := `{"serviceDetails":{"plan":"free"}}`
+	type call struct {
+		name string
+		send func(h http.Handler) *httptest.ResponseRecorder
+	}
+	var calls []call
+	for _, spelling := range []string{"srv-web", "web"} {
+		for _, op := range []struct{ method, suffix, body string }{
+			{http.MethodPost, "/deploys", `{}`},
+			{http.MethodPatch, "", patch},
+			{http.MethodPatch, "?dryRun=true", patch},
+			{http.MethodPost, "/suspend", ""},
+			{http.MethodPost, "/resume", ""},
+		} {
+			path := "/v1/services/" + spelling + op.suffix
+			calls = append(calls, call{op.method + " " + path, func(h http.Handler) *httptest.ResponseRecorder {
+				return do(t, h, op.method, path, "token-c", op.body)
+			}})
+		}
+	}
+	for _, tool := range []string{"trigger_deploy", "suspend_service", "resume_service"} {
+		spellings := []string{"srv-web", "web"}
+		if tool != "trigger_deploy" {
+			spellings = append(spellings, " srv-web ", "web\t")
+		}
+		for _, serviceID := range spellings {
+			args := fmt.Sprintf(`{"serviceId":%q,"workspaceId":"tea-a"}`, serviceID)
+			calls = append(calls, call{"MCP " + tool + " " + args, func(h http.Handler) *httptest.ResponseRecorder {
+				return mcpTool(t, h, "token-c", tool, args)
+			}})
+		}
+	}
+	for _, c := range calls {
+		t.Run(c.name, func(t *testing.T) {
+			_, h, _ := renderRateServer(t, true)
+			if n := limited(t, h, 10, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`); n != 0 {
+				t.Fatalf("%d of the first 10 deploys were rate limited", n)
+			}
+			rec := c.send(h)
+			if rec.Header().Get("Retry-After") != "6" || rec.Header().Get("RateLimit-Limit") != "10" || rec.Header().Get("RateLimit-Remaining") != "0" {
+				t.Fatalf("eleventh call's headers = %v, want Retry-After 6 and the service's 10 with 0 left", rec.Header())
+			}
+			body := rec.Body.String()
+			if strings.HasPrefix(c.name, "MCP ") {
+				if rec.Code != http.StatusOK || !strings.Contains(body, `rate_limited: rate limit exceeded; retry in 6 seconds`) || !strings.Contains(body, `"isError":true`) {
+					t.Fatalf("eleventh MCP call = %d %s, want a rate_limited tool error", rec.Code, body)
+				}
+				return
+			}
+			if rec.Code != http.StatusTooManyRequests || !strings.Contains(body, `"id":"rate_limited"`) || !strings.Contains(body, `"message":"rate limit exceeded; retry in 6 seconds"`) {
+				t.Fatalf("eleventh REST call = %d %s, want 429 with the limiter's body", rec.Code, body)
+			}
+		})
 	}
 }
 
@@ -356,13 +495,20 @@ func TestDeployRowSettlesSuspendResumeAndUpdateOntoTheServicesBucket(t *testing.
 // does not use the public API, whose limits are for API keys.
 func TestADashboardSessionKeepsTheGeneralBudgetOnREST(t *testing.T) {
 	_, h, _ := renderRateServer(t, true)
-	for _, path := range []string{"/v1/services?limit=1", "/v1/logs?ownerId=tea-a&resource=srv-web"} {
-		r := httptest.NewRequest(http.MethodGet, path, nil)
+	for _, c := range []struct{ method, path, body string }{
+		{http.MethodGet, "/v1/services?limit=1", ""},
+		{http.MethodGet, "/v1/logs?ownerId=tea-a&resource=srv-web", ""},
+		// Its deploy-row calls too, in any spelling: the settle covers the
+		// callers the limiter classifies into rows, API keys.
+		{http.MethodPatch, "/v1/services/web?dryRun=true", `{"serviceDetails":{"plan":"free"}}`},
+		{http.MethodPost, "/v1/services/srv-web/deploys", `{}`},
+	} {
+		r := httptest.NewRequest(c.method, c.path, strings.NewReader(c.body))
 		r.Header.Set("Cookie", "ory_kratos_session=live")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		if rec.Header().Get("RateLimit-Limit") != "500" {
-			t.Errorf("session GET %s = %d RateLimit-Limit %q, want the general 500", path, rec.Code, rec.Header().Get("RateLimit-Limit"))
+			t.Errorf("session %s %s = %d RateLimit-Limit %q, want the general 500", c.method, c.path, rec.Code, rec.Header().Get("RateLimit-Limit"))
 		}
 	}
 }
@@ -379,8 +525,8 @@ func mcpHTTPCall(t *testing.T, h http.Handler, token, call string) *httptest.Res
 }
 
 // A Render MCP tool spends the row of its REST request and none of the
-// general budget; trigger_deploy spends its service's deploy row; a bex-only
-// tool keeps the general budget.
+// general budget; trigger_deploy spends its service's deploy row once it has
+// authorized the caller; a bex-only tool keeps the general budget.
 func TestRenderMCPToolsSpendTheirRESTRow(t *testing.T) {
 	_, h, _ := renderRateServer(t, true)
 	rec := mcpHTTPCall(t, h, "token-a", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_services","arguments":{"workspaceId":"tea-a"}}}`)
@@ -390,17 +536,20 @@ func TestRenderMCPToolsSpendTheirRESTRow(t *testing.T) {
 	if got := do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ __typename }`)).Header().Get("RateLimit-Remaining"); got != "499" {
 		t.Fatalf("general remaining after an MCP read = %q, want 499: the tool gave its general token back", got)
 	}
-	deploy := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"trigger_deploy","arguments":{"serviceId":"srv-m","workspaceId":"tea-a"}}}`
+	deploy := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"trigger_deploy","arguments":{"serviceId":"srv-web","workspaceId":"tea-a"}}}`
 	for i := range 10 {
-		if body := mcpHTTPCall(t, h, "token-a", deploy).Body.String(); strings.Contains(body, "rate_limited") {
-			t.Fatalf("trigger_deploy %d was rate limited: %s", i+1, body)
+		if body := mcpHTTPCall(t, h, "token-a", deploy).Body.String(); strings.Contains(body, "rate_limited") || !strings.Contains(body, "dep-") {
+			t.Fatalf("trigger_deploy %d = %s, want a deploy", i+1, body)
 		}
 	}
 	if body := mcpHTTPCall(t, h, "token-c", deploy).Body.String(); !strings.Contains(body, "rate_limited: rate limit exceeded") {
-		t.Fatalf("11th trigger_deploy of srv-m = %s, want a tool error coded rate_limited", body)
+		t.Fatalf("11th trigger_deploy of srv-web = %s, want a tool error coded rate_limited", body)
 	}
-	if got := do(t, h, http.MethodPost, "/v1/services/srv-m/deploys", "token-a", `{}`).Code; got != http.StatusTooManyRequests {
-		t.Fatalf("REST deploy of srv-m after 10 MCP deploys = %d, want 429", got)
+	if got := do(t, h, http.MethodPost, "/v1/services/srv-web/deploys", "token-a", `{}`).Code; got != http.StatusTooManyRequests {
+		t.Fatalf("REST deploy of srv-web after 10 MCP deploys = %d, want 429", got)
+	}
+	if got := do(t, h, http.MethodPost, "/graphql", "token-a", gqlBody(`{ __typename }`)).Header().Get("RateLimit-Remaining"); got != "498" {
+		t.Fatalf("general remaining after 10 MCP deploys = %q, want 498: each deploy gave its general token back", got)
 	}
 	// list_projects is Render's tool since render-mcp-server e67b4a07 (w3/m746):
 	// it spends the read row of the GET /v1/projects Render's server makes.
