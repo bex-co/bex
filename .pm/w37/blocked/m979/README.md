@@ -1,6 +1,6 @@
 # w37 · m979 — A save, a build or a setting opens at most one deploy, and only for a change
 
-**Worker:** worker37 **Goal:** Each save, build or setting change opens at most one deploy per service, and an unchanged value opens none, so deploy history and rollouts follow what the user changed. **Status:** todo (t001–t003 and t005–t007 done; t004 waits for production)
+**Worker:** worker37 **Goal:** Each save, build or setting change opens at most one deploy per service, and an unchanged value opens none, so deploy history and rollouts follow what the user changed. **Status:** blocked (t001–t003 and t005–t007 done; t004 waits for production)
 
 ## Tasks (in order)
 
@@ -34,5 +34,5 @@
 
 ## Outcome
 
-- **2026-12-11:** A custom-scope build naming a service by its `srv-` id and by its name opens one `awaiting_build` deploy for it, and a suspended service named twice is skipped once (`resolveBuildDeployTargets` dedupes by `core.AppPublicID`). A "Save and deploy" environment edit that moves a Blueprint-declared variable off `spec.Env` behind a deploy in flight holds that move for the waiting deploy (`rollout.WithSaveOnly`), so the waiting deploy is the only one and runs the served build. `SetPort` and `SetPublishPath` answer the unchanged service for the value it has, with no write, audit row or deploy, on GraphQL, REST and MCP; the old port guard's swallowing of a change to 10000 is gone with it. Definition of done item 4 holds: `go test ./...` passes in `lego/backend`, and `make lint` passes.
-- **Left:** t004's live check (definition of done items 1–3). `dev-37` cannot exist: `scripts/dev-env.sh` takes 1 to 10, and this host has no kind, kubectl or helm. The check runs on production as the QA user once its pin carries this milestone's commit (t004), then t008 closes out, closing w34-routine/409, 412, 130 and 133.
+- **2026-12-11, `388dac4271`:** A custom-scope build naming a service by its `srv-` id and by its name opens one `awaiting_build` deploy for it, and a suspended service named twice is skipped once (`resolveBuildDeployTargets` dedupes by `core.AppPublicID`). A "Save and deploy" environment edit that moves a Blueprint-declared variable off `spec.Env` behind a deploy in flight holds that move for the waiting deploy (`rollout.WithSaveOnly`), so the waiting deploy is the only one and runs the served build. `SetPort` and `SetPublishPath` answer the unchanged service for the value it has, with no write, audit row or deploy, on GraphQL, REST and MCP; the old port guard's swallowing of a change to 10000 is gone with it. Definition of done item 4 holds: `go test ./...` passes in `lego/backend`, and `make lint` passes.
+- **Left:** t004's live check (definition of done items 1–3). `dev-37` cannot exist: `scripts/dev-env.sh` takes 1 to 10, and this host has no kind, kubectl or helm. The check runs on production as the QA user once its pin carries `388dac4271` (t004), then t008 closes out, closing w34-routine/409, 412, 130 and 133.
