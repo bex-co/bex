@@ -112,6 +112,36 @@ func TestLokiQueryFor(t *testing.T) {
 			want: `{namespace="default", app="web", container="app", level=~"^(notice|critical|emergency|error|fatal)$"}`,
 		},
 		{
+			// w4/838: an App line with no severity reads Render's `info`; the
+			// ones stored before as `unknown` are still selected by `info`, and
+			// by `unknown` alone.
+			name: "info also selects the App lines stored as unknown",
+			ns:   "default",
+			q:    LogQuery{App: "web", Types: []string{LogTypeApp}, Level: []string{"INFO"}},
+			want: `{namespace="default", app="web", container="app", level=~"^(info|unknown)$"}`,
+		},
+		{
+			name: "unknown still selects the App lines stored before w4/838",
+			ns:   "default",
+			q:    LogQuery{App: "web", Types: []string{LogTypeApp}, Level: []string{"unknown"}},
+			want: `{namespace="default", app="web", container="app", level="unknown"}`,
+		},
+		{
+			// A datastore's lines carry its own pipeline's buckets, and a
+			// sandbox's pipeline still stores `unknown` for a line with no
+			// severity, so `info` selects their info lines alone.
+			name: "info on a Key Value is its info lines alone",
+			ns:   "default",
+			q:    LogQuery{KeyValue: "red-c185th5c2rvvnhbfiltg", Level: []string{"info"}},
+			want: `{namespace="default", keyvalue="red-c185th5c2rvvnhbfiltg", level="info"}`,
+		},
+		{
+			name: "info on a sandbox is its info lines alone",
+			ns:   "tea-x-sandbox",
+			q:    LogQuery{sandboxes: []string{"sbx-d4b2c0j5lhkc73a1b2f0"}, Level: []string{"info"}},
+			want: `{namespace="tea-x-sandbox", type="sandbox", sandbox=~"^(?:sbx-d4b2c0j5lhkc73a1b2f0)$", level="info"}`,
+		},
+		{
 			// path/host are NEVER labels (unbounded — the cardinality budget): they
 			// are parsed out of the JSON access line at query time.
 			name: "path and host are line filters over the access line, not labels",

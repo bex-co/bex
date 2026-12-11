@@ -29,7 +29,8 @@ import (
 )
 
 // appLevelCorpus is every severity shape the shipper's app_logs pipeline
-// distinguishes, with the level it stores ("" = no level label).
+// distinguishes, with the level it stores: a line with no severity it knows
+// reads Render's `info` (w4/838).
 var appLevelCorpus = []struct{ line, want string }{
 	{`{"level":"error","msg":"boom"}`, "error"},
 	{`{"level":"ERROR"}`, "error"},
@@ -46,40 +47,49 @@ var appLevelCorpus = []struct{ line, want string }{
 	{`{"level":50}`, "error"},
 	{`{"level":60}`, "error"},
 	{`{"level":20}`, "debug"},
-	{`{"level":35}`, "unknown"},
-	{`{"level":30.5}`, "unknown"},
+	{`{"level":35}`, "info"},
+	{`{"level":30.5}`, "info"},
+	{`{"level":"verbose"}`, "info"},
+	{`level=custom-value msg=unrecognised`, "info"},
 	{`{"severity":"WARNING","message":"gcp"}`, "warning"},
 	{`{"level":"","severity":"error"}`, "error"},
 	{`{"level":"info","severity":"error"}`, "info"},
+	{`{"level":"verbose","severity":"error"}`, "info"},
 	{`{"level":null,"severity":"debug"}`, "debug"},
-	{`{"level":""}`, ""},
-	{`{"severity":""}`, "unknown"},
-	{`{"level":true}`, "unknown"},
-	{`{"level":["error"]}`, "unknown"},
-	{`{"Level":"error"}`, "unknown"},
-	{`{"log":{"level":"error"}}`, "unknown"},
-	{`{"msg":"no severity"}`, "unknown"},
-	{`{"level":"error"} trailing`, "unknown"},
-	{`{not json level=error`, "unknown"},
+	{`{"level":""}`, "info"},
+	{`{"severity":""}`, "info"},
+	{`{"level":"","severity":""}`, "info"},
+	{`{"level":true}`, "info"},
+	{`{"level":["error"]}`, "info"},
+	{`{"Level":"error"}`, "info"},
+	{`{"log":{"level":"error"}}`, "info"},
+	{`{"msg":"no severity"}`, "info"},
+	{`{"level":"error"} trailing`, "info"},
+	{`{not json level=error`, "info"},
 	{`time=2026-07-05T00:00:01Z level=WARN msg="disk low"`, "warning"},
 	{`level=error msg=boom`, "error"},
 	{`severity=crit`, "critical"},
 	{`level="info" msg=quoted`, "info"},
 	{`level="error"`, "error"},
-	{`level= msg=empty`, ""},
+	{`level= msg=empty`, "info"},
 	{`level= severity=debug`, "debug"},
 	{`level=info level=error`, "error"},
-	{`msg="unterminated level=error`, "unknown"},
-	{`a=b"c level=error`, "unknown"},
+	{`msg="unterminated level=error`, "info"},
+	{`a=b"c level=error`, "info"},
 	{`level=info a=b"c`, "info"},
-	{`=x level=error`, "unknown"},
-	{`xlevel=error`, "unknown"},
+	{`=x level=error`, "info"},
+	{`xlevel=error`, "info"},
 	{"\tlevel=debug", "debug"},
-	{"\f{\"level\":\"error\"}", "unknown"}, // \s, not JSON whitespace: neither stage reads it
-	{`plain text with the word error in it`, "unknown"},
-	{`ERROR: something failed`, "unknown"},
-	{`[error] bracketed`, "unknown"},
-	{``, "unknown"},
+	{"\f{\"level\":\"error\"}", "info"}, // \s, not JSON whitespace: neither stage reads it
+	{`plain text with the word error in it`, "info"},
+	{`ERROR: something failed`, "info"},
+	{`[error] bracketed`, "info"},
+	// Render's own lines (docs/ADR018/logs.md): a native instance's narrated
+	// start, a package manager's failure and a Python traceback on stderr.
+	{"\x1b[32m\x1b[1m==>\x1b(B\x1b[m \x1b[1mRunning 'pnpm --filter @tretta/server start'\x1b(B\x1b[m", "info"},
+	{"[ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL] @tretta/server@0.0.0 start: `node dist/index.js`", "info"},
+	{`RuntimeError: another event worker owns the allocation`, "info"},
+	{``, "info"},
 }
 
 func TestAppLineLevelClassifiesLikeTheShipper(t *testing.T) {
@@ -190,8 +200,9 @@ func TestAppLineLevelMatchesShipper(t *testing.T) {
 		}
 	}
 	staticBody, _ := stageBody(t, block, "stage.static_labels", next)
-	if got := riverFields(staticBody)["level"]; got != unknownLevel {
-		t.Errorf("stage.static_labels level = %q, want %q (appLineLevel's default)", got, unknownLevel)
+	staticLevel := riverFields(staticBody)["level"]
+	if staticLevel != appDefaultLevel {
+		t.Errorf("stage.static_labels level = %q, want %q (appLineLevel's default)", staticLevel, appDefaultLevel)
 	}
 
 	tmpl := parseShipperTemplate(t, tmplText)
@@ -207,24 +218,31 @@ func TestAppLineLevelMatchesShipper(t *testing.T) {
 		} else if shipperLogfmtLine.MatchString(tc.line) {
 			scanLogfmt(tc.line, extract)
 		}
-		if got, want := appLineLevel(tc.line), alloyLevel(tmpl, fields, tc.line); got != want {
+		if got, want := appLineLevel(tc.line), alloyLevel(tmpl, fields, tc.line, staticLevel); got != want {
 			t.Errorf("line %q (fields %v): appLineLevel = %q, the shipper's template gives %q", tc.line, fields, got, want)
 		}
 	}
 
 	// The whole vocabulary, in any case: every severity the Go copy knows
 	// stores the same level through the shipper's template, and the template
-	// knows no other (a word missing from the map would read `unknown` here).
+	// knows no other (a word missing from the map would read the default here).
 	for word, level := range shipperLevelBuckets {
 		for _, spelling := range []string{word, strings.ToUpper(word)} {
-			if got := alloyLevel(tmpl, map[string]string{"level": spelling}, ""); got != level {
+			if got := alloyLevel(tmpl, map[string]string{"level": spelling}, "", staticLevel); got != level {
 				t.Errorf("level %q: the shipper's template stores %q, shipperLevelBuckets %q", spelling, got, level)
 			}
 		}
 	}
-	for _, word := range []string{"verbose", "information", "70", "fatal1"} {
-		if got := alloyLevel(tmpl, map[string]string{"level": word}, ""); got != unknownLevel {
-			t.Errorf("level %q: the shipper's template stores %q, want %q", word, got, unknownLevel)
+	for _, word := range []string{"verbose", "information", "70", "fatal1", ""} {
+		if got := alloyLevel(tmpl, map[string]string{"level": word}, "", staticLevel); got != appDefaultLevel {
+			t.Errorf("level %q: the shipper's template stores %q, want %q", word, got, appDefaultLevel)
+		}
+	}
+	// The template itself writes the default, so a line reads it whatever
+	// the static default says: no line is left without a level label.
+	for _, fields := range []map[string]string{{}, {"level": ""}, {"severity": ""}, {"level": "", "severity": ""}} {
+		if got := alloyLevel(tmpl, fields, "a plain line", ""); got != appDefaultLevel {
+			t.Errorf("fields %v: the shipper's template stores %q, want %q", fields, got, appDefaultLevel)
 		}
 	}
 }
@@ -232,8 +250,8 @@ func TestAppLineLevelMatchesShipper(t *testing.T) {
 // TestShipperStoresEachRenderLevel pins the stored vocabulary to Render's
 // (render.com/docs/logging; its `level` label values, w3/086): each of the
 // eight levels stores under its own name, never folded into another, so a
-// `notice` line reads `notice` and a `critical` line `critical`. With
-// `unknown`, the level label's cardinality budget is nine values.
+// `notice` line reads `notice` and a `critical` line `critical`. A line with
+// none reads `info` (w4/838), so the level label's budget is those eight.
 func TestShipperStoresEachRenderLevel(t *testing.T) {
 	render := []string{"debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"}
 	for _, level := range render {
@@ -266,9 +284,9 @@ func parseShipperTemplate(t *testing.T, line string) *template.Template {
 // alloyLevel is the rest of the pipeline after extraction, as Alloy runs it:
 // stage.template (`.Value` is the source field; a failed execution leaves the
 // extracted map alone; an empty result deletes the field), then
-// stage.static_labels' `unknown` default overwritten by stage.labels, whose
+// stage.static_labels' default (staticLevel) overwritten by stage.labels, whose
 // empty value Alloy omits.
-func alloyLevel(tmpl *template.Template, fields map[string]string, line string) string {
+func alloyLevel(tmpl *template.Template, fields map[string]string, line, staticLevel string) string {
 	data := map[string]any{"Entry": line}
 	for k, v := range fields {
 		data[k] = v
@@ -287,5 +305,5 @@ func alloyLevel(tmpl *template.Template, fields map[string]string, line string) 
 	if level, ok := fields["level"]; ok {
 		return level
 	}
-	return unknownLevel
+	return staticLevel
 }

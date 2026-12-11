@@ -54,8 +54,10 @@ func TestNegatedFiltersRenderTheComplementMatcher(t *testing.T) {
 		q    LogQuery
 		want string
 	}{
-		{"level", LogQuery{Types: []string{LogTypeApp}, Level: []string{"info"}, negated: []string{LabelLevel}},
-			`{namespace="default", app="web", container="app", level!="info"}`},
+		{"info also names the unknown lines stored before w4/838", LogQuery{Types: []string{LogTypeApp}, Level: []string{"info"}, negated: []string{LabelLevel}},
+			`{namespace="default", app="web", container="app", level!~"^(info|unknown)$"}`},
+		{"level", LogQuery{Types: []string{LogTypeApp}, Level: []string{"debug"}, negated: []string{LabelLevel}},
+			`{namespace="default", app="web", container="app", level!="debug"}`},
 		{"a Render level name maps to its stored buckets first", LogQuery{Types: []string{LogTypeApp}, Level: []string{"warning"}, negated: []string{LabelLevel}},
 			`{namespace="default", app="web", container="app", level!~"^(warning|warn)$"}`},
 		{"instance", LogQuery{Types: []string{LogTypeApp}, Instance: []string{"web-1"}, negated: []string{LabelInstance}},
@@ -97,16 +99,17 @@ func pgRecord(at int, severity, message string) string {
 }
 
 // negationCorpus holds every level shape a project view reads: an App line at
-// info and at warning, an unstructured one (the shipper's `unknown`) and one
-// whose level is empty (no level at all), on two instances; a cron job's; a
-// Postgres LOG (info) and ERROR record; a Valkey notice (info) and warning.
+// info and at warning, an unstructured one the store holds as `unknown` from
+// before w4/838 and one whose level is empty (Render's `info` since), on two
+// instances; a cron job's unstructured line; a Postgres LOG (info) and ERROR
+// record; a Valkey notice (info) and warning.
 var negationCorpus = []negationLine{
 	{projectWeb, "web-1", 1, `{"level":"info","msg":"web info"}`, "", "info"},
 	{projectWeb, "web-1", 2, `{"level":"warn","msg":"web warning"}`, "", "warning"},
-	{projectWeb, "web-2", 3, "web plain", "", "unknown"},
-	{projectWeb, "web-2", 4, `{"level":"","msg":"web no level"}`, "", ""},
+	{projectWeb, "web-2", 3, "web plain", "", unknownLevel},
+	{projectWeb, "web-2", 4, `{"level":"","msg":"web no level"}`, "", "info"},
 	{projectCron, "nightly-1", 5, `{"level":"info","msg":"cron info"}`, "", "info"},
-	{projectCron, "nightly-1", 6, "cron plain", "", "unknown"},
+	{projectCron, "nightly-1", 6, "cron plain", "", "info"},
 	{postgresID, postgresID + "-1", 7, pgRecord(7, "LOG", "checkpoint complete"), "2026-07-05 00:00:07 UTC [7] LOG:  checkpoint complete", "info"},
 	{postgresID, postgresID + "-1", 8, pgRecord(8, "ERROR", "deadlock detected"), "2026-07-05 00:00:08 UTC [7] ERROR:  deadlock detected", "error"},
 	{keyValueID, keyValueID + "-0", 9, "1:M 05 Jul 2026 00:00:09.000 * Ready to accept connections", "", "info"},
@@ -268,8 +271,9 @@ func assertComplement(t *testing.T, what string, is, isNot, all, want []string) 
 
 // DoD 1: an Application Logs view of `LEVEL IS_NOT [info]` reads every line of
 // the project's services, cron jobs, Postgres and Key Value whose level is not
-// info, the unstructured line and the line with no level included, on GraphQL
-// and on the project tail.
+// info, on GraphQL and on the project tail. An App's unstructured line reads
+// info (w4/838), the tail's by its words and the store's `unknown` from before
+// as info too, so neither is read.
 func TestProjectViewReadsEveryLineButInfo(t *testing.T) {
 	svc := negationProject(t)
 	isGQL, _ := viewDocument("LEVEL", "IS", "info")
@@ -277,7 +281,7 @@ func TestProjectViewReadsEveryLineButInfo(t *testing.T) {
 	_, isRaw := viewDocument("LEVEL", "IS", "info")
 	const start, end = fixtureDay, "2026-07-05T00:01:00Z"
 	all := corpusKeys(func(negationLine) bool { return true })
-	want := corpusKeys(func(l negationLine) bool { return l.level != "info" })
+	want := corpusKeys(func(l negationLine) bool { return l.level != "info" && l.level != unknownLevel })
 
 	history := projectHistory(t, svc, LogTypeApp, notGQL, start, end)
 	if !slices.Equal(history, want) {
@@ -472,8 +476,9 @@ func TestNegatedRequestFiltersRouteAsTheirSelectingForm(t *testing.T) {
 // lines of the whole read its selecting form does not: a stream without the
 // label (an App line with no level) and a request line without the field
 // (an access record with no path or host) pass a negated matcher, a status
-// class and a level name expand before they negate, and a wildcard or a
-// regex negates what it matches.
+// class and a level name expand before they negate (an App's `info` also
+// names the `unknown` lines stored before w4/838, which `unknown` still
+// reads), and a wildcard or a regex negates what it matches.
 func TestNegatedFiltersReadTheComplementOnThePinnedLoki(t *testing.T) {
 	base := os.Getenv("BEX_TEST_LOKI_URL")
 	if base == "" {
@@ -538,7 +543,8 @@ func TestNegatedFiltersReadTheComplementOnThePinnedLoki(t *testing.T) {
 		values []string
 		want   []string
 	}{
-		{appLines, LabelLevel, []string{"info"}, []string{"app warn", "app unknown", "app no level"}},
+		{appLines, LabelLevel, []string{"info"}, []string{"app warn", "app no level"}},
+		{appLines, LabelLevel, []string{"unknown"}, []string{"app info", "app warn", "app no level"}},
 		{appLines, LabelLevel, []string{"warning", "error"}, []string{"app info", "app unknown", "app no level"}},
 		{appLines, LabelInstance, []string{"web-1"}, []string{"app unknown", "app no level"}},
 		{requestLines, LabelLevel, []string{"info"}, []string{`requestID="r2"`, `requestID="r3"`}},

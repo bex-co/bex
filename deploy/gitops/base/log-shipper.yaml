@@ -185,8 +185,9 @@
 # bex-api stamps at create and the tenant cannot change. A line carries no
 # pod or container label: the pod is named by OpenSandbox's internal id,
 # which bex never shows. Level comes from the line's own JSON or logfmt
-# severity, as a service line's does, else `unknown`; credential-shaped lines
-# are kept, as a service's are on Render. Each sandbox gets Render's
+# severity, as a service line's does, else `unknown` (a service line's is
+# Render's `info` since w4/838; w4/842); credential-shaped lines are kept, as
+# a service's are on Render. Each sandbox gets Render's
 # per-instance cap, 6,000 lines in any rolling 60 seconds of the lines' own
 # timestamps, and the excess is dropped. Retention is the store's
 # 30 days, and bex-api floors each read at the workspace plan's window. Cost
@@ -397,7 +398,8 @@ spec:
               // `level` on App logs: parsed from the line's own JSON or logfmt
               // severity field, NEVER guessed from substring matching (a line
               // containing the word "error" is not an error). Lines without a
-              // recognized structured severity are labelled `unknown`.
+              // recognized structured severity are labelled `info`, as Render
+              // labels them (w4/838).
               loki.process "app_logs" {
                 // CRI-framed file lines: restore the message, its stream and its
                 // ORIGINAL write timestamp (see build_logs). The kubelet API's
@@ -462,26 +464,32 @@ spec:
                 // alert, emergency; w3/086), and their short spellings (`crit`,
                 // `emerg`, `err`, `warn`), including pino's and bunyan's identical
                 // numeric scale (10 trace, 20 debug, 30 info, 40 warn, 50 error,
-                // 60 fatal; w8/195). `fatal` and `panic` stay `error`. Anything not
-                // recognized collapses to `unknown` rather than minting an unbounded
-                // label value per typo — the cardinality budget above holds because
-                // this template can only ever emit those 9 values.
+                // 60 fatal; w8/195). `fatal` and `panic` stay `error`. A line with
+                // no severity, an empty one or one not recognized reads `info`, as
+                // Render's do: it maps a JSON or logfmt `level` and otherwise
+                // defaults to INFO (render.com/docs/log-streams; w4/838). The
+                // trailing "" keeps the template from failing on a line with
+                // neither field, so it never mints a label value per typo — the
+                // cardinality budget above holds because this template can only
+                // ever emit those 8 values.
                 stage.template {
                   source   = "level"
                   // Escaped for Helm's tpl pass — see the HELM TPL ESCAPING
                   // note at the top of this file for why.
-                  template = "{{ "{{" }} $l := ToLower (or .Value .severity) {{ "}}" }}{{ "{{" }} if or (eq $l \"emergency\") (eq $l \"emerg\") {{ "}}" }}emergency{{ "{{" }} else if eq $l \"alert\" {{ "}}" }}alert{{ "{{" }} else if or (eq $l \"critical\") (eq $l \"crit\") {{ "}}" }}critical{{ "{{" }} else if or (eq $l \"error\") (eq $l \"err\") (eq $l \"fatal\") (eq $l \"panic\") (eq $l \"50\") (eq $l \"60\") {{ "}}" }}error{{ "{{" }} else if or (eq $l \"warn\") (eq $l \"warning\") (eq $l \"40\") {{ "}}" }}warning{{ "{{" }} else if eq $l \"notice\" {{ "}}" }}notice{{ "{{" }} else if or (eq $l \"info\") (eq $l \"30\") {{ "}}" }}info{{ "{{" }} else if or (eq $l \"debug\") (eq $l \"trace\") (eq $l \"10\") (eq $l \"20\") {{ "}}" }}debug{{ "{{" }} else {{ "}}" }}unknown{{ "{{" }} end {{ "}}" }}"
+                  template = "{{ "{{" }} $l := ToLower (or .Value .severity \"\") {{ "}}" }}{{ "{{" }} if or (eq $l \"emergency\") (eq $l \"emerg\") {{ "}}" }}emergency{{ "{{" }} else if eq $l \"alert\" {{ "}}" }}alert{{ "{{" }} else if or (eq $l \"critical\") (eq $l \"crit\") {{ "}}" }}critical{{ "{{" }} else if or (eq $l \"error\") (eq $l \"err\") (eq $l \"fatal\") (eq $l \"panic\") (eq $l \"50\") (eq $l \"60\") {{ "}}" }}error{{ "{{" }} else if or (eq $l \"warn\") (eq $l \"warning\") (eq $l \"40\") {{ "}}" }}warning{{ "{{" }} else if eq $l \"notice\" {{ "}}" }}notice{{ "{{" }} else if or (eq $l \"info\") (eq $l \"30\") {{ "}}" }}info{{ "{{" }} else if or (eq $l \"debug\") (eq $l \"trace\") (eq $l \"10\") (eq $l \"20\") {{ "}}" }}debug{{ "{{" }} else {{ "}}" }}info{{ "{{" }} end {{ "}}" }}"
                 }
 
-                // The `unknown` bucket, and Render's type vocabulary (app | request
-                // | build) so list_log_label_values(label="type") discovers real
-                // values. These are DEFAULTS: they must precede stage.labels, which
-                // overwrites `level` with the normalized severity. Lines without
-                // a recognized severity retain the honest `unknown` bucket.
+                // Render's type vocabulary (app | request | build) so
+                // list_log_label_values(label="type") discovers real values, and
+                // Render's default level. These are DEFAULTS: they must precede
+                // stage.labels, which overwrites `level` with the normalized
+                // severity the template always writes. Lines stored before w4/838
+                // carry `unknown` where they now read `info`; an App's
+                // `level=info` read selects both (bex-api's storedLevels).
                 stage.static_labels {
                   values = {
                     type  = "app",
-                    level = "unknown",
+                    level = "info",
                   }
                 }
 

@@ -262,9 +262,9 @@ class RequestLogAttributionTest(unittest.TestCase):
 class AppLogLevelsTest(unittest.TestCase):
     def test_out_of_order_cri_lines_all_ship_with_write_timestamps(self):
         actual, output = run_pipeline(self, "app_logs", OUT_OF_ORDER_RUN, "app", APP_TARGET, cri=True)
-        levels = {"ALPHA-x one": "unknown", "BETA-x two": "unknown",
+        levels = {"ALPHA-x one": "info", "BETA-x two": "info",
                   '{"level":"warn","msg":"DELTA-x"}': "warning",
-                  "100%-x under_score-x": "unknown", "error: GAMMA-x three": "unknown"}
+                  "100%-x under_score-x": "info", "error: GAMMA-x three": "info"}
         self.assertEqual(set(actual), set(levels), f"App lines lost or still CRI-framed:\n{output}")
         for line, level in levels.items():
             with self.subTest(line=line):
@@ -281,25 +281,25 @@ class AppLogLevelsTest(unittest.TestCase):
             '{"level":"error","msg":"json error"}': "error",
             '{"severity":"ERROR","msg":"json severity"}': "error",
             '{"level":"info","msg":"level=error is only a message"}': "info",
-            '{"msg":"level=error is only a message"}': "unknown",
+            '{"msg":"level=error is only a message"}': "info",
             'level=error msg=logfmt-error': "error",
             'time=2026-09-22T00:41:37.000Z level=ERROR msg="request failed" path=/x': "error",
             'severity=ERROR msg="severity alias"': "error",
             'level="ERROR" msg="quoted severity"': "error",
             'level=info severity=error msg="level takes precedence"': "info",
-            'msg="level=error is only a message"': "unknown",
+            'msg="level=error is only a message"': "info",
             'level=info msg="error in an info message"': "info",
-            'ERROR plaintext error': "unknown",
-            'plain text mentioning error': "unknown",
-            'msg="no severity"': "unknown",
-            'level=custom-value msg="unrecognized severity"': "unknown",
+            'ERROR plaintext error': "info",
+            'plain text mentioning error': "info",
+            'msg="no severity"': "info",
+            'level=custom-value msg="unrecognized severity"': "info",
             # w7/m155: quoted text and JSON are not logfmt. Before the logfmt
             # stage was gated these produced Alloy's "failed to decode logfmt"
             # error per line (8,979 in one production day).
-            'GET "/healthz" 200 12ms': "unknown",
+            'GET "/healthz" 200 12ms': "info",
             '{"level":"warn","msg":"quoted \\"json\\" value"}': "warning",
-            '{"level":"error","msg":"truncated json"': "unknown",
-            '  {"msg":"indented json without a severity"}': "unknown",
+            '{"level":"error","msg":"truncated json"': "info",
+            '  {"msg":"indented json without a severity"}': "info",
             'ts=2026-09-28T06:09:24Z level=warn msg="spaced \\"escaped\\" quotes"': "warning",
             '{"level":"alert","message":"json alert"}': "alert",
             '{"severity":"EMERGENCY","message":"json severity emergency"}': "emergency",
@@ -311,9 +311,18 @@ class AppLogLevelsTest(unittest.TestCase):
             '{"level":50,"msg":"pino error"}': "error",
             '{"level":60,"msg":"pino fatal"}': "error",
             '{"level":"30","msg":"numeric level as a string"}': "info",
-            '{"level":35,"msg":"between the scale\'s steps"}': "unknown",
-            '{"level":0,"msg":"zero is no level"}': "unknown",
-            '{"level":70,"msg":"above the scale"}': "unknown",
+            '{"level":35,"msg":"between the scale\'s steps"}': "info",
+            '{"level":0,"msg":"zero is no level"}': "info",
+            '{"level":70,"msg":"above the scale"}': "info",
+            # w4/838: a line with no severity, an empty one or one not
+            # recognized reads Render's `info`, as its log API labels a native
+            # service's plain output and tracebacks (ADR018 logs, Build logs).
+            '{"level":"","msg":"an empty level"}': "info",
+            '{"level":"","severity":"","msg":"both empty"}': "info",
+            '{"level":"","severity":"warn","msg":"an empty level defers"}': "warning",
+            'level= msg="empty logfmt level"': "info",
+            "\x1b[32m\x1b[1m==>\x1b(B\x1b[m \x1b[1mRunning 'node server.js'\x1b(B\x1b[m": "info",
+            "RuntimeError: another event worker owns the allocation": "info",
         }
         # Render's eight level names, each stored as itself (w3/086), the
         # values the pinned CLI's --level sends: warnings ship as `warning`
@@ -340,9 +349,10 @@ class AppLogLevelsTest(unittest.TestCase):
         for line, expected in cases.items():
             with self.subTest(line=line):
                 self.assertEqual(actual[line].get("level"), expected)
+        # Render's eight and nothing else: every App line carries one (w4/838).
         self.assertEqual({labels.get("level") for labels in actual.values()},
                          {"debug", "info", "notice", "warning", "error", "critical",
-                          "alert", "emergency", "unknown"})
+                          "alert", "emergency"})
         # Every supported format parses without a stage diagnostic: expected
         # mismatches must not bury genuine ingestion errors.
         diagnostics = [line for line in output.splitlines()

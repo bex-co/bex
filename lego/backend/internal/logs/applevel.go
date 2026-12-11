@@ -17,6 +17,7 @@ limitations under the License.
 package logs
 
 import (
+	"cmp"
 	"encoding/json"
 	"regexp"
 	"strconv"
@@ -29,9 +30,10 @@ import (
 // so `subscribe?level=` keeps the lines a history query with the same level
 // returns (w8/m147). The shipper parses only the line's own structured severity
 // — a JSON object's top-level `level`/`severity`, else a logfmt `level=` or
-// `severity=` — and never guesses from words in the message.
+// `severity=` — and never guesses from words in the message. A line with no
+// severity it knows reads `info`, as Render's do (w4/838).
 // TestAppLineLevelMatchesShipper reads the shipper's config and fails when its
-// field names, logfmt gate or bucket vocabulary drift from this file.
+// field names, logfmt gate, default or bucket vocabulary drift from this file.
 
 // The shipper's stage.match selector for the logfmt stage: a line that does not
 // open a JSON object and carries a top-level level=/severity= token.
@@ -42,7 +44,7 @@ var (
 
 // shipperLevelBuckets is the shipper's stage.template vocabulary: a lowercased
 // severity (pino's and bunyan's numbers included) and the level it stores, one
-// of Render's eight (w3/086). Anything else is `unknown`.
+// of Render's eight (w3/086). Anything else is appDefaultLevel.
 var shipperLevelBuckets = map[string]string{
 	"emergency": "emergency", "emerg": "emergency",
 	"alert":    "alert",
@@ -54,21 +56,31 @@ var shipperLevelBuckets = map[string]string{
 	"debug": "debug", "trace": "debug", "10": "debug", "20": "debug",
 }
 
+// appDefaultLevel is the level of an App line with no severity the shipper
+// knows — plain text, an unrecognised value, an empty one — as Render labels
+// its apps' unstructured output `info`: its log streams map a JSON or logfmt
+// `level` field and otherwise default to INFO (render.com/docs/log-streams), and
+// its log API reads `level: info` on every plain line a native Node or Python
+// service writes, stderr's tracebacks included (docs/ADR018/logs.md, w4/838).
+const appDefaultLevel = "info"
+
+// unknownLevel is what the shipper stored for those lines before w4/838. Lines
+// within retention still carry it, so an App's `level=info` read also selects
+// it (storedLevels), and a `level=unknown` read still finds them.
 const unknownLevel = "unknown"
 
-// appLineLevel is the level the shipper stores for an App line's message, or ""
-// when it stores none: a line whose `level` is present but empty, with no
-// `severity`, fails the shipper's template and keeps that empty value, which
-// stage.labels then omits.
+// appLineLevel is the level the shipper stores for an App line's message: its
+// `level`, else its `severity`, bucketed into Render's eight, else
+// appDefaultLevel. The shipper's template reads the first non-empty of the two
+// fields (`or .Value .severity ""`), so an empty `level` defers to `severity`.
 func appLineLevel(msg string) string {
 	var level, severity string
-	var hasLevel, hasSeverity bool
 	extract := func(key, value string) {
 		switch key {
 		case "level":
-			level, hasLevel = value, true
+			level = value
 		case "severity":
-			severity, hasSeverity = value, true
+			severity = value
 		}
 	}
 	if shipperJSONLine.MatchString(msg) {
@@ -76,23 +88,10 @@ func appLineLevel(msg string) string {
 	} else if (strings.Contains(msg, "level=") || strings.Contains(msg, "severity=")) && shipperLogfmtLine.MatchString(msg) {
 		scanLogfmt(msg, extract)
 	}
-	// The template: `$l := ToLower (or .Value .severity)` with `.Value` the
-	// level field. With neither field the template fails and the static
-	// `unknown` stands; with only an empty level it fails and "" stands.
-	if level == "" {
-		switch {
-		case hasSeverity:
-			level = severity
-		case hasLevel:
-			return ""
-		default:
-			return unknownLevel
-		}
-	}
-	if bucket, known := shipperLevelBuckets[strings.ToLower(level)]; known {
+	if bucket, known := shipperLevelBuckets[strings.ToLower(cmp.Or(level, severity))]; known {
 		return bucket
 	}
-	return unknownLevel
+	return appDefaultLevel
 }
 
 // jsonSeverity is the shipper's stage.json with expressions `level` and

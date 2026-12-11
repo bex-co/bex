@@ -208,7 +208,11 @@ func TestAppTailFiltersAppLinesByTheShipperLevel(t *testing.T) {
 		// request line and an app error line are `error`, not `critical`.
 		{"critical", LogQuery{App: "web", Level: []string{"critical"}}, []string{`level=crit msg="disk failing"`}, true},
 		{"notice", LogQuery{App: "web", Level: []string{"NOTICE"}}, []string{`{"level":"notice","msg":"heads up"}`}, true},
-		{"unknown is the unstructured line", LogQuery{App: "web", Level: []string{"unknown"}}, []string{`plain words: error here`}, true},
+		// A line with no severity reads Render's `info` (w4/838), and
+		// `unknown`, what the store held for it before, selects no tail line.
+		{"info is the unstructured line", LogQuery{App: "web", Level: []string{"info"}}, []string{`plain words: error here`, `{"level":"info","msg":"json fine"}`}, true},
+		{"INFO", LogQuery{App: "web", Level: []string{"INFO"}}, []string{`plain words: error here`, `{"level":"info","msg":"json fine"}`}, true},
+		{"unknown", LogQuery{App: "web", Level: []string{"unknown"}}, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			emitted, _, store := liveFilterTail(t, tc.q)

@@ -3360,9 +3360,7 @@ func tenantLogEntry(service, pod, container, logType, ts, msg string) LogEntry {
 	entry := newLogEntry(service, pod, container, logType, ts, msg)
 	switch logType {
 	case LogTypeApp:
-		if level := appLineLevel(msg); level != "" {
-			entry.Labels[LabelLevel] = level
-		}
+		entry.Labels[LabelLevel] = appLineLevel(msg)
 	case LogTypeBuild, LogTypePreDeploy:
 		entry.Labels[LabelLevel] = buildLineLevel
 	}
