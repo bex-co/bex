@@ -46,7 +46,7 @@
 - **User decision:** w1/204 B (2026-12-10). See [m998](../m998/README.md#source--goal-linkage).
 - **Goal linkage:** [ADR008 § Render parity first](../../../docs/ADR008-vision.md#render-parity-first).
 - **Expected outcome:** a developer debugs, runs a migration by hand or inspects the environment without touching the live instances, as on Render.
-- **Why now:** the pinned CLI's `--ephemeral` and `--plan` answer 410 today. m998's `AppJob` and [m996](../m996/README.md)'s `/bex-ssh` helper make it a small step, and [m1001](../m1001/README.md) needs it.
+- **Why now:** the pinned CLI's `--ephemeral` and `--plan` answer 410 today. m998's `AppJob` and [m996](../blocked/m996/README.md)'s `/bex-ssh` helper make it a small step, and [m1001](../m1001/README.md) needs it.
 - **Assumption (no disk):** Render's pages do not say whether an ephemeral instance mounts the disk. They do say "A persistent disk is accessible by only a single service instance", and an ephemeral instance is another instance, so it gets no disk. t006 reports it if Render's behavior turns out otherwise.
 - **Not filed:** the older CLI's fallback user `ephemeral.<srv-id>` and its shared 0.25 CPU / 256 MB instance. The pinned CLI uses the new form.
 - **Render parity task included (t006):** the change is customer-facing on the API, the SSH gateway and the CLI.
