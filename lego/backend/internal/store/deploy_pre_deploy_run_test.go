@@ -76,7 +76,7 @@ func TestReconcilerCopiesTheReleasesPreDeployRunOntoItsOwnRow(t *testing.T) {
 	// exit status first.
 	code := int32(1)
 	pd := app.Status.PreDeploy
-	pd.Status, pd.Message, pd.FinishedAt = appv1alpha1.PreDeployFailed, "the pre-deploy command exited with code 1; check the pre-deploy logs", settled.Format(time.RFC3339)
+	pd.Status, pd.Message, pd.FinishedAt = appv1alpha1.PreDeployFailed, "The pre-deploy command exited with code 1; check the pre-deploy logs", settled.Format(time.RFC3339)
 	pd.SettledAt, pd.ExitCode = new(metav1.NewMicroTime(settled)), &code
 	d := pass("dep-2")
 	if d.Status != DeployPreDeployFailed {

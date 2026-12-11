@@ -366,7 +366,7 @@ func TestWebHTTPSelectionNamesCrashLoopBeforeDiscovery(t *testing.T) {
 				LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1}},
 			},
 			reason: crashLoopBackOff,
-			text:   "container exited shortly after start and is restarting repeatedly (last exit code 1) — check the service logs for the crash output. If the crash is a port bind: the process must listen on $PORT (10000).",
+			text:   "Container exited shortly after start and is restarting repeatedly (last exit code 1) — check the service logs for the crash output. If the crash is a port bind: the process must listen on $PORT (10000).",
 		},
 		{
 			name:   "creating",

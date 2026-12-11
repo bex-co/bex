@@ -100,7 +100,7 @@ func TestABuildOutOfMemoryReasonIsRendersSentence(t *testing.T) {
 	for _, other := range []string{
 		"Ran out of memory (used over 8GB) while running your code",
 		FormatBuildFailed("build command", "error: build command 'npm run build' exited with code 137"),
-		"the instance ran out of memory during startup (512Mi limit on its compute plan; exit code 137) — reduce memory use or choose a larger compute plan",
+		"The instance ran out of memory during startup (512Mi limit on its compute plan; exit code 137) — reduce memory use or choose a larger compute plan",
 	} {
 		if IsBuildOutOfMemory(other) {
 			t.Errorf("IsBuildOutOfMemory(%q) = true", other)

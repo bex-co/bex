@@ -1159,11 +1159,11 @@ func TestTerminalLinesCloseARolloutTimeoutAsRendersDo(t *testing.T) {
 		{"the budget ran out on a multi-line reason", "update_failed", "first\nsecond", true, rendersTimeout},
 		{"the budget ran out with no reason", "update_failed", "", true, rendersTimeout},
 		{"a rollout that failed before its budget", "update_failed", probe, false, []string{"==> Deploy failed: " + probe}},
-		{"the build window ran out", "build_failed", "the build did not finish within the build window; check the build logs", false,
-			[]string{"==> Build failed: the build did not finish within the build window; check the build logs"}},
+		{"the build window ran out", "build_failed", "The build did not finish within the build window; check the build logs", false,
+			[]string{"==> Build failed: The build did not finish within the build window; check the build logs"}},
 		{"a build failure is never a rollout timeout", "build_failed", "boom", true, []string{"==> Build failed: boom"}},
-		{"the pre-deploy window ran out", "pre_deploy_failed", "the pre-deploy command did not finish within its window; check the pre-deploy logs", true,
-			[]string{"==> Pre-deploy failed: the pre-deploy command did not finish within its window; check the pre-deploy logs"}},
+		{"the pre-deploy window ran out", "pre_deploy_failed", "The pre-deploy command did not finish within its window; check the pre-deploy logs", true,
+			[]string{"==> Pre-deploy failed: The pre-deploy command did not finish within its window; check the pre-deploy logs"}},
 		{"canceled", "canceled", "", true, []string{"==> Deploy canceled"}},
 		{"live", "live", "", true, []string{rendersLive}},
 	} {
@@ -1193,11 +1193,11 @@ func TestClosingLinesCloseAFailedBuildAndAnExitAsRendersDo(t *testing.T) {
 	}
 	const (
 		command   = "build failed in the build command step:\n==> Running build command 'exit 3'...\nerror: build command 'exit 3' exited with code 3"
-		crash     = "container exited shortly after start and its instance has stopped (last exit code 1) — check the service logs for the crash output."
+		crash     = "Container exited shortly after start and its instance has stopped (last exit code 1) — check the service logs for the crash output."
 		infra     = "build failed for an infrastructure reason and was retried — this was not caused by a change in your code; trigger a new deploy to retry, and contact support if it keeps happening"
 		buildTime = "build exceeded its time limit (60 minutes) — reduce work done at build time, or enable the build cache so unchanged layers are reused"
-		pull      = "the image docker.io/library/nope:1 was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists"
-		oom       = "the instance ran out of memory during startup (512Mi limit on its compute plan; exit code 137) — reduce memory use or choose a larger compute plan"
+		pull      = "The image docker.io/library/nope:1 was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists"
+		oom       = "The instance ran out of memory during startup (512Mi limit on its compute plan; exit code 137) — reduce memory use or choose a larger compute plan"
 	)
 	for _, c := range []struct {
 		name string
@@ -1230,8 +1230,8 @@ func TestClosingLinesCloseAFailedBuildAndAnExitAsRendersDo(t *testing.T) {
 			append([]string{"==> " + appv1alpha1.BuildOutOfMemoryReason("8G")}, rendersBuildFailed...)},
 		{"an infrastructure fault", DeployProgress{Status: "build_failed", FailureReason: infra}, []string{"==> Build failed: " + infra}},
 		{"the build's time limit", DeployProgress{Status: "build_failed", FailureReason: buildTime}, []string{"==> Build failed: " + buildTime}},
-		{"a build that never started", DeployProgress{Status: "build_failed", FailureReason: "the build never started: waiting"},
-			[]string{"==> Build failed: the build never started: waiting"}},
+		{"a build that never started", DeployProgress{Status: "build_failed", FailureReason: "The build never started: waiting"},
+			[]string{"==> Build failed: The build never started: waiting"}},
 		{"a build with no reason", DeployProgress{Status: "build_failed"}, []string{"==> Build failed"}},
 		{"a start command that exited 1", DeployProgress{Status: "update_failed", FailureReason: crash, ExitCode: exit(1)}, exited("1")},
 		{"a start command that exited 2", DeployProgress{Status: "update_failed", FailureReason: crash, ExitCode: exit(2)}, exited("2")},
@@ -1241,8 +1241,8 @@ func TestClosingLinesCloseAFailedBuildAndAnExitAsRendersDo(t *testing.T) {
 		{"killed for memory", DeployProgress{Status: "update_failed", FailureReason: oom, ExitCode: exit(137), OOMKilled: true},
 			[]string{"==> Deploy failed: " + oom}},
 		{"an image pull failure", DeployProgress{Status: "update_failed", FailureReason: pull}, []string{"==> Deploy failed: " + pull}},
-		{"a pre-deploy command that exited", DeployProgress{Status: "pre_deploy_failed", FailureReason: "the pre-deploy command exited with code 3; check the pre-deploy logs", ExitCode: exit(3)},
-			[]string{"==> Pre-deploy failed: the pre-deploy command exited with code 3; check the pre-deploy logs"}},
+		{"a pre-deploy command that exited", DeployProgress{Status: "pre_deploy_failed", FailureReason: "The pre-deploy command exited with code 3; check the pre-deploy logs", ExitCode: exit(3)},
+			[]string{"==> Pre-deploy failed: The pre-deploy command exited with code 3; check the pre-deploy logs"}},
 		{"a build failure's reason on a live deploy", DeployProgress{Status: "live", FailureReason: command, ExitCode: exit(1)}, []string{rendersLive}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

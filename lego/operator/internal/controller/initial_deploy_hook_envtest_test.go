@@ -140,7 +140,7 @@ var _ = Describe("Initial deploy hook (kubernetes runtime)", func() {
 		Expect(ready.Status).To(Equal(metav1.ConditionTrue))
 		Expect(app.Status.InitialDeployHookCompleted).To(BeFalse())
 		Expect(app.Status.InitialDeployHook.Status).To(Equal(appv1alpha1.PreDeployFailed))
-		Expect(app.Status.InitialDeployHook.Message).To(Equal("the initial deploy hook exited with code 3"))
+		Expect(app.Status.InitialDeployHook.Message).To(Equal("The initial deploy hook exited with code 3"))
 		Expect(app.Status.InitialDeployHook.FinishedAt).NotTo(BeEmpty())
 		Expect(app.Status.PreDeploy.Status).To(Equal(appv1alpha1.PreDeploySucceeded), "the step's own record is untouched")
 

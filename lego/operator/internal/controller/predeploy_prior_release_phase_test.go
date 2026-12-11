@@ -42,7 +42,7 @@ import (
 // bex-api closes the deploy row from, so the deploy still reads
 // pre_deploy_failed while the service reads Running.
 
-const exitThree = "the pre-deploy command exited with code 3; check the pre-deploy logs"
+const exitThree = "The pre-deploy command exited with code 3; check the pre-deploy logs"
 
 var errTestNetworkPolicy = errors.New("network policy write refused")
 

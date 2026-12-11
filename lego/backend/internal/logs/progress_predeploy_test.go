@@ -66,7 +66,7 @@ func stepDeploy() DeployProgress {
 	return DeployProgress{
 		ID: "dep-step", Generation: 3, Status: deployStatusPreDeployFailed, Built: true, Commit: "abc1234def5678",
 		CreatedAt: stepBuildEnd.Add(-90 * time.Second), StartedAt: stepBuildEnd.Add(-80 * time.Second), FinishedAt: stepClose,
-		FailureReason: "the pre-deploy command exited with code 1; check the pre-deploy logs",
+		FailureReason: "The pre-deploy command exited with code 1; check the pre-deploy logs",
 		PreDeploy: PreDeployRun{Status: "failed", StartedAt: stepLaunch, ContainerStartedAt: stepContainer, FinishedAt: stepSettled,
 			Command: stepCommand, Native: true, ExitCode: &code},
 	}
@@ -114,7 +114,7 @@ func TestPreDeployLinesFollowRendersLogByOutcomeLaunchAndServiceType(t *testing.
 	}{
 		{"a native step that exited 1", stepDeploy(), web,
 			slices.Concat(built, []string{rendersStepStart, rendersStepRunning}, exited)},
-		{"a native step that exited 127", failedWith("the pre-deploy command exited with code 127; check the pre-deploy logs",
+		{"a native step that exited 127", failedWith("The pre-deploy command exited with code 127; check the pre-deploy logs",
 			func(r *PreDeployRun) { r.ExitCode = code(127) }), web,
 			slices.Concat(built, []string{rendersStepStart, rendersStepRunning, rendersStepFailed, renderlog.PlatformFailure.Line("Exited with status 127"), rendersTroubleshoot})},
 		{"a Dockerfile step, which gets no Running line", failedWith(stepDeploy().FailureReason, func(r *PreDeployRun) { r.Native = false }), web,
@@ -141,23 +141,23 @@ func TestPreDeployLinesFollowRendersLogByOutcomeLaunchAndServiceType(t *testing.
 			d.Status, d.FinishedAt, d.FailureReason = "pre_deploy_in_progress", time.Time{}, ""
 			d.PreDeploy = PreDeployRun{Status: "running", StartedAt: stepLaunch, Command: stepCommand, Native: true}
 		}), web, slices.Concat(built, []string{rendersStepStart})},
-		{"a step killed for memory keeps bex's line", failedWith("the pre-deploy command ran out of memory (exit code 137); check the pre-deploy logs",
+		{"a step killed for memory keeps bex's line", failedWith("The pre-deploy command ran out of memory (exit code 137); check the pre-deploy logs",
 			func(r *PreDeployRun) { r.ExitCode, r.OOMKilled = code(137), true }), web,
 			slices.Concat(built, []string{rendersStepStart, rendersStepRunning,
-				"==> Pre-deploy failed: the pre-deploy command ran out of memory (exit code 137); check the pre-deploy logs"})},
-		{"a native step stopped at its 30-minute limit closes with Render's timed out line", failedWith("the pre-deploy command did not finish within its 30-minute window; check the pre-deploy logs",
+				"==> Pre-deploy failed: The pre-deploy command ran out of memory (exit code 137); check the pre-deploy logs"})},
+		{"a native step stopped at its 30-minute limit closes with Render's timed out line", failedWith("The pre-deploy command did not finish within its 30-minute window; check the pre-deploy logs",
 			func(r *PreDeployRun) { r.ExitCode = nil }), web,
 			slices.Concat(built, []string{rendersStepStart, rendersStepRunning, rendersStepTimedOut})},
-		{"a Docker step stopped at its 30-minute limit closes with Render's timed out line", failedWith("the pre-deploy command did not finish within its 30-minute window; check the pre-deploy logs",
+		{"a Docker step stopped at its 30-minute limit closes with Render's timed out line", failedWith("The pre-deploy command did not finish within its 30-minute window; check the pre-deploy logs",
 			func(r *PreDeployRun) { r.Native, r.ExitCode = false, nil }), web,
 			slices.Concat(built, []string{rendersStepStart, rendersStepTimedOut})},
 		{"a step closed by the control-plane backstop keeps bex's line", failedWith(appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonPreDeployTimedOut),
 			func(r *PreDeployRun) { r.FinishedAt, r.ExitCode = time.Time{}, nil }), web,
 			slices.Concat(built, []string{rendersStepStart, rendersStepRunning,
 				"==> Pre-deploy failed: " + appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonPreDeployTimedOut)})},
-		{"an older-operator row stopped at its window keeps bex's line", failedWith("the pre-deploy command did not finish within its 30-minute window; check the pre-deploy logs",
+		{"an older-operator row stopped at its window keeps bex's line", failedWith("The pre-deploy command did not finish within its 30-minute window; check the pre-deploy logs",
 			func(r *PreDeployRun) { *r = PreDeployRun{Status: "failed"} }), web,
-			slices.Concat(built, []string{"==> Pre-deploy failed: the pre-deploy command did not finish within its 30-minute window; check the pre-deploy logs"})},
+			slices.Concat(built, []string{"==> Pre-deploy failed: The pre-deploy command did not finish within its 30-minute window; check the pre-deploy logs"})},
 		{"an image that could not be pulled keeps bex's line", failedWith("image pull is failing: not found; the pre-deploy command never ran",
 			func(r *PreDeployRun) { r.ContainerStartedAt, r.ExitCode = time.Time{}, nil }), web,
 			slices.Concat(built, []string{rendersStepStart, "==> Pre-deploy failed: image pull is failing: not found; the pre-deploy command never ran"})},
@@ -188,16 +188,16 @@ func TestPreDeployLinesFollowRendersLogByOutcomeLaunchAndServiceType(t *testing.
 		{"an infrastructure fault before it launched", failedWith("the pre-deploy command could not be started: the platform failed",
 			func(r *PreDeployRun) { *r = PreDeployRun{Status: "failed", FinishedAt: stepSettled} }), web,
 			slices.Concat(built, []string{"==> Pre-deploy failed: the pre-deploy command could not be started: the platform failed"})},
-		{"a step that exited 0 yet failed keeps bex's line", failedWith("the pre-deploy command failed; check the pre-deploy logs",
+		{"a step that exited 0 yet failed keeps bex's line", failedWith("The pre-deploy command failed; check the pre-deploy logs",
 			func(r *PreDeployRun) { r.ExitCode = code(0) }), web,
-			slices.Concat(built, []string{rendersStepStart, rendersStepRunning, "==> Pre-deploy failed: the pre-deploy command failed; check the pre-deploy logs"})},
+			slices.Concat(built, []string{rendersStepStart, rendersStepRunning, "==> Pre-deploy failed: The pre-deploy command failed; check the pre-deploy logs"})},
 		{"a deploy canceled while its step ran", with(stepDeploy(), func(d *DeployProgress) {
 			d.Status, d.FailureReason = "canceled", ""
 			d.PreDeploy.Status, d.PreDeploy.FinishedAt, d.PreDeploy.ExitCode = "canceled", time.Time{}, nil
 		}), web, slices.Concat(built, []string{rendersStepStart, rendersStepRunning, "==> Deploy canceled"})},
 		{"a row an older operator recorded keeps bex's line", failedWith(stepDeploy().FailureReason,
 			func(r *PreDeployRun) { *r = PreDeployRun{Status: "failed"} }), web,
-			slices.Concat(built, []string{"==> Pre-deploy failed: the pre-deploy command exited with code 1; check the pre-deploy logs"})},
+			slices.Concat(built, []string{"==> Pre-deploy failed: The pre-deploy command exited with code 1; check the pre-deploy logs"})},
 		{"a static site runs no step", with(nativeRollout("live"), func(d *DeployProgress) {
 			d.RolloutStartedAt, d.AppStartedAt, d.StartCommand, d.WebConcurrencyDefault = time.Time{}, nil, "", 0
 		}), progressContext{repo: rolloutRepo, serviceType: appv1alpha1.TypeStaticSite},

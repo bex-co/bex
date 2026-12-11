@@ -158,7 +158,7 @@ elif path == "/v1/cron-jobs/crn-guide/runs/crnrun-1":
     code, body = 200, {"id": "crnrun-1", "status": "successful"}
 elif path.endswith("/events"):
     code, body = 200, [{"event": {"type": "deploy_ended",
-                                  "details": {"failureReason": "container exited shortly after start (last exit code 1)"}}}]
+                                  "details": {"failureReason": "Container exited shortly after start (last exit code 1)"}}}]
 elif path == "/v1/services" and method == "POST":
     payload = json.loads(data)
     if payload.get("name", "").startswith("render-examples-live-peer-"):
@@ -336,7 +336,7 @@ cleaned "a failed build"
 
 run deploy-failed fixture-a
 expect "a failed release names its failure reason when its log has no error line" 1 \
-  "fixture-a failed deploy web (update_failed): container exited shortly after start (last exit code 1)"
+  "fixture-a failed deploy web (update_failed): Container exited shortly after start (last exit code 1)"
 cleaned "a failed release"
 
 TIMEOUT=1 run timeout fixture-a

@@ -638,7 +638,7 @@ const enDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.image_not_found": {
     message:
-      "the image {image} was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists",
+      "The image {image} was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_not_found, w4/566); params are the sentence's values",
   },
@@ -650,43 +650,43 @@ const enDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.image_access_refused": {
     message:
-      "the registry refused access to the image {image}. If the image is private, add a registry credential for {host} to this service",
+      "The registry refused access to the image {image}. If the image is private, add a registry credential for {host} to this service",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_access_refused, w4/566); params are the sentence's values",
   },
   "deploys.reason.image_read_refused": {
     message:
-      "the registry refused to read the image {image} (HTTP {status}). Check the image URL and tag",
+      "The registry refused to read the image {image} (HTTP {status}). Check the image URL and tag",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_read_refused, w4/566); params are the sentence's values",
   },
   "deploys.reason.image_registry_unreachable": {
     message:
-      "the registry {host} did not answer the read of the image {image} for {minutes} minutes. Wait and deploy again, or check the registry provider's status page",
+      "The registry {host} did not answer the read of the image {image} for {minutes} minutes. Wait and deploy again, or check the registry provider's status page",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_registry_unreachable, w4/692); params are the sentence's values",
   },
   "deploys.reason.image_registry_unavailable": {
     message:
-      "the registry {host} is unavailable and could not serve the image {image}. Wait and deploy again, or check the registry provider's status page",
+      "The registry {host} is unavailable and could not serve the image {image}. Wait and deploy again, or check the registry provider's status page",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_registry_unavailable, w4/m669): Render's Registry unavailable cause; params are the sentence's values",
   },
   "deploys.reason.image_registry_rate_limited": {
     message:
-      "the registry {host} rate-limited the pull of the image {image} (HTTP 429). Wait for the rate limit to reset, use a registry credential for an account with a higher rate limit, or mirror the image to another registry",
+      "The registry {host} rate-limited the pull of the image {image} (HTTP 429). Wait for the rate limit to reset, use a registry credential for an account with a higher rate limit, or mirror the image to another registry",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_registry_rate_limited, w4/m669): Render's Rate limited (429 error) cause with its three remedies; params are the sentence's values",
   },
   "deploys.reason.image_too_large": {
     message:
-      "the image {image} is {size} GB compressed, over the 10 GB limit on an image's compressed size. Reduce the image's size, for example with a multi-stage build or a smaller base image, then deploy again",
+      "The image {image} is {size} GB compressed, over the 10 GB limit on an image's compressed size. Reduce the image's size, for example with a multi-stage build or a smaller base image, then deploy again",
     description:
       "A deploy failure reason by its code (bex-api DeployReason image_too_large, w4/734): a prebuilt image over Render's 10 GB compressed-size limit, refused before any pull; {size} is its compressed size in decimal GB, a number such as 10.40; params are the sentence's values",
   },
   "deploys.reason.image_user_unknown": {
     message:
-      "the image {image} configures user {user}, which could not be found in the image's /etc/passwd or /etc/group. Set USER to a numeric uid:gid or a user defined in the image, then deploy again",
+      "The image {image} configures user {user}, which could not be found in the image's /etc/passwd or /etc/group. Set USER to a numeric uid:gid or a user defined in the image, then deploy again",
     description:
       "A deploy failure reason by its code (bex-api DeployReason image_user_unknown, w6/m716): the image's OCI USER could not be resolved to a numeric uid:gid to initialize a newly created persistent disk; params are the sentence's values",
   },
@@ -698,7 +698,7 @@ const enDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.build_timed_out": {
     message:
-      "the build did not finish within the build window; check the build logs",
+      "The build did not finish within the build window; check the build logs",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
@@ -708,43 +708,43 @@ const enDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.pre_deploy_timed_out": {
     message:
-      "the pre-deploy command did not finish within its window; check the pre-deploy logs",
+      "The pre-deploy command did not finish within its window; check the pre-deploy logs",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_timed_out, w4/566)",
   },
   "deploys.reason.health_timed_out": {
     message:
-      "the deploy did not become healthy within the health-gate window; check the service logs",
+      "The deploy did not become healthy within the health-gate window; check the service logs",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason health_timed_out, w4/566)",
   },
   "deploys.reason.startup_out_of_memory": {
     message:
-      "the instance ran out of memory during startup ({memory} limit on its compute plan; exit code {code}) — reduce memory use or choose a larger compute plan",
+      "The instance ran out of memory during startup ({memory} limit on its compute plan; exit code {code}) — reduce memory use or choose a larger compute plan",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_out_of_memory, w4/630); params are the sentence's values: memory is the compute plan's memory limit (e.g. 512Mi), code the exit code",
   },
   "deploys.reason.startup_crash_restarting": {
     message:
-      "container exited shortly after start and is restarting repeatedly (last exit code {code}) — check the service logs for the crash output.{hint}",
+      "Container exited shortly after start and is restarting repeatedly (last exit code {code}) — check the service logs for the crash output.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_crash_restarting, w8/386); params are the sentence's values: code is the exit code, hint the port advice (a part)",
   },
   "deploys.reason.startup_crash_stopped": {
     message:
-      "container exited shortly after start and its instance has stopped (last exit code {code}) — check the service logs for the crash output.{hint}",
+      "Container exited shortly after start and its instance has stopped (last exit code {code}) — check the service logs for the crash output.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_crash_stopped, w8/386); params are the sentence's values: code is the exit code, hint the port advice (a part)",
   },
   "deploys.reason.startup_early_exit_restarting": {
     message:
-      'container exited shortly after start and is restarting repeatedly (last exit code 0): the process exited "successfully" but early. A service runs continuously and must not exit until it receives SIGTERM; use a cron job for a task that ends when its work is done. Check the service logs for why it ended.{hint}',
+      'Container exited shortly after start and is restarting repeatedly (last exit code 0): the process exited "successfully" but early. A service runs continuously and must not exit until it receives SIGTERM; use a cron job for a task that ends when its work is done. Check the service logs for why it ended.{hint}',
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_early_exit_restarting, w8/386); the start command exited with code 0; hint is the port advice (a part)",
   },
   "deploys.reason.startup_early_exit_stopped": {
     message:
-      'container exited shortly after start and its instance has stopped (last exit code 0): the process exited "successfully" but early. A service runs continuously and must not exit until it receives SIGTERM; use a cron job for a task that ends when its work is done. Check the service logs for why it ended.{hint}',
+      'Container exited shortly after start and its instance has stopped (last exit code 0): the process exited "successfully" but early. A service runs continuously and must not exit until it receives SIGTERM; use a cron job for a task that ends when its work is done. Check the service logs for why it ended.{hint}',
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_early_exit_stopped, w8/386); the start command exited with code 0; hint is the port advice (a part)",
   },
@@ -797,53 +797,53 @@ const enDeploys: Record<string, TranslationEntry> = {
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_tcp_failed_restarted, w4/591); params are the sentence's values",
   },
   "deploys.reason.rollout_deadline_exceeded": {
-    message: "rollout did not become healthy within the progress deadline",
+    message: "Rollout did not become healthy within the progress deadline",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason rollout_deadline_exceeded, w4/591)",
   },
   "deploys.reason.pre_deploy_window_exceeded": {
     message:
-      "the pre-deploy command did not finish within its {minutes}-minute window; check the pre-deploy logs",
+      "The pre-deploy command did not finish within its {minutes}-minute window; check the pre-deploy logs",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_window_exceeded, w4/591); params are the sentence's values",
   },
   "deploys.reason.pre_deploy_out_of_memory": {
     message:
-      "the pre-deploy command ran out of memory (exit code {code}); check the pre-deploy logs",
+      "The pre-deploy command ran out of memory (exit code {code}); check the pre-deploy logs",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_out_of_memory, w4/591); params are the sentence's values",
   },
   "deploys.reason.pre_deploy_exited": {
     message:
-      "the pre-deploy command exited with code {code}; check the pre-deploy logs",
+      "The pre-deploy command exited with code {code}; check the pre-deploy logs",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_exited, w4/591); params are the sentence's values",
   },
   "deploys.reason.pre_deploy_failed": {
-    message: "the pre-deploy command failed; check the pre-deploy logs",
+    message: "The pre-deploy command failed; check the pre-deploy logs",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_failed, w4/591)",
   },
   "deploys.reason.pre_deploy_could_not_launch": {
     message:
-      "the pre-deploy command could not start: the container runtime could not launch its program; the program never ran, so there are no pre-deploy logs",
+      "The pre-deploy command could not start: the container runtime could not launch its program; the program never ran, so there are no pre-deploy logs",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_could_not_launch, w4/591)",
   },
   "deploys.reason.build_never_started": {
-    message: "the build never started: {cause}",
+    message: "The build never started: {cause}",
     description:
       "A deploy failure reason by its code (bex-api DeployReason build_never_started, w4/591); {cause} is the operator's wait, whose sentences are worded as parts (w5/m356)",
   },
   "deploys.reason.build_abandoned": {
     message:
-      "the build did not finish within the build window, and this service's App record could not be read to explain why",
+      "The build did not finish within the build window, and this service's App record could not be read to explain why",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_abandoned, w4/591)",
   },
   "deploys.reason.deploy_abandoned": {
     message:
-      "the deploy did not finish within its window, and this service's App record could not be read to explain why",
+      "The deploy did not finish within its window, and this service's App record could not be read to explain why",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason deploy_abandoned, w4/591)",
   },
@@ -885,17 +885,17 @@ const enDeploys: Record<string, TranslationEntry> = {
       "A canceled deploy's cancel reason by its code (bex-api DeployReason canceled_along_with_newer, w4/591)",
   },
   "deploys.reason.restart_service_gone": {
-    message: "the service no longer exists",
+    message: "The service no longer exists",
     description:
       "A canceled deploy's cancel reason by its code (bex-api DeployReason restart_service_gone, w4/591)",
   },
   "deploys.reason.restart_wait_timed_out": {
-    message: "the deploy this restart waited for did not finish within {wait}",
+    message: "The deploy this restart waited for did not finish within {wait}",
     description:
       "A canceled deploy's cancel reason by its code (bex-api DeployReason restart_wait_timed_out, w4/591); params are the sentence's values",
   },
   "deploys.reason.deploy_wait_timed_out": {
-    message: "the deploy this one waited for did not finish within {wait}",
+    message: "The deploy this one waited for did not finish within {wait}",
     description:
       "A canceled deploy's cancel reason by its code (bex-api DeployReason deploy_wait_timed_out, w4/652): a Rollback or another deploy that waited for the deploy in flight; params are the sentence's values",
   },
@@ -1089,13 +1089,13 @@ const enDeploys: Record<string, TranslationEntry> = {
       "A never-started build's cause by its code (bex-api DeployReason part queued_build_limit, w5/m356): a full concurrent-build cap; {noun} is the cap's scope, worded by deploys.reasonParam.noun.*",
   },
   "deploys.reason.queued_cluster_full": {
-    message: "the cluster's build capacity is full; waiting for a slot",
+    message: "The cluster's build capacity is full; waiting for a slot",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_cluster_full, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_slot_taken": {
     message:
-      "a concurrent dispatch took the last build slot; waiting for a slot",
+      "A concurrent dispatch took the last build slot; waiting for a slot",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_slot_taken, w5/m356): what the build waited on",
   },
@@ -1148,24 +1148,24 @@ const enDeploys: Record<string, TranslationEntry> = {
       "A never-started build's cause by its code (bex-api DeployReason part queued_pull_credential, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_capacity": {
-    message: "waiting for build capacity: {detail}",
+    message: "Waiting for build capacity: {detail}",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity, w5/m356): waiting for build capacity; {detail} is the build plane's own wait, shown as-is",
   },
   "deploys.reason.queued_capacity_pod": {
     message:
-      "waiting for build capacity: build job dispatched; waiting for its build pod to be created",
+      "Waiting for build capacity: build job dispatched; waiting for its build pod to be created",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity_pod, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_capacity_no_node": {
-    message: "waiting for build capacity: no build node has room for it yet",
+    message: "Waiting for build capacity: no build node has room for it yet",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity_no_node, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_capacity_short": {
     message:
-      "waiting for build capacity: no build node has room for it yet (not enough {resources} free)",
+      "Waiting for build capacity: no build node has room for it yet (not enough {resources} free)",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity_short, w5/m356): what the build waited on; params are the sentence's values",
   },

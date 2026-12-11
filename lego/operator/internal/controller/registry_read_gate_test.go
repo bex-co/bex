@@ -434,7 +434,7 @@ func TestRegistryWaitExpiresAtTheRolloutBudget(t *testing.T) {
 	if imageMetadataFailureReason(err) != appv1alpha1.ReasonImagePullFailed {
 		t.Errorf("reason = %q, want %q", imageMetadataFailureReason(err), appv1alpha1.ReasonImagePullFailed)
 	}
-	if want := "the registry ghcr.io did not answer the read of the image ghcr.io/acme/web:v1 for 15 minutes"; !strings.HasPrefix(err.Error(), want) {
+	if want := "The registry ghcr.io did not answer the read of the image ghcr.io/acme/web:v1 for 15 minutes"; !strings.HasPrefix(err.Error(), want) {
 		t.Errorf("message = %q, want it to open %q", err.Error(), want)
 	}
 }
@@ -455,9 +455,9 @@ func TestAnExpiredRegistryWaitNamesARateLimit(t *testing.T) {
 		a.Status.Conditions = []metav1.Condition{{Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: reason}}
 		return a
 	}
-	const rateLimited = "the registry docker.io rate-limited the pull of the image " + image + " (HTTP 429). Wait for the rate limit to reset, " +
+	const rateLimited = "The registry docker.io rate-limited the pull of the image " + image + " (HTTP 429). Wait for the rate limit to reset, " +
 		"use a registry credential for an account with a higher rate limit, or mirror the image to another registry"
-	const unreachable = "the registry docker.io did not answer the read of the image " + image + " for 15 minutes. " +
+	const unreachable = "The registry docker.io did not answer the read of the image " + image + " for 15 minutes. " +
 		"Wait and deploy again, or check the registry provider's status page"
 	for _, tc := range []struct {
 		name string

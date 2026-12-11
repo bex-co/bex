@@ -168,7 +168,7 @@ func TestAFailedRowsStallReasonReadsAsTheOutcome(t *testing.T) {
 // the image-pull code, so TransitionDeploy records the image_pull_failed fact
 // (and the Image Pull Failed email) exactly as for a kubelet ImagePullBackOff.
 func TestImagePullRefusedBeforeDispatchClosesAsAnImagePullFailure(t *testing.T) {
-	const notFound = "the image docker.io/library/busybox:no-such-tag was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists"
+	const notFound = "The image docker.io/library/busybox:no-such-tag was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists"
 	open := Deploy{ID: "dep-tag", AppID: "srv-tag", Image: "docker.io/library/busybox:no-such-tag", Generation: 3, Status: DeployUpdateInProgress}
 
 	t.Run("over a served release", func(t *testing.T) {

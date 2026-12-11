@@ -1141,7 +1141,7 @@ func TestImagePullFailedSurfaceParity(t *testing.T) {
 	at := time.Date(2026, 11, 26, 2, 0, 0, 0, time.UTC)
 	const (
 		image = "docker.io/library/nginx:does-not-exist-7f3a"
-		cause = "the image " + image + " was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists"
+		cause = "The image " + image + " was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists"
 	)
 	named := store.ServiceEventRow{
 		Key: "fact:deploy:dep-new:image_pull_failed", At: at,

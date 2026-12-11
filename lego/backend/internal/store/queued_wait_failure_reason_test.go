@@ -43,7 +43,7 @@ func TestQueuedWaitNeverPopulatesFailureReason(t *testing.T) {
 	}{
 		{"workspace cap", appv1alpha1.ReasonBuildQueued, "workspace has 2/2 concurrent builds active; waiting for a slot"},
 		{"cluster cap", appv1alpha1.ReasonBuildQueued, "cluster has 4/4 concurrent builds active; waiting for a slot"},
-		{"scheduler wait", appv1alpha1.ReasonBuildQueued, "waiting for build capacity: 0/7 nodes are available"},
+		{"scheduler wait", appv1alpha1.ReasonBuildQueued, "Waiting for build capacity: 0/7 nodes are available"},
 		{"registry credentials", appv1alpha1.ReasonRegistryCredsPending, "Waiting for the registry to accept this app's build credential"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

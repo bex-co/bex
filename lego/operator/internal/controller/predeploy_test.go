@@ -227,14 +227,14 @@ var _ = Describe("Pre-deploy gate (kubernetes runtime)", func() {
 			// serving and the phase keeps describing it (w6/m124's rule for builds).
 			Expect(got.Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
 			Expect(got.Status.PreDeploy.Status).To(Equal(appv1alpha1.PreDeployFailed))
-			Expect(got.Status.PreDeploy.Message).To(Equal("the pre-deploy command exited with code 1; check the pre-deploy logs"))
+			Expect(got.Status.PreDeploy.Message).To(Equal("The pre-deploy command exited with code 1; check the pre-deploy logs"))
 
 			By("re-reconciling the terminal step: quiet, still Running, same verdict")
 			_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
 			Expect(err).NotTo(HaveOccurred())
 			got = getApp(nn)
 			Expect(got.Status.Phase).To(Equal(appv1alpha1.PhaseRunning))
-			Expect(got.Status.PreDeploy.Message).To(Equal("the pre-deploy command exited with code 1; check the pre-deploy logs"))
+			Expect(got.Status.PreDeploy.Message).To(Equal("The pre-deploy command exited with code 1; check the pre-deploy logs"))
 		})
 	})
 

@@ -438,6 +438,7 @@ func isHook(j *batchv1.Job) bool {
 // diagnosis names the command that failed, and the hook's output is in the
 // deploy's log, not behind a "pre-deploy logs" filter.
 var hookWording = strings.NewReplacer(
+	"The pre-deploy command", "The initial deploy hook",
 	"the pre-deploy command", "the initial deploy hook",
 	"; check the pre-deploy logs", "",
 	"there are no pre-deploy logs", "it wrote no output",

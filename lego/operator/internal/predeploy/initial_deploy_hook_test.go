@@ -182,12 +182,12 @@ func TestHookFailureMessageNamesTheHook(t *testing.T) {
 		state *corev1.ContainerState
 		want  string
 	}{
-		"exit code":     {hookJob("BackoffLimitExceeded"), new(terminated(3, "Error")), "the initial deploy hook exited with code 3"},
-		"out of memory": {hookJob("BackoffLimitExceeded"), new(terminated(137, "OOMKilled")), "the initial deploy hook ran out of memory (exit code 137)"},
-		"window":        {hookJob(batchv1.JobReasonDeadlineExceeded), nil, "the initial deploy hook did not finish within its 30-minute window"},
-		"no exit code":  {hookJob("BackoffLimitExceeded"), nil, "the initial deploy hook failed"},
+		"exit code":     {hookJob("BackoffLimitExceeded"), new(terminated(3, "Error")), "The initial deploy hook exited with code 3"},
+		"out of memory": {hookJob("BackoffLimitExceeded"), new(terminated(137, "OOMKilled")), "The initial deploy hook ran out of memory (exit code 137)"},
+		"window":        {hookJob(batchv1.JobReasonDeadlineExceeded), nil, "The initial deploy hook did not finish within its 30-minute window"},
+		"no exit code":  {hookJob("BackoffLimitExceeded"), nil, "The initial deploy hook failed"},
 		"never started": {hookJob("BackoffLimitExceeded"), &startError,
-			`the initial deploy hook could not start: the program "/bin/sh" does not exist in this image; the program never ran, so it wrote no output`},
+			`The initial deploy hook could not start: the program "/bin/sh" does not exist in this image; the program never ran, so it wrote no output`},
 		"image pull": {hookJob("BackoffLimitExceeded"), new(pullWaiting("ErrImagePull")), ""},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -56,7 +56,7 @@ func TestUserPullFailureNamesRendersCause(t *testing.T) {
 			image:   hub,
 			kubelet: "rpc error: code = NotFound desc = " + strings.ReplaceAll(failed, "%s", hub) + hub + ": not found",
 			code:    appv1alpha1.DeployReasonImageNotFound,
-			want:    []string{"the image " + hub + " was not found in its registry", "Check the image URL and tag"},
+			want:    []string{"The image " + hub + " was not found in its registry", "Check the image URL and tag"},
 		},
 		{
 			name:    "the back-off line keeps the not-found error behind it",
@@ -126,7 +126,7 @@ func TestUserPullFailureNamesRendersCause(t *testing.T) {
 			image:   self,
 			kubelet: pull(self, "unexpected status from HEAD request to https://"+self+"/v2/team/api/manifests/2: 503 Service Unavailable"),
 			code:    appv1alpha1.DeployReasonImageRegistryUnavailable,
-			want:    []string{"the registry registry.example.com:5000 is unavailable", "check the registry provider's status page"},
+			want:    []string{"The registry registry.example.com:5000 is unavailable", "check the registry provider's status page"},
 		},
 		{
 			name:    "a registry that cannot be resolved",
@@ -192,7 +192,7 @@ func TestPreDeployPullFailureNamesTheCause(t *testing.T) {
 	if got := pullFailureMessage(w, image, nil, true); got != want {
 		t.Errorf("message = %q, want %q", got, want)
 	}
-	if got := pullFailureMessage(w, image, nil, false); !strings.HasPrefix(got, "the registry refused access to the image "+image) {
+	if got := pullFailureMessage(w, image, nil, false); !strings.HasPrefix(got, "The registry refused access to the image "+image) {
 		t.Errorf("without a credential, message = %q, want the access refusal", got)
 	}
 }
@@ -218,7 +218,7 @@ func TestAPreDeployJobWithACredentialNamesItRefused(t *testing.T) {
 		t.Errorf("PullFailure = %q, want it to open %q", got, want)
 	}
 	plain := failedJob(batchv1.JobReasonDeadlineExceeded)
-	if got := FailureMessage(context.Background(), fakeClient(plain, userImagePod(refused)), plain, nil); !strings.HasPrefix(got, "the registry refused access to the image docker.io/x/y:nope") {
+	if got := FailureMessage(context.Background(), fakeClient(plain, userImagePod(refused)), plain, nil); !strings.HasPrefix(got, "The registry refused access to the image docker.io/x/y:nope") {
 		t.Errorf("without a credential, FailureMessage = %q, want the access refusal", got)
 	}
 }

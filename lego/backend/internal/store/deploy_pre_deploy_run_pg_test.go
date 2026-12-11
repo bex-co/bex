@@ -131,7 +131,7 @@ func TestPGDeployPreDeployRunStampsAnOpenRowOnce(t *testing.T) {
 		t.Fatalf("updated_at moved from %v to %v: an observation is not a transition", updated, u)
 	}
 
-	if ok, err := st.TransitionDeploy(ctx, app.FirstDeployID, DeployPreDeployFailed, RanImage{}, "the pre-deploy command exited with code 127", "", "", nil); err != nil || !ok {
+	if ok, err := st.TransitionDeploy(ctx, app.FirstDeployID, DeployPreDeployFailed, RanImage{}, "The pre-deploy command exited with code 127", "", "", nil); err != nil || !ok {
 		t.Fatalf("close = (%v, %v)", ok, err)
 	}
 	closed := read()

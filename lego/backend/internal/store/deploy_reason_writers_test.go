@@ -61,11 +61,11 @@ func TestBexAPIDeployReasonsParseAsTheirTemplates(t *testing.T) {
 		got, want, code string
 		params          []appv1alpha1.DeployReasonParam
 	}{
-		{neverStarted, "the build never started: waiting for a build slot: 4 of 4 builds are running", appv1alpha1.DeployReasonBuildNeverStarted,
+		{neverStarted, "The build never started: waiting for a build slot: 4 of 4 builds are running", appv1alpha1.DeployReasonBuildNeverStarted,
 			[]appv1alpha1.DeployReasonParam{{Name: "cause", Value: "waiting for a build slot: 4 of 4 builds are running"}}},
-		{abandonedDeployReason(DeployBuildFailed), "the build did not finish within the build window, and this service's App record could not be read to explain why",
+		{abandonedDeployReason(DeployBuildFailed), "The build did not finish within the build window, and this service's App record could not be read to explain why",
 			appv1alpha1.DeployReasonBuildAbandoned, nil},
-		{abandonedDeployReason(DeployUpdateFailed), "the deploy did not finish within its window, and this service's App record could not be read to explain why",
+		{abandonedDeployReason(DeployUpdateFailed), "The deploy did not finish within its window, and this service's App record could not be read to explain why",
 			appv1alpha1.DeployReasonDeployAbandoned, nil},
 		{suspendCancelReason, "Canceled when the service was suspended", appv1alpha1.DeployReasonCanceledSuspended, nil},
 		{rec.supersededCancelReason(ctx, open, nil), "Superseded by a newer release", appv1alpha1.DeployReasonSupersededByNewer, nil},

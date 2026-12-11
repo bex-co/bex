@@ -76,7 +76,7 @@ func TestObservedImagePullFailureSplitsBuildSourceDeploys(t *testing.T) {
 // nothing keeps no message, and the surfaces answer their generic sentence
 // (w4/m669).
 func TestImagePullFailedFactKeepsItsCause(t *testing.T) {
-	const notFound = "the image docker.io/library/nginx:missing was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists"
+	const notFound = "The image docker.io/library/nginx:missing was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists"
 	deploy := Deploy{ID: "dep-img", AppID: "srv-1", Generation: 4, Image: "docker.io/library/nginx:missing"}
 	at := time.Date(2026, 11, 26, 2, 0, 0, 0, time.UTC)
 	for _, tc := range []struct{ name, condition, want string }{

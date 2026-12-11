@@ -26,11 +26,11 @@ import (
 
 // w1/m149: a failed pre-deploy row closes with the operator's durable
 // status.preDeploy message. At filing time an immediate `exit 3` closed with
-// "the pre-deploy command did not finish within its window", because the
+// "The pre-deploy command did not finish within its window", because the
 // reason was read only from a Ready condition whose observedGeneration had to
 // equal metadata.generation.
 
-const preDeployExit3 = "the pre-deploy command exited with code 3; check the pre-deploy logs"
+const preDeployExit3 = "The pre-deploy command exited with code 3; check the pre-deploy logs"
 
 // servingAppWithFailedPreDeploy: release 3's pre-deploy step failed, the prior
 // release (rev-2) keeps serving, and the operator held the phase Running.
@@ -105,9 +105,9 @@ func TestPreDeployVerdictForAnotherReleaseIsIgnored(t *testing.T) {
 // Controls: the build and rollout timeout lines are unchanged.
 func TestTimedOutDeployReasonsUnchanged(t *testing.T) {
 	for status, want := range map[string]string{
-		DeployBuildFailed:     "the build did not finish within the build window; check the build logs",
-		DeployPreDeployFailed: "the pre-deploy command did not finish within its window; check the pre-deploy logs",
-		DeployUpdateFailed:    "the deploy did not become healthy within the health-gate window; check the service logs",
+		DeployBuildFailed:     "The build did not finish within the build window; check the build logs",
+		DeployPreDeployFailed: "The pre-deploy command did not finish within its window; check the pre-deploy logs",
+		DeployUpdateFailed:    "The deploy did not become healthy within the health-gate window; check the service logs",
 	} {
 		if got := timedOutDeployReason(status); got != want {
 			t.Errorf("%s: %q, want %q", status, got, want)

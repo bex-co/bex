@@ -1628,7 +1628,7 @@ func podsPlaced(pods []corev1.Pod) bool {
 }
 
 // unschedulableReason says why a build could not be placed (the controller
-// prefixes "waiting for build capacity: "), in the tenant's terms: which resources the scheduler found short ("not enough cpu, memory
+// prefixes "Waiting for build capacity: "), in the tenant's terms: which resources the scheduler found short ("not enough cpu, memory
 // free"), never its raw verdict, whose node counts and taints describe the
 // platform's layout (w6/084).
 func unschedulableReason(pods []corev1.Pod) string {

@@ -143,7 +143,7 @@ func TestReconcileOverlapKeepsTheFailedRolloutVerdictAfterTheNextIsAdopted(t *te
 	app.Status.Conditions = []metav1.Condition{
 		{Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: "Building", ObservedGeneration: app.Generation},
 		{Type: appv1alpha1.ConditionRollout, Status: metav1.ConditionFalse, Reason: "ProgressDeadlineExceeded",
-			Message: "rollout did not become healthy within the progress deadline", ObservedGeneration: 2},
+			Message: "Rollout did not become healthy within the progress deadline", ObservedGeneration: 2},
 	}
 	if err := cl.Status().Update(ctx, app); err != nil {
 		t.Fatal(err)

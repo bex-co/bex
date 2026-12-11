@@ -654,7 +654,7 @@ const esDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.image_not_found": {
     message:
-      "la imagen {image} no se encontró en su registro: el repositorio o la etiqueta no existe. Comprueba la URL y la etiqueta de la imagen, o despliega un digest que exista",
+      "La imagen {image} no se encontró en su registro: el repositorio o la etiqueta no existe. Comprueba la URL y la etiqueta de la imagen, o despliega un digest que exista",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_not_found, w4/566); params are the sentence's values",
   },
@@ -666,43 +666,43 @@ const esDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.image_access_refused": {
     message:
-      "el registro rechazó el acceso a la imagen {image}. Si la imagen es privada, añade una credencial de registro para {host} a este servicio",
+      "El registro rechazó el acceso a la imagen {image}. Si la imagen es privada, añade una credencial de registro para {host} a este servicio",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_access_refused, w4/566); params are the sentence's values",
   },
   "deploys.reason.image_read_refused": {
     message:
-      "el registro rechazó leer la imagen {image} (HTTP {status}). Comprueba la URL y la etiqueta de la imagen",
+      "El registro rechazó leer la imagen {image} (HTTP {status}). Comprueba la URL y la etiqueta de la imagen",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_read_refused, w4/566); params are the sentence's values",
   },
   "deploys.reason.image_registry_unreachable": {
     message:
-      "el registro {host} no respondió a la lectura de la imagen {image} durante {minutes} minutos. Espera y vuelve a desplegar, o consulta la página de estado del proveedor del registro",
+      "El registro {host} no respondió a la lectura de la imagen {image} durante {minutes} minutos. Espera y vuelve a desplegar, o consulta la página de estado del proveedor del registro",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_registry_unreachable, w4/692); params are the sentence's values",
   },
   "deploys.reason.image_registry_unavailable": {
     message:
-      "el registro {host} no está disponible y no pudo servir la imagen {image}. Espera y vuelve a desplegar, o consulta la página de estado del proveedor del registro",
+      "El registro {host} no está disponible y no pudo servir la imagen {image}. Espera y vuelve a desplegar, o consulta la página de estado del proveedor del registro",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_registry_unavailable, w4/m669): Render's Registry unavailable cause; params are the sentence's values",
   },
   "deploys.reason.image_registry_rate_limited": {
     message:
-      "el registro {host} limitó la descarga de la imagen {image} por su límite de solicitudes (HTTP 429). Espera a que se restablezca el límite, usa una credencial de registro de una cuenta con un límite más alto o replica la imagen en otro registro",
+      "El registro {host} limitó la descarga de la imagen {image} por su límite de solicitudes (HTTP 429). Espera a que se restablezca el límite, usa una credencial de registro de una cuenta con un límite más alto o replica la imagen en otro registro",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_registry_rate_limited, w4/m669): Render's Rate limited (429 error) cause with its three remedies; params are the sentence's values",
   },
   "deploys.reason.image_too_large": {
     message:
-      "la imagen {image} ocupa {size} GB comprimida, por encima del límite de 10 GB para el tamaño comprimido de una imagen. Reduce el tamaño de la imagen, por ejemplo con una compilación multietapa o una imagen base más pequeña, y vuelve a desplegar",
+      "La imagen {image} ocupa {size} GB comprimida, por encima del límite de 10 GB para el tamaño comprimido de una imagen. Reduce el tamaño de la imagen, por ejemplo con una compilación multietapa o una imagen base más pequeña, y vuelve a desplegar",
     description:
       "A deploy failure reason by its code (bex-api DeployReason image_too_large, w4/734): a prebuilt image over Render's 10 GB compressed-size limit, refused before any pull; {size} is its compressed size in decimal GB, a number such as 10.40; params are the sentence's values",
   },
   "deploys.reason.image_user_unknown": {
     message:
-      "la imagen {image} configura el usuario {user}, que no se pudo encontrar en /etc/passwd ni en /etc/group de la imagen. Define USER como un uid:gid numérico o un usuario definido en la imagen, y vuelve a desplegar",
+      "La imagen {image} configura el usuario {user}, que no se pudo encontrar en /etc/passwd ni en /etc/group de la imagen. Define USER como un uid:gid numérico o un usuario definido en la imagen, y vuelve a desplegar",
     description:
       "A deploy failure reason by its code (bex-api DeployReason image_user_unknown, w6/m716): the image's OCI USER could not be resolved to a numeric uid:gid to initialize a newly created persistent disk; params are the sentence's values",
   },
@@ -714,7 +714,7 @@ const esDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.build_timed_out": {
     message:
-      "el build no terminó dentro de su ventana de tiempo; revisa los logs de build",
+      "El build no terminó dentro de su ventana de tiempo; revisa los logs de build",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
@@ -724,144 +724,144 @@ const esDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.pre_deploy_timed_out": {
     message:
-      "el comando previo al despliegue no terminó dentro de su ventana de tiempo; revisa los logs de pre-despliegue",
+      "El comando previo al despliegue no terminó dentro de su ventana de tiempo; revisa los logs de pre-despliegue",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_timed_out, w4/566)",
   },
   "deploys.reason.health_timed_out": {
     message:
-      "el despliegue no pasó a estado saludable dentro de la ventana de la comprobación de estado; revisa los logs del servicio",
+      "El despliegue no pasó a estado saludable dentro de la ventana de la comprobación de estado; revisa los logs del servicio",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason health_timed_out, w4/566)",
   },
   "deploys.reason.startup_out_of_memory": {
     message:
-      "la instancia se quedó sin memoria durante el arranque (límite de {memory} en su plan de cómputo; código de salida {code}): reduce el uso de memoria o elige un plan de cómputo mayor",
+      "La instancia se quedó sin memoria durante el arranque (límite de {memory} en su plan de cómputo; código de salida {code}): reduce el uso de memoria o elige un plan de cómputo mayor",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_out_of_memory, w4/630); params are the sentence's values: memory is the compute plan's memory limit (e.g. 512Mi), code the exit code",
   },
   "deploys.reason.startup_crash_restarting": {
     message:
-      "el contenedor terminó poco después de arrancar y se está reiniciando repetidamente (último código de salida {code}): revisa los logs del servicio para ver la salida del fallo.{hint}",
+      "El contenedor terminó poco después de arrancar y se está reiniciando repetidamente (último código de salida {code}): revisa los logs del servicio para ver la salida del fallo.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_crash_restarting, w8/386); params are the sentence's values: code is the exit code, hint the port advice (a part)",
   },
   "deploys.reason.startup_crash_stopped": {
     message:
-      "el contenedor terminó poco después de arrancar y su instancia se detuvo (último código de salida {code}): revisa los logs del servicio para ver la salida del fallo.{hint}",
+      "El contenedor terminó poco después de arrancar y su instancia se detuvo (último código de salida {code}): revisa los logs del servicio para ver la salida del fallo.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_crash_stopped, w8/386); params are the sentence's values: code is the exit code, hint the port advice (a part)",
   },
   "deploys.reason.startup_early_exit_restarting": {
     message:
-      "el contenedor terminó poco después de arrancar y se está reiniciando repetidamente (último código de salida 0): el proceso terminó «correctamente», pero antes de tiempo. Un servicio se ejecuta de forma continua y no debe terminar hasta recibir SIGTERM; usa un Cron Job para una tarea que termina cuando completa su trabajo. Revisa los logs del servicio para ver por qué terminó.{hint}",
+      "El contenedor terminó poco después de arrancar y se está reiniciando repetidamente (último código de salida 0): el proceso terminó «correctamente», pero antes de tiempo. Un servicio se ejecuta de forma continua y no debe terminar hasta recibir SIGTERM; usa un Cron Job para una tarea que termina cuando completa su trabajo. Revisa los logs del servicio para ver por qué terminó.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_early_exit_restarting, w8/386); the start command exited with code 0; hint is the port advice (a part)",
   },
   "deploys.reason.startup_early_exit_stopped": {
     message:
-      "el contenedor terminó poco después de arrancar y su instancia se detuvo (último código de salida 0): el proceso terminó «correctamente», pero antes de tiempo. Un servicio se ejecuta de forma continua y no debe terminar hasta recibir SIGTERM; usa un Cron Job para una tarea que termina cuando completa su trabajo. Revisa los logs del servicio para ver por qué terminó.{hint}",
+      "El contenedor terminó poco después de arrancar y su instancia se detuvo (último código de salida 0): el proceso terminó «correctamente», pero antes de tiempo. Un servicio se ejecuta de forma continua y no debe terminar hasta recibir SIGTERM; usa un Cron Job para una tarea que termina cuando completa su trabajo. Revisa los logs del servicio para ver por qué terminó.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_early_exit_stopped, w8/386); the start command exited with code 0; hint is the port advice (a part)",
   },
   "deploys.reason.probe_http_waiting": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: GET {path} en el puerto {port}. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: GET {path} en el puerto {port}. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_http_waiting, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_http_waiting_restarted": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: GET {path} en el puerto {port}. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: GET {path} en el puerto {port}. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_http_waiting_restarted, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_http_failed": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: GET {path} en el puerto {port}. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: GET {path} en el puerto {port}. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_http_failed, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_http_failed_restarted": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: GET {path} en el puerto {port}. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: GET {path} en el puerto {port}. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_http_failed_restarted, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_tcp_waiting": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: una conexión TCP al puerto {port}. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en ese puerto.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: una conexión TCP al puerto {port}. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en ese puerto.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_tcp_waiting, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_tcp_waiting_restarted": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: una conexión TCP al puerto {port}. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en ese puerto.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: una conexión TCP al puerto {port}. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en ese puerto.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_tcp_waiting_restarted, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_tcp_failed": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: una conexión TCP al puerto {port}. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en ese puerto.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: una conexión TCP al puerto {port}. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en ese puerto.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_tcp_failed, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_tcp_failed_restarted": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: una conexión TCP al puerto {port}. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en ese puerto.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: una conexión TCP al puerto {port}. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en ese puerto.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_tcp_failed_restarted, w4/591); params are the sentence's values",
   },
   "deploys.reason.rollout_deadline_exceeded": {
     message:
-      "el despliegue no pasó a estado saludable dentro del plazo de progreso",
+      "El despliegue no pasó a estado saludable dentro del plazo de progreso",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason rollout_deadline_exceeded, w4/591)",
   },
   "deploys.reason.pre_deploy_window_exceeded": {
     message:
-      "el comando previo al despliegue no terminó dentro de su ventana de {minutes} minutos; revisa los logs de pre-despliegue",
+      "El comando previo al despliegue no terminó dentro de su ventana de {minutes} minutos; revisa los logs de pre-despliegue",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_window_exceeded, w4/591); params are the sentence's values",
   },
   "deploys.reason.pre_deploy_out_of_memory": {
     message:
-      "el comando previo al despliegue se quedó sin memoria (código de salida {code}); revisa los logs de pre-despliegue",
+      "El comando previo al despliegue se quedó sin memoria (código de salida {code}); revisa los logs de pre-despliegue",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_out_of_memory, w4/591); params are the sentence's values",
   },
   "deploys.reason.pre_deploy_exited": {
     message:
-      "el comando previo al despliegue terminó con el código {code}; revisa los logs de pre-despliegue",
+      "El comando previo al despliegue terminó con el código {code}; revisa los logs de pre-despliegue",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_exited, w4/591); params are the sentence's values",
   },
   "deploys.reason.pre_deploy_failed": {
     message:
-      "el comando previo al despliegue falló; revisa los logs de pre-despliegue",
+      "El comando previo al despliegue falló; revisa los logs de pre-despliegue",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_failed, w4/591)",
   },
   "deploys.reason.pre_deploy_could_not_launch": {
     message:
-      "el comando previo al despliegue no pudo iniciarse: el entorno de ejecución de contenedores no pudo lanzar su programa; el programa nunca se ejecutó, por lo que no hay logs de pre-despliegue",
+      "El comando previo al despliegue no pudo iniciarse: el entorno de ejecución de contenedores no pudo lanzar su programa; el programa nunca se ejecutó, por lo que no hay logs de pre-despliegue",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_could_not_launch, w4/591)",
   },
   "deploys.reason.build_never_started": {
-    message: "el build nunca se inició: {cause}",
+    message: "El build nunca se inició: {cause}",
     description:
       "A deploy failure reason by its code (bex-api DeployReason build_never_started, w4/591); {cause} is the operator's wait, whose sentences are worded as parts (w5/m356)",
   },
   "deploys.reason.build_abandoned": {
     message:
-      "el build no terminó dentro de su ventana de tiempo y no se pudo leer el registro App de este servicio para explicar el motivo",
+      "El build no terminó dentro de su ventana de tiempo y no se pudo leer el registro App de este servicio para explicar el motivo",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_abandoned, w4/591)",
   },
   "deploys.reason.deploy_abandoned": {
     message:
-      "el despliegue no terminó dentro de su ventana de tiempo y no se pudo leer el registro App de este servicio para explicar el motivo",
+      "El despliegue no terminó dentro de su ventana de tiempo y no se pudo leer el registro App de este servicio para explicar el motivo",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason deploy_abandoned, w4/591)",
   },
@@ -903,66 +903,66 @@ const esDeploys: Record<string, TranslationEntry> = {
       "A canceled deploy's cancel reason by its code (bex-api DeployReason canceled_along_with_newer, w4/591)",
   },
   "deploys.reason.restart_service_gone": {
-    message: "el servicio ya no existe",
+    message: "El servicio ya no existe",
     description:
       "A canceled deploy's cancel reason by its code (bex-api DeployReason restart_service_gone, w4/591)",
   },
   "deploys.reason.restart_wait_timed_out": {
     message:
-      "el despliegue que este reinicio esperaba no terminó dentro de {wait}",
+      "El despliegue que este reinicio esperaba no terminó dentro de {wait}",
     description:
       "A canceled deploy's cancel reason by its code (bex-api DeployReason restart_wait_timed_out, w4/591); params are the sentence's values",
   },
   "deploys.reason.deploy_wait_timed_out": {
-    message: "el despliegue que este esperaba no terminó en {wait}",
+    message: "El despliegue que este esperaba no terminó en {wait}",
     description:
       "A canceled deploy's cancel reason by its code (bex-api DeployReason deploy_wait_timed_out, w4/652): a Rollback or another deploy that waited for the deploy in flight; params are the sentence's values",
   },
   "deploys.reason.probe_other_waiting": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: la comprobación de estado configurada. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: la comprobación de estado configurada. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_other_waiting, w5/m356): the stall of a health check that is neither a GET nor a TCP connect; params are the sentence's values",
   },
   "deploys.reason.probe_other_waiting_restarted": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: la comprobación de estado configurada. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: la comprobación de estado configurada. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_other_waiting_restarted, w5/m356): the stall of a health check that is neither a GET nor a TCP connect; params are the sentence's values",
   },
   "deploys.reason.probe_other_failed": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: la comprobación de estado configurada. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: la comprobación de estado configurada. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_other_failed, w5/m356): the stall of a health check that is neither a GET nor a TCP connect; params are the sentence's values",
   },
   "deploys.reason.probe_other_failed_restarted": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: la comprobación de estado configurada. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: la comprobación de estado configurada. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. Comprueba que la ruta devuelva un estado 2xx o 3xx en el puerto propio del servicio.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_other_failed_restarted, w5/m356): the stall of a health check that is neither a GET nor a TCP connect; params are the sentence's values",
   },
   "deploys.reason.probe_open_port_waiting": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: una conexión TCP a cualquier puerto abierto de la instancia. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en al menos un puerto.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: una conexión TCP a cualquier puerto abierto de la instancia. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en al menos un puerto.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_open_port_waiting, w8/384): the stall of Render's default check, a TCP connect to any open port, which a first web image release with no Health Check Path runs; params are the sentence's values",
   },
   "deploys.reason.probe_open_port_waiting_restarted": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: una conexión TCP a cualquier puerto abierto de la instancia. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en al menos un puerto.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} no ha tenido éxito, por lo que el despliegue está esperando: una conexión TCP a cualquier puerto abierto de la instancia. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en al menos un puerto.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_open_port_waiting_restarted, w8/384): the stall of Render's default check, a TCP connect to any open port, which a first web image release with no Health Check Path runs; params are the sentence's values",
   },
   "deploys.reason.probe_open_port_failed": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: una conexión TCP a cualquier puerto abierto de la instancia. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en al menos un puerto.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: una conexión TCP a cualquier puerto abierto de la instancia. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en al menos un puerto.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_open_port_failed, w8/384): the stall of Render's default check, a TCP connect to any open port, which a first web image release with no Health Check Path runs; params are the sentence's values",
   },
   "deploys.reason.probe_open_port_failed_restarted": {
     message:
-      "el contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: una conexión TCP a cualquier puerto abierto de la instancia. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en al menos un puerto.{hint}",
+      "El contenedor está en ejecución pero su comprobación de estado {kind} nunca tuvo éxito dentro de la ventana del despliegue, por lo que este falló: una conexión TCP a cualquier puerto abierto de la instancia. La comprobación de liveness ya ha reiniciado el contenedor {restarts} vez/veces, por lo que la comprobación está fallando y no es simplemente lenta. No hay ninguna Health Check Path definida, así que la comprobación es una conexión TCP, que solo verifica si el proceso está escuchando en al menos un puerto.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_open_port_failed_restarted, w8/384): the stall of Render's default check, a TCP connect to any open port, which a first web image release with no Health Check Path runs; params are the sentence's values",
   },
@@ -1104,18 +1104,18 @@ const esDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.queued_build_limit": {
     message:
-      "el {noun} tiene {active}/{limit} builds simultáneos activos; esperando un hueco",
+      "El {noun} tiene {active}/{limit} builds simultáneos activos; esperando un hueco",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_build_limit, w5/m356): a full concurrent-build cap; {noun} is the cap's scope, worded by deploys.reasonParam.noun.*",
   },
   "deploys.reason.queued_cluster_full": {
-    message: "la capacidad de build del clúster está llena; esperando un hueco",
+    message: "La capacidad de build del clúster está llena; esperando un hueco",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_cluster_full, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_slot_taken": {
     message:
-      "un envío simultáneo ocupó el último hueco de build; esperando un hueco",
+      "Un envío simultáneo ocupó el último hueco de build; esperando un hueco",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_slot_taken, w5/m356): what the build waited on",
   },
@@ -1172,25 +1172,25 @@ const esDeploys: Record<string, TranslationEntry> = {
       "A never-started build's cause by its code (bex-api DeployReason part queued_pull_credential, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_capacity": {
-    message: "esperando capacidad de build: {detail}",
+    message: "Esperando capacidad de build: {detail}",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity, w5/m356): waiting for build capacity; {detail} is the build plane's own wait, shown as-is",
   },
   "deploys.reason.queued_capacity_pod": {
     message:
-      "esperando capacidad de build: trabajo de build enviado; esperando a que se cree su pod de build",
+      "Esperando capacidad de build: trabajo de build enviado; esperando a que se cree su pod de build",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity_pod, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_capacity_no_node": {
     message:
-      "esperando capacidad de build: ningún nodo de build tiene espacio todavía",
+      "Esperando capacidad de build: ningún nodo de build tiene espacio todavía",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity_no_node, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_capacity_short": {
     message:
-      "esperando capacidad de build: ningún nodo de build tiene espacio todavía (no hay suficiente {resources} libre)",
+      "Esperando capacidad de build: ningún nodo de build tiene espacio todavía (no hay suficiente {resources} libre)",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity_short, w5/m356): what the build waited on; params are the sentence's values",
   },

@@ -190,7 +190,7 @@ var _ = Describe("Checking a running image service's image (w4/m671)", func() {
 		c := available()
 		Expect(c.Status).To(Equal(metav1.ConditionFalse))
 		Expect(c.Reason).To(Equal(appv1alpha1.ReasonImageAccessRefused))
-		Expect(c.Message).To(HavePrefix("the registry refused access to the image " + repo + "@" + digest))
+		Expect(c.Message).To(HavePrefix("The registry refused access to the image " + repo + "@" + digest))
 	})
 
 	It("never turns False on a rate limit, a server error or an unreachable registry", func() {

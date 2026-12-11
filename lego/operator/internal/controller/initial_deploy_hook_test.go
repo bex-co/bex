@@ -251,7 +251,7 @@ func TestInitialDeployHookFailureLeavesTheReleaseLiveAndRetriesAfterTheNextRelea
 	if live.Status.InitialDeployHookCompleted || run == nil || run.Status != appv1alpha1.PreDeployFailed || run.Generation != 1 {
 		t.Fatalf("after failure: completed %v, run %+v; want release 1's failed run and the hook still owed", live.Status.InitialDeployHookCompleted, run)
 	}
-	if !strings.Contains(run.Message, "the initial deploy hook") || strings.Contains(run.Message, "pre-deploy") {
+	if !strings.Contains(run.Message, "The initial deploy hook") || strings.Contains(run.Message, "pre-deploy") {
 		t.Fatalf("failure message = %q, want it to name the hook, not the pre-deploy command", run.Message)
 	}
 	if pd := live.Status.PreDeploy; pd == nil || pd.Status != appv1alpha1.PreDeploySucceeded {

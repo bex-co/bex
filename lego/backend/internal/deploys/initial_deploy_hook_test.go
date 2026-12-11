@@ -43,7 +43,7 @@ func TestAFailedInitialDeployHookChangesNoDeployStatus(t *testing.T) {
 	}{
 		"failed": {&appv1alpha1.PreDeployStatus{
 			Job: "predeploy-web-gen-2-hook", Generation: 2, Status: appv1alpha1.PreDeployFailed,
-			Message: "the initial deploy hook exited with code 3", FinishedAt: finished.Format(time.RFC3339),
+			Message: "The initial deploy hook exited with code 3", FinishedAt: finished.Format(time.RFC3339),
 		}, store.PreDeployFailed, "2026-11-16T09:00:08Z"},
 		"running": {&appv1alpha1.PreDeployStatus{
 			Job: "predeploy-web-gen-2-hook", Generation: 2, Status: appv1alpha1.PreDeployRunning,

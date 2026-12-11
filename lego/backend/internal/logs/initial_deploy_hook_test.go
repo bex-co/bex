@@ -130,11 +130,11 @@ func TestInitialDeployHookLinesFollowTheDeploysLiveLine(t *testing.T) {
 }
 
 func TestInitialDeployHookFailureIsALineThatNamesTheHookAndItsExitCode(t *testing.T) {
-	svc := hookService(hookRows(), hookRun1(appv1alpha1.PreDeployFailed, "the initial deploy hook exited with code 3", true), nil)
+	svc := hookService(hookRows(), hookRun1(appv1alpha1.PreDeployFailed, "The initial deploy hook exited with code 3", true), nil)
 	entries := buildRead(t, svc, LogQuery{Deploy: "dep-first", Since: hookLive.Add(-2 * time.Minute), End: hookLive.Add(time.Minute)})
 	got := inOrder(entries)
 	want := []string{"==> Deploy queued", "==> Rolling out the current release", rendersLive, hookLineRunning,
-		"==> Initial deploy hook failed: the initial deploy hook exited with code 3", hookLineRetry}
+		"==> Initial deploy hook failed: The initial deploy hook exited with code 3", hookLineRetry}
 	if !slices.Equal(got, want) {
 		t.Fatalf("log = %q\nwant %q", got, want)
 	}
@@ -164,9 +164,9 @@ func TestInitialDeployHookStillRunningNarratesOnlyItsStart(t *testing.T) {
 // A window that opens after the deploy went live still shows the hook: its
 // row's story ends when the hook does, not when the deploy went live.
 func TestInitialDeployHookLinesSurviveAWindowOpenedAfterTheDeployWentLive(t *testing.T) {
-	svc := hookService(hookRows(), hookRun1(appv1alpha1.PreDeployFailed, "the initial deploy hook exited with code 3", true), nil)
+	svc := hookService(hookRows(), hookRun1(appv1alpha1.PreDeployFailed, "The initial deploy hook exited with code 3", true), nil)
 	got := inOrder(buildRead(t, svc, LogQuery{Since: hookLive.Add(5 * time.Second), End: hookLive.Add(10 * time.Second)}))
-	if !slices.Contains(got, "==> Initial deploy hook failed: the initial deploy hook exited with code 3") {
+	if !slices.Contains(got, "==> Initial deploy hook failed: The initial deploy hook exited with code 3") {
 		t.Fatalf("log = %q, want the hook's end inside a window that opened after the deploy went live", got)
 	}
 	// Long after the hook, the row is over.

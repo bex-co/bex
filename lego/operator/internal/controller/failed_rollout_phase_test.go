@@ -279,7 +279,7 @@ func TestRolloutDeadlineOverPriorReleaseKeepsTheDiagnosis(t *testing.T) {
 		"nothing diagnosed": {
 			state:      corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
 			ready:      true,
-			wantReason: "ProgressDeadlineExceeded", wantMsg: "rollout did not become healthy within the progress deadline",
+			wantReason: "ProgressDeadlineExceeded", wantMsg: "Rollout did not become healthy within the progress deadline",
 			wantCode: appv1alpha1.DeployReasonRolloutDeadline,
 		},
 	} {
@@ -597,11 +597,11 @@ func TestStartupCleanExitRecordsExitZero(t *testing.T) {
 	}
 	// w8/386: the reason says the instance stopped, and only a clean exit gets
 	// Render's early-exit guidance in place of the port-bind hint.
-	const earlyExit = "container exited shortly after start and its instance has stopped (last exit code 0):" +
+	const earlyExit = "Container exited shortly after start and its instance has stopped (last exit code 0):" +
 		` the process exited "successfully" but early. A service runs continuously and must not exit until it receives SIGTERM;` +
 		" use a cron job for a task that ends when its work is done. Check the service logs for why it ended." +
 		" The server must keep listening on $PORT (3000) until it receives SIGTERM."
-	const crashed = "container exited shortly after start and its instance has stopped (last exit code 1)" +
+	const crashed = "Container exited shortly after start and its instance has stopped (last exit code 1)" +
 		" — check the service logs for the crash output. If the crash is a port bind: the process must listen on $PORT (3000)."
 	for _, tc := range []struct {
 		name   string
@@ -670,7 +670,7 @@ func TestStartupOutOfMemorySettlesAsOutOfMemory(t *testing.T) {
 	cl := fake.NewClientBuilder().WithScheme(rolloutFailScheme(t)).WithObjects(app, dep, pod, servedReplicaSet(dep, "old")).WithStatusSubresource(&appv1alpha1.App{}).Build()
 	r := &AppReconciler{Client: cl, Scheme: cl.Scheme(), Mode: ModeKubernetes}
 
-	want := "the instance ran out of memory during startup (512Mi limit on its compute plan; exit code 137) — reduce memory use or choose a larger compute plan"
+	want := "The instance ran out of memory during startup (512Mi limit on its compute plan; exit code 137) — reduce memory use or choose a larger compute plan"
 	if _, msg := r.stuckPodMessage(ctx, dep, 3000); msg != want {
 		t.Fatalf("in-flight diagnosis = %q, want %q", msg, want)
 	}

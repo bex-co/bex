@@ -423,7 +423,7 @@ func TestAlertEmailLinksCronFailuresToRuns(t *testing.T) {
 // Render's four, and what to do, under its lead, as a sentence; a fact
 // recorded before the cause was kept mails the lead alone (w4/m669).
 func TestImagePullFailedEmailNamesTheCause(t *testing.T) {
-	const cause = "the image docker.io/acme/web:nope was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists"
+	const cause = "The image docker.io/acme/web:nope was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists"
 	byTenant := map[string][]store.AlertEmailRecipient{"tea-a": {{TenantID: "tea-a", Subject: "alice", DeployFailed: true}}}
 	facts := &fakeAlertStore{results: map[string]string{"fact:named": cause}}
 	w := &AlertEmailWorker{Store: facts}

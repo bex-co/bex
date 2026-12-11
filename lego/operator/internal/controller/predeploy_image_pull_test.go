@@ -39,7 +39,7 @@ import (
 
 // TestPreDeployFailsFastOnAnUnpullableImage (w8/m44): live, a nonexistent tag
 // held a pre-deploy Job for its whole 10-minute deadline and then closed the
-// deploy as "the pre-deploy command did not finish … check the pre-deploy
+// deploy as "The pre-deploy command did not finish … check the pre-deploy
 // logs". Once the pod has waited on the pull past the grace window, the step
 // fails with the kubelet's pull error and the Job is deleted, so a pull that
 // succeeds later can never run the migration after the verdict.

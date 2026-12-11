@@ -229,7 +229,7 @@ func TestImagePullFailureAfterARegistryWaitIsDatedWhenItFails(t *testing.T) {
 	app.Status.Phase = appv1alpha1.PhaseFailed
 	meta.SetStatusCondition(&app.Status.Conditions, metav1.Condition{
 		Type: appv1alpha1.ConditionReady, Status: metav1.ConditionFalse, Reason: appv1alpha1.ReasonImagePullFailed,
-		Message:            "the registry qa.invalid did not answer the read of the image " + image + " for 15 minutes",
+		Message:            "The registry qa.invalid did not answer the read of the image " + image + " for 15 minutes",
 		ObservedGeneration: app.Generation,
 	})
 	if ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady); !ready.LastTransitionTime.Time.Equal(waitStarted) {
@@ -2343,7 +2343,7 @@ func TestFailureReasonFor(t *testing.T) {
 		}}
 		return app
 	}
-	crash := "container exited shortly after start and is restarting repeatedly (last exit code 1) — check the service logs for the crash output. If the crash is a port bind: the process must listen on $PORT (3000)."
+	crash := "Container exited shortly after start and is restarting repeatedly (last exit code 1) — check the service logs for the crash output. If the crash is a port bind: the process must listen on $PORT (3000)."
 	if got, _ := failureReasonFor(mk(appv1alpha1.PhaseDeploying, "CrashLoopBackOff", crash), DeployUpdateFailed); got != crash {
 		t.Errorf("CrashLoopBackOff reason = %q, want the condition message", got)
 	}

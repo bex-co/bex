@@ -955,7 +955,7 @@ describe("ServiceEventsPage — rename and custom-domain details (w4/m337)", () 
         serviceEvents: [
           row("evt-pull-limited", "image_pull_failed", 9, {
             reasonCode: "image_pull_backoff",
-            message: `the registry docker.io rate-limited the pull of the image ${image} (HTTP 429). Wait for the rate limit to reset, use a registry credential for an account with a higher rate limit, or mirror the image to another registry`,
+            message: `The registry docker.io rate-limited the pull of the image ${image} (HTTP 429). Wait for the rate limit to reset, use a registry credential for an account with a higher rate limit, or mirror the image to another registry`,
             messageTemplate: {
               code: "image_registry_rate_limited",
               params: [
@@ -981,7 +981,7 @@ describe("ServiceEventsPage — rename and custom-domain details (w4/m337)", () 
 
     expect(
       await screen.findByText(
-        `the registry docker.io rate-limited the pull of the image ${image} (HTTP 429). Wait for the rate limit to reset, use a registry credential for an account with a higher rate limit, or mirror the image to another registry`,
+        `The registry docker.io rate-limited the pull of the image ${image} (HTTP 429). Wait for the rate limit to reset, use a registry credential for an account with a higher rate limit, or mirror the image to another registry`,
       ),
     ).toBeInTheDocument();
     expect(

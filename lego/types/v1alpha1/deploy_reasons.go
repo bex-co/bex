@@ -131,7 +131,7 @@ const (
 	// the runtime could not launch (predeploy.startErrorMessage, w8/172).
 	// IsPreDeployCouldNotLaunch reads them back so the deploy log can close
 	// those runs with Render's `==> Exited with status 128` (w32/091).
-	PreDeployCouldNotStartPrefix  = "the pre-deploy command could not start: "
+	PreDeployCouldNotStartPrefix  = "The pre-deploy command could not start: "
 	PreDeployNeverRanSuffix       = "; the program never ran, so there are no pre-deploy logs"
 	DeployReasonBuildNeverStarted = "build_never_started"
 	DeployReasonBuildAbandoned    = "build_abandoned"
@@ -229,16 +229,9 @@ const (
 	DeployReasonQueuedCapacityShort  = "queued_capacity_short"
 )
 
-// The health-check stall sentence's parts, shared by its templates. The
-// sentence stands on its own in the deploy page's Notices, the deploys list,
-// Events, REST, MCP and the failure email, so it opens with a capital (w1/171).
+// The health-check stall sentence's parts, shared by its templates.
 const (
-	probeStallOpening = "The container is running but its "
-	// A row stored before w1/171 opens in lower case and still reads as its
-	// code (ParseDeployReason).
-	legacyProbeStallOpening = "the container is running but its "
-
-	probeStallHead      = probeStallOpening + "{kind} health check "
+	probeStallHead      = "The container is running but its {kind} health check "
 	probeStallHTTP      = ": GET {path} on port {port}."
 	probeStallTCP       = ": a TCP connect to port {port}."
 	probeStallOther     = ": the configured health check."
@@ -257,14 +250,19 @@ const (
 
 // The startup crash sentence's parts (w8/386). Its {hint} is the port advice.
 const (
-	crashHead      = "container exited "
+	crashHead      = "Container exited "
 	crashCodeTail  = " (last exit code {code}) — check the service logs for the crash output.{hint}"
 	earlyExitTail  = " (last exit code 0): the process exited \"successfully\" but early. A service runs continuously and must not exit until it receives SIGTERM; use a cron job for a task that ends when its work is done. Check the service logs for why it ended.{hint}"
 	crashRestarted = crashHead + CrashStallWaiting
 	crashStopped   = crashHead + CrashStallFailed
 )
 
-// deployReasonTemplates are the sentences, {name} marking a parameter.
+// deployReasonTemplates are the sentences, {name} marking a parameter. A
+// reason stands on its own in the deploy page's Notices, the deploys list,
+// Events, REST, MCP and the failure email, so each opens with a capital
+// unless it opens with the brand or a value (w1/171, w3-routine/245); a row
+// stored before opens in lower case and still reads as its code
+// (ParseDeployReason).
 var deployReasonTemplates = map[string]string{
 	DeployReasonHTTPPortWaiting:          "Waiting for the container to start before detecting its HTTP port",
 	DeployReasonHTTPPortDetecting:        "Detecting the container's HTTP port",
@@ -275,21 +273,21 @@ var deployReasonTemplates = map[string]string{
 	DeployReasonHTTPPortFallback:         "No port answered HTTP; using fallback port {port}. Set PORT to the HTTP listener if it binds elsewhere",
 	DeployReasonHTTPPortLocalhostOnly:    "No open port was detected on 0.0.0.0, but ports are open on localhost ({ports}); bind the server to host 0.0.0.0. Continuing to scan while the container starts",
 	DeployReasonHTTPPortNoneHTTP:         "Ports are open on 0.0.0.0 ({ports}) but none answers HTTP yet; continuing to scan while the container starts. " + hintPrivateService,
-	DeployReasonImageNotFound:            "the image {image} was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists",
+	DeployReasonImageNotFound:            "The image {image} was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists",
 	DeployReasonImageCredential:          "{host} refused this service's registry credential for the image {image} (HTTP {status}). Check the credential's username and token, or remove the credential from this service to pull a public image anonymously",
-	DeployReasonImageAccess:              "the registry refused access to the image {image}. If the image is private, add a registry credential for {host} to this service",
-	DeployReasonImageRead:                "the registry refused to read the image {image} (HTTP {status}). Check the image URL and tag",
-	DeployReasonImageRegistryUnreachable: "the registry {host} did not answer the read of the image {image} for {minutes} minutes. " + registryUnavailableRemedy,
-	DeployReasonImageRegistryUnavailable: "the registry {host} is unavailable and could not serve the image {image}. " + registryUnavailableRemedy,
-	DeployReasonImageRegistryRateLimited: "the registry {host} rate-limited the pull of the image {image} (HTTP 429). Wait for the rate limit to reset, use a registry credential for an account with a higher rate limit, or mirror the image to another registry",
-	DeployReasonImageTooLarge:            "the image {image} is {size} GB compressed, over the 10 GB limit on an image's compressed size. Reduce the image's size, for example with a multi-stage build or a smaller base image, then deploy again",
-	DeployReasonImageUserUnknown:         "the image {image} configures user {user}, which could not be found in the image's /etc/passwd or /etc/group. Set USER to a numeric uid:gid or a user defined in the image, then deploy again",
+	DeployReasonImageAccess:              "The registry refused access to the image {image}. If the image is private, add a registry credential for {host} to this service",
+	DeployReasonImageRead:                "The registry refused to read the image {image} (HTTP {status}). Check the image URL and tag",
+	DeployReasonImageRegistryUnreachable: "The registry {host} did not answer the read of the image {image} for {minutes} minutes. " + registryUnavailableRemedy,
+	DeployReasonImageRegistryUnavailable: "The registry {host} is unavailable and could not serve the image {image}. " + registryUnavailableRemedy,
+	DeployReasonImageRegistryRateLimited: "The registry {host} rate-limited the pull of the image {image} (HTTP 429). Wait for the rate limit to reset, use a registry credential for an account with a higher rate limit, or mirror the image to another registry",
+	DeployReasonImageTooLarge:            "The image {image} is {size} GB compressed, over the 10 GB limit on an image's compressed size. Reduce the image's size, for example with a multi-stage build or a smaller base image, then deploy again",
+	DeployReasonImageUserUnknown:         "The image {image} configures user {user}, which could not be found in the image's /etc/passwd or /etc/group. Set USER to a numeric uid:gid or a user defined in the image, then deploy again",
 	DeployReasonImageUnavailableServing:  "{cause}. Running instances are unaffected, but any action that pulls the image again, such as a restart or a scale-up, will fail until the image is reachable again",
-	DeployReasonBuildTimedOut:            "the build did not finish within the build window; check the build logs",
+	DeployReasonBuildTimedOut:            "The build did not finish within the build window; check the build logs",
 	DeployReasonBuildOutOfMemory:         "Ran out of memory (used over {memory}) while building your code. Reduce the memory your build uses: move work it does not need, such as type-checking, out of the build, or cap a Node.js build's heap with NODE_OPTIONS=--max-old-space-size",
-	DeployReasonPreDeployTimedOut:        "the pre-deploy command did not finish within its window; check the pre-deploy logs",
-	DeployReasonHealthTimedOut:           "the deploy did not become healthy within the health-gate window; check the service logs",
-	DeployReasonStartupOutOfMemory:       "the instance ran out of memory during startup ({memory} limit on its compute plan; exit code {code}) — reduce memory use or choose a larger compute plan",
+	DeployReasonPreDeployTimedOut:        "The pre-deploy command did not finish within its window; check the pre-deploy logs",
+	DeployReasonHealthTimedOut:           "The deploy did not become healthy within the health-gate window; check the service logs",
+	DeployReasonStartupOutOfMemory:       "The instance ran out of memory during startup ({memory} limit on its compute plan; exit code {code}) — reduce memory use or choose a larger compute plan",
 
 	DeployReasonStartupCrashRestarting:     crashRestarted + crashCodeTail,
 	DeployReasonStartupCrashStopped:        crashStopped + crashCodeTail,
@@ -314,16 +312,16 @@ var deployReasonTemplates = map[string]string{
 	DeployReasonProbeOtherWaitingRestarted: probeStallHead + ProbeStallWaiting + probeStallOther + probeStallRestarted + probeStallPathTail + probeStallHint,
 	DeployReasonProbeOtherFailed:           probeStallHead + ProbeStallFailed + probeStallOther + probeStallPathTail + probeStallHint,
 	DeployReasonProbeOtherFailedRestarted:  probeStallHead + ProbeStallFailed + probeStallOther + probeStallRestarted + probeStallPathTail + probeStallHint,
-	DeployReasonRolloutDeadline:            "rollout did not become healthy within the progress deadline",
+	DeployReasonRolloutDeadline:            "Rollout did not become healthy within the progress deadline",
 
-	DeployReasonPreDeployWindowExceeded: "the pre-deploy command did not finish within its {minutes}-minute window; check the pre-deploy logs",
-	DeployReasonPreDeployOutOfMemory:    "the pre-deploy command ran out of memory (exit code {code}); check the pre-deploy logs",
-	DeployReasonPreDeployExited:         "the pre-deploy command exited with code {code}; check the pre-deploy logs",
-	DeployReasonPreDeployFailed:         "the pre-deploy command failed; check the pre-deploy logs",
+	DeployReasonPreDeployWindowExceeded: "The pre-deploy command did not finish within its {minutes}-minute window; check the pre-deploy logs",
+	DeployReasonPreDeployOutOfMemory:    "The pre-deploy command ran out of memory (exit code {code}); check the pre-deploy logs",
+	DeployReasonPreDeployExited:         "The pre-deploy command exited with code {code}; check the pre-deploy logs",
+	DeployReasonPreDeployFailed:         "The pre-deploy command failed; check the pre-deploy logs",
 	DeployReasonPreDeployCouldNotLaunch: PreDeployCouldNotStartPrefix + "the container runtime could not launch its program" + PreDeployNeverRanSuffix,
-	DeployReasonBuildNeverStarted:       "the build never started: {cause}",
-	DeployReasonBuildAbandoned:          "the build did not finish within the build window, and this service's App record could not be read to explain why",
-	DeployReasonDeployAbandoned:         "the deploy did not finish within its window, and this service's App record could not be read to explain why",
+	DeployReasonBuildNeverStarted:       "The build never started: {cause}",
+	DeployReasonBuildAbandoned:          "The build did not finish within the build window, and this service's App record could not be read to explain why",
+	DeployReasonDeployAbandoned:         "The deploy did not finish within its window, and this service's App record could not be read to explain why",
 	DeployReasonPlatformError:           "bex could not apply this release because of a platform error, not a problem with your code or settings. Contact support with reference {ref}",
 
 	// Render's CancelReasonText for a suspend (w1/232).
@@ -333,9 +331,9 @@ var deployReasonTemplates = map[string]string{
 	DeployReasonCanceledByRestart:   "Canceled by restart {deploy}, which kept the running release: what this deploy was applying was not deployed",
 	DeployReasonCanceledAlongWith:   "Canceled along with {deploy}",
 	DeployReasonCanceledAlongNewer:  "Canceled along with a newer deploy",
-	DeployReasonRestartServiceGone:  "the service no longer exists",
-	DeployReasonRestartWaitTimedOut: "the deploy this restart waited for did not finish within {wait}",
-	DeployReasonDeployWaitTimedOut:  "the deploy this one waited for did not finish within {wait}",
+	DeployReasonRestartServiceGone:  "The service no longer exists",
+	DeployReasonRestartWaitTimedOut: "The deploy this restart waited for did not finish within {wait}",
+	DeployReasonDeployWaitTimedOut:  "The deploy this one waited for did not finish within {wait}",
 	DeployReasonWaitingDatabase:     "Waiting for linked database {database} to become available",
 	DeployReasonWaitingKeyValue:     "Waiting for linked Key Value {keyvalue} to become available",
 	DeployReasonWaitingService:      "Waiting for linked service {service} to go live",
@@ -354,7 +352,7 @@ const (
 	hintDeclaresPorts   = "the image declares TCP ports ({ports})."
 	hintDeclaredPrimary = "the primary port selected from the image's declared TCP ports ({ports})."
 	hintNoOpenPort      = " No open port was detected on the instance: the server must bind host 0.0.0.0 on "
-	queuedCapacity      = "waiting for build capacity: "
+	queuedCapacity      = "Waiting for build capacity: "
 	queuedNoBuildNode   = "no build node has room for it yet"
 	// Render's no-HTTP timeout line: "If you don't need to receive public
 	// HTTP traffic, create a private service instead."
@@ -392,8 +390,8 @@ var deployReasonPartTemplates = map[string]string{
 	DeployReasonHintLastResult: " Last result: {result}.",
 
 	DeployReasonQueuedBuildLimit:  "{noun} has {active}/{limit} concurrent builds active; waiting for a slot",
-	DeployReasonQueuedClusterFull: "the cluster's build capacity is full; waiting for a slot",
-	DeployReasonQueuedSlotTaken:   "a concurrent dispatch took the last build slot; waiting for a slot",
+	DeployReasonQueuedClusterFull: "The cluster's build capacity is full; waiting for a slot",
+	DeployReasonQueuedSlotTaken:   "A concurrent dispatch took the last build slot; waiting for a slot",
 	DeployReasonQueuedDatabase:    "Waiting for linked database {database} to become available before building",
 	DeployReasonQueuedKeyValue:    "Waiting for linked Key Value {keyvalue} to become available before building",
 	DeployReasonQueuedService:     "Waiting for linked service {service} to go live before building",
@@ -592,12 +590,20 @@ func (m deployReasonMatcher) params(match []string) ([]DeployReasonParam, bool) 
 // ParseDeployReason names the template a stored sentence came from, with its
 // parameters. ok is false for a sentence no template matches.
 func ParseDeployReason(text string) (code string, params []DeployReasonParam, ok bool) {
-	if rest, legacy := strings.CutPrefix(text, legacyProbeStallOpening); legacy {
-		text = probeStallOpening + rest
-	}
 	if text == LegacyCanceledSuspendedReason {
 		text = deployReasonTemplates[DeployReasonCanceledSuspended]
 	}
+	if code, params, ok := matchDeployReason(text); ok {
+		return code, params, true
+	}
+	if raised, lower := raiseOpening(text); lower {
+		return matchDeployReason(raised)
+	}
+	return "", nil, false
+}
+
+// matchDeployReason is the template text is, as written.
+func matchDeployReason(text string) (code string, params []DeployReasonParam, ok bool) {
 	for _, m := range deployReasonMatchers {
 		match := m.re.FindStringSubmatch(text)
 		if match == nil {
@@ -608,6 +614,16 @@ func ParseDeployReason(text string) (code string, params []DeployReasonParam, ok
 		}
 	}
 	return "", nil, false
+}
+
+// raiseOpening is text with its opening letter in upper case, and whether it
+// was in lower case: a reason stored before its template opened a sentence
+// (w1/171, w3-routine/245) reads as the template it came from.
+func raiseOpening(text string) (string, bool) {
+	if text == "" || text[0] < 'a' || text[0] > 'z' {
+		return text, false
+	}
+	return string(text[0]-'a'+'A') + text[1:], true
 }
 
 // DeployReasonPart is one templated sentence of a reason's tail. It is no
@@ -648,6 +664,7 @@ func IsPreDeployWindowExceeded(reason string) bool {
 // pre-deploy StartError diagnosis, whether or not the runtime message named
 // the program (w32/091).
 func IsPreDeployCouldNotLaunch(reason string) bool {
+	reason, _ = raiseOpening(reason)
 	return strings.HasPrefix(reason, PreDeployCouldNotStartPrefix) &&
 		strings.HasSuffix(reason, PreDeployNeverRanSuffix)
 }
@@ -655,6 +672,21 @@ func IsPreDeployCouldNotLaunch(reason string) bool {
 // parseDeployReasonPart is the part tail starts with; ok is false when no part
 // template matches.
 func parseDeployReasonPart(tail string) (part DeployReasonPart, ok bool) {
+	if part, ok := matchDeployReasonPart(tail); ok {
+		return part, true
+	}
+	raised, lower := raiseOpening(tail)
+	if !lower {
+		return DeployReasonPart{}, false
+	}
+	part, ok = matchDeployReasonPart(raised)
+	// The part's text stays as the tail has it.
+	part.Text = tail[:len(part.Text)]
+	return part, ok
+}
+
+// matchDeployReasonPart is the part tail starts with, as written.
+func matchDeployReasonPart(tail string) (part DeployReasonPart, ok bool) {
 	for _, m := range deployReasonPartMatchers {
 		if match := m.re.FindStringSubmatch(tail); match != nil {
 			if params, ok := m.params(match); ok {

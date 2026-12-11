@@ -204,7 +204,7 @@ func TestReleaseFailedOnLegacyHookStepStaysFailedAndTheNextRunsItsOwnCommand(t *
 	failed := func() *appv1alpha1.PreDeployStatus {
 		return &appv1alpha1.PreDeployStatus{
 			Job: predeploy.JobName("web", "gen-1"), Generation: 1, Status: appv1alpha1.PreDeployFailed,
-			Message: "the pre-deploy command exited with code 1; check the pre-deploy logs",
+			Message: "The pre-deploy command exited with code 1; check the pre-deploy logs",
 		}
 	}
 	for _, regular := range []string{"echo regular", ""} {

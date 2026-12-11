@@ -126,19 +126,19 @@ func TestDeployReasonFieldReadsATailAsParts(t *testing.T) {
 	}
 
 	cause := "workspace has 2/2 concurrent builds active; waiting for a slot"
-	if code, parts, remainder := read("the build never started: " + cause); code != appv1alpha1.DeployReasonBuildNeverStarted ||
+	if code, parts, remainder := read("The build never started: " + cause); code != appv1alpha1.DeployReasonBuildNeverStarted ||
 		len(parts) != 1 || parts[0].Code != appv1alpha1.DeployReasonQueuedBuildLimit || parts[0].Text != cause || remainder != "" {
 		t.Errorf("a queued cause = %s %+v remainder %q", code, parts, remainder)
 	}
 
 	// Kubernetes' own verdict in an older row's capacity wait stays English.
 	verdict := "0/7 nodes are available: 7 Insufficient cpu"
-	if _, parts, remainder := read("the build never started: waiting for build capacity: " + verdict); len(parts) != 1 ||
+	if _, parts, remainder := read("The build never started: Waiting for build capacity: " + verdict); len(parts) != 1 ||
 		parts[0].Code != appv1alpha1.DeployReasonQueuedCapacity || parts[0].Params[0].Value != verdict || remainder != "" {
 		t.Errorf("a raw capacity verdict = %+v remainder %q", parts, remainder)
 	}
 	unknown := "a wait no template words"
-	if _, parts, remainder := read("the build never started: " + unknown); len(parts) != 0 || remainder != unknown {
+	if _, parts, remainder := read("The build never started: " + unknown); len(parts) != 0 || remainder != unknown {
 		t.Errorf("an unknown cause = %+v remainder %q", parts, remainder)
 	}
 
@@ -161,7 +161,7 @@ func TestDeployReasonFieldReadsATailAsParts(t *testing.T) {
 // w4/630: the operator's startup out-of-memory sentence, as stored, reads as
 // its code with the instance type's limit and the exit code.
 func TestDeployReasonParsesStartupOutOfMemory(t *testing.T) {
-	text := "the instance ran out of memory during startup (512Mi limit on its compute plan; exit code 137) — reduce memory use or choose a larger compute plan"
+	text := "The instance ran out of memory during startup (512Mi limit on its compute plan; exit code 137) — reduce memory use or choose a larger compute plan"
 	code, params, ok := appv1alpha1.ParseDeployReason(text)
 	want := []appv1alpha1.DeployReasonParam{{Name: "memory", Value: "512Mi"}, {Name: "code", Value: "137"}}
 	if !ok || code != appv1alpha1.DeployReasonStartupOutOfMemory || !slices.Equal(params, want) {
@@ -268,7 +268,7 @@ func TestDeployReasonPartsReadATailInOrder(t *testing.T) {
 			" The server must bind host 0.0.0.0 on the port in PORT (81).",
 			remainder: " Nothing accepted a TCP connection on port 80, the default because the image declares no TCP ports." +
 				" The server must bind host 0.0.0.0 on the port in PORT (81).", want: []string{}},
-		"a capacity wait with an unknown detail": {tail: "waiting for build capacity: no build node has room for it yet (something new)",
+		"a capacity wait with an unknown detail": {tail: "Waiting for build capacity: no build node has room for it yet (something new)",
 			remainder: " (something new)", want: []string{appv1alpha1.DeployReasonQueuedCapacityNoNode}},
 		"nothing": {want: []string{}},
 	} {
@@ -304,7 +304,7 @@ func TestDeployReasonPrefersTheMoreSpecificTemplate(t *testing.T) {
 		restarted:                                  appv1alpha1.DeployReasonProbeHTTPWaitingRestarted,
 		tcp + hints:                                appv1alpha1.DeployReasonProbeTCPWaiting,
 		appv1alpha1.TerminalStallText(tcp + hints): appv1alpha1.DeployReasonProbeTCPFailed,
-		"the build never started: workspace has 2/2 concurrent builds active; waiting for a slot": appv1alpha1.DeployReasonBuildNeverStarted,
+		"The build never started: workspace has 2/2 concurrent builds active; waiting for a slot": appv1alpha1.DeployReasonBuildNeverStarted,
 		"The container is running but its readiness health check has not succeeded, so the rollout is waiting: the configured health check." +
 			" Check that the path returns a 2xx or 3xx status on the service's own port.": appv1alpha1.DeployReasonProbeOtherWaiting,
 		// A part alone is no reason.

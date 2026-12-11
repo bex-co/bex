@@ -157,7 +157,7 @@ func formStory() []LogEntry {
 		{publish, repo},
 		{reasons, progressContext{}},
 		{DeployProgress{ID: "dep-step-oom", Status: deployStatusPreDeployFailed, CreatedAt: at(0), StartedAt: at(1), FinishedAt: at(9),
-			FailureReason: "the pre-deploy command ran out of memory"}, progressContext{}},
+			FailureReason: "The pre-deploy command ran out of memory"}, progressContext{}},
 		{DeployProgress{ID: "dep-build-infra", Status: "build_failed", CreatedAt: at(0), StartedAt: at(1), FinishedAt: at(9)}, repo},
 	} {
 		out = append(out, progressLines(c.d, c.pc)...)
@@ -234,7 +234,7 @@ func TestEveryPlatformLineCarriesItsForm(t *testing.T) {
 		{troubleshootLine, step},
 		{"==> Deploy failed: the image could not be pulled", plain},
 		{"==> retry later", plain},
-		{"==> Pre-deploy failed: the pre-deploy command ran out of memory", plain},
+		{"==> Pre-deploy failed: The pre-deploy command ran out of memory", plain},
 		{"==> Build failed", plain},
 		{"==> Deploy canceled", plain},
 		{hookLineRunning, plain},

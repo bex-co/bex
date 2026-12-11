@@ -7723,7 +7723,7 @@ func (r *AppReconciler) stuckPodMessage(ctx context.Context, dep *appsv1.Deploym
 func crashLoopMessage(pod *corev1.Pod, cs corev1.ContainerStatus, port int) string {
 	t := cs.LastTerminationState.Terminated
 	if t == nil {
-		msg := "container exited " + appv1alpha1.CrashStallWaiting + " — check the service logs for the crash output."
+		msg := "Container exited " + appv1alpha1.CrashStallWaiting + " — check the service logs for the crash output."
 		if port > 0 {
 			msg += appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonHintCrashPortBind,
 				appv1alpha1.DeployReasonParam{Name: "port", Value: strconv.Itoa(port)})

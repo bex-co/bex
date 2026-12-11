@@ -254,7 +254,7 @@ func TestWebSocketBuildTailCarriesPreDeployOutputInOrderWithHistoryIDs(t *testin
 	update(func(d *DeployProgress) {
 		d.PreDeploy.Status, d.PreDeploy.FinishedAt, d.PreDeploy.ExitCode = "failed", settledAt, &code
 		d.Status, d.FinishedAt = deployStatusPreDeployFailed, closeAt
-		d.FailureReason = "the pre-deploy command exited with code 1; check the pre-deploy logs"
+		d.FailureReason = "The pre-deploy command exited with code 1; check the pre-deploy logs"
 	})
 	select {
 	case extra := <-ch:

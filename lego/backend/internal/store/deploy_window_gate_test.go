@@ -184,12 +184,12 @@ func TestOperatorVerdictClosesWithoutACancelStamp(t *testing.T) {
 	settled.Status.Phase = appv1alpha1.PhaseRunning
 	settled.Status.Conditions = append(settled.Status.Conditions, metav1.Condition{
 		Type: appv1alpha1.ConditionRollout, Status: metav1.ConditionFalse, Reason: "ProgressDeadlineExceeded",
-		Message: "rollout did not become healthy within the progress deadline", ObservedGeneration: 2,
+		Message: "Rollout did not become healthy within the progress deadline", ObservedGeneration: 2,
 	})
 
 	r.recordDeploy(context.Background(), DesiredApp{}, m.deploys["dep-2"], settled)
 	d := m.deploys["dep-2"]
-	if d.Status != DeployUpdateFailed || d.FailureReason != "rollout did not become healthy within the progress deadline" {
+	if d.Status != DeployUpdateFailed || d.FailureReason != "Rollout did not become healthy within the progress deadline" {
 		t.Fatalf("row = %q %q, want update_failed with the operator's verdict", d.Status, d.FailureReason)
 	}
 	if gen := canceledRelease(t, cl, app); gen != 0 {

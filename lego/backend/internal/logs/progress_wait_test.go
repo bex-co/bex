@@ -125,9 +125,9 @@ func TestQueuedWaitCopyNeverLeaksAnotherTenantsActivity(t *testing.T) {
 			"==> Waiting for a build slot: this workspace has 2/2 builds running"},
 		{"cluster cap", appv1alpha1.ReasonBuildQueued, "cluster has 4/4 concurrent builds active; waiting for a slot",
 			waitLineNeutral},
-		{"scheduler wait", appv1alpha1.ReasonBuildQueued, "waiting for build capacity: 0/7 nodes are available: 7 Insufficient cpu",
+		{"scheduler wait", appv1alpha1.ReasonBuildQueued, "Waiting for build capacity: 0/7 nodes are available: 7 Insufficient cpu",
 			waitLineNeutral},
-		{"lost the last slot", appv1alpha1.ReasonBuildQueued, "a concurrent dispatch took the last build slot; waiting for a slot",
+		{"lost the last slot", appv1alpha1.ReasonBuildQueued, "A concurrent dispatch took the last build slot; waiting for a slot",
 			waitLineNeutral},
 		{"message a newer operator invents", appv1alpha1.ReasonBuildQueued, "tenant tea-other is hogging 9 builders on node-3",
 			waitLineNeutral},
@@ -210,12 +210,12 @@ func TestQueuedWaitNarrationIsNotSourcedFromFailureReason(t *testing.T) {
 	svc := newService(nil, app)
 	svc.History = func(context.Context, string, LogQuery) ([]LogEntry, error) { return nil, nil }
 	row := queuedWaitDeploy()
-	row.FailureReason = "the build never started: " + workspaceCapMessage
+	row.FailureReason = "The build never started: " + workspaceCapMessage
 	svc.DeployProgress = func(context.Context, string, time.Time) ([]DeployProgress, error) {
 		return []DeployProgress{row}, nil
 	}
 	for _, msg := range buildNarration(t, svc, "web") {
-		if strings.Contains(msg, "the build never started") {
+		if strings.Contains(msg, "The build never started") {
 			t.Fatalf("queued narration %q rendered a terminal failureReason", msg)
 		}
 	}

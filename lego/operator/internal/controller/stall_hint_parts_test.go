@@ -200,12 +200,12 @@ func TestStallHintsAndQueuedCausesAreTemplated(t *testing.T) {
 			codes: []string{appv1alpha1.DeployReasonQueuedBuildLimit},
 		},
 		"a full cluster": {
-			got: clusterFullMessage, want: "the cluster's build capacity is full; waiting for a slot",
+			got: clusterFullMessage, want: "The cluster's build capacity is full; waiting for a slot",
 			codes: []string{appv1alpha1.DeployReasonQueuedClusterFull},
 		},
 		"a lost slot": {
 			got:   appv1alpha1.FormatDeployReason(appv1alpha1.DeployReasonQueuedSlotTaken),
-			want:  "a concurrent dispatch took the last build slot; waiting for a slot",
+			want:  "A concurrent dispatch took the last build slot; waiting for a slot",
 			codes: []string{appv1alpha1.DeployReasonQueuedSlotTaken},
 		},
 		"a linked database": {

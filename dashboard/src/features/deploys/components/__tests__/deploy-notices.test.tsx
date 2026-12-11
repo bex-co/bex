@@ -213,7 +213,7 @@ describe("DeployNotices", () => {
       deploy({
         status: "update_failed",
         failureReason:
-          "the deploy did not become healthy within the health-gate window; check the service logs",
+          "The deploy did not become healthy within the health-gate window; check the service logs",
         failureReasonTemplate: {
           code: "health_timed_out",
           params: {},
@@ -224,7 +224,7 @@ describe("DeployNotices", () => {
       }),
     );
     expect(notices()).toEqual([
-      "the deploy did not become healthy within the health-gate window; check the service logs" +
+      "The deploy did not become healthy within the health-gate window; check the service logs" +
         "Read our docs for common ways to troubleshoot your deploy.",
       "Build cache cleared",
     ]);

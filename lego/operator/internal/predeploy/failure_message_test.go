@@ -67,7 +67,7 @@ func TestFailureMessageNamesTheExitCode(t *testing.T) {
 	cl := fakeClient(job, jobPod(jobUID, job.Namespace, terminated(3, "Error")))
 
 	got := FailureMessage(context.Background(), cl, job, nil)
-	if want := "the pre-deploy command exited with code 3; check the pre-deploy logs"; got != want {
+	if want := "The pre-deploy command exited with code 3; check the pre-deploy logs"; got != want {
 		t.Fatalf("message = %q, want %q", got, want)
 	}
 	if strings.Contains(got, "BackoffLimitExceeded") {
@@ -80,7 +80,7 @@ func TestFailureMessageOutOfMemory(t *testing.T) {
 	cl := fakeClient(job, jobPod(jobUID, job.Namespace, terminated(137, "OOMKilled")))
 
 	if got, want := FailureMessage(context.Background(), cl, job, nil),
-		"the pre-deploy command ran out of memory (exit code 137); check the pre-deploy logs"; got != want {
+		"The pre-deploy command ran out of memory (exit code 137); check the pre-deploy logs"; got != want {
 		t.Fatalf("message = %q, want %q", got, want)
 	}
 }
@@ -91,7 +91,7 @@ func TestFailureMessageDeadlineNamesTheWindow(t *testing.T) {
 	cl := fakeClient(job, jobPod(jobUID, job.Namespace, terminated(137, "Error")))
 
 	if got, want := FailureMessage(context.Background(), cl, job, nil),
-		"the pre-deploy command did not finish within its 30-minute window; check the pre-deploy logs"; got != want {
+		"The pre-deploy command did not finish within its 30-minute window; check the pre-deploy logs"; got != want {
 		t.Fatalf("message = %q, want %q", got, want)
 	}
 }
@@ -108,7 +108,7 @@ func TestFailureMessageWithoutATerminatedPod(t *testing.T) {
 		"other namespace":              fakeClient(job, jobPod(jobUID, "bex-build", terminated(3, "Error"))),
 		"same-named Job's earlier pod": fakeClient(job, jobPod("9f1e-earlier-run", job.Namespace, terminated(3, "Error"))),
 	} {
-		if got, want := FailureMessage(context.Background(), cl, job, nil), "the pre-deploy command failed; check the pre-deploy logs"; got != want {
+		if got, want := FailureMessage(context.Background(), cl, job, nil), "The pre-deploy command failed; check the pre-deploy logs"; got != want {
 			t.Errorf("%s: message = %q, want %q", name, got, want)
 		}
 	}
@@ -297,27 +297,27 @@ func TestFailureMessageParsesAsItsTemplate(t *testing.T) {
 	}{
 		"window": {
 			job:  failedJob(batchv1.JobReasonDeadlineExceeded),
-			want: "the pre-deploy command did not finish within its 30-minute window; check the pre-deploy logs",
+			want: "The pre-deploy command did not finish within its 30-minute window; check the pre-deploy logs",
 			code: appv1alpha1.DeployReasonPreDeployWindowExceeded, params: []appv1alpha1.DeployReasonParam{{Name: "minutes", Value: "30"}},
 		},
 		"out of memory": {
 			job: failedJob("BackoffLimitExceeded"), state: new(terminated(137, "OOMKilled")),
-			want: "the pre-deploy command ran out of memory (exit code 137); check the pre-deploy logs",
+			want: "The pre-deploy command ran out of memory (exit code 137); check the pre-deploy logs",
 			code: appv1alpha1.DeployReasonPreDeployOutOfMemory, params: []appv1alpha1.DeployReasonParam{{Name: "code", Value: "137"}},
 		},
 		"exit code": {
 			job: failedJob("BackoffLimitExceeded"), state: new(terminated(3, "Error")),
-			want: "the pre-deploy command exited with code 3; check the pre-deploy logs",
+			want: "The pre-deploy command exited with code 3; check the pre-deploy logs",
 			code: appv1alpha1.DeployReasonPreDeployExited, params: []appv1alpha1.DeployReasonParam{{Name: "code", Value: "3"}},
 		},
 		"no exit code": {
 			job:  failedJob("BackoffLimitExceeded"),
-			want: "the pre-deploy command failed; check the pre-deploy logs",
+			want: "The pre-deploy command failed; check the pre-deploy logs",
 			code: appv1alpha1.DeployReasonPreDeployFailed,
 		},
 		"unrecognized start error": {
 			job: failedJob("BackoffLimitExceeded"), state: &startError,
-			want: "the pre-deploy command could not start: the container runtime could not launch its program; the program never ran, so there are no pre-deploy logs",
+			want: "The pre-deploy command could not start: the container runtime could not launch its program; the program never ran, so there are no pre-deploy logs",
 			code: appv1alpha1.DeployReasonPreDeployCouldNotLaunch,
 		},
 	} {

@@ -275,7 +275,7 @@ func TestDeferredRestartGivesUpAfterMaxWait(t *testing.T) {
 	if row.Status != store.DeployCanceled {
 		t.Fatalf("restart row = %+v, want canceled after MaxWait", row)
 	}
-	assertCancelReason(t, row.CancelReason, "the deploy this restart waited for did not finish within 1h0m0s",
+	assertCancelReason(t, row.CancelReason, "The deploy this restart waited for did not finish within 1h0m0s",
 		appv1alpha1.DeployReasonRestartWaitTimedOut, appv1alpha1.DeployReasonParam{Name: "wait", Value: "1h0m0s"})
 }
 
@@ -301,7 +301,7 @@ func TestDeferredRestartOfADeletedServiceIsCanceled(t *testing.T) {
 	if row.Status != store.DeployCanceled {
 		t.Fatalf("restart row = %+v, want canceled", row)
 	}
-	assertCancelReason(t, row.CancelReason, "the service no longer exists", appv1alpha1.DeployReasonRestartServiceGone)
+	assertCancelReason(t, row.CancelReason, "The service no longer exists", appv1alpha1.DeployReasonRestartServiceGone)
 }
 
 // w4/591: a deferred restart's cancelReason parses back to its template and

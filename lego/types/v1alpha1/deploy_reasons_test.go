@@ -20,6 +20,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 )
 
 // healthCheckStalls is every health-check stall code with its sentence,
@@ -71,21 +73,105 @@ func TestEveryHealthCheckStallOpensASentence(t *testing.T) {
 	}
 }
 
-// A stall stored before w1/171, opening in lower case, still reads as the
-// code and values it was written from, so a past deploy's reason keeps its
-// wording in every language the dashboard speaks.
-func TestALowerCaseHealthCheckStallStoredBeforeStillReadsAsItsCode(t *testing.T) {
-	for code, s := range healthCheckStalls(t) {
+// The reasons that open with the brand (platform_error) or a value
+// ({host}, {cause}, {noun}) rather than a word of their own (w3-routine/245).
+var reasonsOpeningWithAValue = []string{
+	DeployReasonPlatformError, DeployReasonImageCredential, DeployReasonImageUnavailableServing, DeployReasonQueuedBuildLimit,
+}
+
+// sentenceReasons is every reason and every part that stands as a sentence of
+// its own (a never-started build's queue wait is one too), formatted with
+// sample values; a hint continues the sentence before it.
+func sentenceReasons() map[string]string {
+	values := map[string]string{
+		"image": "ghcr.io/acme/app:1", "host": "ghcr.io", "status": "403", "minutes": "10", "size": "12.5",
+		"user": "app", "memory": "512MB", "code": "1", "kind": "startup", "path": "/healthz", "port": "3000",
+		"restarts": "2", "hint": " The process is listening on port 8080.", "wait": "3h0m0s", "deploy": "dep-abc",
+		"cause": "workspace has 2/2 concurrent builds active; waiting for a slot", "detail": "the scheduler is busy",
+		"resources": "cpu, memory", "active": "2", "limit": "2", "noun": "workspace", "ref": "abc123",
+		"database": "dpg-abc", "keyvalue": "red-abc", "service": "srv-abc", "ports": "8080, 9090", "result": "HTTP 503",
+		"reserved": "18012", "previous": "8080", "env": "10000",
+	}
+	reasons := map[string]string{}
+	for code, tmpl := range DeployReasonTemplates() {
+		if strings.HasPrefix(code, "hint_") {
+			continue
+		}
+		var params []DeployReasonParam
+		for _, m := range deployReasonParam.FindAllStringSubmatch(tmpl, -1) {
+			params = append(params, DeployReasonParam{Name: m[1], Value: values[m[1]]})
+		}
+		reasons[code] = FormatDeployReason(code, params...)
+	}
+	return reasons
+}
+
+// w3-routine/245: every reason opens a sentence in the deploy page's Notices,
+// the deploys list row, the Events row, REST, MCP and the failure email, as
+// w1/171 made the health-check stall do: a crash, a missing image, a
+// pre-deploy failure, a timed-out build and a queued build alike.
+func TestEveryDeployReasonOpensASentence(t *testing.T) {
+	reasons := sentenceReasons()
+	reasons["StartupCrashReason"] = StartupCrashReason(1, 10000)
+	reasons["StartupCrashReason exit 0"] = StartupCrashReason(0, 10000)
+	for name, s := range reasons {
+		if slices.Contains(reasonsOpeningWithAValue, name) {
+			continue
+		}
+		for _, form := range []string{s, TerminalStallText(s)} {
+			if r, _ := utf8.DecodeRuneInString(form); !unicode.IsUpper(r) {
+				t.Errorf("%s opens in lower case: %q", name, form)
+			}
+		}
+	}
+	for _, code := range reasonsOpeningWithAValue {
+		if _, ok := reasons[code]; !ok {
+			t.Errorf("%s is no reason", code)
+		}
+	}
+}
+
+// A reason stored before its template opened a sentence (w1/171,
+// w3-routine/245), in lower case, still reads as the code and values it was
+// written from, so a past deploy reads the sentence in en and its own words
+// in every other language; so does a queue wait stored as a never-started
+// build's cause.
+func TestALowerCaseReasonStoredBeforeStillReadsAsItsCode(t *testing.T) {
+	parts := DeployReasonPartTemplates()
+	for code, s := range sentenceReasons() {
 		stored := strings.ToLower(s[:1]) + s[1:]
+		if _, part := parts[code]; part {
+			got, remainder := ParseDeployReasonParts(stored)
+			want, _ := ParseDeployReasonParts(s)
+			if len(got) != 1 || remainder != "" || got[0].Code != code || got[0].Text != stored || !slices.Equal(got[0].Params, want[0].Params) {
+				t.Errorf("ParseDeployReasonParts(%q) = %v %q, want %s", stored, got, remainder, code)
+			}
+			continue
+		}
 		gotCode, gotParams, ok := ParseDeployReason(stored)
 		_, wantParams, _ := ParseDeployReason(s)
 		if !ok || gotCode != code || !slices.Equal(gotParams, wantParams) {
 			t.Errorf("ParseDeployReason(%q) = %q %v %v, want %q %v", stored, gotCode, gotParams, ok, code, wantParams)
 		}
 	}
-	// Only the stall's own opening is read that way.
-	if code, _, ok := ParseDeployReason("the container is running but its owner stopped it"); ok {
-		t.Errorf("an unrelated sentence parsed as %q", code)
+	// A cause stored in lower case reads as its part.
+	stored := "the build never started: the cluster's build capacity is full; waiting for a slot"
+	code, params, ok := ParseDeployReason(stored)
+	if !ok || code != DeployReasonBuildNeverStarted || len(params) != 1 {
+		t.Fatalf("ParseDeployReason(%q) = %q %v %v", stored, code, params, ok)
+	}
+	if got, remainder := ParseDeployReasonParts(params[0].Value); len(got) != 1 || got[0].Code != DeployReasonQueuedClusterFull || remainder != "" {
+		t.Errorf("the cause %q reads as %v %q", params[0].Value, got, remainder)
+	}
+	// The pre-deploy launch failure the deploy log closes with exit 128.
+	if !IsPreDeployCouldNotLaunch("the pre-deploy command could not start: the program \"x\" does not exist in this image" + PreDeployNeverRanSuffix) {
+		t.Error("a lower-case pre-deploy launch failure is no longer one")
+	}
+	// Only a template's own opening is read that way.
+	for _, text := range []string{"the container is running but its owner stopped it", "container exited because its owner stopped it"} {
+		if code, _, ok := ParseDeployReason(text); ok {
+			t.Errorf("an unrelated sentence %q parsed as %q", text, code)
+		}
 	}
 }
 

@@ -110,9 +110,9 @@ func TestPreDeployLinesReadEachDeploysOwnRecord(t *testing.T) {
 	code := int32(127)
 	oldEnd := at.Add(-time.Hour)
 	old := store.Deploy{ID: "dep-old", Status: store.DeployPreDeployFailed, PreDeployStatus: store.PreDeployFailed, CreatedAt: oldEnd.Add(-time.Minute),
-		FinishedAt: &oldEnd, FailureReason: "the pre-deploy command exited with code 1; check the pre-deploy logs"}
+		FinishedAt: &oldEnd, FailureReason: "The pre-deploy command exited with code 1; check the pre-deploy logs"}
 	latest := store.Deploy{ID: "dep-new", Status: store.DeployPreDeployFailed, PreDeployStatus: store.PreDeployFailed, CreatedAt: at.Add(-time.Minute),
-		FinishedAt: &at, FailureReason: "the pre-deploy command exited with code 127; check the pre-deploy logs",
+		FinishedAt: &at, FailureReason: "The pre-deploy command exited with code 127; check the pre-deploy logs",
 		PreDeployRun: store.DeployPreDeployRun{StartedAt: &launched, ContainerStartedAt: &container, FinishedAt: &settled,
 			Command: "alembic upgrade head", Native: true, ExitCode: &code}}
 	server := NewServer(&core.Base{Client: fakeClient(sampleApp("web")), Namespace: "default"}, Deps{
@@ -134,7 +134,7 @@ func TestPreDeployLinesReadEachDeploysOwnRecord(t *testing.T) {
 	if !slices.Equal(lines["dep-new"], want) {
 		t.Fatalf("dep-new's step lines = %q, want %q", lines["dep-new"], want)
 	}
-	if want := []string{"==> Pre-deploy failed: the pre-deploy command exited with code 1; check the pre-deploy logs"}; !slices.Equal(lines["dep-old"], want) {
+	if want := []string{"==> Pre-deploy failed: The pre-deploy command exited with code 1; check the pre-deploy logs"}; !slices.Equal(lines["dep-old"], want) {
 		t.Fatalf("dep-old's step lines = %q, want bex's %q", lines["dep-old"], want)
 	}
 }

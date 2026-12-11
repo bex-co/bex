@@ -350,7 +350,7 @@ var _ = Describe("Rolling back to a registry image's reference (w4/m432)", func(
 		Expect(rollout.Status).To(Equal(metav1.ConditionFalse))
 		Expect(rollout.Reason).To(Equal(appv1alpha1.ReasonImagePullFailed))
 		Expect(rollout.ObservedGeneration).To(Equal(gen))
-		Expect(rollout.Message).To(ContainSubstring("the registry docker.io did not answer the read of the image " + v1))
+		Expect(rollout.Message).To(ContainSubstring("The registry docker.io did not answer the read of the image " + v1))
 		Expect(app.Status.Phase).NotTo(Equal(appv1alpha1.PhaseDeploying))
 		Expect(app.Status.ActiveRevision).To(Equal("rev-2"))
 		Expect(equality.Semantic.DeepEqual(*served, envtestDeployment(nn).Spec.Template)).To(BeTrue())

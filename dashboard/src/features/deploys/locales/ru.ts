@@ -614,18 +614,18 @@ const ruDeploys: Record<string, TranslationEntry> = {
       "Deploy log viewer options menu: toggle the per-line timestamp column",
   },
   "deploys.reason.http_port_waiting": {
-    message: "ожидание запуска контейнера перед определением его HTTP-порта",
+    message: "Ожидание запуска контейнера перед определением его HTTP-порта",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason http_port_waiting, w4/566)",
   },
   "deploys.reason.http_port_detecting": {
-    message: "определение HTTP-порта контейнера",
+    message: "Определение HTTP-порта контейнера",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason http_port_detecting, w4/566)",
   },
   "deploys.reason.http_port_limit": {
     message:
-      "обнаруженный HTTP-порт превышает лимит сервиса в 75 портов; задайте PORT явно",
+      "Обнаруженный HTTP-порт превышает лимит сервиса в 75 портов; задайте PORT явно",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason http_port_limit, w4/566)",
   },
@@ -666,7 +666,7 @@ const ruDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.image_not_found": {
     message:
-      "образ {image} не найден в его реестре: репозиторий или тег не существует. Проверьте URL и тег образа или разверните существующий дайджест",
+      "Образ {image} не найден в его реестре: репозиторий или тег не существует. Проверьте URL и тег образа или разверните существующий дайджест",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_not_found, w4/566); params are the sentence's values",
   },
@@ -678,43 +678,43 @@ const ruDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.image_access_refused": {
     message:
-      "реестр отказал в доступе к образу {image}. Если образ приватный, добавьте для этого сервиса учётные данные реестра для {host}",
+      "Реестр отказал в доступе к образу {image}. Если образ приватный, добавьте для этого сервиса учётные данные реестра для {host}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_access_refused, w4/566); params are the sentence's values",
   },
   "deploys.reason.image_read_refused": {
     message:
-      "реестр отказался читать образ {image} (HTTP {status}). Проверьте URL и тег образа",
+      "Реестр отказался читать образ {image} (HTTP {status}). Проверьте URL и тег образа",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_read_refused, w4/566); params are the sentence's values",
   },
   "deploys.reason.image_registry_unreachable": {
     message:
-      "реестр {host} не отвечал на чтение образа {image} в течение {minutes} минут. Подождите и выполните деплой снова или проверьте страницу статуса провайдера реестра",
+      "Реестр {host} не отвечал на чтение образа {image} в течение {minutes} минут. Подождите и выполните деплой снова или проверьте страницу статуса провайдера реестра",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_registry_unreachable, w4/692); params are the sentence's values",
   },
   "deploys.reason.image_registry_unavailable": {
     message:
-      "реестр {host} недоступен и не смог отдать образ {image}. Подождите и выполните деплой снова или проверьте страницу статуса провайдера реестра",
+      "Реестр {host} недоступен и не смог отдать образ {image}. Подождите и выполните деплой снова или проверьте страницу статуса провайдера реестра",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_registry_unavailable, w4/m669): Render's Registry unavailable cause; params are the sentence's values",
   },
   "deploys.reason.image_registry_rate_limited": {
     message:
-      "реестр {host} отклонил загрузку образа {image} из-за лимита запросов (HTTP 429). Подождите, пока лимит сбросится, используйте учётные данные реестра от аккаунта с более высоким лимитом или скопируйте образ в другой реестр",
+      "Реестр {host} отклонил загрузку образа {image} из-за лимита запросов (HTTP 429). Подождите, пока лимит сбросится, используйте учётные данные реестра от аккаунта с более высоким лимитом или скопируйте образ в другой реестр",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_registry_rate_limited, w4/m669): Render's Rate limited (429 error) cause with its three remedies; params are the sentence's values",
   },
   "deploys.reason.image_too_large": {
     message:
-      "образ {image} занимает {size} ГБ в сжатом виде, что превышает лимит 10 ГБ на сжатый размер образа. Уменьшите размер образа, например с помощью многоэтапной сборки или меньшего базового образа, и выполните деплой снова",
+      "Образ {image} занимает {size} ГБ в сжатом виде, что превышает лимит 10 ГБ на сжатый размер образа. Уменьшите размер образа, например с помощью многоэтапной сборки или меньшего базового образа, и выполните деплой снова",
     description:
       "A deploy failure reason by its code (bex-api DeployReason image_too_large, w4/734): a prebuilt image over Render's 10 GB compressed-size limit, refused before any pull; {size} is its compressed size in decimal GB, a number such as 10.40; params are the sentence's values",
   },
   "deploys.reason.image_user_unknown": {
     message:
-      "в образе {image} задан пользователь {user}, которого не удалось найти в /etc/passwd или /etc/group образа. Укажите в USER числовые uid:gid или пользователя, определённого в образе, и выполните деплой снова",
+      "В образе {image} задан пользователь {user}, которого не удалось найти в /etc/passwd или /etc/group образа. Укажите в USER числовые uid:gid или пользователя, определённого в образе, и выполните деплой снова",
     description:
       "A deploy failure reason by its code (bex-api DeployReason image_user_unknown, w6/m716): the image's OCI USER could not be resolved to a numeric uid:gid to initialize a newly created persistent disk; params are the sentence's values",
   },
@@ -725,7 +725,7 @@ const ruDeploys: Record<string, TranslationEntry> = {
       "The Image Pull Failed message of a running service whose image its registry no longer serves, by its code (bex-api DeployReason image_unavailable_serving, w4/m671); {cause} is the image reason (image_not_found, image_credential_refused or image_access_refused), worded as its own part",
   },
   "deploys.reason.build_timed_out": {
-    message: "сборка не завершилась в отведённое время; проверьте логи сборки",
+    message: "Сборка не завершилась в отведённое время; проверьте логи сборки",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
@@ -735,143 +735,143 @@ const ruDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.pre_deploy_timed_out": {
     message:
-      "команда перед деплоем не завершилась в отведённое время; проверьте логи предварительного деплоя",
+      "Команда перед деплоем не завершилась в отведённое время; проверьте логи предварительного деплоя",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_timed_out, w4/566)",
   },
   "deploys.reason.health_timed_out": {
     message:
-      "деплой не стал работоспособным в отведённое для проверки время; проверьте логи сервиса",
+      "Деплой не стал работоспособным в отведённое для проверки время; проверьте логи сервиса",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason health_timed_out, w4/566)",
   },
   "deploys.reason.startup_out_of_memory": {
     message:
-      "инстанс исчерпал память при запуске (лимит {memory} для его тарифа вычислений; код выхода {code}) — сократите использование памяти или выберите более крупный тариф вычислений",
+      "Инстанс исчерпал память при запуске (лимит {memory} для его тарифа вычислений; код выхода {code}) — сократите использование памяти или выберите более крупный тариф вычислений",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_out_of_memory, w4/630); params are the sentence's values: memory is the compute plan's memory limit (e.g. 512Mi), code the exit code",
   },
   "deploys.reason.startup_crash_restarting": {
     message:
-      "контейнер завершился вскоре после запуска и многократно перезапускается (последний код выхода {code}) — проверьте логи сервиса, чтобы увидеть вывод сбоя.{hint}",
+      "Контейнер завершился вскоре после запуска и многократно перезапускается (последний код выхода {code}) — проверьте логи сервиса, чтобы увидеть вывод сбоя.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_crash_restarting, w8/386); params are the sentence's values: code is the exit code, hint the port advice (a part)",
   },
   "deploys.reason.startup_crash_stopped": {
     message:
-      "контейнер завершился вскоре после запуска, и его инстанс остановлен (последний код выхода {code}) — проверьте логи сервиса, чтобы увидеть вывод сбоя.{hint}",
+      "Контейнер завершился вскоре после запуска, и его инстанс остановлен (последний код выхода {code}) — проверьте логи сервиса, чтобы увидеть вывод сбоя.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_crash_stopped, w8/386); params are the sentence's values: code is the exit code, hint the port advice (a part)",
   },
   "deploys.reason.startup_early_exit_restarting": {
     message:
-      "контейнер завершился вскоре после запуска и многократно перезапускается (последний код выхода 0): процесс завершился «успешно», но слишком рано. Сервис работает непрерывно и не должен завершаться, пока не получит SIGTERM; для задачи, которая завершается по окончании работы, используйте Cron Job. Проверьте в логах сервиса, почему процесс завершился.{hint}",
+      "Контейнер завершился вскоре после запуска и многократно перезапускается (последний код выхода 0): процесс завершился «успешно», но слишком рано. Сервис работает непрерывно и не должен завершаться, пока не получит SIGTERM; для задачи, которая завершается по окончании работы, используйте Cron Job. Проверьте в логах сервиса, почему процесс завершился.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_early_exit_restarting, w8/386); the start command exited with code 0; hint is the port advice (a part)",
   },
   "deploys.reason.startup_early_exit_stopped": {
     message:
-      "контейнер завершился вскоре после запуска, и его инстанс остановлен (последний код выхода 0): процесс завершился «успешно», но слишком рано. Сервис работает непрерывно и не должен завершаться, пока не получит SIGTERM; для задачи, которая завершается по окончании работы, используйте Cron Job. Проверьте в логах сервиса, почему процесс завершился.{hint}",
+      "Контейнер завершился вскоре после запуска, и его инстанс остановлен (последний код выхода 0): процесс завершился «успешно», но слишком рано. Сервис работает непрерывно и не должен завершаться, пока не получит SIGTERM; для задачи, которая завершается по окончании работы, используйте Cron Job. Проверьте в логах сервиса, почему процесс завершился.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_early_exit_stopped, w8/386); the start command exited with code 0; hint is the port advice (a part)",
   },
   "deploys.reason.probe_http_waiting": {
     message:
-      "контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: GET {path} на порту {port}. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
+      "Контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: GET {path} на порту {port}. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_http_waiting, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_http_waiting_restarted": {
     message:
-      "контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: GET {path} на порту {port}. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
+      "Контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: GET {path} на порту {port}. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_http_waiting_restarted, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_http_failed": {
     message:
-      "контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: GET {path} на порту {port}. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
+      "Контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: GET {path} на порту {port}. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_http_failed, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_http_failed_restarted": {
     message:
-      "контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: GET {path} на порту {port}. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
+      "Контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: GET {path} на порту {port}. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_http_failed_restarted, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_tcp_waiting": {
     message:
-      "контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: TCP-подключение к порту {port}. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс этот порт.{hint}",
+      "Контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: TCP-подключение к порту {port}. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс этот порт.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_tcp_waiting, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_tcp_waiting_restarted": {
     message:
-      "контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: TCP-подключение к порту {port}. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс этот порт.{hint}",
+      "Контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: TCP-подключение к порту {port}. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс этот порт.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_tcp_waiting_restarted, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_tcp_failed": {
     message:
-      "контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: TCP-подключение к порту {port}. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс этот порт.{hint}",
+      "Контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: TCP-подключение к порту {port}. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс этот порт.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_tcp_failed, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_tcp_failed_restarted": {
     message:
-      "контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: TCP-подключение к порту {port}. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс этот порт.{hint}",
+      "Контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: TCP-подключение к порту {port}. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс этот порт.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_tcp_failed_restarted, w4/591); params are the sentence's values",
   },
   "deploys.reason.rollout_deadline_exceeded": {
-    message: "выкатка не стала работоспособной в пределах допустимого срока",
+    message: "Выкатка не стала работоспособной в пределах допустимого срока",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason rollout_deadline_exceeded, w4/591)",
   },
   "deploys.reason.pre_deploy_window_exceeded": {
     message:
-      "команда перед деплоем не завершилась в отведённое время ({minutes} мин); проверьте логи предварительного деплоя",
+      "Команда перед деплоем не завершилась в отведённое время ({minutes} мин); проверьте логи предварительного деплоя",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_window_exceeded, w4/591); params are the sentence's values",
   },
   "deploys.reason.pre_deploy_out_of_memory": {
     message:
-      "команде перед деплоем не хватило памяти (код выхода {code}); проверьте логи предварительного деплоя",
+      "Команде перед деплоем не хватило памяти (код выхода {code}); проверьте логи предварительного деплоя",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_out_of_memory, w4/591); params are the sentence's values",
   },
   "deploys.reason.pre_deploy_exited": {
     message:
-      "команда перед деплоем завершилась с кодом {code}; проверьте логи предварительного деплоя",
+      "Команда перед деплоем завершилась с кодом {code}; проверьте логи предварительного деплоя",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_exited, w4/591); params are the sentence's values",
   },
   "deploys.reason.pre_deploy_failed": {
     message:
-      "команда перед деплоем завершилась с ошибкой; проверьте логи предварительного деплоя",
+      "Команда перед деплоем завершилась с ошибкой; проверьте логи предварительного деплоя",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_failed, w4/591)",
   },
   "deploys.reason.pre_deploy_could_not_launch": {
     message:
-      "команду перед деплоем не удалось запустить: среда выполнения контейнера не смогла запустить её программу; программа не выполнялась, поэтому логов предварительного деплоя нет",
+      "Команду перед деплоем не удалось запустить: среда выполнения контейнера не смогла запустить её программу; программа не выполнялась, поэтому логов предварительного деплоя нет",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_could_not_launch, w4/591)",
   },
   "deploys.reason.build_never_started": {
-    message: "сборка не началась: {cause}",
+    message: "Сборка не началась: {cause}",
     description:
       "A deploy failure reason by its code (bex-api DeployReason build_never_started, w4/591); {cause} is the operator's wait, whose sentences are worded as parts (w5/m356)",
   },
   "deploys.reason.build_abandoned": {
     message:
-      "сборка не завершилась в отведённое время, а запись App этого сервиса не удалось прочитать, чтобы объяснить причину",
+      "Сборка не завершилась в отведённое время, а запись App этого сервиса не удалось прочитать, чтобы объяснить причину",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_abandoned, w4/591)",
   },
   "deploys.reason.deploy_abandoned": {
     message:
-      "деплой не завершился в отведённое время, а запись App этого сервиса не удалось прочитать, чтобы объяснить причину",
+      "Деплой не завершился в отведённое время, а запись App этого сервиса не удалось прочитать, чтобы объяснить причину",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason deploy_abandoned, w4/591)",
   },
@@ -913,65 +913,65 @@ const ruDeploys: Record<string, TranslationEntry> = {
       "A canceled deploy's cancel reason by its code (bex-api DeployReason canceled_along_with_newer, w4/591)",
   },
   "deploys.reason.restart_service_gone": {
-    message: "сервис больше не существует",
+    message: "Сервис больше не существует",
     description:
       "A canceled deploy's cancel reason by its code (bex-api DeployReason restart_service_gone, w4/591)",
   },
   "deploys.reason.restart_wait_timed_out": {
-    message: "деплой, которого ожидал этот перезапуск, не завершился за {wait}",
+    message: "Деплой, которого ожидал этот перезапуск, не завершился за {wait}",
     description:
       "A canceled deploy's cancel reason by its code (bex-api DeployReason restart_wait_timed_out, w4/591); params are the sentence's values",
   },
   "deploys.reason.deploy_wait_timed_out": {
-    message: "деплой, которого ожидал этот, не завершился за {wait}",
+    message: "Деплой, которого ожидал этот, не завершился за {wait}",
     description:
       "A canceled deploy's cancel reason by its code (bex-api DeployReason deploy_wait_timed_out, w4/652): a Rollback or another deploy that waited for the deploy in flight; params are the sentence's values",
   },
   "deploys.reason.probe_other_waiting": {
     message:
-      "контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: настроенная проверка работоспособности. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
+      "Контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: настроенная проверка работоспособности. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_other_waiting, w5/m356): the stall of a health check that is neither a GET nor a TCP connect; params are the sentence's values",
   },
   "deploys.reason.probe_other_waiting_restarted": {
     message:
-      "контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: настроенная проверка работоспособности. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
+      "Контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: настроенная проверка работоспособности. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_other_waiting_restarted, w5/m356): the stall of a health check that is neither a GET nor a TCP connect; params are the sentence's values",
   },
   "deploys.reason.probe_other_failed": {
     message:
-      "контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: настроенная проверка работоспособности. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
+      "Контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: настроенная проверка работоспособности. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_other_failed, w5/m356): the stall of a health check that is neither a GET nor a TCP connect; params are the sentence's values",
   },
   "deploys.reason.probe_other_failed_restarted": {
     message:
-      "контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: настроенная проверка работоспособности. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
+      "Контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: настроенная проверка работоспособности. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Убедитесь, что путь возвращает статус 2xx или 3xx на собственном порту сервиса.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_other_failed_restarted, w5/m356): the stall of a health check that is neither a GET nor a TCP connect; params are the sentence's values",
   },
   "deploys.reason.probe_open_port_waiting": {
     message:
-      "контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: TCP-подключение к любому открытому порту экземпляра. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс хотя бы один порт.{hint}",
+      "Контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: TCP-подключение к любому открытому порту экземпляра. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс хотя бы один порт.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_open_port_waiting, w8/384): the stall of Render's default check, a TCP connect to any open port, which a first web image release with no Health Check Path runs; params are the sentence's values",
   },
   "deploys.reason.probe_open_port_waiting_restarted": {
     message:
-      "контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: TCP-подключение к любому открытому порту экземпляра. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс хотя бы один порт.{hint}",
+      "Контейнер запущен, но его проверка {kind} ещё не пройдена, поэтому выкатка ожидает: TCP-подключение к любому открытому порту экземпляра. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс хотя бы один порт.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_open_port_waiting_restarted, w8/384): the stall of Render's default check, a TCP connect to any open port, which a first web image release with no Health Check Path runs; params are the sentence's values",
   },
   "deploys.reason.probe_open_port_failed": {
     message:
-      "контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: TCP-подключение к любому открытому порту экземпляра. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс хотя бы один порт.{hint}",
+      "Контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: TCP-подключение к любому открытому порту экземпляра. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс хотя бы один порт.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_open_port_failed, w8/384): the stall of Render's default check, a TCP connect to any open port, which a first web image release with no Health Check Path runs; params are the sentence's values",
   },
   "deploys.reason.probe_open_port_failed_restarted": {
     message:
-      "контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: TCP-подключение к любому открытому порту экземпляра. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс хотя бы один порт.{hint}",
+      "Контейнер запущен, но его проверка {kind} так и не была пройдена в отведённое для выкатки время, поэтому деплой не удался: TCP-подключение к любому открытому порту экземпляра. Проверка liveness уже перезапускала контейнер (раз: {restarts}), так что проверка не проходит, а не просто выполняется медленно. Путь проверки работоспособности не задан, поэтому используется TCP-подключение, которое лишь проверяет, слушает ли процесс хотя бы один порт.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_open_port_failed_restarted, w8/384): the stall of Render's default check, a TCP connect to any open port, which a first web image release with no Health Check Path runs; params are the sentence's values",
   },
@@ -1116,13 +1116,13 @@ const ruDeploys: Record<string, TranslationEntry> = {
       "A never-started build's cause by its code (bex-api DeployReason part queued_build_limit, w5/m356): a full concurrent-build cap; {noun} is the cap's scope, worded by deploys.reasonParam.noun.*",
   },
   "deploys.reason.queued_cluster_full": {
-    message: "ёмкость кластера для сборок исчерпана; ожидание свободного слота",
+    message: "Ёмкость кластера для сборок исчерпана; ожидание свободного слота",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_cluster_full, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_slot_taken": {
     message:
-      "параллельный запуск занял последний слот сборки; ожидание свободного слота",
+      "Параллельный запуск занял последний слот сборки; ожидание свободного слота",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_slot_taken, w5/m356): what the build waited on",
   },
@@ -1179,25 +1179,25 @@ const ruDeploys: Record<string, TranslationEntry> = {
       "A never-started build's cause by its code (bex-api DeployReason part queued_pull_credential, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_capacity": {
-    message: "ожидание ресурсов для сборки: {detail}",
+    message: "Ожидание ресурсов для сборки: {detail}",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity, w5/m356): waiting for build capacity; {detail} is the build plane's own wait, shown as-is",
   },
   "deploys.reason.queued_capacity_pod": {
     message:
-      "ожидание ресурсов для сборки: задание сборки отправлено; ожидание создания пода сборки",
+      "Ожидание ресурсов для сборки: задание сборки отправлено; ожидание создания пода сборки",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity_pod, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_capacity_no_node": {
     message:
-      "ожидание ресурсов для сборки: пока нет узла сборки со свободными ресурсами",
+      "Ожидание ресурсов для сборки: пока нет узла сборки со свободными ресурсами",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity_no_node, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_capacity_short": {
     message:
-      "ожидание ресурсов для сборки: пока нет узла сборки со свободными ресурсами (не хватает свободных ресурсов: {resources})",
+      "Ожидание ресурсов для сборки: пока нет узла сборки со свободными ресурсами (не хватает свободных ресурсов: {resources})",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity_short, w5/m356): what the build waited on; params are the sentence's values",
   },

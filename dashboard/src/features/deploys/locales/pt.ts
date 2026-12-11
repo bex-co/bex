@@ -601,18 +601,18 @@ const ptDeploys: Record<string, TranslationEntry> = {
       "Deploy log viewer options menu: toggle the per-line timestamp column",
   },
   "deploys.reason.http_port_waiting": {
-    message: "aguardando o contêiner iniciar antes de detectar sua porta HTTP",
+    message: "Aguardando o contêiner iniciar antes de detectar sua porta HTTP",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason http_port_waiting, w4/566)",
   },
   "deploys.reason.http_port_detecting": {
-    message: "detectando a porta HTTP do contêiner",
+    message: "Detectando a porta HTTP do contêiner",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason http_port_detecting, w4/566)",
   },
   "deploys.reason.http_port_limit": {
     message:
-      "a porta HTTP detectada excede o limite de 75 portas do serviço; defina PORT explicitamente",
+      "A porta HTTP detectada excede o limite de 75 portas do serviço; defina PORT explicitamente",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason http_port_limit, w4/566)",
   },
@@ -653,7 +653,7 @@ const ptDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.image_not_found": {
     message:
-      "a imagem {image} não foi encontrada no registry: o repositório ou a tag não existe. Verifique a URL e a tag da imagem, ou faça deploy de um digest que exista",
+      "A imagem {image} não foi encontrada no registry: o repositório ou a tag não existe. Verifique a URL e a tag da imagem, ou faça deploy de um digest que exista",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_not_found, w4/566); params are the sentence's values",
   },
@@ -665,43 +665,43 @@ const ptDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.image_access_refused": {
     message:
-      "o registry recusou o acesso à imagem {image}. Se a imagem for privada, adicione uma credencial de registro para {host} a este serviço",
+      "O registry recusou o acesso à imagem {image}. Se a imagem for privada, adicione uma credencial de registro para {host} a este serviço",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_access_refused, w4/566); params are the sentence's values",
   },
   "deploys.reason.image_read_refused": {
     message:
-      "o registry recusou a leitura da imagem {image} (HTTP {status}). Verifique a URL e a tag da imagem",
+      "O registry recusou a leitura da imagem {image} (HTTP {status}). Verifique a URL e a tag da imagem",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_read_refused, w4/566); params are the sentence's values",
   },
   "deploys.reason.image_registry_unreachable": {
     message:
-      "o registry {host} não respondeu à leitura da imagem {image} por {minutes} minutos. Aguarde e faça o deploy novamente, ou verifique a página de status do provedor do registry",
+      "O registry {host} não respondeu à leitura da imagem {image} por {minutes} minutos. Aguarde e faça o deploy novamente, ou verifique a página de status do provedor do registry",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_registry_unreachable, w4/692); params are the sentence's values",
   },
   "deploys.reason.image_registry_unavailable": {
     message:
-      "o registry {host} está indisponível e não conseguiu servir a imagem {image}. Aguarde e faça o deploy novamente, ou verifique a página de status do provedor do registry",
+      "O registry {host} está indisponível e não conseguiu servir a imagem {image}. Aguarde e faça o deploy novamente, ou verifique a página de status do provedor do registry",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_registry_unavailable, w4/m669): Render's Registry unavailable cause; params are the sentence's values",
   },
   "deploys.reason.image_registry_rate_limited": {
     message:
-      "o registry {host} limitou o pull da imagem {image} pelo limite de requisições (HTTP 429). Aguarde o limite ser redefinido, use uma credencial de registry de uma conta com limite maior ou espelhe a imagem em outro registry",
+      "O registry {host} limitou o pull da imagem {image} pelo limite de requisições (HTTP 429). Aguarde o limite ser redefinido, use uma credencial de registry de uma conta com limite maior ou espelhe a imagem em outro registry",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason image_registry_rate_limited, w4/m669): Render's Rate limited (429 error) cause with its three remedies; params are the sentence's values",
   },
   "deploys.reason.image_too_large": {
     message:
-      "a imagem {image} tem {size} GB compactada, acima do limite de 10 GB para o tamanho compactado de uma imagem. Reduza o tamanho da imagem, por exemplo com um build multiestágio ou uma imagem base menor, e faça o deploy novamente",
+      "A imagem {image} tem {size} GB compactada, acima do limite de 10 GB para o tamanho compactado de uma imagem. Reduza o tamanho da imagem, por exemplo com um build multiestágio ou uma imagem base menor, e faça o deploy novamente",
     description:
       "A deploy failure reason by its code (bex-api DeployReason image_too_large, w4/734): a prebuilt image over Render's 10 GB compressed-size limit, refused before any pull; {size} is its compressed size in decimal GB, a number such as 10.40; params are the sentence's values",
   },
   "deploys.reason.image_user_unknown": {
     message:
-      "a imagem {image} configura o usuário {user}, que não pôde ser encontrado em /etc/passwd nem em /etc/group da imagem. Defina USER como um uid:gid numérico ou um usuário definido na imagem e faça o deploy novamente",
+      "A imagem {image} configura o usuário {user}, que não pôde ser encontrado em /etc/passwd nem em /etc/group da imagem. Defina USER como um uid:gid numérico ou um usuário definido na imagem e faça o deploy novamente",
     description:
       "A deploy failure reason by its code (bex-api DeployReason image_user_unknown, w6/m716): the image's OCI USER could not be resolved to a numeric uid:gid to initialize a newly created persistent disk; params are the sentence's values",
   },
@@ -713,7 +713,7 @@ const ptDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.build_timed_out": {
     message:
-      "o build não terminou dentro da janela de build; verifique os logs de build",
+      "O build não terminou dentro da janela de build; verifique os logs de build",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_timed_out, w4/566)",
   },
@@ -723,148 +723,148 @@ const ptDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.pre_deploy_timed_out": {
     message:
-      "o comando de pré-deploy não terminou dentro da janela; verifique os logs de pré-deploy",
+      "O comando de pré-deploy não terminou dentro da janela; verifique os logs de pré-deploy",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_timed_out, w4/566)",
   },
   "deploys.reason.health_timed_out": {
     message:
-      "o deploy não ficou saudável dentro da janela do health gate; verifique os logs do serviço",
+      "O deploy não ficou saudável dentro da janela do health gate; verifique os logs do serviço",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason health_timed_out, w4/566)",
   },
   "deploys.reason.startup_out_of_memory": {
     message:
-      "a instância ficou sem memória durante a inicialização (limite de {memory} no plano de computação; código de saída {code}) — reduza o uso de memória ou escolha um plano de computação maior",
+      "A instância ficou sem memória durante a inicialização (limite de {memory} no plano de computação; código de saída {code}) — reduza o uso de memória ou escolha um plano de computação maior",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_out_of_memory, w4/630); params are the sentence's values: memory is the compute plan's memory limit (e.g. 512Mi), code the exit code",
   },
   "deploys.reason.startup_crash_restarting": {
     message:
-      "o contêiner encerrou logo após iniciar e está reiniciando repetidamente (último código de saída {code}) — verifique os logs do serviço para ver a saída da falha.{hint}",
+      "O contêiner encerrou logo após iniciar e está reiniciando repetidamente (último código de saída {code}) — verifique os logs do serviço para ver a saída da falha.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_crash_restarting, w8/386); params are the sentence's values: code is the exit code, hint the port advice (a part)",
   },
   "deploys.reason.startup_crash_stopped": {
     message:
-      "o contêiner encerrou logo após iniciar e sua instância parou (último código de saída {code}) — verifique os logs do serviço para ver a saída da falha.{hint}",
+      "O contêiner encerrou logo após iniciar e sua instância parou (último código de saída {code}) — verifique os logs do serviço para ver a saída da falha.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_crash_stopped, w8/386); params are the sentence's values: code is the exit code, hint the port advice (a part)",
   },
   "deploys.reason.startup_early_exit_restarting": {
     message:
-      'o contêiner encerrou logo após iniciar e está reiniciando repetidamente (último código de saída 0): o processo encerrou "com sucesso", mas cedo demais. Um serviço roda continuamente e não deve encerrar até receber SIGTERM; use um Cron Job para uma tarefa que termina quando seu trabalho acaba. Verifique nos logs do serviço por que ele encerrou.{hint}',
+      'O contêiner encerrou logo após iniciar e está reiniciando repetidamente (último código de saída 0): o processo encerrou "com sucesso", mas cedo demais. Um serviço roda continuamente e não deve encerrar até receber SIGTERM; use um Cron Job para uma tarefa que termina quando seu trabalho acaba. Verifique nos logs do serviço por que ele encerrou.{hint}',
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_early_exit_restarting, w8/386); the start command exited with code 0; hint is the port advice (a part)",
   },
   "deploys.reason.startup_early_exit_stopped": {
     message:
-      'o contêiner encerrou logo após iniciar e sua instância parou (último código de saída 0): o processo encerrou "com sucesso", mas cedo demais. Um serviço roda continuamente e não deve encerrar até receber SIGTERM; use um Cron Job para uma tarefa que termina quando seu trabalho acaba. Verifique nos logs do serviço por que ele encerrou.{hint}',
+      'O contêiner encerrou logo após iniciar e sua instância parou (último código de saída 0): o processo encerrou "com sucesso", mas cedo demais. Um serviço roda continuamente e não deve encerrar até receber SIGTERM; use um Cron Job para uma tarefa que termina quando seu trabalho acaba. Verifique nos logs do serviço por que ele encerrou.{hint}',
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason startup_early_exit_stopped, w8/386); the start command exited with code 0; hint is the port advice (a part)",
   },
   "deploys.reason.probe_http_waiting": {
     message:
-      "o contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: GET {path} na porta {port}. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
+      "O contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: GET {path} na porta {port}. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_http_waiting, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_http_waiting_restarted": {
     message:
-      "o contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: GET {path} na porta {port}. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
+      "O contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: GET {path} na porta {port}. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_http_waiting_restarted, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_http_failed": {
     message:
-      "o contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: GET {path} na porta {port}. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
+      "O contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: GET {path} na porta {port}. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_http_failed, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_http_failed_restarted": {
     message:
-      "o contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: GET {path} na porta {port}. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
+      "O contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: GET {path} na porta {port}. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_http_failed_restarted, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_tcp_waiting": {
     message:
-      "o contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: uma conexão TCP com a porta {port}. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando nessa porta.{hint}",
+      "O contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: uma conexão TCP com a porta {port}. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando nessa porta.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_tcp_waiting, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_tcp_waiting_restarted": {
     message:
-      "o contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: uma conexão TCP com a porta {port}. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando nessa porta.{hint}",
+      "O contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: uma conexão TCP com a porta {port}. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando nessa porta.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_tcp_waiting_restarted, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_tcp_failed": {
     message:
-      "o contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: uma conexão TCP com a porta {port}. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando nessa porta.{hint}",
+      "O contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: uma conexão TCP com a porta {port}. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando nessa porta.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_tcp_failed, w4/591); params are the sentence's values",
   },
   "deploys.reason.probe_tcp_failed_restarted": {
     message:
-      "o contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: uma conexão TCP com a porta {port}. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando nessa porta.{hint}",
+      "O contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: uma conexão TCP com a porta {port}. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando nessa porta.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_tcp_failed_restarted, w4/591); params are the sentence's values",
   },
   "deploys.reason.rollout_deadline_exceeded": {
-    message: "o rollout não ficou saudável dentro do prazo de progresso",
+    message: "O rollout não ficou saudável dentro do prazo de progresso",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason rollout_deadline_exceeded, w4/591)",
   },
   "deploys.reason.pre_deploy_window_exceeded": {
     message:
-      "o comando de pré-deploy não terminou dentro da janela de {minutes} minutos; verifique os logs de pré-deploy",
+      "O comando de pré-deploy não terminou dentro da janela de {minutes} minutos; verifique os logs de pré-deploy",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_window_exceeded, w4/591); params are the sentence's values",
   },
   "deploys.reason.pre_deploy_out_of_memory": {
     message:
-      "o comando de pré-deploy ficou sem memória (código de saída {code}); verifique os logs de pré-deploy",
+      "O comando de pré-deploy ficou sem memória (código de saída {code}); verifique os logs de pré-deploy",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_out_of_memory, w4/591); params are the sentence's values",
   },
   "deploys.reason.pre_deploy_exited": {
     message:
-      "o comando de pré-deploy terminou com o código {code}; verifique os logs de pré-deploy",
+      "O comando de pré-deploy terminou com o código {code}; verifique os logs de pré-deploy",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_exited, w4/591); params are the sentence's values",
   },
   "deploys.reason.pre_deploy_failed": {
-    message: "o comando de pré-deploy falhou; verifique os logs de pré-deploy",
+    message: "O comando de pré-deploy falhou; verifique os logs de pré-deploy",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_failed, w4/591)",
   },
   "deploys.reason.pre_deploy_could_not_launch": {
     message:
-      "o comando de pré-deploy não pôde iniciar: o runtime de contêineres não conseguiu executar seu programa; o programa nunca rodou, então não há logs de pré-deploy",
+      "O comando de pré-deploy não pôde iniciar: o runtime de contêineres não conseguiu executar seu programa; o programa nunca rodou, então não há logs de pré-deploy",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason pre_deploy_could_not_launch, w4/591)",
   },
   "deploys.reason.build_never_started": {
-    message: "o build nunca iniciou: {cause}",
+    message: "O build nunca iniciou: {cause}",
     description:
       "A deploy failure reason by its code (bex-api DeployReason build_never_started, w4/591); {cause} is the operator's wait, whose sentences are worded as parts (w5/m356)",
   },
   "deploys.reason.build_abandoned": {
     message:
-      "o build não terminou dentro da janela de build, e o registro App deste serviço não pôde ser lido para explicar o motivo",
+      "O build não terminou dentro da janela de build, e o registro App deste serviço não pôde ser lido para explicar o motivo",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason build_abandoned, w4/591)",
   },
   "deploys.reason.deploy_abandoned": {
     message:
-      "o deploy não terminou dentro da janela, e o registro App deste serviço não pôde ser lido para explicar o motivo",
+      "O deploy não terminou dentro da janela, e o registro App deste serviço não pôde ser lido para explicar o motivo",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason deploy_abandoned, w4/591)",
   },
   "deploys.reason.platform_error": {
     message:
-      "o bex não pôde aplicar esta release por um erro da plataforma, não por um problema no seu código ou nas suas configurações. Entre em contato com o suporte informando a referência {ref}",
+      "O bex não pôde aplicar esta release por um erro da plataforma, não por um problema no seu código ou nas suas configurações. Entre em contato com o suporte informando a referência {ref}",
     description:
       "A deploy failure reason by its code (bex-api DeployReason platform_error, w9/090): the platform refused one of bex's own changes; {ref} is the support reference, shown as-is",
   },
@@ -900,65 +900,65 @@ const ptDeploys: Record<string, TranslationEntry> = {
       "A canceled deploy's cancel reason by its code (bex-api DeployReason canceled_along_with_newer, w4/591)",
   },
   "deploys.reason.restart_service_gone": {
-    message: "o serviço não existe mais",
+    message: "O serviço não existe mais",
     description:
       "A canceled deploy's cancel reason by its code (bex-api DeployReason restart_service_gone, w4/591)",
   },
   "deploys.reason.restart_wait_timed_out": {
-    message: "o deploy que este reinício aguardava não terminou em {wait}",
+    message: "O deploy que este reinício aguardava não terminou em {wait}",
     description:
       "A canceled deploy's cancel reason by its code (bex-api DeployReason restart_wait_timed_out, w4/591); params are the sentence's values",
   },
   "deploys.reason.deploy_wait_timed_out": {
-    message: "o deploy que este aguardava não terminou em {wait}",
+    message: "O deploy que este aguardava não terminou em {wait}",
     description:
       "A canceled deploy's cancel reason by its code (bex-api DeployReason deploy_wait_timed_out, w4/652): a Rollback or another deploy that waited for the deploy in flight; params are the sentence's values",
   },
   "deploys.reason.probe_other_waiting": {
     message:
-      "o contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: o health check configurado. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
+      "O contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: o health check configurado. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_other_waiting, w5/m356): the stall of a health check that is neither a GET nor a TCP connect; params are the sentence's values",
   },
   "deploys.reason.probe_other_waiting_restarted": {
     message:
-      "o contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: o health check configurado. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
+      "O contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: o health check configurado. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_other_waiting_restarted, w5/m356): the stall of a health check that is neither a GET nor a TCP connect; params are the sentence's values",
   },
   "deploys.reason.probe_other_failed": {
     message:
-      "o contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: o health check configurado. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
+      "O contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: o health check configurado. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_other_failed, w5/m356): the stall of a health check that is neither a GET nor a TCP connect; params are the sentence's values",
   },
   "deploys.reason.probe_other_failed_restarted": {
     message:
-      "o contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: o health check configurado. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
+      "O contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: o health check configurado. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Verifique se o caminho retorna um status 2xx ou 3xx na porta do próprio serviço.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_other_failed_restarted, w5/m356): the stall of a health check that is neither a GET nor a TCP connect; params are the sentence's values",
   },
   "deploys.reason.probe_open_port_waiting": {
     message:
-      "o contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: uma conexão TCP com qualquer porta aberta da instância. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando em pelo menos uma porta.{hint}",
+      "O contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: uma conexão TCP com qualquer porta aberta da instância. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando em pelo menos uma porta.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_open_port_waiting, w8/384): the stall of Render's default check, a TCP connect to any open port, which a first web image release with no Health Check Path runs; params are the sentence's values",
   },
   "deploys.reason.probe_open_port_waiting_restarted": {
     message:
-      "o contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: uma conexão TCP com qualquer porta aberta da instância. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando em pelo menos uma porta.{hint}",
+      "O contêiner está em execução, mas o health check {kind} ainda não teve sucesso, então o rollout está aguardando: uma conexão TCP com qualquer porta aberta da instância. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando em pelo menos uma porta.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_open_port_waiting_restarted, w8/384): the stall of Render's default check, a TCP connect to any open port, which a first web image release with no Health Check Path runs; params are the sentence's values",
   },
   "deploys.reason.probe_open_port_failed": {
     message:
-      "o contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: uma conexão TCP com qualquer porta aberta da instância. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando em pelo menos uma porta.{hint}",
+      "O contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: uma conexão TCP com qualquer porta aberta da instância. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando em pelo menos uma porta.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_open_port_failed, w8/384): the stall of Render's default check, a TCP connect to any open port, which a first web image release with no Health Check Path runs; params are the sentence's values",
   },
   "deploys.reason.probe_open_port_failed_restarted": {
     message:
-      "o contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: uma conexão TCP com qualquer porta aberta da instância. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando em pelo menos uma porta.{hint}",
+      "O contêiner está em execução, mas o health check {kind} nunca teve sucesso dentro da janela de rollout, então o deploy falhou: uma conexão TCP com qualquer porta aberta da instância. O health check de liveness já reiniciou o contêiner {restarts} vez(es), então a verificação está falhando, e não apenas lenta. Nenhum Health Check Path está definido, então a verificação é uma conexão TCP, que apenas pergunta se o processo está escutando em pelo menos uma porta.{hint}",
     description:
       "A deploy failure or in-progress reason by its code (bex-api DeployReason probe_open_port_failed_restarted, w8/384): the stall of Render's default check, a TCP connect to any open port, which a first web image release with no Health Check Path runs; params are the sentence's values",
   },
@@ -1106,13 +1106,13 @@ const ptDeploys: Record<string, TranslationEntry> = {
   },
   "deploys.reason.queued_cluster_full": {
     message:
-      "a capacidade de build do cluster está esgotada; aguardando uma vaga",
+      "A capacidade de build do cluster está esgotada; aguardando uma vaga",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_cluster_full, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_slot_taken": {
     message:
-      "um despacho simultâneo ocupou a última vaga de build; aguardando uma vaga",
+      "Um despacho simultâneo ocupou a última vaga de build; aguardando uma vaga",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_slot_taken, w5/m356): what the build waited on",
   },
@@ -1166,25 +1166,25 @@ const ptDeploys: Record<string, TranslationEntry> = {
       "A never-started build's cause by its code (bex-api DeployReason part queued_pull_credential, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_capacity": {
-    message: "aguardando capacidade de build: {detail}",
+    message: "Aguardando capacidade de build: {detail}",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity, w5/m356): waiting for build capacity; {detail} is the build plane's own wait, shown as-is",
   },
   "deploys.reason.queued_capacity_pod": {
     message:
-      "aguardando capacidade de build: job de build despachado; aguardando a criação do pod de build",
+      "Aguardando capacidade de build: job de build despachado; aguardando a criação do pod de build",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity_pod, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_capacity_no_node": {
     message:
-      "aguardando capacidade de build: nenhum nó de build tem espaço para ele ainda",
+      "Aguardando capacidade de build: nenhum nó de build tem espaço para ele ainda",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity_no_node, w5/m356): what the build waited on",
   },
   "deploys.reason.queued_capacity_short": {
     message:
-      "aguardando capacidade de build: nenhum nó de build tem espaço para ele ainda (sem {resources} livre suficiente)",
+      "Aguardando capacidade de build: nenhum nó de build tem espaço para ele ainda (sem {resources} livre suficiente)",
     description:
       "A never-started build's cause by its code (bex-api DeployReason part queued_capacity_short, w5/m356): what the build waited on; params are the sentence's values",
   },

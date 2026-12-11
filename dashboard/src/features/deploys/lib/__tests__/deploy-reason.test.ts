@@ -6,6 +6,11 @@ import {
   deployReasonText,
   toDeployReasonTemplate,
 } from "@/features/deploys/lib/deploy-reason";
+import enDeploys from "@/features/deploys/locales/en";
+import deDeploys from "@/features/deploys/locales/de";
+import esDeploys from "@/features/deploys/locales/es";
+import ptDeploys from "@/features/deploys/locales/pt";
+import ruDeploys from "@/features/deploys/locales/ru";
 
 type Param = { name: string; value: string };
 const wire = (
@@ -58,7 +63,7 @@ describe("deployReasonText", () => {
       { name: "code", value: "137" },
     ]);
     const sentence =
-      "the instance ran out of memory during startup (512Mi limit on its compute plan; exit code 137) — reduce memory use or choose a larger compute plan";
+      "The instance ran out of memory during startup (512Mi limit on its compute plan; exit code 137) — reduce memory use or choose a larger compute plan";
     expect(deployReasonText(translator("en"), sentence, oom)).toBe(sentence);
     expect(deployReasonText(translator("zh"), sentence, oom)).toBe(
       "实例在启动期间内存不足（其计算套餐的内存上限为 512Mi；退出码 137）— 请减少内存占用或选择更大的计算套餐",
@@ -331,7 +336,7 @@ describe("deployReasonText", () => {
       [{ code: "hint_crash_port_bind", params: port, text: bind }],
     );
     const crashText =
-      "container exited shortly after start and its instance has stopped (last exit code 1) — check the service logs for the crash output." +
+      "Container exited shortly after start and its instance has stopped (last exit code 1) — check the service logs for the crash output." +
       bind;
     expect(deployReasonText(translator("en"), crashText, crash)).toBe(
       crashText,
@@ -345,7 +350,7 @@ describe("deployReasonText", () => {
       [{ code: "hint_early_exit_port", params: port, text: listen }],
     );
     const earlyText =
-      'container exited shortly after start and its instance has stopped (last exit code 0): the process exited "successfully" but early.' +
+      'Container exited shortly after start and its instance has stopped (last exit code 0): the process exited "successfully" but early.' +
       " A service runs continuously and must not exit until it receives SIGTERM; use a cron job for a task that ends when its work is done." +
       " Check the service logs for why it ended." +
       listen;
@@ -363,7 +368,7 @@ describe("deployReasonText", () => {
   // whole image reason, worded where the sentence places it.
   it("words a running service's unavailable image, cause first", () => {
     const cause =
-      "the image ttl.sh/m671:1h was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists";
+      "The image ttl.sh/m671:1h was not found in its registry: the repository or tag does not exist. Check the image URL and tag, or deploy a digest that exists";
     const sentence =
       cause +
       ". Running instances are unaffected, but any action that pulls the image again, such as a restart or a scale-up, will fail until the image is reachable again";
@@ -391,7 +396,7 @@ describe("deployReasonText", () => {
   describe("a build that never started", () => {
     const cause =
       "workspace has 2/2 concurrent builds active; waiting for a slot";
-    const sentence = "the build never started: " + cause;
+    const sentence = "The build never started: " + cause;
     const queued = wire(
       "build_never_started",
       [{ name: "cause", value: cause }],
@@ -423,7 +428,7 @@ describe("deployReasonText", () => {
     // Kubernetes' own words in a capacity wait stay English.
     it("keeps the scheduler's verdict in English", () => {
       const detail = "0/7 nodes are available: 7 Insufficient cpu";
-      const capacity = "waiting for build capacity: " + detail;
+      const capacity = "Waiting for build capacity: " + detail;
       const reason = wire(
         "build_never_started",
         [{ name: "cause", value: capacity }],
@@ -438,14 +443,14 @@ describe("deployReasonText", () => {
       expect(
         deployReasonText(
           translator("en"),
-          "the build never started: " + capacity,
+          "The build never started: " + capacity,
           reason,
         ),
-      ).toBe("the build never started: " + capacity);
+      ).toBe("The build never started: " + capacity);
       expect(
         deployReasonText(
           translator("zh"),
-          "the build never started: " + capacity,
+          "The build never started: " + capacity,
           reason,
         ),
       ).toBe("构建一直未开始：正在等待构建资源：" + detail);
@@ -461,7 +466,7 @@ describe("deployReasonText", () => {
       ["1h30m0s", "1 小时 30 分钟"],
       ["1m30s", "1 分钟 30 秒"],
     ])("words %s", (wait, words) => {
-      const sentence = `the deploy this restart waited for did not finish within ${wait}`;
+      const sentence = `The deploy this restart waited for did not finish within ${wait}`;
       const reason = wire("restart_wait_timed_out", [
         { name: "wait", value: wait },
       ]);
@@ -505,4 +510,50 @@ it("words every deploy reason in zh with en's parameters", async () => {
     expect(zh[key], key).toBeDefined();
     expect(params(zh[key]), key).toEqual(params(en[key]));
   }
+});
+
+// w3-routine/245: every reason is a sentence of its own in the deploy page's
+// Notices, the deploys list row and the Events row, so it opens with a
+// capital in every language that has case, as w1/171 made the health-check
+// stall do: a crash, a missing image, a pre-deploy failure, a timed-out build
+// and a queued build alike. Only the four reasons that open with a value or
+// the brand do not, and a hint continues the sentence before it.
+describe("the deploy reason catalogs", () => {
+  const opensWithAValue = [
+    "image_credential_refused",
+    "image_unavailable_serving",
+    "queued_build_limit",
+    "platform_error",
+  ];
+  const cased = {
+    en: enDeploys,
+    de: deDeploys,
+    es: esDeploys,
+    pt: ptDeploys,
+    ru: ruDeploys,
+  };
+
+  it.each(Object.entries(cased))(
+    "open every reason with a capital in %s",
+    (_, catalog) => {
+      const reasons = Object.entries(catalog).filter(
+        ([key]) =>
+          key.startsWith("deploys.reason.") &&
+          !key.startsWith("deploys.reason.hint_"),
+      );
+      expect(reasons.map(([key]) => key)).toEqual(
+        expect.arrayContaining([
+          "deploys.reason.startup_crash_stopped",
+          "deploys.reason.queued_capacity",
+        ]),
+      );
+      for (const [key, { message }] of reasons) {
+        const code = key.slice("deploys.reason.".length);
+        if (opensWithAValue.includes(code) && /^(\{|bex )/.test(message)) {
+          continue;
+        }
+        expect(`${code}: ${message}`).toMatch(/^[a-z_]+: \p{Lu}/u);
+      }
+    },
+  );
 });

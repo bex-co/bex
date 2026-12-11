@@ -126,7 +126,7 @@ var _ = Describe("A prebuilt image over 10 GB compressed (w4/734)", func() {
 			appv1alpha1.DeployReasonParam{Name: "image", Value: repo + ":huge"},
 			appv1alpha1.DeployReasonParam{Name: "size", Value: "10.01"},
 		)))
-		Expect(rollout.Message).To(HavePrefix("the image " + repo + ":huge is 10.01 GB compressed, over the 10 GB limit"))
+		Expect(rollout.Message).To(HavePrefix("The image " + repo + ":huge is 10.01 GB compressed, over the 10 GB limit"))
 		Expect(app.Status.Phase).NotTo(Equal(appv1alpha1.PhaseDeploying))
 		Expect(app.Status.ActiveRevision).To(Equal("rev-1"))
 		Expect(app.Status.Image).To(Equal(repo + "@" + digestA))
@@ -175,7 +175,7 @@ var _ = Describe("A prebuilt image over 10 GB compressed (w4/734)", func() {
 		ready := meta.FindStatusCondition(app.Status.Conditions, appv1alpha1.ConditionReady)
 		Expect(ready).NotTo(BeNil())
 		Expect(ready.Reason).To(Equal(appv1alpha1.ReasonImagePullFailed))
-		Expect(ready.Message).To(ContainSubstring("the image " + repo + ":huge is 12.35 GB compressed"))
+		Expect(ready.Message).To(ContainSubstring("The image " + repo + ":huge is 12.35 GB compressed"))
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, private, &appsv1.Deployment{}))).To(BeTrue())
 	})
 })
@@ -423,7 +423,7 @@ var _ = Describe("A prebuilt worker, cron job or configured-port service over 10
 		ready := meta.FindStatusCondition(worker.Status.Conditions, appv1alpha1.ConditionReady)
 		Expect(ready).NotTo(BeNil())
 		Expect(ready.Reason).To(Equal(appv1alpha1.ReasonImagePullFailed))
-		Expect(ready.Message).To(ContainSubstring("the image " + repo + ":huge is 12.35 GB compressed"))
+		Expect(ready.Message).To(ContainSubstring("The image " + repo + ":huge is 12.35 GB compressed"))
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, workerNN, &appsv1.Deployment{}))).To(BeTrue())
 
 		cronNN := types.NamespacedName{Name: fmt.Sprintf("image-size-new-cron-%d", GinkgoParallelProcess()), Namespace: "default"}
@@ -448,7 +448,7 @@ var _ = Describe("A prebuilt worker, cron job or configured-port service over 10
 		cronReady := meta.FindStatusCondition(cron.Status.Conditions, appv1alpha1.ConditionReady)
 		Expect(cronReady).NotTo(BeNil())
 		Expect(cronReady.Reason).To(Equal(appv1alpha1.ReasonImagePullFailed))
-		Expect(cronReady.Message).To(ContainSubstring("the image " + repo + ":huge is 12.35 GB compressed"))
+		Expect(cronReady.Message).To(ContainSubstring("The image " + repo + ":huge is 12.35 GB compressed"))
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Namespace: cronNN.Namespace, Name: appv1alpha1.CronJobName(cronNN.Name)}, &batchv1.CronJob{}))).To(BeTrue())
 	})
 
