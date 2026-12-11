@@ -332,7 +332,21 @@ jobs:
           TAG: ${{ env.OPERAND_IMAGE }}:${{ steps.recipe.outputs.tag }}
           MAJOR: ${{ matrix.major }}
         run: |
-          cosign sign --yes --oidc-provider=github-actions "$REF"
+          # deploy.yml's retry: Rekor v1 answers some uploads with a server
+          # error, which cosign gives up on after two tries (run 48775330806,
+          # Sigstore incident 2026-12-11). Re-signing a digest only adds a
+          # signature. retry LIMIT ATTEMPTS CMD…
+          retry() {
+            local limit="$1" attempts="$2" attempt
+            shift 2
+            for attempt in $(seq "$attempts"); do
+              timeout "$limit" "$@" && return 0
+              echo "::warning::attempt $attempt failed: $*"
+              [ "$attempt" -lt "$attempts" ] && sleep $((attempt * 15))
+            done
+            return 1
+          }
+          retry 300 3 cosign sign --yes --oidc-provider=github-actions "$REF"
           syft "$REF" -o spdx-json > "$RUNNER_TEMP/sbom.spdx.json"
-          cosign attest --yes --oidc-provider=github-actions --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$REF"
+          retry 300 3 cosign attest --yes --oidc-provider=github-actions --type spdxjson --predicate "$RUNNER_TEMP/sbom.spdx.json" "$REF"
           echo "Published PG$MAJOR \`${TAG}@${REF#*@}\` — pin it in bexOperandImages per docs/ADR060 D7 and ADR092 D4." >> "$GITHUB_STEP_SUMMARY"
