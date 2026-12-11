@@ -507,9 +507,15 @@ bex_summary=$(LC_ALL=C awk -v start="$bex_started" -v end="$(bex_now)" -v comp="
 ` + shellLine(renderlog.BuildRuntime, "$bex_summary") + `
 ` + shellLine(renderlog.BuildRuntimeSuccess, "Build successful \U0001F389")
 
-// dockerfilePush is a Dockerfile build's push phase: skopeo's transcript as
-// before, its own error records kept out (bex_skopeo).
-const dockerfilePush = skopeoQuiet + `bex_skopeo "$@" || { bex_failed=$?; echo '==> Uploading build failed' >&2; exit $bex_failed; }`
+// dockerfilePush is a Dockerfile build's push phase in Render's two lines
+// (w8-routine/453): `Pushing image to registry...` before the copy and
+// `Upload succeeded` once it is done, plain with no `==>`, as Render's public
+// Docker build logs show them right after BuildKit's last step. skopeo's
+// per-blob transcript stays out, as a native push's does, and a failed upload
+// says so in product words (bex_skopeo) instead of claiming success.
+const dockerfilePush = skopeoQuiet + `echo 'Pushing image to registry...'
+bex_skopeo "$@" >/dev/null || { bex_failed=$?; echo '==> Uploading build failed' >&2; exit $bex_failed; }
+echo 'Upload succeeded'`
 
 // classifyBufferBytes bounds the copy of phase output kept for classification.
 // The full stream still reaches the container log; only this tail is retained.

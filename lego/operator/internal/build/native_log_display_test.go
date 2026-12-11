@@ -545,7 +545,7 @@ func TestANativeBuildSaysUploadingOnce(t *testing.T) {
 }
 
 // runNativePush runs a native build's push phase with the build's output
-// volume at output and a stand-in skopeo that prints a blob line, then
+// volume at output and a stand-in skopeo that prints skopeoTranscript, then
 // skopeoRegistryRefusal's records when code is not 0, and exits code.
 func runNativePush(t *testing.T, output string, code int) (string, error) {
 	t.Helper()
@@ -566,14 +566,27 @@ func runNativePushAt(t *testing.T, output string, code int, uptimeSeconds float6
 
 func runNativePushWithUptime(t *testing.T, output string, code int, uptimeFile string) (string, error) {
 	t.Helper()
-	o := nativeLogOptions("npm install")
+	return runPush(t, nativeLogOptions("npm install"), output, code, uptimeFile)
+}
+
+// skopeoTranscript is what `skopeo copy` writes to stdout as it pushes.
+const skopeoTranscript = `Getting image source signatures
+Copying blob sha256:4831516dd0cb86845f5f902cb9b9d25b5c853152c337eb57e4737a9b7e2a2eb9
+Copying blob sha256:abc
+Copying config sha256:e6e3d9b1f5d9b66f54fed04a2aeb1a5cec66cfb93d316a732f8136bf5e512b36
+Writing manifest to image destination
+`
+
+// runPush runs the push phase of o's build Job as runNativePush describes.
+func runPush(t *testing.T, o Options, output string, code int, uptimeFile string) (string, error) {
+	t.Helper()
 	spec := BuildJob(o, o.ImageRef()).Spec.Template.Spec
 	push := cachePhaseIn(&spec, pushContainer)
 	if len(push.Command) != 4 || push.Command[0] != "sh" || push.Command[3] != pushContainer {
-		t.Fatalf("native push command = %q, want the narration wrapper", push.Command)
+		t.Fatalf("push command = %q, want the shell wrapper", push.Command)
 	}
 	bin := t.TempDir()
-	fake := "#!/bin/sh\necho 'Copying blob sha256:abc'\n"
+	fake := "#!/bin/sh\ncat <<'EOF'\n" + skopeoTranscript + "EOF\n"
 	if code != 0 {
 		fake += skopeoRegistryRefusal
 	}
@@ -629,8 +642,23 @@ func assertNoRegistryInternals(t *testing.T, name, log string) {
 	}
 }
 
-// w8/286: a Dockerfile build's push keeps skopeo's transcript and loses its
-// error records too, and every cache phase's skopeo does.
+// w8-routine/453: a Dockerfile build's push says Render's two lines around the
+// upload and nothing of skopeo's transcript, and a push that fails says so in
+// product words and never that the upload succeeded.
+func TestDockerfileBuildPushSaysRendersPushLines(t *testing.T) {
+	log, err := runPush(t, opts(), t.TempDir(), 0, "")
+	if want := "Pushing image to registry...\nUpload succeeded\n"; err != nil || log != want {
+		t.Fatalf("pushed: err %v log %q, want %q", err, log, want)
+	}
+	log, err = runPush(t, opts(), t.TempDir(), 1, "")
+	want := "Pushing image to registry...\n==> The transfer to the build registry failed; retrying (1 of 3)\n==> Uploading build failed\n"
+	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != 1 || log != want {
+		t.Fatalf("refused: err %v log %q, want exit 1 and %q", err, log, want)
+	}
+}
+
+// w8/286: every cache phase's skopeo loses its error records, as the
+// Dockerfile push's does (TestDockerfileBuildPushSaysRendersPushLines).
 func TestEveryBuildSkopeoKeepsRegistryInternalsOutOfTheLog(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "skopeo"), []byte("#!/bin/sh\necho 'Copying blob sha256:abc'\n"+skopeoRegistryRefusal+"exit 1\n"), 0o755); err != nil {
@@ -642,12 +670,6 @@ func TestEveryBuildSkopeoKeepsRegistryInternalsOutOfTheLog(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
-	log, err := run(dockerfilePush)
-	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != 1 || !strings.HasPrefix(log, "Copying blob sha256:abc\n") ||
-		!strings.HasSuffix(log, "==> Uploading build failed\n") {
-		t.Fatalf("Dockerfile push: err %v log %q", err, log)
-	}
-	assertNoRegistryInternals(t, "Dockerfile push", log)
 	for name, script := range map[string]string{"cache save": cacheBestEffort, "cache restore": cacheRestoreBestEffort, "cache purge": cachePurgeBestEffort} {
 		log, err := run(script)
 		if err != nil || !strings.Contains(log, "bex: ") {
