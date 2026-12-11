@@ -174,6 +174,12 @@ interface LogLineListProps {
   /** Select an application-log instance as a filter. When supplied, pod names
    * are presented as their short Kubernetes instance slug. */
   onInstanceFilter?: (instance: string) => void;
+  /**
+   * Tag each line with its `[instance]` (default). Render's datastore and
+   * sandbox explorers pass `shouldDisplayInstanceId: false`: their lines name
+   * no instance and keep no room for one (w4/832).
+   */
+  displayInstanceId?: boolean;
   /** Wrap long lines (default). false => single-line rows with horizontal scroll. */
   wrap?: boolean;
   /** Show the per-line timestamp column (default). */
@@ -316,7 +322,8 @@ function shownWhileHeld(lines: LogLine[], view: HeldView): LogLine[] {
  */
 export function LogLineList({
   lines,
-  onInstanceFilter,
+  onInstanceFilter: instanceFilter,
+  displayInstanceId = true,
   wrap = true,
   showTimestamps = true,
   fill = false,
@@ -336,6 +343,9 @@ export function LogLineList({
   startedAt,
   omitRepeatedTimes = false,
 }: LogLineListProps) {
+  // A list that names no instance offers no instance filter either: not on
+  // a line, nor on Enter, nor in the keys hint.
+  const onInstanceFilter = displayInstanceId ? instanceFilter : undefined;
   const { t, i18n } = useTranslations();
   const language = i18n.language;
   const keysHintId = useId();
@@ -917,6 +927,7 @@ export function LogLineList({
                 startedAt={startedAt}
                 wrap={wrap}
                 showTimestamps={showTimestamps}
+                showInstance={displayInstanceId}
                 onInstanceFilter={onInstanceFilter}
                 resourceLabel={
                   resourceLabels &&
@@ -1031,6 +1042,7 @@ const LogRow = memo(function LogRow({
   startedAt,
   wrap,
   showTimestamps,
+  showInstance,
   onInstanceFilter,
   resourceLabel,
   display,
@@ -1065,6 +1077,8 @@ const LogRow = memo(function LogRow({
   startedAt: string | undefined;
   wrap: boolean;
   showTimestamps: boolean;
+  /** Tag the line with its instance (LogLineList.displayInstanceId). */
+  showInstance: boolean;
   onInstanceFilter?: (instance: string) => void;
   /** The line's resource in a project view (see LogLineList.resourceLabels):
    *  null for one the list does not name, which shows its id; undefined when
@@ -1079,6 +1093,7 @@ const LogRow = memo(function LogRow({
   const isRequest = line.type === LOG_TYPE_REQUEST;
   const level = lineLevel(line);
   const collapsed = collapsesLine(display, level);
+  const instance = showInstance ? line.instance : "";
   return (
     <div
       data-index={index}
@@ -1112,7 +1127,7 @@ const LogRow = memo(function LogRow({
         // half a phone's width and broke tokens mid-word ("2026-/07"). A row
         // with an instance tag has the wider gutter, so it stacks sooner.
         wrap
-          ? line.instance
+          ? instance
             ? "whitespace-pre-wrap break-words @max-lg/logs:flex-wrap @max-lg/logs:gap-x-2 @max-lg/logs:gap-y-0 @max-lg/logs:py-1"
             : "whitespace-pre-wrap break-words @max-md/logs:flex-wrap @max-md/logs:gap-x-2 @max-md/logs:gap-y-0 @max-md/logs:py-1"
           : "whitespace-pre",
@@ -1136,7 +1151,7 @@ const LogRow = memo(function LogRow({
       {resourceLabel !== undefined && line.resource ? (
         <ResourceTag id={line.resource} label={resourceLabel} />
       ) : null}
-      {line.instance ? (
+      {instance ? (
         onInstanceFilter ? (
           <button
             type="button"
@@ -1148,23 +1163,18 @@ const LogRow = memo(function LogRow({
             data-touch-exempt=""
             tabIndex={-1}
             className="relative shrink-0 cursor-pointer rounded-sm px-0.5 text-muted-foreground underline decoration-muted-foreground/50 decoration-dotted underline-offset-2 hover:bg-muted hover:text-foreground max-lg:after:absolute max-lg:after:-inset-y-3.5 max-lg:after:-inset-x-0 max-lg:after:content-['']"
-            aria-label={t("logs.filterByInstance", {
-              instance: line.instance,
-            })}
-            title={line.instance}
-            onClick={() => onInstanceFilter(line.instance)}
+            aria-label={t("logs.filterByInstance", { instance })}
+            title={instance}
+            onClick={() => onInstanceFilter(instance)}
           >
-            [{instanceSlug(line.instance)}]
+            [{instanceSlug(instance)}]
           </button>
         ) : (
           // Short like the button's label: a full datastore instance id
           // (`red-<id>-<opaque>`) left no room for the message on a narrow
           // screen, which wrapped one character per line (w5/m139).
-          <span
-            className="shrink-0 text-muted-foreground"
-            title={line.instance}
-          >
-            [{instanceSlug(line.instance)}]
+          <span className="shrink-0 text-muted-foreground" title={instance}>
+            [{instanceSlug(instance)}]
           </span>
         )
       ) : null}
@@ -1198,7 +1208,7 @@ const LogRow = memo(function LogRow({
               // of its entry, not a new one.
               wrap && "pl-[2ch] -indent-[2ch]",
           wrap &&
-            (line.instance
+            (instance
               ? "@max-lg/logs:basis-full"
               : "@max-md/logs:basis-full"),
         )}

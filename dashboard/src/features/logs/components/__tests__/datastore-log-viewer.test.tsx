@@ -135,14 +135,26 @@ beforeEach(() => {
 });
 
 describe("DatastoreLogViewer", () => {
-  it("renders timestamped, instance-attributed database lines", () => {
-    state.lines = [line(0)];
-    render(<DatastoreLogViewer kind="databases" resource="dpg-example" />);
+  // w4/832: Render's database and Key Value explorers pass
+  // `shouldDisplayInstanceId: false`, so a line names no instance.
+  it.each([
+    ["databases", "dpg-example"],
+    ["keyvalue", "red-example"],
+  ] as const)(
+    "renders timestamped %s lines that name no instance, as Render's",
+    (kind, resource) => {
+      state.lines = [line(0)];
+      const { container } = render(
+        <DatastoreLogViewer kind={kind} resource={resource} />,
+      );
 
-    expect(screen.getByText("checkpoint complete")).toBeInTheDocument();
-    expect(screen.getByText("[dpg-example-1]")).toBeInTheDocument();
-    expect(screen.getByText("12:00:00 PM")).toBeInTheDocument();
-  });
+      expect(screen.getByText("checkpoint complete")).toBeInTheDocument();
+      expect(screen.getByText("12:00:00 PM")).toBeInTheDocument();
+      const row = container.querySelector("[data-index]")!;
+      expect(row).not.toHaveTextContent("[dpg-example-1]");
+      expect(row.querySelector('[title="dpg-example-1"]')).toBeNull();
+    },
+  );
 
   it("tells an empty tab from a failed read", () => {
     const { rerender } = render(
@@ -319,15 +331,21 @@ it.each([
   },
 );
 
-// w5/m139: a datastore's public instance id is `<id>-<20-char opaque>`; shown
-// whole it squeezed the message to nothing on a narrow screen. The row shows
-// the short suffix and keeps the full id as its title.
-it("shortens a long datastore instance id and keeps it whole as the title", () => {
+// w5/m139: a datastore's public instance id is `<id>-<20-char opaque>`;
+// shown whole it squeezed the message to nothing on a narrow screen. Render's
+// Key Value line names no instance at all (w4/832), so the message keeps the
+// row's width beside the time alone.
+it("leaves a long datastore instance id off the line", () => {
   const instance = "red-dbbhh61jg4r11240u0l0-qblf27h3o38bsl8kh48l";
   state.lines = [{ ...line(0), instance }];
-  render(<DatastoreLogViewer kind="keyvalue" resource="red-example" />);
-  const label = screen.getByText("[qblf2]");
-  expect(label).toHaveAttribute("title", instance);
+  const { container } = render(
+    <DatastoreLogViewer kind="keyvalue" resource="red-example" />,
+  );
+  expect(screen.queryByText("[qblf2]")).toBeNull();
+  expect(container.querySelector(`[title="${instance}"]`)).toBeNull();
+  expect(screen.getByText("checkpoint complete").className).toContain(
+    "@max-md/logs:basis-full",
+  );
 });
 
 // w5/m139: both datastores' lines carry a level, and Render's /logs/subscribe

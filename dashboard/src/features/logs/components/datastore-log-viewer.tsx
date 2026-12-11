@@ -65,9 +65,9 @@ import { LogThemeFrame } from "./log-theme-frame";
 const KEY_VALUE_LEVELS = LOG_LEVELS.filter((level) => level !== "error");
 
 // Render's datastore and sandbox explorers name no instance on a line
-// (`shouldDisplayInstanceId: false`), so their search offers `level:` alone
-// (its `log-filters-*.js`, w4/824). A link naming an instance still narrows
-// the read, and shows as its chip.
+// (`shouldDisplayInstanceId: false`, w4/832), so their search offers `level:`
+// alone (its `log-filters-*.js`, w4/824). A link naming an instance still
+// narrows the read, and shows as its chip.
 const SEARCH_FIELDS = searchFields(false, { instances: false });
 
 // The Logs tab of a managed datastore — Postgres (`dpg-`) or Key Value (`red-`).
@@ -447,6 +447,7 @@ function DatastoreLogs({
           <LogLineList
             fill={explorer.maximized}
             lines={cleared.lines}
+            displayInstanceId={false}
             hasMore={history.hasMore}
             loadingOlder={history.loadingOlder}
             onLoadOlder={history.loadOlder}

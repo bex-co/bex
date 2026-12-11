@@ -181,6 +181,43 @@ describe("LogLineList request-line rendering (w5/008)", () => {
     expect(onInstanceFilter).toHaveBeenCalledWith(lengthened);
   });
 
+  // w4/832: Render's datastore explorer passes `shouldDisplayInstanceId:
+  // false`: its lines name no instance, reserve no gutter for one, and offer
+  // no instance filter, from a click, Enter or the keys hint.
+  it("names no instance on a line, nor filters by one, when told not to", () => {
+    const onInstanceFilter = vi.fn();
+    const instance = "dpg-example-1";
+    const lines = [line({ key: "a", message: "checkpoint", instance })];
+    const { container, rerender } = render(
+      <LogLineList lines={lines} onInstanceFilter={onInstanceFilter} />,
+    );
+    const row = () => container.querySelector<HTMLElement>("[data-index]")!;
+    // A service's line keeps its tag, and the wider gutter stacks sooner.
+    expect(row()).toHaveTextContent("[dpg-example-1]");
+    expect(row().className).toContain("@max-lg/logs:flex-wrap");
+
+    rerender(
+      <LogLineList
+        lines={lines}
+        onInstanceFilter={onInstanceFilter}
+        displayInstanceId={false}
+      />,
+    );
+    expect(row()).toHaveTextContent("checkpoint");
+    expect(row()).not.toHaveTextContent("[dpg-example-1]");
+    expect(row().querySelector(`[title="${instance}"]`)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Filter logs by/ })).toBeNull();
+    // The row stacks at the width of a line with no instance.
+    expect(row().className).not.toContain("@max-lg/logs:flex-wrap");
+    expect(row().className).toContain("@max-md/logs:flex-wrap");
+    expect(viewportOf(container)).toHaveAccessibleDescription(
+      expect.not.stringContaining("instance"),
+    );
+    act(() => row().focus());
+    fireEvent.keyDown(row(), { key: "Enter" });
+    expect(onInstanceFilter).not.toHaveBeenCalled();
+  });
+
   // w21/019: the faded `/70` token measured 3.13:1 in the light theme.
   it("draws the instance id at full muted-foreground contrast", () => {
     render(<LogLineList lines={[line()]} onInstanceFilter={vi.fn()} />);
