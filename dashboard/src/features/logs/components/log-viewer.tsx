@@ -106,6 +106,10 @@ interface LogViewerProps {
    * on Application logs (w3/101).
    */
   servesRequests?: boolean;
+  /** The service's Metrics page, which Open in metrics opens (w4/m884):
+   *  `/services/<id>/metrics` unless the page names another, as a static
+   *  site's under `/static` does (w4/828). */
+  metricsPath?: string;
   /** The line a View in context link marks (w3/m528). */
   contextLine?: string;
   /** View in context's link for a line, offered while a search or filter
@@ -130,6 +134,7 @@ export function LogViewer({
   urlFilters = EMPTY_LOG_FILTERS,
   onFiltersChange,
   servesRequests = true,
+  metricsPath = `/services/${resource}/metrics`,
   contextLine,
   contextHref,
   shell,
@@ -528,7 +533,7 @@ export function LogViewer({
         liveTailReasonId={liveSupported ? undefined : liveOffReasonId}
         range={range}
         onRangeChange={onRangeChange}
-        metricsPath={`/services/${resource}/metrics`}
+        metricsPath={metricsPath}
         servesRequests={servesRequests}
         requestLogsLocked={requestLogsLocked}
         searchRef={attachSearch}

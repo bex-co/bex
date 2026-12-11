@@ -1067,6 +1067,12 @@ export const ROUTE_SKELETON_MANIFEST = {
     shape: "static-edge-rules",
     regions: ["rules-editor"],
   },
+  "/static/$serviceId/logs": {
+    kind: "render",
+    owner: "routes/static.$serviceId.logs.tsx",
+    shape: "service-logs",
+    regions: ["log-filters", "log-panel"],
+  },
   "/static/$serviceId/metrics": {
     kind: "render",
     owner: "routes/static.$serviceId.metrics.tsx",

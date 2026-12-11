@@ -19,6 +19,7 @@ import { Route as LogsRoute } from "../services.$serviceId.logs";
 import { Route as MetricsRoute } from "../services.$serviceId.metrics";
 import { Route as EventsRoute } from "../services.$serviceId.events";
 import { Route as StaticMetricsRoute } from "../static.$serviceId.metrics";
+import { Route as StaticLogsRoute } from "../static.$serviceId.logs";
 
 // w3/m707: a link Render's dashboard builds into a service's sub-page opens
 // the same bex page in the same state (the Shell's:
@@ -73,6 +74,7 @@ async function land(href: string, type = "web_service") {
       statics.addChildren([
         stub(statics, "events"),
         stub(statics, "metrics", StaticMetricsRoute as unknown as AnyRoute),
+        stub(statics, "logs", StaticLogsRoute as unknown as AnyRoute),
         route("$", StaticSubpath as unknown as AnyRoute, statics),
       ]),
     ]),
@@ -168,5 +170,21 @@ describe("a service's Render sub-page links (w3/m707)", () => {
     expect(
       (await land("/static/srv-s/shell/lqtnn", "static_site")).pathname,
     ).toBe("/static/srv-s/events");
+  });
+
+  // w4/828: Render's route tree serves `logs` (its ServerLogs) for a static
+  // site too, where its Metrics' Open in logs lands.
+  it("opens a static site's Logs on the window its link names", async () => {
+    const location = await land(
+      "/static/srv-s/logs?range=custom&rangeStart=2026-12-10T09%3A00%3A00.000Z&rangeEnd=2026-12-10T10%3A00%3A00.000Z",
+      "static_site",
+    );
+    expect(location.pathname).toBe("/static/srv-s/logs");
+    expect(location.search).toEqual({
+      range: "custom",
+      rangeStart: "2026-12-10T09:00:00.000Z",
+      rangeEnd: "2026-12-10T10:00:00.000Z",
+    });
+    expect(await screen.findByText("page:logs")).toBeVisible();
   });
 });

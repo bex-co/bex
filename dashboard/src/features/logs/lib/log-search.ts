@@ -6,6 +6,7 @@ import {
 } from "@/features/metrics/lib/range";
 import { defaultStringifySearch } from "@tanstack/react-router";
 import { shellPath } from "@/features/services/lib/shell-instance";
+import type { ServiceBase } from "@/features/services/lib/service-base";
 import {
   EMPTY_LOG_FILTERS,
   LOG_TYPE_APP,
@@ -290,15 +291,15 @@ export function serviceLineShell(
       : null;
 }
 
-/** The service Logs tab's View in context link for a line (w3/m528). */
+/** The service Logs tab's View in context link for a line (w3/m528), under
+ *  the service's base: a static site's Logs is under `/static` (w4/828). */
 export function serviceLogContextHref(
   serviceId: string,
   line: LogLine,
+  base: ServiceBase = "/services",
 ): string | undefined {
   const context = logContextSearch(line);
-  return context
-    ? searchHref(`/services/${serviceId}/logs`, context)
-    : undefined;
+  return context ? searchHref(`${base}/${serviceId}/logs`, context) : undefined;
 }
 
 /** Restores the URL range (Live tail, a preset or a custom window), else

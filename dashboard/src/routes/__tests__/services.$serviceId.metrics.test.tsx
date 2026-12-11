@@ -355,7 +355,7 @@ describe("ServiceMetricsPage for a cron job (w3/103)", () => {
 });
 
 // w4/818: Render's ServiceMetrics and CronJobMetrics offer Open in logs on
-// the service's Logs (`./logs`); bex has no Logs page for a static site.
+// the service's Logs (`./logs`), a static site's included (w4/828).
 describe("ServiceMetricsPage's Open in logs (w4/818)", () => {
   it.each([
     ["web_service", "srv-1"],
@@ -377,8 +377,18 @@ describe("ServiceMetricsPage's Open in logs (w4/818)", () => {
     );
   });
 
-  it("hands a static site's toolbar none", () => {
+  it("hands a static site's toolbar its Logs page under /static", () => {
     serverState.service = { id: "srv-1", type: "static_site" } as ServiceView;
+    render(<ServiceMetricsPage serviceId="srv-1" />);
+
+    expect(screen.getByText("filters")).toHaveAttribute(
+      "data-logs-path",
+      "/static/srv-1/logs",
+    );
+  });
+
+  it("hands none before the service loads", () => {
+    serverState.service = null;
     render(<ServiceMetricsPage serviceId="srv-1" />);
 
     expect(screen.getByText("filters")).toHaveAttribute(

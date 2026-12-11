@@ -376,7 +376,8 @@ describe("a service URL's sub-path with no page of its own (w3/m707)", () => {
         ),
       ),
     ).toMatchObject({ options: { href: "/static/srv-2/metrics?range=24h" } });
-    for (const splat of ["disks", "shell/lqtnn", "logs", "scaling"]) {
+    // Logs is a page of its own (w4/828), so its URL never reaches here.
+    for (const splat of ["disks", "shell/lqtnn", "scaling"]) {
       expect(
         await thrown(
           redirectServiceSubpath(

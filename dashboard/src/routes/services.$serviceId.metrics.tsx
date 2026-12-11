@@ -68,6 +68,7 @@ import {
   supportsScaling,
 } from "@/features/services/lib/service-type";
 import type { ServiceView } from "@/features/services/types";
+import { serviceBaseForType } from "@/features/services/lib/service-base";
 import {
   rawRunsInstances,
   runsInstances,
@@ -226,11 +227,11 @@ function ServiceMetrics({
     hydrated && range.id === "custom"
       ? formatTimeWindow(range.startTime, range.endTime, i18n.language)
       : null;
-  // The Custom picker's Open in logs, as Render's Metrics offers it (w4/818).
-  // A static site has no Logs page in bex, so it offers none.
+  // The Custom picker's Open in logs, as Render's Metrics offers it (w4/818):
+  // the service's Logs, a static site's under `/static` (w4/828).
   const logsPath =
-    service != null && !isStaticSite(service)
-      ? `/services/${serviceId}/logs`
+    service != null
+      ? `${serviceBaseForType(service.type)}/${serviceId}/logs`
       : undefined;
   const emptyKind = serviceMetricsEmptyKind(service, openedAtMs);
   const chartEmpty: ChartEmptyState =

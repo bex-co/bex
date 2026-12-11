@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -18,6 +18,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { Route as LogsRoute } from "../services.$serviceId.logs";
+import { Route as StaticLogsRoute } from "../static.$serviceId.logs";
 import { setupVirtualGeometry } from "@/test/virtual-geometry";
 
 // w4/m204: the mounted service Logs viewer kept its filters and paused state
@@ -95,6 +96,14 @@ vi.mock("@/features/services/hooks/use-server", () => ({
 setupVirtualGeometry();
 
 function renderAt(href: string) {
+  return renderRouteAt(href, "/services/$serviceId/logs", LogsRoute.options);
+}
+
+function renderRouteAt(
+  href: string,
+  path: string,
+  options: typeof LogsRoute.options | typeof StaticLogsRoute.options,
+) {
   const root = createRootRoute({
     component: () => (
       <>
@@ -107,9 +116,9 @@ function renderAt(href: string) {
   });
   const page = createRoute({
     getParentRoute: () => root,
-    path: "/services/$serviceId/logs",
-    validateSearch: LogsRoute.options.validateSearch,
-    component: LogsRoute.options.component,
+    path,
+    validateSearch: options.validateSearch,
+    component: options.component,
   });
   const router = createRouter({
     routeTree: root.addChildren([page]),
@@ -332,5 +341,56 @@ describe("a web service's Logs on a plan without request logs (w3/122)", () => {
     );
     await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
     expect(router.state.location.search).toEqual({});
+  });
+});
+
+// w4/828: Render's route tree serves a static site's Logs at
+// `/static/<id>/logs`, where its Metrics' Open in logs lands, and its
+// explorer gives a static site its application logs alone, with no type
+// dropdown (`log-filters-*.js`, read 2026-12-10).
+describe("a static site's Logs (w4/828)", () => {
+  beforeAll(() => {
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.releasePointerCapture ??= () => {};
+    Element.prototype.scrollIntoView ??= () => {};
+  });
+
+  const renderStaticAt = (href: string) =>
+    renderRouteAt(href, "/static/$serviceId/logs", StaticLogsRoute.options);
+
+  it.each([
+    ["names no type", "/static/srv-one/logs"],
+    ["names request", "/static/srv-one/logs?type=request"],
+  ])(
+    "reads its application logs from a link that %s, with no type dropdown",
+    async (_, href) => {
+      served.type = "static_site";
+      renderStaticAt(href);
+      await searchBox();
+      expect(reads.map((read) => read.type)).not.toContain("request");
+      expect(screen.queryByRole("combobox", { name: "Log type" })).toBeNull();
+    },
+  );
+
+  it("opens on the window its Metrics link names, and offers Open in metrics back on its Metrics under /static", async () => {
+    served.type = "static_site";
+    const router = renderStaticAt(
+      "/static/srv-one/logs?range=custom&rangeStart=2026-07-01T00%3A00%3A00.000Z&rangeEnd=2026-07-01T06%3A00%3A00.000Z",
+    );
+    await searchBox();
+    expect(router.state.location.search).toMatchObject({
+      range: "custom",
+      rangeStart: "2026-07-01T00:00:00.000Z",
+      rangeEnd: "2026-07-01T06:00:00.000Z",
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Edit custom range" }),
+    );
+    const link = screen.getByRole("link", { name: "Open in metrics" });
+    const opened = new URL(
+      link.getAttribute("href")!,
+      "https://dashboard.test",
+    );
+    expect(opened.pathname).toBe("/static/srv-one/metrics");
   });
 });

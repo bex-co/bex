@@ -138,6 +138,7 @@ export const ROUTE_HEAD_INVENTORY: Record<
     "static.$serviceId.env.tsx",
     "static.$serviceId.events.tsx",
     "static.$serviceId.headers.tsx",
+    "static.$serviceId.logs.tsx",
     "static.$serviceId.metrics.tsx",
     "static.$serviceId.redirects.tsx",
     "static.$serviceId.settings.tsx",

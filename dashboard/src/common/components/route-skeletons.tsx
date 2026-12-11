@@ -305,8 +305,8 @@ import {
   deriveServiceType,
   isCronType,
   isStaticSiteType,
-  publiclyRoutable,
   SECRET_FILES_DESCRIPTION,
+  servesRequestLogs,
   supportsScalingType,
 } from "@/features/services/lib/service-type";
 import { serviceSettingsSections } from "@/features/services/lib/settings-sections";
@@ -5044,6 +5044,7 @@ const SERVICE_ROUTE_SKELETON_BY_ID = {
   "/static/$serviceId/env": "environment",
   "/static/$serviceId/events": "events",
   "/static/$serviceId/headers": "rules",
+  "/static/$serviceId/logs": "logs",
   "/static/$serviceId/metrics": "metrics",
   "/static/$serviceId/redirects": "rules",
   "/static/$serviceId/settings": "settings",
@@ -5128,7 +5129,10 @@ export function ServiceRouteContentSkeleton({
     case "logs":
       return (
         <ServiceLogsSkeleton
-          servesRequests={serviceType == null || publiclyRoutable(serviceType)}
+          servesRequests={
+            base !== "/static" &&
+            (serviceType == null || servesRequestLogs(serviceType))
+          }
         />
       );
     case "metrics":

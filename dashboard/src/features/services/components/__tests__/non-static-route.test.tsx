@@ -72,6 +72,38 @@ describe("NonStaticRoute (w5/m48 — static sites have no runtime tabs)", () => 
     expect(screen.queryByText("runtime tab content")).not.toBeInTheDocument();
   });
 
+  // w4/828: Render serves a static site's Logs at /static/<id>/logs.
+  it("sends a static site's Logs to its own under /static, query kept", async () => {
+    serverState.service = { id: "srv-1", type: "static_site" } as ServiceView;
+    const rootRoute = createRootRoute();
+    const logsRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/services/$serviceId/logs",
+      component: () => (
+        <NonStaticRoute serviceId="srv-1" staticPage="logs">
+          <p>service logs</p>
+        </NonStaticRoute>
+      ),
+    });
+    const staticLogsRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/static/$serviceId/logs",
+      component: () => <p>static site logs</p>,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([logsRoute, staticLogsRoute]),
+      history: createMemoryHistory({
+        initialEntries: ["/services/srv-1/logs?level=error"],
+      }),
+      context: { client: {} as never, session: null },
+    });
+    render(<RouterProvider router={router} />);
+
+    expect(await screen.findByText("static site logs")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/static/srv-1/logs");
+    expect(router.state.location.search).toEqual({ level: "error" });
+  });
+
   it("keeps rendering while the type is still loading (no flash for web services)", async () => {
     serverState.service = null;
     serverState.loading = true;

@@ -157,6 +157,16 @@ export function publiclyRoutable(type: string): boolean {
   );
 }
 
+/**
+ * True when the service's Logs offers request logs. Render's explorer gives a
+ * web service Application and Request logs and every other type its
+ * application logs alone, a static site included (`log-filters` in its
+ * dashboard bundle; w4/613, w4/828).
+ */
+export function servesRequestLogs(type: string): boolean {
+  return publiclyRoutable(type) && !isStaticSiteType(type);
+}
+
 /** True when the service owns a long-running pod with a SIGTERM grace window. */
 export function supportsMaxShutdownDelay(
   s: Pick<ServiceView, "type">,
